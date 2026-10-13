@@ -53,10 +53,7 @@ impl Transmit {
     /// The first try of a send under `policy`.
     #[must_use]
     pub fn first(policy: Policy) -> Self {
-        Self {
-            policy,
-            tries: NonZeroU32::MIN,
-        }
+        Self { policy, tries: NonZeroU32::MIN }
     }
 
     /// Which try this is, counting from one.
@@ -68,10 +65,7 @@ impl Transmit {
     /// The try is on the air.
     #[must_use]
     pub fn sent(self) -> Awaiting {
-        Awaiting {
-            policy: self.policy,
-            tries: self.tries,
-        }
+        Awaiting { policy: self.policy, tries: self.tries }
     }
 }
 
@@ -95,10 +89,7 @@ impl Awaiting {
         if self.tries.get() > u32::from(self.policy.retries) {
             return Expired::GaveUp { tries: self.tries };
         }
-        Expired::Again(Transmit {
-            policy: self.policy,
-            tries: self.tries.saturating_add(1),
-        })
+        Expired::Again(Transmit { policy: self.policy, tries: self.tries.saturating_add(1) })
     }
 }
 

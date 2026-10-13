@@ -27,10 +27,7 @@ impl Repeated {
     }
 
     pub(crate) fn first(&self, key: Key, now: Instant) -> bool {
-        let mut repeated = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut repeated = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         repeated.retain(|(at, _)| now.saturating_duration_since(*at) < WINDOW);
         if repeated.iter().any(|(_, seen)| *seen == key) {
             return false;

@@ -33,10 +33,7 @@ static RUNS: AtomicUsize = AtomicUsize::new(0);
 /// environment asks for traces and this run is within the limit.
 pub(super) fn slot() -> Option<(PathBuf, usize)> {
     let dir = std::env::var_os("AX25_TRACE_DIR")?;
-    let limit = std::env::var("AX25_TRACE_LIMIT")
-        .ok()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(100);
+    let limit = std::env::var("AX25_TRACE_LIMIT").ok().and_then(|n| n.parse().ok()).unwrap_or(100);
     let run = RUNS.fetch_add(1, Ordering::Relaxed);
     (run < limit).then(|| (PathBuf::from(dir), run))
 }
@@ -90,11 +87,7 @@ pub(super) fn observe(link: &Link, event: &str, ns: Option<u8>) -> String {
 /// What the model's constants must be for a trace of the end `ctx`
 /// belongs to: N2, and the modulus a link it brings up runs at.
 pub(super) fn header(ctx: &LinkContext) -> String {
-    format!(
-        r#"{{"n2":{},"modulus":{}}}"#,
-        ctx.params.max_retries,
-        ctx.params.modulus().value()
-    )
+    format!(r#"{{"n2":{},"modulus":{}}}"#, ctx.params.max_retries, ctx.params.modulus().value())
 }
 
 /// An event as a trace names it.
@@ -115,10 +108,7 @@ pub(super) fn event(event: &Event) -> String {
 /// The N(S) of the I frame `event` delivers, if it delivers one.
 pub(super) fn received_ns(event: &Event) -> Option<u8> {
     match event {
-        Event::FrameReceived(Frame {
-            body: Body::I { ns, .. },
-            ..
-        }) => Some(ns.value()),
+        Event::FrameReceived(Frame { body: Body::I { ns, .. }, .. }) => Some(ns.value()),
         _ => None,
     }
 }

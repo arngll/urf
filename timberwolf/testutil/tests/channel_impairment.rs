@@ -8,10 +8,7 @@ use twmodem::iq::Iq;
 fn exact(samples: &[Iq], expected: &[(f32, f32)]) {
     assert_eq!(samples.len(), expected.len());
     for (sample, &(re, im)) in samples.iter().zip(expected) {
-        assert!(
-            (*sample - Iq::new(re, im)).norm() < 1e-5,
-            "{sample:?} != ({re}, {im})"
-        );
+        assert!((*sample - Iq::new(re, im)).norm() < 1e-5, "{sample:?} != ({re}, {im})");
     }
 }
 
@@ -34,10 +31,7 @@ fn analytic_tone_has_one_positive_frequency_and_preserves_dc_and_nyquist() {
         &impairment::analytic(&[1.0, 0.0, -1.0, 0.0]),
         &[(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)],
     );
-    exact(
-        &impairment::analytic(&[2.0, 2.0, 2.0, 2.0]),
-        &[(2.0, 0.0); 4],
-    );
+    exact(&impairment::analytic(&[2.0, 2.0, 2.0, 2.0]), &[(2.0, 0.0); 4]);
     exact(
         &impairment::analytic(&[1.0, -1.0, 1.0, -1.0]),
         &[(1.0, 0.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 0.0)],
@@ -77,10 +71,7 @@ fn drift_resamples_both_components_with_the_stated_clock_sign() {
 #[test]
 fn deemphasis_has_the_exact_single_pole_impulse_response() {
     let samples = [Iq::new(1.0, 0.0), Iq::new(0.0, 0.0), Iq::new(0.0, 0.0)];
-    exact(
-        &impairment::deemphasis(&samples, 0.5),
-        &[(0.5, 0.0), (0.25, 0.0), (0.125, 0.0)],
-    );
+    exact(&impairment::deemphasis(&samples, 0.5), &[(0.5, 0.0), (0.25, 0.0), (0.125, 0.0)]);
 }
 
 fn noise_power(complex: bool) -> (f64, f64, f64, f64) {
@@ -96,12 +87,7 @@ fn noise_power(complex: bool) -> (f64, f64, f64, f64) {
         sum[2] += re * re;
         sum[3] += im * im;
     }
-    (
-        sum[0] / 65536.0,
-        sum[1] / 65536.0,
-        sum[2] / 65536.0,
-        sum[3] / 65536.0,
-    )
+    (sum[0] / 65536.0, sum[1] / 65536.0, sum[2] / 65536.0, sum[3] / 65536.0)
 }
 
 #[test]
@@ -161,10 +147,7 @@ fn each_keying_turns_by_a_phase_drawn_from_its_own_stream_of_the_seed() {
 #[test]
 fn a_turn_rotates_every_sample_by_its_phase() {
     exact(
-        &impairment::turn(
-            &[Iq::new(1.0, 0.0), Iq::new(0.0, 2.0)],
-            std::f64::consts::FRAC_PI_2,
-        ),
+        &impairment::turn(&[Iq::new(1.0, 0.0), Iq::new(0.0, 2.0)], std::f64::consts::FRAC_PI_2),
         &[(0.0, 1.0), (-2.0, 0.0)],
     );
 }

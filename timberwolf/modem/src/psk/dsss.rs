@@ -219,12 +219,7 @@ mod tests {
             // The sequence should use all 32 bits meaningfully.
             // Check it's not all zeros or all ones.
             let ones = seq.count_ones();
-            assert!(
-                ones > 8 && ones < 24,
-                "sequence {} has {} ones (expected ~16)",
-                i,
-                ones
-            );
+            assert!(ones > 8 && ones < 24, "sequence {} has {} ones (expected ~16)", i, ones);
         }
     }
 }

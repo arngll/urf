@@ -26,9 +26,7 @@ pub fn encode_bits(bits: &[bool]) -> Vec<bool> {
     if !bits.is_empty() {
         wire.extend([0; 8]);
     }
-    wire.into_iter()
-        .flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0))
-        .collect()
+    wire.into_iter().flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0)).collect()
 }
 
 enum State {
@@ -44,11 +42,7 @@ pub struct Receiver {
 
 impl Default for Receiver {
     fn default() -> Self {
-        Self {
-            marker: 0,
-            bits: 0,
-            state: State::Search,
-        }
+        Self { marker: 0, bits: 0, state: State::Search }
     }
 }
 
@@ -59,10 +53,7 @@ impl Receiver {
         match &mut self.state {
             State::Search => {
                 if self.bits == 64 && self.marker == MARKER {
-                    self.state = State::Block {
-                        bytes: [0; 64],
-                        bits: 0,
-                    };
+                    self.state = State::Block { bytes: [0; 64], bits: 0 };
                 }
                 None
             }
@@ -87,19 +78,12 @@ mod tests {
     #[test]
     fn coded_len_is_what_encode_bits_makes() {
         for bits in [0, 1, 256, 257, 700] {
-            assert_eq!(
-                coded_len(bits),
-                encode_bits(&vec![true; bits]).len(),
-                "{bits}"
-            );
+            assert_eq!(coded_len(bits), encode_bits(&vec![true; bits]).len(), "{bits}");
         }
     }
 
     fn bits(bytes: &[u8]) -> Vec<bool> {
-        bytes
-            .iter()
-            .flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0))
-            .collect()
+        bytes.iter().flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0)).collect()
     }
 
     #[test]
@@ -108,10 +92,7 @@ mod tests {
         wire.truncate(64 + 512 - 2);
         wire.extend(encode_bits(&bits(&[0x11; 32])));
         let mut receiver = Receiver::default();
-        let actual: Vec<_> = wire
-            .into_iter()
-            .filter_map(|bit| receiver.push(bit))
-            .collect();
+        let actual: Vec<_> = wire.into_iter().filter_map(|bit| receiver.push(bit)).collect();
         assert_eq!(actual, vec![vec![0x55; 32], vec![0x11; 32]]);
     }
 
@@ -123,10 +104,8 @@ mod tests {
         ];
         let input: Vec<_> = first.into_iter().chain([0x33; 32]).collect();
         let mut receiver = Receiver::default();
-        let actual: Vec<_> = encode_bits(&bits(&input))
-            .into_iter()
-            .filter_map(|bit| receiver.push(bit))
-            .collect();
+        let actual: Vec<_> =
+            encode_bits(&bits(&input)).into_iter().filter_map(|bit| receiver.push(bit)).collect();
         assert_eq!(actual, vec![first.to_vec(), vec![0x33; 32]]);
     }
 

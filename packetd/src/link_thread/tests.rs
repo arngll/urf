@@ -158,8 +158,7 @@ struct FrameTx(crossbeam_channel::Sender<Addressed>);
 
 impl FrameTx {
     fn send(&self, frame: &Frame) -> Result<(), crossbeam_channel::SendError<Addressed>> {
-        self.0
-            .send(Addressed::parse(&frame.encode()).expect("a frame encodes to a frame"))
+        self.0.send(Addressed::parse(&frame.encode()).expect("a frame encodes to a frame"))
     }
 }
 
@@ -188,10 +187,7 @@ fn test_link_thread_speaking(
         via: std::vec::Vec::new(),
         admitted: switch::Admitted::TextService,
     };
-    link_thread_of(
-        born(key, params, origin, switch::Served::Nobody),
-        Instant::now(),
-    )
+    link_thread_of(born(key, params, origin, switch::Served::Nobody), Instant::now())
 }
 
 fn born(
@@ -246,21 +242,11 @@ fn sent(port_rx: &crossbeam_channel::Receiver<Bytes>, expect: &str) -> Frame {
 
 /// Create a SABM command frame: N7LEM -> NJ7P.
 fn sabm_frame() -> Frame {
-    Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
-        UnnumberedKind::Sabm,
-        Poll::Poll,
-    )
+    Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Sabm, Poll::Poll)
 }
 
 fn disc_frame() -> Frame {
-    Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
-        UnnumberedKind::Disc,
-        Poll::Poll,
-    )
+    Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Disc, Poll::Poll)
 }
 
 /// A link stepped at a time of the caller's choosing times what it
@@ -323,17 +309,10 @@ fn link_thread_processes_sabm() {
     let response = sent(&port_rx, "expected UA on port channel");
 
     // UA is an unnumbered response.
-    assert!(
-        is_ua(response.control()),
-        "expected UA response, got {:?}",
-        response.control()
-    );
+    assert!(is_ua(response.control()), "expected UA response, got {:?}", response.control());
 
     // Link should now be Connected (not Disconnected).
-    assert!(
-        !matches!(lt.link, Link::Disconnected(_)),
-        "link should be connected after SABM"
-    );
+    assert!(!matches!(lt.link, Link::Disconnected(_)), "link should be connected after SABM");
 }
 
 #[test]
@@ -347,10 +326,7 @@ fn link_thread_timer_fires() {
     let _ = port_rx.try_recv();
 
     // T3 timer should be set after connection.  Find its deadline.
-    assert!(
-        !lt.timing.timers.is_empty(),
-        "T3 timer should exist after connect"
-    );
+    assert!(!lt.timing.timers.is_empty(), "T3 timer should exist after connect");
     let has_t3 = lt.timing.timers.at(TimerId::T3).is_some();
     assert!(has_t3, "T3 timer should be started after SABM accept");
 
@@ -392,10 +368,7 @@ fn link_thread_graceful_shutdown_sends_disc() {
     assert!(
         matches!(
             response.control(),
-            urf_protocol::ax25::ControlField::U {
-                kind: UnnumberedKind::Disc,
-                ..
-            }
+            urf_protocol::ax25::ControlField::U { kind: UnnumberedKind::Disc, .. }
         ),
         "expected DISC frame, got {:?}",
         response.control()
@@ -415,16 +388,8 @@ fn the_deadline_is_the_earliest_timer() {
     let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
     let now = Instant::now();
 
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(100)),
-        now,
-    );
-    lt.apply_timer_at(
-        TimerId::T3,
-        TimerChange::Start(Duration::from_millis(500)),
-        now,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
+    lt.apply_timer_at(TimerId::T3, TimerChange::Start(Duration::from_millis(500)), now);
 
     assert_eq!(lt.deadline(), Some(now + Duration::from_millis(100)));
 }
@@ -434,16 +399,9 @@ fn apply_timer_start_and_stop() {
     let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
     let now = Instant::now();
 
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(100)),
-        now,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
     assert_eq!(lt.timing.timers.len(), 1);
-    assert_eq!(
-        lt.timing.timers.at(TimerId::T1),
-        Some(now + Duration::from_millis(100))
-    );
+    assert_eq!(lt.timing.timers.at(TimerId::T1), Some(now + Duration::from_millis(100)));
 
     lt.apply_timer_at(TimerId::T1, TimerChange::Stop, now);
     assert!(lt.timing.timers.is_empty());
@@ -457,16 +415,8 @@ fn a_timer_started_while_it_runs_has_one_deadline() {
     // to fire a spurious T1 first (ukza-1nl.2).
     let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
     let now = Instant::now();
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(100)),
-        now,
-    );
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(300)),
-        now,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(300)), now);
     assert_eq!(lt.timing.timers.len(), 1, "one T1, not two");
     assert_eq!(lt.deadline(), Some(now + Duration::from_millis(300)));
 }
@@ -476,27 +426,16 @@ fn apply_timer_restart() {
     let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
     let now = Instant::now();
 
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(100)),
-        now,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
 
     let later = now + Duration::from_millis(50);
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(200)),
-        later,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(200)), later);
 
     // Should have exactly one timer entry after restart.
     assert_eq!(lt.timing.timers.len(), 1);
 
     // Deadline should reflect the restart: later + 200ms, not now + 100ms.
-    assert_eq!(
-        lt.timing.timers.at(TimerId::T1),
-        Some(later + Duration::from_millis(200))
-    );
+    assert_eq!(lt.timing.timers.at(TimerId::T1), Some(later + Duration::from_millis(200)));
 
     assert_eq!(lt.deadline(), Some(later + Duration::from_millis(200)));
 }
@@ -515,16 +454,8 @@ fn fire_expired_timers_only_fires_due() {
     lt.timing.timers.clear();
 
     // Insert two timers: T1 at 100ms, T3 at 500ms.
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(100)),
-        now,
-    );
-    lt.apply_timer_at(
-        TimerId::T3,
-        TimerChange::Start(Duration::from_millis(500)),
-        now,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
+    lt.apply_timer_at(TimerId::T3, TimerChange::Start(Duration::from_millis(500)), now);
     assert_eq!(lt.timing.timers.len(), 2);
 
     // Fire at now+200ms — only T1 should fire.
@@ -535,28 +466,18 @@ fn fire_expired_timers_only_fires_due() {
     // produced a frame (and possibly restarted T1 with a new deadline).
     // The key invariant: T3 at now+500ms was NOT fired.
     let t3_present = lt.timing.timers.at(TimerId::T3) == Some(now + Duration::from_millis(500));
-    assert!(
-        t3_present,
-        "T3 at original deadline should still be pending"
-    );
+    assert!(t3_present, "T3 at original deadline should still be pending");
 
     // The original T1 at now+100ms must have been consumed (any new T1
     // added by the state machine will have a deadline after fire_time).
-    let stale_t1 = lt
-        .timing
-        .timers
-        .at(TimerId::T1)
-        .is_some_and(|at| at <= fire_time);
+    let stale_t1 = lt.timing.timers.at(TimerId::T1).is_some_and(|at| at <= fire_time);
     assert!(!stale_t1, "original T1 should have been consumed");
 
     // T1 firing should have dispatched T1Expired, producing a
     // supervisory frame (P=1 enquiry).
     let response = sent(&port_rx, "T1 expiry should produce a transmitted frame");
     assert!(
-        matches!(
-            response.control(),
-            urf_protocol::ax25::ControlField::S { .. }
-        ),
+        matches!(response.control(), urf_protocol::ax25::ControlField::S { .. }),
         "expected supervisory frame from T1 expiry, got {:?}",
         response.control()
     );
@@ -575,36 +496,21 @@ fn dcd_active_suppresses_t1_firing() {
 
     // Set up a T1 timer.
     lt.timing.timers.clear();
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(100)),
-        now,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
 
     // DCD goes active before T1 expires.
     lt.on_dcd_change_at(true, now + Duration::from_millis(50));
 
     // Fire at T1's original deadline — T1 should NOT fire.
     lt.fire_expired_timers_at(now + Duration::from_millis(200));
-    assert!(
-        port_rx.try_recv().is_err(),
-        "T1 should not fire while DCD is active"
-    );
+    assert!(port_rx.try_recv().is_err(), "T1 should not fire while DCD is active");
 
     // T1 should still be in the timer store (not consumed).
-    assert!(
-        lt.timing.timers.at(TimerId::T1).is_some(),
-        "T1 should still be pending"
-    );
+    assert!(lt.timing.timers.at(TimerId::T1).is_some(), "T1 should still be pending");
     // Held, T1 is no deadline: the link waits for the carrier to
     // clear, not for a time that has passed (ukza-831.48).  The kill
     // timer is all it waits for.
-    assert_eq!(
-        lt.deadline(),
-        lt.timing
-            .last_data
-            .map(|last| last + Duration::from_secs(600))
-    );
+    assert_eq!(lt.deadline(), lt.timing.last_data.map(|last| last + Duration::from_secs(600)));
 }
 
 #[test]
@@ -613,11 +519,7 @@ fn dcd_clear_shifts_t1_deadline() {
     let now = Instant::now();
 
     // T1 at now+100ms.
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(100)),
-        now,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
 
     // DCD active at now+50ms (T1 has 50ms remaining).
     lt.on_dcd_change_at(true, now + Duration::from_millis(50));
@@ -627,10 +529,7 @@ fn dcd_clear_shifts_t1_deadline() {
 
     // T1 deadline should have shifted by 2000ms (DCD duration).
     // Original: now+100ms → now+100ms+2000ms = now+2100ms.
-    assert_eq!(
-        lt.timing.timers.at(TimerId::T1),
-        Some(now + Duration::from_millis(2100))
-    );
+    assert_eq!(lt.timing.timers.at(TimerId::T1), Some(now + Duration::from_millis(2100)));
 }
 
 #[test]
@@ -639,16 +538,8 @@ fn dcd_does_not_shift_t3() {
     let now = Instant::now();
 
     // T1 at now+100ms, T3 at now+500ms.
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(100)),
-        now,
-    );
-    lt.apply_timer_at(
-        TimerId::T3,
-        TimerChange::Start(Duration::from_millis(500)),
-        now,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
+    lt.apply_timer_at(TimerId::T3, TimerChange::Start(Duration::from_millis(500)), now);
 
     // DCD active for 1000ms.
     lt.on_dcd_change_at(true, now + Duration::from_millis(50));
@@ -668,11 +559,7 @@ fn dcd_duplicate_edges_ignored() {
     let (mut lt, _frame_tx, _port_rx, _mgmt_rx) = test_link_thread();
     let now = Instant::now();
 
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(100)),
-        now,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
 
     // Two active edges — second is a no-op.
     lt.on_dcd_change_at(true, now + Duration::from_millis(10));
@@ -682,10 +569,7 @@ fn dcd_duplicate_edges_ignored() {
     lt.on_dcd_change_at(false, now + Duration::from_millis(1010));
 
     // DCD duration should be 1000ms (from first edge), not 990ms.
-    assert_eq!(
-        lt.timing.timers.next_but(&[]),
-        Some(now + Duration::from_millis(1100))
-    );
+    assert_eq!(lt.timing.timers.next_but(&[]), Some(now + Duration::from_millis(1100)));
 }
 
 #[test]
@@ -699,11 +583,7 @@ fn t1_fires_immediately_after_dcd_clear_when_expired() {
     lt.timing.timers.clear();
 
     // T1 at now+100ms.
-    lt.apply_timer_at(
-        TimerId::T1,
-        TimerChange::Start(Duration::from_millis(100)),
-        now,
-    );
+    lt.apply_timer_at(TimerId::T1, TimerChange::Start(Duration::from_millis(100)), now);
 
     // DCD active at now+50ms (50ms remaining on T1).
     lt.on_dcd_change_at(true, now + Duration::from_millis(50));
@@ -714,10 +594,7 @@ fn t1_fires_immediately_after_dcd_clear_when_expired() {
 
     // Fire at now+5100ms — T1 should fire now.
     lt.fire_expired_timers_at(now + Duration::from_millis(5101));
-    assert!(
-        port_rx.try_recv().is_ok(),
-        "T1 should fire after DCD clear + remaining time"
-    );
+    assert!(port_rx.try_recv().is_ok(), "T1 should fire after DCD clear + remaining time");
 }
 
 // -- effects processing --
@@ -737,12 +614,8 @@ fn process_effects_empty() {
 fn process_effects_transmit() {
     let (mut lt, _frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
-    let frame = Frame::command_u(
-        test_id("N7LEM"),
-        test_id("NJ7P"),
-        UnnumberedKind::Ua,
-        Poll::NoPoll,
-    );
+    let frame =
+        Frame::command_u(test_id("N7LEM"), test_id("NJ7P"), UnnumberedKind::Ua, Poll::NoPoll);
     let expected_bytes = frame.encode();
 
     let effects = Effects {
@@ -766,14 +639,8 @@ fn the_link_waits_longer_for_a_channel_that_answers_slower() {
     assert_eq!(lt.ctx.t1(), least, "276 octets each way at 1200 baud");
     let t0 = Instant::now();
 
-    let begin = Effects {
-        round_trip: RoundTrip::Begin,
-        ..Effects::EMPTY
-    };
-    let end = |allowance| Effects {
-        round_trip: RoundTrip::End { allowance },
-        ..Effects::EMPTY
-    };
+    let begin = Effects { round_trip: RoundTrip::Begin, ..Effects::EMPTY };
+    let end = |allowance| Effects { round_trip: RoundTrip::End { allowance }, ..Effects::EMPTY };
     // Four seconds on the air and a second's allowance: a five
     // second round trip, and four times the least is as long as
     // T1 goes.
@@ -783,13 +650,7 @@ fn the_link_waits_longer_for_a_channel_that_answers_slower() {
 
     // A round trip discarded, then ended, is no sample.
     lt.process_effects_at(begin, t0);
-    lt.process_effects_at(
-        Effects {
-            round_trip: RoundTrip::Discard,
-            ..Effects::EMPTY
-        },
-        t0,
-    );
+    lt.process_effects_at(Effects { round_trip: RoundTrip::Discard, ..Effects::EMPTY }, t0);
     lt.process_effects_at(end(Duration::ZERO), t0 + Duration::from_secs(60));
     assert_eq!(lt.ctx.t1(), Duration::from_millis(14_720));
 }
@@ -803,40 +664,23 @@ fn link_lifecycle_connect_disconnect() {
     // 1. SABM from peer -> UA response, link becomes Connected.
     deliver(&mut lt, &frame_tx, &sabm_frame());
 
-    assert!(
-        !matches!(lt.link, Link::Disconnected(_)),
-        "link should be connected after SABM"
-    );
+    assert!(!matches!(lt.link, Link::Disconnected(_)), "link should be connected after SABM");
 
     let ua = sent(&port_rx, "expected UA response");
     assert!(is_ua(ua.control()), "expected UA, got {:?}", ua.control());
 
     // 2. DISC from peer -> UA response, link returns to Disconnected.
-    let disc = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
-        UnnumberedKind::Disc,
-        Poll::Poll,
-    );
+    let disc =
+        Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Disc, Poll::Poll);
     deliver(&mut lt, &frame_tx, &disc);
 
     let disc_ua = sent(&port_rx, "expected UA for DISC");
-    assert!(
-        is_ua(disc_ua.control()),
-        "expected UA for DISC, got {:?}",
-        disc_ua.control()
-    );
+    assert!(is_ua(disc_ua.control()), "expected UA for DISC, got {:?}", disc_ua.control());
 
-    assert!(
-        matches!(lt.link, Link::Disconnected(_)),
-        "link should be Disconnected after DISC"
-    );
+    assert!(matches!(lt.link, Link::Disconnected(_)), "link should be Disconnected after DISC");
 
     // Timers should be cleared after disconnect.
-    assert!(
-        lt.timing.timers.is_empty(),
-        "timers should be cleared after disconnect"
-    );
+    assert!(lt.timing.timers.is_empty(), "timers should be cleared after disconnect");
 }
 // -----------------------------------------------------------------
 // A link and its session
@@ -850,12 +694,8 @@ use crate::session::{self, Closed, Received, Reset};
 use urf_protocol::ax25::Pid;
 
 /// A link with a session attached, not yet connected.
-fn test_link_thread_with_session() -> (
-    LinkThread,
-    FrameTx,
-    crossbeam_channel::Receiver<Bytes>,
-    session::Session,
-) {
+fn test_link_thread_with_session()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (attachment, session) = session::attach();
     lt.attach(attachment);
@@ -863,12 +703,8 @@ fn test_link_thread_with_session() -> (
 }
 
 /// A link with a session attached, connected and its UA drained.
-fn connected_with_session() -> (
-    LinkThread,
-    FrameTx,
-    crossbeam_channel::Receiver<Bytes>,
-    session::Session,
-) {
+fn connected_with_session()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (attachment, session) = session::attach();
     lt.attach(attachment);
@@ -920,13 +756,7 @@ fn rr(nr: u8) -> ControlField {
 }
 
 fn is_ua(control: ControlField) -> bool {
-    matches!(
-        control,
-        ControlField::U {
-            kind: UnnumberedKind::Ua,
-            ..
-        }
-    )
+    matches!(control, ControlField::U { kind: UnnumberedKind::Ua, .. })
 }
 
 fn peer_says(kind: SupervisoryKind, nr: u8) -> Frame {
@@ -940,10 +770,7 @@ fn peer_says(kind: SupervisoryKind, nr: u8) -> Frame {
 }
 
 fn data_x() -> Received {
-    Received::Data {
-        pid: Pid::NoLayer3,
-        data: Bytes::from_static(b"x"),
-    }
+    Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x") }
 }
 
 #[test]
@@ -961,10 +788,7 @@ fn data_off_the_wire_reaches_the_session() {
 
     assert_eq!(
         session.try_recv(),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data: Bytes::from_static(b"HELLO")
-        })
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"HELLO") })
     );
 }
 
@@ -980,30 +804,18 @@ fn a_session_that_stops_reading_tells_the_peer_to_wait() {
     let fills = UP_CAPACITY + WINDOW - 1;
     for n in 0..fills {
         deliver(&mut lt, &frame_tx, &i_frame((n % 8) as u8, b"x"));
-        assert_eq!(
-            controls(&port_rx),
-            vec![],
-            "frame {n} is taken without a word"
-        );
+        assert_eq!(controls(&port_rx), vec![], "frame {n} is taken without a word");
     }
 
     // The one that fills the window says so.  N(R) counts everything
     // received, read or not: what the peer must not do is send more.
     for n in fills..(fills + 3) {
         deliver(&mut lt, &frame_tx, &i_frame((n % 8) as u8, b"x"));
-        assert_eq!(
-            controls(&port_rx),
-            vec![],
-            "frame {n} draws nothing at once"
-        );
+        assert_eq!(controls(&port_rx), vec![], "frame {n} draws nothing at once");
     }
     lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
     assert_eq!(controls(&port_rx), vec![rnr(((fills + 1) % 8) as u8)]);
-    assert_eq!(
-        session.try_recv(),
-        Some(data_x()),
-        "and the session still has its channel to read"
-    );
+    assert_eq!(session.try_recv(), Some(data_x()), "and the session still has its channel to read");
 }
 
 /// A session that makes room does not wake its link, so a link holding
@@ -1015,10 +827,7 @@ fn a_link_holding_what_its_session_had_no_room_for_looks_again_soon() {
     for n in 0..=UP_CAPACITY {
         deliver(&mut lt, &frame_tx, &i_frame((n % 8) as u8, b"x"));
     }
-    assert_eq!(
-        lt.deadline(),
-        Some(lt.timing.now + Duration::from_millis(20))
-    );
+    assert_eq!(lt.deadline(), Some(lt.timing.now + Duration::from_millis(20)));
 }
 
 #[test]
@@ -1096,20 +905,12 @@ fn dropping_the_session_takes_the_link_down() {
             poll_final: PollFinal::Poll(Poll::Poll),
         }]
     );
-    assert!(
-        !lt.finished(),
-        "the link waits for the peer to answer the DISC"
-    );
+    assert!(!lt.finished(), "the link waits for the peer to answer the DISC");
 
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::response_u(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            UnnumberedKind::Ua,
-            Final::Final,
-        ),
+        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Ua, Final::Final),
     );
     assert!(lt.finished(), "and then has nothing left to do");
 }
@@ -1131,10 +932,7 @@ fn a_link_taken_down_at_shutdown_tells_its_session_why() {
             poll_final: PollFinal::Poll(Poll::Poll),
         }]
     );
-    assert_eq!(
-        session.try_recv(),
-        Some(Received::Closed(Closed::EngineShutdown))
-    );
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::EngineShutdown)));
     assert_eq!(session.try_recv(), None);
 }
 
@@ -1144,9 +942,7 @@ fn a_disconnect_waits_for_what_the_session_wrote_to_be_acknowledged() {
     assert_eq!(session.try_recv(), Some(Received::Connected));
 
     // The session writes a greeting and is done with the link.
-    session
-        .send(Pid::NoLayer3, Bytes::from_static(b"greeting"))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"greeting")).unwrap();
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"greeting");
     session.disconnect().unwrap();
@@ -1177,17 +973,11 @@ fn a_disconnect_waits_for_what_the_peer_would_not_take_yet() {
     // The peer says it is busy, so the write stays held: the
     // transmit window will not take it.
     deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rnr, 0));
-    session
-        .send(Pid::NoLayer3, Bytes::from_static(b"greeting"))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"greeting")).unwrap();
     session.disconnect().unwrap();
     lt.process_requests();
     assert_eq!(i_frames_of(&port_rx), vec![], "the peer is busy");
-    assert_eq!(
-        controls(&port_rx),
-        vec![],
-        "DISC waits for a greeting that has not gone at all"
-    );
+    assert_eq!(controls(&port_rx), vec![], "DISC waits for a greeting that has not gone at all");
 
     // The peer is ready again: the greeting goes.  The goodbye
     // behind it is read only now, since a link holding a piece the
@@ -1195,11 +985,7 @@ fn a_disconnect_waits_for_what_the_peer_would_not_take_yet() {
     deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 0));
     assert_eq!(i_frame_info(&port_rx), b"greeting");
     lt.process_requests();
-    assert_eq!(
-        controls(&port_rx),
-        vec![],
-        "DISC waits for the greeting to be acknowledged"
-    );
+    assert_eq!(controls(&port_rx), vec![], "DISC waits for the greeting to be acknowledged");
 
     // The peer acknowledges it: the DISC follows.
     deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
@@ -1216,18 +1002,14 @@ fn a_disconnect_waits_for_what_the_peer_would_not_take_yet() {
 fn a_link_whose_session_only_writes_is_not_reaped() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(Received::Connected));
-    let kill = test_link_params()
-        .kill_timeout
-        .expect("the test links reap");
+    let kill = test_link_params().kill_timeout.expect("the test links reap");
 
     // The connection is long past: nothing has arrived since.
     lt.timing.last_data = Some(Instant::now() - kill);
 
     // The session writes, and the peer takes it.  That is
     // activity: the link is in use.
-    session
-        .send(Pid::NoLayer3, Bytes::from_static(b"x"))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"x");
     deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
@@ -1259,18 +1041,11 @@ fn a_link_whose_session_only_writes_is_not_reaped() {
 #[test]
 fn an_answered_xid_whose_sabm_never_comes_is_reaped() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-    let kill = test_link_params()
-        .kill_timeout
-        .expect("the test links reap");
+    let kill = test_link_params().kill_timeout.expect("the test links reap");
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::command_u(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            UnnumberedKind::Xid,
-            Poll::Poll,
-        ),
+        &Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Xid, Poll::Poll),
     );
     let answered_at = lt.timing.now;
     assert_eq!(
@@ -1321,9 +1096,7 @@ fn a_write_during_recovery_goes_out_while_the_window_is_open() {
     let _ = controls(&port_rx);
     assert!(matches!(lt.link, Link::TimerRecovery(_)));
 
-    session
-        .send(Pid::NoLayer3, Bytes::from_static(b"x"))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"x");
     assert!(lt.queued.is_empty());
@@ -1346,12 +1119,7 @@ fn params_compressing(compression: bool) -> LinkParams {
 fn connected_at(
     modulus: Modulus,
     compression: bool,
-) -> (
-    LinkThread,
-    FrameTx,
-    crossbeam_channel::Receiver<Bytes>,
-    session::Session,
-) {
+) -> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session) {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) =
         test_link_thread_speaking(params_compressing(compression));
     let (attachment, mut session) = session::attach();
@@ -1376,10 +1144,7 @@ fn i_frames(port_rx: &crossbeam_channel::Receiver<Bytes>, modulus: Modulus) -> V
     while let Ok(raw) = port_rx.try_recv() {
         let frame = Frame::parse_with_modulus(&raw, modulus).expect("valid AX.25 frame");
         if matches!(frame.control(), ControlField::I { .. }) {
-            out.push((
-                frame.pid().expect("an I-frame has a PID"),
-                frame.info().clone(),
-            ));
+            out.push((frame.pid().expect("an I-frame has a PID"), frame.info().clone()));
         }
     }
     out
@@ -1421,9 +1186,7 @@ fn a_write_above_the_i_field_goes_out_in_segments_on_a_v22_link() {
 fn a_write_above_the_i_field_is_split_plainly_on_a_v20_link() {
     let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, false);
     let data = vec![b'y'; 300];
-    session
-        .send(Pid::NoLayer3, Bytes::from(data.clone()))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from(data.clone())).unwrap();
     lt.process_requests();
     assert_eq!(
         i_frames(&port_rx, Modulus::Mod8),
@@ -1445,18 +1208,8 @@ fn segments_off_the_wire_reach_the_session_whole() {
     for frame in peer_i_frames(&pieces, 0, Modulus::Mod128) {
         deliver(&mut lt, &frame_tx, &frame);
     }
-    assert_eq!(
-        session.try_recv(),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data
-        })
-    );
-    assert_eq!(
-        session.try_recv(),
-        None,
-        "the segments themselves are not delivered"
-    );
+    assert_eq!(session.try_recv(), Some(Received::Data { pid: Pid::NoLayer3, data }));
+    assert_eq!(session.try_recv(), None, "the segments themselves are not delivered");
 }
 
 #[test]
@@ -1486,22 +1239,13 @@ fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
     for frame in peer_i_frames(&pieces, 0, Modulus::Mod128) {
         deliver(&mut lt, &frame_tx, &frame);
     }
-    assert_eq!(
-        session.try_recv(),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data
-        })
-    );
+    assert_eq!(session.try_recv(), Some(Received::Data { pid: Pid::NoLayer3, data }));
     assert_eq!(session.try_recv(), None);
 }
 
 /// `len` bytes of the decimal numbers from 0, one to a line.
 fn counted_lines(len: usize) -> Bytes {
-    (0..)
-        .flat_map(|n: u32| format!("{n}\r").into_bytes())
-        .take(len)
-        .collect()
+    (0..).flat_map(|n: u32| format!("{n}\r").into_bytes()).take(len).collect()
 }
 
 /// `data` as a peer sends one compressed batch: its PID and `data`
@@ -1519,11 +1263,7 @@ fn compressed_batch_under(pid: Pid, data: &[u8]) -> Vec<(Pid, Bytes)> {
         .chunks(256)
         .enumerate()
         .map(|(n, piece)| {
-            let pid = if n == last {
-                Pid::CompressedFinal
-            } else {
-                Pid::CompressedMore
-            };
+            let pid = if n == last { Pid::CompressedFinal } else { Pid::CompressedMore };
             (pid, Bytes::copy_from_slice(piece))
         })
         .collect()
@@ -1541,13 +1281,7 @@ struct Peer {
 impl Peer {
     fn connected(compression: bool) -> Self {
         let (lt, frame_tx, port_rx, session) = connected_at(Modulus::Mod128, compression);
-        Self {
-            lt,
-            frame_tx,
-            port_rx,
-            session,
-            ns: 0,
-        }
+        Self { lt, frame_tx, port_rx, session, ns: 0 }
     }
 
     /// What the session reads after the peer sends `pieces`.
@@ -1572,25 +1306,13 @@ fn read_after_batch(data: &Bytes, frames: usize) -> Vec<Received> {
 #[test]
 fn a_batch_over_several_frames_inflating_past_4096_reaches_the_session() {
     let data = counted_lines(20_000);
-    assert_eq!(
-        read_after_batch(&data, 37),
-        vec![Received::Data {
-            pid: Pid::NoLayer3,
-            data
-        }]
-    );
+    assert_eq!(read_after_batch(&data, 37), vec![Received::Data { pid: Pid::NoLayer3, data }]);
 }
 
 #[test]
 fn a_batch_inflating_to_the_decompression_bound_reaches_the_session() {
     let data = counted_lines(65_535);
-    assert_eq!(
-        read_after_batch(&data, 115),
-        vec![Received::Data {
-            pid: Pid::NoLayer3,
-            data
-        }]
-    );
+    assert_eq!(read_after_batch(&data, 115), vec![Received::Data { pid: Pid::NoLayer3, data }]);
 }
 
 #[test]
@@ -1598,20 +1320,14 @@ fn a_batch_inflating_past_the_decompression_bound_is_lost_and_the_link_stays_up(
     let mut peer = Peer::connected(true);
     let pieces = compressed_batch(&counted_lines(65_536));
     assert_eq!(pieces.len(), 115);
-    assert_eq!(
-        peer.sends(&pieces),
-        vec![Received::Lost(session::Loss::BoundExceeded)]
-    );
+    assert_eq!(peer.sends(&pieces), vec![Received::Lost(session::Loss::BoundExceeded)]);
     assert_eq!(controls(&peer.port_rx), vec![]);
     assert!(matches!(peer.lt.link, Link::Connected(_)));
 
     let data = counted_lines(20_000);
     assert_eq!(
         peer.sends(&compressed_batch(&data)),
-        vec![Received::Data {
-            pid: Pid::NoLayer3,
-            data
-        }]
+        vec![Received::Data { pid: Pid::NoLayer3, data }]
     );
 }
 
@@ -1626,10 +1342,7 @@ fn a_frame_outside_a_batch_is_read_after_the_lost_batch() {
         peer.sends(&pieces),
         vec![
             Received::Lost(session::Loss::Interleaved),
-            Received::Data {
-                pid: Pid::NoLayer3,
-                data: Bytes::from_static(b"text")
-            },
+            Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"text") },
         ]
     );
     assert!(matches!(peer.lt.link, Link::Connected(_)));
@@ -1657,14 +1370,10 @@ fn a_bare_sabm_after_a_compressing_link_came_down_is_sent_nothing_compressed() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, session) = session::attach();
     lt.attach(attachment);
-    let mut xid = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
-        UnnumberedKind::Xid,
-        Poll::Poll,
-    )
-    .encode()
-    .to_vec();
+    let mut xid =
+        Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Xid, Poll::Poll)
+            .encode()
+            .to_vec();
     xid.extend_from_slice(&[0x82, 0x80, 0x00, 0x02, 0x10, 0x00]);
     deliver(&mut lt, &frame_tx, &Frame::parse(&xid).expect("an XID"));
     deliver(&mut lt, &frame_tx, &sabm_frame());
@@ -1681,21 +1390,14 @@ fn a_bare_sabm_after_a_compressing_link_came_down_is_sent_nothing_compressed() {
     let data = Bytes::from(vec![b'a'; 50]);
     session.send(Pid::NoLayer3, data.clone()).unwrap();
     lt.process_requests();
-    assert_eq!(
-        i_frames(&port_rx, Modulus::Mod8),
-        vec![(Pid::NoLayer3, data)]
-    );
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8), vec![(Pid::NoLayer3, data)]);
 }
 
 fn xid_offering(parameters: &[u8]) -> Frame {
-    let mut xid = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
-        UnnumberedKind::Xid,
-        Poll::Poll,
-    )
-    .encode()
-    .to_vec();
+    let mut xid =
+        Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Xid, Poll::Poll)
+            .encode()
+            .to_vec();
     xid.extend_from_slice(&[0x82, 0x80, 0x00, u8::try_from(parameters.len()).unwrap()]);
     xid.extend_from_slice(parameters);
     Frame::parse(&xid).expect("an XID")
@@ -1739,21 +1441,12 @@ fn read_by_the_far_end(pieces: &[(Pid, Bytes)]) -> Bytes {
 fn a_write_held_across_a_reset_goes_out_uncompressed_on_a_new_link_that_agreed_no_compression() {
     let data = Bytes::from(vec![b'a'; 300]);
     let (lt, sent) = held_across_a_reset(
-        protocol::ax25::state::Configured {
-            compression: true,
-            ..Default::default()
-        },
+        protocol::ax25::state::Configured { compression: true, ..Default::default() },
         &[0x10, 0x00],
         &data,
     );
     assert!(!lt.ctx.compression());
-    assert_eq!(
-        sent,
-        vec![
-            (Pid::NoLayer3, data.slice(..256)),
-            (Pid::NoLayer3, data.slice(256..)),
-        ]
-    );
+    assert_eq!(sent, vec![(Pid::NoLayer3, data.slice(..256)), (Pid::NoLayer3, data.slice(256..)),]);
     assert_eq!(read_by_the_far_end(&sent), data);
 }
 
@@ -1769,13 +1462,7 @@ fn a_write_held_across_a_reset_is_cut_at_the_new_links_n1() {
         &data,
     );
     assert_eq!(lt.ctx.max_info_len(), 512);
-    assert_eq!(
-        sent,
-        vec![
-            (Pid::NoLayer3, data.slice(..512)),
-            (Pid::NoLayer3, data.slice(512..)),
-        ]
-    );
+    assert_eq!(sent, vec![(Pid::NoLayer3, data.slice(..512)), (Pid::NoLayer3, data.slice(512..)),]);
     assert_eq!(read_by_the_far_end(&sent), data);
 }
 
@@ -1799,9 +1486,7 @@ fn the_rest_of_a_write_the_old_link_took_the_start_of_is_gone_with_it() {
     assert_eq!(i_frames(&port_rx, Modulus::Mod8), vec![]);
     assert_eq!(lt.held_for_transmit(), 0);
 
-    session
-        .send(Pid::NoLayer3, Bytes::from_static(b"after"))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"after")).unwrap();
     lt.process_requests();
     assert_eq!(
         i_frames(&port_rx, Modulus::Mod8),
@@ -1816,10 +1501,7 @@ fn a_netrom_write_on_a_compressing_link_goes_out_uncompressed_under_its_pid() {
     lt.process_requests();
     assert_eq!(
         i_frames(&port_rx, Modulus::Mod8),
-        vec![
-            (Pid::NetRom, data.slice(..256)),
-            (Pid::NetRom, data.slice(256..)),
-        ]
+        vec![(Pid::NetRom, data.slice(..256)), (Pid::NetRom, data.slice(256..)),]
     );
 }
 
@@ -1829,10 +1511,7 @@ fn a_compressed_batch_carrying_netrom_reaches_the_netrom_tap() {
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
     peer.lt.taps.netrom = Some(netrom_tx);
     let data = counted_lines(600);
-    assert_eq!(
-        peer.sends(&compressed_batch_under(Pid::NetRom, &data)),
-        vec![]
-    );
+    assert_eq!(peer.sends(&compressed_batch_under(Pid::NetRom, &data)), vec![]);
     assert_eq!(netrom_rx.try_recv().expect("tapped").data, data);
 }
 
@@ -1850,20 +1529,11 @@ fn segments_of(byte: u8) -> (Bytes, Vec<(Pid, Bytes)>) {
 fn a_continuation_without_its_first_segment_is_lost_and_the_link_stays_up() {
     let mut peer = Peer::connected(false);
     let (data, pieces) = segments_of(b'z');
-    assert_eq!(
-        peer.sends(&pieces[1..]),
-        vec![Received::Lost(session::Loss::Reassembly)]
-    );
+    assert_eq!(peer.sends(&pieces[1..]), vec![Received::Lost(session::Loss::Reassembly)]);
     assert_eq!(controls(&peer.port_rx), vec![]);
     assert!(matches!(peer.lt.link, Link::Connected(_)));
 
-    assert_eq!(
-        peer.sends(&pieces),
-        vec![Received::Data {
-            pid: Pid::NoLayer3,
-            data
-        }]
-    );
+    assert_eq!(peer.sends(&pieces), vec![Received::Data { pid: Pid::NoLayer3, data }]);
 }
 
 #[test]
@@ -1876,10 +1546,7 @@ fn a_first_segment_while_reassembling_is_read_after_the_lost_unit() {
         peer.sends(&pieces),
         vec![
             Received::Lost(session::Loss::Reassembly),
-            Received::Data {
-                pid: Pid::NoLayer3,
-                data
-            },
+            Received::Data { pid: Pid::NoLayer3, data },
         ]
     );
     assert!(matches!(peer.lt.link, Link::Connected(_)));
@@ -1897,13 +1564,7 @@ fn an_i_frame_with_no_pid_is_dropped_and_the_unit_being_reassembled_completes() 
     assert!(peer.lt.process_one());
     assert_eq!(peer.session.try_recv(), None);
     assert_eq!(controls(&peer.port_rx), vec![]);
-    assert_eq!(
-        peer.sends(&pieces[1..]),
-        vec![Received::Data {
-            pid: Pid::NoLayer3,
-            data
-        }]
-    );
+    assert_eq!(peer.sends(&pieces[1..]), vec![Received::Data { pid: Pid::NoLayer3, data }]);
 }
 
 /// An I-frame from N7LEM with `pid` and `info` as sequence `ns`.
@@ -1940,11 +1601,7 @@ fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
     let tapped = netrom_rx.try_recv().expect("tapped");
     assert_eq!(
         (tapped.key, tapped.port, &tapped.data[..]),
-        (
-            (test_id("N7LEM"), test_id("NJ7P")),
-            port::Id::num(1),
-            &b"nodes"[..]
-        )
+        ((test_id("N7LEM"), test_id("NJ7P")), port::Id::num(1), &b"nodes"[..])
     );
     assert!(
         tapped.session.is_some(),
@@ -1983,11 +1640,7 @@ fn a_full_tap_holds_rose_frames_in_the_window_and_the_peer_is_told_rnr() {
     // refused.
     for n in 0..=(WINDOW + 1) as u8 {
         let info = format!("rose {n}");
-        deliver(
-            &mut lt,
-            &frame_tx,
-            &i_frame_with(n, Pid::X25Plp, info.as_bytes()),
-        );
+        deliver(&mut lt, &frame_tx, &i_frame_with(n, Pid::X25Plp, info.as_bytes()));
     }
     let refused = (WINDOW + 1) as u8;
     lt.fire_expired_timers_at(Instant::now() + Duration::from_secs(1));
@@ -2000,9 +1653,7 @@ fn a_full_tap_holds_rose_frames_in_the_window_and_the_peer_is_told_rnr() {
     // order, none lost.
     for n in 1..=WINDOW as u8 {
         lt.drain_to_session();
-        let next = rose_rx
-            .try_recv()
-            .expect("the next goes once the tap has room");
+        let next = rose_rx.try_recv().expect("the next goes once the tap has room");
         assert_eq!(next.data, Bytes::from(format!("rose {n}")));
         assert!(rose_rx.try_recv().is_err());
     }
@@ -2027,9 +1678,7 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
 
     // The router writes down the link under PID 0xCF, and text is
     // still nobody's: no session was offered for it.
-    router
-        .send(Pid::NetRom, Bytes::from_static(b"reply"))
-        .unwrap();
+    router.send(Pid::NetRom, Bytes::from_static(b"reply")).unwrap();
     lt.process_requests();
     let _ = controls(&port_rx);
     let sent = i_frames_of(&port_rx);
@@ -2042,22 +1691,17 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
         paclen: None,
     });
     lt.offer_held();
-    assert_eq!(
-        i_frames_of(&port_rx),
-        vec![(Pid::NetRom, Bytes::from_static(b"reply"))]
-    );
+    assert_eq!(i_frames_of(&port_rx), vec![(Pid::NetRom, Bytes::from_static(b"reply"))]);
 
     // The router lets go: with no session, the link comes down,
     // and the router's end hears it.
     drop(router);
     lt.drain_to_session();
-    assert!(controls(&port_rx).iter().any(|c| matches!(
-        c,
-        ControlField::U {
-            kind: UnnumberedKind::Disc,
-            ..
-        }
-    )));
+    assert!(
+        controls(&port_rx)
+            .iter()
+            .any(|c| matches!(c, ControlField::U { kind: UnnumberedKind::Disc, .. }))
+    );
 }
 
 fn i_frames_of(port_rx: &crossbeam_channel::Receiver<Bytes>) -> Vec<(Pid, Bytes)> {
@@ -2075,20 +1719,14 @@ fn a_session_served_on_a_running_link_is_told_it_is_up_and_a_second_is_told_busy
     assert_eq!(first_session.try_recv(), Some(Received::Connected));
     let (second, mut second_session) = session::attach();
     lt.serve(switch::Served::Session(second));
-    assert_eq!(
-        second_session.try_recv(),
-        Some(Received::Closed(session::Closed::AlreadyLinked))
-    );
+    assert_eq!(second_session.try_recv(), Some(Received::Closed(session::Closed::AlreadyLinked)));
     // The router's end is its own slot.
     let (router, mut router_session) = session::attach();
     lt.serve(switch::Served::Router(router));
     assert_eq!(router_session.try_recv(), Some(Received::Connected));
     let (again, mut again_session) = session::attach();
     lt.serve(switch::Served::Router(again));
-    assert_eq!(
-        again_session.try_recv(),
-        Some(Received::Closed(session::Closed::AlreadyLinked))
-    );
+    assert_eq!(again_session.try_recv(), Some(Received::Closed(session::Closed::AlreadyLinked)));
     assert_eq!(first_session.try_recv(), None, "the first is still served");
 }
 
@@ -2110,10 +1748,7 @@ fn refuses_a_session_beside(owner: fn(session::Attachment) -> switch::Served) {
 
     let (session, mut refused) = session::attach();
     lt.serve(switch::Served::Session(session));
-    assert_eq!(
-        refused.try_recv(),
-        Some(Received::Closed(session::Closed::InternodeLink))
-    );
+    assert_eq!(refused.try_recv(), Some(Received::Closed(session::Closed::InternodeLink)));
     assert_eq!(port_rx.try_recv().ok(), None, "nothing goes out");
 }
 
@@ -2132,13 +1767,11 @@ fn text_nobody_serves_on_a_link_the_router_uses_is_dropped_and_the_link_stays() 
     deliver(&mut lt, &frame_tx, &i_frame(1, b"hello?"));
     deliver(&mut lt, &frame_tx, &i_frame_with(2, Pid::NetRom, b"more"));
     assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"more");
-    assert!(!controls(&port_rx).iter().any(|c| matches!(
-        c,
-        ControlField::U {
-            kind: UnnumberedKind::Disc,
-            ..
-        }
-    )));
+    assert!(
+        !controls(&port_rx)
+            .iter()
+            .any(|c| matches!(c, ControlField::U { kind: UnnumberedKind::Disc, .. }))
+    );
     assert!(matches!(lt.link, Link::Connected(_)));
 }
 
@@ -2154,10 +1787,7 @@ fn a_link_placed_for_netrom_tells_the_router_it_is_up_and_that_it_is_gone() {
     assert_eq!(session.try_recv(), Some(Received::Connected));
     // The far end takes it down; the router hears that too.
     deliver(&mut lt, &frame_tx, &disc_frame());
-    assert_eq!(
-        session.try_recv(),
-        Some(Received::Closed(session::Closed::Normal))
-    );
+    assert_eq!(session.try_recv(), Some(Received::Closed(session::Closed::Normal)));
 }
 
 #[test]
@@ -2176,10 +1806,7 @@ fn a_link_a_peer_opened_offers_the_connection_when_it_comes_up() {
     deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
     let call = calls.try_take().expect("the link offers the connection");
-    let crate::listener::Incoming::Link {
-        key, mut session, ..
-    } = call
-    else {
+    let crate::listener::Incoming::Link { key, mut session, .. } = call else {
         panic!("a link, not a circuit");
     };
     assert_eq!(key, (test_id("N7LEM"), test_id("NJ7P")));
@@ -2191,10 +1818,7 @@ fn a_link_a_peer_opened_offers_the_connection_when_it_comes_up() {
     deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
     assert_eq!(
         session.try_recv(),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data: Bytes::from_static(b"hello")
-        })
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"hello") })
     );
     assert!(calls.try_take().is_none(), "offered once");
 }
@@ -2239,9 +1863,7 @@ fn text_nobody_will_take_a_session_for_ends_the_link() {
 fn a_peer_that_never_answers_ends_the_link_as_a_timeout() {
     let (mut lt, _frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(Received::Connected));
-    session
-        .send(Pid::NoLayer3, Bytes::from_static(b"x"))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"x");
 
@@ -2258,18 +1880,12 @@ fn a_peer_that_never_answers_ends_the_link_as_a_timeout() {
         let now = lt.deadline().expect("T1 runs") + Duration::from_millis(1);
         lt.fire_expired_timers_at(now);
         assert_eq!(controls(&port_rx), vec![poll], "poll {retry}");
-        assert_eq!(
-            session.try_recv(),
-            None,
-            "still trying after {retry} expiries"
-        );
+        assert_eq!(session.try_recv(), None, "still trying after {retry} expiries");
     }
     let now = lt.deadline().expect("T1 runs") + Duration::from_millis(1);
     lt.fire_expired_timers_at(now);
-    let dm = ControlField::U {
-        kind: UnnumberedKind::Dm,
-        poll_final: PollFinal::Final(Final::NotFinal),
-    };
+    let dm =
+        ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Final(Final::NotFinal) };
     assert_eq!(controls(&port_rx), vec![dm], "the give-up's DM");
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Timeout)));
     assert!(lt.timing.timers.is_empty(), "and no timer is left running");
@@ -2278,20 +1894,14 @@ fn a_peer_that_never_answers_ends_the_link_as_a_timeout() {
 #[test]
 fn a_link_still_being_set_up_is_not_finished() {
     let (mut lt, _frame_tx, _port_rx, _session) = test_link_thread_with_session();
-    assert!(
-        !lt.finished(),
-        "a link that has not been given its chance to connect must not exit"
-    );
+    assert!(!lt.finished(), "a link that has not been given its chance to connect must not exit");
     lt.call();
     assert!(!lt.finished(), "nor one that is calling out");
 }
 
 #[test]
 fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
-    let params = LinkParams {
-        version: Version::V20,
-        ..test_link_params()
-    };
+    let params = LinkParams { version: Version::V20, ..test_link_params() };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, mut session) = session::attach();
     lt.attach(attachment);
@@ -2305,12 +1915,7 @@ fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::command_u(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            UnnumberedKind::Sabme,
-            Poll::Poll,
-        ),
+        &Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Sabme, Poll::Poll),
     );
     let reply = sent(&port_rx, "a DM refusing the SABME");
     assert_eq!(
@@ -2320,14 +1925,8 @@ fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
             poll_final: urf_protocol::ax25::PollFinal::Final(urf_protocol::ax25::Final::Final),
         }
     );
-    assert_eq!(
-        session.try_recv(),
-        Some(Received::Closed(Closed::LinkFailure))
-    );
-    assert!(
-        lt.finished(),
-        "the link is down and the session has been told"
-    );
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::LinkFailure)));
+    assert!(lt.finished(), "the link is down and the session has been told");
 }
 
 #[test]
@@ -2339,10 +1938,7 @@ fn a_peer_starting_the_link_over_tells_the_session_it_was_reset() {
     deliver(&mut lt, &frame_tx, &i_frame(0, b"before"));
     assert_eq!(
         session.try_recv(),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data: Bytes::from_static(b"before"),
-        })
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"before") })
     );
 
     // The peer's SABM on a link that is up starts it over (AX.25
@@ -2359,10 +1955,7 @@ fn a_peer_starting_the_link_over_tells_the_session_it_was_reset() {
     deliver(&mut lt, &frame_tx, &i_frame(0, b"again"));
     assert_eq!(
         session.try_recv(),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data: Bytes::from_static(b"again"),
-        })
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"again") })
     );
 }
 
@@ -2394,32 +1987,19 @@ fn a_reset_waits_behind_what_the_session_has_not_read() {
     for n in 0..7u8 {
         assert_eq!(
             session.try_recv(),
-            Some(Received::Data {
-                pid: Pid::NoLayer3,
-                data: Bytes::copy_from_slice(&[b'0' + n]),
-            })
+            Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::copy_from_slice(&[b'0' + n]) })
         );
     }
-    assert_eq!(
-        session.try_recv(),
-        None,
-        "the last frame and the Reset wait for room"
-    );
+    assert_eq!(session.try_recv(), None, "the last frame and the Reset wait for room");
     deliver(&mut lt, &frame_tx, &i_frame(0, b"new"));
     assert_eq!(
         session.try_recv(),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data: Bytes::from_static(b"7"),
-        })
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"7") })
     );
     assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
     assert_eq!(
         session.try_recv(),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data: Bytes::from_static(b"new"),
-        })
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"new") })
     );
 }
 
@@ -2437,9 +2017,7 @@ fn a_link_that_times_out_with_a_reset_waiting_tells_the_session_of_both() {
 
     // What the session writes goes out, and nobody answers it: the
     // link times out while the Reset still waits (ukza-831.101).
-    session
-        .send(Pid::NoLayer3, Bytes::from_static(b"x"))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"x");
     let from = Instant::now();
@@ -2459,10 +2037,7 @@ fn a_link_that_times_out_with_a_reset_waiting_tells_the_session_of_both() {
 fn a_session_given_a_link_that_is_still_calling_waits_for_it_to_come_up() {
     // v2.0, so the peer's UA is the whole answer: a v2.2 link
     // defers its confirmation until XID settles.
-    let params = LinkParams {
-        version: Version::V20,
-        ..test_link_params()
-    };
+    let params = LinkParams { version: Version::V20, ..test_link_params() };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     lt.call();
     port_rx.try_recv().expect("SABM for the call");
@@ -2478,12 +2053,7 @@ fn a_session_given_a_link_that_is_still_calling_waits_for_it_to_come_up() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::response_u(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            UnnumberedKind::Ua,
-            Final::Final,
-        ),
+        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Ua, Final::Final),
     );
     assert_eq!(session.try_recv(), Some(Received::Connected));
 }
@@ -2495,50 +2065,29 @@ fn a_call_through_a_digipeater_is_addressed_through_it() {
     // The call is placed as the link is made, and its SABM goes out
     // addressed through the digipeaters, in the order it visits them,
     // none of them repeated yet.
-    let link_params = LinkParams {
-        version: Version::V20,
-        ..test_link_params()
-    };
+    let link_params = LinkParams { version: Version::V20, ..test_link_params() };
     let origin = switch::Origin::Outbound {
         route: switch::Route::through(std::vec![test_id("VK3XX"), test_id("VK2DOT")]),
     };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
-        born(
-            key,
-            link_params,
-            origin,
-            switch::Served::Session(attachment),
-        ),
+        born(key, link_params, origin, switch::Served::Session(attachment)),
         Instant::now(),
     );
     let sabm = sent(&port_rx, "the SABM");
-    assert_eq!(
-        sabm.digipeaters(),
-        std::vec![test_id("VK3XX"), test_id("VK2DOT")]
-    );
+    assert_eq!(sabm.digipeaters(), std::vec![test_id("VK3XX"), test_id("VK2DOT")]);
 
     // The answer comes back the way it went, and what we send on
     // the link takes the same road.
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::response_u(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            UnnumberedKind::Ua,
-            Final::Final,
-        ),
+        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Ua, Final::Final),
     );
     assert_eq!(session.try_recv(), Some(Received::Connected));
-    session
-        .send(Pid::NoLayer3, Bytes::from_static(b"through the digi"))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"through the digi")).unwrap();
     lt.process_requests();
     let i = sent(&port_rx, "the I frame");
-    assert_eq!(
-        i.digipeaters(),
-        std::vec![test_id("VK3XX"), test_id("VK2DOT")]
-    );
+    assert_eq!(i.digipeaters(), std::vec![test_id("VK3XX"), test_id("VK2DOT")]);
 }
 
 #[test]
@@ -2549,12 +2098,7 @@ fn a_link_that_goes_down_tells_its_session() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::command_u(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            UnnumberedKind::Disc,
-            Poll::Poll,
-        ),
+        &Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Disc, Poll::Poll),
     );
 
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
@@ -2564,12 +2108,8 @@ fn a_link_that_goes_down_tells_its_session() {
 /// Connected is in the session's channel and the peer's frames fill
 /// the rest; the last one, `7`, was acknowledged and stayed in the
 /// receive window, and then the peer sent DISC.
-fn hung_up_on_while_stalled() -> (
-    LinkThread,
-    FrameTx,
-    crossbeam_channel::Receiver<Bytes>,
-    session::Session,
-) {
+fn hung_up_on_while_stalled()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session) {
     let (mut lt, frame_tx, port_rx, session) = connected_with_session();
     for ns in 0..8u8 {
         deliver(&mut lt, &frame_tx, &i_frame(ns, &[b'0' + ns]));
@@ -2580,10 +2120,7 @@ fn hung_up_on_while_stalled() -> (
 
 /// The UA a link answers the peer's DISC or SABM with.
 fn ua() -> ControlField {
-    ControlField::U {
-        kind: UnnumberedKind::Ua,
-        poll_final: PollFinal::Final(Final::Final),
-    }
+    ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) }
 }
 
 /// Connected and the seven frames the stalled session's channel took.
@@ -2592,10 +2129,7 @@ fn read_what_the_channel_took(session: &mut session::Session) {
     for n in 0..7u8 {
         assert_eq!(
             session.try_recv(),
-            Some(Received::Data {
-                pid: Pid::NoLayer3,
-                data: Bytes::copy_from_slice(&[b'0' + n]),
-            })
+            Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::copy_from_slice(&[b'0' + n]) })
         );
     }
 }
@@ -2617,10 +2151,7 @@ fn a_peer_that_hangs_up_on_a_stalled_session_is_closed_after_what_it_sent() {
     assert!(!lt.step(Woke::Timeout, Instant::now()));
     assert_eq!(
         session.try_recv(),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data: Bytes::from_static(b"7"),
-        })
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"7") })
     );
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
     assert_eq!(session.try_recv(), None);
@@ -2656,10 +2187,7 @@ fn a_peer_that_calls_again_while_the_close_waits_starts_the_link_over() {
     assert!(lt.step(Woke::Timeout, Instant::now()));
     assert_eq!(
         session.try_recv(),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data: Bytes::from_static(b"7"),
-        })
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"7") })
     );
     assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
     assert_eq!(session.try_recv(), None);
@@ -2672,9 +2200,7 @@ fn a_peer_that_hangs_up_on_a_session_that_has_hung_up_closes_it_at_once() {
     for ns in 0..8u8 {
         deliver(&mut lt, &frame_tx, &i_frame(ns, &[b'0' + ns]));
     }
-    session
-        .send(Pid::NoLayer3, Bytes::from_static(b"x"))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
     session.disconnect().unwrap();
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"x", "and the goodbye waits for it");
@@ -2696,17 +2222,11 @@ fn data_the_link_cannot_take_yet_is_held_rather_than_dropped() {
     // holds one, the one the window refused; the rest stay with
     // the session, where the writer feels it.
     for n in 0..6u8 {
-        session
-            .send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'0' + n]))
-            .unwrap();
+        session.send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'0' + n])).unwrap();
     }
     lt.process_requests();
 
-    assert_eq!(
-        i_frame_info(&port_rx),
-        b"0123",
-        "only a window's worth may go out at once"
-    );
+    assert_eq!(i_frame_info(&port_rx), b"0123", "only a window's worth may go out at once");
     assert_eq!(
         lt.held_for_transmit(),
         1,
@@ -2718,9 +2238,7 @@ fn data_the_link_cannot_take_yet_is_held_rather_than_dropped() {
 fn a_peer_ack_lets_the_held_frame_out() {
     let (mut lt, frame_tx, port_rx, session) = connected_with_session();
     for n in 0..6u8 {
-        session
-            .send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'0' + n]))
-            .unwrap();
+        session.send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'0' + n])).unwrap();
     }
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"0123");
@@ -2771,9 +2289,7 @@ fn a_writer_that_outruns_the_link_is_made_to_wait() {
     // under the frames still on their way to the window.
     let writer = std::thread::spawn(move || {
         for n in 0..14u8 {
-            session
-                .send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'a' + n]))
-                .unwrap();
+            session.send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'a' + n])).unwrap();
             counter.fetch_add(1, Ordering::SeqCst);
         }
         session
@@ -2785,11 +2301,7 @@ fn a_writer_that_outruns_the_link_is_made_to_wait() {
     settle(&mut lt, &sent, 13);
     std::thread::sleep(Duration::from_millis(200));
     lt.process_requests();
-    assert_eq!(
-        sent.load(Ordering::SeqCst),
-        13,
-        "the writer must be waiting"
-    );
+    assert_eq!(sent.load(Ordering::SeqCst), 13, "the writer must be waiting");
     assert_eq!(lt.held_for_transmit(), 1);
     assert_eq!(i_frame_info(&port_rx), b"abcd");
 
@@ -2830,24 +2342,14 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
         route: switch::Route::along(via.iter().rev().copied().collect(), vec![]),
     };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
-        born(
-            (test_id("W1AW"), test_id("VE7APU")),
-            link_params,
-            origin,
-            switch::Served::Nobody,
-        ),
+        born((test_id("W1AW"), test_id("VE7APU")), link_params, origin, switch::Served::Nobody),
         Instant::now(),
     );
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::command_u(
-            test_id("VE7APU"),
-            test_id("W1AW"),
-            UnnumberedKind::Sabm,
-            Poll::Poll,
-        )
-        .with_digipeaters(&via),
+        &Frame::command_u(test_id("VE7APU"), test_id("W1AW"), UnnumberedKind::Sabm, Poll::Poll)
+            .with_digipeaters(&via),
     );
 
     let mut ua = Frame::response_u(
@@ -2857,10 +2359,7 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
         urf_protocol::ax25::Final::Final,
     );
     ua.along(&[(test_id("201478"), true), (test_id("NJ7P"), true)]);
-    assert_eq!(
-        Frame::parse(&port_rx.try_recv().expect("the UA")).unwrap(),
-        ua
-    );
+    assert_eq!(Frame::parse(&port_rx.try_recv().expect("the UA")).unwrap(), ua);
 }
 
 /// A call refused on a port with a frame lifetime, and the next call
@@ -2872,38 +2371,18 @@ fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
     let (attachment, mut session) = session::attach();
     let lifetime = Duration::from_millis(450);
     let start = Instant::now();
-    let link_params = LinkParams {
-        version: Version::V20,
-        frame_lifetime: Some(lifetime),
-        ..test_link_params()
-    };
-    let origin = switch::Origin::Outbound {
-        route: switch::Route::through(std::vec![]),
-    };
-    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
-        born(
-            key,
-            link_params,
-            origin,
-            switch::Served::Session(attachment),
-        ),
-        start,
-    );
+    let link_params =
+        LinkParams { version: Version::V20, frame_lifetime: Some(lifetime), ..test_link_params() };
+    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) =
+        link_thread_of(born(key, link_params, origin, switch::Served::Session(attachment)), start);
     port_rx.try_recv().expect("the first SABM");
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::response_u(
-            test_id("NJ7P"),
-            test_id("N7LEM"),
-            UnnumberedKind::Dm,
-            Final::Final,
-        ),
+        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Dm, Final::Final),
     );
-    assert_eq!(
-        session.try_recv(),
-        Some(Received::Closed(session::Closed::Normal))
-    );
+    assert_eq!(session.try_recv(), Some(Received::Closed(session::Closed::Normal)));
     assert!(!lt.finished(), "the link waits out the lifetime");
     let refused_at = lt.timing.now;
 
@@ -2916,13 +2395,7 @@ fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
     assert_eq!(port_rx.try_recv().ok(), None, "nothing goes yet");
     lt.fire_expired_timers_at(refused_at + lifetime * 2);
     let sabm = sent(&port_rx, "the second SABM");
-    assert!(matches!(
-        sabm.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Sabm,
-            ..
-        }
-    ));
+    assert!(matches!(sabm.control(), ControlField::U { kind: UnnumberedKind::Sabm, .. }));
 }
 
 fn stepped(lt: &mut LinkThread, now: Instant) {
@@ -2936,18 +2409,12 @@ fn a_session_is_told_what_it_wrote_that_is_unsent_and_unacknowledged_and_the_tri
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     assert_eq!(session.try_recv(), Some(Received::Connected));
     let outstanding = session.outstanding();
-    let counted = |unsent, unacked, tries| session::Outstanding {
-        unsent,
-        unacked,
-        tries,
-    };
+    let counted = |unsent, unacked, tries| session::Outstanding { unsent, unacked, tries };
     let now = Instant::now();
 
     frame_tx.send(&peer_says(SupervisoryKind::Rnr, 0)).unwrap();
     stepped(&mut lt, now);
-    session
-        .send(Pid::NoLayer3, Bytes::from_static(b"x"))
-        .unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
     stepped(&mut lt, now);
     assert_eq!(*outstanding.borrow(), counted(1, 0, 0));
 

@@ -42,10 +42,7 @@ fn published_v06_s_ui_and_i_frames_reconstruct_complete_ax25_packets() {
     for (wire, expected) in [
         (S_FRAME, "968264888aaee4969668908a946f81"),
         (UI_FRAME, "86a24040404060969668908a94ff03f0"),
-        (
-            I_FRAME,
-            "968264888aaee4969668908a9465b8cf303132333435363738",
-        ),
+        (I_FRAME, "968264888aaee4969668908a9465b8cf303132333435363738"),
     ] {
         let (frames, errors) = receive(&bytes(wire));
         assert_eq!(errors, 0, "{wire}");
@@ -63,10 +60,7 @@ fn each_header_symbol_is_corrected_before_descrambling() {
         let (frames, errors) = receive(&wire);
         assert_eq!(errors, 0, "symbol {index}");
         assert_eq!(frames.len(), 1, "symbol {index}");
-        assert_eq!(
-            frames[0].data.as_ref(),
-            bytes("86a24040404060969668908a94ff03f0")
-        );
+        assert_eq!(frames[0].data.as_ref(), bytes("86a24040404060969668908a94ff03f0"));
         assert_eq!(frames[0].rs_corrections, 1);
     }
 }
@@ -75,10 +69,7 @@ fn each_header_symbol_is_corrected_before_descrambling() {
 fn transparent_transmit_header_matches_independent_polynomial_division() {
     let packet = bytes("86a24040404060969668908a94ff0320");
     let encoded = il2p_encode(&packet, TrailingCrc::Absent).unwrap();
-    assert_eq!(
-        &encoded[..18],
-        bytes("f15e480f70b36f43984826747de0ff8771f6")
-    );
+    assert_eq!(&encoded[..18], bytes("f15e480f70b36f43984826747de0ff8771f6"));
     let (frames, errors) = receive(&encoded);
     assert_eq!(errors, 0);
     assert_eq!(frames.len(), 1);
@@ -88,19 +79,14 @@ fn transparent_transmit_header_matches_independent_polynomial_division() {
 
 #[test]
 fn invalid_transparent_headers_reject_and_resume_sync_hunting() {
-    for invalid in [
-        "f15e480f70b36f439848aebc97381dd3ca89",
-        "f15e480e6122baf25ce0ff87b859b7a16b5d",
-    ] {
+    for invalid in ["f15e480f70b36f439848aebc97381dd3ca89", "f15e480e6122baf25ce0ff87b859b7a16b5d"]
+    {
         let mut wire = bytes(invalid);
         wire.extend(bytes(UI_FRAME));
         let (frames, errors) = receive(&wire);
         assert_eq!(errors, 1, "{invalid}");
         assert_eq!(frames.len(), 1, "{invalid}");
-        assert_eq!(
-            frames[0].data.as_ref(),
-            bytes("86a24040404060969668908a94ff03f0")
-        );
+        assert_eq!(frames[0].data.as_ref(), bytes("86a24040404060969668908a94ff03f0"));
     }
 }
 
@@ -113,11 +99,9 @@ const I_FRAME_CRC: &str = "f15e4826136d028cfefbe8aa942d6a3443353c699f0c755a38a17
 
 #[test]
 fn published_v06_examples_decode_with_their_trailing_crc() {
-    for (wire, expected) in [
-        (S_FRAME_CRC, S_PACKET),
-        (UI_FRAME_CRC, UI_PACKET),
-        (I_FRAME_CRC, I_PACKET),
-    ] {
+    for (wire, expected) in
+        [(S_FRAME_CRC, S_PACKET), (UI_FRAME_CRC, UI_PACKET), (I_FRAME_CRC, I_PACKET)]
+    {
         let (frames, errors) = receive_with(&bytes(wire), TrailingCrc::Present);
         assert_eq!(errors, 0, "{wire}");
         assert_eq!(frames.len(), 1, "{wire}");
@@ -128,11 +112,9 @@ fn published_v06_examples_decode_with_their_trailing_crc() {
 
 #[test]
 fn published_v06_examples_encode_byte_for_byte() {
-    for (packet, wire) in [
-        (S_PACKET, S_FRAME_CRC),
-        (UI_PACKET, UI_FRAME_CRC),
-        (I_PACKET, I_FRAME_CRC),
-    ] {
+    for (packet, wire) in
+        [(S_PACKET, S_FRAME_CRC), (UI_PACKET, UI_FRAME_CRC), (I_PACKET, I_FRAME_CRC)]
+    {
         assert_eq!(
             il2p_encode(&bytes(packet), TrailingCrc::Present).unwrap(),
             bytes(wire),
@@ -160,10 +142,7 @@ fn trailing_crc_decides_only_packets_that_needed_correction() {
         (vec![crc_word_error], true),
         (vec![payload_error, crc_bit_error], true),
         (vec![payload_error, crc_pair_error], true),
-        (
-            vec![payload_error, crc_pair_error, crc_second_pair_error],
-            false,
-        ),
+        (vec![payload_error, crc_pair_error, crc_second_pair_error], false),
         (vec![payload_error, crc_word_error], false),
     ] {
         let (frames, errors) = receive_with(&corrupt(I_FRAME_CRC, &edits), TrailingCrc::Present);
@@ -195,11 +174,9 @@ const LAYER_3_20_TYPE_0: &str = "f15e480f70b36f43984826747d68376dbb96904ea948a4b
 
 #[test]
 fn reference_type_1_headers_decode_to_their_packets() {
-    for (wire, packet) in [
-        (SIXBIT_TYPE_1, SIXBIT_PACKET),
-        (L3_TYPE_1, L3_PACKET),
-        (DAMA_TYPE_1, DAMA_PACKET),
-    ] {
+    for (wire, packet) in
+        [(SIXBIT_TYPE_1, SIXBIT_PACKET), (L3_TYPE_1, L3_PACKET), (DAMA_TYPE_1, DAMA_PACKET)]
+    {
         let (frames, errors) = receive_with(&bytes(wire), TrailingCrc::Present);
         let received: Vec<_> = frames.iter().map(|frame| frame.data.to_vec()).collect();
         assert_eq!((received, errors), (vec![bytes(packet)], 0), "{wire}");
@@ -263,11 +240,7 @@ fn a_packet_cut_short_does_not_swallow_the_packet_after_it() {
 }
 
 fn packets(wire: &[u8], crc: TrailingCrc) -> Vec<Vec<u8>> {
-    receive_with(wire, crc)
-        .0
-        .iter()
-        .map(|frame| frame.data.to_vec())
-        .collect()
+    receive_with(wire, crc).0.iter().map(|frame| frame.data.to_vec()).collect()
 }
 
 #[test]
@@ -363,10 +336,7 @@ fn a_crc_damaged_at_its_least_reliable_bits_confirms_a_corrected_packet() {
 #[test]
 fn a_crc_damaged_where_other_bits_are_least_reliable_refuses_a_corrected_packet() {
     let (wire, _) = crc_damaged_in_two_codewords();
-    assert_eq!(
-        weighed_packets(&wire, &[345, 348, 361, 362]),
-        Vec::<Vec<u8>>::new()
-    );
+    assert_eq!(weighed_packets(&wire, &[345, 348, 361, 362]), Vec::<Vec<u8>>::new());
     assert_eq!(packets(&wire, TrailingCrc::Present), Vec::<Vec<u8>>::new());
 }
 
@@ -376,11 +346,7 @@ fn without_the_trailing_crc_a_header_only_packet_is_corrected_through_a_damaged_
     let damaged_sync = (2, 0x4c);
     let damaged_header = (5, 0x00);
     let s_packet = bytes("968264888aaee4969668908a946f81");
-    for edits in [
-        vec![damaged_sync],
-        vec![damaged_header],
-        vec![damaged_sync, damaged_header],
-    ] {
+    for edits in [vec![damaged_sync], vec![damaged_header], vec![damaged_sync, damaged_header]] {
         assert_eq!(
             packets(&corrupt(S_FRAME, &edits), TrailingCrc::Absent),
             vec![s_packet.clone()],
@@ -391,10 +357,9 @@ fn without_the_trailing_crc_a_header_only_packet_is_corrected_through_a_damaged_
 
 #[test]
 fn an_inverted_packet_decodes_as_sent() {
-    for (wire, crc, packet) in [
-        (UI_FRAME, TrailingCrc::Absent, UI_PACKET),
-        (I_FRAME_CRC, TrailingCrc::Present, I_PACKET),
-    ] {
+    for (wire, crc, packet) in
+        [(UI_FRAME, TrailingCrc::Absent, UI_PACKET), (I_FRAME_CRC, TrailingCrc::Present, I_PACKET)]
+    {
         let inverted: Vec<u8> = bytes(wire).iter().map(|byte| !byte).collect();
         let (frames, errors) = receive_with(&inverted, crc);
         let received: Vec<_> = frames.iter().map(|frame| frame.data.to_vec()).collect();
@@ -408,10 +373,8 @@ fn with_the_trailing_crc_a_header_burst_counts_the_two_symbols_it_changed() {
     wire[7] ^= 0x01;
     wire[8] ^= 0x80;
     let (frames, errors) = receive_with(&wire, TrailingCrc::Present);
-    let received: Vec<_> = frames
-        .iter()
-        .map(|frame| (frame.data.to_vec(), frame.rs_corrections))
-        .collect();
+    let received: Vec<_> =
+        frames.iter().map(|frame| (frame.data.to_vec(), frame.rs_corrections)).collect();
     assert_eq!((received, errors), (vec![(bytes(I_PACKET), 2)], 0));
 }
 
@@ -421,16 +384,10 @@ const UNSHIFTED_PACKET: &str = "82a0a4a64040609c60868298986103f000a15b5d39b5bf90
 
 #[test]
 fn a_received_packet_decodes_without_the_trailing_crc() {
-    assert_eq!(
-        packets(&bytes(UNSHIFTED_WIRE), TrailingCrc::Absent),
-        vec![bytes(UNSHIFTED_PACKET)]
-    );
+    assert_eq!(packets(&bytes(UNSHIFTED_WIRE), TrailingCrc::Absent), vec![bytes(UNSHIFTED_PACKET)]);
 }
 
 #[test]
 fn a_header_miscorrected_to_count_one_more_byte_does_not_take_the_payload_shifted_by_a_byte() {
-    assert_eq!(
-        packets(&bytes(SHIFTED_WIRE), TrailingCrc::Absent),
-        Vec::<Vec<u8>>::new()
-    );
+    assert_eq!(packets(&bytes(SHIFTED_WIRE), TrailingCrc::Absent), Vec::<Vec<u8>>::new());
 }

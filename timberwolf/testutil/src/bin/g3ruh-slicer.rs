@@ -23,13 +23,11 @@ fn main() {
     let samples: Vec<f32> = reader
         .into_samples::<i16>()
         .enumerate()
-        .filter_map(|(i, s)| {
-            if i % channels == 0 {
-                Some(s.unwrap() as f32 / 32768.0)
-            } else {
-                None
-            }
-        })
+        .filter_map(
+            |(i, s)| {
+                if i % channels == 0 { Some(s.unwrap() as f32 / 32768.0) } else { None }
+            },
+        )
         .collect();
 
     let samples_per_bit = (sample_rate / 9600.0).round() as usize;
@@ -73,10 +71,7 @@ fn main() {
         }
 
         if frames > 0 || flags > 10 {
-            println!(
-                "  phase={phase}: bits={} flags={flags} frames={frames}",
-                raw_bits.len()
-            );
+            println!("  phase={phase}: bits={} flags={flags} frames={frames}", raw_bits.len());
         }
     }
 
@@ -111,10 +106,7 @@ fn main() {
         }
 
         if frames > 0 || flags > 10 {
-            println!(
-                "  phase={phase}: bits={} flags={flags} frames={frames}",
-                raw_bits.len()
-            );
+            println!("  phase={phase}: bits={} flags={flags} frames={frames}", raw_bits.len());
         }
     }
 }

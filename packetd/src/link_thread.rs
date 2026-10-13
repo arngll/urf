@@ -142,10 +142,7 @@ struct Written {
 
 impl Held {
     fn whole(written: Written) -> Self {
-        Self {
-            written: Some(written),
-            pieces: VecDeque::new(),
-        }
+        Self { written: Some(written), pieces: VecDeque::new() }
     }
 }
 
@@ -155,9 +152,9 @@ impl Queued {
     }
 
     fn unsent(&self) -> usize {
-        self.held.as_ref().map_or(0, |held| {
-            held.pieces.len().max(usize::from(held.written.is_some()))
-        })
+        self.held
+            .as_ref()
+            .map_or(0, |held| held.pieces.len().max(usize::from(held.written.is_some())))
     }
 
     fn took_one(&mut self) {
@@ -165,10 +162,7 @@ impl Queued {
             .held
             .take()
             .filter(|held| !held.pieces.is_empty())
-            .map(|held| Held {
-                written: None,
-                ..held
-            });
+            .map(|held| Held { written: None, ..held });
     }
 
     fn put_back(&mut self, piece: (Pid, Bytes)) {
@@ -178,11 +172,7 @@ impl Queued {
     }
 
     fn for_a_new_link(&mut self) {
-        self.held = self
-            .held
-            .take()
-            .and_then(|held| held.written)
-            .map(Held::whole);
+        self.held = self.held.take().and_then(|held| held.written).map(Held::whole);
     }
 }
 
@@ -250,11 +240,7 @@ impl LinkThread {
             },
             session: None,
             owners: [None, None],
-            queued: Queued {
-                held: None,
-                refused: None,
-                disconnect_when_sent: false,
-            },
+            queued: Queued { held: None, refused: None, disconnect_when_sent: false },
             segments: SegmentSession::new(),
             compression: CompressSession::disabled(),
             pending: Pending::default(),
@@ -393,10 +379,7 @@ pub(crate) enum Woke {
     Attach(Result<switch::Served, crossbeam_channel::RecvError>),
     Frame(Result<Addressed, crossbeam_channel::RecvError>),
     Session(Result<session::Request, crossbeam_channel::RecvError>),
-    Owner(
-        Owner,
-        Result<session::Request, crossbeam_channel::RecvError>,
-    ),
+    Owner(Owner, Result<session::Request, crossbeam_channel::RecvError>),
     Timeout,
 }
 
@@ -407,8 +390,7 @@ impl LinkThread {
     pub(crate) fn run(&mut self) {
         loop {
             let patience = self.deadline().map_or(SHUTDOWN_CHECK, |due| {
-                due.saturating_duration_since(Instant::now())
-                    .min(SHUTDOWN_CHECK)
+                due.saturating_duration_since(Instant::now()).min(SHUTDOWN_CHECK)
             });
             let woke = self.wait(patience);
             if !self.step(woke, Instant::now()) {
@@ -483,21 +465,14 @@ impl LinkThread {
     /// for: a timer, what a full session or tap could not take offered
     /// again, or the kill timer reaping an idle link.
     pub(crate) fn deadline(&self) -> Option<Instant> {
-        let retry = if self.waiting_for_room() {
-            Some(self.timing.now + ROOM_RETRY)
-        } else {
-            None
-        };
+        let retry = if self.waiting_for_room() { Some(self.timing.now + ROOM_RETRY) } else { None };
         let kill = match (self.timing.kill_timeout, self.timing.last_data) {
             (Some(kill_timeout), Some(last)) if self.reaped_when_idle() => {
                 Some(last + kill_timeout)
             }
             _ => None,
         };
-        [self.timing.timers.next_but(self.held()), retry, kill]
-            .into_iter()
-            .flatten()
-            .min()
+        [self.timing.timers.next_but(self.held()), retry, kill].into_iter().flatten().min()
     }
 
     /// Whether something waits for room its taker did not have: a
@@ -507,10 +482,7 @@ impl LinkThread {
         self.pending.tap.is_some()
             || !self.pending.text.is_empty()
             || self.pending.reset.is_some()
-            || self
-                .link
-                .connected()
-                .is_some_and(|link| link.next_rx_pid().is_some())
+            || self.link.connected().is_some_and(|link| link.next_rx_pid().is_some())
     }
 
     /// Act on what woke the link.  False when the link is finished
@@ -873,10 +845,8 @@ impl LinkThread {
     /// whoever consumes its PID.  False when the window is empty or
     /// its head must wait for room.
     fn take_one(&mut self) -> bool {
-        let Some(head) = self
-            .link
-            .connected()
-            .and_then(protocol::ax25::state::Connected::next_rx_pid)
+        let Some(head) =
+            self.link.connected().and_then(protocol::ax25::state::Connected::next_rx_pid)
         else {
             return false;
         };
@@ -1106,11 +1076,7 @@ impl LinkThread {
             return false;
         }
         let (attachment, session) = session::attach();
-        let call = crate::listener::Incoming::Link {
-            key: self.key,
-            port: self.port_id,
-            session,
-        };
+        let call = crate::listener::Incoming::Link { key: self.key, port: self.port_id, session };
         match self.switch.listeners().offer(call) {
             Ok(()) => {
                 info!(
@@ -1170,9 +1136,7 @@ impl LinkThread {
 
     /// Whether `owner`'s tap can take nothing more now.
     fn tap_is_full(&self, owner: Owner) -> bool {
-        self.taps
-            .get(owner)
-            .is_some_and(crossbeam_channel::Sender::is_full)
+        self.taps.get(owner).is_some_and(crossbeam_channel::Sender::is_full)
     }
 
     /// A slot in the session's channel, if the session has room.
@@ -1223,12 +1187,7 @@ impl LinkThread {
         } else {
             None
         };
-        let tapped = switch::Tapped {
-            key: self.key,
-            port: self.port_id,
-            data,
-            session,
-        };
+        let tapped = switch::Tapped { key: self.key, port: self.port_id, data, session };
         self.offer_tap(owner, tapped);
     }
 
@@ -1649,11 +1608,7 @@ impl LinkThread {
     /// is detected: it stays due, and is pushed back by the pause when
     /// the channel clears.
     fn held(&self) -> &'static [TimerId] {
-        if self.timing.dcd.is_some() {
-            &[TimerId::T1]
-        } else {
-            &[]
-        }
+        if self.timing.dcd.is_some() { &[TimerId::T1] } else { &[] }
     }
 
     fn fire_expired_timers(&mut self) {

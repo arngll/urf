@@ -25,21 +25,13 @@ impl EnvelopeDetector {
         // alpha = 1 - exp(-1 / (tau * sample_rate))
         let attack = 1.0 - (-1000.0 / (attack_ms * sample_rate)).exp();
         let release = 1.0 - (-1000.0 / (release_ms * sample_rate)).exp();
-        Self {
-            attack,
-            release,
-            envelope: 0.0,
-        }
+        Self { attack, release, envelope: 0.0 }
     }
 
     /// Process one sample, returning the envelope value.
     fn process(&mut self, sample: f32) -> f32 {
         let rectified = sample.abs();
-        let coeff = if rectified > self.envelope {
-            self.attack
-        } else {
-            self.release
-        };
+        let coeff = if rectified > self.envelope { self.attack } else { self.release };
         self.envelope += coeff * (rectified - self.envelope);
         self.envelope
     }
@@ -85,9 +77,7 @@ mod tests {
 
     /// Generate a sine wave.
     fn sine_wave(freq_hz: f32, sample_rate: f32, num_samples: usize) -> Vec<f32> {
-        (0..num_samples)
-            .map(|i| (2.0 * PI * freq_hz * i as f32 / sample_rate).sin())
-            .collect()
+        (0..num_samples).map(|i| (2.0 * PI * freq_hz * i as f32 / sample_rate).sin()).collect()
     }
 
     #[test]
@@ -103,10 +93,7 @@ mod tests {
             last_output = disc.decide(mark_samples[i], space_samples[i]);
         }
 
-        assert!(
-            last_output > 0.0,
-            "Expected positive output for mark, got {last_output}"
-        );
+        assert!(last_output > 0.0, "Expected positive output for mark, got {last_output}");
     }
 
     #[test]
@@ -122,10 +109,7 @@ mod tests {
             last_output = disc.decide(mark_samples[i], space_samples[i]);
         }
 
-        assert!(
-            last_output < 0.0,
-            "Expected negative output for space, got {last_output}"
-        );
+        assert!(last_output < 0.0, "Expected negative output for space, got {last_output}");
     }
 
     #[test]

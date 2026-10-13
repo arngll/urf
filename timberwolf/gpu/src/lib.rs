@@ -135,10 +135,7 @@ impl GpuCorrelator {
         assert!(samples.len() > prefix, "Need at least window_len samples");
         let num_output = (samples.len() - prefix) as u32;
 
-        let params = Params {
-            window_len: self.window_len,
-            num_samples: num_output,
-        };
+        let params = Params { window_len: self.window_len, num_samples: num_output };
 
         let params_buf = init_buffer(
             &self.device,
@@ -178,20 +175,12 @@ impl GpuCorrelator {
             ],
         });
 
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("correlator_enc"),
-            });
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("correlator_enc"),
+        });
 
         let workgroups = num_output.div_ceil(64);
-        dispatch(
-            &mut encoder,
-            "correlator_pass",
-            &self.pipeline,
-            &bind_group,
-            workgroups,
-        );
+        dispatch(&mut encoder, "correlator_pass", &self.pipeline, &bind_group, workgroups);
 
         encoder.copy_buffer_to_buffer(&output_buf, 0, &readback_buf, 0, output_size);
         self.queue.submit(Some(encoder.finish()));
@@ -202,9 +191,7 @@ impl GpuCorrelator {
         slice.map_async(wgpu::MapMode::Read, move |result| {
             tx.send(result).unwrap();
         });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("GPU poll failed");
+        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU poll failed");
         rx.recv().unwrap().unwrap();
 
         let data = slice.get_mapped_range().expect("have data");
@@ -220,20 +207,13 @@ fn bgl_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayout
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
+        ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
         count: None,
     }
 }
 
 fn buf_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding,
-        resource: buffer.as_entire_binding(),
-    }
+    wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }
 }
 
 fn dispatch(
@@ -253,12 +233,7 @@ fn dispatch(
 }
 
 fn create_f32_buffer(device: &wgpu::Device, label: &str, data: &[f32]) -> wgpu::Buffer {
-    init_buffer(
-        device,
-        label,
-        bytemuck::cast_slice(data),
-        wgpu::BufferUsages::STORAGE,
-    )
+    init_buffer(device, label, bytemuck::cast_slice(data), wgpu::BufferUsages::STORAGE)
 }
 
 fn init_buffer(
@@ -317,10 +292,10 @@ pub fn is_gpu(device_type: wgpu::DeviceType) -> bool {
 
 /// A device and its queue on the decoders' adapter, if there is one.
 fn device(label: &str) -> Option<(wgpu::Device, wgpu::Queue)> {
-    pollster::block_on(adapter()?.request_device(&wgpu::DeviceDescriptor {
-        label: Some(label),
-        ..Default::default()
-    }))
+    pollster::block_on(
+        adapter()?
+            .request_device(&wgpu::DeviceDescriptor { label: Some(label), ..Default::default() }),
+    )
     .ok()
 }
 
@@ -347,12 +322,8 @@ fn read_back<T: Pod>(
         // The receiver waits below, so it is still there to be told.
         let _ = tx.send(result);
     });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .expect("GPU poll failed");
-    rx.recv()
-        .expect("the map callback ran")
-        .expect("the readback buffer mapped");
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU poll failed");
+    rx.recv().expect("the map callback ran").expect("the readback buffer mapped");
 
     let data = slice.get_mapped_range().expect("have data");
     let values = bytemuck::cast_slice(&data).to_vec();
@@ -417,13 +388,9 @@ mod tests {
         let reference = Correlator::new(SAMPLE_RATE);
         let tones = reference.tones();
         let window = tones.mark_cos.len();
-        let gpu = GpuCorrelator::new(
-            tones.mark_cos,
-            tones.mark_sin,
-            tones.space_cos,
-            tones.space_sin,
-        )
-        .expect("a GPU adapter");
+        let gpu =
+            GpuCorrelator::new(tones.mark_cos, tones.mark_sin, tones.space_cos, tones.space_sin)
+                .expect("a GPU adapter");
         let tolerance = 2.0 * (window * window) as f32 * f32::EPSILON;
 
         for seed in 1..=16 {
@@ -431,11 +398,8 @@ mod tests {
             let samples: Vec<f32> = (0..4096).map(|_| rng.f32() * 2.0 - 1.0).collect();
 
             let mut cpu = Correlator::new(SAMPLE_RATE);
-            let expected: Vec<f32> = samples
-                .iter()
-                .map(|&s| cpu.process(s))
-                .skip(window - 1)
-                .collect();
+            let expected: Vec<f32> =
+                samples.iter().map(|&s| cpu.process(s)).skip(window - 1).collect();
             let got = gpu.process(&samples);
 
             assert_eq!(got.len(), expected.len(), "seed {seed}");
@@ -471,12 +435,7 @@ mod shaders {
         let names: Vec<_> = shaders.iter().filter_map(|path| path.file_name()).collect();
         assert_eq!(
             names,
-            [
-                "correlator.wgsl",
-                "ldpc_bp.wgsl",
-                "viterbi_k7.wgsl",
-                "viterbi_scrambler.wgsl"
-            ]
+            ["correlator.wgsl", "ldpc_bp.wgsl", "viterbi_k7.wgsl", "viterbi_scrambler.wgsl"]
         );
         for path in &shaders {
             let source = std::fs::read_to_string(path).expect("a readable shader");

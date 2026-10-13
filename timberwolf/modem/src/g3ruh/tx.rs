@@ -90,11 +90,7 @@ mod tests {
         let expected = (100.0 * SAMPLE_RATE / BAUD_RATE_9600).round() as usize;
         let diff = (samples.len() as i32 - expected as i32).unsigned_abs();
 
-        assert!(
-            diff <= 2,
-            "Expected ~{expected} samples for 100 bits, got {}",
-            samples.len()
-        );
+        assert!(diff <= 2, "Expected ~{expected} samples for 100 bits, got {}", samples.len());
     }
 
     #[test]
@@ -196,9 +192,7 @@ mod tests {
             bits.push(i % 2 == 0);
         }
 
-        let payload = [
-            true, false, true, true, false, false, true, false, true, true, true, false,
-        ];
+        let payload = [true, false, true, true, false, false, true, false, true, true, true, false];
         bits.extend_from_slice(&payload);
 
         for i in 0..60 {
@@ -210,10 +204,7 @@ mod tests {
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
-        assert!(
-            found,
-            "Payload not found at 44100 Hz.\nRecovered: {recovered:?}"
-        );
+        assert!(found, "Payload not found at 44100 Hz.\nRecovered: {recovered:?}");
     }
 
     #[test]
@@ -239,9 +230,7 @@ mod tests {
         let samples = tx.encode_bits(&bits);
         let recovered = descramble_nrzi(&demod.process(&samples));
 
-        let found = recovered
-            .windows(payload.len())
-            .any(|w| w == payload.as_slice());
+        let found = recovered.windows(payload.len()).any(|w| w == payload.as_slice());
 
         assert!(
             found,

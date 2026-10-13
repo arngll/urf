@@ -40,10 +40,7 @@ fn params() -> Params {
 }
 
 fn windowed(frames: u8) -> Params {
-    Params {
-        window: Window::new(frames).unwrap(),
-        ..params()
-    }
+    Params { window: Window::new(frames).unwrap(), ..params() }
 }
 
 const RTO: Duration = Duration::from_secs(10);
@@ -60,10 +57,7 @@ fn hdr(circuit: CircuitId, tx: u8, rx: u8, opcode: Opcode) -> TransportHeader {
 
 /// A frame from the far end, which names our circuit.
 fn info(seq: u8, nr: u8, data: &'static [u8]) -> (TransportHeader, Bytes) {
-    (
-        hdr(LOCAL, seq, nr, Opcode::Information),
-        Bytes::from_static(data),
-    )
+    (hdr(LOCAL, seq, nr, Opcode::Information), Bytes::from_static(data))
 }
 
 fn iack(nr: u8) -> TransportHeader {
@@ -78,10 +72,7 @@ fn connected(params: Params) -> Circuit {
     let (mut c, _) = connecting(params);
     let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
     let effects = c.on_frame(t0(), &ack, Bytes::from_static(&[127]));
-    assert!(matches!(
-        effects.indications[..],
-        [Indication::Connected { .. }]
-    ));
+    assert!(matches!(effects.indications[..], [Indication::Connected { .. }]));
     c
 }
 
@@ -89,14 +80,7 @@ fn sent(effects: &Effects) -> Vec<(u8, u8, Opcode, &[u8])> {
     effects
         .transmit
         .iter()
-        .map(|o| {
-            (
-                o.header.tx_seq(),
-                o.header.rx_seq(),
-                o.header.opcode(),
-                &o.info[..],
-            )
-        })
+        .map(|o| (o.header.tx_seq(), o.header.rx_seq(), o.header.opcode(), &o.info[..]))
         .collect()
 }
 
@@ -116,10 +100,7 @@ fn heard(circuits: &mut Circuits, from: &str, header: &TransportHeader, info: By
 }
 
 fn opened(circuits: &mut Circuits, node: &str) -> CircuitId {
-    circuits
-        .connect(id(node), id("NJ7P-5"), id("NJ7P"), params())
-        .expect("a free name")
-        .0
+    circuits.connect(id(node), id("NJ7P-5"), id("NJ7P"), params()).expect("a free name").0
 }
 
 // --- connecting ---
@@ -155,9 +136,7 @@ fn a_connect_ack_makes_the_circuit_at_the_smaller_window_and_stops_t1() {
     let effects = c.on_frame(t0(), &ack, Bytes::from_static(&[2]));
     assert_eq!(
         effects.indications,
-        vec![Indication::Connected {
-            window: Window::new(2).unwrap()
-        }]
+        vec![Indication::Connected { window: Window::new(2).unwrap() }]
     );
     assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
     assert_eq!(effects.transmit, vec![]);
@@ -170,17 +149,13 @@ fn a_connect_ack_makes_the_circuit_at_the_smaller_window_and_stops_t1() {
     let effects = c.on_frame(t0(), &ack, Bytes::from_static(&[100]));
     assert_eq!(
         effects.indications,
-        vec![Indication::Connected {
-            window: Window::new(4).unwrap()
-        }]
+        vec![Indication::Connected { window: Window::new(4).unwrap() }]
     );
     let (mut c, _) = connecting(params());
     let effects = c.on_frame(t0(), &ack, Bytes::new());
     assert_eq!(
         effects.indications,
-        vec![Indication::Connected {
-            window: Window::new(4).unwrap()
-        }]
+        vec![Indication::Connected { window: Window::new(4).unwrap() }]
     );
 }
 
@@ -189,10 +164,7 @@ fn a_connect_ack_with_choke_is_a_refusal() {
     let (mut c, _) = connecting(params());
     let refused = hdr(LOCAL, 0, 0, Opcode::ConnectAck).with_flags(false, false, true);
     let effects = c.on_frame(t0(), &refused, Bytes::new());
-    assert_eq!(
-        effects.indications,
-        vec![Indication::Closed(Closed::Refused)]
-    );
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Refused)]);
     assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
     assert!(c.is_closed());
     assert_eq!(Closed::Refused.to_string(), "refused");
@@ -209,10 +181,7 @@ fn a_connect_request_goes_again_on_t1_with_backoff_and_is_given_up_at_n2() {
     assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO * 4)));
     let effects = c.t1_expired(t0());
     assert_eq!(effects.transmit, vec![]);
-    assert_eq!(
-        effects.indications,
-        vec![Indication::Closed(Closed::Timeout)]
-    );
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Timeout)]);
     assert_eq!(effects.timers.t1, None, "it was not running");
     assert!(c.is_closed());
 }
@@ -233,16 +202,10 @@ fn the_connect_requests_retries_are_forgotten_once_connected() {
     for after in [80, 160, 160] {
         let effects = c.t1_expired(t0());
         assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"a"[..])]);
-        assert_eq!(
-            effects.timers.t1,
-            Some(TimerChange::Start(Duration::from_secs(after)))
-        );
+        assert_eq!(effects.timers.t1, Some(TimerChange::Start(Duration::from_secs(after))));
     }
     let effects = c.t1_expired(t0());
-    assert_eq!(
-        effects.indications,
-        vec![Indication::Closed(Closed::Timeout)]
-    );
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Timeout)]);
 }
 
 #[test]
@@ -259,12 +222,7 @@ fn giving_up_while_connecting_closes_without_a_word() {
 fn request(window: u8) -> (TransportHeader, ConnectRequestInfo) {
     (
         hdr(CircuitId::new(7, 9), 0, 0, Opcode::ConnectRequest),
-        ConnectRequestInfo {
-            window,
-            user: id("N7LEM-3"),
-            node: id("N7LEM"),
-            t1: None,
-        },
+        ConnectRequestInfo { window, user: id("N7LEM-3"), node: id("N7LEM"), t1: None },
     )
 }
 
@@ -274,11 +232,7 @@ fn a_request_from_the_far_end_is_asked_and_accept_answers_it() {
     let (mut c, asked) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
     assert_eq!(
         asked,
-        Asked {
-            node: id("N7LEM"),
-            user: id("N7LEM-3"),
-            window: Window::new(3).unwrap(),
-        }
+        Asked { node: id("N7LEM"), user: id("N7LEM-3"), window: Window::new(3).unwrap() }
     );
     assert_eq!(c.remote(), Some(CircuitId::new(7, 9)));
     assert!(!c.is_connected());
@@ -287,12 +241,7 @@ fn a_request_from_the_far_end_is_asked_and_accept_answers_it() {
     assert_eq!(
         effects.transmit,
         vec![Outgoing {
-            header: hdr(
-                CircuitId::new(7, 9),
-                LOCAL.index,
-                LOCAL.id,
-                Opcode::ConnectAck
-            ),
+            header: hdr(CircuitId::new(7, 9), LOCAL.index, LOCAL.id, Opcode::ConnectAck),
             info: Bytes::from_static(&[3]),
         }]
     );
@@ -313,13 +262,9 @@ fn a_request_from_the_far_end_is_asked_and_accept_answers_it() {
 /// cap, and only up to the 300 s LinBPQ takes (L4Code.c:2098-2111).
 #[test]
 fn the_far_ends_t1_is_ours_until_a_round_trip_is_measured() {
-    for (theirs, first) in [
-        (Some(30), 30),
-        (Some(5), 10),
-        (Some(301), 10),
-        (Some(0), 10),
-        (None, 10),
-    ] {
+    for (theirs, first) in
+        [(Some(30), 30), (Some(5), 10), (Some(301), 10), (Some(0), 10), (None, 10)]
+    {
         let (header, info) = request(4);
         let info = ConnectRequestInfo {
             t1: theirs.map(|seconds| CircuitT1::new(seconds).unwrap()),
@@ -353,13 +298,8 @@ fn refuse_answers_with_choke_and_closes() {
     assert_eq!(
         effects.transmit,
         vec![Outgoing {
-            header: hdr(
-                CircuitId::new(7, 9),
-                LOCAL.index,
-                LOCAL.id,
-                Opcode::ConnectAck
-            )
-            .with_flags(false, false, true),
+            header: hdr(CircuitId::new(7, 9), LOCAL.index, LOCAL.id, Opcode::ConnectAck)
+                .with_flags(false, false, true),
             info: Bytes::new(),
         }]
     );
@@ -385,20 +325,12 @@ fn send_numbers_frames_piggybacks_v_r_and_holds_what_the_window_cannot_take() {
     assert_eq!(held.transmit, vec![]);
     assert_eq!(c.queued(), 1);
     assert_eq!(c.outstanding(), 2);
-    assert_eq!(
-        c.send(t0(), Bytes::from_static(b"d")).transmit,
-        vec![],
-        "queued behind"
-    );
+    assert_eq!(c.send(t0(), Bytes::from_static(b"d")).transmit, vec![], "queued behind");
 
     // An acknowledgment of the first lets the third go.
     let effects = c.on_frame(t0(), &iack(1), Bytes::new());
     assert_eq!(sent(&effects), vec![(2, 0, Opcode::Information, &b"c"[..])]);
-    assert_eq!(
-        effects.timers.t1,
-        Some(TimerChange::Start(RTO)),
-        "restarted"
-    );
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)), "restarted");
     assert_eq!(c.queued(), 1);
     assert_eq!(c.outstanding(), 2);
     assert_eq!(c.remote(), Some(REMOTE));
@@ -514,10 +446,7 @@ fn a_choke_holds_sending_until_it_is_withdrawn_or_t1_gives_up_waiting() {
     assert!(!c.peer_choked());
     assert_eq!(
         sent(&effects),
-        vec![
-            (1, 0, Opcode::Information, &b"b"[..]),
-            (2, 0, Opcode::Information, &b"c"[..])
-        ]
+        vec![(1, 0, Opcode::Information, &b"b"[..]), (2, 0, Opcode::Information, &b"c"[..])]
     );
 }
 
@@ -527,38 +456,23 @@ fn t1_sends_everything_unacknowledged_again_with_backoff_and_gives_up_at_n2() {
     for d in [b"a", b"b"] {
         let _ = c.send(t0(), Bytes::from_static(d));
     }
-    let expected: Vec<(u8, u8, Opcode, &[u8])> = vec![
-        (0, 0, Opcode::Information, b"a"),
-        (1, 0, Opcode::Information, b"b"),
-    ];
+    let expected: Vec<(u8, u8, Opcode, &[u8])> =
+        vec![(0, 0, Opcode::Information, b"a"), (1, 0, Opcode::Information, b"b")];
     for (retry, after) in [(1u32, 20u64), (2, 40), (3, 80)] {
         let effects = c.t1_expired(t0());
         assert_eq!(sent(&effects), expected, "retry {retry}");
-        assert_eq!(
-            effects.timers.t1,
-            Some(TimerChange::Start(Duration::from_secs(after)))
-        );
+        assert_eq!(effects.timers.t1, Some(TimerChange::Start(Duration::from_secs(after))));
     }
     let effects = c.t1_expired(t0());
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
-    );
-    assert_eq!(
-        effects.indications,
-        vec![Indication::Closed(Closed::Timeout)]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]);
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Timeout)]);
     assert!(c.is_closed());
     assert_eq!(c.outstanding(), 0);
 }
 
 #[test]
 fn backoff_is_capped_at_max_rto_and_kept_until_a_round_trip_is_measured() {
-    let mut c = connected(Params {
-        n2: 10,
-        max_rto: Duration::from_secs(60),
-        ..params()
-    });
+    let mut c = connected(Params { n2: 10, max_rto: Duration::from_secs(60), ..params() });
     let start = t0();
     let _ = c.send(start, Bytes::from_static(b"a"));
     let starts: Vec<_> = (0..6).map(|_| c.t1_expired(start).timers.t1).collect();
@@ -593,10 +507,7 @@ fn retries_are_forgotten_on_progress_and_the_backoff_is_not() {
     let starts: Vec<_> = (0..3).map(|_| c.t1_expired(start).timers.t1).collect();
     assert_eq!(starts, vec![s(160), s(160), s(160)]);
     let effects = c.t1_expired(start);
-    assert_eq!(
-        effects.indications,
-        vec![Indication::Closed(Closed::Timeout)]
-    );
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Timeout)]);
 }
 
 #[test]
@@ -609,20 +520,14 @@ fn a_round_trip_is_measured_on_the_first_frame_and_not_after_a_retransmit() {
     let effects = c.on_frame(start + Duration::from_secs(4), &iack(2), Bytes::new());
     assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
     let effects = c.send(start, Bytes::from_static(b"c"));
-    assert_eq!(
-        effects.timers.t1,
-        Some(TimerChange::Start(Duration::from_secs(12)))
-    );
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(Duration::from_secs(12))));
     // Sent again on T1: Karn says the round trip of that frame is
     // not to be trusted, so an answer an hour later measures nothing,
     // and T1 stays doubled until a round trip is measured.
     let _ = c.t1_expired(start);
     let _ = c.on_frame(start + Duration::from_secs(3600), &iack(3), Bytes::new());
     let effects = c.send(start, Bytes::from_static(b"d"));
-    assert_eq!(
-        effects.timers.t1,
-        Some(TimerChange::Start(Duration::from_secs(24)))
-    );
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(Duration::from_secs(24))));
 }
 
 /// An acknowledgment short of the frame being timed measures nothing.
@@ -635,17 +540,11 @@ fn an_ack_short_of_the_timed_frame_measures_nothing() {
     let _ = c.on_frame(start + Duration::from_secs(4), &iack(1), Bytes::new());
     let _ = c.send(start + Duration::from_secs(4), Bytes::from_static(b"c"));
     let effects = c.on_frame(start + Duration::from_secs(14), &iack(2), Bytes::new());
-    assert_eq!(
-        effects.timers.t1,
-        Some(TimerChange::Start(Duration::from_secs(12)))
-    );
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(Duration::from_secs(12))));
     let effects = c.on_frame(start + Duration::from_secs(14), &iack(3), Bytes::new());
     assert_eq!(effects.timers.t1, Some(TimerChange::Stop));
     let effects = c.send(start, Bytes::from_static(b"d"));
-    assert_eq!(
-        effects.timers.t1,
-        Some(TimerChange::Start(Duration::from_millis(16_750)))
-    );
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(Duration::from_millis(16_750))));
 }
 
 #[test]
@@ -663,27 +562,15 @@ fn sequence_numbers_wrap() {
 
 #[test]
 fn data_is_split_at_paclen_with_more_follows() {
-    let mut c = connected(Params {
-        paclen: NonZeroUsize::new(4).unwrap(),
-        ..params()
-    });
+    let mut c = connected(Params { paclen: NonZeroUsize::new(4).unwrap(), ..params() });
     let effects = c.send(t0(), Bytes::from_static(b"0123456789"));
-    let pieces: Vec<(bool, &[u8])> = effects
-        .transmit
-        .iter()
-        .map(|o| (o.header.more_follows(), &o.info[..]))
-        .collect();
-    assert_eq!(
-        pieces,
-        vec![(true, &b"0123"[..]), (true, b"4567"), (false, b"89")]
-    );
+    let pieces: Vec<(bool, &[u8])> =
+        effects.transmit.iter().map(|o| (o.header.more_follows(), &o.info[..])).collect();
+    assert_eq!(pieces, vec![(true, &b"0123"[..]), (true, b"4567"), (false, b"89")]);
     assert_eq!(c.send(t0(), Bytes::new()), Effects::default());
     let effects = c.send(t0(), Bytes::from_static(b"abcd"));
-    let pieces: Vec<(bool, &[u8])> = effects
-        .transmit
-        .iter()
-        .map(|o| (o.header.more_follows(), &o.info[..]))
-        .collect();
+    let pieces: Vec<(bool, &[u8])> =
+        effects.transmit.iter().map(|o| (o.header.more_follows(), &o.info[..])).collect();
     assert_eq!(pieces, vec![(false, &b"abcd"[..])], "exactly paclen");
     assert_eq!(c.queued(), 0);
 }
@@ -699,9 +586,7 @@ fn a_send_while_connecting_is_held_and_goes_when_the_circuit_is_made() {
     let effects = c.on_frame(t0(), &ack, Bytes::from_static(&[4]));
     assert_eq!(
         effects.indications,
-        vec![Indication::Connected {
-            window: Window::new(4).unwrap()
-        }]
+        vec![Indication::Connected { window: Window::new(4).unwrap() }]
     );
     assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"a"[..])]);
     assert_eq!(c.queued(), 0);
@@ -717,15 +602,9 @@ fn a_goodbye_while_connecting_waits_for_what_was_held() {
 
     let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
     let effects = c.on_frame(t0(), &ack, Bytes::from_static(&[4]));
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::Information, &b"greeting"[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"greeting"[..])]);
     let effects = c.on_frame(t0(), &iack(1), Bytes::new());
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]);
 }
 
 #[test]
@@ -753,35 +632,19 @@ fn data_in_order_is_delivered_and_acknowledged_after_t2_or_when_the_window_fills
     let effects = c.on_frame(t0(), &h, d);
     assert_eq!(data(&effects), vec![&b"one"[..]]);
     assert_eq!(effects.transmit, vec![]);
-    assert_eq!(
-        effects.timers.t2,
-        Some(TimerChange::Start(Duration::from_secs(1)))
-    );
+    assert_eq!(effects.timers.t2, Some(TimerChange::Start(Duration::from_secs(1))));
     let effects = c.t2_expired();
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 1, Opcode::InformationAck, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 1, Opcode::InformationAck, &b""[..])]);
     assert_eq!(effects.timers.t2, None, "it had run out");
 
     let (h, d) = info(1, 0, b"two");
     let effects = c.on_frame(t0(), &h, d);
-    assert_eq!(
-        effects.timers.t2,
-        Some(TimerChange::Start(Duration::from_secs(1)))
-    );
+    assert_eq!(effects.timers.t2, Some(TimerChange::Start(Duration::from_secs(1))));
     let (h, d) = info(2, 0, b"three");
     let effects = c.on_frame(t0(), &h, d);
     assert_eq!(data(&effects), vec![&b"three"[..]]);
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 3, Opcode::InformationAck, &b""[..])]
-    );
-    assert_eq!(
-        effects.timers.t2,
-        Some(TimerChange::Stop),
-        "the window filled"
-    );
+    assert_eq!(sent(&effects), vec![(0, 3, Opcode::InformationAck, &b""[..])]);
+    assert_eq!(effects.timers.t2, Some(TimerChange::Stop), "the window filled");
 }
 
 #[test]
@@ -804,10 +667,7 @@ fn a_frame_ahead_is_kept_and_answered_with_a_nak_and_delivered_in_order_later() 
     assert_eq!(data(&effects), vec![&b"0"[..], b"1", b"2", b"3"]);
     // Four unacknowledged fills the window: acknowledged at once,
     // with nothing more to ask for.
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 4, Opcode::InformationAck, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 4, Opcode::InformationAck, &b""[..])]);
     assert!(!effects.transmit[0].header.nak());
     assert_eq!(c.reseq.occupancy(), 0);
 }
@@ -860,17 +720,11 @@ fn a_frame_behind_is_answered_with_an_ack_and_one_beyond_the_window_is_dropped()
     let (h, d) = info(0, 0, b"0");
     let effects = c.on_frame(t0(), &h, d);
     assert_eq!(data(&effects), Vec::<&[u8]>::new());
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 1, Opcode::InformationAck, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 1, Opcode::InformationAck, &b""[..])]);
     // Beyond the window: not kept, and answered the same way.
     let (h, d) = info(3, 0, b"3");
     let effects = c.on_frame(t0(), &h, d);
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 1, Opcode::InformationAck, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 1, Opcode::InformationAck, &b""[..])]);
     assert_eq!(c.reseq.occupancy(), 0);
 }
 
@@ -880,10 +734,7 @@ fn a_frame_takes_the_acknowledgment_with_it_when_there_is_one_to_send() {
     let (h, d) = info(0, 0, b"in");
     let _ = c.on_frame(t0(), &h, d);
     let effects = c.send(t0(), Bytes::from_static(b"out"));
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 1, Opcode::Information, &b"out"[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 1, Opcode::Information, &b"out"[..])]);
     assert_eq!(effects.timers.t2, Some(TimerChange::Stop));
     // Nothing owed: T2 does not start again for a frame behind.
     let (h, d) = info(0, 0, b"in");
@@ -938,25 +789,15 @@ fn a_disconnect_waits_for_what_the_session_wrote_to_be_acknowledged() {
 
     // The session says a greeting and is done with the circuit.
     let effects = c.send(t0(), Bytes::from_static(b"greeting"));
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::Information, &b"greeting"[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"greeting"[..])]);
     let effects = c.disconnect();
-    assert_eq!(
-        sent(&effects),
-        vec![],
-        "the far end has not said it has the greeting"
-    );
+    assert_eq!(sent(&effects), vec![], "the far end has not said it has the greeting");
     assert!(c.is_connected());
     assert_eq!(c.outstanding(), 1);
 
     // The far end acknowledges it: the disconnect request goes now.
     let effects = c.on_frame(t0(), &iack(1), Bytes::new());
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]);
     assert!(!c.is_connected());
 }
 
@@ -976,15 +817,9 @@ fn a_disconnect_waits_for_what_the_far_end_choked() {
     // The choke lifts: the greeting goes, and the disconnect
     // request waits for its acknowledgment.
     let effects = c.on_frame(t0(), &iack(0), Bytes::new());
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::Information, &b"greeting"[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::Information, &b"greeting"[..])]);
     let effects = c.on_frame(t0(), &iack(1), Bytes::new());
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]);
 }
 
 #[test]
@@ -1004,18 +839,12 @@ fn disconnect_asks_and_the_ack_closes_and_t1_asks_again() {
     let (h, d) = info(0, 0, b"in");
     let _ = c.on_frame(t0(), &h, d);
     let effects = c.disconnect();
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]);
     assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
     assert_eq!(effects.timers.t2, Some(TimerChange::Stop));
     assert!(!c.is_connected());
     let effects = c.t1_expired(t0());
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]);
     assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO * 2)));
     let ack = hdr(LOCAL, 0, 0, Opcode::DisconnectAck);
     let effects = c.on_frame(t0(), &ack, Bytes::new());
@@ -1031,10 +860,7 @@ fn disconnect_asks_and_the_ack_closes_and_t1_asks_again() {
 fn a_disconnect_request_goes_again_on_t1_with_backoff_and_is_given_up_at_n2() {
     let mut c = connected(Params { n2: 2, ..params() });
     let first = c.disconnect();
-    assert_eq!(
-        sent(&first),
-        vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]
-    );
+    assert_eq!(sent(&first), vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]);
     assert_eq!(first.timers.t1, Some(TimerChange::Start(RTO)));
     let effects = c.t1_expired(t0());
     assert_eq!(effects.transmit, first.transmit);
@@ -1044,10 +870,7 @@ fn a_disconnect_request_goes_again_on_t1_with_backoff_and_is_given_up_at_n2() {
     assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO * 4)));
     let effects = c.t1_expired(t0());
     assert_eq!(effects.transmit, vec![]);
-    assert_eq!(
-        effects.indications,
-        vec![Indication::Closed(Closed::Timeout)]
-    );
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Timeout)]);
     assert_eq!(effects.timers.t1, None, "it was not running");
     assert!(c.is_closed());
 }
@@ -1057,19 +880,13 @@ fn the_far_ends_disconnect_request_is_acknowledged_and_closes() {
     let request = hdr(LOCAL, 0, 0, Opcode::DisconnectRequest);
     let mut c = connected(params());
     let effects = c.on_frame(t0(), &request, Bytes::new());
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::DisconnectAck, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectAck, &b""[..])]);
     assert_eq!(effects.indications, vec![Indication::Closed(Closed::Peer)]);
     // Both asked at once: theirs is acknowledged and ours is done.
     let mut c = connected(params());
     let _ = c.disconnect();
     let effects = c.on_frame(t0(), &request, Bytes::new());
-    assert_eq!(
-        sent(&effects),
-        vec![(0, 0, Opcode::DisconnectAck, &b""[..])]
-    );
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectAck, &b""[..])]);
     assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
     // While their request waits on the session: they gave up.
     let (header, info) = request_from_far_end();
@@ -1090,10 +907,7 @@ fn request_from_far_end() -> (TransportHeader, ConnectRequestInfo) {
 fn a_disconnect_ack_or_a_refusal_while_connected_ends_the_circuit() {
     let closed = |why| Effects {
         transmit: vec![],
-        timers: Timers {
-            t1: Some(TimerChange::Stop),
-            t2: None,
-        },
+        timers: Timers { t1: Some(TimerChange::Stop), t2: None },
         indications: vec![Indication::Closed(why)],
     };
     let refused = hdr(LOCAL, 0, 0, Opcode::ConnectAck).with_flags(false, false, true);
@@ -1101,19 +915,12 @@ fn a_disconnect_ack_or_a_refusal_while_connected_ends_the_circuit() {
     for frame in [&ack, &refused] {
         let mut c = connected(params());
         let _ = c.send(t0(), Bytes::from_static(b"a"));
-        assert_eq!(
-            c.on_frame(t0(), frame, Bytes::new()),
-            closed(Closed::Peer),
-            "{frame:?}"
-        );
+        assert_eq!(c.on_frame(t0(), frame, Bytes::new()), closed(Closed::Peer), "{frame:?}");
         assert!(c.is_closed());
     }
     let mut c = connected(params());
     let _ = c.disconnect();
-    assert_eq!(
-        c.on_frame(t0(), &refused, Bytes::new()),
-        closed(Closed::Local)
-    );
+    assert_eq!(c.on_frame(t0(), &refused, Bytes::new()), closed(Closed::Local));
     assert!(c.is_closed());
 }
 
@@ -1121,10 +928,7 @@ fn a_disconnect_ack_or_a_refusal_while_connected_ends_the_circuit() {
 /// named, ours, in either place; it ends the circuit.
 #[test]
 fn a_reset_while_connecting_ends_the_circuit() {
-    for header in [
-        reset(LOCAL),
-        TransportHeader::new(0, 0, LOCAL.index, LOCAL.id, Opcode::Reset),
-    ] {
+    for header in [reset(LOCAL), TransportHeader::new(0, 0, LOCAL.index, LOCAL.id, Opcode::Reset)] {
         let mut circuits = Circuits::default();
         let ours = opened(&mut circuits, "N7LEM");
         assert_eq!(ours, LOCAL);
@@ -1142,10 +946,7 @@ fn a_reset_while_connecting_ends_the_circuit() {
                 ours,
                 Effects {
                     transmit: vec![],
-                    timers: Timers {
-                        t1: Some(TimerChange::Stop),
-                        t2: None,
-                    },
+                    timers: Timers { t1: Some(TimerChange::Stop), t2: None },
                     indications: vec![Indication::Closed(Closed::Peer)],
                 }
             ),
@@ -1177,23 +978,14 @@ fn names_go_round_and_the_id_skips_zero() {
         vec![CircuitId::new(1, 1), CircuitId::new(2, 2)]
     );
     assert_eq!(names.candidates().next(), Some(CircuitId::new(3, 3)));
-    let mut names = Allocator {
-        next_index: 255,
-        next_id: 255,
-    };
+    let mut names = Allocator { next_index: 255, next_id: 255 };
     assert_eq!(
         names.candidates().take(2).collect::<Vec<_>>(),
         vec![CircuitId::new(255, 255), CircuitId::new(0, 1)]
     );
     let every: Vec<CircuitId> = Allocator::default().candidates().collect();
     assert_eq!(every.len(), 65280);
-    assert_eq!(
-        every
-            .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len(),
-        65280
-    );
+    assert_eq!(every.iter().collect::<std::collections::BTreeSet<_>>().len(), 65280);
     assert_eq!(every.iter().filter(|name| name.id == 0).count(), 0);
     assert_eq!(Window::new(0), None);
     assert_eq!(Window::new(128), None);
@@ -1215,11 +1007,7 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     assert_eq!(theirs, CircuitId::new(2, 2));
     assert_eq!(
         asked,
-        Asked {
-            node: id("N7LEM"),
-            user: id("N7LEM-3"),
-            window: Window::new(4).unwrap(),
-        }
+        Asked { node: id("N7LEM"), user: id("N7LEM-3"), window: Window::new(4).unwrap() }
     );
     assert_eq!(circuits.len(), 2);
     // The same request again finds the same circuit.
@@ -1236,10 +1024,7 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     // A request that does not parse names nothing.
     assert_eq!(
         heard(&mut circuits, "W1AW", &header, Bytes::new()),
-        Demuxed::Unknown {
-            named: CircuitId::new(7, 9),
-            answer: None
-        }
+        Demuxed::Unknown { named: CircuitId::new(7, 9), answer: None }
     );
     let effects = circuits.drive(theirs, Circuit::accept).unwrap();
     assert_eq!(effects.transmit[0].header.tx_seq(), theirs.index);
@@ -1256,10 +1041,7 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     let stranger = hdr(CircuitId::new(9, 9), 0, 0, Opcode::Information);
     assert_eq!(
         heard(&mut circuits, "N7LEM", &stranger, Bytes::new()),
-        Demuxed::Unknown {
-            named: CircuitId::new(9, 9),
-            answer: Some(reset(CircuitId::new(9, 9)))
-        }
+        Demuxed::Unknown { named: CircuitId::new(9, 9), answer: Some(reset(CircuitId::new(9, 9))) }
     );
 }
 
@@ -1292,9 +1074,7 @@ fn with_every_name_held_a_circuit_is_refused_until_one_is_free() {
     let held: Vec<CircuitId> = (1..65280).map(|_| opened(&mut circuits, "W1AW")).collect();
     assert_eq!(circuits.len(), 65280);
     assert_eq!(
-        circuits
-            .connect(id("W1AW"), id("NJ7P-5"), id("NJ7P"), params())
-            .map(|(local, _)| local),
+        circuits.connect(id("W1AW"), id("NJ7P-5"), id("NJ7P"), params()).map(|(local, _)| local),
         Err(Full)
     );
     assert_eq!(
@@ -1326,10 +1106,7 @@ fn a_closed_circuit_is_forgotten() {
     let Demuxed::On(_, effects) = heard(&mut circuits, "N7LEM", &refused, Bytes::new()) else {
         panic!("found");
     };
-    assert_eq!(
-        effects.indications,
-        vec![Indication::Closed(Closed::Refused)]
-    );
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Refused)]);
     assert!(circuits.is_empty());
     assert_eq!(circuits.drive(ours, Circuit::disconnect), None);
     // Given up on by the session, likewise.
@@ -1351,21 +1128,14 @@ struct End {
 
 impl End {
     fn new(circuit: Circuit, effects: Effects) -> (Self, Vec<Outgoing>) {
-        let mut end = Self {
-            circuit,
-            t1: None,
-            t2: None,
-            heard: Vec::new(),
-        };
+        let mut end = Self { circuit, t1: None, t2: None, heard: Vec::new() };
         let out = end.note(effects);
         (end, out)
     }
 
     fn note(&mut self, effects: Effects) -> Vec<Outgoing> {
-        for (slot, change) in [
-            (&mut self.t1, effects.timers.t1),
-            (&mut self.t2, effects.timers.t2),
-        ] {
+        for (slot, change) in [(&mut self.t1, effects.timers.t1), (&mut self.t2, effects.timers.t2)]
+        {
             match change {
                 Some(TimerChange::Start(after)) => *slot = Some(after),
                 Some(TimerChange::Stop) => *slot = None,
@@ -1412,13 +1182,8 @@ fn call(a_params: Params, b_params: Params) -> (End, End, Asked) {
     let (a, to_b) = End::new(a_circuit, effects);
     let request = &to_b[0];
     let info = ConnectRequestInfo::parse(&request.info).unwrap();
-    let (b_circuit, asked) = Circuit::answer(
-        CircuitId::new(7, 7),
-        id("A"),
-        &request.header,
-        &info,
-        b_params,
-    );
+    let (b_circuit, asked) =
+        Circuit::answer(CircuitId::new(7, 7), id("A"), &request.header, &info, b_params);
     let (b, _) = End::new(b_circuit, Effects::default());
     (a, b, asked)
 }
@@ -1465,14 +1230,8 @@ fn first_of_two_lost(a: &mut End, b: &mut End, now: Instant) {
     assert_eq!(
         b.take(),
         vec![
-            Indication::Data {
-                data: Bytes::from_static(b"hello"),
-                more_follows: false
-            },
-            Indication::Data {
-                data: Bytes::from_static(b"world"),
-                more_follows: false
-            },
+            Indication::Data { data: Bytes::from_static(b"hello"), more_follows: false },
+            Indication::Data { data: Bytes::from_static(b"world"), more_follows: false },
         ]
     );
     assert_eq!(a.circuit.outstanding(), 0, "both acknowledged");
@@ -1485,10 +1244,7 @@ fn reply_heard(a: &mut End, b: &mut End, now: Instant) {
     exchange(a, b, now, vec![], to_a, &mut |_| false);
     assert_eq!(
         a.take(),
-        vec![Indication::Data {
-            data: Bytes::from_static(b"reply"),
-            more_follows: false
-        }]
+        vec![Indication::Data { data: Bytes::from_static(b"reply"), more_follows: false }]
     );
     assert_eq!(b.circuit.outstanding(), 0);
 }
@@ -1504,10 +1260,7 @@ fn held_while_choked(a: &mut End, b: &mut End, now: Instant) {
     exchange(a, b, now, vec![], to_a, &mut |_| false);
     assert_eq!(
         b.take(),
-        vec![Indication::Data {
-            data: Bytes::from_static(b"later"),
-            more_follows: false
-        }]
+        vec![Indication::Data { data: Bytes::from_static(b"later"), more_follows: false }]
     );
     assert_eq!(a.circuit.queued(), 0);
     assert_eq!(a.circuit.outstanding(), 0);
@@ -1519,22 +1272,10 @@ fn two_circuits_connect_exchange_data_with_a_lost_frame_choke_and_disconnect() {
 
     // A asks; B is offered the request and takes it.
     let (mut a, mut b, asked) = call(windowed(2), windowed(4));
-    assert_eq!(
-        asked,
-        Asked {
-            node: id("A"),
-            user: id("A-5"),
-            window: Window::new(2).unwrap(),
-        }
-    );
+    assert_eq!(asked, Asked { node: id("A"), user: id("A-5"), window: Window::new(2).unwrap() });
     let to_a = b.act(Circuit::accept);
     exchange(&mut a, &mut b, now, vec![], to_a, &mut |_| false);
-    assert_eq!(
-        a.take(),
-        vec![Indication::Connected {
-            window: Window::new(2).unwrap()
-        }]
-    );
+    assert_eq!(a.take(), vec![Indication::Connected { window: Window::new(2).unwrap() }]);
     assert!(a.circuit.is_connected() && b.circuit.is_connected());
     assert_eq!(a.circuit.remote(), Some(CircuitId::new(7, 7)));
     assert_eq!(b.circuit.remote(), Some(CircuitId::new(1, 1)));
@@ -1746,12 +1487,7 @@ mod paired {
 
     impl Side {
         fn new(end: End) -> Self {
-            Self {
-                end,
-                written: Vec::new(),
-                delivered: Vec::new(),
-                closed: false,
-            }
+            Self { end, written: Vec::new(), delivered: Vec::new(), closed: false }
         }
 
         fn act(&mut self, act: impl FnOnce(&mut Circuit) -> Effects) -> Vec<Outgoing> {
@@ -1783,10 +1519,7 @@ mod paired {
     impl Pair {
         fn new(window: u8) -> Self {
             let now = t0();
-            let params = Params {
-                n2: 10,
-                ..windowed(window)
-            };
+            let params = Params { n2: 10, ..windowed(window) };
             let (mut a, mut b, _) = call(params.clone(), params);
             let to_a = b.act(Circuit::accept);
             exchange(&mut a, &mut b, now, vec![], to_a, &mut |_| false);
@@ -1806,11 +1539,8 @@ mod paired {
         /// Hand the end `at_a` names `act`, and put what it sends in
         /// flight to the other.
         fn act(&mut self, at_a: bool, act: impl FnOnce(&mut Circuit) -> Effects) {
-            let (side, air) = if at_a {
-                (&mut self.a, &mut self.to_b)
-            } else {
-                (&mut self.b, &mut self.to_a)
-            };
+            let (side, air) =
+                if at_a { (&mut self.a, &mut self.to_b) } else { (&mut self.b, &mut self.to_a) };
             air.extend(side.act(act));
         }
 
@@ -1845,11 +1575,7 @@ mod paired {
         fn deliver(&mut self, to_a: bool, keep: bool) {
             let now = self.now;
             let air = self.air(to_a);
-            let frame = if keep {
-                air.front().cloned()
-            } else {
-                air.pop_front()
-            };
+            let frame = if keep { air.front().cloned() } else { air.pop_front() };
             if let Some(frame) = frame {
                 self.act(to_a, |c| c.on_frame(now, &frame.header, frame.info));
             }
@@ -1867,11 +1593,7 @@ mod paired {
         }
 
         fn end_mut(&mut self, at_a: bool) -> &mut End {
-            if at_a {
-                &mut self.a.end
-            } else {
-                &mut self.b.end
-            }
+            if at_a { &mut self.a.end } else { &mut self.b.end }
         }
 
         fn end(&self, at_a: bool) -> &End {
@@ -1897,10 +1619,7 @@ mod paired {
             if !self.to_a.is_empty() {
                 return Some(Step::Deliver(true));
             }
-            [true, false]
-                .into_iter()
-                .find(|&at_a| self.end(at_a).t2.is_some())
-                .map(Step::T2)
+            [true, false].into_iter().find(|&at_a| self.end(at_a).t2.is_some()).map(Step::T2)
         }
     }
 
@@ -1971,10 +1690,7 @@ fn made_by(circuits: &mut Circuits, dialled: &str, answering: &str) -> CircuitId
     let Demuxed::On(_, effects) = heard(circuits, answering, &ack, Bytes::from_static(&[4])) else {
         panic!("our circuit");
     };
-    assert!(matches!(
-        effects.indications[..],
-        [Indication::Connected { .. }]
-    ));
+    assert!(matches!(effects.indications[..], [Indication::Connected { .. }]));
     ours
 }
 
@@ -1996,10 +1712,7 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset_naming_the_pair_it_named() {
         let header = hdr(named, 3, 4, opcode);
         assert_eq!(
             heard(&mut circuits, "N7LEM", &header, Bytes::new()),
-            Demuxed::Unknown {
-                named,
-                answer: Some(reset(named)),
-            },
+            Demuxed::Unknown { named, answer: Some(reset(named)) },
             "{opcode:?}"
         );
     }
@@ -2011,10 +1724,7 @@ fn a_reset_for_no_circuit_is_not_answered() {
     let named = CircuitId::new(9, 7);
     assert_eq!(
         heard(&mut circuits, "N7LEM", &reset(named), Bytes::new()),
-        Demuxed::Unknown {
-            named,
-            answer: None
-        }
+        Demuxed::Unknown { named, answer: None }
     );
 }
 
@@ -2025,18 +1735,12 @@ fn a_reset_closes_the_circuit_whose_far_end_it_names() {
     // From another node, or naming another pair, it is not ours.
     assert_eq!(
         heard(&mut circuits, "W1AW", &reset(REMOTE), Bytes::new()),
-        Demuxed::Unknown {
-            named: REMOTE,
-            answer: None
-        }
+        Demuxed::Unknown { named: REMOTE, answer: None }
     );
     let other = CircuitId::new(11, 21);
     assert_eq!(
         heard(&mut circuits, "N7LEM", &reset(other), Bytes::new()),
-        Demuxed::Unknown {
-            named: other,
-            answer: None
-        }
+        Demuxed::Unknown { named: other, answer: None }
     );
     let Demuxed::On(closed, effects) = heard(&mut circuits, "N7LEM", &reset(REMOTE), Bytes::new())
     else {
@@ -2089,30 +1793,19 @@ fn a_closed_circuit_refuses_nothing_and_a_refusal_to_it_ends_nothing() {
     let _ = c.refuse();
     assert!(c.is_closed());
     assert_eq!(c.refuse(), Effects::default());
-    let choked = hdr(
-        CircuitId::new(7, 9),
-        LOCAL.index,
-        LOCAL.id,
-        Opcode::ConnectAck,
-    )
-    .with_flags(false, false, true);
+    let choked = hdr(CircuitId::new(7, 9), LOCAL.index, LOCAL.id, Opcode::ConnectAck)
+        .with_flags(false, false, true);
     assert_eq!(c.on_frame(t0(), &choked, Bytes::new()), Effects::default());
     assert!(c.is_closed());
 }
 
 fn strangers(named: CircuitId) -> Vec<(TransportHeader, Bytes)> {
     vec![
-        (
-            hdr(named, 0, 0, Opcode::Information),
-            Bytes::from_static(b"not yours"),
-        ),
+        (hdr(named, 0, 0, Opcode::Information), Bytes::from_static(b"not yours")),
         (hdr(named, 0, 0, Opcode::InformationAck), Bytes::new()),
         (hdr(named, 0, 0, Opcode::DisconnectRequest), Bytes::new()),
         (hdr(named, 0, 0, Opcode::DisconnectAck), Bytes::new()),
-        (
-            hdr(named, 0, 0, Opcode::ConnectAck).with_flags(false, false, true),
-            Bytes::new(),
-        ),
+        (hdr(named, 0, 0, Opcode::ConnectAck).with_flags(false, false, true), Bytes::new()),
     ]
 }
 
@@ -2120,10 +1813,7 @@ fn deaf_to(circuits: &mut Circuits, from: &str, named: CircuitId) {
     for (header, info) in strangers(named) {
         assert_eq!(
             heard(circuits, from, &header, info),
-            Demuxed::Unknown {
-                named,
-                answer: Some(reset(named)),
-            },
+            Demuxed::Unknown { named, answer: Some(reset(named)) },
             "{:?} from {from}",
             header.opcode()
         );
@@ -2171,10 +1861,7 @@ fn a_linbpq_application_answers_from_its_callsign_and_speaks_from_its_node() {
     assert_eq!(delivered(&mut circuits, "N7LEM-7", ours, 1), b"hi");
     deaf_to(&mut circuits, "W1AW", ours);
     assert_eq!(delivered(&mut circuits, "N7LEM", ours, 2), b"hi");
-    assert_eq!(
-        circuits.get(ours).expect("held").remote_node(),
-        id("N7LEM-7")
-    );
+    assert_eq!(circuits.get(ours).expect("held").remote_node(), id("N7LEM-7"));
 }
 
 #[test]

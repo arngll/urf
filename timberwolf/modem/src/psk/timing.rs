@@ -81,10 +81,7 @@ mod tests {
     /// A loop at 30 samples a symbol fed the samples 0, 1, 2 and so on,
     /// so that each decision it interpolates is its instant.
     fn ramp(recovery: &mut Recovery) -> Vec<f32> {
-        (0..70)
-            .filter_map(|n| recovery.push(iq(n as f32, 0.0)))
-            .map(|symbol| symbol.re)
-            .collect()
+        (0..70).filter_map(|n| recovery.push(iq(n as f32, 0.0))).map(|symbol| symbol.re).collect()
     }
 
     #[test]
@@ -141,10 +138,7 @@ mod tests {
         };
         let start = 200.0 * sps;
         let opening = |t0: f32| -> f32 {
-            (0..500)
-                .map(|k| at(t0 + start + k as f32 * sps))
-                .map(|v| v.re.abs() + v.im.abs())
-                .sum()
+            (0..500).map(|k| at(t0 + start + k as f32 * sps)).map(|v| v.re.abs() + v.im.abs()).sum()
         };
         let t0 = (0..300)
             .map(|step| step as f32 * sps / 300.0)
@@ -166,10 +160,7 @@ mod tests {
     fn the_qpsk_timing_detectors_open_loop_slope_is_its_stated_gain_within_a_tenth() {
         let stated = crate::psk::Mode::Qpsk.timing_detector_gain(0.25);
         let measured = open_loop_slope(crate::psk::Mode::Qpsk, 16000.0);
-        assert!(
-            (measured - stated).abs() < 0.1 * stated,
-            "measured {measured} against {stated}"
-        );
+        assert!((measured - stated).abs() < 0.1 * stated, "measured {measured} against {stated}");
     }
 
     #[test]

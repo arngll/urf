@@ -29,11 +29,7 @@ pub(crate) struct Timers<T> {
 
 impl<T> Default for Timers<T> {
     fn default() -> Self {
-        Self {
-            by_deadline: BTreeMap::new(),
-            of: BTreeMap::new(),
-            seq: 0,
-        }
+        Self { by_deadline: BTreeMap::new(), of: BTreeMap::new(), seq: 0 }
     }
 }
 

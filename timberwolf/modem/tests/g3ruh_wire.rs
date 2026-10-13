@@ -9,15 +9,10 @@ fn zero_data_uses_nrzi_before_the_wire_scrambler() {
     let expected: Vec<f32> = symbols
         .iter()
         .flat_map(|byte| {
-            (0..8)
-                .rev()
-                .map(move |bit| if byte & (1 << bit) != 0 { 1.0 } else { -1.0 })
+            (0..8).rev().map(move |bit| if byte & (1 << bit) != 0 { 1.0 } else { -1.0 })
         })
         .flat_map(|level| std::iter::repeat_n(level, 5))
         .map(|level| shaping.process(level))
         .collect();
-    assert_eq!(
-        G3ruh9600Tx::new(48000.0).encode_bits(&[false; 64]),
-        expected
-    );
+    assert_eq!(G3ruh9600Tx::new(48000.0).encode_bits(&[false; 64]), expected);
 }

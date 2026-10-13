@@ -24,13 +24,11 @@ fn read_wav_mono(path: &Path) -> (Vec<f32>, f32) {
     let samples: Vec<f32> = reader
         .into_samples::<i16>()
         .enumerate()
-        .filter_map(|(i, s)| {
-            if i % channels == 0 {
-                Some(s.unwrap() as f32 / 32768.0)
-            } else {
-                None
-            }
-        })
+        .filter_map(
+            |(i, s)| {
+                if i % channels == 0 { Some(s.unwrap() as f32 / 32768.0) } else { None }
+            },
+        )
         .collect();
     (samples, spec.sample_rate as f32)
 }
@@ -74,17 +72,13 @@ fn decode_with_positions(
 type BuildDemod = fn(f32) -> G3ruh9600Demod;
 
 fn main() {
-    let path_str = env::args()
-        .nth(1)
-        .expect("usage: g3ruh-error-analysis <wav>");
+    let path_str = env::args().nth(1).expect("usage: g3ruh-error-analysis <wav>");
     let (samples, sr) = read_wav_mono(Path::new(&path_str));
 
     // Decode with all our configs.
     let configs: Vec<(&str, BuildDemod)> = vec![
         ("dpll-default", |sr| G3ruh9600DemodBuilder::new(sr).build()),
-        ("dpll-slow", |sr| {
-            G3ruh9600DemodBuilder::new(sr).dpll_correction(0.03).build()
-        }),
+        ("dpll-slow", |sr| G3ruh9600DemodBuilder::new(sr).dpll_correction(0.03).build()),
     ];
 
     let mut all_decoded: HashSet<Vec<u8>> = HashSet::new();

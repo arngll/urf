@@ -23,21 +23,16 @@ fn data() -> impl Strategy<Value = Vec<u8>> {
 }
 
 fn frames() -> impl Strategy<Value = Vec<(Pid, Bytes)>> {
-    let segment = (
-        any::<bool>(),
-        0u8..4,
-        prop::collection::vec(any::<u8>(), 0..4),
-    )
-        .prop_map(|(first, remaining, rest)| {
+    let segment = (any::<bool>(), 0u8..4, prop::collection::vec(any::<u8>(), 0..4)).prop_map(
+        |(first, remaining, rest)| {
             let mut info = vec![u8::from(first) << 7 | remaining];
             info.extend(rest);
             (Pid::SegmentationFragment, Bytes::from(info))
-        });
-    let any_frame = (
-        any::<u8>().prop_map(Pid::from_byte),
-        prop::collection::vec(any::<u8>(), 0..4),
-    )
-        .prop_map(|(pid, info)| (pid, Bytes::from(info)));
+        },
+    );
+    let any_frame =
+        (any::<u8>().prop_map(Pid::from_byte), prop::collection::vec(any::<u8>(), 0..4))
+            .prop_map(|(pid, info)| (pid, Bytes::from(info)));
     prop::collection::vec(prop_oneof![4 => segment, 1 => any_frame], 0..32)
 }
 

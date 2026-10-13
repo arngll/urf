@@ -56,10 +56,7 @@ pub fn il2p_encode(packet: &[u8], crc: TrailingCrc) -> Result<Vec<u8>, Il2pEncod
     let mut output = SYNC_WORD.to_be_bytes()[1..].to_vec();
     output.extend(rs_block(&header, HEADER_NROOTS));
     let mut blocks = payload;
-    for size in BlockLayout::compute(payload.len())
-        .into_iter()
-        .flat_map(|layout| layout.sizes())
-    {
+    for size in BlockLayout::compute(payload.len()).into_iter().flat_map(|layout| layout.sizes()) {
         let (block, rest) = blocks.split_at(size);
         blocks = rest;
         output.extend(rs_block(block, PAYLOAD_NROOTS));
@@ -103,9 +100,8 @@ mod tests {
         descramble_block(&block255[pad..255 - HEADER_NROOTS], &mut header);
 
         // Extract byte count from bit 7 of bytes 2-11.
-        let count = header[2..12]
-            .iter()
-            .fold(0usize, |count, &byte| (count << 1) | usize::from(byte >> 7));
+        let count =
+            header[2..12].iter().fold(0usize, |count, &byte| (count << 1) | usize::from(byte >> 7));
         assert_eq!(count, 100);
     }
 
@@ -129,10 +125,7 @@ mod tests {
 
     #[test]
     fn empty_payload() {
-        assert_eq!(
-            format!("{:?}", il2p_encode(&[], TrailingCrc::Absent)),
-            "Err(EmptyPayload)"
-        );
+        assert_eq!(format!("{:?}", il2p_encode(&[], TrailingCrc::Absent)), "Err(EmptyPayload)");
     }
 
     #[test]
@@ -153,18 +146,12 @@ mod tests {
     fn a_trailing_crc_follows_the_blocks_hamming_coded() {
         let absent = il2p_encode(b"Test", TrailingCrc::Absent).unwrap();
         let present = il2p_encode(b"Test", TrailingCrc::Present).unwrap();
-        assert_eq!(
-            (present.len(), &present[..absent.len()]),
-            (absent.len() + 4, &absent[..])
-        );
+        assert_eq!((present.len(), &present[..absent.len()]), (absent.len() + 4, &absent[..]));
         let mut decoder = crate::il2p::Il2pDecoder::new(TrailingCrc::Present);
         let frame = present
             .iter()
             .flat_map(|&byte| (0..8).rev().map(move |i| (byte >> i) & 1 != 0))
             .find_map(|bit| decoder.push_bit(bit).unwrap());
-        assert_eq!(
-            frame.map(|f| f.data),
-            Some(bytes::Bytes::from_static(b"Test"))
-        );
+        assert_eq!(frame.map(|f| f.data), Some(bytes::Bytes::from_static(b"Test")));
     }
 }

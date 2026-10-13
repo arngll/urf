@@ -13,10 +13,7 @@ fn bits() -> Vec<bool> {
         .chain(bytes[..len].iter().copied())
         .chain(std::iter::repeat_n(0x7e, 32))
         .collect();
-    packet
-        .iter()
-        .flat_map(|b| (0..8).rev().map(move |n| b & (1 << n) != 0))
-        .collect()
+    packet.iter().flat_map(|b| (0..8).rev().map(move |n| b & (1 << n) != 0)).collect()
 }
 
 fn independent_signal() -> Vec<Iq> {

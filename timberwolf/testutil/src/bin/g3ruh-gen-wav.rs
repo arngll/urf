@@ -12,18 +12,10 @@ use twmodem::g3ruh::tx::G3ruh9600Tx;
 const SAMPLE_RATE: u32 = 48000;
 
 fn main() {
-    let out_path = env::args()
-        .nth(1)
-        .unwrap_or_else(|| "/tmp/our_g3ruh.wav".to_string());
+    let out_path = env::args().nth(1).unwrap_or_else(|| "/tmp/our_g3ruh.wav".to_string());
 
     // Build a simple AX.25 UI frame: WB2OSZ-15>TEST
-    let frame = build_ax25_frame(
-        "WB2OSZ",
-        15,
-        "TEST  ",
-        0,
-        b"Hello from timberwolf G3RUH TX!",
-    );
+    let frame = build_ax25_frame("WB2OSZ", 15, "TEST  ", 0, b"Hello from timberwolf G3RUH TX!");
 
     // HDLC encode.
     let mut hdlc_buf = [0u8; 4096];

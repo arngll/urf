@@ -40,15 +40,7 @@ fn text_at(seen: &[packet_api::MonitoredFrame], modulus: Modulus) -> bool {
 fn xids(seen: &[packet_api::MonitoredFrame]) -> std::vec::Vec<bytes::Bytes> {
     parsed(seen, Modulus::Mod8)
         .iter()
-        .filter(|f| {
-            matches!(
-                f.control(),
-                ControlField::U {
-                    kind: UnnumberedKind::Xid,
-                    ..
-                }
-            )
-        })
+        .filter(|f| matches!(f.control(), ControlField::U { kind: UnnumberedKind::Xid, .. }))
         .map(|f| f.info().clone())
         .collect()
 }
@@ -63,12 +55,7 @@ fn call_between(
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
     let a = Packetd::start(&bins, &dir, "a", &station_with("N7LEM", &ether.at, a_extra));
-    let b = Packetd::start(
-        &bins,
-        &dir,
-        "b",
-        &station_with("VK2DOT", &ether.at, b_extra),
-    );
+    let b = Packetd::start(&bins, &dir, "b", &station_with("VK2DOT", &ether.at, b_extra));
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
 
@@ -190,10 +177,7 @@ fn two_packetd_negotiate_first_and_come_up_at_mod_128() {
     // as a mod-128 I-frame, and reading the same bytes as mod 8 does
     // not find it, the control field being one byte there and two
     // here.
-    assert!(
-        text_at(&seen, Modulus::Mod128),
-        "the caller's line is not on the wire at mod 128"
-    );
+    assert!(text_at(&seen, Modulus::Mod128), "the caller's line is not on the wire at mod 128");
     assert!(
         !text_at(&seen, Modulus::Mod8),
         "the caller's line reads as mod 8, so the link did not come up at 128"
@@ -227,9 +211,6 @@ fn a_station_that_answers_at_mod_8_is_called_with_sabm() {
 
     // And the link runs at mod 8, the other way round from the pair
     // that came up at 128.
-    assert!(
-        text_at(&seen, Modulus::Mod8),
-        "the caller's line is not on the wire at mod 8"
-    );
+    assert!(text_at(&seen, Modulus::Mod8), "the caller's line is not on the wire at mod 8");
     assert!(stdout.contains("hello from N7LEM"), "{stdout}");
 }

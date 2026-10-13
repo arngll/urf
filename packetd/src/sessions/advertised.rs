@@ -15,9 +15,7 @@ pub(super) struct Advertisement {
 
 impl Advertisement {
     fn changes(&self) -> impl Iterator<Item = Change> + '_ {
-        self.aliases
-            .iter()
-            .map(|&(alias, quality)| Change::Advertise(self.station, alias, quality))
+        self.aliases.iter().map(|&(alias, quality)| Change::Advertise(self.station, alias, quality))
     }
 }
 
@@ -57,11 +55,8 @@ impl Advertised {
             return Vec::new();
         };
         let (_, released) = self.held.remove(at);
-        let mut holders = self
-            .held
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, a))| a.station == released.station);
+        let mut holders =
+            self.held.iter().enumerate().filter(|(_, (_, a))| a.station == released.station);
         match holders.next_back() {
             None => vec![Change::Withdraw(released.station)],
             Some((latest, (_, still))) if latest < at => still.changes().collect(),

@@ -15,9 +15,7 @@ use crate::rs::RsCodec;
 /// Returns the smallest tag whose data capacity (k_radio) is >= frame_len.
 /// Prefers fewer check bytes when multiple tags fit.
 pub fn select_tag(frame_len: usize) -> Option<&'static TagDef> {
-    TAGS.iter()
-        .filter(|t| t.k_radio >= frame_len)
-        .min_by_key(|t| (t.check_bytes, t.n_radio))
+    TAGS.iter().filter(|t| t.k_radio >= frame_len).min_by_key(|t| (t.check_bytes, t.n_radio))
 }
 
 /// Encode an HDLC frame into an FX.25 block.

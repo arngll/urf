@@ -244,10 +244,7 @@ impl DaemonConfig {
         let server = parse_server(&doc)?;
         let channels = parse_channels(&doc)?;
 
-        ensure!(
-            !channels.is_empty(),
-            "at least one channel must be configured"
-        );
+        ensure!(!channels.is_empty(), "at least one channel must be configured");
 
         Ok(DaemonConfig { server, channels })
     }
@@ -257,12 +254,8 @@ fn parse_server(doc: &KdlDocument) -> Result<ServerConfig> {
     let node = doc.get("server").context("missing 'server' node")?;
     let children = node.children().context("'server' node must have a body")?;
 
-    let listen_node = children
-        .get("listen")
-        .context("'server' must contain a 'listen' block")?;
-    let listen_children = listen_node
-        .children()
-        .context("'listen' must have a body")?;
+    let listen_node = children.get("listen").context("'server' must contain a 'listen' block")?;
+    let listen_children = listen_node.children().context("'listen' must have a body")?;
 
     let mut listen = Vec::new();
     for child in listen_children.nodes() {
@@ -295,23 +288,13 @@ fn parse_server(doc: &KdlDocument) -> Result<ServerConfig> {
         }
     }
 
-    ensure!(
-        !listen.is_empty(),
-        "'listen' must specify at least one address"
-    );
+    ensure!(!listen.is_empty(), "'listen' must specify at least one address");
 
     let tls = parse_tls(children)?;
 
-    let telemetry = children
-        .get_arg("telemetry")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let telemetry = children.get_arg("telemetry").and_then(|v| v.as_bool()).unwrap_or(false);
 
-    Ok(ServerConfig {
-        listen,
-        tls,
-        telemetry,
-    })
+    Ok(ServerConfig { listen, tls, telemetry })
 }
 
 fn parse_tls(server_children: &KdlDocument) -> Result<Option<TlsConfig>> {
@@ -331,16 +314,9 @@ fn parse_tls(server_children: &KdlDocument) -> Result<Option<TlsConfig>> {
         .and_then(|v| v.as_string())
         .context("'tls' requires 'key' (path to server private key)")?;
 
-    let client_ca = children
-        .get_arg("client-ca")
-        .and_then(|v| v.as_string())
-        .map(PathBuf::from);
+    let client_ca = children.get_arg("client-ca").and_then(|v| v.as_string()).map(PathBuf::from);
 
-    Ok(Some(TlsConfig {
-        cert: PathBuf::from(cert),
-        key: PathBuf::from(key),
-        client_ca,
-    }))
+    Ok(Some(TlsConfig { cert: PathBuf::from(cert), key: PathBuf::from(key), client_ca }))
 }
 
 fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
@@ -357,9 +333,8 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             .context("'channel' requires a name argument")?
             .to_string();
 
-        let children = node
-            .children()
-            .with_context(|| format!("channel '{}' must have a body", id))?;
+        let children =
+            node.children().with_context(|| format!("channel '{}' must have a body", id))?;
 
         let device = children
             .get_arg("device")
@@ -377,11 +352,7 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
         let modulations =
             parse_modulations(children).with_context(|| format!("channel '{}'", id))?;
 
-        ensure!(
-            !modulations.is_empty(),
-            "channel '{}': at least one modulation required",
-            id
-        );
+        ensure!(!modulations.is_empty(), "channel '{}': at least one modulation required", id);
 
         let framings = children
             .iter_args("framing")
@@ -392,11 +363,7 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             .collect::<Result<Vec<_>>>()
             .with_context(|| format!("channel '{}'", id))?;
 
-        ensure!(
-            !framings.is_empty(),
-            "channel '{}': at least one framing required",
-            id
-        );
+        ensure!(!framings.is_empty(), "channel '{}': at least one framing required", id);
 
         ensure!(
             !mixes_il2p_crc(&framings),
@@ -407,14 +374,8 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
         // Validate framing/modulation compatibility.
         // 802.15.4 requires O-QPSK (uses DSSS at the PHY layer).
         if framings.contains(&Framing::Ieee802154) {
-            let has_oqpsk = modulations
-                .iter()
-                .any(|m| matches!(m, ModulationConfig::Oqpsk(_)));
-            ensure!(
-                has_oqpsk,
-                "channel '{}': 802.15.4 framing requires O-QPSK modulation",
-                id
-            );
+            let has_oqpsk = modulations.iter().any(|m| matches!(m, ModulationConfig::Oqpsk(_)));
+            ensure!(has_oqpsk, "channel '{}': 802.15.4 framing requires O-QPSK modulation", id);
         }
 
         let ptt = parse_ptt(children)?;
@@ -457,13 +418,9 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
 /// Each child node is a modulation type.  Simple types (afsk1200, g3ruh9600)
 /// are leaf nodes.  PSK types (qpsk, oqpsk) have a child block with parameters.
 fn parse_modulations(channel_children: &KdlDocument) -> Result<Vec<ModulationConfig>> {
-    let mod_node = channel_children
-        .get("modulation")
-        .context("missing 'modulation' block")?;
+    let mod_node = channel_children.get("modulation").context("missing 'modulation' block")?;
 
-    let children = mod_node
-        .children()
-        .context("'modulation' must have a body")?;
+    let children = mod_node.children().context("'modulation' must have a body")?;
 
     let mut mods = Vec::new();
     for child in children.nodes() {
@@ -489,26 +446,16 @@ fn parse_modulations(channel_children: &KdlDocument) -> Result<Vec<ModulationCon
 }
 
 fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
-    let children = node
-        .children()
-        .context("PSK modulation requires a configuration block")?;
+    let children = node.children().context("PSK modulation requires a configuration block")?;
 
     let symbol_rate = children
         .get_arg("symbol-rate")
-        .and_then(|v| {
-            v.as_integer()
-                .map(|i| i as f32)
-                .or_else(|| v.as_float().map(|f| f as f32))
-        })
+        .and_then(|v| v.as_integer().map(|i| i as f32).or_else(|| v.as_float().map(|f| f as f32)))
         .context("PSK requires 'symbol-rate'")?;
 
     let rrc_alpha = children
         .get_arg("rrc-alpha")
-        .and_then(|v| {
-            v.as_float()
-                .map(|f| f as f32)
-                .or_else(|| v.as_integer().map(|i| i as f32))
-        })
+        .and_then(|v| v.as_float().map(|f| f as f32).or_else(|| v.as_integer().map(|i| i as f32)))
         .unwrap_or(0.25);
 
     let fec = match children.get_arg("fec").and_then(|v| v.as_string()) {
@@ -543,12 +490,7 @@ fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
         }
     };
 
-    Ok(PskConfig {
-        symbol_rate,
-        rrc_alpha,
-        fec,
-        baseband,
-    })
+    Ok(PskConfig { symbol_rate, rrc_alpha, fec, baseband })
 }
 
 /// Default DPLL phase correction for AFSK 1200.
@@ -568,48 +510,28 @@ fn parse_afsk_paths(node: &kdl::KdlNode) -> Result<Vec<AfskPathConfig>> {
         }
     }
 
-    ensure!(
-        !paths.is_empty(),
-        "afsk1200 block must contain at least one 'path'"
-    );
+    ensure!(!paths.is_empty(), "afsk1200 block must contain at least one 'path'");
 
     Ok(paths)
 }
 
 fn parse_one_afsk_path(node: &kdl::KdlNode) -> Result<AfskPathConfig> {
-    let pre_emphasis = node
-        .get("pre-emphasis")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let pre_emphasis = node.get("pre-emphasis").and_then(|v| v.as_bool()).unwrap_or(false);
 
-    let dc_block = node
-        .get("dc-block")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let dc_block = node.get("dc-block").and_then(|v| v.as_bool()).unwrap_or(false);
 
     let agc = node.get("agc").and_then(|v| v.as_bool()).unwrap_or(false);
 
     let window = node
         .get("window")
-        .and_then(|v| {
-            v.as_float()
-                .map(|f| f as f32)
-                .or_else(|| v.as_integer().map(|i| i as f32))
-        })
+        .and_then(|v| v.as_float().map(|f| f as f32).or_else(|| v.as_integer().map(|i| i as f32)))
         .unwrap_or(1.0);
 
-    ensure!(
-        window > 0.0,
-        "afsk1200 path: 'window' must be positive, got {window}"
-    );
+    ensure!(window > 0.0, "afsk1200 path: 'window' must be positive, got {window}");
 
     let phase_correction = node
         .get("phase-correction")
-        .and_then(|v| {
-            v.as_float()
-                .map(|f| f as f32)
-                .or_else(|| v.as_integer().map(|i| i as f32))
-        })
+        .and_then(|v| v.as_float().map(|f| f as f32).or_else(|| v.as_integer().map(|i| i as f32)))
         .unwrap_or(DEFAULT_PHASE_CORRECTION);
 
     ensure!(
@@ -617,13 +539,7 @@ fn parse_one_afsk_path(node: &kdl::KdlNode) -> Result<AfskPathConfig> {
         "afsk1200 path: 'phase-correction' must be in 0.0..=1.0, got {phase_correction}"
     );
 
-    Ok(AfskPathConfig {
-        pre_emphasis,
-        dc_block,
-        agc,
-        window,
-        phase_correction,
-    })
+    Ok(AfskPathConfig { pre_emphasis, dc_block, agc, window, phase_correction })
 }
 
 fn duration(
@@ -634,9 +550,7 @@ fn duration(
     let Some(v) = channel_children.get_arg(key) else {
         return Ok(None);
     };
-    let s = v
-        .as_string()
-        .with_context(|| format!("channel '{}': {} must be a string", id, key))?;
+    let s = v.as_string().with_context(|| format!("channel '{}': {} must be a string", id, key))?;
     let dur = humantime::parse_duration(s)
         .with_context(|| format!("channel '{}': invalid {} '{}'", id, key, s))?;
     Ok(Some(dur))
@@ -665,11 +579,7 @@ fn parse_access(channel_children: &KdlDocument, id: &str) -> Result<Access> {
         },
         None => default.duplex,
     };
-    Ok(Access {
-        persistence,
-        slot_time,
-        duplex,
-    })
+    Ok(Access { persistence, slot_time, duplex })
 }
 
 fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
@@ -679,10 +589,7 @@ fn parse_ptt(channel_children: &KdlDocument) -> Result<PttConfig> {
     };
     let children = node.children().context("'ptt' must have a body")?;
 
-    let child = children
-        .nodes()
-        .first()
-        .context("'ptt' block must specify a type")?;
+    let child = children.nodes().first().context("'ptt' block must specify a type")?;
 
     match child.name().value() {
         "noop" => Ok(PttConfig::NoOp),
@@ -780,10 +687,7 @@ channel "uhf" {
         assert_eq!(cfg.server.listen.len(), 1);
         assert_eq!(
             cfg.server.listen[0],
-            ListenAddr::Tcp {
-                host: "127.0.0.1".into(),
-                port: Port::Number(50051)
-            }
+            ListenAddr::Tcp { host: "127.0.0.1".into(), port: Port::Number(50051) }
         );
 
         assert!(cfg.server.tls.is_none());
@@ -805,10 +709,7 @@ channel "uhf" {
         assert_eq!(cfg.server.listen.len(), 2);
         assert_eq!(
             cfg.server.listen[0],
-            ListenAddr::Tcp {
-                host: "127.0.0.1".into(),
-                port: Port::Number(50051)
-            }
+            ListenAddr::Tcp { host: "127.0.0.1".into(), port: Port::Number(50051) }
         );
         assert_eq!(
             cfg.server.listen[1],
@@ -824,11 +725,7 @@ channel "uhf" {
         assert_eq!(vhf.modulations, vec![ModulationConfig::Afsk1200(vec![])]);
         assert_eq!(
             vhf.framings,
-            vec![
-                Framing::Hdlc,
-                Framing::Fx25,
-                Framing::Il2p(TrailingCrc::Absent)
-            ]
+            vec![Framing::Hdlc, Framing::Fx25, Framing::Il2p(TrailingCrc::Absent)]
         );
 
         let uhf = &cfg.channels[1];
@@ -836,10 +733,7 @@ channel "uhf" {
         assert_eq!(uhf.device, "hw:2,0");
         assert_eq!(uhf.sample_rate, 48000);
         assert_eq!(uhf.modulations, vec![ModulationConfig::G3ruh9600]);
-        assert_eq!(
-            uhf.framings,
-            vec![Framing::Hdlc, Framing::Il2p(TrailingCrc::Absent)]
-        );
+        assert_eq!(uhf.framings, vec![Framing::Hdlc, Framing::Il2p(TrailingCrc::Absent)]);
     }
 
     #[test]
@@ -859,10 +753,7 @@ channel "test" {
 "#;
         let cfg = DaemonConfig::parse(input).unwrap();
         assert_eq!(cfg.server.listen.len(), 1);
-        assert_eq!(
-            cfg.server.listen[0],
-            ListenAddr::Unix(PathBuf::from("/tmp/tw.sock"))
-        );
+        assert_eq!(cfg.server.listen[0], ListenAddr::Unix(PathBuf::from("/tmp/tw.sock")));
     }
 
     #[test]
@@ -883,10 +774,7 @@ channel "test" {
         let cfg = DaemonConfig::parse(input).unwrap();
         assert_eq!(
             cfg.server.listen[0],
-            ListenAddr::Tcp {
-                host: "0.0.0.0".into(),
-                port: Port::Service("grpc".into()),
-            }
+            ListenAddr::Tcp { host: "0.0.0.0".into(), port: Port::Service("grpc".into()) }
         );
     }
 
@@ -1259,10 +1147,7 @@ channel "vhf" {
 }
 "#;
         let cfg = DaemonConfig::parse(input).unwrap();
-        assert_eq!(
-            cfg.channels[0].ptt,
-            PttConfig::SerialRts(PathBuf::from("/dev/ttyUSB0"))
-        );
+        assert_eq!(cfg.channels[0].ptt, PttConfig::SerialRts(PathBuf::from("/dev/ttyUSB0")));
     }
 
     #[test]
@@ -1305,11 +1190,7 @@ channel "bad" {
         let err = DaemonConfig::parse(input).unwrap_err();
         let msg = format!("{:#}", err);
         assert!(msg.contains("802.15.4"), "should mention 802.15.4: {}", msg);
-        assert!(
-            msg.contains("O-QPSK") || msg.contains("oqpsk"),
-            "should mention O-QPSK: {}",
-            msg
-        );
+        assert!(msg.contains("O-QPSK") || msg.contains("oqpsk"), "should mention O-QPSK: {}", msg);
     }
 
     #[test]
@@ -1343,10 +1224,7 @@ channel "zigbee" {
         let cfg = DaemonConfig::parse(MINIMAL).unwrap();
         match &cfg.channels[0].modulations[0] {
             ModulationConfig::Afsk1200(paths) => {
-                assert!(
-                    paths.is_empty(),
-                    "bare afsk1200 should have empty paths (= use defaults)"
-                );
+                assert!(paths.is_empty(), "bare afsk1200 should have empty paths (= use defaults)");
             }
             other => panic!("expected Afsk1200, got {:?}", other),
         }
@@ -1534,11 +1412,7 @@ channel "vhf" {
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
         let msg = format!("{:#}", err);
-        assert!(
-            msg.contains("phase-correction"),
-            "should mention 'phase-correction': {}",
-            msg
-        );
+        assert!(msg.contains("phase-correction"), "should mention 'phase-correction': {}", msg);
     }
 
     #[test]
@@ -1586,10 +1460,7 @@ channel "vhf" {
         assert_eq!(ch.tx_tail, Some(std::time::Duration::from_millis(30)));
 
         let quiet = &DaemonConfig::parse(MINIMAL).unwrap().channels[0];
-        assert_eq!(
-            quiet.tx_delay, None,
-            "a channel that says nothing keeps the old flags"
-        );
+        assert_eq!(quiet.tx_delay, None, "a channel that says nothing keeps the old flags");
         assert_eq!(quiet.tx_tail, None);
     }
 
@@ -1754,11 +1625,7 @@ channel "vhf" {
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
         let msg = format!("{:#}", err);
-        assert!(
-            msg.contains("dcd-hold"),
-            "error should mention dcd-hold: {}",
-            msg
-        );
+        assert!(msg.contains("dcd-hold"), "error should mention dcd-hold: {}", msg);
     }
 
     mod properties {
@@ -1790,26 +1657,15 @@ channel "vhf" {
                 "[a-z0-9-]{1,12}",
                 any::<char>().prop_map(String::from),
             ];
-            (
-                0..=EXAMPLE.len(),
-                0..=64usize,
-                prop::collection::vec(piece, 0..=8),
-            )
-                .prop_map(|(start, removed, pieces)| {
-                    let start = (0..=start)
-                        .rev()
-                        .find(|&at| EXAMPLE.is_char_boundary(at))
-                        .unwrap();
+            (0..=EXAMPLE.len(), 0..=64usize, prop::collection::vec(piece, 0..=8)).prop_map(
+                |(start, removed, pieces)| {
+                    let start = (0..=start).rev().find(|&at| EXAMPLE.is_char_boundary(at)).unwrap();
                     let end = ((start + removed).min(EXAMPLE.len())..=EXAMPLE.len())
                         .find(|&at| EXAMPLE.is_char_boundary(at))
                         .unwrap();
-                    format!(
-                        "{}{}{}",
-                        &EXAMPLE[..start],
-                        pieces.concat(),
-                        &EXAMPLE[end..]
-                    )
-                })
+                    format!("{}{}{}", &EXAMPLE[..start], pieces.concat(), &EXAMPLE[end..])
+                },
+            )
         }
 
         proptest! {

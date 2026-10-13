@@ -9,10 +9,7 @@ fn the_ports_are_distinct_and_outside_the_ephemeral_range() {
     seen.sort_unstable();
     seen.dedup();
     assert_eq!(seen.len(), 4, "{ports:?}");
-    assert!(
-        ports.iter().all(|p| (20_000..60_000).contains(p)),
-        "{ports:?}"
-    );
+    assert!(ports.iter().all(|p| (20_000..60_000).contains(p)), "{ports:?}");
 }
 
 fn start() -> u32 {

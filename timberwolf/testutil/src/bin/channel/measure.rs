@@ -56,19 +56,9 @@ impl Receiver {
                 &framings,
             )),
             Modulation::G3ruh9600 => Self::G3ruh(Box::new(receive::G3ruh::new(48000.0, &framings))),
-            Modulation::Psk {
-                mode,
-                symbol_rate,
-                rrc_alpha,
-                coding,
-            } => Self::Psk(Box::new(receive::Psk::new(
-                mode,
-                symbol_rate,
-                48000.0,
-                rrc_alpha,
-                coding,
-                &framings,
-            ))),
+            Modulation::Psk { mode, symbol_rate, rrc_alpha, coding } => Self::Psk(Box::new(
+                receive::Psk::new(mode, symbol_rate, 48000.0, rrc_alpha, coding, &framings),
+            )),
             Modulation::Differential { .. } => {
                 unreachable!("the channel matrix has no differential PSK")
             }
@@ -77,18 +67,15 @@ impl Receiver {
 
     fn process(&mut self, signal: &Signal) -> Result<Vec<receive::Event>, String> {
         match (self, signal) {
-            (Self::Afsk(rx), Signal::Real(samples)) => Ok(samples
-                .chunks(1024)
-                .flat_map(|chunk| rx.process(chunk))
-                .collect()),
-            (Self::G3ruh(rx), Signal::Real(samples)) => Ok(samples
-                .chunks(1024)
-                .flat_map(|chunk| rx.process(chunk))
-                .collect()),
-            (Self::Psk(rx), Signal::Iq(samples)) => Ok(samples
-                .chunks(1024)
-                .flat_map(|chunk| rx.process(chunk))
-                .collect()),
+            (Self::Afsk(rx), Signal::Real(samples)) => {
+                Ok(samples.chunks(1024).flat_map(|chunk| rx.process(chunk)).collect())
+            }
+            (Self::G3ruh(rx), Signal::Real(samples)) => {
+                Ok(samples.chunks(1024).flat_map(|chunk| rx.process(chunk)).collect())
+            }
+            (Self::Psk(rx), Signal::Iq(samples)) => {
+                Ok(samples.chunks(1024).flat_map(|chunk| rx.process(chunk)).collect())
+            }
             _ => Err("transmit and receive sample domains disagree".into()),
         }
     }
@@ -162,16 +149,9 @@ fn waveform(
 pub(super) fn received(case: Case, seed: u64) -> Result<Signal, String> {
     let frames = frames();
     let mut tx = Tx::new(modulation(case.profile), 48000.0);
-    let phases = if case.phase {
-        super::impairment::phases(seed, frames.len())
-    } else {
-        Vec::new()
-    };
-    Ok(super::medium::apply(
-        waveform(&mut tx, &frames, case.profile, &phases)?,
-        case,
-        seed,
-    ))
+    let phases =
+        if case.phase { super::impairment::phases(seed, frames.len()) } else { Vec::new() };
+    Ok(super::medium::apply(waveform(&mut tx, &frames, case.profile, &phases)?, case, seed))
 }
 
 pub(super) fn sent(case: Case) -> Value {

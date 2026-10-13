@@ -23,17 +23,9 @@ fn g3ruh_chunk(n: usize) -> Vec<f32> {
     (0..n)
         .map(|i| {
             let sym_idx = i / spb;
-            let base = if (sym_idx * 7 + 3) % 11 > 5 {
-                0.4
-            } else {
-                -0.4
-            };
+            let base = if (sym_idx * 7 + 3) % 11 > 5 { 0.4 } else { -0.4 };
             let phase = (i % spb) as f32 / spb as f32;
-            let next = if ((sym_idx + 1) * 7 + 3) % 11 > 5 {
-                0.4
-            } else {
-                -0.4
-            };
+            let next = if ((sym_idx + 1) * 7 + 3) % 11 > 5 { 0.4 } else { -0.4 };
             base + (next - base) * phase * phase
         })
         .collect()

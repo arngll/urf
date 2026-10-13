@@ -17,19 +17,14 @@ fn an_alias_is_named_in_uppercase_with_room_for_n() {
         Ok(Some(id("WIDE2-1")))
     );
     assert_eq!(
-        Alias::new("WIDEST", 2, Kind::Trace)
-            .unwrap_err()
-            .to_string(),
+        Alias::new("WIDEST", 2, Kind::Trace).unwrap_err().to_string(),
         "WIDEST leaves no room for n: an n-N alias is at most 5 characters"
     );
     assert_eq!(
         Alias::new("WI-DE", 2, Kind::Flood).unwrap_err().to_string(),
         "invalid character in callsign: -"
     );
-    assert_eq!(
-        Alias::new("", 2, Kind::Flood).unwrap_err().to_string(),
-        "callsign is empty"
-    );
+    assert_eq!(Alias::new("", 2, Kind::Flood).unwrap_err().to_string(), "callsign is empty");
 }
 
 #[test]

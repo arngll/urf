@@ -24,28 +24,19 @@ async fn place_rose_call(
     dst: &str,
     user: &str,
     called: &str,
-) -> (
-    tonic::Streaming<packet_api::FromEngine>,
-    tokio::sync::mpsc::Sender<packet_api::Outbound>,
-) {
+) -> (tonic::Streaming<packet_api::FromEngine>, tokio::sync::mpsc::Sender<packet_api::Outbound>) {
     let mut client = client_at(sessions).await;
     let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
     let address = urf::types::rose::Address::parse_str(dst).unwrap();
     to_engine
         .send(packet_api::Outbound {
-            message: Some(packet_api::outbound::Message::Endpoint(
-                packet_api::Endpoint {
-                    endpoint: Some(packet_api::endpoint::Endpoint::Rose(
-                        packet_api::RoseEndpoint {
-                            dst: Some(packet_api::X121 {
-                                address: address.digits(),
-                            }),
-                            user: Some(station(user)),
-                            called: Some(station(called)),
-                        },
-                    )),
-                },
-            )),
+            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Rose(packet_api::RoseEndpoint {
+                    dst: Some(packet_api::X121 { address: address.digits() }),
+                    user: Some(station(user)),
+                    called: Some(station(called)),
+                })),
+            })),
         })
         .await
         .unwrap();
@@ -56,10 +47,7 @@ async fn place_rose_call(
         .into_inner();
     let first = circuit.message().await.unwrap().expect("Established");
     assert!(
-        matches!(
-            first.message,
-            Some(packet_api::from_engine::Message::Established(_))
-        ),
+        matches!(first.message, Some(packet_api::from_engine::Message::Established(_))),
         "the call to {dst} did not come up: {:?}",
         first.message
     );
@@ -85,12 +73,7 @@ impl Three {
         let bins = bins();
         let ether = Ether::start(&bins, &dir, &["2m"]);
         let node = |name: &str, callsign: &str, address: &str, routes: &str| {
-            Packetd::start(
-                &bins,
-                &dir,
-                name,
-                &routed(callsign, &ether.at, address, routes),
-            )
+            Packetd::start(&bins, &dir, name, &routed(callsign, &ether.at, address, routes))
         };
         let a = node("a", "N7LEM", "2080000001", a_routes);
         let b = node("b", "VK2DOT", "2080000002", b_routes);
@@ -115,11 +98,7 @@ impl Three {
     /// write it: a line that follows an event is not on disk the
     /// instant the event is.
     fn log_says(&self, name: &str, line: &str) -> bool {
-        log_says(
-            &self.dir.join(format!("{name}.log")),
-            line,
-            Duration::from_secs(5),
-        )
+        log_says(&self.dir.join(format!("{name}.log")), line, Duration::from_secs(5))
     }
 
     fn logs(&self) -> String {
@@ -134,11 +113,7 @@ impl Three {
     /// Wait until `name`'s log says `text`.
     fn wait_for_log(&self, name: &str, text: &str, what: &str) {
         assert!(
-            log_says(
-                &self.dir.join(format!("{name}.log")),
-                text,
-                Duration::from_secs(20)
-            ),
+            log_says(&self.dir.join(format!("{name}.log")), text, Duration::from_secs(20)),
             "{what}:\n{}",
             self.logs()
         );
@@ -171,9 +146,7 @@ impl Three {
 fn routed(callsign: &str, modem: &Address, address: &str, routes: &str) -> Station {
     Station::new(callsign, modem)
         .port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3")
-        .block(&format!(
-            "rose {{\n    address \"{address}\"\n    max-calls 50\n{routes}\n}}\n"
-        ))
+        .block(&format!("rose {{\n    address \"{address}\"\n    max-calls 50\n{routes}\n}}\n"))
 }
 
 /// A packetd station on the ether's 2m channel that does ROSE at
@@ -380,11 +353,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     // The pairing ends when C's CLEAR CONFIRMATION crosses B, which
     // is after the caller has gone.
     assert!(
-        log_says(
-            &dir.join("b.log"),
-            "ROSE: switched call over",
-            Duration::from_secs(10)
-        ),
+        log_says(&dir.join("b.log"), "ROSE: switched call over", Duration::from_secs(10)),
         "B did not end the pairing when the call cleared:\n{}",
         logs()
     );
@@ -449,11 +418,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
         )
     };
     let wait_for_log = |name: &str, text: &str, what: &str| {
-        assert!(
-            log_says(&dir.join(name), text, Duration::from_secs(20)),
-            "{what}:\n{}",
-            logs()
-        );
+        assert!(log_says(&dir.join(name), text, Duration::from_secs(20)), "{what}:\n{}", logs());
     };
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -496,11 +461,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
         "ROSE: switched call cleared; its other leg is gone",
         "B did not clear the switched call when its link to C went",
     );
-    wait_for_log(
-        "a.log",
-        "ROSE: the call failed there",
-        "A was not told the call failed at B",
-    );
+    wait_for_log("a.log", "ROSE: the call failed there", "A was not told the call failed at B");
     assert!(
         log_of("a.log").contains("at=VK2DOT address=2080-000002"),
         "A was told the call failed somewhere other than B:\n{}",
@@ -715,27 +676,12 @@ fn a_user_calls_through_a_switch(fields: &[&str]) {
         Some(station("W1AW")),
     ));
 
-    let mut args = vec![
-        "N7LEM-9",
-        "--from",
-        "W1AW",
-        "--protocol",
-        "ax25",
-        "--port",
-        "vhf",
-    ];
+    let mut args = vec!["N7LEM-9", "--from", "W1AW", "--protocol", "ax25", "--port", "vhf"];
     for field in std::iter::once("VK2DOT").chain(fields.iter().copied()) {
         args.extend(["--via", field]);
     }
     let sessions = user.sessions.url();
-    args.extend([
-        "--sessions",
-        &sessions,
-        "--send",
-        "hello from the user",
-        "--seconds",
-        "15",
-    ]);
+    args.extend(["--sessions", &sessions, "--send", "hello from the user", "--seconds", "15"]);
     let (_, stdout, stderr) = bins.place_call(&args);
     let logs = || {
         format!(
@@ -854,9 +800,5 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
             .expect("the user's listener should finish")
             .unwrap()
     });
-    assert!(
-        hung_up,
-        "the caller's hang-up reached the user:\n{}",
-        logs()
-    );
+    assert!(hung_up, "the caller's hang-up reached the user:\n{}", logs());
 }

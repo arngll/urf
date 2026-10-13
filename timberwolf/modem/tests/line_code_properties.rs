@@ -18,9 +18,7 @@ fn bits() -> impl Strategy<Value = Vec<bool>> {
 
 fn scrambled(bits: &[bool]) -> Vec<bool> {
     let mut scrambler = G3ruhScrambler::new();
-    bits.iter()
-        .map(|&bit| scrambler.scramble_bit(bit))
-        .collect()
+    bits.iter().map(|&bit| scrambler.scramble_bit(bit)).collect()
 }
 
 proptest! {

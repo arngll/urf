@@ -34,9 +34,7 @@ pub struct CpalBackend {
 
 impl CpalBackend {
     pub fn new() -> Self {
-        Self {
-            host: cpal::default_host(),
-        }
+        Self { host: cpal::default_host() }
     }
 }
 
@@ -52,12 +50,7 @@ impl AudioBackend for CpalBackend {
         device_id: &str,
         config: &StreamConfig,
     ) -> Result<Box<dyn AudioInput>, BackendError> {
-        let device = find_device(
-            &self.host,
-            self.host.id(),
-            device_id,
-            DeviceDirection::Input,
-        )?;
+        let device = find_device(&self.host, self.host.id(), device_id, DeviceDirection::Input)?;
 
         let stream_config = cpal::StreamConfig {
             channels: config.channels,
@@ -89,14 +82,9 @@ impl AudioBackend for CpalBackend {
             )
             .map_err(|e| BackendError::Other(e.to_string()))?;
 
-        stream
-            .play()
-            .map_err(|e| BackendError::Other(e.to_string()))?;
+        stream.play().map_err(|e| BackendError::Other(e.to_string()))?;
 
-        Ok(Box::new(CpalInput {
-            cons,
-            _stream: stream,
-        }))
+        Ok(Box::new(CpalInput { cons, _stream: stream }))
     }
 
     fn open_output(
@@ -104,12 +92,7 @@ impl AudioBackend for CpalBackend {
         device_id: &str,
         config: &StreamConfig,
     ) -> Result<Box<dyn AudioOutput>, BackendError> {
-        let device = find_device(
-            &self.host,
-            self.host.id(),
-            device_id,
-            DeviceDirection::Output,
-        )?;
+        let device = find_device(&self.host, self.host.id(), device_id, DeviceDirection::Output)?;
 
         let stream_config = cpal::StreamConfig {
             channels: config.channels,
@@ -123,9 +106,8 @@ impl AudioBackend for CpalBackend {
         // The consumer lives in the cpal callback (real-time thread).
         let cons = Arc::new(std::sync::Mutex::new(cons));
         let cons_cb = Arc::clone(&cons);
-        let sounding = Arc::new(Sounding::new(
-            f64::from(config.sample_rate) * f64::from(config.channels),
-        ));
+        let sounding =
+            Arc::new(Sounding::new(f64::from(config.sample_rate) * f64::from(config.channels)));
         let sounding_cb = Arc::clone(&sounding);
 
         let stream = device
@@ -146,15 +128,9 @@ impl AudioBackend for CpalBackend {
             )
             .map_err(|e| BackendError::Other(e.to_string()))?;
 
-        stream
-            .play()
-            .map_err(|e| BackendError::Other(e.to_string()))?;
+        stream.play().map_err(|e| BackendError::Other(e.to_string()))?;
 
-        Ok(Box::new(CpalOutput {
-            prod,
-            sounding,
-            _stream: stream,
-        }))
+        Ok(Box::new(CpalOutput { prod, sounding, _stream: stream }))
     }
 
     fn list_devices(&self) -> Vec<DeviceInfo> {
@@ -165,10 +141,7 @@ impl AudioBackend for CpalBackend {
             .filter_map(|dev| {
                 Some(DeviceInfo {
                     id: dev.id().ok()?.id().to_owned(),
-                    name: dev
-                        .description()
-                        .map(|d| d.name().to_owned())
-                        .unwrap_or_default(),
+                    name: dev.description().map(|d| d.name().to_owned()).unwrap_or_default(),
                     is_input: dev.supports_input(),
                     is_output: dev.supports_output(),
                 })
@@ -302,11 +275,7 @@ struct Sounding {
 
 impl Sounding {
     fn new(samples_per_sec: f64) -> Self {
-        Self {
-            started: Instant::now(),
-            samples_per_sec,
-            until_nanos: AtomicU64::new(0),
-        }
+        Self { started: Instant::now(), samples_per_sec, until_nanos: AtomicU64::new(0) }
     }
 
     /// The device took `samples` at `now`, to play `latency` later.
@@ -315,8 +284,7 @@ impl Sounding {
             return;
         }
         let until = now + latency + Duration::from_secs_f64(samples as f64 / self.samples_per_sec);
-        self.until_nanos
-            .store(until.as_nanos() as u64, Ordering::Relaxed);
+        self.until_nanos.store(until.as_nanos() as u64, Ordering::Relaxed);
     }
 
     fn unplayed(&self, queued_samples: usize, now: Duration) -> Duration {
@@ -499,18 +467,9 @@ mod tests {
         }
     }
 
-    const CODEC: Fake = Fake {
-        id: "hw:CARD=1,DEV=0",
-        name: "USB Audio CODEC",
-    };
-    const NAMED_LIKE_AN_ID: Fake = Fake {
-        id: "plughw:CARD=2,DEV=0",
-        name: "hw:CARD=1,DEV=0",
-    };
-    const PULSE: Fake = Fake {
-        id: "pulse",
-        name: "PulseAudio Sound Server",
-    };
+    const CODEC: Fake = Fake { id: "hw:CARD=1,DEV=0", name: "USB Audio CODEC" };
+    const NAMED_LIKE_AN_ID: Fake = Fake { id: "plughw:CARD=2,DEV=0", name: "hw:CARD=1,DEV=0" };
+    const PULSE: Fake = Fake { id: "pulse", name: "PulseAudio Sound Server" };
 
     fn host() -> FakeHost {
         FakeHost(vec![NAMED_LIKE_AN_ID, CODEC, PULSE])
@@ -535,9 +494,7 @@ mod tests {
     #[test]
     fn a_configured_name_no_device_has_or_describes_is_not_found() {
         assert_eq!(
-            find_device(&host(), HOST, "hw:9,0", DeviceDirection::Input)
-                .unwrap_err()
-                .to_string(),
+            find_device(&host(), HOST, "hw:9,0", DeviceDirection::Input).unwrap_err().to_string(),
             "device not found: hw:9,0"
         );
     }
@@ -548,21 +505,13 @@ mod tests {
             find_device(&host(), HOST, "default", DeviceDirection::Input).unwrap(),
             NAMED_LIKE_AN_ID
         );
-        assert_eq!(
-            find_device(&host(), HOST, "default", DeviceDirection::Output).unwrap(),
-            PULSE
-        );
+        assert_eq!(find_device(&host(), HOST, "default", DeviceDirection::Output).unwrap(), PULSE);
     }
 
     #[test]
     fn an_output_has_its_queue_and_the_device_buffer_to_play() {
         assert_eq!(
-            unplayed(
-                4800,
-                48000.0,
-                Duration::from_millis(150),
-                Duration::from_millis(100)
-            ),
+            unplayed(4800, 48000.0, Duration::from_millis(150), Duration::from_millis(100)),
             Duration::from_millis(150)
         );
     }
@@ -570,12 +519,7 @@ mod tests {
     #[test]
     fn an_output_whose_device_has_played_everything_has_only_its_queue() {
         assert_eq!(
-            unplayed(
-                480,
-                48000.0,
-                Duration::from_millis(100),
-                Duration::from_millis(250)
-            ),
+            unplayed(480, 48000.0, Duration::from_millis(100), Duration::from_millis(250)),
             Duration::from_millis(10)
         );
     }

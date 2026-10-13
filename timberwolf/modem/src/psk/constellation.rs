@@ -94,11 +94,7 @@ pub fn demap(constellation: Constellation, received: Iq) -> SoftSymbol {
     match constellation {
         Constellation::Bpsk => {
             let bit = if received.re >= 0.0 { 0 } else { 1 };
-            SoftSymbol {
-                bits: bit,
-                num_bits: 1,
-                llr: [received.re, 0.0, 0.0],
-            }
+            SoftSymbol { bits: bit, num_bits: 1, llr: [received.re, 0.0, 0.0] }
         }
         Constellation::Qpsk => {
             // Gray coding: bit 1 from I, bit 0 from Q.
@@ -108,11 +104,7 @@ pub fn demap(constellation: Constellation, received: Iq) -> SoftSymbol {
 
             // LLR: distance from decision boundary.
             // Positive = confident in 0, negative = confident in 1.
-            SoftSymbol {
-                bits,
-                num_bits: 2,
-                llr: [received.re, received.im, 0.0],
-            }
+            SoftSymbol { bits, num_bits: 2, llr: [received.re, received.im, 0.0] }
         }
     }
 }
@@ -147,12 +139,7 @@ mod tests {
         for sym in 0..4u8 {
             let p = Constellation::Qpsk.map(sym);
             let energy = p.norm_sqr();
-            assert!(
-                (energy - 1.0).abs() < 1e-6,
-                "symbol {} energy = {}",
-                sym,
-                energy
-            );
+            assert!((energy - 1.0).abs() < 1e-6, "symbol {} energy = {}", sym, energy);
         }
     }
 
@@ -184,23 +171,11 @@ mod tests {
             |constellation, point| demap(constellation, point).decisions().collect::<Vec<_>>();
         assert_eq!(
             decisions(Constellation::Qpsk, iq(-0.3, 0.8)),
-            [
-                Bit {
-                    value: true,
-                    reliability: 0.3
-                },
-                Bit {
-                    value: false,
-                    reliability: 0.8
-                },
-            ]
+            [Bit { value: true, reliability: 0.3 }, Bit { value: false, reliability: 0.8 },]
         );
         assert_eq!(
             decisions(Constellation::Bpsk, iq(0.6, -0.2)),
-            [Bit {
-                value: false,
-                reliability: 0.6
-            }]
+            [Bit { value: false, reliability: 0.6 }]
         );
     }
 

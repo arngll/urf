@@ -118,10 +118,7 @@ pub(crate) fn specs(config: &crate::config::Config) -> Vec<ModemSpec> {
                 .ports
                 .values()
                 .filter(|p| p.modem == modem.name)
-                .map(|p| PortSpec {
-                    name: p.name.clone(),
-                    channel: p.channel.clone(),
-                })
+                .map(|p| PortSpec { name: p.name.clone(), channel: p.channel.clone() })
                 .collect(),
         })
         .collect()
@@ -180,19 +177,12 @@ pub(crate) fn start(
     for modem in modems {
         info!(modem = %modem.name, address = %modem.address, "connecting to modem");
         let (ports, up) = connect(runtime, modem).map_err(|e| {
-            anyhow::anyhow!(
-                "connecting to modem \"{}\" at {}: {e}",
-                modem.name,
-                modem.address
-            )
+            anyhow::anyhow!("connecting to modem \"{}\" at {}: {e}", modem.name, modem.address)
         })?;
         port_handles.extend(ports);
         connected.insert(modem.name.to_string(), up);
     }
-    Ok(ModemHandle {
-        ports: port_handles,
-        connected,
-    })
+    Ok(ModemHandle { ports: port_handles, connected })
 }
 
 /// A client for the modem at `address`.
@@ -216,10 +206,7 @@ async fn dial(
 fn connect(
     runtime: &tokio::runtime::Handle,
     modem: &ModemSpec,
-) -> anyhow::Result<(
-    HashMap<crate::port::Name, PortHandle>,
-    tokio::sync::watch::Receiver<bool>,
-)> {
+) -> anyhow::Result<(HashMap<crate::port::Name, PortHandle>, tokio::sync::watch::Receiver<bool>)> {
     // Connect the gRPC client on the runtime.
     // Tighten max_decoding_message_size from tonic's 4 MiB default
     // to match MAX_RAW_FRAME_SIZE — defense in depth against a
@@ -256,14 +243,7 @@ fn connect(
             dcd_watch_loop(dcd_client, dcd_channel, dcd_tx).await;
         });
 
-        port_handles.insert(
-            spec.name.clone(),
-            PortHandle {
-                rx: in_rx,
-                tx: out_tx,
-                dcd_rx,
-            },
-        );
+        port_handles.insert(spec.name.clone(), PortHandle { rx: in_rx, tx: out_tx, dcd_rx });
     }
 
     // Spawn the receive (demux) task.
@@ -287,16 +267,10 @@ struct Kind {
     unopened: &'static str,
 }
 
-const RECEIVE: Kind = Kind {
-    what: "receive",
-    failed: "receive_stream",
-    unopened: "receive_stream_open",
-};
-const DCD: Kind = Kind {
-    what: "DCD watch",
-    failed: "dcd_watch_stream",
-    unopened: "dcd_watch_stream_open",
-};
+const RECEIVE: Kind =
+    Kind { what: "receive", failed: "receive_stream", unopened: "receive_stream_open" };
+const DCD: Kind =
+    Kind { what: "DCD watch", failed: "dcd_watch_stream", unopened: "dcd_watch_stream_open" };
 
 /// Open a stream to the modem and hand `each` what comes on it,
 /// reopening it with exponential backoff whenever it ends or fails,
@@ -344,12 +318,7 @@ async fn streaming<T, Fut>(
 
         state(false);
         let delay = wait_of(&mut backoff);
-        warn!(
-            name,
-            delay_ms = delay.as_millis(),
-            "reconnecting {} stream",
-            kind.what
-        );
+        warn!(name, delay_ms = delay.as_millis(), "reconnecting {} stream", kind.what);
         tokio::time::sleep(delay).await;
     }
 }

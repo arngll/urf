@@ -25,10 +25,7 @@ fn sealed(frame: &[u8]) -> Vec<u8> {
 
 #[test]
 fn the_fcs_of_a_mic_e_report_heard_via_n6ex_1_is_e6_29_low_byte_first() {
-    assert_eq!(
-        X25.checksum(KA1WCC_9_MIC_E_VIA_N6EX_1).to_le_bytes(),
-        [0xE6, 0x29]
-    );
+    assert_eq!(X25.checksum(KA1WCC_9_MIC_E_VIA_N6EX_1).to_le_bytes(), [0xE6, 0x29]);
 }
 
 #[test]
@@ -38,21 +35,14 @@ fn the_fcs_of_a_beacon_from_w6sce_10_is_39_a4_low_byte_first() {
 
 #[test]
 fn the_fcs_of_an_id_from_wd6bym_1_heard_via_n6ex_5_is_0b_e1_low_byte_first() {
-    assert_eq!(
-        X25.checksum(WD6BYM_1_ID_VIA_N6EX_5).to_le_bytes(),
-        [0x0B, 0xE1]
-    );
+    assert_eq!(X25.checksum(WD6BYM_1_ID_VIA_N6EX_5).to_le_bytes(), [0x0B, 0xE1]);
 }
 
 #[test]
 fn a_heard_frame_with_its_fcs_checks_to_the_good_residue() {
     assert_eq!(
-        [
-            KA1WCC_9_MIC_E_VIA_N6EX_1,
-            W6SCE_10_BEACON,
-            WD6BYM_1_ID_VIA_N6EX_5,
-        ]
-        .map(|frame| X25.checksum(&sealed(frame))),
+        [KA1WCC_9_MIC_E_VIA_N6EX_1, W6SCE_10_BEACON, WD6BYM_1_ID_VIA_N6EX_5,]
+            .map(|frame| X25.checksum(&sealed(frame))),
         [0x0F47; 3]
     );
 }

@@ -64,10 +64,7 @@ impl Bins {
     /// Run `call` with these arguments: whether it succeeded, and its
     /// stdout and stderr.
     pub fn place_call(&self, args: &[&str]) -> (bool, String, String) {
-        let output = Command::new(self.call())
-            .args(args)
-            .output()
-            .expect("run call");
+        let output = Command::new(self.call()).args(args).output().expect("run call");
         (
             output.status.success(),
             String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -263,13 +260,7 @@ impl Packetd {
     /// Start `station`, its config and log under `dir` as `name.kdl`
     /// and `name.log`; ready when its session interface answers.
     pub fn start(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
-        Self::launch(
-            bins,
-            dir,
-            name,
-            &station.to_kdl(),
-            station.sessions.as_deref(),
-        )
+        Self::launch(bins, dir, name, &station.to_kdl(), station.sessions.as_deref())
     }
 
     /// Start a packetd from `kdl` written as `name.kdl` under `dir`,

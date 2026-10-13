@@ -23,12 +23,7 @@ impl DcdTracker {
     /// deasserting.  Converted to samples at `sample_rate`.
     pub fn new(hold_time_ms: f64, sample_rate: f32) -> Self {
         let hold_samples = ((hold_time_ms / 1000.0) * sample_rate as f64).round() as usize;
-        Self {
-            active: false,
-            hold_remaining: 0,
-            hold_samples,
-            muted: false,
-        }
+        Self { active: false, hold_remaining: 0, hold_samples, muted: false }
     }
 
     /// Feed one sample's squelch decision.

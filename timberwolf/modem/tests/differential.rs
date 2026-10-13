@@ -15,11 +15,8 @@ const SAMPLE_RATE: f32 = 7200.0;
 const FRAMING: Framing = Framing::Il2p(TrailingCrc::Present);
 
 /// BPSK 1200: 1200 symbols a second, RRC roll-off 0.9.
-const BPSK: Modulation = Modulation::Differential {
-    map: Map::Bpsk,
-    symbol_rate: 1200.0,
-    rrc_alpha: 0.9,
-};
+const BPSK: Modulation =
+    Modulation::Differential { map: Map::Bpsk, symbol_rate: 1200.0, rrc_alpha: 0.9 };
 
 /// Four 48-byte UI frames, each told apart by its first payload byte.
 fn frames() -> Vec<Vec<u8>> {
@@ -69,12 +66,7 @@ fn keyings(modulation: Modulation, tx_delay: std::time::Duration, gap: usize) ->
 }
 
 fn receive(modulation: Modulation, received: &[Iq]) -> Vec<Vec<u8>> {
-    let Modulation::Differential {
-        map,
-        symbol_rate,
-        rrc_alpha,
-    } = modulation
-    else {
+    let Modulation::Differential { map, symbol_rate, rrc_alpha } = modulation else {
         unreachable!("a differential modulation")
     };
     let mut rx = Differential::new(map, symbol_rate, SAMPLE_RATE, rrc_alpha, &[FRAMING]);
@@ -128,11 +120,8 @@ fn bpsk_1200_decodes_every_frame_from_any_carrier_phase_offset_and_start() {
 }
 
 /// QPSK 3600: 1800 symbols a second, RRC roll-off 0.3.
-const QPSK: Modulation = Modulation::Differential {
-    map: Map::Qpsk,
-    symbol_rate: 1800.0,
-    rrc_alpha: 0.3,
-};
+const QPSK: Modulation =
+    Modulation::Differential { map: Map::Qpsk, symbol_rate: 1800.0, rrc_alpha: 0.3 };
 
 #[test]
 fn qpsk_3600_decodes_every_frame_from_any_carrier_phase_offset_and_start() {

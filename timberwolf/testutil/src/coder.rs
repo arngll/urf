@@ -23,12 +23,7 @@ pub fn hex(bytes: &[u8]) -> String {
 pub fn unhex(text: &str) -> Result<Vec<u8>, Box<dyn Error>> {
     (0..text.len())
         .step_by(2)
-        .map(|index| {
-            Ok(u8::from_str_radix(
-                text.get(index..index + 2).ok_or("odd hex")?,
-                16,
-            )?)
-        })
+        .map(|index| Ok(u8::from_str_radix(text.get(index..index + 2).ok_or("odd hex")?, 16)?))
         .collect()
 }
 
@@ -42,11 +37,7 @@ impl Coder {
             .spawn()?;
         let input = child.stdin.take().ok_or("no reference stdin")?;
         let output = BufReader::new(child.stdout.take().ok_or("no reference stdout")?);
-        Ok(Self {
-            child,
-            input,
-            output,
-        })
+        Ok(Self { child, input, output })
     }
 
     /// Send one line and read the line that answers it.

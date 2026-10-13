@@ -40,11 +40,7 @@ fn jnos2_bin() -> PathBuf {
         std::env::var_os("JNOS2_BIN")
             .unwrap_or_else(|| panic!("JNOS2_BIN is not set; run these through tools/interop.sh")),
     );
-    assert!(
-        bin.is_file(),
-        "JNOS2_BIN={} is no built jnos; run tools/interop.sh",
-        bin.display()
-    );
+    assert!(bin.is_file(), "JNOS2_BIN={} is no built jnos; run tools/interop.sh", bin.display());
     bin
 }
 
@@ -98,9 +94,8 @@ fn autoexec(devices: &[String], netrom: bool) -> String {
         })
         .collect();
     let netrom = if netrom {
-        let interfaces: String = (0..devices.len())
-            .map(|n| format!("netrom interface kiss{n} 192\n"))
-            .collect();
+        let interfaces: String =
+            (0..devices.len()).map(|n| format!("netrom interface kiss{n} 192\n")).collect();
         format!(
             "attach netrom\nnetrom alias JNODE\n{interfaces}netrom nodetimer 5\nnetrom minquality 10\nstart netrom\n"
         )
@@ -157,35 +152,20 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
     std::fs::create_dir_all(&jnos).unwrap();
     let devices: Vec<String> = lines
         .iter()
-        .map(|line| {
-            line.slave()
-                .strip_prefix("/dev/")
-                .unwrap()
-                .display()
-                .to_string()
-        })
+        .map(|line| line.slave().strip_prefix("/dev/").unwrap().display().to_string())
         .collect();
     write_file(&jnos, "autoexec.nos", &autoexec(&devices, netrom));
     write_file(&jnos, "ftpusers", FTPUSERS);
-    let root = tempfile::Builder::new()
-        .prefix("jnos2-")
-        .tempdir_in("/tmp")
-        .unwrap();
+    let root = tempfile::Builder::new().prefix("jnos2-").tempdir_in("/tmp").unwrap();
     let at = root.path().join("r");
     std::os::unix::fs::symlink(&jnos, &at).unwrap();
-    children.push(spawn(
-        &bin,
-        &["-d", at.to_str().unwrap()],
-        &dir.join("jnos.log"),
-    ));
+    children.push(spawn(&bin, &["-d", at.to_str().unwrap()], &dir.join("jnos.log")));
 
     let mut sessions = Vec::new();
     for (call, modem) in callsigns.iter().zip(modems) {
-        let station = Station::new(
-            call,
-            &Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem))),
-        )
-        .port("kiss", "link");
+        let station =
+            Station::new(call, &Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem))))
+                .port("kiss", "link");
         let station = if netrom {
             station.block(&format!(
                 "netrom {{\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n    route \"{JNOS2}\" port=\"kiss\" quality=200\n}}\n"
@@ -197,13 +177,7 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
         sessions.push(packetd.sessions.url());
         children.push(packetd.child);
     }
-    Net {
-        dir,
-        sessions,
-        _lines: lines,
-        _root: root,
-        _children: children,
-    }
+    Net { dir, sessions, _lines: lines, _root: root, _children: children }
 }
 /// An AX.25 call placed through the session interface and held, for a
 /// conversation of more than one line.
@@ -220,20 +194,18 @@ impl Dialed {
         let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
         to_engine
             .send(packet_api::Outbound {
-                message: Some(packet_api::outbound::Message::Endpoint(
-                    packet_api::Endpoint {
-                        endpoint: Some(packet_api::endpoint::Endpoint::Ax25(
-                            packet_api::Ax25Endpoint {
-                                dst: Some(station(dst)),
-                                src: Some(station(src)),
-                                via: vec![],
-                                port: Some("kiss".into()),
-                                paclen: None,
-                                report_outstanding: false,
-                            },
-                        )),
-                    },
-                )),
+                message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+                    endpoint: Some(packet_api::endpoint::Endpoint::Ax25(
+                        packet_api::Ax25Endpoint {
+                            dst: Some(station(dst)),
+                            src: Some(station(src)),
+                            via: vec![],
+                            port: Some("kiss".into()),
+                            paclen: None,
+                            report_outstanding: false,
+                        },
+                    )),
+                })),
             })
             .await
             .unwrap();
@@ -244,18 +216,11 @@ impl Dialed {
             .into_inner();
         let first = circuit.message().await.unwrap().expect("Established");
         assert!(
-            matches!(
-                first.message,
-                Some(packet_api::from_engine::Message::Established(_))
-            ),
+            matches!(first.message, Some(packet_api::from_engine::Message::Established(_))),
             "the call to {dst} did not come up: {:?}",
             first.message
         );
-        Self {
-            circuit,
-            to_engine,
-            heard: String::new(),
-        }
+        Self { circuit, to_engine, heard: String::new() }
     }
 
     /// A line, as an operator types it.
@@ -365,17 +330,13 @@ fn i_fields(frames: &[Frame], src: &str, dst: &str) -> Vec<usize> {
 /// Twenty numbered lines of 33 octets, 660 in all: two I fields of our
 /// 256 and a third of 148.
 fn greeting() -> String {
-    (0..20)
-        .map(|n| format!("greeting {n:02} {}\r", "=".repeat(20)))
-        .collect()
+    (0..20).map(|n| format!("greeting {n:02} {}\r", "=".repeat(20))).collect()
 }
 
 /// One line of 600 octets, 601 with its return: two I fields of 256
 /// and a third of 89.
 fn long_line() -> String {
-    (0..20)
-        .map(|n| format!("{n:02}{}", "-".repeat(28)))
-        .collect()
+    (0..20).map(|n| format!("{n:02}{}", "-".repeat(28))).collect()
 }
 
 /// What JNOS2's mailbox says to a caller it has not met, down to its
@@ -415,12 +376,7 @@ fn a_call_from_packetd_has_its_xid_refused_with_dm_and_comes_up_at_v2_2_with_sab
         caller.say("").await;
         caller.hear(">\r", Duration::from_secs(20)).await
     });
-    assert_eq!(
-        heard.as_deref(),
-        Ok(mailbox_banner("n7lem").as_str()),
-        "{}",
-        pair.logs()
-    );
+    assert_eq!(heard.as_deref(), Ok(mailbox_banner("n7lem").as_str()), "{}", pair.logs());
 
     let seen = drain(&runtime, &mut frames, Modulus::Mod128);
     assert_eq!(
@@ -437,10 +393,7 @@ fn a_call_from_packetd_has_its_xid_refused_with_dm_and_comes_up_at_v2_2_with_sab
         pair.logs()
     );
     assert_eq!(
-        (
-            i_fields(&seen, "N7LEM", JNOS2),
-            i_fields(&seen, JNOS2, "N7LEM")
-        ),
+        (i_fields(&seen, "N7LEM", JNOS2), i_fields(&seen, JNOS2, "N7LEM")),
         (vec![1], vec![mailbox_banner("n7lem").len()]),
         "the caller's return one way and the mailbox's banner the other"
     );
@@ -512,10 +465,7 @@ fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
         pair.logs()
     );
     assert_eq!(
-        (
-            i_fields(&seen, "N7LEM", "N7LEM-13"),
-            i_fields(&seen, "N7LEM-13", "N7LEM")
-        ),
+        (i_fields(&seen, "N7LEM", "N7LEM-13"), i_fields(&seen, "N7LEM-13", "N7LEM")),
         (vec![256, 256, 148], vec![256, 256, 89]),
         "each way on JNOS2's link, full I fields and the rest"
     );
@@ -587,10 +537,7 @@ fn jnos2s_receive_buffer_does_not_raise_our_n1() {
 fn a_netrom_circuit_to_jnos2s_node_reaches_its_mailbox() {
     let pair = pair(true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _named = runtime.block_on(listening(
-        &pair.sessions[0],
-        netrom_listen("N7LEM", "NODEA"),
-    ));
+    let _named = runtime.block_on(listening(&pair.sessions[0], netrom_listen("N7LEM", "NODEA")));
     runtime.block_on(routed(&pair.sessions[0], JNOS2));
 
     let heard = until(
@@ -615,12 +562,7 @@ fn a_netrom_circuit_to_jnos2s_node_reaches_its_mailbox() {
                 .ok_or(format!("stdout: {stdout}\nstderr: {stderr}"))
         },
     );
-    assert_eq!(
-        heard,
-        mailbox_banner("n7lem") + &mailbox_prompt("n7lem"),
-        "{}",
-        pair.logs()
-    );
+    assert_eq!(heard, mailbox_banner("n7lem") + &mailbox_prompt("n7lem"), "{}", pair.logs());
 }
 
 /// Wait until the station at `sessions` has a route to `node`.
@@ -630,11 +572,7 @@ async fn routed(sessions: &str, node: &str) {
         Duration::from_secs(120),
         |routes| format!("no route to {node}: {routes:?}"),
         async || {
-            let routes = client
-                .routes(packet_api::RoutesRequest {})
-                .await
-                .unwrap()
-                .into_inner();
+            let routes = client.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
             routes
                 .destinations
                 .iter()
@@ -661,10 +599,7 @@ fn a_netrom_circuit_crosses_jnos2s_node_between_two_packetd() {
     let net = net(&["N7LEM", "VK2DOT"], true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _named = runtime.block_on(listening(&net.sessions[0], netrom_listen("N7LEM", "NODEA")));
-    let listener = runtime.block_on(listening(
-        &net.sessions[1],
-        netrom_listen("VK2DOT", "NODEB"),
-    ));
+    let listener = runtime.block_on(listening(&net.sessions[1], netrom_listen("VK2DOT", "NODEB")));
     let server = runtime.spawn(support::serve_netrom(
         listener,
         "VK2DOT behind JNOS2",

@@ -14,10 +14,7 @@ pub(crate) struct DelayLine {
 impl DelayLine {
     /// A line of `len` samples, zero until that many are pushed.
     pub(crate) fn new(len: NonZeroUsize) -> Self {
-        Self {
-            samples: vec![0.0; len.get()],
-            next: 0,
-        }
+        Self { samples: vec![0.0; len.get()], next: 0 }
     }
 
     /// Take `sample` in place of the oldest.
@@ -67,11 +64,7 @@ mod tests {
                     line.push(sample);
                 }
                 let stream: Vec<f32> = std::iter::repeat_n(0.0, len).chain(pushed).collect();
-                assert_eq!(
-                    oldest_first(&line),
-                    stream[count..],
-                    "{len} samples, {count} pushed"
-                );
+                assert_eq!(oldest_first(&line), stream[count..], "{len} samples, {count} pushed");
             }
         }
     }

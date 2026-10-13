@@ -84,11 +84,7 @@ fn nodes() -> Nodes {
             Duration::from_secs(20),
             |routes| format!("B never learned N7LEM: {routes:?}"),
             async || {
-                let routes = on_b
-                    .routes(packet_api::RoutesRequest {})
-                    .await
-                    .unwrap()
-                    .into_inner();
+                let routes = on_b.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
                 routes
                     .destinations
                     .iter()
@@ -244,18 +240,8 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m", "70cm"]);
     let a = Packetd::start(&bins, &dir, "a", &vhf_node("N7LEM", &ether.at));
-    let b = Packetd::start(
-        &bins,
-        &dir,
-        "b",
-        &vhf_node("VK2DOT", &ether.at).port("uhf", "70cm"),
-    );
-    let c = Packetd::start(
-        &bins,
-        &dir,
-        "c",
-        &node_station("VK3XX", &ether.at).port("uhf", "70cm"),
-    );
+    let b = Packetd::start(&bins, &dir, "b", &vhf_node("VK2DOT", &ether.at).port("uhf", "70cm"));
+    let c = Packetd::start(&bins, &dir, "c", &node_station("VK3XX", &ether.at).port("uhf", "70cm"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let a_sessions = a.sessions.url();
@@ -288,18 +274,9 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
         let mut on_c = client_at(&c_sessions).await;
         let to_a = until_async(
             Duration::from_secs(30),
-            |routes| {
-                format!(
-                    "C never learned N7LEM two hops away: {routes:?}\n{}",
-                    logs()
-                )
-            },
+            |routes| format!("C never learned N7LEM two hops away: {routes:?}\n{}", logs()),
             async || {
-                let routes = on_c
-                    .routes(packet_api::RoutesRequest {})
-                    .await
-                    .unwrap()
-                    .into_inner();
+                let routes = on_c.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
                 let found = routes
                     .destinations
                     .iter()
@@ -311,10 +288,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
         .await;
         assert_eq!(to_a.neighbor, Some(station("VK2DOT")));
         assert_eq!(to_a.port, "uhf", "C reaches its neighbor on its own port");
-        assert_eq!(
-            to_a.hops, None,
-            "NODES says how good a route is, not how long it is"
-        );
+        assert_eq!(to_a.hops, None, "NODES says how good a route is, not how long it is");
         assert_eq!(to_a.alias.map(|a| a.alias), Some("NODEA".into()));
     });
 

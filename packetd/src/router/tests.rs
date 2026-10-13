@@ -12,24 +12,17 @@ impl Router {
 fn test_mac(
     name: &str,
     max_info_len: u16,
-) -> (
-    std::sync::Arc<port::Mac>,
-    crossbeam_channel::Receiver<Bytes>,
-) {
+) -> (std::sync::Arc<port::Mac>, crossbeam_channel::Receiver<Bytes>) {
     let (tx, rx) = crossbeam_channel::unbounded();
     let mac = std::sync::Arc::new(
-        port::Mac::for_tests(
-            name,
-            station::Id::try_from("NJ7P-1").expect("a station"),
-            tx,
-        )
-        .with_params(protocol::ax25::state::NegotiatedParams::from(
-            protocol::ax25::state::Configured {
-                max_info_len: std::num::NonZeroU16::new(max_info_len)
-                    .expect("a frame holds something"),
-                ..Default::default()
-            },
-        )),
+        port::Mac::for_tests(name, station::Id::try_from("NJ7P-1").expect("a station"), tx)
+            .with_params(protocol::ax25::state::NegotiatedParams::from(
+                protocol::ax25::state::Configured {
+                    max_info_len: std::num::NonZeroU16::new(max_info_len)
+                        .expect("a frame holds something"),
+                    ..Default::default()
+                },
+            )),
     );
     (mac, rx)
 }
@@ -37,24 +30,14 @@ fn test_mac(
 /// A router whose two ports hold 60 and 500 bytes of information,
 /// with NET/ROM told 236, and four neighbors on the small port so
 /// that what it has to say will not fit one frame.
-fn test_router() -> (
-    Router,
-    port::Id,
-    port::Id,
-    crossbeam_channel::Receiver<Bytes>,
-) {
+fn test_router() -> (Router, port::Id, port::Id, crossbeam_channel::Receiver<Bytes>) {
     test_router_holding(400)
 }
 
 /// [`test_router`], with room for `max_destinations`.
 fn test_router_holding(
     max_destinations: u16,
-) -> (
-    Router,
-    port::Id,
-    port::Id,
-    crossbeam_channel::Receiver<Bytes>,
-) {
+) -> (Router, port::Id, port::Id, crossbeam_channel::Receiver<Bytes>) {
     test_router_with(|config| {
         config.max_destinations =
             std::num::NonZeroU16::new(max_destinations).expect("room for one");
@@ -63,12 +46,7 @@ fn test_router_holding(
 
 fn test_router_with(
     configure: impl FnOnce(&mut NetromConfig),
-) -> (
-    Router,
-    port::Id,
-    port::Id,
-    crossbeam_channel::Receiver<Bytes>,
-) {
+) -> (Router, port::Id, port::Id, crossbeam_channel::Receiver<Bytes>) {
     let small = port::Id::new(1).expect("a port");
     let large = port::Id::new(2).expect("a port");
     let (small_mac, small_rx) = test_mac("hf", 60);
@@ -112,18 +90,10 @@ fn test_router_with(
         node: station::Id::try_from("NJ7P-1").expect("a station"),
         alias: Alias::BLANK,
         config,
-        ports: BTreeMap::from([
-            (small, PortNetrom::default()),
-            (large, PortNetrom::default()),
-        ]),
+        ports: BTreeMap::from([(small, PortNetrom::default()), (large, PortNetrom::default())]),
         tap: crossbeam_channel::never(),
     };
-    (
-        Router::new(setup, commands_rx, nodes_rx, Instant::now()),
-        small,
-        large,
-        small_rx,
-    )
+    (Router::new(setup, commands_rx, nodes_rx, Instant::now()), small, large, small_rx)
 }
 
 #[test]
@@ -132,14 +102,8 @@ fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
     // heard must push one out, and it is not the one in use.
     let (mut router, small, _large, _frames) = test_router_holding(6);
     let call = |s: &str| station::Id::try_from(s).expect("a station");
-    let via = Via {
-        id: call("VK2AAA"),
-        port: small,
-    };
-    let policy = PortPolicy {
-        quality: Quality::new(200).expect("a quality"),
-        normalize: false,
-    };
+    let via = Via { id: call("VK2AAA"), port: small };
+    let policy = PortPolicy { quality: Quality::new(200).expect("a quality"), normalize: false };
     let heard = |router: &mut Router, entries: &[(&str, u8)]| {
         let nodes = Nodes {
             alias: Alias::BLANK,
@@ -168,10 +132,7 @@ fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
     heard(&mut router, &[("N0NEW", 250)]);
 
     let known = |node: &str| router.table.find(node).is_some();
-    assert_eq!(
-        (known("W1AW"), known("K1ABC"), known("N0NEW")),
-        (true, false, true)
-    );
+    assert_eq!((known("W1AW"), known("K1ABC"), known("N0NEW")), (true, false, true));
 }
 
 /// A session that lets go of its circuit brings the circuit down.
@@ -181,14 +142,8 @@ fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
 fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
     let (mut router, small, _large, _frames) = test_router();
     let call = |s: &str| station::Id::try_from(s).expect("a station");
-    let via = Via {
-        id: call("VK2AAA"),
-        port: small,
-    };
-    let policy = PortPolicy {
-        quality: Quality::new(200).expect("a quality"),
-        normalize: false,
-    };
+    let via = Via { id: call("VK2AAA"), port: small };
+    let policy = PortPolicy { quality: Quality::new(200).expect("a quality"), normalize: false };
     let nodes = Nodes {
         alias: Alias::BLANK,
         entries: vec![protocol::netrom::routing::NodesEntry {
@@ -260,13 +215,8 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
         "a loopback circuit is a NET/ROM circuit like any other"
     );
 
-    let crate::listener::Incoming::Circuit {
-        port,
-        node,
-        user,
-        dialled,
-        ..
-    } = calls.try_take().expect("offered to the service's listener")
+    let crate::listener::Incoming::Circuit { port, node, user, dialled, .. } =
+        calls.try_take().expect("offered to the service's listener")
     else {
         panic!("a circuit over the loopback is a Circuit");
     };
@@ -291,10 +241,7 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
 fn a_circuit_to_a_service_we_answer_for_but_do_not_advertise_is_served_here() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (mut router, _small, _large, _frames) = test_router();
-    assert!(
-        !router.table.is_local(call("NJ7P-4")),
-        "nothing advertises it, which is the point"
-    );
+    assert!(!router.table.is_local(call("NJ7P-4")), "nothing advertises it, which is the point");
     let (_listener, calls) = router.switch.listeners().register(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-4")),
@@ -311,9 +258,8 @@ fn a_circuit_to_a_service_we_answer_for_but_do_not_advertise_is_served_here() {
         routing,
     });
 
-    let crate::listener::Incoming::Circuit { port, dialled, .. } = calls
-        .try_take()
-        .expect("offered to the listener that answers there")
+    let crate::listener::Incoming::Circuit { port, dialled, .. } =
+        calls.try_take().expect("offered to the listener that answers there")
     else {
         panic!("a circuit over the loopback is a Circuit");
     };
@@ -331,11 +277,7 @@ fn a_broadcast_is_framed_at_the_smaller_of_the_ports_room_and_netroms() {
     assert_eq!(router.broadcast_paclen(small), 60, "the port says less");
     assert_eq!(router.broadcast_paclen(large), 236, "NET/ROM says less");
     let gone = port::Id::new(9).expect("a port");
-    assert_eq!(
-        router.broadcast_paclen(gone),
-        236,
-        "a port that has gone leaves NET/ROM's own"
-    );
+    assert_eq!(router.broadcast_paclen(gone), 236, "a port that has gone leaves NET/ROM's own");
 }
 
 /// NODES names the node by the callsign it is sent from, and a
@@ -355,10 +297,7 @@ fn a_node_nothing_answers_at_sends_no_nodes() {
         std::num::NonZeroUsize::new(4).unwrap(),
     );
     router.broadcast();
-    assert!(
-        frames.try_iter().count() > 0,
-        "the node answers now, so it says so"
-    );
+    assert!(frames.try_iter().count() > 0, "the node answers now, so it says so");
 }
 
 #[test]
@@ -378,11 +317,7 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
         .try_iter()
         .map(|bytes| protocol::ax25::Frame::parse(&bytes).expect("a frame"))
         .collect();
-    assert!(
-        sent.len() > 1,
-        "four neighbors do not fit one 60-byte frame: {} frames",
-        sent.len()
-    );
+    assert!(sent.len() > 1, "four neighbors do not fit one 60-byte frame: {} frames", sent.len());
     for frame in &sent {
         assert_eq!(frame.pid(), Some(Pid::NetRom));
         assert!(
@@ -399,10 +334,7 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
 #[test]
 fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
     let (mut router, small, _large, _frames) = test_router();
-    let via = Via {
-        id: station::Id::try_from("VK2AAA").expect("a station"),
-        port: small,
-    };
+    let via = Via { id: station::Id::try_from("VK2AAA").expect("a station"), port: small };
     let (attachment, session) = session::attach();
     router.links.adopt(via, session, || None);
     for n in 0..10u8 {
@@ -430,10 +362,7 @@ fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
 #[test]
 fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
     let (mut router, small, _large, _frames) = test_router();
-    let via = Via {
-        id: station::Id::try_from("VK2AAA").expect("a station"),
-        port: small,
-    };
+    let via = Via { id: station::Id::try_from("VK2AAA").expect("a station"), port: small };
     let (attachment, session) = session::attach();
     router.links.adopt(via, session, || None);
     for n in 0..73u8 {
@@ -442,15 +371,10 @@ fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
     let mut taken = Vec::new();
     loop {
         let before = taken.len();
-        taken.extend(
-            attachment
-                .requests()
-                .try_iter()
-                .map(|request| match request {
-                    Request::Data { data, .. } => data[0],
-                    Request::Disconnect => panic!("the router hung up on its neighbor"),
-                }),
-        );
+        taken.extend(attachment.requests().try_iter().map(|request| match request {
+            Request::Data { data, .. } => data[0],
+            Request::Disconnect => panic!("the router hung up on its neighbor"),
+        }));
         if taken.len() == before {
             break;
         }
@@ -466,10 +390,7 @@ fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
 fn a_frame_for_no_circuit_is_answered_with_a_reset() {
     let (mut router, small, _large, _frames) = test_router();
     let call = |s: &str| station::Id::try_from(s).expect("a station");
-    let via = Via {
-        id: call("VK2AAA"),
-        port: small,
-    };
+    let via = Via { id: call("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
     router.links.adopt(via, session, || None);
     router.on_local(
@@ -495,10 +416,7 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset() {
 fn a_transit_frame_goes_on_as_it_came_whatever_its_transport_says() {
     let (mut router, small, _large, _frames) = test_router();
     let call = |s: &str| station::Id::try_from(s).expect("a station");
-    let to = |neighbor: &str| Via {
-        id: call(neighbor),
-        port: small,
-    };
+    let to = |neighbor: &str| Via { id: call(neighbor), port: small };
     let nodes = Nodes {
         alias: Alias::BLANK,
         entries: vec![protocol::netrom::routing::NodesEntry {
@@ -534,9 +452,8 @@ fn a_transit_frame_goes_on_as_it_came_whatever_its_transport_says() {
     assert_eq!(raw_sent(&back), Vec::<Bytes>::new());
     assert_eq!(raw_sent(&onward), Vec::<Bytes>::new());
     assert!(router.circuits.is_empty());
-    let mut short = NetworkHeader::new(call("VK2AAA").into(), call("W1AW").into(), 5)
-        .encode()
-        .to_vec();
+    let mut short =
+        NetworkHeader::new(call("VK2AAA").into(), call("W1AW").into(), 5).encode().to_vec();
     short.extend_from_slice(&[5, 9, 0, 0]);
     router.on_tapped(Tapped {
         key: (call("VK2AAA"), call("NJ7P-1")),
@@ -582,10 +499,7 @@ fn hold_every_circuit_name(router: &mut Router, node: station::Id) {
 fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused() {
     let (mut router, small, _large, _frames) = test_router();
     let call = |s: &str| station::Id::try_from(s).expect("a station");
-    let via = Via {
-        id: call("VK2AAA"),
-        port: small,
-    };
+    let via = Via { id: call("VK2AAA"), port: small };
     hold_every_circuit_name(&mut router, call("VK2AAA"));
     let (session, _caller) = session::attach();
     let (routing, routed) = tokio::sync::oneshot::channel();
@@ -595,10 +509,7 @@ fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused
         session,
         routing,
     });
-    assert_eq!(
-        routed.blocking_recv().expect("the caller is answered"),
-        Err(NotPlaced::Full)
-    );
+    assert_eq!(routed.blocking_recv().expect("the caller is answered"), Err(NotPlaced::Full));
     assert!(router.served.is_empty());
 
     let (attachment, session) = session::attach();
@@ -640,12 +551,7 @@ fn lose_link(router: &mut Router, via: Via<port::Id>) {
 
 /// Our quality to the neighbor at `via`, and to `node` through it.
 fn qualities(router: &Router, via: Via<port::Id>, node: &str) -> (Quality, Quality) {
-    let neighbor = router
-        .table
-        .neighbors()
-        .find(|n| n.via == via)
-        .expect("a neighbor")
-        .quality;
+    let neighbor = router.table.neighbors().find(|n| n.via == via).expect("a neighbor").quality;
     let route = router
         .table
         .find(node)
@@ -665,27 +571,14 @@ fn qualities(router: &Router, via: Via<port::Id>, node: &str) -> (Quality, Quali
 #[test]
 fn a_lost_link_derates_a_learned_neighbor_and_the_routes_through_it() {
     let (mut router, small, _large, _frames) = test_router();
-    let via = Via {
-        id: station::Id::try_from("VK2EEE").expect("a station"),
-        port: small,
-    };
+    let via = Via { id: station::Id::try_from("VK2EEE").expect("a station"), port: small };
     let policy = router.policy(small).expect("NET/ROM on the port");
-    router.table.learn(
-        station::Id::try_from("VK2FFF").expect("a station"),
-        via,
-        policy,
-    );
+    router.table.learn(station::Id::try_from("VK2FFF").expect("a station"), via, policy);
     let quality = |q| Quality::new(q).expect("a quality");
-    assert_eq!(
-        qualities(&router, via, "VK2FFF"),
-        (quality(192), quality(192))
-    );
+    assert_eq!(qualities(&router, via, "VK2FFF"), (quality(192), quality(192)));
 
     lose_link(&mut router, via);
-    assert_eq!(
-        qualities(&router, via, "VK2FFF"),
-        (quality(128), quality(128))
-    );
+    assert_eq!(qualities(&router, via, "VK2FFF"), (quality(128), quality(128)));
     assert!(!router.links.queue(via, Bytes::from_static(b"x")));
 }
 
@@ -694,10 +587,7 @@ fn a_lost_link_derates_a_learned_neighbor_and_the_routes_through_it() {
 #[test]
 fn a_lost_link_leaves_a_configured_neighbor_as_configured() {
     let (mut router, small, _large, _frames) = test_router();
-    let via = Via {
-        id: station::Id::try_from("VK2AAA").expect("a station"),
-        port: small,
-    };
+    let via = Via { id: station::Id::try_from("VK2AAA").expect("a station"), port: small };
     let quality = Quality::new(200).expect("a quality");
     assert_eq!(qualities(&router, via, "VK2AAA"), (quality, quality));
 
@@ -728,10 +618,7 @@ fn rifs_in(frames: &[Bytes]) -> Vec<Rif> {
 fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let large = port::Id::new(2).expect("a port");
-    let via = Via {
-        id: call("VK2EEE"),
-        port: large,
-    };
+    let via = Via { id: call("VK2EEE"), port: large };
     let (mut router, _small, _large, _frames) = test_router_with(|config| {
         config.inp3 = Some(Inp3Config::default());
         config.routes.push(crate::config::StaticRoute {
@@ -748,10 +635,7 @@ fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
     assert_eq!(ours.len(), 1, "our RTT message");
     router.on_rtt(via, Frame::parse(&ours[0]).expect("a NET/ROM frame"));
     assert!(
-        router
-            .table
-            .neighbors()
-            .any(|n| n.via == via && n.inp3.is_some()),
+        router.table.neighbors().any(|n| n.via == via && n.inp3.is_some()),
         "the interlink is measured"
     );
     assert_eq!(
@@ -794,11 +678,8 @@ fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
     let (tx, _rx) = crossbeam_channel::unbounded();
     let mac = std::sync::Arc::new(port::Mac::for_tests("uhf", call(node), tx));
     let (mgmt, mgmt_rx) = crossbeam_channel::unbounded();
-    let switch = switch::Handle::new(
-        std::sync::Arc::new(BTreeMap::from([(port, mac)])),
-        call(node),
-        mgmt,
-    );
+    let switch =
+        switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(port, mac)])), call(node), mgmt);
     let (_commands, commands_rx) = crossbeam_channel::unbounded();
     let (_nodes, nodes_rx) = tokio::sync::mpsc::channel(1);
     let setup = Setup {
@@ -835,12 +716,7 @@ fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
-    Inp3Node {
-        router,
-        mgmt: mgmt_rx,
-        end: None,
-        _listening: listening,
-    }
+    Inp3Node { router, mgmt: mgmt_rx, end: None, _listening: listening }
 }
 
 impl Inp3Node {
@@ -860,10 +736,7 @@ impl Inp3Node {
     }
 
     fn written(&mut self) -> Vec<Request> {
-        self.end
-            .as_ref()
-            .map(|end| end.requests().try_iter().collect())
-            .unwrap_or_default()
+        self.end.as_ref().map(|end| end.requests().try_iter().collect()).unwrap_or_default()
     }
 
     fn hears(&mut self, from: station::Id, data: Bytes, now: Instant) {
@@ -892,9 +765,7 @@ impl Inp3Node {
 
     fn inp3_hop(&self, node: &str) -> bool {
         matches!(
-            self.router
-                .table
-                .hop(station::Id::try_from(node).expect("a station")),
+            self.router.table.hop(station::Id::try_from(node).expect("a station")),
             Some(Hop::Inp3(_))
         )
     }
@@ -961,35 +832,17 @@ fn a_neighbors_own_route_comes_back_after_our_interlink_to_it_is_lost_and_measur
     };
     let lost_from = start + Duration::from_secs(6);
     let found_gone = (0..600).find(|second| {
-        run(
-            &mut b,
-            &mut c,
-            lost_from + Duration::from_secs(*second),
-            0,
-            cs_reflections_lost,
-        );
+        run(&mut b, &mut c, lost_from + Duration::from_secs(*second), 0, cs_reflections_lost);
         !c.inp3_hop("VK2DOT")
     });
     assert!(found_gone.is_some(), "C's probe finds B gone");
 
-    run(
-        &mut b,
-        &mut c,
-        lost_from + Duration::from_secs(601),
-        900,
-        delivered,
-    );
+    run(&mut b, &mut c, lost_from + Duration::from_secs(601), 900, delivered);
     assert!(
-        c.router
-            .table
-            .neighbors()
-            .any(|n| n.via.id == b.call() && n.inp3.is_some()),
+        c.router.table.neighbors().any(|n| n.via.id == b.call() && n.inp3.is_some()),
         "C has B as an INP3 neighbor again"
     );
-    assert!(
-        c.inp3_hop("VK2DOT"),
-        "once C measures B again, it knows B over INP3 again"
-    );
+    assert!(c.inp3_hop("VK2DOT"), "once C measures B again, it knows B over INP3 again");
 }
 
 fn calls_placed(node: &Inp3Node) -> Vec<Option<std::num::NonZeroU8>> {
@@ -1013,14 +866,8 @@ fn a_configured_inp3_neighbor_is_called_with_two_tries_at_start_and_30_s_after_i
     c.router.begin();
     assert_eq!(calls_placed(&c), vec![two]);
     assert!(c.router.step(Picked::Nothing, start));
-    assert!(
-        c.router
-            .step(Picked::Nothing, start + Duration::from_secs(29))
-    );
+    assert!(c.router.step(Picked::Nothing, start + Duration::from_secs(29)));
     assert_eq!(calls_placed(&c), vec![]);
-    assert!(
-        c.router
-            .step(Picked::Nothing, start + Duration::from_secs(30))
-    );
+    assert!(c.router.step(Picked::Nothing, start + Duration::from_secs(30)));
     assert_eq!(calls_placed(&c), vec![two]);
 }

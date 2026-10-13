@@ -26,10 +26,7 @@ struct DemodConfig {
 
 fn configs() -> Vec<DemodConfig> {
     vec![
-        DemodConfig {
-            name: "flat-default",
-            build: |sr| Afsk1200DemodBuilder::new(sr).build(),
-        },
+        DemodConfig { name: "flat-default", build: |sr| Afsk1200DemodBuilder::new(sr).build() },
         DemodConfig {
             name: "flat-wide",
             build: |sr| {
@@ -41,20 +38,14 @@ fn configs() -> Vec<DemodConfig> {
             name: "flat-long",
             build: |sr| {
                 let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr)
-                    .window_len(w)
-                    .phase_correction(0.05)
-                    .build()
+                Afsk1200DemodBuilder::new(sr).window_len(w).phase_correction(0.05).build()
             },
         },
         DemodConfig {
             name: "flat-fast",
             build: |sr| {
                 let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr)
-                    .window_len(w)
-                    .phase_correction(0.1)
-                    .build()
+                Afsk1200DemodBuilder::new(sr).window_len(w).phase_correction(0.1).build()
             },
         },
         DemodConfig {
@@ -65,10 +56,7 @@ fn configs() -> Vec<DemodConfig> {
             name: "deemph-wide",
             build: |sr| {
                 let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr)
-                    .pre_emphasis(true)
-                    .window_len(w)
-                    .build()
+                Afsk1200DemodBuilder::new(sr).pre_emphasis(true).window_len(w).build()
             },
         },
         DemodConfig {
@@ -92,13 +80,11 @@ fn read_wav_mono(path: &Path) -> (Vec<f32>, f32) {
     let samples: Vec<f32> = reader
         .into_samples::<i16>()
         .enumerate()
-        .filter_map(|(i, s)| {
-            if i % channels == 0 {
-                Some(s.unwrap() as f32 / 32768.0)
-            } else {
-                None
-            }
-        })
+        .filter_map(
+            |(i, s)| {
+                if i % channels == 0 { Some(s.unwrap() as f32 / 32768.0) } else { None }
+            },
+        )
         .collect();
     (samples, spec.sample_rate as f32)
 }

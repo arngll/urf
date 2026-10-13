@@ -10,10 +10,7 @@ impl Neighbor {
 }
 
 fn call_accepted(n: u16) -> Packet {
-    Packet {
-        lci: Lci::try_from(n).unwrap(),
-        body: PacketBody::CallAccepted,
-    }
+    Packet { lci: Lci::try_from(n).unwrap(), body: PacketBody::CallAccepted }
 }
 
 #[test]
@@ -21,10 +18,7 @@ fn nothing_goes_until_the_link_is_restarted_and_then_what_waited_goes() {
     let mut a = Neighbor::default();
     let mut b = Neighbor::default();
     let asked = a.send(call_accepted(1));
-    assert!(matches!(
-        asked.transmit[0].body,
-        PacketBody::RestartRequest { .. }
-    ));
+    assert!(matches!(asked.transmit[0].body, PacketBody::RestartRequest { .. }));
     assert_eq!(asked.t0, Some(TimerChange::Start(T0)));
     assert!(asked.transmit.len() == 1, "the packet waits");
     let again = a.send(call_accepted(2));
@@ -56,11 +50,7 @@ fn the_dte_numbers_channels_from_the_top_and_the_dce_from_the_bottom() {
     let _ = b.on_channel_zero(&asked.transmit[0]);
     assert_eq!(a.new_lci(|_| false), Lci::try_from(50).ok());
     assert_eq!(b.new_lci(|_| false), Lci::try_from(1).ok());
-    assert_eq!(
-        b.new_lci(|lci| lci.value() <= 2),
-        Lci::try_from(3).ok(),
-        "the first free one"
-    );
+    assert_eq!(b.new_lci(|lci| lci.value() <= 2), Lci::try_from(3).ok(), "the first free one");
     assert_eq!(a.new_lci(|_| true), None);
 }
 
@@ -69,10 +59,7 @@ fn t0_asks_again_and_a_lost_link_forgets_what_waited() {
     let mut a = Neighbor::default();
     let _ = a.send(call_accepted(1));
     let again = a.t0_expired();
-    assert!(matches!(
-        again.transmit[0].body,
-        PacketBody::RestartRequest { .. }
-    ));
+    assert!(matches!(again.transmit[0].body, PacketBody::RestartRequest { .. }));
     assert_eq!(again.t0, Some(TimerChange::Start(T0)));
     a.link_lost();
     assert!(!a.is_restarted());
@@ -89,10 +76,7 @@ fn what_waits_for_the_restart_is_counted() {
     let _ = a.send(call_accepted(1));
     let _ = a.send(call_accepted(2));
     assert_eq!(a.waiting(), 2);
-    let _ = a.on_channel_zero(&Packet {
-        lci: Lci::ZERO,
-        body: PacketBody::RestartConfirmation,
-    });
+    let _ = a.on_channel_zero(&Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation });
     assert_eq!(a.waiting(), 0);
     a.link_lost();
     let _ = a.send(call_accepted(3));
@@ -108,10 +92,7 @@ fn what_waits_for_the_restart_is_counted() {
 fn a_restart_of_a_live_interface_clears_its_calls() {
     let restart = Packet {
         lci: Lci::ZERO,
-        body: PacketBody::RestartRequest {
-            cause: Cause::DteOriginated,
-            diagnostic: 0,
-        },
+        body: PacketBody::RestartRequest { cause: Cause::DteOriginated, diagnostic: 0 },
     };
     let mut a = Neighbor::default();
     let asked = a.send(call_accepted(1));
@@ -120,10 +101,7 @@ fn a_restart_of_a_live_interface_clears_its_calls() {
         first,
         Effects {
             transmit: vec![
-                Packet {
-                    lci: Lci::ZERO,
-                    body: PacketBody::RestartConfirmation
-                },
+                Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation },
                 call_accepted(1)
             ],
             t0: Some(TimerChange::Stop),
@@ -136,10 +114,7 @@ fn a_restart_of_a_live_interface_clears_its_calls() {
     assert_eq!(
         again,
         Effects {
-            transmit: vec![Packet {
-                lci: Lci::ZERO,
-                body: PacketBody::RestartConfirmation
-            }],
+            transmit: vec![Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation }],
             t0: None,
             calls_cleared: true,
         }
@@ -158,10 +133,7 @@ fn the_link_coming_up_asks_for_a_restart_only_once() {
     let mut answered = Neighbor::default();
     let _ = answered.on_channel_zero(&Packet {
         lci: Lci::ZERO,
-        body: PacketBody::RestartRequest {
-            cause: Cause::DteOriginated,
-            diagnostic: 0,
-        },
+        body: PacketBody::RestartRequest { cause: Cause::DteOriginated, diagnostic: 0 },
     });
     assert_eq!(answered.restart(), Effects::default(), "restarted already");
     assert!(answered.is_restarted());
@@ -177,10 +149,7 @@ fn a_limit_of_one_to_4095_calls_is_one() {
 fn a_packet_on_channel_zero_that_is_no_restart_does_nothing() {
     let mut a = Neighbor::default();
     let _ = a.send(call_accepted(1));
-    let packet = Packet {
-        lci: Lci::ZERO,
-        body: PacketBody::Diagnostic { code: 0x26 },
-    };
+    let packet = Packet { lci: Lci::ZERO, body: PacketBody::Diagnostic { code: 0x26 } };
     assert_eq!(a.on_channel_zero(&packet), Effects::default());
     assert!(!a.is_restarted());
 }

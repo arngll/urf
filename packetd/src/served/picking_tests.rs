@@ -3,11 +3,7 @@
 use super::*;
 
 fn request() -> Request {
-    Request::Data {
-        pid: Pid::NoLayer3,
-        data: Bytes::from_static(b"x"),
-        paclen: None,
-    }
+    Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x"), paclen: None }
 }
 
 #[test]
@@ -20,10 +16,7 @@ fn the_session_that_spoke_is_the_one_named_and_what_it_said_comes_too() {
     let requests = std::vec![("one", one), ("two", two), ("three", three)];
 
     let wait = Duration::from_millis(50);
-    assert!(matches!(
-        pick(&tap, &commands, &requests, wait),
-        Picked::Nothing
-    ));
+    assert!(matches!(pick(&tap, &commands, &requests, wait), Picked::Nothing));
 
     two_tx.send(request()).unwrap();
     assert!(
@@ -62,24 +55,15 @@ fn the_tap_and_the_commands_are_told_apart_with_no_sessions() {
     assert!(matches!(pick(&tap, &commands, &none, wait), Picked::Tap(1)));
 
     cmd_tx.send(2).unwrap();
-    assert!(matches!(
-        pick(&tap, &commands, &none, wait),
-        Picked::Command(2)
-    ));
+    assert!(matches!(pick(&tap, &commands, &none, wait), Picked::Command(2)));
 
     // A channel gone is picked as gone every time until the caller
     // drops it from the set, as the loops do by stopping; so each
     // is seen gone on its own here.
     drop(tap_tx);
-    assert!(matches!(
-        pick(&tap, &commands, &none, wait),
-        Picked::TapGone
-    ));
+    assert!(matches!(pick(&tap, &commands, &none, wait), Picked::TapGone));
     drop(cmd_tx);
-    assert!(matches!(
-        pick(&tap, &commands, &none, wait),
-        Picked::TapGone | Picked::CommandsGone
-    ));
+    assert!(matches!(pick(&tap, &commands, &none, wait), Picked::TapGone | Picked::CommandsGone));
 }
 
 #[test]

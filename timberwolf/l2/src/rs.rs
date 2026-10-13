@@ -35,12 +35,7 @@ impl RsCodec {
     pub fn new(nroots: usize, fcr: u8, prim: u8) -> Self {
         assert!(nroots > 0 && nroots < 255);
         let genpoly = Self::build_genpoly(nroots, fcr, prim);
-        Self {
-            nroots,
-            genpoly,
-            fcr,
-            prim,
-        }
+        Self { nroots, genpoly, fcr, prim }
     }
 
     /// FX.25 / CCSDS standard: fcr=1, prim=1.
@@ -271,9 +266,7 @@ impl RsCodec {
             .map(|i| {
                 let root =
                     gf256::GENERATOR.pow(self.fcr.wrapping_add((i as u8).wrapping_mul(self.prim)));
-                block
-                    .iter()
-                    .fold(gf256::new(0), |s, &byte| s * root + gf256::new(byte))
+                block.iter().fold(gf256::new(0), |s, &byte| s * root + gf256::new(byte))
             })
             .collect()
     }
@@ -288,10 +281,7 @@ fn error_positions(sigma: &[gf256], fill: &Range<usize>) -> Vec<usize> {
         .filter(|pos| !fill.contains(pos))
         .filter(|&pos| {
             let x = gf256::GENERATOR.pow((pos + 1) as u8);
-            sigma
-                .iter()
-                .rev()
-                .fold(gf256::new(0), |value, &coefficient| value * x + coefficient)
+            sigma.iter().rev().fold(gf256::new(0), |value, &coefficient| value * x + coefficient)
                 == gf256::new(0)
         })
         .collect()
@@ -423,11 +413,7 @@ mod tests {
             block[..239].copy_from_slice(&data);
             block[239..].copy_from_slice(&parity);
 
-            assert_eq!(
-                rs.decode(&mut block, 0..0).ok(),
-                Some(0),
-                "pattern 0x{pattern:02x}"
-            );
+            assert_eq!(rs.decode(&mut block, 0..0).ok(), Some(0), "pattern 0x{pattern:02x}");
         }
     }
 
@@ -500,9 +486,7 @@ mod tests {
         block[50] ^= 0xAA;
         block[120] ^= 0x55;
 
-        let errors = rs
-            .decode(&mut block, 128..239)
-            .expect("should correct 3 errors");
+        let errors = rs.decode(&mut block, 128..239).expect("should correct 3 errors");
         assert_eq!(errors, 3);
         assert_eq!(&block[..128], &short_data);
     }
@@ -522,9 +506,7 @@ mod tests {
             block[i * 30] ^= 0xFF;
         }
 
-        let errors = rs
-            .decode(&mut block, 0..0)
-            .expect("should correct 8 errors");
+        let errors = rs.decode(&mut block, 0..0).expect("should correct 8 errors");
         assert_eq!(errors, 8);
         assert_eq!(&block[..239], &data);
     }

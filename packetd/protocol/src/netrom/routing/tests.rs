@@ -64,16 +64,10 @@ fn table() -> Table<u8> {
     Table::new(params())
 }
 
-const PORT: Port = Port {
-    quality: Quality::MAX,
-    normalize: false,
-};
+const PORT: Port = Port { quality: Quality::MAX, normalize: false };
 
 fn port_at(quality: u8) -> Port {
-    Port {
-        quality: q(quality),
-        normalize: false,
-    }
+    Port { quality: q(quality), normalize: false }
 }
 
 fn entry(dst: &str, best: &str, quality: u8) -> NodesEntry {
@@ -86,10 +80,7 @@ fn entry(dst: &str, best: &str, quality: u8) -> NodesEntry {
 }
 
 fn nodes(entries: Vec<NodesEntry>) -> Nodes {
-    Nodes {
-        alias: alias("RAZOR"),
-        entries,
-    }
+    Nodes { alias: alias("RAZOR"), entries }
 }
 
 fn qualities(t: &Table<u8>, dst: &str) -> Vec<(Via<u8>, u8)> {
@@ -128,10 +119,7 @@ fn an_alias_is_six_uppercase_bytes_and_shows_trimmed() {
     assert_eq!(Alias::new("TOOLONG"), None);
     assert_eq!(Alias::new("A\x01"), None);
     assert!(Alias::BLANK.is_blank());
-    assert_eq!(
-        Alias::try_from(*b"NODE  ").map(|a| a.to_string()),
-        Ok("NODE".to_string())
-    );
+    assert_eq!(Alias::try_from(*b"NODE  ").map(|a| a.to_string()), Ok("NODE".to_string()));
     assert_eq!(format!("{:?}", alias("SYD")), "Alias(\"SYD\")");
 }
 
@@ -145,20 +133,14 @@ fn six_bytes_are_an_alias_only_in_the_range_text_allows() {
 
 #[test]
 fn a_broadcast_whose_own_alias_is_not_one_is_refused() {
-    assert_eq!(
-        Nodes::parse(&[0xFF, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00]),
-        Err(NodesError::Alias)
-    );
+    assert_eq!(Nodes::parse(&[0xFF, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00]), Err(NodesError::Alias));
 }
 
 #[test]
 fn an_entry_whose_alias_is_not_one_is_skipped() {
     let mut bytes = nodes(vec![entry("K1A", "K2B", 200), entry("K3C", "K2B", 150)]).encode();
     bytes[7 + 7] = 0x80;
-    assert_eq!(
-        Nodes::parse(&bytes),
-        Ok(nodes(vec![entry("K3C", "K2B", 150)]))
-    );
+    assert_eq!(Nodes::parse(&bytes), Ok(nodes(vec![entry("K3C", "K2B", 150)])));
 }
 
 #[test]
@@ -182,10 +164,7 @@ fn an_inp3_alias_option_that_is_not_one_reads_as_another_option() {
             node: id("K1A"),
             hops: 1,
             time: TargetTime::new(100),
-            options: vec![RipOption::Other {
-                kind: 0,
-                data: vec![0x80],
-            }],
+            options: vec![RipOption::Other { kind: 0, data: vec![0x80] }],
         }],
     };
     assert_eq!(Rif::parse(&rif.encode()), Ok(rif));
@@ -255,17 +234,13 @@ fn what_is_not_a_nodes_broadcast_says_why_and_a_partial_entry_is_ignored() {
 fn an_entry_whose_callsign_does_not_decode_is_skipped_and_the_next_is_read() {
     let mut bytes = nodes(vec![entry("W1AW", "W1AW", 5), entry("K1AA", "W1AW", 6)]).encode();
     bytes[7..14].fill(0x40);
-    assert_eq!(
-        Nodes::parse(&bytes).unwrap().entries,
-        vec![entry("K1AA", "W1AW", 6)]
-    );
+    assert_eq!(Nodes::parse(&bytes).unwrap().entries, vec![entry("K1AA", "W1AW", 6)]);
 }
 
 #[test]
 fn fragments_fit_paclen_and_an_empty_broadcast_still_says_alive() {
-    let entries: Vec<_> = (0..15)
-        .map(|i| entry(&format!("T{}X-{}", i / 10, i % 10), "NJ7P", 100))
-        .collect();
+    let entries: Vec<_> =
+        (0..15).map(|i| entry(&format!("T{}X-{}", i / 10, i % 10), "NJ7P", 100)).collect();
     let frames = nodes(entries).fragments(236);
     assert_eq!(frames.len(), 2, "(236 - 7) / 21 is 10 per frame");
     assert_eq!(Nodes::parse(&frames[0]).unwrap().entries.len(), 10);
@@ -287,10 +262,7 @@ fn the_sender_becomes_a_neighbor_and_a_destination_through_itself() {
     let mut t = table();
     t.heard_nodes(via("VK2RZA", 1), port_at(200), &nodes(vec![]));
     let n = t.neighbors().next().unwrap();
-    assert_eq!(
-        (n.via, n.quality, n.locked),
-        (via("VK2RZA", 1), q(200), false)
-    );
+    assert_eq!((n.via, n.quality, n.locked), (via("VK2RZA", 1), q(200), false));
     let d = t.find("VK2RZA").unwrap();
     assert_eq!(d.alias, alias("RAZOR"));
     assert_eq!(qualities(&t, "VK2RZA"), vec![(via("VK2RZA", 1), 200)]);
@@ -303,10 +275,7 @@ fn a_route_heard_is_worth_the_product_rounded_and_refreshes() {
     let mut t = table();
     let from = via("VK2RZA", 1);
     let port = port_at(200);
-    let heard = nodes(vec![NodesEntry {
-        alias: alias("HIRAM"),
-        ..entry("W1AW", "W1AW", 200)
-    }]);
+    let heard = nodes(vec![NodesEntry { alias: alias("HIRAM"), ..entry("W1AW", "W1AW", 200) }]);
     t.heard_nodes(from, port, &heard);
     // (200 * 200 + 128) / 256 = 156.
     assert_eq!(qualities(&t, "W1AW"), vec![(from, 156)]);
@@ -316,11 +285,7 @@ fn a_route_heard_is_worth_the_product_rounded_and_refreshes() {
     assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 5);
     t.heard_nodes(from, port, &heard);
     assert_eq!(t.best(id("W1AW")).unwrap().obsolescence, 6);
-    assert_eq!(
-        qualities(&t, "W1AW").len(),
-        1,
-        "the same neighbor refreshes, not adds"
-    );
+    assert_eq!(qualities(&t, "W1AW").len(), 1, "the same neighbor refreshes, not adds");
 }
 
 #[test]
@@ -344,11 +309,7 @@ fn a_withdrawal_removes_the_route_and_passes_the_minimum_quality_gate() {
 fn a_route_below_the_minimum_quality_is_not_taken() {
     let mut t = table();
     // (50 * 40 + 128) / 256 = 8, below 10.
-    t.heard_nodes(
-        via("VK2RZA", 1),
-        port_at(50),
-        &nodes(vec![entry("W1AW", "W1AW", 40)]),
-    );
+    t.heard_nodes(via("VK2RZA", 1), port_at(50), &nodes(vec![entry("W1AW", "W1AW", 40)]));
     assert!(t.find("W1AW").is_none());
 }
 
@@ -371,29 +332,17 @@ fn a_route_only_as_good_as_the_worst_does_not_replace_it() {
         t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", quality)]));
     }
     // (255 * 100 + 128) / 256 = 100, the same as N0X's.
-    t.heard_nodes(
-        via("N3X", 1),
-        PORT,
-        &nodes(vec![entry("W1AW", "W1AW", 100)]),
-    );
+    t.heard_nodes(via("N3X", 1), PORT, &nodes(vec![entry("W1AW", "W1AW", 100)]));
     assert_eq!(
         qualities(&t, "W1AW"),
-        vec![
-            (via("N2X", 1), 199),
-            (via("N1X", 1), 149),
-            (via("N0X", 1), 100)
-        ]
+        vec![(via("N2X", 1), 199), (via("N1X", 1), 149), (via("N0X", 1), 100)]
     );
 }
 
 #[test]
 fn our_own_broadcast_heard_again_is_nothing() {
     let mut t = table();
-    t.heard_nodes(
-        via("NJ7P", 1),
-        PORT,
-        &nodes(vec![entry("W1AW", "W1AW", 200)]),
-    );
+    t.heard_nodes(via("NJ7P", 1), PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
     assert_eq!(t.neighbors().count(), 0);
     assert_eq!(t.destinations().count(), 0);
 }
@@ -406,17 +355,10 @@ fn a_route_to_us_is_skipped_and_a_route_through_us_is_a_loop() {
     t.heard_nodes(
         from,
         PORT,
-        &nodes(vec![
-            entry("NJ7P", "VK2RZA", 255),
-            entry("W1AW", "NJ7P", 255),
-        ]),
+        &nodes(vec![entry("NJ7P", "VK2RZA", 255), entry("W1AW", "NJ7P", 255)]),
     );
     assert!(t.find("NJ7P").is_none());
-    assert_eq!(
-        qualities(&t, "W1AW"),
-        vec![],
-        "withdrawn: the next hop was us"
-    );
+    assert_eq!(qualities(&t, "W1AW"), vec![], "withdrawn: the next hop was us");
 }
 
 #[test]
@@ -428,34 +370,18 @@ fn three_routes_best_first_and_a_better_one_replaces_the_worst() {
     }
     assert_eq!(
         qualities(&t, "W1AW"),
-        vec![
-            (via("N2X", 1), 199),
-            (via("N1X", 1), 149),
-            (via("N0X", 1), 100)
-        ]
+        vec![(via("N2X", 1), 199), (via("N1X", 1), 149), (via("N0X", 1), 100)]
     );
     // (255 * 120 + 128) / 256 = 120 replaces 100.
-    t.heard_nodes(
-        via("N3X", 1),
-        PORT,
-        &nodes(vec![entry("W1AW", "W1AW", 120)]),
-    );
+    t.heard_nodes(via("N3X", 1), PORT, &nodes(vec![entry("W1AW", "W1AW", 120)]));
     assert_eq!(
         qualities(&t, "W1AW"),
-        vec![
-            (via("N2X", 1), 199),
-            (via("N1X", 1), 149),
-            (via("N3X", 1), 120)
-        ]
+        vec![(via("N2X", 1), 199), (via("N1X", 1), 149), (via("N3X", 1), 120)]
     );
     // 50 is worse than all three: ignored.
     t.heard_nodes(via("N4X", 1), PORT, &nodes(vec![entry("W1AW", "W1AW", 50)]));
     assert_eq!(qualities(&t, "W1AW").len(), 3);
-    assert!(
-        !qualities(&t, "W1AW")
-            .iter()
-            .any(|(v, _)| *v == via("N4X", 1))
-    );
+    assert!(!qualities(&t, "W1AW").iter().any(|(v, _)| *v == via("N4X", 1)));
 }
 
 #[test]
@@ -465,31 +391,18 @@ fn the_alias_is_refreshed_only_when_the_entry_has_one() {
     t.heard_nodes(
         from,
         PORT,
-        &nodes(vec![NodesEntry {
-            alias: alias("HIRAM"),
-            ..entry("W1AW", "W1AW", 200)
-        }]),
+        &nodes(vec![NodesEntry { alias: alias("HIRAM"), ..entry("W1AW", "W1AW", 200) }]),
     );
     t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
     assert_eq!(t.find("W1AW").unwrap().alias, alias("HIRAM"));
     t.heard_nodes(
         from,
         PORT,
-        &nodes(vec![NodesEntry {
-            alias: alias("NEWONE"),
-            ..entry("W1AW", "W1AW", 200)
-        }]),
+        &nodes(vec![NodesEntry { alias: alias("NEWONE"), ..entry("W1AW", "W1AW", 200) }]),
     );
     assert_eq!(t.find("W1AW").unwrap().alias, alias("NEWONE"));
     // The sender's own alias too.
-    t.heard_nodes(
-        from,
-        PORT,
-        &Nodes {
-            alias: Alias::BLANK,
-            entries: vec![],
-        },
-    );
+    t.heard_nodes(from, PORT, &Nodes { alias: Alias::BLANK, entries: vec![] });
     assert_eq!(t.find("VK2RZA").unwrap().alias, alias("RAZOR"));
 }
 
@@ -502,10 +415,7 @@ fn linbpq_takes_255_as_254_for_an_indirect_route_but_not_an_application() {
     t.heard_nodes(
         from,
         PORT,
-        &nodes(vec![
-            entry("W1AW", "W1AW", 255),
-            entry("BBS", "VK2RZA", 255),
-        ]),
+        &nodes(vec![entry("W1AW", "W1AW", 255), entry("BBS", "VK2RZA", 255)]),
     );
     // Indirect: (255 * 254 + 128) / 256 = 253.  The sender's own
     // application: (255 * 255 + 128) / 256 = 254.
@@ -518,38 +428,23 @@ fn the_other_end_is_learned_from_our_own_entry_once_and_raised_by_indirect_route
     let mut t = table();
     let from = via("VK2RZA", 1);
     t.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P", "NJ7P", 150)]));
-    assert_eq!(
-        t.neighbors().next().unwrap().other_end,
-        OtherEnd::Learned(Some(q(150)))
-    );
+    assert_eq!(t.neighbors().next().unwrap().other_end, OtherEnd::Learned(Some(q(150))));
     // Taken once: a later entry for us does not lower it.
     t.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P", "NJ7P", 100)]));
-    assert_eq!(
-        t.neighbors().next().unwrap().other_end,
-        OtherEnd::Learned(Some(q(150)))
-    );
+    assert_eq!(t.neighbors().next().unwrap().other_end, OtherEnd::Learned(Some(q(150))));
     // The best indirect route heard raises it.
     t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 180)]));
-    assert_eq!(
-        t.neighbors().next().unwrap().other_end,
-        OtherEnd::Learned(Some(q(180)))
-    );
+    assert_eq!(t.neighbors().next().unwrap().other_end, OtherEnd::Learned(Some(q(180))));
     // An entry for us whose next hop is not us says nothing.
     let mut fresh = table();
     fresh.heard_nodes(from, PORT, &nodes(vec![entry("NJ7P", "K1A", 150)]));
-    assert_eq!(
-        fresh.neighbors().next().unwrap().other_end,
-        OtherEnd::Unknown
-    );
+    assert_eq!(fresh.neighbors().next().unwrap().other_end, OtherEnd::Unknown);
 }
 
 #[test]
 fn a_normalizing_port_rescales_by_the_other_end_and_caps_at_the_neighbor() {
     let from = via("VK2RZA", 1);
-    let port = Port {
-        quality: q(200),
-        normalize: true,
-    };
+    let port = Port { quality: q(200), normalize: true };
     let mut t = table();
     // Other end thinks 100 of us; it advertises W1AW at 150:
     // (200 * 150 + 128) / 256 = 117, then 117 * 200 / 150 = 156.
@@ -596,17 +491,9 @@ fn a_locked_route_is_configured_and_nothing_heard_moves_it() {
     assert_eq!(d.best().unwrap().obsolescence, 255);
 
     // Its own NODES does not change the locked destination.
-    t.heard_nodes(
-        from,
-        port_at(10),
-        &nodes(vec![entry("VK2RZA", "VK2RZA", 5)]),
-    );
+    t.heard_nodes(from, port_at(10), &nodes(vec![entry("VK2RZA", "VK2RZA", 5)]));
     assert_eq!(qualities(&t, "VK2RZA"), vec![(from, 220)]);
-    assert_eq!(
-        t.find("VK2RZA").unwrap().alias,
-        alias("RAZOR"),
-        "the alias is learned"
-    );
+    assert_eq!(t.find("VK2RZA").unwrap().alias, alias("RAZOR"), "the alias is learned");
     for _ in 0..300 {
         t.age();
     }
@@ -643,17 +530,10 @@ fn a_locked_route_is_never_the_one_replaced_and_a_withdrawal_leaves_it() {
 
 #[test]
 fn a_full_table_evicts_the_worst_idle_unlocked_destination_or_takes_nothing() {
-    let mut t = Table::new(Params {
-        max_destinations: NonZeroUsize::new(3).unwrap(),
-        ..params()
-    });
+    let mut t = Table::new(Params { max_destinations: NonZeroUsize::new(3).unwrap(), ..params() });
     let from = via("VK2RZA", 1);
     // The sender is one; two more fill it.
-    t.heard_nodes(
-        from,
-        PORT,
-        &nodes(vec![entry("LOW", "LOW", 50), entry("HIGH", "HIGH", 200)]),
-    );
+    t.heard_nodes(from, PORT, &nodes(vec![entry("LOW", "LOW", 50), entry("HIGH", "HIGH", 200)]));
     assert_eq!(t.destinations().count(), 3);
     t.heard_nodes(from, PORT, &nodes(vec![entry("NEW", "NEW", 100)]));
     assert!(t.find("LOW").is_none(), "the worst went");
@@ -675,10 +555,7 @@ fn a_full_table_evicts_the_worst_idle_unlocked_destination_or_takes_nothing() {
 
 #[test]
 fn eviction_takes_a_destination_with_no_routes_before_any_with() {
-    let mut t = Table::new(Params {
-        max_destinations: NonZeroUsize::new(2).unwrap(),
-        ..params()
-    });
+    let mut t = Table::new(Params { max_destinations: NonZeroUsize::new(2).unwrap(), ..params() });
     let from = via("VK2RZA", 1);
     t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
     t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 0)]));
@@ -692,10 +569,7 @@ fn eviction_takes_a_destination_with_no_routes_before_any_with() {
 
 #[test]
 fn ageing_forgets_routes_at_zero_and_destinations_not_in_use() {
-    let mut t = Table::new(Params {
-        obsolescence_init: 2,
-        ..params()
-    });
+    let mut t = Table::new(Params { obsolescence_init: 2, ..params() });
     let from = via("VK2RZA", 1);
     t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
     t.set_active(id("W1AW"), true);
@@ -735,10 +609,7 @@ fn a_lost_link_derates_the_neighbor_and_its_routes_so_another_way_wins() {
 // --- advertising ---
 
 fn parse_all(frames: &[Vec<u8>]) -> Vec<NodesEntry> {
-    frames
-        .iter()
-        .flat_map(|f| Nodes::parse(f).unwrap().entries)
-        .collect()
+    frames.iter().flat_map(|f| Nodes::parse(f).unwrap().entries).collect()
 }
 
 #[test]
@@ -752,10 +623,7 @@ fn what_is_advertised_is_each_best_route_with_same_port_routes_adjusted() {
         n1,
         PORT,
         &nodes(vec![
-            NodesEntry {
-                alias: alias("HIRAM"),
-                ..entry("W1AW", "W1AW", 230)
-            },
+            NodesEntry { alias: alias("HIRAM"), ..entry("W1AW", "W1AW", 230) },
             entry("LOW", "LOW", 12),
         ]),
     );
@@ -786,10 +654,7 @@ fn what_is_advertised_is_each_best_route_with_same_port_routes_adjusted() {
     // On port 1 the routes via n1 are the same-port ones: 200 -> 179, 180 -> 161.
     let on_port_1 = parse_all(&t.nodes_for(1, 236));
     assert_eq!(
-        on_port_1
-            .iter()
-            .map(|e| e.quality.unwrap().get())
-            .collect::<Vec<_>>(),
+        on_port_1.iter().map(|e| e.quality.unwrap().get()).collect::<Vec<_>>(),
         vec![179, 200, 161]
     );
     // The sender's alias in every frame is ours.
@@ -800,10 +665,7 @@ fn what_is_advertised_is_each_best_route_with_same_port_routes_adjusted() {
 #[test]
 fn an_empty_table_advertises_that_it_is_alive_and_never_itself() {
     let t = table();
-    let alive = Nodes {
-        alias: alias("NJ7P"),
-        entries: vec![],
-    };
+    let alive = Nodes { alias: alias("NJ7P"), entries: vec![] };
     assert_eq!(t.nodes_for(1, 236), vec![alive.encode()]);
 
     let mut t = table();
@@ -816,16 +678,7 @@ fn an_alias_advertised_for_the_nodes_own_callsign_is_the_nodes_alias() {
     let mut t = table();
     t.advertise(id("NJ7P"), alias("SELF"), Quality::MAX);
     assert_eq!(t.params().alias, alias("SELF"));
-    assert_eq!(
-        t.nodes_for(1, 236),
-        vec![
-            Nodes {
-                alias: alias("SELF"),
-                entries: vec![],
-            }
-            .encode()
-        ]
-    );
+    assert_eq!(t.nodes_for(1, 236), vec![Nodes { alias: alias("SELF"), entries: vec![] }.encode()]);
     t.withdraw(id("NJ7P"));
     assert_eq!(
         t.params().alias,
@@ -855,30 +708,17 @@ fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
     );
     // A frame for the application is for us, and a frame from it
     // makes no destination.
-    assert!(matches!(
-        t.route(frame("W1AW", "NJ7P-2", 7)),
-        Routed::Local(_)
-    ));
+    assert!(matches!(t.route(frame("W1AW", "NJ7P-2", 7)), Routed::Local(_)));
     t.route(frame("NJ7P-2", "W1AW", 7));
     assert!(t.find("NJ7P-2").is_none());
     // What a neighbor says of the way to our application is not
     // taken.
-    t.heard_nodes(
-        via("VK2RZA", 1),
-        PORT,
-        &nodes(vec![entry("NJ7P-2", "K1A", 200)]),
-    );
+    t.heard_nodes(via("VK2RZA", 1), PORT, &nodes(vec![entry("NJ7P-2", "K1A", 200)]));
     assert!(t.find("NJ7P-2").is_none());
     // Applications come first, before what was learned.
-    t.heard_nodes(
-        via("VK2RZA", 1),
-        PORT,
-        &nodes(vec![entry("W1AW", "W1AW", 200)]),
-    );
-    let advertised: Vec<_> = parse_all(&t.nodes_for(2, 236))
-        .into_iter()
-        .map(|e| e.destination)
-        .collect();
+    t.heard_nodes(via("VK2RZA", 1), PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
+    let advertised: Vec<_> =
+        parse_all(&t.nodes_for(2, 236)).into_iter().map(|e| e.destination).collect();
     assert_eq!(advertised, vec![id("NJ7P-2"), id("VK2RZA"), id("W1AW")]);
     t.withdraw(id("NJ7P-2"));
     assert!(!t.is_local(id("NJ7P-2")));
@@ -908,10 +748,7 @@ fn a_frame_from_a_node_teaches_the_way_it_came() {
 
 #[test]
 fn a_same_port_route_at_quality_one_is_still_advertised_at_one() {
-    let mut t = Table::new(Params {
-        min_quality: 1,
-        ..params()
-    });
+    let mut t = Table::new(Params { min_quality: 1, ..params() });
     t.heard_nodes(via("VK2RZA", 1), port_at(1), &nodes(vec![]));
     let entries = parse_all(&t.nodes_for(1, 236));
     assert_eq!(entries[0].quality, Quality::new(1));
@@ -921,11 +758,7 @@ fn a_same_port_route_at_quality_one_is_still_advertised_at_one() {
 
 fn frame(origin: &str, destination: &str, ttl: u8) -> Frame {
     Frame::new(
-        NetworkHeader::new(
-            NodeAddress::from(id(origin)),
-            NodeAddress::from(id(destination)),
-            ttl,
-        ),
+        NetworkHeader::new(NodeAddress::from(id(origin)), NodeAddress::from(id(destination)), ttl),
         &TransportHeader::new(1, 2, 0, 0, Opcode::Information),
         b"hi",
     )
@@ -964,10 +797,7 @@ fn a_frame_for_another_node_is_forwarded_one_hop_older_or_dropped() {
 
 #[test]
 fn a_frame_from_an_unknown_origin_makes_no_destination_when_the_table_is_full() {
-    let mut t = Table::new(Params {
-        max_destinations: NonZeroUsize::new(1).unwrap(),
-        ..params()
-    });
+    let mut t = Table::new(Params { max_destinations: NonZeroUsize::new(1).unwrap(), ..params() });
     t.set_active(id("NONE"), true);
     t.lock(via("VK2RZA", 1), q(200));
     t.route(frame("W1AW", "NJ7P", 7));
@@ -978,20 +808,11 @@ fn a_frame_from_an_unknown_origin_makes_no_destination_when_the_table_is_full() 
 // --- INP3 ---
 
 fn peer(transport: u16) -> Peer {
-    Peer {
-        transport,
-        max_hops: Some(4),
-        max_time: Some(TargetTime::new(9_000)),
-    }
+    Peer { transport, max_hops: Some(4), max_time: Some(TargetTime::new(9_000)) }
 }
 
 fn rip(node: &str, hops: u8, time: u16) -> Rip {
-    Rip {
-        node: id(node),
-        hops,
-        time: TargetTime::new(time),
-        options: vec![],
-    }
+    Rip { node: id(node), hops, time: TargetTime::new(time), options: vec![] }
 }
 
 fn rif(rips: Vec<Rip>) -> Rif {
@@ -1001,19 +822,12 @@ fn rif(rips: Vec<Rip>) -> Rif {
 fn inp3(t: &Table<u8>, dst: &str) -> Vec<(Via<u8>, u8, u16)> {
     t.destinations
         .get(&id(dst))
-        .map(|d| {
-            d.inp3_routes()
-                .iter()
-                .map(|r| (r.via, r.hops, r.time.ticks()))
-                .collect()
-        })
+        .map(|d| d.inp3_routes().iter().map(|r| (r.via, r.hops, r.time.ticks())).collect())
         .unwrap_or_default()
 }
 
 fn told(rifs: &[Rif]) -> Vec<(station::Id, u8, u16)> {
-    rifs.iter()
-        .flat_map(|r| r.rips.iter().map(|p| (p.node, p.hops, p.time.ticks())))
-        .collect()
+    rifs.iter().flat_map(|r| r.rips.iter().map(|p| (p.node, p.hops, p.time.ticks()))).collect()
 }
 
 #[test]
@@ -1027,10 +841,7 @@ fn a_rif_from_a_measured_neighbor_makes_routes_with_our_time_added() {
     t.heard_rif(
         from,
         &rif(vec![
-            Rip {
-                options: vec![RipOption::Alias(alias("HIRAM"))],
-                ..rip("W1AW", 1, 100)
-            },
+            Rip { options: vec![RipOption::Alias(alias("HIRAM"))], ..rip("W1AW", 1, 100) },
             rip("NJ7P", 1, 5),
             rip("FAR", 5, 100),
             rip("SLOW", 1, 9_000),
@@ -1064,16 +875,10 @@ fn an_alias_a_nodes_broadcast_teaches_is_told_to_the_inp3_neighbors() {
     t.heard_nodes(
         from,
         PORT,
-        &nodes(vec![NodesEntry {
-            alias: alias("HIRAM"),
-            ..entry("W1AW", "VK2RZA", 200)
-        }]),
+        &nodes(vec![NodesEntry { alias: alias("HIRAM"), ..entry("W1AW", "VK2RZA", 200) }]),
     );
-    let rips: Vec<Rip> = t
-        .rifs_for(to, Telling::New, 256)
-        .into_iter()
-        .flat_map(|r| r.rips)
-        .collect();
+    let rips: Vec<Rip> =
+        t.rifs_for(to, Telling::New, 256).into_iter().flat_map(|r| r.rips).collect();
     assert_eq!(
         rips.iter().map(|r| (r.node, r.alias())).collect::<Vec<_>>(),
         vec![(id("W1AW"), Some(alias("HIRAM")))]
@@ -1092,29 +897,18 @@ fn inp3_routes_are_kept_fastest_first_and_the_slowest_replaced() {
     }
     assert_eq!(
         inp3(&t, "W1AW"),
-        vec![
-            (via("N1X", 1), 1, 110),
-            (via("N2X", 1), 1, 210),
-            (via("N0X", 1), 1, 310)
-        ]
+        vec![(via("N1X", 1), 1, 110), (via("N2X", 1), 1, 210), (via("N0X", 1), 1, 310)]
     );
     let n3 = via("N3X", 1);
     t.interlink(n3, peer(10), PORT);
     t.heard_rif(n3, &rif(vec![rip("W1AW", 2, 150)]));
     assert_eq!(
         inp3(&t, "W1AW"),
-        vec![
-            (via("N1X", 1), 1, 110),
-            (via("N3X", 1), 2, 160),
-            (via("N2X", 1), 1, 210)
-        ]
+        vec![(via("N1X", 1), 1, 110), (via("N3X", 1), 2, 160), (via("N2X", 1), 1, 210)]
     );
     // Same time: fewer hops first.
     t.heard_rif(n3, &rif(vec![rip("W1AW", 3, 100)]));
-    assert_eq!(
-        inp3(&t, "W1AW")[..2],
-        [(via("N1X", 1), 1, 110), (via("N3X", 1), 3, 110)]
-    );
+    assert_eq!(inp3(&t, "W1AW")[..2], [(via("N1X", 1), 1, 110), (via("N3X", 1), 3, 110)]);
     // Slower than all three: ignored.
     let n4 = via("N4X", 1);
     t.interlink(n4, peer(10), PORT);
@@ -1190,20 +984,11 @@ fn an_inp3_route_beats_a_netrom_one_and_is_advertised_as_quality() {
     }
     // NODES says the INP3 route's worth: 254 - 200/20 = 244, and
     // 254 - 2 hops = 252, so 244.
-    let e = parse_all(&t.nodes_for(1, 236))
-        .into_iter()
-        .find(|e| e.destination == id("W1AW"))
-        .unwrap();
-    assert_eq!(
-        (e.best_neighbor, e.quality),
-        (id("VK3ABC"), Quality::new(244))
-    );
+    let e =
+        parse_all(&t.nodes_for(1, 236)).into_iter().find(|e| e.destination == id("W1AW")).unwrap();
+    assert_eq!((e.best_neighbor, e.quality), (id("VK3ABC"), Quality::new(244)));
     assert_eq!(inp3_quality(TargetTime::new(5_000), 3), Quality::new(4));
-    assert_eq!(
-        inp3_quality(TargetTime::new(6_000), 3),
-        None,
-        "254 - 300 is nothing"
-    );
+    assert_eq!(inp3_quality(TargetTime::new(6_000), 3), None, "254 - 300 is nothing");
     assert_eq!(inp3_quality(TargetTime::HORIZON, 1), None);
     assert_eq!(inp3_quality(TargetTime::new(100), 31), None);
     // Gone at the horizon, NET/ROM's word stands again.
@@ -1228,31 +1013,13 @@ fn everything_told_to_a_new_neighbor_is_ours_and_every_best_route_not_its_own() 
     // (b's own).
     assert_eq!(
         told(&t.rifs_for(b, Telling::Everything, 236)),
-        vec![
-            (id("NJ7P"), 1, 1),
-            (id("NJ7P-2"), 1, 1),
-            (id("W1AW"), 2, 110),
-        ]
+        vec![(id("NJ7P"), 1, 1), (id("NJ7P-2"), 1, 1), (id("W1AW"), 2, 110),]
     );
     let rifs = t.rifs_for(a, Telling::Everything, 236);
-    assert_eq!(
-        told(&rifs),
-        vec![
-            (id("NJ7P"), 1, 1),
-            (id("NJ7P-2"), 1, 1),
-            (id("W2AW"), 3, 110)
-        ]
-    );
-    assert_eq!(
-        rifs[0].rips[1].alias(),
-        Some(alias("BBS")),
-        "applications go with their alias"
-    );
+    assert_eq!(told(&rifs), vec![(id("NJ7P"), 1, 1), (id("NJ7P-2"), 1, 1), (id("W2AW"), 3, 110)]);
+    assert_eq!(rifs[0].rips[1].alias(), Some(alias("BBS")), "applications go with their alias");
     // Not to a neighbor that is not measured.
-    assert!(
-        t.rifs_for(via("N9X", 1), Telling::Everything, 236)
-            .is_empty()
-    );
+    assert!(t.rifs_for(via("N9X", 1), Telling::Everything, 236).is_empty());
     // Framed within paclen.
     assert!(t.rifs_for(b, Telling::Everything, 30).len() >= 2);
 }
@@ -1274,10 +1041,7 @@ fn an_alias_that_arrives_after_the_route_is_told_again() {
     assert_eq!(first[0].rips[0].alias(), None);
     t.heard_rif(
         a,
-        &rif(vec![Rip {
-            options: vec![RipOption::Alias(alias("HIRAM"))],
-            ..rip("W1AW", 1, 100)
-        }]),
+        &rif(vec![Rip { options: vec![RipOption::Alias(alias("HIRAM"))], ..rip("W1AW", 1, 100) }]),
     );
     let again = t.rifs_for(b, Telling::New, 236);
     assert_eq!(told(&again), vec![(id("W1AW"), 2, 110)]);
@@ -1312,18 +1076,9 @@ fn a_new_node_is_told_to_every_other_neighbor() {
     t.interlink(b, peer(10), PORT);
     t.interlink(c, peer(10), PORT);
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
-    assert_eq!(
-        told(&t.rifs_for(b, Telling::New, 236)),
-        vec![(id("W1AW"), 2, 110)]
-    );
-    assert_eq!(
-        told(&t.rifs_for(c, Telling::New, 236)),
-        vec![(id("W1AW"), 2, 110)]
-    );
-    assert!(
-        t.rifs_for(a, Telling::New, 236).is_empty(),
-        "nothing goes back the way it came"
-    );
+    assert_eq!(told(&t.rifs_for(b, Telling::New, 236)), vec![(id("W1AW"), 2, 110)]);
+    assert_eq!(told(&t.rifs_for(c, Telling::New, 236)), vec![(id("W1AW"), 2, 110)]);
+    assert!(t.rifs_for(a, Telling::New, 236).is_empty(), "nothing goes back the way it came");
 }
 
 #[test]
@@ -1334,37 +1089,22 @@ fn new_nodes_are_told_once_and_changes_past_the_thresholds() {
     t.interlink(a, peer(10), PORT);
     t.interlink(b, peer(10), PORT);
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
-    assert_eq!(
-        told(&t.rifs_for(b, Telling::New, 236)),
-        vec![(id("W1AW"), 2, 110)]
-    );
+    assert_eq!(told(&t.rifs_for(b, Telling::New, 236)), vec![(id("W1AW"), 2, 110)]);
     t.forget_new();
     assert!(t.rifs_for(b, Telling::New, 236).is_empty(), "told once");
     // A little slower: not worth telling.  Much slower: negative.
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 110)]));
-    assert!(
-        t.rifs_for(b, Telling::Negative { always: false }, 236)
-            .is_empty()
-    );
+    assert!(t.rifs_for(b, Telling::Negative { always: false }, 236).is_empty());
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 200)]));
     assert_eq!(
         told(&t.rifs_for(b, Telling::Negative { always: false }, 236)),
         vec![(id("W1AW"), 2, 210)]
     );
-    assert!(
-        t.rifs_for(b, Telling::Negative { always: false }, 236)
-            .is_empty()
-    );
+    assert!(t.rifs_for(b, Telling::Negative { always: false }, 236).is_empty());
     // Much faster: positive.
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
-    assert!(
-        t.rifs_for(b, Telling::Negative { always: false }, 236)
-            .is_empty()
-    );
-    assert_eq!(
-        told(&t.rifs_for(b, Telling::Positive, 236)),
-        vec![(id("W1AW"), 2, 110)]
-    );
+    assert!(t.rifs_for(b, Telling::Negative { always: false }, 236).is_empty());
+    assert_eq!(told(&t.rifs_for(b, Telling::Positive, 236)), vec![(id("W1AW"), 2, 110)]);
     // Gone: at the horizon with 31 hops, whatever the thresholds.
     t.interlink_lost(a);
     assert_eq!(
@@ -1383,21 +1123,10 @@ fn a_neighbors_limits_keep_routes_it_would_not_take_from_it() {
     t.interlink(a, peer(10), PORT);
     t.interlink(
         b,
-        Peer {
-            transport: 10,
-            max_hops: Some(2),
-            max_time: Some(TargetTime::new(150)),
-        },
+        Peer { transport: 10, max_hops: Some(2), max_time: Some(TargetTime::new(150)) },
         PORT,
     );
-    t.heard_rif(
-        a,
-        &rif(vec![
-            rip("NEAR", 1, 100),
-            rip("FAR", 2, 100),
-            rip("SLOW", 1, 200),
-        ]),
-    );
+    t.heard_rif(a, &rif(vec![rip("NEAR", 1, 100), rip("FAR", 2, 100), rip("SLOW", 1, 200)]));
     // NEAR: 2 hops, 110: fine.  FAR: 3 hops: over.  SLOW: 210: over.
     assert_eq!(
         told(&t.rifs_for(b, Telling::Everything, 236)),
@@ -1407,20 +1136,13 @@ fn a_neighbors_limits_keep_routes_it_would_not_take_from_it() {
     // comes within b's limits it is told, not measured against a
     // telling that never happened (ukza-1nl.11).
     t.heard_rif(a, &rif(vec![rip("FAR", 1, 100)]));
-    assert_eq!(
-        told(&t.rifs_for(b, Telling::Positive, 236)),
-        vec![(id("FAR"), 2, 110)]
-    );
+    assert_eq!(told(&t.rifs_for(b, Telling::Positive, 236)), vec![(id("FAR"), 2, 110)]);
     // A negative route passes any limit.
     t.interlink_lost(a);
     // By callsign, as the table keeps them.
     assert_eq!(
         told(&t.rifs_for(b, Telling::Negative { always: true }, 236)),
-        vec![
-            (id("FAR"), 31, 60_000),
-            (id("NEAR"), 31, 60_000),
-            (id("SLOW"), 31, 60_000)
-        ]
+        vec![(id("FAR"), 31, 60_000), (id("NEAR"), 31, 60_000), (id("SLOW"), 31, 60_000)]
     );
 }
 
@@ -1472,11 +1194,7 @@ fn an_inp3_route_only_as_fast_as_the_slowest_does_not_replace_it() {
     }
     assert_eq!(
         inp3(&t, "W1AW"),
-        vec![
-            (via("N1X", 1), 1, 110),
-            (via("N2X", 1), 1, 210),
-            (via("N0X", 1), 1, 310)
-        ]
+        vec![(via("N1X", 1), 1, 110), (via("N2X", 1), 1, 210), (via("N0X", 1), 1, 310)]
     );
 }
 
@@ -1516,10 +1234,7 @@ fn the_options_learned_with_a_node_go_with_it_only_when_everything_or_what_is_ne
     let b = via("N1X", 1);
     t.interlink(a, peer(10), PORT);
     t.interlink(b, peer(10), PORT);
-    let ip = RipOption::Ip {
-        address: [44, 131, 2, 1],
-        mask: 24,
-    };
+    let ip = RipOption::Ip { address: [44, 131, 2, 1], mask: 24 };
     t.heard_rif(
         a,
         &rif(vec![Rip {
@@ -1528,17 +1243,11 @@ fn the_options_learned_with_a_node_go_with_it_only_when_everything_or_what_is_ne
         }]),
     );
     let options = |rifs: Vec<Rif>| -> Vec<(station::Id, Vec<RipOption>)> {
-        rifs.into_iter()
-            .flat_map(|r| r.rips)
-            .map(|r| (r.node, r.options))
-            .collect()
+        rifs.into_iter().flat_map(|r| r.rips).map(|r| (r.node, r.options)).collect()
     };
     assert_eq!(
         options(t.rifs_for(b, Telling::New, 236)),
-        vec![(
-            id("W1AW"),
-            vec![RipOption::Alias(alias("HIRAM")), ip.clone()]
-        )]
+        vec![(id("W1AW"), vec![RipOption::Alias(alias("HIRAM")), ip.clone()])]
     );
     t.forget_new();
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 190)]));
@@ -1566,21 +1275,12 @@ fn worse_is_told_only_past_three_ticks_and_unchanged_is_never_told() {
     t.interlink(a, peer(1), PORT);
     t.interlink(b, peer(1), PORT);
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 4)]));
-    assert_eq!(
-        told(&t.rifs_for(b, Telling::New, 236)),
-        vec![(id("W1AW"), 2, 5)]
-    );
+    assert_eq!(told(&t.rifs_for(b, Telling::New, 236)), vec![(id("W1AW"), 2, 5)]);
     t.forget_new();
-    assert_eq!(
-        told(&t.rifs_for(b, Telling::Negative { always: true }, 236)),
-        vec![]
-    );
+    assert_eq!(told(&t.rifs_for(b, Telling::Negative { always: true }, 236)), vec![]);
     // 6 is 120 percent of 5, but only a tick worse.
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 5)]));
-    assert_eq!(
-        told(&t.rifs_for(b, Telling::Negative { always: false }, 236)),
-        vec![]
-    );
+    assert_eq!(told(&t.rifs_for(b, Telling::Negative { always: false }, 236)), vec![]);
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 7)]));
     assert_eq!(
         told(&t.rifs_for(b, Telling::Negative { always: false }, 236)),
@@ -1638,10 +1338,7 @@ fn a_configured_neighbor_takes_inp3_routes_and_its_alias_though_locked() {
     t.interlink(a, peer(10), PORT);
     t.heard_rif(
         a,
-        &rif(vec![Rip {
-            options: vec![RipOption::Alias(alias("NODEA"))],
-            ..rip("N0X", 1, 1)
-        }]),
+        &rif(vec![Rip { options: vec![RipOption::Alias(alias("NODEA"))], ..rip("N0X", 1, 1) }]),
     );
     assert_eq!(inp3(&t, "N0X"), vec![(a, 1, 11)]);
     assert_eq!(t.find("N0X").unwrap().alias, alias("NODEA"));
@@ -1658,10 +1355,7 @@ fn a_configured_neighbor_takes_inp3_routes_and_its_alias_though_locked() {
 
 #[test]
 fn a_node_that_does_not_do_inp3_hears_and_tells_nothing() {
-    let mut t = Table::new(Params {
-        inp3: None,
-        ..params()
-    });
+    let mut t = Table::new(Params { inp3: None, ..params() });
     let a = via("N0X", 1);
     t.interlink(a, peer(10), PORT);
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
@@ -1734,14 +1428,9 @@ mod theorems {
         }
         for step in steps {
             match step {
-                Step::Heard(from, normalize, nodes) => t.heard_nodes(
-                    *from,
-                    Port {
-                        quality: q(200),
-                        normalize: *normalize,
-                    },
-                    nodes,
-                ),
+                Step::Heard(from, normalize, nodes) => {
+                    t.heard_nodes(*from, Port { quality: q(200), normalize: *normalize }, nodes)
+                }
                 Step::Age => t.age(),
                 Step::LinkLost(via) => t.link_lost(*via),
                 Step::Active(id, active) => t.set_active(*id, *active),
@@ -1842,11 +1531,7 @@ fn a_node_behind_a_neighbor_is_learned_from_its_broadcast() {
     let mut t = table();
     let from = via("W1MV", 1);
     let port = port_at(200);
-    t.heard_nodes(
-        from,
-        port,
-        &nodes(vec![entry("KA5D", "KA5D", 144), entry("NJ7P", "NJ7P", 192)]),
-    );
+    t.heard_nodes(from, port, &nodes(vec![entry("KA5D", "KA5D", 144), entry("NJ7P", "NJ7P", 192)]));
     assert_eq!(
         qualities(&t, "KA5D"),
         vec![(from, 113)],
@@ -1867,13 +1552,7 @@ fn a_nodes_broadcast_is_too_short_at_six_bytes_and_whole_at_seven() {
         Err(NodesError::TooShort(6)),
         "shortness before the signature"
     );
-    assert_eq!(
-        Nodes::parse(b"\xFFNODE  "),
-        Ok(Nodes {
-            alias: alias("NODE"),
-            entries: vec![],
-        })
-    );
+    assert_eq!(Nodes::parse(b"\xFFNODE  "), Ok(Nodes { alias: alias("NODE"), entries: vec![] }));
 }
 
 #[test]
@@ -1883,11 +1562,7 @@ fn an_inp3_route_worth_less_than_the_minimum_quality_is_not_advertised() {
     t.interlink(a, peer(10), PORT);
     t.heard_rif(a, &rif(vec![rip("W1AW", 3, 4_990)]));
     assert_eq!(inp3(&t, "W1AW"), vec![(a, 3, 5_000)]);
-    assert!(
-        parse_all(&t.nodes_for(2, 236))
-            .iter()
-            .all(|e| e.destination != id("W1AW"))
-    );
+    assert!(parse_all(&t.nodes_for(2, 236)).iter().all(|e| e.destination != id("W1AW")));
 }
 
 #[test]
@@ -1902,10 +1577,7 @@ fn a_transport_change_for_a_neighbor_with_no_inp3_moves_nothing() {
 
 #[test]
 fn a_rip_for_a_full_table_is_not_taken() {
-    let mut t = Table::new(Params {
-        max_destinations: NonZeroUsize::new(1).unwrap(),
-        ..params()
-    });
+    let mut t = Table::new(Params { max_destinations: NonZeroUsize::new(1).unwrap(), ..params() });
     t.lock(via("VK2RZA", 1), q(200));
     let a = via("N0X", 1);
     t.interlink(a, peer(10), PORT);

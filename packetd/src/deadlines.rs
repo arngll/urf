@@ -54,11 +54,7 @@ impl Deadlines {
 
     /// The earliest deadline of a timer that runs and is not `held`.
     pub(crate) fn next_but(&self, held: &[TimerId]) -> Option<Instant> {
-        TIMERS
-            .into_iter()
-            .filter(|id| !held.contains(id))
-            .filter_map(|id| self.at(id))
-            .min()
+        TIMERS.into_iter().filter(|id| !held.contains(id)).filter_map(|id| self.at(id)).min()
     }
 
     /// Push `id`'s deadline back by `by`, if it runs: a timer paused

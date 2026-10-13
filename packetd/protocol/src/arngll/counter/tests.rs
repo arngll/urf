@@ -40,11 +40,7 @@ fn our_counter_resumes_where_storage_says_and_reserves_ahead_before_use() {
     assert_eq!(own.next(block(3)), Ok((100, None)));
     assert_eq!(own.next(block(3)), Ok((101, None)));
     assert_eq!(own.next(block(3)), Ok((102, None)));
-    assert_eq!(
-        own.next(block(3)),
-        Ok((103, Some(106))),
-        "stored before 103 goes"
-    );
+    assert_eq!(own.next(block(3)), Ok((103, Some(106))), "stored before 103 goes");
     assert_eq!(own.next(block(3)), Ok((104, None)));
 }
 

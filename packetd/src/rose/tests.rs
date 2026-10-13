@@ -19,11 +19,7 @@ impl super::Rose {
 /// is given, the switch it is on, and where its links send it ROSE.
 fn setup_at(
     address: &str,
-) -> (
-    super::Setup,
-    crate::switch::Handle,
-    crossbeam_channel::Sender<crate::switch::Tapped>,
-) {
+) -> (super::Setup, crate::switch::Handle, crossbeam_channel::Sender<crate::switch::Tapped>) {
     let node = station::Id::try_from("NJ7P-3").expect("a station");
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let switch = crate::switch::Handle::new(
@@ -80,9 +76,8 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
         attachment,
     );
 
-    let crate::listener::Incoming::Rose { port, called, .. } = calls
-        .try_take()
-        .expect("offered to the listener for our address")
+    let crate::listener::Incoming::Rose { port, called, .. } =
+        calls.try_take().expect("offered to the listener for our address")
     else {
         panic!("a ROSE call over the loopback is a Rose");
     };
@@ -104,17 +99,8 @@ fn a_refusal_says_the_call_failed_at_this_node() {
         call: station::Id::try_from("NJ7P-3").expect("a station"),
         address: Address::parse_str("2043651001").expect("an address"),
     };
-    let packet = refused_here(
-        Lci::try_from(9).expect("a channel"),
-        Cause::NotObtainable,
-        &at,
-    );
-    let PacketBody::ClearRequest {
-        cause,
-        diagnostic,
-        facilities,
-    } = &packet.body
-    else {
+    let packet = refused_here(Lci::try_from(9).expect("a channel"), Cause::NotObtainable, &at);
+    let PacketBody::ClearRequest { cause, diagnostic, facilities } = &packet.body else {
         panic!("a clear, got {:?}", packet.body);
     };
     assert_eq!(*cause, Cause::NotObtainable);
@@ -147,18 +133,11 @@ fn node() -> station::Id {
 
 /// Where this node's refusals say the call failed.
 fn here() -> Failed {
-    Failed {
-        call: node(),
-        address: address(HERE),
-    }
+    Failed { call: node(), address: address(HERE) }
 }
 
 fn clear_request(cause: Cause) -> PacketBody {
-    PacketBody::ClearRequest {
-        cause,
-        diagnostic: 0,
-        facilities: bytes::Bytes::new(),
-    }
+    PacketBody::ClearRequest { cause, diagnostic: 0, facilities: bytes::Bytes::new() }
 }
 
 /// A neighbor this node has a link with: where it is, and the far end
@@ -238,18 +217,12 @@ impl Neighbor {
 fn restart_request() -> Packet {
     Packet {
         lci: Lci::ZERO,
-        body: PacketBody::RestartRequest {
-            cause: Cause::DteOriginated,
-            diagnostic: 0,
-        },
+        body: PacketBody::RestartRequest { cause: Cause::DteOriginated, diagnostic: 0 },
     }
 }
 
 fn restart_confirmation() -> Packet {
-    Packet {
-        lci: Lci::ZERO,
-        body: PacketBody::RestartConfirmation,
-    }
+    Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation }
 }
 
 // --- a running thread with one neighbor ---
@@ -276,12 +249,7 @@ impl Neighbored {
         );
         let (rose, thread) = super::start(setup).expect("the ROSE thread");
         let (vk2dot, link_session) = Neighbor::new("VK2DOT");
-        let neighbored = Self {
-            rose,
-            thread,
-            tap,
-            vk2dot,
-        };
+        let neighbored = Self { rose, thread, tap, vk2dot };
         neighbored.tapped(Some(link_session), &restart_request());
         assert_eq!(neighbored.vk2dot.next_heard(), restart_confirmation());
         let party = |at: &str, call: &str| Party {
@@ -302,10 +270,7 @@ impl Neighbored {
         });
         assert_eq!(
             neighbored.vk2dot.next_heard(),
-            Packet {
-                lci: lci(1),
-                body: PacketBody::CallAccepted
-            }
+            Packet { lci: lci(1), body: PacketBody::CallAccepted }
         );
         let Some(crate::listener::Incoming::Rose { session, .. }) = calls.try_take() else {
             panic!("the call was offered to the listener before it was accepted");
@@ -321,9 +286,7 @@ impl Neighbored {
     /// `packet` off VK2DOT's link to the running thread, with the link
     /// itself the first time.
     fn tapped(&self, session: Option<crate::session::Session>, packet: &Packet) {
-        self.tap
-            .send(self.vk2dot.tapped(session, packet))
-            .expect("the ROSE thread is running");
+        self.tap.send(self.vk2dot.tapped(session, packet)).expect("the ROSE thread is running");
     }
 
     /// Stop the thread and wait for it to finish: VK2DOT's end of its
@@ -345,19 +308,13 @@ fn a_session_that_goes_clears_its_call_and_the_confirmation_ends_it() {
     drop(session);
     assert_eq!(
         neighbored.vk2dot.next_heard(),
-        Packet {
-            lci: lci(1),
-            body: clear_request(Cause::DteOriginated)
-        }
+        Packet { lci: lci(1), body: clear_request(Cause::DteOriginated) }
     );
     neighbored.vk2dot_sends(PacketBody::ClearConfirmation);
     neighbored.vk2dot_sends(clear_request(Cause::DteOriginated));
     assert_eq!(
         neighbored.vk2dot.next_heard(),
-        Packet {
-            lci: lci(1),
-            body: PacketBody::ClearConfirmation
-        }
+        Packet { lci: lci(1), body: PacketBody::ClearConfirmation }
     );
     let link = neighbored.stop();
     assert_eq!(
@@ -378,25 +335,16 @@ fn shutdown_clears_a_call_and_tells_its_session() {
         Ok(crate::session::Request::Data {
             pid: urf_protocol::ax25::Pid::X25Plp,
             data: bytes::Bytes::from(
-                Packet {
-                    lci: lci(1),
-                    body: clear_request(Cause::DteOriginated)
-                }
-                .encode()
+                Packet { lci: lci(1), body: clear_request(Cause::DteOriginated) }.encode()
             ),
             paclen: None,
         })
     );
     let (mut reader, _writer) = session.split();
+    assert_eq!(reader.try_recv(), Ok(Some(crate::session::Received::Connected)));
     assert_eq!(
         reader.try_recv(),
-        Ok(Some(crate::session::Received::Connected))
-    );
-    assert_eq!(
-        reader.try_recv(),
-        Ok(Some(crate::session::Received::Closed(
-            crate::session::Closed::EngineShutdown
-        )))
+        Ok(Some(crate::session::Received::Closed(crate::session::Closed::EngineShutdown)))
     );
 }
 
@@ -442,10 +390,7 @@ fn call_request(on: Lci, from: &str, user: &str) -> Packet {
 
 /// `packet` again on channel `on`, as a switched call's packets go.
 fn switched(packet: &Packet, on: Lci) -> Packet {
-    Packet {
-        lci: on,
-        body: packet.body.clone(),
-    }
+    Packet { lci: on, body: packet.body.clone() }
 }
 
 /// A channel whose other side's link went is held until the neighbor
@@ -460,31 +405,18 @@ fn a_channel_cleared_for_a_lost_link_is_not_reused_until_confirmed() {
     assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
 
     rose.link_lost(l.via);
-    assert_eq!(
-        r.heard(),
-        vec![refused_here(lci(1), Cause::OutOfOrder, &here())]
-    );
+    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::OutOfOrder, &here())]);
 
     let l = Neighbor::linked(&mut rose, "N0L");
     let second = call_request(lci(7), "2080123456", "KE7XO");
     l.sends(&mut rose, &second);
     assert_eq!(r.heard(), vec![switched(&second, lci(2))]);
 
-    r.sends(
-        &mut rose,
-        &Packet {
-            lci: lci(1),
-            body: PacketBody::ClearConfirmation,
-        },
-    );
+    r.sends(&mut rose, &Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
     assert_eq!(l.heard(), vec![], "the confirmation ends nothing live");
     let third = call_request(lci(6), "2080123456", "W1AW");
     l.sends(&mut rose, &third);
-    assert_eq!(
-        r.heard(),
-        vec![switched(&third, lci(1))],
-        "the confirmed channel is free again"
-    );
+    assert_eq!(r.heard(), vec![switched(&third, lci(1))], "the confirmed channel is free again");
 }
 
 /// A channel this node refused a call on is held until the neighbor
@@ -503,22 +435,13 @@ fn a_channel_a_call_was_refused_on_is_not_reused_until_confirmed() {
             },
         },
     );
-    assert_eq!(
-        r.heard(),
-        vec![refused_here(lci(1), Cause::InvalidFacility, &here())]
-    );
+    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::InvalidFacility, &here())]);
 
     let first = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &first);
     assert_eq!(r.heard(), vec![switched(&first, lci(2))]);
 
-    r.sends(
-        &mut rose,
-        &Packet {
-            lci: lci(1),
-            body: PacketBody::ClearConfirmation,
-        },
-    );
+    r.sends(&mut rose, &Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
     assert_eq!(l.heard(), vec![]);
     let second = call_request(lci(6), "2080123456", "KE7XO");
     l.sends(&mut rose, &second);
@@ -534,10 +457,7 @@ fn a_clear_already_out_is_not_sent_again_when_the_link_goes() {
     let first = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &first);
     assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
-    let clear = Packet {
-        lci: lci(7),
-        body: clear_request(Cause::DteOriginated),
-    };
+    let clear = Packet { lci: lci(7), body: clear_request(Cause::DteOriginated) };
     l.sends(&mut rose, &clear);
     assert_eq!(r.heard(), vec![switched(&clear, lci(1))]);
 
@@ -548,13 +468,7 @@ fn a_clear_already_out_is_not_sent_again_when_the_link_goes() {
     let second = call_request(lci(7), "2080123456", "KE7XO");
     l.sends(&mut rose, &second);
     assert_eq!(r.heard(), vec![switched(&second, lci(2))]);
-    r.sends(
-        &mut rose,
-        &Packet {
-            lci: lci(1),
-            body: PacketBody::ClearConfirmation,
-        },
-    );
+    r.sends(&mut rose, &Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
     let third = call_request(lci(6), "2080123456", "W1AW");
     l.sends(&mut rose, &third);
     assert_eq!(r.heard(), vec![switched(&third, lci(1))]);
@@ -571,10 +485,7 @@ fn a_call_back_on_its_own_paired_channel_is_refused_and_the_pairing_kept() {
     assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
 
     r.sends(&mut rose, &switched(&call, lci(1)));
-    assert_eq!(
-        r.heard(),
-        vec![refused_here(lci(1), Cause::NotObtainable, &here())]
-    );
+    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::NotObtainable, &here())]);
     assert_eq!(l.heard(), vec![], "not switched again");
 
     let data = Packet {
@@ -611,10 +522,7 @@ fn a_looped_call_confirmed_goes_to_the_next_alternative() {
     assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
 
     r.sends(&mut rose, &switched(&call, lci(1)));
-    assert_eq!(
-        r.heard(),
-        vec![refused_here(lci(1), Cause::NotObtainable, &here())]
-    );
+    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::NotObtainable, &here())]);
     r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
     assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
     assert_eq!(l.heard(), vec![]);
@@ -630,15 +538,9 @@ fn a_call_repeated_by_the_caller_on_its_paired_channel_clears_the_called_side() 
     let _ = l.heard();
 
     l.sends(&mut rose, &call);
-    assert_eq!(
-        l.heard(),
-        vec![refused_here(lci(7), Cause::NotObtainable, &here())]
-    );
+    assert_eq!(l.heard(), vec![refused_here(lci(7), Cause::NotObtainable, &here())]);
     l.sends(&mut rose, &on(lci(7), PacketBody::ClearConfirmation));
-    assert_eq!(
-        r.heard(),
-        vec![refused_here(lci(1), Cause::NotObtainable, &here())]
-    );
+    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::NotObtainable, &here())]);
     assert_eq!(l.heard(), vec![]);
 }
 
@@ -655,10 +557,7 @@ fn a_new_call_on_a_paired_channel_clears_the_other_side() {
     l.sends(&mut rose, &second);
     assert_eq!(
         r.heard(),
-        vec![
-            refused_here(lci(1), Cause::OutOfOrder, &here()),
-            switched(&second, lci(2))
-        ]
+        vec![refused_here(lci(1), Cause::OutOfOrder, &here()), switched(&second, lci(2))]
     );
 }
 
@@ -704,10 +603,7 @@ fn each_call_placed_has_its_own_call_id() {
             let PacketBody::CallRequest { facilities, .. } = &packet.body else {
                 panic!("a CALL REQUEST, not {packet:?}");
             };
-            Facilities::parse(facilities)
-                .expect("our own facilities")
-                .0
-                .rand
+            Facilities::parse(facilities).expect("our own facilities").0.rand
         })
         .collect();
     assert_eq!(ids, vec![Some(0x00A5), Some(0x01A5)]);
@@ -740,9 +636,7 @@ fn a_call_cleared_while_data_is_kept_hands_it_out_before_closed() {
         pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(piece),
     }));
-    wanted.push(crate::session::Received::Closed(
-        crate::session::Closed::Busy,
-    ));
+    wanted.push(crate::session::Received::Closed(crate::session::Closed::Busy));
     assert_eq!(heard, wanted);
 }
 
@@ -757,13 +651,7 @@ fn a_neighbors_restart_ends_our_calls_on_it() {
         panic!("one CALL REQUEST");
     };
     assert_eq!(request.lci, lci(1));
-    r.sends(
-        &mut rose,
-        &Packet {
-            lci: lci(1),
-            body: PacketBody::CallAccepted,
-        },
-    );
+    r.sends(&mut rose, &Packet { lci: lci(1), body: PacketBody::CallAccepted });
 
     r.sends(&mut rose, &restart_request());
     assert_eq!(r.heard(), vec![restart_confirmation()]);
@@ -796,26 +684,17 @@ fn a_neighbors_restart_clears_its_switched_calls_and_frees_its_channels() {
             },
         },
     );
-    assert_eq!(
-        r.heard(),
-        vec![refused_here(lci(2), Cause::InvalidFacility, &here())]
-    );
+    assert_eq!(r.heard(), vec![refused_here(lci(2), Cause::InvalidFacility, &here())]);
 
     r.sends(&mut rose, &restart_request());
     assert_eq!(r.heard(), vec![restart_confirmation()]);
-    assert_eq!(
-        l.heard(),
-        vec![refused_here(lci(7), Cause::OutOfOrder, &here())]
-    );
+    assert_eq!(l.heard(), vec![refused_here(lci(7), Cause::OutOfOrder, &here())]);
 
     let second = call_request(lci(6), "2080123456", "KE7XO");
     l.sends(&mut rose, &second);
     let third = call_request(lci(5), "2080123456", "W1AW");
     l.sends(&mut rose, &third);
-    assert_eq!(
-        r.heard(),
-        vec![switched(&second, lci(1)), switched(&third, lci(2))]
-    );
+    assert_eq!(r.heard(), vec![switched(&second, lci(1)), switched(&third, lci(2))]);
 }
 
 /// The neighbor's first restart of a link, answering or crossing
@@ -824,30 +703,19 @@ fn a_neighbors_restart_clears_its_switched_calls_and_frees_its_channels() {
 fn a_first_restart_leaves_the_calls_that_waited_for_it() {
     let (mut rose, _switch) = rose_at(HERE);
     let (r, session) = Neighbor::new("N0R");
-    rose.on_tapped(r.tapped(
-        Some(session),
-        &Packet {
-            lci: lci(9),
-            body: PacketBody::ClearConfirmation,
-        },
-    ));
+    rose.on_tapped(
+        r.tapped(Some(session), &Packet { lci: lci(9), body: PacketBody::ClearConfirmation }),
+    );
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes.add(address(THERE), all, r.via);
 
     let (mut reader, _writer) = place_call(&mut rose);
-    assert_eq!(
-        r.heard(),
-        vec![restart_request()],
-        "ours, asked for the call"
-    );
+    assert_eq!(r.heard(), vec![restart_request()], "ours, asked for the call");
     r.sends(&mut rose, &restart_request());
     let heard = r.heard();
     assert_eq!(heard.len(), 2, "{heard:?}");
     assert_eq!(heard[0], restart_confirmation());
-    assert!(
-        matches!(heard[1].body, PacketBody::CallRequest { .. }),
-        "{heard:?}"
-    );
+    assert!(matches!(heard[1].body, PacketBody::CallRequest { .. }), "{heard:?}");
     assert_eq!(told(&mut reader), vec![]);
 }
 
@@ -922,10 +790,7 @@ fn the_last_alternatives_refusal_goes_back_to_the_caller() {
     };
     let refusal = refused_here(lci(1), Cause::NotObtainable, &at);
     m.sends(&mut rose, &refusal);
-    assert_eq!(
-        l.heard(),
-        vec![refused_here(lci(7), Cause::OutOfOrder, &at)]
-    );
+    assert_eq!(l.heard(), vec![refused_here(lci(7), Cause::OutOfOrder, &at)]);
     assert_eq!(m.heard(), vec![], "the caller confirms it");
     assert_eq!(r.heard(), vec![]);
 
@@ -943,10 +808,7 @@ fn a_busy_number_or_a_clear_after_acceptance_goes_back_to_the_caller() {
     l.sends(&mut rose, &call);
     let _ = r.heard();
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::NumberBusy)));
-    assert_eq!(
-        l.heard(),
-        vec![on(lci(7), clear_request(Cause::NumberBusy))]
-    );
+    assert_eq!(l.heard(), vec![on(lci(7), clear_request(Cause::NumberBusy))]);
     assert_eq!((r.heard(), m.heard()), (vec![], vec![]));
 
     let second = call_request(lci(6), "2080123456", "KE7XO");
@@ -955,10 +817,7 @@ fn a_busy_number_or_a_clear_after_acceptance_goes_back_to_the_caller() {
     r.sends(&mut rose, &on(lci(2), PacketBody::CallAccepted));
     assert_eq!(l.heard(), vec![on(lci(6), PacketBody::CallAccepted)]);
     r.sends(&mut rose, &on(lci(2), clear_request(Cause::OutOfOrder)));
-    assert_eq!(
-        l.heard(),
-        vec![on(lci(6), clear_request(Cause::OutOfOrder))]
-    );
+    assert_eq!(l.heard(), vec![on(lci(6), clear_request(Cause::OutOfOrder))]);
     assert_eq!((r.heard(), m.heard()), (vec![], vec![]));
 }
 
@@ -994,9 +853,7 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     refuse(&l, &mut rose, Cause::NotObtainable);
     assert_eq!(
         told(&mut reader),
-        vec![crate::session::Received::Closed(
-            crate::session::Closed::LinkFailure
-        )]
+        vec![crate::session::Received::Closed(crate::session::Closed::LinkFailure)]
     );
 }
 
@@ -1047,10 +904,7 @@ fn a_switched_call_accepted_is_cleared_when_its_link_goes() {
     assert_eq!(l.heard(), vec![on(lci(7), PacketBody::CallAccepted)]);
 
     rose.link_lost(r.via);
-    assert_eq!(
-        l.heard(),
-        vec![refused_here(lci(7), Cause::OutOfOrder, &here())]
-    );
+    assert_eq!(l.heard(), vec![refused_here(lci(7), Cause::OutOfOrder, &here())]);
     assert_eq!(m.heard(), vec![]);
 }
 
@@ -1082,10 +936,7 @@ fn a_refusal_crossing_the_callers_clear_is_not_tried_elsewhere() {
     l.sends(&mut rose, &call);
     let _ = r.heard();
     l.sends(&mut rose, &on(lci(7), clear_request(Cause::DteOriginated)));
-    assert_eq!(
-        r.heard(),
-        vec![on(lci(1), clear_request(Cause::DteOriginated))]
-    );
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
     assert_eq!(m.heard(), vec![]);
     assert_eq!(r.heard(), vec![]);
@@ -1107,10 +958,7 @@ fn a_neighbor_that_answers_out_of_order_is_not_marked() {
     l.sends(&mut rose, &second);
     assert_eq!(
         r.heard(),
-        vec![
-            on(lci(1), PacketBody::ClearConfirmation),
-            switched(&second, lci(1))
-        ]
+        vec![on(lci(1), PacketBody::ClearConfirmation), switched(&second, lci(1))]
     );
 }
 
@@ -1130,10 +978,7 @@ fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
     let call = call_request(lci(7), "2080123456", "N7LEM");
     l.sends(&mut rose, &call);
     assert_eq!(r.heard(), vec![switched(&call, lci(1))]);
-    assert_eq!(
-        rose.out_of_order.keys().copied().collect::<Vec<_>>(),
-        vec![unlinked]
-    );
+    assert_eq!(rose.out_of_order.keys().copied().collect::<Vec<_>>(), vec![unlinked]);
 }
 
 /// The thread reckons time from the step it is given, not the clock: a
@@ -1200,10 +1045,8 @@ fn user_calls(rose: &mut super::Rose, fields: &[&str]) -> crate::session::Attach
     let (users_tx, users_rx) = crossbeam_channel::bounded(1);
     rose.users = users_rx;
     let (link, session) = crate::session::attach();
-    let fields: Vec<station::Id> = fields
-        .iter()
-        .map(|field| station::Id::try_from(*field).expect("a field"))
-        .collect();
+    let fields: Vec<station::Id> =
+        fields.iter().map(|field| station::Id::try_from(*field).expect("a field")).collect();
     users_tx
         .send(crate::switch::UserLink {
             port: crate::port::Id::num(1),
@@ -1304,10 +1147,7 @@ fn a_user_whose_call_is_refused_is_told_why_before_its_link_goes() {
     settle(&mut rose);
     assert_eq!(
         asked_of_the_link(&link),
-        vec![
-            text("*** Failure with VE7APU: number busy\r"),
-            crate::session::Request::Disconnect
-        ]
+        vec![text("*** Failure with VE7APU: number busy\r"), crate::session::Request::Disconnect]
     );
 }
 
@@ -1334,10 +1174,7 @@ fn a_user_that_hangs_up_has_its_call_cleared() {
     let _ = r.heard();
     link.send_closed(crate::session::Closed::Normal);
     settle(&mut rose);
-    assert_eq!(
-        r.heard(),
-        vec![on(lci(1), clear_request(Cause::DteOriginated))]
-    );
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
 }
 
 /// A user that hangs up having written something has its call cleared
@@ -1362,16 +1199,11 @@ fn a_user_that_hangs_up_is_cleared_after_what_it_wrote() {
         &mut rose,
         &on(
             lci(1),
-            PacketBody::Rr {
-                nr: urf_protocol::seq::Seq::new(1, protocol::seq::Mod8).unwrap(),
-            },
+            PacketBody::Rr { nr: urf_protocol::seq::Seq::new(1, protocol::seq::Mod8).unwrap() },
         ),
     );
     settle(&mut rose);
-    assert_eq!(
-        r.heard(),
-        vec![on(lci(1), clear_request(Cause::DteOriginated))]
-    );
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
 }
 
 // --- calls put through to users on the user port ---
@@ -1379,11 +1211,8 @@ fn a_user_that_hangs_up_is_cleared_after_what_it_wrote() {
 /// A ROSE thread at [`HERE`], NJ7P-3 on its one port, which is its
 /// user port, with neighbor R linked: the thread, R, and management's
 /// commands, where the links it places to users are asked for.
-fn user_port_switch() -> (
-    super::Rose,
-    Neighbor,
-    crossbeam_channel::Receiver<crate::switch::Command>,
-) {
+fn user_port_switch() -> (super::Rose, Neighbor, crossbeam_channel::Receiver<crate::switch::Command>)
+{
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mac = crate::port::Mac::for_tests("vhf", node(), port_tx);
@@ -1396,11 +1225,7 @@ fn user_port_switch() -> (
         mgmt_tx,
     );
     let (setup, _, _) = setup_at(HERE);
-    let setup = super::Setup {
-        switch,
-        user_port: Some(crate::port::Id::num(1)),
-        ..setup
-    };
+    let setup = super::Setup { switch, user_port: Some(crate::port::Id::num(1)), ..setup };
     let (_handle, mut rose) = super::build(setup, std::time::Instant::now());
     let r = Neighbor::linked(&mut rose, "N0R");
     (rose, r, mgmt_rx)
@@ -1436,11 +1261,7 @@ fn call_for_a_user(from: &str, to: &str) -> Packet {
 /// and the link thread's end of its session.
 fn link_to_the_user(
     mgmt_rx: &crossbeam_channel::Receiver<crate::switch::Command>,
-) -> (
-    crate::switch::LinkKey,
-    crate::switch::Origin,
-    crate::session::Attachment,
-) {
+) -> (crate::switch::LinkKey, crate::switch::Origin, crate::session::Attachment) {
     match mgmt_rx.try_recv() {
         Ok(crate::switch::Command::NewLink(born)) => match born.served {
             crate::switch::Served::Session(attachment) => (born.key, born.origin, attachment),
@@ -1451,10 +1272,7 @@ fn link_to_the_user(
 }
 
 fn ids(calls: &[&str]) -> Vec<station::Id> {
-    calls
-        .iter()
-        .map(|call| station::Id::try_from(*call).expect("a station"))
-        .collect()
+    calls.iter().map(|call| station::Id::try_from(*call).expect("a station")).collect()
 }
 
 /// A call for this switch no listener takes is held unanswered while
@@ -1520,11 +1338,7 @@ fn a_call_the_user_does_not_answer_is_cleared_busy_or_absent() {
         let (_, _, link) = link_to_the_user(&mgmt_rx);
         link.send_closed(why);
         settle(&mut rose);
-        assert_eq!(
-            r.heard(),
-            vec![on(lci(1), clear_request(cause))],
-            "a link closed {why:?}"
-        );
+        assert_eq!(r.heard(), vec![on(lci(1), clear_request(cause))], "a link closed {why:?}");
     }
 }
 
@@ -1575,10 +1389,7 @@ fn with_no_user_port_a_call_no_listener_takes_is_refused() {
     rose.user_port = None;
     r.sends(&mut rose, &call_for_a_user(THERE, HERE));
     settle(&mut rose);
-    assert_eq!(
-        r.heard(),
-        vec![refused_here(lci(1), Cause::NotObtainable, &here())]
-    );
+    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::NotObtainable, &here())]);
     assert!(mgmt_rx.try_recv().is_err(), "no link placed");
 }
 

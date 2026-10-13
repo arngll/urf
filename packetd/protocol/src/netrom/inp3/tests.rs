@@ -20,14 +20,8 @@ fn a_target_time_stops_at_the_horizon_and_says_so() {
     assert!(TargetTime::HORIZON.is_negative());
     assert!(!TargetTime::new(59_999).is_negative());
     assert_eq!(TargetTime::HORIZON.to_string(), "unreachable");
-    assert_eq!(
-        TargetTime::from_duration(Duration::from_millis(1234)).ticks(),
-        123
-    );
-    assert_eq!(
-        TargetTime::from_duration(Duration::from_secs(700)),
-        TargetTime::HORIZON
-    );
+    assert_eq!(TargetTime::from_duration(Duration::from_millis(1234)).ticks(), 123);
+    assert_eq!(TargetTime::from_duration(Duration::from_secs(700)), TargetTime::HORIZON);
     assert_eq!(TargetTime::new(59_990).plus(20), TargetTime::HORIZON);
     assert_eq!(TargetTime::new(100).plus(7).ticks(), 107);
 }
@@ -64,12 +58,7 @@ fn a_rif_is_what_linbpq_builds_and_parses() {
 
     // No options: eleven bytes, EOP right after the time.
     let bare = Rif {
-        rips: vec![Rip {
-            node: id("W1AW"),
-            hops: 3,
-            time: TargetTime::HORIZON,
-            options: vec![],
-        }],
+        rips: vec![Rip { node: id("W1AW"), hops: 3, time: TargetTime::HORIZON, options: vec![] }],
     };
     let bytes = bare.encode();
     assert_eq!(bytes.len(), 1 + 11);
@@ -87,14 +76,8 @@ fn options_roundtrip_and_an_unknown_one_is_kept_as_received() {
             time: TargetTime::new(300),
             options: vec![
                 RipOption::Alias(alias("NODEA")),
-                RipOption::Ip {
-                    address: [44, 1, 2, 3],
-                    mask: 24,
-                },
-                RipOption::Other {
-                    kind: 0x10,
-                    data: vec![1, 2, 3, 4, 5, 6, 7, 8],
-                },
+                RipOption::Ip { address: [44, 1, 2, 3], mask: 24 },
+                RipOption::Other { kind: 0x10, data: vec![1, 2, 3, 4, 5, 6, 7, 8] },
             ],
         }],
     };
@@ -114,10 +97,7 @@ fn options_roundtrip_and_an_unknown_one_is_kept_as_received() {
     let parsed = Rif::parse(&long).unwrap();
     assert_eq!(
         parsed.rips[0].options,
-        vec![RipOption::Other {
-            kind: 0,
-            data: b"TOOLONG".to_vec()
-        }]
+        vec![RipOption::Other { kind: 0, data: b"TOOLONG".to_vec() }]
     );
     assert_eq!(parsed.encode(), long);
 }
@@ -140,11 +120,7 @@ fn a_rif_that_is_not_one_says_why() {
     let mut no_eop = linbpq_rip_bytes();
     no_eop.pop();
     assert_eq!(Rif::parse(&no_eop), Err(Error::Truncated(17)));
-    assert_eq!(
-        Rif::parse(&[0xFF]).unwrap(),
-        Rif::default(),
-        "empty is a RIF"
-    );
+    assert_eq!(Rif::parse(&[0xFF]).unwrap(), Rif::default(), "empty is a RIF");
 }
 
 #[test]
@@ -157,10 +133,7 @@ fn rips_are_framed_whole_within_paclen() {
     };
     // Each is 17 bytes; four fit in 70 with the signature (1 + 68).
     let frames = Rif::framed((1..=9).map(rip), 70);
-    assert_eq!(
-        frames.iter().map(|f| f.rips.len()).collect::<Vec<_>>(),
-        vec![4, 4, 1]
-    );
+    assert_eq!(frames.iter().map(|f| f.rips.len()).collect::<Vec<_>>(), vec![4, 4, 1]);
     assert!(frames.iter().all(|f| f.encode().len() <= 70));
     // One too big for any frame is left out.
     let frames = Rif::framed(vec![rip(1), rip(2)], 17);
@@ -179,12 +152,7 @@ fn an_rtt_message_is_linbpqs_236_bytes() {
         id: 3,
         alias: alias("NODEA"),
         software: *b"PKTD0001 ",
-        flags: Flags {
-            inp: true,
-            max_rtt: Some(90),
-            max_hops: Some(4),
-            ip: None,
-        },
+        flags: Flags { inp: true, max_rtt: Some(90), max_hops: Some(4), ip: None },
     };
     let bytes = message.encode();
     assert_eq!(bytes.len(), RTT_LEN);
@@ -203,20 +171,12 @@ fn an_rtt_message_from_a_left_aligned_sender_is_read_too() {
     .into_bytes();
     text.resize(RTT_LEN, b' ');
     let message = RttMessage::parse(&text).unwrap();
-    assert_eq!(
-        (message.sent, message.srtt, message.last, message.id),
-        (100, 50, 40, 7)
-    );
+    assert_eq!((message.sent, message.srtt, message.last, message.id), (100, 50, 40, 7));
     assert_eq!(message.alias, alias("RAZOR"));
     assert_eq!(&message.software, b"BPQ32004 ");
     assert_eq!(
         message.flags,
-        Flags {
-            inp: true,
-            max_rtt: Some(90),
-            max_hops: Some(4),
-            ip: Some("4".into()),
-        }
+        Flags { inp: true, max_rtt: Some(90), max_hops: Some(4), ip: Some("4".into()) }
     );
     assert_eq!(RttMessage::parse(b"L3RTT: garbage"), Err(Error::NotRtt));
     let mut wrong_space = text.clone();
@@ -235,12 +195,7 @@ fn params() -> ProbeParams {
         max_rtt: Duration::from_secs(60),
         alias: alias("NJ7P"),
         software: *b"PKTD0001 ",
-        flags: Flags {
-            inp: true,
-            max_rtt: Some(90),
-            max_hops: Some(4),
-            ip: None,
-        },
+        flags: Flags { inp: true, max_rtt: Some(90), max_hops: Some(4), ip: None },
     }
 }
 
@@ -274,17 +229,11 @@ fn the_first_reflection_establishes_the_interlink_and_measures_it() {
     // The next goes at the interval, with what was measured.
     assert_eq!(probe.tick(t0 + Duration::from_secs(59)), vec![]);
     let second = sent(&probe.tick(t0 + Duration::from_secs(60)));
-    assert_eq!(
-        (second.sent, second.id, second.srtt, second.last),
-        (6000, 2, 30, 30)
-    );
+    assert_eq!((second.sent, second.id, second.srtt, second.last), (6000, 2, 30, 30));
     // A reflection of the wrong message is not ours.
     assert_eq!(probe.reflected(t0 + Duration::from_secs(61), &first), None);
     // 500 ms: SRTT (30*80 + 50*20)/100 = 34, transport 17: no change worth telling.
-    assert_eq!(
-        probe.reflected(t0 + Duration::from_millis(60_500), &second),
-        Some(Measured::Same)
-    );
+    assert_eq!(probe.reflected(t0 + Duration::from_millis(60_500), &second), Some(Measured::Same));
     assert_eq!(probe.srtt(), Some(34));
 }
 
@@ -304,13 +253,7 @@ fn a_big_change_in_transport_time_is_told_once() {
         changes.push(probe.reflected(at + Duration::from_secs(5), &m));
     }
     assert!(matches!(changes[0], Some(Measured::Changed(c)) if c > 10));
-    assert!(
-        changes
-            .iter()
-            .filter(|c| matches!(c, Some(Measured::Changed(_))))
-            .count()
-            >= 2
-    );
+    assert!(changes.iter().filter(|c| matches!(c, Some(Measured::Changed(_)))).count() >= 2);
     assert!(probe.transport_time() > 100);
 }
 
@@ -360,22 +303,14 @@ fn a_neighbors_message_says_what_it_is_and_is_reflected() {
         id: 9,
         alias: alias("RAZOR"),
         software: *b"BPQ32004 ",
-        flags: Flags {
-            inp: true,
-            max_rtt: Some(90),
-            max_hops: Some(4),
-            ip: None,
-        },
+        flags: Flags { inp: true, max_rtt: Some(90), max_hops: Some(4), ip: None },
     };
     probe.request(&theirs);
     assert_eq!(probe.neighbor_srtt(), Some(45));
     assert_eq!(probe.neighbor().unwrap().alias, alias("RAZOR"));
     assert!(probe.neighbor().unwrap().flags.inp);
     // A smoothed round trip at the horizon is not believed.
-    probe.request(&RttMessage {
-        srtt: 60_000,
-        ..theirs
-    });
+    probe.request(&RttMessage { srtt: 60_000, ..theirs });
     assert_eq!(probe.neighbor_srtt(), Some(45));
     // Nothing of ours is affected.
     assert_eq!(probe.phase(), Phase::Establishing);
@@ -386,24 +321,15 @@ fn a_neighbors_message_says_what_it_is_and_is_reflected() {
 fn an_ip_option_is_four_address_bytes_and_a_mask_and_any_other_length_is_kept_as_it_came() {
     assert_eq!(
         RipOption::of(0x01, &[44, 1, 2, 3, 24]),
-        RipOption::Ip {
-            address: [44, 1, 2, 3],
-            mask: 24,
-        }
+        RipOption::Ip { address: [44, 1, 2, 3], mask: 24 }
     );
     assert_eq!(
         RipOption::of(0x01, &[44, 1, 2, 3]),
-        RipOption::Other {
-            kind: 0x01,
-            data: vec![44, 1, 2, 3],
-        }
+        RipOption::Other { kind: 0x01, data: vec![44, 1, 2, 3] }
     );
     assert_eq!(
         RipOption::of(0x01, &[44, 1, 2, 3, 24, 0]),
-        RipOption::Other {
-            kind: 0x01,
-            data: vec![44, 1, 2, 3, 24, 0],
-        }
+        RipOption::Other { kind: 0x01, data: vec![44, 1, 2, 3, 24, 0] }
     );
 }
 
@@ -449,13 +375,7 @@ fn a_lone_dollar_among_the_flags_is_no_flag() {
     )
     .into_bytes();
     text.resize(RTT_LEN, b' ');
-    assert_eq!(
-        RttMessage::parse(&text).unwrap().flags,
-        Flags {
-            inp: true,
-            ..Flags::default()
-        }
-    );
+    assert_eq!(RttMessage::parse(&text).unwrap().flags, Flags { inp: true, ..Flags::default() });
 }
 
 #[test]
@@ -464,38 +384,20 @@ fn ip_and_unknown_options_include_their_length_and_type_octets() {
         node: id("N7LEM"),
         hops: 1,
         time: TargetTime::new(150),
-        options: vec![RipOption::Ip {
-            address: [44, 1, 2, 3],
-            mask: 24,
-        }],
+        options: vec![RipOption::Ip { address: [44, 1, 2, 3], mask: 24 }],
     };
     assert_eq!(rip.encoded_len(), 18);
-    rip.options = vec![RipOption::Other {
-        kind: 10,
-        data: vec![1, 2, 3],
-    }];
+    rip.options = vec![RipOption::Other { kind: 10, data: vec![1, 2, 3] }];
     assert_eq!(rip.encoded_len(), 16);
 }
 
 #[test]
 fn rips_that_exactly_fill_paclen_stay_in_one_nonempty_frame() {
-    let rip = Rip {
-        node: id("N7LEM"),
-        hops: 1,
-        time: TargetTime::new(150),
-        options: vec![],
-    };
-    assert_eq!(
-        Rif::framed(vec![rip.clone()], 12),
-        vec![Rif {
-            rips: vec![rip.clone()]
-        }]
-    );
+    let rip = Rip { node: id("N7LEM"), hops: 1, time: TargetTime::new(150), options: vec![] };
+    assert_eq!(Rif::framed(vec![rip.clone()], 12), vec![Rif { rips: vec![rip.clone()] }]);
     assert_eq!(
         Rif::framed(vec![rip.clone(), rip.clone()], 23),
-        vec![Rif {
-            rips: vec![rip.clone(), rip]
-        }]
+        vec![Rif { rips: vec![rip.clone(), rip] }]
     );
 }
 
@@ -525,10 +427,7 @@ fn a_transport_time_change_of_exactly_100_ms_is_not_announced() {
     assert_eq!(probe.srtt(), Some(20));
     assert_eq!(probe.transport_time(), 10);
     let second = sent(&probe.tick(t0 + Duration::from_secs(60)));
-    assert_eq!(
-        probe.reflected(t0 + Duration::from_millis(61_200), &second),
-        Some(Measured::Same)
-    );
+    assert_eq!(probe.reflected(t0 + Duration::from_millis(61_200), &second), Some(Measured::Same));
     assert_eq!(probe.srtt(), Some(40));
     assert_eq!(probe.transport_time(), 20);
 }
@@ -540,10 +439,7 @@ fn the_alias_is_found_among_other_options() {
         hops: 1,
         time: TargetTime::new(150),
         options: vec![
-            RipOption::Ip {
-                address: [44, 1, 2, 3],
-                mask: 24,
-            },
+            RipOption::Ip { address: [44, 1, 2, 3], mask: 24 },
             RipOption::Alias(alias("TEST")),
         ],
     };
@@ -559,10 +455,7 @@ fn an_rtt_message_says_the_ip_versions_and_skips_a_flag_it_does_not_know() {
         id: 4,
         alias: alias("NODEA"),
         software: *b"PKTD0001 ",
-        flags: Flags {
-            ip: Some("4".to_owned()),
-            ..Flags::default()
-        },
+        flags: Flags { ip: Some("4".to_owned()), ..Flags::default() },
     };
     let bytes = message.encode();
     let mut expected =
@@ -579,21 +472,12 @@ fn an_rtt_message_says_the_ip_versions_and_skips_a_flag_it_does_not_know() {
     text.resize(RTT_LEN, b' ');
     assert_eq!(
         RttMessage::parse(&text).unwrap().flags,
-        Flags {
-            max_hops: Some(4),
-            ..Flags::default()
-        }
+        Flags { max_hops: Some(4), ..Flags::default() }
     );
 }
 
 #[test]
 fn a_parse_error_is_its_own_inner_error() {
-    assert_eq!(
-        <Error as ParserError<Input<'_>>>::into_inner(Error::NotRtt),
-        Ok(Error::NotRtt)
-    );
-    assert_eq!(
-        <NotRtt as ParserError<&[u8]>>::into_inner(NotRtt),
-        Ok(NotRtt)
-    );
+    assert_eq!(<Error as ParserError<Input<'_>>>::into_inner(Error::NotRtt), Ok(Error::NotRtt));
+    assert_eq!(<NotRtt as ParserError<&[u8]>>::into_inner(NotRtt), Ok(NotRtt));
 }

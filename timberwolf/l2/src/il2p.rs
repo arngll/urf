@@ -116,11 +116,7 @@ pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
     }
 
     let mut skipping = true;
-    let mut out = BitsOut {
-        output,
-        byte: 0,
-        mask: 0x80,
-    };
+    let mut out = BitsOut { output, byte: 0, mask: 0x80 };
 
     for (ib, &byte) in input.iter().enumerate() {
         let mut im = 0x80u8;
@@ -221,11 +217,7 @@ impl BlockLayout {
         let large_block_count = payload_bytes - block_count * small_block_size;
         let small_block_count = block_count - large_block_count;
 
-        Some(Self {
-            large_block_count,
-            small_block_count,
-            small_block_size,
-        })
+        Some(Self { large_block_count, small_block_count, small_block_size })
     }
 
     /// Large block data size.
@@ -236,10 +228,7 @@ impl BlockLayout {
     /// Data bytes in each block, in wire order: large blocks first.
     pub(crate) fn sizes(&self) -> impl Iterator<Item = usize> + use<> {
         let large = std::iter::repeat_n(self.large_block_size(), self.large_block_count);
-        large.chain(std::iter::repeat_n(
-            self.small_block_size,
-            self.small_block_count,
-        ))
+        large.chain(std::iter::repeat_n(self.small_block_size, self.small_block_count))
     }
 
     /// Total wire bytes for all payload blocks (data + parity).
@@ -276,11 +265,7 @@ struct Candidate {
 /// A part of an IL2P packet the decoder collects whole before decoding it.
 enum Section {
     Header,
-    Payload {
-        header: HeaderInfo,
-        layout: BlockLayout,
-        header_rs_corrections: usize,
-    },
+    Payload { header: HeaderInfo, layout: BlockLayout, header_rs_corrections: usize },
     Crc(Il2pFrame),
 }
 
@@ -299,12 +284,7 @@ struct Received {
 
 impl Octets {
     fn new(count: usize) -> Self {
-        Self {
-            bytes: Vec::with_capacity(count),
-            count,
-            current: 0,
-            bits: 0,
-        }
+        Self { bytes: Vec::with_capacity(count), count, current: 0, bits: 0 }
     }
 
     /// Add one bit, returning the bytes once the last has arrived.
@@ -322,10 +302,7 @@ impl Octets {
 
 impl Received {
     fn new(wire: Vec<u8>, recent: &Recent) -> Self {
-        Self {
-            reliabilities: recent.last(wire.len() * 8),
-            wire,
-        }
+        Self { reliabilities: recent.last(wire.len() * 8), wire }
     }
 }
 
@@ -336,10 +313,7 @@ struct Recent {
 
 impl Recent {
     fn new() -> Self {
-        Self {
-            reliabilities: [None; RECENT_BITS],
-            next: 0,
-        }
+        Self { reliabilities: [None; RECENT_BITS], next: 0 }
     }
 
     fn push(&mut self, reliability: Option<f32>) {
@@ -427,10 +401,7 @@ fn reassemble(
         rs_corrections += correct_payload(&rs, encoded, &mut packet[start..], crc)
             .ok_or(Il2pError::PayloadRsFailed { block })?;
     }
-    Ok(Il2pFrame {
-        data: Bytes::from(packet),
-        rs_corrections,
-    })
+    Ok(Il2pFrame { data: Bytes::from(packet), rs_corrections })
 }
 
 /// The frame, if its trailing CRC confirms it.  Frames RS decoded without
@@ -441,13 +412,10 @@ fn confirm(frame: Il2pFrame, received: &Received) -> Result<Option<Il2pFrame>, I
     if frame.rs_corrections == 0
         || hamming::decode(wire) == crc
         || hamming::distance(wire, crc) <= MAX_CRC_DISTANCE
-        || received
-            .reliabilities
-            .as_deref()
-            .is_some_and(|reliabilities| {
-                let weak = least_reliable(reliabilities, hamming::codeword_bits(), CRC_CHASE_BITS);
-                hamming::differing(wire, crc).all(|position| weak.contains(&position))
-            })
+        || received.reliabilities.as_deref().is_some_and(|reliabilities| {
+            let weak = least_reliable(reliabilities, hamming::codeword_bits(), CRC_CHASE_BITS);
+            hamming::differing(wire, crc).all(|position| weak.contains(&position))
+        })
     {
         Ok(Some(frame))
     } else {
@@ -457,13 +425,7 @@ fn confirm(frame: Il2pFrame, received: &Received) -> Result<Option<Il2pFrame>, I
 
 impl Il2pDecoder {
     pub fn new(crc: TrailingCrc) -> Self {
-        Self {
-            shift_reg: 0,
-            crc,
-            candidates: Vec::new(),
-            spare: Vec::new(),
-            recent: Recent::new(),
-        }
+        Self { shift_reg: 0, crc, candidates: Vec::new(), spare: Vec::new(), recent: Recent::new() }
     }
 
     /// Whether the packets this decoder reads end with the trailing CRC.
@@ -531,11 +493,7 @@ impl Il2pDecoder {
 
 impl Candidate {
     fn collecting(inverted: bool, count: usize, section: Section) -> Self {
-        Self {
-            inverted,
-            octets: Octets::new(count),
-            section,
-        }
+        Self { inverted, octets: Octets::new(count), section }
     }
 
     fn push(
@@ -553,11 +511,7 @@ impl Candidate {
             Section::Header => {
                 process_header(self.inverted, &Received::new(wire, recent), crc, next)
             }
-            Section::Payload {
-                header,
-                layout,
-                header_rs_corrections,
-            } => Ok(finish(
+            Section::Payload { header, layout, header_rs_corrections } => Ok(finish(
                 self.inverted,
                 reassemble(header, layout, &wire, header_rs_corrections, crc)?,
                 crc,
@@ -579,16 +533,8 @@ fn process_header(
     for (header_rs_corrections, header) in headers(received, crc)? {
         let frame = match BlockLayout::compute(header.payload_byte_count) {
             Some(layout) => {
-                let section = Section::Payload {
-                    header,
-                    layout,
-                    header_rs_corrections,
-                };
-                next.push(Candidate::collecting(
-                    inverted,
-                    layout.total_wire_bytes(),
-                    section,
-                ));
+                let section = Section::Payload { header, layout, header_rs_corrections };
+                next.push(Candidate::collecting(inverted, layout.total_wire_bytes(), section));
                 None
             }
             None => finish(
@@ -627,17 +573,10 @@ fn headers(received: &Received, crc: TrailingCrc) -> Result<Vec<(usize, HeaderIn
                 .filter_map(|codeword| {
                     let mut data = [0u8; HEADER_DATA_BYTES];
                     descramble_block(&codeword[..HEADER_DATA_BYTES], &mut data);
-                    Some((
-                        symbols_changed(wire, codeword),
-                        header::parse(&data, crc).ok()?,
-                    ))
+                    Some((symbols_changed(wire, codeword), header::parse(&data, crc).ok()?))
                 })
                 .collect();
-            if found.is_empty() {
-                Err(error)
-            } else {
-                Ok(found)
-            }
+            if found.is_empty() { Err(error) } else { Ok(found) }
         }
     }
 }
@@ -684,11 +623,7 @@ fn finish(
     match crc {
         TrailingCrc::Absent => Some(frame),
         TrailingCrc::Present => {
-            next.push(Candidate::collecting(
-                inverted,
-                hamming::WIRE_BYTES,
-                Section::Crc(frame),
-            ));
+            next.push(Candidate::collecting(inverted, hamming::WIRE_BYTES, Section::Crc(frame)));
             None
         }
     }
@@ -792,10 +727,7 @@ mod tests {
 
         // Feed 24 bits of the sync word, MSB first.
         // SYNC_WORD = 0xF15E48 = 0b1111_0001_0101_1110_0100_1000
-        let bits = (0..24)
-            .rev()
-            .map(|i| (SYNC_WORD >> i) & 1 == 1)
-            .collect::<Vec<_>>();
+        let bits = (0..24).rev().map(|i| (SYNC_WORD >> i) & 1 == 1).collect::<Vec<_>>();
 
         for (idx, &bit) in bits.iter().enumerate() {
             let result = decoder.push_bit(bit).unwrap();
@@ -805,13 +737,7 @@ mod tests {
         // After feeding 24 bits, the decoder should have transitioned
         // to CollectHeader state.
         assert!(
-            matches!(
-                decoder.candidates.as_slice(),
-                [Candidate {
-                    section: Section::Header,
-                    ..
-                }]
-            ),
+            matches!(decoder.candidates.as_slice(), [Candidate { section: Section::Header, .. }]),
             "expected CollectHeader state after sync word"
         );
     }
@@ -823,10 +749,7 @@ mod tests {
             let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
             let corrupted = SYNC_WORD ^ (1 << flip_pos);
 
-            let bits = (0..24)
-                .rev()
-                .map(|i| (corrupted >> i) & 1 == 1)
-                .collect::<Vec<_>>();
+            let bits = (0..24).rev().map(|i| (corrupted >> i) & 1 == 1).collect::<Vec<_>>();
 
             for &bit in &bits {
                 let _ = decoder.push_bit(bit);
@@ -835,10 +758,7 @@ mod tests {
             assert!(
                 matches!(
                     decoder.candidates.as_slice(),
-                    [Candidate {
-                        section: Section::Header,
-                        ..
-                    }]
+                    [Candidate { section: Section::Header, .. }]
                 ),
                 "failed to detect sync word with bit {flip_pos} flipped"
             );
@@ -851,19 +771,13 @@ mod tests {
         let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
         let corrupted = SYNC_WORD ^ 0x03; // flip bits 0 and 1
 
-        let bits = (0..24)
-            .rev()
-            .map(|i| (corrupted >> i) & 1 == 1)
-            .collect::<Vec<_>>();
+        let bits = (0..24).rev().map(|i| (corrupted >> i) & 1 == 1).collect::<Vec<_>>();
 
         for &bit in &bits {
             let _ = decoder.push_bit(bit);
         }
 
-        assert!(
-            decoder.candidates.is_empty(),
-            "should reject sync word with 2-bit error"
-        );
+        assert!(decoder.candidates.is_empty(), "should reject sync word with 2-bit error");
     }
 
     fn hunting(crc: TrailingCrc, word: u32) -> bool {
@@ -888,10 +802,7 @@ mod tests {
         let found: Vec<(u32, u32, u32)> = (0..24)
             .flat_map(|a| (a + 1..24).flat_map(move |b| (b + 1..24).map(move |c| (a, b, c))))
             .filter(|&(a, b, c)| {
-                !hunting(
-                    TrailingCrc::Present,
-                    SYNC_WORD ^ (1 << a) ^ (1 << b) ^ (1 << c),
-                )
+                !hunting(TrailingCrc::Present, SYNC_WORD ^ (1 << a) ^ (1 << b) ^ (1 << c))
             })
             .collect();
         assert_eq!(found, []);
@@ -914,20 +825,12 @@ mod tests {
         let mut scrambled = [0u8; 8];
         scramble_block(&original, &mut scrambled);
 
-        assert_ne!(
-            &scrambled[..],
-            &original[..],
-            "scrambler should modify data"
-        );
+        assert_ne!(&scrambled[..], &original[..], "scrambler should modify data");
 
         let mut recovered = [0u8; 8];
         descramble_block(&scrambled, &mut recovered);
 
-        assert_eq!(
-            &recovered[..],
-            &original[..],
-            "RX descramble should recover original data"
-        );
+        assert_eq!(&recovered[..], &original[..], "RX descramble should recover original data");
     }
 
     #[test]
@@ -996,10 +899,7 @@ mod tests {
         assert_eq!(layout.small_block_count, 1);
         assert_eq!(layout.small_block_size, 120);
         assert_eq!(layout.large_block_size(), 121);
-        assert_eq!(
-            layout.total_wire_bytes(),
-            (121 + PAYLOAD_NROOTS) + (120 + PAYLOAD_NROOTS)
-        );
+        assert_eq!(layout.total_wire_bytes(), (121 + PAYLOAD_NROOTS) + (120 + PAYLOAD_NROOTS));
     }
 
     #[test]
@@ -1050,9 +950,6 @@ mod tests {
 
     #[test]
     fn a_decoder_says_whether_its_packets_end_with_the_crc() {
-        assert_eq!(
-            Il2pDecoder::new(TrailingCrc::Present).crc(),
-            TrailingCrc::Present
-        );
+        assert_eq!(Il2pDecoder::new(TrailingCrc::Present).crc(), TrailingCrc::Present);
     }
 }

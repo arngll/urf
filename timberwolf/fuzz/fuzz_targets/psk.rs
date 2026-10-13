@@ -18,11 +18,7 @@ fuzz_target!(|data: &[u8]| {
     let [selector, rest @ ..] = data else {
         return;
     };
-    let mode = if selector & 2 == 0 {
-        Mode::Qpsk
-    } else {
-        Mode::Oqpsk
-    };
+    let mode = if selector & 2 == 0 { Mode::Qpsk } else { Mode::Oqpsk };
     let symbol_rate = if selector & 4 == 0 { 1600.0 } else { 16000.0 };
     let code = [Code::None, Code::ViterbiK7, Code::LdpcTc512][usize::from(selector >> 3) % 3];
     let framings = framings(trailing_crc(*selector));

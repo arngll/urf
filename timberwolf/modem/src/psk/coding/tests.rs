@@ -104,9 +104,7 @@ fn bits() -> Vec<bool> {
 
 #[test]
 fn a_k7_path_agrees_with_a_codeword_stream() {
-    let decided = Code::ViterbiK7
-        .decoder()
-        .decide(&qpsk(&Code::ViterbiK7.encode(&bits())));
+    let decided = Code::ViterbiK7.decoder().decide(&qpsk(&Code::ViterbiK7.encode(&bits())));
     assert!(decided.iter().all(|decided| decided.agreeing));
 }
 
@@ -114,28 +112,16 @@ fn a_k7_path_agrees_with_a_codeword_stream() {
 fn a_k7_path_decodes_a_stream_contradicting_one_coded_bit_in_eight_but_does_not_agree_with_it() {
     let decided: Vec<Decided> = Code::ViterbiK7.decoder().decide(&contradicted(&bits(), 8));
     assert_eq!(
-        decided
-            .iter()
-            .map(|decided| decided.value)
-            .collect::<Vec<_>>(),
+        decided.iter().map(|decided| decided.value).collect::<Vec<_>>(),
         bits()[..decided.len()]
     );
-    assert!(
-        decided[decided.len() / 2..]
-            .iter()
-            .all(|decided| !decided.agreeing)
-    );
+    assert!(decided[decided.len() / 2..].iter().all(|decided| !decided.agreeing));
 }
 
 #[test]
 fn the_uncoded_and_ldpc_paths_always_agree() {
     for code in [Code::None, Code::LdpcTc512] {
         let sent = code.encode(&bits());
-        assert!(
-            code.decoder()
-                .decide(&qpsk(&sent))
-                .iter()
-                .all(|decided| decided.agreeing)
-        );
+        assert!(code.decoder().decide(&qpsk(&sent)).iter().all(|decided| decided.agreeing));
     }
 }

@@ -38,10 +38,7 @@ fn a_national_field_is_at_this_switchs_dnic() {
 
 #[test]
 fn a_dnic_field_before_the_national_field_is_merged_into_the_address() {
-    assert_eq!(
-        called(&["3020", "617385"]),
-        Ok((address("3020617385"), vec![]))
-    );
+    assert_eq!(called(&["3020", "617385"]), Ok((address("3020617385"), vec![])));
 }
 
 #[test]
@@ -50,10 +47,7 @@ fn the_fields_after_the_address_are_the_called_sides_digipeaters() {
         called(&["3020", "617385", "VE7XX", "VE7YY-2"]),
         Ok((address("3020617385"), ids(&["VE7XX", "VE7YY-2"])))
     );
-    assert_eq!(
-        called(&["201478", "VE7XX"]),
-        Ok((address("3100201478"), ids(&["VE7XX"])))
-    );
+    assert_eq!(called(&["201478", "VE7XX"]), Ok((address("3100201478"), ids(&["VE7XX"]))));
 }
 
 #[test]
@@ -74,18 +68,12 @@ fn fields_that_are_not_an_address_are_refused() {
 
 #[test]
 fn an_address_at_this_dnic_is_written_as_its_national_field_alone() {
-    assert_eq!(
-        fields(address("3100201478"), address(HOME)),
-        ids(&["201478"])
-    );
+    assert_eq!(fields(address("3100201478"), address(HOME)), ids(&["201478"]));
 }
 
 #[test]
 fn an_address_at_another_dnic_is_written_with_its_dnic_field_first() {
-    assert_eq!(
-        fields(address("3020617385"), address(HOME)),
-        ids(&["3020", "617385"])
-    );
+    assert_eq!(fields(address("3020617385"), address(HOME)), ids(&["3020", "617385"]));
 }
 
 #[test]

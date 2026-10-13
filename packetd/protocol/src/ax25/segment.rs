@@ -208,10 +208,7 @@ impl SegmentSession {
         let first_data = &data[..first_capacity.min(data.len())];
         let mut first_info = Vec::with_capacity(FIRST_SEGMENT_OVERHEAD + first_data.len());
         first_info.push(
-            SegmentControl::new()
-                .with_first(true)
-                .with_remaining(segments_remaining)
-                .into_bits(),
+            SegmentControl::new().with_first(true).with_remaining(segments_remaining).into_bits(),
         );
         first_info.push(pid.to_byte());
         first_info.extend_from_slice(first_data);
@@ -253,9 +250,8 @@ impl SegmentSession {
 
         // PID 0x08: the segment header, then the segment's bytes.
         let mut input = Input::new(&data);
-        let Ok(control) = binary::u8::<_, EmptyError>
-            .map(SegmentControl::from_bits)
-            .parse_next(&mut input)
+        let Ok(control) =
+            binary::u8::<_, EmptyError>.map(SegmentControl::from_bits).parse_next(&mut input)
         else {
             self.reset();
             return ReassembleResult::Error(Error::HeaderTruncated);
@@ -263,32 +259,21 @@ impl SegmentSession {
         if control.first() {
             let cut_off = self.reassembly.take().is_some();
             let result = self.first(control.remaining(), &mut input);
-            return if cut_off {
-                result.cutting_off()
-            } else {
-                result
-            };
+            return if cut_off { result.cutting_off() } else { result };
         }
         self.continuation(control.remaining(), &input)
     }
 
     /// A first segment: byte 1 is the original PID, the rest is data.
     fn first(&mut self, remaining: Remaining, input: &mut Input<'_>) -> ReassembleResult {
-        let Ok(pid) = binary::u8::<_, EmptyError>
-            .map(Pid::from_byte)
-            .parse_next(input)
-        else {
+        let Ok(pid) = binary::u8::<_, EmptyError>.map(Pid::from_byte).parse_next(input) else {
             return ReassembleResult::Error(Error::HeaderTruncated);
         };
         let Some(awaiting) = Outstanding::after(remaining) else {
             // Single-segment "segmented" frame (unusual but valid).
             return ReassembleResult::Reassembled(pid, Bytes::copy_from_slice(input));
         };
-        self.reassembly = Some(Reassembly {
-            pid,
-            buf: input.to_vec(),
-            awaiting,
-        });
+        self.reassembly = Some(Reassembly { pid, buf: input.to_vec(), awaiting });
         ReassembleResult::Accumulating
     }
 
@@ -322,10 +307,7 @@ impl Reassembly {
     fn continued(mut self, remaining: Remaining, input: &[u8]) -> Result<Progress, Error> {
         let expected = self.awaiting.next();
         if remaining != expected {
-            return Err(Error::OutOfSequence {
-                expected,
-                got: remaining,
-            });
+            return Err(Error::OutOfSequence { expected, got: remaining });
         }
         self.buf.extend_from_slice(input);
         Ok(match Outstanding::after(remaining) {
@@ -343,10 +325,7 @@ impl ReassembleResult {
             Self::Accumulating => None,
             lost @ (Self::Error(_) | Self::Abandoned { .. }) => return lost,
         };
-        Self::Abandoned {
-            lost: Error::CutOff,
-            then,
-        }
+        Self::Abandoned { lost: Error::CutOff, then }
     }
 }
 

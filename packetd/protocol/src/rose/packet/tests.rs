@@ -8,17 +8,11 @@ fn seq(value: u8) -> Seq<Mod8> {
 
 #[test]
 fn the_header_bytes_lay_out_as_x25_draws_them() {
-    let byte0 = Byte0::new()
-        .with_lci_hi(0xA)
-        .with_modulo(MODULO_8)
-        .with_q(true);
+    let byte0 = Byte0::new().with_lci_hi(0xA).with_modulo(MODULO_8).with_q(true);
     assert_eq!(byte0.into_bits(), 0x9A);
     assert_eq!(
         Byte0::from_bits(0x5A),
-        Byte0::new()
-            .with_lci_hi(0xA)
-            .with_modulo(MODULO_8)
-            .with_d(true)
+        Byte0::new().with_lci_hi(0xA).with_modulo(MODULO_8).with_d(true)
     );
     let data = DataByte::new().with_ns(3).with_more(true).with_nr(6);
     assert_eq!(data.into_bits(), 0xD6, "N(R)=6, M, N(S)=3, data marker");
@@ -41,10 +35,7 @@ fn lci_too_large() {
 
 #[test]
 fn what_rose_does_not_do_is_refused_by_name() {
-    assert_eq!(
-        Packet::parse(&[0x50, 0x01, 0x0F]),
-        Err(Error::DeliveryConfirmation)
-    );
+    assert_eq!(Packet::parse(&[0x50, 0x01, 0x0F]), Err(Error::DeliveryConfirmation));
     assert_eq!(Packet::parse(&[0x20, 0x01, 0x0F]), Err(Error::Modulo128));
     assert_eq!(Packet::parse(&[0x30, 0x01, 0x0F]), Err(Error::BadGfi(0x30)));
     assert_eq!(Packet::parse(&[0x00, 0x01, 0x0F]), Err(Error::BadGfi(0x00)));
@@ -58,30 +49,15 @@ fn what_rose_does_not_do_is_refused_by_name() {
 
 #[test]
 fn the_type_bytes_are_x25s_and_linuxs() {
-    let of = |body: PacketBody| {
-        Packet {
-            lci: Lci::ZERO,
-            body,
-        }
-        .encode()[2]
-    };
+    let of = |body: PacketBody| Packet { lci: Lci::ZERO, body }.encode()[2];
     assert_eq!(of(PacketBody::CallAccepted), 0x0F);
-    assert_eq!(
-        of(PacketBody::ResetRequest {
-            cause: Cause::DteOriginated,
-            diagnostic: 0
-        }),
-        0x1B
-    );
+    assert_eq!(of(PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 }), 0x1B);
     assert_eq!(of(PacketBody::ResetConfirmation), 0x1F);
     assert_eq!(of(PacketBody::RestartConfirmation), 0xFF);
     assert_eq!(of(PacketBody::Diagnostic { code: 0 }), 0xF1);
     // CALL ACCEPTED goes with the empty address and facility
     // lengths Linux writes, and parses without them too.
-    let accepted = Packet {
-        lci: Lci::ZERO,
-        body: PacketBody::CallAccepted,
-    };
+    let accepted = Packet { lci: Lci::ZERO, body: PacketBody::CallAccepted };
     assert_eq!(accepted.encode(), vec![0x10, 0x00, 0x0F, 0x00, 0x00]);
     assert_eq!(Packet::parse(&[0x10, 0x00, 0x0F]), Ok(accepted));
 }
@@ -91,19 +67,10 @@ fn restart_and_reject_roundtrip() {
     for pkt in [
         Packet {
             lci: Lci::ZERO,
-            body: PacketBody::RestartRequest {
-                cause: Cause::Other(0x07),
-                diagnostic: 0,
-            },
+            body: PacketBody::RestartRequest { cause: Cause::Other(0x07), diagnostic: 0 },
         },
-        Packet {
-            lci: Lci::ZERO,
-            body: PacketBody::RestartConfirmation,
-        },
-        Packet {
-            lci: Lci::try_from(7).unwrap(),
-            body: PacketBody::Rej { nr: seq(6) },
-        },
+        Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation },
+        Packet { lci: Lci::try_from(7).unwrap(), body: PacketBody::Rej { nr: seq(6) } },
     ] {
         let encoded = pkt.encode();
         assert_eq!(Packet::parse(&encoded), Ok(pkt));
@@ -111,20 +78,13 @@ fn restart_and_reject_roundtrip() {
     assert_eq!(
         Packet {
             lci: Lci::ZERO,
-            body: PacketBody::RestartRequest {
-                cause: Cause::Other(0x07),
-                diagnostic: 0
-            }
+            body: PacketBody::RestartRequest { cause: Cause::Other(0x07), diagnostic: 0 }
         }
         .encode(),
         vec![0x10, 0x00, 0xFB, 0x07, 0x00]
     );
     assert_eq!(
-        Packet {
-            lci: Lci::try_from(7).unwrap(),
-            body: PacketBody::Rej { nr: seq(6) }
-        }
-        .encode(),
+        Packet { lci: Lci::try_from(7).unwrap(), body: PacketBody::Rej { nr: seq(6) } }.encode(),
         vec![0x10, 0x07, 0xC9]
     );
 }
@@ -182,13 +142,7 @@ fn parse_data() {
     let data = [0x10, 0x01, 0x64, b'H', b'i'];
     let pkt = Packet::parse(&data).unwrap();
     match &pkt.body {
-        PacketBody::Data {
-            ns,
-            nr,
-            q,
-            more,
-            data,
-        } => {
+        PacketBody::Data { ns, nr, q, more, data } => {
             assert_eq!(*ns, seq(2));
             assert_eq!(*nr, seq(3));
             assert!(!q);
@@ -206,9 +160,7 @@ fn parse_data_with_q_and_m() {
     let data = [0x90, 0x01, 0x30, b'X'];
     let pkt = Packet::parse(&data).unwrap();
     match &pkt.body {
-        PacketBody::Data {
-            ns, nr, q, more, ..
-        } => {
+        PacketBody::Data { ns, nr, q, more, .. } => {
             assert_eq!(*ns, seq(0));
             assert_eq!(*nr, seq(1));
             assert!(q);
@@ -238,13 +190,7 @@ fn parse_rnr() {
 fn parse_reset_request() {
     let data = [0x10, 0x01, RESET_REQUEST, 0x00, 0x00];
     let pkt = Packet::parse(&data).unwrap();
-    assert_eq!(
-        pkt.body,
-        PacketBody::ResetRequest {
-            cause: Cause::DteOriginated,
-            diagnostic: 0,
-        }
-    );
+    assert_eq!(pkt.body, PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 });
 }
 
 #[test]
@@ -356,10 +302,7 @@ fn a_clear_says_where_the_call_failed_and_a_plain_one_stays_five_bytes() {
 
 #[test]
 fn encode_roundtrip_rr() {
-    let pkt = Packet {
-        lci: Lci::try_from(7).unwrap(),
-        body: PacketBody::Rr { nr: seq(6) },
-    };
+    let pkt = Packet { lci: Lci::try_from(7).unwrap(), body: PacketBody::Rr { nr: seq(6) } };
     let encoded = pkt.encode();
     let parsed = Packet::parse(&encoded).unwrap();
     assert_eq!(parsed, pkt);
@@ -368,10 +311,7 @@ fn encode_roundtrip_rr() {
 #[test]
 fn lci_high_bits_in_header() {
     // LCI = 0x1FF (high nibble = 1, low byte = 0xFF)
-    let pkt = Packet {
-        lci: Lci::try_from(0x1FF).unwrap(),
-        body: PacketBody::ClearConfirmation,
-    };
+    let pkt = Packet { lci: Lci::try_from(0x1FF).unwrap(), body: PacketBody::ClearConfirmation };
     let encoded = pkt.encode();
     assert_eq!(encoded[0], 0x11, "GFI 0x10 with the LCI high nibble");
     assert_eq!(encoded[1], 0xFF); // low byte
@@ -440,8 +380,5 @@ fn a_cause_reads_as_x25_names_it() {
 
 #[test]
 fn a_parse_error_is_its_own_inner_error() {
-    assert_eq!(
-        <Error as ParserError<Input<'_>>>::into_inner(Error::TooShort),
-        Ok(Error::TooShort)
-    );
+    assert_eq!(<Error as ParserError<Input<'_>>>::into_inner(Error::TooShort), Ok(Error::TooShort));
 }

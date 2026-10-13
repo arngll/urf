@@ -12,10 +12,7 @@ use super::*;
 impl Port {
     /// How many asks stand.
     fn outstanding(&self) -> usize {
-        self.asked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
+        self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
     }
 }
 
@@ -41,12 +38,7 @@ fn started(security: ArngllSecurity) -> Port {
 
 /// The counter a sealed frame went with.
 fn counter_of(wire: &[u8]) -> u32 {
-    FrameInfo::parse(wire)
-        .unwrap()
-        .0
-        .security()
-        .unwrap()
-        .counter()
+    FrameInfo::parse(wire).unwrap().0.security().unwrap().counter()
 }
 
 /// What `port` hears of `wire`.
@@ -117,10 +109,7 @@ fn a_mic_shorter_than_the_port_asks_for_is_not_heard() {
     // A port that asks for sixteen octets of MIC hears no frame
     // sealed with four, however well it opens.
     let weak = short.seal(&data("NJ7P", "N7LEM"), b"weak").unwrap();
-    assert_eq!(
-        heard(&long, &weak),
-        Err(NotHeard::ShortMic(MicLen::Octets4))
-    );
+    assert_eq!(heard(&long, &weak), Err(NotHeard::ShortMic(MicLen::Octets4)));
 
     // A port that asks for four hears a longer one.
     let strong = long.seal(&data("N7LEM", "NJ7P"), b"strong").unwrap();
@@ -140,16 +129,10 @@ fn a_frame_altered_sealed_with_another_key_or_by_a_stranger_is_not_heard() {
     let mut altered = n7lem.seal(&data("NJ7P", "N7LEM"), b"hello").unwrap();
     let at = altered.len() - 9;
     altered[at] ^= 0x01;
-    assert_eq!(
-        heard(&nj7p, &altered),
-        Err(NotHeard::Open(security::Error::Forged))
-    );
+    assert_eq!(heard(&nj7p, &altered), Err(NotHeard::Open(security::Error::Forged)));
 
     let forged = impostor.seal(&data("NJ7P", "N7LEM"), b"hello").unwrap();
-    assert_eq!(
-        heard(&nj7p, &forged),
-        Err(NotHeard::Open(security::Error::Forged))
-    );
+    assert_eq!(heard(&nj7p, &forged), Err(NotHeard::Open(security::Error::Forged)));
 
     let stranger = impostor.seal(&data("NJ7P", "W1AW"), b"hello").unwrap();
     assert_eq!(heard(&nj7p, &stranger), Err(NotHeard::NoKey));
@@ -159,15 +142,9 @@ fn a_frame_altered_sealed_with_another_key_or_by_a_stranger_is_not_heard() {
 fn a_frame_to_a_station_with_no_pair_key_goes_by_the_index_key_or_not_at_all() {
     let dir = tempfile::tempdir().unwrap();
     let keyless = started(ArngllSecurity::keyless(dir.path().join("a")).sharing("NJ7P", shared()));
-    assert_eq!(
-        keyless.seal(&data("W1AW", "N7LEM"), b"hello"),
-        Err(NotSent::NoKey(addr("W1AW")))
-    );
+    assert_eq!(keyless.seal(&data("W1AW", "N7LEM"), b"hello"), Err(NotSent::NoKey(addr("W1AW"))));
     let to_all = FrameInfo::data(HamAddr::BROADCAST, addr("N7LEM"), None);
-    assert_eq!(
-        keyless.seal(&to_all, b"cq"),
-        Err(NotSent::NoKey(HamAddr::BROADCAST))
-    );
+    assert_eq!(keyless.seal(&to_all, b"cq"), Err(NotSent::NoKey(HamAddr::BROADCAST)));
 
     let n7lem = started(
         ArngllSecurity::keyless(dir.path().join("b"))
@@ -176,18 +153,11 @@ fn a_frame_to_a_station_with_no_pair_key_goes_by_the_index_key_or_not_at_all() {
     );
     let w1aw = started(ArngllSecurity::keyless(dir.path().join("c")).indexing(1, for_all()));
     let cq = n7lem.seal(&to_all, b"cq").unwrap();
-    assert_eq!(
-        FrameInfo::parse(&cq).unwrap().0.security().map(|s| s.key()),
-        Some(KeyId::Index(1))
-    );
+    assert_eq!(FrameInfo::parse(&cq).unwrap().0.security().map(|s| s.key()), Some(KeyId::Index(1)));
     assert_eq!(heard(&w1aw, &cq), Ok(Cow::Borrowed(&b"cq"[..])));
     let paired = n7lem.seal(&data("NJ7P", "N7LEM"), b"hello").unwrap();
     assert_eq!(
-        FrameInfo::parse(&paired)
-            .unwrap()
-            .0
-            .security()
-            .map(|s| s.key()),
+        FrameInfo::parse(&paired).unwrap().0.security().map(|s| s.key()),
         Some(KeyId::Pair),
         "a pair key before the index key"
     );
@@ -200,12 +170,7 @@ fn an_ack_goes_as_it_is_and_a_beacon_does_without_an_index_key() {
     let ack = protocol::arngll::relay::generate_ack(&heard_from, &heard_from.to_vec(b"x")).unwrap();
     let beacon =
         FrameInfo::data(HamAddr::BROADCAST, addr("N7LEM"), None).as_type(FrameType::Beacon);
-    let says = Beacon {
-        protocol: 90,
-        params: vec![],
-        nonce: None,
-    }
-    .encode();
+    let says = Beacon { protocol: 90, params: vec![], nonce: None }.encode();
 
     let paired = started(ArngllSecurity::keyless(dir.path().join("a")).sharing("NJ7P", shared()));
     assert_eq!(paired.seal(&ack, &[]), Ok(ack.to_vec(&[])));
@@ -219,11 +184,7 @@ fn an_ack_goes_as_it_is_and_a_beacon_does_without_an_index_key() {
     assert_eq!(indexed.seal(&ack, &[]), Ok(ack.to_vec(&[])));
     let sealed = indexed.seal(&beacon, &says).unwrap();
     assert_eq!(
-        FrameInfo::parse(&sealed)
-            .unwrap()
-            .0
-            .security()
-            .map(|s| s.key()),
+        FrameInfo::parse(&sealed).unwrap().0.security().map(|s| s.key()),
         Some(KeyId::Index(1))
     );
 }
@@ -236,21 +197,13 @@ fn an_unsecured_frame_is_heard_only_when_it_is_an_ack_a_beacon_or_a_beacon_reque
 
     let request = MacCommand::BeaconRequest { nonce: None }.encode();
     let report = MacCommand::SignalReportRequest.encode();
-    let says = Beacon {
-        protocol: 90,
-        params: vec![],
-        nonce: None,
-    }
-    .encode();
+    let says = Beacon { protocol: 90, params: vec![], nonce: None }.encode();
     let sent = data("N7LEM", "NJ7P").with_ack_requested(true);
     let ack = protocol::arngll::relay::generate_ack(&sent, &sent.to_vec(b"x")).unwrap();
 
     let data_frame = plain(data("NJ7P", "N7LEM"), b"hello");
     assert_eq!(heard(&nj7p, &data_frame), Err(NotHeard::Unsecured));
-    let reported = plain(
-        data("NJ7P", "N7LEM").as_type(FrameType::MacCommand),
-        &report,
-    );
+    let reported = plain(data("NJ7P", "N7LEM").as_type(FrameType::MacCommand), &report);
     assert_eq!(heard(&nj7p, &reported), Err(NotHeard::Unsecured));
 
     let acked = plain(ack, &[]);
@@ -289,13 +242,8 @@ fn a_beacon_request_below_its_senders_counter_is_heard_and_teaches_nothing() {
     assert_eq!(counter_of(&stale), 0);
     assert_eq!(heard(&nj7p, &stale), Err(NotHeard::Replay));
 
-    let request = MacCommand::BeaconRequest {
-        nonce: Some(Nonce::new(&[9, 9]).unwrap()),
-    }
-    .encode();
-    let asked = n7lem
-        .seal(&to_nj7p.clone().as_type(FrameType::MacCommand), &request)
-        .unwrap();
+    let request = MacCommand::BeaconRequest { nonce: Some(Nonce::new(&[9, 9]).unwrap()) }.encode();
+    let asked = n7lem.seal(&to_nj7p.clone().as_type(FrameType::MacCommand), &request).unwrap();
     assert_eq!(counter_of(&asked), 1);
     assert_eq!(heard(&nj7p, &asked), Ok(Cow::Borrowed(&request[..])));
     let still_stale = n7lem.seal(&to_nj7p, b"still").unwrap();
@@ -304,11 +252,7 @@ fn a_beacon_request_below_its_senders_counter_is_heard_and_teaches_nothing() {
         Err(NotHeard::Replay),
         "a request says nothing of the frames after it"
     );
-    assert_eq!(
-        heard(&nj7p, &asked),
-        Ok(Cow::Borrowed(&request[..])),
-        "a request is heard again"
-    );
+    assert_eq!(heard(&nj7p, &asked), Ok(Cow::Borrowed(&request[..])), "a request is heard again");
     let fresh = n7lem.seal(&to_nj7p, b"fresh").unwrap();
     assert_eq!(counter_of(&fresh), 3);
     assert_eq!(heard(&nj7p, &fresh), Ok(Cow::Borrowed(&b"fresh"[..])));
@@ -328,17 +272,10 @@ fn a_relay_opens_a_frame_with_the_senders_key_and_seals_it_with_the_next_station
     );
     let nj7p = started(ArngllSecurity::keyless(dir.path().join("b")).sharing("VK3XX", second_hop));
 
-    let inbound = FrameInfo::data(
-        addr("NJ7P"),
-        addr("N7LEM"),
-        Some((addr("VK3XX"), Direction::Inbound)),
-    );
+    let inbound =
+        FrameInfo::data(addr("NJ7P"), addr("N7LEM"), Some((addr("VK3XX"), Direction::Inbound)));
     let wire = n7lem.seal(&inbound, b"via").unwrap();
-    assert_eq!(
-        heard(&nj7p, &wire),
-        Err(NotHeard::NoKey),
-        "N7LEM's to VK3XX"
-    );
+    assert_eq!(heard(&nj7p, &wire), Err(NotHeard::NoKey), "N7LEM's to VK3XX");
     let (info, _) = FrameInfo::parse(&wire).unwrap();
     let payload = heard(&vk3xx, &wire).unwrap();
     let relayed = protocol::arngll::relay::relay(&info, &[addr("VK3XX")]).unwrap();
@@ -374,15 +311,10 @@ fn a_used_up_counter_seals_nothing_and_a_file_that_is_no_counter_starts_nothing(
     let file = dir.path().join("vhf.counter");
     fs::write(&file, "4294967295\n").unwrap();
     let port = started(ArngllSecurity::keyless(file.clone()).sharing("NJ7P", shared()));
-    assert_eq!(
-        port.seal(&data("NJ7P", "N7LEM"), b"no"),
-        Err(NotSent::Exhausted)
-    );
+    assert_eq!(port.seal(&data("NJ7P", "N7LEM"), b"no"), Err(NotSent::Exhausted));
 
     fs::write(&file, "not a counter\n").unwrap();
-    let refused = Port::start(ArngllSecurity::keyless(file.clone()))
-        .err()
-        .unwrap();
+    let refused = Port::start(ArngllSecurity::keyless(file.clone())).err().unwrap();
     assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
     assert_eq!(counter_file(&file), "not a counter\n", "left as it was");
 }
@@ -401,15 +333,8 @@ fn a_nonce_cannot_be_guessed_from_a_stations_state() {
     let two = started(same("two.counter"));
     let peer = HamAddr::try_from_callsign("N7LEM").unwrap();
     let first = one.ask(peer, Instant::now());
-    assert_ne!(
-        first,
-        two.ask(peer, Instant::now()),
-        "the same state, a different nonce"
-    );
-    assert_ne!(
-        first,
-        started(same("three.counter")).ask(peer, Instant::now())
-    );
+    assert_ne!(first, two.ask(peer, Instant::now()), "the same state, a different nonce");
+    assert_ne!(first, started(same("three.counter")).ask(peer, Instant::now()));
 
     // Asked again before it is answered, a station asks with the
     // nonce already outstanding, not a new one.
@@ -418,12 +343,7 @@ fn a_nonce_cannot_be_guessed_from_a_stations_state() {
 
 /// A beacon a station asked for, echoing the nonce it asked with.
 fn beacon_echoing(nonce: Nonce) -> Vec<u8> {
-    Beacon {
-        protocol: 1,
-        params: Vec::new(),
-        nonce: Some(nonce),
-    }
-    .encode()
+    Beacon { protocol: 1, params: Vec::new(), nonce: Some(nonce) }.encode()
 }
 
 #[test]
@@ -449,9 +369,7 @@ fn a_beacon_echoing_the_nonce_we_asked_with_says_where_a_peer_is_now() {
     // NJ7P asks N7LEM for a beacon, with a nonce of its own.
     let nonce = nj7p.ask(addr("N7LEM"), Instant::now());
     let beacon = beacon_echoing(nonce);
-    let answer = n7lem
-        .seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon)
-        .unwrap();
+    let answer = n7lem.seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon).unwrap();
 
     assert_eq!(
         heard(&nj7p, &answer),
@@ -479,10 +397,7 @@ fn an_ask_nobody_answers_is_forgotten_after_a_minute() {
         "asked again while the ask stands, with the nonce outstanding"
     );
     let second = nj7p.ask(addr("N7LEM"), t0 + ASK_LIFETIME);
-    assert_ne!(
-        second, first,
-        "the old ask is forgotten, so a new one is made"
-    );
+    assert_ne!(second, first, "the old ask is forgotten, so a new one is made");
     assert_eq!(nj7p.outstanding(), 1, "and the old one is not kept");
 
     // Asking about one peer sweeps the asks about the others.
@@ -511,9 +426,7 @@ fn a_beacon_nobody_asked_for_moves_no_counter() {
     let n7lem = started(n7lem_security());
 
     let unasked = beacon_echoing(Nonce::new(&[1, 2, 3]).unwrap());
-    let answer = n7lem
-        .seal(&to_nj7p.clone().as_type(FrameType::Beacon), &unasked)
-        .unwrap();
+    let answer = n7lem.seal(&to_nj7p.clone().as_type(FrameType::Beacon), &unasked).unwrap();
     assert_eq!(
         heard(&nj7p, &answer),
         Err(NotHeard::Replay),
@@ -524,9 +437,7 @@ fn a_beacon_nobody_asked_for_moves_no_counter() {
     // is a replay like any other.
     let nonce = nj7p.ask(addr("N7LEM"), Instant::now());
     let beacon = beacon_echoing(nonce);
-    let asked_for = n7lem
-        .seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon)
-        .unwrap();
+    let asked_for = n7lem.seal(&to_nj7p.clone().as_type(FrameType::Beacon), &beacon).unwrap();
     assert!(heard(&nj7p, &asked_for).is_ok());
     assert_eq!(heard(&nj7p, &asked_for), Err(NotHeard::Replay));
 }

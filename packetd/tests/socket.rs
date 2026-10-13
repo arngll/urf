@@ -17,14 +17,7 @@ fn a_call_goes_between_two_packetd_on_a_modem_at_a_socket_path() {
     let dir = log_dir();
     let bins = bins();
     let socket = socket_at(&dir, "ether.sock");
-    let ether = Ether::start_at(
-        &bins,
-        &dir,
-        "ether.log",
-        socket.to_str().unwrap(),
-        &["2m"],
-        &[],
-    );
+    let ether = Ether::start_at(&bins, &dir, "ether.log", socket.to_str().unwrap(), &["2m"], &[]);
     let on_ether = |callsign: &str| Station::new(callsign, &ether.at).port("vhf", "2m");
     let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
@@ -90,21 +83,14 @@ fn the_session_interface_is_served_on_a_socket_path() {
         &bins,
         &dir,
         "a",
-        &Station::new("N7LEM", &ether.at)
-            .sessions_at(&sessions)
-            .port("vhf", "2m"),
+        &Station::new("N7LEM", &ether.at).sessions_at(&sessions).port("vhf", "2m"),
     );
     assert_eq!(a.sessions, Address::Unix(sessions.clone()));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let ports = runtime.block_on(async {
         let mut client = client_at(&a.sessions.url()).await;
-        client
-            .ports(packet_api::PortsRequest {})
-            .await
-            .unwrap()
-            .into_inner()
-            .ports
+        client.ports(packet_api::PortsRequest {}).await.unwrap().into_inner().ports
     });
     assert_eq!(
         ports,

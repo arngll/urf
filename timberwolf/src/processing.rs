@@ -74,25 +74,14 @@ fn afsk_paths_to_specs(paths: &[config::AfskPathConfig], sample_rate: f32) -> Ve
     paths
         .iter()
         .map(|p| PathSpec {
-            cond: CondSpec {
-                dc_block: p.dc_block,
-                agc: p.agc,
-                pre_emphasis: p.pre_emphasis,
-            },
+            cond: CondSpec { dc_block: p.dc_block, agc: p.agc, pre_emphasis: p.pre_emphasis },
             corr: CorrSpec {
                 window_len: ((default_window as f32) * p.window).round() as usize,
                 mark_hz: 1200,
                 space_hz: 2200,
             },
-            disc: DiscSpec {
-                detector: Detector::Power,
-                space_gain: 1.0,
-                lowpass: false,
-            },
-            timing: TimingSpec {
-                phase_correction: p.phase_correction,
-                interpolate: false,
-            },
+            disc: DiscSpec { detector: Detector::Power, space_gain: 1.0, lowpass: false },
+            timing: TimingSpec { phase_correction: p.phase_correction, interpolate: false },
         })
         .collect()
 }
@@ -108,14 +97,8 @@ fn emit_events(
     emitter.pending_failures.clear();
     for event in events {
         match event {
-            Event::Decoded {
-                framing,
-                payload,
-                corrections,
-            } => {
-                emitter
-                    .pending_frames
-                    .push((framing, heard.modulation, corrections));
+            Event::Decoded { framing, payload, corrections } => {
+                emitter.pending_frames.push((framing, heard.modulation, corrections));
                 emitter.emit(framing.into(), payload, corrections, heard);
             }
             Event::Rejected(framing) => {
@@ -166,14 +149,7 @@ pub fn run_channel(
             );
         }
         config::ModulationConfig::G3ruh9600 => {
-            run_g3ruh(
-                channel_id,
-                framings,
-                sample_rate,
-                audio_rx,
-                frame_tx,
-                shared_telemetry,
-            );
+            run_g3ruh(channel_id, framings, sample_rate, audio_rx, frame_tx, shared_telemetry);
         }
         config::ModulationConfig::Qpsk(ref psk) | config::ModulationConfig::Oqpsk(ref psk) => {
             let mode = match &modulation {
@@ -310,9 +286,7 @@ fn run_psk(
     // I/Q adapter: converts real audio to complex baseband.
     let iq_mode = match &psk_config.baseband {
         config::BasebandMode::Direct => IqMode::Direct,
-        config::BasebandMode::Carrier { carrier_hz } => IqMode::Carrier {
-            carrier_hz: *carrier_hz,
-        },
+        config::BasebandMode::Carrier { carrier_hz } => IqMode::Carrier { carrier_hz: *carrier_hz },
     };
     let mut iq_adapter = IqAdapter::new(iq_mode, sr);
 
@@ -345,13 +319,7 @@ fn run_psk(
 
         emit_events(
             events,
-            Heard {
-                modulation: mod_type,
-                proto_mod,
-                sig_rms,
-                noise_rms,
-                timestamp_ns,
-            },
+            Heard { modulation: mod_type, proto_mod, sig_rms, noise_rms, timestamp_ns },
             &channel_id,
             &mut emitter,
         );
@@ -411,11 +379,7 @@ pub fn run_reader(
     let mut audio_buf = vec![0.0f32; buf_size];
 
     // Mono extraction buffer for SignalMeter (channel 0 only).
-    let mut mono_buf = if hw_channels > 1 {
-        Some(vec![0.0f32; CHUNK_SIZE])
-    } else {
-        None
-    };
+    let mut mono_buf = if hw_channels > 1 { Some(vec![0.0f32; CHUNK_SIZE]) } else { None };
 
     loop {
         if shutdown.load(Ordering::Relaxed) {
@@ -527,13 +491,7 @@ impl FrameEmitter {
         rs_corrections: usize,
         heard: Heard,
     ) {
-        let Heard {
-            proto_mod: modulation,
-            sig_rms,
-            noise_rms,
-            timestamp_ns,
-            ..
-        } = heard;
+        let Heard { proto_mod: modulation, sig_rms, noise_rms, timestamp_ns, .. } = heard;
         let hash = crate::collision::simple_hash(&data);
         if !self.recent.insert(hash) {
             return;
@@ -559,11 +517,7 @@ impl FrameEmitter {
             crate::metrics::record_rs_corrections(&self.channel_id, rs_corrections as u64);
         }
 
-        let snr_db = if noise_rms > 0.0 {
-            20.0 * (sig_rms / noise_rms).log10()
-        } else {
-            0.0
-        };
+        let snr_db = if noise_rms > 0.0 { 20.0 * (sig_rms / noise_rms).log10() } else { 0.0 };
 
         let _ = self.frame_tx.send(modem_api::Frame {
             channel: self.channel_id.clone(),
@@ -732,14 +686,8 @@ mod tests {
         let _ = reader.join();
 
         // Should see at least assert (true) then deassert (false).
-        assert!(
-            events.contains(&true),
-            "expected DCD assert edge, got: {events:?}"
-        );
-        assert!(
-            events.contains(&false),
-            "expected DCD deassert edge, got: {events:?}"
-        );
+        assert!(events.contains(&true), "expected DCD assert edge, got: {events:?}");
+        assert!(events.contains(&false), "expected DCD deassert edge, got: {events:?}");
 
         // First edge should be assert.
         assert!(events[0], "first DCD edge should be assert");
@@ -778,10 +726,7 @@ mod tests {
         run_reader(
             "test-keyed".into(),
             48000,
-            Box::new(Recording {
-                samples,
-                shutdown: shutdown.clone(),
-            }),
+            Box::new(Recording { samples, shutdown: shutdown.clone() }),
             Arc::new(Mutex::new(ChannelTelemetry::new())),
             dcd_active.clone(),
             dcd_tx,

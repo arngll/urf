@@ -97,10 +97,7 @@ impl TransmitWindow {
     /// held: the acknowledgments counted and the SABM(E) answered are
     /// no less recent for the window having been renegotiated.
     pub(crate) fn renewed(&self, at_once: NonZeroU8, modulus: Modulus) -> Self {
-        Self {
-            recent: self.recent,
-            ..Self::new(at_once, modulus)
-        }
+        Self { recent: self.recent, ..Self::new(at_once, modulus) }
     }
 
     // ---------------------------------------------------------------
@@ -135,31 +132,15 @@ impl TransmitWindow {
         if self.is_full() {
             return Err(data);
         }
-        let ns = self
-            .unacked
-            .send((pid, data.clone()))
-            .map_err(|(_, data)| data)?;
-        self.push(Frame::command_i(
-            remote,
-            local,
-            ns,
-            vr,
-            Poll::NoPoll,
-            pid,
-            data,
-        ));
+        let ns = self.unacked.send((pid, data.clone())).map_err(|(_, data)| data)?;
+        self.push(Frame::command_i(remote, local, ns, vr, Poll::NoPoll, pid, data));
         Ok(())
     }
 
     /// Count acknowledgments for the frame lifetime guard: a port
     /// whose medium may hold a copy of a frame for a lifetime.
     pub(crate) fn guard_lifetime(&mut self, lifetime: Duration) {
-        self.recent = Some(Recent {
-            lifetime,
-            epochs: [0; 2],
-            answered: None,
-            running: false,
-        });
+        self.recent = Some(Recent { lifetime, epochs: [0; 2], answered: None, running: false });
     }
 
     /// A new frame went out: the lifetime to start the timer with, if
@@ -194,9 +175,7 @@ impl TransmitWindow {
 
     /// Whether a SABM(E) of `kind` may be a copy of the one answered.
     pub(crate) fn repeats(&self, kind: UnnumberedKind) -> bool {
-        self.recent
-            .and_then(|recent| recent.answered)
-            .is_some_and(|(answered, _)| answered == kind)
+        self.recent.and_then(|recent| recent.answered).is_some_and(|(answered, _)| answered == kind)
     }
 
     /// Acknowledge frames up to `nr`, which the caller has checked
@@ -351,10 +330,7 @@ impl TransmitWindow {
     fn withdraw_pieces(&mut self) -> usize {
         let queued: Vec<Seq> = self.outbox.iter().filter_map(iframe_ns).collect();
         self.outbox.retain(|f| iframe_ns(f).is_none());
-        self.unacked
-            .held()
-            .filter(|(ns, _)| !queued.contains(ns))
-            .count()
+        self.unacked.held().filter(|(ns, _)| !queued.contains(ns)).count()
     }
 
     /// Drain the output queue — returns all frames for transmission.

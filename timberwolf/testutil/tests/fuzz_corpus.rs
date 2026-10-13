@@ -33,10 +33,7 @@ fn files(root: &Path) -> Vec<String> {
         .flat_map(|target| fs::read_dir(target.unwrap().path()).unwrap())
         .map(|seed| {
             let path = seed.unwrap().path();
-            path.strip_prefix(root)
-                .unwrap()
-                .to_string_lossy()
-                .into_owned()
+            path.strip_prefix(root).unwrap().to_string_lossy().into_owned()
         })
         .collect();
     found.sort();
@@ -46,10 +43,7 @@ fn files(root: &Path) -> Vec<String> {
 #[test]
 fn the_corpus_checked_in_is_the_one_fuzz_corpus_writes() {
     let written: PathBuf = std::env::temp_dir().join(format!("fuzz-corpus-{}", std::process::id()));
-    let status = Command::new(env!("CARGO_BIN_EXE_fuzz-corpus"))
-        .arg(&written)
-        .status()
-        .unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_fuzz-corpus")).arg(&written).status().unwrap();
     assert!(status.success());
     let checked_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fuzz/corpus");
     assert_eq!(files(&written), SEEDS);

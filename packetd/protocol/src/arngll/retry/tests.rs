@@ -10,10 +10,7 @@ fn tries(n: u32) -> NonZeroU32 {
 }
 
 fn policy(ack_timeout_ms: u64, retries: u8) -> Policy {
-    Policy {
-        ack_timeout: Duration::from_millis(ack_timeout_ms),
-        retries,
-    }
+    Policy { ack_timeout: Duration::from_millis(ack_timeout_ms), retries }
 }
 
 #[test]
@@ -45,10 +42,7 @@ fn three_retries_are_four_tries() {
         assert_eq!(again.tries(), tries(n));
         transmit = again;
     }
-    assert_eq!(
-        transmit.sent().expired(),
-        Expired::GaveUp { tries: tries(4) }
-    );
+    assert_eq!(transmit.sent().expired(), Expired::GaveUp { tries: tries(4) });
 }
 
 #[test]

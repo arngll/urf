@@ -35,12 +35,7 @@ impl IqAdapter {
             IqMode::Direct => 0.0,
             IqMode::Carrier { carrier_hz } => 2.0 * std::f32::consts::PI * carrier_hz / sample_rate,
         };
-        Self {
-            mode,
-            sample_rate,
-            nco_phase: 0.0,
-            nco_inc,
-        }
+        Self { mode, sample_rate, nco_phase: 0.0, nco_inc }
     }
 
     /// RX: convert real audio to complex baseband.
@@ -153,9 +148,8 @@ mod tests {
 
         // Generate a carrier-modulated signal: cos(2πf_c t).
         let n = 4800; // 100ms
-        let real_in: Vec<f32> = (0..n)
-            .map(|i| (2.0 * PI * carrier_hz * i as f32 / sr).cos())
-            .collect();
+        let real_in: Vec<f32> =
+            (0..n).map(|i| (2.0 * PI * carrier_hz * i as f32 / sr).cos()).collect();
 
         // Down-convert to baseband.
         let mut rx = IqAdapter::new(IqMode::Carrier { carrier_hz }, sr);
@@ -168,16 +162,8 @@ mod tests {
         let tail = &out[n * 3 / 4..];
         let avg_re: f32 = tail.iter().map(|s| s.re).sum::<f32>() / tail.len() as f32;
         let avg_im: f32 = tail.iter().map(|s| s.im).sum::<f32>() / tail.len() as f32;
-        assert!(
-            avg_re.abs() > 0.3,
-            "re should be nonzero for carrier at baseband, got {}",
-            avg_re
-        );
-        assert!(
-            avg_im.abs() < 0.1,
-            "im should be near zero for pure carrier, got {}",
-            avg_im
-        );
+        assert!(avg_re.abs() > 0.3, "re should be nonzero for carrier at baseband, got {}", avg_re);
+        assert!(avg_im.abs() < 0.1, "im should be near zero for pure carrier, got {}", avg_im);
 
         // Up-convert back to audio.
         let mut tx = IqAdapter::new(IqMode::Carrier { carrier_hz }, sr);

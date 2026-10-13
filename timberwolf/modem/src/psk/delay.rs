@@ -34,10 +34,7 @@ pub(super) struct Line<T> {
 impl<T: Copy + Default> Line<T> {
     /// A line `samples` long, at least one, holding silence.
     pub(super) fn new(samples: usize) -> Self {
-        Self {
-            samples: vec![T::default(); samples.max(1)],
-            next: 0,
-        }
+        Self { samples: vec![T::default(); samples.max(1)], next: 0 }
     }
 
     /// Take in `sample`; the sample taken in the line's length before it.

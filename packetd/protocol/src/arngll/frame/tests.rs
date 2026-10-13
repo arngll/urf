@@ -62,9 +62,7 @@ fn parse_beacon_spec_vector() {
     assert_eq!(frame.relay(), None);
     assert_eq!(
         payload,
-        &[
-            0x06, 0x28, 0x39, 0x41, 0x4D, 0x2D, 0x54, 0x41, 0x4B, 0x00, 0x29, 0x18, 0xFA, 0x9C
-        ]
+        &[0x06, 0x28, 0x39, 0x41, 0x4D, 0x2D, 0x54, 0x41, 0x4B, 0x00, 0x29, 0x18, 0xFA, 0x9C]
     );
 }
 
@@ -77,9 +75,8 @@ fn roundtrip_beacon_with_netid() {
         src: addr("N6NFI"),
         ..FrameInfo::EMPTY
     };
-    let payload = &[
-        0x06, 0x28, 0x39, 0x41, 0x4D, 0x2D, 0x54, 0x41, 0x4B, 0x00, 0x29, 0x18, 0xFA, 0x9C,
-    ];
+    let payload =
+        &[0x06, 0x28, 0x39, 0x41, 0x4D, 0x2D, 0x54, 0x41, 0x4B, 0x00, 0x29, 0x18, 0xFA, 0x9C];
     let bytes = frame.to_vec(payload);
     let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
     assert_eq!(decoded, frame);
@@ -88,11 +85,8 @@ fn roundtrip_beacon_with_netid() {
 
 #[test]
 fn roundtrip_data_with_relay() {
-    let frame = FrameInfo::data(
-        addr("X1X"),
-        addr("HUXLEY"),
-        Some((addr("VK3XX"), Direction::Inbound)),
-    );
+    let frame =
+        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((addr("VK3XX"), Direction::Inbound)));
     let payload = b"Hello";
     let bytes = frame.to_vec(payload);
     let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
@@ -126,9 +120,7 @@ fn the_builders_set_type_network_and_ack_request() {
         .with_ack_requested(true);
     assert_eq!(
         frame.to_vec(b""),
-        [
-            0x05, 0x60, 0x13, 0x37, 0x5C, 0xAC, 0x70, 0xF8, 0x5C, 0xB6, 0x26, 0xE8
-        ]
+        [0x05, 0x60, 0x13, 0x37, 0x5C, 0xAC, 0x70, 0xF8, 0x5C, 0xB6, 0x26, 0xE8]
     );
 }
 
@@ -138,9 +130,7 @@ fn a_six_octet_address_has_length_code_2() {
     assert_eq!(frame.frame_type(), FrameType::Data);
     assert_eq!(
         frame.to_vec(b""),
-        [
-            0x16, 0x00, 0x5C, 0xAC, 0x70, 0xF8, 0x46, 0x71, 0x6C, 0xA0, 0xE9, 0xC0
-        ]
+        [0x16, 0x00, 0x5C, 0xAC, 0x70, 0xF8, 0x46, 0x71, 0x6C, 0xA0, 0xE9, 0xC0]
     );
 }
 
@@ -312,19 +302,13 @@ fn parse_truncated_src_address() {
 #[test]
 fn parse_truncated_relay_address() {
     // Data frame with relay flag set but relay bytes truncated.
-    let frame = FrameInfo::data(
-        addr("X1X"),
-        addr("HUXLEY"),
-        Some((addr("VK3XX"), Direction::Inbound)),
-    );
+    let frame =
+        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((addr("VK3XX"), Direction::Inbound)));
     let bytes = frame.to_vec(b"");
     // Chop off the relay address bytes.
     let relay_start = bytes.len() - addr("VK3XX").len();
     let truncated = &bytes[..relay_start];
-    assert_eq!(
-        FrameInfo::parse(truncated),
-        Err(Error::TooShort(truncated.len()))
-    );
+    assert_eq!(FrameInfo::parse(truncated), Err(Error::TooShort(truncated.len())));
 }
 
 #[test]
@@ -340,11 +324,8 @@ fn parse_truncated_ack_crc() {
 #[test]
 fn roundtrip_relay_direction_toward() {
     // Inbound encodes direction bit = 0.
-    let frame = FrameInfo::data(
-        addr("X1X"),
-        addr("HUXLEY"),
-        Some((addr("VK3XX"), Direction::Inbound)),
-    );
+    let frame =
+        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((addr("VK3XX"), Direction::Inbound)));
     let bytes = frame.to_vec(b"test");
     let (decoded, payload) = FrameInfo::parse(&bytes).unwrap();
     assert_eq!(decoded.relay(), Some((addr("VK3XX"), Direction::Inbound)));
@@ -354,11 +335,8 @@ fn roundtrip_relay_direction_toward() {
 #[test]
 fn roundtrip_relay_direction_from() {
     // Outbound encodes direction bit = 1.
-    let frame = FrameInfo::data(
-        addr("X1X"),
-        addr("HUXLEY"),
-        Some((addr("N6DRC"), Direction::Outbound)),
-    );
+    let frame =
+        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((addr("N6DRC"), Direction::Outbound)));
     let bytes = frame.to_vec(b"relayed");
     let (decoded, payload) = FrameInfo::parse(&bytes).unwrap();
     assert_eq!(decoded.relay(), Some((addr("N6DRC"), Direction::Outbound)));
@@ -385,11 +363,8 @@ fn parse_data_frame() {
 
 #[test]
 fn parse_data_with_relay() {
-    let frame = FrameInfo::data(
-        addr("X1X"),
-        addr("HUXLEY"),
-        Some((addr("VK3XX"), Direction::Inbound)),
-    );
+    let frame =
+        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((addr("VK3XX"), Direction::Inbound)));
     let bytes = frame.to_vec(b"test");
     assert_eq!(FrameInfo::parse(&bytes), Ok((frame, &b"test"[..])));
 }
@@ -486,11 +461,7 @@ fn ack_encodes_dst_len_zero() {
     };
     let bytes = frame.to_vec(&[]);
     let msb = FcfMsb::from_bits(bytes[0]);
-    assert_eq!(
-        msb.dst_len(),
-        AddrLen::from_bits(0),
-        "Ack MSB dst_len must be 0"
-    );
+    assert_eq!(msb.dst_len(), AddrLen::from_bits(0), "Ack MSB dst_len must be 0");
 }
 
 #[test]
@@ -544,9 +515,7 @@ fn an_eight_octet_address_has_length_code_3() {
     let frame = FrameInfo::data(addr("N6DRC"), addr("KJ6QOH/P/MM"), None);
     assert_eq!(
         frame.to_vec(b""),
-        [
-            0x17, 0x00, 0x5C, 0xAC, 0x70, 0xF8, 0x46, 0x71, 0x6C, 0xA0, 0xE9, 0xE5, 0x53, 0x48
-        ]
+        [0x17, 0x00, 0x5C, 0xAC, 0x70, 0xF8, 0x46, 0x71, 0x6C, 0xA0, 0xE9, 0xE5, 0x53, 0x48]
     );
 }
 

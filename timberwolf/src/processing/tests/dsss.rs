@@ -12,11 +12,7 @@ fn signal(chip_offset: usize, sample_offset: usize) -> Vec<f32> {
         0xb8c96077, 0x22ed9c35, 0xb8c96077, 0x2ed9c352, 0xed9c3522, 0x77b8c960,
     ];
     let chips: Vec<bool> = std::iter::repeat_n(false, chip_offset)
-        .chain(
-            words
-                .iter()
-                .flat_map(|word| (0..32).map(move |bit| word & (1 << bit) != 0)),
-        )
+        .chain(words.iter().flat_map(|word| (0..32).map(move |bit| word & (1 << bit) != 0)))
         .chain(std::iter::repeat_n(false, 128))
         .collect();
     let mut tx =

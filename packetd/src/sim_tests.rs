@@ -57,9 +57,7 @@ struct Stepped {
 impl Links for Stepped {
     fn start(&mut self, born: Born, switch: switch::Handle) -> bool {
         let key = born.key;
-        let port = switch
-            .port_name(born.port)
-            .unwrap_or(port::Name::of_unknown(born.port));
+        let port = switch.port_name(born.port).unwrap_or(port::Name::of_unknown(born.port));
         let link = LinkThread::build(born, switch.clone(), self.now);
         self.links.insert(key, (port, link, switch));
         true
@@ -127,10 +125,7 @@ impl Stepped {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.links
-            .values()
-            .filter_map(|(_, link, _)| link.deadline())
-            .min()
+        self.links.values().filter_map(|(_, link, _)| link.deadline()).min()
     }
 }
 
@@ -163,16 +158,13 @@ impl Station {
         let (mgmt_tx, commands) = crossbeam_channel::unbounded();
         let (tap_tx, tap) = crossbeam_channel::unbounded();
         let rose = plan.protocol.is_rose();
-        let switch = switch::Handle::new(
-            Arc::new(BTreeMap::from([(PORT, Arc::new(mac))])),
-            id,
-            mgmt_tx,
-        )
-        .with_taps(Taps {
-            netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx.clone()),
-            rose: rose.then_some(tap_tx),
-        })
-        .with_rose_neighbors(rose_neighbors(plan.protocol, call));
+        let switch =
+            switch::Handle::new(Arc::new(BTreeMap::from([(PORT, Arc::new(mac))])), id, mgmt_tx)
+                .with_taps(Taps {
+                    netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx.clone()),
+                    rose: rose.then_some(tap_tx),
+                })
+                .with_rose_neighbors(rose_neighbors(plan.protocol, call));
         let layer = Layer::new(plan.protocol, &switch, call, tap, now);
         let (kind, at) = plan.protocol.listener(call);
         let (_listener, calls) = switch.listeners().register(
@@ -187,10 +179,7 @@ impl Station {
             layer,
             commands,
             wire,
-            links: Stepped {
-                now,
-                links: BTreeMap::new(),
-            },
+            links: Stepped { now, links: BTreeMap::new() },
             calls,
         }
     }
@@ -396,18 +385,13 @@ fn other(call: &str) -> &'static str {
 }
 
 /// Each station's ROSE address.
-const X121: [(&str, &str); 3] = [
-    ("N7LEM", "3100555001"),
-    ("NJ7P", "3100555002"),
-    ("VK3XX", "3100555003"),
-];
+const X121: [(&str, &str); 3] =
+    [("N7LEM", "3100555001"), ("NJ7P", "3100555002"), ("VK3XX", "3100555003")];
 
 /// The ROSE address of `call`, one of the run's stations.
 fn x121(call: &str) -> urf::types::rose::Address {
-    let (_, digits) = X121
-        .iter()
-        .find(|(station, _)| *station == call)
-        .expect("a station of the run");
+    let (_, digits) =
+        X121.iter().find(|(station, _)| *station == call).expect("a station of the run");
     urf::types::rose::Address::parse_str(digits).expect("an address")
 }
 
@@ -432,10 +416,7 @@ fn rose_routes(
 
 /// `call` as a neighbor, on the one port.
 fn via(call: &str) -> Via<port::Id> {
-    Via {
-        id: station::Id::try_from(call).expect("a callsign"),
-        port: PORT,
-    }
+    Via { id: station::Id::try_from(call).expect("a callsign"), port: PORT }
 }
 
 /// The ROSE neighbors `call`'s routes name.
@@ -551,10 +532,7 @@ struct End {
 
 impl End {
     fn new(first: u32, pieces: u32) -> Self {
-        Self {
-            to_write: (first..first + pieces).collect(),
-            ..Self::default()
-        }
+        Self { to_write: (first..first + pieces).collect(), ..Self::default() }
     }
 
     /// Write what the link will take, and then hang up if asked to.
@@ -746,10 +724,7 @@ impl Run {
             start,
             now: start,
             names,
-            stations: names
-                .iter()
-                .map(|call| Station::new(call, start, &plan))
-                .collect(),
+            stations: names.iter().map(|call| Station::new(call, start, &plan)).collect(),
             ends: [End::new(0, plan.pieces), End::new(1_000_000, plan.pieces)],
             air: Air {
                 seed,
@@ -792,9 +767,7 @@ impl Run {
             Layer::Rose(rose, _) => rose.connect(x121("NJ7P"), n7lem, nj7p).expect("ROSE runs"),
             Layer::Links => {
                 let caller = &self.stations[0].switch;
-                let me = caller
-                    .identity(n7lem, Some(PORT))
-                    .expect("N7LEM is on its port");
+                let me = caller.identity(n7lem, Some(PORT)).expect("N7LEM is on its port");
                 caller.call(nj7p, me, vec![]).expect("a call is placed")
             }
         };
@@ -827,10 +800,7 @@ impl Run {
     /// call is over or started over.
     fn talked(&self) -> bool {
         let [a, b] = &self.ends;
-        let over = self
-            .ends
-            .iter()
-            .any(|end| end.reset || end.closed.is_some());
+        let over = self.ends.iter().any(|end| end.reset || end.closed.is_some());
         over || (a.to_write.is_empty()
             && b.to_write.is_empty()
             && b.heard.len() == a.written.len()
@@ -869,10 +839,7 @@ impl Run {
     /// link left.
     fn quiet(&self) -> bool {
         self.air.arriving.is_empty()
-            && self
-                .stations
-                .iter()
-                .all(|s| !s.layer.runs() && s.links.links.is_empty())
+            && self.stations.iter().all(|s| !s.layer.runs() && s.links.links.is_empty())
     }
 
     /// One round: what the air delivers, what each station's
@@ -902,9 +869,7 @@ impl Run {
         let mut delivered = false;
         while let Some((to, frame)) = self.air.due(self.now) {
             self.note(Passage::Arrived, to, &frame);
-            self.stations[to]
-                .switch
-                .route_frame_at(PORT, &frame, self.now);
+            self.stations[to].switch.route_frame_at(PORT, &frame, self.now);
             delivered = true;
         }
         delivered
@@ -1003,9 +968,8 @@ impl Run {
         let at = self.now - self.start;
         if self.shown {
             let name = self.names[station];
-            let modulus = Addressed::parse(frame).map_or(Modulus::Mod8, |addressed| {
-                self.modulus(station, passage, &addressed)
-            });
+            let modulus = Addressed::parse(frame)
+                .map_or(Modulus::Mod8, |addressed| self.modulus(station, passage, &addressed));
             eprintln!("{}", shown(at, passage, name, frame, modulus));
         }
         (at, passage.as_str(), station, frame).hash(&mut self.trace);

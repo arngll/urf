@@ -48,15 +48,11 @@ impl SerialRtsPtt {
 
 impl Ptt for SerialRtsPtt {
     fn key(&mut self) -> Result<()> {
-        self.port
-            .write_request_to_send(true)
-            .context("PTT key: RTS assert failed")
+        self.port.write_request_to_send(true).context("PTT key: RTS assert failed")
     }
 
     fn unkey(&mut self) -> Result<()> {
-        self.port
-            .write_request_to_send(false)
-            .context("PTT unkey: RTS deassert failed")
+        self.port.write_request_to_send(false).context("PTT unkey: RTS deassert failed")
     }
 }
 
@@ -76,15 +72,11 @@ impl SerialDtrPtt {
 
 impl Ptt for SerialDtrPtt {
     fn key(&mut self) -> Result<()> {
-        self.port
-            .write_data_terminal_ready(true)
-            .context("PTT key: DTR assert failed")
+        self.port.write_data_terminal_ready(true).context("PTT key: DTR assert failed")
     }
 
     fn unkey(&mut self) -> Result<()> {
-        self.port
-            .write_data_terminal_ready(false)
-            .context("PTT unkey: DTR deassert failed")
+        self.port.write_data_terminal_ready(false).context("PTT unkey: DTR deassert failed")
     }
 }
 
@@ -102,13 +94,11 @@ impl GpioPtt {
         use linux_embedded_hal::SysfsPin;
 
         let mut pin = SysfsPin::new(pin_num as u64);
-        pin.export()
-            .with_context(|| format!("exporting GPIO pin {}", pin_num))?;
+        pin.export().with_context(|| format!("exporting GPIO pin {}", pin_num))?;
         pin.set_direction(linux_embedded_hal::sysfs_gpio::Direction::Out)
             .with_context(|| format!("setting GPIO {} direction", pin_num))?;
         // Start low (unkeyed).
-        pin.set_low()
-            .map_err(|e| anyhow::anyhow!("GPIO {} set low: {}", pin_num, e))?;
+        pin.set_low().map_err(|e| anyhow::anyhow!("GPIO {} set low: {}", pin_num, e))?;
         Ok(Self { pin })
     }
 }
@@ -116,16 +106,12 @@ impl GpioPtt {
 impl Ptt for GpioPtt {
     fn key(&mut self) -> Result<()> {
         use embedded_hal::digital::OutputPin;
-        self.pin
-            .set_high()
-            .map_err(|e| anyhow::anyhow!("GPIO key: {}", e))
+        self.pin.set_high().map_err(|e| anyhow::anyhow!("GPIO key: {}", e))
     }
 
     fn unkey(&mut self) -> Result<()> {
         use embedded_hal::digital::OutputPin;
-        self.pin
-            .set_low()
-            .map_err(|e| anyhow::anyhow!("GPIO unkey: {}", e))
+        self.pin.set_low().map_err(|e| anyhow::anyhow!("GPIO unkey: {}", e))
     }
 }
 

@@ -35,19 +35,11 @@ fn hamming_sinc(len: NonZeroUsize, low_hz: f32, high_hz: f32, sample_rate: f32) 
 }
 
 fn sinc(x: f64) -> f64 {
-    if x == 0.0 {
-        1.0
-    } else {
-        (PI * x).sin() / (PI * x)
-    }
+    if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) }
 }
 
 fn hamming(k: usize, len: usize) -> f64 {
-    if len == 1 {
-        1.0
-    } else {
-        0.54 - 0.46 * (2.0 * PI * k as f64 / (len as f64 - 1.0)).cos()
-    }
+    if len == 1 { 1.0 } else { 0.54 - 0.46 * (2.0 * PI * k as f64 / (len as f64 - 1.0)).cos() }
 }
 
 pub(crate) struct Fir {
@@ -58,10 +50,7 @@ pub(crate) struct Fir {
 impl Fir {
     pub(crate) fn new(taps: &[f32]) -> Self {
         let len = NonZeroUsize::new(taps.len()).expect("a filter has a tap");
-        Self {
-            reversed: taps.iter().rev().copied().collect(),
-            delay: DelayLine::new(len),
-        }
+        Self { reversed: taps.iter().rev().copied().collect(), delay: DelayLine::new(len) }
     }
 
     pub(crate) fn push(&mut self, sample: f32) {
@@ -93,10 +82,7 @@ mod tests {
     fn assert_taps(got: &[f32], expected: &[f64]) {
         assert_eq!(got.len(), expected.len());
         for (k, (g, e)) in got.iter().zip(expected).enumerate() {
-            assert!(
-                (f64::from(*g) - e).abs() <= 1e-7,
-                "tap {k}: {g} against {e}"
-            );
+            assert!((f64::from(*g) - e).abs() <= 1e-7, "tap {k}: {g} against {e}");
         }
     }
 
@@ -137,10 +123,8 @@ mod tests {
     #[test]
     fn a_filter_answers_an_impulse_with_its_taps() {
         let mut fir = Fir::new(&[0.5, -0.25, 2.0]);
-        let response: Vec<f32> = [1.0, 0.0, 0.0, 0.0, 0.0]
-            .iter()
-            .map(|&x| fir.process(x))
-            .collect();
+        let response: Vec<f32> =
+            [1.0, 0.0, 0.0, 0.0, 0.0].iter().map(|&x| fir.process(x)).collect();
         assert_eq!(response, [0.5, -0.25, 2.0, 0.0, 0.0]);
     }
 

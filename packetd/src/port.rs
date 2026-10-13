@@ -410,9 +410,8 @@ impl Mac {
 
     fn preempts(&self, frame: &mut protocol::ax25::Addressed) -> bool {
         self.digipeat_preempt.is_some_and(|how| {
-            let ours: Vec<station::Id> = std::iter::once(self.local_id)
-                .chain(self.digipeat_ids.iter().copied())
-                .collect();
+            let ours: Vec<station::Id> =
+                std::iter::once(self.local_id).chain(self.digipeat_ids.iter().copied()).collect();
             frame.preempt(&ours, self.local_id, how)
         })
     }
@@ -524,10 +523,7 @@ impl From<Framing> for modem_api::Framing {
 /// modulation and framing, or neither on a wire, which has none.
 fn transmission(medium: &Medium) -> Option<(Modulation, Framing)> {
     match medium {
-        Medium::Radio {
-            modulation,
-            framing,
-        } => Some((*modulation, *framing)),
+        Medium::Radio { modulation, framing } => Some((*modulation, *framing)),
         Medium::Wire { .. } => None,
     }
 }
@@ -572,13 +568,7 @@ impl Port {
         let Ok(addressed) = protocol::ax25::Addressed::parse(&frame.payload) else {
             return;
         };
-        self.heard.put(
-            *addressed.src_id(),
-            Heard {
-                modulation,
-                framing,
-            },
-        );
+        self.heard.put(*addressed.src_id(), Heard { modulation, framing });
     }
 
     /// How to send `bytes`: the way the station it is addressed to
@@ -589,23 +579,14 @@ impl Port {
         let heard = protocol::ax25::Addressed::parse(bytes)
             .ok()
             .and_then(|addressed| self.heard.peek(addressed.dst_id()));
-        let (modulation, framing) = self
-            .transmission
-            .map_or((Mod::Unknown, Wire::Unknown), |(modulation, framing)| {
+        let (modulation, framing) =
+            self.transmission.map_or((Mod::Unknown, Wire::Unknown), |(modulation, framing)| {
                 (modulation.into(), framing.into())
             });
         match heard {
             Some(h) => (
-                if h.modulation == Mod::Unknown {
-                    modulation
-                } else {
-                    h.modulation
-                },
-                if h.framing == Wire::Unknown {
-                    framing
-                } else {
-                    h.framing
-                },
+                if h.modulation == Mod::Unknown { modulation } else { h.modulation },
+                if h.framing == Wire::Unknown { framing } else { h.framing },
             ),
             None => (modulation, framing),
         }
@@ -626,9 +607,7 @@ impl Port {
                 .mac
                 .beacons()
                 .until_due(Instant::now())
-                .map_or(SHUTDOWN_CHECK_INTERVAL, |until| {
-                    until.min(SHUTDOWN_CHECK_INTERVAL)
-                });
+                .map_or(SHUTDOWN_CHECK_INTERVAL, |until| until.min(SHUTDOWN_CHECK_INTERVAL));
             crossbeam_channel::select! {
                 recv(self.handle.rx) -> result => {
                     if let Ok(frame) = result {
@@ -672,11 +651,7 @@ impl Port {
     fn transmit_to_modem(&self, bytes: Bytes) {
         crate::metrics::record_frame_transmitted(self.mac.name());
         let (modulation, framing) = self.how_to_send(&bytes);
-        let req = TransmitRequest {
-            modulation,
-            framing,
-            payload: bytes,
-        };
+        let req = TransmitRequest { modulation, framing, payload: bytes };
         if let Err(e) = self.handle.tx.try_send(req) {
             warn!(port = %self.mac.name(), error = %e, "modem transmit channel full or disconnected");
         }

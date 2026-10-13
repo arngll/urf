@@ -117,11 +117,7 @@ impl Beacons {
         if let Some(name) = &self.says.network_name {
             params.push(Param::NetworkName(name.clone()));
         }
-        let beacon = Beacon {
-            protocol: self.says.protocol,
-            params,
-            nonce,
-        };
+        let beacon = Beacon { protocol: self.says.protocol, params, nonce };
         let frame = FrameInfo::data(HamAddr::BROADCAST, src, None)
             .as_type(FrameType::Beacon)
             .with_network_id(self.says.netid);
@@ -129,9 +125,7 @@ impl Beacons {
     }
 
     fn lock(&self) -> MutexGuard<'_, When> {
-        self.when
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.when.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

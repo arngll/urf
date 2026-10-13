@@ -86,10 +86,7 @@ fn round_trip_short_payload() {
 #[test]
 fn round_trip_aprs_position() {
     let original = ax25_ui_frame("W1AW", "APRS  ", b"!4903.50N/07201.75W-PHG2360");
-    assert_eq!(
-        round_trip("W1AW", "APRS  ", b"!4903.50N/07201.75W-PHG2360"),
-        Some(original)
-    );
+    assert_eq!(round_trip("W1AW", "APRS  ", b"!4903.50N/07201.75W-PHG2360"), Some(original));
 }
 
 #[test]

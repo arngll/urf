@@ -62,27 +62,15 @@ impl Tx {
             Modulation::G3ruh9600 => {
                 Encoder::G3ruh(crate::g3ruh::tx::G3ruh9600Tx::new(sample_rate))
             }
-            Modulation::Psk {
-                mode,
-                symbol_rate,
-                rrc_alpha,
-                coding,
-            } => Encoder::Psk(Psk {
+            Modulation::Psk { mode, symbol_rate, rrc_alpha, coding } => Encoder::Psk(Psk {
                 tx: crate::psk::tx::Tx::new(symbol_rate, sample_rate, rrc_alpha, 65, coding)
                     .mode(mode),
                 differential: None,
             }),
-            Modulation::Differential {
-                map,
-                symbol_rate,
-                rrc_alpha,
-            } => Encoder::Psk(Psk {
+            Modulation::Differential { map, symbol_rate, rrc_alpha } => Encoder::Psk(Psk {
                 tx: crate::psk::tx::Tx::new(symbol_rate, sample_rate, rrc_alpha, 65, Code::None)
                     .mode(map.mode()),
-                differential: Some(Differential {
-                    map,
-                    encoder: differential::Encoder::new(map),
-                }),
+                differential: Some(Differential { map, encoder: differential::Encoder::new(map) }),
             }),
         };
         Self { encoder }

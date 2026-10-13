@@ -69,16 +69,13 @@ fn codes() -> Vec<Code> {
             leading_fill: true,
         },
     ];
-    let fx25 = TAGS
-        .iter()
-        .filter(|tag| tag.check_bytes <= MAX_PARITY)
-        .map(|tag| Code {
-            name: format!("fx25 tag {}", tag.tag_num),
-            parity: tag.check_bytes,
-            first_root: 1,
-            data: Some(tag.k_radio),
-            leading_fill: false,
-        });
+    let fx25 = TAGS.iter().filter(|tag| tag.check_bytes <= MAX_PARITY).map(|tag| Code {
+        name: format!("fx25 tag {}", tag.tag_num),
+        parity: tag.check_bytes,
+        first_root: 1,
+        data: Some(tag.k_radio),
+        leading_fill: false,
+    });
     il2p.into_iter().chain(fx25).collect()
 }
 
@@ -92,16 +89,8 @@ impl Sampler {
     fn trial<'a>(&mut self, code: &'a Code, errors: usize) -> Trial<'a> {
         let k = 255 - code.parity;
         let data = code.data.unwrap_or_else(|| 1 + self.below(k));
-        let fill = if code.leading_fill {
-            0..k - data
-        } else {
-            data..k
-        };
-        let mut trial = Trial {
-            code,
-            fill,
-            received: [0; 255],
-        };
+        let fill = if code.leading_fill { 0..k - data } else { data..k };
+        let mut trial = Trial { code, fill, received: [0; 255] };
         let start = trial.first_sent();
         self.0.fill_bytes(&mut trial.received[start..start + data]);
         let parity = RsCodec::new(code.parity, code.first_root, 1).encode(&trial.received[..k]);
@@ -119,11 +108,7 @@ impl Sampler {
 impl Trial<'_> {
     /// The first sent position: rs-test reads the block from here.
     fn first_sent(&self) -> usize {
-        if self.code.leading_fill {
-            self.fill.end
-        } else {
-            0
-        }
+        if self.code.leading_fill { self.fill.end } else { 0 }
     }
 
     fn timberwolf(&self) -> Outcome {
@@ -147,10 +132,7 @@ impl Trial<'_> {
         let (corrected, block) = ok.split_once(' ').ok_or("malformed rs-test answer")?;
         let block = unhex(block)?;
         let fill = self.fill.start.saturating_sub(start)..self.fill.end - start;
-        Ok(block[fill]
-            .iter()
-            .all(|&symbol| symbol == 0)
-            .then_some((corrected.parse()?, block)))
+        Ok(block[fill].iter().all(|&symbol| symbol == 0).then_some((corrected.parse()?, block)))
     }
 }
 

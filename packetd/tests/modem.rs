@@ -43,13 +43,8 @@ fn ether_again(bins: &Bins, dir: &Path, at: &Address) -> Ether {
 async fn health(sessions: &str) -> ServingStatus {
     let channel = dial::dial(sessions).await.unwrap();
     let mut client = HealthClient::new(channel);
-    let response = client
-        .check(HealthCheckRequest {
-            service: String::new(),
-        })
-        .await
-        .unwrap()
-        .into_inner();
+    let response =
+        client.check(HealthCheckRequest { service: String::new() }).await.unwrap().into_inner();
     ServingStatus::try_from(response.status).unwrap()
 }
 
@@ -58,11 +53,7 @@ async fn health(sessions: &str) -> ServingStatus {
 async fn health_becomes(sessions: &str, wanted: ServingStatus, within: Duration) -> ServingStatus {
     tried_async(within, async || {
         let status = health(sessions).await;
-        if status == wanted {
-            Ok(status)
-        } else {
-            Err(status)
-        }
+        if status == wanted { Ok(status) } else { Err(status) }
     })
     .await
     .unwrap_or_else(|status| status)
@@ -87,12 +78,7 @@ fn health_says_serving_only_while_the_modem_is_there() {
         );
         drop(first);
         assert_eq!(
-            health_becomes(
-                &a_sessions,
-                ServingStatus::NotServing,
-                Duration::from_secs(10)
-            )
-            .await,
+            health_becomes(&a_sessions, ServingStatus::NotServing, Duration::from_secs(10)).await,
             ServingStatus::NotServing,
             "the modem is gone but A still says it serves:\n{}",
             tail(&dir.join("a.log"))
@@ -179,15 +165,9 @@ fn a_link_comes_down_when_its_modem_comes_back() {
         "the circuit ended without a Close:\nA:\n{}",
         tail(&dir.join("a.log"))
     );
-    assert!(
-        after < Duration::from_secs(45),
-        "the link came down only after {after:?}"
-    );
+    assert!(after < Duration::from_secs(45), "the link came down only after {after:?}");
     let (_, _, stderr) = caller.join().unwrap();
-    assert!(
-        stderr.contains("connected to N7LEM"),
-        "the call was not placed: {stderr}"
-    );
+    assert!(stderr.contains("connected to N7LEM"), "the call was not placed: {stderr}");
     assert!(
         std::fs::read_to_string(dir.join("a.log"))
             .unwrap_or_default()

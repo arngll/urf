@@ -63,10 +63,7 @@ impl Alias {
 }
 
 pub(crate) fn is_alias_shaped(hop: station::Id) -> bool {
-    hop.callsign()
-        .as_bytes()
-        .last()
-        .is_some_and(u8::is_ascii_digit)
+    hop.callsign().as_bytes().last().is_some_and(u8::is_ascii_digit)
 }
 
 #[cfg(test)]

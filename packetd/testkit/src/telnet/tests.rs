@@ -5,9 +5,7 @@ use super::*;
 #[test]
 fn negotiations_are_stripped_and_an_escaped_iac_is_kept() {
     assert_eq!(
-        strip_telnet(&[
-            0xFF, 0xFB, 0x01, b'h', b'i', 0xFF, 0xF1, b'!', 0xFF, 0xFF, b'x'
-        ]),
+        strip_telnet(&[0xFF, 0xFB, 0x01, b'h', b'i', 0xFF, 0xF1, b'!', 0xFF, 0xFF, b'x']),
         b"hi!\xFFx"
     );
     assert_eq!(strip_telnet(&[b'a', 0xFF]), b"a");
@@ -27,26 +25,14 @@ fn what_arrives_with_an_answer_is_the_start_of_the_next() {
         std::thread::sleep(Duration::from_millis(200));
     });
     let mut telnet = Telnet::connect(port, Duration::from_secs(5));
-    assert_eq!(
-        telnet.expect("callsign: ", Duration::from_secs(5)),
-        "callsign: "
-    );
-    assert_eq!(
-        telnet.expect("password: ", Duration::from_secs(5)),
-        "password: "
-    );
+    assert_eq!(telnet.expect("callsign: ", Duration::from_secs(5)), "callsign: ");
+    assert_eq!(telnet.expect("password: ", Duration::from_secs(5)), "password: ");
     assert_eq!(
         telnet.expect("*** call from", Duration::from_secs(5)),
         "KZ2X, waiting.\r\n*** call from"
     );
-    assert_eq!(
-        telnet.expect("hello", Duration::from_secs(5)),
-        " W1AW\r\nhello"
-    );
-    assert_eq!(
-        telnet.seen(),
-        "callsign: password: KZ2X, waiting.\r\n*** call from W1AW\r\nhello"
-    );
+    assert_eq!(telnet.expect("hello", Duration::from_secs(5)), " W1AW\r\nhello");
+    assert_eq!(telnet.seen(), "callsign: password: KZ2X, waiting.\r\n*** call from W1AW\r\nhello");
     server.join().unwrap();
 }
 

@@ -54,10 +54,7 @@ fn callee(calls: &Calls) -> (session::Reader, session::Writer) {
 
 /// The two ends of a call from NJ7P to NJ7P-1, each told it is
 /// connected: the caller's, then the callee's.
-type Ends = (
-    (session::Reader, session::Writer),
-    (session::Reader, session::Writer),
-);
+type Ends = ((session::Reader, session::Writer), (session::Reader, session::Writer));
 
 fn connected() -> Ends {
     let (switch, calls) = answering_at_nj7p_1();
@@ -72,26 +69,16 @@ fn connected() -> Ends {
 fn what_each_end_writes_reaches_the_other() {
     let ((mut caller, to_callee), (mut callee, to_caller)) = connected();
 
-    to_callee
-        .send(Pid::NoLayer3, Bytes::from_static(b"hello"))
-        .unwrap();
+    to_callee.send(Pid::NoLayer3, Bytes::from_static(b"hello")).unwrap();
     assert_eq!(
         told(&mut callee),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data: Bytes::from_static(b"hello")
-        })
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"hello") })
     );
 
-    to_caller
-        .send(Pid::NoLayer3, Bytes::from_static(b"hello yourself"))
-        .unwrap();
+    to_caller.send(Pid::NoLayer3, Bytes::from_static(b"hello yourself")).unwrap();
     assert_eq!(
         told(&mut caller),
-        Some(Received::Data {
-            pid: Pid::NoLayer3,
-            data: Bytes::from_static(b"hello yourself")
-        })
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"hello yourself") })
     );
 }
 
@@ -116,9 +103,7 @@ fn an_end_that_stops_reading_ends_the_call_when_written_to() {
     let ((mut caller, to_callee), (callee, _to_caller)) = connected();
 
     drop(callee);
-    to_callee
-        .send(Pid::NoLayer3, Bytes::from_static(b"hello"))
-        .unwrap();
+    to_callee.send(Pid::NoLayer3, Bytes::from_static(b"hello")).unwrap();
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
 }
 

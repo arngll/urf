@@ -59,9 +59,7 @@ impl HeaderInfo {
 }
 
 fn field(bytes: &[u8], bit: u8) -> u8 {
-    bytes
-        .iter()
-        .fold(0, |value, byte| (value << 1) | ((byte >> bit) & 1))
+    bytes.iter().fold(0, |value, byte| (value << 1) | ((byte >> bit) & 1))
 }
 
 fn set_field(bytes: &mut [u8], bit: u8, value: usize) {
@@ -82,11 +80,7 @@ fn control(pid: u8, ui: bool, code: u8) -> Result<(u8, bool, Option<u8>), Il2pEr
     let pf = (code & 0x40) >> 2;
     let command = code & 4 != 0;
     if pid == 0 && !ui {
-        return Ok((
-            1 | ((code & 3) << 2) | ((code & 0x38) << 2) | pf,
-            command,
-            None,
-        ));
+        return Ok((1 | ((code & 3) << 2) | ((code & 0x38) << 2) | pf, command, None));
     }
     if pid == 1 && !ui && code & 3 == 0 {
         let opcode = (code >> 3) & 7;
@@ -102,20 +96,13 @@ fn control(pid: u8, ui: bool, code: u8) -> Result<(u8, bool, Option<u8>), Il2pEr
         }
         Ok((0x03 | pf, command, Some(protocol)))
     } else {
-        Ok((
-            ((code & 0x38) << 2) | ((code & 7) << 1) | pf,
-            true,
-            Some(protocol),
-        ))
+        Ok((((code & 0x38) << 2) | ((code & 7) << 1) | pf, true, Some(protocol)))
     }
 }
 
 fn translated(header: &[u8; HEADER_DATA_BYTES]) -> Result<Translated, Il2pError> {
-    let (control, command, pid) = control(
-        field(&header[1..5], 6),
-        header[0] & 0x40 != 0,
-        field(&header[5..12], 6),
-    )?;
+    let (control, command, pid) =
+        control(field(&header[1..5], 6), header[0] & 0x40 != 0, field(&header[5..12], 6))?;
     let mut destination = address(&header[..6], header[12] >> 4);
     let mut source = address(&header[6..12], header[12] & 15);
     destination[6] |= u8::from(command) << 7;
@@ -123,11 +110,7 @@ fn translated(header: &[u8; HEADER_DATA_BYTES]) -> Result<Translated, Il2pError>
     let mut addresses = [0; 14];
     addresses[..7].copy_from_slice(&destination);
     addresses[7..].copy_from_slice(&source);
-    Ok(Translated {
-        addresses,
-        control,
-        pid,
-    })
+    Ok(Translated { addresses, control, pid })
 }
 
 /// Type 0 headers hold only the byte count, which must be nonzero.  il2p-test
@@ -142,9 +125,8 @@ pub(super) fn parse(
     header: &[u8; HEADER_DATA_BYTES],
     crc: TrailingCrc,
 ) -> Result<HeaderInfo, Il2pError> {
-    let payload_byte_count = header[2..12]
-        .iter()
-        .fold(0usize, |count, byte| (count << 1) | usize::from(byte >> 7));
+    let payload_byte_count =
+        header[2..12].iter().fold(0usize, |count, byte| (count << 1) | usize::from(byte >> 7));
     let translated = if header[1] & 0x80 != 0 {
         Some(translated(header)?)
     } else if transparent(header, payload_byte_count, crc) {
@@ -152,10 +134,7 @@ pub(super) fn parse(
     } else {
         return Err(Il2pError::InvalidHeader);
     };
-    Ok(HeaderInfo {
-        payload_byte_count,
-        translated,
-    })
+    Ok(HeaderInfo { payload_byte_count, translated })
 }
 
 /// The Type 1 fields that encode an AX.25 control byte and PID.
@@ -169,9 +148,7 @@ struct Control {
 
 fn pid_code(pid: Option<u8>) -> Option<u8> {
     let pid = pid?;
-    SENT_PIDS
-        .into_iter()
-        .find(|&code| PIDS[usize::from(code)] == Some(pid))
+    SENT_PIDS.into_iter().find(|&code| PIDS[usize::from(code)] == Some(pid))
 }
 
 fn translate_control(control: u8, command: bool, pid: Option<u8>) -> Option<Control> {
@@ -181,40 +158,18 @@ fn translate_control(control: u8, command: bool, pid: Option<u8>) -> Option<Cont
     if control & 1 == 0 {
         let pid = pid_code(pid).filter(|_| command)?;
         let code = pf | nr | ((control >> 1) & 7);
-        return Some(Control {
-            ui: false,
-            pid,
-            code,
-            length: 16,
-        });
+        return Some(Control { ui: false, pid, code, length: 16 });
     }
     if control & 3 == 1 {
         let code = pf | nr | c | ((control >> 2) & 3);
-        return Some(Control {
-            ui: false,
-            pid: 0,
-            code,
-            length: 15,
-        });
+        return Some(Control { ui: false, pid: 0, code, length: 15 });
     }
-    let opcode = OPCODES
-        .iter()
-        .position(|&opcode| opcode == control & 0xef)? as u8;
+    let opcode = OPCODES.iter().position(|&opcode| opcode == control & 0xef)? as u8;
     let code = pf | (opcode << 3) | c;
     if opcode == UI_OPCODE {
-        Some(Control {
-            ui: true,
-            pid: pid_code(pid)?,
-            code,
-            length: 16,
-        })
+        Some(Control { ui: true, pid: pid_code(pid)?, code, length: 16 })
     } else {
-        Some(Control {
-            ui: false,
-            pid: 1,
-            code,
-            length: 15,
-        })
+        Some(Control { ui: false, pid: 1, code, length: 15 })
     }
 }
 
@@ -222,10 +177,8 @@ fn translate_control(control: u8, command: bool, pid: Option<u8>) -> Option<Cont
 /// uppercase letters and digits, then padding spaces.
 fn callsign(shifted: &[u8]) -> Option<[u8; 6]> {
     let characters = shifted.iter().map(|byte| byte >> 1);
-    let length = characters
-        .clone()
-        .take_while(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
-        .count();
+    let length =
+        characters.clone().take_while(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit()).count();
     let padded = characters.skip(length).all(|ch| ch == b' ');
     (length > 0 && padded).then(|| std::array::from_fn(|index| (shifted[index] >> 1) - 0x20))
 }
@@ -266,9 +219,7 @@ fn translate(packet: &[u8]) -> Option<([u8; HEADER_DATA_BYTES], usize)> {
 /// translation unchanged, and Type 0 otherwise.
 pub(crate) fn encode(packet: &[u8]) -> ([u8; HEADER_DATA_BYTES], &[u8]) {
     let (mut header, payload) = translate(packet)
-        .map_or(([0; HEADER_DATA_BYTES], packet), |(header, length)| {
-            (header, &packet[length..])
-        });
+        .map_or(([0; HEADER_DATA_BYTES], packet), |(header, length)| (header, &packet[length..]));
     set_field(&mut header[2..12], 7, payload.len());
     (header, payload)
 }
@@ -282,36 +233,21 @@ mod tests {
 
     #[test]
     fn a_ui_opcode_in_a_numbered_frames_control_is_no_header() {
-        assert!(matches!(
-            control(1, false, UI_OPCODE << 3),
-            Err(Il2pError::InvalidHeader)
-        ));
+        assert!(matches!(control(1, false, UI_OPCODE << 3), Err(Il2pError::InvalidHeader)));
     }
 
     #[test]
     fn a_control_code_is_the_ax25_control_byte_it_stands_for() {
         assert_eq!(control(0, false, 0x45).ok(), Some((0x15, true, None)));
         assert_eq!(control(1, false, 0x08).ok(), Some((0x43, false, None)));
-        assert_eq!(
-            control(15, true, 0x68).ok(),
-            Some((0x13, false, Some(0xf0)))
-        );
-        assert_eq!(
-            control(15, false, 0x5d).ok(),
-            Some((0x7a, true, Some(0xf0)))
-        );
+        assert_eq!(control(15, true, 0x68).ok(), Some((0x13, false, Some(0xf0))));
+        assert_eq!(control(15, false, 0x5d).ok(), Some((0x7a, true, Some(0xf0))));
     }
 
     #[test]
     fn a_ui_frame_with_no_pid_or_another_opcode_is_no_header() {
-        assert!(matches!(
-            control(0, true, 0x28),
-            Err(Il2pError::InvalidHeader)
-        ));
-        assert!(matches!(
-            control(15, true, 0x00),
-            Err(Il2pError::InvalidHeader)
-        ));
+        assert!(matches!(control(0, true, 0x28), Err(Il2pError::InvalidHeader)));
+        assert!(matches!(control(15, true, 0x00), Err(Il2pError::InvalidHeader)));
     }
 
     const UI_PACKET: [u8; 16] = [
@@ -358,9 +294,7 @@ mod tests {
         let (header, payload) = encode(&packet);
         assert_eq!(
             header,
-            [
-                0x63, 0xf1, 0x40, 0x40, 0x40, 0x00, 0x6b, 0x2b, 0x54, 0x28, 0xa5, 0x2a, 0x0f
-            ]
+            [0x63, 0xf1, 0x40, 0x40, 0x40, 0x00, 0x6b, 0x2b, 0x54, 0x28, 0xa5, 0x2a, 0x0f]
         );
         assert_eq!(payload, b"hi");
         for crc in CRCS {
@@ -375,9 +309,7 @@ mod tests {
         let (header, payload) = encode(&[0x01]);
         assert_eq!(
             header,
-            [
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00
-            ]
+            [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00]
         );
         assert_eq!(payload, [0x01]);
         for crc in CRCS {
@@ -389,13 +321,8 @@ mod tests {
 
     #[test]
     fn a_type_0_header_with_a_reserved_bit_set_parses_only_with_a_trailing_crc() {
-        let header = [
-            0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00,
-        ];
-        assert!(matches!(
-            parse(&header, TrailingCrc::Absent),
-            Err(Il2pError::InvalidHeader)
-        ));
+        let header = [0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00];
+        assert!(matches!(parse(&header, TrailingCrc::Absent), Err(Il2pError::InvalidHeader)));
         let info = parse(&header, TrailingCrc::Present).unwrap();
         assert_eq!(info.payload_byte_count, 1);
         assert_eq!(info.prefix(), Vec::<u8>::new());
@@ -415,11 +342,7 @@ mod tests {
     fn two_address_packet() -> impl Strategy<Value = Vec<u8>> {
         (
             (callsign(), 0..16u8, callsign(), 0..16u8, any::<bool>()),
-            (
-                any::<u8>(),
-                pid(),
-                prop::collection::vec(any::<u8>(), 0..=64),
-            ),
+            (any::<u8>(), pid(), prop::collection::vec(any::<u8>(), 0..=64)),
         )
             .prop_map(
                 |(
@@ -439,10 +362,7 @@ mod tests {
     }
 
     fn packet() -> impl Strategy<Value = Vec<u8>> {
-        prop_oneof![
-            two_address_packet(),
-            prop::collection::vec(any::<u8>(), 1..=64),
-        ]
+        prop_oneof![two_address_packet(), prop::collection::vec(any::<u8>(), 1..=64),]
     }
 
     proptest! {

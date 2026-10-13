@@ -14,10 +14,8 @@ fn signal(mode: Mode, rate: f32, quadrant: usize, corrupt: bool) -> Vec<f32> {
         .chain(encoded)
         .chain(std::iter::repeat_n(0x7e, 32))
         .collect();
-    let bits: Vec<bool> = bytes
-        .iter()
-        .flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0))
-        .collect();
+    let bits: Vec<bool> =
+        bytes.iter().flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0)).collect();
     let mut tx = Tx::new(rate, 48000.0, 0.25, 65, twmodem::psk::coding::Code::None).mode(mode);
     tx.modulate(&bits)
         .iter()
@@ -104,10 +102,7 @@ fn three_quarter_turn() {
 fn invalid_fcs_is_rejected_in_every_quadrant() {
     for quadrant in 0..4 {
         for mode in [Mode::Qpsk, Mode::Oqpsk] {
-            assert_eq!(
-                receive(mode, 16000.0, 1024, quadrant, true),
-                Vec::<Vec<u8>>::new()
-            );
+            assert_eq!(receive(mode, 16000.0, 1024, quadrant, true), Vec::<Vec<u8>>::new());
         }
     }
 }

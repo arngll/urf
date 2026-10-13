@@ -18,11 +18,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let framings = framings(trailing_crc(*selector));
-    let mut receiver = Afsk::new(
-        &afsk_diversity_specs(SAMPLE_RATE),
-        SAMPLE_RATE,
-        &framings[..3],
-    );
+    let mut receiver = Afsk::new(&afsk_diversity_specs(SAMPLE_RATE), SAMPLE_RATE, &framings[..3]);
     let samples = samples(rest);
     let (first, second) = samples.split_at(samples.len() / 2);
     let _ = receiver.process(first);

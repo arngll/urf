@@ -227,10 +227,7 @@ fn frame_in(datagram: &[u8]) -> Option<&[u8]> {
 }
 
 #[derive(Parser)]
-#[command(
-    name = "axudp",
-    about = "A frame transport over UDP or TCP, shaped like a modem"
-)]
+#[command(name = "axudp", about = "A frame transport over UDP or TCP, shaped like a modem")]
 struct Args {
     /// Address to serve the modem interface on.
     #[arg(long, default_value = "127.0.0.1:50051")]
@@ -385,10 +382,7 @@ impl Axudp {
         channels: &[(String, Reach)],
         mtu: usize,
     ) -> std::io::Result<Arc<Self>> {
-        let socket = match channels
-            .iter()
-            .any(|(_, reach)| matches!(reach, Reach::Udp(_)))
-        {
+        let socket = match channels.iter().any(|(_, reach)| matches!(reach, Reach::Udp(_))) {
             true => Some(Arc::new(UdpSocket::bind(bind).await?)),
             false => None,
         };
@@ -408,20 +402,12 @@ impl Axudp {
                         Arc::clone(&connected),
                         received.clone(),
                     ));
-                    Peer::Tcp {
-                        outbox,
-                        connected,
-                        framing,
-                    }
+                    Peer::Tcp { outbox, connected, framing }
                 }
             };
             built.insert(name.clone(), Channel { peer, received });
         }
-        let this = Arc::new(Self {
-            socket,
-            channels: built,
-            mtu,
-        });
+        let this = Arc::new(Self { socket, channels: built, mtu });
         if let Some(socket) = &this.socket {
             tokio::spawn(Arc::clone(&this).receive(Arc::clone(socket)));
         }
@@ -559,9 +545,7 @@ impl Modem for Axudp {
                     Err(e) => Ok(refused(e.to_string())),
                 }
             }
-            Peer::Tcp {
-                outbox, connected, ..
-            } => {
+            Peer::Tcp { outbox, connected, .. } => {
                 if !connected.load(Ordering::SeqCst) {
                     return Ok(refused("the TCP peer is not connected".into()));
                 }

@@ -69,14 +69,8 @@ fn pieces_go_out_numbered_from_vs_until_the_window_is_full() {
     assert_eq!(window.send("a"), Ok(seq8(0)));
     assert_eq!(window.send("b"), Ok(seq8(1)));
     assert_eq!(window.send("c"), Err("c"));
-    assert_eq!(
-        (window.va(), window.vs(), window.outstanding()),
-        (seq8(0), seq8(2), 2)
-    );
-    assert_eq!(
-        window.held().collect::<Vec<_>>(),
-        vec![(seq8(0), &"a"), (seq8(1), &"b")]
-    );
+    assert_eq!((window.va(), window.vs(), window.outstanding()), (seq8(0), seq8(2), 2));
+    assert_eq!(window.held().collect::<Vec<_>>(), vec![(seq8(0), &"a"), (seq8(1), &"b")]);
     assert_eq!(window.oldest(), Some((seq8(0), &"a")));
 }
 
@@ -86,23 +80,11 @@ fn an_acknowledgment_drops_what_it_names_and_the_rest_stay() {
     for piece in ["a", "b", "c"] {
         window.send(piece).unwrap();
     }
-    assert_eq!(
-        window.acknowledge(seq8(0)),
-        Ok(0),
-        "V(A) itself acknowledges nothing"
-    );
+    assert_eq!(window.acknowledge(seq8(0)), Ok(0), "V(A) itself acknowledges nothing");
     assert_eq!(window.acknowledge(seq8(2)), Ok(2));
     assert_eq!(window.held().collect::<Vec<_>>(), vec![(seq8(2), &"c")]);
-    assert_eq!(
-        window.acknowledge(seq8(4)),
-        Err(Unacknowledgeable),
-        "past V(S)"
-    );
-    assert_eq!(
-        window.acknowledge(seq8(1)),
-        Err(Unacknowledgeable),
-        "behind V(A)"
-    );
+    assert_eq!(window.acknowledge(seq8(4)), Err(Unacknowledgeable), "past V(S)");
+    assert_eq!(window.acknowledge(seq8(1)), Err(Unacknowledgeable), "behind V(A)");
     assert_eq!((window.va(), window.vs()), (seq8(2), seq8(3)));
     assert_eq!(window.acknowledge(seq8(3)), Ok(1));
     assert!(window.is_empty());
@@ -116,10 +98,7 @@ fn withdrawing_takes_everything_back_to_go_again_from_va() {
     }
     window.acknowledge(seq8(1)).unwrap();
     assert_eq!(window.withdraw(), VecDeque::from(["b", "c"]));
-    assert_eq!(
-        (window.va(), window.vs(), window.outstanding()),
-        (seq8(1), seq8(1), 0)
-    );
+    assert_eq!((window.va(), window.vs(), window.outstanding()), (seq8(1), seq8(1), 0));
     window.restart();
     assert_eq!((window.va(), window.vs()), (seq8(0), seq8(0)));
 }

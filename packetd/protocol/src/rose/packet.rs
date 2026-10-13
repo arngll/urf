@@ -111,11 +111,7 @@ impl TryFrom<u16> for Lci {
     type Error = LciTooLarge;
 
     fn try_from(value: u16) -> Result<Self, Self::Error> {
-        if value <= 0x0FFF {
-            Ok(Self(value))
-        } else {
-            Err(LciTooLarge(value))
-        }
+        if value <= 0x0FFF { Ok(Self(value)) } else { Err(LciTooLarge(value)) }
     }
 }
 
@@ -355,11 +351,7 @@ impl<'a> ParserError<Input<'a>> for Error {
 /// a sender leave off the end.
 fn byte_or<'a>(default: u8) -> impl Parser<Input<'a>, u8, Error> {
     move |input: &mut Input<'a>| {
-        if input.is_empty() {
-            Ok(default)
-        } else {
-            binary::u8.parse_next(input)
-        }
+        if input.is_empty() { Ok(default) } else { binary::u8.parse_next(input) }
     }
 }
 
@@ -372,14 +364,10 @@ fn cause_and_diagnostic(input: &mut Input<'_>) -> Result<(Cause, u8), Error> {
 /// ten digits, the called and the calling address, and the
 /// facilities.  One that ends inside the addresses is truncated.
 fn call_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
-    let (lengths, dest, src, facilities) = (
-        binary::u8,
-        wire::array::<ADDR_LEN, _>,
-        wire::array::<ADDR_LEN, _>,
-        token::rest,
-    )
-        .parse_next(input)
-        .map_err(|_: Error| Error::CallRequestTruncated)?;
+    let (lengths, dest, src, facilities) =
+        (binary::u8, wire::array::<ADDR_LEN, _>, wire::array::<ADDR_LEN, _>, token::rest)
+            .parse_next(input)
+            .map_err(|_: Error| Error::CallRequestTruncated)?;
     if lengths != ADDR_LENGTHS {
         return Err(Error::AddressLengths(lengths));
     }
@@ -406,10 +394,7 @@ fn clear_request(input: &mut Input<'_>) -> Result<PacketBody, Error> {
 /// The type byte of a supervisory packet of `kind` acknowledging up
 /// to `nr`.
 fn supervisory(kind: u8, nr: Seq<Mod8>) -> u8 {
-    SupervisoryByte::new()
-        .with_kind(kind)
-        .with_nr(nr.value())
-        .into_bits()
+    SupervisoryByte::new().with_kind(kind).with_nr(nr.value()).into_bits()
 }
 
 impl Packet {
@@ -449,9 +434,9 @@ impl Packet {
                 .map(|(cause, diagnostic)| PacketBody::RestartRequest { cause, diagnostic })
                 .parse_next(input)?,
             RESTART_CONFIRMATION => PacketBody::RestartConfirmation,
-            DIAGNOSTIC => byte_or(0)
-                .map(|code| PacketBody::Diagnostic { code })
-                .parse_next(input)?,
+            DIAGNOSTIC => {
+                byte_or(0).map(|code| PacketBody::Diagnostic { code }).parse_next(input)?
+            }
             // A data packet: bit 0 clear, the sequence numbers in the
             // rest of the byte.
             b if DataByte::from_bits(b).data_marker() == 0 => {
@@ -479,18 +464,11 @@ impl Packet {
     /// Encode this packet to bytes.
     pub fn encode(&self) -> Vec<u8> {
         let q = matches!(self.body, PacketBody::Data { q: true, .. });
-        let byte0 = Byte0::new()
-            .with_lci_hi(self.lci.hi_nibble())
-            .with_modulo(MODULO_8)
-            .with_q(q);
+        let byte0 = Byte0::new().with_lci_hi(self.lci.hi_nibble()).with_modulo(MODULO_8).with_q(q);
         let mut out = vec![byte0.into_bits(), (self.lci.value() & 0xFF) as u8];
 
         match &self.body {
-            PacketBody::CallRequest {
-                dest,
-                src,
-                facilities,
-            } => {
+            PacketBody::CallRequest { dest, src, facilities } => {
                 out.extend_from_slice(&[CALL_REQUEST, ADDR_LENGTHS]);
                 out.extend_from_slice(dest.as_bytes());
                 out.extend_from_slice(src.as_bytes());
@@ -498,11 +476,7 @@ impl Packet {
             }
             // No addresses and no facilities, as Linux writes it.
             PacketBody::CallAccepted => out.extend_from_slice(&[CALL_ACCEPTED, 0x00, 0x00]),
-            PacketBody::ClearRequest {
-                cause,
-                diagnostic,
-                facilities,
-            } => {
+            PacketBody::ClearRequest { cause, diagnostic, facilities } => {
                 out.extend_from_slice(&[CLEAR_REQUEST, cause.to_byte(), *diagnostic]);
                 if !facilities.is_empty() {
                     out.push(0x00);
@@ -519,9 +493,7 @@ impl Packet {
             }
             PacketBody::RestartConfirmation => out.push(RESTART_CONFIRMATION),
             PacketBody::Diagnostic { code } => out.extend_from_slice(&[DIAGNOSTIC, *code]),
-            PacketBody::Data {
-                ns, nr, more, data, ..
-            } => {
+            PacketBody::Data { ns, nr, more, data, .. } => {
                 out.push(
                     DataByte::new()
                         .with_ns(ns.value())

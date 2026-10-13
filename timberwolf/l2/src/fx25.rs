@@ -139,8 +139,7 @@ const MAX_TAG_HAMMING_DISTANCE: u32 = 5;
 
 /// Look up a tag by its 64-bit value, tolerating bit errors.
 pub fn match_tag(value: u64) -> Option<&'static TagDef> {
-    TAGS.iter()
-        .find(|t| (t.value ^ value).count_ones() <= MAX_TAG_HAMMING_DISTANCE)
+    TAGS.iter().find(|t| (t.value ^ value).count_ones() <= MAX_TAG_HAMMING_DISTANCE)
 }
 
 /// A decoded FX.25 frame.
@@ -186,10 +185,7 @@ struct CollectState {
 
 impl Fx25Decoder {
     pub fn new() -> Self {
-        Self {
-            shift_reg: 0,
-            collecting: None,
-        }
+        Self { shift_reg: 0, collecting: None }
     }
 
     pub fn push_bit(&mut self, bit: bool) -> Result<Option<Fx25Frame>, Fx25Error> {
@@ -247,9 +243,8 @@ impl Fx25Decoder {
 
         // RS decode with our custom fcr=1 codec.
         let rs = crate::rs::RsCodec::fx25(nroots);
-        let corrections = rs
-            .decode(&mut codeword, tag.k_radio..k_full)
-            .map_err(|_| Fx25Error::RsDecodeFailed)?;
+        let corrections =
+            rs.decode(&mut codeword, tag.k_radio..k_full).map_err(|_| Fx25Error::RsDecodeFailed)?;
 
         let mut hdlc = crate::hdlc::HdlcDecoder::new();
         let mut payload = [0; 4096];
@@ -257,10 +252,7 @@ impl Fx25Decoder {
             for bit in 0..8 {
                 match hdlc.push_bit(byte & (1 << bit) != 0, &mut payload) {
                     Ok(Some(data)) => {
-                        return Ok(Some(Fx25Frame {
-                            data,
-                            rs_corrections: corrections,
-                        }));
+                        return Ok(Some(Fx25Frame { data, rs_corrections: corrections }));
                     }
                     Ok(None) => {}
                     Err(_) => return Err(Fx25Error::NoFrameFound),
@@ -351,16 +343,10 @@ mod tests {
         ];
         let wire = crate::fx25_encode::fx25_encode(&hdlc).unwrap();
         let tag = match_tag(u64::from_le_bytes(wire[..8].try_into().unwrap())).unwrap();
-        let frame = Fx25Decoder::new()
-            .decode_block(tag, &wire[8..])
-            .unwrap()
-            .unwrap();
+        let frame = Fx25Decoder::new().decode_block(tag, &wire[8..]).unwrap().unwrap();
         assert_eq!(
             (&frame.data[..], frame.rs_corrections),
-            (
-                &b"\x86\xa2\x40\x40\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x03\xf0Hello"[..],
-                0
-            )
+            (&b"\x86\xa2\x40\x40\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x03\xf0Hello"[..], 0)
         );
     }
 }

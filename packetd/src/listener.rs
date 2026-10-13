@@ -152,13 +152,7 @@ impl Incoming {
             },
             // The remote is the node that asked, and what it dialled
             // is ours.
-            Self::Circuit {
-                node,
-                user,
-                dialled,
-                session,
-                ..
-            } => Taken {
+            Self::Circuit { node, user, dialled, session, .. } => Taken {
                 protocol,
                 remote: Address::Station(node),
                 local: Address::Station(dialled),
@@ -168,13 +162,7 @@ impl Incoming {
             // A ROSE call: the calling node is the remote, what it
             // dialled is ours, and the operator is from the
             // facilities.
-            Self::Rose {
-                called,
-                calling,
-                user,
-                session,
-                ..
-            } => Taken {
+            Self::Rose { called, calling, user, session, .. } => Taken {
                 protocol,
                 remote: Address::X121(calling),
                 local: Address::X121(called),
@@ -268,11 +256,7 @@ impl Ports {
     /// `Only` the ports named, or `Every` when none are.
     pub(crate) fn named(ports: impl IntoIterator<Item = port::Id>) -> Self {
         let set: BTreeSet<port::Id> = ports.into_iter().collect();
-        if set.is_empty() {
-            Self::Every
-        } else {
-            Self::Only(set)
-        }
+        if set.is_empty() { Self::Every } else { Self::Only(set) }
     }
 
     fn answer_on(&self, port: port::Id) -> bool {
@@ -342,29 +326,14 @@ impl Listeners {
     ) -> (Id, Calls) {
         let id = Id(self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let (waiting, calls) = async_channel::bounded(backlog.get());
-        let mut table = self
-            .registered
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.insert(
-            id,
-            Registered {
-                kind,
-                address,
-                ports,
-                backlog,
-                waiting,
-            },
-        );
+        let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.insert(id, Registered { kind, address, ports, backlog, waiting });
         (id, Calls(calls))
     }
 
     /// What a listener answers, for `Status`; `None` once it is gone.
     pub(crate) fn describe(&self, id: Id) -> Option<Description> {
-        let table = self
-            .registered
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.get(&id).map(|l| Description {
             kind: l.kind,
             address: l.address,
@@ -376,10 +345,7 @@ impl Listeners {
     /// Drop a listener.  Calls already taken are unaffected; calls
     /// still waiting are refused when their queue is dropped.
     pub(crate) fn remove(&self, id: Id) -> bool {
-        let mut table = self
-            .registered
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.remove(&id).is_some()
     }
 
@@ -389,13 +355,8 @@ impl Listeners {
     /// Asked before a link is built, so that a call nobody serves is
     /// refused while refusing still costs nothing.
     pub(crate) fn answers(&self, dialled: station::Id, port: port::Id) -> bool {
-        let table = self
-            .registered
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        table
-            .values()
-            .any(|l| l.matches(Kind::Ax25, Address::Station(dialled), Some(port)))
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.values().any(|l| l.matches(Kind::Ax25, Address::Station(dialled), Some(port)))
     }
 
     /// Whether any listener, of any kind, holds `dialled` as an
@@ -411,10 +372,7 @@ impl Listeners {
     /// address ours: it says what the station serves, not what it is
     /// called.  Only a listener naming the address counts.
     pub(crate) fn answers_at(&self, dialled: Address) -> bool {
-        let table = self
-            .registered
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.values().any(|l| l.address == dialled)
     }
 
@@ -430,10 +388,7 @@ impl Listeners {
     /// backlog, so the caller can refuse it rather than leave the peer
     /// connected to nothing.
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), Incoming> {
-        let table = self
-            .registered
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (first, then) = call.kinds();
         let answering_of = |kind: Kind| {
             let mut answering: Vec<&Registered> = table

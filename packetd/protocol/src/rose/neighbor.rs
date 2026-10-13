@@ -57,11 +57,7 @@ impl TryFrom<u16> for MaxCalls {
     type Error = BadMaxCalls;
 
     fn try_from(n: u16) -> Result<Self, Self::Error> {
-        if (1..=Self::MAX.0).contains(&n) {
-            Ok(Self(n))
-        } else {
-            Err(BadMaxCalls(n))
-        }
+        if (1..=Self::MAX.0).contains(&n) { Ok(Self(n)) } else { Err(BadMaxCalls(n)) }
     }
 }
 
@@ -93,10 +89,7 @@ pub struct Neighbor {
 impl Neighbor {
     /// A link that holds up to `max_calls` calls.
     pub fn new(max_calls: MaxCalls) -> Self {
-        Self {
-            max_calls,
-            ..Self::default()
-        }
+        Self { max_calls, ..Self::default() }
     }
 
     /// How many packets wait for the link to be restarted.
@@ -144,10 +137,7 @@ impl Neighbor {
                 self.restarted = true;
                 self.dce = *cause == Cause::DteOriginated;
                 self.stop_t0(&mut out);
-                out.transmit.push(Packet {
-                    lci: Lci::ZERO,
-                    body: PacketBody::RestartConfirmation,
-                });
+                out.transmit.push(Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation });
             }
             PacketBody::RestartConfirmation => {
                 self.restarted = true;
@@ -173,17 +163,12 @@ impl Neighbor {
     /// A free channel for a new call, given which are in use: from
     /// the bottom as the DCE, from the top as the DTE.
     pub fn new_lci(&self, in_use: impl Fn(Lci) -> bool) -> Option<Lci> {
-        self.candidates()
-            .find_map(|n| Lci::try_from(n).ok().filter(|lci| !in_use(*lci)))
+        self.candidates().find_map(|n| Lci::try_from(n).ok().filter(|lci| !in_use(*lci)))
     }
 
     fn candidates(&self) -> Box<dyn Iterator<Item = u16>> {
         let range = 1..=self.max_calls.get();
-        if self.dce {
-            Box::new(range)
-        } else {
-            Box::new(range.rev())
-        }
+        if self.dce { Box::new(range) } else { Box::new(range.rev()) }
     }
 
     /// Ask for a restart, unless the link is restarted or a request
@@ -197,10 +182,7 @@ impl Neighbor {
     fn ask(&mut self, out: &mut Effects) {
         out.transmit.push(Packet {
             lci: Lci::ZERO,
-            body: PacketBody::RestartRequest {
-                cause: Cause::DteOriginated,
-                diagnostic: 0,
-            },
+            body: PacketBody::RestartRequest { cause: Cause::DteOriginated, diagnostic: 0 },
         });
         self.t0_running = true;
         out.t0 = Some(TimerChange::Start(T0));

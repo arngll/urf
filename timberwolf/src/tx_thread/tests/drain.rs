@@ -78,26 +78,17 @@ fn complete_psk_pulse_includes_filter_and_stagger_tail() {
             fec: config::FecType::None,
             baseband: config::BasebandMode::Direct,
         };
-        let modulation = if oqpsk {
-            ModulationConfig::Oqpsk(psk)
-        } else {
-            ModulationConfig::Qpsk(psk)
-        };
+        let modulation =
+            if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };
         let kind = modulation.modulation_type();
-        let mut encoder = build_encoders(&[modulation], 48000.0)
-            .remove(&kind)
-            .unwrap();
+        let mut encoder = build_encoders(&[modulation], 48000.0).remove(&kind).unwrap();
         let actual = encoder.burst(&[false, false], config::Framing::Hdlc);
         let length = if oqpsk { 69 } else { 67 };
         let at = |index: Option<usize>| index.and_then(|n| pulse.get(n)).copied().unwrap_or(0.0);
         let expected: Vec<f32> = (0..length)
             .flat_map(|n: usize| {
                 let i = at(Some(n));
-                let q = if oqpsk {
-                    (at(n.checked_sub(1)) + at(n.checked_sub(2))) / 2.0
-                } else {
-                    i
-                };
+                let q = if oqpsk { (at(n.checked_sub(1)) + at(n.checked_sub(2))) / 2.0 } else { i };
                 [i, q]
             })
             .collect();
@@ -108,9 +99,6 @@ fn complete_psk_pulse_includes_filter_and_stagger_tail() {
                 "oqpsk={oqpsk}, sample={n}: {actual} != {expected}"
             );
         }
-        assert_eq!(
-            encoder.burst(&[false, false], config::Framing::Hdlc),
-            actual
-        );
+        assert_eq!(encoder.burst(&[false, false], config::Framing::Hdlc), actual);
     }
 }

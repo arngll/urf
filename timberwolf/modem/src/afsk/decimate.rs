@@ -21,10 +21,7 @@ impl Decimation {
     pub fn for_rate(sample_rate: f32) -> Self {
         let factor =
             NonZeroUsize::new((sample_rate / MINIMUM_RATE) as usize).unwrap_or(NonZeroUsize::MIN);
-        Self {
-            factor,
-            rate: sample_rate / factor.get() as f32,
-        }
+        Self { factor, rate: sample_rate / factor.get() as f32 }
     }
 
     pub fn factor(&self) -> NonZeroUsize {

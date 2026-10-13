@@ -9,10 +9,7 @@ fn addr(s: &str) -> HamAddr {
 }
 
 fn ack(acs: u16, from: &str) -> Ack {
-    Ack {
-        acs,
-        from: addr(from),
-    }
+    Ack { acs, from: addr(from) }
 }
 
 #[test]
@@ -20,17 +17,11 @@ fn an_ack_heard_reaches_whoever_awaited_it_on_that_port() {
     let awaited = Awaited::default();
     let mut one = awaited.expect(port::Id::num(1), ack(0xBEEF, "N7LEM"));
     let mut other_port = awaited.expect(port::Id::num(2), ack(0xBEEF, "N7LEM"));
-    assert!(
-        !awaited.heard(port::Id::num(1), ack(0xCAFE, "N7LEM")),
-        "nobody waits for that"
-    );
+    assert!(!awaited.heard(port::Id::num(1), ack(0xCAFE, "N7LEM")), "nobody waits for that");
     assert!(awaited.heard(port::Id::num(1), ack(0xBEEF, "N7LEM")));
     assert_eq!(one.try_recv(), Ok(()));
     assert!(other_port.try_recv().is_err(), "port 2 heard nothing");
-    assert!(
-        !awaited.heard(port::Id::num(1), ack(0xBEEF, "N7LEM")),
-        "told once"
-    );
+    assert!(!awaited.heard(port::Id::num(1), ack(0xBEEF, "N7LEM")), "told once");
 }
 
 #[test]

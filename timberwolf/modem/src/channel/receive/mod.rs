@@ -13,11 +13,7 @@ use crate::pipeline::{PathSpec, Pipeline};
 use frames::Frames;
 
 pub enum Event {
-    Decoded {
-        framing: Framing,
-        payload: bytes::Bytes,
-        corrections: usize,
-    },
+    Decoded { framing: Framing, payload: bytes::Bytes, corrections: usize },
     Rejected(Framing),
 }
 

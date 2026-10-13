@@ -96,12 +96,8 @@ impl NinoTnc {
     ) -> Result<BTreeMap<String, BTreeSet<Decoded>>, Box<dyn Error>> {
         let spec = reader.spec();
         let sample_rate = spec.sample_rate as f32;
-        let mut adapter = IqAdapter::new(
-            IqMode::Carrier {
-                carrier_hz: self.carrier_hz,
-            },
-            sample_rate,
-        );
+        let mut adapter =
+            IqAdapter::new(IqMode::Carrier { carrier_hz: self.carrier_hz }, sample_rate);
         let mut rx = receive::Differential::new(
             self.map,
             self.symbol_rate,
@@ -130,17 +126,10 @@ fn chunk(
     reader: &mut WavReader<std::io::BufReader<std::fs::File>>,
 ) -> Result<Option<Vec<f32>>, Box<dyn Error>> {
     let channels = usize::from(reader.spec().channels);
-    let interleaved: Vec<i16> = reader
-        .samples::<i16>()
-        .take(1024 * channels)
-        .collect::<Result<_, _>>()?;
-    Ok((!interleaved.is_empty()).then(|| {
-        interleaved
-            .iter()
-            .step_by(channels)
-            .map(|&s| f32::from(s) / 32768.0)
-            .collect()
-    }))
+    let interleaved: Vec<i16> =
+        reader.samples::<i16>().take(1024 * channels).collect::<Result<_, _>>()?;
+    Ok((!interleaved.is_empty())
+        .then(|| interleaved.iter().step_by(channels).map(|&s| f32::from(s) / 32768.0).collect()))
 }
 
 fn open(path: &Path) -> Result<WavReader<std::io::BufReader<std::fs::File>>, Box<dyn Error>> {
@@ -174,15 +163,9 @@ fn decode(
             frames.feed(symbols);
         }
     }
-    let combined = paths
-        .iter()
-        .flat_map(|p| p.unique.iter().cloned())
-        .collect();
-    let mut result: BTreeMap<_, _> = paths
-        .into_iter()
-        .enumerate()
-        .map(|(i, p)| (format!("path-{i}"), p.unique))
-        .collect();
+    let combined = paths.iter().flat_map(|p| p.unique.iter().cloned()).collect();
+    let mut result: BTreeMap<_, _> =
+        paths.into_iter().enumerate().map(|(i, p)| (format!("path-{i}"), p.unique)).collect();
     result.insert("multi".into(), combined);
     Ok(result)
 }
@@ -195,16 +178,12 @@ enum Decoder {
 fn invocation(args: &[String]) -> Result<(&Path, Decoder), Box<dyn Error>> {
     match args {
         [file] => Ok((Path::new(file), Decoder::Afsk { phase: None })),
-        [file, flag, phase] if flag == "--phase-correction" => Ok((
-            Path::new(file),
-            Decoder::Afsk {
-                phase: Some(phase_correction(phase)?),
-            },
-        )),
-        [file, flag, modem] if flag == "--modem" => Ok((
-            Path::new(file),
-            Decoder::Psk(NinoTnc::named(modem).ok_or(USAGE)?),
-        )),
+        [file, flag, phase] if flag == "--phase-correction" => {
+            Ok((Path::new(file), Decoder::Afsk { phase: Some(phase_correction(phase)?) }))
+        }
+        [file, flag, modem] if flag == "--modem" => {
+            Ok((Path::new(file), Decoder::Psk(NinoTnc::named(modem).ok_or(USAGE)?)))
+        }
         _ => Err(USAGE.into()),
     }
 }
@@ -230,10 +209,7 @@ fn run() -> Result<(), Box<dyn Error>> {
 
 fn main() {
     if let Err(error) = run() {
-        println!(
-            "{}",
-            serde_json::json!({"blocked": true, "error": error.to_string()})
-        );
+        println!("{}", serde_json::json!({"blocked": true, "error": error.to_string()}));
         std::process::exit(2);
     }
 }

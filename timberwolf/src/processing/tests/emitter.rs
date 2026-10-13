@@ -27,25 +27,10 @@ fn a_path_of_its_own_is_a_power_detector_on_1200_and_2200_hz() {
     assert_eq!(
         afsk_paths_to_specs(&[path], 48000.0),
         vec![PathSpec {
-            cond: CondSpec {
-                dc_block: true,
-                agc: false,
-                pre_emphasis: true,
-            },
-            corr: CorrSpec {
-                window_len: 12,
-                mark_hz: 1200,
-                space_hz: 2200,
-            },
-            disc: DiscSpec {
-                detector: Detector::Power,
-                space_gain: 1.0,
-                lowpass: false,
-            },
-            timing: TimingSpec {
-                phase_correction: 0.25,
-                interpolate: false,
-            },
+            cond: CondSpec { dc_block: true, agc: false, pre_emphasis: true },
+            corr: CorrSpec { window_len: 12, mark_hz: 1200, space_hz: 2200 },
+            disc: DiscSpec { detector: Detector::Power, space_gain: 1.0, lowpass: false },
+            timing: TimingSpec { phase_correction: 0.25, interpolate: false },
         }]
     );
 }
@@ -66,11 +51,8 @@ fn heard(timestamp_ns: i64, sig_rms: f64, noise_rms: f64) -> Heard {
     }
 }
 
-fn emitter() -> (
-    FrameEmitter,
-    broadcast::Receiver<modem_api::Frame>,
-    Arc<Mutex<ChannelTelemetry>>,
-) {
+fn emitter() -> (FrameEmitter, broadcast::Receiver<modem_api::Frame>, Arc<Mutex<ChannelTelemetry>>)
+{
     let (frame_tx, frame_rx) = broadcast::channel(16);
     let telemetry = Arc::new(Mutex::new(ChannelTelemetry::new()));
     let emitter = FrameEmitter::new("emit-test".into(), frame_tx, telemetry.clone());
@@ -80,12 +62,7 @@ fn emitter() -> (
 #[test]
 fn a_frame_reports_its_signal_against_the_noise_and_its_corrections() {
     let (mut emitter, mut frame_rx, _) = emitter();
-    emitter.emit(
-        modem_api::Framing::Fx25,
-        Bytes::from_static(b"one"),
-        3,
-        heard(1_000, 10.0, 1.0),
-    );
+    emitter.emit(modem_api::Framing::Fx25, Bytes::from_static(b"one"), 3, heard(1_000, 10.0, 1.0));
     assert_eq!(
         frame_rx.try_recv().unwrap(),
         modem_api::Frame {
@@ -107,12 +84,7 @@ fn a_frame_reports_its_signal_against_the_noise_and_its_corrections() {
 #[test]
 fn a_frame_heard_with_no_noise_floor_reports_no_snr() {
     let (mut emitter, mut frame_rx, _) = emitter();
-    emitter.emit(
-        modem_api::Framing::Hdlc,
-        Bytes::from_static(b"one"),
-        0,
-        heard(1_000, 0.5, 0.0),
-    );
+    emitter.emit(modem_api::Framing::Hdlc, Bytes::from_static(b"one"), 0, heard(1_000, 0.5, 0.0));
     let signal = frame_rx.try_recv().unwrap().signal.unwrap();
     assert_eq!((signal.snr_db, signal.rs_corrections), (0.0, 0));
 }
@@ -132,9 +104,6 @@ fn a_different_frame_within_50_ms_of_the_last_is_a_collision_and_a_copy_is_not_e
     while let Ok(frame) = frame_rx.try_recv() {
         payloads.push(frame.payload.to_vec());
     }
-    assert_eq!(
-        payloads,
-        vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]
-    );
+    assert_eq!(payloads, vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]);
     assert_eq!(telemetry.lock().unwrap().collisions, 1);
 }

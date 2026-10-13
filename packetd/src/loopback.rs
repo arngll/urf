@@ -38,11 +38,7 @@ use crate::switch::{self, LinkKey};
 /// session is told [`Closed::NoRoute`] and no thread is left behind.
 pub(crate) fn serve(switch: &switch::Handle, key: LinkKey) -> session::Session {
     let (ours, caller) = session::attach();
-    hand_over(switch, ours, key.1, |session| Incoming::Link {
-        key,
-        port: port::LOCAL,
-        session,
-    });
+    hand_over(switch, ours, key.1, |session| Incoming::Link { key, port: port::LOCAL, session });
     caller
 }
 

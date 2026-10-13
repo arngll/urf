@@ -31,23 +31,14 @@ fn roundtrip() {
 #[test]
 fn parse_header_validation() {
     assert_eq!(XidParams::parse(&[]), Err(Error::TooShort));
-    assert_eq!(
-        XidParams::parse(&[0x00, 0x80, 0x00, 0x00]),
-        Err(Error::BadFormatIdentifier(0x00))
-    );
-    assert_eq!(
-        XidParams::parse(&[0x82, 0x00, 0x00, 0x00]),
-        Err(Error::BadGroupIdentifier(0x00))
-    );
+    assert_eq!(XidParams::parse(&[0x00, 0x80, 0x00, 0x00]), Err(Error::BadFormatIdentifier(0x00)));
+    assert_eq!(XidParams::parse(&[0x82, 0x00, 0x00, 0x00]), Err(Error::BadGroupIdentifier(0x00)));
 }
 
 #[test]
 fn parse_truncated() {
     // GL says 10 bytes but only 2 follow.
-    assert_eq!(
-        XidParams::parse(&[0x82, 0x80, 0x00, 0x0A, 0x00, 0x00]),
-        Err(Error::Truncated)
-    );
+    assert_eq!(XidParams::parse(&[0x82, 0x80, 0x00, 0x0A, 0x00, 0x00]), Err(Error::Truncated));
 }
 
 #[test]
@@ -90,28 +81,16 @@ fn from_params_mod128() {
 
 #[test]
 fn negotiate_uses_min_window() {
-    let ours = XidParams {
-        window_size_rx: 7,
-        ..v22_params()
-    };
-    let theirs = XidParams {
-        window_size_rx: 2,
-        ..v22_params()
-    };
+    let ours = XidParams { window_size_rx: 7, ..v22_params() };
+    let theirs = XidParams { window_size_rx: 2, ..v22_params() };
     let result = ours.negotiate(&theirs);
     assert_eq!(result.window_size.get(), 2);
 }
 
 #[test]
 fn negotiate_uses_min_i_field() {
-    let ours = XidParams {
-        i_field_length_rx: 1024,
-        ..v22_params()
-    };
-    let theirs = XidParams {
-        i_field_length_rx: 512,
-        ..v22_params()
-    };
+    let ours = XidParams { i_field_length_rx: 1024, ..v22_params() };
+    let theirs = XidParams { i_field_length_rx: 512, ..v22_params() };
     let result = ours.negotiate(&theirs);
     assert_eq!(result.max_info_len, 512);
 }
@@ -134,10 +113,7 @@ fn the_option_bits_are_the_figures_and_unknown_ones_are_kept_as_they_came() {
     let odd =
         XidParams::parse(&[0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x86, 0xA8, 0x42]).unwrap();
     assert_eq!(odd.hdlc_options.bits(), 0x0042_A886);
-    assert!(
-        odd.hdlc_options
-            .contains(HdlcOptions::ALWAYS | HdlcOptions::MOD128)
-    );
+    assert!(odd.hdlc_options.contains(HdlcOptions::ALWAYS | HdlcOptions::MOD128));
     assert_eq!(odd.encode()[10..13], [0x86, 0xA8, 0x42]);
 }
 
@@ -170,11 +146,7 @@ fn the_negotiable_fields_are_the_bits_figure_4_5_names() {
         reject_mode: RejectMode::Srej,
         ..v22_negotiated()
     });
-    assert_eq!(
-        srej.hdlc_options.bits(),
-        0x02_A884,
-        "selective reject is bit 2"
-    );
+    assert_eq!(srej.hdlc_options.bits(), 0x02_A884, "selective reject is bit 2");
     assert!(srej.supports_srej());
 
     // Nothing figure 4.5 marks as always zero is ever set.
@@ -209,10 +181,8 @@ fn the_octets_go_out_lowest_bits_first() {
         &[0x82, 0xA8, 0x02],
         "extended address and reject first, then FCS, TEST and modulo 128, then sync"
     );
-    let classes_at = encoded
-        .windows(2)
-        .position(|w| w == [PI_CLASSES, 2])
-        .expect("the classes are in there");
+    let classes_at =
+        encoded.windows(2).position(|w| w == [PI_CLASSES, 2]).expect("the classes are in there");
     assert_eq!(&encoded[classes_at + 2..classes_at + 4], &[0x21, 0x00]);
 
     // The figure's own example: SREJ/REJ and modulo 128.
@@ -239,39 +209,24 @@ fn negotiate_srej_requires_both() {
     with_srej.hdlc_options.insert(HdlcOptions::SREJ);
 
     let without_srej = v22_params();
-    assert_eq!(
-        with_srej.negotiate(&without_srej).reject_mode,
-        RejectMode::Rej
-    );
+    assert_eq!(with_srej.negotiate(&without_srej).reject_mode, RejectMode::Rej);
 
     let mut both_srej = v22_params();
     both_srej.hdlc_options.insert(HdlcOptions::SREJ);
-    assert_eq!(
-        with_srej.negotiate(&both_srej).reject_mode,
-        RejectMode::Srej
-    );
+    assert_eq!(with_srej.negotiate(&both_srej).reject_mode, RejectMode::Srej);
 }
 
 #[test]
 fn negotiate_uses_max_timer() {
-    let ours = XidParams {
-        ack_timer_ms: 3000,
-        ..v22_params()
-    };
-    let theirs = XidParams {
-        ack_timer_ms: 5000,
-        ..v22_params()
-    };
+    let ours = XidParams { ack_timer_ms: 3000, ..v22_params() };
+    let theirs = XidParams { ack_timer_ms: 5000, ..v22_params() };
     let result = ours.negotiate(&theirs);
     assert_eq!(result.ack_timeout, Duration::from_millis(5000));
 }
 
 #[test]
 fn roundtrip_with_compression() {
-    let original = XidParams {
-        can_compress: true,
-        ..v22_params()
-    };
+    let original = XidParams { can_compress: true, ..v22_params() };
     let encoded = original.encode();
     let parsed = XidParams::parse(&encoded).unwrap();
     assert!(parsed.can_compress);
@@ -280,10 +235,7 @@ fn roundtrip_with_compression() {
 
 #[test]
 fn negotiate_compression_requires_both() {
-    let with = XidParams {
-        can_compress: true,
-        ..v22_params()
-    };
+    let with = XidParams { can_compress: true, ..v22_params() };
     let without = v22_params();
     assert!(!without.can_compress);
 
@@ -292,10 +244,7 @@ fn negotiate_compression_requires_both() {
     assert_eq!(without.negotiate(&with).compression, Compression::Off);
 
     // Both sides — compression enabled.
-    let both = XidParams {
-        can_compress: true,
-        ..v22_params()
-    };
+    let both = XidParams { can_compress: true, ..v22_params() };
     assert_eq!(with.negotiate(&both).compression, Compression::Agreed);
 }
 
@@ -410,15 +359,9 @@ fn a_receive_limit_below_256_octets_is_taken_as_256() {
     let ours = XidParams::from_params(&NegotiatedParams::v2_0_defaults());
     let small = XidParams::parse(&receive_limit_of(128)).unwrap();
     let default = XidParams::parse(&receive_limit_of(256)).unwrap();
+    assert_eq!((small.i_field_length_rx, default.i_field_length_rx), (128, 256));
     assert_eq!(
-        (small.i_field_length_rx, default.i_field_length_rx),
-        (128, 256)
-    );
-    assert_eq!(
-        (
-            ours.negotiate(&small).max_info_len,
-            ours.negotiate(&default).max_info_len
-        ),
+        (ours.negotiate(&small).max_info_len, ours.negotiate(&default).max_info_len),
         (256, 256)
     );
 }
@@ -428,10 +371,7 @@ fn a_receive_limit_below_256_octets_is_taken_as_256() {
 #[test]
 fn classes_read_either_way_round() {
     let linbpq = [0x82, 0x80, 0x00, 0x04, PI_CLASSES, 2, 0x00, 0x21];
-    assert_eq!(
-        XidParams::parse(&linbpq).unwrap().classes,
-        Classes::ABM | Classes::HALF_DUPLEX
-    );
+    assert_eq!(XidParams::parse(&linbpq).unwrap().classes, Classes::ABM | Classes::HALF_DUPLEX);
 }
 
 mod properties {
@@ -460,10 +400,7 @@ mod properties {
 #[test]
 fn an_hdlc_field_with_no_extended_address_either_way_is_read_forward() {
     let xid = [0x82, 0x80, 0x00, 0x05, PI_HDLC_OPTIONS, 3, 0x00, 0x00, 0x00];
-    assert_eq!(
-        XidParams::parse(&xid).unwrap().hdlc_options,
-        HdlcOptions::empty()
-    );
+    assert_eq!(XidParams::parse(&xid).unwrap().hdlc_options, HdlcOptions::empty());
 }
 
 #[test]
@@ -476,8 +413,5 @@ fn a_number_of_no_octets_or_more_than_four_says_nothing() {
 
 #[test]
 fn a_parse_error_is_its_own_inner_error() {
-    assert_eq!(
-        <Error as ParserError<Input<'_>>>::into_inner(Error::TooShort),
-        Ok(Error::TooShort)
-    );
+    assert_eq!(<Error as ParserError<Input<'_>>>::into_inner(Error::TooShort), Ok(Error::TooShort));
 }

@@ -55,13 +55,7 @@ fn binaries_that_are_not_built_are_refused() {
 fn the_sessions_socket_is_read_from_the_sessions_block_alone() {
     let modem = Address::Unix(PathBuf::from("/tmp/ether.sock"));
     let at_socket = Station::new("N7LEM", &modem).sessions_at(Path::new("/tmp/a.sock"));
-    assert_eq!(
-        sessions_socket(&at_socket.to_kdl()),
-        Some(PathBuf::from("/tmp/a.sock"))
-    );
-    assert_eq!(
-        sessions_socket(&Station::new("N7LEM", &modem).to_kdl()),
-        None
-    );
+    assert_eq!(sessions_socket(&at_socket.to_kdl()), Some(PathBuf::from("/tmp/a.sock")));
+    assert_eq!(sessions_socket(&Station::new("N7LEM", &modem).to_kdl()), None);
     assert_eq!(sessions_socket("node {\n}\n"), None);
 }

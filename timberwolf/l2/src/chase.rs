@@ -17,11 +17,7 @@ const MAX_CHASE_BITS: usize = 3;
 /// that is not finite came from a sample that was not audio, so it is
 /// trusted least of all.
 pub(crate) fn reliability(magnitude: f32) -> f32 {
-    if magnitude.is_finite() {
-        magnitude
-    } else {
-        0.0
-    }
+    if magnitude.is_finite() { magnitude } else { 0.0 }
 }
 
 /// Attempt to correct a frame that failed FCS validation.
@@ -207,9 +203,6 @@ mod tests {
     #[test]
     fn too_few_bytes_or_magnitudes_are_not_corrected() {
         assert_eq!(chase_correct(&mut [0x00, 0x00], &[1.0; 16]), None);
-        assert_eq!(
-            chase_correct(&mut make_frame_with_fcs(&[0xAA; 20]), &[1.0; 8]),
-            None
-        );
+        assert_eq!(chase_correct(&mut make_frame_with_fcs(&[0xAA; 20]), &[1.0; 8]), None);
     }
 }

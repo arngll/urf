@@ -28,11 +28,9 @@ use support::{
 };
 
 fn packetd_station(modem: u16, callsign: &str, netrom: Option<&str>) -> Station {
-    let station = Station::new(
-        callsign,
-        &Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem))),
-    )
-    .port("udp", "2m");
+    let station =
+        Station::new(callsign, &Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem))))
+            .port("udp", "2m");
     match netrom {
         Some(neighbor) => station.block(&format!(
             "netrom {{\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n    route \"{neighbor}\" port=\"udp\" quality=200\n}}\n"
@@ -85,14 +83,8 @@ fn pair_over(
         None => (bpq_udp, packetd_udp),
     };
 
-    let cfg = bpq_config(
-        nodecall,
-        "BPQNOD",
-        &[(packetd_call, bpq_sends_to)],
-        bpq_udp,
-        telnet,
-        false,
-    );
+    let cfg =
+        bpq_config(nodecall, "BPQNOD", &[(packetd_call, bpq_sends_to)], bpq_udp, telnet, false);
     write_file(&dir, "bpq32.cfg", &cfg);
     let at = dir.to_str().unwrap();
     children.push(spawn(
@@ -134,21 +126,12 @@ fn pair_over(
     ));
     wait_for_port("axudp", modem, Duration::from_secs(10));
 
-    let packetd = Packetd::start(
-        &bins,
-        &dir,
-        "packetd",
-        &packetd_station(modem, packetd_call, netrom),
-    );
+    let packetd =
+        Packetd::start(&bins, &dir, "packetd", &packetd_station(modem, packetd_call, netrom));
     let sessions = packetd.sessions.url();
     children.push(packetd.child);
 
-    Pair {
-        dir,
-        sessions,
-        telnet,
-        _children: children,
-    }
+    Pair { dir, sessions, telnet, _children: children }
 }
 
 #[test]
@@ -271,8 +254,7 @@ packetd:
         "the XID is asked at most twice, again on silence or in LinBPQ's order: {u:?}"
     );
     assert!(
-        u.iter()
-            .any(|(kind, _)| *kind == urf_protocol::ax25::UnnumberedKind::Sabm),
+        u.iter().any(|(kind, _)| *kind == urf_protocol::ax25::UnnumberedKind::Sabm),
         "and the SABM that follows is what makes the link: {u:?}"
     );
 }
@@ -336,8 +318,7 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
         tail(&pair.dir.join("packetd.log"))
     );
     assert!(
-        !u.iter()
-            .any(|(kind, _)| *kind == urf_protocol::ax25::UnnumberedKind::Sabme),
+        !u.iter().any(|(kind, _)| *kind == urf_protocol::ax25::UnnumberedKind::Sabme),
         "no SABME went out for LinBPQ to refuse: {u:?}"
     );
 }
@@ -413,9 +394,7 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
     // Numbered, so a frame dropped, doubled or put out of order shows
     // up as a missing or misplaced line rather than as a shorter total.
     const LINES: usize = 200;
-    let bulk: String = (0..LINES)
-        .map(|n| format!("line {n:04} {}\r", "-".repeat(40)))
-        .collect();
+    let bulk: String = (0..LINES).map(|n| format!("line {n:04} {}\r", "-".repeat(40))).collect();
     let greeting = format!("{bulk}END OF BULK\r");
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -449,10 +428,7 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
             .find(&marker)
             .unwrap_or_else(|| panic!("line {n} is missing or out of order after line {}", n - 1));
         at += found + marker.len();
-        assert!(
-            !seen[at..].contains(&marker),
-            "line {n} arrived more than once"
-        );
+        assert!(!seen[at..].contains(&marker), "line {n} arrived more than once");
     }
 
     runtime.block_on(async {
@@ -492,18 +468,12 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
         .filter(|f| matches!(f.control(), urf_protocol::ax25::ControlField::S { .. }))
         .count();
     const WINDOW: usize = 7;
-    assert!(
-        i_frames >= 35,
-        "{LINES} lines cannot cross in {i_frames} I-frames"
-    );
+    assert!(i_frames >= 35, "{LINES} lines cannot cross in {i_frames} I-frames");
     assert!(
         acks >= i_frames / WINDOW,
         "a window of {WINDOW} cannot pass {i_frames} frames on {acks} acknowledgments"
     );
-    assert!(
-        acks > 1,
-        "the sender never had to stop and wait, so nothing was flow controlled"
-    );
+    assert!(acks > 1, "the sender never had to stop and wait, so nothing was flow controlled");
 }
 
 /// Two links to LinBPQ at once, one each way.
@@ -537,14 +507,13 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     // LinBPQ calls in.  Its operator stays on the session.
     let mut node = Node::login(pair.telnet);
     node.say("C 1 N7LEM");
-    node.try_expect("packetd answering LinBPQ", Duration::from_secs(20))
-        .unwrap_or_else(|why| {
-            panic!(
-                "the inbound link never reached the listener: {why}\nlinbpq:\n{}\npacketd:\n{}",
-                tail(&pair.dir.join("linbpq.log")),
-                tail(&pair.dir.join("packetd.log"))
-            )
-        });
+    node.try_expect("packetd answering LinBPQ", Duration::from_secs(20)).unwrap_or_else(|why| {
+        panic!(
+            "the inbound link never reached the listener: {why}\nlinbpq:\n{}\npacketd:\n{}",
+            tail(&pair.dir.join("linbpq.log")),
+            tail(&pair.dir.join("packetd.log"))
+        )
+    });
 
     // With that one up, packetd calls out on the same port.
     let (_, stdout, stderr) = bins().place_call(&[
@@ -619,14 +588,15 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
 
     let mut node = Node::login(pair.telnet);
     node.say("C 1 N7LEM");
-    node.try_expect("packetd waiting to be hung up on", Duration::from_secs(20))
-        .unwrap_or_else(|why| {
+    node.try_expect("packetd waiting to be hung up on", Duration::from_secs(20)).unwrap_or_else(
+        |why| {
             panic!(
                 "the link never reached the listener: {why}\nlinbpq:\n{}\npacketd:\n{}",
                 tail(&pair.dir.join("linbpq.log")),
                 tail(&pair.dir.join("packetd.log"))
             )
-        });
+        },
+    );
 
     // Dropping the operator's socket is what makes LinBPQ send DISC.
     drop(node);
@@ -710,10 +680,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
             node.try_expect("N7LEM", Duration::from_secs(2))
         },
     );
-    assert!(
-        heard.contains("NODEA"),
-        "LinBPQ learned the station but not its alias: {heard}"
-    );
+    assert!(heard.contains("NODEA"), "LinBPQ learned the station but not its alias: {heard}");
 
     // packetd is given the route to LinBPQ rather than waiting on its
     // NODES broadcasts, which come once a minute at the shortest BPQ
@@ -731,11 +698,8 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
                 )
             },
             async || {
-                let routes = client
-                    .routes(packet_api::RoutesRequest {})
-                    .await
-                    .unwrap()
-                    .into_inner();
+                let routes =
+                    client.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
                 routes
                     .destinations
                     .iter()
@@ -808,14 +772,8 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
     let [bpq_udp, telnet, a_udp, a_modem, b_udp, b_modem] = free_ports::<6>();
     let mut children = Vec::new();
 
-    let cfg = bpq_config(
-        digi,
-        "BPQNOD",
-        &[("N7LEM", a_udp), ("VK2DOT", b_udp)],
-        bpq_udp,
-        telnet,
-        true,
-    );
+    let cfg =
+        bpq_config(digi, "BPQNOD", &[("N7LEM", a_udp), ("VK2DOT", b_udp)], bpq_udp, telnet, true);
     write_file(&dir, "bpq32.cfg", &cfg);
     let at = dir.to_str().unwrap();
     children.push(spawn(
@@ -826,10 +784,9 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
     wait_for_port("linbpq", telnet, Duration::from_secs(20));
 
     let mut sessions = Vec::new();
-    for (call, udp, modem, name) in [
-        ("N7LEM", a_udp, a_modem, "a"),
-        ("VK2DOT", b_udp, b_modem, "b"),
-    ] {
+    for (call, udp, modem, name) in
+        [("N7LEM", a_udp, a_modem, "a"), ("VK2DOT", b_udp, b_modem, "b")]
+    {
         children.push(spawn(
             &bins.bin("axudp"),
             &[
@@ -855,12 +812,7 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
     }
     let [caller, answerer] = <[String; 2]>::try_from(sessions).expect("two stations");
 
-    Trio {
-        dir,
-        caller,
-        answerer,
-        _children: children,
-    }
+    Trio { dir, caller, answerer, _children: children }
 }
 
 /// LinBPQ digipeats here because AXIP resolves each destination

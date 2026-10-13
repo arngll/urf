@@ -7,10 +7,7 @@ use crate::session::{Loss, Request, Reset};
 use urf::types::station;
 
 fn via() -> Via<port::Id> {
-    Via {
-        id: station::Id::try_from("N7LEM").unwrap(),
-        port: port::Id::num(1),
-    }
+    Via { id: station::Id::try_from("N7LEM").unwrap(), port: port::Id::num(1) }
 }
 
 fn us() -> station::Id {
@@ -93,26 +90,10 @@ async fn polling_hears_a_link_come_up_and_go() {
     adopt(&mut links, via(), session, 7);
     assert_eq!(links.own(via()), Some(&7));
     assert_eq!(links.poll(), Polled::default(), "nothing said yet");
-    attachment
-        .room()
-        .expect("the link is there")
-        .expect("room")
-        .send(Received::Connected);
-    assert_eq!(
-        links.poll(),
-        Polled {
-            up: vec![via()],
-            lost: vec![]
-        }
-    );
+    attachment.room().expect("the link is there").expect("room").send(Received::Connected);
+    assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![] });
     drop(attachment);
-    assert_eq!(
-        links.poll(),
-        Polled {
-            up: vec![],
-            lost: vec![via()]
-        }
-    );
+    assert_eq!(links.poll(), Polled { up: vec![], lost: vec![via()] });
 }
 
 #[test]
@@ -120,22 +101,9 @@ fn a_link_is_up_once_it_says_so_and_until_it_is_forgotten() {
     let mut links: Links<u8> = Links::new(Owner::Rose);
     let (attachment, session) = session::attach();
     let (reader, writer) = session.split();
-    links.links.insert(
-        via(),
-        Link {
-            reader,
-            writer,
-            up: false,
-            queued: VecDeque::new(),
-            own: 0,
-        },
-    );
+    links.links.insert(via(), Link { reader, writer, up: false, queued: VecDeque::new(), own: 0 });
     assert!(!links.is_up(via()), "placed, and not yet up");
-    attachment
-        .room()
-        .expect("the link is there")
-        .expect("room")
-        .send(Received::Connected);
+    attachment.room().expect("the link is there").expect("room").send(Received::Connected);
     let _ = links.poll();
     assert!(links.is_up(via()));
     links.forget(via());
@@ -181,18 +149,11 @@ fn polling_passes_over_data_resets_and_losses() {
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     for received in [
-        Received::Data {
-            pid: urf_protocol::ax25::Pid::NetRom,
-            data: Bytes::from_static(b"heard"),
-        },
+        Received::Data { pid: urf_protocol::ax25::Pid::NetRom, data: Bytes::from_static(b"heard") },
         Received::Reset(Reset::Remote),
         Received::Lost(Loss::Decompression),
     ] {
-        attachment
-            .room()
-            .expect("the link is there")
-            .expect("room")
-            .send(received);
+        attachment.room().expect("the link is there").expect("room").send(received);
     }
     assert_eq!(links.poll(), Polled::default());
     assert!(links.is_up(via()));
@@ -206,25 +167,16 @@ fn forgetting_a_link_logs_what_was_still_queued_for_it() {
     assert!(links.queue(via(), Bytes::from_static(b"one")));
     assert!(links.queue(via(), Bytes::from_static(b"two")));
     let log = logged(|| assert!(links.forget(via())));
-    assert_eq!(
-        log,
-        " INFO link to neighbor gone owner=\"rose\" neighbor=N7LEM port=1 queued=2\n"
-    );
+    assert_eq!(log, " INFO link to neighbor gone owner=\"rose\" neighbor=N7LEM port=1 queued=2\n");
 }
 
 #[test]
 fn a_link_to_a_port_the_switch_does_not_have_is_not_placed_and_the_log_says_why() {
     let (switch, _mgmt) = switch_with_room_for(1);
     let mut links: Links<u8> = Links::new(Owner::Rose);
-    let elsewhere = Via {
-        port: port::Id::num(2),
-        ..via()
-    };
+    let elsewhere = Via { port: port::Id::num(2), ..via() };
     let log = logged(|| assert!(!open(&mut links, elsewhere, &switch, 0)));
-    assert_eq!(
-        log,
-        " WARN no port to reach a neighbor on owner=\"rose\" port=2\n"
-    );
+    assert_eq!(log, " WARN no port to reach a neighbor on owner=\"rose\" port=2\n");
     assert_eq!(links.own(elsewhere), None);
 }
 
@@ -248,10 +200,7 @@ fn a_link_with_no_room_keeps_the_rest_of_its_queue_for_the_next_flush() {
     }
     assert!(!links.flush(via()), "full, not gone");
     assert_eq!(links.queued(via()), 1);
-    assert_eq!(
-        attachment.requests().try_iter().count(),
-        session::DOWN_CAPACITY
-    );
+    assert_eq!(attachment.requests().try_iter().count(), session::DOWN_CAPACITY);
     assert!(!links.flush(via()));
     assert_eq!(links.queued(via()), 0);
 }
@@ -259,14 +208,8 @@ fn a_link_with_no_room_keeps_the_rest_of_its_queue_for_the_next_flush() {
 #[test]
 fn flushing_every_link_finds_those_gone() {
     let mut links: Links<u8> = Links::new(Owner::Rose);
-    let gone = Via {
-        id: station::Id::try_from("W1AW").unwrap(),
-        ..via()
-    };
-    let idle = Via {
-        id: station::Id::try_from("K7ABC").unwrap(),
-        ..via()
-    };
+    let gone = Via { id: station::Id::try_from("W1AW").unwrap(), ..via() };
+    let idle = Via { id: station::Id::try_from("K7ABC").unwrap(), ..via() };
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     let (dropped, session) = session::attach();
@@ -299,10 +242,7 @@ fn closing_a_link_asks_it_to_come_down_and_forgets_it() {
 #[test]
 fn what_the_protocol_keeps_of_each_link_is_its_own_to_read_and_change() {
     let mut links: Links<u8> = Links::new(Owner::Rose);
-    let other = Via {
-        id: station::Id::try_from("W1AW").unwrap(),
-        ..via()
-    };
+    let other = Via { id: station::Id::try_from("W1AW").unwrap(), ..via() };
     let (_one, session) = session::attach();
     adopt(&mut links, via(), session, 1);
     let (_two, session) = session::attach();

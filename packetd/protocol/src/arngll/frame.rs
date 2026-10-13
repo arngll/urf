@@ -218,10 +218,7 @@ impl Mic {
     /// A MIC of `len` octets, all zero: what a frame holds until it is
     /// sealed.
     pub(crate) fn unsealed(len: MicLen) -> Self {
-        Self {
-            len,
-            octets: [0; 16],
-        }
+        Self { len, octets: [0; 16] }
     }
 
     /// Its length.
@@ -271,12 +268,7 @@ impl Security {
     /// the specification urges on amateur frequencies: `counter` under
     /// `key`, with a MIC of `mic_len` that sealing fills in.
     pub fn authenticated(key: KeyId, counter: u32, mic_len: MicLen) -> Self {
-        Self {
-            encrypted: false,
-            key,
-            counter,
-            mic: Mic::unsealed(mic_len),
-        }
+        Self { encrypted: false, key, counter, mic: Mic::unsealed(mic_len) }
     }
 
     /// The key it is sealed with.
@@ -413,12 +405,7 @@ impl FrameInfo {
 
     /// Build a data frame with the given addresses and optional relay.
     pub fn data(dst: HamAddr, src: HamAddr, relay: Option<(HamAddr, Direction)>) -> Self {
-        Self {
-            dst,
-            src,
-            relay,
-            ..Self::EMPTY
-        }
+        Self { dst, src, relay, ..Self::EMPTY }
     }
 
     /// The same header as a frame of `frame_type`.
@@ -441,10 +428,7 @@ impl FrameInfo {
     /// The same frame, asking (or not) for a MAC-level acknowledgment.
     #[must_use]
     pub fn with_ack_requested(self, ack_requested: bool) -> Self {
-        Self {
-            ack_requested,
-            ..self
-        }
+        Self { ack_requested, ..self }
     }
 
     /// Whether the sender asked for a MAC-level acknowledgment.
@@ -514,14 +498,10 @@ impl FrameInfo {
         let src_at = wire::at(input);
         let src = address(msb.src_len().octets()).parse_next(input)?;
         let head_end = wire::at(input);
-        let relay = cond(lsb.relay(), address(lsb.relay_len().octets()))
-            .parse_next(input)?
-            .map(|relay| {
-                let direction = if lsb.direction() {
-                    Direction::Outbound
-                } else {
-                    Direction::Inbound
-                };
+        let relay =
+            cond(lsb.relay(), address(lsb.relay_len().octets())).parse_next(input)?.map(|relay| {
+                let direction =
+                    if lsb.direction() { Direction::Outbound } else { Direction::Inbound };
                 (relay, direction)
             });
         let ack_crc = cond(ack, binary::be_u16).parse_next(input)?.unwrap_or(0);
@@ -573,9 +553,8 @@ impl FrameInfo {
         out.push(msb.into_bits());
 
         if self.frame_type != FrameType::Ack {
-            let relay_len_code = self
-                .relay
-                .map_or(AddrLen::from_bits(0), |(relay, _)| AddrLen::of(&relay));
+            let relay_len_code =
+                self.relay.map_or(AddrLen::from_bits(0), |(relay, _)| AddrLen::of(&relay));
             let is_outbound = matches!(self.relay, Some((_, Direction::Outbound)));
             let lsb = FcfLsb::new()
                 .with_netid(self.network_id.is_some())
@@ -674,12 +653,7 @@ fn security<'a>(input: &mut Input<'a>) -> Result<(Security, SecuritySpans, &'a [
     };
     let payload_at = wire::at(input);
     let (payload, mic) = (token::take(payload_len), Mic::parser(len)).parse_next(input)?;
-    let security = Security {
-        encrypted: scf.encrypted(),
-        key,
-        counter,
-        mic,
-    };
+    let security = Security { encrypted: scf.encrypted(), key, counter, mic };
     let spans = SecuritySpans {
         scf: scf_at,
         counter: scf_at + 1..scf_at + 5,

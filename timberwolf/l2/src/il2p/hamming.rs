@@ -29,9 +29,7 @@ pub(crate) fn encode(crc: u16) -> [u8; WIRE_BYTES] {
 }
 
 pub(super) fn decode(wire: &[u8]) -> u16 {
-    wire.iter().fold(0, |crc, byte| {
-        (crc << 4) | u16::from(DECODE[usize::from(byte & 0x7f)])
-    })
+    wire.iter().fold(0, |crc, byte| (crc << 4) | u16::from(DECODE[usize::from(byte & 0x7f)]))
 }
 
 pub(super) fn distance(wire: &[u8], crc: u16) -> u32 {
@@ -108,11 +106,7 @@ mod tests {
         for nibble in 0..16u8 {
             for bit in 0..8 {
                 let received = ENCODE[usize::from(nibble)] ^ (1 << bit);
-                assert_eq!(
-                    DECODE[usize::from(received & 0x7f)],
-                    nibble,
-                    "{nibble} {bit}"
-                );
+                assert_eq!(DECODE[usize::from(received & 0x7f)], nibble, "{nibble} {bit}");
             }
         }
     }

@@ -36,22 +36,12 @@ impl LogDir {
 /// gone with the test otherwise.
 pub fn log_dir() -> LogDir {
     if let Some(under) = std::env::var_os("PACKETD_TEST_LOGS") {
-        let path = tempfile::Builder::new()
-            .prefix("packetd-")
-            .tempdir_in(under)
-            .unwrap()
-            .keep();
+        let path = tempfile::Builder::new().prefix("packetd-").tempdir_in(under).unwrap().keep();
         eprintln!("logs kept under {}", path.display());
-        LogDir {
-            path,
-            removed_with: None,
-        }
+        LogDir { path, removed_with: None }
     } else {
         let dir = tempfile::tempdir().unwrap();
-        LogDir {
-            path: dir.path().to_owned(),
-            removed_with: Some(dir),
-        }
+        LogDir { path: dir.path().to_owned(), removed_with: Some(dir) }
     }
 }
 

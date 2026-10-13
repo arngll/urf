@@ -23,17 +23,14 @@ fn main() {
         let sr = spec.sample_rate as f32;
         let channels = spec.channels as usize;
 
-        let samples: Vec<f32> = reader
-            .into_samples::<i16>()
-            .enumerate()
-            .filter_map(|(i, s)| {
-                if i % channels == 0 {
-                    Some(s.unwrap() as f32 / 32768.0)
-                } else {
-                    None
-                }
-            })
-            .collect();
+        let samples: Vec<f32> =
+            reader
+                .into_samples::<i16>()
+                .enumerate()
+                .filter_map(|(i, s)| {
+                    if i % channels == 0 { Some(s.unwrap() as f32 / 32768.0) } else { None }
+                })
+                .collect();
 
         let mut demod = Afsk1200Demod::new(sr);
         let mut il2p = Il2pDecoder::new(TrailingCrc::Absent);

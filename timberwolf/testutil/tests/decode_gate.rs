@@ -3,11 +3,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn frames(hex: &[&str]) -> Value {
-    json!(
-        hex.iter()
-            .map(|hex| json!({"hex":hex,"well_formed": *hex != "ff"}))
-            .collect::<Vec<_>>()
-    )
+    json!(hex.iter().map(|hex| json!({"hex":hex,"well_formed": *hex != "ff"})).collect::<Vec<_>>())
 }
 
 fn input() -> Value {
@@ -26,12 +22,7 @@ fn compare(input: Value, status: i32, violations: Value) -> Value {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.to_string().as_bytes())
-        .unwrap();
+    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(status));
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -74,22 +65,14 @@ fn an_allowed_track_with_a_different_frame_blocks() {
     data["reference"]["track"]["exact"] = json!(true);
     data["current"]["track"]["frames"]["multi"] = frames(&["01", "02", "fe"]);
     data["allowed"] = json!([{"track": "track", "hex": "ff", "reason": "noise"}]);
-    compare(
-        data,
-        2,
-        json!(["track/multi: frame absent from the reference fe"]),
-    );
+    compare(data, 2, json!(["track/multi: frame absent from the reference fe"]));
 }
 
 #[test]
 fn an_allowed_frame_no_longer_decoded_blocks() {
     let mut data = input();
     data["allowed"] = json!([{"track": "track", "hex": "ff", "reason": "noise"}]);
-    compare(
-        data,
-        2,
-        json!(["track: allowed frame ff no longer decoded"]),
-    );
+    compare(data, 2, json!(["track: allowed frame ff no longer decoded"]));
 }
 
 #[test]
@@ -102,10 +85,7 @@ fn additional_reference_frame_is_allowed() {
 #[test]
 fn missing_configuration_blocks() {
     let mut data = input();
-    data["current"]["track"]["frames"]
-        .as_object_mut()
-        .unwrap()
-        .remove("single");
+    data["current"]["track"]["frames"].as_object_mut().unwrap().remove("single");
     compare(data, 2, json!(["track: configuration set changed"]));
 }
 
@@ -158,10 +138,7 @@ fn malformed_extra_header_blocks() {
 #[test]
 fn missing_classification_blocks() {
     let mut data = input();
-    data["current"]["track"]["frames"]["single"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("well_formed");
+    data["current"]["track"]["frames"]["single"][0].as_object_mut().unwrap().remove("well_formed");
     compare(data, 2, json!(["invalid decode report"]));
 }
 

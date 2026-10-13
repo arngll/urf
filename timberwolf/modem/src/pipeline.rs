@@ -60,40 +60,12 @@ pub struct PathSpec {
 pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
     use Detector::{Magnitude, Power};
     let rate = Decimation::for_rate(sample_rate).rate();
-    let flat = CondSpec {
-        dc_block: false,
-        agc: false,
-        pre_emphasis: false,
-    };
-    let deemph = CondSpec {
-        pre_emphasis: true,
-        ..flat.clone()
-    };
+    let flat = CondSpec { dc_block: false, agc: false, pre_emphasis: false };
+    let deemph = CondSpec { pre_emphasis: true, ..flat.clone() };
     vec![
-        diversity_path(
-            &flat,
-            rate,
-            1.0,
-            (1600, 1800),
-            disc(Power, 1.0, false),
-            timing(0.07, true),
-        ),
-        diversity_path(
-            &flat,
-            rate,
-            1.0,
-            (1200, 2200),
-            disc(Power, 1.0, true),
-            timing(0.10, false),
-        ),
-        diversity_path(
-            &flat,
-            rate,
-            1.0,
-            (1600, 1800),
-            disc(Power, 1.0, true),
-            timing(0.05, false),
-        ),
+        diversity_path(&flat, rate, 1.0, (1600, 1800), disc(Power, 1.0, false), timing(0.07, true)),
+        diversity_path(&flat, rate, 1.0, (1200, 2200), disc(Power, 1.0, true), timing(0.10, false)),
+        diversity_path(&flat, rate, 1.0, (1600, 1800), disc(Power, 1.0, true), timing(0.05, false)),
         diversity_path(
             &flat,
             rate,
@@ -126,14 +98,7 @@ pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
             disc(Power, 1.4, false),
             timing(0.17, true),
         ),
-        diversity_path(
-            &flat,
-            rate,
-            1.25,
-            (1300, 2100),
-            disc(Power, 1.4, true),
-            timing(0.10, true),
-        ),
+        diversity_path(&flat, rate, 1.25, (1300, 2100), disc(Power, 1.4, true), timing(0.10, true)),
         diversity_path(
             &deemph,
             rate,
@@ -154,18 +119,11 @@ pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
 }
 
 fn disc(detector: Detector, space_gain: f32, lowpass: bool) -> DiscSpec {
-    DiscSpec {
-        detector,
-        space_gain,
-        lowpass,
-    }
+    DiscSpec { detector, space_gain, lowpass }
 }
 
 fn timing(phase_correction: f32, interpolate: bool) -> TimingSpec {
-    TimingSpec {
-        phase_correction,
-        interpolate,
-    }
+    TimingSpec { phase_correction, interpolate }
 }
 
 fn diversity_path(
@@ -336,10 +294,7 @@ impl Pipeline {
     /// and correlator settings share those stages.
     pub fn from_specs(specs: &[PathSpec], sample_rate: f32) -> Self {
         let groups: Vec<CondGroup> = grouped(specs.iter().enumerate().map(|(path, s)| {
-            (
-                s.cond.clone(),
-                (s.corr.clone(), (s.disc.clone(), (s.timing.clone(), path))),
-            )
+            (s.cond.clone(), (s.corr.clone(), (s.disc.clone(), (s.timing.clone(), path))))
         }))
         .into_iter()
         .map(|(cond, corrs)| CondGroup::new(&cond, corrs, sample_rate))
@@ -382,11 +337,7 @@ mod tests {
 
     fn path(pre_emphasis: bool, corr: CorrSpec, disc: DiscSpec, timing: TimingSpec) -> PathSpec {
         PathSpec {
-            cond: CondSpec {
-                dc_block: false,
-                agc: false,
-                pre_emphasis,
-            },
+            cond: CondSpec { dc_block: false, agc: false, pre_emphasis },
             corr,
             disc,
             timing,
@@ -394,11 +345,7 @@ mod tests {
     }
 
     fn corr(window_len: usize, (mark_hz, space_hz): (u16, u16)) -> CorrSpec {
-        CorrSpec {
-            window_len,
-            mark_hz,
-            space_hz,
-        }
+        CorrSpec { window_len, mark_hz, space_hz }
     }
 
     fn power(space_gain: f32, lowpass: bool) -> DiscSpec {
@@ -410,17 +357,11 @@ mod tests {
     }
 
     fn sampled(phase_correction: f32) -> TimingSpec {
-        TimingSpec {
-            phase_correction,
-            interpolate: false,
-        }
+        TimingSpec { phase_correction, interpolate: false }
     }
 
     fn interpolated(phase_correction: f32) -> TimingSpec {
-        TimingSpec {
-            phase_correction,
-            interpolate: true,
-        }
+        TimingSpec { phase_correction, interpolate: true }
     }
 
     #[test]
@@ -429,56 +370,16 @@ mod tests {
         assert_eq!(
             afsk_diversity_specs(48000.0),
             [
-                path(
-                    false,
-                    corr(8, (1600, 1800)),
-                    power(1.0, false),
-                    interpolated(0.07)
-                ),
-                path(
-                    false,
-                    corr(8, (1200, 2200)),
-                    power(1.0, true),
-                    sampled(0.10)
-                ),
-                path(
-                    false,
-                    corr(8, (1600, 1800)),
-                    power(1.0, true),
-                    sampled(0.05)
-                ),
-                path(
-                    false,
-                    corr(8, (1300, 2100)),
-                    magnitude(true),
-                    interpolated(0.17)
-                ),
+                path(false, corr(8, (1600, 1800)), power(1.0, false), interpolated(0.07)),
+                path(false, corr(8, (1200, 2200)), power(1.0, true), sampled(0.10)),
+                path(false, corr(8, (1600, 1800)), power(1.0, true), sampled(0.05)),
+                path(false, corr(8, (1300, 2100)), magnitude(true), interpolated(0.17)),
                 path(false, corr(8, (1600, 1800)), magnitude(true), sampled(0.30)),
                 path(true, corr(8, (1600, 1800)), power(1.0, true), sampled(0.17)),
-                path(
-                    true,
-                    corr(12, (1300, 2100)),
-                    power(1.4, false),
-                    interpolated(0.17)
-                ),
-                path(
-                    false,
-                    corr(10, (1300, 2100)),
-                    power(1.4, true),
-                    interpolated(0.10)
-                ),
-                path(
-                    true,
-                    corr(10, (1300, 2100)),
-                    power(1.4, true),
-                    interpolated(0.30)
-                ),
-                path(
-                    false,
-                    corr(10, (1300, 2100)),
-                    power(1.0, false),
-                    sampled(0.05)
-                ),
+                path(true, corr(12, (1300, 2100)), power(1.4, false), interpolated(0.17)),
+                path(false, corr(10, (1300, 2100)), power(1.4, true), interpolated(0.10)),
+                path(true, corr(10, (1300, 2100)), power(1.4, true), interpolated(0.30)),
+                path(false, corr(10, (1300, 2100)), power(1.0, false), sampled(0.05)),
             ]
         );
         let pipeline = Pipeline::from_specs(&afsk_diversity_specs(48000.0), 48000.0);
@@ -488,10 +389,7 @@ mod tests {
     #[test]
     fn the_diversity_windows_are_whole_samples_at_the_decimated_rate() {
         let windows = |rate: f32| -> Vec<usize> {
-            afsk_diversity_specs(rate)
-                .iter()
-                .map(|spec| spec.corr.window_len)
-                .collect()
+            afsk_diversity_specs(rate).iter().map(|spec| spec.corr.window_len).collect()
         };
         assert_eq!(windows(44100.0), [9, 9, 9, 9, 9, 9, 14, 11, 11, 11]);
         assert_eq!(windows(7200.0), [6, 6, 6, 6, 6, 6, 9, 8, 8, 8]);
@@ -505,24 +403,9 @@ mod tests {
     fn paths_that_differ_after_the_correlator_share_it() {
         let shared = corr(8, (1200, 2200));
         let specs = [
-            path(
-                false,
-                shared.clone(),
-                disc(Detector::Power, 1.0, false),
-                sampled(0.1),
-            ),
-            path(
-                false,
-                shared.clone(),
-                disc(Detector::Magnitude, 1.0, true),
-                sampled(0.1),
-            ),
-            path(
-                false,
-                shared,
-                disc(Detector::Power, 1.4, true),
-                interpolated(0.2),
-            ),
+            path(false, shared.clone(), disc(Detector::Power, 1.0, false), sampled(0.1)),
+            path(false, shared.clone(), disc(Detector::Magnitude, 1.0, true), sampled(0.1)),
+            path(false, shared, disc(Detector::Power, 1.4, true), interpolated(0.2)),
         ];
         assert_eq!(correlators(&Pipeline::from_specs(&specs, 48000.0)), 1);
     }
@@ -530,30 +413,15 @@ mod tests {
     #[test]
     fn each_path_s_symbols_are_those_it_makes_alone_in_spec_order() {
         let specs = [
-            path(
-                false,
-                corr(8, (1200, 2200)),
-                disc(Detector::Power, 1.0, false),
-                sampled(0.1),
-            ),
-            path(
-                true,
-                corr(8, (1600, 1800)),
-                disc(Detector::Power, 1.0, true),
-                sampled(0.17),
-            ),
+            path(false, corr(8, (1200, 2200)), disc(Detector::Power, 1.0, false), sampled(0.1)),
+            path(true, corr(8, (1600, 1800)), disc(Detector::Power, 1.0, true), sampled(0.17)),
             path(
                 false,
                 corr(10, (1300, 2100)),
                 disc(Detector::Magnitude, 1.4, true),
                 interpolated(0.1),
             ),
-            path(
-                false,
-                corr(8, (1200, 2200)),
-                disc(Detector::Power, 1.0, true),
-                interpolated(0.3),
-            ),
+            path(false, corr(8, (1200, 2200)), disc(Detector::Power, 1.0, true), interpolated(0.3)),
         ];
         let samples: Vec<f32> = (0..9600)
             .map(|i| {
@@ -562,9 +430,7 @@ mod tests {
                 (2.0 * std::f32::consts::PI * tone * t).sin()
             })
             .collect();
-        let together = Pipeline::from_specs(&specs, 48000.0)
-            .process(&samples)
-            .to_vec();
+        let together = Pipeline::from_specs(&specs, 48000.0).process(&samples).to_vec();
         let alone: Vec<Vec<bool>> = specs
             .iter()
             .map(|spec| {
@@ -587,9 +453,7 @@ mod tests {
     fn every_diversity_path_decodes_a_clean_frame_at_each_sample_rate() {
         let frame: Vec<u8> =
             b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0clean frame".to_vec();
-        for rate in [
-            7200.0, 9600.0, 11025.0, 12000.0, 22050.0, 24000.0, 44100.0, 48000.0,
-        ] {
+        for rate in [7200.0, 9600.0, 11025.0, 12000.0, 22050.0, 24000.0, 44100.0, 48000.0] {
             let mut buf = [0u8; 256];
             let len = twl2::hdlc_encode::hdlc_encode_bits(&frame, &mut buf).unwrap();
             let bits: Vec<bool> =
@@ -611,27 +475,17 @@ mod tests {
                 let decoded: Vec<Vec<u8>> = path
                     .iter()
                     .filter_map(|&symbol| {
-                        hdlc.push_bit(nrzi.decode(symbol), &mut assembly)
-                            .ok()
-                            .flatten()
+                        hdlc.push_bit(nrzi.decode(symbol), &mut assembly).ok().flatten()
                     })
                     .map(|bytes| bytes.to_vec())
                     .collect();
-                assert_eq!(
-                    decoded,
-                    std::slice::from_ref(&frame),
-                    "path {n} at {rate} Hz"
-                );
+                assert_eq!(decoded, std::slice::from_ref(&frame), "path {n} at {rate} Hz");
             }
         }
     }
 
     fn default_cond() -> CondSpec {
-        CondSpec {
-            dc_block: false,
-            agc: false,
-            pre_emphasis: false,
-        }
+        CondSpec { dc_block: false, agc: false, pre_emphasis: false }
     }
 
     #[test]
@@ -677,21 +531,13 @@ mod tests {
     fn different_conditioning_runs_independently() {
         let specs = vec![
             PathSpec {
-                cond: CondSpec {
-                    dc_block: false,
-                    agc: false,
-                    pre_emphasis: false,
-                },
+                cond: CondSpec { dc_block: false, agc: false, pre_emphasis: false },
                 corr: corr(8, (1200, 2200)),
                 disc: disc(Detector::Power, 1.0, false),
                 timing: sampled(0.07),
             },
             PathSpec {
-                cond: CondSpec {
-                    dc_block: true,
-                    agc: false,
-                    pre_emphasis: false,
-                },
+                cond: CondSpec { dc_block: true, agc: false, pre_emphasis: false },
                 corr: corr(8, (1200, 2200)),
                 disc: disc(Detector::Power, 1.0, false),
                 timing: sampled(0.07),

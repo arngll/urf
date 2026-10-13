@@ -28,22 +28,13 @@ impl Frame {
         let mut payload = Vec::with_capacity(TRANSPORT_HEADER_LEN + info.len());
         payload.extend_from_slice(&transport.encode());
         payload.extend_from_slice(info);
-        Self {
-            network,
-            payload: Bytes::from(payload),
-        }
+        Self { network, payload: Bytes::from(payload) }
     }
 
     /// The bytes of an I-frame's information field, as a frame.
     pub fn parse(payload: &[u8]) -> Result<Self, Error> {
-        (
-            NetworkHeader::parser,
-            (token::take(TRANSPORT_HEADER_LEN), token::rest).take(),
-        )
-            .map(|(network, payload)| Self {
-                network,
-                payload: Bytes::copy_from_slice(payload),
-            })
+        (NetworkHeader::parser, (token::take(TRANSPORT_HEADER_LEN), token::rest).take())
+            .map(|(network, payload)| Self { network, payload: Bytes::copy_from_slice(payload) })
             .parse_next(&mut Input::new(payload))
     }
 

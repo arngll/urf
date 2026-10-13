@@ -16,10 +16,7 @@ fn ssid_fifteen_is_valid() {
 
 #[test]
 fn ssid_sixteen_is_error() {
-    assert_eq!(
-        Ssid::try_from(16u8),
-        Err(urf::types::station::Error::SsidOutOfRange(16))
-    );
+    assert_eq!(Ssid::try_from(16u8), Err(urf::types::station::Error::SsidOutOfRange(16)));
 }
 
 // --- Id parsing ---
@@ -27,37 +24,19 @@ fn ssid_sixteen_is_error() {
 #[test]
 fn id_no_ssid_defaults_to_zero() {
     let id = Id::try_from("NJ7P").unwrap();
-    assert_eq!(
-        id,
-        Id::new(
-            Callsign::try_from("NJ7P").unwrap(),
-            Ssid::from_repr(0).unwrap()
-        )
-    );
+    assert_eq!(id, Id::new(Callsign::try_from("NJ7P").unwrap(), Ssid::from_repr(0).unwrap()));
 }
 
 #[test]
 fn id_with_ssid_seven() {
     let id = Id::try_from("NJ7P-7").unwrap();
-    assert_eq!(
-        id,
-        Id::new(
-            Callsign::try_from("NJ7P").unwrap(),
-            Ssid::from_repr(7).unwrap()
-        )
-    );
+    assert_eq!(id, Id::new(Callsign::try_from("NJ7P").unwrap(), Ssid::from_repr(7).unwrap()));
 }
 
 #[test]
 fn id_with_explicit_ssid_zero() {
     let id = Id::try_from("NJ7P-0").unwrap();
-    assert_eq!(
-        id,
-        Id::new(
-            Callsign::try_from("NJ7P").unwrap(),
-            Ssid::from_repr(0).unwrap()
-        )
-    );
+    assert_eq!(id, Id::new(Callsign::try_from("NJ7P").unwrap(), Ssid::from_repr(0).unwrap()));
 }
 
 #[test]
@@ -143,10 +122,7 @@ fn a_lowercase_subfield_decodes_folded_to_uppercase() {
 #[test]
 fn a_lowercase_subfield_with_stray_low_bits_encodes_back_uppercase_with_them_clear() {
     let (wire, extension) = WireId::decode([0xDD, 0x6F, 0x98, 0xCB, 0xDA, 0x41, 0xE3]).unwrap();
-    assert_eq!(
-        wire.encode(extension),
-        [0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0xE3]
-    );
+    assert_eq!(wire.encode(extension), [0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0xE3]);
 }
 
 #[test]
@@ -214,11 +190,7 @@ fn ssid_byte_decode_layout() {
 fn ssid_byte_full_roundtrip() {
     // C/H=1, reserved=11, SSID=7, extension=1
     // = 0x80 | 0x60 | (7<<1) | 1 = 0x80 | 0x60 | 0x0E | 0x01 = 0xEF
-    let sb = SsidByte::new()
-        .with_c_or_h(true)
-        .with_reserved(3)
-        .with_ssid(7)
-        .with_extension(true);
+    let sb = SsidByte::new().with_c_or_h(true).with_reserved(3).with_ssid(7).with_extension(true);
     assert_eq!(sb.into_bits(), 0xEF);
 }
 
@@ -297,10 +269,7 @@ fn a_subfield_is_read_where_it_lies_and_names_a_bad_byte_by_its_place_in_the_sub
     assert_eq!((dst.id, extension), (Id::try_from("NJ7P").unwrap(), false));
     assert_eq!(
         WireId::parser::<DecodeError>(&mut input),
-        Err(DecodeError::InvalidChar {
-            byte_index: 3,
-            raw: 0x01
-        })
+        Err(DecodeError::InvalidChar { byte_index: 3, raw: 0x01 })
     );
 }
 
@@ -309,10 +278,7 @@ fn a_subfield_with_a_character_after_its_padding_names_that_character() {
     let inner_space = [0x82, 0x84, 0x40, 0x86, 0x40, 0x40, 0x60];
     assert_eq!(
         WireId::decode(inner_space),
-        Err(DecodeError::InvalidChar {
-            byte_index: 3,
-            raw: 0x86
-        })
+        Err(DecodeError::InvalidChar { byte_index: 3, raw: 0x86 })
     );
 }
 
@@ -329,34 +295,16 @@ fn a_subfield_short_of_seven_bytes_is_too_short_and_a_blank_one_has_no_callsign(
 #[test]
 fn a_whole_input_parse_of_a_subfield_hands_back_the_subfields_own_error() {
     use winnow::Parser;
-    let parse = |bytes| {
-        WireId::parser::<DecodeError>
-            .parse(Input::new(bytes))
-            .map_err(|e| e.into_inner())
-    };
+    let parse =
+        |bytes| WireId::parser::<DecodeError>.parse(Input::new(bytes)).map_err(|e| e.into_inner());
     assert_eq!(parse(&DST_BYTES[..5]), Err(DecodeError::TooShort));
     let inner_space = [0x82, 0x84, 0x40, 0x86, 0x40, 0x40, 0x60];
-    assert_eq!(
-        parse(&inner_space),
-        Err(DecodeError::InvalidChar {
-            byte_index: 3,
-            raw: 0x86
-        })
-    );
+    assert_eq!(parse(&inner_space), Err(DecodeError::InvalidChar { byte_index: 3, raw: 0x86 }));
 }
 
 #[test]
 fn an_id_says_what_is_wrong_with_it() {
-    for wrong in [
-        "NJ7P-16",
-        "NJ7P-x",
-        "NJ7P-",
-        "NJ7P-1x",
-        "NJ7P-999",
-        "NJ7P x",
-        "",
-        "NJ7PABC-1",
-    ] {
+    for wrong in ["NJ7P-16", "NJ7P-x", "NJ7P-", "NJ7P-1x", "NJ7P-999", "NJ7P x", "", "NJ7PABC-1"] {
         assert!(Id::try_from(wrong).is_err(), "{wrong:?}");
     }
     assert_eq!(Id::try_from("nj7p"), Id::try_from("NJ7P"));
@@ -424,25 +372,17 @@ mod properties {
     }
 
     fn heard_subfield() -> impl Strategy<Value = [u8; 7]> {
-        (
-            strategy::callsign(),
-            any::<[bool; 6]>(),
-            any::<[bool; 6]>(),
-            any::<u8>(),
-        )
-            .prop_map(|(call, lowercase, stray, ssid_byte)| {
+        (strategy::callsign(), any::<[bool; 6]>(), any::<[bool; 6]>(), any::<u8>()).prop_map(
+            |(call, lowercase, stray, ssid_byte)| {
                 let mut bytes = [ssid_byte; 7];
                 for (i, octet) in bytes[..6].iter_mut().enumerate() {
                     let ch = call.as_bytes().get(i).copied().unwrap_or(b' ');
-                    let ch = if lowercase[i] {
-                        ch.to_ascii_lowercase()
-                    } else {
-                        ch
-                    };
+                    let ch = if lowercase[i] { ch.to_ascii_lowercase() } else { ch };
                     *octet = ch << 1 | u8::from(stray[i]);
                 }
                 bytes
-            })
+            },
+        )
     }
 
     fn canonical(bytes: [u8; 7]) -> [u8; 7] {

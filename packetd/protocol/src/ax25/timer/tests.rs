@@ -5,9 +5,7 @@ use super::*;
 impl JacobsonKarels {
     /// Current smoothed RTT, once there is one.
     pub fn srtt(&self) -> Option<Duration> {
-        self.estimate
-            .as_ref()
-            .map(|estimate| Duration::from_micros(estimate.srtt_us))
+        self.estimate.as_ref().map(|estimate| Duration::from_micros(estimate.srtt_us))
     }
 }
 
@@ -19,20 +17,14 @@ fn baud(rate: u32) -> NonZeroU32 {
 fn t1_is_as_configured_unless_a_longest_frame_cannot_round_trip_in_it() {
     // 256 octets each way at 1200 baud is 4096 bits, 3.41 s.
     let floor = Duration::from_nanos(3_413_333_333);
-    assert_eq!(
-        Timing::new(Duration::from_secs(10), baud(1200), 256).t1(),
-        Duration::from_secs(10)
-    );
+    assert_eq!(Timing::new(Duration::from_secs(10), baud(1200), 256).t1(), Duration::from_secs(10));
     assert_eq!(
         Timing::new(Duration::from_secs(3), baud(1200), 256).t1(),
         floor,
         "the configured three seconds cannot hold a round trip"
     );
     // Eight times the speed, an eighth of the floor.
-    assert_eq!(
-        Timing::new(Duration::from_secs(3), baud(9600), 256).t1(),
-        Duration::from_secs(3),
-    );
+    assert_eq!(Timing::new(Duration::from_secs(3), baud(9600), 256).t1(), Duration::from_secs(3),);
     assert_eq!(
         Timing::new(Duration::from_millis(100), baud(9600), 256).t1(),
         Duration::from_nanos(426_666_666),
@@ -70,10 +62,7 @@ fn t1_lengthens_to_what_the_link_measures_and_never_shortens_below_the_channel()
     // An enquiry is a short frame answered at once: what it
     // measures is short of a longest frame's air time both ways
     // and the response delay a peer may take over data.
-    assert_eq!(
-        timing.poll_allowance(Duration::from_millis(500)),
-        Duration::from_millis(4180)
-    );
+    assert_eq!(timing.poll_allowance(Duration::from_millis(500)), Duration::from_millis(4180));
 }
 
 // --- Jacobson/Karels ---
@@ -128,11 +117,7 @@ fn jk_convergence() {
 /// (ukza-7fy.28).
 #[test]
 fn a_small_question_is_not_waited_for_as_long_as_a_longest_frame() {
-    let rtt = Timing::new(
-        Duration::from_millis(3000),
-        NonZeroU32::new(1200).unwrap(),
-        256,
-    );
+    let rtt = Timing::new(Duration::from_millis(3000), NonZeroU32::new(1200).unwrap(), 256);
     assert_eq!(rtt.t1(), Duration::from_nanos(3_413_333_333));
 
     // Fifty octets each way at 1200 baud is 667 ms, and the link
@@ -151,11 +136,7 @@ fn a_small_question_is_not_waited_for_as_long_as_a_longest_frame() {
 
     // And it scales with the channel: ten times the speed, a tenth
     // of the air time, with the turnaround allowance unchanged.
-    let fast = Timing::new(
-        Duration::from_millis(3000),
-        NonZeroU32::new(12000).unwrap(),
-        256,
-    );
+    let fast = Timing::new(Duration::from_millis(3000), NonZeroU32::new(12000).unwrap(), 256);
     assert_eq!(
         fast.t1_for(50, Duration::from_millis(500)),
         Duration::from_nanos(66_666_666 + 500_000_000)

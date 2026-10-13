@@ -21,19 +21,12 @@ fn unsealed(security: Security) -> Vec<u8> {
 }
 
 fn encrypted() -> Security {
-    Security {
-        encrypted: true,
-        ..Security::authenticated(KeyId::Pair, 7, MicLen::Octets12)
-    }
+    Security { encrypted: true, ..Security::authenticated(KeyId::Pair, 7, MicLen::Octets12) }
 }
 
 #[test]
 fn a_frame_sealed_for_authentication_opens_to_what_was_sealed() {
-    let mut wire = unsealed(Security::authenticated(
-        KeyId::Index(3),
-        42,
-        MicLen::Octets8,
-    ));
+    let mut wire = unsealed(Security::authenticated(KeyId::Index(3), 42, MicLen::Octets8));
     seal(&key(), &mut wire).unwrap();
 
     let (heard, payload) = FrameInfo::parse(&wire).unwrap();
@@ -58,10 +51,7 @@ fn a_change_to_anything_the_mic_covers_or_another_key_is_refused() {
     // chooses the key: the specification leaves it out of what the
     // MIC covers, as it leaves out the relay address.
     for (security, uncovered) in [
-        (
-            Security::authenticated(KeyId::Index(3), 42, MicLen::Octets4),
-            Some(15),
-        ),
+        (Security::authenticated(KeyId::Index(3), 42, MicLen::Octets4), Some(15)),
         (encrypted(), None),
     ] {
         let mut wire = unsealed(security);
@@ -74,26 +64,16 @@ fn a_change_to_anything_the_mic_covers_or_another_key_is_refused() {
                 "octet {at} changed and the frame still opens"
             );
         }
-        assert_eq!(
-            open(&Key::new(*b"another sixteen!"), &wire),
-            Err(Error::Forged)
-        );
+        assert_eq!(open(&Key::new(*b"another sixteen!"), &wire), Err(Error::Forged));
     }
 }
 
 #[test]
 fn the_relay_address_is_not_covered_as_the_specification_has_it() {
-    let mut wire = FrameInfo::data(
-        addr("N6DRC"),
-        addr("N6NFI"),
-        Some((addr("VK3XX"), Direction::Inbound)),
-    )
-    .with_security(Some(Security::authenticated(
-        KeyId::Pair,
-        1,
-        MicLen::Octets8,
-    )))
-    .to_vec(b"via");
+    let mut wire =
+        FrameInfo::data(addr("N6DRC"), addr("N6NFI"), Some((addr("VK3XX"), Direction::Inbound)))
+            .with_security(Some(Security::authenticated(KeyId::Pair, 1, MicLen::Octets8)))
+            .to_vec(b"via");
     seal(&key(), &mut wire).unwrap();
     let relay = 10..14;
     wire[relay].copy_from_slice(addr("W1AW").as_bytes());

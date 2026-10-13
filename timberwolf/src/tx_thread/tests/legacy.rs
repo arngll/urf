@@ -66,9 +66,7 @@ fn receive(
         48000,
         audio_rx,
         frame_tx,
-        Arc::new(crate::sync::Mutex::new(
-            crate::telemetry::ChannelTelemetry::new(),
-        )),
+        Arc::new(crate::sync::Mutex::new(crate::telemetry::ChannelTelemetry::new())),
     );
     let mut frames = Vec::new();
     while let Ok(frame) = frame_rx.try_recv() {
@@ -141,10 +139,7 @@ fn g3ruh_fx25() {
 
 #[test]
 fn g3ruh_il2p() {
-    recovers(
-        ModulationConfig::G3ruh9600,
-        config::Framing::Il2p(config::TrailingCrc::Absent),
-    );
+    recovers(ModulationConfig::G3ruh9600, config::Framing::Il2p(config::TrailingCrc::Absent));
 }
 
 fn psk(oqpsk: bool, fec: config::FecType) -> ModulationConfig {
@@ -154,11 +149,7 @@ fn psk(oqpsk: bool, fec: config::FecType) -> ModulationConfig {
         fec,
         baseband: config::BasebandMode::Direct,
     };
-    if oqpsk {
-        ModulationConfig::Oqpsk(config)
-    } else {
-        ModulationConfig::Qpsk(config)
-    }
+    if oqpsk { ModulationConfig::Oqpsk(config) } else { ModulationConfig::Qpsk(config) }
 }
 
 #[test]
@@ -178,10 +169,7 @@ fn finite_psk_packets_recover_without_another_transmission() {
 
 #[test]
 fn finite_dsss_packet_recovers_without_another_transmission() {
-    recovers(
-        psk(true, config::FecType::None),
-        config::Framing::Ieee802154,
-    );
+    recovers(psk(true, config::FecType::None), config::Framing::Ieee802154);
 }
 
 fn ldpc_il2p(oqpsk: bool, rate: f32) {
@@ -191,11 +179,7 @@ fn ldpc_il2p(oqpsk: bool, rate: f32) {
         fec: config::FecType::LdpcTc512,
         baseband: config::BasebandMode::Direct,
     };
-    let modulation = if oqpsk {
-        ModulationConfig::Oqpsk(psk)
-    } else {
-        ModulationConfig::Qpsk(psk)
-    };
+    let modulation = if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };
     recovers_payload(modulation, config::Framing::Il2p(config::TrailingCrc::Absent), b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0\x00\xa1\x5b\x5d\x39\xb5\xbf\x90\xae\x88\x91\x79\x25\xc6\x3f\x45\xf3\x8c\x53\xb6\xc5\x08\xb7\x71\x6d\x52\x67\x16\x58\xf9\xb2\x9a");
 }
 

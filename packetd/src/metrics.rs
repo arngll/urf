@@ -42,9 +42,7 @@ pub(crate) fn init() -> Result<opentelemetry_sdk::metrics::SdkMeterProvider> {
 
     let meter = opentelemetry::global::meter("packetd");
     let metrics = create_instruments(&meter);
-    METRICS
-        .set(metrics)
-        .map_err(|_| anyhow::anyhow!("metrics already initialized"))?;
+    METRICS.set(metrics).map_err(|_| anyhow::anyhow!("metrics already initialized"))?;
 
     Ok(provider)
 }
@@ -152,28 +150,21 @@ pub(crate) fn record_link_torn_down(port: &Name) {
 /// operator reads the state rather than differencing reconnects.
 pub(crate) fn record_modem_connected(modem: &str, up: bool) {
     if let Some(m) = METRICS.get() {
-        m.modem_connected
-            .record(u64::from(up), &[KeyValue::new("modem", modem.to_string())]);
+        m.modem_connected.record(u64::from(up), &[KeyValue::new("modem", modem.to_string())]);
     }
 }
 
 /// Record how many frames wait for a port's thread on `channel`.
 pub(crate) fn record_port_queue_depth(channel: &Arc<str>, depth: usize) {
     if let Some(m) = METRICS.get() {
-        m.port_queue_depth.record(
-            depth as u64,
-            &[KeyValue::new("channel", Arc::clone(channel))],
-        );
+        m.port_queue_depth.record(depth as u64, &[KeyValue::new("channel", Arc::clone(channel))]);
     }
 }
 
 /// Record a timer fire.
 pub(crate) fn record_timer_fire(port: &Name, timer: TimerId) {
     if let Some(m) = METRICS.get() {
-        count(
-            &m.timer_fires,
-            &[labeled(port), KeyValue::new("timer", timer.name())],
-        );
+        count(&m.timer_fires, &[labeled(port), KeyValue::new("timer", timer.name())]);
     }
 }
 

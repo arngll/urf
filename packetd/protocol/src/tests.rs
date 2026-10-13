@@ -59,10 +59,7 @@ fn classify_arngll_v0_not_misclassified_as_ax25() {
 
 #[test]
 fn classify_unrecognized() {
-    assert_eq!(
-        classify(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF]),
-        Err(ClassifyError::Unrecognized)
-    );
+    assert_eq!(classify(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF]), Err(ClassifyError::Unrecognized));
 }
 
 #[test]
@@ -82,18 +79,10 @@ fn odd_second_octet_prefers_arngll_when_both_parsers_accept() {
         security: None,
         ack_crc: 0x946E,
     };
-    let payload = [
-        0xA0, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, 0x3E, 0xF0,
-    ];
+    let payload = [0xA0, 0xE0, 0x9C, 0x6E, 0x98, 0x8A, 0x9A, 0x40, 0x61, 0x3E, 0xF0];
     assert!(ax25::Addressed::parse(&raw).is_ok());
-    assert_eq!(
-        arngll::FrameInfo::parse(&raw),
-        Ok((info.clone(), payload.as_slice()))
-    );
-    assert_eq!(
-        classify(&raw),
-        Ok(LinkFrame::Arngll(info, payload.to_vec()))
-    );
+    assert_eq!(arngll::FrameInfo::parse(&raw), Ok((info.clone(), payload.as_slice())));
+    assert_eq!(classify(&raw), Ok(LinkFrame::Arngll(info, payload.to_vec())));
 }
 
 #[test]

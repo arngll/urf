@@ -76,21 +76,13 @@ fn mod128_event_strategy() -> impl Strategy<Value = ProtocolEvent> {
 }
 
 fn connected_mod128() -> Connected {
-    Connected::initial(
-        RejectMode::Rej,
-        WindowSize::new(32, Modulus::Mod128).unwrap(),
-    )
+    Connected::initial(RejectMode::Rej, WindowSize::new(32, Modulus::Mod128).unwrap())
 }
 
 fn ctx_mod128() -> LinkContext {
     let mut params = NegotiatedParams::v2_0_defaults();
     params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
-    LinkContext::new(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
-        params,
-        NonZeroU32::new(1200).unwrap(),
-    )
+    LinkContext::new(test_id("NJ7P"), test_id("N7LEM"), params, NonZeroU32::new(1200).unwrap())
 }
 
 /// Tracks peer-side state for realistic event generation.
@@ -101,9 +93,7 @@ struct PeerState {
 
 impl PeerState {
     fn for_modulus(modulus: Modulus) -> Self {
-        Self {
-            peer_vs: Seq::zero(modulus),
-        }
+        Self { peer_vs: Seq::zero(modulus) }
     }
 }
 
@@ -239,10 +229,7 @@ fn empty_implies_clear(conn: &Connected, occupancy: usize) {
 /// to the same buffer slot.  Occupancy can never exceed the window
 /// extent — if it did, two distinct ns values would share a slot.
 fn no_aliasing(extent: usize, occupancy: usize) {
-    assert!(
-        occupancy <= extent,
-        "NoAliasing: occupancy={occupancy} > extent={extent}"
-    );
+    assert!(occupancy <= extent, "NoAliasing: occupancy={occupancy} > extent={extent}");
 }
 
 fn check_all_invariants(conn: &Connected, ctx: &LinkContext) {
@@ -626,13 +613,8 @@ fn apply_connected_event(
             } else {
                 SupervisoryKind::Rr
             };
-            let frame = Frame::response_s(
-                test_id("NJ7P"),
-                test_id("N7LEM"),
-                kind,
-                nr_seq,
-                Final::NotFinal,
-            );
+            let frame =
+                Frame::response_s(test_id("NJ7P"), test_id("N7LEM"), kind, nr_seq, Final::NotFinal);
             let _ = conn.on_s_frame(ctx, SFrame::of(&frame));
         }
         LifecycleEvent::PeerIFrame => {
@@ -741,10 +723,7 @@ fn apply_recovery_lifecycle(
         | LifecycleEvent::PeerLosesFrame => {
             let mut conn = tr.inner;
             apply_connected_event(&mut conn, ctx, peer, event);
-            LinkTestState::TimerRecovery(TimerRecovery {
-                inner: conn,
-                requeued: false,
-            })
+            LinkTestState::TimerRecovery(TimerRecovery { inner: conn, requeued: false })
         }
         // SendData rejected in TimerRecovery, T3 ignored, XID ignored, reset works.
         LifecycleEvent::PeerSabmReset => reset_by_sabm(&tr.inner, ctx, peer),

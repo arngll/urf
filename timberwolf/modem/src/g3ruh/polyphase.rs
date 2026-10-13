@@ -48,9 +48,8 @@ impl PolyphaseInterpolator {
         // dot product with an oldest-first delay line is correct.
         let mut sub_filters = Vec::with_capacity(factor);
         for phase in 0..factor {
-            let mut sub: Vec<f32> = (0..sub_len)
-                .map(|n| prototype[phase + n * factor] * factor as f32)
-                .collect();
+            let mut sub: Vec<f32> =
+                (0..sub_len).map(|n| prototype[phase + n * factor] * factor as f32).collect();
             sub.reverse();
             sub_filters.push(sub);
         }
@@ -96,11 +95,7 @@ fn windowed_sinc_lowpass(num_taps: usize, cutoff_normalized: f32) -> Vec<f32> {
         .map(|i| {
             let n = i as f32 - center;
             // Sinc function.
-            let sinc = if n.abs() < 1e-7 {
-                omega_c / PI
-            } else {
-                (omega_c * n).sin() / (PI * n)
-            };
+            let sinc = if n.abs() < 1e-7 { omega_c / PI } else { (omega_c * n).sin() / (PI * n) };
             // Blackman window.
             let w = 0.42 - 0.5 * (2.0 * PI * i as f32 / (num_taps - 1) as f32).cos()
                 + 0.08 * (4.0 * PI * i as f32 / (num_taps - 1) as f32).cos();
@@ -133,10 +128,7 @@ mod tests {
 
         // At least one output should be significantly positive.
         let max_out = out.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        assert!(
-            max_out > 0.1,
-            "DC input should produce positive output, max={max_out}"
-        );
+        assert!(max_out > 0.1, "DC input should produce positive output, max={max_out}");
     }
 
     #[test]
@@ -223,11 +215,8 @@ mod properties {
         (0..length)
             .map(|i| {
                 let n = i as f64 - center;
-                let sinc = if n == 0.0 {
-                    2.0 * cutoff
-                } else {
-                    (2.0 * PI * cutoff * n).sin() / (PI * n)
-                };
+                let sinc =
+                    if n == 0.0 { 2.0 * cutoff } else { (2.0 * PI * cutoff * n).sin() / (PI * n) };
                 let i = i as f64;
                 let window =
                     0.42 - 0.5 * (2.0 * PI * i / span).cos() + 0.08 * (4.0 * PI * i / span).cos();
@@ -269,10 +258,7 @@ mod properties {
 
     #[test]
     fn a_settled_constant_comes_out_at_its_own_level() {
-        let design = Design {
-            factor: 3,
-            taps: 60,
-        };
+        let design = Design { factor: 3, taps: 60 };
         let output = design.run(&[1.0; 40]);
         let settled = &output[output.len() - 3..];
         let mean = settled.iter().map(|&y| f64::from(y)).sum::<f64>() / 3.0;

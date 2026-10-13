@@ -49,13 +49,7 @@ fn the_writer_never_counts_less_than_the_device_has_to_play() {
             let (mut ring, sounding) = (ring.clone(), Arc::clone(&sounding));
             loom::thread::spawn(move || {
                 let mut out = [0.0; 1024];
-                play(
-                    &mut ring,
-                    &sounding,
-                    &mut out,
-                    Duration::ZERO,
-                    Duration::ZERO,
-                );
+                play(&mut ring, &sounding, &mut out, Duration::ZERO, Duration::ZERO);
             })
         };
         // The writer runs on a thread of its own, as the TX thread does:
@@ -64,9 +58,6 @@ fn the_writer_never_counts_less_than_the_device_has_to_play() {
         let writer = loom::thread::spawn(move || remaining(&ring, &sounding, Duration::ZERO));
         let left = writer.join().expect("the writer");
         callback.join().expect("the callback");
-        assert!(
-            left >= Duration::from_millis(10),
-            "the writer counts {left:?} left to play"
-        );
+        assert!(left >= Duration::from_millis(10), "the writer counts {left:?} left to play");
     });
 }

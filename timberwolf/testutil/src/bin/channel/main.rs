@@ -58,13 +58,7 @@ fn arguments() -> Result<Arguments, Box<dyn std::error::Error>> {
     if !args.is_empty() {
         return Err(USAGE.into());
     }
-    Ok(Arguments {
-        mode,
-        seed,
-        every_phase,
-        only,
-        samples,
-    })
+    Ok(Arguments { mode, seed, every_phase, only, samples })
 }
 
 fn case_report(
@@ -92,20 +86,9 @@ fn report() -> Result<Value, Box<dyn std::error::Error>> {
     let cases = matrix::cases()
         .into_iter()
         .filter(|(name, _)| args.only.is_empty() || args.only.contains(name))
-        .map(|(name, case)| {
-            (
-                name,
-                if args.every_phase {
-                    case.turned()
-                } else {
-                    case
-                },
-            )
-        });
+        .map(|(name, case)| (name, if args.every_phase { case.turned() } else { case }));
     let cases: BTreeMap<String, Value> = match mode {
-        Some("--matrix") => cases
-            .map(|(name, case)| (name, case.parameters()))
-            .collect(),
+        Some("--matrix") => cases.map(|(name, case)| (name, case.parameters())).collect(),
         None | Some("--measure" | "--measure-clean") => cases
             .filter(|(_, case)| mode != Some("--measure-clean") || case.snr_db.is_none())
             .map(|(name, case)| {

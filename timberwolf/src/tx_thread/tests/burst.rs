@@ -70,10 +70,7 @@ fn transmit(requests: &[(&[u8], config::Framing)]) -> Sent {
     audio.truncate(count);
     Sent {
         ptt: Arc::try_unwrap(ptt).unwrap().into_inner().unwrap(),
-        replies: responses
-            .into_iter()
-            .map(|mut response| response.try_recv().unwrap())
-            .collect(),
+        replies: responses.into_iter().map(|mut response| response.try_recv().unwrap()).collect(),
         audio,
     }
 }
@@ -108,14 +105,7 @@ fn a_frame_in_another_framing_ends_the_keying_and_keeps_its_place() {
     let sent = transmit(&[(FIRST, hdlc), (SECOND, il2p), (FIRST, il2p), (SECOND, hdlc)]);
     assert_eq!(
         sent.ptt,
-        vec![
-            Ptt::Keyed,
-            Ptt::Unkeyed,
-            Ptt::Keyed,
-            Ptt::Unkeyed,
-            Ptt::Keyed,
-            Ptt::Unkeyed
-        ]
+        vec![Ptt::Keyed, Ptt::Unkeyed, Ptt::Keyed, Ptt::Unkeyed, Ptt::Keyed, Ptt::Unkeyed]
     );
     assert_eq!(sent.replies, vec![TxResult::Accepted; 4]);
     let keying = |frames: &[&[u8]], framing| {
@@ -138,14 +128,8 @@ fn a_frame_in_another_framing_ends_the_keying_and_keeps_its_place() {
 #[test]
 fn frames_past_the_transmission_limit_wait_for_the_next_keying() {
     let long = [0u8; 590];
-    let sent = transmit(&[
-        (&long, config::Framing::Hdlc),
-        (&long, config::Framing::Hdlc),
-    ]);
-    assert_eq!(
-        sent.ptt,
-        vec![Ptt::Keyed, Ptt::Unkeyed, Ptt::Keyed, Ptt::Unkeyed]
-    );
+    let sent = transmit(&[(&long, config::Framing::Hdlc), (&long, config::Framing::Hdlc)]);
+    assert_eq!(sent.ptt, vec![Ptt::Keyed, Ptt::Unkeyed, Ptt::Keyed, Ptt::Unkeyed]);
     assert_eq!(sent.replies, vec![TxResult::Accepted; 2]);
 }
 
@@ -155,9 +139,7 @@ fn a_frame_longer_than_the_transmission_limit_is_refused_unsent() {
     assert_eq!(sent.ptt, vec![]);
     assert_eq!(
         sent.replies,
-        vec![TxResult::Error(
-            "frame is longer than the 5s transmission limit".into()
-        )]
+        vec![TxResult::Error("frame is longer than the 5s transmission limit".into())]
     );
     assert_eq!(sent.audio, Vec::<f32>::new());
 }

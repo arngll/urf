@@ -115,10 +115,8 @@ mod tests {
         ];
 
         let scrambled: Vec<bool> = data.iter().map(|&b| scrambler.scramble_bit(b)).collect();
-        let recovered: Vec<bool> = scrambled
-            .iter()
-            .map(|&b| descrambler.descramble_bit(b))
-            .collect();
+        let recovered: Vec<bool> =
+            scrambled.iter().map(|&b| descrambler.descramble_bit(b)).collect();
 
         assert_eq!(data, recovered);
     }
@@ -132,10 +130,8 @@ mod tests {
         let data: Vec<bool> = (0..512).map(|i| (i * 7 + 3) % 11 > 5).collect();
 
         let scrambled: Vec<bool> = data.iter().map(|&b| scrambler.scramble_bit(b)).collect();
-        let recovered: Vec<bool> = scrambled
-            .iter()
-            .map(|&b| descrambler.descramble_bit(b))
-            .collect();
+        let recovered: Vec<bool> =
+            scrambled.iter().map(|&b| descrambler.descramble_bit(b)).collect();
 
         assert_eq!(data, recovered);
     }
@@ -144,9 +140,7 @@ mod tests {
     fn scrambler_provides_transitions() {
         // All-zeros from a zero register is a fixed point. Seed with a
         // non-zero register (as a real transmitter would after preamble).
-        let mut scrambler = G3ruhScrambler {
-            shift_reg: 0b1_0101_0101_0101_0101,
-        };
+        let mut scrambler = G3ruhScrambler { shift_reg: 0b1_0101_0101_0101_0101 };
 
         let scrambled: Vec<bool> = (0..200).map(|_| scrambler.scramble_bit(false)).collect();
 
@@ -154,10 +148,7 @@ mod tests {
         let transitions: usize = scrambled.windows(2).filter(|w| w[0] != w[1]).count();
 
         // The scrambler should produce a PN-like sequence with transition density.
-        assert!(
-            transitions > 40,
-            "Expected transitions in scrambled all-zeros, got {transitions}"
-        );
+        assert!(transitions > 40, "Expected transitions in scrambled all-zeros, got {transitions}");
     }
 
     #[test]
@@ -185,10 +176,8 @@ mod tests {
 
         // The descrambler needs 17 bits to fill its shift register.
         // After that, it should produce correct output.
-        let recovered: Vec<bool> = scrambled
-            .iter()
-            .map(|&b| descrambler.descramble_bit(b))
-            .collect();
+        let recovered: Vec<bool> =
+            scrambled.iter().map(|&b| descrambler.descramble_bit(b)).collect();
 
         // After the first 17 bits (shift register fill), the descrambler
         // should produce the correct data.
@@ -215,14 +204,10 @@ mod tests {
         let scrambled: Vec<bool> = payload.iter().map(|&b| scrambler.scramble_bit(b)).collect();
 
         // Descrambler starts with a non-zero (wrong) initial state.
-        let mut descrambler = G3ruhDescrambler {
-            shift_reg: 0b1_0101_0101_0101_0101,
-        };
+        let mut descrambler = G3ruhDescrambler { shift_reg: 0b1_0101_0101_0101_0101 };
 
-        let recovered: Vec<bool> = scrambled
-            .iter()
-            .map(|&b| descrambler.descramble_bit(b))
-            .collect();
+        let recovered: Vec<bool> =
+            scrambled.iter().map(|&b| descrambler.descramble_bit(b)).collect();
 
         // After 17 bits the register is fully flushed with received bits,
         // so output from bit 17 onward must match.
@@ -267,10 +252,8 @@ mod tests {
 
         // Now descramble and verify round-trip.
         let mut descrambler = G3ruhDescrambler::new();
-        let recovered: Vec<bool> = scrambled
-            .iter()
-            .map(|&b| descrambler.descramble_bit(b))
-            .collect();
+        let recovered: Vec<bool> =
+            scrambled.iter().map(|&b| descrambler.descramble_bit(b)).collect();
         assert_eq!(input.to_vec(), recovered);
     }
 
@@ -281,10 +264,8 @@ mod tests {
 
         let data = vec![true; 200];
         let scrambled: Vec<bool> = data.iter().map(|&b| scrambler.scramble_bit(b)).collect();
-        let recovered: Vec<bool> = scrambled
-            .iter()
-            .map(|&b| descrambler.descramble_bit(b))
-            .collect();
+        let recovered: Vec<bool> =
+            scrambled.iter().map(|&b| descrambler.descramble_bit(b)).collect();
 
         assert_eq!(data, recovered);
     }
@@ -296,10 +277,8 @@ mod tests {
 
         let data = vec![false; 200];
         let scrambled: Vec<bool> = data.iter().map(|&b| scrambler.scramble_bit(b)).collect();
-        let recovered: Vec<bool> = scrambled
-            .iter()
-            .map(|&b| descrambler.descramble_bit(b))
-            .collect();
+        let recovered: Vec<bool> =
+            scrambled.iter().map(|&b| descrambler.descramble_bit(b)).collect();
 
         assert_eq!(data, recovered);
     }
@@ -320,17 +299,12 @@ mod tests {
 
     fn scrambled(start: u32, data: &[bool]) -> Vec<bool> {
         let mut scrambler = G3ruhScrambler { shift_reg: start };
-        data.iter()
-            .map(|&bit| scrambler.scramble_bit(bit))
-            .collect()
+        data.iter().map(|&bit| scrambler.scramble_bit(bit)).collect()
     }
 
     fn descrambled(start: u32, received: &[bool]) -> Vec<bool> {
         let mut descrambler = G3ruhDescrambler { shift_reg: start };
-        received
-            .iter()
-            .map(|&bit| descrambler.descramble_bit(bit))
-            .collect()
+        received.iter().map(|&bit| descrambler.descramble_bit(bit)).collect()
     }
 
     #[test]
@@ -339,16 +313,8 @@ mod tests {
         for (state, bit) in states_and_bits() {
             let mut scrambler = G3ruhScrambler { shift_reg: state };
             let sent = scrambler.scramble_bit(bit);
-            assert_eq!(
-                sent,
-                bit ^ tap(state, 12) ^ tap(state, 17),
-                "{state:#x} {bit}"
-            );
-            assert_eq!(
-                scrambler.shift_reg,
-                shifted_in(state, sent),
-                "{state:#x} {bit}"
-            );
+            assert_eq!(sent, bit ^ tap(state, 12) ^ tap(state, 17), "{state:#x} {bit}");
+            assert_eq!(scrambler.shift_reg, shifted_in(state, sent), "{state:#x} {bit}");
         }
     }
 
@@ -358,16 +324,8 @@ mod tests {
         for (state, bit) in states_and_bits() {
             let mut descrambler = G3ruhDescrambler { shift_reg: state };
             let recovered = descrambler.descramble_bit(bit);
-            assert_eq!(
-                recovered,
-                bit ^ tap(state, 12) ^ tap(state, 17),
-                "{state:#x} {bit}"
-            );
-            assert_eq!(
-                descrambler.shift_reg,
-                shifted_in(state, bit),
-                "{state:#x} {bit}"
-            );
+            assert_eq!(recovered, bit ^ tap(state, 12) ^ tap(state, 17), "{state:#x} {bit}");
+            assert_eq!(descrambler.shift_reg, shifted_in(state, bit), "{state:#x} {bit}");
         }
     }
 
@@ -381,19 +339,14 @@ mod tests {
                 bit,
                 "{state:#x} {bit}"
             );
-            assert_eq!(
-                descrambler.shift_reg, scrambler.shift_reg,
-                "{state:#x} {bit}"
-            );
+            assert_eq!(descrambler.shift_reg, scrambler.shift_reg, "{state:#x} {bit}");
         }
     }
 
     #[test]
     fn seventeen_bits_received_replace_every_bit_of_the_descramblers_state() {
         for state in 0..=REGISTER_MASK {
-            let mut descrambler = G3ruhDescrambler {
-                shift_reg: !state & REGISTER_MASK,
-            };
+            let mut descrambler = G3ruhDescrambler { shift_reg: !state & REGISTER_MASK };
             for back in (1..=REGISTER_LEN).rev() {
                 descrambler.descramble_bit(tap(state, back));
             }

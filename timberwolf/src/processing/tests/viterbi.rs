@@ -11,22 +11,10 @@ fn signal(mode: Mode, rate: f32) -> Vec<f32> {
         .chain(encoded)
         .chain(std::iter::repeat_n(0x7e, 32))
         .collect();
-    let bits: Vec<bool> = bytes
-        .iter()
-        .flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0))
-        .collect();
-    let mut tx = Tx::new(
-        rate,
-        48000.0,
-        0.25,
-        65,
-        twmodem::psk::coding::Code::ViterbiK7,
-    )
-    .mode(mode);
-    tx.modulate(&bits)
-        .iter()
-        .flat_map(|iq| [iq.re, iq.im])
-        .collect()
+    let bits: Vec<bool> =
+        bytes.iter().flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0)).collect();
+    let mut tx = Tx::new(rate, 48000.0, 0.25, 65, twmodem::psk::coding::Code::ViterbiK7).mode(mode);
+    tx.modulate(&bits).iter().flat_map(|iq| [iq.re, iq.im]).collect()
 }
 
 fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {
@@ -80,11 +68,7 @@ fn configured_viterbi_recovers_the_exact_frame_across_blocks() {
 #[test]
 fn configured_viterbi_recovers_with_single_iq_sample_chunks() {
     for mode in [Mode::Qpsk, Mode::Oqpsk] {
-        assert_eq!(
-            receive(mode, 16000.0, 2),
-            vec![FRAME.to_vec()],
-            "mode={mode:?}"
-        );
+        assert_eq!(receive(mode, 16000.0, 2), vec![FRAME.to_vec()], "mode={mode:?}");
     }
 }
 
@@ -98,27 +82,14 @@ fn acquired_header(mode: Mode, rate: f32) -> usize {
         .flat_map(|byte| (0..8).map(move |n| byte & (1 << n) != 0))
         .collect();
     let samples = signal(mode, rate);
-    let iq: Vec<_> = samples
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|v| iq(v[0], v[1]))
-        .collect();
-    let mut demod = Quadrants::new(
-        mode,
-        rate,
-        48000.0,
-        0.25,
-        twmodem::psk::coding::Code::ViterbiK7,
-    );
+    let iq: Vec<_> = samples.as_chunks::<2>().0.iter().map(|v| iq(v[0], v[1])).collect();
+    let mut demod =
+        Quadrants::new(mode, rate, 48000.0, 0.25, twmodem::psk::coding::Code::ViterbiK7);
     let mut matches = 0;
     demod.process(&iq, |_, symbols| {
         let pairs: Vec<_> = symbols.iter().map(|s| (s.llr[0], s.llr[1])).collect();
         let decoded = ViterbiDecoder::new().decode(&pairs);
-        matches += decoded
-            .windows(expected.len())
-            .filter(|window| *window == expected)
-            .count();
+        matches += decoded.windows(expected.len()).filter(|window| *window == expected).count();
     });
     matches
 }

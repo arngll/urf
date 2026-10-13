@@ -47,10 +47,7 @@ struct Trellis {
 
 impl Trellis {
     fn new() -> Self {
-        let zero = Transition {
-            prev: 0,
-            output: (false, false),
-        };
+        let zero = Transition { prev: 0, output: (false, false) };
         let mut transitions = [(zero, zero); NUM_STATES];
 
         // State transition: next_state = (prev >> 1) | (input << 5).
@@ -63,14 +60,8 @@ impl Trellis {
             let prev1 = (((next << 1) | 1) & 0x3F) as u8;
 
             *entry = (
-                Transition {
-                    prev: prev0,
-                    output: encode(prev0, input_bit),
-                },
-                Transition {
-                    prev: prev1,
-                    output: encode(prev1, input_bit),
-                },
+                Transition { prev: prev0, output: encode(prev0, input_bit) },
+                Transition { prev: prev1, output: encode(prev1, input_bit) },
             );
         }
 
@@ -286,11 +277,7 @@ mod tests {
             decoded.len(),
             data.len()
         );
-        assert_eq!(
-            &decoded[..data.len()],
-            &data[..],
-            "decoded data doesn't match input"
-        );
+        assert_eq!(&decoded[..data.len()], &data[..], "decoded data doesn't match input");
     }
 
     #[test]
@@ -322,11 +309,7 @@ mod tests {
         let decoded = dec.decode(&llrs);
 
         // Viterbi should correct the errors.
-        assert_eq!(
-            &decoded[..data.len()],
-            &data[..],
-            "Viterbi should correct sparse errors"
-        );
+        assert_eq!(&decoded[..data.len()], &data[..], "Viterbi should correct sparse errors");
     }
 
     #[test]
@@ -354,18 +337,9 @@ mod tests {
         let decoded = dec.decode(&llrs);
 
         // Count errors.
-        let errors: usize = decoded[..data.len()]
-            .iter()
-            .zip(&data)
-            .filter(|(a, b)| a != b)
-            .count();
+        let errors: usize = decoded[..data.len()].iter().zip(&data).filter(|(a, b)| a != b).count();
 
         // With noise but soft input, Viterbi should have very few errors.
-        assert!(
-            errors <= 3,
-            "too many errors with soft input: {}/{}",
-            errors,
-            data.len()
-        );
+        assert!(errors <= 3, "too many errors with soft input: {}/{}", errors, data.len());
     }
 }

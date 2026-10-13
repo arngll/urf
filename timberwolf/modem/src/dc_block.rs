@@ -18,11 +18,7 @@ pub(crate) struct DcBlocker {
 
 impl DcBlocker {
     pub fn new(alpha: f32) -> Self {
-        Self {
-            alpha,
-            prev_input: 0.0,
-            prev_output: 0.0,
-        }
+        Self { alpha, prev_input: 0.0, prev_output: 0.0 }
     }
 
     pub fn process(&mut self, sample: f32) -> f32 {
@@ -66,19 +62,11 @@ impl Agc {
 
     pub fn process(&mut self, sample: f32) -> f32 {
         let abs_val = sample.abs();
-        let coeff = if abs_val > self.envelope {
-            self.attack
-        } else {
-            self.release
-        };
+        let coeff = if abs_val > self.envelope { self.attack } else { self.release };
         self.envelope += coeff * (abs_val - self.envelope);
 
         // Normalize.
-        if self.envelope > 1e-6 {
-            sample * (self.target / self.envelope)
-        } else {
-            sample
-        }
+        if self.envelope > 1e-6 { sample * (self.target / self.envelope) } else { sample }
     }
 }
 
@@ -104,10 +92,7 @@ mod tests {
             }
         }
         let avg = sum / count as f32;
-        assert!(
-            avg.abs() < 0.05,
-            "DC blocker should remove DC offset, avg={avg}"
-        );
+        assert!(avg.abs() < 0.05, "DC blocker should remove DC offset, avg={avg}");
     }
 
     #[test]
@@ -127,10 +112,7 @@ mod tests {
         }
 
         let ratio = (rms_out / rms_in).sqrt();
-        assert!(
-            ratio > 0.95,
-            "DC blocker should pass 1200 Hz with near-unity gain, ratio={ratio}"
-        );
+        assert!(ratio > 0.95, "DC blocker should pass 1200 Hz with near-unity gain, ratio={ratio}");
     }
 
     #[test]
@@ -151,10 +133,7 @@ mod tests {
             peak = peak.max(output.abs());
         }
 
-        assert!(
-            (peak - 0.5).abs() < 0.15,
-            "AGC should normalize to target 0.5, got peak={peak}"
-        );
+        assert!((peak - 0.5).abs() < 0.15, "AGC should normalize to target 0.5, got peak={peak}");
     }
 }
 

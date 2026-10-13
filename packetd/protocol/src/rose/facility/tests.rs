@@ -12,16 +12,8 @@ fn x121(s: &str) -> Address {
 
 fn plain() -> Facilities {
     Facilities {
-        called: Party {
-            address: x121("2080931214"),
-            call: id("VK2DOT"),
-            digis: vec![],
-        },
-        calling: Party {
-            address: x121("2080123456"),
-            call: id("N7LEM-5"),
-            digis: vec![],
-        },
+        called: Party { address: x121("2080931214"), call: id("VK2DOT"), digis: vec![] },
+        calling: Party { address: x121("2080123456"), call: id("N7LEM-5"), digis: vec![] },
         rand: None,
         failed: None,
     }
@@ -33,13 +25,9 @@ fn linux_plain() -> Vec<u8> {
     [
         &[0x27][..],
         &[0x00, 0x0F],
-        &[
-            0xC9, 0x10, 0x1E, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x93, 0x12, 0x14,
-        ],
+        &[0xC9, 0x10, 0x1E, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x93, 0x12, 0x14],
         b"VK2DOT",
-        &[
-            0xCB, 0x11, 0x20, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x12, 0x34, 0x56,
-        ],
+        &[0xCB, 0x11, 0x20, 0x47, 0x00, 0x11, 0x0A, 0x20, 0x80, 0x12, 0x34, 0x56],
         b"N7LEM-5",
     ]
     .concat()
@@ -77,10 +65,7 @@ fn digipeaters_go_in_the_national_family_the_calling_side_marked_with_h() {
         &gate,
     ]
     .concat();
-    assert_eq!(
-        &bytes[1..1 + expected_national.len()],
-        &expected_national[..]
-    );
+    assert_eq!(&bytes[1..1 + expected_national.len()], &expected_national[..]);
     assert_eq!(bytes[0] as usize, bytes.len() - 1);
     assert_eq!(Facilities::parse(&bytes), Ok((with, &[][..])));
 }
@@ -104,10 +89,7 @@ fn the_older_one_per_side_items_count_only_without_a_list() {
 #[test]
 fn where_a_call_failed_is_said_and_read() {
     let mut with = plain();
-    with.failed = Some(Failed {
-        call: id("VK2XYZ"),
-        address: x121("2080999999"),
-    });
+    with.failed = Some(Failed { call: id("VK2XYZ"), address: x121("2080999999") });
     let bytes = with.encode();
     assert_eq!(Facilities::parse(&bytes), Ok((with, &[][..])));
 }
@@ -117,10 +99,7 @@ fn a_clears_own_block_says_where_the_call_failed_and_names_nobody_else() {
     // A clear names no parties, the call having got no further
     // than the node that clears it, so the call parser refuses the
     // block and Failed::parse is what reads it.
-    let failed = Failed {
-        call: id("VK2XYZ"),
-        address: x121("2080999999"),
-    };
+    let failed = Failed { call: id("VK2XYZ"), address: x121("2080999999") };
     let bytes = failed.encode();
     assert_eq!(Failed::parse(&bytes), Ok(Some(failed)));
     assert_eq!(Facilities::parse(&bytes), Err(Error::NoParty));
@@ -128,10 +107,7 @@ fn a_clears_own_block_says_where_the_call_failed_and_names_nobody_else() {
     // A call's block says it too, and a block that does not say it
     // is not an error.
     let mut with = plain();
-    with.failed = Some(Failed {
-        call: id("VK2XYZ"),
-        address: x121("2080999999"),
-    });
+    with.failed = Some(Failed { call: id("VK2XYZ"), address: x121("2080999999") });
     assert_eq!(Failed::parse(&with.encode()), Ok(with.failed));
     assert_eq!(Failed::parse(&plain().encode()), Ok(None));
 }
@@ -140,30 +116,18 @@ fn a_clears_own_block_says_where_the_call_failed_and_names_nobody_else() {
 fn what_is_not_a_block_is_refused_with_why() {
     assert_eq!(Facilities::parse(&[]), Err(Error::BadLength(0)));
     assert_eq!(Facilities::parse(&[0x00]), Err(Error::BadLength(0)));
-    assert_eq!(
-        Facilities::parse(&[0x05, 0x00, 0x0F]),
-        Err(Error::BadLength(5))
-    );
+    assert_eq!(Facilities::parse(&[0x05, 0x00, 0x0F]), Err(Error::BadLength(5)));
     // A block with no party in it.
     assert_eq!(Facilities::parse(&[0x02, 0x00, 0x0F]), Err(Error::NoParty));
     // An NSAP item shorter than the wrapper allows.
-    assert_eq!(
-        Facilities::parse(&[0x04, 0x00, 0x0F, 0xC9, 0x05]),
-        Err(Error::BadNsapLength(5))
-    );
+    assert_eq!(Facilities::parse(&[0x04, 0x00, 0x0F, 0xC9, 0x05]), Err(Error::BadNsapLength(5)));
     // One that ends early.
-    assert_eq!(
-        Facilities::parse(&[0x05, 0x00, 0x0F, 0xC9, 0x10, 0x1E]),
-        Err(Error::Truncated)
-    );
+    assert_eq!(Facilities::parse(&[0x05, 0x00, 0x0F, 0xC9, 0x10, 0x1E]), Err(Error::Truncated));
     // A callsign that is not one.
     let mut bad = linux_plain();
     let at = bad.len() - 7;
     bad[at..].copy_from_slice(b"N7L*M-5");
-    assert_eq!(
-        Facilities::parse(&bad),
-        Err(Error::BadCallsign("N7L*M-5".into()))
-    );
+    assert_eq!(Facilities::parse(&bad), Err(Error::BadCallsign("N7L*M-5".into())));
     // An unknown family and item are stepped over.
     let mut odd = vec![0x00, 0x07, 0x41, 0x01, 0x02];
     odd.extend(&linux_plain()[1..]);
@@ -190,22 +154,14 @@ fn a_digipeater_list_that_is_not_whole_addresses_or_has_too_many_is_refused() {
 /// class's length: one, two or three bytes, or a length and that many.
 #[test]
 fn an_unknown_item_of_each_class_is_stepped_over_by_its_class_length() {
-    let items: [&[u8]; 4] = [
-        &[0x01, 0x30],
-        &[0x41, 0x30, 0x30],
-        &[0x81, 0x30, 0x30, 0x30],
-        &[0xC1, 0x02, 0x30, 0x30],
-    ];
+    let items: [&[u8]; 4] =
+        [&[0x01, 0x30], &[0x41, 0x30, 0x30], &[0x81, 0x30, 0x30, 0x30], &[0xC1, 0x02, 0x30, 0x30]];
     for item in items {
         let mut bytes = vec![0x00, 0x00];
         bytes.extend(item);
         bytes.extend(&linux_plain()[1..]);
         bytes.insert(0, bytes.len() as u8);
-        assert_eq!(
-            Facilities::parse(&bytes),
-            Ok((plain(), &[][..])),
-            "{item:02X?}"
-        );
+        assert_eq!(Facilities::parse(&bytes), Ok((plain(), &[][..])), "{item:02X?}");
     }
 }
 
@@ -242,10 +198,7 @@ fn a_digipeater_that_is_no_address_or_an_address_that_is_not_bcd_is_refused() {
 
 #[test]
 fn a_parse_error_is_its_own_inner_error() {
-    assert_eq!(
-        <Error as ParserError<Input<'_>>>::into_inner(Error::NoParty),
-        Ok(Error::NoParty)
-    );
+    assert_eq!(<Error as ParserError<Input<'_>>>::into_inner(Error::NoParty), Ok(Error::NoParty));
 }
 
 #[test]
@@ -253,8 +206,5 @@ fn a_callsign_that_is_not_text_is_refused_as_it_came() {
     let mut bad = linux_plain();
     let at = bad.len() - 7;
     bad[at..].copy_from_slice(b"N7L\xFFM-5");
-    assert_eq!(
-        Facilities::parse(&bad),
-        Err(Error::BadCallsign("N7L\u{FFFD}M-5".into()))
-    );
+    assert_eq!(Facilities::parse(&bad), Err(Error::BadCallsign("N7L\u{FFFD}M-5".into())));
 }

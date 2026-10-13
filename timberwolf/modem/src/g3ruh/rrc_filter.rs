@@ -38,11 +38,7 @@ impl RrcFilter {
     /// - `num_taps`: number of FIR taps (should be odd for symmetry)
     pub fn new(alpha: f32, baud_rate: f32, sample_rate: f32, num_taps: usize) -> Self {
         let coeffs = compute_rrc_coefficients(alpha, baud_rate, sample_rate, num_taps);
-        Self {
-            delay: vec![0.0; coeffs.len()],
-            pos: 0,
-            coeffs,
-        }
+        Self { delay: vec![0.0; coeffs.len()], pos: 0, coeffs }
     }
 
     /// Process one input sample through the filter.
@@ -249,10 +245,7 @@ mod tests {
         let mut filter = RrcFilter::new(DEFAULT_ALPHA, BAUD_RATE, SAMPLE_RATE, DEFAULT_NUM_TAPS);
         for _ in 0..100 {
             let out = filter.process(0.0);
-            assert!(
-                out.abs() < 1e-10,
-                "Zero input should give zero output, got {out}"
-            );
+            assert!(out.abs() < 1e-10, "Zero input should give zero output, got {out}");
         }
     }
 
@@ -293,13 +286,8 @@ mod properties {
     }
 
     fn design() -> impl Strategy<Value = Design> {
-        (0.1f32..=1.0, 1000.0f32..=16000.0, 5usize..=64).prop_map(|(alpha, baud_rate, half)| {
-            Design {
-                alpha,
-                baud_rate,
-                taps: 2 * half + 1,
-            }
-        })
+        (0.1f32..=1.0, 1000.0f32..=16000.0, 5usize..=64)
+            .prop_map(|(alpha, baud_rate, half)| Design { alpha, baud_rate, taps: 2 * half + 1 })
     }
 
     /// The RRC impulse response at t symbol periods, in f64.
@@ -340,11 +328,7 @@ mod properties {
     #[test]
     fn the_taps_are_the_rrc_pulse_where_it_is_zero_over_zero() {
         for (alpha, baud_rate) in [(0.25, 9600.0), (1.0 / 3.0, 12000.0), (0.5, 12000.0)] {
-            let design = Design {
-                alpha,
-                baud_rate,
-                taps: 63,
-            };
+            let design = Design { alpha, baud_rate, taps: 63 };
             let filter = design.filter();
             for (tap, reference) in filter.coeffs.iter().zip(reference_taps(design)) {
                 assert!(

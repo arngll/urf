@@ -46,11 +46,9 @@ impl Frames {
     fn push_framed(&mut self, decoded: bool, events: &mut Vec<Event>) {
         if let Some(hdlc) = &mut self.hdlc {
             match hdlc.push_bit(decoded, &mut self.buffer) {
-                Ok(Some(payload)) => events.push(Event::Decoded {
-                    framing: Framing::Hdlc,
-                    payload,
-                    corrections: 0,
-                }),
+                Ok(Some(payload)) => {
+                    events.push(Event::Decoded { framing: Framing::Hdlc, payload, corrections: 0 })
+                }
                 Ok(None) => {}
                 Err(_) => {
                     events.push(Event::Rejected(Framing::Hdlc));

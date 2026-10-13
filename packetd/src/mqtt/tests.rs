@@ -28,15 +28,7 @@ fn a_trace_names_the_frame_as_the_monitor_does() {
 
 #[test]
 fn a_frame_that_is_not_ax25_has_no_trace() {
-    assert!(
-        trace_of(
-            &Bytes::from_static(&[0u8; 10]),
-            "vhf0".into(),
-            Direction::Rcvd,
-            0
-        )
-        .is_none()
-    );
+    assert!(trace_of(&Bytes::from_static(&[0u8; 10]), "vhf0".into(), Direction::Rcvd, 0).is_none());
 }
 
 #[test]
@@ -47,11 +39,7 @@ fn the_control_text_says_the_kind_the_numbers_and_the_bit() {
 
 #[test]
 fn the_beacon_names_the_station_its_uptime_and_the_version() {
-    let beacon = Beacon {
-        call: "N7LEM".into(),
-        uptime_secs: 3600,
-        version: "0.1.0",
-    };
+    let beacon = Beacon { call: "N7LEM".into(), uptime_secs: 3600, version: "0.1.0" };
     assert_eq!(
         serde_json::to_string(&beacon).unwrap(),
         r#"{"call":"N7LEM","uptime_secs":3600,"version":"0.1.0"}"#
@@ -64,8 +52,5 @@ fn topics_name_the_station_the_direction_and_the_port() {
         trace_topic(id("N7LEM"), Direction::Sent, "vhf0"),
         "PACKETNODE/ax25/trace/bpqformat/N7LEM/sent/vhf0"
     );
-    assert_eq!(
-        kiss_topic(id("N7LEM"), Direction::Rcvd, "vhf0"),
-        "PACKETNODE/kiss/N7LEM/rcvd/vhf0"
-    );
+    assert_eq!(kiss_topic(id("N7LEM"), Direction::Rcvd, "vhf0"), "PACKETNODE/kiss/N7LEM/rcvd/vhf0");
 }

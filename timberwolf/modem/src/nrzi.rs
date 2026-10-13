@@ -148,9 +148,7 @@ mod tests {
     fn decoded(start: bool, heard: bool, bits: &[bool]) -> Vec<bool> {
         let mut encoder = NrziEncoder { last_symbol: start };
         let mut decoder = NrziDecoder { last_symbol: heard };
-        bits.iter()
-            .map(|&bit| decoder.decode(encoder.encode(bit)))
-            .collect()
+        bits.iter().map(|&bit| decoder.decode(encoder.encode(bit))).collect()
     }
 
     #[test]
@@ -164,19 +162,13 @@ mod tests {
             let mut decoder = NrziDecoder { last_symbol: heard };
             let recovered = decoder.decode(encoder.encode(bit));
             assert_eq!(recovered, bit == (start == heard), "{start} {heard} {bit}");
-            assert_eq!(
-                encoder.last_symbol, decoder.last_symbol,
-                "{start} {heard} {bit}"
-            );
+            assert_eq!(encoder.last_symbol, decoder.last_symbol, "{start} {heard} {bit}");
         }
     }
 
     #[test]
     fn a_symbol_is_the_last_flipped_by_a_zero_and_kept_by_a_one() {
-        for (last, bit) in STARTS
-            .into_iter()
-            .flat_map(|last| STARTS.map(|bit| (last, bit)))
-        {
+        for (last, bit) in STARTS.into_iter().flat_map(|last| STARTS.map(|bit| (last, bit))) {
             let mut encoder = NrziEncoder { last_symbol: last };
             let symbol = encoder.encode(bit);
             assert_eq!(symbol, last ^ !bit, "{last} {bit}");
@@ -195,10 +187,8 @@ mod tests {
     #[test]
     fn an_encoder_starting_at_a_space_flips_for_every_zero() {
         let mut encoder = NrziEncoder { last_symbol: false };
-        let symbols: Vec<bool> = [true, false, false, true, false]
-            .into_iter()
-            .map(|bit| encoder.encode(bit))
-            .collect();
+        let symbols: Vec<bool> =
+            [true, false, false, true, false].into_iter().map(|bit| encoder.encode(bit)).collect();
         assert_eq!(symbols, [false, true, false, false, true]);
     }
 

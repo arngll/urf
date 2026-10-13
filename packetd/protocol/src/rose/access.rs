@@ -50,11 +50,8 @@ fn digits_of<const N: usize>(field: &station::Id) -> Option<[Digit; N]> {
         return None;
     }
     let call = field.callsign();
-    let digits: Vec<Digit> = call
-        .as_bytes()
-        .iter()
-        .map(|&c| Digit::of_ascii(c))
-        .collect::<Option<_>>()?;
+    let digits: Vec<Digit> =
+        call.as_bytes().iter().map(|&c| Digit::of_ascii(c)).collect::<Option<_>>()?;
     digits.try_into().ok()
 }
 
@@ -71,11 +68,7 @@ impl Access {
             [] => return Err(Error::NoAddress),
         };
         let national = national.ok_or(Error::NoAddress)?;
-        Ok(Self {
-            dnic,
-            national,
-            digis: rest.to_vec(),
-        })
+        Ok(Self { dnic, national, digis: rest.to_vec() })
     }
 
     /// The address called, at a switch whose own address is `home`: a

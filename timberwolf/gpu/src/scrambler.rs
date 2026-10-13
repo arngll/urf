@@ -109,21 +109,13 @@ impl GpuScramblerViterbi {
         let step_pipeline = pipeline("viterbi_step");
         let traceback_pipeline = pipeline("traceback");
 
-        Some(Self {
-            device,
-            queue,
-            step_pipeline,
-            traceback_pipeline,
-            bind_group_layout,
-        })
+        Some(Self { device, queue, step_pipeline, traceback_pipeline, bind_group_layout })
     }
 
     /// The longest block this device can decode at once.
     pub fn max_bits(&self) -> usize {
         let limits = self.device.limits();
-        let bytes = limits
-            .max_storage_buffer_binding_size
-            .min(limits.max_buffer_size);
+        let bytes = limits.max_storage_buffer_binding_size.min(limits.max_buffer_size);
         (bytes / (u64::from(NUM_STATES) * 4)) as usize
     }
 
@@ -137,10 +129,7 @@ impl GpuScramblerViterbi {
         }
         let max = self.max_bits();
         if num_bits > max {
-            return Err(Error::TooLong {
-                bits: num_bits,
-                max,
-            });
+            return Err(Error::TooLong { bits: num_bits, max });
         }
         let num_bits = num_bits as u32;
 
@@ -186,9 +175,7 @@ impl GpuScramblerViterbi {
         let encoder = self.record(&bind_group, stride, num_bits);
         let words: Vec<u32> = crate::read_back(&self.device, &self.queue, encoder, &output_buf);
 
-        Ok((0..num_bits as usize)
-            .map(|t| (words[t / 32] >> (t % 32)) & 1 != 0)
-            .collect())
+        Ok((0..num_bits as usize).map(|t| (words[t / 32] >> (t % 32)) & 1 != 0).collect())
     }
 
     fn params_buffer(&self, num_bits: u32) -> wgpu::Buffer {
@@ -229,11 +216,9 @@ impl GpuScramblerViterbi {
 
     fn steps(&self, num_bits: u32) -> (wgpu::Buffer, u32) {
         // One Step per time step, each at its own aligned offset.
-        let stride = self
-            .device
-            .limits()
-            .min_uniform_buffer_offset_alignment
-            .max(size_of::<Step>() as u32) as usize;
+        let stride =
+            self.device.limits().min_uniform_buffer_offset_alignment.max(size_of::<Step>() as u32)
+                as usize;
         let mut steps = vec![0u8; stride * num_bits as usize];
         for t in 0..num_bits {
             let at = stride * t as usize;
@@ -255,11 +240,9 @@ impl GpuScramblerViterbi {
         stride: u32,
         num_bits: u32,
     ) -> wgpu::CommandEncoder {
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("scrambler_viterbi_enc"),
-            });
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("scrambler_viterbi_enc"),
+        });
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("scrambler_viterbi_pass"),
@@ -308,9 +291,7 @@ mod tests {
 
             let mut cpu = G3ruhDescrambler::new();
             let expected: Vec<bool> = soft.iter().map(|&s| cpu.descramble_bit(s > 0.0)).collect();
-            let got = gpu
-                .decode(&soft)
-                .expect("a block within the device's limit");
+            let got = gpu.decode(&soft).expect("a block within the device's limit");
 
             assert_eq!(got.len(), len, "seed {seed}");
             assert_eq!(got[synced..], expected[synced..], "seed {seed}");
@@ -323,9 +304,6 @@ mod tests {
         let gpu = GpuScramblerViterbi::new().expect("a GPU adapter");
         let max = gpu.max_bits();
 
-        assert_eq!(
-            gpu.decode(&vec![1.0; max + 1]),
-            Err(Error::TooLong { bits: max + 1, max })
-        );
+        assert_eq!(gpu.decode(&vec![1.0; max + 1]), Err(Error::TooLong { bits: max + 1, max }));
     }
 }

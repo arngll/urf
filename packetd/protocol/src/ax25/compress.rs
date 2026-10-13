@@ -33,11 +33,7 @@ pub fn compress(data: &[u8]) -> Option<Vec<u8>> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
     encoder.write_all(data).ok()?;
     let compressed = encoder.finish().ok()?;
-    if compressed.len() < data.len() {
-        Some(compressed)
-    } else {
-        None
-    }
+    if compressed.len() < data.len() { Some(compressed) } else { None }
 }
 
 /// Decompress zlib-compressed data with bounded output.
@@ -136,11 +132,7 @@ pub enum DecompressResult {
 impl CompressSession {
     /// Create a new session.
     pub fn new(enabled: bool, max_info_len: u16) -> Self {
-        Self {
-            buf: Vec::new(),
-            enabled,
-            max_info_len,
-        }
+        Self { buf: Vec::new(), enabled, max_info_len }
     }
 
     /// Create a disabled session (no compression).
@@ -221,10 +213,7 @@ impl CompressSession {
             // off and lost, and the frame is delivered.
             _ if !self.buf.is_empty() => {
                 self.buf.clear();
-                DecompressResult::Abandoned {
-                    lost: Error::Interleaving,
-                    then: data,
-                }
+                DecompressResult::Abandoned { lost: Error::Interleaving, then: data }
             }
 
             // Normal frame, no pending batch.

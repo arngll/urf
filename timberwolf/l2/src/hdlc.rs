@@ -307,15 +307,11 @@ mod tests {
     #[test]
     fn a_zero_is_stuffed_after_five_ones_in_a_row_and_no_sooner() {
         let mut stuffer = Stuffer::default();
-        let sent = [
-            true, true, true, true, false, true, true, true, true, true, true,
-        ];
+        let sent = [true, true, true, true, false, true, true, true, true, true, true];
         let stuffed: Vec<bool> = sent.iter().map(|&bit| stuffer.zero_after(bit)).collect();
         assert_eq!(
             stuffed,
-            [
-                false, false, false, false, false, false, false, false, false, true, false
-            ]
+            [false, false, false, false, false, false, false, false, false, true, false]
         );
     }
 
@@ -373,16 +369,12 @@ mod tests {
 
     #[test]
     fn each_bit_steps_the_decoder_through_a_frame_of_one_stuffed_byte() {
-        let bits = [
-            0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 0,
-        ];
+        let bits = [0, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 0];
         let mut decoder = HdlcDecoder::new();
         let mut buf = [0u8; 4];
 
-        let steps: Vec<Step> = bits
-            .iter()
-            .map(|&bit| decoder.step(bit == 1, &mut buf).unwrap())
-            .collect();
+        let steps: Vec<Step> =
+            bits.iter().map(|&bit| decoder.step(bit == 1, &mut buf).unwrap()).collect();
 
         let mut expected = vec![Step::Hunting; 7];
         expected.push(Step::Opened);
@@ -428,10 +420,8 @@ mod tests {
     fn the_opening_flag_puts_the_decoder_in_step_with_a_new_stuffer() {
         let mut decoder = HdlcDecoder::new();
         let mut buf = [0u8; 2];
-        let steps: Vec<Step> = FLAG
-            .iter()
-            .map(|&bit| decoder.step(bit, &mut buf).unwrap())
-            .collect();
+        let steps: Vec<Step> =
+            FLAG.iter().map(|&bit| decoder.step(bit, &mut buf).unwrap()).collect();
         let mut expected = vec![Step::Hunting; 7];
         expected.push(Step::Opened);
         assert_eq!(steps, expected);
@@ -450,19 +440,9 @@ mod tests {
             steps.push(decoder.step(false, &mut buf).unwrap());
         }
 
-        let state = (
-            ones,
-            start.shift_reg,
-            start.pos,
-            start.bit_pos,
-            start.current_byte,
-            bit,
-        );
-        let expected_steps = if ones == 4 && bit {
-            vec![Step::Data, Step::Stuffed]
-        } else {
-            vec![Step::Data]
-        };
+        let state = (ones, start.shift_reg, start.pos, start.bit_pos, start.current_byte, bit);
+        let expected_steps =
+            if ones == 4 && bit { vec![Step::Data, Step::Stuffed] } else { vec![Step::Data] };
         assert_eq!(steps, expected_steps, "{state:?}");
         assert!(in_step(&decoder, &stuffer), "{state:?}");
         let assembled = start.current_byte << 1 | u8::from(bit);
@@ -473,11 +453,7 @@ mod tests {
             after[start.pos] = assembled;
             (start.pos + 1, 0, 0)
         };
-        assert_eq!(
-            (decoder.pos, decoder.bit_pos, decoder.current_byte),
-            expected,
-            "{state:?}"
-        );
+        assert_eq!((decoder.pos, decoder.bit_pos, decoder.current_byte), expected, "{state:?}");
         assert_eq!(buf, after, "{state:?}");
     }
 
@@ -498,10 +474,8 @@ mod tests {
             for start in decoders_in_step_with(ones).filter(|decoder| decoder.bit_pos == 0) {
                 let mut decoder = HdlcDecoder { ..start };
                 let mut buf = [0u8; 2];
-                let steps: Vec<Step> = FLAG
-                    .iter()
-                    .map(|&bit| decoder.step(bit, &mut buf).unwrap())
-                    .collect();
+                let steps: Vec<Step> =
+                    FLAG.iter().map(|&bit| decoder.step(bit, &mut buf).unwrap()).collect();
                 let mut expected = vec![Step::Data; 7];
                 expected.push(Step::Closed(start.pos));
                 let state = (ones, start.shift_reg, start.pos, start.current_byte);
@@ -513,9 +487,7 @@ mod tests {
     }
 
     fn msb_first_bits(bytes: &[u8]) -> impl Iterator<Item = bool> + '_ {
-        bytes
-            .iter()
-            .flat_map(|&byte| (0..8).rev().map(move |bit| byte >> bit & 1 == 1))
+        bytes.iter().flat_map(|&byte| (0..8).rev().map(move |bit| byte >> bit & 1 == 1))
     }
 
     proptest! {
@@ -633,10 +605,7 @@ mod tests {
             .map(|_| {
                 (
                     matches!(decoder.push_bit(true, &mut buf), Ok(None)),
-                    matches!(
-                        soft.push_bit_soft(true, 1.0, &mut buf, &mut soft_buf),
-                        Ok(None)
-                    ),
+                    matches!(soft.push_bit_soft(true, 1.0, &mut buf, &mut soft_buf), Ok(None)),
                 )
             })
             .collect();
@@ -702,12 +671,7 @@ mod tests {
             .find_map(|(n, bit)| {
                 let weak = Some(n) == flipped;
                 decoder
-                    .push_bit_soft(
-                        bit != weak,
-                        if weak { 0.01 } else { 1.0 },
-                        &mut buf,
-                        &mut soft,
-                    )
+                    .push_bit_soft(bit != weak, if weak { 0.01 } else { 1.0 }, &mut buf, &mut soft)
                     .unwrap()
             })
     }

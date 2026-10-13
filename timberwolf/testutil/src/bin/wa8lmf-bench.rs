@@ -39,10 +39,7 @@ struct DemodConfig {
 fn configs() -> Vec<DemodConfig> {
     vec![
         // Flat audio configs (discriminator output).
-        DemodConfig {
-            name: "flat-default",
-            build: |sr| Afsk1200DemodBuilder::new(sr).build(),
-        },
+        DemodConfig { name: "flat-default", build: |sr| Afsk1200DemodBuilder::new(sr).build() },
         DemodConfig {
             name: "flat-wide",
             build: |sr| {
@@ -54,10 +51,7 @@ fn configs() -> Vec<DemodConfig> {
             name: "flat-long",
             build: |sr| {
                 let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr)
-                    .window_len(w)
-                    .phase_correction(0.05)
-                    .build()
+                Afsk1200DemodBuilder::new(sr).window_len(w).phase_correction(0.05).build()
             },
         },
         // Diversity: different correction factors decode different marginal packets.
@@ -65,10 +59,7 @@ fn configs() -> Vec<DemodConfig> {
             name: "flat-fast",
             build: |sr| {
                 let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr)
-                    .window_len(w)
-                    .phase_correction(0.1)
-                    .build()
+                Afsk1200DemodBuilder::new(sr).window_len(w).phase_correction(0.1).build()
             },
         },
         // De-emphasized audio configs.
@@ -80,10 +71,7 @@ fn configs() -> Vec<DemodConfig> {
             name: "deemph-wide",
             build: |sr| {
                 let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr)
-                    .pre_emphasis(true)
-                    .window_len(w)
-                    .build()
+                Afsk1200DemodBuilder::new(sr).pre_emphasis(true).window_len(w).build()
             },
         },
         DemodConfig {
@@ -108,21 +96,12 @@ fn configs() -> Vec<DemodConfig> {
         },
         DemodConfig {
             name: "flat-dc-agc",
-            build: |sr| {
-                Afsk1200DemodBuilder::new(sr)
-                    .dc_block(true)
-                    .agc(true)
-                    .build()
-            },
+            build: |sr| Afsk1200DemodBuilder::new(sr).dc_block(true).agc(true).build(),
         },
         DemodConfig {
             name: "deemph-dc-agc",
             build: |sr| {
-                Afsk1200DemodBuilder::new(sr)
-                    .pre_emphasis(true)
-                    .dc_block(true)
-                    .agc(true)
-                    .build()
+                Afsk1200DemodBuilder::new(sr).pre_emphasis(true).dc_block(true).agc(true).build()
             },
         },
     ]

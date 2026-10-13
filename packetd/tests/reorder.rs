@@ -37,9 +37,7 @@ const DUPLICATE: &str = "0.25";
 const SEED: &str = "11";
 
 fn lines() -> Vec<String> {
-    (1..=LINES)
-        .map(|n| format!("line {n:02} of {LINES}"))
-        .collect()
+    (1..=LINES).map(|n| format!("line {n:02} of {LINES}")).collect()
 }
 
 /// What the caller must print: each line as said, with the carriage
@@ -50,12 +48,8 @@ fn expected() -> String {
 
 /// An ether whose `channels` all jitter and duplicate.
 fn jittery_ether(bins: &Bins, dir: &Path, channels: &[&str]) -> Ether {
-    let mut extra = vec![
-        "--delay".to_owned(),
-        DELAY_MS.to_owned(),
-        "--seed".to_owned(),
-        SEED.to_owned(),
-    ];
+    let mut extra =
+        vec!["--delay".to_owned(), DELAY_MS.to_owned(), "--seed".to_owned(), SEED.to_owned()];
     for channel in channels {
         extra.extend([
             "--jitter".to_owned(),
@@ -109,9 +103,7 @@ fn ax25_lines(peers: &str) {
     let bins = bins();
     let ether = jittery_ether(&bins, &dir, &["2m"]);
     let on_ether = |callsign: &str| {
-        Station::new(callsign, &ether.at)
-            .port_with("vhf", "2m", PORT_TIMERS)
-            .block(peers)
+        Station::new(callsign, &ether.at).port_with("vhf", "2m", PORT_TIMERS).block(peers)
     };
     let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
@@ -153,10 +145,7 @@ fn ax25_lines(peers: &str) {
         "the caller did not hear the lines once and in order:\nstderr: {stderr}\n{}",
         logs(&dir, &["ether", "a", "b"])
     );
-    assert!(
-        duplicated(&dir) > 0,
-        "the ether duplicated nothing, so nothing was refused"
-    );
+    assert!(duplicated(&dir) > 0, "the ether duplicated nothing, so nothing was refused");
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(60), server)
             .await
@@ -181,11 +170,7 @@ async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Durati
         within,
         |routes| format!("{what}: {routes:?}"),
         async || {
-            let routes = client
-                .routes(packet_api::RoutesRequest {})
-                .await
-                .unwrap()
-                .into_inner();
+            let routes = client.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
             routes
                 .destinations
                 .iter()
@@ -295,9 +280,7 @@ netrom {{
         "a",
         &Station::new("N7LEM", &ether.at)
             .port_with("vhf", "2m", PORT_TIMERS)
-            .block(&inp3(
-                r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#,
-            )),
+            .block(&inp3(r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#)),
     );
     let b = Packetd::start(
         &bins,
@@ -316,9 +299,7 @@ netrom {{
         "c",
         &Station::new("VK3XX", &ether.at)
             .port_with("uhf", "70cm", PORT_TIMERS)
-            .block(&inp3(
-                r#"    route "VK2DOT" port="uhf" quality=200 inp3=#true"#,
-            )),
+            .block(&inp3(r#"    route "VK2DOT" port="uhf" quality=200 inp3=#true"#)),
     );
     let a_sessions = a.sessions.url();
     let c_sessions = c.sessions.url();
@@ -333,9 +314,7 @@ netrom {{
         packet_api::listen_request::Listen::Inp3(packet_api::Inp3Listen {
             station: Some(station("N7LEM")),
             advertise: vec![packet_api::Advertisement {
-                alias: Some(packet_api::Alias {
-                    alias: "NODEA".into(),
-                }),
+                alias: Some(packet_api::Alias { alias: "NODEA".into() }),
                 quality: 255,
             }],
         }),
@@ -393,18 +372,8 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
                 "rose {{\n    address \"{address}\"\n    max-calls 50\n    route \"{other_address}\" via=\"{other}\" port=\"vhf\"\n}}\n"
             ))
     };
-    let a = Packetd::start(
-        &bins,
-        &dir,
-        "a",
-        &rose("N7LEM", "2080000001", "VK2DOT", "2080000002"),
-    );
-    let b = Packetd::start(
-        &bins,
-        &dir,
-        "b",
-        &rose("VK2DOT", "2080000002", "N7LEM", "2080000001"),
-    );
+    let a = Packetd::start(&bins, &dir, "a", &rose("N7LEM", "2080000001", "VK2DOT", "2080000002"));
+    let b = Packetd::start(&bins, &dir, "b", &rose("VK2DOT", "2080000002", "N7LEM", "2080000001"));
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
 

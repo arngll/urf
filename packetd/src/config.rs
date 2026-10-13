@@ -40,27 +40,13 @@ pub(crate) enum ConfigError {
     MissingField { node: String, field: &'static str },
     /// A field's value has the wrong type (expected a string, got integer, etc.).
     #[error("field '{field}' in node '{node}' must be {expected}")]
-    WrongType {
-        node: String,
-        field: &'static str,
-        expected: &'static str,
-    },
+    WrongType { node: String, field: &'static str, expected: &'static str },
     /// A string field value is not valid for the domain type.
     #[error("invalid value \"{value}\" for '{field}' in node '{node}': {reason}")]
-    InvalidValue {
-        node: String,
-        field: &'static str,
-        value: String,
-        reason: String,
-    },
+    InvalidValue { node: String, field: &'static str, value: String, reason: String },
     /// An integer field value is out of range.
     #[error("value {value} for '{field}' in node '{node}' out of range ({range})")]
-    OutOfRange {
-        node: String,
-        field: &'static str,
-        value: i128,
-        range: &'static str,
-    },
+    OutOfRange { node: String, field: &'static str, value: i128, range: &'static str },
 }
 
 // ---------------------------------------------------------------------------
@@ -219,9 +205,7 @@ pub(crate) enum ModemAddress {
 impl ModemAddress {
     /// `address url "http://host:port"`: a modem reached over TCP.
     fn url(text: &str) -> Result<Self, String> {
-        let uri = text
-            .parse::<tonic::transport::Uri>()
-            .map_err(|e| e.to_string())?;
+        let uri = text.parse::<tonic::transport::Uri>().map_err(|e| e.to_string())?;
         match uri.scheme_str() {
             Some("http" | "https") => Ok(Self::Tcp(uri)),
             _ => Err("expected http://host:port or https://host:port".into()),
@@ -266,10 +250,7 @@ pub(crate) struct ModemConfig {
 pub(crate) enum Medium {
     /// A radio: how the port transmits.  It hears every way its modem
     /// does, and answers a station the way that station was heard.
-    Radio {
-        modulation: Modulation,
-        framing: Framing,
-    },
+    Radio { modulation: Modulation, framing: Framing },
     /// A wire, such as an IP path, at a rate in bits per second:
     /// nothing on it is modulated or framed (ukza-mho.4).
     Wire { rate: NonZeroU32 },
@@ -345,10 +326,8 @@ pub(crate) struct PortArngll {
 
 /// How a port's unicast ARNGLL frames await acknowledgment when its
 /// `arngll` block does not say.
-const DEFAULT_ARNGLL_RETRY: protocol::arngll::retry::Policy = protocol::arngll::retry::Policy {
-    ack_timeout: Duration::from_millis(3000),
-    retries: 3,
-};
+const DEFAULT_ARNGLL_RETRY: protocol::arngll::retry::Policy =
+    protocol::arngll::retry::Policy { ack_timeout: Duration::from_millis(3000), retries: 3 };
 
 impl Default for PortArngll {
     fn default() -> Self {
@@ -396,11 +375,7 @@ pub(crate) struct PortNetrom {
 
 impl Default for PortNetrom {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            quality: None,
-            normalize: false,
-        }
+        Self { enabled: true, quality: None, normalize: false }
     }
 }
 
@@ -531,10 +506,7 @@ impl RoseConfig {
             routes.add(
                 route.prefix,
                 route.mask,
-                protocol::netrom::routing::Via {
-                    id: route.neighbor,
-                    port: route.port,
-                },
+                protocol::netrom::routing::Via { id: route.neighbor, port: route.port },
             );
         }
         routes
@@ -575,17 +547,14 @@ fn require_str_arg<'a>(
     parent: &str,
     field: &'static str,
 ) -> Result<&'a str, ConfigError> {
-    let node = doc.get(field).ok_or_else(|| ConfigError::MissingField {
+    let node = doc
+        .get(field)
+        .ok_or_else(|| ConfigError::MissingField { node: parent.to_owned(), field })?;
+    node.get(0).and_then(|v| v.as_string()).ok_or_else(|| ConfigError::WrongType {
         node: parent.to_owned(),
         field,
-    })?;
-    node.get(0)
-        .and_then(|v| v.as_string())
-        .ok_or_else(|| ConfigError::WrongType {
-            node: parent.to_owned(),
-            field,
-            expected: "a string",
-        })
+        expected: "a string",
+    })
 }
 
 /// The children block a `label` node must have.
@@ -605,10 +574,7 @@ fn first_str<'a>(
 ) -> Result<&'a str, ConfigError> {
     node.get(0)
         .and_then(|v| v.as_string())
-        .ok_or_else(|| ConfigError::MissingField {
-            node: label.to_owned(),
-            field,
-        })
+        .ok_or_else(|| ConfigError::MissingField { node: label.to_owned(), field })
 }
 
 /// A refused node as the operator wrote it, without the whitespace,
@@ -629,22 +595,19 @@ fn opt_bool(
     let Some(node) = doc.get(field) else {
         return Ok(None);
     };
-    node.get(0)
-        .and_then(kdl::KdlValue::as_bool)
-        .map(Some)
-        .ok_or_else(|| ConfigError::InvalidValue {
+    node.get(0).and_then(kdl::KdlValue::as_bool).map(Some).ok_or_else(|| {
+        ConfigError::InvalidValue {
             node: label.to_owned(),
             field,
             value: as_written(node),
             reason: "expected #true or #false".into(),
-        })
+        }
+    })
 }
 
 /// Get an optional string argument from a child node of `doc`.
 fn opt_str_arg<'a>(doc: &'a kdl::KdlDocument, field: &str) -> Option<&'a str> {
-    doc.get(field)
-        .and_then(|n| n.get(0))
-        .and_then(|v| v.as_string())
+    doc.get(field).and_then(|n| n.get(0)).and_then(|v| v.as_string())
 }
 
 /// Get a required integer from a child node of `doc`, bounded by a range.
@@ -653,17 +616,14 @@ fn require_int(
     parent: &str,
     field: &'static str,
 ) -> Result<i128, ConfigError> {
-    let node = doc.get(field).ok_or_else(|| ConfigError::MissingField {
+    let node = doc
+        .get(field)
+        .ok_or_else(|| ConfigError::MissingField { node: parent.to_owned(), field })?;
+    node.get(0).and_then(kdl::KdlValue::as_integer).ok_or_else(|| ConfigError::WrongType {
         node: parent.to_owned(),
         field,
-    })?;
-    node.get(0)
-        .and_then(kdl::KdlValue::as_integer)
-        .ok_or_else(|| ConfigError::WrongType {
-            node: parent.to_owned(),
-            field,
-            expected: "an integer",
-        })
+        expected: "an integer",
+    })
 }
 
 /// A port's kill timer: seconds, or `#null`, or no argument at all
@@ -682,9 +642,7 @@ fn kill_timeout(node: &kdl::KdlNode, parent: &str) -> Result<Option<Duration>, C
 
 /// Get an optional integer from a child node of `doc`.
 fn opt_int(doc: &kdl::KdlDocument, field: &str) -> Option<i128> {
-    doc.get(field)
-        .and_then(|n| n.get(0))
-        .and_then(kdl::KdlValue::as_integer)
+    doc.get(field).and_then(|n| n.get(0)).and_then(kdl::KdlValue::as_integer)
 }
 
 /// `value` as what `convert` makes of it, or the field's out-of-range
@@ -697,19 +655,12 @@ fn bounded<T>(
     range: &'static str,
     convert: impl FnOnce(i128) -> Option<T>,
 ) -> Result<T, ConfigError> {
-    convert(value).ok_or(ConfigError::OutOfRange {
-        node: parent.to_owned(),
-        field,
-        value,
-        range,
-    })
+    convert(value).ok_or(ConfigError::OutOfRange { node: parent.to_owned(), field, value, range })
 }
 
 /// A NET/ROM quality: 1 to 255.
 fn to_quality(value: i128, parent: &str, field: &'static str) -> Result<Quality, ConfigError> {
-    bounded(value, parent, field, "1..=255", |v| {
-        u8::try_from(v).ok().and_then(Quality::new)
-    })
+    bounded(value, parent, field, "1..=255", |v| u8::try_from(v).ok().and_then(Quality::new))
 }
 
 fn to_u8(value: i128, parent: &str, field: &'static str) -> Result<u8, ConfigError> {
@@ -718,9 +669,7 @@ fn to_u8(value: i128, parent: &str, field: &'static str) -> Result<u8, ConfigErr
 
 /// A u8 that is not zero.
 fn to_nonzero_u8(value: i128, parent: &str, field: &'static str) -> Result<NonZeroU8, ConfigError> {
-    bounded(value, parent, field, "1..=255", |v| {
-        u8::try_from(v).ok().and_then(NonZeroU8::new)
-    })
+    bounded(value, parent, field, "1..=255", |v| u8::try_from(v).ok().and_then(NonZeroU8::new))
 }
 
 /// A u16 that is not zero.
@@ -729,9 +678,7 @@ fn to_nonzero_u16(
     parent: &str,
     field: &'static str,
 ) -> Result<NonZeroU16, ConfigError> {
-    bounded(value, parent, field, "1..=65535", |v| {
-        u16::try_from(v).ok().and_then(NonZeroU16::new)
-    })
+    bounded(value, parent, field, "1..=65535", |v| u16::try_from(v).ok().and_then(NonZeroU16::new))
 }
 
 fn to_u16(value: i128, parent: &str, field: &'static str) -> Result<u16, ConfigError> {
@@ -739,9 +686,7 @@ fn to_u16(value: i128, parent: &str, field: &'static str) -> Result<u16, ConfigE
 }
 
 fn to_usize(value: i128, parent: &str, field: &'static str) -> Result<usize, ConfigError> {
-    bounded(value, parent, field, "0..=usize::MAX", |v| {
-        usize::try_from(v).ok()
-    })
+    bounded(value, parent, field, "0..=usize::MAX", |v| usize::try_from(v).ok())
 }
 
 /// What a bare integer counts, for a key that has always been one.
@@ -765,14 +710,12 @@ fn duration(
             Bare::Seconds => ("0..=2^64-1 (seconds)", Duration::from_secs),
             Bare::Milliseconds => ("0..=2^64-1 (milliseconds)", Duration::from_millis),
         };
-        return u64::try_from(n)
-            .map(count)
-            .map_err(|_| ConfigError::OutOfRange {
-                node: parent.to_owned(),
-                field,
-                value: n,
-                range,
-            });
+        return u64::try_from(n).map(count).map_err(|_| ConfigError::OutOfRange {
+            node: parent.to_owned(),
+            field,
+            value: n,
+            range,
+        });
     }
     let Some(text) = value.as_string() else {
         return Err(ConfigError::WrongType {
@@ -787,9 +730,8 @@ fn duration(
         value: text.to_owned(),
         reason,
     };
-    let signed: jiff::SignedDuration = text
-        .parse()
-        .map_err(|e: jiff::Error| invalid(e.to_string()))?;
+    let signed: jiff::SignedDuration =
+        text.parse().map_err(|e: jiff::Error| invalid(e.to_string()))?;
     Duration::try_from(signed).map_err(|_| invalid("must not be negative".into()))
 }
 
@@ -813,10 +755,9 @@ fn require_duration(
     field: &'static str,
     bare: Bare,
 ) -> Result<Duration, ConfigError> {
-    let node = doc.get(field).ok_or_else(|| ConfigError::MissingField {
-        node: parent.to_owned(),
-        field,
-    })?;
+    let node = doc
+        .get(field)
+        .ok_or_else(|| ConfigError::MissingField { node: parent.to_owned(), field })?;
     let value = node.get(0).ok_or_else(|| ConfigError::WrongType {
         node: parent.to_owned(),
         field,
@@ -832,10 +773,9 @@ fn one_enum<T: std::str::FromStr>(
     parent: &str,
     field: &'static str,
 ) -> Result<T, ConfigError> {
-    let node = doc.get(field).ok_or_else(|| ConfigError::MissingField {
-        node: parent.to_owned(),
-        field,
-    })?;
+    let node = doc
+        .get(field)
+        .ok_or_else(|| ConfigError::MissingField { node: parent.to_owned(), field })?;
     let mut values = node.entries().iter().filter(|e| e.name().is_none());
     let (Some(entry), None) = (values.next(), values.next()) else {
         return Err(ConfigError::InvalidValue {
@@ -856,9 +796,7 @@ fn opt_enum<T: std::str::FromStr>(
     parent: &str,
     field: &'static str,
 ) -> Result<Option<T>, ConfigError> {
-    doc.get(field)
-        .map(|node| enum_value(node.get(0), parent, field))
-        .transpose()
+    doc.get(field).map(|node| enum_value(node.get(0), parent, field)).transpose()
 }
 
 /// `value`, the argument of a `field` node of `parent`, as the enum
@@ -868,13 +806,11 @@ fn enum_value<T: std::str::FromStr>(
     parent: &str,
     field: &'static str,
 ) -> Result<T, ConfigError> {
-    let text = value
-        .and_then(kdl::KdlValue::as_string)
-        .ok_or_else(|| ConfigError::WrongType {
-            node: parent.to_owned(),
-            field,
-            expected: "a string",
-        })?;
+    let text = value.and_then(kdl::KdlValue::as_string).ok_or_else(|| ConfigError::WrongType {
+        node: parent.to_owned(),
+        field,
+        expected: "a string",
+    })?;
     text.parse().map_err(|_| ConfigError::InvalidValue {
         node: parent.to_owned(),
         field,
@@ -921,25 +857,12 @@ impl Config {
                 value: id.to_string(),
                 reason: format!(
                     "no port answers on it; the ports answer on {}",
-                    answered
-                        .iter()
-                        .map(station::Id::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    answered.iter().map(station::Id::to_string).collect::<Vec<_>>().join(", ")
                 ),
             });
         }
 
-        Ok(Config {
-            node,
-            sessions,
-            modems,
-            ports,
-            netrom,
-            rose,
-            mqtt,
-            peers,
-        })
+        Ok(Config { node, sessions, modems, ports, netrom, rose, mqtt, peers })
     }
 
     /// Parse a KDL string into a typed `Config`.
@@ -987,13 +910,7 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
         None => crate::switch::DEFAULT_MAX_LINKS,
     };
 
-    Ok(NodeConfig {
-        callsign,
-        hamaddr,
-        alias,
-        telemetry,
-        max_links,
-    })
+    Ok(NodeConfig { callsign, hamaddr, alias, telemetry, max_links })
 }
 
 /// The one `address` node of `children`, whose first argument names
@@ -1003,14 +920,10 @@ fn address_node<'a>(
     label: &str,
     only: &str,
 ) -> Result<&'a kdl::KdlNode, ConfigError> {
-    let mut addresses = children
-        .nodes()
-        .iter()
-        .filter(|n| n.name().value() == "address");
-    let node = addresses.next().ok_or_else(|| ConfigError::MissingField {
-        node: label.to_owned(),
-        field: "address",
-    })?;
+    let mut addresses = children.nodes().iter().filter(|n| n.name().value() == "address");
+    let node = addresses
+        .next()
+        .ok_or_else(|| ConfigError::MissingField { node: label.to_owned(), field: "address" })?;
     if let Some(second) = addresses.next() {
         return Err(ConfigError::InvalidValue {
             node: label.to_owned(),
@@ -1034,13 +947,11 @@ fn address_value<'a>(
     field: &'static str,
     expected: &'static str,
 ) -> Result<&'a str, ConfigError> {
-    node.get(1)
-        .and_then(|v| v.as_string())
-        .ok_or_else(|| ConfigError::WrongType {
-            node: label.to_owned(),
-            field,
-            expected,
-        })
+    node.get(1).and_then(|v| v.as_string()).ok_or_else(|| ConfigError::WrongType {
+        node: label.to_owned(),
+        field,
+        expected,
+    })
 }
 
 /// `sessions { address tcp "host" port }` or `sessions { address unix
@@ -1048,22 +959,18 @@ fn address_value<'a>(
 fn parse_sessions(doc: &kdl::KdlDocument) -> Result<urf::listen::Listen, ConfigError> {
     let node = require_node(doc, "sessions")?;
     let children = children(node, "sessions")?;
-    let address = address_node(
-        children,
-        "sessions",
-        "the session interface is served in one place",
-    )?;
+    let address =
+        address_node(children, "sessions", "the session interface is served in one place")?;
     match address_kind(address) {
         "tcp" => {
             let host = address_value(address, "sessions", "address tcp", "a host")?;
-            let port = address
-                .get(2)
-                .and_then(kdl::KdlValue::as_integer)
-                .ok_or_else(|| ConfigError::WrongType {
+            let port = address.get(2).and_then(kdl::KdlValue::as_integer).ok_or_else(|| {
+                ConfigError::WrongType {
                     node: "sessions".into(),
                     field: "address tcp",
                     expected: "a port",
-                })?;
+                }
+            })?;
             let port = to_u16(port, "sessions", "address tcp")?;
             let ip: std::net::IpAddr = host.parse().map_err(|_| ConfigError::InvalidValue {
                 node: "sessions".into(),
@@ -1071,9 +978,7 @@ fn parse_sessions(doc: &kdl::KdlDocument) -> Result<urf::listen::Listen, ConfigE
                 value: host.to_owned(),
                 reason: "expected an IP address".into(),
             })?;
-            Ok(urf::listen::Listen::Tcp(std::net::SocketAddr::new(
-                ip, port,
-            )))
+            Ok(urf::listen::Listen::Tcp(std::net::SocketAddr::new(ip, port)))
         }
         "unix" => {
             let path = address_value(address, "sessions", "address unix", "a path")?;
@@ -1112,22 +1017,15 @@ fn parse_mqtt(doc: &kdl::KdlDocument) -> Result<Option<MqttConfig>, ConfigError>
         });
     }
     let host = address_value(address, "mqtt", "address tcp", "a host")?.to_owned();
-    let port = address
-        .get(2)
-        .and_then(kdl::KdlValue::as_integer)
-        .ok_or_else(|| ConfigError::WrongType {
-            node: "mqtt".into(),
-            field: "address tcp",
-            expected: "a port",
-        })?;
+    let port = address.get(2).and_then(kdl::KdlValue::as_integer).ok_or_else(|| {
+        ConfigError::WrongType { node: "mqtt".into(), field: "address tcp", expected: "a port" }
+    })?;
     let port = to_u16(port, "mqtt", "address tcp")?;
     Ok(Some(MqttConfig {
         host,
         port,
         user: opt_str_arg(children, "user").unwrap_or_default().to_owned(),
-        password: opt_str_arg(children, "password")
-            .unwrap_or_default()
-            .to_owned(),
+        password: opt_str_arg(children, "password").unwrap_or_default().to_owned(),
     }))
 }
 
@@ -1168,13 +1066,7 @@ fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>,
                 reason: "duplicate modem name".into(),
             });
         }
-        modems.insert(
-            name.clone(),
-            ModemConfig {
-                name: name.into(),
-                address,
-            },
-        );
+        modems.insert(name.clone(), ModemConfig { name: name.into(), address });
     }
     if modems.is_empty() {
         return Err(ConfigError::MissingNode("modem"));
@@ -1197,11 +1089,7 @@ fn check_ports_on_modems(
                 value: port.modem.to_string(),
                 reason: format!(
                     "no such modem; the modems are {}",
-                    modems
-                        .keys()
-                        .map(|name| format!("\"{name}\""))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    modems.keys().map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ")
                 ),
             });
         }
@@ -1214,9 +1102,8 @@ fn check_ports_on_modems(
             });
         }
     }
-    if let Some(unused) = modems
-        .keys()
-        .find(|name| !ports.values().any(|p| p.modem == name.as_str()))
+    if let Some(unused) =
+        modems.keys().find(|name| !ports.values().any(|p| p.modem == name.as_str()))
     {
         return Err(ConfigError::InvalidValue {
             node: "modem".into(),
@@ -1231,12 +1118,7 @@ fn check_ports_on_modems(
 fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<port::Name, PortConfig>, ConfigError> {
     let mut ports = BTreeMap::new();
 
-    for (at, node) in doc
-        .nodes()
-        .iter()
-        .filter(|n| n.name().value() == "port")
-        .enumerate()
-    {
+    for (at, node) in doc.nodes().iter().filter(|n| n.name().value() == "port").enumerate() {
         // A port is numbered by where it stands in the file, so no
         // two can claim one number and none can be left out.
         // The top number is the loopback's, which no port may take.
@@ -1280,15 +1162,14 @@ fn parse_medium(children: &kdl::KdlDocument, port_label: &str) -> Result<Medium,
             })
         }
         Some(rate) => Ok(Medium::Wire {
-            rate: u32::try_from(rate)
-                .ok()
-                .and_then(NonZeroU32::new)
-                .ok_or_else(|| ConfigError::OutOfRange {
+            rate: u32::try_from(rate).ok().and_then(NonZeroU32::new).ok_or_else(|| {
+                ConfigError::OutOfRange {
                     node: port_label.to_owned(),
                     field: "rate",
                     value: rate,
                     range: "1..=4294967295 (bits per second)",
-                })?,
+                }
+            })?,
         }),
         None => radio(children, port_label),
     }
@@ -1317,14 +1198,12 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
         None => None,
     };
     let hamaddr = match opt_str_arg(children, "hamaddr") {
-        Some(s) => Some(
-            HamAddr::try_from_callsign(s).map_err(|e| ConfigError::InvalidValue {
-                node: port_label.clone(),
-                field: "hamaddr",
-                value: s.to_owned(),
-                reason: e.to_string(),
-            })?,
-        ),
+        Some(s) => Some(HamAddr::try_from_callsign(s).map_err(|e| ConfigError::InvalidValue {
+            node: port_label.clone(),
+            field: "hamaddr",
+            value: s.to_owned(),
+            reason: e.to_string(),
+        })?),
         None => None,
     };
 
@@ -1387,18 +1266,14 @@ fn parse_arngll_security(node: &kdl::KdlNode, parent: &str) -> Result<ArngllSecu
         }
     };
     let counter_file = opt_str_arg(children, "counter-file")
-        .ok_or_else(|| ConfigError::MissingField {
-            node: label.clone(),
-            field: "counter-file",
-        })?
+        .ok_or_else(|| ConfigError::MissingField { node: label.clone(), field: "counter-file" })?
         .into();
     let (pair_keys, index_keys) = parse_arngll_keys(children, &label)?;
     let send_key = match opt_int(children, "send-index") {
         None => None,
         Some(v) => {
-            let named = u8::try_from(v)
-                .ok()
-                .and_then(|i| index_keys.get(&i).map(|key| (i, key.clone())));
+            let named =
+                u8::try_from(v).ok().and_then(|i| index_keys.get(&i).map(|key| (i, key.clone())));
             Some(named.ok_or(ConfigError::OutOfRange {
                 node: label.clone(),
                 field: "send-index",
@@ -1407,13 +1282,7 @@ fn parse_arngll_security(node: &kdl::KdlNode, parent: &str) -> Result<ArngllSecu
             })?)
         }
     };
-    Ok(ArngllSecurity {
-        mic,
-        counter_file,
-        pair_keys,
-        index_keys,
-        send_key,
-    })
+    Ok(ArngllSecurity { mic, counter_file, pair_keys, index_keys, send_key })
 }
 
 /// A `key` node's first argument: an AES-128 key as 32 hexadecimal
@@ -1449,11 +1318,7 @@ fn parse_arngll_keys(
 > {
     let mut pair_keys = std::collections::HashMap::new();
     let mut index_keys = BTreeMap::new();
-    for node in children
-        .nodes()
-        .iter()
-        .filter(|n| n.name().value() == "key")
-    {
+    for node in children.nodes().iter().filter(|n| n.name().value() == "key") {
         match (node.get("peer"), node.get("index")) {
             (Some(peer), None) => {
                 let peer = peer.as_string().unwrap_or_default();
@@ -1467,14 +1332,14 @@ fn parse_arngll_keys(
                 pair_keys.insert(addr, parse_aes_key(label, node)?);
             }
             (None, Some(index)) => {
-                let index = index
-                    .as_integer()
-                    .and_then(|i| u8::try_from(i).ok())
-                    .ok_or_else(|| ConfigError::InvalidValue {
-                        node: label.to_owned(),
-                        field: "key index",
-                        value: index.to_string(),
-                        reason: "an index is 0-255".into(),
+                let index =
+                    index.as_integer().and_then(|i| u8::try_from(i).ok()).ok_or_else(|| {
+                        ConfigError::InvalidValue {
+                            node: label.to_owned(),
+                            field: "key index",
+                            value: index.to_string(),
+                            reason: "an index is 0-255".into(),
+                        }
                     })?;
                 index_keys.insert(index, parse_aes_key(label, node)?);
             }
@@ -1512,9 +1377,7 @@ fn parse_port_arngll(doc: &kdl::KdlDocument, parent: &str) -> Result<PortArngll,
         }
         if let Some(v) = opt_int(children, "protocol") {
             policy.protocol = bounded(v, &label, "protocol", "0..=2097151", |v| {
-                u32::try_from(v)
-                    .ok()
-                    .filter(|&p| p <= protocol::arngll::beacon::MAX_PROTOCOL)
+                u32::try_from(v).ok().filter(|&p| p <= protocol::arngll::beacon::MAX_PROTOCOL)
             })?;
         }
         if let Some(name) = opt_str_arg(children, "network-name") {
@@ -1622,15 +1485,8 @@ fn validate_ax25_params(params: &Ax25Params, parent: &str) -> Result<(), ConfigE
             format!("must be less than t1 ({}ms)", params.link.t1.as_millis(),),
         ));
     }
-    if params
-        .frame_lifetime
-        .is_some_and(|lifetime| lifetime.is_zero())
-    {
-        return Err(reject(
-            "frame-lifetime",
-            "0".into(),
-            "must be greater than zero".into(),
-        ));
+    if params.frame_lifetime.is_some_and(|lifetime| lifetime.is_zero()) {
+        return Err(reject("frame-lifetime", "0".into(), "must be greater than zero".into()));
     }
 
     Ok(())
@@ -1643,15 +1499,12 @@ fn parse_digipeat_to(
 ) -> Result<Option<port::Id>, ConfigError> {
     opt_int(doc, "digipeat-to")
         .map(|n| {
-            u16::try_from(n)
-                .ok()
-                .and_then(port::Id::new)
-                .ok_or(ConfigError::OutOfRange {
-                    node: parent.to_owned(),
-                    field: "digipeat-to",
-                    value: n,
-                    range: "1..=65535",
-                })
+            u16::try_from(n).ok().and_then(port::Id::new).ok_or(ConfigError::OutOfRange {
+                node: parent.to_owned(),
+                field: "digipeat-to",
+                value: n,
+                range: "1..=65535",
+            })
         })
         .transpose()
 }
@@ -1688,25 +1541,13 @@ fn n_n_alias<'a>(
     field: &'static str,
     kind: protocol::ax25::n_n::Kind,
 ) -> Result<(&'a str, protocol::ax25::n_n::Alias), ConfigError> {
-    let wrong = |expected| ConfigError::WrongType {
-        node: parent.to_owned(),
-        field,
-        expected,
-    };
-    let name = node
-        .get(0)
-        .and_then(kdl::KdlValue::as_string)
-        .ok_or_else(|| wrong("an alias name"))?;
-    let hops = node
-        .get("hops")
-        .and_then(kdl::KdlValue::as_integer)
-        .ok_or_else(|| wrong("hops=1..=7"))?;
-    let out_of_range = || ConfigError::OutOfRange {
-        node: parent.to_owned(),
-        field,
-        value: hops,
-        range: "1..=7",
-    };
+    let wrong = |expected| ConfigError::WrongType { node: parent.to_owned(), field, expected };
+    let name =
+        node.get(0).and_then(kdl::KdlValue::as_string).ok_or_else(|| wrong("an alias name"))?;
+    let hops =
+        node.get("hops").and_then(kdl::KdlValue::as_integer).ok_or_else(|| wrong("hops=1..=7"))?;
+    let out_of_range =
+        || ConfigError::OutOfRange { node: parent.to_owned(), field, value: hops, range: "1..=7" };
     let honoured = u8::try_from(hops).map_err(|_| out_of_range())?;
     let alias = protocol::ax25::n_n::Alias::new(name, honoured, kind).map_err(|e| match e {
         protocol::ax25::n_n::Error::Hops(_) => out_of_range(),
@@ -1734,14 +1575,11 @@ fn parse_digipeat_aliases(
         if entry.name().is_some() {
             continue;
         }
-        let s = entry
-            .value()
-            .as_string()
-            .ok_or_else(|| ConfigError::WrongType {
-                node: parent.to_owned(),
-                field: "digipeat-aliases",
-                expected: "string arguments",
-            })?;
+        let s = entry.value().as_string().ok_or_else(|| ConfigError::WrongType {
+            node: parent.to_owned(),
+            field: "digipeat-aliases",
+            expected: "string arguments",
+        })?;
         let id = station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
             node: parent.to_owned(),
             field: "digipeat-aliases",
@@ -1795,14 +1633,12 @@ fn parse_peers(
 
         let mode_str = first_str(entry, &format!("peers {callsign}"), "mode")?;
 
-        let mode = mode_str
-            .parse::<Version>()
-            .map_err(|_| ConfigError::InvalidValue {
-                node: "peers".into(),
-                field: "mode",
-                value: mode_str.to_string(),
-                reason: "expected v20, v20+, v22, or auto".into(),
-            })?;
+        let mode = mode_str.parse::<Version>().map_err(|_| ConfigError::InvalidValue {
+            node: "peers".into(),
+            field: "mode",
+            value: mode_str.to_string(),
+            reason: "expected v20, v20+, v22, or auto".into(),
+        })?;
 
         peers.insert(id, mode);
     }
@@ -1821,10 +1657,7 @@ fn named_port(
     let name = node
         .get("port")
         .and_then(|v| v.as_string())
-        .ok_or_else(|| ConfigError::MissingField {
-            node: label.to_owned(),
-            field: "port",
-        })?;
+        .ok_or_else(|| ConfigError::MissingField { node: label.to_owned(), field: "port" })?;
     port_named(name, label, "port", ports)
 }
 
@@ -1910,15 +1743,7 @@ fn parse_rose(
     let max_calls = parse_max_calls(children)?;
     let coverage = parse_coverage(children)?;
     let user_port = parse_user_port(children, ports)?;
-    Ok(Some(RoseConfig {
-        address,
-        routes,
-        params,
-        max_calls,
-        out_of_order,
-        coverage,
-        user_port,
-    }))
+    Ok(Some(RoseConfig { address, routes, params, max_calls, out_of_order, coverage, user_port }))
 }
 
 /// How many calls a ROSE neighbor link holds at once: one to the LCI
@@ -1927,15 +1752,12 @@ fn parse_max_calls(children: &kdl::KdlDocument) -> Result<MaxCalls, ConfigError>
     let Some(v) = opt_int(children, "max-calls") else {
         return Ok(MaxCalls::default());
     };
-    u16::try_from(v)
-        .ok()
-        .and_then(|n| MaxCalls::try_from(n).ok())
-        .ok_or(ConfigError::OutOfRange {
-            node: "rose".into(),
-            field: "max-calls",
-            value: v,
-            range: "1..=4095",
-        })
+    u16::try_from(v).ok().and_then(|n| MaxCalls::try_from(n).ok()).ok_or(ConfigError::OutOfRange {
+        node: "rose".into(),
+        field: "max-calls",
+        value: v,
+        range: "1..=4095",
+    })
 }
 
 /// How long a ROSE neighbor that cannot be reached is out of order:
@@ -1991,10 +1813,7 @@ fn parse_rose_route(
     let via = route
         .get("via")
         .and_then(|v| v.as_string())
-        .ok_or(ConfigError::MissingField {
-            node: "rose route".into(),
-            field: "via",
-        })?;
+        .ok_or(ConfigError::MissingField { node: "rose route".into(), field: "via" })?;
     let neighbor = station::Id::try_from(via).map_err(|e| ConfigError::InvalidValue {
         node: "rose route".into(),
         field: "via",
@@ -2002,12 +1821,7 @@ fn parse_rose_route(
         reason: e.to_string(),
     })?;
     let port = named_port(route, "rose route", ports)?;
-    Ok(RoseRoute {
-        prefix,
-        mask,
-        neighbor,
-        port,
-    })
+    Ok(RoseRoute { prefix, mask, neighbor, port })
 }
 
 /// The ROSE timers and window: the defaults, with whatever the
@@ -2053,14 +1867,12 @@ fn parse_netrom(
     let children = children(node, "netrom")?;
 
     let callsign = match opt_str_arg(children, "callsign") {
-        Some(s) => Some(
-            station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
-                node: "netrom".into(),
-                field: "callsign",
-                value: s.to_owned(),
-                reason: e.to_string(),
-            })?,
-        ),
+        Some(s) => Some(station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
+            node: "netrom".into(),
+            field: "callsign",
+            value: s.to_owned(),
+            reason: e.to_string(),
+        })?),
         None => None,
     };
     let quality_val = require_int(children, "netrom", "quality")?;
@@ -2083,15 +1895,12 @@ fn parse_netrom(
 
     let ws_val = require_int(children, "netrom", "window-size")?;
     let window =
-        u8::try_from(ws_val)
-            .ok()
-            .and_then(Window::new)
-            .ok_or(ConfigError::OutOfRange {
-                node: "netrom".into(),
-                field: "window-size",
-                value: ws_val,
-                range: "1..=127",
-            })?;
+        u8::try_from(ws_val).ok().and_then(Window::new).ok_or(ConfigError::OutOfRange {
+            node: "netrom".into(),
+            field: "window-size",
+            value: ws_val,
+            range: "1..=127",
+        })?;
 
     let paclen = match opt_int(children, "paclen") {
         Some(v) => to_nonzero_u16(v, "netrom", "paclen")?,
@@ -2148,10 +1957,7 @@ fn parse_netrom_route(
     let quality_val = route
         .get("quality")
         .and_then(kdl::KdlValue::as_integer)
-        .ok_or_else(|| ConfigError::MissingField {
-            node: label.clone(),
-            field: "quality",
-        })?;
+        .ok_or_else(|| ConfigError::MissingField { node: label.clone(), field: "quality" })?;
     let quality = to_quality(quality_val, &label, "quality")?;
     let inp3 = match route.get("inp3") {
         Some(v) => v.as_bool().ok_or_else(|| ConfigError::InvalidValue {
@@ -2162,12 +1968,7 @@ fn parse_netrom_route(
         })?,
         None => false,
     };
-    Ok(StaticRoute {
-        neighbor,
-        port,
-        quality,
-        inp3,
-    })
+    Ok(StaticRoute { neighbor, port, quality, inp3 })
 }
 
 /// The `inp3` block under `netrom`: the defaults, with whatever the

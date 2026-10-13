@@ -31,11 +31,7 @@ fn every_chip_phase_emits_the_exact_bytes_after_the_delimiter() {
             .chain(packet())
             .filter_map(|chip| receiver.push(chip))
             .collect();
-        assert_eq!(
-            events,
-            [Event::Start, Event::Byte(3), Event::Byte(1)],
-            "offset={offset}"
-        );
+        assert_eq!(events, [Event::Start, Event::Byte(3), Event::Byte(1)], "offset={offset}");
     }
 }
 
@@ -65,9 +61,7 @@ fn silence_and_preamble_without_delimiter_emit_nothing() {
 #[test]
 fn a_delimiter_after_fewer_than_four_preamble_symbols_starts_nothing() {
     let mut receiver = Receiver::default();
-    let events: Vec<Event> = short_packet()
-        .into_iter()
-        .filter_map(|chip| receiver.push(chip))
-        .collect();
+    let events: Vec<Event> =
+        short_packet().into_iter().filter_map(|chip| receiver.push(chip)).collect();
     assert_eq!(events, []);
 }

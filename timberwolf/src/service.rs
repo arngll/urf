@@ -99,12 +99,7 @@ impl Modem for ModemService {
 
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
 
-        let tx_req = TxRequest {
-            payload: inner.payload,
-            framing,
-            modulation,
-            reply: reply_tx,
-        };
+        let tx_req = TxRequest { payload: inner.payload, framing, modulation, reply: reply_tx };
 
         if handle.tx_sender.send(tx_req).is_err() {
             return Ok(Response::new(modem_api::TransmitResponse {
@@ -119,10 +114,9 @@ impl Modem for ModemService {
                 accepted: true,
                 error: String::new(),
             })),
-            Ok(TxResult::Error(e)) => Ok(Response::new(modem_api::TransmitResponse {
-                accepted: false,
-                error: e,
-            })),
+            Ok(TxResult::Error(e)) => {
+                Ok(Response::new(modem_api::TransmitResponse { accepted: false, error: e }))
+            }
             Err(_) => Ok(Response::new(modem_api::TransmitResponse {
                 accepted: false,
                 error: "processing thread dropped reply".into(),
@@ -277,11 +271,7 @@ mod tests {
     use tokio_stream::StreamExt;
 
     /// Build a minimal ModemService with one channel for testing.
-    fn test_service() -> (
-        ModemService,
-        broadcast::Sender<modem_api::DcdEvent>,
-        Arc<AtomicBool>,
-    ) {
+    fn test_service() -> (ModemService, broadcast::Sender<modem_api::DcdEvent>, Arc<AtomicBool>) {
         service_with(vec![], std::sync::mpsc::channel().0)
     }
 
@@ -290,11 +280,7 @@ mod tests {
     fn service_with(
         framings: Vec<config::Framing>,
         tx_sender: std::sync::mpsc::Sender<TxRequest>,
-    ) -> (
-        ModemService,
-        broadcast::Sender<modem_api::DcdEvent>,
-        Arc<AtomicBool>,
-    ) {
+    ) -> (ModemService, broadcast::Sender<modem_api::DcdEvent>, Arc<AtomicBool>) {
         let (frame_tx, _) = broadcast::channel(16);
         let (dcd_tx, _) = broadcast::channel::<modem_api::DcdEvent>(64);
         let dcd_active = Arc::new(AtomicBool::new(false));
@@ -362,10 +348,7 @@ mod tests {
             .unwrap()
             .into_inner();
         assert_eq!((response.accepted, response.error), (true, String::new()));
-        assert_eq!(
-            channel.join().unwrap(),
-            config::Framing::Il2p(config::TrailingCrc::Present)
-        );
+        assert_eq!(channel.join().unwrap(), config::Framing::Il2p(config::TrailingCrc::Present));
     }
 
     #[tokio::test]
@@ -374,9 +357,7 @@ mod tests {
 
         // Initially false.
         let resp = svc
-            .get_dcd(Request::new(modem_api::DcdRequest {
-                channel: "test-ch".into(),
-            }))
+            .get_dcd(Request::new(modem_api::DcdRequest { channel: "test-ch".into() }))
             .await
             .unwrap()
             .into_inner();
@@ -385,9 +366,7 @@ mod tests {
         // Set active.
         dcd_active.store(true, Ordering::Relaxed);
         let resp = svc
-            .get_dcd(Request::new(modem_api::DcdRequest {
-                channel: "test-ch".into(),
-            }))
+            .get_dcd(Request::new(modem_api::DcdRequest { channel: "test-ch".into() }))
             .await
             .unwrap()
             .into_inner();
@@ -397,11 +376,8 @@ mod tests {
     #[tokio::test]
     async fn get_dcd_unknown_channel() {
         let (svc, _, _) = test_service();
-        let result = svc
-            .get_dcd(Request::new(modem_api::DcdRequest {
-                channel: "bogus".into(),
-            }))
-            .await;
+        let result =
+            svc.get_dcd(Request::new(modem_api::DcdRequest { channel: "bogus".into() })).await;
         assert_eq!(result.unwrap_err().code(), tonic::Code::NotFound);
     }
 
@@ -410,9 +386,7 @@ mod tests {
         let (svc, _dcd_tx, _dcd_active) = test_service();
 
         let resp = svc
-            .watch_dcd(Request::new(modem_api::DcdRequest {
-                channel: "test-ch".into(),
-            }))
+            .watch_dcd(Request::new(modem_api::DcdRequest { channel: "test-ch".into() }))
             .await
             .unwrap();
         let mut stream = resp.into_inner();
@@ -428,9 +402,7 @@ mod tests {
         let (svc, dcd_tx, _dcd_active) = test_service();
 
         let resp = svc
-            .watch_dcd(Request::new(modem_api::DcdRequest {
-                channel: "test-ch".into(),
-            }))
+            .watch_dcd(Request::new(modem_api::DcdRequest { channel: "test-ch".into() }))
             .await
             .unwrap();
         let mut stream = resp.into_inner();
@@ -456,11 +428,8 @@ mod tests {
     #[tokio::test]
     async fn watch_dcd_unknown_channel() {
         let (svc, _, _) = test_service();
-        let result = svc
-            .watch_dcd(Request::new(modem_api::DcdRequest {
-                channel: "bogus".into(),
-            }))
-            .await;
+        let result =
+            svc.watch_dcd(Request::new(modem_api::DcdRequest { channel: "bogus".into() })).await;
         match result {
             Err(status) => assert_eq!(status.code(), tonic::Code::NotFound),
             Ok(_) => panic!("expected NOT_FOUND error"),

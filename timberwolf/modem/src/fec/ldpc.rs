@@ -60,21 +60,14 @@ pub struct CodeInfo {
 /// List all available LDPC codes with their parameters.
 pub fn available_codes() -> Vec<CodeInfo> {
     use LDPCCode::*;
-    [
-        TC128, TC256, TC512, TM1280, TM1536, TM2048, TM5120, TM6144, TM8192,
-    ]
-    .iter()
-    .map(|&code| {
-        let n = code.n();
-        let k = code.k();
-        CodeInfo {
-            code,
-            n,
-            k,
-            rate: k as f32 / n as f32,
-        }
-    })
-    .collect()
+    [TC128, TC256, TC512, TM1280, TM1536, TM2048, TM5120, TM6144, TM8192]
+        .iter()
+        .map(|&code| {
+            let n = code.n();
+            let k = code.k();
+            CodeInfo { code, n, k, rate: k as f32 / n as f32 }
+        })
+        .collect()
 }
 
 #[cfg(test)]

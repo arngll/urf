@@ -38,9 +38,7 @@ impl Quadrants {
 
     fn of(mode: Mode, builder: impl Fn() -> OqpskDemodBuilder) -> Self {
         Self {
-            demods: (0..mode.constellation().order())
-                .map(|_| builder().build())
-                .collect(),
+            demods: (0..mode.constellation().order()).map(|_| builder().build()).collect(),
             rotated: Vec::new(),
             restaggers: Restaggers::new(mode),
         }
@@ -55,15 +53,13 @@ impl Quadrants {
         let quarters = QUADRANTS / self.demods.len();
         for (rotation, demod) in self.demods.iter_mut().enumerate() {
             self.rotated.clear();
-            self.rotated
-                .extend(samples.iter().map(|sample| match rotation * quarters {
-                    0 => *sample,
-                    1 => iq(-sample.im, sample.re),
-                    2 => -*sample,
-                    _ => iq(sample.im, -sample.re),
-                }));
-            self.restaggers
-                .emit(rotation, demod.process(&self.rotated), &mut consume);
+            self.rotated.extend(samples.iter().map(|sample| match rotation * quarters {
+                0 => *sample,
+                1 => iq(-sample.im, sample.re),
+                2 => -*sample,
+                _ => iq(sample.im, -sample.re),
+            }));
+            self.restaggers.emit(rotation, demod.process(&self.rotated), &mut consume);
         }
     }
 }
@@ -112,8 +108,7 @@ impl Restagger {
         self.symbols.clear();
         for symbol in symbols {
             let [i, q, _] = symbol.llr;
-            self.symbols
-                .push(demap(Constellation::Qpsk, iq(self.previous_q, -i)));
+            self.symbols.push(demap(Constellation::Qpsk, iq(self.previous_q, -i)));
             self.previous_q = q;
         }
         &self.symbols
@@ -136,26 +131,14 @@ mod tests {
     fn a_quarter_turn_is_re_paired_one_rail_back() {
         let turned = [symbol(-0.5, 1.0), symbol(-2.0, 3.0), symbol(4.0, -5.0)];
         let mut restagger = Restagger::default();
-        assert_eq!(
-            rails(restagger.repair(&turned[..2])),
-            [(0.0, 0.5), (1.0, 2.0)]
-        );
+        assert_eq!(rails(restagger.repair(&turned[..2])), [(0.0, 0.5), (1.0, 2.0)]);
         assert_eq!(rails(restagger.repair(&turned[2..])), [(3.0, -4.0)]);
-        assert_eq!(
-            restagger.symbols.iter().map(|s| s.bits).collect::<Vec<_>>(),
-            [0b01]
-        );
+        assert_eq!(restagger.symbols.iter().map(|s| s.bits).collect::<Vec<_>>(), [0b01]);
     }
 
     #[test]
     fn o_qpsk_adds_a_re_paired_hypothesis_to_each_quadrant() {
-        assert_eq!(
-            Quadrants::new(Mode::Qpsk, 1600.0, 48000.0, 0.25, Code::None).hypotheses(),
-            4
-        );
-        assert_eq!(
-            Quadrants::new(Mode::Oqpsk, 1600.0, 48000.0, 0.25, Code::None).hypotheses(),
-            8
-        );
+        assert_eq!(Quadrants::new(Mode::Qpsk, 1600.0, 48000.0, 0.25, Code::None).hypotheses(), 4);
+        assert_eq!(Quadrants::new(Mode::Oqpsk, 1600.0, 48000.0, 0.25, Code::None).hypotheses(), 8);
     }
 }

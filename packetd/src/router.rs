@@ -201,21 +201,13 @@ impl Handle {
         node: station::Id,
         user: station::Id,
     ) -> Result<
-        (
-            session::Session,
-            tokio::sync::oneshot::Receiver<Result<Routing, NotPlaced>>,
-        ),
+        (session::Session, tokio::sync::oneshot::Receiver<Result<Routing, NotPlaced>>),
         NoRouter,
     > {
         let (attachment, session) = session::attach();
         let (routing, routed) = tokio::sync::oneshot::channel();
         self.commands
-            .send(Command::Connect {
-                node,
-                user,
-                session: attachment,
-                routing,
-            })
+            .send(Command::Connect { node, user, session: attachment, routing })
             .map_err(|_| NoRouter)?;
         Ok((session, routed))
     }
@@ -223,11 +215,7 @@ impl Handle {
     /// Advertise `callsign` as an application of this node, under
     /// `alias`, at `quality`.
     pub(crate) fn advertise(&self, callsign: station::Id, alias: Alias, quality: Quality) {
-        let _ = self.commands.send(Command::Advertise {
-            callsign,
-            alias,
-            quality,
-        });
+        let _ = self.commands.send(Command::Advertise { callsign, alias, quality });
     }
 
     /// No longer advertise `callsign`.
@@ -238,9 +226,7 @@ impl Handle {
     /// The table as it stands.
     pub(crate) async fn routes(&self) -> Result<Snapshot, NoRouter> {
         let (reply, answer) = tokio::sync::oneshot::channel();
-        self.commands
-            .send(Command::Routes { reply })
-            .map_err(|_| NoRouter)?;
+        self.commands.send(Command::Routes { reply }).map_err(|_| NoRouter)?;
         answer.await.map_err(|_| NoRouter)
     }
 
@@ -271,9 +257,7 @@ pub(crate) struct Setup {
 /// Start the router on a thread of its own.
 pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinHandle<()>)> {
     let (handle, router) = build(setup, Instant::now());
-    let thread = std::thread::Builder::new()
-        .name("router".into())
-        .spawn(move || router.run())?;
+    let thread = std::thread::Builder::new().name("router".into()).spawn(move || router.run())?;
     Ok((handle, thread))
 }
 
@@ -284,10 +268,7 @@ pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Router) {
         protocols: [crate::datagram::Protocol::Ax25Ui].into_iter().collect(),
         ports: crate::listener::Ports::Every,
     });
-    (
-        Handle { commands },
-        Router::new(setup, commands_rx, nodes_rx, now),
-    )
+    (Handle { commands }, Router::new(setup, commands_rx, nodes_rx, now))
 }
 
 // ---------------------------------------------------------------------------
@@ -404,10 +385,7 @@ impl Router {
         });
         let mut inp3_neighbors = BTreeSet::new();
         for route in &config.routes {
-            let via = Via {
-                id: route.neighbor,
-                port: route.port,
-            };
+            let via = Via { id: route.neighbor, port: route.port };
             table.lock(via, route.quality);
             if route.inp3 && config.inp3.is_some() {
                 inp3_neighbors.insert(via);
@@ -460,10 +438,7 @@ impl Router {
         if !p.enabled {
             return None;
         }
-        Some(PortPolicy {
-            quality: p.quality.unwrap_or(self.node_quality),
-            normalize: p.normalize,
-        })
+        Some(PortPolicy { quality: p.quality.unwrap_or(self.node_quality), normalize: p.normalize })
     }
 
     /// Tell the switch the neighbors the table has now, when they
@@ -517,11 +492,8 @@ impl Router {
     /// What is waited on: the tap, the commands, and every served
     /// circuit's requests while its window has room for them.
     fn pick(&self, timeout: Duration) -> Picked<Tapped, Command, CircuitId> {
-        let requests = self.requests(|id| {
-            self.circuits
-                .get(id)
-                .is_some_and(|c| c.queued() < CIRCUIT_QUEUE)
-        });
+        let requests =
+            self.requests(|id| self.circuits.get(id).is_some_and(|c| c.queued() < CIRCUIT_QUEUE));
         served::pick(&self.tap, &self.commands, &requests, timeout)
     }
 
@@ -572,10 +544,7 @@ impl Router {
 
     /// A NET/ROM frame off a link.
     fn on_tapped(&mut self, tapped: Tapped) {
-        let via = Via {
-            id: tapped.key.0,
-            port: tapped.port,
-        };
+        let via = Via { id: tapped.key.0, port: tapped.port };
         debug!(from = %via.id, port = %via.port, len = tapped.data.len(),
             session = tapped.session.is_some(), "NET/ROM frame off a link");
         if let Some(session) = tapped.session {
@@ -723,10 +692,7 @@ impl Router {
         if self.links.own(via).is_none_or(Option::is_none) {
             self.start_probe(via);
         }
-        let not_yet_inp3 = self
-            .table
-            .neighbors()
-            .all(|n| n.via != via || n.inp3.is_none());
+        let not_yet_inp3 = self.table.neighbors().all(|n| n.via != via || n.inp3.is_none());
         if let Some(probe) = self.links.own_mut(via).and_then(Option::as_mut) {
             probe.request(message);
             if not_yet_inp3 {
@@ -789,9 +755,9 @@ impl Router {
     /// lost there.  A port that has gone leaves NET/ROM's own.
     fn broadcast_paclen(&self, port: port::Id) -> usize {
         let netrom = self.params.paclen.get();
-        self.switch.mac(port).map_or(netrom, |mac| {
-            usize::from(mac.default_params().max_info_len()).min(netrom)
-        })
+        self.switch
+            .mac(port)
+            .map_or(netrom, |mac| usize::from(mac.default_params().max_info_len()).min(netrom))
     }
 
     /// Tell a neighbor what the table has for it.
@@ -799,9 +765,7 @@ impl Router {
         let Some(telling) = self.telling_now(via, telling) else {
             return;
         };
-        let rifs = self
-            .table
-            .rifs_for(via, telling, self.broadcast_paclen(via.port));
+        let rifs = self.table.rifs_for(via, telling, self.broadcast_paclen(via.port));
         for rif in rifs {
             debug!(neighbor = %via.id, ?telling, rips = rif.rips.len(), "RIF sent");
             self.send_via(via, Bytes::from(rif.encode()));
@@ -821,12 +785,8 @@ impl Router {
 
     /// Tell every INP3 neighbor; what was new is then old news.
     fn tell_all_rifs(&mut self, telling: Telling) {
-        let neighbors: Vec<Via<port::Id>> = self
-            .table
-            .neighbors()
-            .filter(|n| n.inp3.is_some())
-            .map(|n| n.via)
-            .collect();
+        let neighbors: Vec<Via<port::Id>> =
+            self.table.neighbors().filter(|n| n.inp3.is_some()).map(|n| n.via).collect();
         for via in neighbors {
             self.tell_rifs(via, telling);
         }
@@ -842,9 +802,7 @@ impl Router {
         let Some((transport, info)) = transport_of(port, origin, frame) else {
             return;
         };
-        let demuxed = self
-            .circuits
-            .on_frame(self.now, origin, &transport, info, &self.params);
+        let demuxed = self.circuits.on_frame(self.now, origin, &transport, info, &self.params);
         self.demuxed(port, origin, dialled, demuxed);
     }
 
@@ -913,22 +871,14 @@ impl Router {
                 return;
             }
         };
-        let via = Via {
-            id: *src,
-            port: heard.port,
-        };
+        let via = Via { id: *src, port: heard.port };
         debug!(from = %src, port = %heard.port, entries = nodes.entries.len(), "NODES heard");
         self.table.heard_nodes(via, policy, &nodes);
     }
 
     fn on_command(&mut self, command: Command) {
         match command {
-            Command::Connect {
-                node,
-                user,
-                session,
-                routing,
-            } => {
+            Command::Connect { node, user, session, routing } => {
                 // A name no node has is an alias, of an application
                 // advertised by one, when the table has it.
                 let node = match self.table.hop(node) {
@@ -945,9 +895,7 @@ impl Router {
                 // knows everything the station is called, including a
                 // service that answers on no advertised alias.
                 if self.table.is_local(node)
-                    || self
-                        .switch
-                        .answers_at(crate::listener::Address::Station(node))
+                    || self.switch.answers_at(crate::listener::Address::Station(node))
                 {
                     let _ = routing.send(Ok(Routing::Netrom));
                     let me = self.node;
@@ -970,8 +918,7 @@ impl Router {
                     return;
                 };
                 let Ok((id, effects)) =
-                    self.circuits
-                        .connect(node, user, self.node, self.params.clone())
+                    self.circuits.connect(node, user, self.node, self.params.clone())
                 else {
                     warn!(%node, %user, "every NET/ROM circuit name is in use");
                     let _ = routing.send(Err(NotPlaced::Full));
@@ -985,11 +932,7 @@ impl Router {
                 info!(circuit = %id, %node, %user, "circuit requested");
                 self.apply(id, node, effects);
             }
-            Command::Advertise {
-                callsign,
-                alias,
-                quality,
-            } => {
+            Command::Advertise { callsign, alias, quality } => {
                 info!(%callsign, %alias, %quality, "advertising");
                 self.table.advertise(callsign, alias, quality);
             }
@@ -1016,10 +959,7 @@ impl Router {
                             neighbor: r.via.id,
                             port: r.via.port,
                             quality: inp3_quality(r.time, r.hops)?,
-                            word: Word::Inp3 {
-                                hops: r.hops,
-                                time: r.time,
-                            },
+                            word: Word::Inp3 { hops: r.hops, time: r.time },
                         })
                     });
                     let netrom = d.routes().iter().map(move |r| Destination {
@@ -1028,9 +968,7 @@ impl Router {
                         neighbor: r.via.id,
                         port: r.via.port,
                         quality: r.quality,
-                        word: Word::Netrom {
-                            obsolescence: r.obsolescence,
-                        },
+                        word: Word::Netrom { obsolescence: r.obsolescence },
                     });
                     inp3.chain(netrom)
                 })
@@ -1131,14 +1069,7 @@ impl Router {
         by_inp3: bool,
     ) {
         let (attachment, session) = session::attach();
-        let call = Incoming::Circuit {
-            port,
-            node,
-            user,
-            dialled,
-            by_inp3,
-            session,
-        };
+        let call = Incoming::Circuit { port, node, user, dialled, by_inp3, session };
         if self.switch.listeners().offer(call).is_ok() {
             self.served.insert(id, Served::new(attachment));
             self.answered_at.insert(id, dialled);
@@ -1169,8 +1100,7 @@ impl Router {
     }
 
     fn activate(&mut self, via: Via<port::Id>) {
-        self.links
-            .open_trying(via, &self.switch, Some(INP3_CALL_TRIES), || None);
+        self.links.open_trying(via, &self.switch, Some(INP3_CALL_TRIES), || None);
     }
 
     /// A frame down the link to a neighbor, placing the link if there
@@ -1232,8 +1162,7 @@ impl Router {
 
     fn relink_later(&mut self, via: Via<port::Id>) {
         if self.inp3_neighbors.contains(&via) {
-            self.timers
-                .set(Timer::Inp3(Inp3Timer::Relink(via)), self.now + RELINK);
+            self.timers.set(Timer::Inp3(Inp3Timer::Relink(via)), self.now + RELINK);
         }
     }
 
@@ -1255,8 +1184,7 @@ impl Router {
                 Timer::Broadcast => {
                     self.table.age();
                     self.broadcast();
-                    self.timers
-                        .set(Timer::Broadcast, now + self.broadcast_interval);
+                    self.timers.set(Timer::Broadcast, now + self.broadcast_interval);
                 }
                 Timer::Inp3(timer) => self.fire_inp3(timer),
             }
@@ -1298,9 +1226,7 @@ impl Router {
     /// that hears them places circuits there, so a node nothing
     /// answers at announces nothing (usrv-6so.227).
     fn answered(&self) -> bool {
-        self.switch
-            .listeners()
-            .answers_at(crate::listener::Address::Station(self.node))
+        self.switch.listeners().answers_at(crate::listener::Address::Station(self.node))
     }
 
     /// NODES on every port that does NET/ROM.
@@ -1309,12 +1235,8 @@ impl Router {
             debug!(node = %self.node, "nothing answers at the node; no NODES");
             return;
         }
-        let ports: Vec<port::Id> = self
-            .ports
-            .iter()
-            .filter(|(_, p)| p.enabled)
-            .map(|(id, _)| *id)
-            .collect();
+        let ports: Vec<port::Id> =
+            self.ports.iter().filter(|(_, p)| p.enabled).map(|(id, _)| *id).collect();
         for port in ports {
             let Some(src) = self.switch.mac(port).map(|mac| mac.local_id()) else {
                 continue;

@@ -133,9 +133,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         packet_api::listen_request::Listen::Inp3(packet_api::Inp3Listen {
             station: Some(station("N7LEM")),
             advertise: vec![packet_api::Advertisement {
-                alias: Some(packet_api::Alias {
-                    alias: "NODEA".into(),
-                }),
+                alias: Some(packet_api::Alias { alias: "NODEA".into() }),
                 quality: 255,
             }],
         }),
@@ -171,19 +169,13 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             learn_deadline(),
             |routes| format!("C never learned N7LEM over INP3: {routes:?}\n{}", logs()),
             async || {
-                let routes = on_c
-                    .routes(packet_api::RoutesRequest {})
-                    .await
-                    .unwrap()
-                    .into_inner();
+                let routes = on_c.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
                 let to_a = routes.destinations.iter().find(|d| {
                     d.station == Some(station("N7LEM"))
                         && d.alias.as_ref().map(|x| x.alias.as_str()) == Some("NODEA")
                 });
-                let to_b = routes
-                    .destinations
-                    .iter()
-                    .find(|d| d.station == Some(station("VK2DOT")));
+                let to_b =
+                    routes.destinations.iter().find(|d| d.station == Some(station("VK2DOT")));
                 match (to_a, to_b) {
                     (Some(a), Some(b)) if a.hops.is_some() && b.hops.is_some() => {
                         Ok((a.clone(), b.clone()))
@@ -195,10 +187,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         .await;
         assert_eq!(a.neighbor, Some(station("VK2DOT")));
         assert_eq!(a.port, "uhf", "C reaches its neighbor on its own port");
-        assert!(
-            a.quality < b.quality,
-            "two hops are worth less than one: {a:?} vs {b:?}"
-        );
+        assert!(a.quality < b.quality, "two hops are worth less than one: {a:?} vs {b:?}");
         assert_eq!((a.hops, b.hops), (Some(2), Some(1)));
         assert!(
             a.rtt_ms > b.rtt_ms && b.rtt_ms > Some(0),
@@ -214,11 +203,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             learn_deadline(),
             |routes| format!("A never learned VK3XX: {routes:?}\n{}", logs()),
             async || {
-                let routes = on_a
-                    .routes(packet_api::RoutesRequest {})
-                    .await
-                    .unwrap()
-                    .into_inner();
+                let routes = on_a.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
                 routes
                     .destinations
                     .iter()
@@ -288,16 +273,8 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     runtime.block_on(async {
         let mut on_c = client_at(&c_sessions).await;
         loop {
-            let routes = on_c
-                .routes(packet_api::RoutesRequest {})
-                .await
-                .unwrap()
-                .into_inner();
-            if !routes
-                .destinations
-                .iter()
-                .any(|d| d.station == Some(station("N7LEM")))
-            {
+            let routes = on_c.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
+            if !routes.destinations.iter().any(|d| d.station == Some(station("N7LEM"))) {
                 break;
             }
             assert!(

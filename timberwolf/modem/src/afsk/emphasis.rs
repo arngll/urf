@@ -85,10 +85,7 @@ mod tests {
 
         // The gain ratio should be roughly proportional to frequency ratio.
         let ratio = space_rms / mark_rms;
-        assert!(
-            ratio > 1.3 && ratio < 2.5,
-            "Gain ratio {ratio} outside expected range [1.3, 2.5]"
-        );
+        assert!(ratio > 1.3 && ratio < 2.5, "Gain ratio {ratio} outside expected range [1.3, 2.5]");
 
         // Verify filter was used (suppress unused warning).
         let _ = filter.process(0.0);

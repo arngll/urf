@@ -128,12 +128,10 @@ impl GpuLdpcDecoder {
         let mut run = self.iterate(channel_llr, max_iter);
         let num_words = self.num_vars.div_ceil(32);
         {
-            let mut pass = run
-                .encoder
-                .begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("decision"),
-                    timestamp_writes: None,
-                });
+            let mut pass = run.encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("decision"),
+                timestamp_writes: None,
+            });
             pass.set_pipeline(&self.decision_pipeline);
             pass.set_bind_group(0, &run.bind_group, &[]);
             pass.dispatch_workgroups(num_words.div_ceil(64), 1, 1);
@@ -141,9 +139,7 @@ impl GpuLdpcDecoder {
         let words: Vec<u32> =
             crate::read_back(&self.device, &self.queue, run.encoder, &run.decoded);
 
-        (0..self.num_vars as usize)
-            .map(|i| (words[i / 32] >> (i % 32)) & 1 != 0)
-            .collect()
+        (0..self.num_vars as usize).map(|i| (words[i / 32] >> (i % 32)) & 1 != 0).collect()
     }
 
     /// Each variable's belief, its channel LLR plus every check's
@@ -202,12 +198,7 @@ impl GpuLdpcDecoder {
 
         let encoder = self.record(&bind_group, iterations);
 
-        Run {
-            encoder,
-            bind_group,
-            beliefs,
-            decoded,
-        }
+        Run { encoder, bind_group, beliefs, decoded }
     }
 
     fn params_buffer(&self, iterations: usize) -> wgpu::Buffer {
@@ -249,19 +240,11 @@ impl GpuLdpcDecoder {
 
         let mut encoder = self
             .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("ldpc_enc"),
-            });
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ldpc_enc") });
 
         for _ in 0..iterations {
             // Check node update.
-            crate::dispatch(
-                &mut encoder,
-                "check",
-                &self.check_pipeline,
-                bind_group,
-                check_wg,
-            );
+            crate::dispatch(&mut encoder, "check", &self.check_pipeline, bind_group, check_wg);
             // Variable node update.
             crate::dispatch(&mut encoder, "var", &self.var_pipeline, bind_group, var_wg);
         }
@@ -332,11 +315,7 @@ mod tests {
         // land on the wrong side, so the checks have work to do.
         (0..n)
             .map(|i| {
-                let symbol = if (codeword[i / 8] >> (7 - i % 8)) & 1 == 0 {
-                    1.0
-                } else {
-                    -1.0
-                };
+                let symbol = if (codeword[i / 8] >> (7 - i % 8)) & 1 == 0 { 1.0 } else { -1.0 };
                 2.0 * (symbol + rng.f32() * 2.0 - 1.0)
             })
             .collect()

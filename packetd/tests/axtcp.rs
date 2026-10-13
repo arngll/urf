@@ -117,12 +117,7 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     let serve_at = format!("127.0.0.1:{modem}");
     let _axudp = spawn(
         &bins.bin("axudp"),
-        &[
-            "--listen",
-            &serve_at,
-            "--kiss-listen",
-            &format!("link=127.0.0.1:{kiss}"),
-        ],
+        &["--listen", &serve_at, "--kiss-listen", &format!("link=127.0.0.1:{kiss}")],
         &dir.join("axudp.log"),
     );
     wait_for_port("axudp", modem, Duration::from_secs(10));
@@ -138,8 +133,7 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     ));
 
     let mut host = std::net::TcpStream::connect(("127.0.0.1", kiss)).unwrap();
-    host.set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
+    host.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
     // TXDELAY first, as a host sets its TNC up: a command, not a frame.
     host.write_all(b"\xc0\x01\x32\xc0").unwrap();
     // SABM, P set, from VK2DOT to N7LEM.

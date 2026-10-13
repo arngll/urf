@@ -288,12 +288,7 @@ pub struct Timers {
 
 impl Timers {
     /// No timer changes.
-    pub const NONE: Self = Self {
-        t1: None,
-        t2: None,
-        t3: None,
-        lifetime: None,
-    };
+    pub const NONE: Self = Self { t1: None, t2: None, t3: None, lifetime: None };
 
     /// Start `timer` for `after`, or start it over.
     pub fn start(timer: TimerId, after: Duration) -> Self {
@@ -330,11 +325,7 @@ impl Timers {
 
     /// These changes, leaving T1 and T3 as they are.
     fn sparing_t1_and_t3(self) -> Self {
-        Self {
-            t1: None,
-            t3: None,
-            ..self
-        }
+        Self { t1: None, t3: None, ..self }
     }
 
     fn with(mut self, timer: TimerId, change: TimerChange) -> Self {
@@ -454,11 +445,8 @@ pub(crate) struct WindowEffects {
 
 impl WindowEffects {
     /// No timer changes, nothing told, nothing timed.
-    pub(crate) const NONE: Self = Self {
-        timers: Timers::NONE,
-        indications: Vec::new(),
-        round_trip: RoundTrip::None,
-    };
+    pub(crate) const NONE: Self =
+        Self { timers: Timers::NONE, indications: Vec::new(), round_trip: RoundTrip::None };
 }
 
 impl From<WindowEffects> for Effects {
@@ -728,10 +716,7 @@ impl NegotiatedParams {
     /// These parameters at `modulus`, as a SABM or a SABME sets it.
     #[must_use]
     pub(crate) fn at(self, modulus: Modulus) -> Self {
-        Self {
-            window_size: self.window_size.at(modulus),
-            ..self
-        }
+        Self { window_size: self.window_size.at(modulus), ..self }
     }
 
     /// The same parameters with compression agreed or not, as XID
@@ -927,12 +912,7 @@ pub struct Asking<M: Asked> {
 impl<M: Asked> Asking<M> {
     /// The first request, with nothing asked of it yet.
     pub(crate) fn new() -> Self {
-        Self {
-            retry_count: 0,
-            asked: PhantomData,
-            disconnect_requested: false,
-            after_frmr: false,
-        }
+        Self { retry_count: 0, asked: PhantomData, disconnect_requested: false, after_frmr: false }
     }
 }
 
@@ -962,10 +942,7 @@ pub struct AwaitingRelease {
 impl AwaitingRelease {
     /// The first DISC, for a session that hung up.
     pub(crate) fn new() -> Self {
-        Self {
-            retry_count: 0,
-            recall: None,
-        }
+        Self { retry_count: 0, recall: None }
     }
 }
 
@@ -1038,13 +1015,8 @@ impl Windows {
     /// while a copy of the SABM(E) may still arrive, and a link that
     /// forgot it would take that copy for a reset (ukza-831.96).
     pub fn reset(&mut self, window_size: WindowSize) {
-        let tx = self
-            .tx
-            .renewed(window_size.at_once(), window_size.modulus());
-        *self = Self {
-            tx,
-            ..Self::new(window_size)
-        };
+        let tx = self.tx.renewed(window_size.at_once(), window_size.modulus());
+        *self = Self { tx, ..Self::new(window_size) };
     }
 
     /// I frames sent and not yet acknowledged by the peer.
@@ -1163,13 +1135,7 @@ impl IFrame {
         pid: urf_protocol::ax25::Pid,
         info: Bytes,
     ) -> Self {
-        Self {
-            ns,
-            nr,
-            polled,
-            pid,
-            info,
-        }
+        Self { ns, nr, polled, pid, info }
     }
 }
 
@@ -1182,11 +1148,7 @@ pub(crate) struct SFrame {
 
 impl SFrame {
     pub(crate) fn new(frame: &Frame, kind: SupervisoryKind, nr: Seq) -> Self {
-        Self {
-            kind,
-            nr,
-            polled: frame.is_poll(),
-        }
+        Self { kind, nr, polled: frame.is_poll() }
     }
 }
 
@@ -1266,9 +1228,7 @@ impl Connected {
         let taken = self.windows.rx.take_next()?;
         if self.flow.contains(Busy::RX) && !self.windows.rx.is_full() {
             self.flow.remove(Busy::RX);
-            self.windows
-                .tx
-                .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
+            self.windows.tx.push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
             self.conditions.ack_pending = false;
         }
         Some(taken)
@@ -1303,9 +1263,7 @@ impl Connected {
         self.windows.tx.acknowledge_up_to(nr);
         if advanced && self.conditions.timed == Some(Timed::Frame) {
             self.conditions.timed = None;
-            return RoundTrip::End {
-                allowance: Duration::ZERO,
-            };
+            return RoundTrip::End { allowance: Duration::ZERO };
         }
         RoundTrip::None
     }
@@ -1346,10 +1304,7 @@ impl Connected {
             Some(lifetime) => Timers::start(TimerId::Lifetime, lifetime),
             None => Timers::NONE,
         };
-        WindowEffects {
-            timers,
-            ..WindowEffects::NONE
-        }
+        WindowEffects { timers, ..WindowEffects::NONE }
     }
 
     /// T2 expired — send pending acknowledgment if one is due.
@@ -1386,10 +1341,7 @@ impl Connected {
         self.windows.tx.push(rr);
         self.conditions.retry_count = 1;
         self.conditions.timed = Some(Timed::Poll);
-        TimerRecovery {
-            inner: self,
-            requeued: false,
-        }
+        TimerRecovery { inner: self, requeued: false }
     }
 
     /// T1 expired with something unanswered: recovery.
@@ -1438,9 +1390,7 @@ impl Connected {
             return Err(data);
         }
         let was_idle = self.windows.tx.outstanding() == 0;
-        self.windows
-            .tx
-            .send(ctx.local_id, ctx.remote_id, self.windows.rx.vr(), pid, data)?;
+        self.windows.tx.send(ctx.local_id, ctx.remote_id, self.windows.rx.vr(), pid, data)?;
         self.conditions.ack_pending = false;
 
         // Start T1 if this is the first outstanding frame, which T3,
@@ -1448,9 +1398,7 @@ impl Connected {
         // off queue), and the lifetime timer if it is not running.
         let mut timers = Timers::NONE;
         if was_idle {
-            timers = timers
-                .and_start(TimerId::T1, ctx.timing.t1())
-                .and_stop(TimerId::T3);
+            timers = timers.and_start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3);
         }
         if let Some(lifetime) = self.windows.tx.start_lifetime() {
             timers = timers.and_start(TimerId::Lifetime, lifetime);
@@ -1461,11 +1409,7 @@ impl Connected {
         } else {
             RoundTrip::None
         };
-        Ok(WindowEffects {
-            timers,
-            round_trip,
-            ..WindowEffects::NONE
-        })
+        Ok(WindowEffects { timers, round_trip, ..WindowEffects::NONE })
     }
 
     /// Received a supervisory frame (RR, RNR, REJ, SREJ) from the peer.
@@ -1484,10 +1428,7 @@ impl Connected {
         let ended = self.acknowledge_up_to(nr);
 
         let out = self.on_s_kind(ctx, kind, nr, advanced);
-        let out = WindowEffects {
-            round_trip: ended.or(out.round_trip),
-            ..out
-        };
+        let out = WindowEffects { round_trip: ended.or(out.round_trip), ..out };
         if polled {
             // An enquiry: answered at once with F set, whatever else
             // the frame did.
@@ -1511,11 +1452,7 @@ impl Connected {
     }
 
     fn receiver(&self) -> SupervisoryKind {
-        if self.flow.contains(Busy::RX) {
-            SupervisoryKind::Rnr
-        } else {
-            SupervisoryKind::Rr
-        }
+        if self.flow.contains(Busy::RX) { SupervisoryKind::Rnr } else { SupervisoryKind::Rr }
     }
 
     /// The peer is busy: nothing more goes until it says otherwise, and
@@ -1531,10 +1468,7 @@ impl Connected {
         } else {
             Timers::NONE
         };
-        WindowEffects {
-            timers,
-            ..WindowEffects::NONE
-        }
+        WindowEffects { timers, ..WindowEffects::NONE }
     }
 
     /// What an S-frame's kind does once its N(R) is taken, `advanced`
@@ -1549,10 +1483,7 @@ impl Connected {
         match kind {
             SupervisoryKind::Rr => {
                 self.exit_tx_busy();
-                WindowEffects {
-                    timers: self.acknowledged(ctx, advanced),
-                    ..WindowEffects::NONE
-                }
+                WindowEffects { timers: self.acknowledged(ctx, advanced), ..WindowEffects::NONE }
             }
             SupervisoryKind::Rnr => self.peer_busy(ctx),
             SupervisoryKind::Rej => self.rejected(ctx, nr, advanced),
@@ -1563,10 +1494,7 @@ impl Connected {
                     self.windows.rx.vr(),
                     nr,
                 );
-                WindowEffects {
-                    round_trip: self.sent_again(),
-                    ..WindowEffects::NONE
-                }
+                WindowEffects { round_trip: self.sent_again(), ..WindowEffects::NONE }
             }
         }
     }
@@ -1594,9 +1522,7 @@ impl Connected {
             };
         }
         self.conditions.rejects += 1;
-        self.windows
-            .tx
-            .retransmit_from(ctx.local_id, ctx.remote_id, self.windows.rx.vr(), nr);
+        self.windows.tx.retransmit_from(ctx.local_id, ctx.remote_id, self.windows.rx.vr(), nr);
         WindowEffects {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3),
             round_trip: self.sent_again(),
@@ -1681,9 +1607,7 @@ impl Connected {
         if ahead >= modulus - window_size && ahead < window_size {
             if !self.conditions.reject_exception {
                 self.conditions.reject_exception = true;
-                self.windows
-                    .tx
-                    .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
+                self.windows.tx.push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
             }
             return WindowEffects::NONE;
         }
@@ -1702,9 +1626,7 @@ impl Connected {
             // recovery (REJ per §4.3.2.4), not RxBusy.
             if !self.conditions.reject_exception {
                 self.conditions.reject_exception = true;
-                self.windows
-                    .tx
-                    .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
+                self.windows.tx.push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
             }
             return WindowEffects {
                 indications: vec![Indication::Error { code: ErrorCode::P }],
@@ -1756,9 +1678,7 @@ impl Connected {
     }
 
     fn reaffirm(&mut self, ctx: &LinkContext) {
-        self.windows
-            .tx
-            .push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
+        self.windows.tx.push(response_s(ctx, SupervisoryKind::Rr, self.windows.rx.vr()));
     }
 
     fn answer_copy(&mut self, ctx: &LinkContext, ns: Seq) {
@@ -1845,9 +1765,7 @@ impl Connected {
     fn reject_out_of_sequence(&mut self, ctx: &LinkContext) {
         if !self.conditions.reject_exception {
             self.conditions.reject_exception = true;
-            self.windows
-                .tx
-                .push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
+            self.windows.tx.push(response_s(ctx, SupervisoryKind::Rej, self.windows.rx.vr()));
         }
     }
 
@@ -1873,9 +1791,7 @@ impl Connected {
     /// there is nobody to send it to.
     pub(crate) fn on_peer_dm(mut self, ctx: &LinkContext) -> (Disconnected, Effects) {
         let mut indications = self.undelivered();
-        indications.push(Indication::Disconnect {
-            remote: ctx.remote_id,
-        });
+        indications.push(Indication::Disconnect { remote: ctx.remote_id });
         let effects = Effects {
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications,
@@ -1894,9 +1810,7 @@ impl Connected {
         // What the peer sent before it hung up goes first: the window
         // it is in goes with this state.
         let mut indications = self.undelivered();
-        indications.push(Indication::Disconnect {
-            remote: ctx.remote_id,
-        });
+        indications.push(Indication::Disconnect { remote: ctx.remote_id });
         let effects = Effects {
             transmit: vec![ua],
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
@@ -1999,9 +1913,7 @@ impl Connected {
     /// A copy of the SABM(E) this link answered: answered again, since
     /// the peer may be waiting on it, and nothing else.
     pub(crate) fn answer_again(&mut self, ctx: &LinkContext, frame: &Frame) {
-        self.windows
-            .tx
-            .push(response_u_echoing(ctx, UnnumberedKind::Ua, frame));
+        self.windows.tx.push(response_u_echoing(ctx, UnnumberedKind::Ua, frame));
     }
 
     /// SABM(E) received while connected: the peer starts the link over
@@ -2015,10 +1927,7 @@ impl Connected {
         frame: &Frame,
     ) -> (Connected, WindowEffects) {
         let modulus = match frame.control() {
-            ControlField::U {
-                kind: UnnumberedKind::Sabme,
-                ..
-            } => Modulus::Mod128,
+            ControlField::U { kind: UnnumberedKind::Sabme, .. } => Modulus::Mod128,
             _ => Modulus::Mod8,
         };
         let mut indications = self.undelivered();
@@ -2102,22 +2011,14 @@ impl TimerRecovery {
             // A station that leaves a link after an error says so with
             // DM (6.3.5, SDL C4.5c), so a peer that can hear us does
             // not go on as though the link were up.
-            let dm = Frame::response_u(
-                ctx.remote_id,
-                ctx.local_id,
-                UnnumberedKind::Dm,
-                Final::NotFinal,
-            );
+            let dm =
+                Frame::response_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Dm, Final::NotFinal);
             // What the peer sent that the session has not taken goes
             // to it first, the window going with this state.
             let code = self.exhausted();
             let mut indications = self.inner.undelivered();
             indications.push(Indication::Error { code });
-            let effects = Effects {
-                transmit: vec![dm],
-                indications,
-                ..Effects::EMPTY
-            };
+            let effects = Effects { transmit: vec![dm], indications, ..Effects::EMPTY };
             return Retry::GiveUp(Disconnected, effects);
         }
         self.inner.conditions.retry_count += 1;
@@ -2149,9 +2050,9 @@ impl TimerRecovery {
         // enquiry is short and answered at once, so a data frame's
         // allowance is added.
         match self.inner.conditions.timed.take() {
-            Some(Timed::Poll) => RoundTrip::End {
-                allowance: ctx.timing.poll_allowance(ctx.params.resp_delay),
-            },
+            Some(Timed::Poll) => {
+                RoundTrip::End { allowance: ctx.timing.poll_allowance(ctx.params.resp_delay) }
+            }
             _ => RoundTrip::None,
         }
     }
@@ -2216,11 +2117,7 @@ impl TimerRecovery {
             }
             _ => Timers::stop(TimerId::T1).and_start(TimerId::T3, ctx.params.idle_timeout),
         };
-        let effects = WindowEffects {
-            timers,
-            round_trip,
-            ..WindowEffects::NONE
-        };
+        let effects = WindowEffects { timers, round_trip, ..WindowEffects::NONE };
         Answered::Recovered(self.inner, effects)
     }
 
@@ -2249,10 +2146,7 @@ impl TimerRecovery {
     pub(crate) fn on_s_frame(&mut self, ctx: &LinkContext, frame: SFrame) -> WindowEffects {
         let out = self.inner.on_s_frame(ctx, frame);
         let resent = self.busy_cleared(ctx, frame.kind);
-        WindowEffects {
-            timers: out.timers.sparing_t1_and_t3().then(resent),
-            ..out
-        }
+        WindowEffects { timers: out.timers.sparing_t1_and_t3().then(resent), ..out }
     }
 
     fn busy_cleared(&mut self, ctx: &LinkContext, kind: SupervisoryKind) -> Timers {
@@ -2288,10 +2182,7 @@ impl TimerRecovery {
     /// state 4 takes its N(R) and nothing else.
     pub(crate) fn on_i_frame(&mut self, ctx: &LinkContext, frame: IFrame) -> WindowEffects {
         let out = self.inner.on_i_frame(ctx, frame);
-        WindowEffects {
-            timers: out.timers.sparing_t1_and_t3(),
-            ..out
-        }
+        WindowEffects { timers: out.timers.sparing_t1_and_t3(), ..out }
     }
 }
 
@@ -2422,9 +2313,7 @@ impl LinkContext {
 
     /// Time the link by the T1 and N1 its parameters now hold.
     fn retime(&mut self) {
-        self.timing = self
-            .timing
-            .retimed(self.params.ack_timeout, self.params.max_frame_octets());
+        self.timing = self.timing.retimed(self.params.ack_timeout, self.params.max_frame_octets());
     }
 
     /// The modulus the link's sequence numbers run under, and so the
@@ -2565,30 +2454,19 @@ fn command_u(ctx: &LinkContext, kind: UnnumberedKind) -> Frame {
 
 /// Build a response U-frame with F copied from incoming frame's P bit.
 fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) -> Frame {
-    Frame::response_u(
-        ctx.remote_id,
-        ctx.local_id,
-        kind,
-        Final::from_bit(frame.poll_final()),
-    )
+    Frame::response_u(ctx.remote_id, ctx.local_id, kind, Final::from_bit(frame.poll_final()))
 }
 
 /// Error D: a UA without F, where a command we sent with P set is out
 /// and a UA answering it would have F set.  Reported and nothing else.
 pub(crate) fn unasked_ua() -> Effects {
-    Effects {
-        indications: vec![Indication::Error { code: ErrorCode::D }],
-        ..Effects::EMPTY
-    }
+    Effects { indications: vec![Indication::Error { code: ErrorCode::D }], ..Effects::EMPTY }
 }
 
 /// DM in answer to `frame`, F copying P: there is no link here for it
 /// to act on.
 fn answer_dm(ctx: &LinkContext, frame: &Frame) -> Effects {
-    Effects {
-        transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)],
-        ..Effects::EMPTY
-    }
+    Effects { transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)], ..Effects::EMPTY }
 }
 
 // ---------------------------------------------------------------------------
@@ -2607,10 +2485,7 @@ impl Disconnected {
             // the 2017 revision of 6.3.2 has a station do.  What comes
             // back decides which request follows.
             Version::Auto | Version::V22 => ConnectRequestResult::Xid(
-                XidSent {
-                    retry_count: 0,
-                    order: Order::Figure,
-                },
+                XidSent { retry_count: 0, order: Order::Figure },
                 ask_xid(ctx, Order::Figure),
             ),
             // The operator has already said what this station speaks,
@@ -2694,10 +2569,7 @@ impl Disconnected {
                 super::xid::XidParams::from_params(&ctx.params)
             }
             // Nothing was offered, so no compression is accepted.
-            None => super::xid::XidParams {
-                can_compress: false,
-                ..ours
-            },
+            None => super::xid::XidParams { can_compress: false, ..ours },
         };
         let answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame)
             .with_info(Bytes::from(said.encode_answer()));
@@ -2727,20 +2599,13 @@ impl Disconnected {
     /// Peer sends UI while disconnected — deliver payload.
     pub(crate) fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let transmit = if frame.poll_final() {
-            vec![Frame::response_u(
-                ctx.remote_id,
-                ctx.local_id,
-                UnnumberedKind::Dm,
-                Final::Final,
-            )]
+            vec![Frame::response_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Dm, Final::Final)]
         } else {
             Vec::new()
         };
         let effects = Effects {
             transmit,
-            indications: vec![Indication::UnitData {
-                data: frame.info().clone(),
-            }],
+            indications: vec![Indication::UnitData { data: frame.info().clone() }],
             ..Effects::EMPTY
         };
         (Disconnected, effects)
@@ -2790,9 +2655,7 @@ fn accept_connection(
     connected.windows.tx.push(ua);
     let effects = WindowEffects {
         timers: Timers::start(TimerId::T3, ctx.params.idle_timeout),
-        indications: vec![Indication::Connect {
-            remote: ctx.remote_id,
-        }],
+        indications: vec![Indication::Connect { remote: ctx.remote_id }],
         round_trip: RoundTrip::None,
     };
     (connected, effects)
@@ -2843,9 +2706,7 @@ fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effe
     let effects = Effects {
         transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)],
         timers: Timers::stop(TimerId::T1),
-        indications: vec![Indication::Disconnect {
-            remote: ctx.remote_id,
-        }],
+        indications: vec![Indication::Disconnect { remote: ctx.remote_id }],
         round_trip: RoundTrip::None,
     };
     (Disconnected, effects)
@@ -2917,17 +2778,11 @@ fn asked_again(
     };
     match modulus {
         Modulus::Mod8 => ConnectRequestResult::Sabm(
-            SabmSent {
-                after_frmr: true,
-                ..SabmSent::new()
-            },
+            SabmSent { after_frmr: true, ..SabmSent::new() },
             effects(UnnumberedKind::Sabm),
         ),
         Modulus::Mod128 => ConnectRequestResult::Sabme(
-            SabmeSent {
-                after_frmr: true,
-                ..SabmeSent::new()
-            },
+            SabmeSent { after_frmr: true, ..SabmeSent::new() },
             effects(UnnumberedKind::Sabme),
         ),
     }
@@ -2944,11 +2799,7 @@ fn ask_xid(ctx: &LinkContext, order: Order) -> Effects {
     // answering is its response delay.
     let octets = U_FRAME_OCTETS + u32::try_from(frame.info().len()).unwrap_or(u32::MAX);
     let wait = ctx.timing.t1_for(octets, ctx.params.resp_delay);
-    Effects {
-        transmit: vec![frame],
-        timers: Timers::start(TimerId::T1, wait),
-        ..Effects::EMPTY
-    }
+    Effects { transmit: vec![frame], timers: Timers::start(TimerId::T1, wait), ..Effects::EMPTY }
 }
 
 /// What an unanswered, refused or unreadable negotiation leaves: the
@@ -2960,9 +2811,7 @@ fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
     if ctx.version == Version::V22 {
         let effects = Effects {
             timers: Timers::stop(TimerId::T1),
-            indications: vec![Indication::Disconnect {
-                remote: ctx.remote_id,
-            }],
+            indications: vec![Indication::Disconnect { remote: ctx.remote_id }],
             ..Effects::EMPTY
         };
         return ConnectRequestResult::Refused(Disconnected, effects);
@@ -2987,10 +2836,7 @@ impl XidSent {
             return no_negotiation(ctx);
         };
         ctx.settle(ours.negotiate(&peer));
-        let told = |effects: Effects| Effects {
-            indications: doubted(&peer),
-            ..effects
-        };
+        let told = |effects: Effects| Effects { indications: doubted(&peer), ..effects };
         match ctx.params.modulus() {
             Modulus::Mod128 => {
                 ConnectRequestResult::Sabme(SabmeSent::new(), told(ask(ctx, UnnumberedKind::Sabme)))
@@ -3010,10 +2856,7 @@ impl XidSent {
     pub(crate) fn on_frmr(self, ctx: &mut LinkContext, _frame: &Frame) -> ConnectRequestResult {
         match self.order {
             Order::Figure => ConnectRequestResult::Xid(
-                XidSent {
-                    retry_count: 0,
-                    order: Order::Reversed,
-                },
+                XidSent { retry_count: 0, order: Order::Reversed },
                 ask_xid(ctx, Order::Reversed),
             ),
             Order::Reversed => no_negotiation(ctx),
@@ -3057,17 +2900,11 @@ impl XidSent {
         let ours = super::xid::XidParams::capabilities(&ctx.params, ctx.version.speaks_v22());
         let said = match super::xid::XidParams::parse(frame.info()) {
             Ok(peer) => super::xid::XidParams::from_params(&ours.negotiate(&peer)),
-            Err(_) => super::xid::XidParams {
-                can_compress: false,
-                ..ours
-            },
+            Err(_) => super::xid::XidParams { can_compress: false, ..ours },
         };
         let answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame)
             .with_info(Bytes::from(said.encode_answer()));
-        Effects {
-            transmit: vec![answer],
-            ..Effects::EMPTY
-        }
+        Effects { transmit: vec![answer], ..Effects::EMPTY }
     }
 
     /// The peer opened a link while we were still asking.  Nothing of
@@ -3106,10 +2943,7 @@ impl XidSent {
 
     fn ask_again_or_settle(self, ctx: &mut LinkContext) -> XidSentT1Result {
         if self.retry_count < ctx.params.xid_max_retries {
-            let next = XidSent {
-                retry_count: self.retry_count + 1,
-                order: self.order,
-            };
+            let next = XidSent { retry_count: self.retry_count + 1, order: self.order };
             return XidSentT1Result::Retry(next, ask_xid(ctx, self.order));
         }
         match ctx.version {
@@ -3137,10 +2971,7 @@ pub(crate) enum XidSentT1Result {
 fn gave_up() -> (Disconnected, Effects) {
     (
         Disconnected,
-        Effects {
-            indications: vec![Indication::Error { code: ErrorCode::G }],
-            ..Effects::EMPTY
-        },
+        Effects { indications: vec![Indication::Error { code: ErrorCode::G }], ..Effects::EMPTY },
     )
 }
 
@@ -3210,10 +3041,7 @@ impl<M: Asked> Asking<M> {
     /// request comes to.  Sending DISC now would leave a UA to the
     /// SABM(E), if one follows, to be taken for the UA to the DISC.
     pub(crate) fn on_disconnect_request(self) -> Self {
-        Self {
-            disconnect_requested: true,
-            ..self
-        }
+        Self { disconnect_requested: true, ..self }
     }
 
     /// The peer's DISC: it has no link with us to release, and is told
@@ -3244,9 +3072,7 @@ impl<M: Asked> Asking<M> {
             _ => {
                 let effects = Effects {
                     timers: Timers::stop(TimerId::T1),
-                    indications: vec![Indication::Disconnect {
-                        remote: ctx.remote_id,
-                    }],
+                    indications: vec![Indication::Disconnect { remote: ctx.remote_id }],
                     ..Effects::EMPTY
                 };
                 ConnectRequestResult::Refused(Disconnected, effects)
@@ -3291,10 +3117,7 @@ impl<M: Asked> Asking<M> {
             let (next, effects) = gave_up();
             return Retry::GiveUp(next, effects);
         }
-        let next = Self {
-            retry_count: self.retry_count + 1,
-            ..self
-        };
+        let next = Self { retry_count: self.retry_count + 1, ..self };
         Retry::Again(next, ask(ctx, M::KIND))
     }
 
@@ -3333,10 +3156,7 @@ impl AwaitingRelease {
     /// again: it is not asked for again, and the answer to the DISC
     /// confirms the release.
     pub(crate) fn on_disconnect_request(self) -> Self {
-        Self {
-            recall: None,
-            ..self
-        }
+        Self { recall: None, ..self }
     }
 
     /// DISC received — the peer hung up as we did, and our DISCs
@@ -3363,10 +3183,7 @@ impl AwaitingRelease {
     /// waits on for the answer to its own DISC.
     pub(crate) fn answer(&self, ctx: &LinkContext, frame: &Frame) -> Effects {
         let answered = match frame.control() {
-            ControlField::U {
-                kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
-                ..
-            } => true,
+            ControlField::U { kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme, .. } => true,
             ControlField::I { .. }
             | ControlField::S {
                 kind: SupervisoryKind::Rr | SupervisoryKind::Rnr | SupervisoryKind::Rej,
@@ -3398,10 +3215,7 @@ impl AwaitingRelease {
             timers: Timers::start(TimerId::T1, ctx.timing.t1()),
             ..Effects::EMPTY
         };
-        let next = AwaitingRelease {
-            retry_count: self.retry_count + 1,
-            ..self
-        };
+        let next = AwaitingRelease { retry_count: self.retry_count + 1, ..self };
         Retry::Again(next, effects)
     }
 }

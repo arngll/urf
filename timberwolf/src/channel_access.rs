@@ -50,11 +50,7 @@ pub enum Slot {
 /// KISS section 6: key when the channel is clear and the draw is at or
 /// below P; otherwise wait a slot and sense again.
 pub fn contend(dcd: bool, draw: u8, persistence: Persistence) -> Slot {
-    if !dcd && draw <= persistence.0 {
-        Slot::Key
-    } else {
-        Slot::Defer
-    }
+    if !dcd && draw <= persistence.0 { Slot::Key } else { Slot::Defer }
 }
 
 #[cfg(test)]

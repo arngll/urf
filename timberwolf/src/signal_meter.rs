@@ -99,11 +99,7 @@ impl SignalMeter {
         for &s in samples {
             let abs = (s as f64).abs();
 
-            let coeff = if abs > self.envelope {
-                self.attack
-            } else {
-                self.release
-            };
+            let coeff = if abs > self.envelope { self.attack } else { self.release };
             self.envelope += coeff * (abs - self.envelope);
 
             let threshold = self.noise_floor.max(1e-6) * self.squelch_ratio;
@@ -158,9 +154,7 @@ mod tests {
     use std::f32::consts::PI;
 
     fn tone(freq: f32, amplitude: f32, sample_rate: f32, n: usize) -> Vec<f32> {
-        (0..n)
-            .map(|i| amplitude * (2.0 * PI * freq * i as f32 / sample_rate).sin())
-            .collect()
+        (0..n).map(|i| amplitude * (2.0 * PI * freq * i as f32 / sample_rate).sin()).collect()
     }
 
     #[test]
@@ -174,11 +168,7 @@ mod tests {
 
         let snap = meter.snapshot();
         // Envelope should be near 0.5 (peak) — not exact RMS, but envelope tracks peak-ish.
-        assert!(
-            snap.signal_rms > 0.2 && snap.signal_rms < 0.8,
-            "signal_rms={}",
-            snap.signal_rms
-        );
+        assert!(snap.signal_rms > 0.2 && snap.signal_rms < 0.8, "signal_rms={}", snap.signal_rms);
     }
 
     #[test]
@@ -350,24 +340,14 @@ mod tests {
         let ambient = |seed, seconds: f32| noise(seed, 0.002, (sr * seconds) as usize);
 
         let settled = busy_by_chunk(&mut meter, &mut dcd, &ambient(1, 5.0));
-        assert_eq!(
-            settled.last(),
-            Some(&false),
-            "the ambient noise is not a busy channel"
-        );
+        assert_eq!(settled.last(), Some(&false), "the ambient noise is not a busy channel");
 
         let busy = busy_by_chunk(&mut meter, &mut dcd, &noise(2, 0.2, (sr * 30.0) as usize));
         let idle_at = busy.iter().position(|&active| !active);
-        assert_eq!(
-            idle_at, None,
-            "30 s of another station's signal is busy throughout"
-        );
+        assert_eq!(idle_at, None, "30 s of another station's signal is busy throughout");
 
         let after = busy_by_chunk(&mut meter, &mut dcd, &ambient(3, 1.0));
-        let released_at = after
-            .iter()
-            .position(|&active| !active)
-            .map(|chunk| chunk * 1024);
+        let released_at = after.iter().position(|&active| !active).map(|chunk| chunk * 1024);
         assert!(
             released_at.is_some_and(|sample| sample <= (sr * 0.25) as usize),
             "the channel is released within 250 ms of the signal stopping: {released_at:?}"
@@ -382,10 +362,8 @@ mod tests {
         let mut meter = SignalMeter::new(sr);
         let mut dcd = DcdTracker::new(50.0, sr);
         let busy = busy_by_chunk(&mut meter, &mut dcd, &noise(4, 0.002, (sr * 2.0) as usize));
-        let idle_from = busy
-            .iter()
-            .rposition(|&active| active)
-            .map_or(0, |chunk| (chunk + 1) * 1024);
+        let idle_from =
+            busy.iter().rposition(|&active| active).map_or(0, |chunk| (chunk + 1) * 1024);
         assert!(
             idle_from <= (sr * 0.25) as usize,
             "ambient noise holds the channel busy for the first {idle_from} samples"
@@ -398,9 +376,7 @@ mod tests {
         let mut meter = SignalMeter::new(sr);
 
         // Settle noise floor with low-level noise.
-        let noise: Vec<f32> = (0..48000 * 2)
-            .map(|i| 0.001 * ((i * 7) as f32).sin())
-            .collect();
+        let noise: Vec<f32> = (0..48000 * 2).map(|i| 0.001 * ((i * 7) as f32).sin()).collect();
         meter.process(&noise);
 
         // Feed strong signal.

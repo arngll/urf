@@ -105,11 +105,7 @@ pub struct NetworkHeader {
 impl NetworkHeader {
     /// A header from `origin` to `destination` with `ttl` hops to live.
     pub fn new(origin: NodeAddress, destination: NodeAddress, ttl: u8) -> Self {
-        Self {
-            origin,
-            destination,
-            ttl,
-        }
+        Self { origin, destination, ttl }
     }
 
     /// The node the frame came from.
@@ -201,20 +197,11 @@ pub struct Family {
 
 impl Family {
     /// TheNet's layer-3 round-trip-time measurement.
-    pub const L3RTT: Self = Self {
-        family: 0x00,
-        id: 0x00,
-    };
+    pub const L3RTT: Self = Self { family: 0x00, id: 0x00 };
     /// Xnet's NET/ROM record route.
-    pub(crate) const NRR: Self = Self {
-        family: 0x00,
-        id: 0x01,
-    };
+    pub(crate) const NRR: Self = Self { family: 0x00, id: 0x01 };
     /// IP over NET/ROM.
-    pub const IP: Self = Self {
-        family: 0x0C,
-        id: 0x0C,
-    };
+    pub const IP: Self = Self { family: 0x0C, id: 0x0C };
 }
 
 impl fmt::Display for Family {
@@ -296,10 +283,8 @@ impl TransportHeader {
 
     /// The family, where the header is a datagram's.
     pub fn family(&self) -> Option<Family> {
-        (self.opcode == Opcode::Datagram).then_some(Family {
-            family: self.circuit_index,
-            id: self.circuit_id,
-        })
+        (self.opcode == Opcode::Datagram)
+            .then_some(Family { family: self.circuit_index, id: self.circuit_id })
     }
 
     /// The recipient's circuit index.
@@ -344,14 +329,9 @@ impl TransportHeader {
 
     /// The five bytes of a transport header.
     pub(crate) fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
-        let (circuit_index, circuit_id, tx_seq, rx_seq, byte) = (
-            binary::u8,
-            binary::u8,
-            binary::u8,
-            binary::u8,
-            binary::u8.map(OpcodeByte::from_bits),
-        )
-            .parse_next(input)?;
+        let (circuit_index, circuit_id, tx_seq, rx_seq, byte) =
+            (binary::u8, binary::u8, binary::u8, binary::u8, binary::u8.map(OpcodeByte::from_bits))
+                .parse_next(input)?;
         // A neighbor asking for a service by number, under an opcode
         // of LinBPQ's own (L4CREQX, asmstrucs.h:45), with the number
         // in the sequence bytes a connect request has no use for:
@@ -390,13 +370,7 @@ impl TransportHeader {
             .with_nak(self.nak)
             .with_choke(self.choke)
             .into_bits();
-        [
-            self.circuit_index,
-            self.circuit_id,
-            self.tx_seq,
-            self.rx_seq,
-            opcode_byte,
-        ]
+        [self.circuit_index, self.circuit_id, self.tx_seq, self.rx_seq, opcode_byte]
     }
 
     /// Whether choke means "connection refused" (connect-ack) vs
@@ -457,9 +431,7 @@ impl CircuitT1 {
 
     /// The field's two octets, low first.
     fn parser(input: &mut Input<'_>) -> Result<Self, Error> {
-        binary::le_u16
-            .map(|field| Self(field & Self::MAX))
-            .parse_next(input)
+        binary::le_u16.map(|field| Self(field & Self::MAX)).parse_next(input)
     }
 }
 

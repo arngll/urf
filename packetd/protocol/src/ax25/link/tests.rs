@@ -80,10 +80,7 @@ fn negotiated_to_sabme(ctx: &mut LinkContext) -> Link {
     let frame = sent_alone(&effects);
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Xid,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        }
+        ControlField::U { kind: UnnumberedKind::Xid, poll_final: PollFinal::Poll(Poll::Poll) }
     );
 
     // 2a. The answer says modulo 128, so the SABME follows it.
@@ -93,10 +90,7 @@ fn negotiated_to_sabme(ctx: &mut LinkContext) -> Link {
     let frame = sent_alone(&effects);
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Sabme,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        }
+        ControlField::U { kind: UnnumberedKind::Sabme, poll_final: PollFinal::Poll(Poll::Poll) }
     );
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
     link
@@ -118,20 +112,11 @@ fn lifecycle_connect_send_disconnect() {
     // 4. Send data → I-frame transmitted via tx_window.
     let (link, effects) = link.handle(
         &mut ctx,
-        Event::DataRequest(
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"hello"),
-        ),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"hello")),
     );
     assert!(matches!(link, Link::Connected(_)));
     let frame = sent_alone(&effects);
-    assert!(matches!(
-        frame.control(),
-        ControlField::I {
-            poll: Poll::NoPoll,
-            ..
-        }
-    ));
+    assert!(matches!(frame.control(), ControlField::I { poll: Poll::NoPoll, .. }));
 
     // 5. DISC received → Disconnected, UA sent.
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
@@ -139,15 +124,9 @@ fn lifecycle_connect_send_disconnect() {
     let frame = sent_alone(&effects);
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Ua,
-            poll_final: PollFinal::Final(Final::Final),
-        }
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) }
     );
-    assert!(matches!(
-        effects.indications[..],
-        [Indication::Disconnect { .. }]
-    ));
+    assert!(matches!(effects.indications[..], [Indication::Disconnect { .. }]));
 
     // Verify final state.
     assert!(matches!(link, Link::Disconnected(_)));
@@ -197,11 +176,7 @@ fn a_station_that_frmrs_both_xids_gets_a_sabm_after_two() {
         .collect();
     assert_eq!(
         sent,
-        [
-            Some(UnnumberedKind::Xid),
-            Some(UnnumberedKind::Xid),
-            Some(UnnumberedKind::Sabm)
-        ]
+        [Some(UnnumberedKind::Xid), Some(UnnumberedKind::Xid), Some(UnnumberedKind::Sabm)]
     );
 }
 
@@ -226,10 +201,8 @@ fn refused_and_waited(
     link: Link,
     refusal: UnnumberedKind,
 ) -> (Link, Effects) {
-    let (link, refused) = link.handle(
-        ctx,
-        Event::FrameReceived(inbound_response(refusal, Final::Final)),
-    );
+    let (link, refused) =
+        link.handle(ctx, Event::FrameReceived(inbound_response(refusal, Final::Final)));
     assert!(matches!(link, Link::SabmeRefused(_)), "{refusal:?}: {link}");
     assert_eq!(refused, Effects::EMPTY, "{refusal:?}");
     link.handle(ctx, Event::T1Expired)
@@ -264,11 +237,7 @@ fn a_station_that_refuses_the_tentative_sabme_is_called_with_sabm() {
         let mut ctx = test_ctx();
         let link = trying_sabme(&mut ctx);
         let (link, asked) = refused_and_waited(&mut ctx, link, refusal);
-        assert_eq!(
-            unnumbered_sent(&asked),
-            [UnnumberedKind::Sabm],
-            "{refusal:?}"
-        );
+        assert_eq!(unnumbered_sent(&asked), [UnnumberedKind::Sabm], "{refusal:?}");
         assert_eq!(asked.indications, [], "{refusal:?}");
         let (link, up) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
         assert!(matches!(link, Link::Connected(_)), "{refusal:?}: {link}");
@@ -300,15 +269,10 @@ fn a_copy_of_the_xids_dm_does_not_bring_the_link_up_at_mod_8() {
 fn a_call_hung_up_while_its_refused_sabme_waits_out_t1_ends_confirmed() {
     let mut ctx = test_ctx();
     let link = trying_sabme(&mut ctx);
-    let (link, _) = link.handle(
-        &mut ctx,
-        Event::FrameReceived(inbound_response(UnnumberedKind::Dm, Final::Final)),
-    );
+    let (link, _) = link
+        .handle(&mut ctx, Event::FrameReceived(inbound_response(UnnumberedKind::Dm, Final::Final)));
     let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
-    assert_eq!(
-        (link.to_string(), effects),
-        ("SabmeRefused".to_string(), Effects::EMPTY)
-    );
+    assert_eq!((link.to_string(), effects), ("SabmeRefused".to_string(), Effects::EMPTY));
     let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
     assert_eq!(
         (link.to_string(), effects),
@@ -335,12 +299,7 @@ fn a_dm_to_a_sabme_the_xid_settled_refuses_the_call() {
     let (link, refused) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
     assert!(matches!(link, Link::Disconnected(_)), "{link}");
     assert_eq!(unnumbered_sent(&refused), []);
-    assert_eq!(
-        refused.indications,
-        [Indication::Disconnect {
-            remote: remote_id()
-        }]
-    );
+    assert_eq!(refused.indications, [Indication::Disconnect { remote: remote_id() }]);
 }
 
 // --- What XID has no field for is the station's own (ukza-buu) ---
@@ -384,19 +343,13 @@ fn a_peer_that_does_no_xid_leaves_this_stations_t2_and_t3_and_the_default_set_st
     let (link, _effects) = link.handle(&mut ctx, dm());
     assert!(matches!(link, Link::SabmeTried(_)), "{link}");
     assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
-    assert_eq!(
-        (ctx.params.window_size.get(), ctx.params.max_info_len),
-        (32, 256)
-    );
+    assert_eq!((ctx.params.window_size.get(), ctx.params.max_info_len), (32, 256));
 
     // The DM to that and T1: the SABM, with v2.0's.
     let (link, _effects) = refused_and_waited(&mut ctx, link, UnnumberedKind::Dm);
     assert!(matches!(link, Link::SabmSent(_)), "{link}");
     assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
-    assert_eq!(
-        (ctx.params.window_size.get(), ctx.params.max_info_len),
-        (4, 256)
-    );
+    assert_eq!((ctx.params.window_size.get(), ctx.params.max_info_len), (4, 256));
 }
 
 #[test]
@@ -442,12 +395,7 @@ fn a_peers_xid_on_a_link_that_is_up_leaves_the_sequence_numbers_alone() {
     let (_link, effects) = link.handle(&mut ctx, Event::T2Expired);
     let frames = effects.transmit;
     assert_eq!(frames.len(), 1, "one acknowledgment: {frames:?}");
-    let ControlField::S {
-        kind: SupervisoryKind::Rr,
-        nr,
-        ..
-    } = frames[0].control()
-    else {
+    let ControlField::S { kind: SupervisoryKind::Rr, nr, .. } = frames[0].control() else {
         panic!("expected an RR, got {:?}", frames[0].control());
     };
     assert_eq!(
@@ -483,18 +431,12 @@ fn rr(nr: u8) -> Frame {
 }
 
 fn send(link: Link, ctx: &mut LinkContext) -> (Link, Effects) {
-    let data = Event::DataRequest(
-        urf_protocol::ax25::Pid::NoLayer3,
-        Bytes::from_static(b"line"),
-    );
+    let data = Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"line"));
     link.handle(ctx, data)
 }
 
 fn refused(effects: &Effects) -> bool {
-    matches!(
-        effects.indications[..],
-        [Indication::DataRequestRejected { .. }]
-    )
+    matches!(effects.indications[..], [Indication::DataRequestRejected { .. }])
 }
 
 // --- T1 adapted to the round trips the link measures (ukza-1nl.10) ---
@@ -534,12 +476,7 @@ fn a_fresh_frames_round_trip_is_measured_by_its_acknowledgment() {
     assert_eq!(effects.round_trip, RoundTrip::None);
 
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(1)));
-    assert_eq!(
-        effects.round_trip,
-        RoundTrip::End {
-            allowance: Duration::ZERO
-        }
-    );
+    assert_eq!(effects.round_trip, RoundTrip::End { allowance: Duration::ZERO });
     let (_link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(2)));
     assert_eq!(effects.round_trip, RoundTrip::None);
 }
@@ -571,12 +508,7 @@ fn an_enquiry_measures_the_channel_and_allows_for_a_data_frame() {
     assert_eq!(effects.round_trip, RoundTrip::Begin);
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr_final(0)));
     assert!(matches!(link, Link::Connected(_)), "{link}");
-    assert_eq!(
-        effects.round_trip,
-        RoundTrip::End {
-            allowance: Duration::from_millis(4180)
-        }
-    );
+    assert_eq!(effects.round_trip, RoundTrip::End { allowance: Duration::from_millis(4180) });
 }
 
 /// The enquiry T1 running out sends is a fresh command and is
@@ -631,25 +563,15 @@ fn a_new_frame_waits_while_those_acknowledged_within_a_lifetime_and_the_window_w
     let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(rr(4)));
 
     let (link, effects) = send(link, &mut ctx);
-    assert!(
-        refused(&effects),
-        "0 outstanding + a window of 4 + 4 acknowledged is the modulus"
-    );
+    assert!(refused(&effects), "0 outstanding + a window of 4 + 4 acknowledged is the modulus");
 
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
     assert_eq!(effects.timers, Timers::start(TimerId::Lifetime, lifetime));
     let (link, effects) = send(link, &mut ctx);
-    assert!(
-        refused(&effects),
-        "one epoch on, the four are still counted"
-    );
+    assert!(refused(&effects), "one epoch on, the four are still counted");
 
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
-    assert_eq!(
-        effects.timers,
-        Timers::NONE,
-        "nothing outstanding or counted"
-    );
+    assert_eq!(effects.timers, Timers::NONE, "nothing outstanding or counted");
     let (_, effects) = send(link, &mut ctx);
     assert!(!refused(&effects), "two epochs on, they are forgotten");
 }
@@ -671,10 +593,7 @@ fn the_lifetime_timer_runs_on_while_a_frame_is_outstanding() {
 
     let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(rr(1)));
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
-    assert_eq!(
-        effects.timers, restart,
-        "the acknowledgment is counted a lifetime more"
-    );
+    assert_eq!(effects.timers, restart, "the acknowledgment is counted a lifetime more");
     let (_, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
     assert_eq!(effects.timers, Timers::NONE);
 }
@@ -688,16 +607,10 @@ fn a_copy_of_the_sabm_a_link_answered_does_not_reset_it_within_the_lifetime() {
     let lifetime = Duration::from_millis(450);
     let mut ctx = test_ctx().with_frame_lifetime(lifetime);
     let answer = |effects: &Effects| {
-        effects
-            .transmit
-            .iter()
-            .map(|frame| frame.control())
-            .collect::<Vec<_>>()
+        effects.transmit.iter().map(|frame| frame.control()).collect::<Vec<_>>()
     };
-    let ua = ControlField::U {
-        kind: UnnumberedKind::Ua,
-        poll_final: PollFinal::Final(Final::Final),
-    };
+    let ua =
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) };
     let (link, effects) =
         Link::Disconnected(Disconnected).handle(&mut ctx, Event::FrameReceived(sabm_command()));
     assert!(matches!(link, Link::Connected(_)));
@@ -719,10 +632,7 @@ fn a_copy_of_the_sabm_a_link_answered_does_not_reset_it_within_the_lifetime() {
     assert_eq!(effects.timers, Timers::NONE, "two turns: no copy is left");
 
     let (_, effects) = link.handle(&mut ctx, Event::FrameReceived(sabm_command()));
-    assert_eq!(
-        effects.indications,
-        vec![unread(), Indication::Error { code: ErrorCode::F }]
-    );
+    assert_eq!(effects.indications, vec![unread(), Indication::Error { code: ErrorCode::F }]);
     assert_eq!(answer(&effects), vec![ua]);
 }
 
@@ -763,21 +673,13 @@ fn a_copy_of_the_sabm_is_answered_again_after_an_xid_on_the_new_link() {
     xid = xid.with_info(Bytes::from(peer.encode()));
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(xid));
     assert_eq!(
-        effects
-            .transmit
-            .iter()
-            .map(|frame| frame.control())
-            .collect::<Vec<_>>(),
+        effects.transmit.iter().map(|frame| frame.control()).collect::<Vec<_>>(),
         vec![ControlField::U {
             kind: UnnumberedKind::Xid,
             poll_final: PollFinal::Final(Final::Final),
         }]
     );
-    assert_eq!(
-        ctx.params.window_size.get(),
-        2,
-        "the XID settled a window of 2"
-    );
+    assert_eq!(ctx.params.window_size.get(), 2, "the XID settled a window of 2");
 
     // A frame each way, so that a reset would show in V(S) and V(R).
     let (link, _) = send(link, &mut ctx);
@@ -820,19 +722,12 @@ fn a_busy_peer_is_asked_again_when_nothing_is_outstanding() {
         Final::NotFinal,
     );
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rnr));
-    assert_eq!(
-        effects.timers,
-        Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3));
 
     let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
     assert!(matches!(link, Link::TimerRecovery(_)));
     assert_eq!(
-        effects
-            .transmit
-            .iter()
-            .map(|f| f.control())
-            .collect::<Vec<_>>(),
+        effects.transmit.iter().map(|f| f.control()).collect::<Vec<_>>(),
         vec![ControlField::S {
             kind: urf_protocol::ax25::SupervisoryKind::Rr,
             nr: urf_protocol::ax25::Seq::zero(urf_protocol::ax25::Modulus::Mod8),
@@ -856,10 +751,7 @@ fn without_a_frame_lifetime_nothing_waits_for_acknowledgments_to_age() {
 
     let (_, effects) = send(link, &mut ctx);
     assert!(!refused(&effects));
-    assert_eq!(
-        effects.timers,
-        Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3)
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()).and_stop(TimerId::T3));
 }
 
 // --- SabmeSent: T1 expired → retry ---
@@ -904,10 +796,7 @@ fn awaiting_release_t1_expired_retry() {
     let frame = sent_alone(&effects);
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Disc,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        }
+        ControlField::U { kind: UnnumberedKind::Disc, poll_final: PollFinal::Poll(Poll::Poll) }
     );
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
@@ -926,11 +815,7 @@ fn connected_t1_expired_enters_timer_recovery() {
     let frame = sent_alone(&effects);
     assert!(matches!(
         frame.control(),
-        ControlField::S {
-            kind: SupervisoryKind::Rr,
-            poll_final: PollFinal::Poll(Poll::Poll),
-            ..
-        }
+        ControlField::S { kind: SupervisoryKind::Rr, poll_final: PollFinal::Poll(Poll::Poll), .. }
     ));
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
@@ -953,10 +838,7 @@ fn a_peer_that_answers_every_enquiry_and_acknowledges_nothing_is_given_up_on_at_
     for _ in 0..ctx.params.max_retries {
         let (asked, _) = link.handle(&mut ctx, Event::T1Expired);
         let (answered, effects) = asked.handle(&mut ctx, Event::FrameReceived(rr_final(0)));
-        assert!(
-            matches!(answered, Link::TimerRecovery(_)),
-            "still recovering"
-        );
+        assert!(matches!(answered, Link::TimerRecovery(_)), "still recovering");
         assert_eq!(sent_ns(&effects.transmit), [0]);
         assert_eq!(
             effects.timers,
@@ -978,10 +860,7 @@ fn a_final_response_naming_a_frame_never_sent_is_error_j_and_recovery_goes_on() 
     assert!(matches!(link, Link::TimerRecovery(_)));
     assert_eq!(
         effects,
-        Effects {
-            indications: vec![Indication::Error { code: ErrorCode::J }],
-            ..Effects::EMPTY
-        }
+        Effects { indications: vec![Indication::Error { code: ErrorCode::J }], ..Effects::EMPTY }
     );
 }
 
@@ -1007,13 +886,7 @@ fn connected_t2_expired_sends_rr_when_ack_pending() {
     let frames = effects.transmit;
     assert_eq!(frames.len(), 1);
     let frame = &frames[0];
-    assert!(matches!(
-        frame.control(),
-        ControlField::S {
-            kind: SupervisoryKind::Rr,
-            ..
-        }
-    ));
+    assert!(matches!(frame.control(), ControlField::S { kind: SupervisoryKind::Rr, .. }));
 }
 
 /// An I frame filed in timer recovery is owed an acknowledgment as one
@@ -1066,17 +939,10 @@ fn connected_t3_expired_enters_timer_recovery() {
     let frame = &frames[0];
     assert!(matches!(
         frame.control(),
-        ControlField::S {
-            kind: SupervisoryKind::Rr,
-            poll_final: PollFinal::Poll(Poll::Poll),
-            ..
-        }
+        ControlField::S { kind: SupervisoryKind::Rr, poll_final: PollFinal::Poll(Poll::Poll), .. }
     ));
     // T3 stopped, T1 started.
-    assert_eq!(
-        effects.timers,
-        Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1())
-    );
+    assert_eq!(effects.timers, Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1()));
 }
 
 /// How many enquiries, RR commands with P set, `frames` holds.
@@ -1134,16 +1000,10 @@ fn connected_disc_received_disconnects() {
     let frame = sent_alone(&effects);
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Ua,
-            poll_final: PollFinal::Final(Final::Final),
-        }
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) }
     );
     // Disconnect indication.
-    assert!(matches!(
-        effects.indications[..],
-        [Indication::Disconnect { .. }]
-    ));
+    assert!(matches!(effects.indications[..], [Indication::Disconnect { .. }]));
 }
 
 // --- Connected: SABM received → link reset ---
@@ -1158,10 +1018,7 @@ fn connected_sabm_resets_link() {
     // Send data to advance state.
     let (link, _effects) = link.handle(
         &mut ctx,
-        Event::DataRequest(
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"before"),
-        ),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"before")),
     );
     assert!(matches!(link, Link::Connected(_)));
 
@@ -1171,12 +1028,7 @@ fn connected_sabm_resets_link() {
     // Error F indication.
     assert_eq!(
         effects.indications,
-        vec![
-            unread(),
-            Indication::Error {
-                code: super::super::state::ErrorCode::F,
-            }
-        ]
+        vec![unread(), Indication::Error { code: super::super::state::ErrorCode::F }]
     );
     // UA response sent via tx_window.
     let frames = effects.transmit;
@@ -1184,10 +1036,7 @@ fn connected_sabm_resets_link() {
     let frame = &frames[0];
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Ua,
-            poll_final: PollFinal::Final(Final::Final),
-        }
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) }
     );
 }
 
@@ -1199,22 +1048,11 @@ fn stray(frame: Frame) -> Effects {
 }
 
 fn dm_with(f: Final) -> Vec<Frame> {
-    vec![Frame::response_u(
-        remote_id(),
-        local_id(),
-        UnnumberedKind::Dm,
-        f,
-    )]
+    vec![Frame::response_u(remote_id(), local_id(), UnnumberedKind::Dm, f)]
 }
 
 fn stray_s(kind: SupervisoryKind, poll: Poll) -> Frame {
-    Frame::command_s(
-        local_id(),
-        remote_id(),
-        kind,
-        Seq::zero(Modulus::Mod8),
-        poll,
-    )
+    Frame::command_s(local_id(), remote_id(), kind, Seq::zero(Modulus::Mod8), poll)
 }
 
 #[test]
@@ -1239,10 +1077,7 @@ fn a_stray_i_frame_is_answered_dm_with_f_copied_from_p() {
     let i_frame = inbound_i(0, 0, b"lost");
     let effects = stray(i_frame);
     assert_eq!(effects.transmit, dm_with(Final::NotFinal));
-    assert!(
-        effects.indications.is_empty(),
-        "nothing is delivered from a link that does not exist"
-    );
+    assert!(effects.indications.is_empty(), "nothing is delivered from a link that does not exist");
 }
 
 #[test]
@@ -1307,12 +1142,7 @@ fn a_sabm_nobody_will_take_is_refused_with_f_copied_from_p() {
     let effects = Link::answer_disconnected(&mut ctx, sabm);
     assert_eq!(
         effects.transmit,
-        vec![Frame::response_u(
-            remote_id(),
-            local_id(),
-            UnnumberedKind::Dm,
-            Final::NotFinal
-        )]
+        vec![Frame::response_u(remote_id(), local_id(), UnnumberedKind::Dm, Final::NotFinal)]
     );
     assert_eq!(effects.indications, vec![Indication::ConnectRefused]);
 }
@@ -1338,9 +1168,7 @@ fn a_ui_frame_with_no_link_is_delivered_and_its_poll_answered() {
     assert_eq!(effects.transmit, vec![dm_refusing()]);
     assert_eq!(
         effects.indications,
-        vec![Indication::UnitData {
-            data: bytes::Bytes::from_static(b"hello")
-        }]
+        vec![Indication::UnitData { data: bytes::Bytes::from_static(b"hello") }]
     );
 }
 
@@ -1359,11 +1187,7 @@ fn a_v20_only_link_refuses_a_sabme_while_disconnected_and_says_so() {
         vec![Indication::ConnectRefused],
         "the daemon must hear that the call was refused"
     );
-    assert_eq!(
-        ctx.params.modulus(),
-        Modulus::Mod8,
-        "and nothing was renegotiated"
-    );
+    assert_eq!(ctx.params.modulus(), Modulus::Mod8, "and nothing was renegotiated");
 }
 
 #[test]
@@ -1376,10 +1200,7 @@ fn a_v20_only_link_refuses_a_sabme_while_connected_and_comes_down() {
         "a reset to a version we cannot speak ends the link"
     );
     assert_eq!(effects.transmit, vec![dm_refusing()]);
-    assert_eq!(
-        effects.timers,
-        Timers::stop(TimerId::T1).and_stop(TimerId::T3)
-    );
+    assert_eq!(effects.timers, Timers::stop(TimerId::T1).and_stop(TimerId::T3));
     assert_eq!(
         effects.indications,
         vec![Indication::ConnectRefused],
@@ -1397,10 +1218,7 @@ fn a_v20_only_link_refuses_a_sabme_while_recovering_and_comes_down() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()));
     assert!(matches!(link, Link::Disconnected(_)));
     assert_eq!(effects.transmit, vec![dm_refusing()]);
-    assert_eq!(
-        effects.timers,
-        Timers::stop(TimerId::T1).and_stop(TimerId::T3)
-    );
+    assert_eq!(effects.timers, Timers::stop(TimerId::T1).and_stop(TimerId::T3));
     assert_eq!(effects.indications, vec![Indication::ConnectRefused]);
     assert_eq!(ctx.params.modulus(), Modulus::Mod8);
 }
@@ -1528,11 +1346,7 @@ fn a_peer_that_xids_first_gets_the_lesser_of_the_two_and_its_sabm_makes_the_link
     };
     let said = super::super::xid::XidParams::parse(answer.info()).expect("our own XID");
     assert_eq!(
-        (
-            said.supports_mod128(),
-            said.window_size_rx,
-            said.i_field_length_rx
-        ),
+        (said.supports_mod128(), said.window_size_rx, said.i_field_length_rx),
         (false, 2, 256),
         "the answer says modulo 8, its window and its I field"
     );
@@ -1543,11 +1357,7 @@ fn a_peer_that_xids_first_gets_the_lesser_of_the_two_and_its_sabm_makes_the_link
     };
     assert_eq!(connected.windows.rx.capacity(), 2);
     assert_eq!(
-        (
-            ctx.params.modulus(),
-            ctx.params.window_size.get(),
-            ctx.params.max_info_len
-        ),
+        (ctx.params.modulus(), ctx.params.window_size.get(), ctx.params.max_info_len),
         (Modulus::Mod8, 2, 256)
     );
 }
@@ -1561,23 +1371,15 @@ fn an_xid_command_with_no_link_is_answered_with_what_this_station_can_do() {
     let mut ctx = test_ctx();
     let link = Link::Disconnected(Disconnected);
 
-    let (link, effects) = link.handle(
-        &mut ctx,
-        Event::FrameReceived(inbound_command(UnnumberedKind::Xid)),
-    );
-    assert!(
-        matches!(link, Link::XidAnswered(_)),
-        "the link waits for the SABM(E)"
-    );
+    let (link, effects) =
+        link.handle(&mut ctx, Event::FrameReceived(inbound_command(UnnumberedKind::Xid)));
+    assert!(matches!(link, Link::XidAnswered(_)), "the link waits for the SABM(E)");
     let [answer] = &effects.transmit[..] else {
         panic!("an XID response, got {:?}", effects.transmit);
     };
     assert_eq!(
         answer.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Xid,
-            poll_final: PollFinal::Final(Final::Final),
-        }
+        ControlField::U { kind: UnnumberedKind::Xid, poll_final: PollFinal::Final(Final::Final) }
     );
     assert_eq!(answer.command_response(), CommandResponse::Response);
 
@@ -1600,18 +1402,13 @@ fn an_xid_command_with_no_link_says_v2_0_where_that_is_all_we_speak() {
     let mut ctx = v20_only_ctx();
     let link = Link::Disconnected(Disconnected);
 
-    let (_link, effects) = link.handle(
-        &mut ctx,
-        Event::FrameReceived(inbound_command(UnnumberedKind::Xid)),
-    );
+    let (_link, effects) =
+        link.handle(&mut ctx, Event::FrameReceived(inbound_command(UnnumberedKind::Xid)));
     let [answer] = &effects.transmit[..] else {
         panic!("an XID response, got {:?}", effects.transmit);
     };
     let said = super::super::xid::XidParams::parse(answer.info()).expect("our own XID");
-    assert!(
-        !said.supports_mod128(),
-        "a peer we speak v2.0 to is not offered v2.2"
-    );
+    assert!(!said.supports_mod128(), "a peer we speak v2.0 to is not offered v2.2");
 }
 
 #[test]
@@ -1647,17 +1444,12 @@ fn a_second_ua_on_a_link_that_is_up_is_reported_and_changes_nothing() {
     let link = connected_link(&mut ctx);
     let before = numbers(&link);
 
-    let (link, effects) = link.handle(
-        &mut ctx,
-        Event::FrameReceived(inbound_response(UnnumberedKind::Ua, Final::Final)),
-    );
+    let (link, effects) = link
+        .handle(&mut ctx, Event::FrameReceived(inbound_response(UnnumberedKind::Ua, Final::Final)));
     assert!(matches!(link, Link::Connected(_)), "still the same link");
     assert_eq!(
         effects,
-        Effects {
-            indications: vec![Indication::Error { code: ErrorCode::C }],
-            ..Effects::EMPTY
-        },
+        Effects { indications: vec![Indication::Error { code: ErrorCode::C }], ..Effects::EMPTY },
         "reported, and nothing sent"
     );
     assert_eq!(numbers(&link), before, "and nothing renumbered");
@@ -1665,17 +1457,12 @@ fn a_second_ua_on_a_link_that_is_up_is_reported_and_changes_nothing() {
 
     // The same during timer recovery, where a duplicate is likeliest.
     let link = timer_recovery_link(&mut ctx);
-    let (link, effects) = link.handle(
-        &mut ctx,
-        Event::FrameReceived(inbound_response(UnnumberedKind::Ua, Final::Final)),
-    );
+    let (link, effects) = link
+        .handle(&mut ctx, Event::FrameReceived(inbound_response(UnnumberedKind::Ua, Final::Final)));
     assert!(matches!(link, Link::TimerRecovery(_)));
     assert_eq!(
         effects,
-        Effects {
-            indications: vec![Indication::Error { code: ErrorCode::C }],
-            ..Effects::EMPTY
-        }
+        Effects { indications: vec![Indication::Error { code: ErrorCode::C }], ..Effects::EMPTY }
     );
 }
 
@@ -1696,22 +1483,14 @@ fn disconnected_sabme_received_connects() {
     assert_eq!(frames.len(), 1);
     assert_eq!(
         frames[0].control(),
-        ControlField::U {
-            kind: UnnumberedKind::Ua,
-            poll_final: PollFinal::Final(Final::Final),
-        }
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) }
     );
     assert_eq!(
         effects.indications,
-        vec![Indication::Connect {
-            remote: station::Id::try_from("N7LEM").unwrap(),
-        }]
+        vec![Indication::Connect { remote: station::Id::try_from("N7LEM").unwrap() }]
     );
     // T3 started for idle supervision.
-    assert_eq!(
-        effects.timers,
-        Timers::start(TimerId::T3, ctx.params.idle_timeout)
-    );
+    assert_eq!(effects.timers, Timers::start(TimerId::T3, ctx.params.idle_timeout));
 }
 
 /// A SABM is answered with the UA and nothing else.
@@ -1720,18 +1499,13 @@ fn disconnected_sabm_received_sends_only_the_ua() {
     let mut ctx = test_ctx();
     let link = Link::Disconnected(Disconnected);
 
-    let (_link, effects) = link.handle(
-        &mut ctx,
-        Event::FrameReceived(inbound_command(UnnumberedKind::Sabm)),
-    );
+    let (_link, effects) =
+        link.handle(&mut ctx, Event::FrameReceived(inbound_command(UnnumberedKind::Sabm)));
     let frames = effects.transmit;
     assert_eq!(frames.len(), 1);
     assert_eq!(
         frames[0].control(),
-        ControlField::U {
-            kind: UnnumberedKind::Ua,
-            poll_final: PollFinal::Final(Final::Final),
-        }
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) }
     );
 }
 
@@ -1748,10 +1522,7 @@ fn disconnected_disc_received_sends_dm() {
     let frame = sent_alone(&effects);
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Dm,
-            poll_final: PollFinal::Final(Final::Final),
-        }
+        ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Final(Final::Final) }
     );
     // No indication — peer sent DISC but we were already disconnected.
     assert!(effects.indications.is_empty());
@@ -1769,9 +1540,7 @@ fn disconnected_ui_received_delivers_unit_data() {
     assert!(matches!(link, Link::Disconnected(_)));
     assert_eq!(
         effects.indications,
-        vec![Indication::UnitData {
-            data: Bytes::from_static(b"beacon"),
-        }]
+        vec![Indication::UnitData { data: Bytes::from_static(b"beacon") }]
     );
     // No P bit → no DM response.
     assert!(effects.transmit.is_empty());
@@ -1789,16 +1558,11 @@ fn disconnected_ui_with_poll_sends_dm_response() {
     let frame = sent_alone(&effects);
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Dm,
-            poll_final: PollFinal::Final(Final::Final),
-        }
+        ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Final(Final::Final) }
     );
     assert_eq!(
         effects.indications,
-        vec![Indication::UnitData {
-            data: Bytes::from_static(b"poll-beacon"),
-        }]
+        vec![Indication::UnitData { data: Bytes::from_static(b"poll-beacon") }]
     );
 }
 
@@ -1816,21 +1580,13 @@ fn awaiting_connection_dm_mod8_disconnects() {
     let frame = sent_alone(&effects);
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Sabm,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        }
+        ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) }
     );
     // Second DM when already in Mod8: the peer has refused, and
     // that is a disconnect the peer began.
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
     assert!(matches!(link, Link::Disconnected(_)));
-    assert_eq!(
-        effects.indications,
-        vec![Indication::Disconnect {
-            remote: remote_id()
-        }]
-    );
+    assert_eq!(effects.indications, vec![Indication::Disconnect { remote: remote_id() }]);
 }
 
 // --- Arm 5: T1 to the retry limit → GiveUp ---
@@ -1865,9 +1621,7 @@ fn a_silent_peer_costs_xid_commands_and_then_sabms_and_then_gives_up() {
     assert!(matches!(link, Link::Disconnected(_)));
     assert_eq!(
         effects.indications,
-        vec![Indication::Error {
-            code: super::super::state::ErrorCode::G,
-        }]
+        vec![Indication::Error { code: super::super::state::ErrorCode::G }]
     );
 }
 
@@ -1894,9 +1648,7 @@ fn a_call_given_two_tries_sends_its_xid_twice_and_gives_up_at_the_second_t1() {
     assert_eq!(sent_kinds(&last), vec![]);
     assert_eq!(
         last.indications,
-        vec![Indication::Error {
-            code: super::super::state::ErrorCode::G,
-        }]
+        vec![Indication::Error { code: super::super::state::ErrorCode::G }]
     );
 }
 
@@ -2001,14 +1753,8 @@ fn a_link_being_released_answers_the_peers_commands_and_stays() {
         let mut ctx = test_ctx();
         let link = awaiting_release_link(&mut ctx);
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
-        let expected = Effects {
-            transmit: vec![answer],
-            ..Effects::EMPTY
-        };
-        assert_eq!(
-            (link.to_string(), effects),
-            ("AwaitingRelease".to_string(), expected)
-        );
+        let expected = Effects { transmit: vec![answer], ..Effects::EMPTY };
+        assert_eq!((link.to_string(), effects), ("AwaitingRelease".to_string(), expected));
     }
 }
 
@@ -2031,9 +1777,7 @@ fn awaiting_release_t1_expired_gives_up_after_max_retries() {
     assert!(matches!(link, Link::Disconnected(_)));
     assert_eq!(
         effects.indications,
-        vec![Indication::Error {
-            code: super::super::state::ErrorCode::H,
-        }]
+        vec![Indication::Error { code: super::super::state::ErrorCode::H }]
     );
 }
 
@@ -2047,10 +1791,7 @@ fn connected_s_frame_rr_processes_ack() {
     // Send data to have an outstanding I-frame.
     let (link, _effects) = link.handle(
         &mut ctx,
-        Event::DataRequest(
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"test"),
-        ),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"test")),
     );
     assert!(matches!(link, Link::Connected(_)));
 
@@ -2100,10 +1841,7 @@ fn connected_data_request_rejected_when_peer_busy() {
     // DataRequest when peer is busy → rejected.
     let (link, effects) = link.handle(
         &mut ctx,
-        Event::DataRequest(
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"rejected"),
-        ),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"rejected")),
     );
     assert!(matches!(link, Link::Connected(_)));
     assert_eq!(
@@ -2128,13 +1866,7 @@ fn timer_recovery_i_frame_received() {
     let (mut link, _effects) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
     assert!(matches!(link, Link::TimerRecovery(_)));
     // Data is in the receive window, where the session reads it.
-    assert_eq!(
-        link.windows_mut()
-            .expect("a link that is up")
-            .rx
-            .occupancy(),
-        1
-    );
+    assert_eq!(link.windows_mut().expect("a link that is up").rx.occupancy(), 1);
 }
 
 #[test]
@@ -2210,10 +1942,7 @@ fn a_disconnect_request_while_recovering_sends_disc_as_from_connected() {
     let frame = sent_alone(&effects);
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Disc,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        }
+        ControlField::U { kind: UnnumberedKind::Disc, poll_final: PollFinal::Poll(Poll::Poll) }
     );
 }
 
@@ -2229,16 +1958,10 @@ fn a_dm_while_connected_or_recovering_brings_the_link_down() {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm));
         assert!(matches!(link, Link::Disconnected(_)), "{name}");
         assert!(effects.transmit.is_empty(), "{name}: nobody to answer");
-        assert_eq!(
-            effects.timers,
-            Timers::stop(TimerId::T1).and_stop(TimerId::T3),
-            "{name}"
-        );
+        assert_eq!(effects.timers, Timers::stop(TimerId::T1).and_stop(TimerId::T3), "{name}");
         assert_eq!(
             effects.indications,
-            vec![Indication::Disconnect {
-                remote: remote_id()
-            }],
+            vec![Indication::Disconnect { remote: remote_id() }],
             "{name}"
         );
     }
@@ -2254,15 +1977,9 @@ fn timer_recovery_disc_received_disconnects() {
     let frame = sent_alone(&effects);
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Ua,
-            poll_final: PollFinal::Final(Final::Final),
-        }
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) }
     );
-    assert!(matches!(
-        effects.indications[..],
-        [Indication::Disconnect { .. }]
-    ));
+    assert!(matches!(effects.indications[..], [Indication::Disconnect { .. }]));
 }
 
 #[test]
@@ -2308,11 +2025,7 @@ fn timer_recovery_t1_expired_retry() {
     let frame = sent_alone(&effects);
     assert!(matches!(
         frame.control(),
-        ControlField::S {
-            kind: SupervisoryKind::Rr,
-            poll_final: PollFinal::Poll(Poll::Poll),
-            ..
-        }
+        ControlField::S { kind: SupervisoryKind::Rr, poll_final: PollFinal::Poll(Poll::Poll), .. }
     ));
     assert_eq!(effects.timers, Timers::start(TimerId::T1, ctx.timing.t1()));
 }
@@ -2352,9 +2065,7 @@ fn timer_recovery_t1_expired_gives_up_after_max_retries() {
     assert!(matches!(link, Link::Disconnected(_)));
     assert_eq!(
         effects.indications,
-        vec![Indication::Error {
-            code: super::super::state::ErrorCode::T,
-        }]
+        vec![Indication::Error { code: super::super::state::ErrorCode::T }]
     );
 }
 
@@ -2382,15 +2093,10 @@ fn poll(nr: u8) -> Frame {
 /// SABM, which is a poll and so is answered at once.
 fn under_master() -> (Link, LinkContext) {
     let mut ctx = test_ctx().with_dama_slave();
-    let (link, effects) = Link::Disconnected(Disconnected).handle(
-        &mut ctx,
-        Event::FrameReceived(as_master(inbound_command(UnnumberedKind::Sabm))),
-    );
+    let (link, effects) = Link::Disconnected(Disconnected)
+        .handle(&mut ctx, Event::FrameReceived(as_master(inbound_command(UnnumberedKind::Sabm))));
     assert!(matches!(link, Link::Connected(_)));
-    assert!(
-        !effects.transmit.is_empty(),
-        "the UA answers the poll in the same turn"
-    );
+    assert!(!effects.transmit.is_empty(), "the UA answers the poll in the same turn");
     assert_eq!(
         said(&effects.transmit),
         vec![(
@@ -2407,10 +2113,7 @@ fn under_master() -> (Link, LinkContext) {
 
 /// What each frame says: its control field and its information.
 fn said(frames: &[Frame]) -> Vec<(ControlField, Vec<u8>)> {
-    frames
-        .iter()
-        .map(|f| (f.control(), f.info().to_vec()))
-        .collect()
+    frames.iter().map(|f| (f.control(), f.info().to_vec())).collect()
 }
 
 fn data(text: &'static [u8]) -> Event {
@@ -2539,9 +2242,7 @@ fn a_busy_master_gets_no_i_frames_and_n2_such_turns_end_the_link() {
     assert_eq!(
         effects,
         Effects {
-            indications: vec![Indication::Error {
-                code: super::super::state::ErrorCode::U
-            }],
+            indications: vec![Indication::Error { code: super::super::state::ErrorCode::U }],
             ..Effects::EMPTY
         },
         "N2 turns with the frame unacknowledged: an extended peer busy"
@@ -2588,11 +2289,7 @@ fn a_frame_the_session_takes_under_a_master_waits_for_the_turn() {
     let taken = link.take_rx_data(&ctx);
     assert_eq!(
         taken,
-        Some((
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"a"),
-            Effects::EMPTY
-        ))
+        Some((urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"a"), Effects::EMPTY))
     );
     assert!(link.holding());
 
@@ -2625,14 +2322,7 @@ fn a_frame_the_session_takes_under_a_master_waits_for_the_turn() {
 fn a_turn_while_busy_carries_one_rnr_however_many_frames_were_refused() {
     let (link, mut ctx) = under_master();
     let (mut link, _) = link.handle(&mut ctx, data(b"one"));
-    for (ns, text) in [
-        (0, b"a"),
-        (1, b"b"),
-        (2, b"c"),
-        (3, b"d"),
-        (4, b"e"),
-        (5, b"f"),
-    ] {
+    for (ns, text) in [(0, b"a"), (1, b"b"), (2, b"c"), (3, b"d"), (4, b"e"), (5, b"f")] {
         let (next, _) = link.handle(&mut ctx, Event::FrameReceived(masters_text(ns, text)));
         link = next;
     }
@@ -2701,10 +2391,7 @@ fn a_link_under_a_master_sends_when_another_link_of_the_port_is_polled() {
     let (_link, effects) = link.handle(&mut ctx, Event::Polled);
     assert!(!effects.transmit.is_empty());
     assert_eq!(
-        said(&effects.transmit)
-            .into_iter()
-            .map(|(_, info)| info)
-            .collect::<Vec<_>>(),
+        said(&effects.transmit).into_iter().map(|(_, info)| info).collect::<Vec<_>>(),
         vec![b"held".to_vec()]
     );
 }
@@ -2733,9 +2420,7 @@ fn a_link_under_a_master_lets_its_own_timers_lie_and_ends_when_the_master_stops(
     assert!(matches!(link, Link::Disconnected(_)));
     assert_eq!(
         effects.indications,
-        vec![Indication::Error {
-            code: super::super::state::ErrorCode::T
-        }]
+        vec![Indication::Error { code: super::super::state::ErrorCode::T }]
     );
 }
 
@@ -2763,10 +2448,7 @@ fn a_poll_that_acknowledges_nothing_sends_the_frames_again_and_gives_up_at_n2() 
         link = next;
         assert!(!effects.transmit.is_empty());
         assert_eq!(
-            said(&effects.transmit)
-                .into_iter()
-                .map(|(_, info)| info)
-                .collect::<Vec<_>>(),
+            said(&effects.transmit).into_iter().map(|(_, info)| info).collect::<Vec<_>>(),
             vec![vec![], b"one".to_vec()],
             "the answer, and the frame the master did not acknowledge"
         );
@@ -2778,9 +2460,7 @@ fn a_poll_that_acknowledges_nothing_sends_the_frames_again_and_gives_up_at_n2() 
     assert!(matches!(link, Link::Disconnected(_)));
     assert_eq!(
         effects.indications,
-        vec![Indication::Error {
-            code: super::super::state::ErrorCode::T
-        }]
+        vec![Indication::Error { code: super::super::state::ErrorCode::T }]
     );
 }
 
@@ -2798,19 +2478,10 @@ fn a_dama_port_answers_a_station_it_has_no_link_to() {
     let refused =
         Link::answer_disconnected(&mut ctx, as_master(inbound_command(UnnumberedKind::Sabm)));
     let [ref dm] = refused.transmit[..] else {
-        panic!(
-            "the refusal must be in hand, not held: {:?}",
-            refused.transmit
-        );
+        panic!("the refusal must be in hand, not held: {:?}", refused.transmit);
     };
     assert!(
-        matches!(
-            dm.control(),
-            ControlField::U {
-                kind: UnnumberedKind::Dm,
-                ..
-            }
-        ),
+        matches!(dm.control(), ControlField::U { kind: UnnumberedKind::Dm, .. }),
         "a DM refuses it: {:?}",
         dm.control()
     );
@@ -2833,12 +2504,7 @@ fn a_disc_whose_ua_is_lost_is_sent_again_in_the_masters_turn() {
     assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
     assert_eq!(
         effects.transmit,
-        vec![Frame::command_u(
-            remote_id(),
-            local_id(),
-            UnnumberedKind::Disc,
-            Poll::Poll
-        )],
+        vec![Frame::command_u(remote_id(), local_id(), UnnumberedKind::Disc, Poll::Poll)],
         "T1 says nothing under a master, so the turn asks again"
     );
 }
@@ -2878,9 +2544,7 @@ fn a_link_released_under_a_master_sends_its_disc_in_each_turn_until_n2() {
     assert_eq!(
         effects,
         Effects {
-            indications: vec![Indication::Error {
-                code: super::super::state::ErrorCode::H
-            }],
+            indications: vec![Indication::Error { code: super::super::state::ErrorCode::H }],
             ..Effects::EMPTY
         },
         "N2 DISCs unanswered, as Linux's ax25_ds_t1_timeout counts them in state 2"
@@ -2898,10 +2562,8 @@ fn a_peers_disc_does_not_drop_what_it_sent_first() {
     // Received, and not taken by the session.
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(i_frame));
 
-    let (link, effects) = link.handle(
-        &mut ctx,
-        Event::FrameReceived(inbound_command(UnnumberedKind::Disc)),
-    );
+    let (link, effects) =
+        link.handle(&mut ctx, Event::FrameReceived(inbound_command(UnnumberedKind::Disc)));
     assert!(matches!(link, Link::Disconnected(_)), "{link}");
     assert_eq!(
         effects.indications,
@@ -2910,9 +2572,7 @@ fn a_peers_disc_does_not_drop_what_it_sent_first() {
                 pid: urf_protocol::ax25::Pid::NoLayer3,
                 data: Bytes::from_static(b"the last thing said"),
             },
-            Indication::Disconnect {
-                remote: ctx.remote_id,
-            },
+            Indication::Disconnect { remote: ctx.remote_id },
         ],
         "what the peer sent comes out before the link is reported gone"
     );
@@ -2948,9 +2608,7 @@ fn a_link_that_gives_up_hands_out_what_the_master_sent() {
                 pid: urf_protocol::ax25::Pid::NoLayer3,
                 data: Bytes::from_static(b"last word"),
             },
-            Indication::Error {
-                code: super::super::state::ErrorCode::T,
-            },
+            Indication::Error { code: super::super::state::ErrorCode::T },
         ],
         "the master's last frame is handed over, then the link is reported gone"
     );
@@ -2961,18 +2619,13 @@ fn a_link_on_a_dama_slave_port_is_standard_ax25_until_a_master_speaks() {
     let mut ctx = test_ctx().with_dama_slave();
     // A station that is no master: its SABM is answered and its
     // link sends without waiting to be polled.
-    let (link, effects) = Link::Disconnected(Disconnected).handle(
-        &mut ctx,
-        Event::FrameReceived(inbound_command(UnnumberedKind::Sabm)),
-    );
+    let (link, effects) = Link::Disconnected(Disconnected)
+        .handle(&mut ctx, Event::FrameReceived(inbound_command(UnnumberedKind::Sabm)));
     assert_eq!(effects.transmit.len(), 1, "the UA");
     let (_link, effects) = link.handle(&mut ctx, data(b"at once"));
     assert!(!effects.transmit.is_empty());
     assert_eq!(
-        said(&effects.transmit)
-            .into_iter()
-            .map(|(_, info)| info)
-            .collect::<Vec<_>>(),
+        said(&effects.transmit).into_iter().map(|(_, info)| info).collect::<Vec<_>>(),
         vec![b"at once".to_vec()]
     );
 }
@@ -3075,16 +2728,9 @@ fn a_sabm_repeated_before_the_peers_first_i_frame_is_answered_again() {
     };
     assert_eq!(
         ua.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Ua,
-            poll_final: PollFinal::Final(Final::Final),
-        }
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) }
     );
-    assert_eq!(
-        link.outstanding(),
-        1,
-        "the I frame is still out, to send again"
-    );
+    assert_eq!(link.outstanding(), 1, "the I frame is still out, to send again");
 }
 
 #[test]
@@ -3107,12 +2753,7 @@ fn a_sabm_after_the_peers_first_i_frame_resets_the_link() {
     assert!(matches!(link, Link::Connected(_)));
     assert_eq!(
         effects.indications,
-        vec![
-            unread(),
-            Indication::Error {
-                code: super::super::state::ErrorCode::F,
-            }
-        ]
+        vec![unread(), Indication::Error { code: super::super::state::ErrorCode::F }]
     );
     assert_eq!(link.outstanding(), 0, "started over");
 }
@@ -3140,9 +2781,7 @@ fn collided() -> Effects {
     Effects {
         transmit: vec![dm_refusing()],
         timers: Timers::stop(TimerId::T1),
-        indications: vec![Indication::Disconnect {
-            remote: remote_id(),
-        }],
+        indications: vec![Indication::Disconnect { remote: remote_id() }],
         ..Effects::EMPTY
     }
 }
@@ -3151,9 +2790,7 @@ fn collided() -> Effects {
 fn refused_call() -> Effects {
     Effects {
         timers: Timers::stop(TimerId::T1),
-        indications: vec![Indication::Disconnect {
-            remote: remote_id(),
-        }],
+        indications: vec![Indication::Disconnect { remote: remote_id() }],
         ..Effects::EMPTY
     }
 }
@@ -3195,18 +2832,9 @@ fn negotiating(ctx: &mut LinkContext) -> Link {
 #[test]
 fn a_link_asking_with_sabm_answers_each_frame_the_peer_may_send() {
     for (frame, expected) in [
-        (
-            sabm_command(),
-            ("Connected".to_string(), Modulus::Mod8, came_up()),
-        ),
-        (
-            sabme_command(),
-            ("Disconnected".to_string(), Modulus::Mod8, collided()),
-        ),
-        (
-            frmr_response(),
-            ("Disconnected".to_string(), Modulus::Mod8, refused_call()),
-        ),
+        (sabm_command(), ("Connected".to_string(), Modulus::Mod8, came_up())),
+        (sabme_command(), ("Disconnected".to_string(), Modulus::Mod8, collided())),
+        (frmr_response(), ("Disconnected".to_string(), Modulus::Mod8, refused_call())),
     ] {
         let mut ctx = test_ctx();
         let link = asking_with_sabm(&mut ctx);
@@ -3217,18 +2845,9 @@ fn a_link_asking_with_sabm_answers_each_frame_the_peer_may_send() {
 #[test]
 fn a_link_asking_with_sabme_answers_each_frame_the_peer_may_send() {
     for (frame, expected) in [
-        (
-            sabme_command(),
-            ("Connected".to_string(), Modulus::Mod128, came_up()),
-        ),
-        (
-            sabm_command(),
-            ("Disconnected".to_string(), Modulus::Mod8, collided()),
-        ),
-        (
-            frmr_response(),
-            ("Disconnected".to_string(), Modulus::Mod8, refused_call()),
-        ),
+        (sabme_command(), ("Connected".to_string(), Modulus::Mod128, came_up())),
+        (sabm_command(), ("Disconnected".to_string(), Modulus::Mod8, collided())),
+        (frmr_response(), ("Disconnected".to_string(), Modulus::Mod8, refused_call())),
     ] {
         let mut ctx = test_ctx();
         let link = asking_with_sabme(&mut ctx);
@@ -3253,27 +2872,15 @@ fn a_link_negotiating_answers_each_frame_the_peer_may_send() {
         .with_info(Bytes::from(
             super::super::xid::XidParams::capabilities(&test_ctx().params, true).encode(),
         ));
-    let answer = Effects {
-        transmit: vec![ours],
-        ..Effects::EMPTY
-    };
+    let answer = Effects { transmit: vec![ours], ..Effects::EMPTY };
     for (frame, expected) in [
         (
             inbound_response(UnnumberedKind::Dm, Final::Final),
             ("SabmeTried".to_string(), Modulus::Mod128, tentative),
         ),
-        (
-            sabm_command(),
-            ("Connected".to_string(), Modulus::Mod8, came_up()),
-        ),
-        (
-            sabme_command(),
-            ("Connected".to_string(), Modulus::Mod128, came_up()),
-        ),
-        (
-            inbound_command(UnnumberedKind::Xid),
-            ("XidSent".to_string(), Modulus::Mod8, answer),
-        ),
+        (sabm_command(), ("Connected".to_string(), Modulus::Mod8, came_up())),
+        (sabme_command(), ("Connected".to_string(), Modulus::Mod128, came_up())),
+        (inbound_command(UnnumberedKind::Xid), ("XidSent".to_string(), Modulus::Mod8, answer)),
     ] {
         let mut ctx = test_ctx();
         let link = negotiating(&mut ctx);
@@ -3289,10 +2896,8 @@ fn a_link_that_is_up_or_recovering_answers_an_xid_command_and_not_a_response() {
     ] {
         let mut ctx = test_ctx();
         let link = make(&mut ctx);
-        let (link, effects) = link.handle(
-            &mut ctx,
-            Event::FrameReceived(inbound_command(UnnumberedKind::Xid)),
-        );
+        let (link, effects) =
+            link.handle(&mut ctx, Event::FrameReceived(inbound_command(UnnumberedKind::Xid)));
         assert_eq!(link.to_string(), state);
         assert_eq!(
             effects
@@ -3321,10 +2926,7 @@ fn a_link_that_is_up_or_recovering_answers_an_xid_command_and_not_a_response() {
 
 #[test]
 fn a_sabme_resets_a_v22_link_whether_up_or_recovering() {
-    for make in [
-        connected_link as fn(&mut LinkContext) -> Link,
-        timer_recovery_link,
-    ] {
+    for make in [connected_link as fn(&mut LinkContext) -> Link, timer_recovery_link] {
         let mut ctx = with_own_timers(test_ctx());
         let link = make(&mut ctx);
         assert_eq!(
@@ -3349,13 +2951,7 @@ fn a_poll_of_another_link_starts_the_idle_timer_over() {
     ctx.params.idle_timeout = OWN_T3;
     let (link, effects) = link.handle(&mut ctx, Event::Polled);
     assert!(matches!(link, Link::Connected(_)), "{link}");
-    assert_eq!(
-        effects,
-        Effects {
-            timers: Timers::start(TimerId::T3, OWN_T3),
-            ..Effects::EMPTY
-        }
-    );
+    assert_eq!(effects, Effects { timers: Timers::start(TimerId::T3, OWN_T3), ..Effects::EMPTY });
 }
 
 #[test]
@@ -3488,11 +3084,7 @@ fn a_port_that_offers_compression_asks_for_it_and_accepts_it() {
     };
     let mut ctx = compressing();
     let (_, asked) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
-    assert!(
-        asked.transmit[0].info().ends_with(&[0x10, 0x00]),
-        "{:02X?}",
-        asked.transmit[0].info()
-    );
+    assert!(asked.transmit[0].info().ends_with(&[0x10, 0x00]), "{:02X?}", asked.transmit[0].info());
 
     let mut ctx = compressing();
     let mut xid = inbound_command(UnnumberedKind::Xid);
@@ -3512,10 +3104,8 @@ fn a_port_that_offers_compression_asks_for_it_and_accepts_it() {
 
 /// A link whose peer's XID was answered and whose SABM(E) has not come.
 fn answered_xid(ctx: &mut LinkContext) -> Link {
-    let (link, _) = Link::Disconnected(Disconnected).handle(
-        ctx,
-        Event::FrameReceived(inbound_command(UnnumberedKind::Xid)),
-    );
+    let (link, _) = Link::Disconnected(Disconnected)
+        .handle(ctx, Event::FrameReceived(inbound_command(UnnumberedKind::Xid)));
     assert!(matches!(link, Link::XidAnswered(_)), "{link}");
     link
 }
@@ -3542,9 +3132,7 @@ fn an_answered_xid_waits_for_its_sabm_and_nothing_else() {
                 UnnumberedKind::Dm,
                 Final::Final,
             )],
-            indications: vec![Indication::UnitData {
-                data: Bytes::from_static(b"beacon"),
-            }],
+            indications: vec![Indication::UnitData { data: Bytes::from_static(b"beacon") }],
             ..Effects::EMPTY
         }
     );
@@ -3592,11 +3180,7 @@ type Ask = fn(&mut LinkContext) -> Link;
 
 /// A link asking with SABM, with SABME, or with XID, and its state's name.
 fn asking() -> [(Ask, &'static str); 3] {
-    [
-        (asking_with_sabm, "SabmSent"),
-        (asking_with_sabme, "SabmeSent"),
-        (negotiating, "XidSent"),
-    ]
+    [(asking_with_sabm, "SabmSent"), (asking_with_sabme, "SabmeSent"), (negotiating, "XidSent")]
 }
 
 #[test]
@@ -3605,10 +3189,7 @@ fn a_link_asking_answers_the_peers_disc_with_dm_and_keeps_asking() {
         let mut ctx = test_ctx();
         let link = ask(&mut ctx);
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(disc_command()));
-        let expected = Effects {
-            transmit: vec![dm_refusing()],
-            ..Effects::EMPTY
-        };
+        let expected = Effects { transmit: vec![dm_refusing()], ..Effects::EMPTY };
         assert_eq!((link.to_string(), effects), (state.to_string(), expected));
     }
 }
@@ -3623,10 +3204,7 @@ fn a_session_that_hangs_up_while_the_xid_is_out_is_released_at_once() {
         indications: vec![Indication::DisconnectConfirm],
         ..Effects::EMPTY
     };
-    assert_eq!(
-        (link.to_string(), effects),
-        ("Disconnected".to_string(), expected)
-    );
+    assert_eq!((link.to_string(), effects), ("Disconnected".to_string(), expected));
 }
 
 /// Our DISC, P set.
@@ -3641,10 +3219,7 @@ fn a_session_that_hangs_up_while_the_sabm_is_out_is_released_when_the_link_comes
             let mut ctx = test_ctx();
             let mut link = ask(&mut ctx);
             let (next, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
-            assert_eq!(
-                (next.to_string(), effects),
-                (state.to_string(), Effects::EMPTY)
-            );
+            assert_eq!((next.to_string(), effects), (state.to_string(), Effects::EMPTY));
             link = next;
             for _ in 0..expiries {
                 let (next, _) = link.handle(&mut ctx, Event::T1Expired);
@@ -3675,10 +3250,7 @@ fn a_link_asked_to_hang_up_answers_the_peers_same_request_and_keeps_asking() {
         let link = ask(&mut ctx);
         let (link, _) = link.handle(&mut ctx, Event::DisconnectRequest);
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(same));
-        let expected = Effects {
-            transmit: vec![ua_answer()],
-            ..Effects::EMPTY
-        };
+        let expected = Effects { transmit: vec![ua_answer()], ..Effects::EMPTY };
         assert_eq!((link.to_string(), effects), (state.to_string(), expected));
     }
 }
@@ -3688,9 +3260,7 @@ fn a_link_asked_to_hang_up_answers_the_peers_same_request_and_keeps_asking() {
 #[test]
 fn a_link_asking_takes_only_a_final_ua_or_dm_for_the_answer() {
     let error_d = Effects {
-        indications: vec![Indication::Error {
-            code: super::super::state::ErrorCode::D,
-        }],
+        indications: vec![Indication::Error { code: super::super::state::ErrorCode::D }],
         ..Effects::EMPTY
     };
     let ua = inbound_response(UnnumberedKind::Ua, Final::NotFinal);
@@ -3706,10 +3276,7 @@ fn a_link_asking_takes_only_a_final_ua_or_dm_for_the_answer() {
     let mut ctx = test_ctx();
     let link = negotiating(&mut ctx);
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm));
-    assert_eq!(
-        (link.to_string(), effects),
-        ("XidSent".to_string(), Effects::EMPTY)
-    );
+    assert_eq!((link.to_string(), effects), ("XidSent".to_string(), Effects::EMPTY));
 }
 
 // --- A UA with no link (ukza-831.96.37) ---
@@ -3718,12 +3285,8 @@ fn a_link_asking_takes_only_a_final_ua_or_dm_for_the_answer() {
 fn a_ua_with_no_link_is_reported_as_errors_c_and_d() {
     let expected = Effects {
         indications: vec![
-            Indication::Error {
-                code: super::super::state::ErrorCode::C,
-            },
-            Indication::Error {
-                code: super::super::state::ErrorCode::D,
-            },
+            Indication::Error { code: super::super::state::ErrorCode::C },
+            Indication::Error { code: super::super::state::ErrorCode::D },
         ],
         ..Effects::EMPTY
     };
@@ -3745,26 +3308,17 @@ fn connected_v22_link(ctx: &mut LinkContext) -> Link {
 
 #[test]
 fn an_frmr_before_the_peer_has_acknowledged_ours_releases_the_link_to_ask_for_it_again() {
-    for up in [
-        connected_link as Ask,
-        timer_recovery_link,
-        connected_v22_link,
-    ] {
+    for up in [connected_link as Ask, timer_recovery_link, connected_v22_link] {
         let mut ctx = test_ctx();
         let link = up(&mut ctx);
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
         let expected = Effects {
             transmit: vec![disc_out()],
             timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.t1()),
-            indications: vec![Indication::Error {
-                code: super::super::state::ErrorCode::K,
-            }],
+            indications: vec![Indication::Error { code: super::super::state::ErrorCode::K }],
             ..Effects::EMPTY
         };
-        assert_eq!(
-            (link.to_string(), effects),
-            ("AwaitingRelease".to_string(), expected)
-        );
+        assert_eq!((link.to_string(), effects), ("AwaitingRelease".to_string(), expected));
     }
 }
 
@@ -3777,15 +3331,10 @@ fn an_frmr_after_the_peer_has_acknowledged_ours_asks_for_the_link_again() {
     let expected = Effects {
         transmit: vec![sabm_out()],
         timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.t1()),
-        indications: vec![Indication::Error {
-            code: super::super::state::ErrorCode::K,
-        }],
+        indications: vec![Indication::Error { code: super::super::state::ErrorCode::K }],
         ..Effects::EMPTY
     };
-    assert_eq!(
-        (link.to_string(), effects),
-        ("SabmSent".to_string(), expected)
-    );
+    assert_eq!((link.to_string(), effects), ("SabmSent".to_string(), expected));
 }
 
 #[test]
@@ -3798,20 +3347,14 @@ fn a_link_released_after_an_frmr_is_asked_for_again_on_the_answer_to_its_disc() 
             let mut ctx = test_ctx();
             let link = up(&mut ctx);
             let (link, _) = link.handle(&mut ctx, Event::FrameReceived(frmr_response()));
-            let (link, effects) = link.handle(
-                &mut ctx,
-                Event::FrameReceived(inbound_response(answer, Final::Final)),
-            );
+            let (link, effects) =
+                link.handle(&mut ctx, Event::FrameReceived(inbound_response(answer, Final::Final)));
             let expected = Effects {
                 transmit: vec![Frame::command_u(remote_id(), local_id(), kind, Poll::Poll)],
                 timers: Timers::start(TimerId::T1, ctx.t1()),
                 ..Effects::EMPTY
             };
-            assert_eq!(
-                (link.to_string(), effects),
-                (state.to_string(), expected),
-                "{answer:?}"
-            );
+            assert_eq!((link.to_string(), effects), (state.to_string(), expected), "{answer:?}");
         }
     }
 }
@@ -3851,9 +3394,7 @@ fn a_link_released_after_an_frmr_whose_disc_goes_unanswered_is_given_up_at_n2() 
         (link.to_string(), effects.indications),
         (
             "Disconnected".to_string(),
-            vec![Indication::Error {
-                code: super::super::state::ErrorCode::H
-            }]
+            vec![Indication::Error { code: super::super::state::ErrorCode::H }]
         )
     );
 }
@@ -3872,9 +3413,7 @@ fn an_frmr_hands_out_what_the_peer_sent_before_the_link_is_asked_for_again() {
                 pid: urf_protocol::ax25::Pid::NoLayer3,
                 data: Bytes::from_static(b"data"),
             },
-            Indication::Error {
-                code: super::super::state::ErrorCode::K,
-            },
+            Indication::Error { code: super::super::state::ErrorCode::K },
         ]
     );
 }
@@ -3895,10 +3434,7 @@ fn a_link_asked_for_again_after_an_frmr_is_up_on_the_ua() {
 
 /// What `first_i_frame` hands the session when the link it arrived on goes.
 fn unread() -> Indication {
-    Indication::Data {
-        pid: urf_protocol::ax25::Pid::NoLayer3,
-        data: Bytes::from_static(b"data"),
-    }
+    Indication::Data { pid: urf_protocol::ax25::Pid::NoLayer3, data: Bytes::from_static(b"data") }
 }
 
 /// `link` holding the peer's first I frame, which the session has not taken.
@@ -3917,12 +3453,7 @@ fn a_dm_on_a_link_that_is_up_hands_out_what_the_peer_sent_first() {
             (link.to_string(), effects.indications),
             (
                 "Disconnected".to_string(),
-                vec![
-                    unread(),
-                    Indication::Disconnect {
-                        remote: remote_id()
-                    }
-                ]
+                vec![unread(), Indication::Disconnect { remote: remote_id() }]
             )
         );
     }
@@ -3935,10 +3466,7 @@ fn a_refused_sabme_hands_out_what_the_peer_sent_first() {
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(sabme_command()));
     assert_eq!(
         (link.to_string(), effects.indications),
-        (
-            "Disconnected".to_string(),
-            vec![unread(), Indication::ConnectRefused]
-        )
+        ("Disconnected".to_string(), vec![unread(), Indication::ConnectRefused])
     );
 }
 
@@ -3955,12 +3483,7 @@ fn a_link_that_gives_up_at_n2_hands_out_what_the_peer_sent_first() {
         (link.to_string(), effects.indications),
         (
             "Disconnected".to_string(),
-            vec![
-                unread(),
-                Indication::Error {
-                    code: super::super::state::ErrorCode::T
-                }
-            ]
+            vec![unread(), Indication::Error { code: super::super::state::ErrorCode::T }]
         )
     );
 }
@@ -3974,12 +3497,7 @@ fn a_link_reset_by_the_peer_hands_out_what_the_peer_sent_first() {
         (link.to_string(), effects.indications),
         (
             "Connected".to_string(),
-            vec![
-                unread(),
-                Indication::Error {
-                    code: super::super::state::ErrorCode::F
-                }
-            ]
+            vec![unread(), Indication::Error { code: super::super::state::ErrorCode::F }]
         )
     );
 }
@@ -3992,32 +3510,18 @@ fn an_nr_outside_the_window_is_reported_and_dropped_and_the_link_stays_up() {
     let link = connected_link(&mut ctx);
     let stale_i = inbound_i(0, 3, b"late");
     let error_j = Effects {
-        indications: vec![Indication::Error {
-            code: super::super::state::ErrorCode::J,
-        }],
+        indications: vec![Indication::Error { code: super::super::state::ErrorCode::J }],
         ..Effects::EMPTY
     };
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(rr(3)));
-    assert_eq!(
-        (link.to_string(), effects),
-        ("Connected".to_string(), error_j.clone())
-    );
+    assert_eq!((link.to_string(), effects), ("Connected".to_string(), error_j.clone()));
     let (mut link, effects) = link.handle(&mut ctx, Event::FrameReceived(stale_i));
-    assert_eq!(
-        (link.to_string(), effects),
-        ("Connected".to_string(), error_j)
-    );
+    assert_eq!((link.to_string(), effects), ("Connected".to_string(), error_j));
     assert_eq!(link.take_rx_data(&ctx), None, "the frame is dropped");
 
     let (mut link, _) = link.handle(&mut ctx, Event::FrameReceived(first_i_frame()));
     let (pid, data, _) = link.take_rx_data(&ctx).expect("data flows");
-    assert_eq!(
-        (pid, data),
-        (
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"data")
-        )
-    );
+    assert_eq!((pid, data), (urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"data")));
 }
 
 // --- A SABM that starts a link over is not taken for a copy (ukza-831.49, .57) ---
@@ -4074,17 +3578,11 @@ fn b_has_sent_one() -> (Link, LinkContext, Link, LinkContext) {
     )
     .with_version(Version::V20);
     let (a, sabm) = Link::Disconnected(Disconnected).handle(&mut a_ctx, Event::ConnectRequest);
-    let (b, a, _, _) = exchanged(
-        (Link::Disconnected(Disconnected), &mut b_ctx),
-        (a, &mut a_ctx),
-        sabm.transmit,
-    );
+    let (b, a, _, _) =
+        exchanged((Link::Disconnected(Disconnected), &mut b_ctx), (a, &mut a_ctx), sabm.transmit);
     let (b, first) = b.handle(
         &mut b_ctx,
-        Event::DataRequest(
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"one"),
-        ),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"one")),
     );
     let (a, _, _) = carry(a, &mut a_ctx, first.transmit);
     (a, a_ctx, b, b_ctx)
@@ -4092,10 +3590,7 @@ fn b_has_sent_one() -> (Link, LinkContext, Link, LinkContext) {
 
 /// `text` as the session hears it.
 fn heard(text: &'static [u8]) -> Indication {
-    Indication::Data {
-        pid: urf_protocol::ax25::Pid::NoLayer3,
-        data: Bytes::from_static(text),
-    }
+    Indication::Data { pid: urf_protocol::ax25::Pid::NoLayer3, data: Bytes::from_static(text) }
 }
 
 #[test]
@@ -4107,12 +3602,7 @@ fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
     let (a, again) = a.handle(&mut a_ctx, Event::FrameReceived(frmr_response()));
     assert_eq!(
         again.indications,
-        vec![
-            heard(b"one"),
-            Indication::Error {
-                code: super::super::state::ErrorCode::K,
-            },
-        ],
+        vec![heard(b"one"), Indication::Error { code: super::super::state::ErrorCode::K },],
         "A hands out what B sent, once"
     );
     let (b, a, told, _) = exchanged((b, &mut b_ctx), (a, &mut a_ctx), again.transmit);
@@ -4128,20 +3618,11 @@ fn a_link_asked_for_again_after_an_frmr_is_started_over_at_the_far_end() {
 
     let (_, second) = b.handle(
         &mut b_ctx,
-        Event::DataRequest(
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"two"),
-        ),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"two")),
     );
     let (mut a, _, _) = carry(a, &mut a_ctx, second.transmit);
     let (pid, data, _) = a.take_rx_data(&a_ctx).expect("B's next frame reaches A");
-    assert_eq!(
-        (pid, data),
-        (
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"two")
-        )
-    );
+    assert_eq!((pid, data), (urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"two")));
 }
 
 /// B stands for LinBPQ, which takes a SABM for a copy of the first until
@@ -4162,20 +3643,15 @@ fn after_an_frmr_a_peer_that_heard_only_our_unnumbered_frames_is_heard_once() {
     told.extend(told_a);
     let (b, second) = b.handle(
         &mut b_ctx,
-        Event::DataRequest(
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"two"),
-        ),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"two")),
     );
     let (mut a, _, told_a, _) = exchanged((a, &mut a_ctx), (b, &mut b_ctx), second.transmit);
     told.extend(told_a);
     while let Some((pid, data, _)) = a.take_rx_data(&a_ctx) {
         told.push(Indication::Data { pid, data });
     }
-    let data: Vec<_> = told
-        .into_iter()
-        .filter(|told| matches!(told, Indication::Data { .. }))
-        .collect();
+    let data: Vec<_> =
+        told.into_iter().filter(|told| matches!(told, Indication::Data { .. })).collect();
     assert_eq!(data, vec![heard(b"one"), heard(b"two")]);
 }
 
@@ -4188,9 +3664,7 @@ fn sabm_out() -> Frame {
 
 /// A `v20` call on a port with a frame lifetime, refused by the peer's DM.
 fn refused_with_a_lifetime(lifetime: Duration) -> (Link, LinkContext, Effects) {
-    let mut ctx = test_ctx()
-        .with_version(Version::V20)
-        .with_frame_lifetime(lifetime);
+    let mut ctx = test_ctx().with_version(Version::V20).with_frame_lifetime(lifetime);
     let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
     (link, ctx, effects)
@@ -4206,9 +3680,7 @@ fn a_call_after_one_given_up_waits_out_two_frame_lifetimes() {
             "Settling".to_string(),
             Effects {
                 timers: Timers::stop(TimerId::T1).and_start(TimerId::Lifetime, lifetime * 2),
-                indications: vec![Indication::Disconnect {
-                    remote: remote_id()
-                }],
+                indications: vec![Indication::Disconnect { remote: remote_id() }],
                 ..Effects::EMPTY
             }
         )
@@ -4238,17 +3710,11 @@ fn a_link_settling_takes_nothing_the_air_brings_and_then_has_no_link() {
     let (mut link, mut ctx, _) = refused_with_a_lifetime(Duration::from_millis(450));
     for frame in [sabm_command(), ua_response(), dm_response(), disc_command()] {
         let (next, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
-        assert_eq!(
-            (next.to_string(), effects),
-            ("Settling".to_string(), Effects::EMPTY)
-        );
+        assert_eq!((next.to_string(), effects), ("Settling".to_string(), Effects::EMPTY));
         link = next;
     }
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
-    assert_eq!(
-        (link.to_string(), effects),
-        ("Disconnected".to_string(), Effects::EMPTY)
-    );
+    assert_eq!((link.to_string(), effects), ("Disconnected".to_string(), Effects::EMPTY));
 }
 
 #[test]
@@ -4256,15 +3722,9 @@ fn a_call_held_while_settling_and_then_hung_up_is_never_placed() {
     let (link, mut ctx, _) = refused_with_a_lifetime(Duration::from_millis(450));
     let (link, _) = link.handle(&mut ctx, Event::ConnectRequest);
     let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
-    assert_eq!(
-        (link.to_string(), effects),
-        ("Settling".to_string(), Effects::EMPTY)
-    );
+    assert_eq!((link.to_string(), effects), ("Settling".to_string(), Effects::EMPTY));
     let (link, effects) = link.handle(&mut ctx, Event::LifetimeExpired);
-    assert_eq!(
-        (link.to_string(), effects),
-        ("Disconnected".to_string(), Effects::EMPTY)
-    );
+    assert_eq!((link.to_string(), effects), ("Disconnected".to_string(), Effects::EMPTY));
 }
 
 #[test]
@@ -4273,10 +3733,7 @@ fn without_a_frame_lifetime_a_call_given_up_holds_nothing_back() {
     let (link, _) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
     let (link, effects) = link.handle(&mut ctx, Event::ConnectRequest);
-    assert_eq!(
-        (link.to_string(), effects.transmit),
-        ("SabmSent".to_string(), vec![sabm_out()])
-    );
+    assert_eq!((link.to_string(), effects.transmit), ("SabmSent".to_string(), vec![sabm_out()]));
 }
 
 // --- F on the answer to our DISC (ukza-831.96.72) ---
@@ -4284,28 +3741,17 @@ fn without_a_frame_lifetime_a_call_given_up_holds_nothing_back() {
 #[test]
 fn a_link_being_released_takes_only_a_final_ua_or_dm_for_the_answer() {
     let error_d = Effects {
-        indications: vec![Indication::Error {
-            code: super::super::state::ErrorCode::D,
-        }],
+        indications: vec![Indication::Error { code: super::super::state::ErrorCode::D }],
         ..Effects::EMPTY
     };
     for (frame, expected) in [
-        (
-            inbound_response(UnnumberedKind::Ua, Final::NotFinal),
-            error_d,
-        ),
-        (
-            inbound_response(UnnumberedKind::Dm, Final::NotFinal),
-            Effects::EMPTY,
-        ),
+        (inbound_response(UnnumberedKind::Ua, Final::NotFinal), error_d),
+        (inbound_response(UnnumberedKind::Dm, Final::NotFinal), Effects::EMPTY),
     ] {
         let mut ctx = test_ctx();
         let link = awaiting_release_link(&mut ctx);
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(frame));
-        assert_eq!(
-            (link.to_string(), effects),
-            ("AwaitingRelease".to_string(), expected)
-        );
+        assert_eq!((link.to_string(), effects), ("AwaitingRelease".to_string(), expected));
     }
 }
 
@@ -4346,9 +3792,7 @@ fn a_peer_that_frmrs_again_before_taking_anything_is_given_up_on() {
                 transmit: vec![disc_out()],
                 timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
                 indications: vec![
-                    Indication::Error {
-                        code: super::super::state::ErrorCode::K,
-                    },
+                    Indication::Error { code: super::super::state::ErrorCode::K },
                     Indication::Failed,
                 ],
                 ..Effects::EMPTY
@@ -4366,10 +3810,7 @@ fn a_peer_that_took_a_frame_on_the_new_link_is_asked_for_again_on_its_next_frmr(
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
     let (link, _) = link.handle(
         &mut ctx,
-        Event::DataRequest(
-            urf_protocol::ax25::Pid::NoLayer3,
-            Bytes::from_static(b"two"),
-        ),
+        Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"two")),
     );
     let (link, _) = link.handle(&mut ctx, Event::FrameReceived(rr(1)));
     let (link, _) = frmred(link, &mut ctx, b"three");
@@ -4448,15 +3889,9 @@ fn a_link_counts_its_tries_while_recovering_and_none_when_down() {
 fn a_link_settling_hands_data_back_and_lets_a_timer_lie() {
     let (link, mut ctx, _) = refused_with_a_lifetime(Duration::from_millis(450));
     let (link, effects) = send(link, &mut ctx);
-    assert_eq!(
-        (link.to_string(), effects),
-        ("Settling".to_string(), handed_back())
-    );
+    assert_eq!((link.to_string(), effects), ("Settling".to_string(), handed_back()));
     let (link, effects) = link.handle(&mut ctx, Event::T1Expired);
-    assert_eq!(
-        (link.to_string(), effects),
-        ("Settling".to_string(), Effects::EMPTY)
-    );
+    assert_eq!((link.to_string(), effects), ("Settling".to_string(), Effects::EMPTY));
 }
 
 #[test]
@@ -4464,10 +3899,7 @@ fn a_call_hung_up_while_its_tentative_sabme_is_out_ends_on_the_dm() {
     let mut ctx = test_ctx();
     let link = trying_sabme(&mut ctx);
     let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
-    assert_eq!(
-        (link.to_string(), effects),
-        ("SabmeTried".to_string(), Effects::EMPTY)
-    );
+    assert_eq!((link.to_string(), effects), ("SabmeTried".to_string(), Effects::EMPTY));
     let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
     assert_eq!(
         (link.to_string(), effects),
@@ -4475,9 +3907,7 @@ fn a_call_hung_up_while_its_tentative_sabme_is_out_ends_on_the_dm() {
             "Disconnected".to_string(),
             Effects {
                 timers: Timers::stop(TimerId::T1),
-                indications: vec![Indication::Disconnect {
-                    remote: remote_id()
-                }],
+                indications: vec![Indication::Disconnect { remote: remote_id() }],
                 ..Effects::EMPTY
             }
         )
@@ -4496,10 +3926,7 @@ fn the_lifetime_timer_runs_on_in_timer_recovery_while_a_frame_is_outstanding() {
     assert!(matches!(link, Link::TimerRecovery(_)));
     assert_eq!(
         effects,
-        Effects {
-            timers: Timers::start(TimerId::Lifetime, lifetime),
-            ..Effects::EMPTY
-        }
+        Effects { timers: Timers::start(TimerId::Lifetime, lifetime), ..Effects::EMPTY }
     );
 }
 
@@ -4522,10 +3949,7 @@ fn recovering(ctx: &mut LinkContext) -> TimerRecovery {
 fn a_connected_link_given_data_stays_up_with_the_frame_in_its_window() {
     let mut ctx = test_ctx();
     let s = connected(&mut ctx);
-    let data = Event::DataRequest(
-        urf_protocol::ax25::Pid::NoLayer3,
-        Bytes::from_static(b"line"),
-    );
+    let data = Event::DataRequest(urf_protocol::ax25::Pid::NoLayer3, Bytes::from_static(b"line"));
 
     let Transition::Up(Up::Connected(mut s), effects) = s.dispatch(&mut ctx, data) else {
         panic!("the link stays connected");

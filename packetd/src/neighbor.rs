@@ -45,10 +45,7 @@ pub(crate) struct Polled {
 
 impl<T> Links<T> {
     pub(crate) fn new(owner: Owner) -> Self {
-        Self {
-            owner,
-            links: BTreeMap::new(),
-        }
+        Self { owner, links: BTreeMap::new() }
     }
 
     /// The link to `via`, placed if there is none, with `own` for what
@@ -84,13 +81,7 @@ impl<T> Links<T> {
                 let (reader, writer) = session.split();
                 self.links.insert(
                     via,
-                    Link {
-                        reader,
-                        writer,
-                        up: false,
-                        queued: VecDeque::new(),
-                        own: own(),
-                    },
+                    Link { reader, writer, up: false, queued: VecDeque::new(), own: own() },
                 );
                 true
             }
@@ -121,13 +112,7 @@ impl<T> Links<T> {
             None => {
                 self.links.insert(
                     via,
-                    Link {
-                        reader,
-                        writer,
-                        up: true,
-                        queued: VecDeque::new(),
-                        own: own(),
-                    },
+                    Link { reader, writer, up: true, queued: VecDeque::new(), own: own() },
                 );
             }
         }
@@ -249,9 +234,7 @@ impl<T> Links<T> {
     }
 
     pub(crate) fn owns_mut(&mut self) -> impl Iterator<Item = (Via<port::Id>, &mut T)> {
-        self.links
-            .iter_mut()
-            .map(|(via, link)| (*via, &mut link.own))
+        self.links.iter_mut().map(|(via, link)| (*via, &mut link.own))
     }
 }
 

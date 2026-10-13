@@ -24,10 +24,7 @@ pub fn relay(frame: &FrameInfo, our_addresses: &[HamAddr]) -> Option<FrameInfo> 
     if !our_addresses.contains(&relay_addr) {
         return None;
     }
-    Some(FrameInfo {
-        relay: Some((relay_addr, Direction::Outbound)),
-        ..*frame
-    })
+    Some(FrameInfo { relay: Some((relay_addr, Direction::Outbound)), ..*frame })
 }
 
 /// The acknowledgment checksum (ACS) of a frame as it went on the
@@ -67,19 +64,13 @@ impl Ack {
     /// when it asks for no acknowledgment.
     #[must_use]
     pub fn asked_by(frame: &FrameInfo, raw: &[u8]) -> Option<Self> {
-        acknowledger(frame).map(|from| Self {
-            acs: acknowledgment(raw),
-            from,
-        })
+        acknowledger(frame).map(|from| Self { acs: acknowledgment(raw), from })
     }
 
     /// The Ack that `frame` is, when it is an Ack frame.
     #[must_use]
     pub fn heard(frame: &FrameInfo) -> Option<Self> {
-        (frame.frame_type == FrameType::Ack).then_some(Self {
-            acs: frame.ack_crc,
-            from: frame.src,
-        })
+        (frame.frame_type == FrameType::Ack).then_some(Self { acs: frame.ack_crc, from: frame.src })
     }
 
     /// The Ack frame that says this.

@@ -28,25 +28,14 @@ fn set_case(data: &mut Value, case: &str, minimum: u64, sigma: f64, decoded: Val
 
 fn report(data: Value) -> (Option<i32>, Value) {
     let mut child = Command::new("sh")
-        .args([
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/channel.sh"),
-            "--compare",
-        ])
+        .args([concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/channel.sh"), "--compare"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(data.to_string().as_bytes())
-        .unwrap();
+    child.stdin.take().unwrap().write_all(data.to_string().as_bytes()).unwrap();
     let output = child.wait_with_output().unwrap();
-    (
-        output.status.code(),
-        serde_json::from_slice(&output.stdout).unwrap(),
-    )
+    (output.status.code(), serde_json::from_slice(&output.stdout).unwrap())
 }
 
 fn compare(data: Value, status: i32, violations: Value) {
@@ -108,11 +97,7 @@ fn a_case_with_no_spread_holds_when_it_loses_five() {
 
 #[test]
 fn a_case_with_no_spread_blocks_when_it_loses_six() {
-    compare(
-        wide(24, 0.0, [2, 1, 3, 0]),
-        2,
-        json!(["qpsk/hdlc/12: count 18 below 19"]),
-    );
+    compare(wide(24, 0.0, [2, 1, 3, 0]), 2, json!(["qpsk/hdlc/12: count 18 below 19"]));
 }
 
 #[test]
@@ -143,10 +128,7 @@ fn a_case_with_spread_keeps_its_own_bound() {
     compare(
         wide(24, 0.3, [1, 1, 1, 1]),
         2,
-        json!([
-            "qpsk/hdlc/12: count 20 below 21",
-            "noisy cases: count 20 below 21"
-        ]),
+        json!(["qpsk/hdlc/12: count 20 below 21", "noisy cases: count 20 below 21"]),
     );
 }
 
@@ -166,14 +148,7 @@ fn a_loss_within_three_sigma_passes() {
 fn a_loss_beyond_three_sigma_blocks() {
     let mut data = input();
     set_case(&mut data, CASE, 4, 0.25, json!([["01"], []]));
-    compare(
-        data,
-        2,
-        json!([
-            "qpsk/hdlc/12: count 1 below 2",
-            "noisy cases: count 1 below 2"
-        ]),
-    );
+    compare(data, 2, json!(["qpsk/hdlc/12: count 1 below 2", "noisy cases: count 1 below 2"]));
 }
 
 #[test]
@@ -189,13 +164,7 @@ fn a_gain_in_a_case_with_no_spread_does_not_offset_noisy_losses() {
     let mut data = input();
     set_case(&mut data, CASE, 4, 0.25, json!([["01", "02"], []]));
     set_case(&mut data, "qpsk/hdlc/6", 4, 0.25, json!([[], ["01", "02"]]));
-    set_case(
-        &mut data,
-        "qpsk/hdlc/18",
-        0,
-        0.0,
-        json!([["01", "02"], ["01", "02"]]),
-    );
+    set_case(&mut data, "qpsk/hdlc/18", 0, 0.0, json!([["01", "02"], ["01", "02"]]));
     compare(data, 2, json!(["noisy cases: count 4 below 5"]));
 }
 
@@ -241,11 +210,7 @@ fn an_allowed_case_with_a_different_frame_blocks() {
 fn an_allowed_frame_no_longer_decoded_blocks() {
     let mut data = input();
     data["allowed"] = json!([{"case": CASE, "hex": "ff", "reason": "noise"}]);
-    compare(
-        data,
-        2,
-        json!(["qpsk/hdlc/12: allowed frame ff no longer decoded"]),
-    );
+    compare(data, 2, json!(["qpsk/hdlc/12: allowed frame ff no longer decoded"]));
 }
 
 #[test]
@@ -311,11 +276,7 @@ fn clean_control_must_recover_every_transmitted_frame_at_every_seed() {
         data[side]["cases"][CASE]["parameters"]["snr_db"] = Value::Null;
     }
     data["baseline"]["cases"][CASE]["minimum"] = json!(0);
-    compare(
-        data,
-        2,
-        json!(["qpsk/hdlc/12: clean control recovered 3 of 4"]),
-    );
+    compare(data, 2, json!(["qpsk/hdlc/12: clean control recovered 3 of 4"]));
 }
 
 #[test]
@@ -354,47 +315,28 @@ fn a_wrong_header_only_il2p_frame_within_its_baseline_count_passes() {
 
 #[test]
 fn more_wrong_header_only_il2p_frames_than_the_baseline_total_block() {
-    let data = il2p(
-        Some(1),
-        json!([["01", "02", HEADER_ONLY], ["02", HEADER_ONLY]]),
-    );
-    compare(
-        data,
-        2,
-        json!(["wrong header-only frames: total 2 above 1"]),
-    );
+    let data = il2p(Some(1), json!([["01", "02", HEADER_ONLY], ["02", HEADER_ONLY]]));
+    compare(data, 2, json!(["wrong header-only frames: total 2 above 1"]));
 }
 
 #[test]
 fn a_baseline_without_a_wrong_count_allows_no_wrong_header_only_frame() {
     let data = il2p(None, json!([["01", "02", HEADER_ONLY], ["02"]]));
-    compare(
-        data,
-        2,
-        json!(["wrong header-only frames: total 1 above 0"]),
-    );
+    compare(data, 2, json!(["wrong header-only frames: total 1 above 0"]));
 }
 
 #[test]
 fn a_wrong_il2p_frame_longer_than_a_header_blocks_as_unexpected() {
     let frame = "82a466a64040e490628682989061a503f0";
     let data = il2p(Some(1), json!([["01", "02", frame], ["02"]]));
-    compare(
-        data,
-        2,
-        json!([format!("qpsk/il2p/12: unexpected frame {frame}")]),
-    );
+    compare(data, 2, json!([format!("qpsk/il2p/12: unexpected frame {frame}")]));
 }
 
 #[test]
 fn a_wrong_header_sized_frame_outside_il2p_blocks_as_unexpected() {
     let mut data = input();
     data["current"]["cases"][CASE]["decoded"] = json!([["01", "02", HEADER_ONLY], ["02"]]);
-    compare(
-        data,
-        2,
-        json!([format!("qpsk/hdlc/12: unexpected frame {HEADER_ONLY}")]),
-    );
+    compare(data, 2, json!([format!("qpsk/hdlc/12: unexpected frame {HEADER_ONLY}")]));
 }
 
 #[test]
@@ -450,12 +392,7 @@ impl Fixture {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         let tools = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools");
-        for file in [
-            "channel.sh",
-            "channel.jq",
-            "channel-defs.jq",
-            "helper-target.sh",
-        ] {
+        for file in ["channel.sh", "channel.jq", "channel-defs.jq", "helper-target.sh"] {
             std::fs::copy(format!("{tools}/{file}"), root.join("tools").join(file)).unwrap();
         }
         for file in ["channel-allowed.json", "channel-every-phase-allowed.json"] {
@@ -506,11 +443,8 @@ impl Fixture {
         slots: u32,
         decoded: Value,
     ) -> (Option<i32>, Value) {
-        let path = format!(
-            "{}:{}",
-            self.root.join("bin").display(),
-            std::env::var("PATH").unwrap()
-        );
+        let path =
+            format!("{}:{}", self.root.join("bin").display(), std::env::var("PATH").unwrap());
         let mut command = Command::new("sh");
         command
             .arg("tools/channel.sh")
@@ -526,10 +460,7 @@ impl Fixture {
             command.env("CHANNEL_JOBS", jobs);
         }
         let output = command.output().unwrap();
-        (
-            output.status.code(),
-            serde_json::from_slice(&output.stdout).unwrap(),
-        )
+        (output.status.code(), serde_json::from_slice(&output.stdout).unwrap())
     }
 }
 
@@ -550,11 +481,7 @@ fn il2p_baseline(case: &str, minimum: u64, sigma: impl serde::Serialize, wrong: 
 }
 
 fn rebaseline_args(every_phase: bool) -> &'static [&'static str] {
-    if every_phase {
-        &["--every-phase", "--rebaseline"]
-    } else {
-        &["--rebaseline"]
-    }
+    if every_phase { &["--every-phase", "--rebaseline"] } else { &["--rebaseline"] }
 }
 
 #[test]
@@ -562,18 +489,12 @@ fn a_rebaseline_writes_the_measured_baseline_when_the_compare_blocks() {
     for every_phase in [false, true] {
         let fixture = Fixture::new(&format!("rebaseline-{every_phase}"));
         fixture.set_baseline(every_phase, 0);
-        let args: &[&str] = if every_phase {
-            &["--every-phase", "--rebaseline"]
-        } else {
-            &["--rebaseline"]
-        };
+        let args: &[&str] =
+            if every_phase { &["--every-phase", "--rebaseline"] } else { &["--rebaseline"] };
         let (code, report) = fixture.run(args, None, 8, json!(["01", "02", HEADER_ONLY]));
         assert_eq!(code, Some(0));
         assert_eq!(report["blocked"], true);
-        assert_eq!(
-            report["violations"],
-            json!(["wrong header-only frames: total 20 above 0"])
-        );
+        assert_eq!(report["violations"], json!(["wrong header-only frames: total 20 above 0"]));
         assert_eq!(fixture.baseline(every_phase), measured_baseline(20));
     }
 }
@@ -585,10 +506,7 @@ fn a_rebaseline_keeps_a_minimum_above_the_measured_total() {
         fixture.write_baseline(every_phase, il2p_baseline(IL2P_CASE, 40, 2.5, 3));
         let (code, _) = fixture.run(rebaseline_args(every_phase), None, 8, json!(["01"]));
         assert_eq!(code, Some(0));
-        assert_eq!(
-            fixture.baseline(every_phase),
-            il2p_baseline(IL2P_CASE, 40, 0, 0)
-        );
+        assert_eq!(fixture.baseline(every_phase), il2p_baseline(IL2P_CASE, 40, 0, 0));
     }
 }
 
@@ -597,17 +515,10 @@ fn a_rebaseline_raises_a_minimum_below_the_measured_total() {
     for every_phase in [false, true] {
         let fixture = Fixture::new(&format!("raise-minimum-{every_phase}"));
         fixture.write_baseline(every_phase, il2p_baseline(IL2P_CASE, 25, 2.5, 3));
-        let (code, _) = fixture.run(
-            rebaseline_args(every_phase),
-            None,
-            8,
-            json!(["01", "02", HEADER_ONLY]),
-        );
+        let (code, _) =
+            fixture.run(rebaseline_args(every_phase), None, 8, json!(["01", "02", HEADER_ONLY]));
         assert_eq!(code, Some(0));
-        assert_eq!(
-            fixture.baseline(every_phase),
-            il2p_baseline(IL2P_CASE, 40, 0, 20)
-        );
+        assert_eq!(fixture.baseline(every_phase), il2p_baseline(IL2P_CASE, 40, 0, 20));
     }
 }
 
@@ -618,10 +529,7 @@ fn a_case_new_to_the_baseline_takes_its_measured_minimum() {
         fixture.write_baseline(every_phase, il2p_baseline("qpsk/il2p/6", 40, 0, 0));
         let (code, _) = fixture.run(rebaseline_args(every_phase), None, 8, json!(["01"]));
         assert_eq!(code, Some(0));
-        assert_eq!(
-            fixture.baseline(every_phase),
-            il2p_baseline(IL2P_CASE, 20, 0, 0)
-        );
+        assert_eq!(fixture.baseline(every_phase), il2p_baseline(IL2P_CASE, 20, 0, 0));
     }
 }
 
@@ -631,10 +539,7 @@ fn a_rebaseline_with_no_baseline_takes_the_measured_minimum() {
         let fixture = Fixture::new(&format!("no-baseline-{every_phase}"));
         let (code, _) = fixture.run(rebaseline_args(every_phase), None, 8, json!(["01"]));
         assert_eq!(code, Some(0));
-        assert_eq!(
-            fixture.baseline(every_phase),
-            il2p_baseline(IL2P_CASE, 20, 0, 0)
-        );
+        assert_eq!(fixture.baseline(every_phase), il2p_baseline(IL2P_CASE, 20, 0, 0));
     }
 }
 

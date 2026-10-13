@@ -139,11 +139,7 @@ pub(crate) struct WireId {
 impl WireId {
     /// Construct a `WireId` with spec-compliant reserved bits (both set to 1).
     pub(crate) fn new(id: Id, c_or_h: bool) -> Self {
-        Self {
-            id,
-            c_or_h,
-            reserved: 3,
-        }
+        Self { id, c_or_h, reserved: 3 }
     }
 
     /// The subfield off the wire, and its extension bit, which is not

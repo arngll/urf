@@ -46,18 +46,12 @@ pub fn every_channel<T: Clone + Send + 'static>(
 
 /// The answer to a transmit the modem took.
 pub fn accepted() -> Response<modem::TransmitResponse> {
-    Response::new(modem::TransmitResponse {
-        accepted: true,
-        error: String::new(),
-    })
+    Response::new(modem::TransmitResponse { accepted: true, error: String::new() })
 }
 
 /// The answer to a transmit the modem would not take, and why.
 pub fn refused(error: String) -> Response<modem::TransmitResponse> {
-    Response::new(modem::TransmitResponse {
-        accepted: false,
-        error,
-    })
+    Response::new(modem::TransmitResponse { accepted: false, error })
 }
 
 /// A carrier-detect event for `channel` saying `up`.  What a real
@@ -80,11 +74,8 @@ pub async fn serve<M: modem::modem_server::Modem>(
 ) -> anyhow::Result<()> {
     let bound = urf::listen::bind(listen).await?;
     tracing::info!("{name} is listening on {}", bound.at()?);
-    urf::listen::serve(
-        bound.incoming(),
-        tonic::transport::Server::builder().add_service(modem),
-    )
-    .await?;
+    urf::listen::serve(bound.incoming(), tonic::transport::Server::builder().add_service(modem))
+        .await?;
     Ok(())
 }
 
@@ -96,15 +87,11 @@ where
     T: FromStr,
     T::Err: Display,
 {
-    let (name, value) = text
-        .split_once('=')
-        .ok_or_else(|| format!("'{text}' is not {form}"))?;
+    let (name, value) = text.split_once('=').ok_or_else(|| format!("'{text}' is not {form}"))?;
     if name.is_empty() {
         return Err(format!("'{text}' has no name before the ="));
     }
-    let value = value
-        .parse()
-        .map_err(|e| format!("'{value}' is not {what}: {e}"))?;
+    let value = value.parse().map_err(|e| format!("'{value}' is not {what}: {e}"))?;
     Ok((name.to_owned(), value))
 }
 

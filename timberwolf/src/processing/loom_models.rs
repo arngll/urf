@@ -45,11 +45,7 @@ const SAMPLES: usize = 1;
 const DEMODULATORS: usize = 2;
 
 fn demodulator(audio_rx: channel::Receiver<Arc<[f32]>>) -> loom::thread::JoinHandle<Vec<Vec<f32>>> {
-    loom::thread::spawn(move || {
-        chunks(&audio_rx)
-            .map(|chunk| chunk.to_vec())
-            .collect::<Vec<_>>()
-    })
+    loom::thread::spawn(move || chunks(&audio_rx).map(|chunk| chunk.to_vec()).collect::<Vec<_>>())
 }
 
 fn spawn_reader(
@@ -57,10 +53,7 @@ fn spawn_reader(
     shutdown: Arc<AtomicBool>,
     outs: Vec<channel::Sender<Arc<[f32]>>>,
 ) -> loom::thread::JoinHandle<()> {
-    let device = Device {
-        samples: (1..=SAMPLES).map(|n| n as f32).collect(),
-        read,
-    };
+    let device = Device { samples: (1..=SAMPLES).map(|n| n as f32).collect(), read };
     loom::thread::spawn(move || {
         run_reader(
             "loom".into(),
@@ -92,9 +85,8 @@ fn every_chunk_read_reaches_every_demodulator_once_in_order() {
             .join()
             .expect("the shutdown");
         reader.join().expect("the reader");
-        let sent: Vec<Vec<f32>> = (1..=read.load(Ordering::Relaxed))
-            .map(|n| vec![n as f32])
-            .collect();
+        let sent: Vec<Vec<f32>> =
+            (1..=read.load(Ordering::Relaxed)).map(|n| vec![n as f32]).collect();
         for demodulator in demodulators {
             assert_eq!(demodulator.join().expect("a demodulator"), sent);
         }
@@ -102,11 +94,7 @@ fn every_chunk_read_reaches_every_demodulator_once_in_order() {
 }
 
 fn decoded(telemetry: &ChannelTelemetry) -> u64 {
-    telemetry
-        .frame_counts
-        .values()
-        .map(|count| count.decoded)
-        .sum()
+    telemetry.frame_counts.values().map(|count| count.decoded).sum()
 }
 
 /// Each demodulator records its batch of frames under one lock: the
@@ -135,10 +123,7 @@ fn a_batch_of_frames_is_counted_whole_and_never_lost() {
         let seen = service.join().expect("the service");
         two.join().expect("a demodulator");
         three.join().expect("a demodulator");
-        assert!(
-            [0, 2, 3, 5].contains(&seen),
-            "the service saw {seen} frames"
-        );
+        assert!([0, 2, 3, 5].contains(&seen), "the service saw {seen} frames");
         assert_eq!(decoded(&telemetry.lock().expect("the telemetry")), 5);
     });
 }

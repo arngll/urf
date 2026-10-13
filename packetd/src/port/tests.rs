@@ -99,11 +99,7 @@ impl Mac {
 
     /// The same Mac, doing ARNGLL as `arngll` says (for tests).
     pub(crate) fn with_arngll(self, arngll: PortArngll) -> Self {
-        Self {
-            beacons: crate::beacon::Beacons::new(&arngll, Instant::now()),
-            arngll,
-            ..self
-        }
+        Self { beacons: crate::beacon::Beacons::new(&arngll, Instant::now()), arngll, ..self }
     }
 
     /// The same Mac, on a port that is a DAMA slave (for tests).
@@ -114,10 +110,7 @@ impl Mac {
 
     /// The same Mac, secured as `security` says (for tests).
     pub(crate) fn with_security(self, security: crate::security::Port) -> Self {
-        Self {
-            security: Some(security),
-            ..self
-        }
+        Self { security: Some(security), ..self }
     }
 }
 
@@ -190,14 +183,8 @@ impl Running {
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
         let mac = Arc::new(
-            Mac::from_config(
-                config,
-                test_id("VK3XX"),
-                ham("VK3XX"),
-                BTreeMap::new(),
-                port_tx,
-            )
-            .unwrap(),
+            Mac::from_config(config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), port_tx)
+                .unwrap(),
         );
         let mut ports = BTreeMap::new();
         ports.insert(Id::num(1), Arc::clone(&mac));
@@ -207,21 +194,12 @@ impl Running {
             Id::num(1),
             mac,
             config,
-            PortHandle {
-                rx: in_rx,
-                tx: out_tx,
-                dcd_rx: crossbeam_channel::bounded(1).1,
-            },
+            PortHandle { rx: in_rx, tx: out_tx, dcd_rx: crossbeam_channel::bounded(1).1 },
             Arc::clone(&shutdown),
             SwitchPort { switch, port_rx },
         );
         let thread = std::thread::spawn(move || port.run());
-        Self {
-            heard,
-            given,
-            shutdown,
-            thread,
-        }
+        Self { heard, given, shutdown, thread }
     }
 
     /// What the modem is given next, waited for a while.
@@ -249,22 +227,15 @@ fn a_port_that_beacons_sends_one_when_it_is_due_and_answers_a_request() {
     assert_eq!(frame.frame_type(), protocol::arngll::FrameType::Beacon);
     assert_eq!(frame.src(), ham("VK3XX"));
     assert_eq!(frame.dst(), HamAddr::BROADCAST);
-    assert_eq!(
-        protocol::arngll::beacon::Beacon::parse(payload)
-            .unwrap()
-            .protocol,
-        90
-    );
+    assert_eq!(protocol::arngll::beacon::Beacon::parse(payload).unwrap().protocol, 90);
 
     // A request to us, off the air: answered with the nonce.
     let nonce = protocol::arngll::beacon::Nonce::new(&[7, 7, 7]).unwrap();
     let request = protocol::arngll::FrameInfo::data(ham("VK3XX"), ham("N7LEM"), None)
         .as_type(protocol::arngll::FrameType::MacCommand)
         .to_vec(
-            &protocol::arngll::beacon::MacCommand::BeaconRequest {
-                nonce: Some(nonce.clone()),
-            }
-            .encode(),
+            &protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: Some(nonce.clone()) }
+                .encode(),
         );
     running
         .heard
@@ -301,14 +272,8 @@ fn a_secured_port_seals_its_beacons_with_the_key_it_sends_by() {
     let sent = running.next_given().expect("a beacon");
     let (frame, payload) = protocol::arngll::FrameInfo::parse(&sent.payload).unwrap();
     assert_eq!(
-        (
-            frame.frame_type(),
-            frame.security().map(|s| (s.key(), s.counter()))
-        ),
-        (
-            protocol::arngll::FrameType::Beacon,
-            Some((protocol::arngll::KeyId::Index(1), 0))
-        )
+        (frame.frame_type(), frame.security().map(|s| (s.key(), s.counter()))),
+        (protocol::arngll::FrameType::Beacon, Some((protocol::arngll::KeyId::Index(1), 0)))
     );
     assert_eq!(
         protocol::arngll::security::open(&key, &sent.payload),
@@ -364,10 +329,7 @@ fn test_port_config(name: &str, callsign: Option<&str>) -> PortConfig {
         channel: "ch".into(),
         callsign: callsign.map(test_id),
         hamaddr: None,
-        medium: Medium::Radio {
-            modulation: Modulation::Afsk1200,
-            framing: Framing::Hdlc,
-        },
+        medium: Medium::Radio { modulation: Modulation::Afsk1200, framing: Framing::Hdlc },
         ax25: Ax25Params::default(),
         digipeat_aliases: vec![test_id("RELAY")],
         netrom: crate::config::PortNetrom::default(),
@@ -429,20 +391,14 @@ fn test_mac() -> (Mac, crossbeam_channel::Receiver<Bytes>) {
 #[test]
 fn a_port_on_a_wire_reckons_t1_from_its_rate_and_asks_for_no_modulation() {
     let config = PortConfig {
-        medium: Medium::Wire {
-            rate: NonZeroU32::new(64000).unwrap(),
-        },
+        medium: Medium::Wire { rate: NonZeroU32::new(64000).unwrap() },
         ..test_port_config("axip", None)
     };
     let (tx, _rx) = crossbeam_channel::unbounded();
     let mac =
         Mac::from_config(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
     assert_eq!(mac.baud_rate().get(), 64000);
-    assert_eq!(
-        transmission(&config.medium),
-        None,
-        "a wire asks for no modulation"
-    );
+    assert_eq!(transmission(&config.medium), None, "a wire asks for no modulation");
 }
 
 #[test]
@@ -450,10 +406,7 @@ fn mac_accessors() {
     let (mac, _rx) = test_mac();
     assert_eq!(mac.name(), "vhf");
     assert_eq!(mac.local_id(), test_id("VK3XX-1"));
-    assert_eq!(
-        mac.hamaddrs(),
-        &[HamAddr::try_from_callsign("VK3XX").unwrap()]
-    );
+    assert_eq!(mac.hamaddrs(), &[HamAddr::try_from_callsign("VK3XX").unwrap()]);
     assert_eq!(mac.digipeat_ids(), &[test_id("RELAY")]);
     assert_eq!(mac.baud_rate().get(), 1200);
     assert_eq!(mac.kill_timeout(), Some(Duration::from_secs(600)));
@@ -494,11 +447,7 @@ fn port_handle(
     rx: crossbeam_channel::Receiver<crate::modem::Frame>,
     tx: tokio::sync::mpsc::Sender<TransmitRequest>,
 ) -> PortHandle {
-    PortHandle {
-        rx,
-        tx,
-        dcd_rx: crossbeam_channel::bounded(1).1,
-    }
+    PortHandle { rx, tx, dcd_rx: crossbeam_channel::bounded(1).1 }
 }
 
 fn port_on_switch(
@@ -509,14 +458,7 @@ fn port_on_switch(
     // Build a switch::Handle with a port transmit channel.
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mac = Arc::new(
-        Mac::from_config(
-            config,
-            test_id("VK3XX"),
-            ham("VK3XX"),
-            BTreeMap::new(),
-            port_tx,
-        )
-        .unwrap(),
+        Mac::from_config(config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), port_tx).unwrap(),
     );
 
     // Register the Mac in the switch so route_frame can find it.
@@ -524,18 +466,9 @@ fn port_on_switch(
     ports.insert(Id::num(1), Arc::clone(&mac));
     let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
 
-    let switch_port = SwitchPort {
-        switch: switch.clone(),
-        port_rx,
-    };
-    let port = Port::new(
-        Id::num(1),
-        mac,
-        config,
-        handle,
-        Arc::new(AtomicBool::new(false)),
-        switch_port,
-    );
+    let switch_port = SwitchPort { switch: switch.clone(), port_rx };
+    let port =
+        Port::new(Id::num(1), mac, config, handle, Arc::new(AtomicBool::new(false)), switch_port);
     (port, switch)
 }
 
@@ -545,21 +478,11 @@ fn test_port_channels() -> (Port, TestChannels) {
 
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
 
-    let config = PortConfig {
-        channel: "test-ch".into(),
-        ..test_port_config("test", Some("VK3XX-1"))
-    };
+    let config =
+        PortConfig { channel: "test-ch".into(), ..test_port_config("test", Some("VK3XX-1")) };
 
     let (port, switch) = port_on_switch(&config, port_handle(in_rx, out_tx), mgmt_tx);
-    (
-        port,
-        TestChannels {
-            _in_tx: in_tx,
-            _out_rx: out_rx,
-            _switch: switch,
-            _mgmt_rx: mgmt_rx,
-        },
-    )
+    (port, TestChannels { _in_tx: in_tx, _out_rx: out_rx, _switch: switch, _mgmt_rx: mgmt_rx })
 }
 
 // -- how a frame goes out --
@@ -608,31 +531,16 @@ fn a_reply_goes_out_the_way_the_frame_it_answers_came_in() {
     heard(&ch._in_tx, "N7LEM", 1, 3);
     heard(&ch._in_tx, "VK2DOT", 2, 2);
     heard(&ch._in_tx, "VK2DOT", 2, 1);
-    drop(std::mem::replace(
-        &mut ch._in_tx,
-        crossbeam_channel::bounded(1).0,
-    ));
+    drop(std::mem::replace(&mut ch._in_tx, crossbeam_channel::bounded(1).0));
     port.run();
     drain(&mut ch._out_rx);
 
     port.transmit_to_modem(sabm("N7LEM", "VK3XX-1"));
-    assert_eq!(
-        sent(&mut ch._out_rx),
-        (1, 3),
-        "N7LEM was last heard in IL2P"
-    );
+    assert_eq!(sent(&mut ch._out_rx), (1, 3), "N7LEM was last heard in IL2P");
     port.transmit_to_modem(sabm("VK2DOT", "VK3XX-1"));
-    assert_eq!(
-        sent(&mut ch._out_rx),
-        (2, 1),
-        "VK2DOT was last heard in HDLC at 9600"
-    );
+    assert_eq!(sent(&mut ch._out_rx), (2, 1), "VK2DOT was last heard in HDLC at 9600");
     port.transmit_to_modem(sabm("W1AW", "VK3XX-1"));
-    assert_eq!(
-        sent(&mut ch._out_rx),
-        (1, 1),
-        "a station never heard gets the port's own"
-    );
+    assert_eq!(sent(&mut ch._out_rx), (1, 1), "a station never heard gets the port's own");
 }
 
 #[test]
@@ -641,27 +549,16 @@ fn a_modem_that_does_not_say_how_it_heard_leaves_the_port_its_choice() {
     heard(&ch._in_tx, "N7LEM", 0, 0);
     heard(&ch._in_tx, "VK2DOT", 0, 3);
     heard(&ch._in_tx, "W1AW", 2, 0);
-    drop(std::mem::replace(
-        &mut ch._in_tx,
-        crossbeam_channel::bounded(1).0,
-    ));
+    drop(std::mem::replace(&mut ch._in_tx, crossbeam_channel::bounded(1).0));
     port.run();
     drain(&mut ch._out_rx);
 
     port.transmit_to_modem(sabm("N7LEM", "VK3XX-1"));
     assert_eq!(sent(&mut ch._out_rx), (1, 1));
     port.transmit_to_modem(sabm("VK2DOT", "VK3XX-1"));
-    assert_eq!(
-        sent(&mut ch._out_rx),
-        (1, 3),
-        "the framing was said, the modulation was not"
-    );
+    assert_eq!(sent(&mut ch._out_rx), (1, 3), "the framing was said, the modulation was not");
     port.transmit_to_modem(sabm("W1AW", "VK3XX-1"));
-    assert_eq!(
-        sent(&mut ch._out_rx),
-        (2, 1),
-        "the modulation was said, the framing was not"
-    );
+    assert_eq!(sent(&mut ch._out_rx), (2, 1), "the modulation was said, the framing was not");
 }
 
 #[test]
@@ -682,11 +579,7 @@ fn a_port_says_carrier_is_detected_as_its_modem_last_said() {
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(1);
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-    let handle = PortHandle {
-        rx: in_rx,
-        tx: out_tx,
-        dcd_rx,
-    };
+    let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx };
     let (mut port, _switch) = port_on_switch(&test_port_config("vhf", None), handle, mgmt_tx);
     port.shutdown.store(true, Ordering::Relaxed);
     let mut detected = Vec::new();
@@ -705,10 +598,7 @@ fn the_stations_a_port_remembers_hearing_are_bounded() {
     for n in 0..HEARD_STATIONS.get() {
         heard(&ch._in_tx, &format!("K{n:05}"), 1, 2);
     }
-    drop(std::mem::replace(
-        &mut ch._in_tx,
-        crossbeam_channel::bounded(1).0,
-    ));
+    drop(std::mem::replace(&mut ch._in_tx, crossbeam_channel::bounded(1).0));
     port.run();
     drain(&mut ch._out_rx);
 
@@ -780,10 +670,7 @@ fn port_new_falls_back_to_node_id() {
         channel: "ch".into(),
         callsign: None,
         hamaddr: None,
-        medium: Medium::Radio {
-            modulation: Modulation::Afsk1200,
-            framing: Framing::Hdlc,
-        },
+        medium: Medium::Radio { modulation: Modulation::Afsk1200, framing: Framing::Hdlc },
         ax25: Ax25Params::default(),
         digipeat_aliases: vec![],
         netrom: crate::config::PortNetrom::default(),
@@ -791,14 +678,8 @@ fn port_new_falls_back_to_node_id() {
     };
 
     let mac = Arc::new(
-        Mac::from_config(
-            &config,
-            test_id("VK3XX"),
-            ham("VK3XX"),
-            BTreeMap::new(),
-            port_tx,
-        )
-        .unwrap(),
+        Mac::from_config(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), port_tx)
+            .unwrap(),
     );
 
     let switch_port = SwitchPort { switch, port_rx };
@@ -806,11 +687,7 @@ fn port_new_falls_back_to_node_id() {
         Id::num(1),
         mac,
         &config,
-        PortHandle {
-            rx: in_rx,
-            tx: out_tx,
-            dcd_rx: crossbeam_channel::bounded(1).1,
-        },
+        PortHandle { rx: in_rx, tx: out_tx, dcd_rx: crossbeam_channel::bounded(1).1 },
         Arc::new(AtomicBool::new(false)),
         switch_port,
     );
@@ -825,10 +702,8 @@ fn run_loop_processes_frame_from_channel() {
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(16);
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
 
-    let config = PortConfig {
-        digipeat_aliases: vec![],
-        ..test_port_config("run-test", Some("VK3XX-1"))
-    };
+    let config =
+        PortConfig { digipeat_aliases: vec![], ..test_port_config("run-test", Some("VK3XX-1")) };
 
     let (mut port, switch) = port_on_switch(&config, port_handle(in_rx, out_tx), mgmt_tx);
     // The node answers only calls a listener registered for.
@@ -849,11 +724,7 @@ fn run_loop_processes_frame_from_channel() {
     let raw = sabm.encode();
 
     in_tx
-        .send(crate::modem::Frame {
-            channel: "ch".into(),
-            payload: raw,
-            ..Default::default()
-        })
+        .send(crate::modem::Frame { channel: "ch".into(), payload: raw, ..Default::default() })
         .unwrap();
 
     // Drop sender to cause the run loop to exit after processing.
@@ -864,15 +735,9 @@ fn run_loop_processes_frame_from_channel() {
 
     // A link entry should have been created in the switch.
     let key: switch::LinkKey = (test_id("N7LEM"), test_id("VK3XX-1"));
-    assert!(
-        switch.lookup_link(&key).is_some(),
-        "link entry should be created via run loop"
-    );
+    assert!(switch.lookup_link(&key).is_some(), "link entry should be created via run loop");
 
     // A NewLink command should have been sent to management.
     let cmd = mgmt_rx.try_recv().expect("expected NewLink command");
-    assert!(
-        matches!(cmd, switch::Command::NewLink { .. }),
-        "expected NewLink command"
-    );
+    assert!(matches!(cmd, switch::Command::NewLink { .. }), "expected NewLink command");
 }

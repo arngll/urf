@@ -40,12 +40,7 @@ fn corrupted(
 ) -> impl Strategy<Value = (Vec<u8>, Vec<u8>, usize)> {
     sent().prop_flat_map(move |(frame, wire)| {
         let block = wire.len() - 8;
-        let t = TAGS
-            .iter()
-            .find(|tag| tag.n_radio == block)
-            .unwrap()
-            .check_bytes
-            / 2;
+        let t = TAGS.iter().find(|tag| tag.n_radio == block).unwrap().check_bytes / 2;
         (
             Just(frame),
             Just(wire),

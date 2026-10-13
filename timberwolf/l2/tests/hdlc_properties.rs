@@ -18,9 +18,7 @@ const SHORTEST: usize = 13;
 const ROOM: usize = 1024;
 
 fn bits_msb_first(bytes: &[u8]) -> impl Iterator<Item = bool> + '_ {
-    bytes
-        .iter()
-        .flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0))
+    bytes.iter().flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0))
 }
 
 /// Every frame a decoder returns from `bits`, hard and soft (every bit
@@ -37,11 +35,7 @@ fn receive(bits: &[bool]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         .collect();
     let soft_frames = bits
         .iter()
-        .filter_map(|&bit| {
-            soft.push_bit_soft(bit, 1.0, &mut buf, &mut soft_buf)
-                .ok()
-                .flatten()
-        })
+        .filter_map(|&bit| soft.push_bit_soft(bit, 1.0, &mut buf, &mut soft_buf).ok().flatten())
         .map(|frame| frame.to_vec())
         .collect();
     (hard_frames, soft_frames)

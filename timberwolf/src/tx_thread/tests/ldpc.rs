@@ -3,10 +3,7 @@
 use super::*;
 
 fn bits(bytes: &[u8]) -> Vec<bool> {
-    bytes
-        .iter()
-        .flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0))
-        .collect()
+    bytes.iter().flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0)).collect()
 }
 
 fn encoder(fec: config::FecType, oqpsk: bool, rate: f32) -> TxEncoder {
@@ -16,26 +13,14 @@ fn encoder(fec: config::FecType, oqpsk: bool, rate: f32) -> TxEncoder {
         fec,
         baseband: config::BasebandMode::Direct,
     };
-    let modulation = if oqpsk {
-        ModulationConfig::Oqpsk(psk)
-    } else {
-        ModulationConfig::Qpsk(psk)
-    };
+    let modulation = if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };
     let kind = modulation.modulation_type();
-    build_encoders(&[modulation], 48000.0)
-        .remove(&kind)
-        .unwrap()
+    build_encoders(&[modulation], 48000.0).remove(&kind).unwrap()
 }
 
 fn expected(data: &[u8], parity: &[u8], oqpsk: bool, rate: f32) -> Vec<f32> {
     let marker = [0x03, 0x47, 0x76, 0xc7, 0x27, 0x28, 0x95, 0xb0];
-    let wire: Vec<u8> = marker
-        .iter()
-        .chain(data)
-        .chain(parity)
-        .chain(&[0; 8])
-        .copied()
-        .collect();
+    let wire: Vec<u8> = marker.iter().chain(data).chain(parity).chain(&[0; 8]).copied().collect();
     encoder(config::FecType::None, oqpsk, rate).encode(&bits(&wire))
 }
 

@@ -4,12 +4,7 @@ use super::*;
 
 /// Air that does nothing to frames, and no modem that goes away.
 fn clean(pieces: u32) -> Plan {
-    Plan {
-        protocol: Protocol::Ax25,
-        pieces,
-        air: Impairments::default(),
-        resets: false,
-    }
+    Plan { protocol: Protocol::Ax25, pieces, air: Impairments::default(), resets: false }
 }
 
 /// Air that loses a tenth of the frames, repeats a twentieth, and
@@ -44,13 +39,8 @@ fn check(seed: u64, outcome: &Outcome) -> Result<(), String> {
             .iter()
             .any(|closed| closed.is_some_and(|why| why != session::Closed::Normal));
     for (to, from) in [(0, 1), (1, 0)] {
-        check_heard(
-            &outcome.heard[to],
-            &outcome.written[from],
-            restarted,
-            cut_short,
-        )
-        .map_err(|failure| format!("seed {seed}: end {to} {failure}"))?;
+        check_heard(&outcome.heard[to], &outcome.written[from], restarted, cut_short)
+            .map_err(|failure| format!("seed {seed}: end {to} {failure}"))?;
     }
     check_ended(outcome).map_err(|failure| format!("seed {seed}: {failure}"))
 }
@@ -112,36 +102,21 @@ fn repeated(seed: u64, first: &Outcome, again: &Outcome) -> Result<(), String> {
 fn a_clean_channel_carries_everything_both_ways_and_leaves_nothing_behind() {
     let outcome = run(7, clean(50));
     assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
-    assert_eq!(
-        outcome.heard[0],
-        (1_000_000..1_000_050).collect::<Vec<u32>>()
-    );
-    assert_eq!(
-        outcome.closed,
-        [Some(session::Closed::Normal), Some(session::Closed::Normal)]
-    );
+    assert_eq!(outcome.heard[0], (1_000_000..1_000_050).collect::<Vec<u32>>());
+    assert_eq!(outcome.closed, [Some(session::Closed::Normal), Some(session::Closed::Normal)]);
     assert_eq!(outcome.left, vec![(0, 0), (0, 0)]);
     assert_eq!(check(7, &outcome), Ok(()));
 }
 
 #[test]
 fn a_seed_runs_the_same_way_every_time() {
-    for plan in [
-        faulty(40),
-        faulty_netrom(40),
-        faulty_rose(40),
-        faulty_rose_transit(40),
-    ] {
+    for plan in [faulty(40), faulty_netrom(40), faulty_rose(40), faulty_rose_transit(40)] {
         let protocol = plan.protocol;
         let first = run(3, plan);
         let again = run(3, plan);
         assert_eq!(first.trace, again.trace, "{protocol:?}");
         assert_eq!(first.heard, again.heard, "{protocol:?}");
-        assert_ne!(
-            first.trace,
-            run(4, plan).trace,
-            "another seed runs otherwise, {protocol:?}"
-        );
+        assert_ne!(first.trace, run(4, plan).trace, "another seed runs otherwise, {protocol:?}");
     }
 }
 
@@ -150,10 +125,7 @@ fn a_seed_that_runs_otherwise_the_second_time_is_named() {
     let first = run(3, clean(1));
     let again = run(3, clean(1));
     assert_eq!(repeated(3, &first, &again), Ok(()));
-    let otherwise = Outcome {
-        trace: first.trace ^ 1,
-        ..run(3, clean(1))
-    };
+    let otherwise = Outcome { trace: first.trace ^ 1, ..run(3, clean(1)) };
     assert_eq!(
         repeated(3, &first, &otherwise),
         Err("seed 3: ran otherwise the second time".to_string())
@@ -194,10 +166,7 @@ fn seeds() {
 }
 
 fn number(name: &str, default: u64) -> u64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(default)
+    std::env::var(name).ok().and_then(|value| value.parse().ok()).unwrap_or(default)
 }
 
 fn held(seed: u64, plan: Plan) -> Result<(), String> {
@@ -210,32 +179,20 @@ fn held(seed: u64, plan: Plan) -> Result<(), String> {
 
 /// [`clean`], the call a NET/ROM circuit between the nodes.
 fn clean_netrom(pieces: u32) -> Plan {
-    Plan {
-        protocol: Protocol::Netrom,
-        ..clean(pieces)
-    }
+    Plan { protocol: Protocol::Netrom, ..clean(pieces) }
 }
 
 /// [`faulty`], the call a NET/ROM circuit between the nodes.
 fn faulty_netrom(pieces: u32) -> Plan {
-    Plan {
-        protocol: Protocol::Netrom,
-        ..faulty(pieces)
-    }
+    Plan { protocol: Protocol::Netrom, ..faulty(pieces) }
 }
 
 #[test]
 fn a_clean_channel_carries_a_circuit_everything_both_ways_and_leaves_nothing_behind() {
     let outcome = run(7, clean_netrom(50));
     assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
-    assert_eq!(
-        outcome.heard[0],
-        (1_000_000..1_000_050).collect::<Vec<u32>>()
-    );
-    assert_eq!(
-        outcome.closed,
-        [Some(session::Closed::Normal), Some(session::Closed::Normal)]
-    );
+    assert_eq!(outcome.heard[0], (1_000_000..1_000_050).collect::<Vec<u32>>());
+    assert_eq!(outcome.closed, [Some(session::Closed::Normal), Some(session::Closed::Normal)]);
     assert_eq!(outcome.left, vec![(0, 0), (0, 0)]);
     assert_eq!(check(7, &outcome), Ok(()));
 }
@@ -256,28 +213,11 @@ fn the_first_circuit_seeds_hold() {
 #[test]
 fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
     for seed in 0..16 {
-        for plan in [
-            faulty(40),
-            faulty_netrom(40),
-            faulty_rose(40),
-            faulty_rose_transit(40),
-        ] {
-            let outcome = run(
-                seed,
-                Plan {
-                    resets: false,
-                    ..plan
-                },
-            );
+        for plan in [faulty(40), faulty_netrom(40), faulty_rose(40), faulty_rose_transit(40)] {
+            let outcome = run(seed, Plan { resets: false, ..plan });
             let protocol = plan.protocol;
-            assert_eq!(
-                outcome.heard[1], outcome.written[0],
-                "seed {seed}, {protocol:?}"
-            );
-            assert_eq!(
-                outcome.heard[0], outcome.written[1],
-                "seed {seed}, {protocol:?}"
-            );
+            assert_eq!(outcome.heard[1], outcome.written[0], "seed {seed}, {protocol:?}");
+            assert_eq!(outcome.heard[0], outcome.written[1], "seed {seed}, {protocol:?}");
             assert_eq!(
                 outcome.closed,
                 [Some(session::Closed::Normal), Some(session::Closed::Normal)],
@@ -289,32 +229,20 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
 
 /// [`clean`], the call a ROSE call between the stations' switches.
 fn clean_rose(pieces: u32) -> Plan {
-    Plan {
-        protocol: Protocol::Rose,
-        ..clean(pieces)
-    }
+    Plan { protocol: Protocol::Rose, ..clean(pieces) }
 }
 
 /// [`faulty`], the call a ROSE call between the stations' switches.
 fn faulty_rose(pieces: u32) -> Plan {
-    Plan {
-        protocol: Protocol::Rose,
-        ..faulty(pieces)
-    }
+    Plan { protocol: Protocol::Rose, ..faulty(pieces) }
 }
 
 #[test]
 fn a_clean_channel_carries_a_rose_call_everything_both_ways_and_leaves_nothing_behind() {
     let outcome = run(7, clean_rose(50));
     assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
-    assert_eq!(
-        outcome.heard[0],
-        (1_000_000..1_000_050).collect::<Vec<u32>>()
-    );
-    assert_eq!(
-        outcome.closed,
-        [Some(session::Closed::Normal), Some(session::Closed::Normal)]
-    );
+    assert_eq!(outcome.heard[0], (1_000_000..1_000_050).collect::<Vec<u32>>());
+    assert_eq!(outcome.closed, [Some(session::Closed::Normal), Some(session::Closed::Normal)]);
     assert_eq!(outcome.left, vec![(0, 0), (0, 0)]);
     assert_eq!(check(7, &outcome), Ok(()));
 }
@@ -337,13 +265,7 @@ const MOD128_I: [u8; 21] = [
 #[test]
 fn a_frame_is_shown_at_the_modulus_given() {
     assert_eq!(
-        shown(
-            Duration::from_millis(1500),
-            Passage::Sent,
-            "N7LEM",
-            &MOD128_I,
-            Modulus::Mod128
-        ),
+        shown(Duration::from_millis(1500), Passage::Sent, "N7LEM", &MOD128_I, Modulus::Mod128),
         "   1.500 sent    N7LEM Frame { path: Path { \
          dst: WireId { id: Id { call: Callsign(\"NJ7P\"), ssid: S0 }, c_or_h: true, reserved: 3 }, \
          src: WireId { id: Id { call: Callsign(\"N7LEM\"), ssid: S0 }, c_or_h: false, reserved: 3 }, \
@@ -385,18 +307,12 @@ fn showing_the_frames_leaves_the_trace_alone() {
 /// [`clean`], the call a ROSE call switched through VK3XX, which
 /// tries a neighbor that is not there first.
 fn clean_rose_transit(pieces: u32) -> Plan {
-    Plan {
-        protocol: Protocol::RoseTransit,
-        ..clean(pieces)
-    }
+    Plan { protocol: Protocol::RoseTransit, ..clean(pieces) }
 }
 
 /// [`faulty`], the call a ROSE call switched through VK3XX.
 fn faulty_rose_transit(pieces: u32) -> Plan {
-    Plan {
-        protocol: Protocol::RoseTransit,
-        ..faulty(pieces)
-    }
+    Plan { protocol: Protocol::RoseTransit, ..faulty(pieces) }
 }
 
 /// A call switched through a third station, after its first choice of
@@ -406,14 +322,8 @@ fn faulty_rose_transit(pieces: u32) -> Plan {
 fn a_clean_channel_carries_a_switched_rose_call_and_leaves_nothing_behind() {
     let outcome = run(7, clean_rose_transit(50));
     assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
-    assert_eq!(
-        outcome.heard[0],
-        (1_000_000..1_000_050).collect::<Vec<u32>>()
-    );
-    assert_eq!(
-        outcome.closed,
-        [Some(session::Closed::Normal), Some(session::Closed::Normal)]
-    );
+    assert_eq!(outcome.heard[0], (1_000_000..1_000_050).collect::<Vec<u32>>());
+    assert_eq!(outcome.closed, [Some(session::Closed::Normal), Some(session::Closed::Normal)]);
     assert_eq!(outcome.left, vec![(0, 0), (0, 0), (0, 0)]);
     assert_eq!(outcome.pairings, 0);
     assert_eq!(check(7, &outcome), Ok(()));

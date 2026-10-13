@@ -52,30 +52,18 @@ pub fn spawn_with(program: &Path, args: &[&str], log: &Path, env: &[(&str, &str)
         .stderr(Stdio::piped())
         .spawn()
         .unwrap_or_else(|e| panic!("spawn {}: {e}", program.display()));
-    let name = log.file_stem().map_or_else(
-        || program.display().to_string(),
-        |stem| stem.to_string_lossy().into_owned(),
-    );
+    let name = log
+        .file_stem()
+        .map_or_else(|| program.display().to_string(), |stem| stem.to_string_lossy().into_owned());
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
     let told = Arc::new(Mutex::new(String::new()));
     let said = Arc::new(Mutex::new(String::new()));
     let readers = vec![
-        collect(
-            stdout,
-            Arc::clone(&told),
-            file.try_clone().expect("clone the log"),
-        ),
+        collect(stdout, Arc::clone(&told), file.try_clone().expect("clone the log")),
         collect(stderr, Arc::clone(&said), file),
     ];
-    ChildGuard {
-        name,
-        child: Some(child),
-        told,
-        said,
-        readers,
-        log: log.to_owned(),
-    }
+    ChildGuard { name, child: Some(child), told, said, readers, log: log.to_owned() }
 }
 
 fn collect(
@@ -115,18 +103,12 @@ impl ChildGuard {
 
     /// What it has written to stdout so far.
     pub fn told(&self) -> String {
-        self.told
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.told.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// What it has written to stderr so far.
     pub fn said(&self) -> String {
-        self.said
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.said.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// Everything it has written so far, stdout then stderr.
@@ -145,10 +127,8 @@ impl ChildGuard {
         let deadline = Instant::now() + timeout;
         loop {
             let text = self.output_so_far();
-            if let Some((_, rest)) = text
-                .lines()
-                .filter_map(|line| line.split_once(what))
-                .next_back()
+            if let Some((_, rest)) =
+                text.lines().filter_map(|line| line.split_once(what)).next_back()
             {
                 return rest.to_owned();
             }
@@ -198,11 +178,7 @@ impl ChildGuard {
 
     /// Its exit status, if it has exited.
     pub fn try_wait(&mut self) -> Option<ExitStatus> {
-        self.child
-            .as_mut()
-            .expect("child present")
-            .try_wait()
-            .expect("try_wait")
+        self.child.as_mut().expect("child present").try_wait().expect("try_wait")
     }
 
     /// Ask it to stop, as a service manager does.
@@ -239,11 +215,7 @@ impl ChildGuard {
         for reader in self.readers.drain(..) {
             reader.join().ok();
         }
-        Output {
-            status,
-            stdout: self.told().into_bytes(),
-            stderr: self.said().into_bytes(),
-        }
+        Output { status, stdout: self.told().into_bytes(), stderr: self.said().into_bytes() }
     }
 }
 
@@ -272,9 +244,7 @@ pub fn tail(log: &Path) -> String {
 /// instant the event is.
 pub fn log_says(log: &Path, text: &str, timeout: Duration) -> bool {
     crate::wait::polled(timeout, || {
-        plain(&std::fs::read_to_string(log).unwrap_or_default())
-            .contains(text)
-            .then_some(())
+        plain(&std::fs::read_to_string(log).unwrap_or_default()).contains(text).then_some(())
     })
     .is_some()
 }
@@ -287,10 +257,7 @@ pub fn plain(text: &str) -> String {
 /// Write `contents` to `name` under `dir`, and say where.
 pub fn write_file(dir: &Path, name: &str, contents: &str) -> PathBuf {
     let path = dir.join(name);
-    std::fs::File::create(&path)
-        .unwrap()
-        .write_all(contents.as_bytes())
-        .unwrap();
+    std::fs::File::create(&path).unwrap().write_all(contents.as_bytes()).unwrap();
     path
 }
 

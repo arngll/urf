@@ -99,10 +99,7 @@ pub(crate) struct Allocator {
 
 impl Default for Allocator {
     fn default() -> Self {
-        Self {
-            next_index: 1,
-            next_id: 1,
-        }
+        Self { next_index: 1, next_id: 1 }
     }
 }
 
@@ -263,17 +260,11 @@ struct FarNode {
 
 impl FarNode {
     fn asking(node: station::Id) -> Self {
-        Self {
-            node,
-            speaking: Some(node),
-        }
+        Self { node, speaking: Some(node) }
     }
 
     fn asked(node: station::Id) -> Self {
-        Self {
-            node,
-            speaking: None,
-        }
+        Self { node, speaking: None }
     }
 
     fn knows(self, origin: station::Id) -> bool {
@@ -433,12 +424,8 @@ impl Circuit {
             node: origin,
             t1: Some(CircuitT1::whole_seconds(params.min_rto)),
         };
-        let mut circuit = Self::new(
-            local,
-            FarNode::asked(node),
-            State::AwaitingAck { request },
-            params,
-        );
+        let mut circuit =
+            Self::new(local, FarNode::asked(node), State::AwaitingAck { request }, params);
         let mut effects = Effects::default();
         circuit.send_request(&mut effects, &request);
         circuit.start_t1(&mut effects);
@@ -465,11 +452,7 @@ impl Circuit {
             params,
         );
         circuit.unmeasured_rto = unmeasured_rto;
-        let asked = Asked {
-            node: request.node,
-            user: request.user,
-            window: proposed,
-        };
+        let asked = Asked { node: request.node, user: request.user, window: proposed };
         (circuit, asked)
     }
 
@@ -573,11 +556,7 @@ impl Circuit {
     /// made or being made, and not after the session's goodbye, which
     /// was the last thing it had to say.
     fn takes_data(&self) -> bool {
-        !self.goodbye
-            && matches!(
-                self.state,
-                State::Connected { .. } | State::AwaitingAck { .. }
-            )
+        !self.goodbye && matches!(self.state, State::Connected { .. } | State::AwaitingAck { .. })
     }
 
     /// Queue `data`, split at paclen.
@@ -663,13 +642,7 @@ impl Circuit {
             (State::Connected { remote, .. }, Opcode::Information) => {
                 // Its data first, so what its acknowledgment makes us
                 // send acknowledges it in turn.
-                self.on_data(
-                    &mut effects,
-                    remote,
-                    header.tx_seq(),
-                    header.more_follows(),
-                    info,
-                );
+                self.on_data(&mut effects, remote, header.tx_seq(), header.more_follows(), info);
                 self.on_ack(
                     now,
                     &mut effects,
@@ -772,11 +745,8 @@ impl Circuit {
                     return effects;
                 }
                 self.measuring = None;
-                let again: Vec<(Seq<Mod256>, Held)> = self
-                    .unacked
-                    .held()
-                    .map(|(seq, held)| (seq, held.clone()))
-                    .collect();
+                let again: Vec<(Seq<Mod256>, Held)> =
+                    self.unacked.held().map(|(seq, held)| (seq, held.clone())).collect();
                 for (seq, held) in again {
                     self.send_information(&mut effects, remote, seq, &held);
                 }
@@ -903,13 +873,8 @@ impl Circuit {
     }
 
     fn send_request(&mut self, effects: &mut Effects, request: &ConnectRequestInfo) {
-        let header = TransportHeader::new(
-            self.local.index,
-            self.local.id,
-            0,
-            0,
-            Opcode::ConnectRequest,
-        );
+        let header =
+            TransportHeader::new(self.local.index, self.local.id, 0, 0, Opcode::ConnectRequest);
         effects.send(header, Bytes::copy_from_slice(&request.encode()));
     }
 
@@ -921,9 +886,7 @@ impl Circuit {
             self.local.id,
             Opcode::ConnectAck,
         );
-        let info = ConnectAckInfo {
-            window: self.window.get(),
-        };
+        let info = ConnectAckInfo { window: self.window.get() };
         effects.send(header, Bytes::copy_from_slice(&info.encode()));
     }
 
@@ -1037,11 +1000,7 @@ impl Circuit {
     /// expiry since a round trip was last measured, up to 2^4, and
     /// never over the cap.
     fn rto(&self) -> Duration {
-        let measured = self
-            .rtt
-            .rto()
-            .unwrap_or(self.unmeasured_rto)
-            .max(self.params.min_rto);
+        let measured = self.rtt.rto().unwrap_or(self.unmeasured_rto).max(self.params.min_rto);
         let doubled = measured * (1u32 << self.backoff.min(4));
         doubled.min(self.params.max_rto)
     }
@@ -1150,10 +1109,7 @@ impl Circuits {
     }
 
     fn vacant(&mut self) -> Option<VacantEntry<'_, CircuitId, Circuit>> {
-        let name = self
-            .names
-            .candidates()
-            .find(|name| !self.circuits.contains_key(name))?;
+        let name = self.names.candidates().find(|name| !self.circuits.contains_key(name))?;
         match self.circuits.entry(name) {
             Entry::Vacant(vacant) => Some(vacant),
             Entry::Occupied(_) => None,
@@ -1180,14 +1136,9 @@ impl Circuits {
             },
             _ => named,
         };
-        match self.drive_from(origin, header.opcode(), local, |c| {
-            c.on_frame(now, header, info)
-        }) {
+        match self.drive_from(origin, header.opcode(), local, |c| c.on_frame(now, header, info)) {
             Some(effects) => Demuxed::On(local, effects),
-            None => Demuxed::Unknown {
-                named,
-                answer: Some(reset(named)),
-            },
+            None => Demuxed::Unknown { named, answer: Some(reset(named)) },
         }
     }
 
@@ -1203,10 +1154,7 @@ impl Circuits {
         params: &Params,
     ) -> ControlFlow<Demuxed, CircuitId> {
         let Ok(request) = ConnectRequestInfo::parse(info) else {
-            return ControlFlow::Break(Demuxed::Unknown {
-                named,
-                answer: None,
-            });
+            return ControlFlow::Break(Demuxed::Unknown { named, answer: None });
         };
         let again = self
             .circuits
@@ -1217,10 +1165,7 @@ impl Circuits {
             return ControlFlow::Continue(local);
         }
         let Some(vacant) = self.vacant() else {
-            return ControlFlow::Break(Demuxed::Unknown {
-                named,
-                answer: Some(refusal(named)),
-            });
+            return ControlFlow::Break(Demuxed::Unknown { named, answer: Some(refusal(named)) });
         };
         let local = *vacant.key();
         let (circuit, asked) = Circuit::answer(local, origin, header, &request, params.clone());
@@ -1247,10 +1192,7 @@ impl Circuits {
             .map(Circuit::local);
         match local.and_then(|local| Some((local, self.drive(local, Circuit::on_reset)?))) {
             Some((local, effects)) => Demuxed::On(local, effects),
-            None => Demuxed::Unknown {
-                named,
-                answer: None,
-            },
+            None => Demuxed::Unknown { named, answer: None },
         }
     }
 

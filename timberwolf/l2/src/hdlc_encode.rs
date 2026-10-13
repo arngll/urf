@@ -82,12 +82,7 @@ struct BitWriter<'a> {
 
 impl<'a> BitWriter<'a> {
     fn new(buf: &'a mut [u8]) -> Self {
-        Self {
-            buf,
-            byte_pos: 0,
-            current_byte: 0,
-            bit_pos: 0,
-        }
+        Self { buf, byte_pos: 0, current_byte: 0, bit_pos: 0 }
     }
 
     /// Write a single bit (MSB-first within each byte).
@@ -148,17 +143,14 @@ mod tests {
 
     fn written(bits: &[bool], buf: &mut [u8]) -> Result<usize, HdlcError> {
         let mut writer = BitWriter::new(buf);
-        bits.iter()
-            .try_for_each(|&bit| writer.write_bit(bit))
-            .and_then(|()| writer.flush())
+        bits.iter().try_for_each(|&bit| writer.write_bit(bit)).and_then(|()| writer.flush())
     }
 
     fn packed(bits: &[bool]) -> Vec<u8> {
         bits.chunks(8)
             .map(|byte| {
-                (0..8).fold(0, |packed, index| {
-                    packed << 1 | u8::from(byte.get(index) == Some(&true))
-                })
+                (0..8)
+                    .fold(0, |packed, index| packed << 1 | u8::from(byte.get(index) == Some(&true)))
             })
             .collect()
     }
@@ -173,11 +165,7 @@ mod tests {
             }
             Err(HdlcError::EncodeBufTooSmall { needed, available }) => {
                 assert!(room < bits.len().div_ceil(8), "{bits:?} into {room}");
-                assert_eq!(
-                    (needed, available),
-                    (room + 1, room),
-                    "{bits:?} into {room}"
-                );
+                assert_eq!((needed, available), (room + 1, room), "{bits:?} into {room}");
             }
             Err(error) => panic!("{error} for {bits:?} into {room}"),
         }
@@ -227,10 +215,7 @@ mod tests {
         for &byte in &encode_buf[..encoded_len] {
             for bit_idx in (0..8).rev() {
                 let bit = (byte >> bit_idx) & 1 != 0;
-                if let Some(frame) = decoder
-                    .push_bit(bit, &mut decode_buf)
-                    .expect("decode error")
-                {
+                if let Some(frame) = decoder.push_bit(bit, &mut decode_buf).expect("decode error") {
                     result = Some(frame);
                 }
             }
@@ -248,9 +233,8 @@ mod tests {
             108, 111,
         ];
         assert_eq!(hdlc_encode_bits(aligned, &mut buf).unwrap(), 200);
-        let padded: &[u8] = &[
-            134, 136, 100, 138, 140, 142, 224, 130, 132, 98, 134, 136, 138, 97, 3, 240,
-        ];
+        let padded: &[u8] =
+            &[134, 136, 100, 138, 140, 142, 224, 130, 132, 98, 134, 136, 138, 97, 3, 240];
         assert_eq!(hdlc_encode_bits(padded, &mut buf).unwrap(), 161);
     }
 
@@ -325,23 +309,14 @@ mod tests {
         let payload = [0u8; 100];
         let mut tiny_buf = [0u8; 4];
         let result = hdlc_encode(&payload, &mut tiny_buf);
-        assert!(matches!(
-            result,
-            Err(HdlcError::EncodeBufTooSmall {
-                needed: 5,
-                available: 4
-            })
-        ));
+        assert!(matches!(result, Err(HdlcError::EncodeBufTooSmall { needed: 5, available: 4 })));
     }
 
     #[test]
     fn an_empty_buffer_has_no_room_for_the_opening_flag() {
         assert!(matches!(
             hdlc_encode(&[0u8; 20], &mut []),
-            Err(HdlcError::EncodeBufTooSmall {
-                needed: 1,
-                available: 0
-            })
+            Err(HdlcError::EncodeBufTooSmall { needed: 1, available: 0 })
         ));
     }
 
@@ -349,10 +324,7 @@ mod tests {
     fn no_room_for_the_opening_flag_is_too_small() {
         assert!(matches!(
             hdlc_encode(&[0u8; 15], &mut []),
-            Err(HdlcError::EncodeBufTooSmall {
-                needed: 1,
-                available: 0
-            })
+            Err(HdlcError::EncodeBufTooSmall { needed: 1, available: 0 })
         ));
     }
 }

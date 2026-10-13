@@ -10,11 +10,7 @@ fn until_returns_what_the_attempt_gives_once_it_gives_it() {
         |_| "not yet".to_owned(),
         || {
             attempts += 1;
-            if attempts < 3 {
-                Err(std::io::Error::other("refused"))
-            } else {
-                Ok(attempts)
-            }
+            if attempts < 3 { Err(std::io::Error::other("refused")) } else { Ok(attempts) }
         },
     );
     assert_eq!(got, 3);
@@ -55,10 +51,7 @@ async fn tried_async_gives_the_first_success_or_the_last_refusal() {
     })
     .await;
     assert_eq!(got, Ok(3));
-    let got = tried_async(Duration::from_millis(120), async || {
-        Err::<(), _>("still no")
-    })
-    .await;
+    let got = tried_async(Duration::from_millis(120), async || Err::<(), _>("still no")).await;
     assert_eq!(got, Err("still no"));
 }
 
@@ -76,10 +69,7 @@ fn polled_gives_what_arrives_within_the_time_and_nothing_after_it() {
 /// The message a panic in `f` was raised with.
 fn panic_message(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
     let payload = std::panic::catch_unwind(f).expect_err("it panics");
-    payload
-        .downcast_ref::<String>()
-        .cloned()
-        .expect("a formatted message")
+    payload.downcast_ref::<String>().cloned().expect("a formatted message")
 }
 
 #[test]

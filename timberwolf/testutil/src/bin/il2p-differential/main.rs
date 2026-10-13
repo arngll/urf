@@ -61,23 +61,11 @@ fn compare(
     };
     let checks = [
         (ours == *type_0.as_ref().unwrap_or(&theirs), "encoding"),
-        (
-            type_0.is_none() || ours != theirs,
-            "disputed packet encoded alike",
-        ),
-        (
-            receive(&theirs) == [packet],
-            "timberwolf decoding il2p-test",
-        ),
-        (
-            reference.decode(&ours)?.as_deref() == Ok(packet),
-            "il2p-test decoding timberwolf",
-        ),
+        (type_0.is_none() || ours != theirs, "disputed packet encoded alike"),
+        (receive(&theirs) == [packet], "timberwolf decoding il2p-test"),
+        (reference.decode(&ours)?.as_deref() == Ok(packet), "il2p-test decoding timberwolf"),
     ];
-    Ok(checks
-        .into_iter()
-        .filter_map(|(held, fault)| (!held).then_some(fault))
-        .collect())
+    Ok(checks.into_iter().filter_map(|(held, fault)| (!held).then_some(fault)).collect())
 }
 
 fn differential(
@@ -124,11 +112,7 @@ fn step(
     runs: usize,
 ) -> Result<Step, Box<dyn Error>> {
     let flip = Bernoulli::new(ber)?;
-    let mut step = Step {
-        ber: format!("{ber:.3e}"),
-        trials: runs,
-        ..Step::default()
-    };
+    let mut step = Step { ber: format!("{ber:.3e}"), trials: runs, ..Step::default() };
     for run in 0..runs {
         let class = [Class::Translatable, Class::Untranslatable][run % 2];
         let packet = packets.generate(class);
@@ -155,14 +139,7 @@ fn sweep(
 ) -> Result<Value, Box<dyn Error>> {
     let mut packets = Packets::new(seed, Some(info));
     let steps = (0..SWEEP_STEPS)
-        .map(|index| {
-            step(
-                reference,
-                &mut packets,
-                10f64.powf(-6.0 + f64::from(index) / 2.0),
-                runs,
-            )
-        })
+        .map(|index| step(reference, &mut packets, 10f64.powf(-6.0 + f64::from(index) / 2.0), runs))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!({"info_bytes": info, "sync_tolerance": SYNC_TOLERANCE, "steps": steps}))
 }
@@ -175,14 +152,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let seed: u64 = seed.parse()?;
     let mut reference = Reference::spawn(program, SYNC_TOLERANCE)?;
     let report = BTreeMap::from([
-        (
-            "differential",
-            differential(&mut reference, seed, count.parse()?)?,
-        ),
-        (
-            "sweep",
-            sweep(&mut reference, seed, runs.parse()?, info.parse()?)?,
-        ),
+        ("differential", differential(&mut reference, seed, count.parse()?)?),
+        ("sweep", sweep(&mut reference, seed, runs.parse()?, info.parse()?)?),
     ]);
     println!("{}", serde_json::to_string(&report)?);
     Ok(())

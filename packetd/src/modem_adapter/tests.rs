@@ -27,18 +27,9 @@ fn demux_dispatches_to_correct_port() {
     senders.insert(crate::config::ChannelName::from("2m"), tx_a);
     senders.insert(crate::config::ChannelName::from("70cm"), tx_b);
 
-    let frame_a = modem_api::Frame {
-        channel: "2m".into(),
-        ..Default::default()
-    };
-    let frame_b = modem_api::Frame {
-        channel: "70cm".into(),
-        ..Default::default()
-    };
-    let frame_unknown = modem_api::Frame {
-        channel: "unknown".into(),
-        ..Default::default()
-    };
+    let frame_a = modem_api::Frame { channel: "2m".into(), ..Default::default() };
+    let frame_b = modem_api::Frame { channel: "70cm".into(), ..Default::default() };
+    let frame_unknown = modem_api::Frame { channel: "unknown".into(), ..Default::default() };
 
     demux_frame(&senders, frame_a);
     demux_frame(&senders, frame_b);
@@ -57,10 +48,7 @@ fn demux_drops_frame_when_channel_full() {
     senders.insert(crate::config::ChannelName::from("2m"), tx);
 
     // Fill the channel.
-    let frame1 = modem_api::Frame {
-        channel: "2m".into(),
-        ..Default::default()
-    };
+    let frame1 = modem_api::Frame { channel: "2m".into(), ..Default::default() };
     demux_frame(&senders, frame1);
 
     // This should be dropped (channel full), not panic.
@@ -86,10 +74,7 @@ fn demux_drops_frame_when_receiver_disconnected() {
     drop(rx);
 
     // Should not panic.
-    let frame = modem_api::Frame {
-        channel: "2m".into(),
-        ..Default::default()
-    };
+    let frame = modem_api::Frame { channel: "2m".into(), ..Default::default() };
     demux_frame(&senders, frame);
 }
 
@@ -124,10 +109,7 @@ fn demux_accepts_max_size_frame() {
     };
     demux_frame(&senders, frame);
 
-    assert!(
-        rx.try_recv().is_ok(),
-        "frame at max size should be accepted"
-    );
+    assert!(rx.try_recv().is_ok(), "frame at max size should be accepted");
 }
 
 // --- Backoff ---
@@ -142,15 +124,9 @@ fn a_retry_waits_between_a_tenth_of_a_second_and_the_cap_and_starts_over_on_rese
         "a tenth of a second, give or take the jitter: {first:?}"
     );
     for _ in 0..20 {
-        assert!(
-            wait_of(&mut b) <= max + max / 2,
-            "never more than the cap and its jitter"
-        );
+        assert!(wait_of(&mut b) <= max + max / 2, "never more than the cap and its jitter");
     }
-    assert!(
-        wait_of(&mut b) >= max / 2,
-        "at the cap, give or take the jitter"
-    );
+    assert!(wait_of(&mut b) >= max / 2, "at the cap, give or take the jitter");
     b.reset();
     assert!(wait_of(&mut b) <= Duration::from_millis(150), "starts over");
 }
@@ -207,25 +183,16 @@ framing "HDLC"
 fn a_modem_spec_groups_the_ports_on_each_modem() {
     let config = crate::config::Config::parse(TWO_MODEMS).unwrap();
     let ports = |spec: &ModemSpec| {
-        spec.ports
-            .iter()
-            .map(|p| (p.name.to_string(), p.channel.to_string()))
-            .collect::<Vec<_>>()
+        spec.ports.iter().map(|p| (p.name.to_string(), p.channel.to_string())).collect::<Vec<_>>()
     };
     let specs = specs(&config);
     assert_eq!(
-        specs
-            .iter()
-            .map(|m| (&*m.name, m.address.to_string(), ports(m)))
-            .collect::<Vec<_>>(),
+        specs.iter().map(|m| (&*m.name, m.address.to_string(), ports(m))).collect::<Vec<_>>(),
         [
             (
                 "tw",
                 "http://127.0.0.1:50051/".to_owned(),
-                vec![
-                    ("uhf".to_owned(), "70cm".to_owned()),
-                    ("vhf".to_owned(), "2m".to_owned())
-                ]
+                vec![("uhf".to_owned(), "70cm".to_owned()), ("vhf".to_owned(), "2m".to_owned())]
             ),
             (
                 "udp",
@@ -238,10 +205,7 @@ fn a_modem_spec_groups_the_ports_on_each_modem() {
 
 #[test]
 fn port_spec_fields() {
-    let spec = PortSpec {
-        name: "vhf".into(),
-        channel: "2m".into(),
-    };
+    let spec = PortSpec { name: "vhf".into(), channel: "2m".into() };
     assert_eq!(spec.name, "vhf");
     assert_eq!(spec.channel, "2m");
 }

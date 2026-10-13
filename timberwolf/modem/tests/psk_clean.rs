@@ -33,12 +33,7 @@ fn decoded(
     framing: Framing,
     lead: usize,
 ) -> Vec<Vec<u8>> {
-    let modulation = Modulation::Psk {
-        mode,
-        symbol_rate,
-        rrc_alpha: 0.25,
-        coding,
-    };
+    let modulation = Modulation::Psk { mode, symbol_rate, rrc_alpha: 0.25, coding };
     let mut tx = Tx::new(modulation, SAMPLE_RATE);
     let bursts = frames().into_iter().flat_map(|frame| {
         let bits = framing::burst(
@@ -51,9 +46,7 @@ fn decoded(
             Signal::Real(_) => panic!("PSK transmits IQ"),
         }
     });
-    let samples: Vec<_> = std::iter::repeat_n(Iq::default(), lead)
-        .chain(bursts)
-        .collect();
+    let samples: Vec<_> = std::iter::repeat_n(Iq::default(), lead).chain(bursts).collect();
     let mut rx = Psk::new(mode, symbol_rate, SAMPLE_RATE, 0.25, coding, &[framing]);
     let mut decoded: Vec<Vec<u8>> = samples
         .chunks(1024)
@@ -72,11 +65,7 @@ fn decoded(
 fn a_clean_1600_symbol_a_second_channel_decodes_every_frame() {
     for mode in [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk] {
         for coding in [Code::None, Code::ViterbiK7, Code::LdpcTc512] {
-            for framing in [
-                Framing::Hdlc,
-                Framing::Fx25,
-                Framing::Il2p(TrailingCrc::Absent),
-            ] {
+            for framing in [Framing::Hdlc, Framing::Fx25, Framing::Il2p(TrailingCrc::Absent)] {
                 assert_eq!(
                     decoded(mode, 1600.0, coding, framing, 0),
                     frames(),
@@ -102,10 +91,7 @@ fn oqpsk_viterbi_il2p_short_leads(symbol_rate: f32, samples_per_symbol: usize) -
 /// quarter turn pairs each Q rail with the next symbol's I rail.
 #[test]
 fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample() {
-    assert_eq!(
-        oqpsk_viterbi_il2p_short_leads(1600.0, 30),
-        Vec::<usize>::new()
-    );
+    assert_eq!(oqpsk_viterbi_il2p_short_leads(1600.0, 30), Vec::<usize>::new());
 }
 
 /// Under K=7 coding IL2P's 0x55 preamble was a tone under O-QPSK's
@@ -113,47 +99,30 @@ fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample() {
 /// as the sync word arrived; the coded preamble must carry timing.
 #[test]
 fn an_oqpsk_viterbi_il2p_channel_decodes_every_frame_from_every_start_sample_at_16000() {
-    assert_eq!(
-        oqpsk_viterbi_il2p_short_leads(16000.0, 3),
-        Vec::<usize>::new()
-    );
+    assert_eq!(oqpsk_viterbi_il2p_short_leads(16000.0, 3), Vec::<usize>::new());
 }
 
 fn il2p_short_leads(mode: Mode, coding: Code) -> Vec<usize> {
     let framing = Framing::Il2p(TrailingCrc::Absent);
-    (0..30)
-        .filter(|&lead| decoded(mode, 1600.0, coding, framing, lead) != frames())
-        .collect()
+    (0..30).filter(|&lead| decoded(mode, 1600.0, coding, framing, lead) != frames()).collect()
 }
 
 #[test]
 fn a_clean_qpsk_1600_il2p_channel_decodes_every_frame_from_every_start_sample() {
-    assert_eq!(
-        il2p_short_leads(Mode::Qpsk, Code::None),
-        Vec::<usize>::new()
-    );
+    assert_eq!(il2p_short_leads(Mode::Qpsk, Code::None), Vec::<usize>::new());
 }
 
 #[test]
 fn a_clean_qpsk_1600_ldpc_il2p_channel_decodes_every_frame_from_every_start_sample() {
-    assert_eq!(
-        il2p_short_leads(Mode::Qpsk, Code::LdpcTc512),
-        Vec::<usize>::new()
-    );
+    assert_eq!(il2p_short_leads(Mode::Qpsk, Code::LdpcTc512), Vec::<usize>::new());
 }
 
 #[test]
 fn a_clean_oqpsk_1600_il2p_channel_decodes_every_frame_from_every_start_sample() {
-    assert_eq!(
-        il2p_short_leads(Mode::Oqpsk, Code::None),
-        Vec::<usize>::new()
-    );
+    assert_eq!(il2p_short_leads(Mode::Oqpsk, Code::None), Vec::<usize>::new());
 }
 
 #[test]
 fn a_clean_oqpsk_1600_ldpc_il2p_channel_decodes_every_frame_from_every_start_sample() {
-    assert_eq!(
-        il2p_short_leads(Mode::Oqpsk, Code::LdpcTc512),
-        Vec::<usize>::new()
-    );
+    assert_eq!(il2p_short_leads(Mode::Oqpsk, Code::LdpcTc512), Vec::<usize>::new());
 }

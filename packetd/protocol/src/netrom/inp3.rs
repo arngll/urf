@@ -55,11 +55,7 @@ impl TargetTime {
 
     /// A time in 10 ms units, no further than the horizon.
     pub const fn new(ticks: u16) -> Self {
-        if ticks > 60_000 {
-            Self::HORIZON
-        } else {
-            Self(ticks)
-        }
+        if ticks > 60_000 { Self::HORIZON } else { Self(ticks) }
     }
 
     /// From a duration, rounded to 10 ms, no further than the horizon.
@@ -127,10 +123,7 @@ pub enum RipOption {
 /// padded with spaces.
 fn padded(text: &[u8]) -> Option<Alias> {
     let mut alias = [b' '; 6];
-    alias
-        .get_mut(..text.len())
-        .filter(|_| !text.is_empty())?
-        .copy_from_slice(text);
+    alias.get_mut(..text.len()).filter(|_| !text.is_empty())?.copy_from_slice(text);
     Alias::try_from(alias).ok()
 }
 
@@ -144,10 +137,7 @@ impl RipOption {
     fn of(kind: u8, data: &[u8]) -> Self {
         match (kind, data) {
             (Self::ALIAS, text) => Self::alias(text),
-            (Self::IP, &[a, b, c, d, mask]) => Self::Ip {
-                address: [a, b, c, d],
-                mask,
-            },
+            (Self::IP, &[a, b, c, d, mask]) => Self::Ip { address: [a, b, c, d], mask },
             _ => Self::other(kind, data),
         }
     }
@@ -160,10 +150,7 @@ impl RipOption {
 
     /// The option of type `kind` as it came.
     fn other(kind: u8, data: &[u8]) -> Self {
-        Self::Other {
-            kind,
-            data: data.to_vec(),
-        }
+        Self::Other { kind, data: data.to_vec() }
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -290,12 +277,7 @@ fn rip(input: &mut Input<'_>) -> Result<Rip, Error> {
     while let Some(option) = option(input)? {
         options.push(option);
     }
-    Ok(Rip {
-        node,
-        hops,
-        time: TargetTime::new(ticks),
-        options,
-    })
+    Ok(Rip { node, hops, time: TargetTime::new(ticks), options })
 }
 
 /// One option of a RIP: a length that counts itself and the type,
@@ -400,10 +382,7 @@ impl<I, X> FromExternalError<I, X> for NotRtt {
 fn stamp(input: &mut Input<'_>) -> Result<u32, NotRtt> {
     token::take(10usize)
         .try_map(|bytes: &[u8]| {
-            std::str::from_utf8(bytes)
-                .ok()
-                .and_then(|text| text.trim().parse().ok())
-                .ok_or(NotRtt)
+            std::str::from_utf8(bytes).ok().and_then(|text| text.trim().parse().ok()).ok_or(NotRtt)
         })
         .parse_next(input)
 }
@@ -457,10 +436,8 @@ impl Flags {
     /// The flags in `input`: words, those beginning `$` read, to the
     /// end.
     fn parser<'a, E: ParserError<&'a [u8]>>(input: &mut &'a [u8]) -> Result<Self, E> {
-        let word = preceded(
-            token::take_while(0.., b' '),
-            token::take_while(1.., |b: u8| b != b' '),
-        );
+        let word =
+            preceded(token::take_while(0.., b' '), token::take_while(1.., |b: u8| b != b' '));
         repeat(0.., word)
             .fold(Self::default, |mut flags, word: &[u8]| {
                 flags.set(word);
@@ -530,10 +507,8 @@ impl RttMessage {
     pub fn encode(&self) -> [u8; RTT_LEN] {
         let mut out = [b' '; RTT_LEN];
         out[..6].copy_from_slice(b"L3RTT:");
-        let stamps = format!(
-            "{:>10} {:>10} {:>10} {:>10} ",
-            self.sent, self.srtt, self.last, self.id
-        );
+        let stamps =
+            format!("{:>10} {:>10} {:>10} {:>10} ", self.sent, self.srtt, self.last, self.id);
         out[7..51].copy_from_slice(&stamps.as_bytes()[..44]);
         let alias = self.alias.to_string();
         out[51..51 + alias.len().min(7)].copy_from_slice(&alias.as_bytes()[..alias.len().min(7)]);

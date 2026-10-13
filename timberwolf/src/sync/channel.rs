@@ -32,12 +32,7 @@ pub(crate) struct Receiver<T>(Arc<Shared<T>>);
 /// A channel holding at most `capacity` messages.
 pub(crate) fn bounded<T>(capacity: usize) -> (Sender<T>, Receiver<T>) {
     let shared = Arc::new(Shared {
-        state: Mutex::new(State {
-            queue: VecDeque::new(),
-            capacity,
-            senders: 1,
-            receiving: true,
-        }),
+        state: Mutex::new(State { queue: VecDeque::new(), capacity, senders: 1, receiving: true }),
         changed: Condvar::new(),
     });
     (Sender(Arc::clone(&shared)), Receiver(shared))

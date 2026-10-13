@@ -28,11 +28,7 @@ fn a_timer_started_again_has_the_new_deadline_and_no_other() {
     assert_eq!(deadlines.at(TimerId::T1), Some(now + ms(300)));
     assert_eq!(deadlines.next_but(&[]), Some(now + ms(300)));
 
-    assert_eq!(
-        deadlines.expired(now + ms(150), &[]),
-        vec![],
-        "the old deadline is gone"
-    );
+    assert_eq!(deadlines.expired(now + ms(150), &[]), vec![], "the old deadline is gone");
     assert_eq!(deadlines.expired(now + ms(300), &[]), vec![TimerId::T1]);
     assert!(deadlines.is_empty(), "fired, so no longer running");
 }
@@ -60,10 +56,7 @@ fn two_due_at_once_fire_in_a_fixed_order() {
     let mut deadlines = Deadlines::default();
     deadlines.set(TimerId::Lifetime, now);
     deadlines.set(TimerId::T1, now);
-    assert_eq!(
-        deadlines.expired(now, &[]),
-        vec![TimerId::T1, TimerId::Lifetime]
-    );
+    assert_eq!(deadlines.expired(now, &[]), vec![TimerId::T1, TimerId::Lifetime]);
 }
 
 #[test]
@@ -74,17 +67,9 @@ fn a_shifted_timer_keeps_the_time_it_had_left() {
     deadlines.set(TimerId::T3, now + ms(100));
     deadlines.shift(TimerId::T1, ms(40));
     assert_eq!(deadlines.at(TimerId::T1), Some(now + ms(140)));
-    assert_eq!(
-        deadlines.at(TimerId::T3),
-        Some(now + ms(100)),
-        "only the one asked"
-    );
+    assert_eq!(deadlines.at(TimerId::T3), Some(now + ms(100)), "only the one asked");
     deadlines.shift(TimerId::T2, ms(40));
-    assert_eq!(
-        deadlines.at(TimerId::T2),
-        None,
-        "a timer not running is not started"
-    );
+    assert_eq!(deadlines.at(TimerId::T2), None, "a timer not running is not started");
 }
 
 #[test]

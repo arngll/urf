@@ -48,13 +48,7 @@ pub(crate) fn gamma(n: usize) -> f64 {
 /// The FIR filter y[n] = Σ_k h[k]·x[n-k], starting from rest.
 pub(crate) fn convolve(h: &[f64], x: &[f32]) -> Vec<f64> {
     (0..x.len())
-        .map(|n| {
-            h.iter()
-                .take(n + 1)
-                .enumerate()
-                .map(|(k, &tap)| tap * f64::from(x[n - k]))
-                .sum()
-        })
+        .map(|n| h.iter().take(n + 1).enumerate().map(|(k, &tap)| tap * f64::from(x[n - k])).sum())
         .collect()
 }
 
@@ -102,10 +96,7 @@ pub(crate) fn largest_difference(
     a: impl IntoIterator<Item = f64>,
     b: impl IntoIterator<Item = f64>,
 ) -> f64 {
-    a.into_iter()
-        .zip(b)
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0, f64::max)
+    a.into_iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
 }
 
 /// A clocked symbol stream: `preamble` alternating symbols starting with
@@ -150,9 +141,7 @@ impl Clock {
                 let nearest = t as isize;
                 (nearest - 8..=nearest + 8)
                     .filter_map(|k| {
-                        usize::try_from(k)
-                            .ok()
-                            .and_then(|k| levels.get(k).map(|&a| (k, a)))
+                        usize::try_from(k).ok().and_then(|k| levels.get(k).map(|&a| (k, a)))
                     })
                     .map(|(k, a)| f64::from(a) * raised_cosine_pulse(t - k as f64 - 0.5, rolloff))
                     .sum::<f64>() as f32
@@ -164,11 +153,7 @@ impl Clock {
 /// The raised-cosine pulse at t symbols from its center, in f64.
 fn raised_cosine_pulse(t: f64, rolloff: f64) -> f64 {
     use std::f64::consts::PI;
-    let sinc = if t == 0.0 {
-        1.0
-    } else {
-        (PI * t).sin() / (PI * t)
-    };
+    let sinc = if t == 0.0 { 1.0 } else { (PI * t).sin() / (PI * t) };
     let edge = 2.0 * rolloff * t;
     if (edge.abs() - 1.0).abs() < 1e-9 {
         PI / 4.0 * sinc
@@ -197,9 +182,7 @@ pub(crate) fn locked<T: PartialEq>(recovered: &[T], sent: &[T], lock: usize) -> 
     let last = usize::try_from(sent.len() as isize - TAIL - j).unwrap_or(0);
     match (lock..last).find(|&i| !agrees(i, j)) {
         Some(i) if i >= recovered.len() => Err(format!("{i} symbols recovered of {last}")),
-        Some(i) => Err(format!(
-            "aligned at {j}, first disagreement at symbol {i} of {last}"
-        )),
+        Some(i) => Err(format!("aligned at {j}, first disagreement at symbol {i} of {last}")),
         None => Ok(()),
     }
 }
@@ -207,21 +190,13 @@ pub(crate) fn locked<T: PartialEq>(recovered: &[T], sent: &[T], lock: usize) -> 
 pub(crate) fn hamming_sinc(len: usize, band: (f64, f64), sample_rate: f64) -> Vec<f64> {
     use std::f64::consts::PI;
     let sinc = |x: f64| {
-        if x == 0.0 {
-            1.0
-        } else {
-            (PI * x).sin() / (PI * x)
-        }
+        if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) }
     };
     let nyquist = sample_rate / 2.0;
     let (low, high) = (band.0 / nyquist, band.1 / nyquist);
     let middle = (len as f64 - 1.0) / 2.0;
     let window = |k: usize| {
-        if len == 1 {
-            1.0
-        } else {
-            0.54 - 0.46 * (2.0 * PI * k as f64 / (len as f64 - 1.0)).cos()
-        }
+        if len == 1 { 1.0 } else { 0.54 - 0.46 * (2.0 * PI * k as f64 / (len as f64 - 1.0)).cos() }
     };
     let taps: Vec<f64> = (0..len)
         .map(|k| {

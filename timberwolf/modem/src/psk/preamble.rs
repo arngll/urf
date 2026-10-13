@@ -116,9 +116,7 @@ struct Search {
 impl Frequency {
     fn turns(&self, ages: &[f32], len: usize) -> Vec<Iq> {
         let period = len as f32;
-        ages.iter()
-            .map(|&age| Iq::from_polar(1.0, TAU * self.cycles * age / period))
-            .collect()
+        ages.iter().map(|&age| Iq::from_polar(1.0, TAU * self.cycles * age / period)).collect()
     }
 
     fn of(len: usize) -> Vec<Self> {
@@ -126,11 +124,7 @@ impl Frequency {
         (0..len)
             .flat_map(|bin| {
                 let k = bin as f32;
-                let frequency = |cycles, weight| Self {
-                    bin,
-                    cycles,
-                    weight,
-                };
+                let frequency = |cycles, weight| Self { bin, cycles, weight };
                 match (2.0 * k).total_cmp(&period) {
                     std::cmp::Ordering::Less => vec![frequency(k, 1.0)],
                     std::cmp::Ordering::Equal => vec![frequency(k, 0.5), frequency(-k, 0.5)],
@@ -162,11 +156,7 @@ impl Search {
     fn new(samples_per_symbol: f32, len: usize, stagger: f32) -> Self {
         let frequencies = Frequency::of(len);
         let symbols = (len as f32 / samples_per_symbol).round() as usize;
-        let offsets: &[f32] = if stagger == 0.0 {
-            &[0.0]
-        } else {
-            &[stagger, 0.0]
-        };
+        let offsets: &[f32] = if stagger == 0.0 { &[0.0] } else { &[stagger, 0.0] };
         let turns = (0..SEARCHED_INSTANTS)
             .flat_map(|step| {
                 let q_age = samples_per_symbol * step as f32 / SEARCHED_INSTANTS as f32;
@@ -174,9 +164,7 @@ impl Search {
                     .map(|symbol| q_age + samples_per_symbol * symbol as f32)
                     .flat_map(|age| offsets.iter().map(move |&offset| age + offset))
                     .collect();
-                frequencies
-                    .iter()
-                    .flat_map(move |frequency| frequency.turns(&ages, len))
+                frequencies.iter().flat_map(move |frequency| frequency.turns(&ages, len))
             })
             .collect();
         Self {
@@ -195,28 +183,16 @@ impl Search {
         let dft: Vec<Iq> = self
             .twiddles
             .chunks(self.len)
-            .map(|twiddles| {
-                folded
-                    .iter()
-                    .zip(twiddles)
-                    .map(|(&x, &twiddle)| x * twiddle)
-                    .sum()
-            })
+            .map(|twiddles| folded.iter().zip(twiddles).map(|(&x, &twiddle)| x * twiddle).sum())
             .collect();
-        self.frequencies
-            .iter()
-            .map(|frequency| dft[frequency.bin] * frequency.weight)
-            .collect()
+        self.frequencies.iter().map(|frequency| dft[frequency.bin] * frequency.weight).collect()
     }
 
     fn rails(&self, bins: &[Iq], step: usize) -> Vec<(Iq, Iq)> {
         let ages = self.symbols * (1 + usize::from(self.staggered));
         let mut sums = vec![Iq::default(); ages];
         let step_turns = self.turns.chunks(ages * bins.len()).nth(step);
-        for (&bin, turns) in bins
-            .iter()
-            .zip(step_turns.into_iter().flat_map(|t| t.chunks(ages)))
-        {
+        for (&bin, turns) in bins.iter().zip(step_turns.into_iter().flat_map(|t| t.chunks(ages))) {
             for (sum, &turn) in sums.iter_mut().zip(turns) {
                 *sum += bin * turn;
             }
@@ -246,13 +222,12 @@ impl Search {
             .zip(powers)
             .zip(&self.phases)
             .map(|((sum, power), &(phase, _))| (opening(sum, power, rails.len()), phase))
-            .fold((0.0, 0.0), |widest, candidate| {
-                if candidate.0 > widest.0 {
-                    candidate
-                } else {
-                    widest
-                }
-            })
+            .fold(
+                (0.0, 0.0),
+                |widest, candidate| {
+                    if candidate.0 > widest.0 { candidate } else { widest }
+                },
+            )
     }
 
     fn searched(&self, folded: &[Iq]) -> Option<(f32, f32)> {
@@ -265,10 +240,7 @@ impl Search {
                 (opening, phase, q_age)
             })
             .collect();
-        let least = openings
-            .iter()
-            .map(|&(opening, _, _)| opening)
-            .fold(f32::MAX, f32::min);
+        let least = openings.iter().map(|&(opening, _, _)| opening).fold(f32::MAX, f32::min);
         let (opening, phase, q_age) = openings.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
         (opening > OPEN_ABOVE && opening - least > CONTRAST_ABOVE)
             .then(|| (phase, (-q_age).rem_euclid(sps)))
@@ -276,11 +248,7 @@ impl Search {
 }
 
 fn opening(sum: f32, power: f32, rails: usize) -> f32 {
-    if power > 0.0 {
-        sum * sum / (2.0 * rails as f32 * power)
-    } else {
-        0.0
-    }
+    if power > 0.0 { sum * sum / (2.0 * rails as f32 * power) } else { 0.0 }
 }
 
 /// A burst as measured over its preamble.
@@ -352,16 +320,8 @@ impl Preamble {
             self.magnitude = self.products.held().iter().map(|p| p.norm()).sum();
         }
 
-        let repeating = if self.magnitude > 0.0 {
-            self.sum.norm() / self.magnitude
-        } else {
-            0.0
-        };
-        self.repeated_for = if repeating > REPEATING_ABOVE {
-            self.repeated_for + 1
-        } else {
-            0
-        };
+        let repeating = if self.magnitude > 0.0 { self.sum.norm() / self.magnitude } else { 0.0 };
+        self.repeated_for = if repeating > REPEATING_ABOVE { self.repeated_for + 1 } else { 0 };
         if self.armed != Arming::Spent && self.repeated_for >= self.products.len() {
             let (burst, measured) = self.measure(self.armed);
             self.armed = match measured {
@@ -400,11 +360,7 @@ impl Preamble {
                 instant: searched.map(|(_, instant)| instant),
             };
         }
-        Acquisition {
-            frequency,
-            phase: self.phase(frequency, instant.unwrap_or(0.0)),
-            instant,
-        }
+        Acquisition { frequency, phase: self.phase(frequency, instant.unwrap_or(0.0)), instant }
     }
 
     fn staggered(&self, frequency: f32, armed: Arming) -> (Acquisition, Measured) {
@@ -467,10 +423,7 @@ impl Preamble {
         let (line, energy) = (0..self.products.len())
             .map(|age| (age as f32, self.samples.ago(age).norm_sqr()))
             .fold((Iq::default(), 0.0), |(line, energy), (age, power)| {
-                (
-                    line + Iq::from_polar(power, TAU * age / sps),
-                    energy + power,
-                )
+                (line + Iq::from_polar(power, TAU * age / sps), energy + power)
             });
         (line.norm() > TIMED_ABOVE * energy).then(|| (-line.arg() / TAU * sps).rem_euclid(sps))
     }
@@ -535,15 +488,7 @@ mod tests {
             coding: Code::None,
         };
         let bits = framing::preamble(framing, modulation, None);
-        measure_bits(
-            &bits,
-            Code::None,
-            mode,
-            symbol_rate,
-            offset_hz,
-            phase,
-            delay,
-        )
+        measure_bits(&bits, Code::None, mode, symbol_rate, offset_hz, phase, delay)
     }
 
     fn measure_bits(
@@ -561,11 +506,8 @@ mod tests {
         let turn = TAU * offset_hz / SAMPLE_RATE;
         let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
         let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut preamble = Preamble::new(
-            SAMPLE_RATE / symbol_rate,
-            mode,
-            code.qpsk_symbols_per_octet(),
-        );
+        let mut preamble =
+            Preamble::new(SAMPLE_RATE / symbol_rate, mode, code.qpsk_symbols_per_octet());
         std::iter::repeat_n(Iq::default(), delay)
             .chain(
                 sent.into_iter()
@@ -585,12 +527,9 @@ mod tests {
         phase_within: f32,
     ) {
         let sps = SAMPLE_RATE / symbol_rate;
-        for (offset_hz, phase, delay) in [
-            (0.0, 0.0, 0),
-            (0.0, 1.0, 15),
-            (25.0, 0.5, 7),
-            (-40.0, 2.0, 22),
-        ] {
+        for (offset_hz, phase, delay) in
+            [(0.0, 0.0, 0), (0.0, 1.0, 15), (25.0, 0.5, 7), (-40.0, 2.0, 22)]
+        {
             let (n, burst) = measure(framing, Mode::Qpsk, symbol_rate, offset_hz, phase, delay);
             let turn = TAU * offset_hz / SAMPLE_RATE;
             let carrier = phase + turn * (n - delay - FILTER_DELAY) as f32;
@@ -602,10 +541,7 @@ mod tests {
                 "{offset_hz} Hz: {}",
                 burst.frequency
             );
-            assert!(
-                error.abs() < phase_within,
-                "{offset_hz} Hz: phase off by {error}"
-            );
+            assert!(error.abs() < phase_within, "{offset_hz} Hz: phase off by {error}");
             assert!(
                 (burst.instant.expect("the fill has timing") - instant.rem_euclid(sps)).abs()
                     < 1e-3,
@@ -682,12 +618,9 @@ mod tests {
     fn assert_one_pairing(symbol_rate: f32, frequency_within: f32) {
         let il2p = Framing::Il2p(twl2::il2p::TrailingCrc::Absent);
         let sps = SAMPLE_RATE / symbol_rate;
-        for (offset_hz, phase, delay) in [
-            (0.0, 0.0, 0),
-            (0.0, 1.0, 15),
-            (25.0, 0.5, 7),
-            (-40.0, 2.0, 22),
-        ] {
+        for (offset_hz, phase, delay) in
+            [(0.0, 0.0, 0), (0.0, 1.0, 15), (25.0, 0.5, 7), (-40.0, 2.0, 22)]
+        {
             let (n, burst) = measure(il2p, Mode::Oqpsk, symbol_rate, offset_hz, phase, delay);
             let turn = TAU * offset_hz / SAMPLE_RATE;
             let carrier = phase + turn * (n - delay - FILTER_DELAY) as f32;
@@ -731,11 +664,8 @@ mod tests {
         sent.extend_from_slice(tx.finish());
         let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
         let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut preamble = Preamble::new(
-            SAMPLE_RATE / symbol_rate,
-            mode,
-            Code::None.qpsk_symbols_per_octet(),
-        );
+        let mut preamble =
+            Preamble::new(SAMPLE_RATE / symbol_rate, mode, Code::None.qpsk_symbols_per_octet());
         sent.into_iter()
             .map(|sample| iq(rrc_i.process(sample.re), rrc_q.process(sample.im)))
             .enumerate()
@@ -746,11 +676,7 @@ mod tests {
     #[test]
     fn an_o_qpsk_preamble_that_gives_the_phase_is_measured_again_each_window_it_repeats_for() {
         let il2p = Framing::Il2p(twl2::il2p::TrailingCrc::Absent);
-        let gaps = |at: Vec<usize>| {
-            at.windows(2)
-                .map(|pair| pair[1] - pair[0])
-                .collect::<Vec<_>>()
-        };
+        let gaps = |at: Vec<usize>| at.windows(2).map(|pair| pair[1] - pair[0]).collect::<Vec<_>>();
         assert_eq!(gaps(measured_at(il2p, Mode::Oqpsk, 1600.0)), [480; 6]);
         assert_eq!(gaps(measured_at(il2p, Mode::Oqpsk, 16000.0)), [48; 6]);
         assert_eq!(measured_at(il2p, Mode::Qpsk, 1600.0).len(), 1);
@@ -832,42 +758,12 @@ mod tests {
     }
 
     const KEYINGS: [Keying; 6] = [
-        Keying {
-            offset_hz: 0.0,
-            phase: 0.0,
-            delay: 0,
-            snr_db: None,
-        },
-        Keying {
-            offset_hz: 0.0,
-            phase: 1.0,
-            delay: 15,
-            snr_db: None,
-        },
-        Keying {
-            offset_hz: 25.0,
-            phase: 0.5,
-            delay: 7,
-            snr_db: None,
-        },
-        Keying {
-            offset_hz: -40.0,
-            phase: 2.0,
-            delay: 22,
-            snr_db: None,
-        },
-        Keying {
-            offset_hz: 10.0,
-            phase: FRAC_PI_4,
-            delay: 3,
-            snr_db: None,
-        },
-        Keying {
-            offset_hz: 0.0,
-            phase: -FRAC_PI_4,
-            delay: 11,
-            snr_db: None,
-        },
+        Keying { offset_hz: 0.0, phase: 0.0, delay: 0, snr_db: None },
+        Keying { offset_hz: 0.0, phase: 1.0, delay: 15, snr_db: None },
+        Keying { offset_hz: 25.0, phase: 0.5, delay: 7, snr_db: None },
+        Keying { offset_hz: -40.0, phase: 2.0, delay: 22, snr_db: None },
+        Keying { offset_hz: 10.0, phase: FRAC_PI_4, delay: 3, snr_db: None },
+        Keying { offset_hz: 0.0, phase: -FRAC_PI_4, delay: 11, snr_db: None },
     ];
 
     const SEARCHED_PHASE_WITHIN: f32 = 0.05;
@@ -901,21 +797,14 @@ mod tests {
     #[test]
     fn k7_coded_il2p_fill_under_o_qpsk_gives_the_carrier_and_the_decision_instants_of_one_pairing()
     {
-        assert_searched(
-            Framing::Il2p(twl2::il2p::TrailingCrc::Absent),
-            Code::ViterbiK7,
-        );
+        assert_searched(Framing::Il2p(twl2::il2p::TrailingCrc::Absent), Code::ViterbiK7);
     }
 
     #[test]
     fn k7_coded_il2p_fill_under_o_qpsk_at_16000_symbols_a_second_and_6_db_gives_the_carrier() {
         for seed in 1..=8 {
-            let keying = Keying {
-                offset_hz: 25.0,
-                phase: 0.9,
-                delay: 1,
-                snr_db: Some((6.0, seed)),
-            };
+            let keying =
+                Keying { offset_hz: 25.0, phase: 0.9, delay: 1, snr_db: Some((6.0, seed)) };
             let (error, late) = searched(
                 Framing::Il2p(twl2::il2p::TrailingCrc::Absent),
                 Code::ViterbiK7,
@@ -970,9 +859,7 @@ mod tests {
     #[test]
     fn an_ieee_802154_preamble_under_o_qpsk_gives_the_carrier_and_the_decision_instants_of_one_pairing()
      {
-        let bits: Vec<bool> = (0..4)
-            .flat_map(|_| crate::psk::dsss::spread_byte(0x00))
-            .collect();
+        let bits: Vec<bool> = (0..4).flat_map(|_| crate::psk::dsss::spread_byte(0x00)).collect();
         let sps = SAMPLE_RATE / 16000.0;
         for keying in &KEYINGS {
             let mut tx = Tx::new(16000.0, SAMPLE_RATE, 0.25, 65, Code::None).mode(Mode::Oqpsk);
@@ -1032,36 +919,24 @@ mod tests {
     }
 
     fn bits(rails: &[(Iq, Iq)]) -> Vec<[u32; 4]> {
-        rails
-            .iter()
-            .map(|(i, q)| [i.re, i.im, q.re, q.im].map(f32::to_bits))
-            .collect()
+        rails.iter().map(|(i, q)| [i.re, i.im, q.re, q.im].map(f32::to_bits)).collect()
     }
 
     #[test]
     fn a_search_takes_each_rail_as_the_folded_periods_interpolant_at_its_age_bit_for_bit() {
-        for (sps, symbols, stagger) in [
-            (30.0, 8, 15.0),
-            (30.0, 4, 15.0),
-            (3.0, 16, 1.5),
-            (3.0, 8, 0.0),
-        ] {
+        for (sps, symbols, stagger) in
+            [(30.0, 8, 15.0), (30.0, 4, 15.0), (3.0, 16, 1.5), (3.0, 8, 0.0)]
+        {
             let len = (sps * symbols as f32).round() as usize;
-            let folded: Vec<Iq> = (0..len)
-                .map(|n| Iq::from_polar(1.0 + 0.01 * n as f32, 0.7 * n as f32))
-                .collect();
+            let folded: Vec<Iq> =
+                (0..len).map(|n| Iq::from_polar(1.0 + 0.01 * n as f32, 0.7 * n as f32)).collect();
             let search = Search::new(sps, len, stagger);
             let bins = search.bins(&folded);
             for step in 0..SEARCHED_INSTANTS {
                 let q_age = sps * step as f32 / SEARCHED_INSTANTS as f32;
                 let expected: Vec<(Iq, Iq)> = (0..symbols)
                     .map(|symbol| q_age + sps * symbol as f32)
-                    .map(|age| {
-                        (
-                            interpolated(&folded, age + stagger),
-                            interpolated(&folded, age),
-                        )
-                    })
+                    .map(|age| (interpolated(&folded, age + stagger), interpolated(&folded, age)))
                     .collect();
                 assert_eq!(
                     bits(&search.rails(&bins, step)),
@@ -1081,29 +956,24 @@ mod tests {
                     let (i, q) = ((i * turn).re, (q * turn).im);
                     (sum + i.abs() + q.abs(), power + i * i + q * q)
                 });
-                let opening = if power > 0.0 {
-                    sum * sum / (2.0 * rails.len() as f32 * power)
-                } else {
-                    0.0
-                };
+                let opening =
+                    if power > 0.0 { sum * sum / (2.0 * rails.len() as f32 * power) } else { 0.0 };
                 (opening, phase)
             })
-            .fold((0.0, 0.0), |widest, candidate| {
-                if candidate.0 > widest.0 {
-                    candidate
-                } else {
-                    widest
-                }
-            })
+            .fold(
+                (0.0, 0.0),
+                |widest, candidate| {
+                    if candidate.0 > widest.0 { candidate } else { widest }
+                },
+            )
     }
 
     #[test]
     fn a_search_finds_each_instants_widest_opening_over_its_phases_bit_for_bit() {
         let sps = 3.0;
         let len = 24;
-        let folded: Vec<Iq> = (0..len)
-            .map(|n| Iq::from_polar(1.0 + 0.01 * n as f32, 0.7 * n as f32))
-            .collect();
+        let folded: Vec<Iq> =
+            (0..len).map(|n| Iq::from_polar(1.0 + 0.01 * n as f32, 0.7 * n as f32)).collect();
         let search = Search::new(sps, len, sps / 2.0);
         let bins = search.bins(&folded);
         for step in 0..SEARCHED_INSTANTS {

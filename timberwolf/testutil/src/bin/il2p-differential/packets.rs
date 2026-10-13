@@ -39,12 +39,8 @@ pub(crate) enum Class {
     Disputed,
 }
 
-pub(crate) const CLASSES: [Class; 4] = [
-    Class::Translatable,
-    Class::Ui,
-    Class::Untranslatable,
-    Class::Disputed,
-];
+pub(crate) const CLASSES: [Class; 4] =
+    [Class::Translatable, Class::Ui, Class::Untranslatable, Class::Disputed];
 
 pub(crate) struct Packets {
     rng: ChaCha8Rng,
@@ -54,10 +50,7 @@ pub(crate) struct Packets {
 
 impl Packets {
     pub(crate) fn new(seed: u64, info: Option<usize>) -> Self {
-        Self {
-            rng: ChaCha8Rng::seed_from_u64(seed),
-            info,
-        }
+        Self { rng: ChaCha8Rng::seed_from_u64(seed), info }
     }
 
     pub(crate) fn rng(&mut self) -> &mut ChaCha8Rng {
@@ -82,13 +75,7 @@ impl Packets {
         const CHARACTERS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
         let length = 1 + self.below(6);
         (0..6)
-            .map(|index| {
-                if index < length {
-                    self.pick(CHARACTERS)
-                } else {
-                    b' '
-                }
-            })
+            .map(|index| if index < length { self.pick(CHARACTERS) } else { b' ' })
             .map(|ch| ch << 1)
             .collect()
     }
@@ -140,9 +127,7 @@ impl Packets {
         packet.push(control);
         packet.extend(pid);
         let room = limit - packet.len();
-        let info = self
-            .info
-            .map_or_else(|| self.below(room + 1), |info| info.min(room));
+        let info = self.info.map_or_else(|| self.below(room + 1), |info| info.min(room));
         packet.extend(self.bytes(info));
         packet
     }
@@ -181,16 +166,12 @@ impl Packets {
                 (control, pid)
             }
             6 => {
-                let count = self.info.map_or_else(
-                    || 1 + self.below(TYPE_0_MAX),
-                    |info| (16 + info).min(TYPE_0_MAX),
-                );
+                let count = self
+                    .info
+                    .map_or_else(|| 1 + self.below(TYPE_0_MAX), |info| (16 + info).min(TYPE_0_MAX));
                 return self.bytes(count);
             }
-            _ => (
-                ((self.rng.next_u32() as u8) & 0xfe),
-                Some(self.pick(&FOREIGN_PIDS)),
-            ),
+            _ => (((self.rng.next_u32() as u8) & 0xfe), Some(self.pick(&FOREIGN_PIDS))),
         };
         self.packet(addresses, control, pid, TYPE_0_MAX)
     }

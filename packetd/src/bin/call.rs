@@ -56,10 +56,7 @@ enum Protocol {
 }
 
 #[derive(Parser)]
-#[command(
-    name = "call",
-    about = "Place a call through a node's session interface"
-)]
+#[command(name = "call", about = "Place a call through a node's session interface")]
 struct Args {
     /// The station to call, or to send the message to.
     #[arg(required_unless_present = "recv")]
@@ -133,9 +130,7 @@ struct Args {
 /// A station as the operator typed it, checked before it goes on
 /// the wire.
 fn station(text: &str) -> Result<Station, urf::types::station::Error> {
-    Ok(packet_api::Station::from(
-        urf::types::station::Id::try_from(text)?,
-    ))
+    Ok(packet_api::Station::from(urf::types::station::Id::try_from(text)?))
 }
 
 /// The digipeaters as the operator typed them, in the order a frame
@@ -147,17 +142,13 @@ fn digipeaters(texts: &[String]) -> Result<Vec<Station>, urf::types::station::Er
 /// An X.121 address as the operator typed it, ten digits.
 fn x121(text: &str) -> Result<packet_api::X121, urf::types::rose::ParseError> {
     let address = urf::types::rose::Address::parse_str(text)?;
-    Ok(packet_api::X121 {
-        address: address.digits(),
-    })
+    Ok(packet_api::X121 { address: address.digits() })
 }
 
 /// A HAM-64 address as the operator typed it, checked the same way.
 fn ham(text: &str) -> Result<packet_api::HamAddress, urf::types::arngll::HamAddrError> {
     let address = urf::types::arngll::HamAddr::try_from_callsign(text)?;
-    Ok(packet_api::HamAddress {
-        address: address.to_callsign(),
-    })
+    Ok(packet_api::HamAddress { address: address.to_callsign() })
 }
 
 /// A datagram's addresses as text: who to whom, and by what.
@@ -182,21 +173,14 @@ fn addressed(addressing: &packet_api::message::Addressing) -> anyhow::Result<Str
             let name = |h: &Option<packet_api::HamAddress>| {
                 h.as_ref().map_or("?".to_owned(), |h| h.address.clone())
             };
-            let relay = match (
-                &arngll.relay,
-                packet_api::Direction::try_from(arngll.direction),
-            ) {
+            let relay = match (&arngll.relay, packet_api::Direction::try_from(arngll.direction)) {
                 (Some(relay), Ok(packet_api::Direction::Outbound)) => {
                     format!(" via {} outbound", relay.address)
                 }
                 (Some(relay), _) => format!(" via {} inbound", relay.address),
                 (None, _) => String::new(),
             };
-            format!(
-                "ARNGLL {} > {}{relay}",
-                name(&arngll.src),
-                name(&arngll.dst)
-            )
+            format!("ARNGLL {} > {}{relay}", name(&arngll.src), name(&arngll.dst))
         }
     })
 }
@@ -211,12 +195,7 @@ fn id_of(station: Option<&Station>, field: &str) -> anyhow::Result<Id> {
 /// sends.
 enum Command {
     /// A call to `station_name`, its endpoint built.
-    Call {
-        station_name: String,
-        endpoint: endpoint::Endpoint,
-        send: Option<String>,
-        seconds: u64,
-    },
+    Call { station_name: String, endpoint: endpoint::Endpoint, send: Option<String>, seconds: u64 },
     /// One datagram to `station` on `port`.
     Msg {
         station: String,
@@ -227,11 +206,7 @@ enum Command {
         arngll: bool,
     },
     /// The datagrams the node hears, until `seconds` are up.
-    Recv {
-        protocols: Vec<i32>,
-        ports: Vec<String>,
-        seconds: u64,
-    },
+    Recv { protocols: Vec<i32>, ports: Vec<String>, seconds: u64 },
 }
 
 /// Why the arguments are not a command.
@@ -334,12 +309,7 @@ impl Args {
             }),
             Protocol::Arngll => return Err(Refused::ArngllNotConnected),
         };
-        Ok(Command::Call {
-            station_name,
-            endpoint,
-            send: self.send,
-            seconds: self.seconds,
-        })
+        Ok(Command::Call { station_name, endpoint, send: self.send, seconds: self.seconds })
     }
 }
 
@@ -365,10 +335,7 @@ async fn send_msg(
         Ok(reply) => {
             let reply = reply.into_inner();
             if reply.acknowledged {
-                eprintln!(
-                    "acknowledged by {station} on port {port}, try {}",
-                    reply.tries
-                );
+                eprintln!("acknowledged by {station} on port {port}, try {}", reply.tries);
             } else if arngll {
                 eprintln!("sent to {station} on port {port}, unacknowledged");
             } else {
@@ -390,10 +357,8 @@ async fn recv_msg(
     ports: Vec<String>,
     seconds: u64,
 ) -> anyhow::Result<()> {
-    let mut heard = sessions
-        .recv_msg(packet_api::RecvMsgRequest { protocols, ports })
-        .await?
-        .into_inner();
+    let mut heard =
+        sessions.recv_msg(packet_api::RecvMsgRequest { protocols, ports }).await?.into_inner();
     eprintln!("listening for {seconds}s");
     let deadline = tokio::time::sleep(std::time::Duration::from_secs(seconds));
     tokio::pin!(deadline);
@@ -441,36 +406,15 @@ async fn main() -> anyhow::Result<()> {
     let mut sessions = PacketClient::new(dial::dial(&sessions_at).await?);
 
     match command {
-        Command::Msg {
-            station,
-            port,
-            addressing,
-            text,
-            ack,
-            arngll,
-        } => {
-            send_msg(
-                &mut sessions,
-                &station,
-                port,
-                addressing,
-                &text,
-                ack,
-                arngll,
-            )
-            .await
+        Command::Msg { station, port, addressing, text, ack, arngll } => {
+            send_msg(&mut sessions, &station, port, addressing, &text, ack, arngll).await
         }
-        Command::Recv {
-            protocols,
-            ports,
-            seconds,
-        } => recv_msg(&mut sessions, protocols, ports, seconds).await,
-        Command::Call {
-            station_name,
-            endpoint,
-            send,
-            seconds,
-        } => call(&mut sessions, &station_name, endpoint, send, seconds).await,
+        Command::Recv { protocols, ports, seconds } => {
+            recv_msg(&mut sessions, protocols, ports, seconds).await
+        }
+        Command::Call { station_name, endpoint, send, seconds } => {
+            call(&mut sessions, &station_name, endpoint, send, seconds).await
+        }
     }
 }
 
@@ -486,24 +430,16 @@ async fn call(
     let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
     to_engine
         .send(Outbound {
-            message: Some(outbound::Message::Endpoint(Endpoint {
-                endpoint: Some(endpoint),
-            })),
+            message: Some(outbound::Message::Endpoint(Endpoint { endpoint: Some(endpoint) })),
         })
         .await?;
-    let mut circuit = sessions
-        .dial(tokio_stream::wrappers::ReceiverStream::new(from_us))
-        .await?
-        .into_inner();
+    let mut circuit =
+        sessions.dial(tokio_stream::wrappers::ReceiverStream::new(from_us)).await?.into_inner();
     answered(station_name, circuit.message().await?);
     if let Some(line) = send {
         let mut data = line.into_bytes();
         data.push(b'\r');
-        to_engine
-            .send(Outbound {
-                message: Some(outbound::Message::Data(data)),
-            })
-            .await?;
+        to_engine.send(Outbound { message: Some(outbound::Message::Data(data)) }).await?;
     }
     deliver(&mut circuit, seconds).await
 }
@@ -528,10 +464,8 @@ fn answered(station_name: &str, first: Option<packet_api::FromEngine>) {
             );
         }
         Some(from_engine::Message::Failed(f)) => {
-            let reason = packet_api::FailureReason::try_from(f.reason).map_or_else(
-                |_| format!("reason {}", f.reason),
-                |r| r.as_str_name().to_owned(),
-            );
+            let reason = packet_api::FailureReason::try_from(f.reason)
+                .map_or_else(|_| format!("reason {}", f.reason), |r| r.as_str_name().to_owned());
             eprintln!("call failed: {reason}: {}", f.detail);
             std::process::exit(1);
         }

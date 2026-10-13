@@ -4,12 +4,7 @@ use super::*;
 
 fn make_node_addr(call: &str, ssid: u8) -> [u8; 7] {
     let id = station::Id::try_from(
-        if ssid == 0 {
-            call.to_string()
-        } else {
-            format!("{call}-{ssid}")
-        }
-        .as_str(),
+        if ssid == 0 { call.to_string() } else { format!("{call}-{ssid}") }.as_str(),
     )
     .unwrap();
     let na = NodeAddress { id };
@@ -36,17 +31,9 @@ fn node_address_ignores_extension_bit() {
 
 #[test]
 fn network_header_roundtrip() {
-    let origin = NodeAddress {
-        id: station::Id::try_from("NJ7P").unwrap(),
-    };
-    let destination = NodeAddress {
-        id: station::Id::try_from("N7LEM-2").unwrap(),
-    };
-    let hdr = NetworkHeader {
-        origin,
-        destination,
-        ttl: 7,
-    };
+    let origin = NodeAddress { id: station::Id::try_from("NJ7P").unwrap() };
+    let destination = NodeAddress { id: station::Id::try_from("N7LEM-2").unwrap() };
+    let hdr = NetworkHeader { origin, destination, ttl: 7 };
     let bytes = hdr.encode();
     assert_eq!(bytes.len(), 15);
     let parsed = NetworkHeader::parse(&bytes).unwrap();
@@ -110,21 +97,14 @@ fn transport_header_connect_ack_choke_is_refused() {
     assert!(hdr.is_connection_refused());
 
     // Choke on info-ack is NOT connection refused.
-    let info_ack = TransportHeader {
-        opcode: Opcode::InformationAck,
-        choke: true,
-        ..hdr
-    };
+    let info_ack = TransportHeader { opcode: Opcode::InformationAck, choke: true, ..hdr };
     assert!(!info_ack.is_connection_refused());
 }
 
 #[test]
 fn transport_header_unknown_opcode() {
     let bytes = [0, 0, 0, 0, 0x09]; // Opcode 9 doesn't exist.
-    assert_eq!(
-        TransportHeader::parse(&bytes),
-        Err(Error::UnknownOpcode(0x09))
-    );
+    assert_eq!(TransportHeader::parse(&bytes), Err(Error::UnknownOpcode(0x09)));
 }
 
 #[test]
@@ -165,10 +145,7 @@ fn error_display_too_short() {
 #[test]
 fn error_display_address() {
     let e = Error::Address(DecodeError::EmptyCallsign);
-    assert_eq!(
-        e.to_string(),
-        "NET/ROM address error: empty callsign in wire bytes"
-    );
+    assert_eq!(e.to_string(), "NET/ROM address error: empty callsign in wire bytes");
 }
 
 #[test]
@@ -202,18 +179,14 @@ fn error_source_unknown_opcode_is_none() {
 
 #[test]
 fn node_address_display() {
-    let na = NodeAddress {
-        id: station::Id::try_from("NJ7P-7").unwrap(),
-    };
+    let na = NodeAddress { id: station::Id::try_from("NJ7P-7").unwrap() };
     // NodeAddress Display delegates to station::Id Display.
     assert_eq!(na.to_string(), "NJ7P-7");
 }
 
 #[test]
 fn node_address_display_no_ssid() {
-    let na = NodeAddress {
-        id: station::Id::try_from("NJ7P").unwrap(),
-    };
+    let na = NodeAddress { id: station::Id::try_from("NJ7P").unwrap() };
     assert_eq!(na.to_string(), "NJ7P");
 }
 
@@ -264,13 +237,8 @@ fn opcode_zero_is_a_datagram_and_its_index_and_id_name_the_family() {
     let ip = TransportHeader::parse(&[0x0C, 0x0C, 0, 0, 0x00]).unwrap();
     assert_eq!(ip.family(), Some(Family::IP));
     assert_eq!(
-        TransportHeader::parse(&[0x07, 0x09, 0, 0, 0x00])
-            .unwrap()
-            .family(),
-        Some(Family {
-            family: 0x07,
-            id: 0x09
-        })
+        TransportHeader::parse(&[0x07, 0x09, 0, 0, 0x00]).unwrap().family(),
+        Some(Family { family: 0x07, id: 0x09 })
     );
 
     // A circuit's header has no family.
@@ -287,14 +255,7 @@ fn a_datagram_header_roundtrips_and_names_its_family() {
         assert_eq!(TransportHeader::parse(&bytes).unwrap(), hdr);
     }
     assert_eq!(Family::NRR.to_string(), "NRR");
-    assert_eq!(
-        Family {
-            family: 0x07,
-            id: 0x09
-        }
-        .to_string(),
-        "family 0x07 id 0x09"
-    );
+    assert_eq!(Family { family: 0x07, id: 0x09 }.to_string(), "family 0x07 id 0x09");
 }
 
 #[test]
@@ -308,10 +269,7 @@ fn connect_request_and_ack_info_roundtrip() {
     let bytes = request.encode();
     assert_eq!(bytes[0], 4);
     assert_eq!(ConnectRequestInfo::parse(&bytes).unwrap(), request);
-    assert_eq!(
-        ConnectRequestInfo::parse(&bytes[..14]),
-        Err(Error::TooShort(14))
-    );
+    assert_eq!(ConnectRequestInfo::parse(&bytes[..14]), Err(Error::TooShort(14)));
 
     let ack = ConnectAckInfo { window: 3 };
     assert_eq!(ack.encode(), [3]);
@@ -322,10 +280,7 @@ fn connect_request_and_ack_info_roundtrip() {
 #[test]
 fn transport_header_opcode_seven_is_a_reset() {
     let bytes = [1, 2, 1, 2, 0x07];
-    assert_eq!(
-        TransportHeader::parse(&bytes),
-        Ok(TransportHeader::new(1, 2, 1, 2, Opcode::Reset))
-    );
+    assert_eq!(TransportHeader::parse(&bytes), Ok(TransportHeader::new(1, 2, 1, 2, Opcode::Reset)));
 }
 
 // --- TransportHeader flag encoding ---
@@ -408,17 +363,9 @@ fn is_connection_refused_false_for_disconnect_req() {
 
 #[test]
 fn network_header_encode_preserves_ttl() {
-    let origin = NodeAddress {
-        id: station::Id::try_from("NJ7P").unwrap(),
-    };
-    let destination = NodeAddress {
-        id: station::Id::try_from("N7LEM").unwrap(),
-    };
-    let hdr = NetworkHeader {
-        origin,
-        destination,
-        ttl: 255,
-    };
+    let origin = NodeAddress { id: station::Id::try_from("NJ7P").unwrap() };
+    let destination = NodeAddress { id: station::Id::try_from("N7LEM").unwrap() };
+    let hdr = NetworkHeader { origin, destination, ttl: 255 };
     let bytes = hdr.encode();
     assert_eq!(bytes[14], 255);
     let parsed = NetworkHeader::parse(&bytes).unwrap();
@@ -433,34 +380,24 @@ fn network_header_bad_origin_address() {
     // Origin: all-space callsign (empty).
     bytes[0..7].copy_from_slice(&[0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60]);
     // Destination: valid NJ7P.
-    let dest = NodeAddress {
-        id: station::Id::try_from("NJ7P").unwrap(),
-    };
+    let dest = NodeAddress { id: station::Id::try_from("NJ7P").unwrap() };
     bytes[7..14].copy_from_slice(&dest.encode());
     bytes[14] = 7;
     let result = NetworkHeader::parse(&bytes);
-    assert!(matches!(
-        result,
-        Err(Error::Address(DecodeError::EmptyCallsign))
-    ));
+    assert!(matches!(result, Err(Error::Address(DecodeError::EmptyCallsign))));
 }
 
 #[test]
 fn network_header_bad_destination_address() {
     let mut bytes = [0u8; 15];
     // Origin: valid NJ7P.
-    let orig = NodeAddress {
-        id: station::Id::try_from("NJ7P").unwrap(),
-    };
+    let orig = NodeAddress { id: station::Id::try_from("NJ7P").unwrap() };
     bytes[0..7].copy_from_slice(&orig.encode());
     // Destination: all-space callsign (empty).
     bytes[7..14].copy_from_slice(&[0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60]);
     bytes[14] = 7;
     let result = NetworkHeader::parse(&bytes);
-    assert!(matches!(
-        result,
-        Err(Error::Address(DecodeError::EmptyCallsign))
-    ));
+    assert!(matches!(result, Err(Error::Address(DecodeError::EmptyCallsign))));
 }
 
 // --- Transport header opcode high bits masked ---
@@ -484,10 +421,7 @@ fn service_by_number_is_named_not_parsed() {
     // LinBPQ's CREQX: opcode 8, the service number in the
     // sequence bytes — RX seq high, TX seq low.
     let bytes = [0x01, 0x02, 87, 0x00, 0x08];
-    assert_eq!(
-        TransportHeader::parse(&bytes),
-        Err(Error::ServiceByNumber { service: 87 })
-    );
+    assert_eq!(TransportHeader::parse(&bytes), Err(Error::ServiceByNumber { service: 87 }));
     assert_eq!(
         Error::ServiceByNumber { service: 87 }.to_string(),
         "service 87 asked for by number (LinBPQ's CREQX); \
@@ -498,19 +432,13 @@ fn service_by_number_is_named_not_parsed() {
 #[test]
 fn service_by_number_reads_both_sequence_bytes() {
     let bytes = [0x01, 0x02, 0x34, 0x12, 0x08];
-    assert_eq!(
-        TransportHeader::parse(&bytes),
-        Err(Error::ServiceByNumber { service: 0x1234 })
-    );
+    assert_eq!(TransportHeader::parse(&bytes), Err(Error::ServiceByNumber { service: 0x1234 }));
 }
 
 #[test]
 fn service_by_number_ignores_the_flag_bits() {
     let bytes = [0x01, 0x02, 5, 0x00, 0x08 | 0x80];
-    assert_eq!(
-        TransportHeader::parse(&bytes),
-        Err(Error::ServiceByNumber { service: 5 })
-    );
+    assert_eq!(TransportHeader::parse(&bytes), Err(Error::ServiceByNumber { service: 5 }));
 }
 
 #[test]
@@ -522,10 +450,7 @@ fn a_network_header_says_how_long_the_short_input_was_and_where_a_bad_byte_lies(
     bytes[7 + 2] = 0x01;
     assert_eq!(
         NetworkHeader::parse(&bytes),
-        Err(Error::Address(DecodeError::InvalidChar {
-            byte_index: 2,
-            raw: 0x01
-        }))
+        Err(Error::Address(DecodeError::InvalidChar { byte_index: 2, raw: 0x01 }))
     );
 }
 
@@ -541,10 +466,7 @@ fn a_bpq_connect_request_holds_its_t1_after_the_fifteen_bytes() {
         node: station::Id::try_from("N7LEM").unwrap(),
         t1: None,
     };
-    let bpq = ConnectRequestInfo {
-        t1: Some(CircuitT1::new(300).unwrap()),
-        ..plain
-    };
+    let bpq = ConnectRequestInfo { t1: Some(CircuitT1::new(300).unwrap()), ..plain };
     let mut bytes = plain.encode();
     assert_eq!(bytes.len(), 15);
     bytes.extend_from_slice(&[0x2C, 0x41]);
@@ -552,10 +474,7 @@ fn a_bpq_connect_request_holds_its_t1_after_the_fifteen_bytes() {
     bytes[16] = 0x01;
     assert_eq!(bpq.encode(), bytes);
     assert_eq!(CircuitT1::new(4096), None);
-    assert_eq!(
-        CircuitT1::new(300).unwrap().duration(),
-        std::time::Duration::from_secs(300)
-    );
+    assert_eq!(CircuitT1::new(300).unwrap().duration(), std::time::Duration::from_secs(300));
 }
 
 #[test]

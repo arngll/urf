@@ -23,10 +23,7 @@ use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
 /// as one whose peer fell silent or stayed busy through N2 tries is,
 /// and `code` says which.
 fn gone(code: ErrorCode) -> (Link, Effects) {
-    let effects = Effects {
-        indications: vec![Indication::Error { code }],
-        ..Effects::EMPTY
-    };
+    let effects = Effects { indications: vec![Indication::Error { code }], ..Effects::EMPTY };
     (Link::Disconnected(Disconnected), effects)
 }
 
@@ -170,8 +167,7 @@ impl Link {
     ///
     /// A link that is not up has no window and nothing queued.
     pub fn take_frames(&mut self) -> Vec<Frame> {
-        self.windows_mut()
-            .map_or_else(Vec::new, |w| w.tx.take_frames())
+        self.windows_mut().map_or_else(Vec::new, |w| w.tx.take_frames())
     }
 
     /// The next frame the peer sent, for the session, and what taking
@@ -184,10 +180,7 @@ impl Link {
         ctx: &LinkContext,
     ) -> Option<(urf_protocol::ax25::Pid, Bytes, Effects)> {
         let (pid, data) = self.connected_mut()?.take_rx_data(ctx)?;
-        let effects = Effects {
-            transmit: self.unheld_frames(ctx),
-            ..Effects::EMPTY
-        };
+        let effects = Effects { transmit: self.unheld_frames(ctx), ..Effects::EMPTY };
         Some((pid, data, effects))
     }
 
@@ -209,8 +202,7 @@ impl Link {
     }
 
     pub fn tries(&self) -> u8 {
-        self.connected()
-            .map_or(0, |connected| connected.conditions.retry_count)
+        self.connected().map_or(0, |connected| connected.conditions.retry_count)
     }
 
     /// The windows of a link that has them, which is one that is up.
@@ -366,19 +358,13 @@ impl Link {
             return (self, effects);
         };
         if !polled {
-            let held = Effects {
-                transmit: Vec::new(),
-                timers: Timers::NONE,
-                ..effects
-            };
+            let held = Effects { transmit: Vec::new(), timers: Timers::NONE, ..effects };
             return (Link::AwaitingRelease(s), held);
         }
         match s.on_t1_expired(ctx) {
             Retry::Again(next, out) => {
-                let turn = Effects {
-                    timers: Timers::start(TimerId::T3, ctx.params.idle_timeout),
-                    ..out
-                };
+                let turn =
+                    Effects { timers: Timers::start(TimerId::T3, ctx.params.idle_timeout), ..out };
                 (Link::AwaitingRelease(next), turn)
             }
             Retry::GiveUp(next, out) => (Link::Disconnected(next), out),
@@ -392,16 +378,12 @@ impl Link {
     /// gets the Disconnected state's own handling.  No machine is kept:
     /// the effects are the whole answer.
     pub fn answer_disconnected(ctx: &mut LinkContext, frame: Frame) -> Effects {
-        if let ControlField::U {
-            kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme,
-            ..
-        } = frame.control()
+        if let ControlField::U { kind: UnnumberedKind::Sabm | UnnumberedKind::Sabme, .. } =
+            frame.control()
         {
             return Disconnected.refuse_connection(ctx, &frame).1;
         }
-        Link::Disconnected(Disconnected)
-            .handle(ctx, Event::FrameReceived(frame))
-            .1
+        Link::Disconnected(Disconnected).handle(ctx, Event::FrameReceived(frame)).1
     }
 
     /// The link after `event`, and what the transition does.  A poll
@@ -478,52 +460,35 @@ impl Disconnected {
         match event {
             Event::ConnectRequest => asked(s.on_connect_request(ctx)),
             Event::FrameReceived(frame) => match frame.control() {
-                ControlField::U {
-                    kind: UnnumberedKind::Sabm,
-                    ..
-                } => {
+                ControlField::U { kind: UnnumberedKind::Sabm, .. } => {
                     let (next, out) = s.on_sabm(ctx, &frame);
                     (Link::Connected(next), out.into())
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Sabme,
-                    ..
-                } if !ctx.version.speaks_v22() => {
+                ControlField::U { kind: UnnumberedKind::Sabme, .. }
+                    if !ctx.version.speaks_v22() =>
+                {
                     let (next, out) = s.refuse_connection(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Sabme,
-                    ..
-                } => {
+                ControlField::U { kind: UnnumberedKind::Sabme, .. } => {
                     let (next, out) = s.on_sabme(ctx, &frame);
                     (Link::Connected(next), out.into())
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Ui,
-                    ..
-                } => {
+                ControlField::U { kind: UnnumberedKind::Ui, .. } => {
                     let (next, out) = s.on_ui(ctx, &frame);
                     (Link::Disconnected(next), out)
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Ua,
-                    ..
-                } => {
+                ControlField::U { kind: UnnumberedKind::Ua, .. } => {
                     let (next, out) = s.on_ua();
                     (Link::Disconnected(next), out)
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Xid,
-                    ..
-                } if matches!(frame.command_response(), CommandResponse::Command) => {
+                ControlField::U { kind: UnnumberedKind::Xid, .. }
+                    if matches!(frame.command_response(), CommandResponse::Command) =>
+                {
                     let (next, out) = s.on_xid_command(ctx, &frame);
                     (Link::XidAnswered(next), out)
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Disc,
-                    ..
-                }
+                ControlField::U { kind: UnnumberedKind::Disc, .. }
                 | ControlField::I { .. }
                 | ControlField::S {
                     kind: SupervisoryKind::Rr | SupervisoryKind::Rnr | SupervisoryKind::Rej,
@@ -556,9 +521,7 @@ fn settle(ctx: &LinkContext, (link, mut effects): (Link, Effects)) -> (Link, Eff
     let (Link::Disconnected(_), Some(lifetime)) = (&link, ctx.frame_lifetime) else {
         return (link, effects);
     };
-    effects.timers = effects
-        .timers
-        .and_start(TimerId::Lifetime, lifetime.saturating_mul(2));
+    effects.timers = effects.timers.and_start(TimerId::Lifetime, lifetime.saturating_mul(2));
     (Link::Settling(Settling { called: false }), effects)
 }
 
@@ -586,25 +549,16 @@ impl XidAnswered {
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> (Link, Effects) {
         match event {
             Event::FrameReceived(frame) => match frame.control() {
-                ControlField::U {
-                    kind: UnnumberedKind::Sabm,
-                    ..
-                } => {
+                ControlField::U { kind: UnnumberedKind::Sabm, .. } => {
                     let (next, out) = self.on_sabm(ctx, &frame, urf_protocol::ax25::Modulus::Mod8);
                     (Link::Connected(next), out.into())
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Sabme,
-                    ..
-                } if ctx.version.speaks_v22() => {
+                ControlField::U { kind: UnnumberedKind::Sabme, .. } if ctx.version.speaks_v22() => {
                     let (next, out) =
                         self.on_sabm(ctx, &frame, urf_protocol::ax25::Modulus::Mod128);
                     (Link::Connected(next), out.into())
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Ui,
-                    ..
-                } => {
+                ControlField::U { kind: UnnumberedKind::Ui, .. } => {
                     let (_, out) = Disconnected.on_ui(ctx, &frame);
                     (Link::XidAnswered(self), out)
                 }
@@ -692,49 +646,32 @@ impl XidSent {
         let s = self;
         match event {
             Event::FrameReceived(frame) => match frame.control() {
-                ControlField::U {
-                    kind: UnnumberedKind::Xid,
-                    ..
-                } if matches!(frame.command_response(), CommandResponse::Response) => {
+                ControlField::U { kind: UnnumberedKind::Xid, .. }
+                    if matches!(frame.command_response(), CommandResponse::Response) =>
+                {
                     asked(s.on_xid_response(ctx, &frame))
                 }
                 // Both asked at once: the answer says what we would
                 // bring, and ours is still out.
-                ControlField::U {
-                    kind: UnnumberedKind::Xid,
-                    ..
-                } => {
+                ControlField::U { kind: UnnumberedKind::Xid, .. } => {
                     let out = s.on_xid_command(ctx, &frame);
                     (Link::XidSent(s), out)
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Frmr,
-                    ..
-                } => asked(s.on_frmr(ctx, &frame)),
+                ControlField::U { kind: UnnumberedKind::Frmr, .. } => asked(s.on_frmr(ctx, &frame)),
                 // As while a SABM(E) is out, only a DM with F answers.
-                ControlField::U {
-                    kind: UnnumberedKind::Dm,
-                    ..
-                } if frame.poll_final() => asked(s.on_dm(ctx, &frame)),
+                ControlField::U { kind: UnnumberedKind::Dm, .. } if frame.poll_final() => {
+                    asked(s.on_dm(ctx, &frame))
+                }
                 // The peer opened a link while we were still asking.
-                ControlField::U {
-                    kind: UnnumberedKind::Sabm,
-                    ..
-                } => {
+                ControlField::U { kind: UnnumberedKind::Sabm, .. } => {
                     let (next, out) = s.on_peer_sabm(ctx, &frame);
                     (Link::Connected(next), out.into())
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Sabme,
-                    ..
-                } => {
+                ControlField::U { kind: UnnumberedKind::Sabme, .. } => {
                     let (next, out) = s.on_peer_sabme(ctx, &frame);
                     (Link::Connected(next), out.into())
                 }
-                ControlField::U {
-                    kind: UnnumberedKind::Disc,
-                    ..
-                } => {
+                ControlField::U { kind: UnnumberedKind::Disc, .. } => {
                     let out = s.on_disc(ctx, &frame);
                     (Link::XidSent(s), out)
                 }
@@ -760,35 +697,31 @@ impl AwaitingRelease {
         match event {
             Event::FrameReceived(frame) => s.dispatch_frame(ctx, &frame),
             Event::T1Expired => retried(s.on_t1_expired(ctx), Link::AwaitingRelease),
-            Event::DisconnectRequest => (
-                Link::AwaitingRelease(s.on_disconnect_request()),
-                Effects::EMPTY,
-            ),
+            Event::DisconnectRequest => {
+                (Link::AwaitingRelease(s.on_disconnect_request()), Effects::EMPTY)
+            }
             event => unanswered(Link::AwaitingRelease(s), event),
         }
     }
 
     fn dispatch_frame(self, ctx: &mut LinkContext, frame: &Frame) -> (Link, Effects) {
         match frame.control() {
-            ControlField::U {
-                kind: UnnumberedKind::Ua | UnnumberedKind::Dm,
-                ..
-            } if frame.poll_final() => match self.released(ctx) {
-                Released::Down(next, out) => (Link::Disconnected(next), out),
-                Released::Recalled(result) => asked(result),
-            },
+            ControlField::U { kind: UnnumberedKind::Ua | UnnumberedKind::Dm, .. }
+                if frame.poll_final() =>
+            {
+                match self.released(ctx) {
+                    Released::Down(next, out) => (Link::Disconnected(next), out),
+                    Released::Recalled(result) => asked(result),
+                }
+            }
             // A UA without F answers no DISC of ours, which went
             // with P set: error D, and the wait goes on (C4.3).  A
             // DM without F is sent unsolicited (6.3.6.3), and the
             // last arm leaves it alone.
-            ControlField::U {
-                kind: UnnumberedKind::Ua,
-                ..
-            } => (Link::AwaitingRelease(self), unasked_ua()),
-            ControlField::U {
-                kind: UnnumberedKind::Disc,
-                ..
-            } => {
+            ControlField::U { kind: UnnumberedKind::Ua, .. } => {
+                (Link::AwaitingRelease(self), unasked_ua())
+            }
+            ControlField::U { kind: UnnumberedKind::Disc, .. } => {
                 let (next, out) = self.on_disc(ctx, frame);
                 (Link::AwaitingRelease(next), out)
             }
@@ -817,24 +750,14 @@ impl Connected {
     /// peer busy (U) while the peer says RNR, as AX.25 2.2 has it, and
     /// no response (T) otherwise.
     fn gone_for(&self) -> ErrorCode {
-        if self.flow.contains(Busy::TX) {
-            ErrorCode::U
-        } else {
-            ErrorCode::T
-        }
+        if self.flow.contains(Busy::TX) { ErrorCode::U } else { ErrorCode::T }
     }
 
     fn dispatch(self, ctx: &mut LinkContext, event: Event) -> Transition {
         let mut s = self;
         match event {
             Event::FrameReceived(frame) => match frame.body {
-                Body::I {
-                    ns,
-                    nr,
-                    pid,
-                    ref info,
-                    ..
-                } => {
+                Body::I { ns, nr, pid, ref info, .. } => {
                     let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
                     let out = s.on_i_frame(ctx, i);
                     Transition::Up(Up::Connected(s), out)
@@ -913,23 +836,14 @@ impl TimerRecovery {
 
     fn dispatch_frame(mut self, ctx: &mut LinkContext, frame: &Frame) -> Transition {
         match frame.body {
-            Body::I {
-                ns,
-                nr,
-                pid,
-                ref info,
-                ..
-            } => {
+            Body::I { ns, nr, pid, ref info, .. } => {
                 let i = IFrame::new(ns, nr, frame.is_poll(), pid, info.clone());
                 let out = self.on_i_frame(ctx, i);
                 Transition::Up(Up::TimerRecovery(self), out)
             }
-            Body::S {
-                poll_final,
-                kind,
-                nr,
-                ..
-            } if poll_final.is_set() && frame.command_response() == CommandResponse::Response => {
+            Body::S { poll_final, kind, nr, .. }
+                if poll_final.is_set() && frame.command_response() == CommandResponse::Response =>
+            {
                 answered(self.on_final_response(ctx, kind, nr))
             }
             Body::S { kind, nr, .. } => {

@@ -38,10 +38,7 @@ fn live_viterbi_output_is_exact_across_chunk_boundaries() {
     let symbols = symbols();
     for chunk in [1, 7, 31, 128] {
         let mut decoder = Code::ViterbiK7.decoder();
-        let actual: Vec<_> = symbols
-            .chunks(chunk)
-            .flat_map(|part| decoder.decode(part))
-            .collect();
+        let actual: Vec<_> = symbols.chunks(chunk).flat_map(|part| decoder.decode(part)).collect();
         assert_eq!(actual, expected(), "chunk={chunk}");
     }
 }

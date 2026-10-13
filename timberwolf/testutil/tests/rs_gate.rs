@@ -13,20 +13,12 @@ fn report() -> Value {
 
 fn compare(data: Value, status: i32, violations: Value) {
     let mut child = Command::new("sh")
-        .args([
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/rs.sh"),
-            "--compare",
-        ])
+        .args([concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/rs.sh"), "--compare"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(data.to_string().as_bytes())
-        .unwrap();
+    child.stdin.take().unwrap().write_all(data.to_string().as_bytes()).unwrap();
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(status));
     let verdict: Value = serde_json::from_slice(&output.stdout).unwrap();

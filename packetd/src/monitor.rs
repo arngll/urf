@@ -70,10 +70,7 @@ impl Frame {
         transmitted: bool,
         modulus: Option<Modulus>,
     ) -> Self {
-        let parsed = frame
-            .clone()
-            .into_frame(modulus.unwrap_or(Modulus::Mod8))
-            .ok();
+        let parsed = frame.clone().into_frame(modulus.unwrap_or(Modulus::Mod8)).ok();
         let protocol = match parsed.as_ref().and_then(protocol::ax25::Frame::pid) {
             Some(Pid::NetRom) => Protocol::Netrom,
             Some(Pid::X25Plp) => Protocol::Rose,

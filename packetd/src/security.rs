@@ -134,10 +134,7 @@ impl Port {
     /// [`ASK_LIFETIME`] of `now` is forgotten, this peer's or any
     /// other's.
     pub(crate) fn ask(&self, peer: HamAddr, now: Instant) -> Nonce {
-        let mut asked = self
-            .asked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut asked = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         asked.retain(|_, ask| now.duration_since(ask.at) < ASK_LIFETIME);
         if let Some(outstanding) = asked.get(&peer) {
             return outstanding.nonce.clone();
@@ -150,13 +147,7 @@ impl Port {
         let mut octets = [0u8; 8];
         getrandom::fill(&mut octets).expect("the operating system provides random bytes");
         let nonce = Nonce::new(&octets).expect("eight bytes is a nonce");
-        asked.insert(
-            peer,
-            Asked {
-                nonce: nonce.clone(),
-                at: now,
-            },
-        );
+        asked.insert(peer, Asked { nonce: nonce.clone(), at: now });
         nonce
     }
 
@@ -173,10 +164,7 @@ impl Port {
         let Some(echoed) = beacon.nonce else {
             return false;
         };
-        let mut asked = self
-            .asked
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut asked = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if asked.get(&peer).map(|ask| &ask.nonce) != Some(&echoed) {
             return false;
         }
@@ -234,10 +222,7 @@ impl Port {
             return Err(NotHeard::ShortMic(said));
         }
         let (_, opened) = security::open(key, raw).map_err(NotHeard::Open)?;
-        let mut peers = self
-            .peers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut peers = self.peers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A beacon request is answered even from a station whose
         // counter went back, as the specification has it; what it says
         // its counter is is not taken, so that one replayed does not
@@ -259,10 +244,7 @@ impl Port {
     /// first when it needs one.  A counter whose reservation is not
     /// stored is not used.
     fn counter(&self) -> Result<u32, NotSent> {
-        let mut own = self
-            .own
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut own = self.own.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let before = own.clone();
         let (counter, reservation) = own.next(BLOCK).map_err(|Exhausted| NotSent::Exhausted)?;
         if let Some(reservation) = reservation
@@ -307,10 +289,7 @@ fn may_go_unsecured(info: &FrameInfo, payload: &[u8]) -> bool {
 /// Whether a frame is a beacon request.
 fn is_beacon_request(info: &FrameInfo, payload: &[u8]) -> bool {
     info.frame_type() == FrameType::MacCommand
-        && matches!(
-            MacCommand::parse(payload),
-            Ok(MacCommand::BeaconRequest { .. })
-        )
+        && matches!(MacCommand::parse(payload), Ok(MacCommand::BeaconRequest { .. }))
 }
 
 /// Store `reservation` in `file`, whole or not at all, before this

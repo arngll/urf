@@ -302,8 +302,7 @@ impl OqpskDemodBuilder {
             preamble: preamble::Preamble::new(
                 sps,
                 self.mode,
-                self.preamble_period
-                    .unwrap_or(self.code.qpsk_symbols_per_octet()),
+                self.preamble_period.unwrap_or(self.code.qpsk_symbols_per_octet()),
             ),
             ted: Timing::new(
                 detector,
@@ -347,16 +346,12 @@ pub struct OqpskDemod {
 impl OqpskDemod {
     /// Create a QPSK demodulator with default settings.
     pub fn qpsk(symbol_rate: f32, sample_rate: f32) -> Self {
-        OqpskDemodBuilder::new(symbol_rate, sample_rate)
-            .mode(Mode::Qpsk)
-            .build()
+        OqpskDemodBuilder::new(symbol_rate, sample_rate).mode(Mode::Qpsk).build()
     }
 
     /// Create an O-QPSK demodulator with default settings.
     pub fn oqpsk(symbol_rate: f32, sample_rate: f32) -> Self {
-        OqpskDemodBuilder::new(symbol_rate, sample_rate)
-            .mode(Mode::Oqpsk)
-            .build()
+        OqpskDemodBuilder::new(symbol_rate, sample_rate).mode(Mode::Oqpsk).build()
     }
 
     /// Set the carrier and timing loops to the burst as measured over a
@@ -404,9 +399,7 @@ impl OqpskDemod {
     }
 
     fn is_untracked(&self, burst: &preamble::Acquisition) -> bool {
-        burst
-            .phase
-            .is_some_and(|phase| self.costas.turn_to(phase).abs() > TURN_ABOVE)
+        burst.phase.is_some_and(|phase| self.costas.turn_to(phase).abs() > TURN_ABOVE)
             || burst.instant.is_some_and(|instant| {
                 self.ted.shift_to(instant).abs() > SHIFT_ABOVE * self.samples_per_symbol
             })
@@ -425,20 +418,14 @@ impl OqpskDemod {
     }
 
     fn measured(&self, burst: &preamble::Acquisition) -> preamble::Acquisition {
-        let turned = burst
-            .phase
-            .is_some_and(|phase| self.costas.turn_to(phase).abs() > TURN_ABOVE);
+        let turned = burst.phase.is_some_and(|phase| self.costas.turn_to(phase).abs() > TURN_ABOVE);
         if self.mode == Mode::Oqpsk
             || self.samples_per_symbol >= preamble::TIMED_SAMPLES_PER_SYMBOL
             || turned
         {
             *burst
         } else {
-            preamble::Acquisition {
-                phase: None,
-                instant: None,
-                ..*burst
-            }
+            preamble::Acquisition { phase: None, instant: None, ..*burst }
         }
     }
 
@@ -538,9 +525,7 @@ mod tests {
         let mut rrc_i = RrcFilter::new(rrc_alpha, symbol_rate, sample_rate, 65);
         let mut rrc_q = RrcFilter::new(rrc_alpha, symbol_rate, sample_rate, 65);
 
-        (0..num_samples)
-            .map(|k| iq(rrc_i.process(up_i[k]), rrc_q.process(up_q[k])))
-            .collect()
+        (0..num_samples).map(|k| iq(rrc_i.process(up_i[k]), rrc_q.process(up_q[k]))).collect()
     }
 
     #[test]
@@ -587,21 +572,14 @@ mod tests {
         };
         assert_eq!(
             gains(0.0),
-            [
-                2.0,
-                2.0 * std::f32::consts::SQRT_2,
-                2.0 * std::f32::consts::SQRT_2
-            ]
+            [2.0, 2.0 * std::f32::consts::SQRT_2, 2.0 * std::f32::consts::SQRT_2]
         );
         let quarter = gains(0.25);
         assert!((quarter[0] - 1.885_618).abs() < 1e-5, "{quarter:?}");
         assert!((quarter[1] - 2.666_667).abs() < 1e-5, "{quarter:?}");
         assert_eq!(quarter[1], quarter[2]);
         let half = gains(0.5);
-        assert!(
-            (half[0] - std::f32::consts::FRAC_PI_2).abs() < 1e-5,
-            "{half:?}"
-        );
+        assert!((half[0] - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "{half:?}");
         assert!(
             (half[1] - std::f32::consts::FRAC_PI_2 * std::f32::consts::SQRT_2).abs() < 1e-5,
             "{half:?}"
@@ -627,11 +605,7 @@ mod tests {
         assert_eq!(
             [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk]
                 .map(|mode| [18.2, 18.4, 6.6, 6.7].map(|offset_hz| detuned(mode, offset_hz))),
-            [
-                [false, true, false, false],
-                [true, true, false, true],
-                [true, true, false, true]
-            ]
+            [[false, true, false, false], [true, true, false, true], [true, true, false, true]]
         );
     }
 
@@ -652,9 +626,7 @@ mod tests {
     #[test]
     fn at_three_samples_a_symbol_a_qpsk_instant_moves_the_timing_loop_only_with_the_carrier() {
         let off = |mode, symbol_rate: f32, phase: f32| {
-            let demod = OqpskDemodBuilder::new(symbol_rate, 48000.0)
-                .mode(mode)
-                .build();
+            let demod = OqpskDemodBuilder::new(symbol_rate, 48000.0).mode(mode).build();
             demod.is_off(&preamble::Acquisition {
                 frequency: 0.0,
                 phase: Some(phase),
@@ -675,9 +647,7 @@ mod tests {
     #[test]
     fn an_oqpsk_burst_on_the_way_to_the_saddle_moves_the_loops_each_within_its_own_bound() {
         let off = |mode, symbol_rate: f32, degrees: f32, samples: f32| {
-            let demod = OqpskDemodBuilder::new(symbol_rate, 48000.0)
-                .mode(mode)
-                .build();
+            let demod = OqpskDemodBuilder::new(symbol_rate, 48000.0).mode(mode).build();
             demod.is_off(&preamble::Acquisition {
                 frequency: 0.0,
                 phase: Some(degrees.to_radians()),
@@ -716,21 +686,13 @@ mod tests {
         }
 
         // We should get roughly one output symbol per input symbol.
-        assert!(
-            all_symbols.len() > 100,
-            "too few symbols recovered: {}",
-            all_symbols.len()
-        );
+        assert!(all_symbols.len() > 100, "too few symbols recovered: {}", all_symbols.len());
 
         // Verify the demod pipeline runs and produces symbols.
         // Exact accuracy depends on loop gain tuning; this test validates
         // the end-to-end pipeline.  Full accuracy tests need calibrated
         // test vectors with matched TX/RX RRC shaping.
-        assert!(
-            all_symbols.len() > 30,
-            "should produce symbols, got {}",
-            all_symbols.len()
-        );
+        assert!(all_symbols.len() > 30, "should produce symbols, got {}", all_symbols.len());
     }
 
     #[test]
@@ -771,13 +733,8 @@ mod tests {
 
         // TX: modulate known data.
         let data: Vec<bool> = (0..128).map(|i| (i * 7 + 3) % 5 < 2).collect();
-        let mut modulator = tx::Tx::new(
-            sym_rate,
-            samp_rate,
-            alpha,
-            taps,
-            crate::psk::coding::Code::None,
-        );
+        let mut modulator =
+            tx::Tx::new(sym_rate, samp_rate, alpha, taps, crate::psk::coding::Code::None);
         let signal = modulator.modulate(&data).to_vec();
 
         // Add preamble settling time (zeros before signal).
@@ -823,13 +780,8 @@ mod tests {
 
         // TX: modulate with FEC.
         let data: Vec<bool> = (0..64).map(|i| (i * 11 + 5) % 7 < 3).collect();
-        let mut modulator = tx::Tx::new(
-            sym_rate,
-            samp_rate,
-            alpha,
-            taps,
-            crate::psk::coding::Code::ViterbiK7,
-        );
+        let mut modulator =
+            tx::Tx::new(sym_rate, samp_rate, alpha, taps, crate::psk::coding::Code::ViterbiK7);
         let signal = modulator.modulate(&data).to_vec();
 
         let preamble = vec![Iq::default(); 2000];
@@ -923,13 +875,7 @@ mod acquisition {
         phase: f32,
         delay: usize,
     ) -> Vec<u8> {
-        let Modulation::Psk {
-            mode,
-            symbol_rate,
-            coding,
-            ..
-        } = modulation
-        else {
+        let Modulation::Psk { mode, symbol_rate, coding, .. } = modulation else {
             unreachable!("the demodulator receives PSK")
         };
         let Signal::Iq(sent) = Tx::new(modulation, 48000.0).burst(bits, Framing::Hdlc) else {
@@ -958,9 +904,8 @@ mod acquisition {
         symbols
             .iter()
             .map(|&symbol| {
-                let point = (0..turns).fold(Constellation::Qpsk.map(symbol), |point, _| {
-                    point * iq(0.0, 1.0)
-                });
+                let point = (0..turns)
+                    .fold(Constellation::Qpsk.map(symbol), |point, _| point * iq(0.0, 1.0));
                 demap(Constellation::Qpsk, point).bits
             })
             .collect()
@@ -1058,10 +1003,7 @@ mod acquisition {
     #[test]
     fn an_uncoded_oqpsk_il2p_burst_on_carrier_locks_within_the_preamble_from_every_phase() {
         assert_eq!(
-            (
-                oqpsk_il2p_unlocked(1600.0, 0.0),
-                oqpsk_il2p_unlocked(16000.0, 0.0)
-            ),
+            (oqpsk_il2p_unlocked(1600.0, 0.0), oqpsk_il2p_unlocked(16000.0, 0.0)),
             (Vec::new(), Vec::new())
         );
     }
@@ -1122,21 +1064,14 @@ mod acquisition {
         for mode in [Mode::Qpsk, Mode::Oqpsk] {
             for offset_hz in [-25.0, 25.0] {
                 let tuned = frequency_after_k7_coded_flags(mode, offset_hz);
-                assert!(
-                    (tuned - offset_hz).abs() < 2.0,
-                    "{mode:?} {offset_hz} Hz: {tuned} Hz"
-                );
+                assert!((tuned - offset_hz).abs() < 2.0, "{mode:?} {offset_hz} Hz: {tuned} Hz");
             }
         }
     }
 
     fn qpsk_16000_unlocked(coding: coding::Code, framing: Framing) -> Vec<(u8, Vec<usize>)> {
-        let modulation = Modulation::Psk {
-            mode: Mode::Qpsk,
-            symbol_rate: 16000.0,
-            rrc_alpha: 0.25,
-            coding,
-        };
+        let modulation =
+            Modulation::Psk { mode: Mode::Qpsk, symbol_rate: 16000.0, rrc_alpha: 0.25, coding };
         let mut bits = framing::preamble(framing, modulation, None);
         let preamble_symbols = coding.coded_len(bits.len()) / 2;
         bits.extend((0..600).map(|i| (i * 7 + 3) % 11 < 5));
@@ -1154,9 +1089,8 @@ mod acquisition {
                             f32::from(phase),
                             delay,
                         );
-                        let recovered = recovered
-                            .get((RRC_PAIR_DELAY + delay) / 3..)
-                            .unwrap_or_default();
+                        let recovered =
+                            recovered.get((RRC_PAIR_DELAY + delay) / 3..).unwrap_or_default();
                         (0..4).all(|turns| {
                             locked(recovered, &turned(&sent, turns), preamble_symbols).is_err()
                         })
@@ -1255,10 +1189,7 @@ mod acquisition {
     #[test]
     fn gardner_times_a_burst_25_hz_off_carrier() {
         assert_eq!(
-            (
-                unlocked(Detector::Gardner, -25.0),
-                unlocked(Detector::Gardner, 25.0)
-            ),
+            (unlocked(Detector::Gardner, -25.0), unlocked(Detector::Gardner, 25.0)),
             (Vec::new(), Vec::new())
         );
     }
@@ -1266,10 +1197,7 @@ mod acquisition {
     #[test]
     fn gardner_times_a_burst_40_hz_off_carrier() {
         assert_eq!(
-            (
-                unlocked(Detector::Gardner, -40.0),
-                unlocked(Detector::Gardner, 40.0)
-            ),
+            (unlocked(Detector::Gardner, -40.0), unlocked(Detector::Gardner, 40.0)),
             (Vec::new(), Vec::new())
         );
     }
@@ -1281,10 +1209,7 @@ mod acquisition {
     }
 
     fn repaired(symbols: &[u8]) -> Vec<u8> {
-        symbols
-            .windows(2)
-            .map(|pair| (!pair[0] & 1) << 1 | pair[1] >> 1)
-            .collect()
+        symbols.windows(2).map(|pair| (!pair[0] & 1) << 1 | pair[1] >> 1).collect()
     }
 
     fn oqpsk_unlocked(detector: Detector, offset_hz: f32) -> Vec<(u8, Vec<usize>)> {
@@ -1349,12 +1274,8 @@ mod acquisition {
 
     fn open_loop_carrier_detector_gain(mode: Mode, symbol_rate: f32) -> f32 {
         let turn = 10f32.to_radians();
-        let modulation = Modulation::Psk {
-            mode,
-            symbol_rate,
-            rrc_alpha: 0.25,
-            coding: coding::Code::None,
-        };
+        let modulation =
+            Modulation::Psk { mode, symbol_rate, rrc_alpha: 0.25, coding: coding::Code::None };
         let mut bits = framing::preamble(Framing::Il2p(TrailingCrc::Absent), modulation, None);
         let preamble = bits.len() / 2;
         let mut state = 0x2545_f491_u32;
@@ -1372,18 +1293,14 @@ mod acquisition {
         let received: Vec<Iq> = sent
             .into_iter()
             .enumerate()
-            .map(|(n, sample)| {
-                if n < turned_from {
-                    sample
-                } else {
-                    sample * Iq::from_polar(1.0, turn)
-                }
-            })
+            .map(
+                |(n, sample)| {
+                    if n < turned_from { sample } else { sample * Iq::from_polar(1.0, turn) }
+                },
+            )
             .collect();
-        let mut demod = OqpskDemodBuilder::new(symbol_rate, 48000.0)
-            .mode(mode)
-            .costas_bw(0.0)
-            .build();
+        let mut demod =
+            OqpskDemodBuilder::new(symbol_rate, 48000.0).mode(mode).costas_bw(0.0).build();
         demod.retunes = false;
         let symbols = demod.process(&received).to_vec();
         let measured = &symbols[preamble + 80..symbols.len() - 200];

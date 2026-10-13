@@ -49,11 +49,7 @@ pub(crate) fn id() -> impl Strategy<Value = Id> {
 
 /// An address subfield with any C/H bit and any reserved bits.
 pub(crate) fn wire_id() -> impl Strategy<Value = WireId> {
-    (id(), any::<bool>(), 0u8..4).prop_map(|(id, c_or_h, reserved)| WireId {
-        id,
-        c_or_h,
-        reserved,
-    })
+    (id(), any::<bool>(), 0u8..4).prop_map(|(id, c_or_h, reserved)| WireId { id, c_or_h, reserved })
 }
 
 /// Either modulus.
@@ -63,16 +59,8 @@ pub(crate) fn modulus() -> impl Strategy<Value = Modulus> {
 
 /// A destination, a source and up to eight digipeaters.
 pub(crate) fn path() -> impl Strategy<Value = Path> {
-    (
-        wire_id(),
-        wire_id(),
-        prop::collection::vec(wire_id(), 0..=8),
-    )
-        .prop_map(|(dst, src, digipeaters)| Path {
-            dst,
-            src,
-            digipeaters,
-        })
+    (wire_id(), wire_id(), prop::collection::vec(wire_id(), 0..=8))
+        .prop_map(|(dst, src, digipeaters)| Path { dst, src, digipeaters })
 }
 
 fn seq(modulus: Modulus) -> impl Strategy<Value = Seq<Modulus>> {
@@ -107,18 +95,10 @@ fn unnumbered_kind() -> impl Strategy<Value = UnnumberedKind> {
 fn control(modulus: Modulus, cr: CommandResponse) -> impl Strategy<Value = ControlField> {
     prop_oneof![
         (seq(modulus), seq(modulus), any::<bool>()).prop_map(move |(ns, nr, poll)| {
-            ControlField::I {
-                ns,
-                nr,
-                poll: if poll { Poll::Poll } else { Poll::NoPoll },
-            }
+            ControlField::I { ns, nr, poll: if poll { Poll::Poll } else { Poll::NoPoll } }
         }),
         (supervisory_kind(), seq(modulus), any::<bool>()).prop_map(move |(kind, nr, bit)| {
-            ControlField::S {
-                kind,
-                nr,
-                poll_final: crate::ax25::frame::poll_final(bit, cr),
-            }
+            ControlField::S { kind, nr, poll_final: crate::ax25::frame::poll_final(bit, cr) }
         }),
         (unnumbered_kind(), any::<bool>()).prop_map(move |(kind, bit)| ControlField::U {
             kind,
@@ -144,38 +124,19 @@ pub(crate) fn frame(modulus: Modulus) -> impl Strategy<Value = Frame> {
                 let pid = Pid::from_byte(pid);
                 let info = Bytes::from(info);
                 let body = match control {
-                    ControlField::I { ns, nr, poll } => Body::I {
-                        ns,
-                        nr,
-                        poll,
-                        pid,
-                        info,
-                    },
-                    ControlField::S {
-                        kind,
-                        nr,
-                        poll_final,
-                    } => Body::S {
-                        kind,
-                        nr,
-                        poll_final,
-                        info,
-                    },
-                    ControlField::U {
-                        kind: UnnumberedKind::Ui,
-                        poll_final,
-                    } => Body::U {
+                    ControlField::I { ns, nr, poll } => Body::I { ns, nr, poll, pid, info },
+                    ControlField::S { kind, nr, poll_final } => {
+                        Body::S { kind, nr, poll_final, info }
+                    }
+                    ControlField::U { kind: UnnumberedKind::Ui, poll_final } => Body::U {
                         kind: UnnumberedKind::Ui,
                         poll_final,
                         pid: (!bare).then_some(pid),
                         info: if bare { Bytes::new() } else { info },
                     },
-                    ControlField::U { kind, poll_final } => Body::U {
-                        kind,
-                        poll_final,
-                        pid: None,
-                        info,
-                    },
+                    ControlField::U { kind, poll_final } => {
+                        Body::U { kind, poll_final, pid: None, info }
+                    }
                 };
                 Frame { path, body }
             })
@@ -195,18 +156,15 @@ pub(crate) fn xid_params() -> impl Strategy<Value = XidParams> {
         any::<u8>(),
         any::<bool>(),
     )
-        .prop_map(
-            |(classes, options, i_field, window, ack, retries, compress)| XidParams {
-                classes: Classes::from_bits_retain(classes) | Classes::ABM,
-                hdlc_options: HdlcOptions::from_bits_retain(options)
-                    | HdlcOptions::EXTENDED_ADDRESS,
-                i_field_length_rx: i_field,
-                window_size_rx: window,
-                ack_timer_ms: ack,
-                retries,
-                can_compress: compress,
-            },
-        )
+        .prop_map(|(classes, options, i_field, window, ack, retries, compress)| XidParams {
+            classes: Classes::from_bits_retain(classes) | Classes::ABM,
+            hdlc_options: HdlcOptions::from_bits_retain(options) | HdlcOptions::EXTENDED_ADDRESS,
+            i_field_length_rx: i_field,
+            window_size_rx: window,
+            ack_timer_ms: ack,
+            retries,
+            can_compress: compress,
+        })
 }
 
 /// A node's address in a NET/ROM header.
@@ -270,33 +228,19 @@ pub(crate) fn connect_request() -> impl Strategy<Value = ConnectRequestInfo> {
                 .prop_map(|seconds| CircuitT1::new(seconds).expect("twelve bits of seconds")),
         ),
     )
-        .prop_map(|(window, user, node, t1)| ConnectRequestInfo {
-            window,
-            user,
-            node,
-            t1,
-        })
+        .prop_map(|(window, user, node, t1)| ConnectRequestInfo { window, user, node, t1 })
 }
 
 /// A NET/ROM frame: both headers and any payload.
 pub(crate) fn netrom_frame() -> impl Strategy<Value = NetRomFrame> {
-    (
-        network_header(),
-        transport_header(),
-        prop::collection::vec(any::<u8>(), 0..236),
-    )
+    (network_header(), transport_header(), prop::collection::vec(any::<u8>(), 0..236))
         .prop_map(|(network, transport, info)| NetRomFrame::new(network, &transport, &info))
 }
 
 /// A NODES destination.
 pub(crate) fn nodes_entry() -> impl Strategy<Value = NodesEntry> {
     (id(), alias(), id(), any::<u8>()).prop_map(|(destination, alias, best_neighbor, quality)| {
-        NodesEntry {
-            destination,
-            alias,
-            best_neighbor,
-            quality: Quality::new(quality),
-        }
+        NodesEntry { destination, alias, best_neighbor, quality: Quality::new(quality) }
     })
 }
 
@@ -323,18 +267,9 @@ fn rip_option() -> impl Strategy<Value = RipOption> {
 
 /// A routing information packet.
 pub(crate) fn rip() -> impl Strategy<Value = Rip> {
-    (
-        id(),
-        any::<u8>(),
-        0u16..=60_000,
-        prop::collection::vec(rip_option(), 0..4),
+    (id(), any::<u8>(), 0u16..=60_000, prop::collection::vec(rip_option(), 0..4)).prop_map(
+        |(node, hops, ticks, options)| Rip { node, hops, time: TargetTime::new(ticks), options },
     )
-        .prop_map(|(node, hops, ticks, options)| Rip {
-            node,
-            hops,
-            time: TargetTime::new(ticks),
-            options,
-        })
 }
 
 /// A routing information frame.
@@ -352,22 +287,17 @@ pub(crate) fn rtt_message() -> impl Strategy<Value = RttMessage> {
         prop::option::of(0u32..100_000),
         prop::option::of(any::<u8>()),
     )
-        .prop_map(
-            |([sent, srtt, last, id], alias, software, inp, max_rtt, max_hops)| RttMessage {
+        .prop_map(|([sent, srtt, last, id], alias, software, inp, max_rtt, max_hops)| {
+            RttMessage {
                 sent,
                 srtt,
                 last,
                 id,
                 alias,
                 software,
-                flags: Flags {
-                    inp,
-                    max_rtt,
-                    max_hops,
-                    ip: None,
-                },
-            },
-        )
+                flags: Flags { inp, max_rtt, max_hops, ip: None },
+            }
+        })
 }
 
 /// Ten decimal digits.
@@ -390,19 +320,11 @@ fn packet_body() -> impl Strategy<Value = PacketBody> {
     let bytes = || prop::collection::vec(any::<u8>(), 0..64).prop_map(Bytes::from);
     prop_oneof![
         (rose_address(), rose_address(), bytes()).prop_map(|(dest, src, facilities)| {
-            PacketBody::CallRequest {
-                dest,
-                src,
-                facilities,
-            }
+            PacketBody::CallRequest { dest, src, facilities }
         }),
         Just(PacketBody::CallAccepted),
         (any::<u8>(), any::<u8>(), bytes()).prop_map(|(cause, diagnostic, facilities)| {
-            PacketBody::ClearRequest {
-                cause: Cause::from(cause),
-                diagnostic,
-                facilities,
-            }
+            PacketBody::ClearRequest { cause: Cause::from(cause), diagnostic, facilities }
         }),
         Just(PacketBody::ClearConfirmation),
         (any::<u8>(), any::<u8>()).prop_map(|(cause, diagnostic)| PacketBody::ResetRequest {
@@ -416,20 +338,8 @@ fn packet_body() -> impl Strategy<Value = PacketBody> {
         }),
         Just(PacketBody::RestartConfirmation),
         any::<u8>().prop_map(|code| PacketBody::Diagnostic { code }),
-        (
-            three_bits(),
-            three_bits(),
-            any::<bool>(),
-            any::<bool>(),
-            bytes()
-        )
-            .prop_map(|(ns, nr, q, more, data)| PacketBody::Data {
-                ns,
-                nr,
-                q,
-                more,
-                data
-            }),
+        (three_bits(), three_bits(), any::<bool>(), any::<bool>(), bytes())
+            .prop_map(|(ns, nr, q, more, data)| PacketBody::Data { ns, nr, q, more, data }),
         three_bits().prop_map(|nr| PacketBody::Rr { nr }),
         three_bits().prop_map(|nr| PacketBody::Rnr { nr }),
         three_bits().prop_map(|nr| PacketBody::Rej { nr }),
@@ -442,27 +352,14 @@ pub(crate) fn rose_packet() -> impl Strategy<Value = Packet> {
 }
 
 fn party() -> impl Strategy<Value = Party> {
-    (
-        rose_address(),
-        id(),
-        prop::collection::vec(id(), 0..=MAX_DIGIS),
-    )
-        .prop_map(|(address, call, digis)| Party {
-            address,
-            call,
-            digis,
-        })
+    (rose_address(), id(), prop::collection::vec(id(), 0..=MAX_DIGIS))
+        .prop_map(|(address, call, digis)| Party { address, call, digis })
 }
 
 /// Facilities naming both parties, and perhaps a random number and a
 /// failed station.
 pub(crate) fn facilities() -> impl Strategy<Value = Facilities> {
-    (
-        party(),
-        party(),
-        prop::option::of(any::<u16>()),
-        prop::option::of((id(), rose_address())),
-    )
+    (party(), party(), prop::option::of(any::<u16>()), prop::option::of((id(), rose_address())))
         .prop_map(|(called, calling, rand, failed)| Facilities {
             called,
             calling,
@@ -496,11 +393,7 @@ fn param() -> impl Strategy<Value = Param> {
 /// before it with no value would begin with a zero byte, which is where
 /// the nonce starts, so none does.
 pub(crate) fn beacon() -> impl Strategy<Value = Beacon> {
-    (
-        0..=MAX_PROTOCOL,
-        prop::collection::vec(param(), 0..8),
-        prop::option::of(nonce()),
-    )
+    (0..=MAX_PROTOCOL, prop::collection::vec(param(), 0..8), prop::option::of(nonce()))
         .prop_filter("no parameter begins with a zero byte", |(_, params, _)| {
             let mut last = 0u16;
             params.iter().all(|param| {
@@ -516,11 +409,7 @@ pub(crate) fn beacon() -> impl Strategy<Value = Beacon> {
                 !(repeats && empty)
             })
         })
-        .prop_map(|(protocol, params, nonce)| Beacon {
-            protocol,
-            params,
-            nonce,
-        })
+        .prop_map(|(protocol, params, nonce)| Beacon { protocol, params, nonce })
 }
 
 /// A MAC command frame's command.
@@ -529,12 +418,7 @@ pub(crate) fn mac_command() -> impl Strategy<Value = MacCommand> {
         prop::option::of(nonce()).prop_map(|nonce| MacCommand::BeaconRequest { nonce }),
         Just(MacCommand::SignalReportRequest),
         any::<(i8, i8, u8, i8)>().prop_map(|(rssi, noise_floor, lqi, tx_power)| {
-            MacCommand::SignalReportResponse(SignalReport {
-                rssi,
-                noise_floor,
-                lqi,
-                tx_power,
-            })
+            MacCommand::SignalReportResponse(SignalReport { rssi, noise_floor, lqi, tx_power })
         }),
         (4u8.., prop::collection::vec(any::<u8>(), 0..40))
             .prop_map(|(number, payload)| MacCommand::Other { number, payload }),

@@ -8,22 +8,13 @@ fn a_child_keeps_its_streams_apart_and_its_log_whole() {
     let log = dir.path().join("sh.log");
     let child = spawn_with(
         Path::new("sh"),
-        &[
-            "-c",
-            "echo told; echo said >&2; echo 'x is listening on 127.0.0.1:4242 now'",
-        ],
+        &["-c", "echo told; echo said >&2; echo 'x is listening on 127.0.0.1:4242 now'"],
         &log,
         &[],
     );
     assert_eq!(child.name(), "sh");
-    assert_eq!(
-        child.bound("x", Duration::from_secs(5)),
-        "127.0.0.1:4242".parse().unwrap()
-    );
-    assert_eq!(
-        child.says("x is", Duration::from_secs(5)),
-        " listening on 127.0.0.1:4242 now"
-    );
+    assert_eq!(child.bound("x", Duration::from_secs(5)), "127.0.0.1:4242".parse().unwrap());
+    assert_eq!(child.says("x is", Duration::from_secs(5)), " listening on 127.0.0.1:4242 now");
     assert_eq!(child.told(), "told\nx is listening on 127.0.0.1:4242 now\n");
     // stderr has a reader of its own, which may not have taken
     // "said" by the time stdout's last line is seen.
@@ -41,20 +32,12 @@ fn a_child_keeps_its_streams_apart_and_its_log_whole() {
 fn waiting_for_exit_gives_the_whole_output() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("sh.log");
-    let child = spawn_with(
-        Path::new("sh"),
-        &["-c", "echo told; echo said >&2; exit 3"],
-        &log,
-        &[],
-    );
+    let child = spawn_with(Path::new("sh"), &["-c", "echo told; echo said >&2; exit 3"], &log, &[]);
     let output = child.wait_exit(Duration::from_secs(5));
     assert_eq!(output.status.code(), Some(3));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "told\n");
     assert_eq!(String::from_utf8_lossy(&output.stderr), "said\n");
-    assert_eq!(
-        std::fs::read_to_string(&log).unwrap().len(),
-        "told\nsaid\n".len()
-    );
+    assert_eq!(std::fs::read_to_string(&log).unwrap().len(), "told\nsaid\n".len());
 }
 
 #[test]
@@ -82,10 +65,7 @@ fn a_child_names_its_process_and_its_log() {
     let child = spawn_with(Path::new("sh"), &["-c", "echo $$"], &log, &[]);
     let id = child.id();
     assert_eq!(child.log(), log);
-    assert_eq!(
-        child.wait_exit(Duration::from_secs(5)).stdout,
-        format!("{id}\n").into_bytes()
-    );
+    assert_eq!(child.wait_exit(Duration::from_secs(5)).stdout, format!("{id}\n").into_bytes());
 }
 
 #[test]
@@ -98,13 +78,7 @@ fn a_childs_tail_is_its_last_forty_lines() {
         &[],
     );
     child.says("line 50", Duration::from_secs(5));
-    assert_eq!(
-        child.tail(),
-        (11..=50)
-            .map(|n| format!("line {n}"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
+    assert_eq!(child.tail(), (11..=50).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n"));
 }
 
 #[test]
@@ -126,12 +100,7 @@ fn a_child_that_never_says_what_it_bound_fails_the_test() {
 #[test]
 fn a_child_that_has_exited_says_how() {
     let dir = tempfile::tempdir().unwrap();
-    let mut child = spawn_with(
-        Path::new("sh"),
-        &["-c", "exit 4"],
-        &dir.path().join("sh.log"),
-        &[],
-    );
+    let mut child = spawn_with(Path::new("sh"), &["-c", "exit 4"], &dir.path().join("sh.log"), &[]);
     let status = crate::wait::polled(Duration::from_secs(5), || child.try_wait());
     assert_eq!(status.and_then(|s| s.code()), Some(4));
 }
@@ -140,12 +109,7 @@ fn a_child_that_has_exited_says_how() {
 fn a_child_asked_to_stop_is_ended_by_sigterm() {
     use std::os::unix::process::ExitStatusExt;
     let dir = tempfile::tempdir().unwrap();
-    let child = spawn_with(
-        Path::new("sleep"),
-        &["30"],
-        &dir.path().join("sleep.log"),
-        &[],
-    );
+    let child = spawn_with(Path::new("sleep"), &["30"], &dir.path().join("sleep.log"), &[]);
     child.sigterm();
     let output = child.wait_exit(Duration::from_secs(5));
     assert_eq!(output.status.signal(), Some(15));
@@ -155,11 +119,6 @@ fn a_child_asked_to_stop_is_ended_by_sigterm() {
 #[should_panic(expected = "sleep did not exit within 50ms; stdout:  stderr: ")]
 fn a_child_that_does_not_exit_in_time_is_killed_and_fails_the_test() {
     let dir = tempfile::tempdir().unwrap();
-    let child = spawn_with(
-        Path::new("sleep"),
-        &["30"],
-        &dir.path().join("sleep.log"),
-        &[],
-    );
+    let child = spawn_with(Path::new("sleep"), &["30"], &dir.path().join("sleep.log"), &[]);
     child.wait_exit(Duration::from_millis(50));
 }

@@ -131,10 +131,7 @@ impl fmt::Display for Closed {
                 write!(f, "refused ({cause:?}, diagnostic {diagnostic})")
             }
             Self::Peer { cause, diagnostic } => {
-                write!(
-                    f,
-                    "cleared by the far end ({cause:?}, diagnostic {diagnostic})"
-                )
+                write!(f, "cleared by the far end ({cause:?}, diagnostic {diagnostic})")
             }
             Self::Local => f.write_str("cleared"),
             Self::Timeout => f.write_str("timed out"),
@@ -422,17 +419,9 @@ impl Call {
                     out.timers.idle = self.idle_start();
                     out.tell(Indication::Connected);
                 }
-                PacketBody::ClearRequest {
-                    cause, diagnostic, ..
-                } => {
+                PacketBody::ClearRequest { cause, diagnostic, .. } => {
                     self.confirm_clear(&mut out);
-                    self.end(
-                        &mut out,
-                        Closed::Refused {
-                            cause: *cause,
-                            diagnostic: *diagnostic,
-                        },
-                    );
+                    self.end(&mut out, Closed::Refused { cause: *cause, diagnostic: *diagnostic });
                 }
                 _ => {}
             },
@@ -447,38 +436,20 @@ impl Call {
             State::DataTransfer => self.on_data_transfer(packet, &mut out),
             State::AwaitingResetConfirmation => match &packet.body {
                 PacketBody::ResetRequest { .. } => {
-                    out.transmit
-                        .push(self.packet(PacketBody::ResetConfirmation));
+                    out.transmit.push(self.packet(PacketBody::ResetConfirmation));
                     self.reset_done(&mut out);
                 }
                 PacketBody::ResetConfirmation => self.reset_done(&mut out),
-                PacketBody::ClearRequest {
-                    cause, diagnostic, ..
-                } => {
+                PacketBody::ClearRequest { cause, diagnostic, .. } => {
                     self.confirm_clear(&mut out);
-                    self.end(
-                        &mut out,
-                        Closed::Peer {
-                            cause: *cause,
-                            diagnostic: *diagnostic,
-                        },
-                    );
+                    self.end(&mut out, Closed::Peer { cause: *cause, diagnostic: *diagnostic });
                 }
                 _ => {}
             },
             State::DeferredCallAcceptance => {
-                if let PacketBody::ClearRequest {
-                    cause, diagnostic, ..
-                } = &packet.body
-                {
+                if let PacketBody::ClearRequest { cause, diagnostic, .. } = &packet.body {
                     self.confirm_clear(&mut out);
-                    self.end(
-                        &mut out,
-                        Closed::Peer {
-                            cause: *cause,
-                            diagnostic: *diagnostic,
-                        },
-                    );
+                    self.end(&mut out, Closed::Peer { cause: *cause, diagnostic: *diagnostic });
                 }
             }
         }
@@ -492,24 +463,15 @@ impl Call {
     fn on_data_transfer(&mut self, packet: &Packet, out: &mut Effects) {
         match &packet.body {
             PacketBody::ResetRequest { .. } => {
-                out.transmit
-                    .push(self.packet(PacketBody::ResetConfirmation));
+                out.transmit.push(self.packet(PacketBody::ResetConfirmation));
                 self.requeue();
                 self.zero();
                 out.timers.timer = Some(TimerChange::Stop);
                 out.timers.idle = self.idle_start();
             }
-            PacketBody::ClearRequest {
-                cause, diagnostic, ..
-            } => {
+            PacketBody::ClearRequest { cause, diagnostic, .. } => {
                 self.confirm_clear(out);
-                self.end(
-                    out,
-                    Closed::Peer {
-                        cause: *cause,
-                        diagnostic: *diagnostic,
-                    },
-                );
+                self.end(out, Closed::Peer { cause: *cause, diagnostic: *diagnostic });
             }
             PacketBody::Rr { nr } | PacketBody::Rnr { nr } | PacketBody::Rej { nr } => {
                 match self.window.acknowledge(*nr) {
@@ -544,13 +506,7 @@ impl Call {
                     _ => self.peer_busy = false,
                 }
             }
-            PacketBody::Data {
-                ns,
-                nr,
-                q,
-                more,
-                data,
-            } => {
+            PacketBody::Data { ns, nr, q, more, data } => {
                 self.peer_busy = false;
                 if self.window.acknowledge(*nr).is_err() {
                     self.reset(out);
@@ -559,11 +515,7 @@ impl Call {
                 if *ns == self.vr {
                     out.timers.idle = self.idle_start();
                     self.vr = self.vr.next();
-                    out.tell(Indication::Data {
-                        data: data.clone(),
-                        qualified: *q,
-                        more: *more,
-                    });
+                    out.tell(Indication::Data { data: data.clone(), qualified: *q, more: *more });
                 }
                 // The window full is acknowledged now; else the
                 // acknowledgment waits for data to ride on.
@@ -671,10 +623,9 @@ impl Call {
 
     /// An N(R) that acknowledges nothing: RESET REQUEST, T2.
     fn reset(&mut self, out: &mut Effects) {
-        out.transmit.push(self.packet(PacketBody::ResetRequest {
-            cause: Cause::DteOriginated,
-            diagnostic: 0,
-        }));
+        out.transmit.push(
+            self.packet(PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 }),
+        );
         self.requeue();
         self.zero();
         self.state = State::AwaitingResetConfirmation;
@@ -691,8 +642,7 @@ impl Call {
     }
 
     fn confirm_clear(&mut self, out: &mut Effects) {
-        out.transmit
-            .push(self.packet(PacketBody::ClearConfirmation));
+        out.transmit.push(self.packet(PacketBody::ClearConfirmation));
     }
 
     /// The call is over: no timers, nothing queued, the session told.
@@ -727,10 +677,7 @@ impl Call {
     }
 
     fn packet(&self, body: PacketBody) -> Packet {
-        Packet {
-            lci: self.lci,
-            body,
-        }
+        Packet { lci: self.lci, body }
     }
 }
 

@@ -37,11 +37,7 @@ const SAMPLE_RATE: f32 = 48000.0;
 const CHUNK: usize = 1024;
 
 /// The framings an AX.25 channel listens for at once, as example.kdl's.
-const AX25: [Framing; 3] = [
-    Framing::Hdlc,
-    Framing::Fx25,
-    Framing::Il2p(TrailingCrc::Absent),
-];
+const AX25: [Framing; 3] = [Framing::Hdlc, Framing::Fx25, Framing::Il2p(TrailingCrc::Absent)];
 
 const IEEE802154: [Framing; 1] = [Framing::Ieee802154];
 
@@ -75,30 +71,18 @@ impl Receiver {
             Modulation::G3ruh9600 => {
                 Self::G3ruh(Box::new(receive::G3ruh::new(SAMPLE_RATE, framings)))
             }
-            Modulation::Psk {
-                mode,
-                symbol_rate,
-                rrc_alpha,
-                coding,
-            } => Self::Psk(Box::new(receive::Psk::new(
-                mode,
-                symbol_rate,
-                SAMPLE_RATE,
-                rrc_alpha,
-                coding,
-                framings,
-            ))),
-            Modulation::Differential {
-                map,
-                symbol_rate,
-                rrc_alpha,
-            } => Self::Differential(Box::new(receive::Differential::new(
-                map,
-                symbol_rate,
-                SAMPLE_RATE,
-                rrc_alpha,
-                framings,
-            ))),
+            Modulation::Psk { mode, symbol_rate, rrc_alpha, coding } => Self::Psk(Box::new(
+                receive::Psk::new(mode, symbol_rate, SAMPLE_RATE, rrc_alpha, coding, framings),
+            )),
+            Modulation::Differential { map, symbol_rate, rrc_alpha } => {
+                Self::Differential(Box::new(receive::Differential::new(
+                    map,
+                    symbol_rate,
+                    SAMPLE_RATE,
+                    rrc_alpha,
+                    framings,
+                )))
+            }
         }
     }
 
@@ -197,15 +181,10 @@ fn receivers() -> Vec<(String, Modulation, &'static [Framing])> {
         coding: Code::None,
     };
     all.push(("ieee802154".into(), dsss, &IEEE802154));
-    for (map, name, symbol_rate, rrc_alpha) in [
-        (Map::Bpsk, "bpsk1200", 1200.0, 0.9),
-        (Map::Qpsk, "qpsk3600", 1800.0, 0.3),
-    ] {
-        let modulation = Modulation::Differential {
-            map,
-            symbol_rate,
-            rrc_alpha,
-        };
+    for (map, name, symbol_rate, rrc_alpha) in
+        [(Map::Bpsk, "bpsk1200", 1200.0, 0.9), (Map::Qpsk, "qpsk3600", 1800.0, 0.3)]
+    {
+        let modulation = Modulation::Differential { map, symbol_rate, rrc_alpha };
         all.push((format!("{name}-differential"), modulation, &IL2PC));
     }
     all
@@ -220,17 +199,13 @@ fn realtime(c: &mut Criterion) {
     for (name, modulation, framings) in receivers() {
         let signal = transmission(modulation, framings);
         group.throughput(Throughput::Elements(samples(&signal) as u64));
-        group.bench_with_input(
-            BenchmarkId::new(name, SAMPLE_RATE as u32),
-            &signal,
-            |b, signal| {
-                b.iter_batched(
-                    || Receiver::new(modulation, framings),
-                    |mut rx| rx.process(signal),
-                    BatchSize::LargeInput,
-                )
-            },
-        );
+        group.bench_with_input(BenchmarkId::new(name, SAMPLE_RATE as u32), &signal, |b, signal| {
+            b.iter_batched(
+                || Receiver::new(modulation, framings),
+                |mut rx| rx.process(signal),
+                BatchSize::LargeInput,
+            )
+        });
     }
     group.finish();
 }

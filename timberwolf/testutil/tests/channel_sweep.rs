@@ -6,17 +6,10 @@ use std::process::Command;
 
 fn run(mode: &str) -> Vec<u8> {
     let output = Command::new("sh")
-        .args([
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/channel.sh"),
-            mode,
-        ])
+        .args([concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/channel.sh"), mode])
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     output.stdout
 }
 
@@ -51,17 +44,8 @@ fn matrix_contains_every_modem_framing_and_coding_profile() {
     }
     expected.insert(("oqpsk-dsss16000", "none", "ieee802154"));
     assert_eq!(profiles, expected);
-    assert_eq!(
-        cases
-            .values()
-            .filter(|case| case["snr_db"].is_null())
-            .count(),
-        80
-    );
-    assert_eq!(
-        cases.values().filter(|case| case["phase"] == true).count(),
-        222
-    );
+    assert_eq!(cases.values().filter(|case| case["snr_db"].is_null()).count(), 80);
+    assert_eq!(cases.values().filter(|case| case["phase"] == true).count(), 222);
     for case in cases.values() {
         assert!(
             case["snr_db"].is_null()
@@ -94,18 +78,10 @@ fn clean_measurements_are_repeatable_and_recover_all_sent_frames() {
     let cases = report["cases"].as_object().unwrap();
     assert_eq!(cases.len(), 80);
     for (name, case) in cases {
-        let sent: BTreeSet<_> = case["sent"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap())
-            .collect();
-        let decoded: BTreeSet<_> = case["decoded"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap())
-            .collect();
+        let sent: BTreeSet<_> =
+            case["sent"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        let decoded: BTreeSet<_> =
+            case["decoded"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
         assert_eq!(sent.len(), 6, "{name}");
         assert_eq!(decoded, sent, "{name}");
     }
@@ -122,11 +98,7 @@ fn full_impairment_measurements_cover_the_matrix_and_repeat_exactly() {
     assert_eq!(cases.len(), 1140);
     assert_eq!(
         cases.keys().collect::<Vec<_>>(),
-        matrix["cases"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .collect::<Vec<_>>()
+        matrix["cases"].as_object().unwrap().keys().collect::<Vec<_>>()
     );
     let expected = [
         "82a0a4a64040609c60868298986103f000a15b5d39b5bf90ae88917925c63f45f38c53b6c508b7716d52671658f9b29a",
@@ -145,11 +117,7 @@ fn full_impairment_measurements_cover_the_matrix_and_repeat_exactly() {
             .iter()
             .map(|value| value.as_str().unwrap())
             .collect();
-        assert_eq!(
-            decoded.len(),
-            case["decoded"].as_array().unwrap().len(),
-            "{name}"
-        );
+        assert_eq!(decoded.len(), case["decoded"].as_array().unwrap().len(), "{name}");
         for frame in &decoded {
             assert!(
                 expected.contains(frame)
@@ -166,10 +134,7 @@ fn full_impairment_measurements_cover_the_matrix_and_repeat_exactly() {
 #[test]
 fn a_seed_argument_is_reported_and_leaves_clean_cases_alone() {
     let channel = |args: &[&str]| -> Value {
-        let output = Command::new(env!("CARGO_BIN_EXE_channel"))
-            .args(args)
-            .output()
-            .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_channel")).args(args).output().unwrap();
         assert!(output.status.success(), "{args:?}");
         serde_json::from_slice(&output.stdout).unwrap()
     };
@@ -192,10 +157,7 @@ fn a_seed_argument_is_reported_and_leaves_clean_cases_alone() {
 }
 
 fn channel(args: &[&str]) -> Result<Value, String> {
-    let output = Command::new(env!("CARGO_BIN_EXE_channel"))
-        .args(args)
-        .output()
-        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_channel")).args(args).output().unwrap();
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
@@ -208,10 +170,7 @@ fn every_phase_turns_every_iq_case_and_only_those() {
     let turned = channel(&["--every-phase", "--matrix"]).unwrap();
     let plain = plain["cases"].as_object().unwrap();
     let turned = turned["cases"].as_object().unwrap();
-    assert_eq!(
-        plain.keys().collect::<Vec<_>>(),
-        turned.keys().collect::<Vec<_>>()
-    );
+    assert_eq!(plain.keys().collect::<Vec<_>>(), turned.keys().collect::<Vec<_>>());
     for (name, case) in turned {
         let iq = !["afsk1200", "g3ruh9600"].contains(&case["modem"].as_str().unwrap());
         assert_eq!(case["phase"], iq, "{name}");

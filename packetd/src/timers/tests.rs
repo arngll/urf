@@ -57,15 +57,8 @@ fn two_due_at_once_fire_in_the_order_they_were_set() {
     timers.change(Timer::T2(2), Some(TimerChange::Start(secs(1))), now);
     timers.change(Timer::T1(2), Some(TimerChange::Start(secs(1))), now);
     timers.change(Timer::Broadcast, None, now);
-    assert_eq!(
-        timers.expired(now + secs(1)),
-        vec![Timer::T2(2), Timer::T1(2)]
-    );
-    assert_eq!(
-        timers.expired(now + secs(1)),
-        vec![],
-        "fired, so no longer running"
-    );
+    assert_eq!(timers.expired(now + secs(1)), vec![Timer::T2(2), Timer::T1(2)]);
+    assert_eq!(timers.expired(now + secs(1)), vec![], "fired, so no longer running");
 }
 
 #[test]

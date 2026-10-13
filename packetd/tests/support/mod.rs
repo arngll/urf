@@ -50,9 +50,7 @@ pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<packet_api::Mo
 
 /// Every frame the monitor reported, parsed at `modulus`.
 pub fn parsed(seen: &[packet_api::MonitoredFrame], modulus: Modulus) -> std::vec::Vec<Frame> {
-    seen.iter()
-        .filter_map(|f| Frame::parse_with_modulus(&f.frame, modulus).ok())
-        .collect()
+    seen.iter().filter_map(|f| Frame::parse_with_modulus(&f.frame, modulus).ok()).collect()
 }
 
 /// The unnumbered frames in order, as the monitor saw them, each with
@@ -118,10 +116,7 @@ pub async fn listening_backlog(
 ) -> Listening {
     let mut client = client_at(sessions).await;
     let listener = client
-        .listen(packet_api::ListenRequest {
-            listen: Some(listen),
-            backlog,
-        })
+        .listen(packet_api::ListenRequest { listen: Some(listen), backlog })
         .await
         .unwrap()
         .into_inner()
@@ -137,11 +132,7 @@ pub async fn listening_backlog(
         })
         .await
         .unwrap();
-    Listening {
-        client,
-        to_engine,
-        from_us,
-    }
+    Listening { client, to_engine, from_us }
 }
 
 /// The session daemon's node as the engine sees it: a NET/ROM listener
@@ -164,9 +155,7 @@ pub fn netrom_listen(call: &str, alias: &str) -> packet_api::listen_request::Lis
     packet_api::listen_request::Listen::Netrom(packet_api::NetromListen {
         station: Some(station(call)),
         advertise: vec![packet_api::Advertisement {
-            alias: Some(packet_api::Alias {
-                alias: alias.into(),
-            }),
+            alias: Some(packet_api::Alias { alias: alias.into() }),
             quality: 255,
         }],
     })
@@ -185,11 +174,7 @@ impl Listening {
         let Some(packet_api::from_engine::Message::Established(established)) = first.message else {
             panic!("expected Established, got {:?}", first.message);
         };
-        Taken {
-            established,
-            circuit,
-            to_engine: self.to_engine,
-        }
+        Taken { established, circuit, to_engine: self.to_engine }
     }
 }
 
@@ -198,9 +183,7 @@ impl Taken {
     pub async fn say(&mut self, text: &str) {
         self.to_engine
             .send(packet_api::Inbound {
-                message: Some(packet_api::inbound::Message::Data(
-                    format!("{text}\r").into_bytes(),
-                )),
+                message: Some(packet_api::inbound::Message::Data(format!("{text}\r").into_bytes())),
             })
             .await
             .unwrap();
@@ -232,10 +215,7 @@ pub async fn greet_and_wait(listening: Listening, greeting: &str) -> bool {
     taken.say(greeting).await;
     let mut closed = false;
     while let Some(Ok(msg)) = taken.circuit.next().await {
-        if matches!(
-            msg.message,
-            Some(packet_api::from_engine::Message::Close(_))
-        ) {
+        if matches!(msg.message, Some(packet_api::from_engine::Message::Close(_))) {
             closed = true;
             break;
         }
@@ -303,10 +283,7 @@ pub async fn serve_circuit(
     let mut taken = listening.accept().await;
     assert_eq!(taken.established.protocol, protocol as i32);
     assert_eq!(taken.established.port.as_deref(), port);
-    assert_eq!(
-        taken.established.user, user,
-        "the operator behind the circuit"
-    );
+    assert_eq!(taken.established.user, user, "the operator behind the circuit");
     taken.say(greeting).await;
     // Stay until the caller hangs up, as a session daemon would: a
     // session that ends brings its circuit down, greeting or not.
@@ -365,10 +342,8 @@ pub fn bpq_config(
     digipeat: bool,
 ) -> String {
     let digiflag = u8::from(digipeat);
-    let maps: String = peers
-        .iter()
-        .map(|(call, at)| format!("  MAP {call} 127.0.0.1 UDP {at} B\n"))
-        .collect();
+    let maps: String =
+        peers.iter().map(|(call, at)| format!("  MAP {call} 127.0.0.1 UDP {at} B\n")).collect();
     format!(
         r#"; LinBPQ against packetd, over AXIP in UDP.
 LOCATOR=IO91

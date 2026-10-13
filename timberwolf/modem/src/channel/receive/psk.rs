@@ -23,9 +23,7 @@ impl Psk {
         framings: &[Framing],
     ) -> Self {
         let demod = demodulator(mode, symbol_rate, sample_rate, rrc_alpha, coding, framings);
-        let paths = (0..demod.hypotheses())
-            .map(|_| Path::each(&coding, mode, framings))
-            .collect();
+        let paths = (0..demod.hypotheses()).map(|_| Path::each(&coding, mode, framings)).collect();
         Self { demod, paths }
     }
 
@@ -111,10 +109,8 @@ impl Path {
 }
 
 fn refuse_decoded(events: &mut Vec<Event>, from: usize) {
-    let kept: Vec<Event> = events
-        .drain(from..)
-        .filter(|event| !matches!(event, Event::Decoded { .. }))
-        .collect();
+    let kept: Vec<Event> =
+        events.drain(from..).filter(|event| !matches!(event, Event::Decoded { .. })).collect();
     events.extend(kept);
 }
 
@@ -134,11 +130,10 @@ impl Ieee {
     }
 
     fn process(&mut self, soft: &[SoftSymbol], events: &mut Vec<Event>) {
-        for chip in soft.iter().flat_map(|symbol| {
-            symbol.llr[..usize::from(symbol.num_bits)]
-                .iter()
-                .map(|llr| -llr)
-        }) {
+        for chip in soft
+            .iter()
+            .flat_map(|symbol| symbol.llr[..usize::from(symbol.num_bits)].iter().map(|llr| -llr))
+        {
             let Some(event) = self.dsss.push(chip) else {
                 continue;
             };
@@ -193,11 +188,7 @@ mod tests {
             .enumerate()
             .map(|(n, pair)| {
                 let rail = |at: usize| {
-                    let magnitude = if weak.contains(&(2 * n + at)) {
-                        0.1
-                    } else {
-                        1.0
-                    };
+                    let magnitude = if weak.contains(&(2 * n + at)) { 0.1 } else { 1.0 };
                     if pair[at] { -magnitude } else { magnitude }
                 };
                 demap(Constellation::Qpsk, iq(rail(0), rail(1)))
@@ -231,18 +222,12 @@ mod tests {
     fn an_uncoded_il2p_header_damaged_apart_at_its_least_reliable_bits_is_corrected_with_the_trailing_crc()
      {
         let weak = [43, 97, 99, 100, 102];
-        assert_eq!(
-            heard(&symbols(&damaged(&weak), &weak)),
-            vec![Ok(UI_FRAME.to_vec())]
-        );
+        assert_eq!(heard(&symbols(&damaged(&weak), &weak)), vec![Ok(UI_FRAME.to_vec())]);
     }
 
     #[test]
     fn an_uncoded_il2p_header_damaged_in_three_bytes_at_full_reliability_is_rejected() {
-        assert_eq!(
-            heard(&symbols(&damaged(&[27, 67, 107]), &[])),
-            vec![Err(IL2P_CRC)]
-        );
+        assert_eq!(heard(&symbols(&damaged(&[27, 67, 107]), &[])), vec![Err(IL2P_CRC)]);
     }
 
     fn k7_keying(every: Option<usize>) -> Vec<SoftSymbol> {

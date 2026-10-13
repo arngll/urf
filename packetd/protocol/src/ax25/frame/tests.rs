@@ -25,11 +25,7 @@ fn s128(v: u8) -> Seq {
 fn decode_i_frame_0x3e() {
     assert_eq!(
         decode_control_mod8(0x3E, CommandResponse::Command),
-        Ok(ControlField::I {
-            ns: s8(7),
-            nr: s8(1),
-            poll: Poll::Poll
-        })
+        Ok(ControlField::I { ns: s8(7), nr: s8(1), poll: Poll::Poll })
     );
 }
 
@@ -102,10 +98,7 @@ fn decode_u_sabm_0x2f() {
 fn decode_u_sabm_with_poll_0x3f() {
     assert_eq!(
         decode_control_mod8(0x3F, CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Sabm,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) })
     );
 }
 
@@ -150,10 +143,7 @@ fn decode_u_disc_0x43() {
 fn decode_u_disc_with_poll_0x53() {
     assert_eq!(
         decode_control_mod8(0x53, CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Disc,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Disc, poll_final: PollFinal::Poll(Poll::Poll) })
     );
 }
 
@@ -162,10 +152,7 @@ fn decode_u_disc_with_poll_0x53() {
 fn decode_u_dm_0x0f() {
     assert_eq!(
         decode_control_mod8(0x0F, CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Dm,
-            poll_final: PollFinal::Poll(Poll::NoPoll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Poll(Poll::NoPoll) })
     );
 }
 
@@ -174,10 +161,7 @@ fn decode_u_dm_0x0f() {
 fn decode_u_dm_with_final_0x1f() {
     assert_eq!(
         decode_control_mod8(0x1F, CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Dm,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Dm, poll_final: PollFinal::Poll(Poll::Poll) })
     );
 }
 
@@ -186,10 +170,7 @@ fn decode_u_dm_with_final_0x1f() {
 fn decode_u_ua_0x63() {
     assert_eq!(
         decode_control_mod8(0x63, CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Ua,
-            poll_final: PollFinal::Poll(Poll::NoPoll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Poll(Poll::NoPoll) })
     );
 }
 
@@ -198,10 +179,7 @@ fn decode_u_ua_0x63() {
 fn decode_u_ua_with_final_0x73() {
     assert_eq!(
         decode_control_mod8(0x73, CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Ua,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Poll(Poll::Poll) })
     );
 }
 
@@ -210,10 +188,7 @@ fn decode_u_ua_with_final_0x73() {
 fn decode_u_ui_0x03() {
     assert_eq!(
         decode_control_mod8(0x03, CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Ui,
-            poll_final: PollFinal::Poll(Poll::NoPoll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Ui, poll_final: PollFinal::Poll(Poll::NoPoll) })
     );
 }
 
@@ -234,10 +209,7 @@ fn decode_u_xid_0xaf() {
 fn decode_u_xid_with_poll_0xbf() {
     assert_eq!(
         decode_control_mod8(0xBF, CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Xid,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Xid, poll_final: PollFinal::Poll(Poll::Poll) })
     );
 }
 
@@ -258,10 +230,7 @@ fn decode_u_test_0xe3() {
 fn decode_u_test_with_poll_0xf3() {
     assert_eq!(
         decode_control_mod8(0xF3, CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Test,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Test, poll_final: PollFinal::Poll(Poll::Poll) })
     );
 }
 
@@ -282,10 +251,7 @@ fn decode_u_frmr_0x87() {
 fn decode_u_frmr_with_final_0x97() {
     assert_eq!(
         decode_control_mod8(0x97, CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Frmr,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Frmr, poll_final: PollFinal::Poll(Poll::Poll) })
     );
 }
 
@@ -293,11 +259,7 @@ fn decode_u_frmr_with_final_0x97() {
 
 fn roundtrip(byte: u8) {
     let cf = decode_control_mod8(byte, CommandResponse::Command).expect("valid test byte");
-    assert_eq!(
-        encode_control(&cf),
-        ControlBytes::One(byte),
-        "roundtrip failed for 0x{byte:02X}"
-    );
+    assert_eq!(encode_control(&cf), ControlBytes::One(byte), "roundtrip failed for 0x{byte:02X}");
 }
 
 #[test]
@@ -524,14 +486,7 @@ fn parse_fig34_no_digi() {
     assert_eq!(frame.path.dst.id, station::Id::try_from("NJ7P").unwrap());
     assert_eq!(frame.path.src.id, station::Id::try_from("N7LEM").unwrap());
     assert!(frame.path.digipeaters.is_empty());
-    assert_eq!(
-        frame.control(),
-        ControlField::I {
-            ns: s8(7),
-            nr: s8(1),
-            poll: Poll::Poll,
-        }
-    );
+    assert_eq!(frame.control(), ControlField::I { ns: s8(7), nr: s8(1), poll: Poll::Poll });
     assert_eq!(frame.pid(), Some(Pid::NoLayer3));
     assert!(frame.info().is_empty());
 }
@@ -555,22 +510,9 @@ fn parse_fig38_with_digi() {
     assert_eq!(frame.path.dst.id, station::Id::try_from("NJ7P").unwrap());
     assert_eq!(frame.path.src.id, station::Id::try_from("N7LEM").unwrap());
     assert_eq!(frame.path.digipeaters.len(), 1);
-    assert_eq!(
-        frame.path.digipeaters[0].id,
-        station::Id::try_from("N7OO-1").unwrap()
-    );
-    assert!(
-        frame.path.digipeaters[0].c_or_h,
-        "digipeater H bit must be set"
-    );
-    assert_eq!(
-        frame.control(),
-        ControlField::I {
-            ns: s8(7),
-            nr: s8(1),
-            poll: Poll::Poll,
-        }
-    );
+    assert_eq!(frame.path.digipeaters[0].id, station::Id::try_from("N7OO-1").unwrap());
+    assert!(frame.path.digipeaters[0].c_or_h, "digipeater H bit must be set");
+    assert_eq!(frame.control(), ControlField::I { ns: s8(7), nr: s8(1), poll: Poll::Poll });
     assert_eq!(frame.pid(), Some(Pid::NoLayer3));
     assert!(frame.info().is_empty());
 }
@@ -602,10 +544,7 @@ fn parse_sabm_no_pid_no_info() {
     let frame = Frame::parse(&SABM_FRAME).unwrap();
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Sabm,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        }
+        ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) }
     );
     assert_eq!(frame.pid(), None);
     assert!(frame.info().is_empty());
@@ -632,10 +571,7 @@ fn parse_ui_with_info() {
     let frame = Frame::parse(&UI_HELLO).unwrap();
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Ui,
-            poll_final: PollFinal::Poll(Poll::NoPoll),
-        }
+        ControlField::U { kind: UnnumberedKind::Ui, poll_final: PollFinal::Poll(Poll::NoPoll) }
     );
     assert_eq!(frame.pid(), Some(Pid::NoLayer3));
     assert_eq!(&frame.info()[..], b"Hello");
@@ -785,14 +721,7 @@ fn decode_mod128_i_frame() {
     // Byte 0: 42 << 1 = 84 (0x54), bit 0 = 0.
     // Byte 1: 99 << 1 | 1 = 199 (0xC7).
     let cf = decode_control_mod128([0x54, 0xC7], CommandResponse::Command).unwrap();
-    assert_eq!(
-        cf,
-        ControlField::I {
-            ns: s128(42),
-            nr: s128(99),
-            poll: Poll::Poll,
-        }
-    );
+    assert_eq!(cf, ControlField::I { ns: s128(42), nr: s128(99), poll: Poll::Poll });
 }
 
 #[test]
@@ -813,11 +742,7 @@ fn decode_mod128_s_frame_rr() {
 
 #[test]
 fn encode_mod128_i_frame_roundtrip() {
-    let cf = ControlField::I {
-        ns: s128(42),
-        nr: s128(99),
-        poll: Poll::Poll,
-    };
+    let cf = ControlField::I { ns: s128(42), nr: s128(99), poll: Poll::Poll };
     let ControlBytes::Two(encoded) = encode_control(&cf) else {
         panic!("two bytes at modulo 128");
     };
@@ -844,11 +769,7 @@ fn encode_mod128_s_frame_roundtrip() {
 #[test]
 fn parse_mod128_i_frame_two_byte_control() {
     // Build a mod-128 I-frame: NJ7P ← N7LEM, N(S)=42, N(R)=99, P=1.
-    let i_ctrl = ControlField::I {
-        ns: s128(42),
-        nr: s128(99),
-        poll: Poll::Poll,
-    };
+    let i_ctrl = ControlField::I { ns: s128(42), nr: s128(99), poll: Poll::Poll };
     let frame = Frame {
         path: Path::command(
             station::Id::try_from("NJ7P").unwrap(),
@@ -877,10 +798,7 @@ fn parse_mod128_u_frame_still_one_byte() {
     let frame = Frame::parse_with_modulus(&SABM_FRAME, Modulus::Mod128).unwrap();
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Sabm,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        }
+        ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) }
     );
 }
 
@@ -934,11 +852,7 @@ fn s_control_mod8_layout() {
 #[test]
 fn s_control_mod8_roundtrip() {
     // REJ: SS=10, N(R)=6, P/F=1 → (6<<5)|(1<<4)|(2<<2)|01 = 0xC0|0x10|0x08|0x01 = 0xD9
-    let ctl = SControlMod8::new()
-        .with_s_marker(1)
-        .with_ss(2)
-        .with_poll_final(true)
-        .with_nr(6);
+    let ctl = SControlMod8::new().with_s_marker(1).with_ss(2).with_poll_final(true).with_nr(6);
     assert_eq!(ctl.into_bits(), 0xD9);
 }
 
@@ -984,41 +898,26 @@ fn frame_error_display_too_short() {
 
 #[test]
 fn frame_error_display_address() {
-    let e = Error::Address(DecodeError::InvalidChar {
-        byte_index: 2,
-        raw: 0x01,
-    });
-    assert_eq!(
-        e.to_string(),
-        "address decode error: invalid character byte 0x01 at index 2"
-    );
+    let e = Error::Address(DecodeError::InvalidChar { byte_index: 2, raw: 0x01 });
+    assert_eq!(e.to_string(), "address decode error: invalid character byte 0x01 at index 2");
 }
 
 #[test]
 fn frame_error_display_unterminated_chain() {
     let e = Error::UnterminatedAddressChain;
-    assert_eq!(
-        e.to_string(),
-        "address chain has no extension-bit terminator"
-    );
+    assert_eq!(e.to_string(), "address chain has no extension-bit terminator");
 }
 
 #[test]
 fn frame_error_display_control() {
     let e = Error::Control(ControlDecodeError::UnknownUFrame(0xFF));
-    assert_eq!(
-        e.to_string(),
-        "control field error: unknown U-frame control byte: 0xFF"
-    );
+    assert_eq!(e.to_string(), "control field error: unknown U-frame control byte: 0xFF");
 }
 
 #[test]
 fn frame_error_source_address() {
     use std::error::Error as StdError;
-    let e = Error::Address(DecodeError::InvalidChar {
-        byte_index: 0,
-        raw: 0x01,
-    });
+    let e = Error::Address(DecodeError::InvalidChar { byte_index: 0, raw: 0x01 });
     assert!(e.source().is_some());
 }
 
@@ -1062,10 +961,7 @@ fn frame_control_accessor() {
     let frame = Frame::parse(&SABM_FRAME).unwrap();
     assert_eq!(
         frame.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Sabm,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        }
+        ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) }
     );
 }
 
@@ -1091,10 +987,7 @@ fn parse_unknown_control_field() {
     let mut bytes = SABM_FRAME;
     bytes[14] = 0x23; // Unknown U-frame M-bits.
     let result = Frame::parse(&bytes);
-    assert_eq!(
-        result,
-        Err(Error::Control(ControlDecodeError::UnknownUFrame(0x23)))
-    );
+    assert_eq!(result, Err(Error::Control(ControlDecodeError::UnknownUFrame(0x23))));
 }
 
 #[test]
@@ -1139,14 +1032,8 @@ fn parse_two_digipeaters() {
 
     let frame = Frame::parse(&bytes).unwrap();
     assert_eq!(frame.path.digipeaters.len(), 2);
-    assert_eq!(
-        frame.path.digipeaters[0].id,
-        station::Id::try_from("N7OO-1").unwrap()
-    );
-    assert_eq!(
-        frame.path.digipeaters[1].id,
-        station::Id::try_from("NJ7P-2").unwrap()
-    );
+    assert_eq!(frame.path.digipeaters[0].id, station::Id::try_from("N7OO-1").unwrap());
+    assert_eq!(frame.path.digipeaters[1].id, station::Id::try_from("NJ7P-2").unwrap());
 }
 
 #[test]
@@ -1248,30 +1135,17 @@ fn seq_distance_from_with_wrap() {
 
 #[test]
 fn a_control_field_is_one_byte_at_modulo_8_two_at_modulo_128_and_a_u_frame_one_at_either() {
-    let i = |ns, nr| ControlField::I {
-        ns,
-        nr,
-        poll: Poll::Poll,
-    };
+    let i = |ns, nr| ControlField::I { ns, nr, poll: Poll::Poll };
     assert_eq!(encode_control(&i(s8(1), s8(2))), ControlBytes::One(0x52));
-    assert_eq!(
-        encode_control(&i(s128(42), s128(99))),
-        ControlBytes::Two([0x54, 0xC7])
-    );
+    assert_eq!(encode_control(&i(s128(42), s128(99))), ControlBytes::Two([0x54, 0xC7]));
     let s = |nr| ControlField::S {
         kind: SupervisoryKind::Srej,
         nr,
         poll_final: PollFinal::Poll(Poll::Poll),
     };
     assert_eq!(encode_control(&s(s8(5))), ControlBytes::One(0xBD));
-    assert_eq!(
-        encode_control(&s(s128(100))),
-        ControlBytes::Two([0x0D, 0xC9])
-    );
-    let u = ControlField::U {
-        kind: UnnumberedKind::Sabm,
-        poll_final: PollFinal::Poll(Poll::Poll),
-    };
+    assert_eq!(encode_control(&s(s128(100))), ControlBytes::Two([0x0D, 0xC9]));
+    let u = ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) };
     assert_eq!(encode_control(&u), ControlBytes::One(0x3F));
     assert_eq!(encode_control(&u).as_bytes(), &[0x3F]);
     assert_eq!(encode_control(&s(s128(100))).as_bytes(), &[0x0D, 0xC9]);
@@ -1281,10 +1155,7 @@ fn a_control_field_is_one_byte_at_modulo_8_two_at_modulo_128_and_a_u_frame_one_a
 
 #[test]
 fn error_from_decode_error() {
-    let de = DecodeError::InvalidChar {
-        byte_index: 0,
-        raw: 0x01,
-    };
+    let de = DecodeError::InvalidChar { byte_index: 0, raw: 0x01 };
     let e: Error = de.into();
     assert!(matches!(e, Error::Address(_)));
 }
@@ -1314,10 +1185,7 @@ fn parse_sabm_frame() {
     assert!(parsed.path.digipeaters.is_empty());
     assert_eq!(
         parsed.control(),
-        ControlField::U {
-            kind: UnnumberedKind::Sabm,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        }
+        ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) }
     );
     assert!(parsed.info().is_empty());
 }
@@ -1360,11 +1228,7 @@ fn the_addresses_are_one_path_whichever_way_the_frame_is_held() {
     assert!(path.complete());
     assert!(!path.digipeated());
     assert!(!path.from_dama_master());
-    assert_eq!(
-        path.encode(),
-        &bytes[..14],
-        "the address field, as it went out"
-    );
+    assert_eq!(path.encode(), &bytes[..14], "the address field, as it went out");
 }
 
 // --- Digipeating: the next unrepeated hop, if it is ours ---
@@ -1379,11 +1243,7 @@ fn id(s: &str) -> station::Id {
 
 /// NJ7P <- N7LEM, with `digipeaters` on the way.
 fn path(digipeaters: Vec<WireId>) -> Path {
-    Path {
-        dst: wire("NJ7P", true),
-        src: wire("N7LEM", false),
-        digipeaters,
-    }
+    Path { dst: wire("NJ7P", true), src: wire("N7LEM", false), digipeaters }
 }
 
 #[test]
@@ -1471,25 +1331,15 @@ fn flood(name: &str, hops: u8) -> n_n::Alias {
 
 fn passed(via: &str, aliases: &[n_n::Alias]) -> Option<String> {
     let mut path = heard(via);
-    path.repeat_n_n(aliases, id("VK3XX-1"))
-        .then(|| shown(&path))
+    path.repeat_n_n(aliases, id("VK3XX-1")).then(|| shown(&path))
 }
 
 #[test]
 fn a_trace_hop_is_passed_with_our_callsign_before_it() {
     let aliases = [trace("WIDE", 2)];
-    assert_eq!(
-        passed("WIDE2-2", &aliases).as_deref(),
-        Some("VK3XX-1*,WIDE2-1")
-    );
-    assert_eq!(
-        passed("W1AW*,WIDE2-1", &aliases).as_deref(),
-        Some("W1AW*,VK3XX-1*,WIDE2*")
-    );
-    assert_eq!(
-        passed("WIDE1-1,WIDE2-2", &aliases).as_deref(),
-        Some("VK3XX-1*,WIDE1*,WIDE2-2")
-    );
+    assert_eq!(passed("WIDE2-2", &aliases).as_deref(), Some("VK3XX-1*,WIDE2-1"));
+    assert_eq!(passed("W1AW*,WIDE2-1", &aliases).as_deref(), Some("W1AW*,VK3XX-1*,WIDE2*"));
+    assert_eq!(passed("WIDE1-1,WIDE2-2", &aliases).as_deref(), Some("VK3XX-1*,WIDE1*,WIDE2-2"));
 }
 
 #[test]
@@ -1513,35 +1363,20 @@ fn a_trace_hop_in_a_full_path_is_only_counted_down() {
 fn a_flood_hop_is_counted_down_without_our_callsign() {
     let aliases = [flood("TEMP", 2)];
     assert_eq!(passed("TEMP2-2", &aliases).as_deref(), Some("TEMP2-1"));
-    assert_eq!(
-        passed("W1AW*,TEMP2-1,WIDE2-2", &aliases).as_deref(),
-        Some("W1AW*,TEMP2*,WIDE2-2")
-    );
+    assert_eq!(passed("W1AW*,TEMP2-1,WIDE2-2", &aliases).as_deref(), Some("W1AW*,TEMP2*,WIDE2-2"));
 }
 
 #[test]
 fn each_alias_is_passed_as_its_kind() {
     let aliases = [trace("WIDE", 2), flood("TEMP", 3)];
-    assert_eq!(
-        passed("WIDE2-2", &aliases).as_deref(),
-        Some("VK3XX-1*,WIDE2-1")
-    );
+    assert_eq!(passed("WIDE2-2", &aliases).as_deref(), Some("VK3XX-1*,WIDE2-1"));
     assert_eq!(passed("TEMP3-3", &aliases).as_deref(), Some("TEMP3-2"));
 }
 
 #[test]
 fn an_n_n_hop_not_next_or_not_within_the_hops_is_left_alone() {
     let aliases = [trace("WIDE", 2), flood("TEMP", 2)];
-    for via in [
-        "",
-        "WIDE2-2*",
-        "W1AW,WIDE2-2",
-        "WIDE3-3",
-        "WIDE2-3",
-        "WIDE2",
-        "TEMP3-1",
-        "RELAY",
-    ] {
+    for via in ["", "WIDE2-2*", "W1AW,WIDE2-2", "WIDE3-3", "WIDE2-3", "WIDE2", "TEMP3-1", "RELAY"] {
         assert_eq!(passed(via, &aliases), None, "{via}");
         let mut path = heard(via);
         path.repeat_n_n(&aliases, id("VK3XX-1"));
@@ -1551,10 +1386,7 @@ fn an_n_n_hop_not_next_or_not_within_the_hops_is_left_alone() {
 
 #[test]
 fn an_addressed_frame_is_passed_by_an_n_n_alias_with_the_rest_as_it_came() {
-    let mut frame = Addressed {
-        path: heard("WIDE1-1"),
-        rest: Bytes::from_static(&[0x03, 0xF0]),
-    };
+    let mut frame = Addressed { path: heard("WIDE1-1"), rest: Bytes::from_static(&[0x03, 0xF0]) };
     assert!(frame.digipeat_n_n(&[trace("WIDE", 2)], id("VK3XX-1")));
     assert_eq!(shown(frame.path()), "VK3XX-1*,WIDE1*");
     assert_eq!(frame.encode()[28..], [0x03, 0xF0]);
@@ -1582,11 +1414,7 @@ fn addressed_keeps_the_rest_as_it_came() {
     assert_eq!(addressed.dst_id(), &station::Id::try_from("NJ7P").unwrap());
     assert_eq!(addressed.src_id(), &station::Id::try_from("N7LEM").unwrap());
     assert!(addressed.path.digipeaters.is_empty());
-    assert_eq!(
-        &addressed.rest[..],
-        &bytes[14..],
-        "two control bytes, PID, info"
-    );
+    assert_eq!(&addressed.rest[..], &bytes[14..], "two control bytes, PID, info");
     assert_eq!(addressed.encode(), bytes);
 }
 
@@ -1612,11 +1440,7 @@ fn addressed_names_a_u_frame_under_either_modulus() {
     assert_eq!(named(u(UnnumberedKind::Sabm)), Some(UnnumberedKind::Sabm));
     assert_eq!(named(u(UnnumberedKind::Sabme)), Some(UnnumberedKind::Sabme));
     assert_eq!(named(u(UnnumberedKind::Ui)), Some(UnnumberedKind::Ui));
-    assert_eq!(
-        named(v22_i_frame().encode()),
-        None,
-        "an I-frame is not a U-frame"
-    );
+    assert_eq!(named(v22_i_frame().encode()), None, "an I-frame is not a U-frame");
 }
 
 #[test]
@@ -1651,10 +1475,7 @@ fn addressed_gives_no_ui_frame_for_any_other_frame() {
         Poll::Poll,
     );
     assert_eq!(Addressed::parse(&sabm.encode()).unwrap().ui(), None);
-    assert_eq!(
-        Addressed::parse(&v22_i_frame().encode()).unwrap().ui(),
-        None
-    );
+    assert_eq!(Addressed::parse(&v22_i_frame().encode()).unwrap().ui(), None);
 }
 
 #[test]
@@ -1676,28 +1497,17 @@ fn a_frame_that_ends_with_its_addresses_is_too_short_at_its_length() {
     bytes.extend_from_slice(&[0x9C, 0x6E, 0x9E, 0x9E, 0x40, 0x40, 0xE2]);
     bytes.extend_from_slice(&[0x9C, 0x94, 0x6E, 0xA0, 0x40, 0x40, 0x65]);
     assert_eq!(Addressed::parse(&bytes), Err(Error::TooShort(28)));
-    assert_eq!(
-        Addressed::parse(&bytes[..25]),
-        Err(Error::UnterminatedAddressChain)
-    );
+    assert_eq!(Addressed::parse(&bytes[..25]), Err(Error::UnterminatedAddressChain));
     bytes.push(0x3F);
-    assert_eq!(
-        Addressed::parse(&bytes).unwrap().rest,
-        Bytes::from_static(&[0x3F])
-    );
+    assert_eq!(Addressed::parse(&bytes).unwrap().rest, Bytes::from_static(&[0x3F]));
 }
 
 /// A UI frame sent through two digipeaters names both, neither yet
 /// repeated.
 #[test]
 fn a_ui_frame_goes_by_way_of_its_digipeaters_none_yet_repeated() {
-    let frame = Frame::ui(
-        id("NJ7P"),
-        id("N7LEM"),
-        &[id("N7OO-1"), id("RELAY")],
-        Pid::NoLayer3,
-        b"hi",
-    );
+    let frame =
+        Frame::ui(id("NJ7P"), id("N7LEM"), &[id("N7OO-1"), id("RELAY")], Pid::NoLayer3, b"hi");
     assert_eq!(
         frame.encode(),
         &[
@@ -1780,13 +1590,9 @@ fn a_dama_master_clears_the_low_reserved_bit_of_its_source_and_no_other() {
 /// setting that bit with `|` or `^` gives the same byte.
 #[test]
 fn every_unnumbered_kind_is_its_control_byte_with_the_pf_bit_clear() {
-    let kinds: Vec<u8> = (0..=u8::MAX)
-        .filter(|&byte| UnnumberedKind::from_repr(byte).is_some())
-        .collect();
-    assert_eq!(
-        kinds,
-        vec![0x03, 0x0F, 0x2F, 0x43, 0x63, 0x6F, 0x87, 0xAF, 0xE3]
-    );
+    let kinds: Vec<u8> =
+        (0..=u8::MAX).filter(|&byte| UnnumberedKind::from_repr(byte).is_some()).collect();
+    assert_eq!(kinds, vec![0x03, 0x0F, 0x2F, 0x43, 0x63, 0x6F, 0x87, 0xAF, 0xE3]);
     assert!(kinds.iter().all(|&byte| byte & 0x10 == 0));
 }
 
@@ -1797,11 +1603,8 @@ fn a_frame_kind_displays_as_its_mnemonic() {
     assert_eq!(UnnumberedKind::Ui.to_string(), "UI");
 }
 
-const EVERY_COMMAND_RESPONSE: [CommandResponse; 3] = [
-    CommandResponse::Command,
-    CommandResponse::Response,
-    CommandResponse::OldVersion,
-];
+const EVERY_COMMAND_RESPONSE: [CommandResponse; 3] =
+    [CommandResponse::Command, CommandResponse::Response, CommandResponse::OldVersion];
 
 const U_KINDS: [u8; 9] = [0x03, 0x0F, 0x2F, 0x43, 0x63, 0x6F, 0x87, 0xAF, 0xE3];
 
@@ -1812,11 +1615,7 @@ fn every_mod8_control_byte_that_decodes_encodes_back_to_itself() {
     for cr in EVERY_COMMAND_RESPONSE {
         for byte in 0..=u8::MAX {
             if let Ok(control) = decode_control_mod8(byte, cr) {
-                assert_eq!(
-                    encode_control(&control),
-                    ControlBytes::One(byte),
-                    "{byte:#04X} {cr:?}"
-                );
+                assert_eq!(encode_control(&control), ControlBytes::One(byte), "{byte:#04X} {cr:?}");
             }
         }
     }
@@ -1827,11 +1626,7 @@ fn a_mod8_control_byte_is_refused_exactly_when_it_is_a_u_frame_of_no_known_kind(
     for cr in EVERY_COMMAND_RESPONSE {
         for byte in 0..=u8::MAX {
             let unknown = byte & 0x03 == 0x03 && !U_KINDS.contains(&(byte & 0xEF));
-            assert_eq!(
-                decode_control_mod8(byte, cr).is_err(),
-                unknown,
-                "{byte:#04X} {cr:?}"
-            );
+            assert_eq!(decode_control_mod8(byte, cr).is_err(), unknown, "{byte:#04X} {cr:?}");
         }
     }
 }
@@ -1844,11 +1639,7 @@ fn every_mod128_control_field_that_decodes_encodes_to_bytes_that_decode_back_to_
         for (bytes, control) in every_two_bytes()
             .filter_map(|bytes| Some((bytes, decode_control_mod128(bytes, cr).ok()?)))
         {
-            assert_eq!(
-                decoded_again(control, cr),
-                Ok(control),
-                "{bytes:02X?} {cr:?}"
-            );
+            assert_eq!(decoded_again(control, cr), Ok(control), "{bytes:02X?} {cr:?}");
         }
     }
 }
@@ -2050,8 +1841,7 @@ mod properties {
 fn preempted(via: &str, ours: &[&str], how: Preempt) -> Option<String> {
     let mut path = heard(via);
     let ours: Vec<station::Id> = ours.iter().map(|hop| id(hop)).collect();
-    path.preempt(&ours, id("VK3XX-1"), how)
-        .then(|| shown(&path))
+    path.preempt(&ours, id("VK3XX-1"), how).then(|| shown(&path))
 }
 
 #[test]
@@ -2061,12 +1851,7 @@ fn a_preempted_hop_takes_our_callsign_and_marks_the_hops_before_it() {
         Some("WIDE1-1*,VK3XX-1*")
     );
     assert_eq!(
-        preempted(
-            "W1AW*,WIDE1-1,RELAY,WIDE2-1",
-            &["VK3XX-1", "RELAY"],
-            Preempt::Mark
-        )
-        .as_deref(),
+        preempted("W1AW*,WIDE1-1,RELAY,WIDE2-1", &["VK3XX-1", "RELAY"], Preempt::Mark).as_deref(),
         Some("W1AW*,WIDE1-1*,VK3XX-1*,WIDE2-1")
     );
 }
@@ -2078,12 +1863,7 @@ fn a_preempted_hop_takes_our_callsign_and_drops_the_hops_before_it() {
         Some("VK3XX-1*")
     );
     assert_eq!(
-        preempted(
-            "W1AW*,WIDE1-1,RELAY,WIDE2-1",
-            &["VK3XX-1", "RELAY"],
-            Preempt::Drop
-        )
-        .as_deref(),
+        preempted("W1AW*,WIDE1-1,RELAY,WIDE2-1", &["VK3XX-1", "RELAY"], Preempt::Drop).as_deref(),
         Some("VK3XX-1*,WIDE2-1")
     );
 }
@@ -2099,15 +1879,9 @@ fn a_path_naming_none_of_ours_unrepeated_is_not_preempted() {
 
 #[test]
 fn an_n_n_alias_of_ours_is_never_preempted() {
-    for (how, past) in [
-        (Preempt::Mark, "WIDE2-2*,WIDE1-1*,VK3XX-1*"),
-        (Preempt::Drop, "VK3XX-1*"),
-    ] {
-        assert_eq!(
-            preempted("WIDE2-2,WIDE1-1", &["VK3XX-1", "WIDE1-1"], how),
-            None,
-            "{how:?}"
-        );
+    for (how, past) in [(Preempt::Mark, "WIDE2-2*,WIDE1-1*,VK3XX-1*"), (Preempt::Drop, "VK3XX-1*")]
+    {
+        assert_eq!(preempted("WIDE2-2,WIDE1-1", &["VK3XX-1", "WIDE1-1"], how), None, "{how:?}");
         assert_eq!(
             preempted("WIDE2-2,WIDE1-1,RELAY", &["WIDE1-1", "RELAY"], how).as_deref(),
             Some(past),
@@ -2125,10 +1899,7 @@ fn a_bad_digipeater_address_is_a_bad_address_not_an_unterminated_chain() {
     bytes[21] = 0x03;
     assert_eq!(
         Frame::parse(&bytes),
-        Err(Error::Address(DecodeError::InvalidChar {
-            byte_index: 0,
-            raw: 0x01,
-        }))
+        Err(Error::Address(DecodeError::InvalidChar { byte_index: 0, raw: 0x01 }))
     );
 }
 
@@ -2136,10 +1907,7 @@ fn a_bad_digipeater_address_is_a_bad_address_not_an_unterminated_chain() {
 fn decode_mod128_reads_a_u_frame_from_its_first_byte() {
     assert_eq!(
         decode_control_mod128([0x3F, 0x00], CommandResponse::Command),
-        Ok(ControlField::U {
-            kind: UnnumberedKind::Sabm,
-            poll_final: PollFinal::Poll(Poll::Poll),
-        })
+        Ok(ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) })
     );
 }
 
@@ -2153,14 +1921,9 @@ fn a_parse_error_is_its_own_inner_error() {
 
 #[test]
 fn an_addressed_frame_is_preempted_as_its_path_is() {
-    let bytes = Frame::ui(
-        id("APRS"),
-        id("W1AW"),
-        &[id("WIDE1-1"), id("VK3XX-1")],
-        Pid::NoLayer3,
-        b"",
-    )
-    .encode();
+    let bytes =
+        Frame::ui(id("APRS"), id("W1AW"), &[id("WIDE1-1"), id("VK3XX-1")], Pid::NoLayer3, b"")
+            .encode();
     let mut addressed = Addressed::parse(&bytes).unwrap();
     assert!(addressed.preempt(&[id("VK3XX-1")], id("VK3XX-1"), Preempt::Drop));
     assert_eq!(addressed.digipeaters(), [id("VK3XX-1")]);
@@ -2174,10 +1937,7 @@ fn an_i_frame_with_no_pid_is_refused() {
         Addressed::parse(bare).unwrap().into_frame(Modulus::Mod128),
         Err(Error::TooShort(2)),
     );
-    assert_eq!(
-        Frame::parse_with_modulus(bare, Modulus::Mod128),
-        Err(Error::TooShort(16)),
-    );
+    assert_eq!(Frame::parse_with_modulus(bare, Modulus::Mod128), Err(Error::TooShort(16)),);
 }
 
 #[test]

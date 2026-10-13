@@ -141,9 +141,7 @@ mod tests {
             payload.len()
         );
 
-        let found = recovered
-            .windows(payload.len())
-            .any(|window| window == payload);
+        let found = recovered.windows(payload.len()).any(|window| window == payload);
 
         assert!(
             found,
@@ -170,9 +168,6 @@ mod tests {
 
         // At 48000 Hz sample rate, one sample step in phase is small.
         // The difference should be less than what one phase increment would produce.
-        assert!(
-            diff < 0.5,
-            "Phase discontinuity between calls: diff = {diff}"
-        );
+        assert!(diff < 0.5, "Phase discontinuity between calls: diff = {diff}");
     }
 }

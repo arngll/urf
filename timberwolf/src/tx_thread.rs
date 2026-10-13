@@ -175,11 +175,8 @@ impl Transmitter {
         if self.access.duplex == Duplex::Full {
             return;
         }
-        while contend(
-            self.dcd.load(Ordering::Relaxed),
-            (self.draw)(),
-            self.access.persistence,
-        ) == Slot::Defer
+        while contend(self.dcd.load(Ordering::Relaxed), (self.draw)(), self.access.persistence)
+            == Slot::Defer
         {
             self.clock.sleep(self.access.slot_time);
         }
@@ -265,16 +262,11 @@ struct Burst {
 impl Burst {
     /// Begin a burst with `request`, or answer it with why it cannot go.
     fn begin(request: TxRequest, channel: &Transmitting) -> Option<Self> {
-        let Some(modulation) = channel
-            .modulations
-            .iter()
-            .find(|m| m.modulation_type() == request.modulation)
+        let Some(modulation) =
+            channel.modulations.iter().find(|m| m.modulation_type() == request.modulation)
         else {
-            let supported: Vec<Modulation> = channel
-                .modulations
-                .iter()
-                .map(|m| m.modulation_type())
-                .collect();
+            let supported: Vec<Modulation> =
+                channel.modulations.iter().map(|m| m.modulation_type()).collect();
             let _ = request.reply.send(TxResult::Error(format!(
                 "modulation {:?} not configured on channel '{}' (available: {:?})",
                 request.modulation, channel.channel_id, supported,

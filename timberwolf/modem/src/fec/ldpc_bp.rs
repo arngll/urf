@@ -47,12 +47,7 @@ impl ParityCheckMatrix {
             row_ptr[i] += row_ptr[i - 1];
         }
 
-        Self {
-            num_checks,
-            num_vars,
-            row_ptr,
-            col_idx,
-        }
+        Self { num_checks, num_vars, row_ptr, col_idx }
     }
 
     /// Number of edges in the Tanner graph.
@@ -101,13 +96,7 @@ impl BpDecoder {
             }
         }
 
-        Self {
-            h,
-            c2v: vec![0.0; num_edges],
-            v2c: vec![0.0; num_edges],
-            alpha: 0.75,
-            var_edges,
-        }
+        Self { h, c2v: vec![0.0; num_edges], v2c: vec![0.0; num_edges], alpha: 0.75, var_edges }
     }
 
     /// Decode received LLR values.
@@ -236,10 +225,7 @@ impl BpDecoder {
 
     /// Hard decisions based on current beliefs.
     fn hard_decisions(&self, channel_llr: &[f32]) -> Vec<bool> {
-        self.current_beliefs(channel_llr)
-            .iter()
-            .map(|&llr| llr < 0.0)
-            .collect()
+        self.current_beliefs(channel_llr).iter().map(|&llr| llr < 0.0).collect()
     }
 
     /// Check if all parity checks are satisfied by the given decisions.
@@ -309,11 +295,7 @@ mod tests {
             })
             .collect();
 
-        assert_eq!(
-            &decoded_bytes[..8],
-            &data[..],
-            "clean BP decode should match input"
-        );
+        assert_eq!(&decoded_bytes[..8], &data[..], "clean BP decode should match input");
     }
 
     #[test]

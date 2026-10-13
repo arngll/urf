@@ -82,12 +82,8 @@ pub fn classify(raw: &[u8]) -> Result<LinkFrame, ClassifyError> {
         _ => false,
     };
 
-    if arngll_first {
-        try_arngll().or_else(try_ax25)
-    } else {
-        try_ax25().or_else(try_arngll)
-    }
-    .ok_or(ClassifyError::Unrecognized)
+    if arngll_first { try_arngll().or_else(try_ax25) } else { try_ax25().or_else(try_arngll) }
+        .ok_or(ClassifyError::Unrecognized)
 }
 
 #[cfg(test)]

@@ -5,42 +5,12 @@ use twmodem::fec::turbo::turbo_decode;
 #[test]
 fn mismatched_stream_lengths_return_exact_errors() {
     for (systematic, parity1, parity2, expected) in [
-        (
-            2,
-            1,
-            2,
-            "Err(LengthMismatch { systematic: 2, parity1: 1, parity2: 2 })",
-        ),
-        (
-            2,
-            3,
-            2,
-            "Err(LengthMismatch { systematic: 2, parity1: 3, parity2: 2 })",
-        ),
-        (
-            2,
-            2,
-            1,
-            "Err(LengthMismatch { systematic: 2, parity1: 2, parity2: 1 })",
-        ),
-        (
-            2,
-            2,
-            3,
-            "Err(LengthMismatch { systematic: 2, parity1: 2, parity2: 3 })",
-        ),
-        (
-            0,
-            1,
-            0,
-            "Err(LengthMismatch { systematic: 0, parity1: 1, parity2: 0 })",
-        ),
-        (
-            0,
-            0,
-            1,
-            "Err(LengthMismatch { systematic: 0, parity1: 0, parity2: 1 })",
-        ),
+        (2, 1, 2, "Err(LengthMismatch { systematic: 2, parity1: 1, parity2: 2 })"),
+        (2, 3, 2, "Err(LengthMismatch { systematic: 2, parity1: 3, parity2: 2 })"),
+        (2, 2, 1, "Err(LengthMismatch { systematic: 2, parity1: 2, parity2: 1 })"),
+        (2, 2, 3, "Err(LengthMismatch { systematic: 2, parity1: 2, parity2: 3 })"),
+        (0, 1, 0, "Err(LengthMismatch { systematic: 0, parity1: 1, parity2: 0 })"),
+        (0, 0, 1, "Err(LengthMismatch { systematic: 0, parity1: 0, parity2: 1 })"),
     ] {
         for iterations in [0, 6] {
             let result = turbo_decode(

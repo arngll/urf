@@ -102,11 +102,7 @@ fn send(
         access,
         dcd: dcd.clone(),
         dcd_muted: Arc::new(AtomicBool::new(false)),
-        clock: Box::new(Clock {
-            air: air.clone(),
-            start: Instant::now(),
-            dcd,
-        }),
+        clock: Box::new(Clock { air: air.clone(), start: Instant::now(), dcd }),
         draw: Box::new(move || draws.next().unwrap()),
         audio: Box::new(Output(air.clone())),
         ptt: Box::new(Radio(air.clone())),
@@ -142,27 +138,16 @@ fn a_station_waits_out_a_carrier_then_the_draw() {
 
 #[test]
 fn a_full_duplex_station_keys_over_a_carrier_without_a_draw() {
-    let access = Access {
-        duplex: Duplex::Full,
-        ..Access::default()
-    };
+    let access = Access { duplex: Duplex::Full, ..Access::default() };
     assert_eq!(
         transmit(access, 3, vec![]),
-        vec![
-            Event::Keyed,
-            Event::Wrote(4),
-            Event::Slept(4 * SAMPLE),
-            Event::Unkeyed
-        ]
+        vec![Event::Keyed, Event::Wrote(4), Event::Slept(4 * SAMPLE), Event::Unkeyed]
     );
 }
 
 #[test]
 fn a_persistence_of_255_keys_on_the_first_clear_slot() {
-    let access = Access {
-        persistence: Persistence(255),
-        ..Access::default()
-    };
+    let access = Access { persistence: Persistence(255), ..Access::default() };
     assert_eq!(
         transmit(access, 1, vec![255, 255]),
         vec![
@@ -177,10 +162,7 @@ fn a_persistence_of_255_keys_on_the_first_clear_slot() {
 
 #[test]
 fn a_frame_the_output_stalls_on_is_cut_off_at_the_limit_and_refused() {
-    let access = Access {
-        persistence: Persistence(255),
-        ..Access::default()
-    };
+    let access = Access { persistence: Persistence(255), ..Access::default() };
     let (result, log) = send(access, 0, vec![0], Some(Duration::ZERO));
     assert_eq!(
         result,
@@ -216,10 +198,8 @@ fn ptt_active_reports_keyed_only_while_ptt_is_keyed() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let (output, _input) = twaudio::backend::loopback_pair(16);
     let mut transmitter = on_a_clear_channel(output);
-    transmitter.ptt = Box::new(Observed {
-        flag: transmitter.ptt_active.clone(),
-        seen: seen.clone(),
-    });
+    transmitter.ptt =
+        Box::new(Observed { flag: transmitter.ptt_active.clone(), seen: seen.clone() });
     assert_eq!(
         {
             transmitter.wait_for_clear_channel();
@@ -236,14 +216,9 @@ fn carrier_detect_is_muted_from_before_key_up_until_after_unkey() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let (output, _input) = twaudio::backend::loopback_pair(16);
     let mut transmitter = on_a_clear_channel(output);
-    transmitter.ptt = Box::new(Observed {
-        flag: transmitter.dcd_muted.clone(),
-        seen: seen.clone(),
-    });
-    assert_eq!(
-        transmitter.play(&[0.0; 4], "keying-test"),
-        TxResult::Accepted
-    );
+    transmitter.ptt =
+        Box::new(Observed { flag: transmitter.dcd_muted.clone(), seen: seen.clone() });
+    assert_eq!(transmitter.play(&[0.0; 4], "keying-test"), TxResult::Accepted);
     assert_eq!(*seen.lock().unwrap(), vec![true, true]);
     assert!(!transmitter.dcd_muted.load(Ordering::Relaxed));
 }
@@ -289,10 +264,7 @@ fn a_radio_that_fails_to_unkey_is_reported_keyed() {
     let (output, _input) = twaudio::backend::loopback_pair(16);
     let mut transmitter = on_a_clear_channel(output);
     transmitter.ptt = Box::new(Stuck);
-    assert_eq!(
-        transmitter.play(&[0.0; 4], "keying-test"),
-        TxResult::Accepted
-    );
+    assert_eq!(transmitter.play(&[0.0; 4], "keying-test"), TxResult::Accepted);
     assert!(transmitter.ptt_active.load(Ordering::Relaxed));
 }
 
@@ -301,9 +273,6 @@ fn a_radio_that_fails_to_unkey_keeps_carrier_detect_muted() {
     let (output, _input) = twaudio::backend::loopback_pair(16);
     let mut transmitter = on_a_clear_channel(output);
     transmitter.ptt = Box::new(Stuck);
-    assert_eq!(
-        transmitter.play(&[0.0; 4], "keying-test"),
-        TxResult::Accepted
-    );
+    assert_eq!(transmitter.play(&[0.0; 4], "keying-test"), TxResult::Accepted);
     assert!(transmitter.dcd_muted.load(Ordering::Relaxed));
 }

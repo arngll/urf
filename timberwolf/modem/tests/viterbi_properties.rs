@@ -21,10 +21,7 @@ fn channel(bits: &[bool], confidence: f32) -> Vec<(f32, f32)> {
     let mut encoder = ConvEncoder::new();
     let mut pairs = encoder.encode(bits);
     pairs.extend(encoder.flush());
-    pairs
-        .into_iter()
-        .map(|(a, b)| (llr(a, confidence), llr(b, confidence)))
-        .collect()
+    pairs.into_iter().map(|(a, b)| (llr(a, confidence), llr(b, confidence))).collect()
 }
 
 fn bits() -> impl Strategy<Value = Vec<bool>> {

@@ -144,17 +144,13 @@ impl<'a> ParserError<Input<'a>> for NodesError {
 /// Seven bytes as a node, if they decode as one.
 /// An entry's alias, or `None` for six bytes that are not one.
 fn alias(input: &mut Input<'_>) -> Result<Option<Alias>, NodesError> {
-    wire::array::<6, _>
-        .map(|bytes| Alias::try_from(bytes).ok())
-        .parse_next(input)
+    wire::array::<6, _>.map(|bytes| Alias::try_from(bytes).ok()).parse_next(input)
 }
 
 fn node(input: &mut Input<'_>) -> Result<Option<station::Id>, NodesError> {
     token::take(7usize)
         .map(|bytes| {
-            NodeAddress::parser::<DecodeError>(&mut Input::new(bytes))
-                .ok()
-                .map(|node| node.id())
+            NodeAddress::parser::<DecodeError>(&mut Input::new(bytes)).ok().map(|node| node.id())
         })
         .parse_next(input)
 }
@@ -201,13 +197,7 @@ impl Nodes {
         }
         self.entries
             .chunks(per_frame)
-            .map(|entries| {
-                Self {
-                    alias: self.alias,
-                    entries: entries.to_vec(),
-                }
-                .encode()
-            })
+            .map(|entries| Self { alias: self.alias, entries: entries.to_vec() }.encode())
             .collect()
     }
 }
@@ -217,9 +207,7 @@ impl NodesEntry {
     /// the quality; `None`, the bytes read, for one whose callsigns or
     /// alias do not decode.
     fn parser(input: &mut Input<'_>) -> Result<Option<Self>, NodesError> {
-        (node, alias, node, binary::u8)
-            .map(Self::from_parts)
-            .parse_next(input)
+        (node, alias, node, binary::u8).map(Self::from_parts).parse_next(input)
     }
 
     /// An entry from what was read, or `None` when a callsign or the
@@ -472,9 +460,7 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
 
     /// The way there: INP3's word before NET/ROM's.
     pub fn hop(&self) -> Option<Hop<P>> {
-        self.best_inp3()
-            .map(|r| Hop::Inp3(*r))
-            .or_else(|| self.best().map(|r| Hop::Netrom(*r)))
+        self.best_inp3().map(|r| Hop::Inp3(*r)).or_else(|| self.best().map(|r| Hop::Netrom(*r)))
     }
 
     /// Take an INP3 route: refresh the one through the same neighbor,
@@ -758,10 +744,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// A configured route: the neighbor and a destination for it,
     /// both locked, at this quality.
     pub fn lock(&mut self, via: Via<P>, quality: Quality) {
-        let neighbor = self
-            .neighbors
-            .entry(via)
-            .or_insert_with(|| Neighbor::new(via, quality));
+        let neighbor = self.neighbors.entry(via).or_insert_with(|| Neighbor::new(via, quality));
         neighbor.quality = quality;
         neighbor.locked = true;
         let destination = self
@@ -769,12 +752,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             .entry(via.id)
             .or_insert_with(|| Destination::new(via.id, Alias::BLANK));
         destination.locked = true;
-        destination.offer(Route {
-            via,
-            quality,
-            obsolescence: u8::MAX,
-            locked: true,
-        });
+        destination.offer(Route { via, quality, obsolescence: u8::MAX, locked: true });
     }
 
     /// A frame from `node` came in through `via`, so that is a way
@@ -786,25 +764,15 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         if via.id == self.params.node || self.is_local(node) {
             return;
         }
-        let neighbor = self
-            .neighbors
-            .entry(via)
-            .or_insert_with(|| Neighbor::new(via, port.quality));
+        let neighbor =
+            self.neighbors.entry(via).or_insert_with(|| Neighbor::new(via, port.quality));
         let quality = neighbor.quality;
         let obsolescence = self.params.obsolescence_init;
-        if let Some(d) = reach(
-            &mut self.destinations,
-            node,
-            Alias::BLANK,
-            self.params.max_destinations,
-        ) && !d.locked
+        if let Some(d) =
+            reach(&mut self.destinations, node, Alias::BLANK, self.params.max_destinations)
+            && !d.locked
         {
-            d.offer(Route {
-                via,
-                quality,
-                obsolescence,
-                locked: false,
-            });
+            d.offer(Route { via, quality, obsolescence, locked: false });
         }
     }
 
@@ -817,11 +785,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         if from.id == node {
             return;
         }
-        let neighbor_quality = self
-            .neighbors
-            .entry(from)
-            .or_insert_with(|| Neighbor::new(from, port.quality))
-            .quality;
+        let neighbor_quality =
+            self.neighbors.entry(from).or_insert_with(|| Neighbor::new(from, port.quality)).quality;
         self.sender_reachable(from, nodes.alias, neighbor_quality);
 
         for entry in &nodes.entries {
@@ -847,11 +812,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// The sender of a broadcast is a destination reachable through
     /// itself, at the neighbor's quality, under the alias it gives.
     fn sender_reachable(&mut self, from: Via<P>, alias: Alias, neighbor_quality: Quality) {
-        let Params {
-            obsolescence_init,
-            max_destinations,
-            ..
-        } = self.params;
+        let Params { obsolescence_init, max_destinations, .. } = self.params;
         let Some(sender) = reach(&mut self.destinations, from.id, alias, max_destinations) else {
             return;
         };
@@ -922,18 +883,11 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// the sender's route when the entry withdraws it.  A withdrawal
     /// of what we never had is nothing.
     fn offer_or_withdraw(&mut self, from: Via<P>, entry: &NodesEntry, quality: Option<Quality>) {
-        let Params {
-            obsolescence_init,
-            max_destinations,
-            ..
-        } = self.params;
+        let Params { obsolescence_init, max_destinations, .. } = self.params;
         let destination = match quality {
-            Some(_) => reach(
-                &mut self.destinations,
-                entry.destination,
-                entry.alias,
-                max_destinations,
-            ),
+            Some(_) => {
+                reach(&mut self.destinations, entry.destination, entry.alias, max_destinations)
+            }
             None => self.destinations.get_mut(&entry.destination),
         };
         let Some(destination) = destination else {
@@ -960,46 +914,36 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// minimum quality, a route on the same port worth 230/256 of
     /// itself so the far side prefers another way round.
     pub fn nodes_for(&self, port: P, paclen: usize) -> Vec<Vec<u8>> {
-        let applications = self
-            .applications
-            .iter()
-            .map(|(&destination, &(alias, quality))| NodesEntry {
+        let applications =
+            self.applications.iter().map(|(&destination, &(alias, quality))| NodesEntry {
                 destination,
                 alias,
                 best_neighbor: self.params.node,
                 quality: Some(quality),
             });
-        let learned = self
-            .destinations
-            .values()
-            .filter(|d| !self.is_local(d.id))
-            .filter_map(|d| {
-                // An INP3 route is worth what its time and hops say.
-                let (via, quality) = match d.hop()? {
-                    Hop::Inp3(r) => (r.via, inp3_quality(r.time, r.hops)?),
-                    Hop::Netrom(r) => (r.via, r.quality),
-                };
-                if quality.get() < self.params.min_quality {
-                    return None;
-                }
-                let quality = if via.port == port {
-                    Quality::new((u16::from(quality.get()) * 230 / 256) as u8)
-                        .unwrap_or(Quality::MIN)
-                } else {
-                    quality
-                };
-                Some(NodesEntry {
-                    destination: d.id,
-                    alias: d.alias,
-                    best_neighbor: via.id,
-                    quality: Some(quality),
-                })
-            });
-        Nodes {
-            alias: self.params.alias,
-            entries: applications.chain(learned).collect(),
-        }
-        .fragments(paclen)
+        let learned = self.destinations.values().filter(|d| !self.is_local(d.id)).filter_map(|d| {
+            // An INP3 route is worth what its time and hops say.
+            let (via, quality) = match d.hop()? {
+                Hop::Inp3(r) => (r.via, inp3_quality(r.time, r.hops)?),
+                Hop::Netrom(r) => (r.via, r.quality),
+            };
+            if quality.get() < self.params.min_quality {
+                return None;
+            }
+            let quality = if via.port == port {
+                Quality::new((u16::from(quality.get()) * 230 / 256) as u8).unwrap_or(Quality::MIN)
+            } else {
+                quality
+            };
+            Some(NodesEntry {
+                destination: d.id,
+                alias: d.alias,
+                best_neighbor: via.id,
+                quality: Some(quality),
+            })
+        });
+        Nodes { alias: self.params.alias, entries: applications.chain(learned).collect() }
+            .fragments(paclen)
     }
 
     /// Where a received frame goes.  Its origin becomes a destination
@@ -1008,12 +952,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         let origin = frame.network.origin().id();
         let destination = frame.network.destination().id();
         if !self.is_local(origin) {
-            reach(
-                &mut self.destinations,
-                origin,
-                Alias::BLANK,
-                self.params.max_destinations,
-            );
+            reach(&mut self.destinations, origin, Alias::BLANK, self.params.max_destinations);
         }
         if self.is_local(destination) {
             return Routed::Local(frame);
@@ -1022,10 +961,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             return Routed::Expired;
         };
         match self.hop(destination) {
-            Some(hop) => Routed::Forward {
-                via: hop.via(),
-                frame,
-            },
+            Some(hop) => Routed::Forward { via: hop.via(), frame },
             None => Routed::NoRoute,
         }
     }
@@ -1040,10 +976,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// The interlink to `via` is measured: it is an INP3 neighbor
     /// with this transport time and these limits, made one if new.
     pub fn interlink(&mut self, via: Via<P>, peer: Peer, port: Port) {
-        let neighbor = self
-            .neighbors
-            .entry(via)
-            .or_insert_with(|| Neighbor::new(via, port.quality));
+        let neighbor =
+            self.neighbors.entry(via).or_insert_with(|| Neighbor::new(via, port.quality));
         let before = neighbor.inp3.replace(peer);
         // Made again at another transport time, what was learned at
         // the old one moves to the new.
@@ -1069,11 +1003,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
         for d in self.destinations.values_mut() {
             let mut moved = false;
-            for r in d
-                .inp3
-                .iter_mut()
-                .filter(|r| r.via == via && !r.is_negative())
-            {
+            for r in d.inp3.iter_mut().filter(|r| r.via == via && !r.is_negative()) {
                 let time = i32::from(r.time.ticks()) + change;
                 if time > 0 {
                     r.time = TargetTime::new(u16::try_from(time.min(60_000)).unwrap_or(u16::MAX));
@@ -1146,11 +1076,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             if !rip.options.is_empty() {
                 d.options = rip.options.clone();
             }
-            d.offer_inp3(Inp3Route {
-                via: from,
-                hops: rip.hops,
-                time,
-            });
+            d.offer_inp3(Inp3Route { via: from, hops: rip.hops, time });
         }
     }
 
@@ -1268,23 +1194,13 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
 
 impl<P: Copy> Neighbor<P> {
     fn new(via: Via<P>, quality: Quality) -> Self {
-        Self {
-            via,
-            quality,
-            locked: false,
-            other_end: OtherEnd::Unknown,
-            inp3: None,
-        }
+        Self { via, quality, locked: false, other_end: OtherEnd::Unknown, inp3: None }
     }
 }
 
 /// A RIP's alias option, when there is an alias.
 fn alias_option(alias: Alias) -> Vec<RipOption> {
-    if alias.is_blank() {
-        Vec::new()
-    } else {
-        vec![RipOption::Alias(alias)]
-    }
+    if alias.is_blank() { Vec::new() } else { vec![RipOption::Alias(alias)] }
 }
 
 /// The destination for `id`, making one when there is room, or room
@@ -1358,19 +1274,9 @@ fn within(peer: Peer, hops: u8, time: TargetTime, negative: bool) -> bool {
 fn rip_for<P>(d: &Destination<P>, telling: Telling, hops: u8, time: TargetTime) -> Rip {
     let mut options = alias_option(d.alias);
     if telling == Telling::Everything || telling == Telling::New {
-        options.extend(
-            d.options
-                .iter()
-                .filter(|o| !matches!(o, RipOption::Alias(_)))
-                .cloned(),
-        );
+        options.extend(d.options.iter().filter(|o| !matches!(o, RipOption::Alias(_))).cloned());
     }
-    Rip {
-        node: d.id,
-        hops,
-        time,
-        options,
-    }
+    Rip { node: d.id, hops, time, options }
 }
 
 #[cfg(test)]

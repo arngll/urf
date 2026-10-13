@@ -68,9 +68,7 @@ impl Timing {
     /// than the least and never more than [`MOST_OVER_LEAST`] times it;
     /// the least until anything is measured.
     pub fn t1(&self) -> Duration {
-        self.measured
-            .rto()
-            .map_or(self.least, |rto| rto.max(self.least))
+        self.measured.rto().map_or(self.least, |rto| rto.max(self.least))
     }
 
     /// A round trip the link measured: what T1 must cover, as the
@@ -132,10 +130,7 @@ impl JacobsonKarels {
     /// An estimator with no sample yet, whose RTO is never over
     /// `max_rto`.
     pub fn new(max_rto: Duration) -> Self {
-        Self {
-            estimate: None,
-            max_rto_us: u64::try_from(max_rto.as_micros()).unwrap_or(u64::MAX),
-        }
+        Self { estimate: None, max_rto_us: u64::try_from(max_rto.as_micros()).unwrap_or(u64::MAX) }
     }
 
     /// Update with a new RTT measurement (RFC 6298 algorithm).
@@ -143,10 +138,7 @@ impl JacobsonKarels {
         let r = u64::try_from(sample.as_micros()).unwrap_or(u64::MAX);
         self.estimate = Some(match self.estimate.take() {
             // First measurement: SRTT = R, RTTVAR = R/2.
-            None => Estimate {
-                srtt_us: r,
-                rttvar_us: r / 2,
-            },
+            None => Estimate { srtt_us: r, rttvar_us: r / 2 },
             // RTTVAR = (1 - 1/4) * RTTVAR + 1/4 * |SRTT - R|
             // SRTT = (1 - 1/8) * SRTT + 1/8 * R
             Some(Estimate { srtt_us, rttvar_us }) => Estimate {

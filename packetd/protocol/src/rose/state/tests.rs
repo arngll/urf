@@ -59,14 +59,8 @@ fn connected() -> (Call, Call) {
 fn connected_with(params: Params) -> (Call, Call) {
     let (mut a, asked) = Call::request(lci(1), facilities(), params);
     assert_eq!(a.state(), State::AwaitingCallAccepted);
-    assert_eq!(
-        asked.timers.timer,
-        Some(TimerChange::Start(Duration::from_secs(200)))
-    );
-    let PacketBody::CallRequest {
-        facilities: fac, ..
-    } = &asked.transmit[0].body
-    else {
+    assert_eq!(asked.timers.timer, Some(TimerChange::Start(Duration::from_secs(200))));
+    let PacketBody::CallRequest { facilities: fac, .. } = &asked.transmit[0].body else {
         panic!("a CALL REQUEST");
     };
     let (parsed, _) = Facilities::parse(fac).unwrap();
@@ -103,10 +97,7 @@ fn spoken_on(a: &mut Call, b: &mut Call) {
         }]
     );
     assert!(heard.transmit.is_empty(), "the acknowledgment waits");
-    assert_eq!(
-        heard.timers.timer,
-        Some(TimerChange::Start(Duration::from_secs(5)))
-    );
+    assert_eq!(heard.timers.timer, Some(TimerChange::Start(Duration::from_secs(5))));
     let reply = b.send(Bytes::from_static(b"hi"), false);
     assert_eq!(
         reply.transmit[0].body,
@@ -118,11 +109,7 @@ fn spoken_on(a: &mut Call, b: &mut Call) {
             data: Bytes::from_static(b"hi")
         }
     );
-    assert_eq!(
-        reply.timers.timer,
-        Some(TimerChange::Stop),
-        "nothing owed now"
-    );
+    assert_eq!(reply.timers.timer, Some(TimerChange::Stop), "nothing owed now");
     let heard = deliver(&reply, a);
     assert_eq!(heard.indications.len(), 1);
     assert_eq!(a.window.va().value(), 1, "hello is acknowledged");
@@ -132,18 +119,12 @@ fn cleared_by_a(a: &mut Call, b: &mut Call) {
     let clearing = a.clear(Cause::DteOriginated, 0);
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
     assert!(!a.is_closed(), "not until the far end confirms");
-    assert_eq!(
-        clearing.timers.timer,
-        Some(TimerChange::Start(Duration::from_secs(180)))
-    );
+    assert_eq!(clearing.timers.timer, Some(TimerChange::Start(Duration::from_secs(180))));
     let confirmed = deliver(&clearing, b);
     assert_eq!(confirmed.transmit[0].body, PacketBody::ClearConfirmation);
     assert_eq!(
         confirmed.indications,
-        vec![Indication::Closed(Closed::Peer {
-            cause: Cause::DteOriginated,
-            diagnostic: 0
-        })]
+        vec![Indication::Closed(Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0 })]
     );
     assert!(b.is_closed());
     let done = deliver(&confirmed, a);
@@ -182,19 +163,12 @@ fn a_goodbye_waits_for_what_the_session_wrote_to_be_acknowledged() {
     let heard = deliver(&sent, &mut b);
     assert_eq!(
         heard.indications,
-        vec![Indication::Data {
-            data: Bytes::from_static(b"73"),
-            qualified: false,
-            more: false
-        }]
+        vec![Indication::Data { data: Bytes::from_static(b"73"), qualified: false, more: false }]
     );
 
     // The session hangs up with the far end yet to acknowledge it.
     let goodbye = a.goodbye();
-    assert!(
-        goodbye.transmit.is_empty(),
-        "the CLEAR REQUEST waits: {goodbye:?}"
-    );
+    assert!(goodbye.transmit.is_empty(), "the CLEAR REQUEST waits: {goodbye:?}");
     assert_eq!(a.state(), State::DataTransfer);
 
     // What the session writes after its goodbye is not taken, or
@@ -215,10 +189,7 @@ fn a_goodbye_waits_for_what_the_session_wrote_to_be_acknowledged() {
         }
     );
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
-    assert_eq!(
-        clearing.timers.timer,
-        Some(TimerChange::Start(Duration::from_secs(180)))
-    );
+    assert_eq!(clearing.timers.timer, Some(TimerChange::Start(Duration::from_secs(180))));
 }
 
 #[test]
@@ -242,28 +213,19 @@ fn a_reject_for_every_resend_is_a_reset_after_a_windowful_of_them() {
     let (mut a, _b) = connected_with(Params::default());
     let _ = a.send(Bytes::from_static(b"one"), false);
     let _ = a.send(Bytes::from_static(b"two"), false);
-    let reject = Packet {
-        lci: lci(1),
-        body: PacketBody::Rej { nr: seq(0) },
-    };
+    let reject = Packet { lci: lci(1), body: PacketBody::Rej { nr: seq(0) } };
     for _ in 0..MODULUS {
         let out = a.on_packet(&reject);
         assert_eq!(out.transmit.len(), 2, "sent again at once");
         assert_eq!(a.state(), State::DataTransfer);
     }
     let out = a.on_packet(&reject);
-    assert!(matches!(
-        out.transmit[0].body,
-        PacketBody::ResetRequest { .. }
-    ));
+    assert!(matches!(out.transmit[0].body, PacketBody::ResetRequest { .. }));
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 
     // What the rejects kept sending goes once more, from zero, when
     // the reset is confirmed.
-    let again = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::ResetConfirmation,
-    });
+    let again = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ResetConfirmation });
     assert_eq!(
         again.transmit,
         vec![
@@ -293,10 +255,8 @@ fn a_reject_for_every_resend_is_a_reset_after_a_windowful_of_them() {
 
 #[test]
 fn a_goodbye_waits_for_the_window_to_hand_over_what_it_holds() {
-    let (mut a, mut b) = connected_with(Params {
-        window: Window::new(1).unwrap(),
-        ..Params::default()
-    });
+    let (mut a, mut b) =
+        connected_with(Params { window: Window::new(1).unwrap(), ..Params::default() });
     let first = a.send(Bytes::from_static(b"one"), false);
     assert_eq!(first.transmit.len(), 1, "the window holds one");
     let second = a.send(Bytes::from_static(b"two"), false);
@@ -327,11 +287,7 @@ fn a_goodbye_waits_for_the_window_to_hand_over_what_it_holds() {
     let told = deliver(&next, &mut b);
     assert_eq!(
         told.indications,
-        vec![Indication::Data {
-            data: Bytes::from_static(b"two"),
-            qualified: false,
-            more: false
-        }]
+        vec![Indication::Data { data: Bytes::from_static(b"two"), qualified: false, more: false }]
     );
     let clearing = deliver(&told, &mut a);
     assert_eq!(
@@ -351,19 +307,13 @@ fn a_goodbye_waits_for_the_window_to_hand_over_what_it_holds() {
 fn a_goodbye_during_a_reset_waits_for_what_the_session_wrote() {
     let (mut a, _b) = connected();
     let _ = a.send(Bytes::from_static(b"one"), false);
-    let _ = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(5) },
-    });
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 
     assert_eq!(a.goodbye(), Effects::default());
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 
-    let again = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::ResetConfirmation,
-    });
+    let again = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ResetConfirmation });
     assert_eq!(
         again.transmit,
         vec![Packet {
@@ -377,10 +327,7 @@ fn a_goodbye_during_a_reset_waits_for_what_the_session_wrote() {
             }
         }]
     );
-    let clearing = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(1) },
-    });
+    let clearing = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
     assert_eq!(
         clearing.transmit,
         vec![Packet {
@@ -407,10 +354,7 @@ fn a_goodbye_before_the_call_is_accepted_waits_for_what_the_session_wrote() {
     assert_eq!(goodbye, Effects::default(), "the CLEAR REQUEST waits");
     assert_eq!(a.state(), State::AwaitingCallAccepted);
 
-    let accepted = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::CallAccepted,
-    });
+    let accepted = a.on_packet(&Packet { lci: lci(1), body: PacketBody::CallAccepted });
     assert_eq!(
         accepted.transmit,
         vec![Packet {
@@ -426,10 +370,7 @@ fn a_goodbye_before_the_call_is_accepted_waits_for_what_the_session_wrote() {
     );
     assert_eq!(accepted.indications, vec![Indication::Connected]);
 
-    let acknowledged = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(1) },
-    });
+    let acknowledged = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
     assert_eq!(
         acknowledged.transmit,
         vec![Packet {
@@ -476,19 +417,10 @@ fn a_goodbye_waiting_for_call_accepted_ends_on_t1_or_a_refusal() {
             facilities: Bytes::new(),
         },
     });
-    assert_eq!(
-        refused.transmit,
-        vec![Packet {
-            lci: lci(2),
-            body: PacketBody::ClearConfirmation
-        }]
-    );
+    assert_eq!(refused.transmit, vec![Packet { lci: lci(2), body: PacketBody::ClearConfirmation }]);
     assert_eq!(
         refused.indications,
-        vec![Indication::Closed(Closed::Refused {
-            cause: Cause::NumberBusy,
-            diagnostic: 0
-        })]
+        vec![Indication::Closed(Closed::Refused { cause: Cause::NumberBusy, diagnostic: 0 })]
     );
     assert!(b.is_closed());
 }
@@ -529,10 +461,7 @@ fn the_window_holds_and_the_far_ends_rnr_stops_sending() {
     let busy = b.room(false);
     assert_eq!(busy.transmit[0].body, PacketBody::Rnr { nr: seq(7) });
     let heard = deliver(&busy, &mut a);
-    assert!(
-        heard.transmit.is_empty(),
-        "nothing goes while the far end is busy"
-    );
+    assert!(heard.transmit.is_empty(), "nothing goes while the far end is busy");
     let _ = deliver(&heard, &mut b);
     let free = b.room(true);
     assert_eq!(free.transmit[0].body, PacketBody::Rr { nr: seq(7) });
@@ -560,28 +489,16 @@ fn a_frame_out_of_turn_is_not_taken_and_a_bad_nr_resets_the_call() {
 
     // An N(R) that acknowledges nothing A sent: reset, confirmed by
     // B, and both are back at zero.
-    let bad = Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(5) },
-    };
+    let bad = Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } };
     let resetting = a.on_packet(&bad);
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
-    assert!(matches!(
-        resetting.transmit[0].body,
-        PacketBody::ResetRequest { .. }
-    ));
-    assert_eq!(
-        resetting.timers.timer,
-        Some(TimerChange::Start(Duration::from_secs(180)))
-    );
+    assert!(matches!(resetting.transmit[0].body, PacketBody::ResetRequest { .. }));
+    assert_eq!(resetting.timers.timer, Some(TimerChange::Start(Duration::from_secs(180))));
     let confirmed = deliver(&resetting, &mut b);
     assert_eq!(confirmed.transmit[0].body, PacketBody::ResetConfirmation);
     let _ = deliver(&confirmed, &mut a);
     assert_eq!(a.state(), State::DataTransfer);
-    assert_eq!(
-        (a.window.vs().value(), a.vr.value(), a.window.va().value()),
-        (0, 0, 0)
-    );
+    assert_eq!((a.window.vs().value(), a.vr.value(), a.window.va().value()), (0, 0, 0));
 }
 
 /// A reset sends again, from zero, what went and was not acknowledged.
@@ -590,36 +507,21 @@ fn a_reset_sends_again_from_zero_what_was_not_acknowledged() {
     let (mut a, _b) = connected();
     let _ = a.send(Bytes::from_static(b"one"), false);
     let _ = a.send(Bytes::from_static(b"two"), false);
-    let acked = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(1) },
-    });
+    let acked = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
     assert_eq!(acked.transmit, vec![]);
 
-    let resetting = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(5) },
-    });
+    let resetting = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(
         resetting.transmit,
         vec![Packet {
             lci: lci(1),
-            body: PacketBody::ResetRequest {
-                cause: Cause::DteOriginated,
-                diagnostic: 0
-            }
+            body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 }
         }]
     );
-    assert_eq!(
-        resetting.transmit[0].encode(),
-        [0x10, 0x01, 0x1B, 0x00, 0x00]
-    );
+    assert_eq!(resetting.transmit[0].encode(), [0x10, 0x01, 0x1B, 0x00, 0x00]);
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 
-    let again = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::ResetConfirmation,
-    });
+    let again = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ResetConfirmation });
     assert_eq!(
         again.transmit,
         vec![Packet {
@@ -633,10 +535,7 @@ fn a_reset_sends_again_from_zero_what_was_not_acknowledged() {
             }
         }]
     );
-    assert_eq!(
-        again.transmit[0].encode(),
-        [0x10, 0x01, 0x00, b't', b'w', b'o']
-    );
+    assert_eq!(again.transmit[0].encode(), [0x10, 0x01, 0x00, b't', b'w', b'o']);
     assert_eq!(again.timers.timer, Some(TimerChange::Stop));
     assert_eq!(a.state(), State::DataTransfer);
 }
@@ -645,32 +544,21 @@ fn a_reset_sends_again_from_zero_what_was_not_acknowledged() {
 /// what was sent and not acknowledged goes again at once, from zero.
 #[test]
 fn the_far_ends_reset_sends_again_from_zero_what_was_not_acknowledged() {
-    let (mut a, _b) = connected_with(Params {
-        idle: Some(Duration::from_secs(60)),
-        ..Params::default()
-    });
+    let (mut a, _b) =
+        connected_with(Params { idle: Some(Duration::from_secs(60)), ..Params::default() });
     let _ = a.send(Bytes::from_static(b"one"), false);
     let _ = a.send(Bytes::from_static(b"two"), false);
-    let _ = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(1) },
-    });
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } });
 
     let reset = a.on_packet(&Packet {
         lci: lci(1),
-        body: PacketBody::ResetRequest {
-            cause: Cause::DteOriginated,
-            diagnostic: 0,
-        },
+        body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
     });
     assert_eq!(
         reset,
         Effects {
             transmit: vec![
-                Packet {
-                    lci: lci(1),
-                    body: PacketBody::ResetConfirmation
-                },
+                Packet { lci: lci(1), body: PacketBody::ResetConfirmation },
                 Packet {
                     lci: lci(1),
                     body: PacketBody::Data {
@@ -703,28 +591,17 @@ fn a_reset_repeats_what_the_far_end_took_and_had_not_acknowledged() {
     let taken = deliver(&sent, &mut b);
     assert_eq!(
         taken.indications,
-        vec![Indication::Data {
-            data: Bytes::from_static(b"one"),
-            qualified: false,
-            more: false
-        }]
+        vec![Indication::Data { data: Bytes::from_static(b"one"), qualified: false, more: false }]
     );
     assert!(taken.transmit.is_empty(), "the acknowledgment is held back");
 
-    let resetting = b.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(5) },
-    });
+    let resetting = b.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(b.state(), State::AwaitingResetConfirmation);
     let requeued = deliver(&resetting, &mut a);
     let again = deliver(&requeued, &mut b);
     assert_eq!(
         again.indications,
-        vec![Indication::Data {
-            data: Bytes::from_static(b"one"),
-            qualified: false,
-            more: false
-        }]
+        vec![Indication::Data { data: Bytes::from_static(b"one"), qualified: false, more: false }]
     );
     assert_eq!(b.state(), State::DataTransfer);
 }
@@ -732,10 +609,7 @@ fn a_reset_repeats_what_the_far_end_took_and_had_not_acknowledged() {
 /// Our clear, or the far end's, drops what waits and what is out.
 #[test]
 fn a_clear_either_way_drops_what_waits_and_what_is_out() {
-    let one = Params {
-        window: Window::new(1).unwrap(),
-        ..Params::default()
-    };
+    let one = Params { window: Window::new(1).unwrap(), ..Params::default() };
     let (mut a, _b) = connected_with(one);
     let _ = a.send(Bytes::from_static(b"one"), false);
     let _ = a.send(Bytes::from_static(b"two"), false);
@@ -769,10 +643,7 @@ fn a_call_redirected_asks_again_on_the_new_channel() {
     assert_eq!(
         again,
         Effects {
-            transmit: vec![Packet {
-                lci: lci(4),
-                body: asked.transmit[0].body.clone()
-            }],
+            transmit: vec![Packet { lci: lci(4), body: asked.transmit[0].body.clone() }],
             timers: Timers {
                 timer: Some(TimerChange::Start(Duration::from_secs(200))),
                 idle: None
@@ -780,17 +651,10 @@ fn a_call_redirected_asks_again_on_the_new_channel() {
             indications: vec![],
         }
     );
-    assert_eq!(
-        (a.lci(), a.state(), a.queued()),
-        (lci(4), State::AwaitingCallAccepted, 1)
-    );
+    assert_eq!((a.lci(), a.state(), a.queued()), (lci(4), State::AwaitingCallAccepted, 1));
 
     let (mut b, _) = connected();
-    assert_eq!(
-        b.redirect(lci(4)),
-        Effects::default(),
-        "a call up stays where it is"
-    );
+    assert_eq!(b.redirect(lci(4)), Effects::default(), "a call up stays where it is");
     assert_eq!(b.lci(), lci(1));
 }
 
@@ -799,10 +663,7 @@ fn t1_and_then_t3_give_a_call_nobody_answers_up() {
     let (mut a, _) = Call::request(lci(9), facilities(), Params::default());
     let cleared = a.timer_expired();
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
-    assert!(matches!(
-        cleared.transmit[0].body,
-        PacketBody::ClearRequest { .. }
-    ));
+    assert!(matches!(cleared.transmit[0].body, PacketBody::ClearRequest { .. }));
     let gone = a.timer_expired();
     assert_eq!(gone.indications, vec![Indication::Closed(Closed::Timeout)]);
     assert!(a.is_closed());
@@ -812,10 +673,7 @@ fn t1_and_then_t3_give_a_call_nobody_answers_up() {
 /// the far end then confirms the clear or crosses it with its own.
 #[test]
 fn a_clear_on_t1_or_t2_ends_the_call_as_timed_out_when_answered() {
-    let confirmation = Packet {
-        lci: lci(1),
-        body: PacketBody::ClearConfirmation,
-    };
+    let confirmation = Packet { lci: lci(1), body: PacketBody::ClearConfirmation };
     let crossing = Packet {
         lci: lci(1),
         body: PacketBody::ClearRequest {
@@ -835,10 +693,7 @@ fn a_clear_on_t1_or_t2_ends_the_call_as_timed_out_when_answered() {
         );
 
         let (mut b, _) = connected();
-        let _ = b.on_packet(&Packet {
-            lci: lci(1),
-            body: PacketBody::Rr { nr: seq(5) },
-        });
+        let _ = b.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
         assert_eq!(b.state(), State::AwaitingResetConfirmation);
         let _ = b.timer_expired();
         let gone = b.on_packet(answer);
@@ -856,10 +711,7 @@ fn a_deferred_call_is_taken_or_refused_by_the_session() {
     assert_eq!(b.state(), State::DeferredCallAcceptance);
     assert_eq!(none, Effects::default());
     let queued = b.send(Bytes::from_static(b"early"), false);
-    assert!(
-        queued.transmit.is_empty(),
-        "nothing goes before the call is taken"
-    );
+    assert!(queued.transmit.is_empty(), "nothing goes before the call is taken");
     let taken = b.accept();
     assert_eq!(taken.transmit[0].body, PacketBody::CallAccepted);
     assert!(
@@ -883,10 +735,7 @@ fn a_deferred_call_is_taken_or_refused_by_the_session() {
     let told = deliver(&refused, &mut a);
     assert_eq!(
         told.indications,
-        vec![Indication::Closed(Closed::Refused {
-            cause: Cause::AccessBarred,
-            diagnostic: 0
-        })]
+        vec![Indication::Closed(Closed::Refused { cause: Cause::AccessBarred, diagnostic: 0 })]
     );
     let _ = deliver(&told, &mut c);
     assert!(c.is_closed());
@@ -894,15 +743,9 @@ fn a_deferred_call_is_taken_or_refused_by_the_session() {
 
 #[test]
 fn an_idle_call_is_cleared_when_asked_for() {
-    let params = Params {
-        idle: Some(Duration::from_secs(60)),
-        ..Params::default()
-    };
+    let params = Params { idle: Some(Duration::from_secs(60)), ..Params::default() };
     let (mut b, taken) = Call::incoming(lci(4), facilities(), params, false);
-    assert_eq!(
-        taken.timers.idle,
-        Some(TimerChange::Start(Duration::from_secs(60)))
-    );
+    assert_eq!(taken.timers.idle, Some(TimerChange::Start(Duration::from_secs(60))));
     let cleared = b.idle_expired();
     assert_eq!(b.state(), State::AwaitingClearConfirmation);
     assert_eq!(cleared.timers.idle, Some(TimerChange::Stop));
@@ -924,14 +767,8 @@ fn a_clear_crossing_ours_is_confirmed_and_ends_the_call() {
     assert_eq!(
         crossed,
         Effects {
-            transmit: vec![Packet {
-                lci: lci(1),
-                body: PacketBody::ClearConfirmation
-            }],
-            timers: Timers {
-                timer: Some(TimerChange::Stop),
-                idle: Some(TimerChange::Stop)
-            },
+            transmit: vec![Packet { lci: lci(1), body: PacketBody::ClearConfirmation }],
+            timers: Timers { timer: Some(TimerChange::Stop), idle: Some(TimerChange::Stop) },
             indications: vec![Indication::Closed(Closed::Local)],
         }
     );
@@ -944,10 +781,7 @@ fn a_clear_crossing_ours_is_confirmed_and_ends_the_call() {
 #[test]
 fn the_far_ends_clear_during_our_reset_ends_the_call() {
     let (mut a, _b) = connected();
-    let _ = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(5) },
-    });
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
     let cleared = a.on_packet(&Packet {
         lci: lci(1),
@@ -960,14 +794,8 @@ fn the_far_ends_clear_during_our_reset_ends_the_call() {
     assert_eq!(
         cleared,
         Effects {
-            transmit: vec![Packet {
-                lci: lci(1),
-                body: PacketBody::ClearConfirmation
-            }],
-            timers: Timers {
-                timer: Some(TimerChange::Stop),
-                idle: Some(TimerChange::Stop)
-            },
+            transmit: vec![Packet { lci: lci(1), body: PacketBody::ClearConfirmation }],
+            timers: Timers { timer: Some(TimerChange::Stop), idle: Some(TimerChange::Stop) },
             indications: vec![Indication::Closed(Closed::Peer {
                 cause: Cause::NetworkCongestion,
                 diagnostic: 0x21
@@ -982,29 +810,18 @@ fn the_far_ends_clear_during_our_reset_ends_the_call() {
 /// Transfer.
 #[test]
 fn a_reset_crossing_ours_is_confirmed_into_data_transfer() {
-    let (mut a, _b) = connected_with(Params {
-        idle: Some(Duration::from_secs(60)),
-        ..Params::default()
-    });
-    let _ = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(5) },
-    });
+    let (mut a, _b) =
+        connected_with(Params { idle: Some(Duration::from_secs(60)), ..Params::default() });
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
     let crossed = a.on_packet(&Packet {
         lci: lci(1),
-        body: PacketBody::ResetRequest {
-            cause: Cause::DteOriginated,
-            diagnostic: 0,
-        },
+        body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
     });
     assert_eq!(
         crossed,
         Effects {
-            transmit: vec![Packet {
-                lci: lci(1),
-                body: PacketBody::ResetConfirmation
-            }],
+            transmit: vec![Packet { lci: lci(1), body: PacketBody::ResetConfirmation }],
             timers: Timers {
                 timer: Some(TimerChange::Stop),
                 idle: Some(TimerChange::Start(Duration::from_secs(60)))
@@ -1025,10 +842,7 @@ fn a_clear_on_a_call_clearing_or_gone_does_nothing() {
     assert_eq!(a.goodbye(), Effects::default());
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
 
-    let _ = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::ClearConfirmation,
-    });
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
     assert_eq!(a.clear(Cause::AccessBarred, 0), Effects::default());
     assert_eq!(a.idle_expired(), Effects::default());
     assert_eq!(a.state(), State::Ready);
@@ -1038,19 +852,11 @@ fn a_clear_on_a_call_clearing_or_gone_does_nothing() {
 #[test]
 fn why_a_call_closed_reads_as_text() {
     assert_eq!(
-        Closed::Refused {
-            cause: Cause::AccessBarred,
-            diagnostic: 0
-        }
-        .to_string(),
+        Closed::Refused { cause: Cause::AccessBarred, diagnostic: 0 }.to_string(),
         "refused (AccessBarred, diagnostic 0)"
     );
     assert_eq!(
-        Closed::Peer {
-            cause: Cause::NetworkCongestion,
-            diagnostic: 33
-        }
-        .to_string(),
+        Closed::Peer { cause: Cause::NetworkCongestion, diagnostic: 33 }.to_string(),
         "cleared by the far end (NetworkCongestion, diagnostic 33)"
     );
     assert_eq!(Closed::Local.to_string(), "cleared");
@@ -1067,14 +873,8 @@ fn room_speaks_only_when_it_changes_and_only_in_data_transfer() {
     assert_eq!(
         busy,
         Effects {
-            transmit: vec![Packet {
-                lci: lci(1),
-                body: PacketBody::Rnr { nr: seq(0) }
-            }],
-            timers: Timers {
-                timer: Some(TimerChange::Stop),
-                idle: None
-            },
+            transmit: vec![Packet { lci: lci(1), body: PacketBody::Rnr { nr: seq(0) } }],
+            timers: Timers { timer: Some(TimerChange::Stop), idle: None },
             indications: vec![],
         }
     );
@@ -1090,21 +890,12 @@ fn room_speaks_only_when_it_changes_and_only_in_data_transfer() {
 fn nothing_is_queued_on_a_call_clearing_or_gone() {
     let (mut a, _b) = connected();
     let _ = a.clear(Cause::DteOriginated, 0);
-    assert_eq!(
-        a.send(Bytes::from_static(b"late"), false),
-        Effects::default()
-    );
+    assert_eq!(a.send(Bytes::from_static(b"late"), false), Effects::default());
     assert_eq!(a.queued(), 0);
 
-    let _ = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::ClearConfirmation,
-    });
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
     assert!(a.is_closed());
-    assert_eq!(
-        a.send(Bytes::from_static(b"later"), false),
-        Effects::default()
-    );
+    assert_eq!(a.send(Bytes::from_static(b"later"), false), Effects::default());
     assert_eq!(a.queued(), 0);
 }
 
@@ -1154,13 +945,7 @@ mod paired {
 
     impl End {
         fn new(call: Call) -> Self {
-            Self {
-                call,
-                timing: false,
-                written: Vec::new(),
-                delivered: Vec::new(),
-                closed: None,
-            }
+            Self { call, timing: false, written: Vec::new(), delivered: Vec::new(), closed: None }
         }
 
         fn holding(&self) -> bool {
@@ -1204,10 +989,8 @@ mod paired {
 
     impl Pair {
         fn new(window: u8, defer: bool) -> Self {
-            let params = Params {
-                window: Window::new(window).expect("one to seven"),
-                ..Params::default()
-            };
+            let params =
+                Params { window: Window::new(window).expect("one to seven"), ..Params::default() };
             let (call, effects) = Call::request(lci(1), facilities(), params);
             let mut a = End::new(call);
             a.timing = true;
@@ -1253,22 +1036,14 @@ mod paired {
         }
 
         fn end(&mut self, at_a: bool) -> Option<&mut End> {
-            if at_a {
-                Some(&mut self.a)
-            } else {
-                self.b.as_mut()
-            }
+            if at_a { Some(&mut self.a) } else { self.b.as_mut() }
         }
 
         /// The CALL REQUEST reaching B: its call, taken at once or
         /// deferred.
         fn answer(&mut self, request: &Packet) -> Result<(), TestCaseError> {
             let PacketBody::CallRequest { facilities, .. } = &request.body else {
-                prop_assert!(
-                    false,
-                    "B's first packet is a CALL REQUEST: {:?}",
-                    request.body
-                );
+                prop_assert!(false, "B's first packet is a CALL REQUEST: {:?}", request.body);
                 return Ok(());
             };
             let (facilities, _) = Facilities::parse(facilities).expect("the facilities A sent");
@@ -1427,10 +1202,7 @@ fn data_whose_n_r_acknowledges_nothing_sent_resets_the_call() {
         Effects {
             transmit: vec![Packet {
                 lci: lci(1),
-                body: PacketBody::ResetRequest {
-                    cause: Cause::DteOriginated,
-                    diagnostic: 0,
-                },
+                body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
             }],
             timers: Timers {
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
@@ -1449,17 +1221,11 @@ fn a_packet_a_state_has_no_answer_for_changes_nothing() {
     assert_eq!(waiting.state(), State::AwaitingCallAccepted);
 
     let (mut a, _b) = connected();
-    let accepted = Packet {
-        lci: lci(1),
-        body: PacketBody::CallAccepted,
-    };
+    let accepted = Packet { lci: lci(1), body: PacketBody::CallAccepted };
     assert_eq!(a.on_packet(&accepted), Effects::default());
     assert_eq!(a.state(), State::DataTransfer);
 
-    let _ = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::Rr { nr: seq(5) },
-    });
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
     assert_eq!(a.on_packet(&data_packet(0, 0)), Effects::default());
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
@@ -1469,10 +1235,7 @@ fn a_packet_a_state_has_no_answer_for_changes_nothing() {
     assert_eq!(a.on_packet(&data_packet(0, 0)), Effects::default());
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
 
-    let _ = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::ClearConfirmation,
-    });
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
     assert_eq!(a.on_packet(&data_packet(0, 0)), Effects::default());
     assert_eq!(a.state(), State::Ready);
 }
@@ -1485,10 +1248,7 @@ fn a_timer_on_a_call_gone_or_not_yet_taken_does_nothing() {
 
     let (mut a, _b) = connected();
     let _ = a.clear(Cause::DteOriginated, 0);
-    let _ = a.on_packet(&Packet {
-        lci: lci(1),
-        body: PacketBody::ClearConfirmation,
-    });
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
     assert_eq!(a.timer_expired(), Effects::default());
     assert_eq!(a.state(), State::Ready);
 }
@@ -1507,14 +1267,8 @@ fn the_far_ends_clear_before_the_session_takes_the_call_ends_it() {
     assert_eq!(
         cleared,
         Effects {
-            transmit: vec![Packet {
-                lci: lci(2),
-                body: PacketBody::ClearConfirmation
-            }],
-            timers: Timers {
-                timer: Some(TimerChange::Stop),
-                idle: Some(TimerChange::Stop)
-            },
+            transmit: vec![Packet { lci: lci(2), body: PacketBody::ClearConfirmation }],
+            timers: Timers { timer: Some(TimerChange::Stop), idle: Some(TimerChange::Stop) },
             indications: vec![Indication::Closed(Closed::Peer {
                 cause: Cause::NetworkCongestion,
                 diagnostic: 0x21

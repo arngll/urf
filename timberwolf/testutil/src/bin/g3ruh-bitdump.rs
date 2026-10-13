@@ -25,13 +25,11 @@ fn main() {
     let samples: Vec<f32> = reader
         .into_samples::<i16>()
         .enumerate()
-        .filter_map(|(i, s)| {
-            if i % channels == 0 {
-                Some(s.unwrap() as f32 / 32768.0)
-            } else {
-                None
-            }
-        })
+        .filter_map(
+            |(i, s)| {
+                if i % channels == 0 { Some(s.unwrap() as f32 / 32768.0) } else { None }
+            },
+        )
         .collect();
 
     let mut demod = G3ruh9600Demod::new(sample_rate);
@@ -65,10 +63,7 @@ fn main() {
         let start = window[0] + 1; // bit after the flag ends
         let end = window[1] - 7; // 8 bits before the next flag starts
         if end <= start || end - start < 8 {
-            println!(
-                "Gap {start}..{end}: too short ({} bits)",
-                end as isize - start as isize
-            );
+            println!("Gap {start}..{end}: too short ({} bits)", end as isize - start as isize);
             continue;
         }
 
@@ -143,33 +138,18 @@ fn main() {
             })
             .collect();
 
-        println!(
-            "  MSB-first bytes:    {:02X?}",
-            &msb_bytes[..msb_bytes.len().min(20)]
-        );
-        println!(
-            "  MSB-first reversed: {:02X?}",
-            &msb_reversed[..msb_reversed.len().min(20)]
-        );
-        println!(
-            "  LSB-first bytes:    {:02X?}",
-            &lsb_bytes[..lsb_bytes.len().min(20)]
-        );
+        println!("  MSB-first bytes:    {:02X?}", &msb_bytes[..msb_bytes.len().min(20)]);
+        println!("  MSB-first reversed: {:02X?}", &msb_reversed[..msb_reversed.len().min(20)]);
+        println!("  LSB-first bytes:    {:02X?}", &lsb_bytes[..lsb_bytes.len().min(20)]);
 
         // Check FCS on each interpretation.
         if msb_reversed.len() >= 17 {
             let fcs_ok = check_hdlc_fcs(&msb_reversed);
-            println!(
-                "  FCS (MSB→reverse): {}",
-                if fcs_ok { "PASS" } else { "FAIL" }
-            );
+            println!("  FCS (MSB→reverse): {}", if fcs_ok { "PASS" } else { "FAIL" });
         }
         if lsb_bytes.len() >= 17 {
             let fcs_ok = check_hdlc_fcs(&lsb_bytes);
-            println!(
-                "  FCS (LSB-first):   {}",
-                if fcs_ok { "PASS" } else { "FAIL" }
-            );
+            println!("  FCS (LSB-first):   {}", if fcs_ok { "PASS" } else { "FAIL" });
         }
 
         // Try shifting by 1-7 bits to find alignment.

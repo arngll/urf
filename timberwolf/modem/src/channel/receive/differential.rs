@@ -25,18 +25,12 @@ impl Differential {
         framings: &[Framing],
     ) -> Self {
         let demod = || {
-            OqpskDemodBuilder::new(symbol_rate, sample_rate)
-                .mode(map.mode())
-                .rrc_alpha(rrc_alpha)
+            OqpskDemodBuilder::new(symbol_rate, sample_rate).mode(map.mode()).rrc_alpha(rrc_alpha)
         };
         Self {
             paths: [
                 Path::new(demod().build(), map, framings),
-                Path::new(
-                    demod().ted_bw(ACQUIRING_TIMING_BANDWIDTH).build(),
-                    map,
-                    framings,
-                ),
+                Path::new(demod().ted_bw(ACQUIRING_TIMING_BANDWIDTH).build(), map, framings),
             ],
         }
     }
@@ -58,11 +52,7 @@ struct Path {
 
 impl Path {
     fn new(demod: OqpskDemod, map: differential::Map, framings: &[Framing]) -> Self {
-        Self {
-            demod,
-            decoder: differential::Decoder::new(map),
-            frames: Frames::new(framings),
-        }
+        Self { demod, decoder: differential::Decoder::new(map), frames: Frames::new(framings) }
     }
 
     fn process(&mut self, samples: &[Iq], events: &mut Vec<Event>) {

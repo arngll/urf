@@ -303,10 +303,7 @@ async fn main() -> Result<()> {
         let audio_in = backend
             .open_input(
                 &ch.device,
-                &StreamConfig {
-                    sample_rate: ch.sample_rate,
-                    channels: audio_channels,
-                },
+                &StreamConfig { sample_rate: ch.sample_rate, channels: audio_channels },
             )
             .map_err(|e| anyhow::anyhow!("channel '{}': {}", ch.id, e))?;
 
@@ -414,9 +411,8 @@ async fn main() -> Result<()> {
 
     for addr in &cfg.server.listen {
         let listen = listen_of(addr)?;
-        let bound = urf::listen::bind(&listen)
-            .await
-            .with_context(|| format!("binding {listen}"))?;
+        let bound =
+            urf::listen::bind(&listen).await.with_context(|| format!("binding {listen}"))?;
 
         tracing::info!("listening on {}", listen);
 

@@ -71,11 +71,7 @@ pub struct Ieee802154Decoder {
 impl Ieee802154Decoder {
     /// Create a new decoder waiting for preamble.
     pub fn new() -> Self {
-        Self {
-            state: State::Preamble,
-            pos: 0,
-            total_len: 0,
-        }
+        Self { state: State::Preamble, pos: 0, total_len: 0 }
     }
 
     /// Feed one byte into the decoder.
@@ -122,10 +118,7 @@ impl Ieee802154Decoder {
                 let needed = usize::from(byte);
                 if buf.len() < needed {
                     self.reset();
-                    return Err(Ieee802154Error::BufferTooSmall {
-                        needed,
-                        available: buf.len(),
-                    });
+                    return Err(Ieee802154Error::BufferTooSmall { needed, available: buf.len() });
                 }
                 self.total_len = byte;
                 self.pos = 0;
@@ -200,10 +193,7 @@ impl Ieee802154Encoder {
 
         let total = ENCODE_OVERHEAD + payload.len();
         if buf.len() < total {
-            return Err(Ieee802154Error::BufferTooSmall {
-                needed: total,
-                available: buf.len(),
-            });
+            return Err(Ieee802154Error::BufferTooSmall { needed: total, available: buf.len() });
         }
 
         // Preamble: 4 bytes of 0x00.
@@ -255,9 +245,7 @@ mod tests {
         let mut wire = [0u8; 64];
         let len = Ieee802154Encoder::encode(&payload, &mut wire).unwrap();
 
-        let frame = decode_frame(&wire[..len])
-            .unwrap()
-            .expect("no frame decoded");
+        let frame = decode_frame(&wire[..len]).unwrap().expect("no frame decoded");
         assert_eq!(frame.as_ref(), &payload);
     }
 
@@ -268,9 +256,7 @@ mod tests {
         let mut wire = [0u8; 256];
         let len = Ieee802154Encoder::encode(&payload, &mut wire).unwrap();
 
-        let frame = decode_frame(&wire[..len])
-            .unwrap()
-            .expect("no frame decoded");
+        let frame = decode_frame(&wire[..len]).unwrap().expect("no frame decoded");
         assert_eq!(frame.as_ref(), payload.as_slice());
     }
 
@@ -280,9 +266,7 @@ mod tests {
         let mut wire = [0u8; 64];
         let len = Ieee802154Encoder::encode(payload, &mut wire).unwrap();
 
-        let frame = decode_frame(&wire[..len])
-            .unwrap()
-            .expect("no frame decoded");
+        let frame = decode_frame(&wire[..len]).unwrap().expect("no frame decoded");
         assert_eq!(frame.as_ref(), payload.as_slice());
     }
 
@@ -292,9 +276,7 @@ mod tests {
         let mut wire = [0u8; 128];
         let len = Ieee802154Encoder::encode(&payload, &mut wire).unwrap();
 
-        let frame = decode_frame(&wire[..len])
-            .unwrap()
-            .expect("no frame decoded");
+        let frame = decode_frame(&wire[..len]).unwrap().expect("no frame decoded");
         assert_eq!(frame.as_ref(), &payload);
     }
 
@@ -304,9 +286,7 @@ mod tests {
         let mut wire = [0u8; 128];
         let len = Ieee802154Encoder::encode(&payload, &mut wire).unwrap();
 
-        let frame = decode_frame(&wire[..len])
-            .unwrap()
-            .expect("no frame decoded");
+        let frame = decode_frame(&wire[..len]).unwrap().expect("no frame decoded");
         assert_eq!(frame.as_ref(), &payload);
     }
 
@@ -506,16 +486,9 @@ mod tests {
 
         let mut decoder = Ieee802154Decoder::new();
         let mut tiny_buf = [0u8; 2]; // too small for 5 + 2 = 7 bytes
-        let result = wire[..len]
-            .iter()
-            .find_map(|&byte| decoder.push_byte(byte, &mut tiny_buf).transpose());
-        assert_eq!(
-            result,
-            Some(Err(Ieee802154Error::BufferTooSmall {
-                needed: 7,
-                available: 2
-            }))
-        );
+        let result =
+            wire[..len].iter().find_map(|&byte| decoder.push_byte(byte, &mut tiny_buf).transpose());
+        assert_eq!(result, Some(Err(Ieee802154Error::BufferTooSmall { needed: 7, available: 2 })));
     }
 
     #[test]

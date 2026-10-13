@@ -40,12 +40,7 @@ struct InterFrameTracker {
 
 impl InterFrameTracker {
     fn new(window: usize) -> Self {
-        Self {
-            buf: Vec::with_capacity(window),
-            pos: 0,
-            total: 0,
-            last: None,
-        }
+        Self { buf: Vec::with_capacity(window), pos: 0, total: 0, last: None }
     }
 
     fn record(&mut self, now: Instant) {
@@ -123,10 +118,7 @@ impl ChannelTelemetry {
         modulation: config::Modulation,
         rs_corrections: usize,
     ) {
-        let key = FrameKey {
-            framing,
-            modulation,
-        };
+        let key = FrameKey { framing, modulation };
         self.frame_counts.entry(key).or_default().decoded += 1;
         self.rs_corrections_total += rs_corrections as u64;
         self.timing.record(Instant::now());
@@ -134,10 +126,7 @@ impl ChannelTelemetry {
 
     /// Record a failed frame decode attempt.
     pub fn record_failure(&mut self, framing: config::Framing, modulation: config::Modulation) {
-        let key = FrameKey {
-            framing,
-            modulation,
-        };
+        let key = FrameKey { framing, modulation };
         self.frame_counts.entry(key).or_default().failed += 1;
     }
 

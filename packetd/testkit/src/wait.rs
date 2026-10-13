@@ -57,9 +57,7 @@ pub async fn until_async<T, E>(
     refused: impl Fn(E) -> String,
     attempt: impl AsyncFnMut() -> Result<T, E>,
 ) -> T {
-    tried_async(timeout, attempt)
-        .await
-        .unwrap_or_else(|e| panic!("{}", refused(e)))
+    tried_async(timeout, attempt).await.unwrap_or_else(|e| panic!("{}", refused(e)))
 }
 
 /// Ask `next` every 5ms until it gives something or `timeout` passes.
@@ -89,12 +87,7 @@ pub fn wait_for_port(what: &str, port: u16, timeout: Duration) {
 pub fn wait_for_socket(what: &str, path: &Path, timeout: Duration) {
     until(
         timeout,
-        |e| {
-            format!(
-                "{what} is not listening at {} after {timeout:?}: {e}",
-                path.display()
-            )
-        },
+        |e| format!("{what} is not listening at {} after {timeout:?}: {e}", path.display()),
         || std::os::unix::net::UnixStream::connect(path).map(drop),
     );
 }

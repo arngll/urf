@@ -30,31 +30,21 @@ impl Handle {
 
     /// Insert a link entry into the routing table.
     pub(crate) fn insert_link(&self, key: LinkKey, entry: LinkEntry) {
-        let mut table = self
-            .shared
-            .links
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table =
+            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.insert(key, entry);
     }
 
     /// Remove a link entry from the routing table.
     pub(crate) fn remove_link(&self, key: &LinkKey) {
-        let mut table = self
-            .shared
-            .links
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table =
+            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.remove(key);
     }
 
     /// Number of active links in the routing table.
     pub(crate) fn link_count(&self) -> usize {
-        let table = self
-            .shared
-            .links
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.len()
     }
 
@@ -72,14 +62,8 @@ fn the_shutdown_drain_joins_what_reports_down_and_leaves_what_does_not() {
     let id = |s: &str| station::Id::try_from(s).unwrap();
     let key = |n: u8| (id(&format!("N7LEM-{n}")), id("VK2DOT"));
     let mut threads = LinkThreads::default();
-    threads.0.insert(
-        key(1),
-        (port::Name::from("vhf0"), std::thread::spawn(|| {})),
-    );
-    threads.0.insert(
-        key(2),
-        (port::Name::from("vhf0"), std::thread::spawn(|| {})),
-    );
+    threads.0.insert(key(1), (port::Name::from("vhf0"), std::thread::spawn(|| {})));
+    threads.0.insert(key(2), (port::Name::from("vhf0"), std::thread::spawn(|| {})));
     let (tx, rx) = crossbeam_channel::unbounded();
     tx.send(Command::LinkDown { key: key(1) }).unwrap();
     drop(tx);
@@ -110,11 +94,7 @@ impl Links for Recorded {
     }
 
     fn on(&self, ports: &[port::Name]) -> Vec<LinkKey> {
-        self.started
-            .iter()
-            .filter(|(_, port)| ports.contains(port))
-            .map(|(key, _)| *key)
-            .collect()
+        self.started.iter().filter(|(_, port)| ports.contains(port)).map(|(key, _)| *key).collect()
     }
 }
 
@@ -290,10 +270,7 @@ fn inbound_born(
             control: crossbeam_channel::never(),
         },
         link_params: Box::new(test_link_params()),
-        origin: Origin::Inbound {
-            via: vec![],
-            admitted: Admitted::TextService,
-        },
+        origin: Origin::Inbound { via: vec![], admitted: Admitted::TextService },
         served,
     }
 }
@@ -317,9 +294,7 @@ fn queue_sabm(link_tx: &crossbeam_channel::Sender<protocol::ax25::Addressed>) {
         urf_protocol::ax25::UnnumberedKind::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
-    link_tx
-        .send(protocol::ax25::Addressed::parse(&sabm.encode()).unwrap())
-        .unwrap();
+    link_tx.send(protocol::ax25::Addressed::parse(&sabm.encode()).unwrap()).unwrap();
 }
 
 #[test]
@@ -373,9 +348,7 @@ fn management_new_link_spawns_thread() {
     handle.shutdown();
     drop(handle);
     drop(port_rxs);
-    mgmt_thread
-        .join()
-        .expect("management thread should exit cleanly");
+    mgmt_thread.join().expect("management thread should exit cleanly");
 }
 
 // -- typed methods on Handle --
@@ -389,9 +362,7 @@ fn handle_request_new_link_sends_command() {
     let (attachment, _session) = session::attach();
     handle.request_new_link(inbound_born(key, VHF, link_rx, Served::Session(attachment)));
 
-    let cmd = mgmt_rx
-        .try_recv()
-        .expect("expected NewLink on mgmt channel");
+    let cmd = mgmt_rx.try_recv().expect("expected NewLink on mgmt channel");
     assert!(
         matches!(
             cmd,
@@ -409,9 +380,7 @@ fn handle_link_down_sends_command() {
 
     handle.link_down(key);
 
-    let cmd = mgmt_rx
-        .try_recv()
-        .expect("expected LinkDown on mgmt channel");
+    let cmd = mgmt_rx.try_recv().expect("expected LinkDown on mgmt channel");
     assert!(
         matches!(cmd, Command::LinkDown { key: k } if k == key),
         "expected LinkDown with correct key, got {cmd:?}"
@@ -424,13 +393,8 @@ fn handle_shutdown_sends_command() {
 
     handle.shutdown();
 
-    let cmd = mgmt_rx
-        .try_recv()
-        .expect("expected Shutdown on mgmt channel");
-    assert!(
-        matches!(cmd, Command::Shutdown),
-        "expected Shutdown, got {cmd:?}"
-    );
+    let cmd = mgmt_rx.try_recv().expect("expected Shutdown on mgmt channel");
+    assert!(matches!(cmd, Command::Shutdown), "expected Shutdown, got {cmd:?}");
 }
 
 #[test]
@@ -458,16 +422,11 @@ fn management_link_down_removes_entry() {
     handle.link_down(key);
     handle.shutdown();
     drop(handle);
-    mgmt_thread
-        .join()
-        .expect("management thread should exit cleanly");
+    mgmt_thread.join().expect("management thread should exit cleanly");
 
     // The link entry should have been removed by the management loop.
     let table = links.read().unwrap();
-    assert!(
-        !table.contains_key(&key),
-        "link entry should be removed after LinkDown"
-    );
+    assert!(!table.contains_key(&key), "link entry should be removed after LinkDown");
     assert!(table.is_empty());
 }
 
@@ -507,11 +466,7 @@ fn dispatch_rejects_at_max_links() {
         urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm2.encode());
-    assert_eq!(
-        handle.link_count(),
-        1,
-        "second link should be rejected at max"
-    );
+    assert_eq!(handle.link_count(), 1, "second link should be rejected at max");
 }
 
 #[test]
@@ -530,11 +485,7 @@ fn dispatch_max_links_zero_rejects_all() {
         urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm.encode());
-    assert_eq!(
-        handle.link_count(),
-        0,
-        "max_links=0 should reject all connections"
-    );
+    assert_eq!(handle.link_count(), 0, "max_links=0 should reject all connections");
 }
 
 #[test]
@@ -549,11 +500,7 @@ fn link_teardown_frees_count_for_new_links() {
     assert_eq!(handle.link_count(), 1);
 
     handle.remove_link(&key);
-    assert_eq!(
-        handle.link_count(),
-        0,
-        "count should decrease after removal"
-    );
+    assert_eq!(handle.link_count(), 0, "count should decrease after removal");
 
     // New link at the same key should succeed.
     let (link_tx2, _link_rx2) = crossbeam_channel::unbounded();
@@ -575,9 +522,7 @@ fn shutdown_with_no_active_links_completes() {
 
     handle.shutdown();
     drop(handle);
-    mgmt_thread
-        .join()
-        .expect("management should exit cleanly with no links");
+    mgmt_thread.join().expect("management should exit cleanly with no links");
 }
 
 #[test]
@@ -608,9 +553,8 @@ fn shutdown_with_active_link_completes() {
     handle.request_new_link(inbound_born(key, VHF, link_rx, Served::Session(attachment)));
 
     // Wait for the link thread to respond with UA.
-    let _ua = vhf_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("expected UA from spawned link thread");
+    let _ua =
+        vhf_rx.recv_timeout(Duration::from_secs(5)).expect("expected UA from spawned link thread");
 
     // Now shut down WITHOUT manually removing the link entry or
     // dropping link_tx.  Before the fix, this would deadlock because
@@ -671,9 +615,7 @@ fn link_guard_sends_link_down_on_normal_exit() {
         // Normal exit — guard should still send LinkDown.
     });
 
-    let cmd = mgmt_rx
-        .try_recv()
-        .expect("expected LinkDown after normal exit");
+    let cmd = mgmt_rx.try_recv().expect("expected LinkDown after normal exit");
     assert!(
         matches!(cmd, Command::LinkDown { key: k } if k == key),
         "expected LinkDown with correct key, got {cmd:?}"
@@ -726,11 +668,7 @@ fn test_mac_digipeating_to(
 fn test_handle_with_digipeat(
     local: &str,
     aliases: &[&str],
-) -> (
-    Handle,
-    crossbeam_channel::Receiver<Command>,
-    crossbeam_channel::Receiver<Bytes>,
-) {
+) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<Bytes>) {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
@@ -744,11 +682,7 @@ fn test_handle_with_digipeat(
 fn test_handle_speaking_v20_to(
     local: &str,
     peer: &str,
-) -> (
-    Handle,
-    crossbeam_channel::Receiver<Command>,
-    crossbeam_channel::Receiver<Bytes>,
-) {
+) -> (Handle, crossbeam_channel::Receiver<Command>, crossbeam_channel::Receiver<Bytes>) {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut overrides = BTreeMap::new();
@@ -786,10 +720,7 @@ fn route_frame_ax25_for_us_creates_link() {
 
     // A link entry should exist.
     let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
-    assert!(
-        handle.lookup_link(&key).is_some(),
-        "link should be created for frame addressed to us"
-    );
+    assert!(handle.lookup_link(&key).is_some(), "link should be created for frame addressed to us");
 
     // A NewLink command should have been sent.
     let cmd = mgmt_rx.try_recv().expect("expected NewLink command");
@@ -810,14 +741,8 @@ fn route_frame_ax25_not_for_us_ignored() {
     let raw = frame.encode();
     handle.route_frame(VHF, &raw);
 
-    assert!(
-        handle.has_no_links(),
-        "no link for frame not addressed to us"
-    );
-    assert!(
-        port_rx.try_recv().is_err(),
-        "no transmit for non-digipeatable frame"
-    );
+    assert!(handle.has_no_links(), "no link for frame not addressed to us");
+    assert!(port_rx.try_recv().is_err(), "no transmit for non-digipeatable frame");
 }
 
 #[test]
@@ -854,14 +779,8 @@ fn a_port_that_repeats_to_another_sends_the_frame_out_that_one() {
     let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
     let uhf = port::Id::num(2);
     let mut ports = BTreeMap::new();
-    ports.insert(
-        VHF,
-        test_mac_digipeating_to("vhf", "NJ7P", &["RELAY"], Some(uhf), vhf_tx),
-    );
-    ports.insert(
-        uhf,
-        test_mac_digipeating_to("uhf", "NJ7P-2", &[], Some(VHF), uhf_tx),
-    );
+    ports.insert(VHF, test_mac_digipeating_to("vhf", "NJ7P", &["RELAY"], Some(uhf), vhf_tx));
+    ports.insert(uhf, test_mac_digipeating_to("uhf", "NJ7P-2", &[], Some(VHF), uhf_tx));
     let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
 
     let frame = Frame::command_u(
@@ -873,10 +792,7 @@ fn a_port_that_repeats_to_another_sends_the_frame_out_that_one() {
     .with_digipeaters(&[test_id("RELAY")]);
     handle.route_frame(VHF, &frame.encode());
 
-    assert!(
-        vhf_rx.try_recv().is_err(),
-        "not back out the radio that heard it"
-    );
+    assert!(vhf_rx.try_recv().is_err(), "not back out the radio that heard it");
     let out = uhf_rx.try_recv().expect("repeated on the other radio");
     let retx = Frame::parse(&out).unwrap();
     assert!(retx.path_complete(), "and marked repeated");
@@ -919,10 +835,7 @@ fn a_digipeated_v22_frame_goes_out_byte_for_byte_with_only_the_h_bit_set() {
 fn a_node_that_does_netrom_answers_a_sabm_to_its_own_callsign_with_no_listener() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
     let (tap, _router) = crossbeam_channel::bounded(1);
-    let handle = handle.with_taps(Taps {
-        netrom: Some(tap),
-        rose: None,
-    });
+    let handle = handle.with_taps(Taps { netrom: Some(tap), rose: None });
     let sabm = |dialled: &str| {
         Frame::command_u(
             test_id(dialled),
@@ -945,10 +858,7 @@ fn a_node_that_does_netrom_answers_a_sabm_to_its_own_callsign_with_no_listener()
     let raw = port_rx.try_recv().expect("a DM refusing the call");
     assert!(matches!(
         Frame::parse(&raw).unwrap().control(),
-        ControlField::U {
-            kind: UnnumberedKind::Dm,
-            ..
-        }
+        ControlField::U { kind: UnnumberedKind::Dm, .. }
     ));
 }
 
@@ -970,12 +880,7 @@ fn a_call_to_a_callsign_nobody_serves_is_refused() {
     let raw = port_rx.try_recv().expect("a DM refusing the call");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(
-            test_id("N7LEM"),
-            test_id("NJ7P"),
-            UnnumberedKind::Dm,
-            Final::Final
-        )
+        Frame::response_u(test_id("N7LEM"), test_id("NJ7P"), UnnumberedKind::Dm, Final::Final)
     );
     assert_eq!(handle.link_count(), 0, "a refused call builds no link");
     assert!(mgmt_rx.try_recv().is_err(), "and asks for no link thread");
@@ -1015,10 +920,7 @@ fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_off
     assert!(port_rx.try_recv().is_err(), "and nothing else");
     assert_eq!(handle.link_count(), 0, "a refused call builds no link");
     assert!(mgmt_rx.try_recv().is_err(), "and asks for no link thread");
-    assert!(
-        calls.try_take().is_none(),
-        "the listener is not offered a call that has been refused"
-    );
+    assert!(calls.try_take().is_none(), "the listener is not offered a call that has been refused");
 }
 
 #[test]
@@ -1043,21 +945,11 @@ fn a_disc_for_a_link_that_does_not_exist_gets_dm_and_builds_nothing() {
     handle.route_frame(VHF, &disc.encode());
 
     assert_eq!(handle.link_count(), 0);
-    assert!(
-        mgmt_rx.try_recv().is_err(),
-        "no link thread for a stray frame"
-    );
-    let raw = port_rx
-        .try_recv()
-        .expect("the DM the disconnected state answers with");
+    assert!(mgmt_rx.try_recv().is_err(), "no link thread for a stray frame");
+    let raw = port_rx.try_recv().expect("the DM the disconnected state answers with");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(
-            test_id("N7LEM"),
-            test_id("NJ7P"),
-            UnnumberedKind::Dm,
-            Final::Final
-        )
+        Frame::response_u(test_id("N7LEM"), test_id("NJ7P"), UnnumberedKind::Dm, Final::Final)
     );
     assert!(port_rx.try_recv().is_err(), "and nothing else");
 }
@@ -1073,17 +965,10 @@ fn a_disc_without_p_for_a_link_that_does_not_exist_gets_dm_without_f() {
     );
     handle.route_frame(VHF, &disc.encode());
 
-    let raw = port_rx
-        .try_recv()
-        .expect("the DM the disconnected state answers with");
+    let raw = port_rx.try_recv().expect("the DM the disconnected state answers with");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(
-            test_id("N7LEM"),
-            test_id("NJ7P"),
-            UnnumberedKind::Dm,
-            Final::NotFinal
-        )
+        Frame::response_u(test_id("N7LEM"), test_id("NJ7P"), UnnumberedKind::Dm, Final::NotFinal)
     );
     assert!(port_rx.try_recv().is_err(), "and nothing else");
 }
@@ -1103,12 +988,7 @@ fn a_call_nobody_serves_is_refused_with_f_copied_from_p() {
     let raw = port_rx.try_recv().expect("a DM refusing the call");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(
-            test_id("N7LEM"),
-            test_id("NJ7P"),
-            UnnumberedKind::Dm,
-            Final::NotFinal
-        )
+        Frame::response_u(test_id("N7LEM"), test_id("NJ7P"), UnnumberedKind::Dm, Final::NotFinal)
     );
     assert!(port_rx.try_recv().is_err(), "and nothing else");
     assert_eq!(handle.link_count(), 0, "a refused call builds no link");
@@ -1149,10 +1029,7 @@ fn a_ui_frame_belongs_to_no_link() {
     );
     handle.route_frame(VHF, &ui.encode());
     assert!(frame_rx.try_recv().is_err(), "a UI frame is not the link's");
-    assert!(
-        port_rx.try_recv().is_err(),
-        "and an unpolled one is not answered"
-    );
+    assert!(port_rx.try_recv().is_err(), "and an unpolled one is not answered");
 
     // A polled UI frame from a station with no link builds none
     // and gets the disconnected state's DM.
@@ -1168,12 +1045,7 @@ fn a_ui_frame_belongs_to_no_link() {
     let raw = port_rx.try_recv().expect("the DM answering the poll");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(
-            test_id("W1AW"),
-            test_id("NJ7P"),
-            UnnumberedKind::Dm,
-            Final::Final
-        )
+        Frame::response_u(test_id("W1AW"), test_id("NJ7P"), UnnumberedKind::Dm, Final::Final)
     );
 }
 
@@ -1193,23 +1065,16 @@ fn a_call_to_an_address_we_answer_at_is_served_here_and_never_transmitted() {
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
-    let local = handle
-        .identity(test_id("NJ7P"), Some(VHF))
-        .expect("NJ7P is the port's own address");
+    let local =
+        handle.identity(test_id("NJ7P"), Some(VHF)).expect("NJ7P is the port's own address");
 
-    let _session = handle
-        .call(test_id("NJ7P-1"), local, vec![])
-        .expect("a session for the call");
+    let _session = handle.call(test_id("NJ7P-1"), local, vec![]).expect("a session for the call");
 
-    assert!(
-        mgmt_rx.try_recv().is_err(),
-        "no link is built for it, so no SABM is ever sent"
-    );
+    assert!(mgmt_rx.try_recv().is_err(), "no link is built for it, so no SABM is ever sent");
     assert!(port_rx.try_recv().is_err(), "and nothing goes on the air");
 
-    let crate::listener::Incoming::Link { key, port, .. } = calls
-        .try_take()
-        .expect("offered to the listener that answers there")
+    let crate::listener::Incoming::Link { key, port, .. } =
+        calls.try_take().expect("offered to the listener that answers there")
     else {
         panic!("a call served over the loopback is a Link");
     };
@@ -1220,22 +1085,17 @@ fn a_call_to_an_address_we_answer_at_is_served_here_and_never_transmitted() {
 #[test]
 fn calling_out_builds_a_link_that_places_the_call() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let local = handle
-        .identity(test_id("NJ7P"), Some(VHF))
-        .expect("NJ7P is the port's own address");
+    let local =
+        handle.identity(test_id("NJ7P"), Some(VHF)).expect("NJ7P is the port's own address");
 
-    let session = handle
-        .call(test_id("W1AW"), local, vec![])
-        .expect("a session for the call");
+    let session = handle.call(test_id("W1AW"), local, vec![]).expect("a session for the call");
     assert_eq!(handle.link_count(), 1);
 
     match mgmt_rx.try_recv().expect("a NewLink for the outbound call") {
         Command::NewLink(Born { origin, key, .. }) => {
             assert_eq!(
                 origin,
-                Origin::Outbound {
-                    route: Route::through(vec![])
-                },
+                Origin::Outbound { route: Route::through(vec![]) },
                 "we are placing this call"
             );
             assert_eq!(key, (test_id("W1AW"), test_id("NJ7P")));
@@ -1270,10 +1130,7 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
     match mgmt_rx.try_recv().expect("a NewLink for the call") {
         Command::NewLink(Born { key, served, .. }) => {
             assert_eq!(key, (test_id("N7LEM"), test_id("RELAY")));
-            assert!(
-                matches!(served, Served::Nobody),
-                "the text session waits for text"
-            );
+            assert!(matches!(served, Served::Nobody), "the text session waits for text");
         }
         other => panic!("expected NewLink, got {other:?}"),
     }
@@ -1285,21 +1142,15 @@ fn calling_a_station_we_are_already_linked_to_rides_the_link_there_is() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let local = handle.identity(test_id("NJ7P"), None).unwrap();
 
-    let first = handle
-        .call(test_id("W1AW"), local, vec![])
-        .expect("the first call");
+    let first = handle.call(test_id("W1AW"), local, vec![]).expect("the first call");
     let Command::NewLink(Born { inbox, .. }) = mgmt_rx.try_recv().expect("one link thread") else {
         panic!("a NewLink");
     };
     let attach_rx = inbox.attach;
     // The second call builds no link: its session is handed to the
     // link there is, and so is the router's end.
-    let _second = handle
-        .call(test_id("W1AW"), local, vec![])
-        .expect("attached");
-    let _router = handle
-        .place(test_id("W1AW"), local, vec![], Served::Router)
-        .expect("attached");
+    let _second = handle.call(test_id("W1AW"), local, vec![]).expect("attached");
+    let _router = handle.place(test_id("W1AW"), local, vec![], Served::Router).expect("attached");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
     assert!(matches!(attach_rx.try_recv(), Ok(Served::Session(_))));
@@ -1314,18 +1165,8 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
     let two = port::Id::num(2);
     // Either port is an identity for the callsign when named; unnamed,
     // one of them is.
-    assert_eq!(
-        handle
-            .identity(test_id("NJ7P"), Some(one))
-            .map(|i| i.port()),
-        Some(one)
-    );
-    assert_eq!(
-        handle
-            .identity(test_id("NJ7P"), Some(two))
-            .map(|i| i.port()),
-        Some(two)
-    );
+    assert_eq!(handle.identity(test_id("NJ7P"), Some(one)).map(|i| i.port()), Some(one));
+    assert_eq!(handle.identity(test_id("NJ7P"), Some(two)).map(|i| i.port()), Some(two));
     assert!(handle.identity(test_id("NJ7P"), None).is_some());
     assert!(handle.identity(test_id("W1AW"), Some(one)).is_none());
 
@@ -1350,30 +1191,21 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
         }
         other => panic!("expected NewLink, got {other:?}"),
     }
-    assert!(
-        port_rxs[&one].try_recv().is_err(),
-        "port one has nothing to say"
-    );
+    assert!(port_rxs[&one].try_recv().is_err(), "port one has nothing to say");
 }
 
 #[test]
 fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_anyone_else() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
     let (netrom_tx, _netrom_rx) = crossbeam_channel::unbounded();
-    let handle = handle.with_taps(Taps {
-        netrom: Some(netrom_tx),
-        rose: None,
-    });
+    let handle = handle.with_taps(Taps { netrom: Some(netrom_tx), rose: None });
     let (_listener, _calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(test_id("NJ7P")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
-    handle.netrom_neighbors_are(BTreeSet::from([Via {
-        id: test_id("N7LEM"),
-        port: VHF,
-    }]));
+    handle.netrom_neighbors_are(BTreeSet::from([Via { id: test_id("N7LEM"), port: VHF }]));
     let admitted = |caller: &str| {
         let sabm = Frame::command_u(
             test_id("NJ7P"),
@@ -1383,10 +1215,7 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
         );
         handle.route_frame(VHF, &sabm.encode());
         match mgmt_rx.try_recv().expect("a NewLink") {
-            Command::NewLink(Born {
-                origin: Origin::Inbound { admitted, .. },
-                ..
-            }) => admitted,
+            Command::NewLink(Born { origin: Origin::Inbound { admitted, .. }, .. }) => admitted,
             other => panic!("expected an inbound NewLink, got {other:?}"),
         }
     };
@@ -1399,9 +1228,7 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
 fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P"]);
     assert_eq!(handle.operator(test_id("KZ2X"), port::Id::num(2)), None);
-    let from = handle
-        .operator(test_id("KZ2X"), VHF)
-        .expect("an operator on a port there is");
+    let from = handle.operator(test_id("KZ2X"), VHF).expect("an operator on a port there is");
 
     // An SABM to the operator before any call is nobody's here.
     let sabm = Frame::command_u(
@@ -1414,13 +1241,9 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     assert!(mgmt_rx.try_recv().is_err(), "no link is built for it");
     assert!(port_rxs[&VHF].try_recv().is_err(), "and it is not answered");
 
-    let _session = handle
-        .call(test_id("W1AW"), from, vec![])
-        .expect("room for the link");
+    let _session = handle.call(test_id("W1AW"), from, vec![]).expect("room for the link");
     let frames = match mgmt_rx.try_recv().expect("a NewLink for the call") {
-        Command::NewLink(Born {
-            key, port, inbox, ..
-        }) => {
+        Command::NewLink(Born { key, port, inbox, .. }) => {
             assert_eq!((key, port), ((test_id("W1AW"), test_id("KZ2X")), VHF));
             inbox.frames
         }
@@ -1445,20 +1268,12 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
 fn an_identity_is_an_address_on_the_port_that_answers_to_it() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
 
-    let own = handle
-        .identity(test_id("NJ7P"), None)
-        .expect("the port's callsign");
+    let own = handle.identity(test_id("NJ7P"), None).expect("the port's callsign");
     assert_eq!((own.id(), own.port()), (test_id("NJ7P"), VHF));
-    let alias = handle
-        .identity(test_id("RELAY"), Some(VHF))
-        .expect("an alias, on the port named");
+    let alias = handle.identity(test_id("RELAY"), Some(VHF)).expect("an alias, on the port named");
     assert_eq!((alias.id(), alias.port()), (test_id("RELAY"), VHF));
 
-    assert_eq!(
-        handle.identity(test_id("W1AW"), None),
-        None,
-        "an address of nobody's"
-    );
+    assert_eq!(handle.identity(test_id("W1AW"), None), None, "an address of nobody's");
     assert_eq!(
         handle.identity(test_id("NJ7P"), Some(port::Id::num(2))),
         None,
@@ -1499,13 +1314,9 @@ fn a_call_with_no_room_for_a_link_is_refused_as_such() {
     let handle = Handle::with_max_links(Arc::new(ports), test_id("NJ7P"), mgmt_tx, 1);
     let local = handle.identity(test_id("NJ7P"), None).unwrap();
 
-    let _first = handle
-        .call(test_id("W1AW"), local, vec![])
-        .expect("the one link there is room for");
-    assert!(matches!(
-        handle.call(test_id("K7ABC"), local, vec![]),
-        Err(CallRefused::AtCapacity)
-    ));
+    let _first =
+        handle.call(test_id("W1AW"), local, vec![]).expect("the one link there is room for");
+    assert!(matches!(handle.call(test_id("K7ABC"), local, vec![]), Err(CallRefused::AtCapacity)));
 }
 
 #[test]
@@ -1567,10 +1378,7 @@ fn route_frame_ax25_consecutive_hops_no_intermediate_transmit() {
     assert!(!retx.path_complete(), "OTHER should still be unrepeated");
 
     // Only ONE transmission (no intermediate retransmit between RELAY and WIDE).
-    assert!(
-        port_rx.try_recv().is_err(),
-        "should be exactly one retransmit, not two"
-    );
+    assert!(port_rx.try_recv().is_err(), "should be exactly one retransmit, not two");
 }
 
 #[test]
@@ -1593,9 +1401,7 @@ fn route_frame_ax25_existing_link_routes_frame() {
     handle.route_frame(VHF, &raw);
 
     // Frame should arrive on existing link's channel.
-    let received = link_rx
-        .try_recv()
-        .expect("frame should route to existing link");
+    let received = link_rx.try_recv().expect("frame should route to existing link");
     assert_eq!(*received.dst_id(), test_id("NJ7P"));
 }
 
@@ -1607,10 +1413,7 @@ fn route_frame_arngll_relay() {
     let arngll_info = protocol::arngll::FrameInfo::data(
         HamAddr::try_from_callsign("X1X").unwrap(),
         HamAddr::try_from_callsign("HUXLEY").unwrap(),
-        Some((
-            HamAddr::try_from_callsign("NJ7P").unwrap(),
-            protocol::arngll::Direction::Inbound,
-        )),
+        Some((HamAddr::try_from_callsign("NJ7P").unwrap(), protocol::arngll::Direction::Inbound)),
     );
     let raw = arngll_info.to_vec(b"test-payload");
     handle.route_frame(VHF, &raw);
@@ -1705,16 +1508,9 @@ fn a_frame_to_all_nodes_is_heard_and_not_acknowledged() {
     let datagram = heard.try_recv().expect("heard");
     assert_eq!(
         datagram.addressing,
-        crate::datagram::Addressing::Arngll {
-            src: them,
-            dst: HamAddr::BROADCAST,
-            relay: None,
-        }
+        crate::datagram::Addressing::Arngll { src: them, dst: HamAddr::BROADCAST, relay: None }
     );
-    assert!(
-        port_rx.try_recv().is_err(),
-        "all nodes are acknowledged by nobody"
-    );
+    assert!(port_rx.try_recv().is_err(), "all nodes are acknowledged by nobody");
 }
 
 #[test]
@@ -1751,10 +1547,7 @@ fn a_frame_to_us_through_a_relay_is_heard_with_the_relay_and_the_way_it_was_goin
     let (ack, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
     assert_eq!(ack.frame_type(), protocol::arngll::FrameType::Ack);
     assert_eq!(ack.src(), relay);
-    assert!(
-        port_rx.try_recv().is_err(),
-        "the relay's frame goes no further"
-    );
+    assert!(port_rx.try_recv().is_err(), "the relay's frame goes no further");
 }
 
 #[test]
@@ -1764,10 +1557,8 @@ fn a_beacon_request_is_answered_at_once_when_to_us_and_after_a_backoff_when_to_a
     let us = HamAddr::try_from_callsign("NJ7P").unwrap();
     let them = HamAddr::try_from_callsign("N7LEM").unwrap();
     let nonce = protocol::arngll::beacon::Nonce::new(&[1, 2, 3, 4]).unwrap();
-    let request = protocol::arngll::beacon::MacCommand::BeaconRequest {
-        nonce: Some(nonce.clone()),
-    }
-    .encode();
+    let request =
+        protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: Some(nonce.clone()) }.encode();
 
     // To us: due now, echoing the nonce.
     let raw = protocol::arngll::FrameInfo::data(us, them, None)
@@ -1779,27 +1570,16 @@ fn a_beacon_request_is_answered_at_once_when_to_us_and_after_a_backoff_when_to_a
     let (frame, payload) = mac.beacons().due(now, us).expect("the answer");
     assert_eq!(frame.frame_type(), protocol::arngll::FrameType::Beacon);
     assert_eq!(frame.src(), us);
-    assert_eq!(
-        protocol::arngll::beacon::Beacon::parse(&payload)
-            .unwrap()
-            .nonce,
-        Some(nonce)
-    );
+    assert_eq!(protocol::arngll::beacon::Beacon::parse(&payload).unwrap().nonce, Some(nonce));
 
     // To all nodes: due after a back-off within the bound.
     let raw = protocol::arngll::FrameInfo::data(HamAddr::BROADCAST, them, None)
         .as_type(protocol::arngll::FrameType::MacCommand)
         .to_vec(&request);
     handle.route_frame(VHF, &raw);
-    let until = mac
-        .beacons()
-        .until_due(Instant::now())
-        .expect("an answer due");
+    let until = mac.beacons().until_due(Instant::now()).expect("an answer due");
     assert!(until <= crate::beacon::MAX_BACKOFF);
-    assert!(
-        port_rx.try_recv().is_err(),
-        "the port thread sends it, not the switch"
-    );
+    assert!(port_rx.try_recv().is_err(), "the port thread sends it, not the switch");
 }
 
 #[test]
@@ -1807,9 +1587,8 @@ fn an_ack_heard_reaches_the_sender_awaiting_it() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let us = HamAddr::try_from_callsign("NJ7P").unwrap();
     let them = HamAddr::try_from_callsign("N7LEM").unwrap();
-    let sent = protocol::arngll::FrameInfo::data(them, us, None)
-        .with_ack_requested(true)
-        .to_vec(b"hello");
+    let sent =
+        protocol::arngll::FrameInfo::data(them, us, None).with_ack_requested(true).to_vec(b"hello");
     let (info, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
     let asked = protocol::arngll::relay::Ack::asked_by(&info, &sent).unwrap();
     let mut awaited = handle.acks().expect(VHF, asked);
@@ -1862,20 +1641,9 @@ fn test_two_port_handle(
     let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
     let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    ports.insert(
-        VHF,
-        test_mac_with_digipeat("vhf", vhf_local, vhf_aliases, vhf_tx),
-    );
-    ports.insert(
-        UHF,
-        test_mac_with_digipeat("uhf", uhf_local, uhf_aliases, uhf_tx),
-    );
-    (
-        Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx),
-        mgmt_rx,
-        vhf_rx,
-        uhf_rx,
-    )
+    ports.insert(VHF, test_mac_with_digipeat("vhf", vhf_local, vhf_aliases, vhf_tx));
+    ports.insert(UHF, test_mac_with_digipeat("uhf", uhf_local, uhf_aliases, uhf_tx));
+    (Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx), mgmt_rx, vhf_rx, uhf_rx)
 }
 
 /// For every combination of dst and 1-hop path, verify
@@ -1978,14 +1746,8 @@ fn routing_cross_port_retransmit() {
     handle.route_frame(VHF, &frame.encode());
 
     // Retransmit should go out on UHF (VK3XX's port), not VHF.
-    assert!(
-        vhf_rx.try_recv().is_err(),
-        "should not retransmit on input port (VHF)"
-    );
-    assert!(
-        uhf_rx.try_recv().is_ok(),
-        "should retransmit on VK3XX's port (UHF)"
-    );
+    assert!(vhf_rx.try_recv().is_err(), "should not retransmit on input port (VHF)");
+    assert!(uhf_rx.try_recv().is_ok(), "should retransmit on VK3XX's port (UHF)");
 }
 
 #[test]
@@ -2006,10 +1768,7 @@ fn a_frame_repeated_through_hops_on_two_ports_leaves_by_the_last_hops_port() {
     expected[20] |= 0x80;
     expected[27] |= 0x80;
     assert_eq!(uhf_rx.try_recv().map(|b| b.to_vec()), Ok(expected));
-    assert_eq!(
-        vhf_rx.try_recv(),
-        Err(crossbeam_channel::TryRecvError::Empty)
-    );
+    assert_eq!(vhf_rx.try_recv(), Err(crossbeam_channel::TryRecvError::Empty));
 }
 
 #[test]
@@ -2042,11 +1801,8 @@ fn a_port_repeats_only_the_frames_its_digipeat_setting_allows() {
 
         let mut expected = raw.to_vec();
         expected[20] |= 0x80;
-        let want = if repeated {
-            Ok(expected)
-        } else {
-            Err(crossbeam_channel::TryRecvError::Empty)
-        };
+        let want =
+            if repeated { Ok(expected) } else { Err(crossbeam_channel::TryRecvError::Empty) };
         assert_eq!(
             port_rx.try_recv().map(|b| b.to_vec()),
             want,
@@ -2080,12 +1836,9 @@ fn rose_switch(
         .with_hamaddrs(vec![HamAddr::try_from_callsign("NJ7P").unwrap()])
         .with_digipeating(setting);
     let (users_tx, users_rx) = crossbeam_channel::bounded(4);
-    let handle = Handle::new(
-        Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])),
-        test_id("NJ7P"),
-        mgmt_tx,
-    )
-    .with_rose_users(Some(users_tx));
+    let handle =
+        Handle::new(Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])), test_id("NJ7P"), mgmt_tx)
+            .with_rose_users(Some(users_tx));
     (handle, mgmt_rx, port_rx, users_rx)
 }
 
@@ -2135,17 +1888,12 @@ fn a_sabm_through_our_hop_to_an_address_is_answered_as_its_destination() {
     assert_eq!(born.key, USER_KEY());
     assert_eq!(
         born.origin,
-        Origin::Access {
-            route: Route::along(test_ids(&["617385", "3020", "NJ7P"]), vec![]),
-        }
+        Origin::Access { route: Route::along(test_ids(&["617385", "3020", "NJ7P"]), vec![]) }
     );
     assert!(matches!(born.served, Served::Session(_)));
     let user = users_rx.try_recv().expect("the user's link goes to ROSE");
     assert_eq!((user.port, user.key), (VHF, USER_KEY()));
-    assert_eq!(
-        user.access.address(rose_address("3100555001")),
-        rose_address("3020617385")
-    );
+    assert_eq!(user.access.address(rose_address("3100555001")), rose_address("3020617385"));
     assert_eq!((user.access.digis, user.digis), (vec![], vec![]));
 }
 
@@ -2159,10 +1907,7 @@ fn a_users_link_is_answered_whatever_the_ports_digipeat_setting() {
     assert!(port_rx.try_recv().is_err(), "nothing sent but by the link");
     assert_eq!(born(&mgmt_rx).key, USER_KEY());
     let user = users_rx.try_recv().expect("the user's link goes to ROSE");
-    assert_eq!(
-        user.access.address(rose_address("3100555001")),
-        rose_address("3100201478")
-    );
+    assert_eq!(user.access.address(rose_address("3100555001")), rose_address("3100201478"));
 }
 
 /// The digipeaters on the user's side come back reversed and still
@@ -2209,17 +1954,10 @@ fn fields_that_are_no_address_are_refused_along_the_users_path() {
     let (handle, mgmt_rx, port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
     handle.route_frame(VHF, &user_sabm(&["NJ7P", "12"]).encode());
 
-    let mut dm = Frame::response_u(
-        test_id("W1AW"),
-        test_id("VE7APU"),
-        UnnumberedKind::Dm,
-        Final::Final,
-    );
+    let mut dm =
+        Frame::response_u(test_id("W1AW"), test_id("VE7APU"), UnnumberedKind::Dm, Final::Final);
     dm.along(&[(test_id("12"), true), (test_id("NJ7P"), true)]);
-    assert_eq!(
-        Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap(),
-        dm
-    );
+    assert_eq!(Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap(), dm);
     assert!(mgmt_rx.try_recv().is_err(), "no link");
     assert!(users_rx.try_recv().is_err(), "nothing for ROSE");
 }
@@ -2260,10 +1998,7 @@ fn the_users_later_frames_reach_its_link() {
     )
     .with_digipeaters(&test_ids(&["NJ7P", "201478"]));
     handle.route_frame(VHF, &disc.encode());
-    assert_eq!(
-        born.inbox.frames.try_recv().map(|frame| frame.encode()),
-        Ok(disc.encode())
-    );
+    assert_eq!(born.inbox.frames.try_recv().map(|frame| frame.encode()), Ok(disc.encode()));
 }
 
 /// digipeat.tla's rules for a ROSE switch, over every path of three
@@ -2282,11 +2017,7 @@ fn routing_properties_of_user_access() {
         handle.route_frame(VHF, &user_sabm(&path).encode());
         let run = path.iter().take_while(|name| ours(name)).count();
         let taken = (0..run).any(|j| path.get(j + 1).is_some_and(|next| digits(next)));
-        assert_eq!(
-            users_rx.try_recv().is_ok(),
-            taken,
-            "{path:?}: taken as a user's link"
-        );
+        assert_eq!(users_rx.try_recv().is_ok(), taken, "{path:?}: taken as a user's link");
         for sent in vhf_rx.try_iter().chain(uhf_rx.try_iter()) {
             check_no_repeated_hop_before_digits(&path, &sent);
         }
@@ -2297,11 +2028,7 @@ fn routing_properties_of_user_access() {
 fn three_hop_paths<'a>(names: &[&'a str]) -> Vec<[&'a str; 3]> {
     names
         .iter()
-        .flat_map(|&a| {
-            names
-                .iter()
-                .flat_map(move |&b| names.iter().map(move |&c| [a, b, c]))
-        })
+        .flat_map(|&a| names.iter().flat_map(move |&b| names.iter().map(move |&c| [a, b, c])))
         .collect()
 }
 
@@ -2335,13 +2062,8 @@ fn n_n_hops(via: &str) -> Vec<(station::Id, bool)> {
 }
 
 fn aprs_ui(via: &str, info: &[u8]) -> Bytes {
-    let mut frame = Frame::ui(
-        test_id("APRS"),
-        test_id("N7LEM"),
-        &[],
-        urf_protocol::ax25::Pid::NoLayer3,
-        info,
-    );
+    let mut frame =
+        Frame::ui(test_id("APRS"), test_id("N7LEM"), &[], urf_protocol::ax25::Pid::NoLayer3, info);
     frame.along(&n_n_hops(via));
     frame.encode()
 }
@@ -2381,11 +2103,7 @@ fn aprs_digipeater(
         ]);
     let uhf_mac = port::Mac::for_tests("uhf", test_id("VK3XX-2"), uhf_tx);
     let ports = BTreeMap::from([(VHF, Arc::new(vhf_mac)), (UHF, Arc::new(uhf_mac))]);
-    AprsDigipeater {
-        handle: Handle::new(Arc::new(ports), test_id("VK3XX"), mgmt_tx),
-        vhf,
-        uhf,
-    }
+    AprsDigipeater { handle: Handle::new(Arc::new(ports), test_id("VK3XX"), mgmt_tx), vhf, uhf }
 }
 
 #[test]
@@ -2393,8 +2111,7 @@ fn a_ui_frame_through_a_trace_alias_is_repeated_with_the_ports_callsign_before_i
     let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
     let now = Instant::now();
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), now);
+    digi.handle.route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), now);
 
     assert_eq!(
         digi.vhf.try_recv().map(|b| b.to_vec()),
@@ -2402,12 +2119,8 @@ fn a_ui_frame_through_a_trace_alias_is_repeated_with_the_ports_callsign_before_i
     );
     assert_eq!(sent_via(&digi.uhf), None);
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!other"), now);
-    assert_eq!(
-        sent_via(&digi.vhf).as_deref(),
-        Some("W1AW*,VK3XX-1*,WIDE2*")
-    );
+    digi.handle.route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!other"), now);
+    assert_eq!(sent_via(&digi.vhf).as_deref(), Some("W1AW*,VK3XX-1*,WIDE2*"));
 }
 
 #[test]
@@ -2415,10 +2128,8 @@ fn a_ui_frame_through_a_flood_alias_is_repeated_counted_down() {
     let digi = aprs_digipeater(crate::config::Digipeat::On, &[], None);
     let now = Instant::now();
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("TEMP2-2", b"!position"), now);
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("TEMP2-1", b"!other"), now);
+    digi.handle.route_frame_at(VHF, &aprs_ui("TEMP2-2", b"!position"), now);
+    digi.handle.route_frame_at(VHF, &aprs_ui("TEMP2-1", b"!other"), now);
 
     assert_eq!(sent_via(&digi.vhf).as_deref(), Some("TEMP2-1"));
     assert_eq!(sent_via(&digi.vhf).as_deref(), Some("TEMP2*"));
@@ -2444,11 +2155,7 @@ fn only_a_ui_frame_on_a_port_repeating_ui_frames_passes_an_n_n_alias() {
     ] {
         let digi = aprs_digipeater(setting, &[], None);
         digi.handle.route_frame_at(VHF, raw, Instant::now());
-        assert_eq!(
-            sent_via(&digi.vhf).as_deref(),
-            want,
-            "{kind} on a port set to {setting}"
-        );
+        assert_eq!(sent_via(&digi.vhf).as_deref(), want, "{kind} on a port set to {setting}");
     }
 }
 
@@ -2456,11 +2163,7 @@ fn only_a_ui_frame_on_a_port_repeating_ui_frames_passes_an_n_n_alias() {
 fn an_exact_alias_is_repeated_before_an_n_n_alias_is_tried() {
     let digi = aprs_digipeater(crate::config::Digipeat::On, &["WIDE1-1"], None);
 
-    digi.handle.route_frame_at(
-        VHF,
-        &aprs_ui("WIDE1-1,WIDE2-2", b"!position"),
-        Instant::now(),
-    );
+    digi.handle.route_frame_at(VHF, &aprs_ui("WIDE1-1,WIDE2-2", b"!position"), Instant::now());
 
     assert_eq!(sent_via(&digi.vhf).as_deref(), Some("WIDE1-1*,WIDE2-2"));
 }
@@ -2474,11 +2177,7 @@ fn a_hop_of_ours_after_an_n_n_hop_is_left_unrepeated_unless_the_port_preempts() 
         (Some(Preempt::Drop), "VK3XX-1*"),
     ] {
         let digi = aprs_digipeater_preempting(preempt);
-        digi.handle.route_frame_at(
-            VHF,
-            &aprs_ui("WIDE1-1,VK3XX-1", b"!position"),
-            Instant::now(),
-        );
+        digi.handle.route_frame_at(VHF, &aprs_ui("WIDE1-1,VK3XX-1", b"!position"), Instant::now());
         assert_eq!(sent_via(&digi.vhf).as_deref(), Some(want), "{preempt:?}");
     }
 }
@@ -2488,16 +2187,8 @@ fn a_preempting_port_passes_an_n_n_hop_with_none_of_ours_after_it() {
     use protocol::ax25::preempt::Preempt;
     for preempt in [Preempt::Mark, Preempt::Drop] {
         let digi = aprs_digipeater_preempting(Some(preempt));
-        digi.handle.route_frame_at(
-            VHF,
-            &aprs_ui("WIDE1-1,WIDE2-2", b"!position"),
-            Instant::now(),
-        );
-        assert_eq!(
-            sent_via(&digi.vhf).as_deref(),
-            Some("VK3XX-1*,WIDE1*,WIDE2-2"),
-            "{preempt:?}"
-        );
+        digi.handle.route_frame_at(VHF, &aprs_ui("WIDE1-1,WIDE2-2", b"!position"), Instant::now());
+        assert_eq!(sent_via(&digi.vhf).as_deref(), Some("VK3XX-1*,WIDE1*,WIDE2-2"), "{preempt:?}");
     }
 }
 
@@ -2511,19 +2202,14 @@ fn aprs_digipeater_preempting(preempt: Option<protocol::ax25::preempt::Preempt>)
         .with_preempt(preempt);
     let uhf_mac = port::Mac::for_tests("uhf", test_id("VK3XX-2"), uhf_tx);
     let ports = BTreeMap::from([(VHF, Arc::new(vhf_mac)), (UHF, Arc::new(uhf_mac))]);
-    AprsDigipeater {
-        handle: Handle::new(Arc::new(ports), test_id("VK3XX"), mgmt_tx),
-        vhf,
-        uhf,
-    }
+    AprsDigipeater { handle: Handle::new(Arc::new(ports), test_id("VK3XX"), mgmt_tx), vhf, uhf }
 }
 
 #[test]
 fn a_frame_passed_by_an_n_n_alias_leaves_by_the_ports_digipeat_to() {
     let digi = aprs_digipeater(crate::config::Digipeat::On, &[], Some(UHF));
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), Instant::now());
+    digi.handle.route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), Instant::now());
 
     assert_eq!(sent_via(&digi.vhf), None);
     assert_eq!(sent_via(&digi.uhf).as_deref(), Some("VK3XX-1*,WIDE2-1"));
@@ -2535,28 +2221,19 @@ fn a_copy_of_a_frame_passed_by_an_n_n_alias_is_not_repeated_for_thirty_seconds()
     let heard = Instant::now();
     let at = |secs| heard + Duration::from_secs(secs);
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), at(0));
+    digi.handle.route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), at(0));
     assert_eq!(sent_via(&digi.vhf).as_deref(), Some("VK3XX-1*,WIDE2-1"));
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!position"), at(20));
+    digi.handle.route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!position"), at(20));
     assert_eq!(sent_via(&digi.vhf), None, "a copy from W1AW");
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!moved"), at(20));
-    assert_eq!(
-        sent_via(&digi.vhf).as_deref(),
-        Some("W1AW*,VK3XX-1*,WIDE2*"),
-        "another frame"
-    );
+    digi.handle.route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!moved"), at(20));
+    assert_eq!(sent_via(&digi.vhf).as_deref(), Some("W1AW*,VK3XX-1*,WIDE2*"), "another frame");
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("TEMP2-2", b"!position"), at(29));
+    digi.handle.route_frame_at(VHF, &aprs_ui("TEMP2-2", b"!position"), at(29));
     assert_eq!(sent_via(&digi.vhf), None, "a copy by another alias");
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), at(30));
+    digi.handle.route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), at(30));
     assert_eq!(
         sent_via(&digi.vhf).as_deref(),
         Some("VK3XX-1*,WIDE2-1"),
@@ -2569,10 +2246,8 @@ fn a_frame_repeated_by_an_exact_alias_is_not_held_back_as_a_copy() {
     let digi = aprs_digipeater(crate::config::Digipeat::On, &["RELAY"], None);
     let now = Instant::now();
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), now);
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("RELAY", b"!position"), now);
+    digi.handle.route_frame_at(VHF, &aprs_ui("WIDE2-2", b"!position"), now);
+    digi.handle.route_frame_at(VHF, &aprs_ui("RELAY", b"!position"), now);
 
     assert_eq!(sent_via(&digi.vhf).as_deref(), Some("VK3XX-1*,WIDE2-1"));
     assert_eq!(sent_via(&digi.vhf).as_deref(), Some("RELAY*"));
@@ -2586,8 +2261,7 @@ fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
         ports: crate::listener::Ports::Every,
     });
 
-    digi.handle
-        .route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!position"), Instant::now());
+    digi.handle.route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!position"), Instant::now());
 
     let datagram = heard.try_recv().expect("heard");
     assert_eq!(
@@ -2599,10 +2273,7 @@ fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
             pid: urf_protocol::ax25::Pid::NoLayer3,
         }
     );
-    assert_eq!(
-        sent_via(&digi.vhf).as_deref(),
-        Some("W1AW*,VK3XX-1*,WIDE2*")
-    );
+    assert_eq!(sent_via(&digi.vhf).as_deref(), Some("W1AW*,VK3XX-1*,WIDE2*"));
 }
 
 fn exact_hop_port(hop: &str) -> Option<port::Id> {
@@ -2630,11 +2301,7 @@ fn n_n_counted(hop: &str, room: bool) -> Option<Vec<String>> {
         0 => format!("{alias}{n}*"),
         left => format!("{alias}{n}-{left}"),
     };
-    Some(if trace && room {
-        vec!["VK3XX-1*".to_string(), counted]
-    } else {
-        vec![counted]
-    })
+    Some(if trace && room { vec!["VK3XX-1*".to_string(), counted] } else { vec![counted] })
 }
 
 struct Routed {
@@ -2659,10 +2326,7 @@ fn routed_by_digipeat_tla(
     if !repeats {
         return None;
     }
-    let run = path[at..]
-        .iter()
-        .take_while(|hop| exact_hop_port(hop).is_some())
-        .count();
+    let run = path[at..].iter().take_while(|hop| exact_hop_port(hop).is_some()).count();
     let (port, replaced, by_n_n) = if run > 0 {
         let marked = path[at..at + run].iter().map(|hop| format!("{hop}*"));
         let port = exact_hop_port(&path[at + run - 1])?;
@@ -2679,11 +2343,7 @@ fn routed_by_digipeat_tla(
         .chain(path[at + run.max(1)..].iter().cloned())
         .collect::<Vec<_>>()
         .join(",");
-    Some(Routed {
-        port: digipeat_to.unwrap_or(port),
-        via,
-        by_n_n,
-    })
+    Some(Routed { port: digipeat_to.unwrap_or(port), via, by_n_n })
 }
 
 fn every_path_of_n_n_hops() -> Vec<Vec<String>> {
@@ -2691,14 +2351,12 @@ fn every_path_of_n_n_hops() -> Vec<Vec<String>> {
         "RELAY", "VK3XX-2", "W1AW", "WIDE1-1", "WIDE2-2", "WIDE2-1", "WIDE2", "WIDE1-2", "WIDE3-3",
         "TEMP2-2", "TEMP2-1",
     ];
-    let hops: Vec<String> = names
+    let hops: Vec<String> =
+        names.iter().flat_map(|name| [name.to_string(), format!("{name}*")]).collect();
+    let short = hops
         .iter()
-        .flat_map(|name| [name.to_string(), format!("{name}*")])
-        .collect();
-    let short = hops.iter().map(|a| vec![a.clone()]).chain(
-        hops.iter()
-            .flat_map(|a| hops.iter().map(move |b| vec![a.clone(), b.clone()])),
-    );
+        .map(|a| vec![a.clone()])
+        .chain(hops.iter().flat_map(|a| hops.iter().map(move |b| vec![a.clone(), b.clone()])));
     short
         .flat_map(|path| {
             let full = std::iter::repeat_n("W1AW*".to_string(), 8 - path.len())
@@ -2756,11 +2414,8 @@ fn check_n_n_paths(
             let raw = n_n_frame(&path.join(","), ui, format!("!{heard}").as_bytes());
             let want = routed_by_digipeat_tla(path, ui, setting, digipeat_to);
             let first: Vec<_> = want.iter().map(|r| (r.port, r.via.clone())).collect();
-            let again: Vec<_> = want
-                .iter()
-                .filter(|r| !r.by_n_n)
-                .map(|r| (r.port, r.via.clone()))
-                .collect();
+            let again: Vec<_> =
+                want.iter().filter(|r| !r.by_n_n).map(|r| (r.port, r.via.clone())).collect();
             let case = format!("{path:?} ui={ui} {setting} to={digipeat_to:?}");
             digi.handle.route_frame_at(VHF, &raw, now);
             assert_eq!(sent_by(&digi), first, "{case}");

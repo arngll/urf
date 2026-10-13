@@ -68,10 +68,7 @@ impl TelemetryState {
     }
 
     fn record_frame(&mut self, framing: u8, modulation: u8, rs: u64, timestamp_ns: i64) {
-        let key = FrameKey {
-            framing,
-            modulation,
-        };
+        let key = FrameKey { framing, modulation };
         self.frame_counts.entry(key).or_default().decoded += 1;
         self.rs_corrections_total += rs;
 
@@ -106,12 +103,7 @@ struct LocalAccumulator {
 
 impl LocalAccumulator {
     fn new() -> Self {
-        Self {
-            signal_rms: 0.0,
-            noise_rms: 0.0,
-            occupancy: 0.0,
-            frames: Vec::with_capacity(16),
-        }
+        Self { signal_rms: 0.0, noise_rms: 0.0, occupancy: 0.0, frames: Vec::with_capacity(16) }
     }
 
     fn update_signal(&mut self, rms: f64, noise: f64, occ: f64) {

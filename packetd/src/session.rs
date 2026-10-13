@@ -60,11 +60,7 @@ pub(crate) const DOWN_CAPACITY: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Request {
     /// Put this on the wire.
-    Data {
-        pid: Pid,
-        data: Bytes,
-        paclen: Option<NonZeroU16>,
-    },
+    Data { pid: Pid, data: Bytes, paclen: Option<NonZeroU16> },
     /// Take the link down.
     Disconnect,
 }
@@ -189,18 +185,8 @@ pub(crate) fn attach() -> (Attachment, Session) {
     let reset = reserved(&up_tx);
     let closed = reserved(&up_tx);
     (
-        Attachment {
-            up: up_tx,
-            reset,
-            closed,
-            down: down_rx,
-            outstanding: outstanding_tx,
-        },
-        Session {
-            up: up_rx,
-            down: down_tx,
-            outstanding: outstanding_rx,
-        },
+        Attachment { up: up_tx, reset, closed, down: down_rx, outstanding: outstanding_tx },
+        Session { up: up_rx, down: down_tx, outstanding: outstanding_rx },
     )
 }
 
@@ -286,14 +272,8 @@ impl Session {
     /// Split into the halves that read and write.
     pub(crate) fn split(self) -> (Reader, Writer) {
         (
-            Reader {
-                up: self.up,
-                outstanding: self.outstanding,
-            },
-            Writer {
-                down: self.down,
-                paclen: None,
-            },
+            Reader { up: self.up, outstanding: self.outstanding },
+            Writer { down: self.down, paclen: None },
         )
     }
 }
@@ -331,13 +311,7 @@ impl Writer {
     /// accepting data the radio cannot send.  Call it off the async
     /// runtime.
     pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
-        self.down
-            .send(Request::Data {
-                pid,
-                data,
-                paclen: self.paclen,
-            })
-            .map_err(|_| Gone)
+        self.down.send(Request::Data { pid, data, paclen: self.paclen }).map_err(|_| Gone)
     }
 
     pub(crate) fn cut_to(self, paclen: Option<NonZeroU16>) -> Self {
@@ -349,11 +323,7 @@ impl Writer {
     /// must never wait on a link: a router with other links to serve.
     pub(crate) fn try_send(&self, pid: Pid, data: Bytes) -> Result<(), NotTaken> {
         use crossbeam_channel::TrySendError;
-        match self.down.try_send(Request::Data {
-            pid,
-            data,
-            paclen: self.paclen,
-        }) {
+        match self.down.try_send(Request::Data { pid, data, paclen: self.paclen }) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(Request::Data { data, .. })) => Err(NotTaken::Full(data)),
             Err(TrySendError::Full(Request::Disconnect)) => unreachable!("data was offered"),

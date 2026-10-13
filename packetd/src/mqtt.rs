@@ -137,11 +137,7 @@ fn publish_frame(
     node: station::Id,
     frame: &monitor::Frame,
 ) {
-    let direction = if frame.transmitted {
-        Direction::Sent
-    } else {
-        Direction::Rcvd
-    };
+    let direction = if frame.transmitted { Direction::Sent } else { Direction::Rcvd };
     let Some(port) = switch.port_name(frame.port) else {
         tracing::debug!(port = %frame.port, "a frame on a port that is gone is not published");
         return;
@@ -150,11 +146,7 @@ fn publish_frame(
         let json = serde_json::to_vec(&trace).unwrap_or_default();
         publish(client, &trace_topic(node, direction, &port), json);
     }
-    publish(
-        client,
-        &kiss_topic(node, direction, &port),
-        frame.raw.to_vec(),
-    );
+    publish(client, &kiss_topic(node, direction, &port), frame.raw.to_vec());
 }
 
 /// The trace of an AX.25 frame, or none for what does not read as one.
@@ -165,13 +157,7 @@ fn trace_of(raw: &Bytes, port: String, direction: Direction, at_unix_ms: i64) ->
     let digis = addressed
         .path()
         .hops()
-        .map(|(id, repeated)| {
-            if repeated {
-                format!("{id}*")
-            } else {
-                id.to_string()
-            }
-        })
+        .map(|(id, repeated)| if repeated { format!("{id}*") } else { id.to_string() })
         .collect();
     let src = addressed.src_id().to_string();
     let dst = addressed.dst_id().to_string();
@@ -200,11 +186,9 @@ fn control_text(frame: &Frame) -> String {
             }
             text
         }
-        ControlField::S {
-            kind,
-            nr,
-            poll_final,
-        } => format!("{} r{}{}", kind, nr.value(), poll_or_final(poll_final)),
+        ControlField::S { kind, nr, poll_final } => {
+            format!("{} r{}{}", kind, nr.value(), poll_or_final(poll_final))
+        }
         ControlField::U { kind, poll_final } => {
             format!("{kind}{}", poll_or_final(poll_final))
         }

@@ -39,11 +39,7 @@ struct Station {
 
 /// A station speaking AX.25 2.0, at its defaults.
 fn v20() -> Station {
-    Station {
-        version: Version::V20,
-        params: NegotiatedParams::v2_0_defaults(),
-        answers_xid: true,
-    }
+    Station { version: Version::V20, params: NegotiatedParams::v2_0_defaults(), answers_xid: true }
 }
 
 /// A station speaking AX.25 2.2, offering modulo 128.
@@ -58,37 +54,25 @@ fn v22() -> Station {
 /// A station speaking AX.25 2.2 under `auto`, the default: it
 /// negotiates, and a DM to its XID draws a tentative SABME.
 fn auto() -> Station {
-    Station {
-        version: Version::Auto,
-        ..v22()
-    }
+    Station { version: Version::Auto, ..v22() }
 }
 
 /// A 2.2 station with no XID in it, which answers one with DM and
 /// takes a SABME, as Linux `net/ax25` and JNOS2 with no link up do.
 fn linux() -> Station {
-    Station {
-        answers_xid: false,
-        ..v22()
-    }
+    Station { answers_xid: false, ..v22() }
 }
 
 /// A station told by its operator that the far end takes SABME: it
 /// opens with one, asking nothing first.
 fn v20_plus() -> Station {
-    Station {
-        version: Version::V20Plus,
-        ..v22()
-    }
+    Station { version: Version::V20Plus, ..v22() }
 }
 
 /// A 2.0 station with no XID in it, which answers one with DM as
 /// Linux `net/ax25` does.
 fn no_xid() -> Station {
-    Station {
-        answers_xid: false,
-        ..v20()
-    }
+    Station { answers_xid: false, ..v20() }
 }
 
 /// One end: its link, the timers it has running, what its session
@@ -163,19 +147,9 @@ impl End {
         if let Event::FrameReceived(frame) = &event
             && !self.answers_xid
             && frame.command_response() == CommandResponse::Command
-            && matches!(
-                frame.control(),
-                ControlField::U {
-                    kind: UnnumberedKind::Xid,
-                    ..
-                }
-            )
+            && matches!(frame.control(), ControlField::U { kind: UnnumberedKind::Xid, .. })
         {
-            let final_bit = if frame.is_poll() {
-                Final::Final
-            } else {
-                Final::NotFinal
-            };
+            let final_bit = if frame.is_poll() { Final::Final } else { Final::NotFinal };
             self.record(&label, ns);
             return vec![Frame::response_u(
                 self.ctx.remote_id,
@@ -323,16 +297,11 @@ impl Pair {
     }
 
     fn end(&mut self, at_caller: bool) -> &mut End {
-        if at_caller {
-            &mut self.caller
-        } else {
-            &mut self.called
-        }
+        if at_caller { &mut self.caller } else { &mut self.called }
     }
 
     fn send(&mut self, from_caller: bool, frames: Vec<Frame>) {
-        self.air
-            .extend(frames.into_iter().map(|frame| (!from_caller, frame)));
+        self.air.extend(frames.into_iter().map(|frame| (!from_caller, frame)));
     }
 
     fn reset(&self) -> bool {
@@ -340,9 +309,7 @@ impl Pair {
     }
 
     fn write(&mut self) {
-        self.caller
-            .held
-            .push_back(Bytes::copy_from_slice(&self.next.to_be_bytes()));
+        self.caller.held.push_back(Bytes::copy_from_slice(&self.next.to_be_bytes()));
         self.written.push(self.next);
         self.next += 1;
     }
@@ -356,11 +323,7 @@ impl Pair {
         let Some(i) = self.air.iter().position(|(to_caller, _)| *to_caller == to) else {
             return false;
         };
-        let frame = if keep {
-            self.air[i].1.clone()
-        } else {
-            self.air.remove(i).1
-        };
+        let frame = if keep { self.air[i].1.clone() } else { self.air.remove(i).1 };
         let frames = self.end(to).handle(Event::FrameReceived(frame));
         self.send(to, frames);
         true
@@ -454,9 +417,8 @@ impl Pair {
     fn run_out(&mut self) {
         for _ in 0..64 {
             self.settle();
-            let Some(at_caller) = [true, false]
-                .into_iter()
-                .find(|&at_caller| self.end(at_caller).running[T1])
+            let Some(at_caller) =
+                [true, false].into_iter().find(|&at_caller| self.end(at_caller).running[T1])
             else {
                 break;
             };
@@ -489,10 +451,8 @@ fn run(
     }
     pair.run_out();
     if let Some((dir, run)) = slot {
-        pair.caller
-            .write_trace(&dir, &format!("{run:04}-caller.jsonl"));
-        pair.called
-            .write_trace(&dir, &format!("{run:04}-called.jsonl"));
+        pair.caller.write_trace(&dir, &format!("{run:04}-caller.jsonl"));
+        pair.called.write_trace(&dir, &format!("{run:04}-called.jsonl"));
     }
     if !pair.reset() {
         prop_assert_eq!(pair.called.delivered, pair.written);
@@ -597,10 +557,6 @@ fn a_clean_channel_opens_the_link_each_pairing_should() {
             (modulus, modulus),
             "{pairing:?}"
         );
-        assert_eq!(
-            called.delivered,
-            (0..10).collect::<Vec<u32>>(),
-            "{pairing:?}"
-        );
+        assert_eq!(called.delivered, (0..10).collect::<Vec<u32>>(), "{pairing:?}");
     }
 }

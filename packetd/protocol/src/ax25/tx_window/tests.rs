@@ -62,13 +62,7 @@ fn make_rr(nr: u8) -> Frame {
 
 /// An RR answering a poll: F set.
 fn make_rr_final(nr: u8) -> Frame {
-    Frame::response_s(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
-        SupervisoryKind::Rr,
-        seq(nr),
-        Final::Final,
-    )
+    Frame::response_s(test_id("NJ7P"), test_id("N7LEM"), SupervisoryKind::Rr, seq(nr), Final::Final)
 }
 
 fn make_rej(nr: u8) -> Frame {
@@ -111,14 +105,7 @@ fn make_iframe(ns: u8, nr: u8) -> Frame {
 fn send_advances_vs() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
     assert_eq!(tw.vs(), seq(0));
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"a"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
     assert_eq!(tw.vs(), seq(1));
     assert_eq!(tw.va(), seq(0));
     assert_eq!(tw.outstanding(), 1);
@@ -127,30 +114,10 @@ fn send_advances_vs() {
 #[test]
 fn send_full_window_rejected() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(2).unwrap(), Modulus::Mod8);
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"a"),
-    )
-    .unwrap();
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"b"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"b")).unwrap();
     assert!(tw.is_full());
-    let err = tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"c"),
-    );
+    let err = tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"c"));
     assert!(err.is_err());
     assert_eq!(tw.outstanding(), 2);
 }
@@ -158,22 +125,8 @@ fn send_full_window_rejected() {
 #[test]
 fn acknowledge_advances_va() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"a"),
-    )
-    .unwrap();
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"b"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"b")).unwrap();
     tw.acknowledge_up_to(seq(1));
     assert_eq!(tw.va(), seq(1));
     assert_eq!(tw.outstanding(), 1);
@@ -182,22 +135,8 @@ fn acknowledge_advances_va() {
 #[test]
 fn acknowledge_all_clears_window() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"a"),
-    )
-    .unwrap();
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"b"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"b")).unwrap();
     tw.acknowledge_up_to(seq(2));
     assert_eq!(tw.outstanding(), 0);
     assert!(!tw.is_full());
@@ -206,33 +145,12 @@ fn acknowledge_all_clears_window() {
 #[test]
 fn send_after_ack_reuses_slots() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(2).unwrap(), Modulus::Mod8);
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"a"),
-    )
-    .unwrap();
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"b"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"b")).unwrap();
     assert!(tw.is_full());
     tw.acknowledge_up_to(seq(1));
     // Slot freed — can send again.
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"c"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"c")).unwrap();
     assert_eq!(tw.outstanding(), 2);
     assert_eq!(tw.vs(), seq(3));
     assert_eq!(tw.va(), seq(1));
@@ -241,30 +159,9 @@ fn send_after_ack_reuses_slots() {
 #[test]
 fn retransmit_from_re_queues_to_outbox() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"a"),
-    )
-    .unwrap();
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"b"),
-    )
-    .unwrap();
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"c"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"b")).unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"c")).unwrap();
     // Drain initial I-frames.
     tw.take_frames();
 
@@ -285,32 +182,15 @@ fn a_frame_sent_again_keeps_the_pid_it_was_sent_with() {
     // neighbor's circuit traffic would arrive at the far end's
     // text service instead of its router.
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NetRom,
-        Bytes::from_static(b"circuit"),
-    )
-    .unwrap();
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"text"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NetRom, Bytes::from_static(b"circuit")).unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"text")).unwrap();
     tw.take_frames();
 
     // REJ from N(R) 0: both go again, each as it was sent.
     tw.retransmit_from(local(), remote(), seq(0), seq(0));
     let frames = tw.take_frames();
     assert_eq!(
-        frames
-            .iter()
-            .map(|f| (f.pid(), f.info().clone()))
-            .collect::<std::vec::Vec<_>>(),
+        frames.iter().map(|f| (f.pid(), f.info().clone())).collect::<std::vec::Vec<_>>(),
         std::vec![
             (Some(Pid::NetRom), Bytes::from_static(b"circuit")),
             (Some(Pid::NoLayer3), Bytes::from_static(b"text")),
@@ -328,22 +208,8 @@ fn a_frame_sent_again_keeps_the_pid_it_was_sent_with() {
 #[test]
 fn retransmit_one_re_queues_single_frame() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"a"),
-    )
-    .unwrap();
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"b"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"b")).unwrap();
     tw.take_frames();
 
     tw.retransmit_one(local(), remote(), seq(0), seq(1));
@@ -356,25 +222,11 @@ fn wrapping_send_and_ack() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
     // Fill to seq 7, ack to 6.
     for _ in 0..4 {
-        tw.send(
-            local(),
-            remote(),
-            seq(0),
-            Pid::NoLayer3,
-            Bytes::from_static(b"x"),
-        )
-        .unwrap();
+        tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
     }
     tw.acknowledge_up_to(seq(4));
     for _ in 0..4 {
-        tw.send(
-            local(),
-            remote(),
-            seq(0),
-            Pid::NoLayer3,
-            Bytes::from_static(b"y"),
-        )
-        .unwrap();
+        tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"y")).unwrap();
     }
     tw.acknowledge_up_to(seq(0)); // wrapped!
     assert_eq!(tw.va(), seq(0));
@@ -442,14 +294,7 @@ fn send_iframe_suppresses_queued_rr() {
     // If an RR is already queued with lower N(R), it should be suppressed.
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
     tw.push(make_rr(1));
-    tw.send(
-        local(),
-        remote(),
-        seq(2),
-        Pid::NoLayer3,
-        Bytes::from_static(b"data"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(2), Pid::NoLayer3, Bytes::from_static(b"data")).unwrap();
     // The RR(1) should be suppressed by the I-frame's N(R)=2.
     assert_eq!(tw.rr_count(), 0);
 }
@@ -459,14 +304,7 @@ fn retransmit_suppresses_subsumed_rr() {
     // REJ retransmit re-queues I-frames.  If the I-frame's piggybacked
     // N(R) subsumes a queued RR's N(R), the RR is suppressed.
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"a"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
     tw.take_frames();
 
     // RR with N(R)=0 — retransmit with vr=2 produces I-frame with N(R)=2,
@@ -514,20 +352,11 @@ fn an_iframe_leaves_a_poll_answer_queued() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
     tw.push(make_rr_final(1));
     tw.push(make_iframe(0, 1));
-    assert_eq!(
-        tw.take_frames(),
-        std::vec![make_rr_final(1), make_iframe(0, 1)]
-    );
+    assert_eq!(tw.take_frames(), std::vec![make_rr_final(1), make_iframe(0, 1)]);
 }
 
 fn make_enquiry(nr: u8) -> Frame {
-    Frame::command_s(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
-        SupervisoryKind::Rr,
-        seq(nr),
-        Poll::Poll,
-    )
+    Frame::command_s(test_id("NJ7P"), test_id("N7LEM"), SupervisoryKind::Rr, seq(nr), Poll::Poll)
 }
 
 #[test]
@@ -566,14 +395,7 @@ fn a_new_window_is_untouched() {
 #[test]
 fn a_window_that_has_sent_is_not_untouched() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
-    tw.send(
-        local(),
-        remote(),
-        seq(0),
-        Pid::NoLayer3,
-        Bytes::from_static(b"a"),
-    )
-    .unwrap();
+    tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
     assert_eq!(tw.take_frames().len(), 1);
     assert!(!tw.untouched(), "one frame outstanding");
     tw.acknowledge_up_to(seq(1));
@@ -595,14 +417,7 @@ fn a_guarded_window_counts_what_was_acknowledged() {
     let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
     tw.guard_lifetime(LIFETIME);
     for _ in 0..4 {
-        tw.send(
-            local(),
-            remote(),
-            seq(0),
-            Pid::NoLayer3,
-            Bytes::from_static(b"a"),
-        )
-        .unwrap();
+        tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
     }
     tw.acknowledge_up_to(seq(1));
     assert_eq!(tw.outstanding(), 3);
@@ -658,13 +473,7 @@ fn tx_event_strategy() -> impl Strategy<Value = TxEvent> {
 fn apply_tx_event(tw: &mut TransmitWindow, event: &TxEvent) {
     match event {
         TxEvent::Send => {
-            let _ = tw.send(
-                local(),
-                remote(),
-                seq(0),
-                Pid::NoLayer3,
-                Bytes::from_static(b"x"),
-            );
+            let _ = tw.send(local(), remote(), seq(0), Pid::NoLayer3, Bytes::from_static(b"x"));
         }
         TxEvent::Ack(nr) => {
             if let Some(nr_seq) = Seq::new(*nr, Modulus::Mod8)

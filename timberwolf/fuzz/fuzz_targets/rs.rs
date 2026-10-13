@@ -20,10 +20,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let (codec, fill) = if selector & 1 == 0 {
         let tag = &TAGS[usize::from(selector / 2) % TAGS.len()];
-        (
-            RsCodec::fx25(tag.check_bytes),
-            tag.k_radio..255 - tag.check_bytes,
-        )
+        (RsCodec::fx25(tag.check_bytes), tag.k_radio..255 - tag.check_bytes)
     } else {
         let roots = IL2P_ROOTS[usize::from(selector / 2) % IL2P_ROOTS.len()];
         let sent = roots + 1 + usize::from(*length) % (255 - roots);

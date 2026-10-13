@@ -70,11 +70,7 @@ pub enum DiscriminatorType {
 /// Internal discriminator that dispatches to the selected implementation.
 enum DiscriminatorImpl {
     Correlator(Correlator),
-    Envelope {
-        mark_filter: BiquadBandpass,
-        space_filter: BiquadBandpass,
-        disc: Discriminator,
-    },
+    Envelope { mark_filter: BiquadBandpass, space_filter: BiquadBandpass, disc: Discriminator },
 }
 
 impl DiscriminatorImpl {
@@ -83,11 +79,7 @@ impl DiscriminatorImpl {
     fn process(&mut self, sample: f32) -> f32 {
         match self {
             Self::Correlator(c) => c.process(sample),
-            Self::Envelope {
-                mark_filter,
-                space_filter,
-                disc,
-            } => {
+            Self::Envelope { mark_filter, space_filter, disc } => {
                 let mark = mark_filter.process(sample);
                 let space = space_filter.process(sample);
                 disc.decide(mark, space)
@@ -205,17 +197,10 @@ impl Afsk1200DemodBuilder {
 
         let clock = ClockRecovery::new(self.sample_rate, BAUD_RATE, self.phase_correction);
 
-        let pre_emphasis = if self.pre_emphasis {
-            Some(PreEmphasis::new(self.sample_rate))
-        } else {
-            None
-        };
+        let pre_emphasis =
+            if self.pre_emphasis { Some(PreEmphasis::new(self.sample_rate)) } else { None };
 
-        let dc_blocker = if self.dc_block {
-            Some(DcBlocker::new(0.998))
-        } else {
-            None
-        };
+        let dc_blocker = if self.dc_block { Some(DcBlocker::new(0.998)) } else { None };
         let agc = if self.agc {
             // Attack=100 samples (~2ms), release=2000 samples (~42ms) at 48kHz.
             Some(Agc::new(0.5, 100.0, 2000.0))
@@ -223,13 +208,7 @@ impl Afsk1200DemodBuilder {
             None
         };
 
-        Afsk1200Demod {
-            dc_blocker,
-            agc,
-            pre_emphasis,
-            disc,
-            clock,
-        }
+        Afsk1200Demod { dc_blocker, agc, pre_emphasis, disc, clock }
     }
 }
 
@@ -257,10 +236,7 @@ impl Afsk1200Demod {
     /// Returns raw mark/space symbols (`true` = mark, `false` = space).
     /// The caller is responsible for NRZI decoding if needed.
     pub fn process(&mut self, samples: &[f32]) -> Vec<bool> {
-        self.process_soft(samples)
-            .into_iter()
-            .map(|(sym, _)| sym)
-            .collect()
+        self.process_soft(samples).into_iter().map(|(sym, _)| sym).collect()
     }
 
     /// Process samples and return soft-decision symbols.
@@ -335,9 +311,7 @@ mod tests {
 
         // The payload (30 consecutive 1s) should appear in the recovered stream.
         let target = vec![true; 20]; // Look for at least 20 consecutive 1s.
-        let found = recovered
-            .windows(target.len())
-            .any(|w| w == target.as_slice());
+        let found = recovered.windows(target.len()).any(|w| w == target.as_slice());
 
         assert!(
             found,
@@ -368,10 +342,7 @@ mod tests {
         let transitions: usize = stable.windows(2).filter(|w| w[0] != w[1]).count();
         let ratio = transitions as f32 / (stable.len() - 1) as f32;
 
-        assert!(
-            ratio > 0.85,
-            "Expected mostly alternating pattern, got transition ratio {ratio}"
-        );
+        assert!(ratio > 0.85, "Expected mostly alternating pattern, got transition ratio {ratio}");
     }
 
     #[test]
@@ -413,9 +384,7 @@ mod tests {
     #[test]
     fn builder_with_pre_emphasis() {
         let mut tx = Afsk1200Tx::new(SAMPLE_RATE);
-        let mut demod = Afsk1200DemodBuilder::new(SAMPLE_RATE)
-            .pre_emphasis(true)
-            .build();
+        let mut demod = Afsk1200DemodBuilder::new(SAMPLE_RATE).pre_emphasis(true).build();
 
         // Pre-emphasis on clean synthetic signal should still decode.
         let mut bits = Vec::new();
@@ -432,18 +401,13 @@ mod tests {
         let recovered = nrzi_decode(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
-        assert!(
-            found,
-            "Payload not found with pre-emphasis enabled.\nRecovered: {recovered:?}"
-        );
+        assert!(found, "Payload not found with pre-emphasis enabled.\nRecovered: {recovered:?}");
     }
 
     #[test]
     fn builder_custom_correction() {
         let mut tx = Afsk1200Tx::new(SAMPLE_RATE);
-        let mut demod = Afsk1200DemodBuilder::new(SAMPLE_RATE)
-            .phase_correction(0.5)
-            .build();
+        let mut demod = Afsk1200DemodBuilder::new(SAMPLE_RATE).phase_correction(0.5).build();
 
         let mut bits = Vec::new();
         for i in 0..60 {
@@ -459,9 +423,6 @@ mod tests {
         let recovered = nrzi_decode(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
-        assert!(
-            found,
-            "Payload not found with custom correction.\nRecovered: {recovered:?}"
-        );
+        assert!(found, "Payload not found with custom correction.\nRecovered: {recovered:?}");
     }
 }

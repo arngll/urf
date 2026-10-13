@@ -54,14 +54,8 @@ fn a_port_that_does_not_beacon_still_answers_a_request_echoing_its_nonce() {
     let nonce = Nonce::new(&[1, 2, 3, 4]).unwrap();
     beacons.asked(start, Duration::from_millis(40), Some(nonce.clone()));
     assert_eq!(beacons.until_due(start), Some(Duration::from_millis(40)));
-    assert!(
-        beacons
-            .due(start + Duration::from_millis(39), addr("VK3XX"))
-            .is_none()
-    );
-    let bytes = beacons
-        .due(start + Duration::from_millis(40), addr("VK3XX"))
-        .expect("the answer");
+    assert!(beacons.due(start + Duration::from_millis(39), addr("VK3XX")).is_none());
+    let bytes = beacons.due(start + Duration::from_millis(40), addr("VK3XX")).expect("the answer");
     let (_, beacon) = beacon_of(&bytes);
     assert_eq!(beacon.nonce, Some(nonce));
     assert_eq!(beacons.until_due(start + Duration::from_secs(1)), None);
@@ -72,11 +66,7 @@ fn a_request_asked_sooner_wins_and_the_backoff_is_within_bounds_and_spread() {
     let start = Instant::now();
     let beacons = Beacons::new(&policy(None), start);
     beacons.asked(start, Duration::from_millis(90), None);
-    beacons.asked(
-        start,
-        Duration::from_millis(10),
-        Some(Nonce::new(&[9]).unwrap()),
-    );
+    beacons.asked(start, Duration::from_millis(10), Some(Nonce::new(&[9]).unwrap()));
     assert_eq!(beacons.until_due(start), Some(Duration::from_millis(10)));
     beacons.asked(start, Duration::from_millis(50), None);
     assert_eq!(beacons.until_due(start), Some(Duration::from_millis(10)));
@@ -84,12 +74,6 @@ fn a_request_asked_sooner_wins_and_the_backoff_is_within_bounds_and_spread() {
     for request in [0u16, 1, 0xBEEF, 0xFFFF] {
         assert!(backoff(request, addr("VK3XX")) <= MAX_BACKOFF);
     }
-    assert_ne!(
-        backoff(0xBEEF, addr("VK3XX")),
-        backoff(0xBEEF, addr("N7LEM"))
-    );
-    assert_eq!(
-        backoff(0xBEEF, addr("VK3XX")),
-        backoff(0xBEEF, addr("VK3XX"))
-    );
+    assert_ne!(backoff(0xBEEF, addr("VK3XX")), backoff(0xBEEF, addr("N7LEM")));
+    assert_eq!(backoff(0xBEEF, addr("VK3XX")), backoff(0xBEEF, addr("VK3XX")));
 }

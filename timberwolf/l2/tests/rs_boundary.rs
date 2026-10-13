@@ -54,9 +54,7 @@ impl Code {
 
     fn transmitted(self, positions: Range<usize>) -> Vec<usize> {
         let fill = self.fill();
-        positions
-            .filter(|position| !fill.contains(position))
-            .collect()
+        positions.filter(|position| !fill.contains(position)).collect()
     }
 
     fn window(self, start: usize) -> Vec<usize> {
@@ -89,12 +87,7 @@ impl Code {
 }
 
 fn codes() -> impl Strategy<Value = Code> {
-    let il2p_header = Code {
-        nroots: 2,
-        fcr: 0,
-        data: 13,
-        fill: Fill::Leading,
-    };
+    let il2p_header = Code { nroots: 2, fcr: 0, data: 13, fill: Fill::Leading };
     let fx25 = TAGS
         .iter()
         .map(|tag| Code {
@@ -106,12 +99,7 @@ fn codes() -> impl Strategy<Value = Code> {
         .collect::<Vec<_>>();
     prop_oneof![
         Just(il2p_header),
-        (1..=239usize).prop_map(|data| Code {
-            nroots: 16,
-            fcr: 0,
-            data,
-            fill: Fill::Leading,
-        }),
+        (1..=239usize).prop_map(|data| Code { nroots: 16, fcr: 0, data, fill: Fill::Leading }),
         prop::sample::select(fx25),
     ]
 }
@@ -130,11 +118,7 @@ fn corrupted(errors: impl Fn(Code) -> usize) -> impl Strategy<Value = Trial> {
                 for (position, magnitude) in positions.into_iter().zip(magnitudes) {
                     received[position] ^= magnitude;
                 }
-                Trial {
-                    code,
-                    sent,
-                    received,
-                }
+                Trial { code, sent, received }
             })
     })
 }
@@ -164,14 +148,7 @@ fn beside_neighbor() -> impl Strategy<Value = (Trial, [u8; 255])> {
                     for position in flipped {
                         received[position] = neighbor[position];
                     }
-                    (
-                        Trial {
-                            code,
-                            sent,
-                            received,
-                        },
-                        neighbor,
-                    )
+                    (Trial { code, sent, received }, neighbor)
                 })
         })
 }

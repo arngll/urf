@@ -93,11 +93,7 @@ pub(crate) fn noise(samples: &[Iq], snr_db: f64, complex: bool, seed: u64) -> Ve
         .iter()
         .map(|sample| {
             let re: f32 = StandardNormal.sample(&mut rng);
-            let im: f32 = if complex {
-                StandardNormal.sample(&mut rng)
-            } else {
-                0.0
-            };
+            let im: f32 = if complex { StandardNormal.sample(&mut rng) } else { 0.0 };
             sample + Iq::new(re, im) * sigma
         })
         .collect()

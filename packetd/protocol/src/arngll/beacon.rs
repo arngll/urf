@@ -198,11 +198,7 @@ impl Beacon {
             let value = token::take(usize::from(length)).parse_next(input)?;
             params.push(Param::of(number, value));
         }
-        Ok(Self {
-            protocol,
-            params,
-            nonce,
-        })
+        Ok(Self { protocol, params, nonce })
     }
 
     /// The payload bytes of this beacon.
@@ -238,19 +234,13 @@ impl Param {
             (CAPS, [flags]) => Self::Caps(Caps::from_bits_retain(*flags)),
             (NETWORK_NAME, text) if text.len() <= 16 => match std::str::from_utf8(text) {
                 Ok(name) => Self::NetworkName(name.to_owned()),
-                Err(_) => Self::Other {
-                    number,
-                    value: value.to_vec(),
-                },
+                Err(_) => Self::Other { number, value: value.to_vec() },
             },
             (TSA, bytes) if bytes.len() <= 2 => Self::Tsa(be_u16(bytes)),
             (PHY_MTU, bytes) if bytes.len() <= 2 && be_u16(bytes) >= 127 => {
                 Self::PhyMtu(be_u16(bytes))
             }
-            _ => Self::Other {
-                number,
-                value: value.to_vec(),
-            },
+            _ => Self::Other { number, value: value.to_vec() },
         }
     }
 

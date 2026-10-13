@@ -65,12 +65,7 @@ impl GpuViterbi {
             cache: None,
         });
 
-        Some(Self {
-            device,
-            queue,
-            pipeline,
-            bind_group_layout,
-        })
+        Some(Self { device, queue, pipeline, bind_group_layout })
     }
 
     /// Decode a batch of LLR pairs on the GPU.
@@ -83,12 +78,7 @@ impl GpuViterbi {
             return Vec::new();
         }
 
-        let params = Params {
-            num_steps,
-            _pad0: 0,
-            _pad1: 0,
-            _pad2: 0,
-        };
+        let params = Params { num_steps, _pad0: 0, _pad1: 0, _pad2: 0 };
 
         // Flatten LLR pairs into a contiguous f32 array.
         let llr_flat: Vec<f32> = channel_llrs.iter().flat_map(|&(a, b)| [a, b]).collect();
@@ -146,9 +136,7 @@ impl GpuViterbi {
         // Dispatch: single workgroup of 64 threads.
         let mut encoder = self
             .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("viterbi_enc"),
-            });
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("viterbi_enc") });
 
         // single workgroup = 64 threads
         crate::dispatch(&mut encoder, "viterbi_pass", &self.pipeline, &bind_group, 1);
@@ -162,9 +150,7 @@ impl GpuViterbi {
         slice.map_async(wgpu::MapMode::Read, move |result| {
             tx.send(result).unwrap();
         });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("GPU poll failed");
+        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU poll failed");
         rx.recv().unwrap().unwrap();
 
         let data = slice.get_mapped_range().expect("have data");
@@ -189,20 +175,13 @@ fn bgl_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayout
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
+        ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
         count: None,
     }
 }
 
 fn buf_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding,
-        resource: buffer.as_entire_binding(),
-    }
+    wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }
 }
 
 #[cfg(test)]
@@ -259,11 +238,7 @@ mod tests {
             decoded.len(),
             data.len()
         );
-        assert_eq!(
-            &decoded[..data.len()],
-            &data[..],
-            "GPU Viterbi decode should match input"
-        );
+        assert_eq!(&decoded[..data.len()], &data[..], "GPU Viterbi decode should match input");
     }
 
     fn coded_llrs(len: usize, rng: &mut fastrand::Rng) -> Vec<(f32, f32)> {
@@ -276,9 +251,7 @@ mod tests {
     }
 
     fn random_llrs(len: usize, rng: &mut fastrand::Rng) -> Vec<(f32, f32)> {
-        (0..len)
-            .map(|_| (rng.f32() * 4.0 - 2.0, rng.f32() * 4.0 - 2.0))
-            .collect()
+        (0..len).map(|_| (rng.f32() * 4.0 - 2.0, rng.f32() * 4.0 - 2.0)).collect()
     }
 
     /// The GPU decoder decodes every seeded block exactly as the CPU
@@ -296,11 +269,8 @@ mod tests {
         for seed in 1..=64 {
             let mut rng = fastrand::Rng::with_seed(seed);
             let len = rng.usize(1..=600);
-            let llrs = if seed % 2 == 0 {
-                coded_llrs(len, &mut rng)
-            } else {
-                random_llrs(len, &mut rng)
-            };
+            let llrs =
+                if seed % 2 == 0 { coded_llrs(len, &mut rng) } else { random_llrs(len, &mut rng) };
 
             assert_eq!(gpu.decode(&llrs), cpu.decode(&llrs), "seed {seed}");
         }

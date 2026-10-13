@@ -93,8 +93,7 @@ impl Viterbi {
         match self.pending.take() {
             Some(first) => {
                 let bit = self.stream.push(first, llr);
-                self.agreement
-                    .push(self.stream.gain(), first.abs() + llr.abs());
+                self.agreement.push(self.stream.gain(), first.abs() + llr.abs());
                 bit
             }
             None => {
@@ -134,26 +133,17 @@ pub struct Decided {
 
 impl Decided {
     fn agreed(value: bool) -> Self {
-        Self {
-            value,
-            agreeing: true,
-        }
+        Self { value, agreeing: true }
     }
 }
 
 fn hard_bits(symbols: &[SoftSymbol]) -> impl Iterator<Item = bool> + '_ {
-    symbols
-        .iter()
-        .flat_map(SoftSymbol::decisions)
-        .map(|bit| bit.value)
+    symbols.iter().flat_map(SoftSymbol::decisions).map(|bit| bit.value)
 }
 
 impl Decoder {
     pub fn decode(&mut self, symbols: &[SoftSymbol]) -> Vec<bool> {
-        self.decide(symbols)
-            .into_iter()
-            .map(|decided| decided.value)
-            .collect()
+        self.decide(symbols).into_iter().map(|decided| decided.value).collect()
     }
 
     pub fn decide(&mut self, symbols: &[SoftSymbol]) -> Vec<Decided> {
@@ -162,10 +152,9 @@ impl Decoder {
                 .iter()
                 .flat_map(|symbol| symbol.llr.into_iter().take(usize::from(symbol.num_bits)))
                 .filter_map(|llr| {
-                    decoder.push(llr).map(|value| Decided {
-                        value,
-                        agreeing: decoder.agreement.agrees(),
-                    })
+                    decoder
+                        .push(llr)
+                        .map(|value| Decided { value, agreeing: decoder.agreement.agrees() })
                 })
                 .collect(),
             Self::None => hard_bits(symbols).map(Decided::agreed).collect(),

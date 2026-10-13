@@ -41,10 +41,7 @@ pub(crate) struct Served {
 
 impl Served {
     pub(crate) fn new(attachment: Attachment) -> Self {
-        Self {
-            attachment,
-            pending: VecDeque::new(),
-        }
+        Self { attachment, pending: VecDeque::new() }
     }
 
     /// The attachment, for reading what the session asks of its
@@ -99,10 +96,7 @@ impl Served {
         }
         match self.attachment.room() {
             Ok(Some(slot)) => {
-                slot.send(Received::Data {
-                    pid: Pid::NoLayer3,
-                    data,
-                });
+                slot.send(Received::Data { pid: Pid::NoLayer3, data });
                 Handed::Sent
             }
             Ok(None) => {
@@ -121,10 +115,7 @@ impl Served {
         while let Some(data) = self.pending.pop_front() {
             match self.attachment.room() {
                 Ok(Some(slot)) => {
-                    slot.send(Received::Data {
-                        pid: Pid::NoLayer3,
-                        data,
-                    });
+                    slot.send(Received::Data { pid: Pid::NoLayer3, data });
                 }
                 Ok(None) => {
                     self.pending.push_front(data);
@@ -200,10 +191,7 @@ pub(crate) trait Serving<K: Copy> {
 
     /// The keys with something kept for their session.
     fn waiting(&self) -> Vec<K> {
-        self.served_all()
-            .filter(|(_, served)| served.waiting())
-            .map(|(key, _)| key)
-            .collect()
+        self.served_all().filter(|(_, served)| served.waiting()).map(|(key, _)| key).collect()
     }
 
     /// The requests of every served session `admitted` says to hear
@@ -323,9 +311,7 @@ pub(crate) fn pick<T, C, K: Copy>(
     let mut select = crossbeam_channel::Select::new();
     let tap_at = select.recv(tap);
     let commands_at = select.recv(commands);
-    let first = requests
-        .first()
-        .map_or(usize::MAX, |(_, rx)| select.recv(rx));
+    let first = requests.first().map_or(usize::MAX, |(_, rx)| select.recv(rx));
     for (_, rx) in requests.iter().skip(1) {
         select.recv(rx);
     }
@@ -337,9 +323,7 @@ pub(crate) fn pick<T, C, K: Copy>(
         return ready.recv(tap).map_or(Picked::TapGone, Picked::Tap);
     }
     if at == commands_at {
-        return ready
-            .recv(commands)
-            .map_or(Picked::CommandsGone, Picked::Command);
+        return ready.recv(commands).map_or(Picked::CommandsGone, Picked::Command);
     }
     let (key, rx) = &requests[at - first];
     Picked::Session(*key, ready.recv(rx).map_err(|_| session::Gone))

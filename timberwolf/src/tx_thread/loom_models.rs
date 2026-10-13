@@ -29,10 +29,7 @@ struct Radio {
 
 impl Radio {
     fn new() -> Self {
-        Self {
-            keyed: Arc::new(AtomicBool::new(false)),
-            keyings: Arc::new(AtomicUsize::new(0)),
-        }
+        Self { keyed: Arc::new(AtomicBool::new(false)), keyings: Arc::new(AtomicUsize::new(0)) }
     }
 }
 
@@ -96,10 +93,7 @@ fn transmitter(
         },
         dcd: Arc::clone(dcd),
         dcd_muted: Arc::clone(dcd_muted),
-        clock: Box::new(Clock {
-            start: Instant::now(),
-            elapsed: Duration::ZERO,
-        }),
+        clock: Box::new(Clock { start: Instant::now(), elapsed: Duration::ZERO }),
         draw: Box::new(|| 0),
         audio: Box::new(Speaker),
         ptt: Box::new(radio.clone()),
@@ -116,10 +110,7 @@ fn watch(radio: &Radio, dcd_muted: &Arc<AtomicBool>) -> loom::thread::JoinHandle
         let before = radio.keyed.load(Ordering::Acquire);
         let muted = dcd_muted.load(Ordering::Acquire);
         let after = radio.keyed.load(Ordering::Acquire);
-        assert!(
-            muted || !(before && after),
-            "the radio is keyed while carrier detect listens"
-        );
+        assert!(muted || !(before && after), "the radio is keyed while carrier detect listens");
     })
 }
 
@@ -132,18 +123,13 @@ fn report(radio: &Radio, ptt_active: &Arc<AtomicBool>) -> loom::thread::JoinHand
         let before = ptt_active.load(Ordering::Acquire);
         let keyed = radio.keyed.load(Ordering::Acquire);
         let after = ptt_active.load(Ordering::Acquire);
-        assert!(
-            keyed || !(before && after),
-            "PTT is reported on while the radio is unkeyed"
-        );
+        assert!(keyed || !(before && after), "PTT is reported on while the radio is unkeyed");
     })
 }
 
 /// The TX thread, keying `transmitter` for one short frame.
 fn play(mut transmitter: Transmitter) -> crate::tx::TxResult {
-    loom::thread::spawn(move || transmitter.play(&[0.0; 4], "loom"))
-        .join()
-        .expect("the TX thread")
+    loom::thread::spawn(move || transmitter.play(&[0.0; 4], "loom")).join().expect("the TX thread")
 }
 
 const FRAME: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0loom";
@@ -151,10 +137,7 @@ const FRAME: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\
 /// A frame for `modulation`, and where its answer arrives.
 fn request(
     modulation: Modulation,
-) -> (
-    TxRequest,
-    tokio::sync::oneshot::Receiver<crate::tx::TxResult>,
-) {
+) -> (TxRequest, tokio::sync::oneshot::Receiver<crate::tx::TxResult>) {
     let (reply, answer) = tokio::sync::oneshot::channel();
     let request = TxRequest {
         payload: bytes::Bytes::from_static(FRAME),
@@ -237,10 +220,7 @@ fn the_radio_keys_once_per_burst_and_is_always_released() {
         assert!(!radio.keyed.load(Ordering::Relaxed));
         assert!(!ptt_active.load(Ordering::Relaxed));
         assert!(!dcd_muted.load(Ordering::Relaxed));
-        assert!(matches!(
-            refused.blocking_recv(),
-            Ok(crate::tx::TxResult::Error(_))
-        ));
+        assert!(matches!(refused.blocking_recv(), Ok(crate::tx::TxResult::Error(_))));
         assert_eq!(accepted.blocking_recv(), Ok(crate::tx::TxResult::Accepted));
     });
 }

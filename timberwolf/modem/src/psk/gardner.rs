@@ -163,10 +163,8 @@ mod tests {
         assert_eq!(ted.shift_to(4.5), 5.5);
         assert_eq!(ted.shift_to(20.0), -9.0);
         ted.align(4.5);
-        let decided: Vec<f32> = (0..70)
-            .filter_map(|n| ted.push(iq(n as f32, 0.0)))
-            .map(|symbol| symbol.re)
-            .collect();
+        let decided: Vec<f32> =
+            (0..70).filter_map(|n| ted.push(iq(n as f32, 0.0))).map(|symbol| symbol.re).collect();
         assert_eq!(decided, [34.5, 64.5]);
     }
 

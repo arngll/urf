@@ -89,9 +89,7 @@ pub struct LoopbackBackend {
 
 impl LoopbackBackend {
     pub fn new(buffer_size: usize) -> Self {
-        Self {
-            _buffer_size: buffer_size,
-        }
+        Self { _buffer_size: buffer_size }
     }
 }
 

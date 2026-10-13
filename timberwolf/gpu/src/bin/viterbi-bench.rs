@@ -12,9 +12,8 @@ fn main() {
 
     for &frame_bits in &[64, 256, 1024, 4096, 8192] {
         // Generate pseudo-random data.
-        let data: Vec<bool> = (0..frame_bits)
-            .map(|i| ((i * 7 + 13) * 31 + i * i) % 5 < 2)
-            .collect();
+        let data: Vec<bool> =
+            (0..frame_bits).map(|i| ((i * 7 + 13) * 31 + i * i) % 5 < 2).collect();
 
         // Encode.
         let mut state: u8 = 0;

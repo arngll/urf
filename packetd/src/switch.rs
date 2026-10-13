@@ -73,10 +73,7 @@ impl Identity {
     /// is served here, so there is no port it is placed from, and the
     /// caller keeps their own callsign for the far end to see.
     pub(crate) fn on_loopback(id: station::Id) -> Self {
-        Self {
-            id,
-            port: port::LOCAL,
-        }
+        Self { id, port: port::LOCAL }
     }
 
     pub(crate) fn id(&self) -> station::Id {
@@ -240,24 +237,10 @@ impl LinkEntry {
     pub(crate) fn new(
         port: port::Id,
         tx: Sender<protocol::ax25::Addressed>,
-    ) -> (
-        Self,
-        crossbeam_channel::Receiver<Served>,
-        crossbeam_channel::Receiver<Control>,
-    ) {
+    ) -> (Self, crossbeam_channel::Receiver<Served>, crossbeam_channel::Receiver<Control>) {
         let (attach, attach_rx) = crossbeam_channel::bounded(4);
         let (control, control_rx) = crossbeam_channel::bounded(1);
-        (
-            Self {
-                port,
-                tx,
-                attach,
-                control,
-                modulus: Modulus::Mod8,
-            },
-            attach_rx,
-            control_rx,
-        )
+        (Self { port, tx, attach, control, modulus: Modulus::Mod8 }, attach_rx, control_rx)
     }
 }
 
@@ -271,10 +254,7 @@ pub(crate) enum Origin {
     /// its frames took, which ours take back in reverse.  `admitted`
     /// says what above the link layer was in service on the station
     /// ID it dialled, since that is what let the link exist.
-    Inbound {
-        via: Vec<station::Id>,
-        admitted: Admitted,
-    },
+    Inbound { via: Vec<station::Id>, admitted: Admitted },
     /// A user called a ROSE address through this node, a ROSE switch,
     /// which answers the link as its far end (W2VY, "The ROSE X.25
     /// Packet Switch", Addressing): its frames go back by `route`.
@@ -304,9 +284,7 @@ impl Route {
     pub(crate) fn along(repeated: Vec<station::Id>, ahead: Vec<station::Id>) -> Self {
         let repeated = repeated.into_iter().map(|id| (id, true));
         let ahead = ahead.into_iter().map(|id| (id, false));
-        Self {
-            hops: repeated.chain(ahead).collect(),
-        }
+        Self { hops: repeated.chain(ahead).collect() }
     }
 
     /// Address `frame` by this route, unless it names its own
@@ -338,11 +316,7 @@ pub(crate) struct UserLink {
 /// it is up.  LinBPQ likewise sends its connect text to any caller
 /// but a node it knows.
 fn admission(network: bool, text: bool, neighbor: bool) -> Admitted {
-    if network && (neighbor || !text) {
-        Admitted::NetworkLayer
-    } else {
-        Admitted::TextService
-    }
+    if network && (neighbor || !text) { Admitted::NetworkLayer } else { Admitted::TextService }
 }
 
 /// The stations a node knows as neighbors, each on its port: ROSE's,
@@ -382,13 +356,7 @@ impl Origin {
     /// whether it is offered one when it comes up.  A link we placed
     /// has its session from birth and is offered to nobody.
     pub(crate) fn admitted_by_a_text_service(&self) -> bool {
-        matches!(
-            self,
-            Self::Inbound {
-                admitted: Admitted::TextService,
-                ..
-            }
-        )
+        matches!(self, Self::Inbound { admitted: Admitted::TextService, .. })
     }
 }
 
@@ -433,11 +401,7 @@ impl LinkParams {
             Some(lifetime) => ctx.with_frame_lifetime(lifetime),
             None => ctx,
         };
-        if self.dama_slave {
-            ctx.with_dama_slave()
-        } else {
-            ctx
-        }
+        if self.dama_slave { ctx.with_dama_slave() } else { ctx }
     }
 }
 
@@ -454,10 +418,7 @@ pub(crate) enum Command {
     /// A modem's receive stream is back after going away: every link
     /// on its ports comes down, since the modem shares none of their
     /// state any more.
-    ModemReconnected {
-        modem: crate::config::ModemName,
-        ports: Vec<port::Name>,
-    },
+    ModemReconnected { modem: crate::config::ModemName, ports: Vec<port::Name> },
     /// Shut down the management loop.  The management thread drops its
     /// internal sender so the channel closes once all link threads exit.
     Shutdown,
@@ -473,11 +434,9 @@ impl std::fmt::Debug for Command {
                 .field("port", &born.port.0)
                 .field("origin", &born.origin)
                 .finish_non_exhaustive(),
-            Self::LinkDown { key } => f
-                .debug_struct("LinkDown")
-                .field("remote", &key.0)
-                .field("local", &key.1)
-                .finish(),
+            Self::LinkDown { key } => {
+                f.debug_struct("LinkDown").field("remote", &key.0).field("local", &key.1).finish()
+            }
             Self::ModemReconnected { modem, ports } => f
                 .debug_struct("ModemReconnected")
                 .field("modem", modem)
@@ -640,20 +599,13 @@ impl Handle {
     /// The NET/ROM neighbors the router knows now, as it learns and
     /// forgets them.
     pub(crate) fn netrom_neighbors_are(&self, neighbors: BTreeSet<Via<port::Id>>) {
-        self.shared
-            .neighbors
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .netrom = neighbors;
+        self.shared.neighbors.write().unwrap_or_else(std::sync::PoisonError::into_inner).netrom =
+            neighbors;
     }
 
     /// Whether `via` is a station this node knows as a neighbor.
     fn is_neighbor(&self, via: &Via<port::Id>) -> bool {
-        let known = self
-            .shared
-            .neighbors
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let known = self.shared.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         known.netrom.contains(via) || known.rose.contains(via)
     }
 
@@ -667,29 +619,18 @@ impl Handle {
     /// Acquires a read lock, clones the sender, and releases the lock
     /// before returning -- callers never hold the lock while sending.
     pub(crate) fn lookup_link(&self, key: &LinkKey) -> Option<Sender<protocol::ax25::Addressed>> {
-        let table = self
-            .shared
-            .links
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.get(key).map(|entry| entry.tx.clone())
     }
 
     fn modulus_of(&self, key: &LinkKey) -> Option<Modulus> {
-        let table = self
-            .shared
-            .links
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.get(key).map(|entry| entry.modulus)
     }
 
     pub(crate) fn numbered(&self, key: &LinkKey, modulus: Modulus) {
-        let mut table = self
-            .shared
-            .links
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table =
+            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = table.get_mut(key) {
             entry.modulus = modulus;
         }
@@ -700,11 +641,8 @@ impl Handle {
     /// Holds a single write lock across lookup, capacity check, and insert
     /// — no TOCTOU between count and insertion.
     pub(crate) fn get_or_insert_link(&self, key: LinkKey, entry: LinkEntry) -> InsertOutcome {
-        let mut table = self
-            .shared
-            .links
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table =
+            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if table.contains_key(&key) {
             return InsertOutcome::Existing(table[&key].clone());
         }
@@ -719,11 +657,7 @@ impl Handle {
     /// have their turn too, the master polling the station and not the
     /// link (ukza-aqi.23).
     pub(crate) fn polled(&self, port: port::Id, key: &LinkKey) {
-        let table = self
-            .shared
-            .links
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (other, entry) in table.iter() {
             if other != key && entry.port == port {
                 entry.polled();
@@ -780,11 +714,7 @@ impl Handle {
         if name == port::LOCAL_NAME {
             return Some(port::LOCAL);
         }
-        self.shared
-            .ports
-            .iter()
-            .find(|(_, mac)| mac.name() == name)
-            .map(|(&id, _)| id)
+        self.shared.ports.iter().find(|(_, mac)| mac.name() == name).map(|(&id, _)| id)
     }
 
     /// Every port the engine offers, as `Ports` reports them.
@@ -877,10 +807,7 @@ impl Handle {
     /// station answers nothing else to `id`; the link the call builds
     /// is what the answers reach.  `None` when there is no such port.
     pub(crate) fn operator(&self, id: station::Id, port: port::Id) -> Option<Identity> {
-        self.shared
-            .ports
-            .contains_key(&port)
-            .then_some(Identity { id, port })
+        self.shared.ports.contains_key(&port).then_some(Identity { id, port })
     }
 
     // -- Frame routing ---------------------------------------------------
@@ -948,9 +875,7 @@ impl Handle {
         let heard = frame.ui();
         // A UI frame is a datagram, whoever it is for: what is heard
         // on the air goes to whoever asked to hear it.
-        heard
-            .iter()
-            .for_each(|heard| self.publish_ui(port_id, heard));
+        heard.iter().for_each(|heard| self.publish_ui(port_id, heard));
         let leaving = self.leaves_by(port_id, &mut frame, heard.as_ref(), now);
         if let Some(at) = self.user_access(&frame) {
             self.answer_user(port_id, frame, at, heard.is_some());
@@ -1047,9 +972,7 @@ impl Handle {
         let hops: Vec<(station::Id, bool)> = frame.path().hops().collect();
         let next = hops.iter().position(|(_, repeated)| !repeated)?;
         let ours = self.shared.all_ids.contains(&hops[next].0);
-        let address = hops
-            .get(next + 1)
-            .is_some_and(|(field, _)| is_address_field(field));
+        let address = hops.get(next + 1).is_some_and(|(field, _)| is_address_field(field));
         (ours && address).then_some(next)
     }
 
@@ -1112,18 +1035,9 @@ impl Handle {
     ) {
         let (attachment, session) = session::attach();
         let key = (*frame.src_id(), *frame.dst_id());
-        let user = UserLink {
-            port: port_id,
-            key,
-            access,
-            digis,
-            session,
-        };
-        let taken = self
-            .shared
-            .rose_users
-            .as_ref()
-            .is_some_and(|users| users.try_send(user).is_ok());
+        let user = UserLink { port: port_id, key, access, digis, session };
+        let taken =
+            self.shared.rose_users.as_ref().is_some_and(|users| users.try_send(user).is_ok());
         if !taken {
             warn!(port = %mac.name(), remote = %key.0, local = %key.1,
                 "ROSE is not taking users' links; refusing");
@@ -1135,9 +1049,7 @@ impl Handle {
             mac,
             key,
             frame,
-            Origin::Access {
-                route: route.clone(),
-            },
+            Origin::Access { route: route.clone() },
             Served::Session(attachment),
         );
         if let Some(frame) = refused {
@@ -1151,9 +1063,7 @@ impl Handle {
     /// radios wants; else the port answering to `hop`, the station
     /// that transmits it, which may be another.
     fn repeats_to(&self, hearing: port::Id, hop: station::Id) -> port::Id {
-        self.shared.ports[&hearing]
-            .digipeat_to()
-            .unwrap_or(self.shared.id_to_port[&hop])
+        self.shared.ports[&hearing].digipeat_to().unwrap_or(self.shared.id_to_port[&hop])
     }
 
     /// Hand a UI frame heard on `port_id` to the datagram subscribers.
@@ -1424,10 +1334,7 @@ impl Handle {
             );
             return None;
         }
-        let neighbor = self.is_neighbor(&Via {
-            id: key.0,
-            port: port_id,
-        });
+        let neighbor = self.is_neighbor(&Via { id: key.0, port: port_id });
         Some(admission(network, text, neighbor))
     }
 
@@ -1491,11 +1398,7 @@ impl Handle {
         self.request_new_link(Born {
             key,
             port: port_id,
-            inbox: Inbox {
-                frames: link_rx,
-                attach: attach_rx,
-                control: control_rx,
-            },
+            inbox: Inbox { frames: link_rx, attach: attach_rx, control: control_rx },
             link_params: Box::new(Self::link_params_for(mac, &key)),
             origin,
             served,
@@ -1662,15 +1565,8 @@ impl Handle {
         self.request_new_link(Born {
             key,
             port: port_id,
-            inbox: Inbox {
-                frames: link_rx,
-                attach: attach_rx,
-                control: control_rx,
-            },
-            link_params: Box::new(LinkParams {
-                call_tries,
-                ..Self::link_params_for(mac, &key)
-            }),
+            inbox: Inbox { frames: link_rx, attach: attach_rx, control: control_rx },
+            link_params: Box::new(LinkParams { call_tries, ..Self::link_params_for(mac, &key) }),
             origin: Origin::Outbound { route },
             served: serve(attachment),
         });
@@ -1699,11 +1595,7 @@ impl Handle {
     /// link costs nothing, since each knows whether it has a session
     /// already and the listeners decide whose an offer is.
     pub(crate) fn offer_links_again(&self) {
-        let links = self
-            .shared
-            .links
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let links = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         for entry in links.values() {
             entry.attach(Served::Offer);
         }
@@ -1717,10 +1609,9 @@ impl Handle {
     /// Say that `modem`'s receive stream is back after going away, so
     /// the links on `ports` (its ports, by name) come down.
     pub(crate) fn modem_reconnected(&self, modem: &crate::config::ModemName, ports: &[port::Name]) {
-        let _ = self.mgmt.try_send(Command::ModemReconnected {
-            modem: modem.clone(),
-            ports: ports.to_vec(),
-        });
+        let _ = self
+            .mgmt
+            .try_send(Command::ModemReconnected { modem: modem.clone(), ports: ports.to_vec() });
     }
 
     /// Request graceful shutdown of the management loop.
@@ -1808,10 +1699,7 @@ impl Management {
 impl Shared {
     /// Tell the link at `key` to come down; nothing if it is gone.
     fn disconnect_link(&self, key: &LinkKey) {
-        let table = self
-            .links
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let table = self.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(entry) = table.get(key) {
             entry.disconnect();
         }
@@ -1819,10 +1707,7 @@ impl Shared {
 
     /// Remove a link entry from the routing table.
     fn remove_link(&self, key: &LinkKey) {
-        let mut table = self
-            .links
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.remove(key);
     }
 
@@ -1832,10 +1717,7 @@ impl Shared {
     /// `frame_rx` channels so they can exit gracefully.  Returns the
     /// number of entries cleared.
     fn clear_links(&self) -> usize {
-        let mut table = self
-            .links
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut table = self.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = table.len();
         table.clear();
         count
@@ -1843,10 +1725,7 @@ impl Shared {
 
     /// A full [`Handle`] for a link thread.
     fn link_handle(self: &Arc<Self>, mgmt: &Sender<Command>) -> Handle {
-        Handle {
-            shared: Arc::clone(self),
-            mgmt: mgmt.clone(),
-        }
+        Handle { shared: Arc::clone(self), mgmt: mgmt.clone() }
     }
 }
 
@@ -1914,18 +1793,14 @@ impl Links for LinkThreads {
     /// Spawn the thread for a new link.
     fn start(&mut self, born: Born, switch: Handle) -> bool {
         let key = born.key;
-        let port_name = switch
-            .port_name(born.port)
-            .unwrap_or(crate::port::Name::of_unknown(born.port));
+        let port_name =
+            switch.port_name(born.port).unwrap_or(crate::port::Name::of_unknown(born.port));
         let thread_name = format!("link-{}-{}", key.0, key.1);
-        let spawned = std::thread::Builder::new()
-            .name(thread_name)
-            .spawn(move || {
-                with_link_guard(key, &switch, || {
-                    crate::link_thread::LinkThread::build(born, switch.clone(), Instant::now())
-                        .run();
-                });
+        let spawned = std::thread::Builder::new().name(thread_name).spawn(move || {
+            with_link_guard(key, &switch, || {
+                crate::link_thread::LinkThread::build(born, switch.clone(), Instant::now()).run();
             });
+        });
         match spawned {
             Ok(jh) => {
                 tracing::info!(

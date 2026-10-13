@@ -181,15 +181,8 @@ fn main() -> anyhow::Result<()> {
     let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_tap_tx, rose_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_users_tx, rose_users_rx) = crossbeam_channel::bounded(16);
-    let switch = switch_over(
-        &config,
-        &ports,
-        node_id,
-        mgmt_tx,
-        netrom_tap_tx,
-        rose_tap_tx,
-        rose_users_tx,
-    );
+    let switch =
+        switch_over(&config, &ports, node_id, mgmt_tx, netrom_tap_tx, rose_tap_tx, rose_users_tx);
     let router = router_of(&config, &switch, node_id, netrom_tap_rx)?;
     let rose = rose_of(&config, &switch, node_id, rose_tap_rx, rose_users_rx)?;
 
@@ -295,25 +288,18 @@ fn switch_over(
 ) -> switch::Handle {
     let switch_ports: BTreeMap<port::Id, Arc<port::Mac>> =
         ports.iter().map(|p| (p.id, Arc::clone(&p.mac))).collect();
-    switch::Handle::with_max_links(
-        Arc::new(switch_ports),
-        node_id,
-        mgmt_tx,
-        config.node.max_links,
-    )
-    .with_taps(switch::Taps {
-        netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
-        rose: config.rose.as_ref().map(|_| rose_tap_tx),
-    })
-    .with_rose_users(config.rose.as_ref().map(|_| rose_users_tx))
-    .with_rose_neighbors(config.rose.iter().flat_map(|rose| {
-        rose.routes
-            .iter()
-            .map(|route| protocol::netrom::routing::Via {
+    switch::Handle::with_max_links(Arc::new(switch_ports), node_id, mgmt_tx, config.node.max_links)
+        .with_taps(switch::Taps {
+            netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
+            rose: config.rose.as_ref().map(|_| rose_tap_tx),
+        })
+        .with_rose_users(config.rose.as_ref().map(|_| rose_users_tx))
+        .with_rose_neighbors(config.rose.iter().flat_map(|rose| {
+            rose.routes.iter().map(|route| protocol::netrom::routing::Via {
                 id: route.neighbor,
                 port: route.port,
             })
-    }))
+        }))
 }
 
 type Layer<H> = Option<(H, std::thread::JoinHandle<()>)>;
@@ -327,11 +313,7 @@ fn router_of(
     let Some(netrom) = &config.netrom else {
         return Ok(None);
     };
-    let ports = config
-        .ports
-        .values()
-        .map(|p| (p.number, p.netrom.clone()))
-        .collect();
+    let ports = config.ports.values().map(|p| (p.number, p.netrom.clone())).collect();
     Ok(Some(router::start(router::Setup {
         switch: switch.clone(),
         node: netrom.callsign.unwrap_or(node_id),
@@ -376,19 +358,8 @@ fn spawn_ports(
     shutdown: &Arc<AtomicBool>,
 ) -> anyhow::Result<Vec<std::thread::JoinHandle<()>>> {
     let mut threads = Vec::new();
-    for PortSetup {
-        name,
-        config,
-        id,
-        mac,
-        rx,
-        handle,
-    } in ports
-    {
-        let switch_port = port::SwitchPort {
-            switch: switch.clone(),
-            port_rx: rx,
-        };
+    for PortSetup { name, config, id, mac, rx, handle } in ports {
+        let switch_port = port::SwitchPort { switch: switch.clone(), port_rx: rx };
         let mut port_thread =
             port::Port::new(id, mac, config, handle, Arc::clone(shutdown), switch_port);
         let thread = std::thread::Builder::new()

@@ -167,10 +167,7 @@ fn a_first_segment_while_reassembling_cuts_off_the_unit_and_starts_its_own() {
     let second_first = Bytes::from(vec![0x81, Pid::NetRom.to_byte(), b'B']);
     assert_eq!(
         ss.reassemble_inbound(Pid::SegmentationFragment, second_first),
-        ReassembleResult::Abandoned {
-            lost: Error::CutOff,
-            then: None,
-        },
+        ReassembleResult::Abandoned { lost: Error::CutOff, then: None },
     );
     assert_eq!(
         ss.reassemble_inbound(Pid::SegmentationFragment, Bytes::from_static(&[0x00, b'C'])),
@@ -234,10 +231,7 @@ fn too_large_returns_error() {
     // max_info_len = 3 → first capacity = 1, cont capacity = 2.
     // 128 * 2 + 1 = 257 bytes would need 129 segments > 128.
     let data = vec![b'X'; 257];
-    assert_eq!(
-        ss.segment_outbound(Pid::NoLayer3, &data, 3),
-        Err(Error::TooLarge),
-    );
+    assert_eq!(ss.segment_outbound(Pid::NoLayer3, &data, 3), Err(Error::TooLarge),);
 }
 
 #[test]

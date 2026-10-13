@@ -40,15 +40,7 @@ impl BiquadBandpass {
         let a2 = 1.0 - alpha;
 
         // Normalize by a0.
-        Self {
-            b0: b0 / a0,
-            b1: b1 / a0,
-            b2: b2 / a0,
-            a1: a1 / a0,
-            a2: a2 / a0,
-            z1: 0.0,
-            z2: 0.0,
-        }
+        Self { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0, z1: 0.0, z2: 0.0 }
     }
 
     /// Process a single sample through the filter.
@@ -69,9 +61,7 @@ mod tests {
 
     /// Generate a sine wave at a given frequency.
     fn sine_wave(freq_hz: f32, sample_rate: f32, num_samples: usize) -> Vec<f32> {
-        (0..num_samples)
-            .map(|i| (2.0 * PI * freq_hz * i as f32 / sample_rate).sin())
-            .collect()
+        (0..num_samples).map(|i| (2.0 * PI * freq_hz * i as f32 / sample_rate).sin()).collect()
     }
 
     /// Compute RMS of a slice.
@@ -94,10 +84,7 @@ mod tests {
         let gain = output_rms / input_rms;
 
         // At the center frequency, gain should be close to 1.0.
-        assert!(
-            (gain - 1.0).abs() < 0.1,
-            "Expected gain near 1.0 at center frequency, got {gain}"
-        );
+        assert!((gain - 1.0).abs() < 0.1, "Expected gain near 1.0 at center frequency, got {gain}");
     }
 
     #[test]
@@ -115,10 +102,7 @@ mod tests {
         let gain = output_rms / input_rms;
 
         // Q=0.5 is deliberately wide. At 8 kHz (>6x center), expect at least -6 dB.
-        assert!(
-            gain < 0.5,
-            "Expected attenuation far from center, got gain {gain}"
-        );
+        assert!(gain < 0.5, "Expected attenuation far from center, got gain {gain}");
     }
 
     #[test]
@@ -181,17 +165,9 @@ mod properties {
     fn design() -> impl Strategy<Value = Design> {
         prop::sample::select(vec![9600.0f32, 22050.0, 44100.0, 48000.0])
             .prop_flat_map(|sample_rate| {
-                (
-                    300.0f32..=0.4 * sample_rate,
-                    0.5f32..=5.0,
-                    Just(sample_rate),
-                )
+                (300.0f32..=0.4 * sample_rate, 0.5f32..=5.0, Just(sample_rate))
             })
-            .prop_map(|(center_hz, q, sample_rate)| Design {
-                center_hz,
-                q,
-                sample_rate,
-            })
+            .prop_map(|(center_hz, q, sample_rate)| Design { center_hz, q, sample_rate })
     }
 
     /// The RBJ cookbook bandpass with 0 dB peak gain, divided by a0:
@@ -200,13 +176,7 @@ mod properties {
         let w0 = 2.0 * PI * f64::from(design.center_hz) / f64::from(design.sample_rate);
         let alpha = w0.sin() / (2.0 * f64::from(design.q));
         let a0 = 1.0 + alpha;
-        [
-            alpha / a0,
-            0.0,
-            -alpha / a0,
-            -2.0 * w0.cos() / a0,
-            (1.0 - alpha) / a0,
-        ]
+        [alpha / a0, 0.0, -alpha / a0, -2.0 * w0.cos() / a0, (1.0 - alpha) / a0]
     }
 
     fn coefficients(filter: &BiquadBandpass) -> [f64; 5] {

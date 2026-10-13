@@ -40,10 +40,7 @@ const SEED_SAMPLES: usize = 4000;
 fn packed(bits: &[bool]) -> Vec<u8> {
     bits.chunks(8)
         .map(|octet| {
-            octet
-                .iter()
-                .enumerate()
-                .fold(0, |byte, (i, &bit)| byte | (u8::from(bit) << i))
+            octet.iter().enumerate().fold(0, |byte, (i, &bit)| byte | (u8::from(bit) << i))
         })
         .collect()
 }
@@ -87,16 +84,9 @@ fn hdlc_bytes() -> Result<Vec<u8>, String> {
 fn rs_fx25() -> Result<Vec<u8>, String> {
     let hdlc = hdlc_bytes()?;
     let tag = select_tag(hdlc.len()).ok_or("no FX.25 tag fits")?;
-    let index = TAGS
-        .iter()
-        .position(|t| t.tag_num == tag.tag_num)
-        .ok_or("tag not in TAGS")?;
+    let index = TAGS.iter().position(|t| t.tag_num == tag.tag_num).ok_or("tag not in TAGS")?;
     let block = fx25_encode(&hdlc).map_err(|e| e.to_string())?;
-    Ok([
-        vec![u8::try_from(2 * index).map_err(|e| e.to_string())?, 0],
-        block[8..].to_vec(),
-    ]
-    .concat())
+    Ok([vec![u8::try_from(2 * index).map_err(|e| e.to_string())?, 0], block[8..].to_vec()].concat())
 }
 
 /// The IL2P header block of FRAME, 15 bytes, behind the selector of
@@ -120,12 +110,7 @@ fn viterbi() -> Vec<u8> {
     let mut encoder = ConvEncoder::new();
     let mut bits = framing::frame(&FRAME, Framing::Hdlc).unwrap_or_default();
     bits.extend([false; 6]);
-    floats(
-        encoder
-            .encode(&bits)
-            .into_iter()
-            .flat_map(|(a, b)| [soft(a), soft(b)]),
-    )
+    floats(encoder.encode(&bits).into_iter().flat_map(|(a, b)| [soft(a), soft(b)]))
 }
 
 /// A TC512 codeword for the bit-flipping decoder, and a TC128 codeword
@@ -148,11 +133,7 @@ fn ldpc() -> [Vec<u8>; 2] {
 fn turbo() -> Vec<u8> {
     let bits: Vec<bool> = unpacked(&FRAME[..16]);
     let encoded = turbo_encode(&bits);
-    let header = vec![
-        encoded.systematic.len() as u8,
-        encoded.parity1.len() as u8,
-        6,
-    ];
+    let header = vec![encoded.systematic.len() as u8, encoded.parity1.len() as u8, 6];
     let llrs = [
         bits_to_llr(&encoded.systematic),
         bits_to_llr(&encoded.parity1),
@@ -164,10 +145,7 @@ fn turbo() -> Vec<u8> {
 
 /// The bits of `bytes`, least significant first.
 fn unpacked(bytes: &[u8]) -> Vec<bool> {
-    bytes
-        .iter()
-        .flat_map(|&byte| (0..8).map(move |bit| (byte >> bit) & 1 == 1))
-        .collect()
+    bytes.iter().flat_map(|&byte| (0..8).map(move |bit| (byte >> bit) & 1 == 1)).collect()
 }
 
 fn ieee802154() -> Result<Vec<u8>, String> {
@@ -177,11 +155,7 @@ fn ieee802154() -> Result<Vec<u8>, String> {
 }
 
 fn dsss() -> Result<Vec<u8>, String> {
-    let chips = ieee802154()?
-        .into_iter()
-        .flat_map(spread_byte)
-        .map(soft)
-        .collect::<Vec<_>>();
+    let chips = ieee802154()?.into_iter().flat_map(spread_byte).map(soft).collect::<Vec<_>>();
     Ok(floats(chips))
 }
 
@@ -200,11 +174,7 @@ fn frame_seeds() -> Result<Vec<Seed>, String> {
         ("hdlc", "frame", framed(Framing::Hdlc)?),
         ("fx25", "frame", framed(Framing::Fx25)?),
         ("il2p", "frame", framed(Framing::Il2p(TrailingCrc::Absent))?),
-        (
-            "il2p",
-            "frame-crc",
-            framed(Framing::Il2p(TrailingCrc::Present))?,
-        ),
+        ("il2p", "frame-crc", framed(Framing::Il2p(TrailingCrc::Present))?),
         ("rs", "fx25", rs_fx25()?),
         ("rs", "il2p-header", rs_il2p()?),
         ("ieee802154", "frame", ieee802154()?),
@@ -231,18 +201,12 @@ fn signal_seeds() -> Result<Vec<Seed>, String> {
         ("g3ruh", "burst", burst(Modulation::G3ruh9600)?),
         ("psk", "burst", burst(psk)?),
         ("transmit", "frame", [vec![0], FRAME.to_vec()].concat()),
-        (
-            "config",
-            "example",
-            include_bytes!("../../../example.kdl").to_vec(),
-        ),
+        ("config", "example", include_bytes!("../../../example.kdl").to_vec()),
     ])
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let root = std::env::args()
-        .nth(1)
-        .ok_or("usage: fuzz-corpus DIRECTORY")?;
+    let root = std::env::args().nth(1).ok_or("usage: fuzz-corpus DIRECTORY")?;
     for (target, name, seed) in [frame_seeds()?, signal_seeds()?].concat() {
         let directory = Path::new(&root).join(target);
         fs::create_dir_all(&directory)?;

@@ -66,11 +66,7 @@ impl Layout {
         let (Some(security), Some(spans)) = (info.security(), spans) else {
             return Err(Error::NotSecured);
         };
-        let layout = Self {
-            spans,
-            encrypted: security.encrypted,
-            mic_len: security.mic.len(),
-        };
+        let layout = Self { spans, encrypted: security.encrypted, mic_len: security.mic.len() };
         Ok((layout, info))
     }
 

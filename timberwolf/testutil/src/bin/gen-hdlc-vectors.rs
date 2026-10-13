@@ -203,14 +203,7 @@ fn make_vector(
 
 fn main() {
     let vectors = vec![
-        make_vector(
-            "minimal UI frame, short payload",
-            "N0CALL",
-            0,
-            "CQ    ",
-            0,
-            b"Hello",
-        ),
+        make_vector("minimal UI frame, short payload", "N0CALL", 0, "CQ    ", 0, b"Hello"),
         make_vector(
             "typical APRS position report",
             "W1AW",
@@ -245,22 +238,8 @@ fn main() {
             0,
             &[b'A', 0x7E, b'B'],
         ),
-        make_vector(
-            "maximum SSID values",
-            "N0CALL",
-            15,
-            "N0CALL",
-            15,
-            b"SSID test",
-        ),
-        make_vector(
-            "longer payload (200 bytes)",
-            "W1AW",
-            0,
-            "W2BWB ",
-            0,
-            &[b'A'; 200],
-        ),
+        make_vector("maximum SSID values", "N0CALL", 15, "N0CALL", 15, b"SSID test"),
+        make_vector("longer payload (200 bytes)", "W1AW", 0, "W2BWB ", 0, &[b'A'; 200]),
     ];
 
     let json = serde_json::to_string_pretty(&vectors).expect("JSON serialization failed");

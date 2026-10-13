@@ -43,14 +43,8 @@ fn one_link_to_a_peer_however_the_threads_interleave() {
         let switch = switch(8);
         let key = (call("NJ7P"), call("N7LEM"));
         let outcomes = placed(&switch, [key, key]);
-        let inserted = outcomes
-            .iter()
-            .filter(|o| matches!(o, InsertOutcome::Inserted))
-            .count();
-        let existing = outcomes
-            .iter()
-            .filter(|o| matches!(o, InsertOutcome::Existing(_)))
-            .count();
+        let inserted = outcomes.iter().filter(|o| matches!(o, InsertOutcome::Inserted)).count();
+        let existing = outcomes.iter().filter(|o| matches!(o, InsertOutcome::Existing(_))).count();
         assert_eq!((inserted, existing), (1, 1));
         assert_eq!(switch.link_count(), 1);
     });
@@ -62,18 +56,10 @@ fn one_link_to_a_peer_however_the_threads_interleave() {
 fn the_link_table_never_passes_its_bound() {
     loom::model(|| {
         let switch = switch(1);
-        let outcomes = placed(
-            &switch,
-            [(call("NJ7P"), call("N7LEM")), (call("NJ7P"), call("W1AW"))],
-        );
-        let inserted = outcomes
-            .iter()
-            .filter(|o| matches!(o, InsertOutcome::Inserted))
-            .count();
-        let refused = outcomes
-            .iter()
-            .filter(|o| matches!(o, InsertOutcome::AtCapacity))
-            .count();
+        let outcomes =
+            placed(&switch, [(call("NJ7P"), call("N7LEM")), (call("NJ7P"), call("W1AW"))]);
+        let inserted = outcomes.iter().filter(|o| matches!(o, InsertOutcome::Inserted)).count();
+        let refused = outcomes.iter().filter(|o| matches!(o, InsertOutcome::AtCapacity)).count();
         assert_eq!((inserted, refused), (1, 1));
         assert_eq!(switch.link_count(), 1);
     });

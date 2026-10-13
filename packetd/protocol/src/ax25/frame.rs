@@ -167,21 +167,14 @@ pub(crate) fn decode_control_mod8(
         debug_assert_eq!(ctl.s_marker(), 1);
         let kind = supervisory_from_ss(ctl.ss());
         let nr = Seq::wrapping(ctl.nr(), Modulus::Mod8);
-        Ok(ControlField::S {
-            kind,
-            nr,
-            poll_final: poll_final(ctl.poll_final(), cr),
-        })
+        Ok(ControlField::S { kind, nr, poll_final: poll_final(ctl.poll_final(), cr) })
     } else {
         // U frame: bits 0-1 = 11.  M-bits are scattered, use lookup.
         let pf_bit = (byte >> 4) & 1 == 1;
         let kind_byte = byte & U_TYPE_MASK;
         let kind =
             UnnumberedKind::from_repr(kind_byte).ok_or(ControlDecodeError::UnknownUFrame(byte))?;
-        Ok(ControlField::U {
-            kind,
-            poll_final: poll_final(pf_bit, cr),
-        })
+        Ok(ControlField::U { kind, poll_final: poll_final(pf_bit, cr) })
     }
 }
 
@@ -207,11 +200,7 @@ pub fn encode_control(control: &ControlField) -> ControlBytes {
                     .into_bits(),
             ]),
         },
-        ControlField::S {
-            kind,
-            nr,
-            poll_final,
-        } => match nr.modulus() {
+        ControlField::S { kind, nr, poll_final } => match nr.modulus() {
             Modulus::Mod8 => ControlBytes::One(
                 SControlMod8::new()
                     .with_s_marker(1)
@@ -221,10 +210,7 @@ pub fn encode_control(control: &ControlField) -> ControlBytes {
                     .into_bits(),
             ),
             Modulus::Mod128 => ControlBytes::Two([
-                SControlMod128B0::new()
-                    .with_s_marker(1)
-                    .with_ss(*kind as u8)
-                    .into_bits(),
+                SControlMod128B0::new().with_s_marker(1).with_ss(*kind as u8).into_bits(),
                 ControlMod128B1::new()
                     .with_poll_final(poll_final.is_set())
                     .with_nr(nr.value())
@@ -233,11 +219,7 @@ pub fn encode_control(control: &ControlField) -> ControlBytes {
         },
         ControlField::U { kind, poll_final } => {
             let base = *kind as u8;
-            ControlBytes::One(if poll_final.is_set() {
-                base | 0x10
-            } else {
-                base
-            })
+            ControlBytes::One(if poll_final.is_set() { base | 0x10 } else { base })
         }
     }
 }
@@ -256,11 +238,7 @@ pub(crate) fn decode_control_mod128(
         let b1 = ControlMod128B1::from_bits(bytes[1]);
         let ns = Seq::wrapping(b0.ns(), Modulus::Mod128);
         let nr = Seq::wrapping(b1.nr(), Modulus::Mod128);
-        let poll = if b1.poll_final() {
-            Poll::Poll
-        } else {
-            Poll::NoPoll
-        };
+        let poll = if b1.poll_final() { Poll::Poll } else { Poll::NoPoll };
         Ok(ControlField::I { ns, nr, poll })
     } else if bytes[0] & 0x03 == 0x01 {
         // S frame.
@@ -269,11 +247,7 @@ pub(crate) fn decode_control_mod128(
         let b1 = ControlMod128B1::from_bits(bytes[1]);
         let kind = supervisory_from_ss(b0.ss());
         let nr = Seq::wrapping(b1.nr(), Modulus::Mod128);
-        Ok(ControlField::S {
-            kind,
-            nr,
-            poll_final: poll_final(b1.poll_final(), cr),
-        })
+        Ok(ControlField::S { kind, nr, poll_final: poll_final(b1.poll_final(), cr) })
     } else {
         // U-frames are 1 byte — decode byte 0 for robustness.
         decode_control_mod8(bytes[0], cr)
@@ -343,20 +317,12 @@ const MAX_DIGIPEATERS: usize = 8;
 impl Path {
     /// A command's path: dst C=1, src C=0, no digipeaters.
     pub(crate) fn command(dst: station::Id, src: station::Id) -> Self {
-        Self {
-            dst: WireId::new(dst, true),
-            src: WireId::new(src, false),
-            digipeaters: vec![],
-        }
+        Self { dst: WireId::new(dst, true), src: WireId::new(src, false), digipeaters: vec![] }
     }
 
     /// A response's path: dst C=0, src C=1, no digipeaters.
     pub(crate) fn response(dst: station::Id, src: station::Id) -> Self {
-        Self {
-            dst: WireId::new(dst, false),
-            src: WireId::new(src, true),
-            digipeaters: vec![],
-        }
+        Self { dst: WireId::new(dst, false), src: WireId::new(src, true), digipeaters: vec![] }
     }
 
     /// The address field: destination, source, digipeaters until the
@@ -378,11 +344,7 @@ impl Path {
             digipeaters.push(digi);
             last = ext;
         }
-        Ok(Self {
-            dst,
-            src,
-            digipeaters,
-        })
+        Ok(Self { dst, src, digipeaters })
     }
 
     /// The address field as it goes on the wire: the extension bit
@@ -432,10 +394,7 @@ impl Path {
     /// source.  A ROSE switch answers a user's link as its far end
     /// this way.
     pub fn along(&mut self, hops: &[(station::Id, bool)]) {
-        self.digipeaters = hops
-            .iter()
-            .map(|&(id, repeated)| WireId::new(id, repeated))
-            .collect();
+        self.digipeaters = hops.iter().map(|&(id, repeated)| WireId::new(id, repeated)).collect();
     }
 
     /// Whether every digipeater has repeated the frame, or there are
@@ -467,17 +426,13 @@ impl Path {
             return false;
         };
         let hop = self.digipeaters[at];
-        let Some((alias, passed)) = aliases
-            .iter()
-            .find_map(|alias| Some((alias, alias.passed(hop.id)?)))
+        let Some((alias, passed)) =
+            aliases.iter().find_map(|alias| Some((alias, alias.passed(hop.id)?)))
         else {
             return false;
         };
-        self.digipeaters[at] = WireId {
-            id: passed,
-            c_or_h: passed.ssid() == station::Ssid::S0,
-            ..hop
-        };
+        self.digipeaters[at] =
+            WireId { id: passed, c_or_h: passed.ssid() == station::Ssid::S0, ..hop };
         if alias.kind() == n_n::Kind::Trace && self.digipeaters.len() < MAX_DIGIPEATERS {
             self.digipeaters.insert(at, WireId::new(ours, true));
         }
@@ -495,15 +450,9 @@ impl Path {
         else {
             return false;
         };
-        self.digipeaters[at] = WireId {
-            id: mycall,
-            c_or_h: true,
-            ..self.digipeaters[at]
-        };
+        self.digipeaters[at] = WireId { id: mycall, c_or_h: true, ..self.digipeaters[at] };
         match how {
-            Preempt::Mark => self.digipeaters[next..at]
-                .iter_mut()
-                .for_each(|d| d.c_or_h = true),
+            Preempt::Mark => self.digipeaters[next..at].iter_mut().for_each(|d| d.c_or_h = true),
             Preempt::Drop => {
                 self.digipeaters.drain(..at);
             }
@@ -542,25 +491,9 @@ pub struct Frame {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Body {
-    I {
-        ns: Seq,
-        nr: Seq,
-        poll: Poll,
-        pid: Pid,
-        info: Bytes,
-    },
-    S {
-        kind: SupervisoryKind,
-        nr: Seq,
-        poll_final: PollFinal,
-        info: Bytes,
-    },
-    U {
-        kind: UnnumberedKind,
-        poll_final: PollFinal,
-        pid: Option<Pid>,
-        info: Bytes,
-    },
+    I { ns: Seq, nr: Seq, poll: Poll, pid: Pid, info: Bytes },
+    S { kind: SupervisoryKind, nr: Seq, poll_final: PollFinal, info: Bytes },
+    U { kind: UnnumberedKind, poll_final: PollFinal, pid: Option<Pid>, info: Bytes },
 }
 
 impl Body {
@@ -573,16 +506,9 @@ impl Body {
                 pid: Pid::from_byte(binary::u8::<_, Error>.parse_next(input)?),
                 info: rest(input),
             },
-            ControlField::S {
-                kind,
-                nr,
-                poll_final,
-            } => Self::S {
-                kind,
-                nr,
-                poll_final,
-                info: rest(input),
-            },
+            ControlField::S { kind, nr, poll_final } => {
+                Self::S { kind, nr, poll_final, info: rest(input) }
+            }
             ControlField::U { kind, poll_final } => Self::U {
                 kind,
                 poll_final,
@@ -599,19 +525,8 @@ impl Body {
     fn control(&self) -> ControlField {
         match *self {
             Self::I { ns, nr, poll, .. } => ControlField::I { ns, nr, poll },
-            Self::S {
-                kind,
-                nr,
-                poll_final,
-                ..
-            } => ControlField::S {
-                kind,
-                nr,
-                poll_final,
-            },
-            Self::U {
-                kind, poll_final, ..
-            } => ControlField::U { kind, poll_final },
+            Self::S { kind, nr, poll_final, .. } => ControlField::S { kind, nr, poll_final },
+            Self::U { kind, poll_final, .. } => ControlField::U { kind, poll_final },
         }
     }
 
@@ -663,9 +578,7 @@ impl Frame {
 
     /// Parse raw bytes with a specific modulus for the control field.
     pub fn parse_with_modulus(bytes: &[u8], modulus: Modulus) -> Result<Self, Error> {
-        Addressed::parse(bytes)?
-            .into_frame(modulus)
-            .map_err(|_| Error::TooShort(bytes.len()))
+        Addressed::parse(bytes)?.into_frame(modulus).map_err(|_| Error::TooShort(bytes.len()))
     }
 
     /// Encode the frame back to bytes.
@@ -766,16 +679,7 @@ impl Frame {
         info: Bytes,
     ) -> Self {
         debug_assert_eq!(ns.modulus(), nr.modulus());
-        Self {
-            path: Path::command(dst, src),
-            body: Body::I {
-                ns,
-                nr,
-                poll,
-                pid,
-                info,
-            },
-        }
+        Self { path: Path::command(dst, src), body: Body::I { ns, nr, poll, pid, info } }
     }
 
     /// Build a response S-frame (dst C=0, src C=1).
@@ -788,12 +692,7 @@ impl Frame {
     ) -> Self {
         Self {
             path: Path::response(dst, src),
-            body: Body::S {
-                kind,
-                nr,
-                poll_final: PollFinal::Final(final_bit),
-                info: Bytes::new(),
-            },
+            body: Body::S { kind, nr, poll_final: PollFinal::Final(final_bit), info: Bytes::new() },
         }
     }
 
@@ -807,12 +706,7 @@ impl Frame {
     ) -> Self {
         Self {
             path: Path::command(dst, src),
-            body: Body::S {
-                kind,
-                nr,
-                poll_final: PollFinal::Poll(poll),
-                info: Bytes::new(),
-            },
+            body: Body::S { kind, nr, poll_final: PollFinal::Poll(poll), info: Bytes::new() },
         }
     }
 
@@ -971,10 +865,7 @@ impl Addressed {
         let path = Path::parser(input)?;
         let first = peek(binary::u8::<_, Error>).parse_next(input)?;
         let rest = token::rest::<_, Error>.parse_next(input)?;
-        let addressed = Self {
-            path,
-            rest: Bytes::copy_from_slice(rest),
-        };
+        let addressed = Self { path, rest: Bytes::copy_from_slice(rest) };
         if first & 0x03 == 0x03 {
             decode_control_mod8(first, addressed.command_response())?;
         }
@@ -1082,10 +973,7 @@ impl Addressed {
     pub fn into_frame(self, modulus: Modulus) -> Result<Frame, Error> {
         let cr = self.command_response();
         let body = body(&mut Input::new(&self.rest), cr, modulus)?;
-        Ok(Frame {
-            path: self.path,
-            body,
-        })
+        Ok(Frame { path: self.path, body })
     }
 }
 

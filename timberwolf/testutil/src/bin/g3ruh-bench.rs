@@ -22,10 +22,7 @@ struct DemodConfig {
 
 fn configs() -> Vec<DemodConfig> {
     vec![
-        DemodConfig {
-            name: "default",
-            build: |sr| G3ruh9600DemodBuilder::new(sr).build(),
-        },
+        DemodConfig { name: "default", build: |sr| G3ruh9600DemodBuilder::new(sr).build() },
         DemodConfig {
             name: "slow-dpll",
             build: |sr| G3ruh9600DemodBuilder::new(sr).dpll_correction(0.03).build(),
@@ -63,10 +60,7 @@ fn configs() -> Vec<DemodConfig> {
         DemodConfig {
             name: "rrc-slow",
             build: |sr| {
-                G3ruh9600DemodBuilder::new(sr)
-                    .matched_rrc(true)
-                    .dpll_correction(0.03)
-                    .build()
+                G3ruh9600DemodBuilder::new(sr).matched_rrc(true).dpll_correction(0.03).build()
             },
         },
     ]

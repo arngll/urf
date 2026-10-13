@@ -15,32 +15,19 @@ fn a_datagram_whose_trailer_agrees_is_a_frame_and_one_that_does_not_is_not() {
     let mut corrupt = datagram.clone();
     corrupt[2] ^= 0x01;
     assert_eq!(frame_in(&corrupt), None);
-    assert_eq!(
-        frame_in(&with_trailer(b"1234567")),
-        None,
-        "nine bytes is a keepalive"
-    );
+    assert_eq!(frame_in(&with_trailer(b"1234567")), None, "nine bytes is a keepalive");
     assert_eq!(frame_in(&[]), None);
 }
 
 #[test]
 fn fend_and_fesc_are_escaped_on_a_stream_and_read_back_as_themselves() {
-    assert_eq!(
-        escaped(&[0xC0, 0x41, 0xDB]),
-        vec![0xDB, 0xDC, 0x41, 0xDB, 0xDD]
-    );
-    assert_eq!(
-        unescaped(&[0xDB, 0xDC, 0x41, 0xDB, 0xDD]),
-        vec![0xC0, 0x41, 0xDB]
-    );
+    assert_eq!(escaped(&[0xC0, 0x41, 0xDB]), vec![0xDB, 0xDC, 0x41, 0xDB, 0xDD]);
+    assert_eq!(unescaped(&[0xDB, 0xDC, 0x41, 0xDB, 0xDD]), vec![0xC0, 0x41, 0xDB]);
 }
 
 #[test]
 fn a_frame_on_a_stream_is_fend_the_frame_and_its_trailer_fend() {
-    assert_eq!(
-        fended(&Framing::Trailer.body(b"123456789")),
-        b"\xc0123456789\x6e\x90\xc0".to_vec()
-    );
+    assert_eq!(fended(&Framing::Trailer.body(b"123456789")), b"\xc0123456789\x6e\x90\xc0".to_vec());
 }
 
 #[test]
@@ -70,23 +57,15 @@ fn frames_read_off_a_stream_are_whole_however_it_arrives() {
 #[test]
 fn the_codec_writes_what_it_reads() {
     let mut out = BytesMut::new();
-    Delimited(Framing::Trailer)
-        .encode(b"123456789", &mut out)
-        .unwrap();
+    Delimited(Framing::Trailer).encode(b"123456789", &mut out).unwrap();
     assert_eq!(&out[..], b"\xc0123456789\x6e\x90\xc0");
-    assert_eq!(
-        Delimited(Framing::Trailer).decode(&mut out).unwrap(),
-        Some(b"123456789".to_vec())
-    );
+    assert_eq!(Delimited(Framing::Trailer).decode(&mut out).unwrap(), Some(b"123456789".to_vec()));
     assert_eq!(Delimited(Framing::Trailer).decode(&mut out).unwrap(), None);
 }
 
 #[test]
 fn a_kiss_data_frame_is_fend_the_port_zero_command_the_frame_fend() {
-    assert_eq!(
-        fended(&Framing::Kiss.body(b"a\xc0b")),
-        b"\xc0\x00a\xdb\xdcb\xc0".to_vec()
-    );
+    assert_eq!(fended(&Framing::Kiss.body(b"a\xc0b")), b"\xc0\x00a\xdb\xdcb\xc0".to_vec());
 }
 
 #[test]
@@ -102,16 +81,10 @@ fn only_data_frames_for_port_zero_are_read_off_a_kiss_stream() {
 
 #[tokio::test]
 async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
-    let stream_at = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let stream_at = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let slave = over_tcp(Side::Listen(stream_at)).await;
     let early = transmitted(&slave, b"too soon").await;
-    assert_eq!(
-        (early.accepted, early.error.as_str()),
-        (false, "the TCP peer is not connected")
-    );
+    assert_eq!((early.accepted, early.error.as_str()), (false, "the TCP peer is not connected"));
 
     let master = over_tcp(Side::Connect(stream_at)).await;
     let connected = |axudp: &Axudp| match &axudp.channels["link"].peer {
@@ -132,23 +105,14 @@ async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
     assert!(transmitted(&master, frame).await.accepted);
     assert!(transmitted(&slave, b"and back").await.accepted);
     let heard = next(&mut at_slave).await;
-    assert_eq!(
-        (heard.channel.as_str(), heard.payload),
-        ("link", Bytes::copy_from_slice(frame))
-    );
+    assert_eq!((heard.channel.as_str(), heard.payload), ("link", Bytes::copy_from_slice(frame)));
     let heard = next(&mut at_master).await;
     assert_eq!(heard.payload, b"and back".to_vec());
 }
 
 async fn over_tcp(side: Side) -> Arc<Axudp> {
     let unused: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    Axudp::start(
-        unused,
-        &[("link".into(), Reach::Tcp(side, Framing::Trailer))],
-        500,
-    )
-    .await
-    .unwrap()
+    Axudp::start(unused, &[("link".into(), Reach::Tcp(side, Framing::Trailer))], 500).await.unwrap()
 }
 
 fn on_link(payload: &[u8]) -> modem::TransmitRequest {
@@ -161,19 +125,11 @@ fn on_link(payload: &[u8]) -> modem::TransmitRequest {
 }
 
 async fn transmitted(axudp: &Axudp, payload: &[u8]) -> modem::TransmitResponse {
-    axudp
-        .transmit(Request::new(on_link(payload)))
-        .await
-        .unwrap()
-        .into_inner()
+    axudp.transmit(Request::new(on_link(payload))).await.unwrap().into_inner()
 }
 
 async fn hearing(axudp: &Axudp) -> <Axudp as Modem>::ReceiveFramesStream {
-    axudp
-        .receive_frames(Request::new(modem::ReceiveRequest {}))
-        .await
-        .unwrap()
-        .into_inner()
+    axudp.receive_frames(Request::new(modem::ReceiveRequest {})).await.unwrap().into_inner()
 }
 
 async fn next(stream: &mut <Axudp as Modem>::ReceiveFramesStream) -> modem::Frame {
@@ -194,12 +150,8 @@ async fn a_frame_transmitted_to_a_peer_is_received_there_as_it_was() {
     let probe_b = UdpSocket::bind(a_udp).await.unwrap();
     let addr_b = probe_b.local_addr().unwrap();
     drop(probe_b);
-    let a = Axudp::start(addr_a, &[("link".into(), Reach::Udp(addr_b))], 500)
-        .await
-        .unwrap();
-    let b = Axudp::start(addr_b, &[("link".into(), Reach::Udp(addr_a))], 500)
-        .await
-        .unwrap();
+    let a = Axudp::start(addr_a, &[("link".into(), Reach::Udp(addr_b))], 500).await.unwrap();
+    let b = Axudp::start(addr_b, &[("link".into(), Reach::Udp(addr_a))], 500).await.unwrap();
 
     let mut heard_at_b = hearing(&b).await;
     let sent = transmitted(&a, b"an AX.25 or ARNGLL frame").await;
@@ -215,10 +167,7 @@ async fn a_frame_transmitted_to_a_peer_is_received_there_as_it_was() {
 
     let too_big = transmitted(&a, &[0; 499]).await;
     assert!(!too_big.accepted);
-    assert_eq!(
-        too_big.error,
-        "501 bytes with the trailer, and the peer reads 500"
-    );
+    assert_eq!(too_big.error, "501 bytes with the trailer, and the peer reads 500");
 }
 
 mod properties {
@@ -238,12 +187,8 @@ mod properties {
 
     fn decode_all(framing: Framing, stream: &[u8]) -> Vec<Vec<u8>> {
         let mut src = BytesMut::from(stream);
-        std::iter::from_fn(|| {
-            Delimited(framing)
-                .decode(&mut src)
-                .expect("decoding reads memory")
-        })
-        .collect()
+        std::iter::from_fn(|| Delimited(framing).decode(&mut src).expect("decoding reads memory"))
+            .collect()
     }
 
     proptest! {

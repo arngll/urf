@@ -11,10 +11,7 @@ const TOOLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools");
 
 #[test]
 fn coverage_self_test_holds() {
-    let output = Command::new("sh")
-        .arg(format!("{TOOLS}/coverage-test.sh"))
-        .output()
-        .unwrap();
+    let output = Command::new("sh").arg(format!("{TOOLS}/coverage-test.sh")).output().unwrap();
     assert!(
         output.status.success(),
         "{} {}",
@@ -45,12 +42,7 @@ fn coverage_command_compares_snapshots_without_running_tests() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.to_string().as_bytes())
-            .unwrap();
+        child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
         let output = child.wait_with_output().unwrap();
         assert_eq!(
             output.status.code(),

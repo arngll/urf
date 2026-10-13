@@ -35,13 +35,7 @@ struct End {
 impl End {
     fn new(session: session::Session) -> Self {
         let (reader, writer) = session.split();
-        Self {
-            reader,
-            writer,
-            held: None,
-            up: false,
-            ended: None,
-        }
+        Self { reader, writer, held: None, up: false, ended: None }
     }
 }
 
@@ -67,20 +61,13 @@ pub(super) enum Answer {
 impl Splice {
     /// Splice the call's session end `call` to the user's link's `user`.
     pub(super) fn new(call: session::Session, user: session::Session) -> Self {
-        Self {
-            call: End::new(call),
-            user: End::new(user),
-            holding: None,
-        }
+        Self { call: End::new(call), user: End::new(user), holding: None }
     }
 
     /// Splice them, the call on `key` held unanswered until the user's
     /// link is up.
     pub(super) fn holding(call: session::Session, user: session::Session, key: CallKey) -> Self {
-        Self {
-            holding: Some(key),
-            ..Self::new(call, user)
-        }
+        Self { holding: Some(key), ..Self::new(call, user) }
     }
 
     /// Pass what each side has said to the other, as far as it takes
@@ -124,10 +111,8 @@ fn pass(from: &mut End, to: &End) {
             return;
         }
         // A session gone without saying why went as a failed link does.
-        let said = from
-            .reader
-            .try_recv()
-            .unwrap_or(Some(Received::Closed(session::Closed::LinkFailure)));
+        let said =
+            from.reader.try_recv().unwrap_or(Some(Received::Closed(session::Closed::LinkFailure)));
         match said {
             Some(Received::Data { data, .. }) => from.held = Some(data),
             Some(Received::Connected) => from.up = true,

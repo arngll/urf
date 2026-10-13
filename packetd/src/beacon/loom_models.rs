@@ -16,10 +16,7 @@ const INTERVAL: Duration = Duration::from_secs(600);
 
 fn beacons(now: Instant) -> Arc<Beacons> {
     Arc::new(Beacons::new(
-        &PortArngll {
-            beacon_interval: Some(INTERVAL),
-            ..PortArngll::default()
-        },
+        &PortArngll { beacon_interval: Some(INTERVAL), ..PortArngll::default() },
         now,
     ))
 }

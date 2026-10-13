@@ -18,13 +18,7 @@ impl Session {
     /// backpressure a writer should feel.  Call it off the async
     /// runtime.
     pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
-        self.down
-            .send(Request::Data {
-                pid,
-                data,
-                paclen: None,
-            })
-            .map_err(|_| Gone)
+        self.down.send(Request::Data { pid, data, paclen: None }).map_err(|_| Gone)
     }
 
     /// Ask the link to come down.
@@ -47,31 +41,20 @@ impl Writer {
 
 /// A data message, as the link passes it up.
 fn data(info: &'static [u8]) -> Received {
-    Received::Data {
-        pid: Pid::NoLayer3,
-        data: Bytes::from_static(info),
-    }
+    Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(info) }
 }
 
 /// Give the session `UP_CAPACITY` messages it does not read.
 fn fill(attachment: &Attachment) {
     for _ in 0..UP_CAPACITY {
-        attachment
-            .room()
-            .unwrap()
-            .expect("room for another")
-            .send(data(b"x"));
+        attachment.room().unwrap().expect("room for another").send(data(b"x"));
     }
 }
 
 #[test]
 fn a_session_with_room_takes_what_the_link_passes_up() {
     let (attachment, mut session) = attach();
-    attachment
-        .room()
-        .unwrap()
-        .expect("a new session has room")
-        .send(Received::Connected);
+    attachment.room().unwrap().expect("a new session has room").send(Received::Connected);
     assert_eq!(session.try_recv(), Some(Received::Connected));
 }
 
@@ -135,8 +118,5 @@ fn a_departed_link_is_reported_to_the_writer() {
     let (attachment, session) = attach();
     drop(attachment);
     assert_eq!(session.disconnect(), Err(Gone));
-    assert_eq!(
-        session.send(Pid::NoLayer3, Bytes::from_static(b"x")),
-        Err(Gone)
-    );
+    assert_eq!(session.send(Pid::NoLayer3, Bytes::from_static(b"x")), Err(Gone));
 }

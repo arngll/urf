@@ -17,10 +17,9 @@ pub(super) fn write(dir: &Path, case: &str, signal: &Signal) -> Result<(), Strin
                 .flat_map(f32::to_le_bytes)
                 .collect(),
         ),
-        Signal::Real(samples) => (
-            path(dir, case, false),
-            samples.iter().copied().flat_map(f32::to_le_bytes).collect(),
-        ),
+        Signal::Real(samples) => {
+            (path(dir, case, false), samples.iter().copied().flat_map(f32::to_le_bytes).collect())
+        }
     };
     let parent = path.parent().ok_or("a recording has no directory")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -30,21 +29,10 @@ pub(super) fn write(dir: &Path, case: &str, signal: &Signal) -> Result<(), Strin
 pub(super) fn read(dir: &Path, case: &str, iq: bool) -> Result<Signal, String> {
     let path = path(dir, case, iq);
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let values: Vec<f32> = bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|word| f32::from_le_bytes(*word))
-        .collect();
+    let values: Vec<f32> =
+        bytes.as_chunks::<4>().0.iter().map(|word| f32::from_le_bytes(*word)).collect();
     Ok(if iq {
-        Signal::Iq(
-            values
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&[re, im]| Iq::new(re, im))
-                .collect(),
-        )
+        Signal::Iq(values.as_chunks::<2>().0.iter().map(|&[re, im]| Iq::new(re, im)).collect())
     } else {
         Signal::Real(values)
     })

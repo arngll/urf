@@ -209,10 +209,7 @@ fn a_batch_is_read_under_the_pid_its_first_byte_names() {
 fn a_disabled_session_sends_as_it_was_handed() {
     let session = CompressSession::disabled();
     let data = Bytes::from_static(b"hello world hello world hello world hello world");
-    assert_eq!(
-        session.compress_outbound(Pid::NoLayer3, data.clone()),
-        (Pid::NoLayer3, data)
-    );
+    assert_eq!(session.compress_outbound(Pid::NoLayer3, data.clone()), (Pid::NoLayer3, data));
 }
 
 #[test]

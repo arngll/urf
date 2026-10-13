@@ -75,17 +75,9 @@ struct Fill {
 
 impl Framing {
     fn fill(self, modulation: Modulation) -> Fill {
-        let il2p = |octet| Fill {
-            octet,
-            lead: 32,
-            tail: 4,
-        };
+        let il2p = |octet| Fill { octet, lead: 32, tail: 4 };
         match (self, modulation) {
-            (Framing::Hdlc | Framing::Fx25, _) => Fill {
-                octet: 0x7e,
-                lead: 32,
-                tail: 4,
-            },
+            (Framing::Hdlc | Framing::Fx25, _) => Fill { octet: 0x7e, lead: 32, tail: 4 },
             // IL2P v0.6's PSK preamble: zeros, which its differential maps
             // send as a carrier reversed every symbol.
             (Framing::Il2p(_), Modulation::Differential { .. }) => il2p(0x00),
@@ -93,29 +85,15 @@ impl Framing {
             // (0,0), a tone under O-QPSK's stagger, which fixes the
             // carrier's phase only less the timing; 0xdd codes to a
             // four-symbol pattern that is not (timberwolf-z1r.54.4).
-            (
-                Framing::Il2p(_),
-                Modulation::Psk {
-                    coding: Code::ViterbiK7,
-                    ..
-                },
-            ) => il2p(0xdd),
-            (
-                Framing::Il2p(_),
-                Modulation::Psk {
-                    mode: Mode::Qpsk | Mode::Oqpsk,
-                    ..
-                },
-            ) => il2p(0x1b),
+            (Framing::Il2p(_), Modulation::Psk { coding: Code::ViterbiK7, .. }) => il2p(0xdd),
+            (Framing::Il2p(_), Modulation::Psk { mode: Mode::Qpsk | Mode::Oqpsk, .. }) => {
+                il2p(0x1b)
+            }
             (
                 Framing::Il2p(_),
                 Modulation::Afsk1200 | Modulation::G3ruh9600 | Modulation::Psk { .. },
             ) => il2p(0x55),
-            (Framing::Ieee802154, _) => Fill {
-                octet: 0x00,
-                lead: 0,
-                tail: 0,
-            },
+            (Framing::Ieee802154, _) => Fill { octet: 0x00, lead: 0, tail: 0 },
         }
     }
 
@@ -163,9 +141,7 @@ pub fn tail(
 }
 
 fn idle(framing: Framing, fill: &Fill, octets: usize) -> Vec<bool> {
-    std::iter::repeat_n(fill.octet, octets)
-        .flat_map(|octet| framing.octet_bits(octet))
-        .collect()
+    std::iter::repeat_n(fill.octet, octets).flat_map(|octet| framing.octet_bits(octet)).collect()
 }
 
 /// One frame's bits as its framing encodes it, and no more.
@@ -173,16 +149,9 @@ pub fn frame(payload: &[u8], framing: Framing) -> Result<Vec<bool>, String> {
     if framing == Framing::Hdlc {
         let mut buf = [0u8; 8192];
         let len = hdlc_encode_bits(payload, &mut buf).map_err(|e| format!("HDLC encode: {}", e))?;
-        return Ok(buf
-            .iter()
-            .flat_map(|&octet| framing.octet_bits(octet))
-            .take(len)
-            .collect());
+        return Ok(buf.iter().flat_map(|&octet| framing.octet_bits(octet)).take(len).collect());
     }
-    Ok(encode(payload, framing)?
-        .into_iter()
-        .flat_map(|octet| framing.octet_bits(octet))
-        .collect())
+    Ok(encode(payload, framing)?.into_iter().flat_map(|octet| framing.octet_bits(octet)).collect())
 }
 
 /// One keying's bits: the preamble, each frame back to back as it
@@ -258,14 +227,8 @@ mod tests {
         let framing = Framing::Ieee802154;
         assert_eq!(preamble(framing, DSSS, octet), zero_octet);
         assert_eq!(tail(framing, DSSS, octet), zero_octet);
-        assert_eq!(
-            preamble(framing, DSSS, Some(Duration::from_millis(4))),
-            zero_octet.repeat(2)
-        );
-        assert_eq!(
-            tail(framing, DSSS, Some(Duration::ZERO)),
-            Vec::<bool>::new()
-        );
+        assert_eq!(preamble(framing, DSSS, Some(Duration::from_millis(4))), zero_octet.repeat(2));
+        assert_eq!(tail(framing, DSSS, Some(Duration::ZERO)), Vec::<bool>::new());
         assert_eq!(preamble(framing, DSSS, None), Vec::<bool>::new());
         assert_eq!(tail(framing, DSSS, None), Vec::<bool>::new());
     }
@@ -280,34 +243,17 @@ mod tests {
     #[test]
     fn il2p_keys_up_coherent_qpsk_with_0x1b_or_0xdd_under_the_k7_code_and_0x55_otherwise() {
         let il2p = Framing::Il2p(TrailingCrc::Absent);
-        let psk = |mode, coding| Modulation::Psk {
-            mode,
-            symbol_rate: 1600.0,
-            rrc_alpha: 0.25,
-            coding,
-        };
+        let psk =
+            |mode, coding| Modulation::Psk { mode, symbol_rate: 1600.0, rrc_alpha: 0.25, coding };
         for mode in [crate::psk::Mode::Qpsk, crate::psk::Mode::Oqpsk] {
             for coding in [Code::None, Code::LdpcTc512] {
-                assert_eq!(
-                    preamble(il2p, psk(mode, coding), None),
-                    msb_first(&[0x1b; 32])
-                );
+                assert_eq!(preamble(il2p, psk(mode, coding), None), msb_first(&[0x1b; 32]));
                 assert_eq!(tail(il2p, psk(mode, coding), None), msb_first(&[0x1b; 4]));
             }
         }
-        for mode in [
-            crate::psk::Mode::Bpsk,
-            crate::psk::Mode::Qpsk,
-            crate::psk::Mode::Oqpsk,
-        ] {
-            assert_eq!(
-                preamble(il2p, psk(mode, Code::ViterbiK7), None),
-                msb_first(&[0xdd; 32])
-            );
-            assert_eq!(
-                tail(il2p, psk(mode, Code::ViterbiK7), None),
-                msb_first(&[0xdd; 4])
-            );
+        for mode in [crate::psk::Mode::Bpsk, crate::psk::Mode::Qpsk, crate::psk::Mode::Oqpsk] {
+            assert_eq!(preamble(il2p, psk(mode, Code::ViterbiK7), None), msb_first(&[0xdd; 32]));
+            assert_eq!(tail(il2p, psk(mode, Code::ViterbiK7), None), msb_first(&[0xdd; 4]));
         }
         for modulation in [
             psk(crate::psk::Mode::Bpsk, Code::None),
@@ -339,9 +285,8 @@ mod tests {
             134, 162, 64, 64, 64, 64, 224, 156, 96, 134, 130, 152, 152, 97, 3, 240, 72, 101, 108,
             108, 111,
         ];
-        let second: &[u8] = &[
-            134, 136, 100, 138, 140, 142, 224, 130, 132, 98, 134, 136, 138, 97, 3, 240,
-        ];
+        let second: &[u8] =
+            &[134, 136, 100, 138, 140, 142, 224, 130, 132, 98, 134, 136, 138, 97, 3, 240];
         let flag = msb_first(&[0x7e]);
         let mut expected = flag.clone();
         expected.extend(&msb_first(&[
@@ -356,10 +301,7 @@ mod tests {
         expected.extend([false; 7]);
 
         let octet = Some(Duration::from_millis(1));
-        let frames = [
-            frame(first, Framing::Hdlc).unwrap(),
-            frame(second, Framing::Hdlc).unwrap(),
-        ];
+        let frames = [frame(first, Framing::Hdlc).unwrap(), frame(second, Framing::Hdlc).unwrap()];
         assert_eq!(
             burst(
                 &preamble(Framing::Hdlc, Modulation::Afsk1200, octet),

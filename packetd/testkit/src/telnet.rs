@@ -74,9 +74,7 @@ impl Telnet {
                 self.pending = got;
                 return Err(why);
             }
-            self.stream
-                .set_read_timeout(Some(remaining.min(Duration::from_millis(500))))
-                .unwrap();
+            self.stream.set_read_timeout(Some(remaining.min(Duration::from_millis(500)))).unwrap();
             match self.stream.read(&mut buf) {
                 Ok(0) => {
                     self.seen.push_str(&got);

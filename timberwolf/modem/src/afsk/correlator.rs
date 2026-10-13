@@ -74,22 +74,14 @@ impl Correlator {
 
     pub fn with_tones(sample_rate: f32, window_len: usize, mark: f32, space: f32) -> Self {
         let tone = |frequency: f32, phase: fn(f32) -> f32| -> Vec<f32> {
-            (0..window_len)
-                .map(|i| phase(2.0 * PI * frequency * i as f32 / sample_rate))
-                .collect()
+            (0..window_len).map(|i| phase(2.0 * PI * frequency * i as f32 / sample_rate)).collect()
         };
         let (mark_sin, mark_cos) = (tone(mark, f32::sin), tone(mark, f32::cos));
         let (space_sin, space_cos) = (tone(space, f32::sin), tone(space, f32::cos));
 
         let window_len =
             NonZeroUsize::new(window_len).expect("a correlation window holds a sample");
-        Self {
-            mark_sin,
-            mark_cos,
-            space_sin,
-            space_cos,
-            window: DelayLine::new(window_len),
-        }
+        Self { mark_sin, mark_cos, space_sin, space_cos, window: DelayLine::new(window_len) }
     }
 
     /// The reference tones the window is correlated against, oldest
@@ -143,9 +135,7 @@ mod tests {
     const SAMPLE_RATE: f32 = 48000.0;
 
     fn sine_wave(freq: f32, sample_rate: f32, n: usize) -> Vec<f32> {
-        (0..n)
-            .map(|i| (2.0 * PI * freq * i as f32 / sample_rate).sin())
-            .collect()
+        (0..n).map(|i| (2.0 * PI * freq * i as f32 / sample_rate).sin()).collect()
     }
 
     #[test]
@@ -191,27 +181,18 @@ mod tests {
         assert!(mark_val > 0.0);
         assert!(space_val < 0.0);
         // Mark magnitude should be comparable to space magnitude.
-        assert!(
-            mark_val.abs() > space_val.abs() * 0.3,
-            "mark={mark_val}, space={space_val}"
-        );
+        assert!(mark_val.abs() > space_val.abs() * 0.3, "mark={mark_val}, space={space_val}");
     }
 
     #[test]
     fn the_power_detector_takes_the_gained_space_power_from_the_mark_power() {
-        let powers = Powers {
-            mark: 16.0,
-            space: 4.0,
-        };
+        let powers = Powers { mark: 16.0, space: 4.0 };
         assert_eq!(Detector::Power.discriminate(powers, 1.5), 7.0);
     }
 
     #[test]
     fn the_magnitude_detector_takes_the_gained_space_magnitude_from_the_mark_magnitude() {
-        let powers = Powers {
-            mark: 16.0,
-            space: 4.0,
-        };
+        let powers = Powers { mark: 16.0, space: 4.0 };
         assert_eq!(Detector::Magnitude.discriminate(powers, 1.5), 1.0);
     }
 
@@ -267,12 +248,9 @@ mod properties {
     ) -> Vec<(f64, f64, f64)> {
         let power = |tone: f32, samples: &[f64]| {
             let w = 2.0 * PI * f64::from(tone) / f64::from(sample_rate);
-            let (i, q) = samples
-                .iter()
-                .enumerate()
-                .fold((0.0, 0.0), |(i, q), (t, &s)| {
-                    (i + s * (w * t as f64).cos(), q + s * (w * t as f64).sin())
-                });
+            let (i, q) = samples.iter().enumerate().fold((0.0, 0.0), |(i, q), (t, &s)| {
+                (i + s * (w * t as f64).cos(), q + s * (w * t as f64).sin())
+            });
             i * i + q * q
         };
         let mut padded = vec![0.0f64; window];

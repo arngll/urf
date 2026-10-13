@@ -91,8 +91,7 @@ impl Tx {
             // Upsample: one symbol sample, then sps-1 zeros → RRC shapes it.
             let shaped_i = self.rrc_i.process(point.re);
             let shaped_q = self.rrc_q.process(point.im);
-            self.output_buf
-                .push(iq(shaped_i, self.q_delay.push(shaped_q)));
+            self.output_buf.push(iq(shaped_i, self.q_delay.push(shaped_q)));
 
             for _ in 1..self.samples_per_symbol {
                 let si = self.rrc_i.process(0.0);
@@ -137,13 +136,7 @@ mod tests {
         let mut tx_no_fec = Tx::new(1600.0, 48000.0, 0.25, 65, crate::psk::coding::Code::None);
         let no_fec_len = tx_no_fec.modulate(&bits).len();
 
-        let mut tx_fec = Tx::new(
-            1600.0,
-            48000.0,
-            0.25,
-            65,
-            crate::psk::coding::Code::ViterbiK7,
-        );
+        let mut tx_fec = Tx::new(1600.0, 48000.0, 0.25, 65, crate::psk::coding::Code::ViterbiK7);
         let fec_len = tx_fec.modulate(&bits).len();
 
         // Rate 1/2 FEC doubles the channel bits + tail bits.

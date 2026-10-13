@@ -14,11 +14,7 @@ enum Acquisition {
 
 impl Acquisition {
     fn delimiting(zeros: usize) -> Self {
-        if zeros >= PREAMBLE_SYMBOLS {
-            Self::Delimiter
-        } else {
-            Self::Searching
-        }
+        if zeros >= PREAMBLE_SYMBOLS { Self::Delimiter } else { Self::Searching }
     }
 
     fn push(&mut self, nibble: u8) -> bool {

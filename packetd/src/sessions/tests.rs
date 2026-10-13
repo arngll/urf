@@ -12,9 +12,8 @@ use std::time::Duration;
 
 /// Serve `service` on a free port, and say where.
 async fn served(service: Service) -> String {
-    let bound = urf::listen::bind(&urf::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap()))
-        .await
-        .unwrap();
+    let bound =
+        urf::listen::bind(&urf::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap())).await.unwrap();
     let address = format!("http://{}", bound.at().unwrap());
     let server = server(service.clone());
     tokio::spawn(
@@ -51,18 +50,9 @@ fn a_failure_has_a_detail_only_where_its_reason_does_not_say_it() {
     assert_eq!(failure_of(Closed::NoRoute), (FailureReason::NoRoute, ""));
     assert_eq!(failure_of(Closed::Normal), (FailureReason::Refused, ""));
     assert_eq!(failure_of(Closed::Busy), (FailureReason::Busy, ""));
-    assert_eq!(
-        failure_of(Closed::AlreadyLinked),
-        (FailureReason::AlreadyLinked, "")
-    );
-    assert_eq!(
-        failure_of(Closed::LinkFailure),
-        (FailureReason::NoRoute, "link failed")
-    );
-    assert_eq!(
-        failure_of(Closed::Timeout),
-        (FailureReason::Timeout, "no answer")
-    );
+    assert_eq!(failure_of(Closed::AlreadyLinked), (FailureReason::AlreadyLinked, ""));
+    assert_eq!(failure_of(Closed::LinkFailure), (FailureReason::NoRoute, "link failed"));
+    assert_eq!(failure_of(Closed::Timeout), (FailureReason::Timeout, "no answer"));
     assert_eq!(
         failure_of(Closed::EngineShutdown),
         (FailureReason::Unspecified, "engine shutting down")
@@ -77,10 +67,7 @@ fn a_netrom_circuit_not_placed_says_why() {
     );
     assert_eq!(
         not_placed(router::NotPlaced::Full, id("N7LEM")),
-        (
-            FailureReason::EngineFull,
-            "every NET/ROM circuit name is in use".to_string()
-        )
+        (FailureReason::EngineFull, "every NET/ROM circuit name is in use".to_string())
     );
 }
 
@@ -88,35 +75,17 @@ fn a_netrom_circuit_not_placed_says_why() {
 fn a_station_crosses_the_wire_by_its_parts() {
     assert_eq!(
         packet_api::Station::from(id("NJ7P-15")),
-        packet_api::Station {
-            callsign: "NJ7P".into(),
-            ssid: 15
-        }
+        packet_api::Station { callsign: "NJ7P".into(), ssid: 15 }
     );
     assert_eq!(
         packet_api::Station::from(id("NJ7P")),
-        packet_api::Station {
-            callsign: "NJ7P".into(),
-            ssid: 0
-        }
+        packet_api::Station { callsign: "NJ7P".into(), ssid: 0 }
     );
-    let back = station_of(
-        &packet_api::Station {
-            callsign: "NJ7P".into(),
-            ssid: 15,
-        },
-        "dst",
-    )
-    .unwrap();
+    let back =
+        station_of(&packet_api::Station { callsign: "NJ7P".into(), ssid: 15 }, "dst").unwrap();
     assert_eq!(back, id("NJ7P-15"));
-    let bad = station_of(
-        &packet_api::Station {
-            callsign: "NJ7P".into(),
-            ssid: 16,
-        },
-        "dst",
-    )
-    .unwrap_err();
+    let bad =
+        station_of(&packet_api::Station { callsign: "NJ7P".into(), ssid: 16 }, "dst").unwrap_err();
     assert_eq!(bad.code(), tonic::Code::InvalidArgument);
     assert_eq!(bad.message(), "dst: SSID 16 is out of range (0-15)");
 }
@@ -173,10 +142,7 @@ fn timed(
     rose: Option<crate::rose::Handle>,
 ) -> (Service, Started) {
     let (started, timers) = tokio::sync::mpsc::unbounded_channel();
-    (
-        Service::with_ack_timer(switch, router, rose, Manual(started)),
-        timers,
-    )
+    (Service::with_ack_timer(switch, router, rose, Manual(started)), timers)
 }
 
 async fn engine() -> Engine {
@@ -196,11 +162,7 @@ async fn secured_engine(
 ) -> Engine {
     let security = crate::security::Port::start(security).unwrap();
     engine_with_mac(move |tx| {
-        Arc::new(
-            bare_mac_of("NJ7P", tx)
-                .with_arngll(policy)
-                .with_security(security),
-        )
+        Arc::new(bare_mac_of("NJ7P", tx).with_arngll(policy).with_security(security))
     })
     .await
 }
@@ -220,12 +182,7 @@ async fn engine_with_mac(
     let (service, timers) = timed(switch.clone(), None, None);
     let address = served(service).await;
 
-    Engine {
-        switch,
-        wire,
-        address,
-        timers,
-    }
+    Engine { switch, wire, address, timers }
 }
 
 /// An engine that does ROSE as `call` at `address`, reaching the
@@ -236,11 +193,8 @@ async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> En
     let mut ports = Map::new();
     ports.insert(VHF, test_mac_of(call, wire_tx));
     let (tap_tx, tap_rx) = crossbeam_channel::bounded(1024);
-    let switch =
-        switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx).with_taps(switch::Taps {
-            netrom: None,
-            rose: Some(tap_tx),
-        });
+    let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx)
+        .with_taps(switch::Taps { netrom: None, rose: Some(tap_tx) });
     let mgmt = switch.clone();
     std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
     let mut table = protocol::rose::route::Routes::default();
@@ -249,10 +203,7 @@ async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> En
         table.add(
             urf::types::rose::Address::parse_str(&padded).unwrap(),
             protocol::rose::route::Mask::new(prefix.len() as u8).unwrap(),
-            protocol::netrom::routing::Via {
-                id: id(via),
-                port: VHF,
-            },
+            protocol::netrom::routing::Via { id: id(via), port: VHF },
         );
     }
     let (rose, _thread) = crate::rose::start(crate::rose::Setup {
@@ -272,12 +223,7 @@ async fn rose_engine(call: &str, address: &str, routes: Vec<(&str, &str)>) -> En
     .unwrap();
     let (service, timers) = timed(switch.clone(), None, Some(rose));
     let address = served(service).await;
-    Engine {
-        switch,
-        wire,
-        address,
-        timers,
-    }
+    Engine { switch, wire, address, timers }
 }
 
 /// An engine that does NET/ROM as `call`: its router broadcasts
@@ -297,11 +243,8 @@ async fn netrom_engine_with(
     let mut ports = Map::new();
     ports.insert(VHF, test_mac_of(call, wire_tx));
     let (tap_tx, tap_rx) = crossbeam_channel::bounded(1024);
-    let switch =
-        switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx).with_taps(switch::Taps {
-            netrom: Some(tap_tx),
-            rose: None,
-        });
+    let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx)
+        .with_taps(switch::Taps { netrom: Some(tap_tx), rose: None });
     // The session daemon's node answers at the node's own callsign;
     // a node nothing answers at announces nothing (ukza-4y8).
     let _ = switch.listeners().register(
@@ -331,9 +274,7 @@ async fn netrom_engine_with(
             routes,
             inp3,
         },
-        ports: [(VHF, crate::config::PortNetrom::default())]
-            .into_iter()
-            .collect(),
+        ports: [(VHF, crate::config::PortNetrom::default())].into_iter().collect(),
         tap: tap_rx,
     })
     .unwrap();
@@ -341,12 +282,7 @@ async fn netrom_engine_with(
     let (service, timers) = timed(switch.clone(), Some(router), None);
     let address = served(service).await;
 
-    Engine {
-        switch,
-        wire,
-        address,
-        timers,
-    }
+    Engine { switch, wire, address, timers }
 }
 
 /// Everything one engine sends, the other hears, both ways.  The
@@ -398,10 +334,8 @@ fn carry(
 async fn client(engine: &Engine) -> PacketClient<tonic::transport::Channel> {
     // The server is coming up on another task; give it a moment.
     for _ in 0..50 {
-        if let Ok(channel) = tonic::transport::Endpoint::from_shared(engine.address.clone())
-            .unwrap()
-            .connect()
-            .await
+        if let Ok(channel) =
+            tonic::transport::Endpoint::from_shared(engine.address.clone()).unwrap().connect().await
         {
             return PacketClient::new(channel);
         }
@@ -412,45 +346,33 @@ async fn client(engine: &Engine) -> PacketClient<tonic::transport::Channel> {
 
 fn netrom_listen(call: &str, advertise: Vec<packet_api::Advertisement>) -> ListenRequest {
     ListenRequest {
-        listen: Some(packet_api::listen_request::Listen::Netrom(
-            packet_api::NetromListen {
-                station: Some(packet_api::Station::from(id(call))),
-                advertise,
-            },
-        )),
+        listen: Some(packet_api::listen_request::Listen::Netrom(packet_api::NetromListen {
+            station: Some(packet_api::Station::from(id(call))),
+            advertise,
+        })),
         backlog: None,
     }
 }
 
 fn advertised(alias: &str, quality: u32) -> packet_api::Advertisement {
-    packet_api::Advertisement {
-        alias: Some(packet_api::Alias {
-            alias: alias.into(),
-        }),
-        quality,
-    }
+    packet_api::Advertisement { alias: Some(packet_api::Alias { alias: alias.into() }), quality }
 }
 
 fn rose_listen() -> ListenRequest {
     ListenRequest {
-        listen: Some(packet_api::listen_request::Listen::Rose(
-            packet_api::RoseListen { address: None },
-        )),
+        listen: Some(packet_api::listen_request::Listen::Rose(packet_api::RoseListen {
+            address: None,
+        })),
         backlog: None,
     }
 }
 
 fn ax25_listen(call: &str) -> ListenRequest {
     ListenRequest {
-        listen: Some(packet_api::listen_request::Listen::Ax25(
-            packet_api::Ax25Listen {
-                station: Some(packet_api::Station {
-                    callsign: call.into(),
-                    ssid: 0,
-                }),
-                ports: vec![],
-            },
-        )),
+        listen: Some(packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
+            station: Some(packet_api::Station { callsign: call.into(), ssid: 0 }),
+            ports: vec![],
+        })),
         backlog: None,
     }
 }
@@ -472,10 +394,7 @@ fn first_text(dst: &str, src: &str, modulus: Modulus) -> Bytes {
 /// Read the caller's first text off an accepted circuit.
 async fn read_hello(circuit: &mut tonic::Streaming<packet_api::FromEngine>) {
     let hello = arriving(circuit, "the caller's text should arrive", "data").await;
-    assert_eq!(
-        hello.message,
-        Some(packet_api::from_engine::Message::Data(b"hello".to_vec()))
-    );
+    assert_eq!(hello.message, Some(packet_api::from_engine::Message::Data(b"hello".to_vec())));
 }
 
 fn sabm() -> Bytes {
@@ -495,10 +414,7 @@ async fn accepting(
     listener: u64,
     capacity: usize,
     expect: &str,
-) -> (
-    tokio::sync::mpsc::Sender<Inbound>,
-    tonic::Streaming<packet_api::FromEngine>,
-) {
+) -> (tokio::sync::mpsc::Sender<Inbound>, tonic::Streaming<packet_api::FromEngine>) {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(capacity);
     to_engine.send(take(listener)).await.unwrap();
     let circuit = tokio::time::timeout(
@@ -534,18 +450,13 @@ async fn dialing(
     client: &mut PacketClient<tonic::transport::Channel>,
     endpoint: packet_api::endpoint::Endpoint,
     capacity: usize,
-) -> (
-    tokio::sync::mpsc::Sender<packet_api::Outbound>,
-    tonic::Streaming<packet_api::FromEngine>,
-) {
+) -> (tokio::sync::mpsc::Sender<packet_api::Outbound>, tonic::Streaming<packet_api::FromEngine>) {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(capacity);
     to_engine
         .send(packet_api::Outbound {
-            message: Some(packet_api::outbound::Message::Endpoint(
-                packet_api::Endpoint {
-                    endpoint: Some(endpoint),
-                },
-            )),
+            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+                endpoint: Some(endpoint),
+            })),
         })
         .await
         .unwrap();
@@ -574,10 +485,7 @@ fn traced() {
 async fn taking(
     client: &mut PacketClient<tonic::transport::Channel>,
     listener: u64,
-) -> (
-    tokio::sync::mpsc::Sender<Inbound>,
-    tonic::Streaming<packet_api::FromEngine>,
-) {
+) -> (tokio::sync::mpsc::Sender<Inbound>, tonic::Streaming<packet_api::FromEngine>) {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
     to_engine.send(take(listener)).await.unwrap();
     let taken = client
@@ -607,9 +515,7 @@ async fn data_both_ways(
     placed: &mut tonic::Streaming<packet_api::FromEngine>,
 ) {
     to_b.send(packet_api::Outbound {
-        message: Some(packet_api::outbound::Message::Data(
-            b"hello from B\r".to_vec(),
-        )),
+        message: Some(packet_api::outbound::Message::Data(b"hello from B\r".to_vec())),
     })
     .await
     .unwrap();
@@ -617,17 +523,13 @@ async fn data_both_ways(
     let heard = arriving_within(taken, within, "data should arrive on A", "Data").await;
     assert_eq!(
         heard.message,
-        Some(packet_api::from_engine::Message::Data(
-            b"hello from B\r".to_vec()
-        ))
+        Some(packet_api::from_engine::Message::Data(b"hello from B\r".to_vec()))
     );
     to_a.send(data_in(b"hi from A\r".to_vec())).await.unwrap();
     let heard = arriving_within(placed, within, "data should arrive on B", "Data").await;
     assert_eq!(
         heard.message,
-        Some(packet_api::from_engine::Message::Data(
-            b"hi from A\r".to_vec()
-        ))
+        Some(packet_api::from_engine::Message::Data(b"hi from A\r".to_vec()))
     );
 }
 
@@ -642,10 +544,7 @@ async fn learned(
         if let Some(d) = routes.destinations.iter().find(|d| wanted(d)) {
             return d.clone();
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "B never learned {what}: {routes:?}"
-        );
+        assert!(std::time::Instant::now() < deadline, "B never learned {what}: {routes:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
@@ -661,9 +560,7 @@ fn take(listener: u64) -> Inbound {
 }
 
 fn data_in(data: Vec<u8>) -> Inbound {
-    Inbound {
-        message: Some(packet_api::inbound::Message::Data(data)),
-    }
+    Inbound { message: Some(packet_api::inbound::Message::Data(data)) }
 }
 
 async fn arriving<T>(stream: &mut tonic::Streaming<T>, arrives: &str, what: &str) -> T {
@@ -676,11 +573,7 @@ async fn arriving_within<T>(
     arrives: &str,
     what: &str,
 ) -> T {
-    tokio::time::timeout(within, stream.message())
-        .await
-        .expect(arrives)
-        .unwrap()
-        .expect(what)
+    tokio::time::timeout(within, stream.message()).await.expect(arrives).unwrap().expect(what)
 }
 
 /// Wait for a frame of the given control shape, discarding others.
@@ -708,23 +601,14 @@ async fn a_listener_is_registered_and_can_be_closed() {
     let engine = engine().await;
     let mut client = client(&engine).await;
 
-    let reply = client
-        .listen(ax25_listen("NJ7P"))
-        .await
-        .unwrap()
-        .into_inner();
+    let reply = client.listen(ax25_listen("NJ7P")).await.unwrap().into_inner();
     assert_eq!(engine.switch.listeners().len(), 1);
 
     let status = client.status(StatusRequest {}).await.unwrap().into_inner();
     assert_eq!(status.listeners.len(), 1);
     assert_eq!(status.listeners[0].listener, reply.listener);
 
-    client
-        .hangup(CloseRequest {
-            listener: reply.listener,
-        })
-        .await
-        .unwrap();
+    client.hangup(CloseRequest { listener: reply.listener }).await.unwrap();
     assert_eq!(engine.switch.listeners().len(), 0);
 }
 
@@ -742,29 +626,20 @@ async fn a_call_to_a_registered_callsign_is_accepted_and_moves_data() {
 
     let ua = wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
     assert_eq!(ua.dst_id(), &id("N7LEM"), "the UA answers the caller");
-    engine
-        .switch
-        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
 
     let (to_engine, mut circuit) = accepting(&mut client, listener, 4, WAITING_CALL).await;
 
     // The accept yields the circuit and who is on it.
     let established = established(&mut circuit).await;
-    assert_eq!(
-        established.remote,
-        Some(wire_address(Address::Station(id("N7LEM")))),
-        "the caller"
-    );
+    assert_eq!(established.remote, Some(wire_address(Address::Station(id("N7LEM")))), "the caller");
     assert_eq!(
         established.local,
         Some(wire_address(Address::Station(id("NJ7P")))),
         "what they called"
     );
     assert_eq!(established.port.as_deref(), Some("vhf"));
-    assert_eq!(
-        established.user, None,
-        "an AX.25 link's remote is the operator"
-    );
+    assert_eq!(established.user, None, "an AX.25 link's remote is the operator");
 
     // The application answers, and it reaches the wire.
     to_engine.send(data_in(b"HELLO OM".to_vec())).await.unwrap();
@@ -775,15 +650,10 @@ async fn a_call_to_a_registered_callsign_is_accepted_and_moves_data() {
     // read first; then the caller answers, and it reaches the
     // application.
     read_hello(&mut circuit).await;
-    engine
-        .switch
-        .route_frame(VHF, &caller_i_frame(1, Pid::NoLayer3, b"HI THERE"));
+    engine.switch.route_frame(VHF, &caller_i_frame(1, Pid::NoLayer3, b"HI THERE"));
 
     let next = arriving(&mut circuit, "the data should arrive", "data").await;
-    assert_eq!(
-        next.message,
-        Some(packet_api::from_engine::Message::Data(b"HI THERE".to_vec()))
-    );
+    assert_eq!(next.message, Some(packet_api::from_engine::Message::Data(b"HI THERE".to_vec())));
 }
 
 /// A circuit accepted from N7LEM, with both of the client's ends:
@@ -791,16 +661,11 @@ async fn a_call_to_a_registered_callsign_is_accepted_and_moves_data() {
 async fn accepted_circuit(
     engine: &Engine,
     client: &mut PacketClient<tonic::transport::Channel>,
-) -> (
-    tokio::sync::mpsc::Sender<Inbound>,
-    tonic::Streaming<packet_api::FromEngine>,
-) {
+) -> (tokio::sync::mpsc::Sender<Inbound>, tonic::Streaming<packet_api::FromEngine>) {
     let listener = listening(client, ax25_listen("NJ7P")).await;
     engine.switch.route_frame(VHF, &sabm());
     wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
-    engine
-        .switch
-        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
 
     let (to_engine, mut circuit) = accepting(client, listener, 1, WAITING_CALL).await;
     established(&mut circuit).await;
@@ -829,9 +694,7 @@ async fn a_link_the_peer_starts_over_is_a_reset_on_the_circuit() {
 
     // The new link's first frame is sequence zero again, and it
     // reaches the client on the same circuit.
-    engine
-        .switch
-        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
     read_hello(&mut circuit).await;
 }
 
@@ -857,10 +720,7 @@ async fn what_the_link_cannot_read_is_a_loss_on_the_circuit() {
 
     // A continuation segment with no first: the unit is lost, the
     // link stays up, and the circuit says so.
-    engine.switch.route_frame(
-        VHF,
-        &caller_i_frame(1, Pid::SegmentationFragment, &[0x00, b'z']),
-    );
+    engine.switch.route_frame(VHF, &caller_i_frame(1, Pid::SegmentationFragment, &[0x00, b'z']));
     let lost = arriving(&mut circuit, "the loss should arrive", "loss").await;
     assert_eq!(
         lost.message,
@@ -870,9 +730,7 @@ async fn what_the_link_cannot_read_is_a_loss_on_the_circuit() {
         }))
     );
 
-    engine
-        .switch
-        .route_frame(VHF, &caller_i_frame(2, Pid::NoLayer3, b"hello"));
+    engine.switch.route_frame(VHF, &caller_i_frame(2, Pid::NoLayer3, b"hello"));
     read_hello(&mut circuit).await;
 }
 
@@ -909,9 +767,7 @@ async fn a_client_that_lets_go_of_its_circuit_after_hanging_up_keeps_its_goodbye
     stream
         .send_data(
             grpc_frame(&Inbound {
-                message: Some(packet_api::inbound::Message::Disconnect(
-                    packet_api::Disconnect {},
-                )),
+                message: Some(packet_api::inbound::Message::Disconnect(packet_api::Disconnect {})),
             }),
             true,
         )
@@ -931,10 +787,7 @@ async fn a_client_that_lets_go_of_its_circuit_after_hanging_up_keeps_its_goodbye
 /// link, and the DISC follows its acknowledgment.
 fn goodbye_waits_for_the_peer(engine: &Engine) {
     engine.switch.route_frame(VHF, &caller_rr(0));
-    assert_eq!(
-        sent_during(&engine.wire, Duration::from_millis(300)),
-        vec![]
-    );
+    assert_eq!(sent_during(&engine.wire, Duration::from_millis(300)), vec![]);
     engine.switch.route_frame(VHF, &caller_rr(1));
     assert_eq!(
         sent_during(&engine.wire, Duration::from_millis(300)),
@@ -972,13 +825,9 @@ fn grpc_frame(message: &impl prost::Message) -> Bytes {
 /// with the task that drives it.
 async fn raw_connection(
     engine: &Engine,
-) -> (
-    h2::client::SendRequest<Bytes>,
-    tokio::task::JoinHandle<Result<(), h2::Error>>,
-) {
-    let tcp = tokio::net::TcpStream::connect(engine.address.trim_start_matches("http://"))
-        .await
-        .unwrap();
+) -> (h2::client::SendRequest<Bytes>, tokio::task::JoinHandle<Result<(), h2::Error>>) {
+    let tcp =
+        tokio::net::TcpStream::connect(engine.address.trim_start_matches("http://")).await.unwrap();
     let (h2, connection) = h2::client::handshake(tcp).await.unwrap();
     (h2, tokio::spawn(connection))
 }
@@ -1031,15 +880,9 @@ async fn raw_circuit_owing_73(
 
     engine.switch.route_frame(VHF, &sabm());
     wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
-    engine
-        .switch
-        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
     let (h2, response, mut stream) = raw_stream(h2, engine).await;
-    let inbound = |message| {
-        grpc_frame(&Inbound {
-            message: Some(message),
-        })
-    };
+    let inbound = |message| grpc_frame(&Inbound { message: Some(message) });
     stream
         .send_data(
             inbound(packet_api::inbound::Message::Take(packet_api::Take {
@@ -1053,12 +896,7 @@ async fn raw_circuit_owing_73(
     // The engine answers once the call is taken, and only then takes
     // data.
     let circuit = response.await.unwrap().into_body();
-    stream
-        .send_data(
-            inbound(packet_api::inbound::Message::Data(b"73".to_vec())),
-            false,
-        )
-        .unwrap();
+    stream.send_data(inbound(packet_api::inbound::Message::Data(b"73".to_vec())), false).unwrap();
     let i = wait_for(&engine.wire, information);
     assert_eq!(i.info().as_ref(), b"73");
     (h2, driver, circuit, stream)
@@ -1066,15 +904,7 @@ async fn raw_circuit_owing_73(
 
 /// Wait for the engine's DISC, whatever comes before it.
 fn wait_for_disc(wire: &crossbeam_channel::Receiver<Bytes>) {
-    wait_for(wire, |f| {
-        matches!(
-            f.control(),
-            ControlField::U {
-                kind: UnnumberedKind::Disc,
-                ..
-            }
-        )
-    });
+    wait_for(wire, |f| matches!(f.control(), ControlField::U { kind: UnnumberedKind::Disc, .. }));
 }
 
 /// A client that resets its circuit without a Disconnect is read as
@@ -1134,10 +964,7 @@ async fn the_pump_reads_one_request_past_a_full_link() {
         .expect("the pump should fill the channel");
         read.load(Ordering::SeqCst)
     };
-    assert_eq!(
-        full(&read, session::DOWN_CAPACITY + 1).await,
-        session::DOWN_CAPACITY + 1
-    );
+    assert_eq!(full(&read, session::DOWN_CAPACITY + 1).await, session::DOWN_CAPACITY + 1);
 
     assert_eq!(
         link.requests().recv_timeout(Duration::from_secs(5)),
@@ -1147,10 +974,7 @@ async fn the_pump_reads_one_request_past_a_full_link() {
             paclen: None,
         })
     );
-    assert_eq!(
-        full(&read, session::DOWN_CAPACITY + 2).await,
-        session::DOWN_CAPACITY + 2
-    );
+    assert_eq!(full(&read, session::DOWN_CAPACITY + 2).await, session::DOWN_CAPACITY + 2);
 }
 
 /// A client that writes faster than the link can send is made to
@@ -1181,17 +1005,11 @@ async fn a_client_that_outruns_the_link_is_stopped_within_the_window() {
     let engine = engine().await;
     let mut client = client(&engine).await;
     let (to_engine, mut circuit) = accepted_circuit(&engine, &mut client).await;
-    let written: Vec<u8> = (0..FLOOD)
-        .flat_map(|n| [n; 1024])
-        .chain(*b"the last word")
-        .collect();
+    let written: Vec<u8> = (0..FLOOD).flat_map(|n| [n; 1024]).chain(*b"the last word").collect();
 
     let flood = tokio::spawn(async move {
         for n in 0..FLOOD {
-            to_engine
-                .send(data_in(vec![n; 1024]))
-                .await
-                .expect("the circuit is still open");
+            to_engine.send(data_in(vec![n; 1024])).await.expect("the circuit is still open");
         }
         to_engine
     });
@@ -1282,9 +1100,7 @@ fn acknowledging_peer(
         acknowledge(next);
         let mut taken = Vec::with_capacity(want);
         while taken.len() < want {
-            let raw = wire
-                .recv_timeout(Duration::from_secs(5))
-                .expect("the link stopped sending");
+            let raw = wire.recv_timeout(Duration::from_secs(5)).expect("the link stopped sending");
             let frame = protocol::ax25::Frame::parse(&raw).expect("valid AX.25");
             if let ControlField::I { ns, .. } = frame.control() {
                 if ns == next {
@@ -1304,21 +1120,13 @@ fn acknowledging_peer(
 /// keeps it, so that h2 has no reason to give the stream up.
 /// The path a raw HTTP/2 request takes to `rpc` on `engine`.
 fn method(engine: &Engine, rpc: &str) -> String {
-    format!(
-        "{}/{}/{rpc}",
-        engine.address,
-        packet_api::packet_server::SERVICE_NAME
-    )
+    format!("{}/{}/{rpc}", engine.address, packet_api::packet_server::SERVICE_NAME)
 }
 
 async fn raw_stream(
     h2: h2::client::SendRequest<Bytes>,
     engine: &Engine,
-) -> (
-    h2::client::SendRequest<Bytes>,
-    h2::client::ResponseFuture,
-    h2::SendStream<Bytes>,
-) {
+) -> (h2::client::SendRequest<Bytes>, h2::client::ResponseFuture, h2::SendStream<Bytes>) {
     let mut h2 = h2.ready().await.unwrap();
     let request = tonic::codegen::http::Request::builder()
         .method("POST")
@@ -1334,9 +1142,8 @@ async fn raw_stream(
 #[tokio::test(flavor = "multi_thread")]
 async fn each_circuit_is_offered_a_window_of_the_engines_size() {
     let engine = engine().await;
-    let tcp = tokio::net::TcpStream::connect(engine.address.trim_start_matches("http://"))
-        .await
-        .unwrap();
+    let tcp =
+        tokio::net::TcpStream::connect(engine.address.trim_start_matches("http://")).await.unwrap();
     let (h2, connection) = h2::client::handshake(tcp).await.unwrap();
     tokio::spawn(connection);
     let mut h2 = h2.ready().await.unwrap();
@@ -1351,8 +1158,7 @@ async fn each_circuit_is_offered_a_window_of_the_engines_size() {
         .body(())
         .unwrap();
     let (response, mut body) = h2.send_request(ports, false).unwrap();
-    body.send_data(Bytes::from_static(&[0, 0, 0, 0, 0]), true)
-        .unwrap();
+    body.send_data(Bytes::from_static(&[0, 0, 0, 0, 0]), true).unwrap();
     let answered = tokio::time::timeout(Duration::from_secs(5), response)
         .await
         .expect("the engine should answer")
@@ -1396,9 +1202,7 @@ async fn a_v22_caller_is_answered_and_its_frames_reach_the_application() {
         Poll::Poll,
     );
     engine.switch.route_frame(VHF, &sabme.encode());
-    let answer = wait_for(&engine.wire, |f| {
-        matches!(f.control(), ControlField::U { .. })
-    });
+    let answer = wait_for(&engine.wire, |f| matches!(f.control(), ControlField::U { .. }));
     assert_eq!(
         answer.control(),
         ControlField::U {
@@ -1426,10 +1230,7 @@ async fn a_v22_caller_is_answered_and_its_frames_reach_the_application() {
     established(&mut circuit).await;
 
     let next = arriving(&mut circuit, "the data should arrive", "data").await;
-    assert_eq!(
-        next.message,
-        Some(packet_api::from_engine::Message::Data(b"HI THERE".to_vec()))
-    );
+    assert_eq!(next.message, Some(packet_api::from_engine::Message::Data(b"HI THERE".to_vec())));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1440,11 +1241,7 @@ async fn a_client_that_goes_away_takes_its_listeners_with_it() {
 
     leaving.listen(ax25_listen("NJ7P")).await.unwrap();
     let status = staying.status(StatusRequest {}).await.unwrap().into_inner();
-    assert_eq!(
-        status.listeners.len(),
-        1,
-        "the listener is there while its client is"
-    );
+    assert_eq!(status.listeners.len(), 1, "the listener is there while its client is");
     assert_eq!(engine.switch.listeners().len(), 1);
 
     // The connection to the client that listened is lost.  Nobody
@@ -1490,22 +1287,16 @@ async fn a_listener_is_its_own_connections_and_no_other() {
         .await
         .unwrap()
         .into_inner();
-    let first = arriving(
-        &mut accepted,
-        "another connection's listener is not ours to accept on",
-        "Failed",
-    )
-    .await;
+    let first =
+        arriving(&mut accepted, "another connection's listener is not ours to accept on", "Failed")
+            .await;
     let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::NoSuchListener as i32);
 
     // Its owner still has it.
-    owner
-        .hangup(CloseRequest { listener })
-        .await
-        .expect("the owner closes its own listener");
+    owner.hangup(CloseRequest { listener }).await.expect("the owner closes its own listener");
 }
 
 async fn connect_ax25(
@@ -1513,27 +1304,20 @@ async fn connect_ax25(
     dst: &str,
     src: &str,
     port: Option<String>,
-) -> (
-    tokio::sync::mpsc::Sender<packet_api::Outbound>,
-    tonic::Streaming<packet_api::FromEngine>,
-) {
+) -> (tokio::sync::mpsc::Sender<packet_api::Outbound>, tonic::Streaming<packet_api::FromEngine>) {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
     to_engine
         .send(packet_api::Outbound {
-            message: Some(packet_api::outbound::Message::Endpoint(
-                packet_api::Endpoint {
-                    endpoint: Some(packet_api::endpoint::Endpoint::Ax25(
-                        packet_api::Ax25Endpoint {
-                            dst: Some(packet_api::Station::from(id(dst))),
-                            src: Some(packet_api::Station::from(id(src))),
-                            via: vec![],
-                            port,
-                            paclen: None,
-                            report_outstanding: false,
-                        },
-                    )),
-                },
-            )),
+            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
+                    dst: Some(packet_api::Station::from(id(dst))),
+                    src: Some(packet_api::Station::from(id(src))),
+                    via: vec![],
+                    port,
+                    paclen: None,
+                    report_outstanding: false,
+                })),
+            })),
         })
         .await
         .unwrap();
@@ -1549,9 +1333,7 @@ async fn connect_ax25(
 }
 
 fn information_sent(wire: &crossbeam_channel::Receiver<Bytes>, count: usize) -> Vec<Vec<u8>> {
-    (0..count)
-        .map(|_| wait_for(wire, information).info().to_vec())
-        .collect()
+    (0..count).map(|_| wait_for(wire, information).info().to_vec()).collect()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1561,9 +1343,7 @@ async fn an_accepted_circuit_has_its_i_frames_cut_to_the_paclen_its_take_names()
     let listener = listening(&mut client, ax25_listen("NJ7P")).await;
     engine.switch.route_frame(VHF, &sabm());
     wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
-    engine
-        .switch
-        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
 
     let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
     to_engine
@@ -1584,10 +1364,7 @@ async fn an_accepted_circuit_has_its_i_frames_cut_to_the_paclen_its_take_names()
     established(&mut circuit).await;
     read_hello(&mut circuit).await;
 
-    to_engine
-        .send(data_in(b"0123456789".to_vec()))
-        .await
-        .unwrap();
+    to_engine.send(data_in(b"0123456789".to_vec())).await.unwrap();
     assert_eq!(
         information_sent(&engine.wire, 3),
         [b"0123".to_vec(), b"4567".to_vec(), b"89".to_vec()]
@@ -1597,15 +1374,10 @@ async fn an_accepted_circuit_has_its_i_frames_cut_to_the_paclen_its_take_names()
 async fn accepting_with(
     client: &mut PacketClient<tonic::transport::Channel>,
     take: packet_api::Take,
-) -> (
-    tokio::sync::mpsc::Sender<Inbound>,
-    tonic::Streaming<packet_api::FromEngine>,
-) {
+) -> (tokio::sync::mpsc::Sender<Inbound>, tonic::Streaming<packet_api::FromEngine>) {
     let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
     to_engine
-        .send(Inbound {
-            message: Some(packet_api::inbound::Message::Take(take)),
-        })
+        .send(Inbound { message: Some(packet_api::inbound::Message::Take(take)) })
         .await
         .unwrap();
     let circuit = client
@@ -1619,10 +1391,7 @@ async fn accepting_with(
 fn mod128_information(wire: &crossbeam_channel::Receiver<Bytes>) -> (Option<Pid>, Vec<u8>) {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the I frame never came"
-        );
+        assert!(std::time::Instant::now() < deadline, "the I frame never came");
         let Ok(raw) = wire.recv_timeout(Duration::from_millis(200)) else {
             continue;
         };
@@ -1647,26 +1416,17 @@ async fn a_v22_link_cut_to_a_paclen_sends_plain_pieces_rather_than_segments() {
     );
     engine.switch.route_frame(VHF, &sabme.encode());
     wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
-    engine
-        .switch
-        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod128));
+    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod128));
 
     let (to_engine, mut circuit) = accepting_with(
         &mut client,
-        packet_api::Take {
-            listener,
-            paclen: Some(4),
-            report_outstanding: false,
-        },
+        packet_api::Take { listener, paclen: Some(4), report_outstanding: false },
     )
     .await;
     established(&mut circuit).await;
     read_hello(&mut circuit).await;
 
-    to_engine
-        .send(data_in(b"0123456789".to_vec()))
-        .await
-        .unwrap();
+    to_engine.send(data_in(b"0123456789".to_vec())).await.unwrap();
     let sent: Vec<_> = (0..3).map(|_| mod128_information(&engine.wire)).collect();
     assert_eq!(
         sent,
@@ -1749,10 +1509,7 @@ async fn a_paclen_is_1_to_65535_and_only_for_an_ax25_link() {
             .await
             .unwrap_err();
         assert_eq!(status.code(), tonic::Code::InvalidArgument);
-        assert_eq!(
-            status.message(),
-            format!("paclen {paclen} is not a packet length: 1 to 65535")
-        );
+        assert_eq!(status.message(), format!("paclen {paclen} is not a packet length: 1 to 65535"));
     }
 
     let netrom = netrom_engine("NJ7P").await;
@@ -1801,9 +1558,7 @@ async fn a_circuit_that_asks_is_told_its_unsent_and_unacknowledged_frames_and_it
     let listener = listening(&mut client, ax25_listen("NJ7P")).await;
     engine.switch.route_frame(VHF, &sabm());
     wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
-    engine
-        .switch
-        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
     let (to_engine, from_client) = tokio::sync::mpsc::channel(4);
     to_engine
         .send(Inbound {
@@ -1824,15 +1579,8 @@ async fn a_circuit_that_asks_is_told_its_unsent_and_unacknowledged_frames_and_it
 
     to_engine.send(data_in(b"73".to_vec())).await.unwrap();
     wait_for(&engine.wire, information);
-    outstanding_until(
-        &mut circuit,
-        packet_api::Outstanding {
-            unsent: 0,
-            unacked: 1,
-            tries: 0,
-        },
-    )
-    .await;
+    outstanding_until(&mut circuit, packet_api::Outstanding { unsent: 0, unacked: 1, tries: 0 })
+        .await;
 
     engine.switch.route_frame(
         VHF,
@@ -1845,15 +1593,8 @@ async fn a_circuit_that_asks_is_told_its_unsent_and_unacknowledged_frames_and_it
         )
         .encode(),
     );
-    outstanding_until(
-        &mut circuit,
-        packet_api::Outstanding {
-            unsent: 0,
-            unacked: 0,
-            tries: 0,
-        },
-    )
-    .await;
+    outstanding_until(&mut circuit, packet_api::Outstanding { unsent: 0, unacked: 0, tries: 0 })
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1875,10 +1616,7 @@ async fn a_circuit_that_does_not_ask_is_told_no_counts() {
     );
     engine.switch.route_frame(VHF, &back.encode());
     let next = arriving(&mut circuit, "the data should arrive", "data").await;
-    assert_eq!(
-        next.message,
-        Some(packet_api::from_engine::Message::Data(b"back".to_vec()))
-    );
+    assert_eq!(next.message, Some(packet_api::from_engine::Message::Data(b"back".to_vec())));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1907,10 +1645,7 @@ async fn a_take_asking_for_counts_on_a_listener_not_for_ax25_is_refused() {
         panic!("expected Failed, got {:?}", first.message);
     };
     assert_eq!(failed.reason, FailureReason::NotSupported as i32);
-    assert_eq!(
-        failed.detail,
-        "the frames outstanding are counted on an AX.25 link"
-    );
+    assert_eq!(failed.detail, "the frames outstanding are counted on an AX.25 link");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1929,20 +1664,12 @@ async fn a_call_to_an_alias_is_answered_as_and_reported_under_the_alias() {
     engine.switch.route_frame(VHF, &sabm.encode());
     let ua = wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
     assert_eq!(ua.src_id(), &id("RELAY"), "the UA is RELAY's");
-    engine
-        .switch
-        .route_frame(VHF, &first_text("RELAY", "N7LEM", Modulus::Mod8));
+    engine.switch.route_frame(VHF, &first_text("RELAY", "N7LEM", Modulus::Mod8));
 
     let (_to_engine, mut circuit) = accepting(&mut client, listener, 1, WAITING_CALL).await;
     let established = established(&mut circuit).await;
-    assert_eq!(
-        established.local,
-        Some(wire_address(Address::Station(id("RELAY"))))
-    );
-    assert_eq!(
-        established.remote,
-        Some(wire_address(Address::Station(id("N7LEM"))))
-    );
+    assert_eq!(established.local, Some(wire_address(Address::Station(id("RELAY")))));
+    assert_eq!(established.remote, Some(wire_address(Address::Station(id("N7LEM")))));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1959,10 +1686,7 @@ async fn a_call_naming_no_port_from_an_address_no_port_answers_to_fails_at_once(
     };
     assert_eq!(failed.reason, FailureReason::NoSuchPort as i32);
     assert_eq!(failed.detail, "no port answers to K7ABC");
-    assert!(
-        engine.wire.try_recv().is_err(),
-        "nothing goes out for a call that cannot be placed"
-    );
+    assert!(engine.wire.try_recv().is_err(), "nothing goes out for a call that cannot be placed");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1986,10 +1710,7 @@ async fn a_listen_on_a_port_this_engine_does_not_offer_is_refused() {
     let mut client = client(&engine).await;
     for (bad, message) in [
         ("", "there is no port named \"\"; the ports are vhf, LOCAL"),
-        (
-            "uhf",
-            "there is no port named \"uhf\"; the ports are vhf, LOCAL",
-        ),
+        ("uhf", "there is no port named \"uhf\"; the ports are vhf, LOCAL"),
     ] {
         let mut request = ax25_listen("NJ7P");
         if let Some(packet_api::listen_request::Listen::Ax25(ref mut ax25)) = request.listen {
@@ -2074,12 +1795,8 @@ async fn a_client_hears_that_the_engine_is_shutting_down() {
     let (_to_engine, mut circuit) = accepted_circuit(&engine, &mut client).await;
 
     engine.switch.shutdown();
-    let last = arriving(
-        &mut circuit,
-        "Close should arrive",
-        "Close, not the end of the stream",
-    )
-    .await;
+    let last =
+        arriving(&mut circuit, "Close should arrive", "Close, not the end of the stream").await;
     let Some(packet_api::from_engine::Message::Close(close)) = last.message else {
         panic!("expected Close, got {:?}", last.message);
     };
@@ -2097,11 +1814,7 @@ async fn a_netrom_listener_is_reported_with_its_protocol_and_no_port() {
     assert_eq!(l.listener, listener);
     assert_eq!(l.protocol, packet_api::Protocol::Netrom as i32);
     assert_eq!(l.address, Some(wire_address(Address::Station(id("NJ7P")))));
-    assert_eq!(
-        l.ports,
-        Vec::<String>::new(),
-        "a circuit above the links has no port"
-    );
+    assert_eq!(l.ports, Vec::<String>::new(), "a circuit above the links has no port");
 }
 
 #[test]
@@ -2136,9 +1849,7 @@ fn serving_the_session_interface_says_the_address_it_bound() {
             .expect("the reported address takes a connection");
         let mut health = tonic_health::pb::health_client::HealthClient::new(channel);
         health
-            .check(tonic_health::pb::HealthCheckRequest {
-                service: String::new(),
-            })
+            .check(tonic_health::pb::HealthCheckRequest { service: String::new() })
             .await
             .expect("the server there answers")
             .into_inner()
@@ -2154,11 +1865,7 @@ fn serving_the_session_interface_says_the_address_it_bound() {
 async fn a_telnet_or_ssh_listen_is_refused_as_sessionds_to_serve() {
     let engine = engine().await;
     let mut client = client(&engine).await;
-    let address = || {
-        Some(packet_api::Socket {
-            address: "127.0.0.1:8010".into(),
-        })
-    };
+    let address = || Some(packet_api::Socket { address: "127.0.0.1:8010".into() });
     for listen in [
         packet_api::listen_request::Listen::Telnet(packet_api::TelnetListen {
             address: address(),
@@ -2173,10 +1880,7 @@ async fn a_telnet_or_ssh_listen_is_refused_as_sessionds_to_serve() {
         }),
     ] {
         let refused = client
-            .listen(ListenRequest {
-                listen: Some(listen),
-                backlog: None,
-            })
+            .listen(ListenRequest { listen: Some(listen), backlog: None })
             .await
             .expect_err("packetd speaks no terminal protocol");
         assert_eq!(refused.code(), tonic::Code::Unimplemented);
@@ -2198,10 +1902,8 @@ async fn a_listen_for_a_protocol_the_engine_does_not_run_is_refused() {
     // waiting for calls that cannot arrive.
     let engine = engine().await;
     let mut client = client(&engine).await;
-    let refused = client
-        .listen(netrom_listen("NJ7P", vec![]))
-        .await
-        .expect_err("no router, so no NET/ROM");
+    let refused =
+        client.listen(netrom_listen("NJ7P", vec![])).await.expect_err("no router, so no NET/ROM");
     assert_eq!(refused.code(), tonic::Code::Unimplemented);
     assert!(refused.message().contains("NET/ROM"), "{refused:?}");
 
@@ -2214,10 +1916,7 @@ async fn a_listen_for_a_protocol_the_engine_does_not_run_is_refused() {
         .expect_err("no router, so no NET/ROM, advertised or not");
     assert_eq!(refused.code(), tonic::Code::Unimplemented, "{refused:?}");
 
-    let refused = client
-        .listen(rose_listen())
-        .await
-        .expect_err("no ROSE either");
+    let refused = client.listen(rose_listen()).await.expect_err("no ROSE either");
     assert_eq!(refused.code(), tonic::Code::Unimplemented);
     assert!(refused.message().contains("ROSE"), "{refused:?}");
 
@@ -2236,10 +1935,7 @@ async fn a_listen_takes_a_connection_the_backlog_had_no_room_for() {
     let engine = engine().await;
     let mut client = client(&engine).await;
     let _full = client
-        .listen(ListenRequest {
-            backlog: Some(1),
-            ..ax25_listen("NJ7P")
-        })
+        .listen(ListenRequest { backlog: Some(1), ..ax25_listen("NJ7P") })
         .await
         .unwrap()
         .into_inner()
@@ -2248,9 +1944,7 @@ async fn a_listen_takes_a_connection_the_backlog_had_no_room_for() {
     // Two callers: the first fills that backlog, the second finds
     // no room and stays up unserved.
     engine.switch.route_frame(VHF, &sabm());
-    wait_for(&engine.wire, |f| {
-        unnumbered(UnnumberedKind::Ua)(f) && f.dst_id() == &id("N7LEM")
-    });
+    wait_for(&engine.wire, |f| unnumbered(UnnumberedKind::Ua)(f) && f.dst_id() == &id("N7LEM"));
     engine.switch.route_frame(
         VHF,
         &protocol::ax25::Frame::command_u(
@@ -2261,20 +1955,14 @@ async fn a_listen_takes_a_connection_the_backlog_had_no_room_for() {
         )
         .encode(),
     );
-    wait_for(&engine.wire, |f| {
-        unnumbered(UnnumberedKind::Ua)(f) && f.dst_id() == &id("VK2DOT")
-    });
+    wait_for(&engine.wire, |f| unnumbered(UnnumberedKind::Ua)(f) && f.dst_id() == &id("VK2DOT"));
 
     // A second service registers, and the link that had nobody is
     // offered to it.
     let listener = listening(&mut client, ax25_listen("NJ7P")).await;
-    let (_to_engine, mut circuit) = accepting(
-        &mut client,
-        listener,
-        4,
-        "the waiting link is offered to the new listener",
-    )
-    .await;
+    let (_to_engine, mut circuit) =
+        accepting(&mut client, listener, 4, "the waiting link is offered to the new listener")
+            .await;
     let established = established(&mut circuit).await;
     assert_eq!(
         established.remote,
@@ -2290,31 +1978,18 @@ async fn a_rose_wildcard_listener_registers_and_arngll_has_no_connected_mode() {
     client.listen(rose_listen()).await.unwrap();
     let status = client.status(StatusRequest {}).await.unwrap().into_inner();
     assert_eq!(status.listeners.len(), 1);
-    assert_eq!(
-        status.listeners[0].protocol,
-        packet_api::Protocol::Rose as i32
-    );
-    assert_eq!(
-        status.listeners[0].address, None,
-        "a wildcard names no address"
-    );
+    assert_eq!(status.listeners[0].protocol, packet_api::Protocol::Rose as i32);
+    assert_eq!(status.listeners[0].address, None, "a wildcard names no address");
 }
 
 async fn netrom_taken(
     on_a: &mut PacketClient<tonic::transport::Channel>,
     listener: u64,
-) -> (
-    tokio::sync::mpsc::Sender<Inbound>,
-    tonic::Streaming<packet_api::FromEngine>,
-) {
+) -> (tokio::sync::mpsc::Sender<Inbound>, tonic::Streaming<packet_api::FromEngine>) {
     let (to_a, mut taken) = taking(on_a, listener).await;
     let e = established_on(&mut taken, "the circuit should be taken", "A").await;
     assert_eq!(e.protocol, packet_api::Protocol::Netrom as i32);
-    assert_eq!(
-        e.port.as_deref(),
-        Some("vhf"),
-        "the port the circuit's frames arrived on"
-    );
+    assert_eq!(e.port.as_deref(), Some("vhf"), "the port the circuit's frames arrived on");
     assert_eq!(e.remote, Some(wire_address(Address::Station(id("VK2DOT")))));
     assert_eq!(e.local, Some(wire_address(Address::Station(id("N7LEM")))));
     assert_eq!(
@@ -2326,14 +2001,9 @@ async fn netrom_taken(
 }
 
 async fn learns_nodea(on_b: &mut PacketClient<tonic::transport::Channel>) {
-    let learned = learned(on_b, "N7LEM", |d| {
-        d.station == Some(packet_api::Station::from(id("N7LEM")))
-    })
-    .await;
-    assert_eq!(
-        learned.neighbor,
-        Some(packet_api::Station::from(id("N7LEM")))
-    );
+    let learned =
+        learned(on_b, "N7LEM", |d| d.station == Some(packet_api::Station::from(id("N7LEM")))).await;
+    assert_eq!(learned.neighbor, Some(packet_api::Station::from(id("N7LEM"))));
     assert_eq!(learned.port, "vhf");
     assert_eq!(learned.alias.map(|a| a.alias), Some("NODEA".into()));
     // (200 * 255 + 128) / 256 = 199: A's own entry for N7LEM is
@@ -2346,19 +2016,12 @@ async fn hangs_up(
     taken: &mut tonic::Streaming<packet_api::FromEngine>,
 ) {
     to_b.send(packet_api::Outbound {
-        message: Some(packet_api::outbound::Message::Disconnect(
-            packet_api::Disconnect {},
-        )),
+        message: Some(packet_api::outbound::Message::Disconnect(packet_api::Disconnect {})),
     })
     .await
     .unwrap();
-    let last = arriving_within(
-        taken,
-        Duration::from_secs(20),
-        "A should hear the close",
-        "Close",
-    )
-    .await;
+    let last =
+        arriving_within(taken, Duration::from_secs(20), "A should hear the close", "Close").await;
     let Some(packet_api::from_engine::Message::Close(close)) = last.message else {
         panic!("expected Close on A, got {:?}", last.message);
     };
@@ -2375,11 +2038,8 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
     let mut on_b = client(&b).await;
 
     // A serves N7LEM over NET/ROM and advertises it as NODEA.
-    let listener = listening(
-        &mut on_a,
-        netrom_listen("N7LEM", vec![advertised("NODEA", 255)]),
-    )
-    .await;
+    let listener =
+        listening(&mut on_a, netrom_listen("N7LEM", vec![advertised("NODEA", 255)])).await;
 
     // B learns of N7LEM from A's NODES, within a few intervals.
     learns_nodea(&mut on_b).await;
@@ -2392,15 +2052,9 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
 
     let e = established_on(&mut placed, "the circuit should come up", "B").await;
     assert_eq!(e.protocol, packet_api::Protocol::Netrom as i32);
-    assert_eq!(
-        e.port, None,
-        "a circuit this node placed rides whatever link its next hop is on"
-    );
+    assert_eq!(e.port, None, "a circuit this node placed rides whatever link its next hop is on");
     assert_eq!(e.remote, Some(wire_address(Address::Station(id("N7LEM")))));
-    assert_eq!(
-        e.local,
-        Some(wire_address(Address::Station(id("VK2DOT-5"))))
-    );
+    assert_eq!(e.local, Some(wire_address(Address::Station(id("VK2DOT-5")))));
 
     // Data both ways.
     data_both_ways(&to_b, &mut taken, &to_a, &mut placed).await;
@@ -2409,10 +2063,7 @@ async fn a_netrom_circuit_between_two_nodes_is_learned_placed_accepted_and_spoke
     // arrived on, B placed it and rides whatever its next hop is on.
     let status = on_a.status(StatusRequest {}).await.unwrap().into_inner();
     assert_eq!(status.circuits.len(), 1);
-    assert_eq!(
-        status.circuits[0].protocol,
-        packet_api::Protocol::Netrom as i32
-    );
+    assert_eq!(status.circuits[0].protocol, packet_api::Protocol::Netrom as i32);
     assert_eq!(status.circuits[0].port.as_deref(), Some("vhf"));
     assert!(status.circuits[0].inbound);
 
@@ -2520,11 +2171,8 @@ async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it()
     let mut on_b = client(&b).await;
 
     // A's chat answers on N7LEM-2, advertised as LEMCHT.
-    let listener = listening(
-        &mut on_a,
-        netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
-    )
-    .await;
+    let listener =
+        listening(&mut on_a, netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)])).await;
     learned(&mut on_b, "LEMCHT", |d| {
         d.station == Some(packet_api::Station::from(id("N7LEM-2")))
             && d.alias.as_ref().map(|a| a.alias.as_str()) == Some("LEMCHT")
@@ -2543,12 +2191,10 @@ async fn a_netrom_call_to_an_alias_reaches_the_application_advertised_under_it()
 
 fn inp3_listen(call: &str, advertise: Vec<packet_api::Advertisement>) -> ListenRequest {
     ListenRequest {
-        listen: Some(packet_api::listen_request::Listen::Inp3(
-            packet_api::Inp3Listen {
-                station: Some(packet_api::Station::from(id(call))),
-                advertise,
-            },
-        )),
+        listen: Some(packet_api::listen_request::Listen::Inp3(packet_api::Inp3Listen {
+            station: Some(packet_api::Station::from(id(call))),
+            advertise,
+        })),
         backlog: None,
     }
 }
@@ -2586,16 +2232,9 @@ async fn an_alias_two_listeners_advertise_stays_advertised_when_one_closes() {
     let mut on_a = client(&a).await;
     let mut on_b = client(&b).await;
 
-    let netrom = listening(
-        &mut on_a,
-        netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
-    )
-    .await;
-    let inp3 = listening(
-        &mut on_a,
-        inp3_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
-    )
-    .await;
+    let netrom =
+        listening(&mut on_a, netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)])).await;
+    let inp3 = listening(&mut on_a, inp3_listen("N7LEM-2", vec![advertised("LEMCHT", 255)])).await;
     on_a.hangup(CloseRequest { listener: inp3 }).await.unwrap();
 
     lemcht_called(&mut on_a, &mut on_b, netrom).await;
@@ -2609,17 +2248,10 @@ async fn a_connection_gone_does_not_withdraw_what_a_later_connection_advertises(
     let mut on_b = client(&b).await;
 
     let mut before = client(&a).await;
-    listening(
-        &mut before,
-        netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
-    )
-    .await;
+    listening(&mut before, netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)])).await;
     let mut after = client(&a).await;
-    let listener = listening(
-        &mut after,
-        netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
-    )
-    .await;
+    let listener =
+        listening(&mut after, netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)])).await;
     let registered = a.switch.listeners().len();
     drop(before);
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -2642,11 +2274,8 @@ async fn an_established_netrom_circuit_outlives_its_listener() {
     let mut on_a = client(&a).await;
     let mut on_b = client(&b).await;
 
-    let listener = listening(
-        &mut on_a,
-        netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)]),
-    )
-    .await;
+    let listener =
+        listening(&mut on_a, netrom_listen("N7LEM-2", vec![advertised("LEMCHT", 255)])).await;
     let (to_b, mut placed, to_a, mut taken) = lemcht_called(&mut on_a, &mut on_b, listener).await;
     on_a.hangup(CloseRequest { listener }).await.unwrap();
 
@@ -2655,9 +2284,7 @@ async fn an_established_netrom_circuit_outlives_its_listener() {
 
 fn rose_endpoint(dst: &str, user: &str, called: Option<&str>) -> packet_api::endpoint::Endpoint {
     packet_api::endpoint::Endpoint::Rose(packet_api::RoseEndpoint {
-        dst: Some(packet_api::X121 {
-            address: dst.into(),
-        }),
+        dst: Some(packet_api::X121 { address: dst.into() }),
         user: Some(packet_api::Station::from(id(user))),
         called: called.map(|call| packet_api::Station::from(id(call))),
     })
@@ -2686,10 +2313,7 @@ fn call_request_parties(frame: &protocol::ax25::Frame) -> Option<(station::Id, s
 async fn rose_taken(
     on_a: &mut PacketClient<tonic::transport::Channel>,
     listener: u64,
-) -> (
-    tokio::sync::mpsc::Sender<Inbound>,
-    tonic::Streaming<packet_api::FromEngine>,
-) {
+) -> (tokio::sync::mpsc::Sender<Inbound>, tonic::Streaming<packet_api::FromEngine>) {
     let (to_a, mut taken) = taking(on_a, listener).await;
     let e = established_on(&mut taken, "the call should be taken", "A").await;
     assert_eq!(e.protocol, packet_api::Protocol::Rose as i32);
@@ -2709,18 +2333,10 @@ async fn rose_taken(
 }
 
 async fn close_heard(taken: &mut tonic::Streaming<packet_api::FromEngine>) {
-    let closed = arriving_within(
-        taken,
-        Duration::from_secs(20),
-        "A should hear the close",
-        "Close",
-    )
-    .await;
+    let closed =
+        arriving_within(taken, Duration::from_secs(20), "A should hear the close", "Close").await;
     assert!(
-        matches!(
-            closed.message,
-            Some(packet_api::from_engine::Message::Close(_))
-        ),
+        matches!(closed.message, Some(packet_api::from_engine::Message::Close(_))),
         "expected Close on A, got {:?}",
         closed.message
     );
@@ -2749,12 +2365,8 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
     let listener = listening(&mut on_a, rose_listen()).await;
 
     // B calls N7LEM-9 at A's address for VK2DOT-5.
-    let (to_b, mut placed) = dialing(
-        &mut on_b,
-        rose_endpoint("2080000001", "VK2DOT-5", Some("N7LEM-9")),
-        4,
-    )
-    .await;
+    let (to_b, mut placed) =
+        dialing(&mut on_b, rose_endpoint("2080000001", "VK2DOT-5", Some("N7LEM-9")), 4).await;
 
     // A takes it.
     let (to_a, mut taken) = rose_taken(&mut on_a, listener).await;
@@ -2767,10 +2379,7 @@ async fn a_rose_call_between_two_nodes_is_restarted_placed_taken_and_spoken_on()
     let e = established_on(&mut placed, "the call should come up", "B").await;
     assert_eq!(e.protocol, packet_api::Protocol::Rose as i32);
     assert_eq!(e.remote, Some(x121("2080000001")));
-    assert_eq!(
-        e.local,
-        Some(wire_address(Address::Station(id("VK2DOT-5"))))
-    );
+    assert_eq!(e.local, Some(wire_address(Address::Station(id("VK2DOT-5")))));
 
     // Data both ways.
     data_both_ways(&to_b, &mut taken, &to_a, &mut placed).await;
@@ -2831,10 +2440,7 @@ fn ax25_datagram(src: &str, dst: &str, via: &[&str], pid: Option<u32>) -> packet
     packet_api::Ax25Datagram {
         src: Some(packet_api::Station::from(id(src))),
         dst: Some(packet_api::Station::from(id(dst))),
-        via: via
-            .iter()
-            .map(|call| packet_api::Station::from(id(call)))
-            .collect(),
+        via: via.iter().map(|call| packet_api::Station::from(id(call))).collect(),
         pid,
     }
 }
@@ -2875,9 +2481,7 @@ async fn monitored_frame(
 }
 
 fn ham_address(address: &str) -> packet_api::HamAddress {
-    packet_api::HamAddress {
-        address: address.into(),
-    }
+    packet_api::HamAddress { address: address.into() }
 }
 
 async fn sharing_with_n7lem(dir: &std::path::Path) -> (Engine, crate::security::Port) {
@@ -2898,14 +2502,7 @@ async fn hearing(
     client: &mut PacketClient<tonic::transport::Channel>,
     protocols: Vec<i32>,
 ) -> tonic::Streaming<Message> {
-    client
-        .recv_msg(RecvMsgRequest {
-            protocols,
-            ports: vec![],
-        })
-        .await
-        .unwrap()
-        .into_inner()
+    client.recv_msg(RecvMsgRequest { protocols, ports: vec![] }).await.unwrap().into_inner()
 }
 
 async fn next_message(heard: &mut tonic::Streaming<Message>) -> Message {
@@ -2951,14 +2548,12 @@ async fn a_ui_frame_heard_reaches_a_subscriber_whoever_it_is_for() {
     assert_eq!(message.port, "vhf");
     assert_eq!(
         message.addressing,
-        Some(packet_api::message::Addressing::Ax25(
-            packet_api::Ax25Datagram {
-                src: Some(packet_api::Station::from(id("N7LEM"))),
-                dst: Some(packet_api::Station::from(id("APRS"))),
-                via: vec![packet_api::Station::from(id("WIDE1-1"))],
-                pid: Some(0xF0),
-            }
-        ))
+        Some(packet_api::message::Addressing::Ax25(packet_api::Ax25Datagram {
+            src: Some(packet_api::Station::from(id("N7LEM"))),
+            dst: Some(packet_api::Station::from(id("APRS"))),
+            via: vec![packet_api::Station::from(id("WIDE1-1"))],
+            pid: Some(0xF0),
+        }))
     );
     assert_eq!(message.payload, b"!4710.00N/12200.00W-".to_vec());
     assert!(message.at_unix_ms > 0);
@@ -2970,14 +2565,12 @@ async fn a_ui_frame_heard_reaches_a_subscriber_whoever_it_is_for() {
     let message = next_message(&mut heard).await;
     assert_eq!(
         message.addressing,
-        Some(packet_api::message::Addressing::Ax25(
-            packet_api::Ax25Datagram {
-                src: Some(packet_api::Station::from(id("N7LEM"))),
-                dst: Some(packet_api::Station::from(id("NODES"))),
-                via: vec![],
-                pid: Some(0xCF),
-            }
-        ))
+        Some(packet_api::message::Addressing::Ax25(packet_api::Ax25Datagram {
+            src: Some(packet_api::Station::from(id("N7LEM"))),
+            dst: Some(packet_api::Station::from(id("NODES"))),
+            via: vec![],
+            pid: Some(0xCF),
+        }))
     );
     assert_eq!(message.payload, b"\xffMYNODE".to_vec());
 }
@@ -2986,54 +2579,30 @@ async fn a_ui_frame_heard_reaches_a_subscriber_whoever_it_is_for() {
 async fn send_msg_transmits_a_ui_frame_from_an_address_the_port_answers_to() {
     let engine = engine().await;
     let mut client = client(&engine).await;
-    let cq = ax25_send(
-        "vhf",
-        ax25_datagram("NJ7P", "CQ", &["WIDE1-1"], None),
-        b"hello",
-    );
+    let cq = ax25_send("vhf", ax25_datagram("NJ7P", "CQ", &["WIDE1-1"], None), b"hello");
     client.send_msg(cq).await.unwrap();
     assert_eq!(
         parsed_on_wire(&engine.wire, "a UI frame on the wire"),
-        protocol::ax25::Frame::ui(
-            id("CQ"),
-            id("NJ7P"),
-            &[id("WIDE1-1")],
-            Pid::NoLayer3,
-            b"hello"
-        ),
+        protocol::ax25::Frame::ui(id("CQ"), id("NJ7P"), &[id("WIDE1-1")], Pid::NoLayer3, b"hello"),
         "unset is no layer 3"
     );
 
     // The PID given goes on the frame.
-    let nodes = ax25_send(
-        "vhf",
-        ax25_datagram("NJ7P", "NODES", &[], Some(0xCF)),
-        b"\xffMYNODE",
-    );
+    let nodes = ax25_send("vhf", ax25_datagram("NJ7P", "NODES", &[], Some(0xCF)), b"\xffMYNODE");
     client.send_msg(nodes).await.unwrap();
     assert_eq!(
         parsed_on_wire(&engine.wire, "a NODES frame on the wire"),
         protocol::ax25::Frame::ui(id("NODES"), id("NJ7P"), &[], Pid::NetRom, b"\xffMYNODE")
     );
-    let not_a_byte = ax25_send(
-        "vhf",
-        ax25_datagram("NJ7P", "CQ", &[], Some(0x100)),
-        b"hello",
-    );
-    assert_eq!(
-        refused_send(&mut client, not_a_byte).await,
-        "PID 256 is not a byte"
-    );
+    let not_a_byte = ax25_send("vhf", ax25_datagram("NJ7P", "CQ", &[], Some(0x100)), b"hello");
+    assert_eq!(refused_send(&mut client, not_a_byte).await, "PID 256 is not a byte");
 
     let as_somebody_else = ax25_send("vhf", ax25_datagram("K7ABC", "CQ", &[], None), b"hello");
     assert_eq!(
         refused_send(&mut client, as_somebody_else).await,
         "K7ABC is not an address of port vhf"
     );
-    assert!(
-        engine.wire.try_recv().is_err(),
-        "nothing goes out as somebody else"
-    );
+    assert!(engine.wire.try_recv().is_err(), "nothing goes out as somebody else");
 
     let no_port = ax25_send("uhf", ax25_datagram("NJ7P", "CQ", &[], None), b"");
     assert_eq!(
@@ -3059,14 +2628,12 @@ async fn an_arngll_message_for_this_station_reaches_a_subscriber_and_one_is_sent
     let message = next_message(&mut heard).await;
     assert_eq!(
         message.addressing,
-        Some(packet_api::message::Addressing::Arngll(
-            packet_api::ArngllDatagram {
-                src: Some(ham_address("N7LEM")),
-                dst: Some(ham_address("NJ7P")),
-                relay: None,
-                direction: packet_api::Direction::Unspecified as i32,
-            }
-        ))
+        Some(packet_api::message::Addressing::Arngll(packet_api::ArngllDatagram {
+            src: Some(ham_address("N7LEM")),
+            dst: Some(ham_address("NJ7P")),
+            relay: None,
+            direction: packet_api::Direction::Unspecified as i32,
+        }))
     );
     assert_eq!(message.payload, b"ham data".to_vec());
 
@@ -3080,13 +2647,7 @@ async fn an_arngll_message_for_this_station_reaches_a_subscriber_and_one_is_sent
     let ack = protocol::arngll::relay::generate_ack(&sent, &raw).unwrap();
     engine.switch.route_frame(VHF, &ack.to_vec(&[]));
     let reply = sending.await.unwrap().expect("acknowledged").into_inner();
-    assert_eq!(
-        reply,
-        SendMsgReply {
-            acknowledged: true,
-            tries: 1
-        }
-    );
+    assert_eq!(reply, SendMsgReply { acknowledged: true, tries: 1 });
     assert_eq!(
         raw.as_ref(),
         &protocol::arngll::FrameInfo::data(them, us, None)
@@ -3115,14 +2676,12 @@ async fn an_arngll_message_names_its_relay_and_a_send_may_ask_for_no_acknowledgm
     let message = next_message(&mut heard).await;
     assert_eq!(
         message.addressing,
-        Some(packet_api::message::Addressing::Arngll(
-            packet_api::ArngllDatagram {
-                src: Some(ham_address("N7LEM")),
-                dst: Some(ham_address("NJ7P")),
-                relay: Some(ham_address("W1AW")),
-                direction: packet_api::Direction::Outbound as i32,
-            }
-        ))
+        Some(packet_api::message::Addressing::Arngll(packet_api::ArngllDatagram {
+            src: Some(ham_address("N7LEM")),
+            dst: Some(ham_address("NJ7P")),
+            relay: Some(ham_address("W1AW")),
+            direction: packet_api::Direction::Outbound as i32,
+        }))
     );
 
     // Sent through the relay asking for no acknowledgment: once,
@@ -3134,18 +2693,9 @@ async fn an_arngll_message_names_its_relay_and_a_send_may_ask_for_no_acknowledgm
     }
     request.ack = Some(false);
     let reply = client.send_msg(request).await.unwrap().into_inner();
-    assert_eq!(
-        reply,
-        SendMsgReply {
-            acknowledged: false,
-            tries: 1
-        }
-    );
+    assert_eq!(reply, SendMsgReply { acknowledged: false, tries: 1 });
     let (sent, payload, _) = arngll_on_wire(&engine.wire);
-    assert_eq!(
-        sent.relay(),
-        Some((relay, protocol::arngll::Direction::Inbound))
-    );
+    assert_eq!(sent.relay(), Some((relay, protocol::arngll::Direction::Inbound)));
     assert!(!sent.ack_requested());
     assert_eq!(payload, b"through");
     assert!(engine.wire.try_recv().is_err(), "sent once");
@@ -3155,9 +2705,7 @@ async fn an_arngll_message_names_its_relay_and_a_send_may_ask_for_no_acknowledgm
 fn arngll_on_wire(
     wire: &crossbeam_channel::Receiver<Bytes>,
 ) -> (protocol::arngll::FrameInfo, Vec<u8>, Bytes) {
-    let raw = wire
-        .recv_timeout(Duration::from_secs(5))
-        .expect("an ARNGLL frame on the wire");
+    let raw = wire.recv_timeout(Duration::from_secs(5)).expect("an ARNGLL frame on the wire");
     let (info, payload) = protocol::arngll::FrameInfo::parse(&raw).expect("ARNGLL");
     (info, payload.to_vec(), raw)
 }
@@ -3168,9 +2716,7 @@ fn arngll_send(dst: &str, payload: &[u8]) -> SendMsgRequest {
         addressing: Some(packet_api::send_msg_request::Addressing::Arngll(
             packet_api::ArngllDatagram {
                 src: Some(ham_address("NJ7P")),
-                dst: Some(packet_api::HamAddress {
-                    address: dst.into(),
-                }),
+                dst: Some(packet_api::HamAddress { address: dst.into() }),
                 relay: None,
                 direction: packet_api::Direction::Unspecified as i32,
             },
@@ -3215,17 +2761,8 @@ async fn an_arngll_message_to_a_station_is_sent_again_until_acknowledged() {
     let ack = protocol::arngll::relay::generate_ack(&again, &raw).unwrap();
     engine.switch.route_frame(VHF, &ack.to_vec(&[]));
     let reply = sending.await.unwrap().expect("acknowledged").into_inner();
-    assert_eq!(
-        reply,
-        SendMsgReply {
-            acknowledged: true,
-            tries: 2
-        }
-    );
-    assert!(
-        engine.wire.try_recv().is_err(),
-        "nothing more after the ack"
-    );
+    assert_eq!(reply, SendMsgReply { acknowledged: true, tries: 2 });
+    assert!(engine.wire.try_recv().is_err(), "nothing more after the ack");
 
     // Never answered: four tries, each awaited 3000 ms, then the send
     // fails as unavailable.
@@ -3244,10 +2781,7 @@ async fn an_arngll_message_to_a_station_is_sent_again_until_acknowledged() {
     expire.send(()).unwrap();
     let failed = sending.await.unwrap().unwrap_err();
     assert_eq!(failed.code(), tonic::Code::Unavailable);
-    assert_eq!(
-        failed.message(),
-        "no acknowledgment from N7LEM after 4 tries"
-    );
+    assert_eq!(failed.message(), "no acknowledgment from N7LEM after 4 tries");
     assert!(engine.wire.try_recv().is_err());
 }
 
@@ -3267,10 +2801,7 @@ async fn a_secured_port_hears_and_acknowledges_what_opens_once_and_nothing_unsec
     let (ack, _, _) = arngll_on_wire(&engine.wire);
     assert_eq!(
         (ack.frame_type(), ack.ack_crc()),
-        (
-            protocol::arngll::FrameType::Ack,
-            protocol::arngll::relay::acknowledgment(&first)
-        )
+        (protocol::arngll::FrameType::Ack, protocol::arngll::relay::acknowledgment(&first))
     );
 
     // The same again, one unsecured, and one altered: none is heard
@@ -3296,10 +2827,7 @@ async fn a_secured_port_hears_and_acknowledges_what_opens_once_and_nothing_unsec
     engine.switch.route_frame(VHF, &last);
     assert_eq!(next_message(&mut heard).await.payload, b"last".to_vec());
     let (ack, _, _) = arngll_on_wire(&engine.wire);
-    assert_eq!(
-        ack.ack_crc(),
-        protocol::arngll::relay::acknowledgment(&last)
-    );
+    assert_eq!(ack.ack_crc(), protocol::arngll::relay::acknowledgment(&last));
     assert!(engine.wire.try_recv().is_err());
 }
 
@@ -3325,21 +2853,10 @@ async fn acknowledged_only_in_the_name_of_its_destination(
     let (_, _, again) = arngll_on_wire(&engine.wire);
     assert_eq!(again, raw, "sent again");
     let (_, _pending) = started(&mut engine.timers).await;
-    let from_dst = protocol::arngll::relay::Ack {
-        acs,
-        from: sent.dst(),
-    };
-    engine
-        .switch
-        .route_frame(VHF, &from_dst.frame().to_vec(&[]));
+    let from_dst = protocol::arngll::relay::Ack { acs, from: sent.dst() };
+    engine.switch.route_frame(VHF, &from_dst.frame().to_vec(&[]));
     let reply = sending.await.unwrap().expect("acknowledged").into_inner();
-    assert_eq!(
-        reply,
-        SendMsgReply {
-            acknowledged: true,
-            tries: 2
-        }
-    );
+    assert_eq!(reply, SendMsgReply { acknowledged: true, tries: 2 });
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3376,10 +2893,7 @@ async fn a_secured_port_seals_each_try_anew_and_sends_nothing_it_has_no_key_for(
         |info: &protocol::arngll::FrameInfo| info.security().map(|s| (s.key(), s.counter()));
     assert_eq!(
         (sealed(&first), sealed(&again)),
-        (
-            Some((protocol::arngll::KeyId::Pair, 0)),
-            Some((protocol::arngll::KeyId::Pair, 1))
-        )
+        (Some((protocol::arngll::KeyId::Pair, 0)), Some((protocol::arngll::KeyId::Pair, 1)))
     );
     assert_eq!(
         n7lem.hear(&first, &first_payload, &first_raw),
@@ -3392,24 +2906,12 @@ async fn a_secured_port_seals_each_try_anew_and_sends_nothing_it_has_no_key_for(
     let ack = protocol::arngll::relay::generate_ack(&again, &again_raw).unwrap();
     engine.switch.route_frame(VHF, &ack.to_vec(&[]));
     let reply = sending.await.unwrap().expect("acknowledged").into_inner();
-    assert_eq!(
-        reply,
-        SendMsgReply {
-            acknowledged: true,
-            tries: 2
-        }
-    );
+    assert_eq!(reply, SendMsgReply { acknowledged: true, tries: 2 });
     assert!(engine.wire.try_recv().is_err());
 
-    let refused = client
-        .send_msg(arngll_send("W1AW", b"hello"))
-        .await
-        .unwrap_err();
+    let refused = client.send_msg(arngll_send("W1AW", b"hello")).await.unwrap_err();
     assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
-    assert_eq!(
-        refused.message(),
-        "no key is shared with W1AW, and none is named to send with"
-    );
+    assert_eq!(refused.message(), "no key is shared with W1AW, and none is named to send with");
     assert!(engine.wire.try_recv().is_err(), "nothing sent");
 }
 
@@ -3450,23 +2952,14 @@ async fn a_secured_frame_through_this_port_is_opened_and_sealed_again_for_the_ne
     engine.switch.route_frame(VHF, &through);
     let (onward, payload, raw) = arngll_on_wire(&engine.wire);
     assert_eq!(
-        (
-            onward.relay(),
-            onward.security().map(|s| (s.key(), s.counter()))
-        ),
+        (onward.relay(), onward.security().map(|s| (s.key(), s.counter()))),
         (
             Some((us, protocol::arngll::Direction::Outbound)),
             Some((protocol::arngll::KeyId::Pair, 0))
         )
     );
-    assert_eq!(
-        w1aw.hear(&onward, &payload, &raw),
-        Ok(std::borrow::Cow::Borrowed(&b"through"[..]))
-    );
-    assert!(
-        engine.wire.try_recv().is_err(),
-        "no acknowledgment was asked for"
-    );
+    assert_eq!(w1aw.hear(&onward, &payload, &raw), Ok(std::borrow::Cow::Borrowed(&b"through"[..])));
+    assert!(engine.wire.try_recv().is_err(), "no acknowledgment was asked for");
 }
 
 /// An engine whose one port, NJ7P, is a DAMA slave.
@@ -3513,9 +3006,7 @@ fn master_data(from: &str, ns: u8, text: &[u8]) -> Bytes {
 /// The next frame on the wire, read under mod 8.
 #[allow(clippy::items_after_test_module)]
 fn on_wire(wire: &crossbeam_channel::Receiver<Bytes>) -> protocol::ax25::Frame {
-    let raw = wire
-        .recv_timeout(Duration::from_secs(5))
-        .expect("a frame on the wire");
+    let raw = wire.recv_timeout(Duration::from_secs(5)).expect("a frame on the wire");
     protocol::ax25::Addressed::parse(&raw)
         .expect("an AX.25 frame")
         .into_frame(Modulus::Mod8)
@@ -3530,18 +3021,13 @@ async fn a_dama_slave_port_answers_a_master_only_in_the_turn_it_is_given() {
     engine.switch.route_frame(VHF, &master_sabm("N7LEM"));
     assert_eq!(
         on_wire(&engine.wire).control(),
-        ControlField::U {
-            kind: UnnumberedKind::Ua,
-            poll_final: PollFinal::Final(Final::Final),
-        },
+        ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) },
         "the SABM is a poll, and the UA answers it"
     );
 
     // Data the master sends without polling: the acknowledgment
     // waits for a turn, however long T2 is.
-    engine
-        .switch
-        .route_frame(VHF, &master_data("N7LEM", 0, b"held"));
+    engine.switch.route_frame(VHF, &master_data("N7LEM", 0, b"held"));
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(engine.wire.try_recv().is_err(), "nothing goes unpolled");
 
@@ -3575,9 +3061,7 @@ async fn a_poll_on_one_link_gives_the_turn_to_every_link_of_the_port() {
 
     // The second master's data waits, and the first master's poll
     // is what sends the answer to it.
-    engine
-        .switch
-        .route_frame(VHF, &master_data("VK3XX", 0, b"held"));
+    engine.switch.route_frame(VHF, &master_data("VK3XX", 0, b"held"));
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(engine.wire.try_recv().is_err(), "nothing goes unpolled");
 
@@ -3630,13 +3114,8 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
 
     // A frame received: the monitor has it as it appeared, and
     // the station that sent it was heard, through a digipeater.
-    let heard = protocol::ax25::Frame::ui(
-        id("APRS"),
-        id("N7LEM"),
-        &[id("WIDE1-1")],
-        Pid::NoLayer3,
-        b"x",
-    );
+    let heard =
+        protocol::ax25::Frame::ui(id("APRS"), id("N7LEM"), &[id("WIDE1-1")], Pid::NoLayer3, b"x");
     let mut raw = heard.encode().to_vec();
     raw[20] |= 0x80; // WIDE1-1 has repeated it
     engine.switch.route_frame(VHF, &raw);
@@ -3696,10 +3175,7 @@ fn every_frame() -> packet_api::MonitorRequest {
 }
 
 fn modulus(f: &packet_api::MonitoredFrame) -> (bool, packet_api::Modulus) {
-    (
-        f.transmitted,
-        packet_api::Modulus::try_from(f.modulus).unwrap(),
-    )
+    (f.transmitted, packet_api::Modulus::try_from(f.modulus).unwrap())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3770,20 +3246,11 @@ async fn a_watcher_filtered_to_a_station_sees_only_that_stations_frames() {
     engine.switch.route_frame(VHF, &other.encode());
     let wanted = protocol::ax25::Frame::ui(id("W1AW"), id("N7LEM"), &[], Pid::NoLayer3, b"yes");
     engine.switch.route_frame(VHF, &wanted.encode());
-    let event = arriving(
-        &mut watching,
-        "the frame to W1AW should be reported",
-        "an event",
-    )
-    .await;
+    let event = arriving(&mut watching, "the frame to W1AW should be reported", "an event").await;
     let Some(packet_api::event::Event::Frame(f)) = event.event else {
         panic!("expected Frame, got {:?}", event.event);
     };
-    assert_eq!(
-        f.frame,
-        wanted.encode(),
-        "the frame for nobody named was not reported"
-    );
+    assert_eq!(f.frame, wanted.encode(), "the frame for nobody named was not reported");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3843,27 +3310,17 @@ async fn an_accept_that_is_given_up_leaves_the_next_call_for_the_next_accept() {
     // take it.
     engine.switch.route_frame(VHF, &sabm());
     wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
-    engine
-        .switch
-        .route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
-    let status = status_when(&mut client, |status| {
-        status.listeners.first().is_some_and(|l| l.pending == 1)
-    })
-    .await;
+    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
+    let status =
+        status_when(&mut client, |status| status.listeners.first().is_some_and(|l| l.pending == 1))
+            .await;
     assert_eq!(status.listeners.len(), 1);
-    assert_eq!(
-        status.listeners[0].pending, 1,
-        "the call is still waiting to be taken"
-    );
+    assert_eq!(status.listeners[0].pending, 1, "the call is still waiting to be taken");
 
     // A fresh Accept takes it.
-    let (_to_engine, mut circuit) = accepting(
-        &mut client,
-        listener,
-        1,
-        "the fresh accept should return the waiting call",
-    )
-    .await;
+    let (_to_engine, mut circuit) =
+        accepting(&mut client, listener, 1, "the fresh accept should return the waiting call")
+            .await;
     established(&mut circuit).await;
 }
 
@@ -3872,13 +3329,8 @@ async fn accepting_on_a_listener_that_does_not_exist_fails_as_no_such_listener()
     let engine = engine().await;
     let mut client = client(&engine).await;
 
-    let (_to_engine, mut circuit) = accepting(
-        &mut client,
-        999,
-        4,
-        "an unknown listener must be refused, not waited on",
-    )
-    .await;
+    let (_to_engine, mut circuit) =
+        accepting(&mut client, 999, 4, "an unknown listener must be refused, not waited on").await;
     let first = arriving(&mut circuit, "Failed should arrive at once", "Failed").await;
     let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
@@ -3914,11 +3366,7 @@ async fn a_call_the_peer_refuses_fails_as_refused() {
         let wire = engine.wire.clone();
         let switch = engine.switch.clone();
         std::thread::spawn(move || {
-            for kind in [
-                UnnumberedKind::Xid,
-                UnnumberedKind::Sabme,
-                UnnumberedKind::Sabm,
-            ] {
+            for kind in [UnnumberedKind::Xid, UnnumberedKind::Sabme, UnnumberedKind::Sabm] {
                 wait_for(
                     &wire,
                     |f| matches!(f.control(), ControlField::U { kind: k, .. } if k == kind),
@@ -3938,12 +3386,8 @@ async fn a_call_the_peer_refuses_fails_as_refused() {
     };
     let (_to_engine, mut circuit) = connect_ax25(&mut client, "W1AW", "NJ7P", None).await;
     peer.join().unwrap();
-    let first = arriving(
-        &mut circuit,
-        "Failed should arrive once the peer has refused",
-        "Failed",
-    )
-    .await;
+    let first =
+        arriving(&mut circuit, "Failed should arrive once the peer has refused", "Failed").await;
     let Some(packet_api::from_engine::Message::Failed(failed)) = first.message else {
         panic!("expected Failed, got {:?}", first.message);
     };
@@ -3976,9 +3420,7 @@ async fn a_client_that_says_disconnect_hears_close() {
 
     to_engine
         .send(Inbound {
-            message: Some(packet_api::inbound::Message::Disconnect(
-                packet_api::Disconnect {},
-            )),
+            message: Some(packet_api::inbound::Message::Disconnect(packet_api::Disconnect {})),
         })
         .await
         .unwrap();

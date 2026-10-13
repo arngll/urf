@@ -30,10 +30,7 @@ impl ClockRecovery {
     }
 
     pub fn interpolating(sample_rate: f32, baud_rate: f32, correction: f32) -> Self {
-        Self {
-            interpolate: true,
-            ..Self::new(sample_rate, baud_rate, correction)
-        }
+        Self { interpolate: true, ..Self::new(sample_rate, baud_rate, correction) }
     }
 
     /// Feed one discriminator output sample.
@@ -134,10 +131,7 @@ mod tests {
                 }
             }
             let ratio = alternating_count as f32 / (stable.len() - 1) as f32;
-            assert!(
-                ratio > 0.8,
-                "Expected mostly alternating bits after lock, got ratio {ratio}"
-            );
+            assert!(ratio > 0.8, "Expected mostly alternating bits after lock, got ratio {ratio}");
         }
     }
 
@@ -260,15 +254,9 @@ mod properties {
         phase: f64,
         rate_error: f64,
     ) -> Vec<bool> {
-        let clock = Clock {
-            samples_per_symbol: f64::from(sample_rate / BAUD_RATE),
-            phase,
-            rate_error,
-        };
-        let levels: Vec<f32> = bits
-            .iter()
-            .map(|&bit| if bit { 1.0 } else { -1.0 })
-            .collect();
+        let clock =
+            Clock { samples_per_symbol: f64::from(sample_rate / BAUD_RATE), phase, rate_error };
+        let levels: Vec<f32> = bits.iter().map(|&bit| if bit { 1.0 } else { -1.0 }).collect();
         clock
             .raised_cosine(&levels, ROLLOFF)
             .into_iter()
@@ -282,10 +270,7 @@ mod properties {
             .map(|i| i % 2 == 0)
             .chain((0..300).map(|i| (i * 7 + 3) % 11 < 5))
             .collect();
-        assert_eq!(
-            locked(&recover(48000.0, 0.05, &bits, 0.006, 36e-6), &bits, LOCK),
-            Ok(())
-        );
+        assert_eq!(locked(&recover(48000.0, 0.05, &bits, 0.006, 36e-6), &bits, LOCK), Ok(()));
     }
 
     proptest! {

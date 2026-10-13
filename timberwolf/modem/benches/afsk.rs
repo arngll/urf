@@ -24,11 +24,7 @@ fn afsk_chunk(n: usize) -> Vec<f32> {
     let spb = (SR / BAUD) as usize;
     (0..n)
         .map(|i| {
-            let freq = if (i / spb).is_multiple_of(2) {
-                1200.0
-            } else {
-                2200.0
-            };
+            let freq = if (i / spb).is_multiple_of(2) { 1200.0 } else { 2200.0 };
             (2.0 * PI * freq * i as f32 / SR).sin() * 0.5
         })
         .collect()
@@ -81,11 +77,8 @@ fn bench_demod_with_all_conditioning(c: &mut Criterion) {
 
     // Everything enabled: DC block + AGC + pre-emphasis + correlator + DPLL.
     c.bench_function("afsk/demod_all_cond_1024", |b| {
-        let mut d = Afsk1200DemodBuilder::new(SR)
-            .dc_block(true)
-            .agc(true)
-            .pre_emphasis(true)
-            .build();
+        let mut d =
+            Afsk1200DemodBuilder::new(SR).dc_block(true).agc(true).pre_emphasis(true).build();
         b.iter(|| black_box(d.process(&samples)));
     });
 }
@@ -96,9 +89,8 @@ fn bench_demod_envelope(c: &mut Criterion) {
     // Envelope discriminator: bandpass filters + envelope detection.
     // Compare to baseline (correlator) to see discriminator cost difference.
     c.bench_function("afsk/demod_envelope_1024", |b| {
-        let mut d = Afsk1200DemodBuilder::new(SR)
-            .discriminator(DiscriminatorType::Envelope)
-            .build();
+        let mut d =
+            Afsk1200DemodBuilder::new(SR).discriminator(DiscriminatorType::Envelope).build();
         b.iter(|| black_box(d.process(&samples)));
     });
 }

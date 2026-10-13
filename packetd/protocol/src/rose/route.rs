@@ -68,14 +68,7 @@ impl<N: PartialEq> Routes<N> {
             return;
         }
         let at = self.routes.partition_point(|r| r.mask >= mask);
-        self.routes.insert(
-            at,
-            Route {
-                prefix,
-                mask,
-                neighbors: vec![neighbor],
-            },
-        );
+        self.routes.insert(at, Route { prefix, mask, neighbors: vec![neighbor] });
     }
 
     /// The neighbors `address` is reached through, best route first,

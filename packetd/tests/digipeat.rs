@@ -30,16 +30,8 @@ use testkit::packetd::Bins;
 fn relay_station(modem: u16, callsign: &str, alias: &str, channels: [&str; 2]) -> Station {
     let [first, second] = channels;
     Station::new(callsign, &modem_at(modem))
-        .port_with(
-            "p1",
-            first,
-            &format!("digipeat-aliases \"{alias}\"\ndigipeat-to 2"),
-        )
-        .port_with(
-            "p2",
-            second,
-            &format!("digipeat-aliases \"{alias}\"\ndigipeat-to 1"),
-        )
+        .port_with("p1", first, &format!("digipeat-aliases \"{alias}\"\ndigipeat-to 2"))
+        .port_with("p2", second, &format!("digipeat-aliases \"{alias}\"\ndigipeat-to 1"))
 }
 
 /// A packetd with one port, for an end of the chain.
@@ -90,13 +82,7 @@ fn a_call_packetd_digipeats_between_two_packetd_reaches_the_far_end() {
     // of its ports repeats to the other.
     let _radios = [
         axudp(&dir, "a", a_modem, a_udp, &[("2m", d_udp)]),
-        axudp(
-            &dir,
-            "digi",
-            d_modem,
-            d_udp,
-            &[("2m", a_udp), ("70cm", b_udp)],
-        ),
+        axudp(&dir, "digi", d_modem, d_udp, &[("2m", a_udp), ("70cm", b_udp)]),
         axudp(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]),
     ];
     let a = Packetd::start(&bins, &dir, "a", &end_station(a_modem, "N7LEM", "2m"));
@@ -198,13 +184,8 @@ fn relay(bins: &Bins, dir: &Path, call: &str, alias: &str, ends: (u16, u16)) -> 
     let [udp, modem] = free_ports::<2>();
     let children = std::vec![
         axudp(dir, "digi", modem, udp, &[("2m", ends.0), ("70cm", ends.1)]),
-        Packetd::start(
-            bins,
-            dir,
-            "digi",
-            &relay_station(modem, call, alias, ["2m", "70cm"]),
-        )
-        .child,
+        Packetd::start(bins, dir, "digi", &relay_station(modem, call, alias, ["2m", "70cm"]),)
+            .child,
     ];
     Relay { children, udp }
 }
@@ -246,25 +227,23 @@ fn a_call_packetd_digipeats_between_two_linbpq_reaches_the_far_end() {
     // something only B can answer.
     let mut node = Node::login(a_telnet);
     node.say("C 1 G8BPQ-6 VIA RELAY");
-    node.try_expect("Connected to G8BPQ-6", Duration::from_secs(60))
-        .unwrap_or_else(|why| {
-            panic!(
-                "the digipeated call did not come up:\n{why}\nA:\n{}\ndigi:\n{}\nB:\n{}",
-                tail(&dir.join("bpq-a.log")),
-                tail(&dir.join("digi.log")),
-                tail(&dir.join("bpq-b.log"))
-            )
-        });
+    node.try_expect("Connected to G8BPQ-6", Duration::from_secs(60)).unwrap_or_else(|why| {
+        panic!(
+            "the digipeated call did not come up:\n{why}\nA:\n{}\ndigi:\n{}\nB:\n{}",
+            tail(&dir.join("bpq-a.log")),
+            tail(&dir.join("digi.log")),
+            tail(&dir.join("bpq-b.log"))
+        )
+    });
     node.say("PORTS");
-    node.try_expect("AXIP", Duration::from_secs(10))
-        .unwrap_or_else(|why| {
-            panic!(
-                "the far end did not answer through the digipeater:\n{why}\nA:\n{}\ndigi:\n{}\nB:\n{}",
-                tail(&dir.join("bpq-a.log")),
-                tail(&dir.join("digi.log")),
-                tail(&dir.join("bpq-b.log"))
-            )
-        });
+    node.try_expect("AXIP", Duration::from_secs(10)).unwrap_or_else(|why| {
+        panic!(
+            "the far end did not answer through the digipeater:\n{why}\nA:\n{}\ndigi:\n{}\nB:\n{}",
+            tail(&dir.join("bpq-a.log")),
+            tail(&dir.join("digi.log")),
+            tail(&dir.join("bpq-b.log"))
+        )
+    });
 }
 
 #[test]

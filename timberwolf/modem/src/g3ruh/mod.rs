@@ -153,11 +153,7 @@ impl G3ruh9600DemodBuilder {
             None
         };
 
-        G3ruh9600Demod {
-            dc_block: DcBlocker::new(0.998),
-            matched_rrc,
-            timing,
-        }
+        G3ruh9600Demod { dc_block: DcBlocker::new(0.998), matched_rrc, timing }
     }
 }
 
@@ -183,10 +179,7 @@ impl G3ruh9600Demod {
     /// raw slicer decisions (`true` = positive, `false` = negative).
     /// The caller is responsible for NRZI decoding and descrambling.
     pub fn process(&mut self, samples: &[f32]) -> Vec<bool> {
-        self.process_soft(samples)
-            .into_iter()
-            .map(|(sym, _)| sym)
-            .collect()
+        self.process_soft(samples).into_iter().map(|(sym, _)| sym).collect()
     }
 
     /// Process samples and return soft-decision symbols.
@@ -278,10 +271,7 @@ mod tests {
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
-        assert!(
-            found,
-            "Payload not found in recovered bits.\nRecovered: {recovered:?}"
-        );
+        assert!(found, "Payload not found in recovered bits.\nRecovered: {recovered:?}");
     }
 
     #[test]
@@ -309,14 +299,9 @@ mod tests {
 
         // Look for a run of at least 20 consecutive ones.
         let target = vec![true; 20];
-        let found = recovered
-            .windows(target.len())
-            .any(|w| w == target.as_slice());
+        let found = recovered.windows(target.len()).any(|w| w == target.as_slice());
 
-        assert!(
-            found,
-            "Expected a run of at least 20 consecutive ones.\nRecovered: {recovered:?}"
-        );
+        assert!(found, "Expected a run of at least 20 consecutive ones.\nRecovered: {recovered:?}");
     }
 
     #[test]
@@ -341,9 +326,7 @@ mod tests {
 
         // Look for a run of at least 20 consecutive zeros.
         let target = vec![false; 20];
-        let found = recovered
-            .windows(target.len())
-            .any(|w| w == target.as_slice());
+        let found = recovered.windows(target.len()).any(|w| w == target.as_slice());
 
         assert!(
             found,
@@ -374,10 +357,7 @@ mod tests {
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
-        assert!(
-            found,
-            "Payload not found at 44100 Hz.\nRecovered: {recovered:?}"
-        );
+        assert!(found, "Payload not found at 44100 Hz.\nRecovered: {recovered:?}");
     }
 
     #[test]
@@ -401,9 +381,7 @@ mod tests {
         let samples = tx.encode_bits(&bits);
         let recovered = descramble_nrzi(&demod.process(&samples));
 
-        let found = recovered
-            .windows(payload.len())
-            .any(|w| w == payload.as_slice());
+        let found = recovered.windows(payload.len()).any(|w| w == payload.as_slice());
 
         assert!(
             found,
@@ -434,15 +412,9 @@ mod properties {
     /// The demodulator, handed `bits` starting `phase` of a bit before its
     /// sampling instant and `rate_error` fast.
     fn recover(bits: &[bool], phase: f64, rate_error: f64) -> Vec<bool> {
-        let clock = Clock {
-            samples_per_symbol: 48000.0 / f64::from(BAUD_RATE_9600),
-            phase,
-            rate_error,
-        };
-        let levels: Vec<f32> = bits
-            .iter()
-            .map(|&bit| if bit { 1.0 } else { -1.0 })
-            .collect();
+        let clock =
+            Clock { samples_per_symbol: 48000.0 / f64::from(BAUD_RATE_9600), phase, rate_error };
+        let levels: Vec<f32> = bits.iter().map(|&bit| if bit { 1.0 } else { -1.0 }).collect();
         G3ruh9600Demod::new(48000.0).process(&clock.raised_cosine(&levels, ROLLOFF))
     }
 

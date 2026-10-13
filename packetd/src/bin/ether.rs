@@ -183,11 +183,7 @@ async fn relay(relay: Relay, index: u64, air: Impairments, seed: u64) {
                 continue;
             }
         };
-        let to = if from == relay.peers[0] {
-            relay.peers[1]
-        } else {
-            relay.peers[0]
-        };
+        let to = if from == relay.peers[0] { relay.peers[1] } else { relay.peers[0] };
         nth += 1;
         if air.lost(seed, index, nth) {
             tracing::debug!(nth, %from, %to, "lost");
@@ -226,9 +222,7 @@ fn parse_jitter(text: &str) -> Result<(String, u64), String> {
 }
 
 fn parse_link(text: &str) -> Result<(String, String), String> {
-    let (a, b) = text
-        .split_once(':')
-        .ok_or_else(|| format!("'{text}' is not a:b"))?;
+    let (a, b) = text.split_once(':').ok_or_else(|| format!("'{text}' is not a:b"))?;
     if a.is_empty() || b.is_empty() || a == b {
         return Err(format!("'{text}' does not link two channels"));
     }
@@ -275,10 +269,7 @@ impl Channels {
             return None;
         }
         let share = |table: &[(String, f64)], name: &str| {
-            table
-                .iter()
-                .find(|(n, _)| n == name)
-                .map_or(0.0, |(_, share)| *share)
+            table.iter().find(|(n, _)| n == name).map_or(0.0, |(_, share)| *share)
         };
         let mut by_name = BTreeMap::new();
         for (index, name) in names.iter().enumerate() {
@@ -295,19 +286,13 @@ impl Channels {
                         duplicate: share(duplicate, name),
                         delay,
                         jitter: Duration::from_millis(
-                            jitter
-                                .iter()
-                                .find(|(n, _)| n == name)
-                                .map_or(0, |(_, ms)| *ms),
+                            jitter.iter().find(|(n, _)| n == name).map_or(0, |(_, ms)| *ms),
                         ),
                     },
                 },
             );
         }
-        Some(Self {
-            by_name,
-            links: links.to_vec(),
-        })
+        Some(Self { by_name, links: links.to_vec() })
     }
 
     fn named(&self, name: &str) -> Option<&Channel> {
@@ -356,10 +341,7 @@ struct Ether {
 
 impl Ether {
     fn new(channels: Channels, seed: u64) -> Self {
-        Self {
-            channels: std::sync::Arc::new(channels),
-            seed,
-        }
+        Self { channels: std::sync::Arc::new(channels), seed }
     }
 
     fn channel(&self, name: &str) -> Result<&Channel, Status> {
@@ -404,11 +386,7 @@ impl Modem for Ether {
         // each frame says which channel it came off.  What this
         // connection transmitted itself is not delivered back to it.
         let own = connection_of(&request)?;
-        let mut subscriptions = self
-            .channels
-            .by_name
-            .values()
-            .map(|c| c.listeners.subscribe());
+        let mut subscriptions = self.channels.by_name.values().map(|c| c.listeners.subscribe());
         let first = subscriptions.next().expect("at least one channel");
         let stream = every_channel(first, subscriptions)
             .filter_map(move |OnAir { from, frame }| (from != own).then_some(Ok(frame)));
@@ -570,9 +548,7 @@ async fn main() -> anyhow::Result<()> {
         if !args.channels.contains(&wanted.channel) {
             anyhow::bail!("no channel '{}' to relay on", wanted.channel);
         }
-        let channel = channels
-            .named(&wanted.channel)
-            .expect("the channel was just checked");
+        let channel = channels.named(&wanted.channel).expect("the channel was just checked");
         tokio::spawn(relay(wanted.clone(), channel.index, channel.air, args.seed));
     }
 

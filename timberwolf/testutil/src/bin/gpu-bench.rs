@@ -18,13 +18,11 @@ fn read_wav_mono(path: &Path) -> (Vec<f32>, f32) {
     let samples: Vec<f32> = reader
         .into_samples::<i16>()
         .enumerate()
-        .filter_map(|(i, s)| {
-            if i % channels == 0 {
-                Some(s.unwrap() as f32 / 32768.0)
-            } else {
-                None
-            }
-        })
+        .filter_map(
+            |(i, s)| {
+                if i % channels == 0 { Some(s.unwrap() as f32 / 32768.0) } else { None }
+            },
+        )
         .collect();
     (samples, spec.sample_rate as f32)
 }
@@ -36,18 +34,14 @@ fn bench_cpu_correlator(samples: &[f32], sample_rate: f32) -> (f64, usize) {
     let baud_rate = 1200.0_f32;
     let window_len = (sample_rate / baud_rate) as usize;
 
-    let mark_cos: Vec<f32> = (0..window_len)
-        .map(|i| (2.0 * PI * 1200.0 * i as f32 / sample_rate).cos())
-        .collect();
-    let mark_sin: Vec<f32> = (0..window_len)
-        .map(|i| (2.0 * PI * 1200.0 * i as f32 / sample_rate).sin())
-        .collect();
-    let space_cos: Vec<f32> = (0..window_len)
-        .map(|i| (2.0 * PI * 2200.0 * i as f32 / sample_rate).cos())
-        .collect();
-    let space_sin: Vec<f32> = (0..window_len)
-        .map(|i| (2.0 * PI * 2200.0 * i as f32 / sample_rate).sin())
-        .collect();
+    let mark_cos: Vec<f32> =
+        (0..window_len).map(|i| (2.0 * PI * 1200.0 * i as f32 / sample_rate).cos()).collect();
+    let mark_sin: Vec<f32> =
+        (0..window_len).map(|i| (2.0 * PI * 1200.0 * i as f32 / sample_rate).sin()).collect();
+    let space_cos: Vec<f32> =
+        (0..window_len).map(|i| (2.0 * PI * 2200.0 * i as f32 / sample_rate).cos()).collect();
+    let space_sin: Vec<f32> =
+        (0..window_len).map(|i| (2.0 * PI * 2200.0 * i as f32 / sample_rate).sin()).collect();
 
     // Circular buffer + 4 dot products per sample, same as the GPU does.
     let mut buf = vec![0.0f32; window_len];
@@ -62,46 +56,14 @@ fn bench_cpu_correlator(samples: &[f32], sample_rate: f32) -> (f64, usize) {
         let (tail, head) = buf.split_at(pos);
         let h = head.len();
 
-        let mark_i: f32 = head
-            .iter()
-            .zip(&mark_cos[..h])
-            .map(|(a, b)| a * b)
-            .sum::<f32>()
-            + tail
-                .iter()
-                .zip(&mark_cos[h..])
-                .map(|(a, b)| a * b)
-                .sum::<f32>();
-        let mark_q: f32 = head
-            .iter()
-            .zip(&mark_sin[..h])
-            .map(|(a, b)| a * b)
-            .sum::<f32>()
-            + tail
-                .iter()
-                .zip(&mark_sin[h..])
-                .map(|(a, b)| a * b)
-                .sum::<f32>();
-        let space_i: f32 = head
-            .iter()
-            .zip(&space_cos[..h])
-            .map(|(a, b)| a * b)
-            .sum::<f32>()
-            + tail
-                .iter()
-                .zip(&space_cos[h..])
-                .map(|(a, b)| a * b)
-                .sum::<f32>();
-        let space_q: f32 = head
-            .iter()
-            .zip(&space_sin[..h])
-            .map(|(a, b)| a * b)
-            .sum::<f32>()
-            + tail
-                .iter()
-                .zip(&space_sin[h..])
-                .map(|(a, b)| a * b)
-                .sum::<f32>();
+        let mark_i: f32 = head.iter().zip(&mark_cos[..h]).map(|(a, b)| a * b).sum::<f32>()
+            + tail.iter().zip(&mark_cos[h..]).map(|(a, b)| a * b).sum::<f32>();
+        let mark_q: f32 = head.iter().zip(&mark_sin[..h]).map(|(a, b)| a * b).sum::<f32>()
+            + tail.iter().zip(&mark_sin[h..]).map(|(a, b)| a * b).sum::<f32>();
+        let space_i: f32 = head.iter().zip(&space_cos[..h]).map(|(a, b)| a * b).sum::<f32>()
+            + tail.iter().zip(&space_cos[h..]).map(|(a, b)| a * b).sum::<f32>();
+        let space_q: f32 = head.iter().zip(&space_sin[..h]).map(|(a, b)| a * b).sum::<f32>()
+            + tail.iter().zip(&space_sin[h..]).map(|(a, b)| a * b).sum::<f32>();
 
         let _ = mark_i * mark_i + mark_q * mark_q - space_i * space_i - space_q * space_q;
         count += 1;
@@ -125,18 +87,14 @@ fn bench_gpu(samples: &[f32], sample_rate: f32) -> (f64, usize) {
     let window_len = (sample_rate / baud_rate) as usize;
 
     // Build coefficient arrays (same as Correlator::new).
-    let mark_cos: Vec<f32> = (0..window_len)
-        .map(|i| (2.0 * PI * 1200.0 * i as f32 / sample_rate).cos())
-        .collect();
-    let mark_sin: Vec<f32> = (0..window_len)
-        .map(|i| (2.0 * PI * 1200.0 * i as f32 / sample_rate).sin())
-        .collect();
-    let space_cos: Vec<f32> = (0..window_len)
-        .map(|i| (2.0 * PI * 2200.0 * i as f32 / sample_rate).cos())
-        .collect();
-    let space_sin: Vec<f32> = (0..window_len)
-        .map(|i| (2.0 * PI * 2200.0 * i as f32 / sample_rate).sin())
-        .collect();
+    let mark_cos: Vec<f32> =
+        (0..window_len).map(|i| (2.0 * PI * 1200.0 * i as f32 / sample_rate).cos()).collect();
+    let mark_sin: Vec<f32> =
+        (0..window_len).map(|i| (2.0 * PI * 1200.0 * i as f32 / sample_rate).sin()).collect();
+    let space_cos: Vec<f32> =
+        (0..window_len).map(|i| (2.0 * PI * 2200.0 * i as f32 / sample_rate).cos()).collect();
+    let space_sin: Vec<f32> =
+        (0..window_len).map(|i| (2.0 * PI * 2200.0 * i as f32 / sample_rate).sin()).collect();
 
     let gpu = match twgpu::GpuCorrelator::new(&mark_cos, &mark_sin, &space_cos, &space_sin) {
         Some(g) => g,
@@ -178,12 +136,7 @@ fn main() {
     let (samples, sr) = read_wav_mono(Path::new(&path_str));
 
     let duration = samples.len() as f64 / sr as f64;
-    println!(
-        "Audio: {:.1}s at {} Hz ({} samples)",
-        duration,
-        sr,
-        samples.len()
-    );
+    println!("Audio: {:.1}s at {} Hz ({} samples)", duration, sr, samples.len());
 
     // Warm up GPU.
     let _ = bench_gpu(&samples[..1000.min(samples.len())], sr);

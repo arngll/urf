@@ -95,10 +95,7 @@ async fn a_closed_circuit_tells_its_session_why_and_serves_it_no_more() {
     let (attachment, mut session) = crate::session::attach();
     let mut table = Table::of([(7, Served::new(attachment))]);
     table.session_closed(7, session::Closed::LinkFailure);
-    assert_eq!(
-        session.try_recv(),
-        Some(Received::Closed(session::Closed::LinkFailure))
-    );
+    assert_eq!(session.try_recv(), Some(Received::Closed(session::Closed::LinkFailure)));
     assert_eq!(table.served_all().count(), 0);
     table.session_closed(7, session::Closed::Normal);
 }
@@ -167,13 +164,8 @@ async fn a_session_that_reads_nothing_is_closed_at_the_deadline_and_what_was_kep
     assert_eq!(table.closings.0.len(), 0);
     let (mut reader, _writer) = session.split();
     let read: Vec<Received> = std::iter::from_fn(|| reader.try_recv().ok().flatten()).collect();
-    let mut wanted: Vec<Received> = sent
-        .into_iter()
-        .map(|data| Received::Data {
-            pid: Pid::NoLayer3,
-            data,
-        })
-        .collect();
+    let mut wanted: Vec<Received> =
+        sent.into_iter().map(|data| Received::Data { pid: Pid::NoLayer3, data }).collect();
     wanted.push(Received::Closed(session::Closed::Busy));
     assert_eq!(read, wanted);
 }

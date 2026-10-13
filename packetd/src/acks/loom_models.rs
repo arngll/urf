@@ -14,10 +14,8 @@ use crate::port;
 #[test]
 fn forgetting_one_sender_never_loses_another() {
     loom::model(|| {
-        let ack = Ack {
-            acs: 0xBEEF,
-            from: HamAddr::try_from_callsign("N7LEM").expect("a callsign"),
-        };
+        let ack =
+            Ack { acs: 0xBEEF, from: HamAddr::try_from_callsign("N7LEM").expect("a callsign") };
         let awaited = loom::sync::Arc::new(Awaited::default());
         let gave_up = awaited.expect(port::Id::num(1), ack);
         drop(gave_up);

@@ -44,9 +44,7 @@ fn build_interleaver(len: usize) -> Vec<usize> {
     let mut rng = len as u64 ^ 0xDEAD_BEEF;
     for i in (1..len).rev() {
         // Simple LCG: x = (a*x + c) mod m.
-        rng = rng
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
+        rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let j = (rng >> 33) as usize % (i + 1);
         perm.swap(i, j);
     }
@@ -87,11 +85,7 @@ pub fn turbo_encode(data: &[bool]) -> TurboEncoded {
         parity2.push(par);
     }
 
-    TurboEncoded {
-        systematic: data.to_vec(),
-        parity1,
-        parity2,
-    }
+    TurboEncoded { systematic: data.to_vec(), parity1, parity2 }
 }
 
 /// Convert encoded bits to LLRs (for testing: hard decision, ±1.0).
@@ -250,19 +244,11 @@ impl<'a> Streams<'a> {
                 parity2: par2_llr.len(),
             });
         }
-        Ok(Self {
-            sys_llr,
-            par1_llr,
-            par2_llr,
-        })
+        Ok(Self { sys_llr, par1_llr, par2_llr })
     }
 
     fn decode(self, iterations: usize) -> Vec<bool> {
-        let Self {
-            sys_llr,
-            par1_llr,
-            par2_llr,
-        } = self;
+        let Self { sys_llr, par1_llr, par2_llr } = self;
         let n = sys_llr.len();
         let interleaver = build_interleaver(n);
         // Build deinterleaver (inverse permutation).
@@ -403,12 +389,7 @@ mod tests {
             }
             let unique = seen.iter().filter(|&&s| s).count();
             // May not be a perfect permutation with QPP fallback.
-            assert!(
-                unique > n / 2,
-                "interleaver should cover most indices, got {}/{}",
-                unique,
-                n
-            );
+            assert!(unique > n / 2, "interleaver should cover most indices, got {}/{}", unique, n);
         }
     }
 

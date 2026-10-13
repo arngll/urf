@@ -140,11 +140,7 @@ fn octets_to_bits([a, b, c]: [u8; 3]) -> HdlcOptions {
         return forward;
     }
     let reversed = HdlcOptions::from_bits_retain(u32::from_le_bytes([c, b, a, 0]));
-    if reversed.contains(HdlcOptions::EXTENDED_ADDRESS) {
-        reversed
-    } else {
-        forward
-    }
+    if reversed.contains(HdlcOptions::EXTENDED_ADDRESS) { reversed } else { forward }
 }
 
 /// Classes of procedures, read either way round as the HDLC field is:
@@ -163,10 +159,9 @@ fn octets_to_classes([a, b]: [u8; 2]) -> Classes {
 /// significant first, however many there are up to four.  None where
 /// there are none, which is the default, or more than fit.
 fn number(pv: &[u8]) -> Option<u32> {
-    (1..=4).contains(&pv.len()).then(|| {
-        pv.iter()
-            .fold(0, |value, &octet| value << 8 | u32::from(octet))
-    })
+    (1..=4)
+        .contains(&pv.len())
+        .then(|| pv.iter().fold(0, |value, &octet| value << 8 | u32::from(octet)))
 }
 
 /// Error returned when XID info bytes cannot be parsed.
@@ -320,11 +315,7 @@ impl XidParams {
 
     /// The window 4.3.3.7 gives the modulus this XID names.
     fn default_window(&self) -> u8 {
-        let modulus = if self.supports_mod128() {
-            Modulus::Mod128
-        } else {
-            Modulus::Mod8
-        };
+        let modulus = if self.supports_mod128() { Modulus::Mod128 } else { Modulus::Mod8 };
         NegotiatedParams::defaults_at(modulus).window_size.get()
     }
 
@@ -445,18 +436,10 @@ impl XidParams {
     /// Capabilities use intersection (both must support).
     pub(crate) fn negotiate(&self, peer: &XidParams) -> NegotiatedParams {
         let both_mod128 = self.supports_mod128() && peer.supports_mod128();
-        let modulus = if both_mod128 {
-            Modulus::Mod128
-        } else {
-            Modulus::Mod8
-        };
+        let modulus = if both_mod128 { Modulus::Mod128 } else { Modulus::Mod8 };
 
         let both_srej = self.supports_srej() && peer.supports_srej();
-        let reject_mode = if both_srej {
-            RejectMode::Srej
-        } else {
-            RejectMode::Rej
-        };
+        let reject_mode = if both_srej { RejectMode::Srej } else { RejectMode::Rej };
 
         let max_window = modulus.max_window();
         let raw_window = self.window_size_rx.min(peer.window_size_rx).min(max_window);

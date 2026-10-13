@@ -243,9 +243,7 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
     /// An empty window `window_size` wide, expecting `initial_vr`.
     pub fn new(window_size: u8, initial_vr: Seq<M>) -> Self {
         Self {
-            buf: std::iter::repeat_with(|| None)
-                .take(usize::from(window_size))
-                .collect(),
+            buf: std::iter::repeat_with(|| None).take(usize::from(window_size)).collect(),
             head: 0,
             read: initial_vr,
             vr: initial_vr,

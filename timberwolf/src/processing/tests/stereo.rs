@@ -25,10 +25,7 @@ fn read_stereo(samples: Vec<f32>) -> (Vec<bool>, Vec<f32>) {
     run_reader(
         "test-stereo".into(),
         48000,
-        Box::new(Recording {
-            samples,
-            shutdown: shutdown.clone(),
-        }),
+        Box::new(Recording { samples, shutdown: shutdown.clone() }),
         Arc::new(Mutex::new(ChannelTelemetry::new())),
         Arc::new(AtomicBool::new(false)),
         dcd_tx,
@@ -42,10 +39,7 @@ fn read_stereo(samples: Vec<f32>) -> (Vec<bool>, Vec<f32>) {
     while let Ok(event) = dcd_rx.try_recv() {
         edges.push(event.carrier_detected);
     }
-    let handed: Vec<f32> = audio_rx
-        .try_iter()
-        .flat_map(|chunk| chunk.to_vec())
-        .collect();
+    let handed: Vec<f32> = audio_rx.try_iter().flat_map(|chunk| chunk.to_vec()).collect();
     (edges, handed)
 }
 

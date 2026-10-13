@@ -43,15 +43,7 @@ impl CostasLoop {
         let kp = 4.0 * damping * loop_bw / denom / detector_gain;
         let ki = 4.0 * loop_bw * loop_bw / denom / detector_gain;
 
-        Self {
-            constellation,
-            phase: 0.0,
-            freq: 0.0,
-            kp,
-            ki,
-            integrator: 0.0,
-            detector_gain,
-        }
+        Self { constellation, phase: 0.0, freq: 0.0, kp, ki, integrator: 0.0, detector_gain }
     }
 
     /// Process one I/Q sample.
@@ -112,9 +104,7 @@ impl CostasLoop {
             }
             Constellation::Qpsk => {
                 // Decision-directed: error = Im(received * conj(decided))
-                let decided = self
-                    .constellation
-                    .map(demap(self.constellation, sample).bits);
+                let decided = self.constellation.map(demap(self.constellation, sample).bits);
                 (sample * decided.conj()).im
             }
         }
@@ -159,18 +149,8 @@ mod tests {
         }
 
         // After convergence, the output should be close to the original.
-        assert!(
-            (last.re - original.re).abs() < 0.1,
-            "re={}, expected {}",
-            last.re,
-            original.re
-        );
-        assert!(
-            (last.im - original.im).abs() < 0.1,
-            "im={}, expected {}",
-            last.im,
-            original.im
-        );
+        assert!((last.re - original.re).abs() < 0.1, "re={}, expected {}", last.re, original.re);
+        assert!((last.im - original.im).abs() < 0.1, "im={}, expected {}", last.im, original.im);
     }
 
     #[test]
@@ -227,11 +207,7 @@ mod tests {
         }
 
         let accuracy = correct as f32 / (total - 100) as f32;
-        assert!(
-            accuracy > 0.8,
-            "should track frequency offset, accuracy={}",
-            accuracy
-        );
+        assert!(accuracy > 0.8, "should track frequency offset, accuracy={}", accuracy);
     }
 }
 

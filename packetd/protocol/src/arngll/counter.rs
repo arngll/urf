@@ -23,10 +23,7 @@ impl Peers {
     /// checked, is fresh: not below the next counter `src` may use.
     /// A fresh frame's counter is used up.
     pub fn take(&mut self, src: HamAddr, counter: u32) -> bool {
-        let fresh = self
-            .next
-            .get(&src)
-            .is_none_or(|&next| u64::from(counter) >= next);
+        let fresh = self.next.get(&src).is_none_or(|&next| u64::from(counter) >= next);
         if fresh {
             self.learn(src, counter);
         }
@@ -60,10 +57,7 @@ impl Own {
     /// `block` ahead: the counter, and the reservation to store before
     /// any frame is sent.
     pub fn resume(stored: u32, block: NonZeroU32) -> (Self, u32) {
-        let own = Self {
-            next: stored,
-            reserved: stored.saturating_add(block.get()),
-        };
+        let own = Self { next: stored, reserved: stored.saturating_add(block.get()) };
         let store = own.reserved;
         (own, store)
     }

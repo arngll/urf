@@ -106,39 +106,34 @@ pub fn record_failed(channel: &str, framing: &str, modulation: &str) {
 /// Record RS corrections.
 pub fn record_rs_corrections(channel: &str, count: u64) {
     if let Some(m) = METRICS.get() {
-        m.rs_corrections
-            .add(count, &[KeyValue::new("channel", channel.to_string())]);
+        m.rs_corrections.add(count, &[KeyValue::new("channel", channel.to_string())]);
     }
 }
 
 /// Record current SNR.
 pub fn record_snr(channel: &str, snr: f64) {
     if let Some(m) = METRICS.get() {
-        m.snr_db
-            .record(snr, &[KeyValue::new("channel", channel.to_string())]);
+        m.snr_db.record(snr, &[KeyValue::new("channel", channel.to_string())]);
     }
 }
 
 /// Record channel occupancy.
 pub fn record_occupancy(channel: &str, occ: f64) {
     if let Some(m) = METRICS.get() {
-        m.occupancy
-            .record(occ, &[KeyValue::new("channel", channel.to_string())]);
+        m.occupancy.record(occ, &[KeyValue::new("channel", channel.to_string())]);
     }
 }
 
 /// Record an inter-frame arrival time in seconds.
 pub fn record_inter_frame_time(channel: &str, seconds: f64) {
     if let Some(m) = METRICS.get() {
-        m.inter_frame_time
-            .record(seconds, &[KeyValue::new("channel", channel.to_string())]);
+        m.inter_frame_time.record(seconds, &[KeyValue::new("channel", channel.to_string())]);
     }
 }
 
 /// Record a collision.
 pub fn record_collision(channel: &str) {
     if let Some(m) = METRICS.get() {
-        m.collisions
-            .add(1, &[KeyValue::new("channel", channel.to_string())]);
+        m.collisions.add(1, &[KeyValue::new("channel", channel.to_string())]);
     }
 }

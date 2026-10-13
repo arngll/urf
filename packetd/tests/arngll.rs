@@ -240,9 +240,7 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
         tail(&dir.join("a.log"))
     );
     assert!(
-        !std::fs::read_to_string(&recv_log)
-            .unwrap_or_default()
-            .contains("plain from D"),
+        !std::fs::read_to_string(&recv_log).unwrap_or_default().contains("plain from D"),
         "D's message reached A's receiver: {}",
         tail(&recv_log)
     );

@@ -11,10 +11,7 @@ fn a_beacon_roundtrips_with_its_parameters_and_nonce() {
             Param::NetworkName("9AM-TALK".into()),
             Param::Tsa(0x0123),
             Param::PhyMtu(255),
-            Param::Other {
-                number: 300,
-                value: vec![1, 2, 3],
-            },
+            Param::Other { number: 300, value: vec![1, 2, 3] },
         ],
         nonce: Some(Nonce::new(&[0x29, 0x18, 0xFA, 0x9C]).unwrap()),
     };
@@ -36,40 +33,25 @@ fn a_beacon_roundtrips_with_its_parameters_and_nonce() {
 
 #[test]
 fn the_smallest_beacon_is_its_protocol_number() {
-    let beacon = Beacon {
-        protocol: 90,
-        params: vec![],
-        nonce: None,
-    };
+    let beacon = Beacon { protocol: 90, params: vec![], nonce: None };
     assert_eq!(beacon.encode(), vec![90]);
     assert_eq!(Beacon::parse(&[90]), Ok(beacon));
 }
 
 #[test]
 fn a_zero_tsa_is_sent_with_no_value_bytes() {
-    let beacon = Beacon {
-        protocol: 1,
-        params: vec![Param::Tsa(0)],
-        nonce: None,
-    };
+    let beacon = Beacon { protocol: 1, params: vec![Param::Tsa(0)], nonce: None };
     assert_eq!(beacon.encode(), vec![0x01, 0x60]);
     assert_eq!(Beacon::parse(&[0x01, 0x60]), Ok(beacon));
 }
 
 #[test]
 fn the_protocol_number_is_a_variable_integer_of_at_most_three_bytes() {
-    let big = Beacon {
-        protocol: MAX_PROTOCOL,
-        params: vec![],
-        nonce: None,
-    };
+    let big = Beacon { protocol: MAX_PROTOCOL, params: vec![], nonce: None };
     assert_eq!(big.encode(), vec![0xFF, 0xFF, 0x7F]);
     assert_eq!(Beacon::parse(&[0xFF, 0xFF, 0x7F]), Ok(big));
     assert_eq!(Beacon::parse(&[0x80, 0x01]).map(|b| b.protocol), Ok(128));
-    assert_eq!(
-        Beacon::parse(&[0xFF, 0xFF, 0xFF, 0x01]),
-        Err(Error::ProtocolTooLong)
-    );
+    assert_eq!(Beacon::parse(&[0xFF, 0xFF, 0xFF, 0x01]), Err(Error::ProtocolTooLong));
     assert_eq!(Beacon::parse(&[0x80]), Err(Error::Truncated));
     assert_eq!(Beacon::parse(&[]), Err(Error::Truncated));
 }
@@ -80,37 +62,25 @@ fn a_defined_parameter_of_the_wrong_shape_is_kept_as_it_came() {
     let bytes = [0x01, 0x22, 0xAA, 0xBB];
     assert_eq!(
         Beacon::parse(&bytes).unwrap().params,
-        vec![Param::Other {
-            number: 2,
-            value: vec![0xAA, 0xBB]
-        }]
+        vec![Param::Other { number: 2, value: vec![0xAA, 0xBB] }]
     );
     // A PHY-MTU under 127 is not one the specification allows.
     let bytes = [0x01, 0x81, 0x10];
     assert_eq!(
         Beacon::parse(&bytes).unwrap().params,
-        vec![Param::Other {
-            number: 8,
-            value: vec![0x10]
-        }]
+        vec![Param::Other { number: 8, value: vec![0x10] }]
     );
     // A TSA is at most two bytes.
     let bytes = [0x01, 0x63, 0x01, 0x02, 0x03];
     assert_eq!(
         Beacon::parse(&bytes).unwrap().params,
-        vec![Param::Other {
-            number: 6,
-            value: vec![0x01, 0x02, 0x03]
-        }]
+        vec![Param::Other { number: 6, value: vec![0x01, 0x02, 0x03] }]
     );
     // A network name is at most 16 bytes; this one is 17.
     let bytes = [&[0x01, 0x4D, 0x04][..], b"ABCDEFGHIJKLMNOPQ"].concat();
     assert_eq!(
         Beacon::parse(&bytes).unwrap().params,
-        vec![Param::Other {
-            number: 4,
-            value: b"ABCDEFGHIJKLMNOPQ".to_vec()
-        }]
+        vec![Param::Other { number: 4, value: b"ABCDEFGHIJKLMNOPQ".to_vec() }]
     );
 }
 
@@ -119,23 +89,16 @@ fn a_beacon_that_ends_inside_a_parameter_or_with_a_bad_nonce_is_refused() {
     assert_eq!(Beacon::parse(&[0x01, 0x24, 0x41]), Err(Error::Truncated));
     assert_eq!(Beacon::parse(&[0x01, 0xF1, 0x00]), Err(Error::BadOption));
     assert_eq!(Beacon::parse(&[0x01, 0x00]), Err(Error::NonceLength(0)));
-    assert_eq!(
-        Beacon::parse(&[0x01, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
-        Err(Error::NonceLength(9))
-    );
+    assert_eq!(Beacon::parse(&[0x01, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9]), Err(Error::NonceLength(9)));
 }
 
 #[test]
 fn mac_commands_roundtrip_by_the_tables() {
-    let request = MacCommand::BeaconRequest {
-        nonce: Some(Nonce::new(&[0x29, 0x18, 0xFA, 0x9C]).unwrap()),
-    };
+    let request =
+        MacCommand::BeaconRequest { nonce: Some(Nonce::new(&[0x29, 0x18, 0xFA, 0x9C]).unwrap()) };
     assert_eq!(request.encode(), vec![1, 0x29, 0x18, 0xFA, 0x9C]);
     assert_eq!(MacCommand::parse(&[1, 0x29, 0x18, 0xFA, 0x9C]), Ok(request));
-    assert_eq!(
-        MacCommand::parse(&[1]),
-        Ok(MacCommand::BeaconRequest { nonce: None })
-    );
+    assert_eq!(MacCommand::parse(&[1]), Ok(MacCommand::BeaconRequest { nonce: None }));
     assert_eq!(MacCommand::parse(&[2]), Ok(MacCommand::SignalReportRequest));
     let report = MacCommand::SignalReportResponse(SignalReport {
         rssi: -70,
@@ -147,17 +110,8 @@ fn mac_commands_roundtrip_by_the_tables() {
     assert_eq!(MacCommand::parse(&[3, 0xBA, 0x80, 200, 30]), Ok(report));
     assert_eq!(MacCommand::parse(&[3, 1]), Err(Error::Truncated));
     assert_eq!(MacCommand::parse(&[]), Err(Error::NoCommand));
-    assert_eq!(
-        MacCommand::parse(&[9, 7]),
-        Ok(MacCommand::Other {
-            number: 9,
-            payload: vec![7]
-        })
-    );
-    assert_eq!(
-        MacCommand::parse(&[1, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
-        Err(Error::NonceLength(9))
-    );
+    assert_eq!(MacCommand::parse(&[9, 7]), Ok(MacCommand::Other { number: 9, payload: vec![7] }));
+    assert_eq!(MacCommand::parse(&[1, 1, 2, 3, 4, 5, 6, 7, 8, 9]), Err(Error::NonceLength(9)));
 }
 
 #[test]
@@ -171,10 +125,7 @@ fn a_signal_report_reads_its_four_bytes_and_a_request_ignores_what_follows() {
             tx_power: 30,
         }))
     );
-    assert_eq!(
-        MacCommand::parse(&[2, 9, 9]),
-        Ok(MacCommand::SignalReportRequest)
-    );
+    assert_eq!(MacCommand::parse(&[2, 9, 9]), Ok(MacCommand::SignalReportRequest));
 }
 
 #[test]

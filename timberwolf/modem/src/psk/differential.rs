@@ -137,10 +137,7 @@ pub struct Decoder {
 
 impl Decoder {
     pub fn new(map: Map) -> Self {
-        Self {
-            map,
-            previous: None,
-        }
+        Self { map, previous: None }
     }
 
     /// The bits the change from the previous symbol to `symbol` carries,
@@ -161,8 +158,7 @@ impl Decoder {
 
     fn turn(&self, previous: u8, symbol: u8) -> u8 {
         let steps = self.map.steps();
-        self.map
-            .bits((self.map.steps_to(symbol) + steps - self.map.steps_to(previous)) % steps)
+        self.map.bits((self.map.steps_to(symbol) + steps - self.map.steps_to(previous)) % steps)
     }
 
     fn reliabilities(&self, previous: &SoftSymbol, symbol: &SoftSymbol, bits: u8) -> [f32; 2] {
@@ -171,14 +167,8 @@ impl Decoder {
         for component in 0..width {
             let flip = 1 << (width - 1 - component);
             for (changed, magnitude) in [
-                (
-                    self.turn(previous.bits ^ flip, symbol.bits),
-                    previous.llr[component].abs(),
-                ),
-                (
-                    self.turn(previous.bits, symbol.bits ^ flip),
-                    symbol.llr[component].abs(),
-                ),
+                (self.turn(previous.bits ^ flip, symbol.bits), previous.llr[component].abs()),
+                (self.turn(previous.bits, symbol.bits ^ flip), symbol.llr[component].abs()),
             ] {
                 for (at, reliability) in reliabilities[..width].iter_mut().enumerate() {
                     if (changed ^ bits) >> (width - 1 - at) & 1 == 1 {
@@ -207,9 +197,7 @@ mod tests {
     }
 
     fn values(decoder: &mut Decoder, symbol: u8) -> impl Iterator<Item = bool> + use<> {
-        decoder
-            .decode(&decided(decoder.map, symbol))
-            .map(|bit| bit.value)
+        decoder.decode(&decided(decoder.map, symbol)).map(|bit| bit.value)
     }
 
     #[test]
@@ -222,18 +210,9 @@ mod tests {
         assert_eq!(
             received,
             [
-                Bit {
-                    value: false,
-                    reliability: 0.2
-                },
-                Bit {
-                    value: true,
-                    reliability: 0.2
-                },
-                Bit {
-                    value: false,
-                    reliability: 0.5
-                },
+                Bit { value: false, reliability: 0.2 },
+                Bit { value: true, reliability: 0.2 },
+                Bit { value: false, reliability: 0.5 },
             ]
         );
     }
@@ -247,25 +226,13 @@ mod tests {
             .collect();
         assert_eq!(
             received,
-            [
-                Bit {
-                    value: true,
-                    reliability: 0.1
-                },
-                Bit {
-                    value: false,
-                    reliability: 0.6
-                },
-            ]
+            [Bit { value: true, reliability: 0.1 }, Bit { value: false, reliability: 0.6 },]
         );
     }
 
     #[test]
     fn bpsk_keeps_the_phase_for_a_1_and_reverses_it_for_a_0() {
-        assert_eq!(
-            Encoder::new(Map::Bpsk).encode(&bits("1100101")),
-            [0, 0, 1, 0, 0, 1, 1]
-        );
+        assert_eq!(Encoder::new(Map::Bpsk).encode(&bits("1100101")), [0, 0, 1, 0, 0, 1, 1]);
     }
 
     #[test]
@@ -285,10 +252,7 @@ mod tests {
 
     #[test]
     fn il2p_v0_6s_qpsk_preamble_of_zeros_reverses_the_carrier_every_symbol() {
-        assert_eq!(
-            Encoder::new(Map::Qpsk).encode(&[false; 8]),
-            [0b11, 0b00, 0b11, 0b00]
-        );
+        assert_eq!(Encoder::new(Map::Qpsk).encode(&[false; 8]), [0b11, 0b00, 0b11, 0b00]);
     }
 
     #[test]
@@ -298,10 +262,8 @@ mod tests {
         let symbols = [0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1];
         for turns in 0..2u8 {
             let mut decoder = Decoder::new(Map::Bpsk);
-            let received: Vec<bool> = symbols
-                .iter()
-                .flat_map(|&symbol| values(&mut decoder, symbol ^ turns))
-                .collect();
+            let received: Vec<bool> =
+                symbols.iter().flat_map(|&symbol| values(&mut decoder, symbol ^ turns)).collect();
             assert_eq!(received, sent, "turned {turns}");
         }
     }

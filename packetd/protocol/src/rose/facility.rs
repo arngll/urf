@@ -180,11 +180,7 @@ impl Facilities {
         };
         Ok((
             Self {
-                called: Party {
-                    address: called.0,
-                    call: called.1,
-                    digis: national.called_digis,
-                },
+                called: Party { address: called.0, call: called.1, digis: national.called_digis },
                 calling: Party {
                     address: calling.0,
                     call: calling.1,
@@ -294,9 +290,7 @@ impl Failed {
 /// The facility block at the front of `input`, by its length byte:
 /// one that says nothing, or more than the packet has, is refused.
 fn block<'a>(input: &mut Input<'a>) -> Result<&'a [u8], Error> {
-    let length = binary::u8
-        .parse_next(input)
-        .map_err(|_: Error| Error::BadLength(0))?;
+    let length = binary::u8.parse_next(input).map_err(|_: Error| Error::BadLength(0))?;
     if length == 0 {
         return Err(Error::BadLength(0));
     }
@@ -349,11 +343,8 @@ impl National {
                 let mut input = Input::new(value);
                 while !input.is_empty() {
                     let (wire, _) = WireId::parser::<Error>(&mut input)?;
-                    let side = if wire.c_or_h {
-                        &mut self.calling_digis
-                    } else {
-                        &mut self.called_digis
-                    };
+                    let side =
+                        if wire.c_or_h { &mut self.calling_digis } else { &mut self.called_digis };
                     if side.len() >= MAX_DIGIS {
                         return Err(Error::BadDigis);
                     }
@@ -416,9 +407,7 @@ fn put_nsap(out: &mut Vec<u8>, code: u8, party: &Party) {
 
 /// Five BCD bytes as an address.
 fn address(input: &mut Input<'_>) -> Result<Address, Error> {
-    wire::array::<5, _>
-        .try_map(Address::from_bytes)
-        .parse_next(input)
+    wire::array::<5, _>.try_map(Address::from_bytes).parse_next(input)
 }
 
 /// A digipeater item's value: an address subfield, whatever follows
