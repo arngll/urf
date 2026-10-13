@@ -142,3 +142,41 @@ pub fn kdl_duration(doc: &KdlDocument, key: &str) -> Result<Option<Duration>, In
 pub fn duration_of(key: &str, s: &str) -> Result<Duration, Invalid> {
     duration_text(s).ok_or_else(|| invalid(key, s, "not a duration such as \"24h\" or \"90m\""))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn address(text: &str) -> Result<String, Invalid> {
+        let doc: KdlDocument = text.parse().expect("KDL");
+        service_address(doc.get("address").expect("an address node"), "daemon.address")
+    }
+
+    fn refused(value: &str) -> Result<String, Invalid> {
+        Err(Invalid {
+            key: "daemon.address".into(),
+            value: value.into(),
+            reason: "expected unix \"/path\" or url \"http://host:port\"".into(),
+        })
+    }
+
+    #[test]
+    fn a_service_is_reached_by_a_socket_or_a_url() {
+        assert_eq!(
+            address(r#"address unix "/run/packetd.sock""#),
+            Ok("unix:/run/packetd.sock".into())
+        );
+        assert_eq!(
+            address(r#"address url "http://127.0.0.1:60052""#),
+            Ok("http://127.0.0.1:60052".into())
+        );
+    }
+
+    #[test]
+    fn any_other_kind_or_no_value_is_refused() {
+        assert_eq!(address(r#"address tcp "127.0.0.1" 60052"#), refused("tcp"));
+        assert_eq!(address(r#"address unix """#), refused("unix"));
+        assert_eq!(address(r#"address url"#), refused("url"));
+        assert_eq!(address("address"), refused(""));
+    }
+}
