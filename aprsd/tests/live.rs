@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use aprsd::client::Client;
+use aprs_api::aprs_client::AprsClient;
 use testkit::packetd::{Bins, Ether, Station, Ukza};
 use testkit::{log_dir, write_file};
 
@@ -70,10 +70,12 @@ aprs {{
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let heard = runtime.block_on(async {
-        let client = Client::connect(&format!("http://127.0.0.1:{serve}")).unwrap();
+        let mut client =
+            AprsClient::new(urf::dial::dial_lazy(&format!("http://127.0.0.1:{serve}")).unwrap());
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            let stations = client.stations().await.unwrap();
+            let stations =
+                client.stations(aprs_api::StationsRequest {}).await.unwrap().into_inner().stations;
             if let Some(station) = stations.into_iter().find(|s| s.id == "W1AW") {
                 break station;
             }
@@ -87,6 +89,9 @@ aprs {{
     });
     assert_eq!(heard.last_port, "vhf");
     assert_eq!(heard.packet_count, 1);
-    assert_eq!(heard.pos, Some(aprsd::types::Position::new(42.0, -72.0)));
-    assert_eq!(heard.symbol, Some(aprsd::types::Symbol::new(b'/', b'#')));
+    assert_eq!(heard.position, Some(aprs_api::Position { lat: 42.0, lon: -72.0, ambiguity: 0 }));
+    assert_eq!(
+        heard.symbol,
+        Some(aprs_api::Symbol { table: u32::from(b'/'), code: u32::from(b'#') })
+    );
 }

@@ -149,7 +149,7 @@ pub(crate) struct AprsStation {
     pub id: station::Id,
     /// Position (latitude, longitude), if known.
     pub pos: Option<(f64, f64)>,
-    pub range: Option<aprsd::geo::Range>,
+    pub range: Option<crate::aprs::geo::Range>,
     /// Number of packets received.
     pub packet_count: u32,
     /// Port the station was last heard on.

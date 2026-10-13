@@ -41,7 +41,8 @@ impl Default for Config {
     }
 }
 
-pub use crate::types::{Position, Symbol};
+pub use crate::types::Position;
+pub use urf::types::aprs::Symbol;
 
 /// Compute APRS-IS passcode from a callsign.
 ///

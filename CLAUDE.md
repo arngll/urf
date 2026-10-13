@@ -145,7 +145,7 @@ is and may depend on.
 | Crate | What it is |
 |---|---|
 | `urf` | The core library every program shares, organised by modules: station types, config, circuits, the TTY, identity, stores, the engine attachment |
-| `proto/*` | The gRPC interfaces: `packet` (the session interface), `modem`, `weather` |
+| `proto/*` | The gRPC interfaces: `packet` (the session interface), `modem`, `weather`, `aprs` |
 | `packetd` (+ `protocol`, `testkit`) | The packet engine: AX.25, NET/ROM, ROSE, ARNGLL, digipeating |
 | `timberwolf` (+ `modem`, `l2`, `audio`, `gpu`, `testutil`) | The modem |
 | `sessiond` | The session daemon: telnet and SSH terminals |

@@ -5,6 +5,8 @@
 
 #[cfg(feature = "full")]
 pub mod abtp;
+#[cfg(feature = "full")]
+pub mod aprs;
 pub mod arngll;
 #[cfg(feature = "full")]
 pub mod config;

@@ -14,8 +14,9 @@ use crate::gate;
 use crate::message_handler::{MessageAction, MessageQueue};
 use crate::parse;
 use crate::station::StationDb;
-use crate::types::{CourseSpeed, ObjState, Payload, Position};
+use crate::types::{ObjState, Payload, Position};
 use crate::weather;
+use urf::types::aprs::CourseSpeed;
 
 /// Time limit for position follow-up gating (40 minutes).
 const GATE_TIME_LIMIT: u64 = 40 * 60;
@@ -619,8 +620,8 @@ fn parse_tnc2_line(line: &str) -> Option<(String, String, Vec<String>, String)> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Symbol;
     use std::time::Duration;
+    use urf::types::aprs::Symbol;
 
     fn test_config() -> Config {
         Config {

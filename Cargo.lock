@@ -163,18 +163,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "aprs"
+version = "0.1.0"
+dependencies = [
+ "prost",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+]
+
+[[package]]
 name = "aprsd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aprs",
  "backoff",
  "jiff",
  "kdl",
  "log",
- "maidenhead",
  "nmea",
  "packet",
- "prost",
  "tempfile",
  "testkit",
  "thiserror 2.0.21",
@@ -182,8 +191,6 @@ dependencies = [
  "tokio-stream",
  "tokio-util",
  "tonic",
- "tonic-prost",
- "tonic-prost-build",
  "tracing",
  "urf",
  "weather",
@@ -6623,7 +6630,7 @@ name = "ubbnode"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "aprsd",
+ "aprs",
  "async-trait",
  "axum",
  "axum-extra",
@@ -6649,6 +6656,7 @@ dependencies = [
  "log",
  "loom",
  "lru",
+ "maidenhead",
  "mail-builder",
  "mail-parser",
  "maud",
@@ -6681,6 +6689,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-stream",
  "tokio-util",
+ "tonic",
  "tower",
  "tower-http 0.7.1",
  "unftp-core",
@@ -6785,6 +6794,7 @@ name = "urf"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aprs",
  "argon2 0.5.3",
  "async-trait",
  "bitflags 2.13.2",

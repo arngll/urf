@@ -6,7 +6,8 @@
 //! longitude/course/speed in the first bytes of the information field.
 
 use crate::error::Error;
-use crate::types::{CourseSpeed, Position, Symbol};
+use crate::types::Position;
+use urf::types::aprs::{CourseSpeed, Symbol};
 
 /// Result from MIC-E decoding.
 #[derive(Debug, Clone)]

@@ -8,12 +8,12 @@
 use std::time::Duration;
 
 use aprsd::engine::{Action, Engine};
-use aprsd::station::Station;
 use packet_api::packet_client::PacketClient;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
+use urf::types::aprs::Station;
 use weather_api::weather_client::WeatherClient;
 
 const COMMANDS: usize = 64;
@@ -327,7 +327,7 @@ mod tests {
                 .add_service(weather_api::weather_server::WeatherServer::new(Conditions(now)))
                 .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
         );
-        let channel = aprsd::client::channel(&format!("http://{at}")).unwrap();
+        let channel = urf::dial::dial_lazy(&format!("http://{at}")).unwrap();
         let (mailbox, mut commands) = tokio::sync::mpsc::channel(1);
         super::ask_weather(WeatherClient::new(channel), aprsd::engine::WeatherFor::Query, mailbox)
             .await;
@@ -360,9 +360,13 @@ mod tests {
                 .add_service(crate::serve::Service::server(Handle { tx, killed: None }))
                 .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
         );
-        let client = aprsd::client::Client::connect(&format!("http://{at}")).unwrap();
-        assert_eq!(client.kill_object("LEMFEST").await, Ok(true));
-        assert_eq!(client.kill_object("NOSUCH").await, Ok(false));
+        let mut client = aprs_api::aprs_client::AprsClient::new(
+            urf::dial::dial_lazy(&format!("http://{at}")).unwrap(),
+        );
+        let killed = client.kill_object(aprs_api::KillObjectRequest { name: "LEMFEST".into() });
+        assert_eq!(killed.await.unwrap().into_inner(), aprs_api::KillObjectReply { killed: true });
+        let killed = client.kill_object(aprs_api::KillObjectRequest { name: "NOSUCH".into() });
+        assert_eq!(killed.await.unwrap().into_inner(), aprs_api::KillObjectReply { killed: false });
     }
 
     #[tokio::test]

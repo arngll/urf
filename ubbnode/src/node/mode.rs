@@ -80,7 +80,7 @@ struct Wired {
     wp: crate::store::wp::Handle,
     hadr: crate::store::hadr::Handle,
     forward: Option<crate::forward::service::ForwardHandle>,
-    aprs: Option<aprsd::client::Client>,
+    aprs: Option<crate::aprs::client::Client>,
     mail_configured: bool,
     chat_configured: bool,
     convers_configured: bool,

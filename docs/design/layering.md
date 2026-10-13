@@ -28,7 +28,7 @@ From the bottom:
 
    | Module | What it is | From |
    |---|---|---|
-   | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, BBS message words, hierarchical addresses, positions, clocks | `sessiond::types` (less `keys`, `mheard`, `user`, `wp`, `fwd_history`), `mail::ha`, `aprsd::types::Position` |
+   | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, BBS message words, hierarchical addresses, positions, APRS stations, clocks | `sessiond::types` (less `keys`, `mheard`, `user`, `wp`, `fwd_history`), `mail::ha`, `aprsd::types::Position`; since step 11 `aprsd::types::{Symbol, CourseSpeed}` and `aprsd::station::Station` |
    | `urf::config` | The station configuration and its KDL parser | `sessiond::config`, `sessiond::types::config` |
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Received` | `sessiond::protocol::transport` |
    | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, `Connector` | `sessiond::core::transport` |
@@ -181,8 +181,18 @@ and the steps above left pieces behind.  Each is a step here:
 
 10. **Delete `packetd/_proto/modem.proto`**, a stale copy of
     `proto/modem`'s that nothing built (urf-a87).
+11. **The APRS interface is `proto/aprs`** (urf-c53), a crate like
+    `proto/weather`: the generated code alone.  aprsd's server takes
+    it from there, and ubbnode, which had depended on the aprsd
+    program for its client, no longer does.  The station both sides
+    hold (`Station`, `Symbol`, `CourseSpeed`) moves to
+    `urf::types::aprs`, beside `Position`, with its conversions to and
+    from the wire's record, as the station identity's to
+    `packet_api::Station` are urf's.  What only noded used moves to
+    `ubbnode::aprs`: the client (`aprsd::client`), range and grid
+    (`aprsd::geo`) and symbol names (`aprsd::symbol`, now tables).
 
-Step 10 is done (2026-10-13).
+Steps 10 and 11 are done (2026-10-13).
 
 ## Where things went
 

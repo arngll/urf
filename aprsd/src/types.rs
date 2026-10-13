@@ -2,33 +2,8 @@
 
 //! APRS data types.
 
-use std::fmt;
-
+use urf::types::aprs::{CourseSpeed, Symbol};
 pub use urf::types::geo::Position;
-
-/// APRS symbol table/overlay and code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Symbol {
-    /// `b'/'` for primary, `b'\\'` for secondary, or overlay char.
-    pub table: u8,
-    /// Symbol code character.
-    pub code: u8,
-}
-
-impl Symbol {
-    pub fn new(table: u8, code: u8) -> Self {
-        Self { table, code }
-    }
-}
-
-/// Course and speed.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CourseSpeed {
-    /// Degrees 0–360.
-    pub course: u16,
-    /// Speed in knots.
-    pub speed: f64,
-}
 
 /// Power-Height-Gain descriptor.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,10 +133,4 @@ pub enum Payload {
     ThirdParty { source: String, dst: String, inner: Box<Payload> },
     /// User-defined or unrecognized.
     UserDefined { raw: String },
-}
-
-impl fmt::Display for Symbol {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{}", self.table as char, self.code as char)
-    }
 }

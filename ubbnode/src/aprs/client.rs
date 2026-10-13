@@ -5,9 +5,9 @@
 
 use tonic::transport::Channel;
 
-use crate::pb;
-use crate::pb::aprs_client::AprsClient;
-use crate::station::Station;
+use aprs_api as pb;
+use aprs_api::aprs_client::AprsClient;
+use urf::types::aprs::Station;
 
 /// The daemon could not be reached, or stopped answering.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -24,7 +24,7 @@ impl Client {
     /// A client of the daemon at `address`: `unix:/path`, or the URL
     /// of its TCP listener.  The connection is made on the first call.
     pub fn connect(address: &str) -> Result<Self, tonic::transport::Error> {
-        Ok(Self { inner: AprsClient::new(channel(address)?) })
+        Ok(Self { inner: AprsClient::new(urf::dial::dial_lazy(address)?) })
     }
 
     /// Every station heard, the most recently heard first.
@@ -73,8 +73,4 @@ impl Client {
             .map_err(|_| Gone)?;
         Ok(reply.into_inner().killed)
     }
-}
-
-pub fn channel(address: &str) -> Result<Channel, tonic::transport::Error> {
-    urf::dial::dial_lazy(address)
 }

@@ -9,7 +9,7 @@ rust-version.workspace = true
 fuzz = []
 
 [dependencies]
-aprsd = { path = "../aprsd" }
+aprs-api = { workspace = true }
 anyhow = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
@@ -56,6 +56,7 @@ strum = { version = "0.28", features = ["derive"] }
 thiserror = "2"
 tokio-rustls = "0.26"
 tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
 urf.workspace = true
@@ -66,6 +67,7 @@ winnow = "1"
 retrocompressor = "1.0.1"
 wildmatch = "2.6.1"
 lru = "0.12"
+maidenhead = "0.2"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
 mail-parser = "0.11.9"
 mail-builder = "1.0.0"

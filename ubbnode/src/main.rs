@@ -402,15 +402,17 @@ fn spawn_engines(
     Engines { chat, convers, forward }
 }
 
-fn connect_aprs(sc: &station::Config) -> Option<aprsd::client::Client> {
-    sc.aprs().and_then(|aprs| match aprsd::client::Client::connect(&aprs.address.to_string()) {
-        Ok(client) => {
-            log::info!("APRS daemon: {}", aprs.address);
-            Some(client)
-        }
-        Err(e) => {
-            log::error!("APRS daemon at {} is unreachable: {e}", aprs.address);
-            None
+fn connect_aprs(sc: &station::Config) -> Option<ubbnode::aprs::client::Client> {
+    sc.aprs().and_then(|aprs| {
+        match ubbnode::aprs::client::Client::connect(&aprs.address.to_string()) {
+            Ok(client) => {
+                log::info!("APRS daemon: {}", aprs.address);
+                Some(client)
+            }
+            Err(e) => {
+                log::error!("APRS daemon at {} is unreachable: {e}", aprs.address);
+                None
+            }
         }
     })
 }

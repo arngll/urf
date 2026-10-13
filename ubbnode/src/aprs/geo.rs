@@ -5,7 +5,7 @@
 //! Maidenhead conversion delegates to the [`maidenhead`] crate.
 //! All public functions use (latitude, longitude) parameter order.
 
-use crate::types::Position;
+use urf::types::geo::Position;
 
 const EARTH_RADIUS_KM: f64 = 6371.0;
 

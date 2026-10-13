@@ -4,8 +4,8 @@ APRS for a station that runs [ukza](../ukza): uaprsd hears the UI
 frames the engine reports over its session interface, keeps the
 station database, gates to and from APRS-IS, beacons, and
 sends and acknowledges messages.  It serves what it has heard to
-[noded](../usrv) over a small gRPC service of its own, `aprs.proto`,
-for the node's APRS pages and commands; `uaprsd::client::Client` is
+[noded](../usrv) over a small gRPC service of its own, `proto/aprs`,
+for the node's APRS pages and commands; `ubbnode::aprs::Client` is
 noded's side of it.
 
 It speaks the `usession` protocol directly; it needs nothing of usrv.

@@ -3,7 +3,8 @@
 //! Standard and compressed APRS position decoding.
 
 use crate::error::Error;
-use crate::types::{CourseSpeed, Extension, Located, Phg, Position, Symbol};
+use crate::types::{Extension, Located, Phg, Position};
+use urf::types::aprs::{CourseSpeed, Symbol};
 
 pub fn encode_uncompressed(pos: &Position, symbol: Symbol) -> String {
     let (lat, lon) = (pos.lat.abs(), pos.lon.abs());

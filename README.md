@@ -40,8 +40,8 @@ AGWPE services are also provided.
 
 The workspace's crates, from the bottom:
 
-* `proto/modem`, `proto/packet`: the gRPC interfaces to a modem and
-  to the packet protocol layer.
+* `proto/modem`, `proto/packet`, `proto/aprs`: the gRPC interfaces
+  to a modem, to the packet protocol layer, and to the APRS daemon.
 * `urf`: what every urf program shares: the domain types, the
   station configuration, circuits, the session interface, the
   attachment to a packet engine, the monitor, the terminal line

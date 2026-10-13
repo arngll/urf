@@ -14,13 +14,13 @@ use crate::chat::types::HistoryRecord;
 use crate::types::mheard;
 use crate::types::user;
 use crate::types::wp;
-use aprsd::station::Station;
 use urf::events::Direction;
 use urf::monitor::DecodedFrame;
 use urf::sessions::SessionDisplayEntry;
 use urf::sessions::SessionRecord;
 use urf::transport::EngineError;
 use urf::transport::Status;
+use urf::types::aprs::Station;
 use urf::types::message;
 use urf::types::station;
 
@@ -379,10 +379,10 @@ pub(crate) fn page_404(call: &station::Id) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aprsd::types::Position;
     use urf::monitor::Hop;
     use urf::test_util::test_call;
     use urf::test_util::who;
+    use urf::types::geo::Position;
     use urf::types::station::Id;
 
     fn n7lem() -> urf::types::station::Id {

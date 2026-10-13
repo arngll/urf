@@ -2,8 +2,8 @@
 
 //! The Aprs service noded speaks to, over the task's handle.
 
-use aprsd::pb;
-use aprsd::pb::aprs_server::{Aprs, AprsServer};
+use aprs_api as pb;
+use aprs_api::aprs_server::{Aprs, AprsServer};
 use tonic::{Request, Response, Status};
 
 use crate::task::Handle;

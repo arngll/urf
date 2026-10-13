@@ -6,32 +6,24 @@ rust-version.workspace = true
 license = "ISC"
 description = "An APRS daemon: IGate, beacons and messaging on ukza's session interface, serving its station database to noded"
 
-[package.metadata.cargo-machete]
-ignored = ["prost", "tonic-prost"]
-
 [dependencies]
 anyhow = "1"
 backoff = { version = "0.4", default-features = false }
-maidenhead = "0.2"
 nmea = { version = "0.8", default-features = false, features = ["std", "GGA", "RMC"] }
 
+aprs-api.workspace = true
 jiff.workspace = true
 kdl.workspace = true
 log.workspace = true
-prost.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
 tokio-util.workspace = true
 tonic.workspace = true
-tonic-prost.workspace = true
 tracing.workspace = true
 packet-api.workspace = true
 urf.workspace = true
 weather-api.workspace = true
-
-[build-dependencies]
-tonic-prost-build.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

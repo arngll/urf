@@ -2,50 +2,17 @@
 
 //! APRS station database with LRU eviction and aging.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 
-use crate::types::{CourseSpeed, Extension, Located, Payload, Position, Symbol};
+use urf::types::aprs::Station;
+
+use crate::types::{Extension, Located, Payload, Position};
 
 /// Station aging timeout in seconds (12 hours).
 pub const STATION_AGE_SECS: u64 = 12 * 3600;
 
 /// Maximum position history entries per station.
 const MAX_POSITION_HISTORY: usize = 50;
-
-/// A tracked APRS station.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Station {
-    pub id: String,
-    pub pos: Option<Position>,
-    pub symbol: Option<Symbol>,
-    pub course_speed: Option<CourseSpeed>,
-    pub altitude: Option<f64>,
-    pub last_comment: String,
-    pub status: String,
-    pub last_heard: u64,
-    pub packet_count: u32,
-    pub last_port: String,
-    /// Position history: (timestamp, position) pairs, newest last.
-    pub position_history: VecDeque<(u64, Position)>,
-}
-
-impl Station {
-    fn new(id: &str, now: u64) -> Self {
-        Self {
-            id: id.to_string(),
-            pos: None,
-            symbol: None,
-            course_speed: None,
-            altitude: None,
-            last_comment: String::new(),
-            status: String::new(),
-            last_heard: now,
-            packet_count: 0,
-            last_port: String::new(),
-            position_history: VecDeque::new(),
-        }
-    }
-}
 
 /// Station database with LRU eviction.
 pub struct StationDb {
@@ -169,7 +136,8 @@ mod tests {
     fn db() -> StationDb {
         StationDb::with_limits(5000, STATION_AGE_SECS)
     }
-    use crate::types::{Position, Symbol};
+    use crate::types::Position;
+    use urf::types::aprs::{CourseSpeed, Symbol};
 
     fn pos_payload(lat: f64, lon: f64) -> Payload {
         Payload::Position(Located {

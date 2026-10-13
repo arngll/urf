@@ -83,7 +83,7 @@ fn weather_client(
 ) -> anyhow::Result<Option<WeatherClient<tonic::transport::Channel>>> {
     weather
         .map(|weather| {
-            let channel = aprsd::client::channel(&weather.address)
+            let channel = urf::dial::dial_lazy(&weather.address)
                 .with_context(|| format!("reaching the weather server at {}", weather.address))?;
             Ok(WeatherClient::new(channel))
         })

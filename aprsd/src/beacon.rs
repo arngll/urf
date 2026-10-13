@@ -7,7 +7,8 @@
 
 use crate::config::AprsBeacon;
 use crate::parse::position::encode_uncompressed;
-use crate::types::{CourseSpeed, Position};
+use crate::types::Position;
+use urf::types::aprs::CourseSpeed;
 
 /// Format a position beacon information field.
 ///

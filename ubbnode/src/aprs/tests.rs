@@ -1,44 +1,95 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::geo::Position;
+use aprs_api::aprs_server::{Aprs, AprsServer};
+use tonic::{Request, Response, Status};
 
-use super::{CourseSpeed, Station, Symbol};
+use super::client::{Client, Gone};
+use urf::types::aprs::Station;
 
-#[test]
-fn a_station_record_from_the_wire_is_a_station() {
-    let record = aprs_api::StationRecord {
-        id: "W1AW-9".into(),
-        position: Some(aprs_api::Position { lat: 42.0, lon: -72.0, ambiguity: 1 }),
-        symbol: Some(aprs_api::Symbol { table: u32::from(b'/'), code: u32::from(b'#') }),
-        course_speed: Some(aprs_api::CourseSpeed { course: 90, speed: 12.5 }),
-        altitude: Some(120.0),
-        last_comment: "hi".into(),
-        status: "ok".into(),
-        last_heard: 1_800_000_000,
-        packet_count: 3,
-        last_port: "vhf0".into(),
-        history: vec![
-            aprs_api::Fix {
-                at: 1_799_999_000,
-                position: Some(aprs_api::Position { lat: 41.0, lon: -71.0, ambiguity: 0 }),
-            },
-            aprs_api::Fix { at: 1_799_999_500, position: None },
-        ],
-    };
-    assert_eq!(
-        Station::from(record),
-        Station {
-            id: "W1AW-9".into(),
-            pos: Some(Position { lat: 42.0, lon: -72.0, ambiguity: 1 }),
-            symbol: Some(Symbol::new(b'/', b'#')),
-            course_speed: Some(CourseSpeed { course: 90, speed: 12.5 }),
-            altitude: Some(120.0),
-            last_comment: "hi".into(),
-            status: "ok".into(),
-            last_heard: 1_800_000_000,
-            packet_count: 3,
-            last_port: "vhf0".into(),
-            position_history: [(1_799_999_000, Position::new(41.0, -71.0))].into(),
-        }
+fn record() -> aprs_api::StationRecord {
+    aprs_api::StationRecord { id: "W1AW-9".into(), ..Default::default() }
+}
+
+fn station() -> Station {
+    Station::new("W1AW-9", 0)
+}
+
+struct Daemon;
+
+#[tonic::async_trait]
+impl Aprs for Daemon {
+    async fn stations(
+        &self,
+        _: Request<aprs_api::StationsRequest>,
+    ) -> Result<Response<aprs_api::StationsReply>, Status> {
+        Ok(Response::new(aprs_api::StationsReply { stations: vec![record()] }))
+    }
+
+    async fn station(
+        &self,
+        request: Request<aprs_api::StationRequest>,
+    ) -> Result<Response<aprs_api::StationReply>, Status> {
+        let station = (request.into_inner().call == "W1AW-9").then(record);
+        Ok(Response::new(aprs_api::StationReply { station }))
+    }
+
+    async fn messages_pending(
+        &self,
+        _: Request<aprs_api::MessagesPendingRequest>,
+    ) -> Result<Response<aprs_api::MessagesPendingReply>, Status> {
+        Ok(Response::new(aprs_api::MessagesPendingReply { pending: 2 }))
+    }
+
+    async fn send_message(
+        &self,
+        request: Request<aprs_api::SendMessageRequest>,
+    ) -> Result<Response<aprs_api::SendMessageReply>, Status> {
+        let aprs_api::SendMessageRequest { addressee, text } = request.into_inner();
+        Ok(Response::new(aprs_api::SendMessageReply { number: format!("{addressee} {text}") }))
+    }
+
+    async fn kill_object(
+        &self,
+        request: Request<aprs_api::KillObjectRequest>,
+    ) -> Result<Response<aprs_api::KillObjectReply>, Status> {
+        Ok(Response::new(aprs_api::KillObjectReply {
+            killed: request.into_inner().name == "LEMFEST",
+        }))
+    }
+}
+
+async fn serve() -> Client {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(AprsServer::new(Daemon))
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
     );
+    Client::connect(&format!("http://{at}")).unwrap()
+}
+
+#[tokio::test]
+async fn the_client_asks_the_daemon_each_question() {
+    let client = serve().await;
+    assert_eq!(client.stations().await, Ok(vec![station()]));
+    assert_eq!(client.station("W1AW-9").await, Ok(Some(station())));
+    assert_eq!(client.station("N0CALL").await, Ok(None));
+    assert_eq!(client.messages_pending().await, Ok(2));
+    assert_eq!(client.send_message("N7LEM".into(), "hi".into()).await, Ok("N7LEM hi".into()));
+    assert_eq!(client.kill_object("LEMFEST").await, Ok(true));
+    assert_eq!(client.kill_object("NOSUCH").await, Ok(false));
+}
+
+#[tokio::test]
+async fn a_daemon_that_is_not_there_is_gone() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    drop(listener);
+    let client = Client::connect(&format!("http://{at}")).unwrap();
+    assert_eq!(client.stations().await, Err(Gone));
+    assert_eq!(client.station("W1AW-9").await, Err(Gone));
+    assert_eq!(client.messages_pending().await, Err(Gone));
+    assert_eq!(client.send_message("N7LEM".into(), "hi".into()).await, Err(Gone));
+    assert_eq!(client.kill_object("LEMFEST").await, Err(Gone));
 }

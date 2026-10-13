@@ -8,7 +8,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fix {
     pub position: crate::types::Position,
-    pub motion: Option<crate::types::CourseSpeed>,
+    pub motion: Option<urf::types::aprs::CourseSpeed>,
 }
 
 pub fn fix(sentence: &str) -> Option<Fix> {
@@ -16,7 +16,7 @@ pub fn fix(sentence: &str) -> Option<Fix> {
     match nmea::parse_str(sentence).ok()? {
         nmea::ParseResult::RMC(rmc) if rmc.status_of_fix != RmcStatusOfFix::Invalid => {
             let motion = rmc.true_course.zip(rmc.speed_over_ground).map(|(course, speed)| {
-                crate::types::CourseSpeed {
+                urf::types::aprs::CourseSpeed {
                     course: (f64::from(course).round() as u16) % 360,
                     speed: f64::from(speed),
                 }

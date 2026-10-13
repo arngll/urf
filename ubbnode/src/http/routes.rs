@@ -20,7 +20,7 @@ use tower_http::trace::TraceLayer;
 use serde::{Deserialize, Serialize};
 
 use crate::chat::message::Topic;
-use aprsd::station::Station;
+use urf::types::aprs::Station;
 use urf::types::message;
 
 use super::HttpState;
@@ -356,7 +356,7 @@ async fn handle_aprs_stations(
     let here = state.station.config.station.position;
     let in_grid = |st: &&Station| match (&filter, st.pos) {
         (Some(grid), Some(pos)) => {
-            aprsd::geo::to_maidenhead(pos.lat, pos.lon).is_some_and(|g| g.starts_with(grid))
+            crate::aprs::geo::to_maidenhead(pos.lat, pos.lon).is_some_and(|g| g.starts_with(grid))
         }
         (Some(_), None) => false,
         (None, _) => true,

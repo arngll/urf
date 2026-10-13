@@ -15,7 +15,7 @@ pub struct ServiceHandles {
     pub forward: Option<crate::forward::service::ForwardHandle>,
     pub chat: Option<chat::Handle>,
     pub convers: Option<convers::Handle>,
-    pub aprs: Option<aprsd::client::Client>,
+    pub aprs: Option<crate::aprs::client::Client>,
     pub bbs_config: Option<crate::mail::BbsConfig>,
 }
 
