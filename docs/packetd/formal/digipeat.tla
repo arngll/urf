@@ -26,12 +26,12 @@
 \*
 \* To check: tlc -deadlock -config digipeat.cfg digipeat
 
-EXTENDS Integers, Sequences, FiniteSets
+EXTENDS Integers, Sequences, FiniteSets, TLC
 
 CONSTANTS
-    NumPorts,       \* Number of ports (each has its own IDs)
+    Ports,          \* The ports (each has its own IDs)
     PathLens,       \* Lengths of the digipeater path
-    NumIds,         \* Total station IDs across all ports
+    Ids,            \* The station IDs across all ports
     Digits,         \* The IDs whose address fields are all digits
     NumAliases,
     MaxN,
@@ -50,30 +50,30 @@ Faults == {"None", "ClearsH", "RepeatsAnyHop", "RepeatsPastAHop",
            "PreemptsAnAlias", "AliasBeforePreempt", "PreemptsUnasked",
            "PreemptsAnyOfOurs", "DropsTheRest"}
 
-ASSUME NumPorts >= 1
+ASSUME Ports # {}
 ASSUME PathLens \subseteq Nat
-ASSUME NumIds >= 1
-ASSUME Digits \subseteq 1..NumIds
+ASSUME Ids # {}
+ASSUME Digits \subseteq Ids
 ASSUME NumAliases >= 0
 ASSUME MaxN >= 1
 ASSUME \A k \in PathLens : k <= MaxDigis
 ASSUME PreemptModes \subseteq {"off", "mark", "drop"} /\ "off" \in PreemptModes
 ASSUME Fault \in Faults
 
-\* Port IDs: 1..NumPorts.  Station IDs: 1..NumIds.  0 is neither.
-Ports == 1..NumPorts
-Ids == 1..NumIds
+\* Ports and station IDs are model values.  0 is neither.
 NoPort == 0
 NoHop == 0
 
 Aliases == 1..NumAliases
 NNs == [alias: Aliases, n: 1..MaxN, left: 0..MaxN]
-NNCode(r) == NumIds + ((r.alias - 1) * MaxN + r.n - 1) * (MaxN + 1) + r.left + 1
+NNCode(r) == ((r.alias - 1) * MaxN + r.n - 1) * (MaxN + 1) + r.left + 1
 NN == [c \in {NNCode(r) : r \in NNs} |-> CHOOSE r \in NNs : NNCode(r) = c]
 FillIn == {NNCode([alias |-> a, n |-> 1, left |-> 1]) : a \in Aliases \cap {1}}
 Addrs == Ids \cup DOMAIN NN
 
 Hop == [id: Addrs, h: BOOLEAN]
+
+Symmetry == {p @@ i : p \in Permutations(Ports), i \in Permutations(Ids \ Digits)}
 
 \* A port's digipeat setting: which frames it repeats.
 Settings == {"off", "ui-only", "on"}

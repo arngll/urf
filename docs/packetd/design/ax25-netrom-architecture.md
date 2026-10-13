@@ -1713,6 +1713,17 @@ dropping the hops before it (`PreemptsTheFirstOfOurs`), and remembered
 as a passed frame is (`RemembersWhatItPreempts`), each with a seeded
 configuration TLC finds broken.
 
+The model's ports and station IDs are model values, and the spec treats
+them interchangeably but for `Digits`, the IDs whose fields are network
+addresses. `digipeat.cfg` and `digipeat_n_n.cfg` therefore declare
+`SYMMETRY Symmetry`, every permutation of the ports with every
+permutation of the IDs outside `Digits`, and TLC checks one state of
+each class. This is sound for them: they check invariants and
+`[][A]_vars` properties whose actions every such permutation preserves,
+and `Spec` has no fairness and no liveness property
+(usrv-6so.189.82). The other configurations have one port, one ID
+outside `Digits`, or a seeded fault, and run without it.
+
 #### `arngll::frame`
 
 Core types for ARNGLL frame parsing and encoding, reimplemented from
