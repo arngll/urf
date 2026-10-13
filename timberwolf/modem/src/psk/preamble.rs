@@ -898,6 +898,115 @@ mod tests {
         }
     }
 
+    fn interpolated(period: &[Iq], age: f32) -> Iq {
+        let len = period.len() as f32;
+        let bin = |k: f32| -> Iq {
+            period
+                .iter()
+                .enumerate()
+                .map(|(age, &x)| x * Iq::from_polar(1.0 / len, -TAU * k * age as f32 / len))
+                .sum()
+        };
+        (0..period.len())
+            .flat_map(|k| {
+                let k = k as f32;
+                match (2.0 * k).total_cmp(&len) {
+                    std::cmp::Ordering::Less => vec![(k, bin(k))],
+                    std::cmp::Ordering::Equal => vec![(k, bin(k) * 0.5), (-k, bin(k) * 0.5)],
+                    std::cmp::Ordering::Greater => vec![(k - len, bin(k))],
+                }
+            })
+            .map(|(k, bin)| bin * Iq::from_polar(1.0, TAU * k * age / len))
+            .sum()
+    }
+
+    fn bits(rails: &[(Iq, Iq)]) -> Vec<[u32; 4]> {
+        rails
+            .iter()
+            .map(|(i, q)| [i.re, i.im, q.re, q.im].map(f32::to_bits))
+            .collect()
+    }
+
+    #[test]
+    fn a_search_takes_each_rail_as_the_folded_periods_interpolant_at_its_age_bit_for_bit() {
+        for (sps, symbols, stagger) in [
+            (30.0, 8, 15.0),
+            (30.0, 4, 15.0),
+            (3.0, 16, 1.5),
+            (3.0, 8, 0.0),
+        ] {
+            let len = (sps * symbols as f32).round() as usize;
+            let folded: Vec<Iq> = (0..len)
+                .map(|n| Iq::from_polar(1.0 + 0.01 * n as f32, 0.7 * n as f32))
+                .collect();
+            let search = Search::new(sps, len, stagger);
+            let bins = search.bins(&folded);
+            for step in 0..SEARCHED_INSTANTS {
+                let q_age = sps * step as f32 / SEARCHED_INSTANTS as f32;
+                let expected: Vec<(Iq, Iq)> = (0..symbols)
+                    .map(|symbol| q_age + sps * symbol as f32)
+                    .map(|age| {
+                        (
+                            interpolated(&folded, age + stagger),
+                            interpolated(&folded, age),
+                        )
+                    })
+                    .collect();
+                assert_eq!(
+                    bits(&search.rails(&bins, step)),
+                    bits(&expected),
+                    "{sps} samples a symbol, {symbols} symbols, step {step}"
+                );
+            }
+        }
+    }
+
+    fn widest_directly(rails: &[(Iq, Iq)]) -> (f32, f32) {
+        (0..SEARCHED_PHASES)
+            .map(|turn| PI * turn as f32 / SEARCHED_PHASES as f32)
+            .map(|phase| {
+                let turn = Iq::from_polar(1.0, -phase);
+                let (sum, power) = rails.iter().fold((0.0, 0.0), |(sum, power), &(i, q)| {
+                    let (i, q) = ((i * turn).re, (q * turn).im);
+                    (sum + i.abs() + q.abs(), power + i * i + q * q)
+                });
+                let opening = if power > 0.0 {
+                    sum * sum / (2.0 * rails.len() as f32 * power)
+                } else {
+                    0.0
+                };
+                (opening, phase)
+            })
+            .fold((0.0, 0.0), |widest, candidate| {
+                if candidate.0 > widest.0 {
+                    candidate
+                } else {
+                    widest
+                }
+            })
+    }
+
+    #[test]
+    fn a_search_finds_each_instants_widest_opening_over_its_phases_bit_for_bit() {
+        let sps = 3.0;
+        let len = 24;
+        let folded: Vec<Iq> = (0..len)
+            .map(|n| Iq::from_polar(1.0 + 0.01 * n as f32, 0.7 * n as f32))
+            .collect();
+        let search = Search::new(sps, len, sps / 2.0);
+        let bins = search.bins(&folded);
+        for step in 0..SEARCHED_INSTANTS {
+            let rails = search.rails(&bins, step);
+            let (opening, phase) = search.widest(&rails);
+            let (expected_opening, expected_phase) = widest_directly(&rails);
+            assert_eq!(
+                (opening.to_bits(), phase.to_bits()),
+                (expected_opening.to_bits(), expected_phase.to_bits()),
+                "step {step}"
+            );
+        }
+    }
+
     #[test]
     fn one_repeated_point_under_o_qpsk_gives_neither_phase_nor_timing() {
         let bits: Vec<bool> = std::iter::repeat_n(0x55u8, 32)
