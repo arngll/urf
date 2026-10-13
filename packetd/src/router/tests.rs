@@ -474,21 +474,88 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset() {
     router.links.adopt(via, session, || None);
     router.on_local(
         small,
-        Frame {
-            network: NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
-            transport: TransportHeader::new(5, 9, 0, 0, Opcode::Information),
-            info: Bytes::from_static(b"hello"),
-        },
+        &Frame::new(
+            NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
+            &TransportHeader::new(5, 9, 0, 0, Opcode::Information),
+            b"hello",
+        ),
     );
     let sent = netrom_frames_sent(&attachment);
     assert_eq!(
         sent,
-        vec![Frame {
-            network: NetworkHeader::new(call("NJ7P-1").into(), call("VK2AAA").into(), 7),
-            transport: TransportHeader::new(5, 9, 5, 9, Opcode::Reset),
-            info: Bytes::new(),
-        }]
+        vec![Frame::new(
+            NetworkHeader::new(call("NJ7P-1").into(), call("VK2AAA").into(), 7),
+            &TransportHeader::new(5, 9, 5, 9, Opcode::Reset),
+            b""
+        )]
     );
+}
+
+#[test]
+fn a_transit_frame_goes_on_as_it_came_whatever_its_transport_says() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let to = |neighbor: &str| Via {
+        id: call(neighbor),
+        port: small,
+    };
+    let nodes = Nodes {
+        alias: Alias::BLANK,
+        entries: vec![protocol::netrom::routing::NodesEntry {
+            destination: call("W1AW"),
+            alias: Alias::BLANK,
+            best_neighbor: call("VK2BBB"),
+            quality: Some(Quality::new(150).expect("a quality")),
+        }],
+    };
+    let policy = router.policy(small).expect("NET/ROM on the port");
+    router.table.heard_nodes(to("VK2BBB"), policy, &nodes);
+    let (onward, session) = session::attach();
+    router.links.adopt(to("VK2BBB"), session, || None);
+    let (back, session) = session::attach();
+    router.links.adopt(to("VK2AAA"), session, || None);
+    let heard = |router: &mut Router, destination: &str, ttl: u8| {
+        let mut data = NetworkHeader::new(call("VK2AAA").into(), call(destination).into(), ttl)
+            .encode()
+            .to_vec();
+        data.extend_from_slice(&[5, 9, 0x57, 0x00, 0x08, 0xde, 0xad, 0xbe, 0xef]);
+        router.on_tapped(Tapped {
+            key: (call("VK2AAA"), call("NJ7P-1")),
+            port: small,
+            data: Bytes::from(data.clone()),
+            session: None,
+        });
+        data
+    };
+    let mut expected = heard(&mut router, "W1AW", 5);
+    expected[14] = 4;
+    assert_eq!(raw_sent(&onward), vec![Bytes::from(expected)]);
+    let _ = heard(&mut router, "NJ7P-1", 5);
+    assert_eq!(raw_sent(&back), Vec::<Bytes>::new());
+    assert_eq!(raw_sent(&onward), Vec::<Bytes>::new());
+    assert!(router.circuits.is_empty());
+    let mut short = NetworkHeader::new(call("VK2AAA").into(), call("W1AW").into(), 5)
+        .encode()
+        .to_vec();
+    short.extend_from_slice(&[5, 9, 0, 0]);
+    router.on_tapped(Tapped {
+        key: (call("VK2AAA"), call("NJ7P-1")),
+        port: small,
+        data: Bytes::from(short),
+        session: None,
+    });
+    assert_eq!(raw_sent(&onward), Vec::<Bytes>::new());
+}
+
+fn raw_sent(attachment: &Attachment) -> Vec<Bytes> {
+    attachment
+        .requests()
+        .try_iter()
+        .map(|request| match request {
+            Request::Data { data, .. } => data,
+            Request::Disconnect => panic!("the router hung up on its neighbor"),
+        })
+        .collect()
 }
 
 fn netrom_frames_sent(attachment: &Attachment) -> Vec<Frame> {
@@ -544,21 +611,20 @@ fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused
     };
     router.on_local(
         small,
-        Frame {
-            network: NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
-            transport: TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
-            info: Bytes::copy_from_slice(&request.encode()),
-        },
+        &Frame::new(
+            NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
+            &TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
+            &request.encode(),
+        ),
     );
     let sent = netrom_frames_sent(&attachment);
     assert_eq!(
         sent,
-        vec![Frame {
-            network: NetworkHeader::new(call("NJ7P-1").into(), call("VK2AAA").into(), 7),
-            transport: TransportHeader::new(5, 9, 0, 0, Opcode::ConnectAck)
-                .with_flags(false, false, true),
-            info: Bytes::new(),
-        }]
+        vec![Frame::new(
+            NetworkHeader::new(call("NJ7P-1").into(), call("VK2AAA").into(), 7),
+            &TransportHeader::new(5, 9, 0, 0, Opcode::ConnectAck).with_flags(false, false, true),
+            b""
+        )]
     );
 }
 

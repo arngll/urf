@@ -264,11 +264,7 @@ pub(crate) fn netrom_frame() -> impl Strategy<Value = NetRomFrame> {
         transport_header(),
         prop::collection::vec(any::<u8>(), 0..236),
     )
-        .prop_map(|(network, transport, info)| NetRomFrame {
-            network,
-            transport,
-            info: Bytes::from(info),
-        })
+        .prop_map(|(network, transport, info)| NetRomFrame::new(network, &transport, &info))
 }
 
 /// A NODES destination.

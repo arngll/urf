@@ -47,6 +47,17 @@ proptest! {
     }
 
     #[test]
+    fn a_frames_transport_reads_back(
+        network in strategy::network_header(),
+        transport in strategy::transport_header(),
+        info in prop::collection::vec(any::<u8>(), 0..236),
+    ) {
+        let frame = Frame::new(network, &transport, &info);
+        prop_assert_eq!(frame.info(), &info[..]);
+        prop_assert_eq!(frame.transport(), Ok((transport, bytes::Bytes::from(info))));
+    }
+
+    #[test]
     fn a_nodes_broadcast_parses_back(nodes in strategy::nodes()) {
         prop_assert_eq!(Nodes::parse(&nodes.encode()), Ok(nodes));
     }
@@ -72,7 +83,9 @@ proptest! {
         let _ = TransportHeader::parse(&bytes);
         let _ = ConnectRequestInfo::parse(&bytes);
         let _ = ConnectAckInfo::parse(&bytes);
-        let _ = Frame::parse(&bytes);
+        if let Ok(frame) = Frame::parse(&bytes) {
+            let _ = frame.transport();
+        }
         if let Ok(nodes) = Nodes::parse(&bytes) {
             let _ = format!("{nodes:?}");
         }

@@ -15,6 +15,7 @@ use protocol::netrom::routing::Nodes;
 fuzz_target!(|data: &[u8]| {
     if let Ok(frame) = Frame::parse(data) {
         let _ = format!("{frame:?}");
+        let _ = format!("{:?}", frame.transport());
     }
     if let Ok(header) = NetworkHeader::parse(data) {
         let _ = format!("{header:?}");

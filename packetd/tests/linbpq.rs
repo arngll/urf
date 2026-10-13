@@ -1119,7 +1119,7 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
     assert!(
         log_says(
             &pair.dir.join("ukza.log"),
-            "a neighbor asked for a NET/ROM service by number",
+            "a node asked for a NET/ROM service by number",
             Duration::from_secs(60)
         ),
         "ukza dropped the request without saying why:\nukza:\n{}",

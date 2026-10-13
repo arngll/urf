@@ -4,7 +4,6 @@
 
 use super::*;
 use crate::netrom::header::{NetworkHeader, Opcode, TransportHeader};
-use bytes::Bytes;
 
 fn id(s: &str) -> station::Id {
     station::Id::try_from(s).unwrap()
@@ -921,15 +920,15 @@ fn a_same_port_route_at_quality_one_is_still_advertised_at_one() {
 // --- routing frames ---
 
 fn frame(origin: &str, destination: &str, ttl: u8) -> Frame {
-    Frame {
-        network: NetworkHeader::new(
+    Frame::new(
+        NetworkHeader::new(
             NodeAddress::from(id(origin)),
             NodeAddress::from(id(destination)),
             ttl,
         ),
-        transport: TransportHeader::new(1, 2, 0, 0, Opcode::Information),
-        info: Bytes::from_static(b"hi"),
-    }
+        &TransportHeader::new(1, 2, 0, 0, Opcode::Information),
+        b"hi",
+    )
 }
 
 #[test]
@@ -954,7 +953,7 @@ fn a_frame_for_another_node_is_forwarded_one_hop_older_or_dropped() {
         Routed::Forward { via, frame } => {
             assert_eq!(via, from);
             assert_eq!(frame.network.ttl(), 4);
-            assert_eq!(frame.info, Bytes::from_static(b"hi"));
+            assert_eq!(frame.info(), b"hi");
         }
         other => panic!("{other:?}"),
     }
