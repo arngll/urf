@@ -556,6 +556,11 @@ fn a_received_datagram_has_its_addressing_port_payload_and_time() {
         ..ui.clone()
     };
     assert_eq!(Datagram::try_from(&not_a_byte).unwrap_err(), Error::Pid(0x100));
+    let unrepresentable = packet_api::Message { at_unix_ms: i64::MAX, ..ui.clone() };
+    assert_eq!(
+        Datagram::try_from(&unrepresentable).unwrap_err().to_string(),
+        "the engine named a time urf cannot represent: 9223372036854775807"
+    );
     let arngll = packet_api::Message {
         port: "vhf1".to_owned(),
         addressing: Some(message::Addressing::Arngll(packet_api::ArngllDatagram {
@@ -645,7 +650,7 @@ fn a_monitored_frame_is_the_bytes_the_port_the_direction_and_the_time() {
 }
 
 #[test]
-fn usrv_numbers_the_ports_by_the_order_the_engine_reports_them() {
+fn urf_numbers_the_ports_by_the_order_the_engine_reports_them() {
     let wire = |name: &str, station| packet_api::Port {
         name: name.into(),
         station,

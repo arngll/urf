@@ -1066,7 +1066,7 @@ async fn a_session_that_stops_reading_stops_the_engine() {
     assert_eq!(
         absorbed,
         window + 2 * ENGINE_QUEUE,
-        "usrv's window is {window} KiB, hyper holds {ENGINE_QUEUE} more, and the engine's stream holds {ENGINE_QUEUE} more"
+        "urf's window is {window} KiB, hyper holds {ENGINE_QUEUE} more, and the engine's stream holds {ENGINE_QUEUE} more"
     );
 
     for _ in 0..absorbed {
@@ -1307,11 +1307,11 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
             modulus: packet_api::Modulus::Unspecified as i32,
         })),
     }]);
-    let (monitor, mut heard_by_usrv) = broadcast::channel(16);
+    let (monitor, mut heard_by_urf) = broadcast::channel(16);
     let (datagrams, _) = broadcast::channel(16);
     let _engine = Attached::attach(&serve(double).await, listeners(), monitor, datagrams);
 
-    let frame = tokio::time::timeout(Duration::from_secs(10), heard_by_usrv.recv())
+    let frame = tokio::time::timeout(Duration::from_secs(10), heard_by_urf.recv())
         .await
         .expect("the frame reached the monitor")
         .expect("the monitor is still there");
@@ -1342,10 +1342,10 @@ async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
         at_unix_ms: 1_800_000_000_000,
     }]);
     let (monitor, _) = broadcast::channel(16);
-    let (datagrams, mut received_by_usrv) = broadcast::channel(16);
+    let (datagrams, mut received_by_urf) = broadcast::channel(16);
     let _engine = Attached::attach(&serve(double).await, listeners(), monitor, datagrams);
 
-    let datagram = tokio::time::timeout(Duration::from_secs(10), received_by_usrv.recv())
+    let datagram = tokio::time::timeout(Duration::from_secs(10), received_by_urf.recv())
         .await
         .expect("the datagram reached a subscriber")
         .expect("the subscriber is still there");
@@ -1564,14 +1564,14 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
         telnet: Some(TelnetConfig {
             tcp: Bindings::new(vec![
                 binding("127.0.0.1:8010", None),
-                binding("[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
+                binding("[::]:8443", Some(("/etc/sessiond/cert.pem", "/etc/sessiond/key.pem"))),
             ])
             .unwrap(),
             transmit: crate::config::Transmit::default(),
         }),
         ssh: Some(SshConfig {
             tcp: Bindings::new(vec![binding("127.0.0.1:8022", None)]).unwrap(),
-            host_key: Some("/etc/usrv/ssh_host_key".into()),
+            host_key: Some("/etc/sessiond/ssh_host_key".into()),
             transmit: crate::config::Transmit::default(),
         }),
         spawn: vec![SpawnServiceConfig {
@@ -1607,12 +1607,16 @@ fn noded_listens_on_usrv_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
         wanted.into_iter().map(|w| w.request).collect::<Vec<_>>(),
         vec![
             telnet("telnet", "127.0.0.1:8010", None),
-            telnet("telnet", "[::]:8443", Some(("/etc/usrv/cert.pem", "/etc/usrv/key.pem"))),
+            telnet(
+                "telnet",
+                "[::]:8443",
+                Some(("/etc/sessiond/cert.pem", "/etc/sessiond/key.pem"))
+            ),
             telnet("WX", "[::]:8023", None),
             ListenRequest {
                 listen: Some(listen_request::Listen::Ssh(packet_api::SshListen {
                     address: Some(packet_api::Socket { address: "127.0.0.1:8022".into() }),
-                    host_key: "/etc/usrv/ssh_host_key".into(),
+                    host_key: "/etc/sessiond/ssh_host_key".into(),
                     service: "ssh".to_owned(),
                 })),
                 backlog: None,

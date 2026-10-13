@@ -2151,7 +2151,7 @@ fn serving_the_session_interface_says_the_address_it_bound() {
 }
 
 #[tokio::test]
-async fn a_telnet_or_ssh_listen_is_refused_as_usrvs_to_serve() {
+async fn a_telnet_or_ssh_listen_is_refused_as_sessionds_to_serve() {
     let engine = engine().await;
     let mut client = client(&engine).await;
     let address = || {
@@ -2178,11 +2178,11 @@ async fn a_telnet_or_ssh_listen_is_refused_as_usrvs_to_serve() {
                 backlog: None,
             })
             .await
-            .expect_err("ukza speaks no terminal protocol");
+            .expect_err("packetd speaks no terminal protocol");
         assert_eq!(refused.code(), tonic::Code::Unimplemented);
         assert_eq!(
             refused.message(),
-            "ukza speaks the radio protocols; telnet and SSH are usrv's to serve"
+            "packetd speaks the radio protocols; telnet and SSH are sessiond's to serve"
         );
     }
     let status = client.status(StatusRequest {}).await.unwrap().into_inner();
