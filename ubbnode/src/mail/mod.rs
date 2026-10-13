@@ -11,6 +11,7 @@ pub(crate) mod bbs_config;
 pub(crate) mod delivery;
 pub(crate) mod engine;
 pub mod fbb;
+pub(crate) mod file;
 pub(crate) mod filters;
 pub(crate) mod housekeeping;
 pub(crate) mod r_line;
