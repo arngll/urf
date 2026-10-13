@@ -492,11 +492,11 @@ impl Fixture {
     }
 
     fn set_baseline(&self, every_phase: bool, wrong: u64) {
-        std::fs::write(
-            self.baseline_path(every_phase),
-            measured_baseline(wrong).to_string(),
-        )
-        .unwrap();
+        self.write_baseline(every_phase, measured_baseline(wrong));
+    }
+
+    fn write_baseline(&self, every_phase: bool, baseline: Value) {
+        std::fs::write(self.baseline_path(every_phase), baseline.to_string()).unwrap();
     }
 
     fn run(
@@ -540,9 +540,21 @@ impl Drop for Fixture {
 }
 
 fn measured_baseline(wrong: u64) -> Value {
-    json!({"seeds":(1..=20).collect::<Vec<_>>(),"cases":{(IL2P_CASE):{
+    il2p_baseline(IL2P_CASE, 40, 0, wrong)
+}
+
+fn il2p_baseline(case: &str, minimum: u64, sigma: impl serde::Serialize, wrong: u64) -> Value {
+    json!({"seeds":(1..=20).collect::<Vec<_>>(),"cases":{(case):{
         "parameters":{"snr_db":12,"frequency_hz":0,"drift_ppm":0,"deemphasis":false,"framing":"il2p"},
-        "sent":["01","02"],"minimum":40,"sigma":0,"wrong":wrong}}})
+        "sent":["01","02"],"minimum":minimum,"sigma":sigma,"wrong":wrong}}})
+}
+
+fn rebaseline_args(every_phase: bool) -> &'static [&'static str] {
+    if every_phase {
+        &["--every-phase", "--rebaseline"]
+    } else {
+        &["--rebaseline"]
+    }
 }
 
 #[test]
@@ -563,6 +575,66 @@ fn a_rebaseline_writes_the_measured_baseline_when_the_compare_blocks() {
             json!(["wrong header-only frames: total 20 above 0"])
         );
         assert_eq!(fixture.baseline(every_phase), measured_baseline(20));
+    }
+}
+
+#[test]
+fn a_rebaseline_keeps_a_minimum_above_the_measured_total() {
+    for every_phase in [false, true] {
+        let fixture = Fixture::new(&format!("keep-minimum-{every_phase}"));
+        fixture.write_baseline(every_phase, il2p_baseline(IL2P_CASE, 40, 2.5, 3));
+        let (code, _) = fixture.run(rebaseline_args(every_phase), None, 8, json!(["01"]));
+        assert_eq!(code, Some(0));
+        assert_eq!(
+            fixture.baseline(every_phase),
+            il2p_baseline(IL2P_CASE, 40, 0, 0)
+        );
+    }
+}
+
+#[test]
+fn a_rebaseline_raises_a_minimum_below_the_measured_total() {
+    for every_phase in [false, true] {
+        let fixture = Fixture::new(&format!("raise-minimum-{every_phase}"));
+        fixture.write_baseline(every_phase, il2p_baseline(IL2P_CASE, 25, 2.5, 3));
+        let (code, _) = fixture.run(
+            rebaseline_args(every_phase),
+            None,
+            8,
+            json!(["01", "02", HEADER_ONLY]),
+        );
+        assert_eq!(code, Some(0));
+        assert_eq!(
+            fixture.baseline(every_phase),
+            il2p_baseline(IL2P_CASE, 40, 0, 20)
+        );
+    }
+}
+
+#[test]
+fn a_case_new_to_the_baseline_takes_its_measured_minimum() {
+    for every_phase in [false, true] {
+        let fixture = Fixture::new(&format!("new-case-{every_phase}"));
+        fixture.write_baseline(every_phase, il2p_baseline("qpsk/il2p/6", 40, 0, 0));
+        let (code, _) = fixture.run(rebaseline_args(every_phase), None, 8, json!(["01"]));
+        assert_eq!(code, Some(0));
+        assert_eq!(
+            fixture.baseline(every_phase),
+            il2p_baseline(IL2P_CASE, 20, 0, 0)
+        );
+    }
+}
+
+#[test]
+fn a_rebaseline_with_no_baseline_takes_the_measured_minimum() {
+    for every_phase in [false, true] {
+        let fixture = Fixture::new(&format!("no-baseline-{every_phase}"));
+        let (code, _) = fixture.run(rebaseline_args(every_phase), None, 8, json!(["01"]));
+        assert_eq!(code, Some(0));
+        assert_eq!(
+            fixture.baseline(every_phase),
+            il2p_baseline(IL2P_CASE, 20, 0, 0)
+        );
     }
 }
 
