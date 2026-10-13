@@ -366,6 +366,7 @@ pub(crate) struct Router {
     circuits: Circuits,
     links: Links<Option<Probe>>,
     served: BTreeMap<CircuitId, Served>,
+    answered_at: BTreeMap<CircuitId, station::Id>,
     timers: Timers<Timer>,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
@@ -439,6 +440,7 @@ impl Router {
             circuits: Circuits::default(),
             links: Links::new(Owner::Netrom),
             served: BTreeMap::new(),
+            answered_at: BTreeMap::new(),
             timers,
             tap: setup.tap,
             commands,
@@ -607,6 +609,14 @@ impl Router {
         let origin = frame.network.origin().id();
         if let Some(policy) = self.policy(via.port) {
             self.table.learn(origin, via, policy);
+        }
+        self.route(via, frame);
+    }
+
+    fn route(&mut self, via: Via<port::Id>, frame: Frame) {
+        if self.answers_at(frame.network.destination().id()) {
+            self.on_local(via.port, &frame);
+            return;
         }
         match self.table.route(frame) {
             Routed::Local(frame) => self.on_local(via.port, &frame),
@@ -1093,8 +1103,19 @@ impl Router {
                 }
             }
         }
+        self.settle(id, remote);
+    }
+
+    fn settle(&mut self, id: CircuitId, remote: station::Id) {
         let in_use = self.circuits.iter().any(|c| c.remote_node() == remote);
         self.table.set_active(remote, in_use);
+        if self.circuits.get(id).is_none() {
+            self.answered_at.remove(&id);
+        }
+    }
+
+    fn answers_at(&self, callsign: station::Id) -> bool {
+        self.answered_at.values().any(|&at| at == callsign)
     }
 
     /// Offer a node's request to the listeners: taken, it is accepted;
@@ -1119,6 +1140,7 @@ impl Router {
         };
         if self.switch.listeners().offer(call).is_ok() {
             self.served.insert(id, Served::new(attachment));
+            self.answered_at.insert(id, dialled);
             self.drive(id, Circuit::accept);
             self.tell(id, Received::Connected);
         } else {

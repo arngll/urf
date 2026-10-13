@@ -2723,10 +2723,13 @@ requests while that circuit has room; the neighbor links' readers
 and the NODES heard are polled every 200 ms.
 
 **A frame off a link** first teaches the table the way it came
-(`Table::learn`, LinBPQ's CHECKL3TABLES), then `Table::route` says
-where it goes: `Local` to its circuit by `Circuits::on_frame`,
-`Forward` one hop older down the link to the next neighbor,
-`Expired` or `NoRoute` dropped and counted.
+(`Table::learn`, LinBPQ's CHECKL3TABLES).  A frame for a callsign an
+open circuit was answered at goes to its circuit by
+`Circuits::on_frame`, whatever the table says of that callsign, so a
+circuit outlives the listener that took it and the advertisement
+that listener held.  Otherwise `Table::route` says where it goes:
+`Local` to its circuit, `Forward` one hop older down the link to the
+next neighbor, `Expired` or `NoRoute` dropped and counted.
 
 **Neighbor links.**  A link is named by `Via { id, port }`.  The
 first NET/ROM frame tapped off a link a neighbor opened brings the
@@ -2879,7 +2882,13 @@ policy.
 
 **The session interface.**  `Listen::Netrom` registers, and each
 advertisement makes the station an application of the node under
-that alias at that quality, withdrawn with the listener.  `Accept`
+that alias at that quality.  The listener holds what it asked to
+advertise, and several listeners may hold the same station, as a
+NET/ROM and an INP3 listener on one callsign do.  The station is
+withdrawn when the last listener holding it closes, by `CloseListener`
+or with its client's connection; while another holds it, the router
+is told the advertisement of the latest holder that remains.  Closing
+a listener leaves the circuits it took up.  `Accept`
 reports a circuit with protocol NET/ROM, no port, the asking node as
 remote, what it dialled as local, and the request's user as `user`,
 which the session daemon runs the session as.  `Connect` with a

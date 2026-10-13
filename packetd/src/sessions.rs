@@ -87,6 +87,7 @@ use crate::rose;
 use crate::router;
 use crate::session::{self, Received};
 use crate::switch;
+use advertised::{Advertised, Advertisement, Change};
 use protocol::hamaddr::HamAddr;
 use protocol::rose::address::RoseAddress;
 
@@ -243,6 +244,7 @@ pub(crate) struct Inner {
     /// because `Accept` needs it and the switch does not.
     listeners: std::sync::Mutex<BTreeMap<(Connection, u64), ListenerEntry>>,
     circuits: std::sync::Mutex<BTreeMap<u64, Live>>,
+    advertised: std::sync::Mutex<Advertised>,
     next_circuit: AtomicU64,
     /// What measures how long an ARNGLL send awaits its acknowledgment.
     ack_timer: Box<dyn crate::acks::Timer>,
@@ -251,8 +253,6 @@ pub(crate) struct Inner {
 struct ListenerEntry {
     id: listener::Id,
     calls: listener::Calls,
-    /// The applications it advertises, withdrawn with it.
-    advertised: Vec<station::Id>,
 }
 
 /// How many calls a listener holds when the client does not say, or
@@ -282,6 +282,7 @@ impl Service {
                 rose,
                 listeners: std::sync::Mutex::new(BTreeMap::new()),
                 circuits: std::sync::Mutex::new(BTreeMap::new()),
+                advertised: std::sync::Mutex::new(Advertised::default()),
                 next_circuit: AtomicU64::new(1),
                 ack_timer: Box::new(ack_timer),
             }),
@@ -303,33 +304,34 @@ impl Inner {
     fn advertisements(
         address: Address,
         wanted: &[packet_api::Advertisement],
-    ) -> Result<Vec<(station::Id, Alias, Quality)>, Status> {
+    ) -> Result<Option<Advertisement>, Status> {
         if wanted.is_empty() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let Address::Station(callsign) = address else {
             return Err(Status::invalid_argument(
                 "an advertisement needs a station to advertise",
             ));
         };
-        wanted
-            .iter()
-            .map(|a| {
-                let text = a.alias.as_ref().map_or("", |a| a.alias.as_str());
-                let alias = Alias::new(text).ok_or_else(|| {
-                    Status::invalid_argument(format!(
-                        "{text:?} is not an alias (1 to 6 characters)"
-                    ))
-                })?;
-                let quality = u8::try_from(a.quality)
-                    .ok()
-                    .and_then(Quality::new)
-                    .ok_or_else(|| {
-                        Status::invalid_argument(format!("{} is not a quality (1-255)", a.quality))
-                    })?;
-                Ok((callsign, alias, quality))
-            })
-            .collect()
+        let aliases = wanted.iter().map(Self::aliased).collect::<Result<_, _>>()?;
+        Ok(Some(Advertisement {
+            station: callsign,
+            aliases,
+        }))
+    }
+
+    fn aliased(wanted: &packet_api::Advertisement) -> Result<(Alias, Quality), Status> {
+        let text = wanted.alias.as_ref().map_or("", |a| a.alias.as_str());
+        let alias = Alias::new(text).ok_or_else(|| {
+            Status::invalid_argument(format!("{text:?} is not an alias (1 to 6 characters)"))
+        })?;
+        let quality = u8::try_from(wanted.quality)
+            .ok()
+            .and_then(Quality::new)
+            .ok_or_else(|| {
+                Status::invalid_argument(format!("{} is not a quality (1-255)", wanted.quality))
+            })?;
+        Ok((alias, quality))
     }
 
     fn calls(&self, connection: Connection, listener: u64) -> Option<(listener::Calls, Kind)> {
@@ -361,7 +363,7 @@ impl Inner {
         };
         for entry in gone {
             self.switch.listeners().remove(entry.id);
-            self.withdraw(&entry);
+            self.release(entry.id);
             info!(
                 connection = %connection,
                 listener = entry.id.0,
@@ -376,11 +378,27 @@ impl Inner {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn lock_advertised(&self) -> std::sync::MutexGuard<'_, Advertised> {
+        self.advertised
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn advertise(&self, listener: listener::Id, advertisement: Advertisement) {
+        let mut advertised = self.lock_advertised();
+        self.tell(advertised.hold(listener, advertisement));
+    }
+
     /// A listener's advertisements go with it.
-    fn withdraw(&self, entry: &ListenerEntry) {
+    fn release(&self, listener: listener::Id) {
+        let mut advertised = self.lock_advertised();
+        self.tell(advertised.release(listener));
+    }
+
+    fn tell(&self, changes: Vec<Change>) {
         if let Some(router) = &self.router {
-            for callsign in &entry.advertised {
-                router.withdraw(*callsign);
+            for change in changes {
+                change.tell(router);
             }
         }
     }
@@ -630,7 +648,7 @@ struct Listened {
     kind: Kind,
     address: Address,
     ports: Ports,
-    advertise: Vec<(station::Id, Alias, Quality)>,
+    advertise: Option<Advertisement>,
 }
 
 impl Service {
@@ -643,7 +661,7 @@ impl Service {
                 None => Address::Any,
             })
         };
-        let mut advertise = Vec::new();
+        let mut advertise = None;
         let (kind, address, ports) = match what {
             packet_api::listen_request::Listen::Ax25(ax25) => {
                 let ports = ax25
@@ -1178,23 +1196,14 @@ impl Packet for Service {
             .listeners()
             .register(kind, address, ports, backlog);
         let key = id.0;
-        if let Some(router) = &self.router {
-            for (callsign, alias, quality) in &advertise {
-                router.advertise(*callsign, *alias, *quality);
-            }
+        if let Some(advertisement) = advertise {
+            self.advertise(id, advertisement);
         }
         if kind == Kind::Ax25 {
             self.switch.offer_links_again();
         }
-        let advertised = advertise.iter().map(|(c, _, _)| *c).collect();
-        self.lock_listeners().insert(
-            (connection, key),
-            ListenerEntry {
-                id,
-                calls,
-                advertised,
-            },
-        );
+        self.lock_listeners()
+            .insert((connection, key), ListenerEntry { id, calls });
         info!(
             connection = %connection,
             listener = key,
@@ -1211,7 +1220,7 @@ impl Packet for Service {
         match entry {
             Some(entry) => {
                 self.switch.listeners().remove(entry.id);
-                self.withdraw(&entry);
+                self.release(entry.id);
                 info!(listener = key, "listener closed");
                 Ok(Response::new(CloseReply {}))
             }
