@@ -145,7 +145,7 @@ fn awgn_draws_from_the_seed_it_is_given() {
 fn each_keying_turns_by_a_phase_drawn_from_its_own_stream_of_the_seed() {
     use rand_chacha::{
         ChaCha8Rng,
-        rand_core::{RngCore, SeedableRng},
+        rand_core::{Rng, SeedableRng},
     };
     for seed in [7, 42] {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);

@@ -3,7 +3,7 @@
 use super::matrix::{Case, Framing, Modem, Profile};
 use rand_chacha::{
     ChaCha8Rng,
-    rand_core::{RngCore, SeedableRng},
+    rand_core::{Rng, SeedableRng},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;

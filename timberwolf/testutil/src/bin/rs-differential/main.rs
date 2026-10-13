@@ -20,7 +20,7 @@ use std::error::Error;
 use std::ops::Range;
 
 use rand_chacha::ChaCha8Rng;
-use rand_chacha::rand_core::{RngCore, SeedableRng};
+use rand_chacha::rand_core::{Rng, SeedableRng};
 use serde_json::{Value, json};
 use testutil::coder::{Coder, hex, unhex};
 use twl2::fx25::TAGS;
