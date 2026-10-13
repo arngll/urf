@@ -413,3 +413,201 @@ fn a_wrong_header_only_frame_that_moves_to_a_case_allowed_none_passes() {
     data["current"]["cases"]["qpsk/il2p/6"]["decoded"] = json!([["01", "02", HEADER_ONLY], ["02"]]);
     compare(data, 0, json!([]));
 }
+
+const FAKE_CHANNEL: &str = r#"#!/bin/sh
+set -eu
+seed= record= replay=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --seed) seed=$2; shift ;;
+        --record) record=$2; shift ;;
+        --replay) replay=$2; shift ;;
+    esac
+    shift
+done
+slot=1
+until mkdir "$CHANNEL_SLOTS_DIR/$slot" 2>/dev/null; do
+    slot=$((slot + 1))
+    [ "$slot" -le "$CHANNEL_SLOTS" ] || exit 1
+done
+sleep 0.05
+[ -z "$record" ] || mkdir -p "$record"
+[ -z "$replay" ] || [ -d "$replay" ] || exit 1
+printf '{"seed":%s,"cases":{"qpsk/il2p/12":{"parameters":{"snr_db":12,"frequency_hz":0,"drift_ppm":0,"deemphasis":false,"framing":"il2p"},"sent":["01","02"],"decoded":%s}}}\n' \
+    "$seed" "$CHANNEL_DECODED"
+rmdir "$CHANNEL_SLOTS_DIR/$slot"
+"#;
+
+struct Fixture {
+    root: std::path::PathBuf,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("channel-gate-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["tools", "bin", "slots"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let tools = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools");
+        for file in [
+            "channel.sh",
+            "channel.jq",
+            "channel-defs.jq",
+            "helper-target.sh",
+        ] {
+            std::fs::copy(format!("{tools}/{file}"), root.join("tools").join(file)).unwrap();
+        }
+        for file in ["channel-allowed.json", "channel-every-phase-allowed.json"] {
+            std::fs::write(root.join("tools").join(file), "[]").unwrap();
+        }
+        let channel = root.join("bin/channel");
+        let artifact = json!({"reason":"compiler-artifact","target":{"name":"channel"},
+            "executable":channel});
+        let fakes = [
+            ("channel", FAKE_CHANNEL.to_string()),
+            ("cargo", format!("#!/bin/sh\necho '{artifact}'\n")),
+            ("jj", "#!/bin/sh\npwd\n".to_string()),
+        ];
+        for (name, script) in fakes {
+            let path = root.join("bin").join(name);
+            std::fs::write(&path, script).unwrap();
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+            std::fs::set_permissions(&path, permissions).unwrap();
+        }
+        Fixture { root }
+    }
+
+    fn baseline_path(&self, every_phase: bool) -> std::path::PathBuf {
+        self.root.join(if every_phase {
+            "tools/channel-every-phase-baseline.json"
+        } else {
+            "tools/channel-baseline.json"
+        })
+    }
+
+    fn baseline(&self, every_phase: bool) -> Value {
+        serde_json::from_slice(&std::fs::read(self.baseline_path(every_phase)).unwrap()).unwrap()
+    }
+
+    fn set_baseline(&self, every_phase: bool, wrong: u64) {
+        std::fs::write(
+            self.baseline_path(every_phase),
+            measured_baseline(wrong).to_string(),
+        )
+        .unwrap();
+    }
+
+    fn run(
+        &self,
+        args: &[&str],
+        jobs: Option<&str>,
+        slots: u32,
+        decoded: Value,
+    ) -> (Option<i32>, Value) {
+        let path = format!(
+            "{}:{}",
+            self.root.join("bin").display(),
+            std::env::var("PATH").unwrap()
+        );
+        let mut command = Command::new("sh");
+        command
+            .arg("tools/channel.sh")
+            .args(args)
+            .current_dir(&self.root)
+            .env("PATH", path)
+            .env("CHANNEL_SLOTS_DIR", self.root.join("slots"))
+            .env("CHANNEL_SLOTS", slots.to_string())
+            .env("CHANNEL_DECODED", decoded.to_string())
+            .env_remove("CARGO_LLVM_COV")
+            .env_remove("CHANNEL_JOBS");
+        if let Some(jobs) = jobs {
+            command.env("CHANNEL_JOBS", jobs);
+        }
+        let output = command.output().unwrap();
+        (
+            output.status.code(),
+            serde_json::from_slice(&output.stdout).unwrap(),
+        )
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn measured_baseline(wrong: u64) -> Value {
+    json!({"seeds":(1..=20).collect::<Vec<_>>(),"cases":{(IL2P_CASE):{
+        "parameters":{"snr_db":12,"frequency_hz":0,"drift_ppm":0,"deemphasis":false,"framing":"il2p"},
+        "sent":["01","02"],"minimum":40,"sigma":0,"wrong":wrong}}})
+}
+
+#[test]
+fn a_rebaseline_writes_the_measured_baseline_when_the_compare_blocks() {
+    for every_phase in [false, true] {
+        let fixture = Fixture::new(&format!("rebaseline-{every_phase}"));
+        fixture.set_baseline(every_phase, 0);
+        let args: &[&str] = if every_phase {
+            &["--every-phase", "--rebaseline"]
+        } else {
+            &["--rebaseline"]
+        };
+        let (code, report) = fixture.run(args, None, 8, json!(["01", "02", HEADER_ONLY]));
+        assert_eq!(code, Some(0));
+        assert_eq!(report["blocked"], true);
+        assert_eq!(
+            report["violations"],
+            json!(["wrong header-only frames: total 20 above 0"])
+        );
+        assert_eq!(fixture.baseline(every_phase), measured_baseline(20));
+    }
+}
+
+#[test]
+fn a_blocked_check_leaves_the_baseline_alone() {
+    let fixture = Fixture::new("check");
+    fixture.set_baseline(false, 0);
+    let (code, report) = fixture.run(&[], None, 8, json!(["01", "02", HEADER_ONLY]));
+    assert_eq!(code, Some(2));
+    assert_eq!(report["blocked"], true);
+    assert_eq!(fixture.baseline(false), measured_baseline(0));
+}
+
+#[test]
+fn the_seeds_run_at_most_eight_at_once_by_default() {
+    for (every_phase, args) in [(false, &[][..]), (true, &["--every-phase"][..])] {
+        let fixture = Fixture::new(&format!("default-jobs-{every_phase}"));
+        fixture.set_baseline(every_phase, 0);
+        let (code, report) = fixture.run(args, None, 8, json!(["01", "02"]));
+        assert_eq!(code, Some(0));
+        assert_eq!(report["violations"], json!([]));
+    }
+}
+
+#[test]
+fn the_seeds_run_at_most_channel_jobs_at_once() {
+    for (every_phase, args) in [(false, &[][..]), (true, &["--every-phase"][..])] {
+        let fixture = Fixture::new(&format!("one-job-{every_phase}"));
+        fixture.set_baseline(every_phase, 0);
+        let (code, report) = fixture.run(args, Some("1"), 1, json!(["01", "02"]));
+        assert_eq!(code, Some(0));
+        assert_eq!(report["violations"], json!([]));
+    }
+}
+
+#[test]
+fn a_channel_jobs_that_is_not_a_positive_count_blocks() {
+    for (index, jobs) in ["0", "x", "-1"].into_iter().enumerate() {
+        let fixture = Fixture::new(&format!("bad-jobs-{index}"));
+        fixture.set_baseline(false, 0);
+        let (code, report) = fixture.run(&[], Some(jobs), 8, json!(["01", "02"]));
+        assert_eq!(code, Some(2));
+        assert_eq!(
+            report,
+            json!({"blocked":true,"violations":["CHANNEL_JOBS must be a positive count"]})
+        );
+    }
+}
