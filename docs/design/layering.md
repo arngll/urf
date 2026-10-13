@@ -205,7 +205,10 @@ and the steps above left pieces behind.  Each is a step here:
     place of formatting a `packet_api::Station` as text and parsing
     it.
 
-Steps 10 to 14 are done (2026-10-13).
+15. **packetd's prost is a dev-dependency** (urf-knn.6): only its
+    tests use it, since the modem interface's code is `proto/modem`'s.
+
+Steps 10 to 15 are done (2026-10-13).
 
 ## Where things went
 
