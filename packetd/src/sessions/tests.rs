@@ -3653,14 +3653,15 @@ async fn a_watcher_sees_frames_received_and_transmitted_and_stations_heard() {
             transmitted: false,
             protocol: packet_api::FrameProtocol::Ax25 as i32,
             modulus: packet_api::Modulus::Unspecified as i32,
-            control: Some(packet_api::Ax25Control {
-                frame: Some(packet_api::ax25_control::Frame::Unnumbered(
-                    packet_api::UnnumberedControl {
-                        kind: packet_api::UnnumberedKind::Ui as i32,
-                        poll_final: packet_api::PollFinal::NoPoll as i32,
-                    }
-                )),
-            }),
+            control: Some(
+                urf_protocol::ax25::ControlField::U {
+                    kind: urf_protocol::ax25::UnnumberedKind::Ui,
+                    poll_final: urf_protocol::ax25::PollFinal::Poll(
+                        urf_protocol::ax25::Poll::NoPoll
+                    ),
+                }
+                .into()
+            ),
             pid: Some(0xF0),
             info: b"x".to_vec(),
             via_repeated: vec![true],

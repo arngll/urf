@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-use protocol::ax25;
 use urf::types::station;
-use urf_protocol::ax25::{ControlField, UnnumberedKind};
+use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Frame {
@@ -14,23 +13,67 @@ pub(crate) struct Frame {
     pub(crate) info: Vec<u8>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Unread {
+    #[error("a frame with no AX.25 control field")]
+    NoControl,
+    #[error("a frame with no {0}")]
+    NoStation(&'static str),
+    #[error("{0} digipeaters and {1} repeated bits")]
+    Uneven(usize, usize),
+    #[error("{0}")]
+    Station(#[from] station::WireError),
+    #[error("{0}")]
+    Control(#[from] urf_protocol::wire::WireError),
+    #[error("PID {0} is not a byte")]
+    Pid(u32),
+}
+
+fn modulus_of(wire: i32) -> Modulus {
+    match packet_api::Modulus::try_from(wire) {
+        Ok(packet_api::Modulus::Mod128) => Modulus::Mod128,
+        Ok(packet_api::Modulus::Mod8 | packet_api::Modulus::Unspecified) | Err(_) => Modulus::Mod8,
+    }
+}
+
+fn station_of(
+    station: Option<&packet_api::Station>,
+    which: &'static str,
+) -> Result<station::Id, Unread> {
+    Ok(station::Id::try_from(station.ok_or(Unread::NoStation(which))?)?)
+}
+
+type Addresses = (station::Id, station::Id, Vec<(station::Id, bool)>);
+
+fn addresses(heard: &packet_api::MonitoredFrame) -> Result<Addresses, Unread> {
+    if heard.via.len() != heard.via_repeated.len() {
+        return Err(Unread::Uneven(heard.via.len(), heard.via_repeated.len()));
+    }
+    let via = heard
+        .via
+        .iter()
+        .zip(&heard.via_repeated)
+        .map(|(hop, &repeated)| Ok((station::Id::try_from(hop)?, repeated)))
+        .collect::<Result<_, Unread>>()?;
+    Ok((
+        station_of(heard.src.as_ref(), "source")?,
+        station_of(heard.dst.as_ref(), "destination")?,
+        via,
+    ))
+}
+
+fn body(heard: &packet_api::MonitoredFrame) -> Result<(ControlField, Option<u8>), Unread> {
+    let control = heard.control.as_ref().ok_or(Unread::NoControl)?;
+    let control = urf_protocol::wire::control(control, modulus_of(heard.modulus))?;
+    let pid = heard.pid.map(|pid| u8::try_from(pid).map_err(|_| Unread::Pid(pid))).transpose()?;
+    Ok((control, pid))
+}
+
 impl Frame {
-    pub(crate) fn heard(heard: &packet_api::MonitoredFrame) -> Result<Self, ax25::Error> {
-        let modulus = match packet_api::Modulus::try_from(heard.modulus) {
-            Ok(packet_api::Modulus::Mod128) => urf_protocol::ax25::Modulus::Mod128,
-            Ok(packet_api::Modulus::Mod8 | packet_api::Modulus::Unspecified) | Err(_) => {
-                urf_protocol::ax25::Modulus::Mod8
-            }
-        };
-        let frame = ax25::Frame::parse_with_modulus(&heard.frame, modulus)?;
-        Ok(Self {
-            src: *frame.src_id(),
-            dst: *frame.dst_id(),
-            via: frame.path().hops().collect(),
-            control: frame.control(),
-            pid: frame.pid().map(urf_protocol::ax25::Pid::to_byte),
-            info: frame.info().to_vec(),
-        })
+    pub(crate) fn heard(heard: &packet_api::MonitoredFrame) -> Result<Self, Unread> {
+        let (src, dst, via) = addresses(heard)?;
+        let (control, pid) = body(heard)?;
+        Ok(Self { src, dst, via, control, pid, info: heard.info.clone() })
     }
 
     pub(crate) fn carries_information(&self) -> bool {
@@ -50,7 +93,7 @@ pub(crate) mod tests {
         station::Id::try_from(s).unwrap()
     }
 
-    fn monitored(
+    fn decoded(
         src: &str,
         dst: &str,
         via: &[(&str, bool)],
@@ -78,7 +121,7 @@ pub(crate) mod tests {
     ) -> packet_api::MonitoredFrame {
         let control =
             ControlField::U { kind: UnnumberedKind::Ui, poll_final: PollFinal::Poll(Poll::NoPoll) };
-        monitored(src, dst, via, control, Some(Pid::NoLayer3), info)
+        decoded(src, dst, via, control, Some(Pid::NoLayer3), info)
     }
 
     pub(crate) fn heard(frame: packet_api::MonitoredFrame) -> Frame {
@@ -92,31 +135,29 @@ pub(crate) mod tests {
         nr: u8,
         info: &[u8],
     ) -> packet_api::MonitoredFrame {
-        i_under(Modulus::Mod8, src, dst, ns, nr, info)
+        i_under(packet_api::Modulus::Mod8, src, dst, ns, nr, info)
     }
 
     pub(crate) fn i_under(
-        modulus: Modulus,
+        wire: packet_api::Modulus,
         src: &str,
         dst: &str,
         ns: u8,
         nr: u8,
         info: &[u8],
     ) -> packet_api::MonitoredFrame {
+        let modulus = modulus_of(wire as i32);
         let seq = |n| Seq::new(n, modulus).unwrap();
         let control = ControlField::I { ns: seq(ns), nr: seq(nr), poll: Poll::NoPoll };
-        let mut frame = monitored(src, dst, &[], control, Some(Pid::NoLayer3), info);
-        frame.modulus = match modulus {
-            Modulus::Mod8 => packet_api::Modulus::Mod8,
-            Modulus::Mod128 => packet_api::Modulus::Mod128,
-        } as i32;
+        let mut frame = decoded(src, dst, &[], control, Some(Pid::NoLayer3), info);
+        frame.modulus = wire as i32;
         frame
     }
 
     pub(crate) fn sabm(src: &str, dst: &str) -> packet_api::MonitoredFrame {
         let control =
             ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) };
-        monitored(src, dst, &[], control, None, &[])
+        decoded(src, dst, &[], control, None, &[])
     }
 
     #[test]
@@ -153,7 +194,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_frame_is_numbered_under_the_modulus_the_engine_says_and_under_8_where_it_does_not_say() {
-        let frame = heard(i_under(Modulus::Mod128, "KZ2X", "W1AW", 100, 5, b"good morning"));
+        let frame =
+            heard(i_under(packet_api::Modulus::Mod128, "KZ2X", "W1AW", 100, 5, b"good morning"));
         let seq = |n| Seq::new(n, Modulus::Mod128).unwrap();
         assert_eq!(frame.control, ControlField::I { ns: seq(100), nr: seq(5), poll: Poll::NoPoll });
         assert_eq!((frame.pid, frame.info.as_slice()), (Some(0xF0), &b"good morning"[..]));

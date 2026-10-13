@@ -520,6 +520,24 @@ fn wire_message(switch: &switch::Handle, d: crate::datagram::Datagram) -> Messag
     }
 }
 
+fn read_of(f: &crate::monitor::Frame) -> packet_api::MonitoredFrame {
+    let parsed = f.parsed.as_ref();
+    packet_api::MonitoredFrame {
+        via: f
+            .via
+            .iter()
+            .map(|&(hop, _)| packet_api::Station::from(hop))
+            .collect(),
+        via_repeated: f.via.iter().map(|&(_, repeated)| repeated).collect(),
+        control: parsed.map(|p| packet_api::Ax25Control::from(p.control())),
+        pid: parsed
+            .and_then(protocol::ax25::Frame::pid)
+            .map(|pid| u32::from(pid.to_byte())),
+        info: parsed.map(|p| p.info().to_vec()).unwrap_or_default(),
+        ..Default::default()
+    }
+}
+
 /// A monitor event, as the wire has it.
 fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> packet_api::Event {
     let event = match event {
@@ -528,17 +546,12 @@ fn wire_event(switch: &switch::Handle, event: crate::monitor::Event) -> packet_a
                 port: wire_port(switch, f.port),
                 src: f.src.map(packet_api::Station::from),
                 dst: f.dst.map(packet_api::Station::from),
-                via: f
-                    .via
-                    .iter()
-                    .copied()
-                    .map(packet_api::Station::from)
-                    .collect(),
                 frame: f.raw.to_vec(),
                 at_unix_ms: f.at_unix_ms,
                 transmitted: f.transmitted,
                 protocol: wire_frame_protocol(f.protocol) as i32,
                 modulus: wire_modulus(f.modulus) as i32,
+                ..read_of(&f)
             })
         }
         crate::monitor::Event::Heard(h) => packet_api::event::Event::Heard(packet_api::Heard {

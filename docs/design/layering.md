@@ -343,7 +343,17 @@ and the steps above left pieces behind.  Each is a step here:
     `decode_control_mod128` and `encode_control`, and the P/F bit of a
     frame by its command/response bits `poll_final`.
 
-Steps 10 to 30 are done (2026-10-13).
+31. **kissemud no longer depends on packetd's `protocol`**
+    (urf-knn.3).  A monitored frame on the packet interface carries
+    what packetd read of it: the control field (`Ax25Control`), the
+    PID, the information and which digipeaters repeated it, beside
+    the bytes.  `urf-protocol` converts a control field to and from
+    the interface's (feature `packet-api`); kissemud's monitor takes a
+    frame from those fields, and its tests build them, where it had
+    parsed the bytes.  `timberwolf/testutil`, a test tool, keeps
+    `protocol` for `decode`'s `well_formed` (urf-knn.4).
+
+Steps 10 to 31 are done (2026-10-13).
 
 ## Where things went
 

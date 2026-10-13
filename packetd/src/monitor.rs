@@ -37,7 +37,8 @@ pub(crate) struct Frame {
     /// The AX.25 addresses, where the frame has them.
     pub(crate) src: Option<station::Id>,
     pub(crate) dst: Option<station::Id>,
-    pub(crate) via: Vec<station::Id>,
+    pub(crate) via: Vec<(station::Id, bool)>,
+    pub(crate) parsed: Option<protocol::ax25::Frame>,
     pub(crate) raw: Bytes,
     pub(crate) at_unix_ms: i64,
     pub(crate) transmitted: bool,
@@ -69,20 +70,22 @@ impl Frame {
         transmitted: bool,
         modulus: Option<Modulus>,
     ) -> Self {
-        let protocol = match frame.clone().into_frame(modulus.unwrap_or(Modulus::Mod8)) {
-            Ok(parsed) => match parsed.pid() {
-                Some(Pid::NetRom) => Protocol::Netrom,
-                Some(Pid::X25Plp) => Protocol::Rose,
-                _ => Protocol::Ax25,
-            },
-            Err(_) => Protocol::Ax25,
+        let parsed = frame
+            .clone()
+            .into_frame(modulus.unwrap_or(Modulus::Mod8))
+            .ok();
+        let protocol = match parsed.as_ref().and_then(protocol::ax25::Frame::pid) {
+            Some(Pid::NetRom) => Protocol::Netrom,
+            Some(Pid::X25Plp) => Protocol::Rose,
+            _ => Protocol::Ax25,
         };
         Self {
             port,
             protocol,
             src: Some(*frame.src_id()),
             dst: Some(*frame.dst_id()),
-            via: frame.digipeaters(),
+            via: frame.path().hops().collect(),
+            parsed,
             raw,
             at_unix_ms: crate::now_unix_ms(),
             transmitted,
@@ -98,6 +101,7 @@ impl Frame {
             src: None,
             dst: None,
             via: Vec::new(),
+            parsed: None,
             raw,
             at_unix_ms: crate::now_unix_ms(),
             transmitted,

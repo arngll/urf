@@ -2918,7 +2918,6 @@ dependencies = [
  "kdl",
  "nix 0.31.3",
  "packet",
- "protocol",
  "testkit",
  "thiserror 2.0.21",
  "tokio",
