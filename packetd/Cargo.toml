@@ -36,7 +36,7 @@ bytes.workspace = true
 getrandom = "0.4"
 strum.workspace = true
 async-channel = "2"
-signal-hook = "0.3"
+signal-hook = "0.4"
 opentelemetry = { version = "0.33", features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", features = ["metrics", "rt-tokio"] }
 opentelemetry-otlp = { version = "0.33", features = ["metrics", "grpc-tonic"] }
