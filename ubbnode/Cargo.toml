@@ -19,7 +19,7 @@ tokio-util = { workspace = true }
 rpassword = "7.5.4"
 async-trait = { workspace = true }
 axum = { version = "0.8", features = ["ws", "multipart"] }
-base64 = "0.22"
+base64 = "0.23"
 bitflags = "2"
 bytes = { workspace = true }
 chrono = { version = "0.4", default-features = false }
