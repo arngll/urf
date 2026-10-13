@@ -95,63 +95,189 @@ enum Measured {
     EachWindow,
 }
 
-struct Periodic {
-    bins: Vec<(f32, Iq)>,
-    len: f32,
+#[derive(Clone, Copy)]
+struct Frequency {
+    bin: usize,
+    cycles: f32,
+    weight: f32,
 }
 
-impl Periodic {
-    fn new(period: &[Iq]) -> Self {
-        let len = period.len() as f32;
-        let bin = |k: f32| -> Iq {
-            period
-                .iter()
-                .enumerate()
-                .map(|(age, &x)| x * Iq::from_polar(1.0 / len, -TAU * k * age as f32 / len))
-                .sum()
-        };
-        let bins = (0..period.len())
-            .flat_map(|k| {
-                let k = k as f32;
-                match (2.0 * k).total_cmp(&len) {
-                    std::cmp::Ordering::Less => vec![(k, bin(k))],
-                    std::cmp::Ordering::Equal => vec![(k, bin(k) * 0.5), (-k, bin(k) * 0.5)],
-                    std::cmp::Ordering::Greater => vec![(k - len, bin(k))],
+struct Search {
+    samples_per_symbol: f32,
+    len: usize,
+    symbols: usize,
+    staggered: bool,
+    twiddles: Vec<Iq>,
+    frequencies: Vec<Frequency>,
+    turns: Vec<Iq>,
+    phases: Vec<(f32, Iq)>,
+}
+
+impl Frequency {
+    fn turns(&self, ages: &[f32], len: usize) -> Vec<Iq> {
+        let period = len as f32;
+        ages.iter()
+            .map(|&age| Iq::from_polar(1.0, TAU * self.cycles * age / period))
+            .collect()
+    }
+
+    fn of(len: usize) -> Vec<Self> {
+        let period = len as f32;
+        (0..len)
+            .flat_map(|bin| {
+                let k = bin as f32;
+                let frequency = |cycles, weight| Self {
+                    bin,
+                    cycles,
+                    weight,
+                };
+                match (2.0 * k).total_cmp(&period) {
+                    std::cmp::Ordering::Less => vec![frequency(k, 1.0)],
+                    std::cmp::Ordering::Equal => vec![frequency(k, 0.5), frequency(-k, 0.5)],
+                    std::cmp::Ordering::Greater => vec![frequency(k - period, 1.0)],
                 }
             })
-            .collect();
-        Self { bins, len }
-    }
-
-    fn at(&self, age: f32) -> Iq {
-        self.bins
-            .iter()
-            .map(|&(k, bin)| bin * Iq::from_polar(1.0, TAU * k * age / self.len))
-            .sum()
+            .collect()
     }
 }
 
-fn widest(rails: &[(Iq, Iq)]) -> (f32, f32) {
+fn twiddles(len: usize) -> Vec<Iq> {
+    let period = len as f32;
+    (0..len)
+        .flat_map(|k| {
+            let k = k as f32;
+            (0..len).map(move |age| Iq::from_polar(1.0 / period, -TAU * k * age as f32 / period))
+        })
+        .collect()
+}
+
+fn phases() -> Vec<(f32, Iq)> {
     (0..SEARCHED_PHASES)
         .map(|turn| PI * turn as f32 / SEARCHED_PHASES as f32)
-        .map(|phase| (opening(rails, phase), phase))
-        .fold((0.0, 0.0), |widest, candidate| {
-            if candidate.0 > widest.0 {
-                candidate
-            } else {
-                widest
-            }
-        })
+        .map(|phase| (phase, Iq::from_polar(1.0, -phase)))
+        .collect()
 }
 
-fn opening(rails: &[(Iq, Iq)], phase: f32) -> f32 {
-    let turn = Iq::from_polar(1.0, -phase);
-    let (sum, power) = rails.iter().fold((0.0, 0.0), |(sum, power), &(i, q)| {
-        let (i, q) = ((i * turn).re, (q * turn).im);
-        (sum + i.abs() + q.abs(), power + i * i + q * q)
-    });
+impl Search {
+    fn new(samples_per_symbol: f32, len: usize, stagger: f32) -> Self {
+        let frequencies = Frequency::of(len);
+        let symbols = (len as f32 / samples_per_symbol).round() as usize;
+        let offsets: &[f32] = if stagger == 0.0 {
+            &[0.0]
+        } else {
+            &[stagger, 0.0]
+        };
+        let turns = (0..SEARCHED_INSTANTS)
+            .flat_map(|step| {
+                let q_age = samples_per_symbol * step as f32 / SEARCHED_INSTANTS as f32;
+                let ages: Vec<f32> = (0..symbols)
+                    .map(|symbol| q_age + samples_per_symbol * symbol as f32)
+                    .flat_map(|age| offsets.iter().map(move |&offset| age + offset))
+                    .collect();
+                frequencies
+                    .iter()
+                    .flat_map(move |frequency| frequency.turns(&ages, len))
+            })
+            .collect();
+        Self {
+            samples_per_symbol,
+            len,
+            symbols,
+            staggered: offsets.len() == 2,
+            twiddles: twiddles(len),
+            frequencies,
+            turns,
+            phases: phases(),
+        }
+    }
+
+    fn bins(&self, folded: &[Iq]) -> Vec<Iq> {
+        let dft: Vec<Iq> = self
+            .twiddles
+            .chunks(self.len)
+            .map(|twiddles| {
+                folded
+                    .iter()
+                    .zip(twiddles)
+                    .map(|(&x, &twiddle)| x * twiddle)
+                    .sum()
+            })
+            .collect();
+        self.frequencies
+            .iter()
+            .map(|frequency| dft[frequency.bin] * frequency.weight)
+            .collect()
+    }
+
+    fn rails(&self, bins: &[Iq], step: usize) -> Vec<(Iq, Iq)> {
+        let ages = self.symbols * (1 + usize::from(self.staggered));
+        let mut sums = vec![Iq::default(); ages];
+        let step_turns = self.turns.chunks(ages * bins.len()).nth(step);
+        for (&bin, turns) in bins
+            .iter()
+            .zip(step_turns.into_iter().flat_map(|t| t.chunks(ages)))
+        {
+            for (sum, &turn) in sums.iter_mut().zip(turns) {
+                *sum += bin * turn;
+            }
+        }
+        if self.staggered {
+            sums.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[staggered, aligned]| (staggered, aligned))
+                .collect()
+        } else {
+            sums.into_iter().map(|aligned| (aligned, aligned)).collect()
+        }
+    }
+
+    fn widest(&self, rails: &[(Iq, Iq)]) -> (f32, f32) {
+        let mut sums = [0.0; SEARCHED_PHASES];
+        let mut powers = [0.0; SEARCHED_PHASES];
+        for &(i, q) in rails {
+            for ((sum, power), &(_, turn)) in sums.iter_mut().zip(&mut powers).zip(&self.phases) {
+                let (i, q) = ((i * turn).re, (q * turn).im);
+                *sum = *sum + i.abs() + q.abs();
+                *power = *power + i * i + q * q;
+            }
+        }
+        sums.into_iter()
+            .zip(powers)
+            .zip(&self.phases)
+            .map(|((sum, power), &(phase, _))| (opening(sum, power, rails.len()), phase))
+            .fold((0.0, 0.0), |widest, candidate| {
+                if candidate.0 > widest.0 {
+                    candidate
+                } else {
+                    widest
+                }
+            })
+    }
+
+    fn searched(&self, folded: &[Iq]) -> Option<(f32, f32)> {
+        let sps = self.samples_per_symbol;
+        let bins = self.bins(folded);
+        let openings: Vec<(f32, f32, f32)> = (0..SEARCHED_INSTANTS)
+            .map(|step| {
+                let q_age = sps * step as f32 / SEARCHED_INSTANTS as f32;
+                let (opening, phase) = self.widest(&self.rails(&bins, step));
+                (opening, phase, q_age)
+            })
+            .collect();
+        let least = openings
+            .iter()
+            .map(|&(opening, _, _)| opening)
+            .fold(f32::MAX, f32::min);
+        let (opening, phase, q_age) = openings.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+        (opening > OPEN_ABOVE && opening - least > CONTRAST_ABOVE)
+            .then(|| (phase, (-q_age).rem_euclid(sps)))
+    }
+}
+
+fn opening(sum: f32, power: f32, rails: usize) -> f32 {
     if power > 0.0 {
-        sum * sum / (2.0 * rails.len() as f32 * power)
+        sum * sum / (2.0 * rails as f32 * power)
     } else {
         0.0
     }
@@ -185,20 +311,31 @@ pub(super) struct Preamble {
     repeated_for: usize,
     /// Whether the next repeating stretch is measured.
     armed: Arming,
+    search: Option<Search>,
 }
 
 impl Preamble {
     pub(super) fn new(samples_per_symbol: f32, mode: Mode, period_symbols: f32) -> Self {
         let samples = |symbols: f32| (symbols * samples_per_symbol).round() as usize;
+        let window = Line::new(samples(WINDOW_SYMBOLS + period_symbols));
+        let products = Line::new(samples(WINDOW_SYMBOLS));
+        let period = window.len() - products.len();
+        let search = match mode {
+            Mode::Oqpsk => Some(samples_per_symbol / 2.0),
+            Mode::Qpsk if samples_per_symbol < TIMED_SAMPLES_PER_SYMBOL => Some(0.0),
+            Mode::Bpsk | Mode::Qpsk => None,
+        }
+        .map(|stagger| Search::new(samples_per_symbol, period, stagger));
         Self {
             samples_per_symbol,
             mode,
-            samples: Line::new(samples(WINDOW_SYMBOLS + period_symbols)),
-            products: Line::new(samples(WINDOW_SYMBOLS)),
+            samples: window,
+            products,
             sum: Iq::default(),
             magnitude: 0.0,
             repeated_for: 0,
             armed: Arming::Stretch,
+            search,
         }
     }
 
@@ -255,12 +392,8 @@ impl Preamble {
 
     fn aligned(&self, frequency: f32, armed: Arming) -> Acquisition {
         let instant = self.instant();
-        if instant.is_none()
-            && self.mode == Mode::Qpsk
-            && armed == Arming::Stretch
-            && self.samples_per_symbol < TIMED_SAMPLES_PER_SYMBOL
-        {
-            let searched = self.searched(frequency, 0.0);
+        if let (None, Arming::Stretch, Some(search)) = (instant, armed, &self.search) {
+            let searched = search.searched(&self.folded(frequency));
             return Acquisition {
                 frequency,
                 phase: searched.map(|(phase, _)| phase),
@@ -297,9 +430,11 @@ impl Preamble {
             STAGGERED_TIMED_ABOVE
         };
         if above.norm().min(below.norm()) <= least * magnitude {
-            let searched = (armed == Arming::Stretch)
-                .then(|| self.searched(frequency, sps / 2.0))
-                .flatten();
+            let searched = self
+                .search
+                .as_ref()
+                .filter(|_| armed == Arming::Stretch)
+                .and_then(|search| search.searched(&self.folded(frequency)));
             let acquisition = Acquisition {
                 frequency,
                 phase: searched.map(|(phase, _)| phase),
@@ -324,30 +459,6 @@ impl Preamble {
                 self.samples.ago(age) * Iq::from_polar(1.0, frequency * age as f32);
         }
         folded
-    }
-
-    fn searched(&self, frequency: f32, stagger: f32) -> Option<(f32, f32)> {
-        let sps = self.samples_per_symbol;
-        let period = Periodic::new(&self.folded(frequency));
-        let symbols = (self.period() as f32 / sps).round() as usize;
-        let openings: Vec<(f32, f32, f32)> = (0..SEARCHED_INSTANTS)
-            .map(|step| {
-                let q_age = sps * step as f32 / SEARCHED_INSTANTS as f32;
-                let rails: Vec<(Iq, Iq)> = (0..symbols)
-                    .map(|symbol| q_age + sps * symbol as f32)
-                    .map(|age| (period.at(age + stagger), period.at(age)))
-                    .collect();
-                let (opening, phase) = widest(&rails);
-                (opening, phase, q_age)
-            })
-            .collect();
-        let least = openings
-            .iter()
-            .map(|&(opening, _, _)| opening)
-            .fold(f32::MAX, f32::min);
-        let (opening, phase, q_age) = openings.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
-        (opening > OPEN_ABOVE && opening - least > CONTRAST_ABOVE)
-            .then(|| (phase, (-q_age).rem_euclid(sps)))
     }
 
     /// The samples from the present one to the next decision instant.

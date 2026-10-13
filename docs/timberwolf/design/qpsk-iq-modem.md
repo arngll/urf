@@ -464,6 +464,16 @@ preamble's end, its lines under the threshold, searched to a phase 41
 degrees and an instant half a symbol from the locked loops, 5 Hz off,
 and its frame was lost; it is given the frequency alone.
 
+The search's turns depend only on the samples a symbol and the period:
+the DFT's, each bin's to each of the 32 instants' rail ages, and the 64
+phases'.  Each demodulator that can search computes them once, when it
+is built, and a search only multiplies and adds, in the order the
+direct sums take, so to the same bits (timberwolf-z1r.143).  Under K=7
+at 1600 symbols a second, O-QPSK's 240-sample period, the tables hold
+181,056 complex values, 1.4 MB, for each of a receiver's four
+quadrants.  Computed at each search, the turns had cut that receiver's
+real-time margin from 63 to 42.
+
 Timed by Gardner's detector, which has no gain at the saddle, O-QPSK's
 loops are also set to the measurement when their carrier and timing
 together are on the way to a saddle: when the carrier's distance from
