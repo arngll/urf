@@ -27,7 +27,7 @@
 #   - twmodem's psk_clean: ignored as a known failure
 #     (timberwolf-z1r.54.4), not as a live test.
 #
-# The workspace's binaries are built first and UKZA_BIN names the
+# The workspace's binaries are built first and PACKETD_BIN names the
 # directory they land in, which must hold packetd, ether and call
 # (packetd/testkit/src/packetd.rs).
 #
@@ -145,7 +145,7 @@ waiting=
 run="not ($skip)${waiting:+ & not ($waiting)}"
 
 target=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory) || exit 1
-export UKZA_BIN="$target/debug"
+export PACKETD_BIN="$target/debug"
 
 log=$(mktemp) || exit 1
 trap 'rm -f "$log"' EXIT HUP INT TERM
@@ -178,7 +178,7 @@ list() {
   include "test-report";
   . as $in
   | ([.[] | select(.reason == "build")] | first) as $build
-  | {packetd: env.UKZA_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
+  | {packetd: env.PACKETD_BIN, linbpq: env.LINBPQ_BIN, jnos2: env.JNOS2_BIN,
      missing: ({linbpq: $linbpq, jnos2: $jnos2} | with_entries(select(.value != "")))}
     + report
   | if $build.status == 0 then . else .build = $build end

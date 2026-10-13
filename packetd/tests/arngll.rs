@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! ARNGLL between ukza over the ether: a datagram sent by `call
+//! ARNGLL between packetd over the ether: a datagram sent by `call
 //! --msg` from B reaches `call --recv` on A with the exact text, and
 //! B's node is acknowledged by A's at the MAC on the first try;
 //! sent through C as relay, it reaches A sent on by C, and is
@@ -11,9 +11,9 @@
 use std::time::Duration;
 
 mod support;
-use support::{Address, Ether, Station, Ukza, bins, log_dir, log_says, plain, spawn, tail};
+use support::{Address, Ether, Packetd, Station, bins, log_dir, log_says, plain, spawn, tail};
 
-/// A ukza station on the ether's 2m channel that answers ARNGLL within
+/// A packetd station on the ether's 2m channel that answers ARNGLL within
 /// a second and gives up after two more tries, with `security` in its
 /// port's `arngll` block.
 fn secured(callsign: &str, modem: &Address, security: &str) -> Station {
@@ -30,13 +30,13 @@ fn plain_station(callsign: &str, modem: &Address) -> Station {
 }
 
 #[test]
-fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_relay() {
+fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_relay() {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let a = Ukza::start(&bins, &dir, "a", &plain_station("N7LEM", &ether.at));
-    let b = Ukza::start(&bins, &dir, "b", &plain_station("VK2DOT", &ether.at));
-    let _c = Ukza::start(&bins, &dir, "c", &plain_station("VK3XX", &ether.at));
+    let a = Packetd::start(&bins, &dir, "a", &plain_station("N7LEM", &ether.at));
+    let b = Packetd::start(&bins, &dir, "b", &plain_station("VK2DOT", &ether.at));
+    let _c = Packetd::start(&bins, &dir, "c", &plain_station("VK3XX", &ether.at));
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
 
@@ -141,7 +141,8 @@ fn an_arngll_message_from_one_ukza_reaches_the_other_directly_and_through_a_rela
 }
 
 #[test]
-fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecured_one_does_not() {
+fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_unsecured_one_does_not()
+ {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
@@ -154,19 +155,19 @@ fn a_secured_arngll_message_crosses_between_two_ukza_sharing_a_key_and_an_unsecu
             dir.join(counter).display()
         )
     };
-    let a = Ukza::start(
+    let a = Packetd::start(
         &bins,
         &dir,
         "a",
         &secured("N7LEM", &ether.at, &sharing("VK2DOT", "a.counter")),
     );
-    let b = Ukza::start(
+    let b = Packetd::start(
         &bins,
         &dir,
         "b",
         &secured("VK2DOT", &ether.at, &sharing("N7LEM", "b.counter")),
     );
-    let d = Ukza::start(&bins, &dir, "d", &plain_station("W1AW", &ether.at));
+    let d = Packetd::start(&bins, &dir, "d", &plain_station("W1AW", &ether.at));
     let a_sessions = a.sessions.url();
     assert_eq!(
         std::fs::read_to_string(dir.join("b.counter")).unwrap(),

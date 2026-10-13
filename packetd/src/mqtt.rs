@@ -82,7 +82,7 @@ pub(crate) fn start(
 
 async fn publish_monitor(config: MqttConfig, switch: switch::Handle, node: station::Id) {
     let started_at = Instant::now();
-    let mut options = MqttOptions::new(format!("ukza-{node}"), &config.host, config.port);
+    let mut options = MqttOptions::new(format!("packetd-{node}"), &config.host, config.port);
     options.set_keep_alive(KEEP_ALIVE);
     if !config.user.is_empty() {
         options.set_credentials(&config.user, &config.password);

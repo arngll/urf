@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: ISC
 
-//! Each protocol through a live ukza reaches noded.
+//! Each protocol through a live packetd reaches ubbnode.
 //!
 //! Design: [session-daemon](/docs/sessiond/design/session-daemon.md).
 //!
-//! Two or three ukza instances share `ether` channels — a modem with
+//! Two or three packetd instances share `ether` channels — a modem with
 //! no radio in it — or a pair of `axudp` modems peered over UDP, and
-//! noded attaches to one of them.  A call placed from another with
-//! ukza's `call` over AX.25, NET/ROM (to the node, and to a service by
-//! its alias), INP3 (from two hops away) and ROSE must reach noded,
-//! and an ARNGLL datagram sent to noded's station must be
-//! acknowledged by its engine.  With a noded on each of two ukza, a
+//! ubbnode attaches to one of them.  A call placed from another with
+//! packetd's `call` over AX.25, NET/ROM (to the node, and to a service by
+//! its alias), INP3 (from two hops away) and ROSE must reach ubbnode,
+//! and an ARNGLL datagram sent to ubbnode's station must be
+//! acknowledged by its engine.  With a ubbnode on each of two packetd, a
 //! message posted on one BBS must reach the other over ABTP, the
 //! caller having proved the password it set there.  The
-//! ukza binaries are found where `UKZA_BIN` points.
+//! packetd binaries are found where `PACKETD_BIN` points.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod support;
 
-use testkit::packetd::{Address, Bins, Ether, Station, Ukza};
+use testkit::packetd::{Address, Bins, Ether, Packetd, Station};
 use testkit::{ChildGuard, Telnet, free_ports, spawn, wait_for_port, wait_for_socket, write_file};
 
 /// A NET/ROM node broadcasting every second, with INP3 to the
@@ -62,10 +62,10 @@ rose {{
     )
 }
 
-/// noded attached to the ukza serving sessions on `engine_port`,
+/// ubbnode attached to the packetd serving sessions on `engine_port`,
 /// with chat answering on N7LEM-2, advertised as LEMCHT.
-fn noded_config(data_dir: &Path, engine: &str, daemon: &Path, telnet_port: u16) -> String {
-    noded_config_for(
+fn ubbnode_config(data_dir: &Path, engine: &str, daemon: &Path, telnet_port: u16) -> String {
+    ubbnode_config_for(
         "N7LEM",
         data_dir,
         engine,
@@ -84,7 +84,7 @@ chat {
 
 /// `mail` is what goes inside the BBS's block, and `blocks` whatever
 /// other services the station runs.
-fn noded_config_for(
+fn ubbnode_config_for(
     callsign: &str,
     data_dir: &Path,
     engine: &str,
@@ -124,8 +124,8 @@ services {{
     )
 }
 
-/// Spawn noded, keeping what it logs for the diagnosis of a failure.
-fn spawn_noded(config: &Path) -> ChildGuard {
+/// Spawn ubbnode, keeping what it logs for the diagnosis of a failure.
+fn spawn_ubbnode(config: &Path) -> ChildGuard {
     testkit::process::spawn_with(
         Path::new(env!("CARGO_BIN_EXE_ubbnode")),
         &[config.to_str().expect("a path in UTF-8")],
@@ -134,15 +134,15 @@ fn spawn_noded(config: &Path) -> ChildGuard {
     )
 }
 
-/// The live stations of one test: the modems, the ukza, and noded on
-/// the first ukza.  Everything is killed when it is dropped.
+/// The live stations of one test: the modems, the packetd, and ubbnode on
+/// the first packetd.  Everything is killed when it is dropped.
 struct Stations {
     bin: Bins,
     dir: tempfile::TempDir,
     children: Vec<ChildGuard>,
-    /// Each ukza's session port, in the order spawned.
+    /// Each packetd's session port, in the order spawned.
     sessions: Vec<u16>,
-    nodeds: Vec<ChildGuard>,
+    ubbnodes: Vec<ChildGuard>,
 }
 
 impl Stations {
@@ -152,7 +152,7 @@ impl Stations {
             dir: support::scratch_dir(),
             children: Vec::new(),
             sessions: Vec::new(),
-            nodeds: Vec::new(),
+            ubbnodes: Vec::new(),
         }
     }
 
@@ -163,76 +163,76 @@ impl Stations {
         ether.at
     }
 
-    /// A ukza named `callsign` on the modem at `modem`, serving
+    /// A packetd named `callsign` on the modem at `modem`, serving
     /// sessions at a socket path; the path.
-    fn ukza_at_socket(&mut self, callsign: &str, channel: &str, modem: &Address) -> PathBuf {
+    fn packetd_at_socket(&mut self, callsign: &str, channel: &str, modem: &Address) -> PathBuf {
         let name = callsign.to_lowercase();
         let socket = self.dir.path().join(format!("{name}.sessions.sock"));
         let station = Station::new(callsign, modem).sessions_at(&socket).port("vhf", channel);
-        let ukza = Ukza::start(&self.bin, self.dir.path(), &name, &station);
-        self.children.push(ukza.child);
+        let packetd = Packetd::start(&self.bin, self.dir.path(), &name, &station);
+        self.children.push(packetd.child);
         socket
     }
 
-    /// A ukza named `callsign` on the modem at `modem`, doing what
+    /// A packetd named `callsign` on the modem at `modem`, doing what
     /// `blocks` say; its session port.
-    fn ukza(&mut self, callsign: &str, channel: &str, modem: &Address, blocks: &str) -> u16 {
+    fn packetd(&mut self, callsign: &str, channel: &str, modem: &Address, blocks: &str) -> u16 {
         let station = Station::new(callsign, modem).port("vhf", channel).block(blocks);
-        self.ukza_from(&callsign.to_lowercase(), &station.to_kdl())
+        self.packetd_from(&callsign.to_lowercase(), &station.to_kdl())
     }
 
-    fn ukza_from(&mut self, name: &str, kdl: &str) -> u16 {
-        let ukza = Ukza::start_kdl(&self.bin, self.dir.path(), name, kdl);
-        let Address::Tcp(at) = ukza.sessions else {
+    fn packetd_from(&mut self, name: &str, kdl: &str) -> u16 {
+        let packetd = Packetd::start_kdl(&self.bin, self.dir.path(), name, kdl);
+        let Address::Tcp(at) = packetd.sessions else {
             panic!("{name} serves sessions at a socket, not a port");
         };
-        self.children.push(ukza.child);
+        self.children.push(packetd.child);
         self.sessions.push(at.port());
         at.port()
     }
 
-    /// noded attached to the ukza on `engine_port`; its telnet port.
-    fn noded(&mut self, engine_port: u16) -> u16 {
-        self.noded_over(&format!("url \"http://127.0.0.1:{engine_port}\""))
+    /// ubbnode attached to the packetd on `engine_port`; its telnet port.
+    fn ubbnode(&mut self, engine_port: u16) -> u16 {
+        self.ubbnode_over(&format!("url \"http://127.0.0.1:{engine_port}\""))
     }
 
-    /// noded attached to the ukza at `engine`, `url "…"` or `unix "…"`;
+    /// ubbnode attached to the packetd at `engine`, `url "…"` or `unix "…"`;
     /// its telnet port.
-    fn noded_over(&mut self, engine: &str) -> u16 {
+    fn ubbnode_over(&mut self, engine: &str) -> u16 {
         let [telnet_port] = free_ports::<1>();
         let data_dir = self.dir.path().join("data");
-        let daemon = self.usrv("N7LEM", &data_dir);
+        let daemon = self.sessiond("N7LEM", &data_dir);
         let config = write_file(
             self.dir.path(),
-            "noded.kdl",
-            &noded_config(&data_dir, engine, &daemon, telnet_port),
+            "ubbnode.kdl",
+            &ubbnode_config(&data_dir, engine, &daemon, telnet_port),
         );
-        self.nodeds.push(spawn_noded(&config));
-        wait_for_port("noded", telnet_port, Duration::from_secs(20));
+        self.ubbnodes.push(spawn_ubbnode(&config));
+        wait_for_port("ubbnode", telnet_port, Duration::from_secs(20));
         telnet_port
     }
 
-    fn usrv(&mut self, callsign: &str, data_dir: &Path) -> PathBuf {
+    fn sessiond(&mut self, callsign: &str, data_dir: &Path) -> PathBuf {
         let name = callsign.to_lowercase();
-        let socket = self.dir.path().join(format!("usrv-{name}.sock"));
+        let socket = self.dir.path().join(format!("sessiond-{name}.sock"));
         let config = write_file(
             self.dir.path(),
-            &format!("usrv-{name}.kdl"),
+            &format!("sessiond-{name}.kdl"),
             &format!(
                 "station {{\n    id \"{callsign}\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
                 data_dir.display(),
                 socket.display()
             ),
         );
-        let log = self.dir.path().join(format!("usrv-{name}.log"));
+        let log = self.dir.path().join(format!("sessiond-{name}.log"));
         self.children.push(spawn(support::sessiond(), &[config.to_str().unwrap()], &log));
-        wait_for_socket(&format!("usrv {callsign}"), &socket, Duration::from_secs(10));
+        wait_for_socket(&format!("sessiond {callsign}"), &socket, Duration::from_secs(10));
         socket
     }
 
-    /// A noded named `callsign` attached to the ukza on `engine_port`,
+    /// A ubbnode named `callsign` attached to the packetd on `engine_port`,
     /// with these mail services and blocks; its telnet port.
-    fn noded_as(
+    fn ubbnode_as(
         &mut self,
         callsign: &str,
         engine_port: u16,
@@ -242,11 +242,11 @@ impl Stations {
         let [telnet_port] = free_ports::<1>();
         let name = callsign.to_lowercase();
         let data_dir = self.dir.path().join(format!("{name}-data"));
-        let daemon = self.usrv(callsign, &data_dir);
+        let daemon = self.sessiond(callsign, &data_dir);
         let config = write_file(
             self.dir.path(),
-            &format!("noded-{name}.kdl"),
-            &noded_config_for(
+            &format!("ubbnode-{name}.kdl"),
+            &ubbnode_config_for(
                 callsign,
                 &data_dir,
                 &format!("url \"http://127.0.0.1:{engine_port}\""),
@@ -256,8 +256,8 @@ impl Stations {
                 blocks,
             ),
         );
-        self.nodeds.push(spawn_noded(&config));
-        wait_for_port(&format!("noded {callsign}"), telnet_port, Duration::from_secs(20));
+        self.ubbnodes.push(spawn_ubbnode(&config));
+        wait_for_port(&format!("ubbnode {callsign}"), telnet_port, Duration::from_secs(20));
         telnet_port
     }
 
@@ -265,14 +265,14 @@ impl Stations {
         format!("http://127.0.0.1:{}", self.sessions[nth])
     }
 
-    /// Run ukza's `call` with these arguments: its status, stdout and stderr.
+    /// Run packetd's `call` with these arguments: its status, stdout and stderr.
     fn call(&self, args: &[&str]) -> (bool, String, String) {
         self.bin.place_call(args)
     }
 
-    /// Call until noded answers with `expected` on the way in and the
+    /// Call until ubbnode answers with `expected` on the way in and the
     /// call was placed as `over` says, since the listeners register
-    /// after noded is up and a route may take a moment to be learned.
+    /// after ubbnode is up and a route may take a moment to be learned.
     /// What the successful call printed.
     fn call_until(
         &self,
@@ -289,20 +289,20 @@ impl Stations {
             }
             if Instant::now() >= deadline {
                 panic!(
-                    "no call {over} answered with {expected:?} within {within:?}\ncall stdout: {stdout:?}\ncall stderr: {stderr}\nnoded said:\n{}\n{}",
-                    self.noded_log(),
-                    self.ukza_logs()
+                    "no call {over} answered with {expected:?} within {within:?}\ncall stdout: {stdout:?}\ncall stderr: {stderr}\nubbnode said:\n{}\n{}",
+                    self.ubbnode_log(),
+                    self.packetd_logs()
                 );
             }
             std::thread::sleep(Duration::from_millis(500));
         }
     }
 
-    fn noded_log(&self) -> String {
-        self.nodeds.iter().map(ChildGuard::output_so_far).collect::<Vec<_>>().join("\n----\n")
+    fn ubbnode_log(&self) -> String {
+        self.ubbnodes.iter().map(ChildGuard::output_so_far).collect::<Vec<_>>().join("\n----\n")
     }
 
-    fn ukza_logs(&self) -> String {
+    fn packetd_logs(&self) -> String {
         self.children
             .iter()
             .map(|child| format!("\n{}:\n{}\n", child.name(), child.tail()))
@@ -310,19 +310,19 @@ impl Stations {
     }
 }
 
-/// Two ukza on one ether channel, noded on the first.
+/// Two packetd on one ether channel, ubbnode on the first.
 fn pair(bin: Bins, a_blocks: &str, b_blocks: &str) -> Stations {
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.ukza("N7LEM", "2m", &modem, a_blocks);
-    stations.ukza("VK2DOT", "2m", &modem, b_blocks);
-    stations.noded(a);
+    let a = stations.packetd("N7LEM", "2m", &modem, a_blocks);
+    stations.packetd("VK2DOT", "2m", &modem, b_blocks);
+    stations.ubbnode(a);
     stations
 }
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
-fn a_call_through_a_live_ukza_reaches_the_node_prompt() {
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn a_call_through_a_live_packetd_reaches_the_node_prompt() {
     let bin = Bins::from_env();
     let stations = pair(bin, "", "");
     let (stdout, _) = stations.call_until(
@@ -344,16 +344,16 @@ fn a_call_through_a_live_ukza_reaches_the_node_prompt() {
     assert!(stdout.contains("Unknown command"), "the node did not refuse BOGUSCMD: {stdout:?}");
 }
 
-/// noded reaches its engine over a Unix domain socket as well as
+/// ubbnode reaches its engine over a Unix domain socket as well as
 /// over TCP: attached that way, its PORTS lists the engine's port.
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
-fn noded_attaches_to_its_engine_over_a_socket() {
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn ubbnode_attaches_to_its_engine_over_a_socket() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let socket = stations.ukza_at_socket("N7LEM", "2m", &modem);
-    let telnet = stations.noded_over(&format!("unix \"{}\"", socket.display()));
+    let socket = stations.packetd_at_socket("N7LEM", "2m", &modem);
+    let telnet = stations.ubbnode_over(&format!("unix \"{}\"", socket.display()));
 
     let mut node = Telnet::connect(telnet, Duration::from_secs(10));
     node.expect("user: ", Duration::from_secs(10));
@@ -373,15 +373,15 @@ fn noded_attaches_to_its_engine_over_a_socket() {
 }
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
 fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.ukza("N7LEM", "2m", &modem, &netrom_block(""));
-    let b = stations.ukza("VK2DOT", "2m", &modem, &netrom_block(""));
-    stations.noded(a);
-    stations.noded_as("VK2DOT", b, "", "");
+    let a = stations.packetd("N7LEM", "2m", &modem, &netrom_block(""));
+    let b = stations.packetd("VK2DOT", "2m", &modem, &netrom_block(""));
+    stations.ubbnode(a);
+    stations.ubbnode_as("VK2DOT", b, "", "");
     let (stdout, _) = stations.call_until(
         &[
             "N7LEM",
@@ -422,12 +422,12 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
 }
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
 fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m", "70cm"]);
-    let a = stations.ukza(
+    let a = stations.packetd(
         "N7LEM",
         "2m",
         &modem,
@@ -470,16 +470,16 @@ port "uhf" {{
             "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true"
         )
     );
-    let b = stations.ukza_from("vk2dot", &b_config);
-    let c = stations.ukza(
+    let b = stations.packetd_from("vk2dot", &b_config);
+    let c = stations.packetd(
         "VK3XX",
         "70cm",
         &modem,
         &netrom_block(r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#),
     );
-    stations.noded(a);
-    stations.noded_as("VK2DOT", b, "", "");
-    stations.noded_as("VK3XX", c, "", "");
+    stations.ubbnode(a);
+    stations.ubbnode_as("VK2DOT", b, "", "");
+    stations.ubbnode_as("VK3XX", c, "", "");
 
     let (stdout, _) = stations.call_until(
         &[
@@ -503,7 +503,7 @@ port "uhf" {{
 }
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
 fn a_rose_call_reaches_the_node_prompt() {
     let bin = Bins::from_env();
     let stations = pair(
@@ -533,7 +533,7 @@ fn a_rose_call_reaches_the_node_prompt() {
 }
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
 fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_engine() {
     let bin = Bins::from_env();
     let stations = pair(bin, "", "");
@@ -553,12 +553,12 @@ fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_engine() {
     assert!(
         ok && stderr.contains("acknowledged by N7LEM on port vhf"),
         "the datagram was not acknowledged:\nstdout: {stdout}\nstderr: {stderr}\n{}",
-        stations.ukza_logs()
+        stations.packetd_logs()
     );
 }
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
 fn a_call_over_axudp_reaches_the_node_prompt() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
@@ -582,9 +582,9 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
         wait_for_port(name, modem, Duration::from_secs(10));
     }
     let at = |port: u16| Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
-    let a = stations.ukza("N7LEM", "2m", &at(a_modem), "");
-    stations.ukza("VK2DOT", "2m", &at(b_modem), "");
-    stations.noded(a);
+    let a = stations.packetd("N7LEM", "2m", &at(a_modem), "");
+    stations.packetd("VK2DOT", "2m", &at(b_modem), "");
+    stations.ubbnode(a);
     let (stdout, _) = stations.call_until(
         &[
             "N7LEM",
@@ -618,14 +618,14 @@ fn bbs(port: u16, node: &str, callsign: &str) -> Telnet {
 }
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
-fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn a_message_posted_on_one_ubbnode_reaches_another_over_abtp() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.ukza("N7LEM", "2m", &modem, "");
-    let b = stations.ukza("VK2DOT", "2m", &modem, "");
-    let a_telnet = stations.noded_as(
+    let a = stations.packetd("N7LEM", "2m", &modem, "");
+    let b = stations.packetd("VK2DOT", "2m", &modem, "");
+    let a_telnet = stations.ubbnode_as(
         "N7LEM",
         a,
         &format!(
@@ -643,7 +643,7 @@ fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
         ),
         "",
     );
-    let b_telnet = stations.noded_as(
+    let b_telnet = stations.ubbnode_as(
         "VK2DOT",
         b,
         r#"
@@ -681,9 +681,9 @@ fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
         }
         assert!(
             Instant::now() < deadline,
-            "the message never arrived; last listing:\n{listing}\nnoded said:\n{}\n{}",
-            stations.noded_log(),
-            stations.ukza_logs()
+            "the message never arrived; last listing:\n{listing}\nubbnode said:\n{}\n{}",
+            stations.ubbnode_log(),
+            stations.packetd_logs()
         );
         std::thread::sleep(Duration::from_millis(500));
     }
@@ -692,7 +692,7 @@ fn a_message_posted_on_one_noded_reaches_another_over_abtp() {
     assert!(shown.contains("From: N7LEM"), "{shown}");
     assert!(shown.contains("To: VK2DOT"), "{shown}");
     assert!(shown.contains("The first message to travel by ABTP."), "{shown}");
-    let logs = stations.noded_log();
+    let logs = stations.ubbnode_log();
     assert!(
         logs.contains("ABTP N7LEM: authenticated"),
         "VK2DOT did not authenticate N7LEM:\n{logs}"

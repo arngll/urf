@@ -14,7 +14,7 @@ use tokio_stream::StreamExt;
 
 pub use urf::dial;
 
-pub use testkit::packetd::{Address, Ether, Station, Ukza};
+pub use testkit::packetd::{Address, Ether, Packetd, Station};
 pub use testkit::{
     ChildGuard, LogDir, SerialLine, Telnet, free_ports, log_dir, log_says, plain, socket_at, spawn,
     tail, tried, tried_async, until, until_async, wait_for_port, wait_for_socket, write_file,
@@ -74,11 +74,11 @@ pub async fn client_at(sessions: &str) -> PacketClient<tonic::transport::Channel
     PacketClient::new(dial::dial(sessions).await.unwrap())
 }
 
-/// The binaries cargo built for these tests: `ukza`, `ether` and
+/// The binaries cargo built for these tests: `packetd`, `ether` and
 /// `call`, beside each other.
 pub fn bins() -> testkit::packetd::Bins {
-    let ukza = std::path::Path::new(env!("CARGO_BIN_EXE_packetd"));
-    testkit::packetd::Bins::at(ukza.parent().expect("a directory").to_path_buf())
+    let packetd = std::path::Path::new(env!("CARGO_BIN_EXE_packetd"));
+    testkit::packetd::Bins::at(packetd.parent().expect("a directory").to_path_buf())
 }
 
 /// The station `call` names, as the session interface carries it.
@@ -347,10 +347,10 @@ pub fn linbpq_bin() -> PathBuf {
     dir
 }
 
-/// LinBPQ with one AXIP port to ukza and a telnet port to drive it.
+/// LinBPQ with one AXIP port to packetd and a telnet port to drive it.
 ///
 /// Every global here is one LinBPQ refuses to start without.  The
-/// AXIP port maps ukza's callsign to the UDP address its `axudp`
+/// AXIP port maps packetd's callsign to the UDP address its `axudp`
 /// listens on, which is how LinBPQ answers it.  `B` on that entry
 /// and `BROADCAST NODES` are what send its NODES broadcasts there:
 /// a broadcast has no station to resolve to an address, so AXIP
@@ -369,7 +369,7 @@ pub fn bpq_config(
         .map(|(call, at)| format!("  MAP {call} 127.0.0.1 UDP {at} B\n"))
         .collect();
     format!(
-        r#"; LinBPQ against ukza, over AXIP in UDP.
+        r#"; LinBPQ against packetd, over AXIP in UDP.
 LOCATOR=IO91
 NODECALL={nodecall}
 NODEALIAS={alias}

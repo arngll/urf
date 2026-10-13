@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! The Aprs service noded speaks to, over the task's handle.
+//! The Aprs service ubbnode speaks to, over the task's handle.
 
 use aprs_api as pb;
 use aprs_api::aprs_server::{Aprs, AprsServer};

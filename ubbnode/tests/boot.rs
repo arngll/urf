@@ -4,9 +4,9 @@
 //!
 //! Design: [session-daemon](/docs/sessiond/design/session-daemon.md).
 //!
-//! noded boots from its own config file, serves HTTP and SMTP, and
+//! ubbnode boots from its own config file, serves HTTP and SMTP, and
 //! exits cleanly on SIGTERM; it rejects daemon sections.  The daemon
-//! half of the boot test lives in the usrv package.
+//! half of the boot test lives in the sessiond package.
 
 use std::io::{Read, Write};
 use std::time::Duration;
@@ -14,7 +14,7 @@ use std::time::Duration;
 mod support;
 use support::*;
 #[test]
-fn noded_boots_serves_and_shuts_down_cleanly() {
+fn ubbnode_boots_serves_and_shuts_down_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
@@ -35,7 +35,7 @@ fn noded_boots_serves_and_shuts_down_cleanly() {
         ),
     );
 
-    let child = spawn_noded(&config);
+    let child = spawn_ubbnode(&config);
     let http_port = child.bound("HTTP", Duration::from_secs(10)).port();
     let smtp_port = child.bound("SMTP", Duration::from_secs(10)).port();
 
@@ -56,14 +56,14 @@ fn noded_boots_serves_and_shuts_down_cleanly() {
     let output = child.wait_exit(Duration::from_secs(10));
     assert!(
         output.status.success(),
-        "noded exit status: {:?}; stderr: {}",
+        "ubbnode exit status: {:?}; stderr: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
 }
 
 #[test]
-fn noded_exits_on_sigterm_with_a_relay_session_holding_half_a_body() {
+fn ubbnode_exits_on_sigterm_with_a_relay_session_holding_half_a_body() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
@@ -80,7 +80,7 @@ fn noded_exits_on_sigterm_with_a_relay_session_holding_half_a_body() {
             station_in_memory()
         ),
     );
-    let child = spawn_noded(&config);
+    let child = spawn_ubbnode(&config);
     let relay_port = child.bound("Relay server", Duration::from_secs(10)).port();
 
     let mut relay = connect(relay_port, Duration::from_secs(10));
@@ -96,7 +96,7 @@ fn noded_exits_on_sigterm_with_a_relay_session_holding_half_a_body() {
     let output = child.wait_exit(Duration::from_secs(10));
     assert!(
         output.status.success(),
-        "noded exit status: {:?}; stderr: {}",
+        "ubbnode exit status: {:?}; stderr: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
@@ -116,7 +116,7 @@ fn heard_until(stream: &mut std::net::TcpStream, needle: &str) {
 }
 
 #[test]
-fn noded_refuses_telnet_without_a_daemon_to_serve_it() {
+fn ubbnode_refuses_telnet_without_a_daemon_to_serve_it() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
@@ -131,8 +131,8 @@ services {
 }
 "#,
     );
-    let output = spawn_noded(&config).wait_exit(Duration::from_secs(5));
-    assert!(!output.status.success(), "noded must refuse telnet it cannot serve");
+    let output = spawn_ubbnode(&config).wait_exit(Duration::from_secs(5));
+    assert!(!output.status.success(), "ubbnode must refuse telnet it cannot serve");
     assert!(
         String::from_utf8_lossy(&output.stderr).contains(
             "configures telnet, SSH or a spawn port on TCP, which sessiond serves; name sessiond in a daemon section"
@@ -142,9 +142,9 @@ services {
     );
 }
 
-/// noded rejects a config with daemon sections.
+/// ubbnode rejects a config with daemon sections.
 #[test]
-fn noded_rejects_daemon_config() {
+fn ubbnode_rejects_daemon_config() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
@@ -158,9 +158,9 @@ sessions {
 "#,
     );
 
-    let child = spawn_noded(&config);
+    let child = spawn_ubbnode(&config);
     let output = child.wait_exit(Duration::from_secs(5));
-    assert!(!output.status.success(), "noded must reject daemon sections");
+    assert!(!output.status.success(), "ubbnode must reject daemon sections");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         stderr,
@@ -168,10 +168,10 @@ sessions {
     );
 }
 
-/// noded accepts a spawn service: a caller reaching its callsign
+/// ubbnode accepts a spawn service: a caller reaching its callsign
 /// runs the program.
 #[test]
-fn noded_accepts_a_spawn_service() {
+fn ubbnode_accepts_a_spawn_service() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
@@ -191,7 +191,7 @@ fn noded_accepts_a_spawn_service() {
         ),
     );
 
-    let child = spawn_noded(&config);
+    let child = spawn_ubbnode(&config);
     // Reaching the HTTP listener proves the config was accepted
     // and the station is up.
     http_answers(child.bound("HTTP", Duration::from_secs(10)).port());
@@ -200,14 +200,14 @@ fn noded_accepts_a_spawn_service() {
     let output = child.wait_exit(Duration::from_secs(10));
     assert!(
         output.status.success(),
-        "noded exit status: {:?}; stderr: {}",
+        "ubbnode exit status: {:?}; stderr: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
 }
 
 #[test]
-fn noded_stops_gracefully_when_signaled_after_it_binds() {
+fn ubbnode_stops_gracefully_when_signaled_after_it_binds() {
     let dir = tempfile::tempdir().unwrap();
     let cert = dir.path().join("cert.pem");
     rustix::fs::mkfifoat(rustix::fs::CWD, &cert, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)
@@ -240,7 +240,7 @@ fn noded_stops_gracefully_when_signaled_after_it_binds() {
         ),
     );
 
-    let child = spawn_noded(&config);
+    let child = spawn_ubbnode(&config);
     let fifo = testkit::wait::tried(Duration::from_secs(10), || {
         rustix::fs::open(
             &cert,
@@ -248,7 +248,7 @@ fn noded_stops_gracefully_when_signaled_after_it_binds() {
             rustix::fs::Mode::empty(),
         )
     })
-    .expect("noded opens the SMTP certificate");
+    .expect("ubbnode opens the SMTP certificate");
     child.bound("HTTP", Duration::from_secs(10));
 
     child.sigterm();
@@ -278,7 +278,7 @@ fn noded_stops_gracefully_when_signaled_after_it_binds() {
 
 /// Two services cannot answer at one callsign.
 #[test]
-fn noded_rejects_two_services_at_one_callsign() {
+fn ubbnode_rejects_two_services_at_one_callsign() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
@@ -297,9 +297,9 @@ fn noded_rejects_two_services_at_one_callsign() {
         ),
     );
 
-    let child = spawn_noded(&config);
+    let child = spawn_ubbnode(&config);
     let output = child.wait_exit(Duration::from_secs(5));
-    assert!(!output.status.success(), "noded must reject a conflicting callsign");
+    assert!(!output.status.success(), "ubbnode must reject a conflicting callsign");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(stderr, "Error: the BBS and chat are both configured at N7LEM-1\n");
 }
@@ -309,7 +309,7 @@ fn noded_rejects_two_services_at_one_callsign() {
 /// keeps trying in the background rather than taking the station
 /// down with it.
 #[test]
-fn noded_boots_with_an_engine_that_is_not_answering() {
+fn ubbnode_boots_with_an_engine_that_is_not_answering() {
     let dir = tempfile::tempdir().unwrap();
     let [engine_port] = free_ports::<1>();
     let config = write_config(
@@ -329,14 +329,14 @@ services {{
         ),
     );
 
-    let child = spawn_noded(&config);
+    let child = spawn_ubbnode(&config);
     http_answers(child.bound("HTTP", Duration::from_secs(10)).port());
 
     child.sigterm();
     let output = child.wait_exit(Duration::from_secs(10));
     assert!(
         output.status.success(),
-        "noded exit status: {:?}; stderr: {}",
+        "ubbnode exit status: {:?}; stderr: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
@@ -345,7 +345,7 @@ services {{
 /// An engine address that is not an endpoint stops the station at
 /// startup, naming what the operator wrote.
 #[test]
-fn noded_rejects_an_engine_address_that_is_not_an_endpoint() {
+fn ubbnode_rejects_an_engine_address_that_is_not_an_endpoint() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
@@ -359,9 +359,9 @@ tnc {
 "#,
     );
 
-    let child = spawn_noded(&config);
+    let child = spawn_ubbnode(&config);
     let output = child.wait_exit(Duration::from_secs(10));
-    assert!(!output.status.success(), "noded must reject an unusable engine address");
+    assert!(!output.status.success(), "ubbnode must reject an unusable engine address");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("address url: 'not an endpoint' (not a gRPC endpoint"),
@@ -370,7 +370,7 @@ tnc {
 }
 
 #[test]
-fn check_says_what_noded_would_run_and_exits() {
+fn check_says_what_ubbnode_would_run_and_exits() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(
         dir.path(),
@@ -379,7 +379,7 @@ station {
     id "N7LEM"
 }
 daemon {
-    address unix "/run/usrv/sessions.sock"
+    address unix "/run/sessiond/sessions.sock"
 }
 services {
     telnet {
@@ -389,11 +389,11 @@ services {
 "#,
     );
 
-    let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_ubbnode_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\ntnc: not attached\ndaemon: unix:/run/usrv/sessions.sock\ntelnet: 127.0.0.1:8010\n"
+        "station: N7LEM\ntnc: not attached\ndaemon: unix:/run/sessiond/sessions.sock\ntelnet: 127.0.0.1:8010\n"
     );
 }
 
@@ -405,7 +405,7 @@ fn check_reports_the_work_factor_passwords_are_hashed_at() {
         "station {\n    id \"N7LEM\"\n    password_hash {\n        memory_kib 65536\n        passes 3\n        lanes 4\n    }\n}\n",
     );
 
-    let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_ubbnode_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
@@ -421,7 +421,7 @@ fn check_reports_a_daemon_section_and_fails() {
         "station {\n    id \"N7LEM\"\n}\nsessions {\n    address unix \"/tmp/x\"\n}\n",
     );
 
-    let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_ubbnode_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
@@ -437,7 +437,7 @@ fn the_reference_config_passes_check() {
     assert_eq!(examples.len(), 1);
     let config = write_config(dir.path(), &examples[0]);
 
-    let output = spawn_noded_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_ubbnode_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),

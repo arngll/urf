@@ -4,7 +4,7 @@
 //! StationCommands: PORTS renders the protocol engine's port set,
 //! empty while no backend is attached; the MHEARD family reads the
 //! heard-stations store; NODES, ROUTES and LINKS read the engine.
-//! The routing tables and the live circuits are the engine's: usrv
+//! The routing tables and the live circuits are the engine's: sessiond
 //! reads them and writes nothing back, so the sysop's ROUTES SET,
 //! LOCK and CLEAR have no home here.
 //!

@@ -41,7 +41,7 @@ impl Drop for Serving {
 impl Serving {
     async fn start(auth: AuthService) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("usrv.sock");
+        let socket = dir.path().join("sessiond.sock");
         let cancel = CancellationToken::new();
         serve(Service::new(auth), &sessions::Address::Unix(socket.clone()), cancel.clone())
             .await
@@ -103,8 +103,8 @@ fn ssh(address: &str) -> ListenRequest {
 type Accepting = tokio::task::JoinHandle<Result<tonic::Streaming<FromEngine>, tonic::Status>>;
 
 fn accept(client: &Client, listener: u64) -> (mpsc::Sender<Inbound>, Accepting) {
-    let (to_usrv, requests) = mpsc::channel(8);
-    to_usrv
+    let (to_sessiond, requests) = mpsc::channel(8);
+    to_sessiond
         .try_send(Inbound {
             message: Some(inbound::Message::Take(Take {
                 listener,
@@ -117,7 +117,7 @@ fn accept(client: &Client, listener: u64) -> (mpsc::Sender<Inbound>, Accepting) 
     let accepting = tokio::spawn(async move {
         client.accept(ReceiverStream::new(requests)).await.map(tonic::Response::into_inner)
     });
-    (to_usrv, accepting)
+    (to_sessiond, accepting)
 }
 
 async fn offered(accepting: Accepting) -> (packet_api::Established, tonic::Streaming<FromEngine>) {
@@ -209,7 +209,7 @@ async fn a_telnet_caller_who_logs_in_is_offered_as_a_circuit_with_their_callsign
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (to_usrv, accepting) = accept(&client, listener);
+    let (to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -234,11 +234,11 @@ async fn a_telnet_caller_who_logs_in_is_offered_as_a_circuit_with_their_callsign
     assert_eq!(status.circuits[0].user, station("K1ABC"));
     assert!(status.circuits[0].inbound);
 
-    to_usrv
-        .send(Inbound { message: Some(inbound::Message::Data(b"hello from noded\r\n".to_vec())) })
+    to_sessiond
+        .send(Inbound { message: Some(inbound::Message::Data(b"hello from ubbnode\r\n".to_vec())) })
         .await
         .unwrap();
-    expect(&mut caller, "hello from noded\r\n").await;
+    expect(&mut caller, "hello from ubbnode\r\n").await;
     caller.write_all(b"abc\r\n").await.unwrap();
     data_until(&mut circuit, b"abc").await;
 
@@ -252,7 +252,7 @@ async fn a_telnet_caller_whose_connection_is_reset_ends_the_circuit_as_a_link_fa
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (_to_usrv, accepting) = accept(&client, listener);
+    let (_to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -272,7 +272,7 @@ async fn a_client_that_drops_its_circuit_hangs_up_on_the_caller_at_once() {
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (to_usrv, accepting) = accept(&client, listener);
+    let (to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -280,7 +280,7 @@ async fn a_client_that_drops_its_circuit_hangs_up_on_the_caller_at_once() {
     let (_, circuit) = offered(accepting).await;
 
     drop(circuit);
-    drop(to_usrv);
+    drop(to_sessiond);
     let mut rest = Vec::new();
     let read = tokio::time::timeout(Duration::from_secs(2), caller.read_to_end(&mut rest)).await;
     assert!(matches!(read, Ok(Ok(_))), "the caller was not hung up on: {read:?}");
@@ -292,7 +292,7 @@ async fn a_telnet_caller_that_refuses_echo_is_offered_as_echoing_locally() {
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (_to_usrv, accepting) = accept(&client, listener);
+    let (_to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -333,7 +333,7 @@ async fn a_client_going_binary_asks_the_telnet_caller_for_binary_both_ways_and_b
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (to_usrv, accepting) = accept(&client, listener);
+    let (to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -343,7 +343,7 @@ async fn a_client_going_binary_asks_the_telnet_caller_for_binary_both_ways_and_b
     let (_established, mut circuit) = offered(accepting).await;
 
     let say = |message| Inbound { message: Some(message) };
-    to_usrv.send(say(inbound::Message::Binary(true))).await.unwrap();
+    to_sessiond.send(say(inbound::Message::Binary(true))).await.unwrap();
     let asked = bytes_until(&mut caller, &[IAC, DO, BINARY]).await;
     assert!(asked.windows(3).any(|w| w == [IAC, WILL, BINARY]), "{asked:?}");
 
@@ -352,14 +352,14 @@ async fn a_client_going_binary_asks_the_telnet_caller_for_binary_both_ways_and_b
     let heard = data_until(&mut circuit, &[0x08, 0xFF, b'\r', 0x00]).await;
     assert!(heard.ends_with(&[0x08, 0xFF, b'\r', 0x00]), "{heard:?}");
 
-    to_usrv.send(say(inbound::Message::Data(b"marker".to_vec()))).await.unwrap();
+    to_sessiond.send(say(inbound::Message::Data(b"marker".to_vec()))).await.unwrap();
     let between = bytes_until(&mut caller, b"marker").await;
     assert!(
         !between.windows(2).any(|w| w == [IAC, WONT] || w == [IAC, DONT]),
         "the caller's acknowledgements were refused: {between:?}"
     );
 
-    to_usrv.send(say(inbound::Message::Binary(false))).await.unwrap();
+    to_sessiond.send(say(inbound::Message::Binary(false))).await.unwrap();
     let ended = bytes_until(&mut caller, &[IAC, DONT, BINARY]).await;
     assert!(ended.windows(3).any(|w| w == [IAC, WONT, BINARY]), "{ended:?}");
 }
@@ -384,7 +384,7 @@ async fn a_telnet_caller_that_takes_up_or_gives_up_its_echo_says_so_on_its_circu
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (_to_usrv, accepting) = accept(&client, listener);
+    let (_to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -406,7 +406,7 @@ async fn a_callsign_without_credentials_is_admitted_as_itself() {
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (_to_usrv, accepting) = accept(&client, listener);
+    let (_to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -421,7 +421,7 @@ async fn a_login_takes_a_callsign_and_refuses_an_ssid() {
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (_to_usrv, accepting) = accept(&client, listener);
+    let (_to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -445,7 +445,7 @@ async fn a_wrong_password_offers_nothing_and_asks_again() {
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (_to_usrv, accepting) = accept(&client, listener);
+    let (_to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -461,7 +461,7 @@ async fn a_wrong_password_offers_nothing_and_asks_again() {
 }
 
 #[tokio::test]
-async fn usrv_speaks_no_radio_protocol_and_reports_no_ports() {
+async fn sessiond_speaks_no_radio_protocol_and_reports_no_ports() {
     let serving = Serving::start(auth_with(&[]).await).await;
     let mut client = serving.client();
     let refused = client
@@ -473,7 +473,7 @@ async fn usrv_speaks_no_radio_protocol_and_reports_no_ports() {
             backlog: None,
         })
         .await
-        .expect_err("usrv speaks no AX.25");
+        .expect_err("sessiond speaks no AX.25");
     assert_eq!(refused.code(), tonic::Code::Unimplemented);
     assert_eq!(
         refused.message(),
@@ -483,9 +483,12 @@ async fn usrv_speaks_no_radio_protocol_and_reports_no_ports() {
     assert_eq!(ports.ports, vec![]);
     let (_tx, requests) = mpsc::channel::<packet_api::Outbound>(1);
     let refused =
-        client.dial(ReceiverStream::new(requests)).await.expect_err("usrv opens no circuits");
+        client.dial(ReceiverStream::new(requests)).await.expect_err("sessiond opens no circuits");
     assert_eq!(refused.code(), tonic::Code::Unimplemented);
-    assert_eq!(refused.message(), "sessiond answers callers; outbound circuits are packetd's to open");
+    assert_eq!(
+        refused.message(),
+        "sessiond answers callers; outbound circuits are packetd's to open"
+    );
 }
 
 #[tokio::test]
@@ -579,7 +582,7 @@ async fn an_ssh_caller_who_authenticates_is_offered_a_shell_circuit_and_an_sftp_
     let mut caller = ssh_caller(&address).await;
     assert!(caller.authenticate_password("K1ABC", "hunter2").await.unwrap().success());
 
-    let (to_usrv, accepting) = accept(&client, listener);
+    let (to_sessiond, accepting) = accept(&client, listener);
     let mut shell = caller.channel_open_session().await.unwrap();
     shell.request_shell(true).await.unwrap();
     let (established, mut circuit) = offered(accepting).await;
@@ -595,7 +598,7 @@ async fn an_ssh_caller_who_authenticates_is_offered_a_shell_circuit_and_an_sftp_
 
     shell.data(&b"abc\r"[..]).await.unwrap();
     assert_eq!(data_until(&mut circuit, b"abc\r").await, b"abc\r");
-    to_usrv
+    to_sessiond
         .send(Inbound { message: Some(inbound::Message::Data(b"N7LEM > ".to_vec())) })
         .await
         .unwrap();
@@ -640,7 +643,7 @@ async fn an_ssh_caller_may_authenticate_with_a_registered_public_key() {
     let mut caller = ssh_caller(&address).await;
     let signed = russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), None);
     assert!(caller.authenticate_publickey("K1ABC", signed).await.unwrap().success());
-    let (_to_usrv, accepting) = accept(&client, listener);
+    let (_to_sessiond, accepting) = accept(&client, listener);
     let shell = caller.channel_open_session().await.unwrap();
     shell.request_shell(true).await.unwrap();
     let (established, _circuit) = offered(accepting).await;
@@ -653,7 +656,7 @@ async fn a_caller_who_gives_the_right_password_is_offered_as_authenticated() {
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (_to_usrv, accepting) = accept(&client, listener);
+    let (_to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -672,7 +675,7 @@ async fn a_callsign_the_station_cannot_check_is_offered_unauthenticated() {
     let mut client = serving.client();
     let address = free_address();
     let listener = client.listen(telnet(&address)).await.unwrap().into_inner().listener;
-    let (_to_usrv, accepting) = accept(&client, listener);
+    let (_to_sessiond, accepting) = accept(&client, listener);
 
     let mut caller = TcpStream::connect(&address).await.unwrap();
     expect(&mut caller, "user: ").await;
@@ -815,7 +818,7 @@ async fn what_a_client_sends_on_a_circuit_already_ended_ends_its_reading() {
 #[tokio::test]
 async fn a_server_stopped_lets_go_of_its_socket() {
     let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("run").join("usrv.sock");
+    let socket = dir.path().join("run").join("sessiond.sock");
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
     std::fs::write(&socket, b"stale").unwrap();
     let cancel = CancellationToken::new();

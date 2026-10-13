@@ -3,7 +3,7 @@ name = "kissemud"
 version = "0.1.0"
 edition = "2024"
 license = "ISC"
-description = "A TNC emulator: TNC2 command mode on a PTY, speaking ukza's session interface"
+description = "A TNC emulator: TNC2 command mode on a PTY, speaking packetd's session interface"
 
 [dependencies]
 anyhow = "1"

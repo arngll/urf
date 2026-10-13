@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Prometheus metrics endpoint for the usrv station.
+//! Prometheus metrics endpoint for the sessiond station.
 //!
 //! Exposes a `/metrics` handler that snapshots live session-server
 //! state at scrape time and encodes the registry in the OpenMetrics
@@ -30,10 +30,14 @@ impl Metrics {
         let mut registry = Registry::default();
 
         let uptime = Gauge::default();
-        registry.register("usrv_node_uptime_seconds", "Station uptime in seconds", uptime.clone());
+        registry.register(
+            "ubbnode_node_uptime_seconds",
+            "Station uptime in seconds",
+            uptime.clone(),
+        );
 
         let sessions = Gauge::default();
-        registry.register("usrv_node_sessions", "Number of active sessions", sessions.clone());
+        registry.register("ubbnode_node_sessions", "Number of active sessions", sessions.clone());
 
         Self { registry, uptime, sessions }
     }

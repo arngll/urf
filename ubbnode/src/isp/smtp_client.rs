@@ -215,7 +215,7 @@ mod tests {
             port: 587,
             security: Security::None,
             login: Some(Credentials { name: "user@example.com".into(), password: "secret".into() }),
-            ehlo_name: "noded.local".into(),
+            ehlo_name: "ubbnode.local".into(),
         }
     }
 
@@ -230,7 +230,7 @@ mod tests {
             subject: subject.into(),
             body: body.into(),
             attachments,
-            message_id: "42.1700000000@noded.local".into(),
+            message_id: "42.1700000000@ubbnode.local".into(),
             date: Timestamp::constant(1_700_000_000, 0),
         }
     }
@@ -253,7 +253,7 @@ mod tests {
         let mut c = Client::new(make_smtp(), make_email());
         assert_eq!(
             data_sent(&mut c),
-            "Message-ID: <42.1700000000@noded.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n"
+            "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n"
         );
     }
 
@@ -271,7 +271,7 @@ mod tests {
         assert_eq!(c.process_line("250 STARTTLS"), vec![Action::Send("STARTTLS\r\n".into())]);
         assert_eq!(
             c.process_line("220 Ready to start TLS"),
-            vec![Action::StartTls, Action::Send("EHLO noded.local\r\n".into())]
+            vec![Action::StartTls, Action::Send("EHLO ubbnode.local\r\n".into())]
         );
         assert_eq!(
             c.process_line("250 mail.example.com"),
@@ -295,7 +295,7 @@ mod tests {
         let mut c = make_client();
         assert_eq!(
             c.process_line("220 mail.example.com ESMTP"),
-            vec![Action::Send("EHLO noded.local\r\n".into())]
+            vec![Action::Send("EHLO ubbnode.local\r\n".into())]
         );
     }
 
@@ -351,7 +351,7 @@ mod tests {
         assert_eq!(
             c.process_line("354 Start mail input"),
             vec![Action::Send(
-                "Message-ID: <42.1700000000@noded.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n".into()
+                "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: Test\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHello\r\n.\r\n".into()
             )]
         );
     }
@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(
             c.process_line("354 Go"),
             vec![Action::Send(
-                "Message-ID: <42.1700000000@noded.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: dots\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\n..leading dot\r\nnormal line\r\n.\r\n".into()
+                "Message-ID: <42.1700000000@ubbnode.local>\r\nDate: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: <bbs@example.com>\r\nTo: <user@example.com>\r\nSubject: dots\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 7bit\r\n\r\n..leading dot\r\nnormal line\r\n.\r\n".into()
             )]
         );
     }

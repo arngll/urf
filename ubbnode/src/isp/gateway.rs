@@ -739,7 +739,7 @@ mod tests {
             port,
             security: Security::StartTls,
             login: Some(account()),
-            ehlo_name: "noded".into(),
+            ehlo_name: "ubbnode".into(),
         };
         let outbound = IspOutbound {
             msg_id: message::Id(1),
@@ -865,7 +865,7 @@ mod tests {
 
     #[test]
     fn resolve_outbound_local_domain_no_fwd() {
-        assert_eq!(resolve("N7LEM", "noded.local", None), None);
+        assert_eq!(resolve("N7LEM", "ubbnode.local", None), None);
     }
 
     #[test]

@@ -4,10 +4,10 @@
 //!
 //! Design: [session-daemon](/docs/sessiond/design/session-daemon.md).
 //!
-//! The usrv binary is the session daemon: it boots from a config
+//! The sessiond binary is the session daemon: it boots from a config
 //! containing only daemon sections, and it rejects application
-//! sections — those belong in noded.kdl.  The application half of
-//! the boot test lives in the noded package.
+//! sections — those belong in ubbnode.kdl.  The application half of
+//! the boot test lives in the ubbnode package.
 
 use std::io::Write;
 use std::path::Path;
@@ -16,21 +16,21 @@ use std::time::Duration;
 use testkit::{ChildGuard, write_file};
 
 fn write_config(dir: &Path, contents: &str) -> std::path::PathBuf {
-    write_file(dir, "usrv.kdl", contents)
+    write_file(dir, "sessiond.kdl", contents)
 }
 
-fn spawn_usrv(config: &Path) -> ChildGuard {
-    spawn_usrv_with(&[], config)
+fn spawn_sessiond(config: &Path) -> ChildGuard {
+    spawn_sessiond_with(&[], config)
 }
 
-fn spawn_usrv_with(flags: &[&str], config: &Path) -> ChildGuard {
+fn spawn_sessiond_with(flags: &[&str], config: &Path) -> ChildGuard {
     let mut args: Vec<&str> = flags.to_vec();
     let path = config.to_str().expect("a path in UTF-8");
     args.push(path);
     testkit::process::spawn_with(
         Path::new(env!("CARGO_BIN_EXE_sessiond")),
         &args,
-        &config.with_file_name("usrv.log"),
+        &config.with_file_name("sessiond.log"),
         &[],
     )
 }
@@ -49,7 +49,7 @@ station {
 "#,
     );
 
-    let mut child = spawn_usrv(&config);
+    let mut child = spawn_sessiond(&config);
     child.says("sessiond daemon up", Duration::from_secs(10));
     assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
@@ -66,11 +66,11 @@ station {
 #[test]
 fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
     let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("usrv.kdl");
+    let config = dir.path().join("sessiond.kdl");
     rustix::fs::mkfifoat(rustix::fs::CWD, &config, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)
         .unwrap();
 
-    let child = spawn_usrv(&config);
+    let child = spawn_sessiond(&config);
     let fifo = testkit::wait::tried(Duration::from_secs(10), || {
         rustix::fs::open(
             &config,
@@ -78,13 +78,13 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
             rustix::fs::Mode::empty(),
         )
     })
-    .expect("usrv opens its config");
+    .expect("sessiond opens its config");
 
     child.sigterm();
     let _ = std::fs::File::from(fifo).write_all(
         format!(
             "station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
-            dir.path().join("usrv.sock").display()
+            dir.path().join("sessiond.sock").display()
         )
         .as_bytes(),
     );
@@ -133,7 +133,7 @@ tnc {{
         ),
     );
 
-    let mut child = spawn_usrv(&config);
+    let mut child = spawn_sessiond(&config);
     child.says("sessiond daemon up: N7LEM — engine at http://127.0.0.1:", Duration::from_secs(10));
     assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
@@ -166,7 +166,7 @@ services {
 "#,
     );
 
-    let child = spawn_usrv(&config);
+    let child = spawn_sessiond(&config);
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(!output.status.success(), "daemon must reject application sections");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -193,7 +193,7 @@ services {
 "#,
     );
 
-    let child = spawn_usrv(&config);
+    let child = spawn_sessiond(&config);
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(!output.status.success(), "daemon must reject spawn services");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -218,7 +218,7 @@ sessions {
 "#,
     );
 
-    let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
@@ -231,7 +231,7 @@ fn check_reports_a_bad_config_and_fails() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(dir.path(), "station {\n    locater \"FN20xx\"\n}\n");
 
-    let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -241,7 +241,7 @@ fn check_reports_a_bad_config_and_fails() {
 
     let config =
         write_config(dir.path(), "station {\n    id \"N7LEM\"\n}\nservices {\n    bbs { }\n}\n");
-    let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -257,7 +257,7 @@ fn the_reference_config_passes_check() {
     assert_eq!(examples.len(), 1);
     let config = write_config(dir.path(), &examples[0]);
 
-    let output = spawn_usrv_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
@@ -268,7 +268,7 @@ fn the_reference_config_passes_check() {
 #[test]
 fn the_daemon_serves_telnet_sessions_on_its_socket() {
     let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("usrv.sock");
+    let socket = dir.path().join("sessiond.sock");
     let config = write_config(
         dir.path(),
         &format!(
@@ -284,7 +284,7 @@ sessions {{
             socket.display()
         ),
     );
-    let child = spawn_usrv(&config);
+    let child = spawn_sessiond(&config);
     child.says("sessiond daemon up", Duration::from_secs(10));
     assert!(socket.exists(), "the daemon serves the session interface on {}", socket.display());
 
@@ -311,8 +311,8 @@ sessions {{
             .unwrap()
             .into_inner()
             .listener;
-        let (to_usrv, requests) = tokio::sync::mpsc::channel(4);
-        to_usrv
+        let (to_sessiond, requests) = tokio::sync::mpsc::channel(4);
+        to_sessiond
             .send(packet_api::Inbound {
                 message: Some(packet_api::inbound::Message::Take(packet_api::Take {
                     listener,

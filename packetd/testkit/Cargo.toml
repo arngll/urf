@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-description = "What the live tests of ukza, usrv and noded share: guarded processes, ports, logs, a telnet client, and the ukza fixtures"
+description = "What the live tests of packetd, sessiond and ubbnode share: guarded processes, ports, logs, a telnet client, and the packetd fixtures"
 
 [dependencies]
 tempfile.workspace = true

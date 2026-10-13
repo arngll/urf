@@ -6,7 +6,7 @@
 //! JNOS2's network interfaces reach only its own TCP/IP stack, so on a
 //! host without a tun device a serial port is its one way out: it
 //! attaches a pseudo-terminal as a KISS TNC, whose master
-//! [`SerialLine`] joins to `axudp`'s KISS channel over TCP, and ukza
+//! [`SerialLine`] joins to `axudp`'s KISS channel over TCP, and packetd
 //! is on the other side of that.  JNOS2 is driven through its mailbox,
 //! which answers a call and whose `C` command places one, as an
 //! operator on the air would drive it; it has no console here.
@@ -24,7 +24,7 @@ use protocol::ax25::{CommandResponse, ControlField, Frame, Modulus, UnnumberedKi
 
 mod support;
 use support::{
-    Address, SerialLine, Station, Ukza, bins, free_ports, listening, log_dir, netrom_listen,
+    Address, Packetd, SerialLine, Station, bins, free_ports, listening, log_dir, netrom_listen,
     parsed, spawn, station, tail, until, until_async, wait_for_port, watch, write_file,
 };
 
@@ -47,7 +47,7 @@ fn jnos2_bin() -> PathBuf {
     bin
 }
 
-/// JNOS2 and ukza stations, each on a KISS link of its own to one of
+/// JNOS2 and packetd stations, each on a KISS link of its own to one of
 /// JNOS2's serial ports, `kiss0` on.
 struct Net {
     dir: support::LogDir,
@@ -117,12 +117,12 @@ fn autoexec(devices: &[String], netrom: bool) -> String {
 /// VARA one (mailbox.c), so both say the same.
 const FTPUSERS: &str = "ax25perm * / 0x3f\nvaraperm * / 0x3f\nnrperm * / 0x3f\n";
 
-/// JNOS2 and one ukza, N7LEM.
+/// JNOS2 and one packetd, N7LEM.
 fn pair(netrom: bool) -> Net {
     net(&["N7LEM"], netrom)
 }
 
-/// JNOS2 and a ukza for each of `callsigns`, on its ports in order,
+/// JNOS2 and a packetd for each of `callsigns`, on its ports in order,
 /// each told JNOS2's node as its NET/ROM neighbor when `netrom` says.
 fn net(callsigns: &[&str], netrom: bool) -> Net {
     let bin = jnos2_bin();
@@ -192,9 +192,9 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
         } else {
             station
         };
-        let ukza = Ukza::start(&bins, &dir, &format!("ukza-{call}"), &station);
-        sessions.push(ukza.sessions.url());
-        children.push(ukza.child);
+        let packetd = Packetd::start(&bins, &dir, &format!("packetd-{call}"), &station);
+        sessions.push(packetd.sessions.url());
+        children.push(packetd.child);
     }
     Net {
         dir,
@@ -393,7 +393,7 @@ fn mailbox_prompt(area: &str) -> String {
     )
 }
 
-/// A call from ukza to JNOS2's mailbox.
+/// A call from packetd to JNOS2's mailbox.
 ///
 /// JNOS2 answers XID only on a link it already has (lapb.c, the
 /// LAPB_CONNECTED case); to a station it has none with, an XID is one
@@ -403,7 +403,7 @@ fn mailbox_prompt(area: &str) -> String {
 /// 128 (ukza-831.105).
 #[test]
 #[ignore = "stands a real JNOS2 up: tools/interop.sh"]
-fn a_call_from_ukza_has_its_xid_refused_with_dm_and_comes_up_at_v2_2_with_sabme() {
+fn a_call_from_packetd_has_its_xid_refused_with_dm_and_comes_up_at_v2_2_with_sabme() {
     let pair = pair(false);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let mut frames = runtime.block_on(watch(&pair.sessions[0]));
@@ -445,11 +445,11 @@ fn a_call_from_ukza_has_its_xid_refused_with_dm_and_comes_up_at_v2_2_with_sabme(
     );
 }
 
-/// JNOS2 calls ukza, placed by its mailbox's gateway for a caller of
+/// JNOS2 calls packetd, placed by its mailbox's gateway for a caller of
 /// its own, and data crosses both ways at our N1.
 ///
 /// JNOS2 places a call as v2.0 does, SABM with no XID before it
-/// (lapb.c, est_link), and ukza, called, sends none either.  The
+/// (lapb.c, est_link), and packetd, called, sends none either.  The
 /// gateway joins the caller's link, N7LEM-2 to JNOS2, to the one it
 /// places, which goes out from the caller's callsign with its SSID
 /// inverted, N7LEM-13, to the listener at N7LEM.  What the listener
@@ -524,8 +524,8 @@ fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
 ///
 /// JNOS2 would say 2048 octets as its PI 6, its receive buffer, but it
 /// says it only in answer to an XID on a link it already has, which
-/// ukza never sends; `xid/tests.rs` holds what ukza makes of it if it
-/// ever did, min(ours, 2048).  Either way N1 settles at ukza's own
+/// packetd never sends; `xid/tests.rs` holds what packetd makes of it if it
+/// ever did, min(ours, 2048).  Either way N1 settles at packetd's own
 /// 256.  The caller's link to JNOS2 is at modulo 128, JNOS2 having
 /// taken our tentative SABME, so the long line goes as segments
 /// (6.6), each with its segment header, two octets on the first and
@@ -571,10 +571,10 @@ fn jnos2s_receive_buffer_does_not_raise_our_n1() {
     );
 }
 
-/// A NET/ROM circuit from ukza to JNOS2's node, answered by its
+/// A NET/ROM circuit from packetd to JNOS2's node, answered by its
 /// mailbox.
 ///
-/// ukza is told the route to JNOS2's node; JNOS2 learns ukza's from its
+/// packetd is told the route to JNOS2's node; JNOS2 learns packetd's from its
 /// NODES broadcasts, every second, and until it has, the circuit it
 /// would answer cannot be routed back and the call is tried again.
 ///
@@ -645,9 +645,9 @@ async fn routed(sessions: &str, node: &str) {
     .await;
 }
 
-/// A NET/ROM circuit through JNOS2's node, from one ukza to another.
+/// A NET/ROM circuit through JNOS2's node, from one packetd to another.
 ///
-/// Each ukza is on a serial port of its own, so neither hears the
+/// Each packetd is on a serial port of its own, so neither hears the
 /// other, and each is told only JNOS2's node as its neighbor.  JNOS2
 /// learns both from their NODES broadcasts and says each to the other
 /// in its own, every five seconds, and the circuit N7LEM places to
@@ -656,7 +656,7 @@ async fn routed(sessions: &str, node: &str) {
 /// caller's line reaches the listener.
 #[test]
 #[ignore = "stands a real JNOS2 up: tools/interop.sh"]
-fn a_netrom_circuit_crosses_jnos2s_node_between_two_ukza() {
+fn a_netrom_circuit_crosses_jnos2s_node_between_two_packetd() {
     let net = net(&["N7LEM", "VK2DOT"], true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _named = runtime.block_on(listening(&net.sessions[0], netrom_listen("N7LEM", "NODEA")));

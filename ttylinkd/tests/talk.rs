@@ -4,22 +4,22 @@
 //!
 //! Design: [keyboard-to-keyboard](/docs/sessiond/design/keyboard-to-keyboard.md)
 //!
-//! The whole of the epic in one test: two ukza on one ether, a
+//! The whole of the epic in one test: two packetd on one ether, a
 //! ttylinkd registered at a talk address on the first, an operator
 //! attached to its terminal port, and a caller on the second reaching
-//! them over AX.25.  The ukza binaries are found where `UKZA_BIN`
+//! them over AX.25.  The packetd binaries are found where `PACKETD_BIN`
 //! points; `tools/interop.sh` runs this.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use testkit::packetd::{Bins, Ether, Station, Ukza};
+use testkit::packetd::{Bins, Ether, Packetd, Station};
 use testkit::{Telnet, log_dir, write_file};
 use urf::types::station;
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
 fn a_caller_reaches_an_operator_at_the_keyboard() {
     let bins = Bins::from_env();
     let dir = log_dir();
@@ -29,9 +29,9 @@ fn a_caller_reaches_an_operator_at_the_keyboard() {
 
     // The station that answers, and the one that calls.
     let answering =
-        Ukza::start(&bins, &dir, "kz2x", &Station::new("KZ2X", &ether.at).port("vhf", "2m"));
+        Packetd::start(&bins, &dir, "kz2x", &Station::new("KZ2X", &ether.at).port("vhf", "2m"));
     let calling =
-        Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
+        Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
     let identity = dir.join("identity.db");
     let kz2x = station::Callsign::new("KZ2X").unwrap();

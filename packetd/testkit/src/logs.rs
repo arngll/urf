@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 /// Where a test's processes log: gone with the test, unless
-/// `UKZA_TEST_LOGS` names a directory to keep the logs under, for
+/// `PACKETD_TEST_LOGS` names a directory to keep the logs under, for
 /// reading a whole run after a failure the tail did not explain.
 pub struct LogDir {
     path: PathBuf,
@@ -32,12 +32,12 @@ impl LogDir {
     }
 }
 
-/// The log directory for this test: kept if `UKZA_TEST_LOGS` says so,
+/// The log directory for this test: kept if `PACKETD_TEST_LOGS` says so,
 /// gone with the test otherwise.
 pub fn log_dir() -> LogDir {
-    if let Some(under) = std::env::var_os("UKZA_TEST_LOGS") {
+    if let Some(under) = std::env::var_os("PACKETD_TEST_LOGS") {
         let path = tempfile::Builder::new()
-            .prefix("ukza-")
+            .prefix("packetd-")
             .tempdir_in(under)
             .unwrap()
             .keep();
@@ -60,7 +60,7 @@ pub fn log_dir() -> LogDir {
 ///
 /// `sun_path` is 108 bytes.  A test that binds a socket in its log
 /// directory works from a temporary directory and stops working the
-/// moment `UKZA_TEST_LOGS` names a deep one: the bind fails, the
+/// moment `PACKETD_TEST_LOGS` names a deep one: the bind fails, the
 /// daemon never answers, and the test times out saying nothing about
 /// why.  Said here instead.
 pub fn socket_at(dir: &Path, name: &str) -> PathBuf {
@@ -69,7 +69,7 @@ pub fn socket_at(dir: &Path, name: &str) -> PathBuf {
     assert!(
         path.as_os_str().len() < SUN_PATH,
         "{} is {} bytes and a socket address holds {}; \
-         UKZA_TEST_LOGS names somewhere too deep",
+         PACKETD_TEST_LOGS names somewhere too deep",
         path.display(),
         path.as_os_str().len(),
         SUN_PATH - 1

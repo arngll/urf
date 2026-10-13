@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! The heard-stations updater: it feeds noded's MHEARD store from
+//! The heard-stations updater: it feeds ubbnode's MHEARD store from
 //! the monitor.
 
 use urf::monitor::{Decoder, MonitorFrame};

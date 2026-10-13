@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! What the live tests share, across ukza and the stations built on
+//! What the live tests share, across packetd and the stations built on
 //! it: a child process that dies with the test and keeps what it
 //! said, ports nothing else holds, a log directory that survives a
 //! failure when asked, a telnet client that shows the whole
-//! conversation, a serial line to a TCP port, and the ukza processes
+//! conversation, a serial line to a TCP port, and the packetd processes
 //! a station test stands up.
 //!
 //! A test spawns processes and asks them questions; what this crate

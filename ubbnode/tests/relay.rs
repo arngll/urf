@@ -15,7 +15,7 @@ use urf::types::message;
 mod support;
 use support::*;
 
-fn noded_with_relay(dir: &std::path::Path, daemon: &Daemon) -> std::path::PathBuf {
+fn ubbnode_with_relay(dir: &std::path::Path, daemon: &Daemon) -> std::path::PathBuf {
     write_config(
         dir,
         &format!(
@@ -48,8 +48,8 @@ services {{
 fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
     let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());
-    let config = noded_with_relay(dir.path(), &daemon);
-    let child = spawn_noded(&config);
+    let config = ubbnode_with_relay(dir.path(), &daemon);
+    let child = spawn_ubbnode(&config);
     let telnet_port = daemon.child.bound("telnet", Duration::from_secs(10)).port();
     let relay_port = child.bound("Relay", Duration::from_secs(10)).port();
     against(vec![daemon.child, child], || {
@@ -113,8 +113,8 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
 fn a_user_runs_the_node_and_bbs_commands_over_telnet() {
     let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());
-    let config = noded_with_relay(dir.path(), &daemon);
-    let child = spawn_noded(&config);
+    let config = ubbnode_with_relay(dir.path(), &daemon);
+    let child = spawn_ubbnode(&config);
     let telnet_port = daemon.child.bound("telnet", Duration::from_secs(10)).port();
     let _relay_port = child.bound("Relay", Duration::from_secs(10)).port();
     against(vec![daemon.child, child], || {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! AX.25 between two ukza over the ether, with no radio and no
+//! AX.25 between two packetd over the ether, with no radio and no
 //! environment variable: A listens, and `call` from B connects, sends
 //! a line, and gets A's greeting.  A listens on its own callsign in
 //! one test and on a service SSID of it in the other, which is how a
@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 mod support;
-use support::{LogDir, Station, Ukza, bins, listening, log_dir, serve_circuit, station, tail};
+use support::{LogDir, Packetd, Station, bins, listening, log_dir, serve_circuit, station, tail};
 
 /// The ether and the two stations on it, N7LEM and VK2DOT, each with
 /// a session service to listen and call on.  The guards stay until
@@ -19,8 +19,8 @@ use support::{LogDir, Station, Ukza, bins, listening, log_dir, serve_circuit, st
 struct Ether {
     dir: LogDir,
     _ether: support::Ether,
-    _a: Ukza,
-    _b: Ukza,
+    _a: Packetd,
+    _b: Packetd,
     a_sessions: String,
     b_sessions: String,
 }
@@ -32,8 +32,8 @@ fn ether() -> Ether {
     let bins = bins();
     let ether = support::Ether::start(&bins, &dir, &["2m"]);
     let on_ether = |callsign: &str| Station::new(callsign, &ether.at).port("vhf", "2m");
-    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
-    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
     Ether {
         a_sessions: a.sessions.url(),
         b_sessions: b.sessions.url(),
@@ -45,7 +45,7 @@ fn ether() -> Ether {
 }
 
 #[test]
-fn an_ax25_call_between_two_ukza_reaches_the_listener_and_answers() {
+fn an_ax25_call_between_two_packetd_reaches_the_listener_and_answers() {
     let ether = ether();
     let (dir, a_sessions, b_sessions) = (&ether.dir, &ether.a_sessions, &ether.b_sessions);
 

@@ -42,8 +42,8 @@ mod tests;
 
 const DEFAULT_BACKLOG: usize = 16;
 const CIRCUIT_QUEUE: usize = 32;
-const RADIO: &str = "usrv speaks telnet and SSH; the radio protocols are ukza's to serve";
-const OUTBOUND: &str = "usrv answers callers; outbound circuits are ukza's to open";
+const RADIO: &str = "sessiond speaks telnet and SSH; the radio protocols are packetd's to serve";
+const OUTBOUND: &str = "sessiond answers callers; outbound circuits are packetd's to open";
 
 enum Terminal {
     Telnet(packet_api::TelnetListen),
@@ -449,7 +449,7 @@ impl Packet for Service {
         &self,
         _request: Request<SendMsgRequest>,
     ) -> Result<Response<SendMsgReply>, Status> {
-        Err(Status::unimplemented("usrv sends and receives no datagrams; ukza does"))
+        Err(Status::unimplemented("sessiond sends and receives no datagrams; packetd does"))
     }
 
     type RecvMsgStream = Pin<Box<dyn Stream<Item = Result<Message, Status>> + Send>>;
@@ -458,7 +458,7 @@ impl Packet for Service {
         &self,
         _request: Request<RecvMsgRequest>,
     ) -> Result<Response<Self::RecvMsgStream>, Status> {
-        Err(Status::unimplemented("usrv sends and receives no datagrams; ukza does"))
+        Err(Status::unimplemented("sessiond sends and receives no datagrams; packetd does"))
     }
 
     async fn ports(&self, _request: Request<PortsRequest>) -> Result<Response<PortsReply>, Status> {
@@ -471,14 +471,14 @@ impl Packet for Service {
         &self,
         _request: Request<MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
-        Err(Status::unimplemented("usrv hears nothing on the air; ukza does"))
+        Err(Status::unimplemented("sessiond hears nothing on the air; packetd does"))
     }
 
     async fn routes(
         &self,
         _request: Request<RoutesRequest>,
     ) -> Result<Response<RoutesReply>, Status> {
-        Err(Status::unimplemented("usrv keeps no routes; ukza does"))
+        Err(Status::unimplemented("sessiond keeps no routes; packetd does"))
     }
 
     async fn status(

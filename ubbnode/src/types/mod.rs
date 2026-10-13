@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Shared type definitions for the usrv session server.
+//! Shared type definitions for the sessiond session server.
 
 pub mod fwd_history;
 pub(crate) mod mheard;

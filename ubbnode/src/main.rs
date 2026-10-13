@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Entry point for noded, the node/BBS/mail application.
+//! Entry point for ubbnode, the node/BBS/mail application.
 //!
 //! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
 //!
@@ -11,7 +11,7 @@
 //!
 //! The station attaches to the protocol engine when the operator
 //! names one — [`Attached`](urf::engine::Attached) speaks the
-//! session interface to ukza — and boots with
+//! session interface to packetd — and boots with
 //! [`Unattached`] when they do
 //! not, so telnet, SSH, HTTP, mail exchange, and chat are fully
 //! functional either way while radio connects are refused honestly.
@@ -124,8 +124,8 @@ fn preflight(invocation: &Invocation, sc: &station::Config) -> anyhow::Result<Pr
     });
     if answers_on_tcp && sc.daemon.is_none() {
         anyhow::bail!(
-            "'{}' configures telnet, SSH or a spawn port on TCP, which usrv serves; \
-             name usrv in a daemon section",
+            "'{}' configures telnet, SSH or a spawn port on TCP, which sessiond serves; \
+             name sessiond in a daemon section",
             invocation.config_path
         );
     }

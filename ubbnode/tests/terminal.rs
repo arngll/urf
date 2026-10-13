@@ -19,7 +19,7 @@ fn station() -> (Station, ChildGuard, ChildGuard) {
     let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());
     add_sysop(&dir.path().join("data"), "N7LEM", "s3cret");
-    let noded = write_config(
+    let ubbnode = write_config(
         dir.path(),
         &format!(
             r#"
@@ -43,11 +43,11 @@ services {{
             dir.path().join("ssh_host_key").display()
         ),
     );
-    let noded = spawn_noded(&noded);
+    let ubbnode = spawn_ubbnode(&ubbnode);
     let asked = |service| daemon.child.bound(service, Duration::from_secs(10)).port();
     let station =
         Station { _dir: dir, telnet: asked("telnet"), ssh: asked("ssh"), echo: asked("ECHO") };
-    (station, daemon.child, noded)
+    (station, daemon.child, ubbnode)
 }
 
 struct Trusting;
@@ -93,9 +93,9 @@ async fn ssh_prompt(port: u16) -> Result<String, String> {
 }
 
 #[test]
-fn telnet_and_ssh_reach_noded_through_usrv() {
-    let (station, usrv, noded) = station();
-    against(vec![usrv, noded], || {
+fn telnet_and_ssh_reach_ubbnode_through_sessiond() {
+    let (station, sessiond, ubbnode) = station();
+    against(vec![sessiond, ubbnode], || {
         let mut user = login(station.telnet, "K1ABC")?;
         say(&mut user, "v");
         expect(&mut user, "unode", Duration::from_secs(5))?;

@@ -1197,7 +1197,7 @@ mod tests {
                 "AB8PB",
                 "1_AB8PA",
                 "Old news",
-                b"R:230816/2213Z 1@AB8PA.MI.USA.NA noded0.1.0\r\n\r\nHello\n",
+                b"R:230816/2213Z 1@AB8PA.MI.USA.NA ubbnode0.1.0\r\n\r\nHello\n",
             ))
             .await
             .unwrap();
@@ -1217,7 +1217,7 @@ mod tests {
     async fn a_reply_goes_to_the_bbs_the_r_lines_say_the_sender_is_at() {
         let (forward, messages, wp, cancel) = forwarding_to_ab8pa();
         let body = format!(
-            "R:231114/2200Z 1@AB8PA.MI.USA.NA noded{}\r\n\r\nHello\n",
+            "R:231114/2200Z 1@AB8PA.MI.USA.NA ubbnode{}\r\n\r\nHello\n",
             env!("CARGO_PKG_VERSION")
         );
         forward

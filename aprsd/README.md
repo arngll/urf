@@ -1,26 +1,26 @@
-# uaprsd
+# aprsd
 
-APRS for a station that runs [ukza](../ukza): uaprsd hears the UI
+APRS for a station that runs [packetd](../packetd): aprsd hears the UI
 frames the engine reports over its session interface, keeps the
 station database, gates to and from APRS-IS, beacons, and
 sends and acknowledges messages.  It serves what it has heard to
-[noded](../usrv) over a small gRPC service of its own, `proto/aprs`,
+[ubbnode](../ubbnode) over a small gRPC service of its own, `proto/aprs`,
 for the node's APRS pages and commands; `ubbnode::aprs::Client` is
-noded's side of it.
+ubbnode's side of it.
 
-It speaks the `usession` protocol directly; it needs nothing of usrv.
+It speaks the `usession` protocol directly; it needs nothing of sessiond.
 The engine (`src/engine.rs` and the modules around it) is sans-IO and
-is the one that lived in usrv.
+is the one that lived in sessiond.
 
 ## Running
 
 ```sh
-uaprsd uaprsd.kdl
+aprsd aprsd.kdl
 ```
 
 ```kdl
 daemon {
-    address unix "/run/ukza/sessions.sock"
+    address unix "/run/packetd/sessions.sock"
 }
 serve {
     address tcp "127.0.0.1" 60053
@@ -59,13 +59,13 @@ aprs {
 }
 ```
 
-`daemon.address` is ukza's `sessions.address`.  aprsd waits for the
+`daemon.address` is packetd's `sessions.address`.  aprsd waits for the
 engine when it starts, asking for its ports until it answers.  When the
 engine ends the stream of frames aprsd hears, or goes away, aprsd
 subscribes again, as it does after a restart of the engine; it retries
 after 100 ms, doubling the wait to at most 30 s, and starts over from
 100 ms once the engine answers.  `serve.address` is
-where noded reaches this daemon.  Under `aprs`: `id` is the station
+where ubbnode reaches this daemon.  Under `aprs`: `id` is the station
 APRS transmits as; `dest` the tocall (default `APBPQR`); `ports` the
 engine ports it hears and sends on, every port when none are named;
 `rx_only #true` sends nothing; `max_stations` (default 5000) bounds
@@ -107,7 +107,7 @@ The tools emit JSON and exit 0 when clean, 2 when blocked.
 tools/check.sh          # compile
 tools/test.sh           # build and test
 tools/verify-build.sh   # format, clippy, doc, test: run before every commit
-tools/interop.sh        # build ukza and run the live test against it
+tools/interop.sh        # build packetd and run the live test against it
 ```
 
 ## License

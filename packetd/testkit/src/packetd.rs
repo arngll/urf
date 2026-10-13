@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! The ukza processes a station test stands up: an ether, one or
-//! more ukza, and `call`.
+//! The packetd processes a station test stands up: an ether, one or
+//! more packetd, and `call`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,24 +9,23 @@ use std::time::Duration;
 
 use crate::process::{ChildGuard, spawn, write_file};
 
-/// Where the built ukza binaries are.
+/// Where the built packetd binaries are.
 pub struct Bins {
     dir: PathBuf,
 }
 
 impl Bins {
-    /// The directory `UKZA_BIN` names, which must hold `packetd`, `ether`
+    /// The directory `PACKETD_BIN` names, which must hold `packetd`, `ether`
     /// and `call`.
     ///
     /// The tests that need them are `#[ignore]`d, so reaching here
     /// means somebody asked for them to run: an unset or unbuilt
-    /// `UKZA_BIN` is a failure to report rather than a reason to do
+    /// `PACKETD_BIN` is a failure to report rather than a reason to do
     /// nothing quietly.
     pub fn from_env() -> Self {
-        let dir =
-            PathBuf::from(std::env::var_os("UKZA_BIN").unwrap_or_else(|| {
-                panic!("UKZA_BIN is not set; run these through tools/interop.sh")
-            }));
+        let dir = PathBuf::from(std::env::var_os("PACKETD_BIN").unwrap_or_else(|| {
+            panic!("PACKETD_BIN is not set; run these through tools/interop.sh")
+        }));
         Self::at(dir)
     }
 
@@ -77,8 +76,8 @@ impl Bins {
     }
 }
 
-/// Where a gRPC service is: a ukza's session interface, or the modem
-/// a ukza is told to reach.
+/// Where a gRPC service is: a packetd's session interface, or the modem
+/// a packetd is told to reach.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Address {
     /// At a TCP address.
@@ -121,7 +120,7 @@ const TO_BIND: Duration = Duration::from_secs(20);
 pub struct Ether {
     /// The process.
     pub child: ChildGuard,
-    /// Where a ukza reaches it.
+    /// Where a packetd reaches it.
     pub at: Address,
 }
 
@@ -173,7 +172,7 @@ impl Ether {
     }
 }
 
-/// A ukza station's configuration: its callsign, where it serves
+/// A packetd station's configuration: its callsign, where it serves
 /// sessions, its modem, its ports and whatever blocks it runs
 /// besides AX.25.
 pub struct Station {
@@ -252,15 +251,15 @@ impl Station {
     }
 }
 
-/// A running ukza and where it serves sessions.
-pub struct Ukza {
+/// A running packetd and where it serves sessions.
+pub struct Packetd {
     /// The process.
     pub child: ChildGuard,
     /// Where it serves sessions.
     pub sessions: Address,
 }
 
-impl Ukza {
+impl Packetd {
     /// Start `station`, its config and log under `dir` as `name.kdl`
     /// and `name.log`; ready when its session interface answers.
     pub fn start(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
@@ -273,7 +272,7 @@ impl Ukza {
         )
     }
 
-    /// Start a ukza from `kdl` written as `name.kdl` under `dir`,
+    /// Start a packetd from `kdl` written as `name.kdl` under `dir`,
     /// logging beside it; ready when the session interface the file
     /// names answers.
     pub fn start_kdl(bins: &Bins, dir: &Path, name: &str, kdl: &str) -> Self {
@@ -289,7 +288,7 @@ impl Ukza {
         );
         let sessions = match socket {
             Some(path) => {
-                crate::wait::wait_for_socket(&format!("ukza {name}"), path, TO_BIND);
+                crate::wait::wait_for_socket(&format!("packetd {name}"), path, TO_BIND);
                 Address::Unix(path.to_path_buf())
             }
             None => Address::Tcp(child.bound("sessions", TO_BIND)),

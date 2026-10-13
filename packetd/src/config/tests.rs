@@ -476,12 +476,12 @@ fn an_address_names_its_kind() {
         ModemAddress::Tcp("http://127.0.0.1:50051".parse().unwrap())
     );
     let cfg = addressed(
-        "address unix \"/run/ukza/sessions.sock\"",
+        "address unix \"/run/packetd/sessions.sock\"",
         "address unix \"/run/timberwolf/modem.sock\"",
     );
     assert_eq!(
         cfg.sessions,
-        urf::listen::Listen::Unix("/run/ukza/sessions.sock".into())
+        urf::listen::Listen::Unix("/run/packetd/sessions.sock".into())
     );
     assert_eq!(
         cfg.modems["tw"].address,
@@ -518,7 +518,7 @@ fn an_address_names_its_kind() {
     );
     assert_eq!(
         address_error(
-            "address tcp \"127.0.0.1\" 50052\n    address unix \"/run/ukza/sessions.sock\"",
+            "address tcp \"127.0.0.1\" 50052\n    address unix \"/run/packetd/sessions.sock\"",
             MODEM_URL
         ),
         "invalid value \"unix\" for 'address' in node 'sessions': the session interface is served in one place"
@@ -1505,7 +1505,7 @@ fn a_ports_arngll_security_names_its_keys_counter_and_mic() {
     arngll {
         security {
             mic 12
-            counter-file "/var/lib/ukza/axip.counter"
+            counter-file "/var/lib/packetd/axip.counter"
             key peer="N7LEM" "000102030405060708090a0b0c0d0e0f"
             key index=1 "ffeeddccbbaa99887766554433221100"
             send-index 1
@@ -1518,7 +1518,7 @@ fn a_ports_arngll_security_names_its_keys_counter_and_mic() {
         cfg.ports["axip"].arngll.security,
         Some(ArngllSecurity {
             mic: protocol::arngll::MicLen::Octets12,
-            counter_file: "/var/lib/ukza/axip.counter".into(),
+            counter_file: "/var/lib/packetd/axip.counter".into(),
             pair_keys: [(
                 HamAddr::try_from_callsign("N7LEM").unwrap(),
                 key([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),

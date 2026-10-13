@@ -3,7 +3,7 @@
 //! What two stations settle on before they speak, read off the wire:
 //! the XID exchange, the SABM(E) that asks for what it settled, and the
 //! modulus the link then runs at.  The state machine's own tests put
-//! the negotiation to a hand-built peer; these put it to another ukza
+//! the negotiation to a hand-built peer; these put it to another packetd
 //! over a port, and read the frames through the monitor, which is where
 //! the law lives.
 //!
@@ -15,11 +15,11 @@ use protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
 mod support;
 use support::{
-    Address, Ether, Station, Ukza, bins, listening, log_dir, parsed, serve_circuit, station, tail,
-    unnumbered, watch,
+    Address, Ether, Packetd, Station, bins, listening, log_dir, parsed, serve_circuit, station,
+    tail, unnumbered, watch,
 };
 
-/// A ukza station on the ether's 2m channel that does AX.25 alone,
+/// A packetd station on the ether's 2m channel that does AX.25 alone,
 /// with whatever else the test has to say about it.
 fn station_with(callsign: &str, modem: &Address, extra: &str) -> Station {
     Station::new(callsign, modem).port("vhf", "2m").block(extra)
@@ -53,7 +53,7 @@ fn xids(seen: &[packet_api::MonitoredFrame]) -> std::vec::Vec<bytes::Bytes> {
         .collect()
 }
 
-/// A ukza each end of the ether, A listening and B calling, with the
+/// A packetd each end of the ether, A listening and B calling, with the
 /// frames B saw and what the call printed.
 fn call_between(
     a_extra: &str,
@@ -62,8 +62,8 @@ fn call_between(
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let a = Ukza::start(&bins, &dir, "a", &station_with("N7LEM", &ether.at, a_extra));
-    let b = Ukza::start(
+    let a = Packetd::start(&bins, &dir, "a", &station_with("N7LEM", &ether.at, a_extra));
+    let b = Packetd::start(
         &bins,
         &dir,
         "b",
@@ -137,7 +137,7 @@ fn call_between(
 }
 
 #[test]
-fn two_ukza_negotiate_first_and_come_up_at_mod_128() {
+fn two_packetd_negotiate_first_and_come_up_at_mod_128() {
     let (seen, stdout, _stderr) = call_between("", "");
 
     // Section 6.3.2 of the 2017 revision: the negotiation happens

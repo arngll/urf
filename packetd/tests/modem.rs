@@ -25,11 +25,11 @@ use tonic_health::pb::health_client::HealthClient;
 
 mod support;
 use support::{
-    Address, Ether, Station, Ukza, bins, dial, listening, log_dir, station, tail, tried_async,
+    Address, Ether, Packetd, Station, bins, dial, listening, log_dir, station, tail, tried_async,
 };
 use testkit::packetd::Bins;
 
-/// A ukza station on the ether's 2m channel with short link timers.
+/// A packetd station on the ether's 2m channel with short link timers.
 fn station_on(callsign: &str, modem: &Address) -> Station {
     Station::new(callsign, modem).port_with("vhf", "2m", "t1 1000\nt2 300")
 }
@@ -74,7 +74,7 @@ fn health_says_serving_only_while_the_modem_is_there() {
     let bins = bins();
     let first = Ether::start_with(&bins, &dir, "ether-1.log", &["2m"], &[]);
     let modem = first.at.clone();
-    let a = Ukza::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
+    let a = Packetd::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
     let a_sessions = a.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -113,8 +113,8 @@ fn a_link_comes_down_when_its_modem_comes_back() {
     let bins = bins();
     let first = Ether::start_with(&bins, &dir, "ether-1.log", &["2m"], &[]);
     let modem = first.at.clone();
-    let a = Ukza::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
-    let b = Ukza::start(&bins, &dir, "b", &station_on("VK2DOT", &modem));
+    let a = Packetd::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
+    let b = Packetd::start(&bins, &dir, "b", &station_on("VK2DOT", &modem));
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
 

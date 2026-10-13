@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version.workspace = true
 license = "ISC"
-description = "An APRS daemon: IGate, beacons and messaging on ukza's session interface, serving its station database to noded"
+description = "An APRS daemon: IGate, beacons and messaging on packetd's session interface, serving its station database to ubbnode"
 
 [dependencies]
 anyhow = "1"

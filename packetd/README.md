@@ -1,6 +1,6 @@
-# ukza
+# packetd
 
-A packet radio protocol engine.  ukza speaks AX.25 (v2.0 and v2.2),
+A packet radio protocol engine.  packetd speaks AX.25 (v2.0 and v2.2),
 NET/ROM with INP3, ROSE and ARNGLL over one or more radio ports,
 digipeats and bridges between them, and serves circuits and datagrams
 to applications over a gRPC session interface.  It does no modulation
@@ -17,12 +17,12 @@ kernel AX.25 stack, Direwolf and others, and records what remains.
 | Crate | What it is |
 |-------|------------|
 | `protocol/` | The protocols as pure state machines: frames, windows, timers, digipeating.  No I/O.  Property-tested and modeled in TLA+ (`docs/formal/`). |
-| `ukza` (`src/`) | The daemon: ports, links, the switch, the router, the session interface.  One OS thread per port and per link; one tokio runtime for the modem client and the gRPC server. |
-| `testkit/` | Stands a ukza, a modem and a caller up for live tests, here and in usrv. |
+| `packetd` (`src/`) | The daemon: ports, links, the switch, the router, the session interface.  One OS thread per port and per link; one tokio runtime for the modem client and the gRPC server. |
+| `testkit/` | Stands a packetd, a modem and a caller up for live tests, here and in sessiond. |
 
 Binaries:
 
-* `ukza <config.kdl>`: the node.
+* `packetd <config.kdl>`: the node.
 * `ether`: a modem with no radio in it, for tests: channels with
   loss and delay decided by a seed.
 * `axudp`: a frame transport over UDP or TCP, shaped like a modem,
@@ -104,7 +104,7 @@ before changing what they govern.
   FlexNet, INP3, XNet and ROSE papers.
 
 The session interface is the `usession` protocol, defined in its own
-repository beside this one; [usrv](../usrv) is the session daemon that
+repository beside this one; [sessiond](../sessiond) is the session daemon that
 speaks it to applications.
 
 ## License

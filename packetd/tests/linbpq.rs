@@ -2,18 +2,18 @@
 
 //! Interop against LinBPQ, the switch these protocols came from.
 //!
-//! ukza's `axudp` and LinBPQ's BPQAXIP port already agree on a wire
+//! packetd's `axudp` and LinBPQ's BPQAXIP port already agree on a wire
 //! form: the frame's bytes and a CRC-16/X.25 trailer, in a UDP
 //! datagram.  So the two speak AX.25 to each other over loopback, and
 //! what these tests put under test is the protocol rather than the
-//! medium.  A call goes each way: ukza calls LinBPQ's node and reads
-//! its answer, and LinBPQ calls a listener on ukza and reads its
+//! medium.  A call goes each way: packetd calls LinBPQ's node and reads
+//! its answer, and LinBPQ calls a listener on packetd and reads its
 //! greeting.  LinBPQ is driven from its own telnet node, which is how
 //! an operator would drive it.
 //!
 //! LinBPQ is not in this repository and is not built here.  LINBPQ_BIN
 //! names the directory holding a built `linbpq`; without it these
-//! tests do nothing, the way usrv's live tests treat UKZA_BIN.
+//! tests do nothing, the way sessiond's live tests treat PACKETD_BIN.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
@@ -22,12 +22,12 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    Address, Ether, Node, Station, Ukza, bins, bpq_config, free_ports, greet_and_wait, linbpq_bin,
-    listening, log_dir, log_says, netrom_listen, plain, say_and_hang_up, serve_netrom, spawn,
-    station, tail, unnumbered, until, until_async, wait_for_port, watch, write_file,
+    Address, Ether, Node, Packetd, Station, bins, bpq_config, free_ports, greet_and_wait,
+    linbpq_bin, listening, log_dir, log_says, netrom_listen, plain, say_and_hang_up, serve_netrom,
+    spawn, station, tail, unnumbered, until, until_async, wait_for_port, watch, write_file,
 };
 
-fn ukza_station(modem: u16, callsign: &str, netrom: Option<&str>) -> Station {
+fn packetd_station(modem: u16, callsign: &str, netrom: Option<&str>) -> Station {
     let station = Station::new(
         callsign,
         &Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem))),
@@ -41,8 +41,8 @@ fn ukza_station(modem: u16, callsign: &str, netrom: Option<&str>) -> Station {
     }
 }
 
-/// Both stations, wired to each other by UDP: LinBPQ, ukza, and the
-/// `axudp` that is ukza's radio.
+/// Both stations, wired to each other by UDP: LinBPQ, packetd, and the
+/// `axudp` that is packetd's radio.
 struct Pair {
     dir: support::LogDir,
     sessions: String,
@@ -51,8 +51,8 @@ struct Pair {
     _children: Vec<support::ChildGuard>,
 }
 
-fn pair(bin: &Path, ukza_call: &str, nodecall: &str, netrom: Option<&str>) -> Pair {
-    pair_over(bin, ukza_call, nodecall, netrom, None)
+fn pair(bin: &Path, packetd_call: &str, nodecall: &str, netrom: Option<&str>) -> Pair {
+    pair_over(bin, packetd_call, nodecall, netrom, None)
 }
 
 /// The same, over a channel that loses the given share of what crosses
@@ -62,33 +62,33 @@ fn pair(bin: &Path, ukza_call: &str, nodecall: &str, netrom: Option<&str>) -> Pa
 /// so `ether --udp` relays between it and the modem, losing and
 /// delaying as one of its own channels does.  Both stations' AXIP
 /// addresses point at the relay, and each hears the other through it.
-fn lossy_pair(bin: &Path, ukza_call: &str, nodecall: &str, loss: f64) -> Pair {
-    pair_over(bin, ukza_call, nodecall, None, Some(loss))
+fn lossy_pair(bin: &Path, packetd_call: &str, nodecall: &str, loss: f64) -> Pair {
+    pair_over(bin, packetd_call, nodecall, None, Some(loss))
 }
 
 fn pair_over(
     bin: &Path,
-    ukza_call: &str,
+    packetd_call: &str,
     nodecall: &str,
     netrom: Option<&str>,
     loss: Option<f64>,
 ) -> Pair {
     let dir = log_dir();
     let bins = bins();
-    let [bpq_udp, ukza_udp, telnet, modem, ether_udp] = free_ports::<5>();
+    let [bpq_udp, packetd_udp, telnet, modem, ether_udp] = free_ports::<5>();
     let mut children = Vec::new();
 
     // What each station sends to: the relay where there is one, and
     // each other where there is not.
-    let (ukza_sends_to, bpq_sends_to) = match loss {
+    let (packetd_sends_to, bpq_sends_to) = match loss {
         Some(_) => (ether_udp, ether_udp),
-        None => (bpq_udp, ukza_udp),
+        None => (bpq_udp, packetd_udp),
     };
 
     let cfg = bpq_config(
         nodecall,
         "BPQNOD",
-        &[(ukza_call, bpq_sends_to)],
+        &[(packetd_call, bpq_sends_to)],
         bpq_udp,
         telnet,
         false,
@@ -114,7 +114,7 @@ fn pair_over(
                 "--delay",
                 "20",
                 "--udp",
-                &format!("2m=127.0.0.1:{ether_udp},127.0.0.1:{ukza_udp},127.0.0.1:{bpq_udp}"),
+                &format!("2m=127.0.0.1:{ether_udp},127.0.0.1:{packetd_udp},127.0.0.1:{bpq_udp}"),
             ],
         );
         children.push(ether.child);
@@ -126,17 +126,22 @@ fn pair_over(
             "--listen",
             &format!("127.0.0.1:{modem}"),
             "--bind",
-            &format!("127.0.0.1:{ukza_udp}"),
+            &format!("127.0.0.1:{packetd_udp}"),
             "--peer",
-            &format!("2m=127.0.0.1:{ukza_sends_to}"),
+            &format!("2m=127.0.0.1:{packetd_sends_to}"),
         ],
         &dir.join("axudp.log"),
     ));
     wait_for_port("axudp", modem, Duration::from_secs(10));
 
-    let ukza = Ukza::start(&bins, &dir, "ukza", &ukza_station(modem, ukza_call, netrom));
-    let sessions = ukza.sessions.url();
-    children.push(ukza.child);
+    let packetd = Packetd::start(
+        &bins,
+        &dir,
+        "packetd",
+        &packetd_station(modem, packetd_call, netrom),
+    );
+    let sessions = packetd.sessions.url();
+    children.push(packetd.child);
 
     Pair {
         dir,
@@ -148,11 +153,11 @@ fn pair_over(
 
 #[test]
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
-fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
+fn a_call_from_packetd_reaches_linbpqs_node_and_its_answer_comes_back() {
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
-    // ukza calls LinBPQ's node and asks it something only LinBPQ can
+    // packetd calls LinBPQ's node and asks it something only LinBPQ can
     // answer: the ports it was configured with.
     let (_, stdout, stderr) = bins().place_call(&[
         "G8BPQ-1",
@@ -171,15 +176,15 @@ fn a_call_from_ukza_reaches_linbpqs_node_and_its_answer_comes_back() {
     ]);
     assert!(
         stderr.contains("connected to G8BPQ-1") && stderr.contains("over PROTOCOL_AX25"),
-        "no AX.25 link to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
+        "no AX.25 link to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
     assert!(
         stdout.contains("AXIP") && stdout.contains("Telnet"),
-        "LinBPQ's node did not answer the command:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
+        "LinBPQ's node did not answer the command:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 }
 
@@ -228,10 +233,10 @@ fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
         "the first call did not reach LinBPQ's node: {first}
 linbpq:
 {}
-ukza:
+packetd:
 {}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -242,10 +247,10 @@ ukza:
         "the second call did not reach LinBPQ's node: {second}
 linbpq:
 {}
-ukza:
+packetd:
 {}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 
     let mut seen = std::vec::Vec::new();
@@ -303,9 +308,9 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
     ]);
     assert!(
         stdout.contains("Ports"),
-        "LinBPQ did not answer PORTS:\nstdout: {stdout}\nlinbpq:\n{}\nukza:\n{}",
+        "LinBPQ did not answer PORTS:\nstdout: {stdout}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 
     let mut seen = std::vec::Vec::new();
@@ -327,8 +332,8 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
             (protocol::ax25::UnnumberedKind::Sabm, true),
             (protocol::ax25::UnnumberedKind::Ua, false),
         ],
-        "XID, FRMR, XID, XID, SABM, UA is what LinBPQ gives: {u:?}\nukza:\n{}",
-        tail(&pair.dir.join("ukza.log"))
+        "XID, FRMR, XID, XID, SABM, UA is what LinBPQ gives: {u:?}\npacketd:\n{}",
+        tail(&pair.dir.join("packetd.log"))
     );
     assert!(
         !u.iter()
@@ -341,7 +346,7 @@ fn linbpq_frmrs_our_xid_and_takes_the_one_in_its_own_order() {
 /// it and delays the rest.
 ///
 /// Everything else here runs over a channel that never loses anything,
-/// so AX.25's retransmission has only ever been put to another ukza
+/// so AX.25's retransmission has only ever been put to another packetd
 /// (`tests/lossy.rs`).  Two independent implementations recovering from
 /// loss at the same time is where interop usually breaks: T1 on each
 /// side is measuring a round trip that now includes a retransmission,
@@ -376,24 +381,24 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
     ]);
     assert!(
         stderr.contains("connected to G8BPQ-1"),
-        "the link never came up over the lossy channel:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\nukza:\n{}",
+        "the link never came up over the lossy channel:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("ether.log")),
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
     assert!(
         stderr.contains("CLOSE_REASON_NORMAL"),
-        "LinBPQ never acted on the frame and hung up:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\nukza:\n{}",
+        "LinBPQ never acted on the frame and hung up:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("ether.log")),
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 }
 
 /// Enough data in one direction to fill the window over and over.
 ///
 /// Everything else here sends a line or two, which one I-frame holds,
-/// so neither end's window has ever been put to the other: ukza may
+/// so neither end's window has ever been put to the other: packetd may
 /// have four frames outstanding and must stop until LinBPQ acknowledges
 /// them, and LinBPQ's receiver must keep up or say RNR and be waited
 /// for.  Two hundred numbered lines is fifty-odd frames at this paclen,
@@ -431,9 +436,9 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
     for n in [0, 1, LINES / 2, LINES - 2, LINES - 1] {
         assert!(
             seen.contains(&format!("line {n:04}")),
-            "line {n} never arrived out of {LINES}:\nlinbpq:\n{}\nukza:\n{}",
+            "line {n} never arrived out of {LINES}:\nlinbpq:\n{}\npacketd:\n{}",
             tail(&pair.dir.join("linbpq.log")),
-            tail(&pair.dir.join("ukza.log"))
+            tail(&pair.dir.join("packetd.log"))
         );
     }
     // In order, and each exactly once.
@@ -463,7 +468,7 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
     // for LinBPQ to acknowledge, over and over, so the acknowledgments
     // are as much of the evidence as the I-frames are.
     //
-    // The window is ukza's configured seven rather than the four
+    // The window is packetd's configured seven rather than the four
     // LinBPQ's MAXFRAME names, because nothing negotiated it down --
     // MAXFRAME is what LinBPQ sends, and its XID would have said what
     // it receives.  It acknowledges seven outstanding frames without
@@ -504,8 +509,8 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
 /// Two links to LinBPQ at once, one each way.
 ///
 /// A port holds as many links as there are stations on it, and the
-/// two directions share nothing but the channel: ukza's call to
-/// LinBPQ's node and LinBPQ's call to ukza's listener are separate
+/// two directions share nothing but the channel: packetd's call to
+/// LinBPQ's node and LinBPQ's call to packetd's listener are separate
 /// links with separate windows, sequence numbers and timers, and
 /// neither end may confuse them.  Both are up at the same time here,
 /// and each must answer for itself.
@@ -515,7 +520,7 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
-    // ukza's side of the inbound link: a listener that greets and
+    // packetd's side of the inbound link: a listener that greets and
     // holds, so it is still up while the outbound link runs.  Hanging
     // up here would end LinBPQ's session and, with DisconnectOnClose,
     // the operator's socket with it.
@@ -527,21 +532,21 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
             ports: vec![],
         }),
     ));
-    let held = runtime.spawn(greet_and_wait(listener, "ukza answering LinBPQ"));
+    let held = runtime.spawn(greet_and_wait(listener, "packetd answering LinBPQ"));
 
     // LinBPQ calls in.  Its operator stays on the session.
     let mut node = Node::login(pair.telnet);
     node.say("C 1 N7LEM");
-    node.try_expect("ukza answering LinBPQ", Duration::from_secs(20))
+    node.try_expect("packetd answering LinBPQ", Duration::from_secs(20))
         .unwrap_or_else(|why| {
             panic!(
-                "the inbound link never reached the listener: {why}\nlinbpq:\n{}\nukza:\n{}",
+                "the inbound link never reached the listener: {why}\nlinbpq:\n{}\npacketd:\n{}",
                 tail(&pair.dir.join("linbpq.log")),
-                tail(&pair.dir.join("ukza.log"))
+                tail(&pair.dir.join("packetd.log"))
             )
         });
 
-    // With that one up, ukza calls out on the same port.
+    // With that one up, packetd calls out on the same port.
     let (_, stdout, stderr) = bins().place_call(&[
         "G8BPQ-1",
         "--from",
@@ -559,15 +564,15 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     ]);
     assert!(
         stderr.contains("connected to G8BPQ-1"),
-        "the outbound link did not come up beside the inbound one:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
+        "the outbound link did not come up beside the inbound one:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
     assert!(
         stdout.contains("AXIP"),
-        "the outbound link's answer did not come back:\nstdout: {stdout}\nlinbpq:\n{}\nukza:\n{}",
+        "the outbound link's answer did not come back:\nstdout: {stdout}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 
     // The inbound link was up throughout -- the outbound call ran
@@ -582,15 +587,15 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     });
     assert!(
         closed,
-        "the inbound session outlived the outbound call and then closed:\nlinbpq:\n{}\nukza:\n{}",
+        "the inbound session outlived the outbound call and then closed:\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 }
 
-/// LinBPQ hangs up first, and ukza's session hears it as a close.
+/// LinBPQ hangs up first, and packetd's session hears it as a close.
 ///
-/// Every other test here has ukza end the link, so `Connected::on_disc`
+/// Every other test here has packetd end the link, so `Connected::on_disc`
 /// has never been answered to a real peer's DISC.  LinBPQ is configured
 /// with `DisconnectOnClose`, so dropping the operator's telnet socket is
 /// what makes it send one.  The listener must see the session end
@@ -610,16 +615,16 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
         }),
     ));
     // A listener that greets and then waits to be hung up on.
-    let held = runtime.spawn(greet_and_wait(listener, "ukza waiting to be hung up on"));
+    let held = runtime.spawn(greet_and_wait(listener, "packetd waiting to be hung up on"));
 
     let mut node = Node::login(pair.telnet);
     node.say("C 1 N7LEM");
-    node.try_expect("ukza waiting to be hung up on", Duration::from_secs(20))
+    node.try_expect("packetd waiting to be hung up on", Duration::from_secs(20))
         .unwrap_or_else(|why| {
             panic!(
-                "the link never reached the listener: {why}\nlinbpq:\n{}\nukza:\n{}",
+                "the link never reached the listener: {why}\nlinbpq:\n{}\npacketd:\n{}",
                 tail(&pair.dir.join("linbpq.log")),
-                tail(&pair.dir.join("ukza.log"))
+                tail(&pair.dir.join("packetd.log"))
             )
         });
 
@@ -634,19 +639,19 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
     });
     assert!(
         ended,
-        "the session should have ended by the peer's disconnect, not by a timeout:\nlinbpq:\n{}\nukza:\n{}",
+        "the session should have ended by the peer's disconnect, not by a timeout:\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 }
 
 #[test]
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
-fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
+fn a_call_from_linbpq_reaches_a_listener_on_packetd() {
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-2", None);
 
-    // ukza listens for its own callsign and greets whoever calls,
+    // packetd listens for its own callsign and greets whoever calls,
     // without waiting to be spoken to first: a caller expects the
     // banner on connect, and LinBPQ's operator is one (ukza-7fy.14).
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -657,17 +662,17 @@ fn a_call_from_linbpq_reaches_a_listener_on_ukza() {
             ports: vec![],
         }),
     ));
-    let server = runtime.spawn(say_and_hang_up(listener, "ukza answering LinBPQ"));
+    let server = runtime.spawn(say_and_hang_up(listener, "packetd answering LinBPQ"));
 
     // LinBPQ's operator calls it from the node prompt.
     let mut node = Node::login(pair.telnet);
     node.say("C 1 N7LEM");
-    let heard = node.expect("ukza answering LinBPQ", Duration::from_secs(30));
+    let heard = node.expect("packetd answering LinBPQ", Duration::from_secs(30));
     assert!(
         heard.contains("Connected to N7LEM"),
-        "LinBPQ did not report the link:\n{heard}\nlinbpq:\n{}\nukza:\n{}",
+        "LinBPQ did not report the link:\n{heard}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 
     runtime.block_on(async {
@@ -689,15 +694,15 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     let _named = runtime.block_on(listening(&pair.sessions, netrom_listen("N7LEM", "NODEA")));
 
     // Each broadcasts NODES on the link between them, and each must
-    // read the other's: ukza every second, LinBPQ every minute.
+    // read the other's: packetd every second, LinBPQ every minute.
     let mut node = Node::login(pair.telnet);
     let heard = until(
         Duration::from_secs(180),
         |heard| {
             format!(
-                "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
+                "LinBPQ never learned packetd's node: {heard}\nlinbpq:\n{}\npacketd:\n{}",
                 tail(&pair.dir.join("linbpq.log")),
-                tail(&pair.dir.join("ukza.log"))
+                tail(&pair.dir.join("packetd.log"))
             )
         },
         || {
@@ -710,7 +715,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
         "LinBPQ learned the station but not its alias: {heard}"
     );
 
-    // ukza is given the route to LinBPQ rather than waiting on its
+    // packetd is given the route to LinBPQ rather than waiting on its
     // NODES broadcasts, which come once a minute at the shortest BPQ
     // allows; that it reads them is worth its own test.  What matters
     // here is that a circuit crosses.
@@ -720,9 +725,9 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
             Duration::from_secs(180),
             |routes| {
                 format!(
-                    "ukza never learned LinBPQ's node: {routes:?}\nlinbpq:\n{}\nukza:\n{}",
+                    "packetd never learned LinBPQ's node: {routes:?}\nlinbpq:\n{}\npacketd:\n{}",
                     tail(&pair.dir.join("linbpq.log")),
-                    tail(&pair.dir.join("ukza.log"))
+                    tail(&pair.dir.join("packetd.log"))
                 )
             },
             async || {
@@ -742,7 +747,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
         .await;
     });
 
-    // A NET/ROM circuit from ukza to LinBPQ's node, which greets it
+    // A NET/ROM circuit from packetd to LinBPQ's node, which greets it
     // and answers what is asked down it.
     let (_, stdout, stderr) = bins().place_call(&[
         "G8BPQ-3",
@@ -759,25 +764,25 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     ]);
     assert!(
         stderr.contains("connected to G8BPQ-3") && stderr.contains("over PROTOCOL_NETROM"),
-        "no NET/ROM circuit to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
+        "no NET/ROM circuit to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
     assert!(
         stdout.contains("LinBPQ node here"),
-        "LinBPQ's greeting did not come down the circuit:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
+        "LinBPQ's greeting did not come down the circuit:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
     assert!(
         stdout.contains("AXIP"),
-        "LinBPQ did not answer the command down the circuit:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\nukza:\n{}",
+        "LinBPQ did not answer the command down the circuit:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 }
 
-/// Two ukza either side of LinBPQ, which repeats for them.
+/// Two packetd either side of LinBPQ, which repeats for them.
 ///
 /// AXIP resolves each destination callsign to its own UDP address, so
 /// one port reaches both stations and a frame LinBPQ repeats goes to
@@ -839,14 +844,14 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
         ));
         wait_for_port("axudp", modem, Duration::from_secs(10));
         let netrom = if name == "b" { netrom_answerer } else { None };
-        let ukza = Ukza::start(
+        let packetd = Packetd::start(
             &bins,
             &dir,
-            &format!("ukza-{name}"),
-            &ukza_station(modem, call, netrom),
+            &format!("packetd-{name}"),
+            &packetd_station(modem, call, netrom),
         );
-        sessions.push(ukza.sessions.url());
-        children.push(ukza.child);
+        sessions.push(packetd.sessions.url());
+        children.push(packetd.child);
     }
     let [caller, answerer] = <[String; 2]>::try_from(sessions).expect("two stations");
 
@@ -860,14 +865,14 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
 
 /// LinBPQ digipeats here because AXIP resolves each destination
 /// callsign to its own peer, so one port of its reaches both
-/// stations.  ukza between two of them is the other way round: two
+/// stations.  packetd between two of them is the other way round: two
 /// ports, each with the other named as where a repeat goes.
 #[test]
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
 fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
     // The same geometry as the digipeat above, with the station behind
     // the digipeater a NET/ROM node, which every LinBPQ test but this
-    // one has switched off.  It is a different path through ukza: a
+    // one has switched off.  It is a different path through packetd: a
     // link dialled to the callsign a node answers on is admitted for
     // the layer above the link rather than offered a session at once,
     // since that is how a neighbor's link arrives, and it is the
@@ -907,8 +912,8 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
         format!(
             "linbpq:\n{}\nA:\n{}\nB:\n{}",
             tail(&trio.dir.join("linbpq.log")),
-            tail(&trio.dir.join("ukza-a.log")),
-            tail(&trio.dir.join("ukza-b.log"))
+            tail(&trio.dir.join("packetd-a.log")),
+            tail(&trio.dir.join("packetd-b.log"))
         )
     };
     assert!(
@@ -931,15 +936,15 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
 
 #[test]
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
-fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
-    // The other way about from the circuit ukza places: LinBPQ's
+fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_packetd() {
+    // The other way about from the circuit packetd places: LinBPQ's
     // operator types the connect, its node is the one that asks, and
-    // what answers is a listener on ukza that never heard of LinBPQ
+    // what answers is a listener on packetd that never heard of LinBPQ
     // until the circuit arrived.
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-3", Some("G8BPQ-3"));
 
-    // ukza listens over NET/ROM for its own node and greets whoever
+    // packetd listens over NET/ROM for its own node and greets whoever
     // calls, and says so in its broadcasts.
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&pair.sessions, netrom_listen("N7LEM", "NODEA")));
@@ -951,15 +956,15 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
         "VK3XX-1",
     ));
 
-    // LinBPQ must learn ukza's node before it can be asked for it.
+    // LinBPQ must learn packetd's node before it can be asked for it.
     let mut node = Node::login(pair.telnet);
     until(
         Duration::from_secs(180),
         |heard| {
             format!(
-                "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
+                "LinBPQ never learned packetd's node: {heard}\nlinbpq:\n{}\npacketd:\n{}",
                 tail(&pair.dir.join("linbpq.log")),
-                tail(&pair.dir.join("ukza.log"))
+                tail(&pair.dir.join("packetd.log"))
             )
         },
         || {
@@ -975,16 +980,16 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_ukza() {
         .try_expect("hello from N7LEM", Duration::from_secs(30))
         .unwrap_or_else(|why| {
             panic!(
-                "the listener's greeting did not come up the circuit: {why}\nlinbpq:\n{}\nukza:\n{}",
+                "the listener's greeting did not come up the circuit: {why}\nlinbpq:\n{}\npacketd:\n{}",
                 tail(&pair.dir.join("linbpq.log")),
-                tail(&pair.dir.join("ukza.log"))
+                tail(&pair.dir.join("packetd.log"))
             )
         });
     assert!(
         answer.contains("Connected to NODEA:N7LEM"),
-        "LinBPQ did not place the circuit: {answer}\nlinbpq:\n{}\nukza:\n{}",
+        "LinBPQ did not place the circuit: {answer}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("ukza.log"))
+        tail(&pair.dir.join("packetd.log"))
     );
 
     // The operator types a line, which goes down the circuit to the
@@ -1041,8 +1046,8 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
         format!(
             "linbpq:\n{}\nA:\n{}\nB:\n{}",
             tail(&trio.dir.join("linbpq.log")),
-            tail(&trio.dir.join("ukza-a.log")),
-            tail(&trio.dir.join("ukza-b.log"))
+            tail(&trio.dir.join("packetd-a.log")),
+            tail(&trio.dir.join("packetd-b.log"))
         )
     };
     assert!(
@@ -1070,14 +1075,14 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
     // LinBPQ's operator can name a service rather than a callsign:
     // C NTTY@NODEA goes out under its own opcode 8, L4CREQX, with the
     // service number in the sequence bytes (asmstrucs.h:45,
-    // L4Code.c:466).  ukza does not speak it -- a service here is
+    // L4Code.c:466).  packetd does not speak it -- a service here is
     // addressed by the callsign it answers at -- but it does name it,
     // so the sysop sees who asked and for what rather than nothing
     // (usrv-vpx.5).
     let bin = linbpq_bin();
     let pair = pair(&bin, "N7LEM", "G8BPQ-3", Some("G8BPQ-3"));
 
-    // A listener is up at ukza's node, so a request that did reach the
+    // A listener is up at packetd's node, so a request that did reach the
     // router would be answered rather than refused for want of one.
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&pair.sessions, netrom_listen("N7LEM", "NODEA")));
@@ -1089,15 +1094,15 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
         "VK3XX-1",
     ));
 
-    // LinBPQ must learn ukza's node before it can be asked for it.
+    // LinBPQ must learn packetd's node before it can be asked for it.
     let mut node = Node::login(pair.telnet);
     until(
         Duration::from_secs(180),
         |heard| {
             format!(
-                "LinBPQ never learned ukza's node: {heard}\nlinbpq:\n{}\nukza:\n{}",
+                "LinBPQ never learned packetd's node: {heard}\nlinbpq:\n{}\npacketd:\n{}",
                 tail(&pair.dir.join("linbpq.log")),
-                tail(&pair.dir.join("ukza.log"))
+                tail(&pair.dir.join("packetd.log"))
             )
         },
         || {
@@ -1118,29 +1123,29 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
     // service.  NTTY is 87 (Cmd.c:244, after NOS's IPPORT_TTYLINK).
     assert!(
         log_says(
-            &pair.dir.join("ukza.log"),
+            &pair.dir.join("packetd.log"),
             "a node asked for a NET/ROM service by number",
             Duration::from_secs(60)
         ),
-        "ukza dropped the request without saying why:\nukza:\n{}",
-        tail(&pair.dir.join("ukza.log"))
+        "packetd dropped the request without saying why:\npacketd:\n{}",
+        tail(&pair.dir.join("packetd.log"))
     );
     if let Ok(answer) = node.try_expect("Connected to", Duration::from_secs(2)) {
         panic!(
-            "a service asked for by number must not get a session: {answer}\nlinbpq:\n{}\nukza:\n{}",
+            "a service asked for by number must not get a session: {answer}\nlinbpq:\n{}\npacketd:\n{}",
             tail(&pair.dir.join("linbpq.log")),
-            tail(&pair.dir.join("ukza.log"))
+            tail(&pair.dir.join("packetd.log"))
         );
     }
-    let log = plain(&std::fs::read_to_string(pair.dir.join("ukza.log")).unwrap());
+    let log = plain(&std::fs::read_to_string(pair.dir.join("packetd.log")).unwrap());
     assert!(
         log.contains("service=87"),
-        "the refusal did not name the service asked for:\nukza:\n{}",
-        tail(&pair.dir.join("ukza.log"))
+        "the refusal did not name the service asked for:\npacketd:\n{}",
+        tail(&pair.dir.join("packetd.log"))
     );
     assert!(
         log.contains("from=G8BPQ-3"),
-        "the refusal did not name who asked:\nukza:\n{}",
-        tail(&pair.dir.join("ukza.log"))
+        "the refusal did not name who asked:\npacketd:\n{}",
+        tail(&pair.dir.join("packetd.log"))
     );
 }

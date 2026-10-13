@@ -40,7 +40,7 @@ struct Metrics {
 pub(crate) fn init() -> Result<opentelemetry_sdk::metrics::SdkMeterProvider> {
     let provider = urf::telemetry::meter_provider().context("building OTLP metric exporter")?;
 
-    let meter = opentelemetry::global::meter("ukza");
+    let meter = opentelemetry::global::meter("packetd");
     let metrics = create_instruments(&meter);
     METRICS
         .set(metrics)
@@ -52,43 +52,43 @@ pub(crate) fn init() -> Result<opentelemetry_sdk::metrics::SdkMeterProvider> {
 fn create_instruments(meter: &Meter) -> Metrics {
     Metrics {
         frames_received: meter
-            .u64_counter("ukza.frames.received")
+            .u64_counter("packetd.frames.received")
             .with_description("Total frames received from modem")
             .build(),
         frames_transmitted: meter
-            .u64_counter("ukza.frames.transmitted")
+            .u64_counter("packetd.frames.transmitted")
             .with_description("Total frames transmitted to modem")
             .build(),
         frames_dropped: meter
-            .u64_counter("ukza.frames.dropped")
+            .u64_counter("packetd.frames.dropped")
             .with_description("Frames dropped due to backpressure or unknown channel")
             .build(),
         links_created: meter
-            .u64_counter("ukza.links.created")
+            .u64_counter("packetd.links.created")
             .with_description("AX.25 links created (transitioned out of Disconnected)")
             .build(),
         links_torn_down: meter
-            .u64_counter("ukza.links.torn_down")
+            .u64_counter("packetd.links.torn_down")
             .with_description("AX.25 links torn down (terminal indication)")
             .build(),
         timer_fires: meter
-            .u64_counter("ukza.timer.fires")
+            .u64_counter("packetd.timer.fires")
             .with_description("Timer expiration events")
             .build(),
         grpc_errors: meter
-            .u64_counter("ukza.grpc.errors")
+            .u64_counter("packetd.grpc.errors")
             .with_description("gRPC communication errors")
             .build(),
         links_active: meter
-            .i64_up_down_counter("ukza.links.active")
+            .i64_up_down_counter("packetd.links.active")
             .with_description("Links up right now, by port")
             .build(),
         modem_connected: meter
-            .u64_gauge("ukza.modem.connected")
+            .u64_gauge("packetd.modem.connected")
             .with_description("1 while the modem's receive stream is up, else 0")
             .build(),
         port_queue_depth: meter
-            .u64_gauge("ukza.port.queue_depth")
+            .u64_gauge("packetd.port.queue_depth")
             .with_description("Frames waiting for the port thread, by channel")
             .build(),
     }

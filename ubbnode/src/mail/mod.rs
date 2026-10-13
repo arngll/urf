@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Mail system for noded.
+//! Mail system for ubbnode.
 //!
 //! Provides the BBS engine (session tracking, command dispatch) and mail
 //! commands. The message store itself lives in `crate::store`.

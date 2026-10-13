@@ -5,19 +5,19 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use aprs_api::aprs_client::AprsClient;
-use testkit::packetd::{Bins, Ether, Station, Ukza};
+use testkit::packetd::{Bins, Ether, Packetd, Station};
 use testkit::{log_dir, write_file};
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
-fn a_position_heard_on_the_air_is_in_the_station_database_noded_reads() {
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn a_position_heard_on_the_air_is_in_the_station_database_ubbnode_reads() {
     let bins = Bins::from_env();
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
     let hearing =
-        Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
+        Packetd::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
     let sending =
-        Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
+        Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
     let [serve] = testkit::free_ports::<1>();
     let config = write_file(

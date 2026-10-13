@@ -6,7 +6,7 @@
 //! connects (`TCP-Master`), the other listens (`TCP-Slave`), and each
 //! frame crosses the stream as a KISS frame of its bytes and CRC.  Two
 //! `axudp` peered that way stand in for the two ends, and a call between
-//! the two ukza behind them is made as it is over UDP (ukza-mho.3).
+//! the two packetd behind them is made as it is over UDP (ukza-mho.3).
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
@@ -14,8 +14,8 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    Address, Station, Ukza, bins, free_ports, listening, log_dir, say_and_hang_up, spawn, station,
-    tail, wait_for_port,
+    Address, Packetd, Station, bins, free_ports, listening, log_dir, say_and_hang_up, spawn,
+    station, tail, wait_for_port,
 };
 
 /// A station on one axudp channel, at the modem on `modem`.
@@ -51,8 +51,8 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
     );
     wait_for_port("axudp", b_modem, Duration::from_secs(10));
 
-    let a = Ukza::start(&bins, &dir, "a", &station_on(a_modem, "N7LEM"));
-    let b = Ukza::start(&bins, &dir, "b", &station_on(b_modem, "VK2DOT"));
+    let a = Packetd::start(&bins, &dir, "a", &station_on(a_modem, "N7LEM"));
+    let b = Packetd::start(&bins, &dir, "b", &station_on(b_modem, "VK2DOT"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
@@ -126,11 +126,11 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
         &dir.join("axudp.log"),
     );
     wait_for_port("axudp", modem, Duration::from_secs(10));
-    let ukza = Ukza::start(&bins, &dir, "ukza", &station_on(modem, "N7LEM"));
+    let packetd = Packetd::start(&bins, &dir, "packetd", &station_on(modem, "N7LEM"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _listener = runtime.block_on(listening(
-        &ukza.sessions.url(),
+        &packetd.sessions.url(),
         packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
             station: Some(station("N7LEM")),
             ports: vec![],
@@ -152,9 +152,9 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
         match host.read(&mut byte) {
             Ok(1) => heard.push(byte[0]),
             other => panic!(
-                "the stream ended with {other:?} after {heard:02x?}\naxudp:\n{}\nukza:\n{}",
+                "the stream ended with {other:?} after {heard:02x?}\naxudp:\n{}\npacketd:\n{}",
                 tail(&dir.join("axudp.log")),
-                tail(&dir.join("ukza.log"))
+                tail(&dir.join("packetd.log"))
             ),
         }
     }
@@ -162,8 +162,8 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     assert_eq!(
         heard,
         b"\xc0\x00\xac\x96\x64\x88\x9e\xa8\x60\x9c\x6e\x98\x8a\x9a\x40\xe1\x73\xc0".to_vec(),
-        "axudp:\n{}\nukza:\n{}",
+        "axudp:\n{}\npacketd:\n{}",
         tail(&dir.join("axudp.log")),
-        tail(&dir.join("ukza.log"))
+        tail(&dir.join("packetd.log"))
     );
 }

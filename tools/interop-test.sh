@@ -4,7 +4,7 @@
 # a packetd whose library, linbpq, digipeat and jnos2 tests are
 # ignored, with a simulation module among them, and a twgpu and a
 # twmodem psk_clean whose ignored tests fail if anything runs them.
-# The fixture's tests check that UKZA_BIN holds the built packetd and
+# The fixture's tests check that PACKETD_BIN holds the built packetd and
 # that LINBPQ_BIN and JNOS2_BIN name what they should.  LinBPQ and
 # JNOS2 are stubs: found in the cache, built from a stub LINBPQ_SRC,
 # named by LINBPQ_BIN and JNOS2_BIN, or missing.  No LinBPQ, JNOS2 or
@@ -43,8 +43,8 @@ echo 'fn main() {}' >"$f/packetd/src/main.rs"
 cat >"$f/packetd/src/lib.rs" <<'EOF'
 #[test]
 #[ignore]
-fn a_finds_packetd_where_ukza_bin_says() {
-    let dir = std::env::var("UKZA_BIN").unwrap();
+fn a_finds_packetd_where_packetd_bin_says() {
+    let dir = std::env::var("PACKETD_BIN").unwrap();
     assert!(std::path::Path::new(&dir).join("packetd").is_file());
 }
 

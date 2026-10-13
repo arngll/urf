@@ -46,9 +46,9 @@ fn a_station_says_its_callsign() {
 }
 
 #[test]
-#[should_panic(expected = "/nonexistent/ukza-bins holds no built packetd; run tools/interop.sh")]
+#[should_panic(expected = "/nonexistent/packetd-bins holds no built packetd; run tools/interop.sh")]
 fn binaries_that_are_not_built_are_refused() {
-    let _ = Bins::at(PathBuf::from("/nonexistent/ukza-bins"));
+    let _ = Bins::at(PathBuf::from("/nonexistent/packetd-bins"));
 }
 
 #[test]

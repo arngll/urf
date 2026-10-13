@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! noded's side of the daemon: the four questions the engine's handle
+//! ubbnode's side of the daemon: the four questions the engine's handle
 //! answers, asked over gRPC.
 
 use tonic::transport::Channel;

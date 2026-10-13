@@ -94,7 +94,7 @@ mod tests {
 
     fn aprs(block: &str) -> Result<AprsConfig, ConfigError> {
         Daemon::parse(&format!(
-            "daemon {{ address unix \"/run/ukza/sessions.sock\" }}\n\
+            "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
              serve {{ address tcp \"127.0.0.1\" 60053 }}\n\
              aprs {{\n    id \"N7LEM-9\"\n{block}\n}}\n"
         ))
@@ -115,8 +115,8 @@ mod tests {
     #[test]
     fn killed_objects_are_kept_in_the_file_named() {
         assert_eq!(
-            aprs(r#"killed_objects "/var/lib/uaprsd/killed""#).unwrap().killed_objects,
-            Some(std::path::PathBuf::from("/var/lib/uaprsd/killed"))
+            aprs(r#"killed_objects "/var/lib/aprsd/killed""#).unwrap().killed_objects,
+            Some(std::path::PathBuf::from("/var/lib/aprsd/killed"))
         );
         assert_eq!(aprs("").unwrap().killed_objects, None);
     }
@@ -462,11 +462,11 @@ impl std::fmt::Display for Passcode {
 }
 
 /// What a aprsd is told: the engine it hears through, where it
-/// serves noded, and the `aprs` stanza.
+/// serves ubbnode, and the `aprs` stanza.
 ///
 /// ```kdl
 /// daemon {
-///     address unix "/run/ukza/sessions.sock"
+///     address unix "/run/packetd/sessions.sock"
 /// }
 /// serve {
 ///     address tcp "127.0.0.1" 60053
@@ -483,7 +483,7 @@ impl std::fmt::Display for Passcode {
 pub struct Daemon {
     /// The engine's session interface, as `unix:/path` or a URL.
     pub engine: String,
-    /// Where noded reaches this daemon.
+    /// Where ubbnode reaches this daemon.
     pub serve: std::net::SocketAddr,
     pub aprs: AprsConfig,
 }

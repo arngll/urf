@@ -7,7 +7,7 @@ use std::time::Duration;
 mod support;
 use support::*;
 
-fn noded_config(dir: &std::path::Path, daemon: &Daemon) -> std::path::PathBuf {
+fn ubbnode_config(dir: &std::path::Path, daemon: &Daemon) -> std::path::PathBuf {
     write_config(
         dir,
         &format!(
@@ -35,11 +35,11 @@ fn the_sysop_and_a_user_authenticate_against_the_identity_database() {
     let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());
     add_sysop(&dir.path().join("data"), "N7LEM", "s3cret");
-    let noded = spawn_noded(&noded_config(dir.path(), &daemon));
+    let ubbnode = spawn_ubbnode(&ubbnode_config(dir.path(), &daemon));
     let telnet_port = daemon.child.bound("TELNET", Duration::from_secs(10)).port();
-    let pop3_port = noded.bound("POP3", Duration::from_secs(10)).port();
+    let pop3_port = ubbnode.bound("POP3", Duration::from_secs(10)).port();
 
-    against(vec![daemon.child, noded], || {
+    against(vec![daemon.child, ubbnode], || {
         let mut sysop = connect(telnet_port, Duration::from_secs(10));
         expect(&mut sysop, "user: ", Duration::from_secs(5))?;
         say(&mut sysop, "N7LEM");

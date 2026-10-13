@@ -22,7 +22,7 @@
 # tools/fuzz.json does not budget, a budget with no target, or a crate
 # whose targets could not be listed.  docs/timberwolf/design/fuzz-gate.md
 # says how the budgets were measured; packetd's protocol parsers have
-# the million executions ukza ran them for, in a 900-second box, and
+# the million executions packetd ran them for, in a 900-second box, and
 # ubbnode's parsers were measured as timberwolf's were.
 #
 # Needs a nightly toolchain and cargo-fuzz; takes hours, so run it

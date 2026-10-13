@@ -3,8 +3,8 @@
 //! APRS: the engine that hears, gates and beacons, sans
 //! I/O.
 //!
-//! The daemon (`src/main.rs`) runs the engine on ukza's session
-//! interface; noded reaches the daemon through `ubbnode::aprs::Client`,
+//! The daemon (`src/main.rs`) runs the engine on packetd's session
+//! interface; ubbnode reaches the daemon through `ubbnode::aprs::Client`,
 //! shaped like the handle the engine's task answers to.
 
 pub mod beacon;

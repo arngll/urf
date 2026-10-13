@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Chat system for noded.
+//! Chat system for ubbnode.
 //!
 //! Multi-user chat with inter-node linking via NETROM L4,
 //! gossip-protocol message relay, and duplicate suppression.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! WebMail system for noded.
+//! WebMail system for ubbnode.
 //!
 //! Provides a browser-based mail client with session authentication,
 //! paginated message listing, reading, composing, and attachment support.

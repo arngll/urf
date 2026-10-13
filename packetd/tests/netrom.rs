@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-//! A NET/ROM circuit between two ukza, over the ether.
+//! A NET/ROM circuit between two packetd, over the ether.
 //!
-//! Two ukza share one `ether` channel, a modem with no radio in it.
+//! Two packetd share one `ether` channel, a modem with no radio in it.
 //! Each does NET/ROM.  The test serves N7LEM over NET/ROM on the
 //! first, as a session daemon would, and places a call from the
-//! second with ukza's `call --protocol netrom`: the second must learn
+//! second with packetd's `call --protocol netrom`: the second must learn
 //! N7LEM from the first's NODES, the call must reach the listener on
 //! the first, and what the listener says must come back to the
 //! caller.  A plain AX.25 call on the circuit's link is refused, and
@@ -23,11 +23,11 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    Address, Ether, LogDir, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen,
+    Address, Ether, LogDir, Packetd, Station, bins, client_at, listening, log_dir, netrom_listen,
     node_answering, say_and_hang_up, serve_netrom, station, tail, until_async,
 };
 
-/// A ukza station that does NET/ROM on the given ports, with NODES
+/// A packetd station that does NET/ROM on the given ports, with NODES
 /// every second so a test need not wait an hour.
 ///
 /// The interval is also what `obsolescence-init` counts, so a station
@@ -51,8 +51,8 @@ fn vhf_node(callsign: &str, modem: &Address) -> Station {
 struct Nodes {
     dir: LogDir,
     _ether: Ether,
-    _a: Ukza,
-    _b: Ukza,
+    _a: Packetd,
+    _b: Packetd,
     runtime: tokio::runtime::Runtime,
     a_sessions: String,
     b_sessions: String,
@@ -65,8 +65,8 @@ fn nodes() -> Nodes {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let a = Ukza::start(&bins, &dir, "a", &vhf_node("N7LEM", &ether.at));
-    let b = Ukza::start(&bins, &dir, "b", &vhf_node("VK2DOT", &ether.at));
+    let a = Packetd::start(&bins, &dir, "a", &vhf_node("N7LEM", &ether.at));
+    let b = Packetd::start(&bins, &dir, "b", &vhf_node("VK2DOT", &ether.at));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let a_sessions = a.sessions.url();
@@ -113,7 +113,7 @@ fn nodes() -> Nodes {
 }
 
 #[test]
-fn a_netrom_call_between_two_ukza_reaches_the_listener_and_answers() {
+fn a_netrom_call_between_two_packetd_reaches_the_listener_and_answers() {
     let mut nodes = nodes();
     let (dir, runtime, b_sessions) = (&nodes.dir, &nodes.runtime, &nodes.b_sessions);
 
@@ -243,14 +243,14 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m", "70cm"]);
-    let a = Ukza::start(&bins, &dir, "a", &vhf_node("N7LEM", &ether.at));
-    let b = Ukza::start(
+    let a = Packetd::start(&bins, &dir, "a", &vhf_node("N7LEM", &ether.at));
+    let b = Packetd::start(
         &bins,
         &dir,
         "b",
         &vhf_node("VK2DOT", &ether.at).port("uhf", "70cm"),
     );
-    let c = Ukza::start(
+    let c = Packetd::start(
         &bins,
         &dir,
         "c",

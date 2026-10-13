@@ -29,7 +29,7 @@ struct Held {
 /// Hold `port` against the other runs on this machine, or `None` when
 /// one of them already holds it.
 fn hold(port: u16) -> Option<Held> {
-    let dir = std::env::temp_dir().join("ukza-testkit-ports");
+    let dir = std::env::temp_dir().join("packetd-testkit-ports");
     std::fs::create_dir_all(&dir)
         .unwrap_or_else(|e| panic!("cannot create {}: {e}", dir.display()));
     let path = dir.join(port.to_string());

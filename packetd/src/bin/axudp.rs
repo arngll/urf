@@ -12,7 +12,7 @@
 
 //! A frame transport over UDP, shaped like a modem.
 //!
-//! ax25ipd's job: ukza speaks to a modem over `modem.proto`, and a
+//! ax25ipd's job: packetd speaks to a modem over `modem.proto`, and a
 //! station whose "radio" is the Internet needs one that moves frames
 //! in UDP datagrams instead of audio.  Each channel here is one peer,
 //! a host and port; a frame transmitted on the channel goes to the
@@ -20,7 +20,7 @@
 //!
 //! The wire form is LinBPQ's and ax25ipd's: the frame's bytes, then a
 //! two-byte CRC-16/X.25 trailer, low byte first.  The trailer is
-//! checked and stripped before delivery, so what ukza sees is what
+//! checked and stripped before delivery, so what packetd sees is what
 //! was on the air, and an ARNGLL acknowledgment's CRC matches.  A
 //! nine-byte datagram is a keepalive, not a frame, and is dropped.
 //! AX.25 and ARNGLL bytes alike go through: that is what ARNGLL over
@@ -461,7 +461,7 @@ impl Axudp {
                 continue;
             };
             // No listeners is not an error: a peer may talk before
-            // ukza is up.
+            // packetd is up.
             let _ = channel.received.send(heard(name, frame));
         }
     }

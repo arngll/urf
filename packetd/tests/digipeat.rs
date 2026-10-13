@@ -8,10 +8,10 @@
 //! it the other way round, resolving each destination callsign to its
 //! own peer on one port, so both shapes appear here.
 //!
-//! The geometries, caller to digipeater to destination: ukza through
-//! ukza to ukza, ukza through LinBPQ to ukza (in `linbpq.rs`, where
-//! LinBPQ's configuration lives), LinBPQ through ukza to LinBPQ, ukza
-//! through ukza to LinBPQ, and LinBPQ through ukza to ukza.
+//! The geometries, caller to digipeater to destination: packetd through
+//! packetd to packetd, packetd through LinBPQ to packetd (in `linbpq.rs`, where
+//! LinBPQ's configuration lives), LinBPQ through packetd to LinBPQ, packetd
+//! through packetd to LinBPQ, and LinBPQ through packetd to packetd.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
@@ -20,7 +20,7 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    Address, Node, Station, Ukza, bins, bpq_config, free_ports, linbpq_bin, listening, log_dir,
+    Address, Node, Packetd, Station, bins, bpq_config, free_ports, linbpq_bin, listening, log_dir,
     say_and_hang_up, spawn, station, tail, wait_for_port, write_file,
 };
 use testkit::packetd::Bins;
@@ -42,7 +42,7 @@ fn relay_station(modem: u16, callsign: &str, alias: &str, channels: [&str; 2]) -
         )
 }
 
-/// A ukza with one port, for an end of the chain.
+/// A packetd with one port, for an end of the chain.
 fn end_station(modem: u16, callsign: &str, channel: &str) -> Station {
     Station::new(callsign, &modem_at(modem)).port("p1", channel)
 }
@@ -82,7 +82,7 @@ fn axudp(
 }
 
 #[test]
-fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
+fn a_call_packetd_digipeats_between_two_packetd_reaches_the_far_end() {
     let dir = log_dir();
     let bins = bins();
     let [a_udp, d_udp, b_udp, a_modem, d_modem, b_modem] = free_ports::<6>();
@@ -99,14 +99,14 @@ fn a_call_ukza_digipeats_between_two_ukza_reaches_the_far_end() {
         ),
         axudp(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]),
     ];
-    let a = Ukza::start(&bins, &dir, "a", &end_station(a_modem, "N7LEM", "2m"));
-    let _digi = Ukza::start(
+    let a = Packetd::start(&bins, &dir, "a", &end_station(a_modem, "N7LEM", "2m"));
+    let _digi = Packetd::start(
         &bins,
         &dir,
         "digi",
         &relay_station(d_modem, "VK3XX", "RELAY", ["2m", "70cm"]),
     );
-    let b = Ukza::start(&bins, &dir, "b", &end_station(b_modem, "VK2DOT", "70cm"));
+    let b = Packetd::start(&bins, &dir, "b", &end_station(b_modem, "VK2DOT", "70cm"));
 
     // The far end greets whoever calls it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -198,7 +198,7 @@ fn relay(bins: &Bins, dir: &Path, call: &str, alias: &str, ends: (u16, u16)) -> 
     let [udp, modem] = free_ports::<2>();
     let children = std::vec![
         axudp(dir, "digi", modem, udp, &[("2m", ends.0), ("70cm", ends.1)]),
-        Ukza::start(
+        Packetd::start(
             bins,
             dir,
             "digi",
@@ -211,12 +211,12 @@ fn relay(bins: &Bins, dir: &Path, call: &str, alias: &str, ends: (u16, u16)) -> 
 
 #[test]
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
-fn a_call_ukza_digipeats_between_two_linbpq_reaches_the_far_end() {
+fn a_call_packetd_digipeats_between_two_linbpq_reaches_the_far_end() {
     let bin = linbpq_bin();
     let dir = log_dir();
     let bins = bins();
     let [a_udp, b_udp, a_telnet, b_telnet] = free_ports::<4>();
-    // ukza in the middle, a radio to each LinBPQ.
+    // packetd in the middle, a radio to each LinBPQ.
     let middle = relay(&bins, &dir, "VK3XX", "RELAY", (a_udp, b_udp));
     let d_udp = middle.udp;
     let mut children = middle.children;
@@ -269,7 +269,7 @@ fn a_call_ukza_digipeats_between_two_linbpq_reaches_the_far_end() {
 
 #[test]
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
-fn a_call_from_ukza_through_ukza_reaches_linbpq() {
+fn a_call_from_packetd_through_packetd_reaches_linbpq() {
     let bin = linbpq_bin();
     let dir = log_dir();
     let bins = bins();
@@ -279,7 +279,7 @@ fn a_call_from_ukza_through_ukza_reaches_linbpq() {
     let mut children = middle.children;
 
     children.push(axudp(&dir, "a", a_modem, a_udp, &[("2m", d_udp)]));
-    let a = Ukza::start(&bins, &dir, "a", &end_station(a_modem, "N7LEM", "2m"));
+    let a = Packetd::start(&bins, &dir, "a", &end_station(a_modem, "N7LEM", "2m"));
     let a_sessions = a.sessions.url();
     children.push(a.child);
     children.push(bpq_end(
@@ -292,7 +292,7 @@ fn a_call_from_ukza_through_ukza_reaches_linbpq() {
         &[("RELAY", d_udp), ("VK3XX", d_udp), ("N7LEM", d_udp)],
     ));
 
-    // ukza calls LinBPQ through the ukza in the middle, and asks its
+    // packetd calls LinBPQ through the packetd in the middle, and asks its
     // node something only it can answer.
     let (_, stdout, stderr) = bins.place_call(&[
         "G8BPQ-7",
@@ -333,7 +333,7 @@ fn a_call_from_ukza_through_ukza_reaches_linbpq() {
 
 #[test]
 #[ignore = "stands a real LinBPQ up: tools/interop.sh"]
-fn a_call_from_linbpq_through_ukza_reaches_ukza() {
+fn a_call_from_linbpq_through_packetd_reaches_packetd() {
     let bin = linbpq_bin();
     let dir = log_dir();
     let bins = bins();
@@ -352,11 +352,11 @@ fn a_call_from_linbpq_through_ukza_reaches_ukza() {
         &[("RELAY", d_udp), ("VK3XX", d_udp), ("VK2DOT", d_udp)],
     ));
     children.push(axudp(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]));
-    let b = Ukza::start(&bins, &dir, "b", &end_station(b_modem, "VK2DOT", "70cm"));
+    let b = Packetd::start(&bins, &dir, "b", &end_station(b_modem, "VK2DOT", "70cm"));
     let b_sessions = b.sessions.url();
     children.push(b.child);
 
-    // The ukza at the far end greets whoever calls it.
+    // The packetd at the far end greets whoever calls it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(
         &b_sessions,

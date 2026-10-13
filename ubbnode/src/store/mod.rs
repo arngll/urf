@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! SQLite-backed stores for noded.
+//! SQLite-backed stores for ubbnode.
 //!
 //! Each sub-module provides a SQLite `Handle` for a particular storage
 //! concern, over the [`DbActor`](urf::store::actor::DbActor) closure-dispatch pattern.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! ROSE between two ukza over the ether: each is the other's neighbor
+//! ROSE between two packetd over the ether: each is the other's neighbor
 //! and route, A serves its X.121 address, and `call --protocol rose`
 //! from B, calling N7LEM-9 there, restarts the link, places the call,
 //! and gets A's greeting.
@@ -12,8 +12,8 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    Address, Ether, Station, Ukza, bins, client_at, greet_and_wait, listening, listening_backlog,
-    log_dir, log_says, plain, serve_circuit, station, tail, until,
+    Address, Ether, Packetd, Station, bins, client_at, greet_and_wait, listening,
+    listening_backlog, log_dir, log_says, plain, serve_circuit, station, tail, until,
 };
 
 /// A ROSE call placed at `sessions` to `dst` for `user`, calling
@@ -66,14 +66,14 @@ async fn place_rose_call(
     (circuit, to_engine)
 }
 
-/// One ether and three ukza on it, A, B and C, each with these route
+/// One ether and three packetd on it, A, B and C, each with these route
 /// lines.
 struct Three {
     dir: support::LogDir,
     _ether: Ether,
-    _a: Ukza,
-    _b: Ukza,
-    _c: Ukza,
+    _a: Packetd,
+    _b: Packetd,
+    _c: Packetd,
     a_sessions: String,
     b_sessions: String,
     c_sessions: String,
@@ -85,7 +85,7 @@ impl Three {
         let bins = bins();
         let ether = Ether::start(&bins, &dir, &["2m"]);
         let node = |name: &str, callsign: &str, address: &str, routes: &str| {
-            Ukza::start(
+            Packetd::start(
                 &bins,
                 &dir,
                 name,
@@ -166,7 +166,7 @@ impl Three {
     }
 }
 
-/// A ukza station on the ether's 2m channel that does ROSE at
+/// A packetd station on the ether's 2m channel that does ROSE at
 /// `address`, with these `route` lines.
 fn routed(callsign: &str, modem: &Address, address: &str, routes: &str) -> Station {
     Station::new(callsign, modem)
@@ -176,7 +176,7 @@ fn routed(callsign: &str, modem: &Address, address: &str, routes: &str) -> Stati
         ))
 }
 
-/// A ukza station on the ether's 2m channel that does ROSE at
+/// A packetd station on the ether's 2m channel that does ROSE at
 /// `address`, reaching `other_address` through `other`.
 fn paired(
     callsign: &str,
@@ -194,17 +194,17 @@ fn paired(
 }
 
 #[test]
-fn a_rose_call_between_two_ukza_reaches_the_listener_and_answers() {
+fn a_rose_call_between_two_packetd_reaches_the_listener_and_answers() {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let a = Ukza::start(
+    let a = Packetd::start(
         &bins,
         &dir,
         "a",
         &paired("N7LEM", &ether.at, "2080000001", "VK2DOT", "2080000002"),
     );
-    let b = Ukza::start(
+    let b = Packetd::start(
         &bins,
         &dir,
         "b",
@@ -279,7 +279,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let a = Ukza::start(
+    let a = Packetd::start(
         &bins,
         &dir,
         "a",
@@ -290,7 +290,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
             "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
-    let _b = Ukza::start(
+    let _b = Packetd::start(
         &bins,
         &dir,
         "b",
@@ -301,7 +301,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
             "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",
         ),
     );
-    let c = Ukza::start(
+    let c = Packetd::start(
         &bins,
         &dir,
         "c",
@@ -404,7 +404,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let a = Ukza::start(
+    let a = Packetd::start(
         &bins,
         &dir,
         "a",
@@ -415,7 +415,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
             "    route \"2080000003\" via=\"VK2DOT\" port=\"vhf\"",
         ),
     );
-    let _b = Ukza::start(
+    let _b = Packetd::start(
         &bins,
         &dir,
         "b",
@@ -426,7 +426,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
             "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",
         ),
     );
-    let c = Ukza::start(
+    let c = Packetd::start(
         &bins,
         &dir,
         "c",
@@ -683,19 +683,19 @@ fn a_user_calls_through_a_switch(fields: &[&str]) {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let a = Ukza::start(
+    let a = Packetd::start(
         &bins,
         &dir,
         "a",
         &paired("N7LEM", &ether.at, "2080000001", "VK2DOT", "2080000002"),
     );
-    let _b = Ukza::start(
+    let _b = Packetd::start(
         &bins,
         &dir,
         "b",
         &paired("VK2DOT", &ether.at, "2080000002", "N7LEM", "2080000001"),
     );
-    let user = Ukza::start(
+    let user = Packetd::start(
         &bins,
         &dir,
         "user",
@@ -789,13 +789,13 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let a = Ukza::start(
+    let a = Packetd::start(
         &bins,
         &dir,
         "a",
         &paired("N7LEM", &ether.at, "2080000001", "VK2DOT", "2080000002"),
     );
-    let _b = Ukza::start(
+    let _b = Packetd::start(
         &bins,
         &dir,
         "b",
@@ -806,7 +806,7 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
             "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    user-port \"vhf\"",
         ),
     );
-    let user = Ukza::start(
+    let user = Packetd::start(
         &bins,
         &dir,
         "user",

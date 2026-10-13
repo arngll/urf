@@ -375,7 +375,7 @@ mod tests {
     }
     #[test]
     fn a_log_link_encodes_what_a_path_segment_cannot_hold() {
-        assert_eq!(href("noded.log"), "/logs/noded.log");
+        assert_eq!(href("ubbnode.log"), "/logs/ubbnode.log");
         assert_eq!(href("logs/connect.log"), "/logs/logs/connect.log");
         assert_eq!(href("a b#c?d%e.log"), "/logs/a%20b%23c%3Fd%25e.log");
         assert_eq!(href("übung.log"), "/logs/%C3%BCbung.log");

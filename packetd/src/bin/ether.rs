@@ -12,7 +12,7 @@
 
 //! A modem with no radio in it.
 //!
-//! ukza speaks to a modem over `modem.proto` and will not start
+//! packetd speaks to a modem over `modem.proto` and will not start
 //! without one, so a station cannot be exercised — or two stations put
 //! on the same channel — without hardware.  `ether` is that modem with
 //! the radio taken out: every frame transmitted on a channel is

@@ -18,7 +18,7 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    Ether, Station, Ukza, bins, hear_then_say_and_hang_up, listening, log_dir, serve_circuit,
+    Ether, Packetd, Station, bins, hear_then_say_and_hang_up, listening, log_dir, serve_circuit,
     station, tail,
 };
 
@@ -36,8 +36,8 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
     let on_ether = |callsign: &str| {
         Station::new(callsign, &ether.at).port_with("vhf", "2m", "t1 1000\nt2 300\nn2 20")
     };
-    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
-    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
 
@@ -113,8 +113,8 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
     let on_ether = |callsign: &str| {
         Station::new(callsign, &ether.at).port_with("vhf", "2m", "t1 1000\nt2 300\nn2 20")
     };
-    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
-    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
 

@@ -1171,7 +1171,7 @@ mod tests {
 
     fn configured(aprs: &str) -> Engine {
         let daemon = crate::config::Daemon::parse(&format!(
-            "daemon {{ address unix \"/run/ukza/sessions.sock\" }}\n\
+            "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
              serve {{ address tcp \"127.0.0.1\" 60053 }}\n\
              aprs {{\n{aprs}\n}}\n"
         ))

@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: ISC
 
 //! A modem on the same host is reached over a Unix domain socket:
-//! the ether listens on a path, and two ukza name it in their modem
+//! the ether listens on a path, and two packetd name it in their modem
 //! tables, and a call goes between them as it does over TCP.
 
 use std::time::Duration;
 
 mod support;
 use support::{
-    Address, Ether, Station, Ukza, bins, client_at, listening, log_dir, serve_circuit, socket_at,
-    station, tail,
+    Address, Ether, Packetd, Station, bins, client_at, listening, log_dir, serve_circuit,
+    socket_at, station, tail,
 };
 
 #[test]
-fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
+fn a_call_goes_between_two_packetd_on_a_modem_at_a_socket_path() {
     let dir = log_dir();
     let bins = bins();
     let socket = socket_at(&dir, "ether.sock");
@@ -26,8 +26,8 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
         &[],
     );
     let on_ether = |callsign: &str| Station::new(callsign, &ether.at).port("vhf", "2m");
-    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
-    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
 
@@ -78,7 +78,7 @@ fn a_call_goes_between_two_ukza_on_a_modem_at_a_socket_path() {
     });
 }
 
-/// The session interface is reached over a socket too: a ukza told
+/// The session interface is reached over a socket too: a packetd told
 /// to serve sessions at a path answers a client that dials it.
 #[test]
 fn the_session_interface_is_served_on_a_socket_path() {
@@ -86,7 +86,7 @@ fn the_session_interface_is_served_on_a_socket_path() {
     let bins = bins();
     let sessions = socket_at(&dir, "a.sessions.sock");
     let ether = Ether::start(&bins, &dir, &["2m"]);
-    let a = Ukza::start(
+    let a = Packetd::start(
         &bins,
         &dir,
         "a",

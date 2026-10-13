@@ -25,7 +25,7 @@ use std::time::Duration;
 
 mod support;
 use support::{
-    Ether, LogDir, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen,
+    Ether, LogDir, Packetd, Station, bins, client_at, listening, log_dir, netrom_listen,
     node_answering, say_lines_and_hang_up, station, tail, until_async,
 };
 use testkit::packetd::Bins;
@@ -113,8 +113,8 @@ fn ax25_lines(peers: &str) {
             .port_with("vhf", "2m", PORT_TIMERS)
             .block(peers)
     };
-    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
-    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
 
@@ -211,8 +211,8 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
             .port_with("vhf", "2m", PORT_TIMERS)
             .block(&netrom_block(""))
     };
-    let a = Ukza::start(&bins, &dir, "a", &on_ether("N7LEM"));
-    let b = Ukza::start(&bins, &dir, "b", &on_ether("VK2DOT"));
+    let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();
 
@@ -289,7 +289,7 @@ netrom {{
 "#
         )
     };
-    let a = Ukza::start(
+    let a = Packetd::start(
         &bins,
         &dir,
         "a",
@@ -299,7 +299,7 @@ netrom {{
                 r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#,
             )),
     );
-    let b = Ukza::start(
+    let b = Packetd::start(
         &bins,
         &dir,
         "b",
@@ -310,7 +310,7 @@ netrom {{
                 "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true",
             )),
     );
-    let c = Ukza::start(
+    let c = Packetd::start(
         &bins,
         &dir,
         "c",
@@ -393,13 +393,13 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
                 "rose {{\n    address \"{address}\"\n    max-calls 50\n    route \"{other_address}\" via=\"{other}\" port=\"vhf\"\n}}\n"
             ))
     };
-    let a = Ukza::start(
+    let a = Packetd::start(
         &bins,
         &dir,
         "a",
         &rose("N7LEM", "2080000001", "VK2DOT", "2080000002"),
     );
-    let b = Ukza::start(
+    let b = Packetd::start(
         &bins,
         &dir,
         "b",

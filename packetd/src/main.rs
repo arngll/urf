@@ -14,7 +14,7 @@
 //! AX.25 link, routes frames through the switch (digipeat, links,
 //! ARNGLL relay), runs the NET/ROM router with INP3 and the ROSE
 //! switch over the links they own, and serves the session interface to
-//! usrv on the one runtime the process owns.  The protocol crate
+//! sessiond on the one runtime the process owns.  The protocol crate
 //! provides all pure logic; this crate handles I/O, configuration, and
 //! thread orchestration.
 //!
@@ -60,7 +60,7 @@ use tracing::info;
 
 /// Multi-protocol packet radio node.
 #[derive(Parser)]
-#[command(name = "ukza", about = "Multi-protocol packet radio node")]
+#[command(name = "packetd", about = "Multi-protocol packet radio node")]
 struct Args {
     /// Path to KDL configuration file.
     config: std::path::PathBuf,

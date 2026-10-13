@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package aprs;
 
-// What uaprsd serves noded: the stations it has heard, and the
+// What aprsd serves ubbnode: the stations it has heard, and the
 // messages it sends for an operator.
 service Aprs {
   // Every station heard, the most recently heard first.

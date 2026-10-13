@@ -97,7 +97,7 @@ const MIN_RTO: Duration = Duration::from_secs(10);
 const MAX_RTO: Duration = Duration::from_secs(600);
 
 /// What our RTT messages say we are.
-const SOFTWARE: [u8; 9] = *b"UKZA0001 ";
+const SOFTWARE: [u8; 9] = *b"PKTD0001 ";
 
 /// A round trip longer than this is not believed (LinBPQ).
 const BELIEVABLE_RTT: Duration = Duration::from_secs(60);

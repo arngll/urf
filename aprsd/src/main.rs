@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! aprsd — APRS on ukza's session interface: an IGate,
-//! beacons and messaging, serving what it hears to noded.
+//! aprsd — APRS on packetd's session interface: an IGate,
+//! beacons and messaging, serving what it hears to ubbnode.
 
 #[cfg(test)]
 mod fake_packetd;
@@ -28,7 +28,7 @@ fn main() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
         let _telemetry =
-            urf::telemetry::init("uaprsd", &urf::telemetry::TelemetryConfig::default())?;
+            urf::telemetry::init("aprsd", &urf::telemetry::TelemetryConfig::default())?;
         run(config).await
     })
 }
@@ -121,16 +121,16 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind(config.serve)
         .await
-        .with_context(|| format!("binding {} for noded", config.serve))?;
+        .with_context(|| format!("binding {} for ubbnode", config.serve))?;
     let at = listener.local_addr().unwrap_or(config.serve);
-    tracing::info!("aprsd is serving noded on {at}");
+    tracing::info!("aprsd is serving ubbnode on {at}");
     let serving = tonic::transport::Server::builder()
         .add_service(serve::Service::server(handle))
         .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));
 
     let signals = urf::shutdown::Signals::register().context("installing the signal handlers")?;
     tokio::select! {
-        result = serving => result.context("serving noded")?,
+        result = serving => result.context("serving ubbnode")?,
         () = signals.received() => {}
     }
     tracing::info!("shutdown signal received");

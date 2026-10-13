@@ -15,7 +15,7 @@
 # baseline timberwolf kept counted lines only), and the total may be
 # null (a baseline merged from the three repositories had none); either
 # is then not held until the next --rebaseline records it.  Baselines
-# converted from ukza's percentages hold them as counts out of 1000.
+# converted from packetd's percentages hold them as counts out of 1000.
 #
 # The rules:
 # - the workspace line total may not drop at all;

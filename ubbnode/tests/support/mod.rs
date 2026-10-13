@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! What every noded process test needs: a child that dies with the
+//! What every ubbnode process test needs: a child that dies with the
 //! test, a config on disk, free ports, and a patient connect.
 
 #![allow(dead_code, unused_imports)]
@@ -35,18 +35,18 @@ pub fn scratch_dir() -> tempfile::TempDir {
 }
 
 pub fn write_config(dir: &Path, contents: &str) -> PathBuf {
-    write_file(dir, "noded.kdl", contents)
+    write_file(dir, "ubbnode.kdl", contents)
 }
 
-pub fn spawn_noded(config: &Path) -> ChildGuard {
-    spawn_noded_with(&[], config)
+pub fn spawn_ubbnode(config: &Path) -> ChildGuard {
+    spawn_ubbnode_with(&[], config)
 }
 
-pub fn spawn_noded_with(flags: &[&str], config: &Path) -> ChildGuard {
+pub fn spawn_ubbnode_with(flags: &[&str], config: &Path) -> ChildGuard {
     spawn_binary(Path::new(env!("CARGO_BIN_EXE_ubbnode")), flags, config)
 }
 
-pub fn spawn_usrv(config: &Path) -> ChildGuard {
+pub fn spawn_sessiond(config: &Path) -> ChildGuard {
     spawn_binary(sessiond(), &[], config)
 }
 
@@ -158,19 +158,19 @@ pub struct Daemon {
 
 impl Daemon {
     pub fn start(dir: &Path) -> Self {
-        let home = dir.join("usrv");
+        let home = dir.join("sessiond");
         std::fs::create_dir_all(&home).unwrap();
-        let socket = dir.join("usrv.sock");
+        let socket = dir.join("sessiond.sock");
         let config = write_file(
             &home,
-            "usrv.kdl",
+            "sessiond.kdl",
             &format!(
                 "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
                 dir.join("data").display(),
                 socket.display()
             ),
         );
-        Self { child: spawn_usrv(&config), socket }
+        Self { child: spawn_sessiond(&config), socket }
     }
 
     pub fn section(&self) -> String {

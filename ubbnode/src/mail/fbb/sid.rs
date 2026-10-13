@@ -242,9 +242,9 @@ mod tests {
 
     #[test]
     fn missing_brackets_returns_none() {
-        assert!(parse_sid("noded-5.0.0-FHB$").is_none());
+        assert!(parse_sid("ubbnode-5.0.0-FHB$").is_none());
         assert!(parse_sid("[ubb-5.0.0-FHB$").is_none());
-        assert!(parse_sid("noded-5.0.0-FHB$]").is_none());
+        assert!(parse_sid("ubbnode-5.0.0-FHB$]").is_none());
         assert!(parse_sid("").is_none());
     }
 

@@ -119,7 +119,10 @@ impl Session {
 
     /// Called when a client connects. Returns the greeting.
     pub(crate) fn on_connect(&self) -> Vec<Response> {
-        vec![Response::Reply(format!("200 {} noded NNTP Service Ready (posting ok)", self.node_id))]
+        vec![Response::Reply(format!(
+            "200 {} ubbnode NNTP Service Ready (posting ok)",
+            self.node_id
+        ))]
     }
 
     /// Process one line of input from the client.
@@ -408,7 +411,10 @@ mod tests {
     #[test]
     fn the_greeting_names_the_node_and_mode_reader_answers_200() {
         let mut session = Session::new(station::Id::parse("N7LEM").unwrap());
-        assert_eq!(session.on_connect(), reply("200 N7LEM ubbnode NNTP Service Ready (posting ok)"));
+        assert_eq!(
+            session.on_connect(),
+            reply("200 N7LEM ubbnode NNTP Service Ready (posting ok)")
+        );
         assert_eq!(session.process_line("MODE READER", NOW), reply("200 N7LEM reader mode"));
         assert_eq!(session.process_line("MODE STREAM", NOW), reply("501 Unknown MODE"));
     }

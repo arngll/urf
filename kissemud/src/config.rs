@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-//! What a utncemud is told: the engine it speaks to, and the TNCs it
+//! What a kissemud is told: the engine it speaks to, and the TNCs it
 //! presents.
 //!
 //! ```kdl
 //! daemon {
-//!     address unix "/run/ukza/sessions.sock"
+//!     address unix "/run/packetd/sessions.sock"
 //! }
 //! tnc_emu_port {
 //!     id "N7LEM-7"
-//!     pty_path "/run/utncemud/tnc0"
+//!     pty_path "/run/kissemud/tnc0"
 //!     port "vhf"
 //!     streams 4
 //! }
@@ -177,7 +177,7 @@ impl Port {
 mod tests {
     use super::*;
 
-    const DAEMON: &str = "daemon {\n    address unix \"/run/ukza/sessions.sock\"\n}\n";
+    const DAEMON: &str = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n";
 
     fn parse(ports: &str) -> Result<Config, Error> {
         Config::parse(&format!("{DAEMON}{ports}"))
@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(
             config,
             Config {
-                daemon: "unix:/run/ukza/sessions.sock".into(),
+                daemon: "unix:/run/packetd/sessions.sock".into(),
                 ports: vec![
                     Port {
                         enabled: true,

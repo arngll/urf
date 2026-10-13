@@ -4,7 +4,7 @@
 //!
 //! Design: [keyboard-to-keyboard](/docs/sessiond/design/keyboard-to-keyboard.md)
 //!
-//! A client of the session interface, as noded is.  It registers the
+//! A client of the session interface, as ubbnode is.  It registers the
 //! talk addresses, takes the circuits that arrive on them, and puts
 //! an operator on the far end -- or tells the caller why it cannot,
 //! which is the case a caller meets most often.
@@ -354,14 +354,14 @@ mod tests {
     fn config() -> Arc<Config> {
         let text = r#"
 daemon {
-    address unix "/run/ukza/sessions.sock"
+    address unix "/run/packetd/sessions.sock"
 }
 talk {
     address ax25 "KZ2X-4"
     operator {
         address tcp "127.0.0.1" 9030
         callsign "KZ2X"
-        identity "/var/lib/noded/identity.db"
+        identity "/var/lib/ubbnode/identity.db"
     }
 }
 "#;

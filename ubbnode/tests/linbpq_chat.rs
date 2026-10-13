@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 mod support;
 
-use testkit::packetd::{Address, Bins, Station, Ukza};
+use testkit::packetd::{Address, Bins, Packetd, Station};
 use testkit::{ChildGuard, Telnet, free_ports, spawn, wait_for_port, wait_for_socket, write_file};
 
 const LINKED_WITHIN: Duration = Duration::from_secs(240);
@@ -24,7 +24,7 @@ fn linbpq_bin() -> PathBuf {
     dir
 }
 
-fn bpq_config(ukza_udp: u16, udp: u16, telnet: u16) -> String {
+fn bpq_config(packetd_udp: u16, udp: u16, telnet: u16) -> String {
     format!(
         r#"LOCATOR=IO91
 NODECALL=W9BPQ
@@ -79,7 +79,7 @@ PORT
  CONFIG
   UDP {udp}
   BROADCAST NODES
-  MAP N7LEM 127.0.0.1 UDP {ukza_udp} B
+  MAP N7LEM 127.0.0.1 UDP {packetd_udp} B
 ENDPORT
 
 PORT
@@ -113,7 +113,7 @@ fn bpq_chat_config(other_chat_nodes: &str) -> String {
     )
 }
 
-const UKZA_NETROM: &str = r#"
+const PACKETD_NETROM: &str = r#"
 netrom {
     quality 200
     broadcast-interval 5
@@ -126,7 +126,7 @@ netrom {
 }
 "#;
 
-fn noded_config(data_dir: &Path, sessions: u16, daemon: &Path, telnet: u16) -> String {
+fn ubbnode_config(data_dir: &Path, sessions: u16, daemon: &Path, telnet: u16) -> String {
     format!(
         r#"
 station {{
@@ -167,7 +167,7 @@ services {{
 struct Network {
     _dir: tempfile::TempDir,
     linbpq_telnet: u16,
-    noded_telnet: u16,
+    ubbnode_telnet: u16,
     children: Vec<ChildGuard>,
 }
 
@@ -176,12 +176,12 @@ impl Network {
         let bins = Bins::from_env();
         let linbpq = linbpq_bin();
         let dir = support::scratch_dir();
-        let [bpq_udp, ukza_udp, linbpq_telnet, modem, noded_telnet] = free_ports::<5>();
+        let [bpq_udp, packetd_udp, linbpq_telnet, modem, ubbnode_telnet] = free_ports::<5>();
         let mut children = Vec::new();
 
         let bpq = dir.path().join("linbpq");
         std::fs::create_dir_all(&bpq).unwrap();
-        write_file(&bpq, "bpq32.cfg", &bpq_config(ukza_udp, bpq_udp, linbpq_telnet));
+        write_file(&bpq, "bpq32.cfg", &bpq_config(packetd_udp, bpq_udp, linbpq_telnet));
         write_file(&bpq, "chatconfig.cfg", &bpq_chat_config(other_chat_nodes));
         children.push(spawn(
             Path::new("/bin/sh"),
@@ -201,7 +201,7 @@ impl Network {
                 "--listen",
                 &format!("127.0.0.1:{modem}"),
                 "--bind",
-                &format!("127.0.0.1:{ukza_udp}"),
+                &format!("127.0.0.1:{packetd_udp}"),
                 "--peer",
                 &format!("2m=127.0.0.1:{bpq_udp}"),
             ],
@@ -210,18 +210,18 @@ impl Network {
         wait_for_port("axudp", modem, Duration::from_secs(10));
 
         let modem = Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem)));
-        let station = Station::new("N7LEM", &modem).port("udp", "2m").block(UKZA_NETROM);
-        let ukza = Ukza::start(&bins, dir.path(), "ukza", &station);
-        let Address::Tcp(sessions) = ukza.sessions else {
-            panic!("ukza serves sessions at a socket, not a port");
+        let station = Station::new("N7LEM", &modem).port("udp", "2m").block(PACKETD_NETROM);
+        let packetd = Packetd::start(&bins, dir.path(), "packetd", &station);
+        let Address::Tcp(sessions) = packetd.sessions else {
+            panic!("packetd serves sessions at a socket, not a port");
         };
-        children.push(ukza.child);
+        children.push(packetd.child);
 
         let data_dir = dir.path().join("data");
-        let daemon = dir.path().join("usrv.sock");
-        let usrv_config = write_file(
+        let daemon = dir.path().join("sessiond.sock");
+        let sessiond_config = write_file(
             dir.path(),
-            "usrv.kdl",
+            "sessiond.kdl",
             &format!(
                 "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
                 data_dir.display(),
@@ -230,20 +230,20 @@ impl Network {
         );
         children.push(spawn(
             support::sessiond(),
-            &[usrv_config.to_str().unwrap()],
-            &dir.path().join("usrv.log"),
+            &[sessiond_config.to_str().unwrap()],
+            &dir.path().join("sessiond.log"),
         ));
-        wait_for_socket("usrv", &daemon, Duration::from_secs(10));
+        wait_for_socket("sessiond", &daemon, Duration::from_secs(10));
 
         let config = write_file(
             dir.path(),
-            "noded.kdl",
-            &noded_config(&data_dir, sessions.port(), &daemon, noded_telnet),
+            "ubbnode.kdl",
+            &ubbnode_config(&data_dir, sessions.port(), &daemon, ubbnode_telnet),
         );
-        children.push(support::spawn_noded(&config));
-        wait_for_port("noded", noded_telnet, Duration::from_secs(20));
+        children.push(support::spawn_ubbnode(&config));
+        wait_for_port("ubbnode", ubbnode_telnet, Duration::from_secs(20));
 
-        Self { _dir: dir, linbpq_telnet, noded_telnet, children }
+        Self { _dir: dir, linbpq_telnet, ubbnode_telnet, children }
     }
 
     fn logs(&self) -> String {
@@ -254,7 +254,7 @@ impl Network {
     }
 
     fn ours(&self, callsign: &str) -> Telnet {
-        let mut telnet = Telnet::connect(self.noded_telnet, Duration::from_secs(10));
+        let mut telnet = Telnet::connect(self.ubbnode_telnet, Duration::from_secs(10));
         telnet.expect("user: ", Duration::from_secs(10));
         telnet.say(callsign);
         telnet.expect("N7LEM > ", Duration::from_secs(10));
@@ -305,13 +305,13 @@ fn each_lists_the_others_user_and_shows_what_it_says(network: &Network) {
 }
 
 #[test]
-#[ignore = "stands LinBPQ and a live ukza up: tools/interop.sh"]
+#[ignore = "stands LinBPQ and a live packetd up: tools/interop.sh"]
 fn linbpqs_chat_calls_ours_and_each_lists_the_others_user_and_shows_what_it_says() {
     each_lists_the_others_user_and_shows_what_it_says(&Network::start("LEMCHT:N7LEM-2"));
 }
 
 #[test]
-#[ignore = "stands LinBPQ and a live ukza up: tools/interop.sh"]
+#[ignore = "stands LinBPQ and a live packetd up: tools/interop.sh"]
 fn ours_calls_linbpqs_chat_and_each_lists_the_others_user_and_shows_what_it_says() {
     each_lists_the_others_user_and_shows_what_it_says(&Network::start(
         "LEMCHT:N7LEM-2|C NOWHERE\\r\\n",

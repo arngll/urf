@@ -1,33 +1,33 @@
-# utncemud
+# kissemud
 
-A TNC where there is none.  utncemud presents a TNC2 command-mode
+A TNC where there is none.  kissemud presents a TNC2 command-mode
 interface on a pseudo-terminal, for software that expects a hardware
 TNC on a serial port, and places and answers its calls through
-[ukza](../ukza)'s session interface: `C W1AW` at the TNC is an AX.25
+[packetd](../packetd)'s session interface: `C W1AW` at the TNC is an AX.25
 call from the TNC's `MYCALL`, and a station calling `MYCALL` sees
 `*** CONNECTED to` on the PTY.
 
-It speaks the `usession` protocol directly; it needs nothing of usrv.
+It speaks the `usession` protocol directly; it needs nothing of sessiond.
 
 ## Running
 
 ```sh
-utncemud utncemud.kdl
+kissemud kissemud.kdl
 ```
 
 ```kdl
 daemon {
-    address unix "/run/ukza/sessions.sock"
+    address unix "/run/packetd/sessions.sock"
 }
 tnc_emu_port {
     id "N7LEM-7"
-    pty_path "/run/utncemud/tnc0"
+    pty_path "/run/kissemud/tnc0"
     port "vhf"
     streams 4
 }
 ```
 
-`daemon.address` is ukza's `sessions.address`: `unix "/path"`, or
+`daemon.address` is packetd's `sessions.address`: `unix "/path"`, or
 `url "http://host:port"`.  One `tnc_emu_port` per TNC: `id` is the
 station it identifies as and answers calls to, `pty_path` where the
 PTY is presented (a symlink to the slave device), `port` the
@@ -70,7 +70,7 @@ The tools emit JSON and exit 0 when clean, 2 when blocked.
 tools/check.sh          # compile
 tools/test.sh           # build and test
 tools/verify-build.sh   # format, clippy, doc, test: run before every commit
-tools/interop.sh        # build ukza and run the live test against it
+tools/interop.sh        # build packetd and run the live test against it
 ```
 
 ## License

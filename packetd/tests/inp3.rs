@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! INP3 between three ukza, over two ether channels.
+//! INP3 between three packetd, over two ether channels.
 //!
 //! A is on 2 m, C on 70 cm, and B on both, each configured with its
 //! neighbors as INP3 routes, so the interlinks are placed and
@@ -17,7 +17,7 @@ use tokio_stream::StreamExt;
 
 mod support;
 use support::{
-    Address, Ether, Station, Ukza, bins, client_at, listening, log_dir, netrom_listen,
+    Address, Ether, Packetd, Station, bins, client_at, listening, log_dir, netrom_listen,
     node_answering, plain, station, tail, until_async,
 };
 
@@ -86,7 +86,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m", "70cm"]);
-    let a = Ukza::start(
+    let a = Packetd::start(
         &bins,
         &dir,
         "a",
@@ -97,7 +97,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         )
         .port("vhf", "2m"),
     );
-    let b = Ukza::start(
+    let b = Packetd::start(
         &bins,
         &dir,
         "b",
@@ -109,7 +109,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         .port("vhf", "2m")
         .port("uhf", "70cm"),
     );
-    let c = Ukza::start(
+    let c = Packetd::start(
         &bins,
         &dir,
         "c",

@@ -167,18 +167,22 @@ mod tests {
     #[test]
     fn editor_page_contains_textarea() {
         let html =
-            page_editor(&test_call(), "/etc/noded.kdl", "NODECALL=N7LEM", None).into_string();
+            page_editor(&test_call(), "/etc/ubbnode.kdl", "NODECALL=N7LEM", None).into_string();
         assert!(html.contains("<textarea"));
         assert!(html.contains("NODECALL=N7LEM"));
-        assert!(html.contains("/etc/noded.kdl"));
+        assert!(html.contains("/etc/ubbnode.kdl"));
         assert!(html.contains("Save Configuration"));
     }
 
     #[test]
     fn editor_page_with_success_message() {
-        let html =
-            page_editor(&test_call(), "/etc/noded.kdl", "content", Some(Notice::Saved("Saved OK")))
-                .into_string();
+        let html = page_editor(
+            &test_call(),
+            "/etc/ubbnode.kdl",
+            "content",
+            Some(Notice::Saved("Saved OK")),
+        )
+        .into_string();
         assert!(html.contains("Saved OK"));
         assert!(html.contains("class=\"msg\""));
     }
@@ -187,7 +191,7 @@ mod tests {
     fn editor_page_with_error_message() {
         let html = page_editor(
             &test_call(),
-            "/etc/noded.kdl",
+            "/etc/ubbnode.kdl",
             "content",
             Some(Notice::Failed("File not found")),
         )

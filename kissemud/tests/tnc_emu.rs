@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use testkit::packetd::{Bins, Ether, Station, Ukza};
+use testkit::packetd::{Bins, Ether, Packetd, Station};
 use testkit::{log_dir, write_file};
 
 fn raw(terminal: &std::fs::File) {
@@ -34,20 +34,20 @@ fn expect(terminal: &mut std::fs::File, seen: &mut String, needle: &str, within:
 }
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
 fn a_caller_reaches_the_program_at_the_emulated_tnc() {
     let bins = Bins::from_env();
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
     let answering =
-        Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
+        Packetd::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
     let calling =
-        Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
+        Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
     let pty = dir.join("tnc0");
     let config = write_file(
         &dir,
-        "utncemud.kdl",
+        "kissemud.kdl",
         &format!(
             r#"
 daemon {{
@@ -63,13 +63,13 @@ tnc_emu_port {{
             pty.display()
         ),
     );
-    let utncemud = testkit::process::spawn_with(
+    let kissemud = testkit::process::spawn_with(
         Path::new(env!("CARGO_BIN_EXE_kissemud")),
         &[config.to_str().unwrap()],
-        &dir.join("utncemud.log"),
+        &dir.join("kissemud.log"),
         &[("RUST_LOG", "debug")],
     );
-    utncemud.says("TNC emulator answers calls to N7LEM-7", Duration::from_secs(10));
+    kissemud.says("TNC emulator answers calls to N7LEM-7", Duration::from_secs(10));
 
     let mut terminal = OpenOptions::new().read(true).write(true).open(&pty).unwrap();
     raw(&terminal);
@@ -107,9 +107,9 @@ tnc_emu_port {{
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(
         stdout.contains("go ahead"),
-        "what the program typed reaches the caller: {stdout:?}\ncaller: {}\nutncemud:\n{}",
+        "what the program typed reaches the caller: {stdout:?}\ncaller: {}\nkissemud:\n{}",
         String::from_utf8_lossy(&out.stderr),
-        utncemud.tail()
+        kissemud.tail()
     );
 }
 
@@ -128,14 +128,15 @@ fn kissemud(dir: &Path, name: &str, sessions: &str, ports: &str) -> testkit::pro
 }
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
 fn what_one_tnc_sends_unproto_another_monitors() {
     let bins = Bins::from_env();
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
     let near =
-        Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
-    let far = Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
+        Packetd::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
+    let far =
+        Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
     let sending = dir.join("tnc0");
     let hearing = dir.join("tnc1");
@@ -216,27 +217,27 @@ fn host_command(terminal: &mut std::fs::File, channel: u8, command: &[u8]) -> Ve
 }
 
 #[test]
-#[ignore = "stands a live ukza up: tools/interop.sh"]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
 fn a_caller_reaches_the_host_program_at_a_wa8ded_tnc() {
     let bins = Bins::from_env();
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
     let answering =
-        Ukza::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
+        Packetd::start(&bins, &dir, "n7lem", &Station::new("N7LEM", &ether.at).port("vhf", "2m"));
     let calling =
-        Ukza::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
+        Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
     let pty = dir.join("tnc0");
-    let utncemud = kissemud(
+    let kissemud = kissemud(
         &dir,
-        "utncemud",
+        "kissemud",
         &answering.sessions.url(),
         &format!(
             "tnc_emu_port {{\n    id \"N7LEM-7\"\n    pty_path \"{}\"\n    port \"vhf\"\n    mode \"wa8ded\"\n}}\n",
             pty.display()
         ),
     );
-    utncemud.says("TNC emulator answers calls to N7LEM-7", Duration::from_secs(10));
+    kissemud.says("TNC emulator answers calls to N7LEM-7", Duration::from_secs(10));
 
     let mut terminal = OpenOptions::new().read(true).write(true).open(&pty).unwrap();
     raw(&terminal);
@@ -271,10 +272,10 @@ fn a_caller_reaches_the_host_program_at_a_wa8ded_tnc() {
     while !String::from_utf8_lossy(&data).contains("hello from W1AW") {
         assert!(
             Instant::now() < deadline,
-            "no call and data within 40s; status {:?}, data {:?}\nutncemud:\n{}",
+            "no call and data within 40s; status {:?}, data {:?}\nkissemud:\n{}",
             String::from_utf8_lossy(&status),
             String::from_utf8_lossy(&data),
-            utncemud.tail()
+            kissemud.tail()
         );
         let reply = host_command(&mut terminal, 1, b"G");
         match reply[1] {
@@ -293,8 +294,8 @@ fn a_caller_reaches_the_host_program_at_a_wa8ded_tnc() {
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(
         stdout.contains("go ahead"),
-        "what the host program sent reaches the caller: {stdout:?}\ncaller: {}\nutncemud:\n{}",
+        "what the host program sent reaches the caller: {stdout:?}\ncaller: {}\nkissemud:\n{}",
         String::from_utf8_lossy(&out.stderr),
-        utncemud.tail()
+        kissemud.tail()
     );
 }

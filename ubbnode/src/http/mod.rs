@@ -3,7 +3,7 @@
 //! HTTP web server for node management and status.
 //!
 //! Provides a web interface via axum for monitoring and managing
-//! the noded node. Generates HTML status pages from live node state.
+//! the ubbnode node. Generates HTML status pages from live node state.
 //! Communicates with the node thread via decomposed handles.
 
 pub(crate) mod aprs_pages;
