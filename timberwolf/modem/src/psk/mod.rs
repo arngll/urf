@@ -609,10 +609,10 @@ mod tests {
     }
 
     #[test]
-    fn the_carrier_loop_is_narrower_under_oqpsk() {
+    fn the_carrier_loop_is_narrower_under_qpsk_and_oqpsk() {
         assert_eq!(
             [Mode::Bpsk, Mode::Qpsk, Mode::Oqpsk].map(Mode::carrier_bandwidth),
-            [0.04, 0.04, 0.02]
+            [0.04, 0.02, 0.02]
         );
     }
 
@@ -629,7 +629,7 @@ mod tests {
                 .map(|mode| [18.2, 18.4, 6.6, 6.7].map(|offset_hz| detuned(mode, offset_hz))),
             [
                 [false, true, false, false],
-                [false, true, false, false],
+                [true, true, false, true],
                 [true, true, false, true]
             ]
         );
