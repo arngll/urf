@@ -424,3 +424,104 @@ fn a_first_segment_cut_short_while_reassembling_is_its_own_error() {
     );
     assert!(!ss.is_accumulating());
 }
+
+fn segment(info: &'static [u8]) -> Bytes {
+    Bytes::from_static(info)
+}
+
+#[test]
+fn continuations_counting_down_to_zero_reassemble_the_unit() {
+    let mut ss = SegmentSession::new();
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(b"\x82\xf0A")),
+        ReassembleResult::Accumulating,
+    );
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(b"\x01B")),
+        ReassembleResult::Accumulating,
+    );
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(b"\x00C")),
+        ReassembleResult::Reassembled(Pid::NoLayer3, Bytes::from_static(b"ABC")),
+    );
+}
+
+#[test]
+fn a_continuation_after_a_lost_segment_discards_the_unit() {
+    let mut ss = SegmentSession::new();
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(b"\x83\xf0A")),
+        ReassembleResult::Accumulating,
+    );
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(b"\x01C")),
+        ReassembleResult::Error(Error::OutOfSequence {
+            expected: Remaining::from_bits(2),
+            got: Remaining::from_bits(1),
+        }),
+    );
+    assert!(!ss.is_accumulating());
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(b"\x00D")),
+        ReassembleResult::Error(Error::NoActiveReassembly),
+    );
+}
+
+#[test]
+fn a_repeated_continuation_count_discards_the_unit() {
+    let mut ss = SegmentSession::new();
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(b"\x85\xf0A")),
+        ReassembleResult::Accumulating,
+    );
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(b"\x04B")),
+        ReassembleResult::Accumulating,
+    );
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(b"\x04B")),
+        ReassembleResult::Error(Error::OutOfSequence {
+            expected: Remaining::from_bits(3),
+            got: Remaining::from_bits(4),
+        }),
+    );
+    assert!(!ss.is_accumulating());
+}
+
+#[test]
+fn a_unit_takes_at_most_128_segments() {
+    let mut ss = SegmentSession::new();
+    let (last, rest) = SEGMENTS_OF_255.split_last().unwrap();
+    for info in rest {
+        assert_eq!(
+            ss.reassemble_inbound(Pid::SegmentationFragment, segment(info)),
+            ReassembleResult::Accumulating,
+        );
+    }
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(last)),
+        ReassembleResult::Reassembled(Pid::NoLayer3, Bytes::from_static(&[b'A'; 255])),
+    );
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(last)),
+        ReassembleResult::Error(Error::NoActiveReassembly),
+    );
+}
+
+#[test]
+fn a_continuation_repeated_in_a_128_segment_unit_discards_it() {
+    let mut ss = SegmentSession::new();
+    for info in &SEGMENTS_OF_255[..64] {
+        assert_eq!(
+            ss.reassemble_inbound(Pid::SegmentationFragment, segment(info)),
+            ReassembleResult::Accumulating,
+        );
+    }
+    assert_eq!(
+        ss.reassemble_inbound(Pid::SegmentationFragment, segment(SEGMENTS_OF_255[63])),
+        ReassembleResult::Error(Error::OutOfSequence {
+            expected: Remaining::from_bits(0x3f),
+            got: Remaining::from_bits(0x40),
+        }),
+    );
+}

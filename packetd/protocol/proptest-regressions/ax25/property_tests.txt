@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 15d3224d41fdf83a1fb587bafae773ea3c9220e5c2247673149dfcc7476f876c # shrinks to frames = [(SegmentationFragment, b"\x82\0"), (SegmentationFragment, b"\0")]

@@ -4,7 +4,8 @@
     "arngll": {"runs": 1000000, "seconds": 900, "max_len": 512},
     "ax25": {"runs": 1000000, "seconds": 900, "max_len": 512},
     "netrom": {"runs": 1000000, "seconds": 900, "max_len": 512},
-    "rose": {"runs": 1000000, "seconds": 900, "max_len": 512}
+    "rose": {"runs": 1000000, "seconds": 900, "max_len": 512},
+    "segment": {"runs": 1000000, "seconds": 900, "max_len": 512}
   },
   "timberwolf": {
     "afsk": {"runs": 25000, "seconds": 1800, "max_len": 16384},

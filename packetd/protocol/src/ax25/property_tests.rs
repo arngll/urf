@@ -22,6 +22,59 @@ fn data() -> impl Strategy<Value = Vec<u8>> {
     ]
 }
 
+fn frames() -> impl Strategy<Value = Vec<(Pid, Bytes)>> {
+    let segment = (
+        any::<bool>(),
+        0u8..4,
+        prop::collection::vec(any::<u8>(), 0..4),
+    )
+        .prop_map(|(first, remaining, rest)| {
+            let mut info = vec![u8::from(first) << 7 | remaining];
+            info.extend(rest);
+            (Pid::SegmentationFragment, Bytes::from(info))
+        });
+    let any_frame = (
+        any::<u8>().prop_map(Pid::from_byte),
+        prop::collection::vec(any::<u8>(), 0..4),
+    )
+        .prop_map(|(pid, info)| (pid, Bytes::from(info)));
+    prop::collection::vec(prop_oneof![4 => segment, 1 => any_frame], 0..32)
+}
+
+fn unit_ending_with(frames: &[(Pid, Bytes)]) -> Option<(Pid, Bytes)> {
+    let mut pieces = Vec::new();
+    for (k, (pid, info)) in frames.iter().rev().enumerate() {
+        if *pid != Pid::SegmentationFragment {
+            return None;
+        }
+        let (&control, rest) = info.split_first()?;
+        if usize::from(control & 0x7f) != k {
+            return None;
+        }
+        if control & 0x80 == 0 {
+            pieces.push(rest);
+            continue;
+        }
+        let (&original, first) = rest.split_first()?;
+        pieces.push(first);
+        return Some((
+            Pid::from_byte(original),
+            Bytes::from(pieces.into_iter().rev().collect::<Vec<_>>().concat()),
+        ));
+    }
+    None
+}
+
+fn delivered(result: ReassembleResult) -> Option<(Pid, Bytes)> {
+    match result {
+        ReassembleResult::Data(pid, data) | ReassembleResult::Reassembled(pid, data) => {
+            Some((pid, data))
+        }
+        ReassembleResult::Abandoned { then, .. } => then,
+        ReassembleResult::Accumulating | ReassembleResult::Error(_) => None,
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
 
@@ -53,6 +106,21 @@ proptest! {
                 || *last == ReassembleResult::Reassembled(pid, whole),
             "{last:?}"
         );
+    }
+
+    #[test]
+    fn what_is_delivered_is_the_frame_or_the_unit_its_segments_count_down_to(
+        frames in frames(),
+    ) {
+        let mut session = SegmentSession::new();
+        for (i, (pid, info)) in frames.iter().enumerate() {
+            let expected = if *pid == Pid::SegmentationFragment {
+                unit_ending_with(&frames[..=i])
+            } else {
+                Some((*pid, info.clone()))
+            };
+            prop_assert_eq!(delivered(session.reassemble_inbound(*pid, info.clone())), expected);
+        }
     }
 
     #[test]
