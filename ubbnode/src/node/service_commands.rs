@@ -6,7 +6,7 @@
 //! up, APRS asks its service, and CMS and FLMSG report their
 //! subsystems absent.
 //!
-//! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
+//! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use crate::command;
 use crate::command::eval::Commands;

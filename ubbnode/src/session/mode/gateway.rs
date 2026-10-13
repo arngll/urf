@@ -2,7 +2,7 @@
 
 //! Gateway session mode.
 //!
-//! Design: [session-modes](/docs/sessiond/design/session-modes.md)
+//! Design: [session-modes](/docs/ubbnode/design/session-modes.md)
 //!
 //! [`GatewayMode`] implements [`Mode`] for outbound L4 connects.
 //! The mode handles exit commands (`/B`, `/BYE`) locally; all other

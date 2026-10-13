@@ -3,7 +3,7 @@
 //! The CONVERS conference as a session mode.
 //!
 //! Design: [convers](/docs/sessiond/design/convers.md),
-//! [session-modes](/docs/sessiond/design/session-modes.md)
+//! [session-modes](/docs/ubbnode/design/session-modes.md)
 //!
 //! [`ConversMode`] is the relay between the session's TTY and the
 //! conference task: lines the operator types go to the conference,

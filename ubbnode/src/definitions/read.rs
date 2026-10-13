@@ -6,7 +6,7 @@
 //! give.  A string literal is double-quoted, with `\"` and `\\`
 //! inside it; a literal bracket in a word is written doubled, `[[`.
 //!
-//! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
+//! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use std::collections::BTreeMap;
 

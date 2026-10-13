@@ -2,7 +2,7 @@
 
 //! Node command session mode.
 //!
-//! Design: [session-modes](/docs/sessiond/design/session-modes.md),
+//! Design: [session-modes](/docs/ubbnode/design/session-modes.md),
 //! [session-daemon](/docs/sessiond/design/session-daemon.md)
 //!
 //! The node's [`TextUi`] under a [`LineMode`] is the mode for

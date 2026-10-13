@@ -5,7 +5,7 @@
 //! succeeds, so sysop privilege is the stack's composition, not a
 //! flag.
 //!
-//! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
+//! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 //!
 //! Has only the commands that act on session-server state: monitor
 //! capture, mail housekeeping, forwarding statistics, and connect

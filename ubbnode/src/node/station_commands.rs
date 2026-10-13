@@ -9,7 +9,7 @@
 //! LOCK and CLEAR have no home here.
 //!
 //! Design: [session-interface](/docs/sessiond/design/session-interface.md),
-//! [command-definitions](/docs/sessiond/design/command-definitions.md)
+//! [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use crate::definitions::Binding;
 use async_trait::async_trait;

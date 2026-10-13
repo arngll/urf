@@ -6,7 +6,7 @@
 //! over them.  One definition drives the reader, the usage line, the
 //! help entry and the short form.
 //!
-//! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
+//! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use std::collections::BTreeMap;
 use std::fmt;

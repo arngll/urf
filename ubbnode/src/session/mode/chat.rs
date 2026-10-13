@@ -2,7 +2,7 @@
 
 //! Chat session mode.
 //!
-//! Design: [session-modes](/docs/sessiond/design/session-modes.md)
+//! Design: [session-modes](/docs/ubbnode/design/session-modes.md)
 //!
 //! [`ChatMode`] implements [`Mode`] for the interactive chat relay.
 //! It bridges between the session's IO adapter and the chat engine

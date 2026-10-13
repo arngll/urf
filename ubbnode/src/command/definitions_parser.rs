@@ -5,7 +5,7 @@
 //! reads a line against, and the set is what a call is bound to and
 //! run as.
 //!
-//! Design: [command-definitions](/docs/sessiond/design/command-definitions.md)
+//! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use async_trait::async_trait;
 

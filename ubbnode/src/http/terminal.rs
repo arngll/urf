@@ -2,7 +2,7 @@
 
 //! WebSocket-based sysop terminal.
 //!
-//! Design: [http-terminal](/docs/sessiond/design/http-terminal.md)
+//! Design: [http-terminal](/docs/ubbnode/design/http-terminal.md)
 //!
 //! Replaces the frameset-based polling terminal with a WebSocket
 //! transport that plugs into the existing session infrastructure.
