@@ -30,7 +30,7 @@ futures-util = "0.3"
 hex = "0.4"
 http = "1"
 hmac = "0.13"
-igd-next = { version = "0.16", features = ["aio_tokio"] }
+igd-next = { version = "0.18", features = ["aio_tokio"] }
 imap-next = { version = "0.3", features = ["stream"] }
 kdl = "6"
 libunftp = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }

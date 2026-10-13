@@ -66,7 +66,8 @@ pub(crate) fn mappings(
 
 pub async fn run(services: ServicesConfig, node: station::Id, cancel: CancellationToken) {
     log::info!("UPnP: searching for IGD gateway...");
-    let options = SearchOptions { timeout: Some(DISCOVERY_TIMEOUT), ..Default::default() };
+    let mut options = SearchOptions::default();
+    options.timeout = Some(DISCOVERY_TIMEOUT);
     let gateway = match igd_aio::search_gateway(options).await {
         Ok(gateway) => gateway,
         Err(e) => {
