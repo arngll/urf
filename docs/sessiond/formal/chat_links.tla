@@ -208,11 +208,11 @@ Commit(next, from, o) ==
         /\ told' = st.told
         /\ Receive(from, o, st.out)
 
-Settle(next, n, c, rest) ==
+Settle(next, n, c) ==
     \E st \in {next} :
         LET shut == {d \in st.loops : d = c \/ side[<<n, d>>] = "Linked"}
             o == [e \in Dir |-> IF e[1] = n /\ e[2] \in shut THEN "none" ELSE on[e]]
-            ch == Put(o, [chan EXCEPT ![In(n, c)] = rest \o Tail(@)], st.out)
+            ch == Put(o, [chan EXCEPT ![In(n, c)] = Tail(@)], st.out)
         IN /\ cn' = st.cn
            /\ users' = st.users
            /\ told' = st.told
@@ -273,7 +273,7 @@ Tells(next, n, live) ==
 
 TellLinks(st, n) == IF BreakLoops THEN Tells(st, n, LinkedFrom(n)) ELSE st
 
-Wrap(st, n, c, kind) == [st EXCEPT !.out[<<n, c>>] = <<Fr(kind, "-", @, "-")>>]
+Wrap(st, n, c, kind) == [st EXCEPT !.out[<<n, c>>] = <<Fr(kind, "-", <<>>, "-")>> \o @]
 
 Fresh(n, c) == [Here EXCEPT !.cn[n][c][c] = @ + 1, !.told[n][c] = NoTold]
 
@@ -400,12 +400,9 @@ ReadOk(n, c) ==
                                    ![<<c, n>>] = IF @ = k THEN "none" ELSE @]
                /\ told' = [told EXCEPT ![n][c] = NoTold]
                /\ UNCHANGED <<cn, users>>
-          ELSE LET heard == Head(chan[In(n, c)]).y
-                   mine == Tells(Fresh(n, c), n, LinkedFrom(n) \cup {c})
-                   rest == IF heard = <<>> THEN <<>> ELSE <<Fr("S", "-", heard, "-")>>
-               IN IF BreakLoops
-                  THEN Settle(Wrap(mine, n, c, "S"), n, c, rest)
-                  ELSE Settle(Apply(LinkUp(n, c, "S"), n, c, heard), n, c, <<>>)
+          ELSE IF BreakLoops
+               THEN Settle(Tells(Fresh(n, c), n, LinkedFrom(n) \cup {c}), n, c)
+               ELSE Settle(Apply(LinkUp(n, c, "S"), n, c, Head(chan[In(n, c)]).y), n, c)
        /\ UNCHANGED <<dups, ghost, counters>>
 
 ReadData(n, c, f) ==
@@ -437,10 +434,10 @@ ReadFrame(n, c) ==
                       /\ UNCHANGED <<side, on, know, shown, shownTwice>>
                  ELSE ReadData(n, c, f)
             [] f.k = "S" ->
-                 /\ Settle(TellLinks(Apply(Here, n, c, f.y), n), n, c, <<>>)
+                 /\ Settle(Apply(Here, n, c, f.y), n, c)
                  /\ UNCHANGED <<dups, shown, shownTwice>>
             [] f.k \in {"J", "L", "T", "N", "Q"} ->
-                 /\ Settle(TellLinks(Gossip(Here, n, c, f), n), n, c, <<>>)
+                 /\ Settle(TellLinks(Gossip(Here, n, c, f), n), n, c)
                  /\ UNCHANGED <<dups, shown, shownTwice>>
     /\ UNCHANGED <<said, audience, disturbed, counters>>
 

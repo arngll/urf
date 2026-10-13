@@ -12,6 +12,7 @@
   "chat_links_same_text.cfg": {"spec":"chat_links","expect":"violates","invariant":"ReachesItsTopic"},
   "chat_links_topic_as_sender.cfg": {"spec":"chat_links","expect":"violates","invariant":"PresenceAgreesWhenQuiet"},
   "chat_links_tree.cfg": {"spec":"chat_links","expect":"holds"},
+  "chat_links_two_users.cfg": {"spec":"chat_links","expect":"holds"},
   "circuit_lifecycle.cfg": {"spec":"circuit_lifecycle","expect":"holds"},
   "circuit_lifecycle_close_drops_reset.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"ResetHeard"},
   "circuit_lifecycle_cut_goodbye.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"GoodbyeLosesNothing"},

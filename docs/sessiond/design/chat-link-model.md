@@ -59,11 +59,12 @@ end that dialed it, and each end is on at most one circuit at a time
 frames (`chan`): `*RTL`, the disconnect of a refused call, the close
 of a circuit whose far end failed, the gossip frames `J`, `L`, `T`,
 `D`, `N` and `Q`, each naming its node as LinBPQ's do, and a new
-link's state. What `state_tell` sends is one
-record, read at once: the callee's goes with its `OK`, the caller's
-follows it. The frames of a `state_tell` are contiguous on the wire,
-and reading them as one keeps the state space small enough to check;
-the gossip rules apply to each in order.
+link's state. With `BreakLoops`, a new link's state is the frames the
+comparison sends (see What each link was told), and each is read by a
+step of its own (see Reading a new link's state, below). Without it,
+what `state_tell` sends is one record, read at once: the callee's goes
+with its `OK`, the caller's follows it, and the gossip rules apply to
+each of its frames in order.
 
 Each node holds LinBPQ's per-circuit node references (`cn`), the users
 it knows with the circuit it learned each on and the topic it
@@ -110,10 +111,10 @@ expiries, dials, and user moves (joins, leaves and topic changes).
 - `ReadOk(n, c)`, `ReadDisc(n, c)`: the caller reads `OK`, and drops
   the link if the node became known meanwhile, or links and sends its
   state; or it reads the refusal. With `BreakLoops`, the caller
-  sends its whole state first, as the engine's `linked` and LinBPQ's
-  `state_tell` on `OK` do (3766-3780), and reads the callee's state
-  after it, as the next frame on the circuit; the comparison after
-  that read sends what then differs.
+  sends its whole state, as the engine's `linked` and LinBPQ's
+  `state_tell` on `OK` do (3766-3780), and then reads the callee's
+  state, which follows the `OK` on the circuit, a frame at a time with
+  `ReadFrame`.
 - `ReadFrame(n, c)`: the gossip rules above, and with `BreakLoops`,
   usrv's loop rules (see Breaking loops, below): a node link for a
   node already known on another circuit closes, in the same step,
@@ -198,6 +199,11 @@ usrv's loop breaking and told sets, and without them they do not (see
 LinBPQ's limitations and Breaking loops, below).
 `chat_links_liveness.cfg` is the same cycle with no moves and three
 dials, and holds EventuallyQuiet, the one property it checks.
+`chat_links_two_users.cfg` is the same cycle with two users: one at
+`n1` in chat from the start, and one at `n3` who can join as the move.
+It checks the same invariants as `chat_links.cfg`, on a state space
+small enough to finish in hours now that a new link's state is read
+a frame at a time.
 `chat_links_tree.cfg` is a chain of three nodes with users at the ends
 who join as moves, three moves, four dials and up to two lost links,
 and holds every property. These
@@ -372,6 +378,44 @@ two circuits; that is LinBPQ's window, as before. The frames are
 LinBPQ's own `J`, `L`, `T`, `N` and `Q`, in LinBPQ's form: a node link
 names the sending node (`node_xmit`, 2155), and a join or a leave
 carries the user's name and QTH (`user_xmit`).
+
+## Reading a new link's state
+
+The engine sends a new link's state as separate `J`, `T` and `N`
+frames: the callee sends `OK` and then the frames of its comparison
+(`handle_rtl`, `linked`, `tell_links`), and the caller, on reading
+`OK`, sends the frames of its own (`handle_ok`, `linked`). Each end
+reads the other's a line at a time (`link_message_received`,
+`process_control_frame`), and each read ends with `tell_links`. Between
+two frames of a state, then:
+
+- the reader may read frames from its other circuits, including a node
+  link that closes a loop, and the `OK` or `*RTL` of another link;
+- the reader's users may join, leave, change topic and speak;
+- the new link's circuit, or another of the reader's, may fail, and
+  the reader may run `link_drop` on it, with part of the state
+  applied;
+- the reader tells its other links, and the sender, what each frame
+  changed before it reads the next, so a fact can be told and then
+  withdrawn within one state, where a single read would tell only the
+  net difference.
+
+With `BreakLoops` the model sends the state as those frames, in the
+comparison's order, and `ReadFrame` reads each in its own step and
+ends it with the comparison, so it has every interleaving above. The
+`OK` is a frame of its own ahead of the callee's state; the caller
+sends no handshake ahead of its own. Within each group (node links,
+then a join and a topic frame for each user) the engine sends in
+callsign order, and the model in one fixed order of its own; the order
+within a group is not explored. The keepalive the callee sends after its state
+is out of scope, as are all keepalives.
+
+Without `BreakLoops` the model keeps the single read. Those
+configurations show LinBPQ's and old usrv's faults, so each must find
+a violation, and the single read is one of the finer schedules: the
+same frames applied in the same order with nothing between them, their
+relays sent in the same order. A violation found with it is one the
+finer reading has too.
 
 ## Where usrv does not follow LinBPQ
 
