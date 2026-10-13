@@ -142,7 +142,8 @@ transform normalization follows [RustFFT](https://docs.rs/rustfft/6.4.1/rustfft/
 ## Channel gate
 
 tools/channel.sh measures the matrix once for each noise seed 1 through 20,
-running the 20 measurements concurrently, and tools/channel.jq compares the
+running at most `CHANNEL_JOBS` measurements at once (8 when it is unset),
+and tools/channel.jq compares the
 result with tools/channel-baseline.json. The baseline records the seed set
 and, for each case, its parameters, transmitted identities, the total number
 of unique decodes over the 20 seeds (the minimum) and the sample standard
@@ -224,7 +225,10 @@ sum over the noisy cases as it was. Three other bounds were considered:
   floor's 5.
 
 Baseline updates require an explicit tools/channel.sh --rebaseline in a
-separate commit.
+separate commit. `--rebaseline` prints the comparison with the old baseline
+and writes the measured baseline whether or not that comparison blocks, so
+an approved change to a count that blocks goes through the tool
+(timberwolf-z1r.138).
 
 ## Every-phase run
 
@@ -238,7 +242,7 @@ turned keyings are another.
 It is not a commit-time check: `tools/daily.sh` runs it after the channel
 gate, and it runs on demand (timberwolf-z1r.109).
 
-It runs in two steps. `channel --every-phase --seed N --record DIR` writes
+It runs in two steps, each at most `CHANNEL_JOBS` seeds at once. `channel --every-phase --seed N --record DIR` writes
 each case's received samples, after every impairment, to
 `DIR/CASE.iq` (I/Q, interleaved little-endian f32) or `DIR/CASE.f32`
 (real samples), and reports what was sent; `channel --every-phase --seed
