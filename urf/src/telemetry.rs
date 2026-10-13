@@ -209,7 +209,13 @@ pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, Te
 
 #[cfg(test)]
 mod tests {
-    use super::choose_filter;
+    use super::{choose_filter, meter_provider};
+
+    #[tokio::test]
+    async fn a_meter_provider_builds_and_shuts_down() {
+        let provider = meter_provider().expect("a meter provider");
+        assert!(matches!(provider.shutdown(), Ok(())));
+    }
 
     #[test]
     fn valid_rust_log_wins() {
