@@ -100,11 +100,7 @@ fn raised_cosine_half_a_symbol_off(rolloff: f32) -> f32 {
     FRAC_2_PI * (PI * rolloff / 2.0).cos() / denominator
 }
 
-/// How far, in radians a symbol, the carrier's frequency measured over a
-/// preamble must be from the Costas loop's before the loop is set to it:
-/// 10 Hz at 1600 symbols a second, which the loop pulls in within the
-/// preamble by itself.
-const RETUNE_ABOVE: f32 = 0.04;
+const PULL_IN_SYMBOLS: f32 = 8.0;
 
 /// How far, in radians, the carrier's phase measured over a preamble must
 /// be from the Costas loop's before the loop is set to it: half the 45
@@ -319,6 +315,7 @@ impl OqpskDemodBuilder {
             i_delay: delay::Delay::new(self.mode.delay(sps)),
             samples_per_symbol: sps,
             symbol_buf: Vec::new(),
+            retunes: true,
         }
     }
 }
@@ -344,6 +341,7 @@ pub struct OqpskDemod {
     samples_per_symbol: f32,
     /// Reusable output buffer.
     symbol_buf: Vec<SoftSymbol>,
+    retunes: bool,
 }
 
 impl OqpskDemod {
@@ -394,7 +392,9 @@ impl OqpskDemod {
     /// Whether the Costas loop's frequency is further from `frequency`
     /// than the loop pulls in within a preamble.
     fn is_detuned(&self, frequency: f32) -> bool {
-        (frequency - self.costas.freq_estimate()).abs() * self.samples_per_symbol > RETUNE_ABOVE
+        self.retunes
+            && (frequency - self.costas.freq_estimate()).abs() * self.samples_per_symbol
+                > self.costas.pull_in_within(PULL_IN_SYMBOLS)
     }
 
     /// Whether either loop is further from `burst` than tracking puts it.
@@ -445,7 +445,9 @@ impl OqpskDemod {
     /// Set the loops to `burst`.
     fn take(&mut self, burst: &preamble::Acquisition) {
         let burst = self.measured(burst);
-        self.costas.retune(burst.frequency);
+        if self.retunes {
+            self.costas.retune(burst.frequency);
+        }
         if let Some(phase) = burst.phase {
             self.costas.turn(phase);
         }

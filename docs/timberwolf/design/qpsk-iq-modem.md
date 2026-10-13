@@ -331,8 +331,8 @@ and the demodulator sets the loops to the measurement:
   when their magnitudes agree to 0.5.
 
 The demodulator sets the loops only when one is further from the
-measurement than tracking puts it: the frequency 0.04 rad a symbol
-(10 Hz at 1600), the phase π/8 (half the false lock's 45°), or the
+measurement than tracking puts it: the frequency the Costas loop pulls
+in within 8 symbols, the phase π/8 (half the false lock's 45°), or the
 instant an eighth of a symbol.  It turns the Costas loop to the nearest
 of the measured phase's four rotations and moves the timing loop to the
 nearest measured instant, so a loop already locked keeps its rotation
@@ -346,6 +346,36 @@ up to 14 samples back, which at 30 samples a symbol decided (0.30, -6.34)
 on a unit constellation and moved Gardner's period 2.3 samples
 (timberwolf-z1r.54.8).  The channel gate and the decode counts are
 unchanged by it at 20 seeds.
+
+The frequency threshold is the loop's own (timberwolf-z1r.140).  By
+Gardner's pull-in time, T_P = Δω²/(2ζω_n³), a second-order loop pulls
+in Δω = √(2ζω_n³·T_P) within T_P symbols, and with 2ζω_n = K_d·k_p and
+ω_n² = K_d·k_i, the loop's gains and its detector's gain,
+Δω = K_d·√(k_p·k_i·T_P) (`CostasLoop::pull_in_within`).  The threshold
+had been 0.04 rad a symbol for every loop, 10 Hz at 1600 symbols a
+second, which the loop at 0.04 pulls in within the preamble.  On HDLC's
+flags at 1600 symbols a second, from every 15 degrees of phase and every
+start sample, not retuned, the loop locked by symbol 128 up to 23 Hz at
+0.04 (25 Hz failed) and 7.5 Hz at 0.02 (8 Hz failed under the
+decision-directed timing loop): 12.6 and 10.1 symbols of pull-in time.
+The preamble is measured after the loop has pulled part of the offset
+in, and less of the preamble is left to pull in the rest: retuning
+beyond 10 symbols' pull-in, 7.4 Hz at 0.02, a burst 10 Hz off was
+measured with the loop at 2.8 Hz, 7.2 Hz off, not retuned, and not
+locked by symbol 128.  From 3 to 14 Hz under both timing loops, QPSK
+and O-QPSK lock at every offset retuning beyond 4 to 8 symbols' pull-in
+and not at 9 and 10 Hz beyond 10 symbols'.  The demodulator retunes
+beyond 8 symbols' pull-in: 0.072 rad a symbol (18.3 Hz at 1600) at 0.04
+and 0.026 (6.7 Hz) at 0.02.  A lower threshold retunes more often on a
+measurement that noise has moved and costs frames: over seeds 1-40 of
+the 513 O-QPSK cases, against 0.04 rad a symbol, 2.5 symbols (3.7 Hz
+at 0.02) −243 frames, 4 symbols −186, 6 −123, 8 −84, 10 −55, nearly
+all at −6 and 0 dB at 1600 symbols a second and 6 dB at 16000.  Over
+seeds 1-200, 8 symbols costs O-QPSK 386 of 476445 frames, no case more
+than 22 (LDPC HDLC at 0 dB with every impairment), and BPSK's and
+QPSK's decode tracks are unchanged.  A loop of no bandwidth pulls in
+nothing and so is retuned by every measurement; the open-loop
+measurement of the detector's gain disables retuning.
 
 O-QPSK's carrier and timing are measured together.  The receiver delays
 I by half a symbol so that the timing loop takes I and Q of one symbol

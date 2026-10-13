@@ -25,6 +25,7 @@ pub struct CostasLoop {
     ki: f32,
     /// Integrator state.
     integrator: f32,
+    detector_gain: f32,
 }
 
 impl CostasLoop {
@@ -49,6 +50,7 @@ impl CostasLoop {
             kp,
             ki,
             integrator: 0.0,
+            detector_gain,
         }
     }
 
@@ -88,6 +90,10 @@ impl CostasLoop {
     pub(super) fn retune(&mut self, frequency: f32) {
         self.freq = frequency;
         self.integrator = frequency;
+    }
+
+    pub(super) fn pull_in_within(&self, symbols: f32) -> f32 {
+        self.detector_gain * (self.kp * self.ki * symbols).sqrt()
     }
 
     pub(super) fn track(&mut self, symbol: Iq, samples_per_symbol: f32) {
