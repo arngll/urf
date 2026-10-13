@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use backoff::backoff::Backoff;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -17,18 +16,14 @@ pub(crate) fn spawn(
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut backoff = backoff::ExponentialBackoffBuilder::new()
-            .with_initial_interval(Duration::from_secs(5))
-            .with_max_interval(MAX_BACKOFF)
-            .with_max_elapsed_time(None)
-            .build();
+        let mut backoff = urf::retry::Backoff::spread(Duration::from_secs(5), MAX_BACKOFF);
         loop {
             let address = format!("{host}:{port}");
             match follow(&address, &handle).await {
                 Ok(()) => tracing::warn!("GPS: {address} closed the feed"),
                 Err(e) => tracing::warn!("GPS: {address}: {e}"),
             }
-            let wait = backoff.next_backoff().unwrap_or(MAX_BACKOFF);
+            let wait = backoff.wait();
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
                 _ = cancel.cancelled() => break,

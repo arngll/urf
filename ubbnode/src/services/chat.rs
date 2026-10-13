@@ -41,8 +41,7 @@ use crate::chat::message::Topic;
 use crate::chat::{
     Config, Ending, Engine, HistoryRecord, Life, LinkId, LinkMessage, Outbound, User, UserId,
 };
-use backoff::ExponentialBackoff;
-use backoff::backoff::Backoff as _;
+use urf::retry::Backoff;
 use urf::types::station;
 
 use urf::transport::Connector;
@@ -66,10 +65,6 @@ const LOOPED_FIRST: std::time::Duration = std::time::Duration::from_secs(60);
 const LOOPED_AT_MOST: std::time::Duration = std::time::Duration::from_secs(600);
 
 const STAYED_UP: std::time::Duration = std::time::Duration::from_secs(600);
-
-fn wait(backoff: &mut ExponentialBackoff) -> std::time::Duration {
-    backoff.next_backoff().unwrap_or(backoff.max_interval)
-}
 
 /// Capacity for per-circuit outbound message channels.
 const LINK_MSG_CHANNEL_CAPACITY: usize = 64;
@@ -366,8 +361,8 @@ async fn run_chat_task(
             cancel: cancel.clone(),
             answered,
             force_reconnect: force,
-            backoff: urf::retry::doubling(RETRY_BASE, RETRY_CAP),
-            looped: urf::retry::doubling(LOOPED_FIRST, LOOPED_AT_MOST),
+            backoff: Backoff::doubling(RETRY_BASE, RETRY_CAP),
+            looped: Backoff::doubling(LOOPED_FIRST, LOOPED_AT_MOST),
             linked_at: None,
             rng: rand::make_rng(),
         };
@@ -403,8 +398,8 @@ struct LinkTask {
     cancel: tokio_util::sync::CancellationToken,
     answered: mpsc::Receiver<Circuit>,
     force_reconnect: Arc<Notify>,
-    backoff: ExponentialBackoff,
-    looped: ExponentialBackoff,
+    backoff: Backoff,
+    looped: Backoff,
     linked_at: Option<Instant>,
     rng: rand::rngs::StdRng,
 }
@@ -450,8 +445,8 @@ impl LinkTask {
                     continue;
                 }
                 Ended::Stopped => break,
-                Ended::Dropped => wait(&mut self.backoff),
-                Ended::Looped => wait(&mut self.looped),
+                Ended::Dropped => self.backoff.wait(),
+                Ended::Looped => self.looped.wait(),
             };
             called = self.back_off(wait).await;
             if self.cancel.is_cancelled() {
@@ -1318,8 +1313,8 @@ mod tests {
             cancel: cancel.clone(),
             answered: mpsc::channel(1).1,
             force_reconnect: Arc::clone(force),
-            backoff: urf::retry::Backoff::doubling(RETRY_BASE, RETRY_CAP),
-            looped: urf::retry::Backoff::doubling(LOOPED_FIRST, LOOPED_AT_MOST),
+            backoff: Backoff::doubling(RETRY_BASE, RETRY_CAP),
+            looped: Backoff::doubling(LOOPED_FIRST, LOOPED_AT_MOST),
             linked_at: None,
             rng: rand::SeedableRng::seed_from_u64(7),
         }

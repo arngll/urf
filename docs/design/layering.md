@@ -33,7 +33,7 @@ From the bottom:
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Received` | `sessiond::protocol::transport` |
    | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, `Connector` | `sessiond::core::transport` |
    | `urf::session`, `urf::sessions` | Routing a circuit to a session, and the table of live sessions | `sessiond::core::{session, sessions}` |
-   | `urf::engine` | The gRPC attachment to a packet engine | `sessiond::core::{engine, events}`; `core::backoff` gave way to the `backoff` crate (step 28) |
+   | `urf::engine` | The gRPC attachment to a packet engine | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32) |
    | `urf::monitor` | Decoding and keeping monitored frames | `sessiond::core::monitor`, less the MHEARD updater |
    | `urf::tty` | The terminal line discipline | `sessiond::apps::tty` |
    | `urf::identity`, `urf::auth` | Who a caller is, and logging them in | `sessiond::identity`, `sessiond::apps::auth` |
@@ -353,7 +353,17 @@ and the steps above left pieces behind.  Each is a step here:
     parsed the bytes.  `timberwolf/testutil`, a test tool, keeps
     `protocol` for `decode`'s `well_formed` (urf-knn.4).
 
-Steps 10 to 31 are done (2026-10-13).
+32. **`urf::retry` waits on `backon`** (urf-knn.49).  RUSTSEC-2025-0012
+    flags the `backoff` crate unmaintained, so step 28's choice goes
+    the other way: `urf::retry::Backoff` (feature `retry`) is built on
+    `backon`'s exponential backoff, `doubling` for urf's engine
+    attachment, aprsd's feed and wait for the engine's ports and
+    ubbnode's chat links, and `spread`, with jitter, for packetd's
+    modem adapter and aprsd's APRS-IS client and GPS feed, which had
+    taken `backoff` directly.  A wait is a whole number of
+    milliseconds, as tokio's timer is: `backon` doubles in `f32`.
+
+Steps 10 to 32 are done (2026-10-13).
 
 ## Where things went
 
@@ -371,7 +381,7 @@ Steps 10 to 31 are done (2026-10-13).
 | `core::session` (the rest: `Destinations`, `Service`) | `urf::session` |
 | `core::sessions`; `core::transport::spawn_event_shim` | `urf::sessions` |
 | `core::{engine, events}` | `urf::…` |
-| `core::backoff` | the `backoff` crate's `ExponentialBackoff`, made by `urf::retry::doubling` |
+| `core::backoff` | `urf::retry::Backoff`, on `backon` |
 | `core::monitor` | `urf::monitor`, but `spawn_mheard_updater` is `ubbnode::services::mheard` |
 | `core::services` | `ubbnode::services`, but `services::forward` is `ubbnode::forward::service` |
 | `store::{actor, error, schema}`, `store::db_path` | `urf::store` |

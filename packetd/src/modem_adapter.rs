@@ -9,8 +9,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::time::Duration;
 
-use backoff::backoff::Backoff as _;
-use backoff::{ExponentialBackoff, ExponentialBackoffBuilder};
+use urf::retry::Backoff;
 
 use crossbeam_channel::Sender;
 use tracing::{error, info, warn};
@@ -29,18 +28,9 @@ const MAX_RAW_FRAME_SIZE: usize = 65535;
 
 /// The wait before trying a modem again: from a tenth of a second,
 /// doubling with jitter so that ports that lost a modem together do
-/// not come back together, and never more than `max` and half again.
-fn retrying(max: Duration) -> ExponentialBackoff {
-    ExponentialBackoffBuilder::new()
-        .with_initial_interval(Duration::from_millis(100))
-        .with_max_interval(max)
-        .with_max_elapsed_time(None)
-        .build()
-}
-
-/// The next wait; there is no elapsed limit, so there is always one.
-fn wait_of(backoff: &mut ExponentialBackoff) -> Duration {
-    backoff.next_backoff().unwrap_or(backoff.max_interval)
+/// not come back together, and never more than twice `max`.
+fn retrying(max: Duration) -> Backoff {
+    Backoff::spread(Duration::from_millis(100), max)
 }
 
 // ---------------------------------------------------------------------------
@@ -317,7 +307,7 @@ async fn streaming<T, Fut>(
         }
 
         state(false);
-        let delay = wait_of(&mut backoff);
+        let delay = backoff.wait();
         warn!(name, delay_ms = delay.as_millis(), "reconnecting {} stream", kind.what);
         tokio::time::sleep(delay).await;
     }
@@ -441,7 +431,7 @@ async fn transmit_loop(
                         max = MAX_TRANSMIT_ATTEMPTS,
                         "transmit RPC failed — retrying"
                     );
-                    let delay = wait_of(&mut backoff);
+                    let delay = backoff.wait();
                     tokio::time::sleep(delay).await;
                 }
             }

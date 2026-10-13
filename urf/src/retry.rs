@@ -2,16 +2,44 @@
 
 use std::time::Duration;
 
-use backoff::{ExponentialBackoff, ExponentialBackoffBuilder};
+use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 
-pub fn doubling(first: Duration, longest: Duration) -> ExponentialBackoff {
-    ExponentialBackoffBuilder::new()
-        .with_initial_interval(first)
-        .with_max_interval(longest)
-        .with_multiplier(2.0)
-        .with_randomization_factor(0.0)
-        .with_max_elapsed_time(None)
-        .build()
+#[derive(Debug)]
+pub struct Backoff {
+    builder: ExponentialBuilder,
+    waits: ExponentialBackoff,
+    longest: Duration,
+}
+
+impl Backoff {
+    pub fn doubling(first: Duration, longest: Duration) -> Self {
+        Self::from_builder(Self::builder(first, longest), longest)
+    }
+
+    pub fn spread(first: Duration, longest: Duration) -> Self {
+        Self::from_builder(Self::builder(first, longest).with_jitter(), longest)
+    }
+
+    pub fn wait(&mut self) -> Duration {
+        let wait = self.waits.next().unwrap_or(self.longest);
+        Duration::from_millis(u64::try_from(wait.as_millis()).unwrap_or(u64::MAX))
+    }
+
+    pub fn reset(&mut self) {
+        self.waits = self.builder.build();
+    }
+
+    const fn builder(first: Duration, longest: Duration) -> ExponentialBuilder {
+        ExponentialBuilder::new()
+            .with_min_delay(first)
+            .with_max_delay(longest)
+            .with_factor(2.0)
+            .without_max_times()
+    }
+
+    fn from_builder(builder: ExponentialBuilder, longest: Duration) -> Self {
+        Self { builder, waits: builder.build(), longest }
+    }
 }
 
 #[cfg(test)]

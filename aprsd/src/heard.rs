@@ -2,14 +2,13 @@
 
 use std::time::Duration;
 
-use backoff::ExponentialBackoff;
-use backoff::backoff::Backoff as _;
 use packet_api::RecvMsgRequest;
 use packet_api::packet_client::PacketClient;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tonic::Status;
 use tonic::transport::Channel;
+use urf::retry::Backoff;
 
 use crate::task::{Gone, Handle};
 
@@ -20,7 +19,7 @@ pub(crate) fn spawn(
     sessions: PacketClient<Channel>,
     request: RecvMsgRequest,
     handle: Handle,
-    backoff: ExponentialBackoff,
+    backoff: Backoff,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -32,11 +31,11 @@ async fn hear(
     mut sessions: PacketClient<Channel>,
     request: RecvMsgRequest,
     handle: Handle,
-    mut backoff: ExponentialBackoff,
+    mut backoff: Backoff,
 ) {
     while let Ok(status) = subscribe(&mut sessions, &request, &handle, &mut backoff).await {
         tracing::warn!("APRS hears nothing until the engine is back: {}", status.message());
-        tokio::time::sleep(backoff.next_backoff().unwrap_or(backoff.max_interval)).await;
+        tokio::time::sleep(backoff.wait()).await;
     }
 }
 
@@ -44,7 +43,7 @@ async fn subscribe(
     sessions: &mut PacketClient<Channel>,
     request: &RecvMsgRequest,
     handle: &Handle,
-    backoff: &mut ExponentialBackoff,
+    backoff: &mut Backoff,
 ) -> Result<Status, Gone> {
     let mut messages = match sessions.recv_msg(request.clone()).await {
         Ok(reply) => reply.into_inner(),

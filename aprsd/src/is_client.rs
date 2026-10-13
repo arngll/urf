@@ -10,8 +10,6 @@
 
 use std::time::Duration;
 
-use backoff::backoff::Backoff;
-use backoff::{ExponentialBackoff, ExponentialBackoffBuilder};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -77,12 +75,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The wait between connection attempts: doubling from
 /// [`INITIAL_BACKOFF`] to [`MAX_BACKOFF`], reset by a connection that
 /// logs in.
-fn reconnecting() -> ExponentialBackoff {
-    ExponentialBackoffBuilder::new()
-        .with_initial_interval(INITIAL_BACKOFF)
-        .with_max_interval(MAX_BACKOFF)
-        .with_max_elapsed_time(None)
-        .build()
+fn reconnecting() -> urf::retry::Backoff {
+    urf::retry::Backoff::spread(INITIAL_BACKOFF, MAX_BACKOFF)
 }
 
 async fn run_is_client(
@@ -108,7 +102,7 @@ async fn run_is_client(
             }
             Err(e) => {
                 log::warn!("APRS-IS: connection to {addr} failed: {e}");
-                let wait = backoff.next_backoff().unwrap_or(MAX_BACKOFF);
+                let wait = backoff.wait();
                 tokio::select! {
                     _ = tokio::time::sleep(wait) => {}
                     _ = cancel.cancelled() => break,

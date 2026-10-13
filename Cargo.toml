@@ -41,7 +41,7 @@ async-channel = "2"
 async-trait = "0.1"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
 axum = { version = "0.8", features = ["ws", "multipart"] }
-backoff = { version = "0.4", default-features = false }
+backon = { version = "1.6", default-features = false, features = ["std"] }
 base64 = "0.23"
 bitflags = "2"
 bytes = "1"
