@@ -72,6 +72,21 @@ fn a_failure_has_a_detail_only_where_its_reason_does_not_say_it() {
 }
 
 #[test]
+fn a_netrom_circuit_not_placed_says_why() {
+    assert_eq!(
+        not_placed(router::NotPlaced::NoRoute, id("NOBODY")),
+        (FailureReason::NoRoute, "no route to NOBODY".to_string())
+    );
+    assert_eq!(
+        not_placed(router::NotPlaced::Full, id("N7LEM")),
+        (
+            FailureReason::EngineFull,
+            "every NET/ROM circuit name is in use".to_string()
+        )
+    );
+}
+
+#[test]
 fn a_station_crosses_the_wire_by_its_parts() {
     assert_eq!(
         wire_station(id("NJ7P-15")),

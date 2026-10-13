@@ -480,19 +480,83 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset() {
             info: Bytes::from_static(b"hello"),
         },
     );
-    let sent: Vec<Frame> = attachment
+    let sent = netrom_frames_sent(&attachment);
+    assert_eq!(
+        sent,
+        vec![Frame {
+            network: NetworkHeader::new(call("NJ7P-1").into(), call("VK2AAA").into(), 7),
+            transport: TransportHeader::new(5, 9, 5, 9, Opcode::Reset),
+            info: Bytes::new(),
+        }]
+    );
+}
+
+fn netrom_frames_sent(attachment: &Attachment) -> Vec<Frame> {
+    attachment
         .requests()
         .try_iter()
         .map(|request| match request {
             Request::Data { data, .. } => Frame::parse(&data).expect("a NET/ROM frame"),
             Request::Disconnect => panic!("the router hung up on its neighbor"),
         })
-        .collect();
+        .collect()
+}
+
+fn hold_every_circuit_name(router: &mut Router, node: station::Id) {
+    for _ in 0..65280 {
+        let _ = router
+            .circuits
+            .connect(node, node, router.node, router.params.clone())
+            .expect("a free name");
+    }
+}
+
+#[test]
+fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let via = Via {
+        id: call("VK2AAA"),
+        port: small,
+    };
+    hold_every_circuit_name(&mut router, call("VK2AAA"));
+    let (session, _caller) = session::attach();
+    let (routing, routed) = tokio::sync::oneshot::channel();
+    router.on_command(Command::Connect {
+        node: call("VK2AAA"),
+        user: call("N7LEM"),
+        session,
+        routing,
+    });
+    assert_eq!(
+        routed.blocking_recv().expect("the caller is answered"),
+        Err(NotPlaced::Full)
+    );
+    assert!(router.served.is_empty());
+
+    let (attachment, session) = session::attach();
+    router.links.adopt(via, session, || None);
+    let request = protocol::netrom::header::ConnectRequestInfo {
+        window: 4,
+        user: call("VK2AAA-3"),
+        node: call("VK2AAA"),
+        t1: None,
+    };
+    router.on_local(
+        small,
+        Frame {
+            network: NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
+            transport: TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
+            info: Bytes::copy_from_slice(&request.encode()),
+        },
+    );
+    let sent = netrom_frames_sent(&attachment);
     assert_eq!(
         sent,
         vec![Frame {
             network: NetworkHeader::new(call("NJ7P-1").into(), call("VK2AAA").into(), 7),
-            transport: TransportHeader::new(5, 9, 5, 9, Opcode::Reset),
+            transport: TransportHeader::new(5, 9, 0, 0, Opcode::ConnectAck)
+                .with_flags(false, false, true),
             info: Bytes::new(),
         }]
     );

@@ -115,6 +115,13 @@ fn heard(circuits: &mut Circuits, from: &str, header: &TransportHeader, info: By
     circuits.on_frame(t0(), id(from), header, info, &params())
 }
 
+fn opened(circuits: &mut Circuits, node: &str) -> CircuitId {
+    circuits
+        .connect(id(node), id("NJ7P-5"), id("NJ7P"), params())
+        .expect("a free name")
+        .0
+}
+
 // --- connecting ---
 
 #[test]
@@ -1119,13 +1126,13 @@ fn a_reset_while_connecting_ends_the_circuit() {
         TransportHeader::new(0, 0, LOCAL.index, LOCAL.id, Opcode::Reset),
     ] {
         let mut circuits = Circuits::default();
-        let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+        let ours = opened(&mut circuits, "N7LEM");
         assert_eq!(ours, LOCAL);
         assert_eq!(
             heard(&mut circuits, "W1AW", &header, Bytes::new()),
             Demuxed::Unknown {
                 named: CircuitId::new(header.circuit_index(), header.circuit_id()),
-                reset: None
+                answer: None
             },
             "from another node: {header:?}"
         );
@@ -1165,14 +1172,29 @@ fn frames_that_do_not_belong_to_the_state_are_ignored() {
 #[test]
 fn names_go_round_and_the_id_skips_zero() {
     let mut names = Allocator::default();
-    assert_eq!(names.allocate(), CircuitId::new(1, 1));
-    assert_eq!(names.allocate(), CircuitId::new(2, 2));
+    assert_eq!(
+        names.candidates().take(2).collect::<Vec<_>>(),
+        vec![CircuitId::new(1, 1), CircuitId::new(2, 2)]
+    );
+    assert_eq!(names.candidates().next(), Some(CircuitId::new(3, 3)));
     let mut names = Allocator {
         next_index: 255,
         next_id: 255,
     };
-    assert_eq!(names.allocate(), CircuitId::new(255, 255));
-    assert_eq!(names.allocate(), CircuitId::new(0, 1));
+    assert_eq!(
+        names.candidates().take(2).collect::<Vec<_>>(),
+        vec![CircuitId::new(255, 255), CircuitId::new(0, 1)]
+    );
+    let every: Vec<CircuitId> = Allocator::default().candidates().collect();
+    assert_eq!(every.len(), 65280);
+    assert_eq!(
+        every
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        65280
+    );
+    assert_eq!(every.iter().filter(|name| name.id == 0).count(), 0);
     assert_eq!(Window::new(0), None);
     assert_eq!(Window::new(128), None);
     assert_eq!(Window::MAX.get(), 127);
@@ -1182,7 +1204,7 @@ fn names_go_round_and_the_id_skips_zero() {
 #[test]
 fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     let mut circuits = Circuits::default();
-    let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+    let ours = opened(&mut circuits, "N7LEM");
     assert_eq!(ours, CircuitId::new(1, 1));
     let (header, info) = request(4);
     let bytes = Bytes::copy_from_slice(&info.encode());
@@ -1216,7 +1238,7 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
         heard(&mut circuits, "W1AW", &header, Bytes::new()),
         Demuxed::Unknown {
             named: CircuitId::new(7, 9),
-            reset: None
+            answer: None
         }
     );
     let effects = circuits.drive(theirs, Circuit::accept).unwrap();
@@ -1236,15 +1258,69 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
         heard(&mut circuits, "N7LEM", &stranger, Bytes::new()),
         Demuxed::Unknown {
             named: CircuitId::new(9, 9),
-            reset: Some(reset(CircuitId::new(9, 9)))
+            answer: Some(reset(CircuitId::new(9, 9)))
         }
     );
 }
 
 #[test]
+fn a_name_a_circuit_holds_is_not_given_to_another() {
+    let mut circuits = Circuits::default();
+    let held = made(&mut circuits);
+    assert_eq!(held, CircuitId::new(1, 1));
+    for _ in 1..65280 {
+        let ours = opened(&mut circuits, "W1AW");
+        assert_ne!(ours, held);
+        let _ = circuits.drive(ours, Circuit::disconnect);
+    }
+    assert_eq!(circuits.len(), 1);
+    assert_eq!(opened(&mut circuits, "W1AW"), CircuitId::new(2, 2));
+    let circuit = circuits.get(held).expect("still held");
+    assert!(circuit.is_connected());
+    assert_eq!(circuit.remote_node(), id("N7LEM"));
+    assert_eq!(circuit.remote(), Some(REMOTE));
+}
+
+#[test]
+fn with_every_name_held_a_circuit_is_refused_until_one_is_free() {
+    let mut circuits = Circuits::default();
+    let (header, info) = request(4);
+    let info = Bytes::copy_from_slice(&info.encode());
+    let Demuxed::Asked(theirs, _) = heard(&mut circuits, "N7LEM", &header, info.clone()) else {
+        panic!("a new circuit");
+    };
+    let held: Vec<CircuitId> = (1..65280).map(|_| opened(&mut circuits, "W1AW")).collect();
+    assert_eq!(circuits.len(), 65280);
+    assert_eq!(
+        circuits
+            .connect(id("W1AW"), id("NJ7P-5"), id("NJ7P"), params())
+            .map(|(local, _)| local),
+        Err(Full)
+    );
+    assert_eq!(
+        heard(&mut circuits, "W1AW", &header, info.clone()),
+        Demuxed::Unknown {
+            named: CircuitId::new(7, 9),
+            answer: Some(
+                TransportHeader::new(7, 9, 0, 0, Opcode::ConnectAck).with_flags(false, false, true)
+            ),
+        }
+    );
+    assert_eq!(
+        heard(&mut circuits, "N7LEM", &header, info),
+        Demuxed::On(theirs, Effects::default()),
+        "a request repeated finds its circuit"
+    );
+    assert_eq!(circuits.len(), 65280);
+    let freed = held[100];
+    let _ = circuits.drive(freed, Circuit::disconnect);
+    assert_eq!(opened(&mut circuits, "W1AW"), freed);
+}
+
+#[test]
 fn a_closed_circuit_is_forgotten() {
     let mut circuits = Circuits::default();
-    let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+    let ours = opened(&mut circuits, "N7LEM");
     assert!(!circuits.is_empty());
     let refused = hdr(ours, 0, 0, Opcode::ConnectAck).with_flags(false, false, true);
     let Demuxed::On(_, effects) = heard(&mut circuits, "N7LEM", &refused, Bytes::new()) else {
@@ -1257,7 +1333,7 @@ fn a_closed_circuit_is_forgotten() {
     assert!(circuits.is_empty());
     assert_eq!(circuits.drive(ours, Circuit::disconnect), None);
     // Given up on by the session, likewise.
-    let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+    let ours = opened(&mut circuits, "N7LEM");
     let effects = circuits.drive(ours, Circuit::disconnect).unwrap();
     assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
     assert!(circuits.is_empty());
@@ -1886,7 +1962,7 @@ mod paired {
 
 /// Our circuit to N7LEM, made: its far end is REMOTE.
 fn made(circuits: &mut Circuits) -> CircuitId {
-    let (ours, _) = circuits.connect(id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+    let ours = opened(circuits, "N7LEM");
     let ack = hdr(ours, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
     let Demuxed::On(_, effects) = heard(circuits, "N7LEM", &ack, Bytes::from_static(&[4])) else {
         panic!("our circuit");
@@ -1918,7 +1994,7 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset_naming_the_pair_it_named() {
             heard(&mut circuits, "N7LEM", &header, Bytes::new()),
             Demuxed::Unknown {
                 named,
-                reset: Some(reset(named)),
+                answer: Some(reset(named)),
             },
             "{opcode:?}"
         );
@@ -1931,7 +2007,10 @@ fn a_reset_for_no_circuit_is_not_answered() {
     let named = CircuitId::new(9, 7);
     assert_eq!(
         heard(&mut circuits, "N7LEM", &reset(named), Bytes::new()),
-        Demuxed::Unknown { named, reset: None }
+        Demuxed::Unknown {
+            named,
+            answer: None
+        }
     );
 }
 
@@ -1944,7 +2023,7 @@ fn a_reset_closes_the_circuit_whose_far_end_it_names() {
         heard(&mut circuits, "W1AW", &reset(REMOTE), Bytes::new()),
         Demuxed::Unknown {
             named: REMOTE,
-            reset: None
+            answer: None
         }
     );
     let other = CircuitId::new(11, 21);
@@ -1952,7 +2031,7 @@ fn a_reset_closes_the_circuit_whose_far_end_it_names() {
         heard(&mut circuits, "N7LEM", &reset(other), Bytes::new()),
         Demuxed::Unknown {
             named: other,
-            reset: None
+            answer: None
         }
     );
     let Demuxed::On(closed, effects) = heard(&mut circuits, "N7LEM", &reset(REMOTE), Bytes::new())
