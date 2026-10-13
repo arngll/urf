@@ -33,7 +33,7 @@ anyhow = "1"
 backoff = { version = "0.4", default-features = false }
 clap = { version = "4", features = ["derive"] }
 bytes.workspace = true
-getrandom = "0.3"
+getrandom = "0.4"
 strum.workspace = true
 async-channel = "2"
 signal-hook = "0.3"
