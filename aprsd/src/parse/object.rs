@@ -103,8 +103,8 @@ mod tests {
 
     #[test]
     fn an_object_report_with_its_timestamp_is_parsed() {
-        use crate::types::Position;
         use urf::types::aprs::Symbol;
+        use urf::types::geo::Position;
         assert_eq!(
             parse_object(b"LEMFEST  *150800z4736.00N/12218.00WEHamfest").ok(),
             Some(Payload::Object {

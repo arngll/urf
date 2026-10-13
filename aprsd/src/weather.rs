@@ -6,8 +6,9 @@
 //! for beaconing and IS upload.
 
 use crate::parse::position::encode_uncompressed;
-use crate::types::{Position, WeatherReport};
+use crate::types::WeatherReport;
 use urf::types::aprs::Symbol;
+use urf::types::geo::Position;
 
 const MPH_PER_M_S: f64 = 2.236_936;
 

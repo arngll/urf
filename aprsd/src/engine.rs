@@ -14,9 +14,10 @@ use crate::gate;
 use crate::message_handler::{MessageAction, MessageQueue};
 use crate::parse;
 use crate::station::StationDb;
-use crate::types::{ObjState, Payload, Position};
+use crate::types::{ObjState, Payload};
 use crate::weather;
 use urf::types::aprs::CourseSpeed;
+use urf::types::geo::Position;
 
 /// Time limit for position follow-up gating (40 minutes).
 const GATE_TIME_LIMIT: u64 = 40 * 60;

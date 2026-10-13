@@ -3,7 +3,7 @@
 //! APRS data types.
 
 use urf::types::aprs::{CourseSpeed, Symbol};
-pub use urf::types::geo::Position;
+use urf::types::geo::Position;
 
 /// Power-Height-Gain descriptor.
 #[derive(Debug, Clone, PartialEq)]

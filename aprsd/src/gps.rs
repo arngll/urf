@@ -7,7 +7,7 @@
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fix {
-    pub position: crate::types::Position,
+    pub position: urf::types::geo::Position,
     pub motion: Option<urf::types::aprs::CourseSpeed>,
 }
 
@@ -21,10 +21,10 @@ pub fn fix(sentence: &str) -> Option<Fix> {
                     speed: f64::from(speed),
                 }
             });
-            Some(Fix { position: crate::types::Position::new(rmc.lat?, rmc.lon?), motion })
+            Some(Fix { position: urf::types::geo::Position::new(rmc.lat?, rmc.lon?), motion })
         }
         nmea::ParseResult::GGA(gga) if gga.fix_type.is_some_and(|t| t.is_valid()) => Some(Fix {
-            position: crate::types::Position::new(gga.latitude?, gga.longitude?),
+            position: urf::types::geo::Position::new(gga.latitude?, gga.longitude?),
             motion: None,
         }),
         _ => None,

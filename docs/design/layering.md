@@ -192,7 +192,11 @@ and the steps above left pieces behind.  Each is a step here:
     `ubbnode::aprs`: the client (`aprsd::client`), range and grid
     (`aprsd::geo`) and symbol names (`aprsd::symbol`, now tables).
 
-Steps 10 and 11 are done (2026-10-13).
+12. **aprsd's re-exports of urf's types go** (urf-knn.7):
+    `aprsd::types::Position` and `aprsd::config::{Position, Symbol}`,
+    left by step 2; aprsd imports them from urf.
+
+Steps 10 to 12 are done (2026-10-13).
 
 ## Where things went
 
@@ -201,7 +205,7 @@ Steps 10 and 11 are done (2026-10-13).
 | `types::{abtp, arngll, config, crypto, duration, email, keys, message, netrom, port, rose, station, time}` | `urf::types::…` |
 | `types::{fwd_history, mheard, user, wp}` | `ubbnode::types::…` |
 | `mail::ha` | `urf::types::ha` |
-| `aprsd::types::Position` | `urf::types::geo::Position` (aprsd re-exports it) |
+| `aprsd::types::Position` | `urf::types::geo::Position` |
 | `config`, `identity`, `telemetry`, `shutdown`, `test_util` | `urf::…` (`test_util` under the `test-util` feature) |
 | `protocol::transport` | `urf::circuit` |
 | `protocol::{abtp, didadit}` | `ubbnode::protocol::…` |
