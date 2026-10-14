@@ -4,7 +4,30 @@
 # exit 0 = every case holds, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
-report=$(jq -nc -L tools '
+fixture=$(mktemp -d) || exit 1
+trap 'rm -rf "$fixture"' EXIT
+cat >"$fixture/a.rs" <<'EOF'
+struct Hdlc;
+impl Hdlc {
+    fn push_bit(&mut self, bit: bool) -> Option<u8> { None }
+}
+struct Kiss;
+impl Kiss {
+    fn deframe(&mut self, byte: u8) {}
+}
+struct Path;
+impl Path {
+    fn deframe(&mut self, soft: &[f32], events: &mut Vec<u8>) {}
+}
+struct Soft;
+impl Soft {
+    fn decode(&mut self, symbol: &f32) -> Option<bool> { None }
+}
+EOF
+found=$(cd "$fixture" && ast-grep scan --rule "$OLDPWD/tools/proptests-codecs.yml" --json=stream a.rs |
+  jq -s -c '[.[] | "\(.file)::\(.metaVariables.single.T.text)"] | unique')
+
+report=$(jq -nc -L tools --argjson found "${found:-null}" '
   include "proptests";
   def tested: {round_trip: "p a::rt", never_panics: "p a::np"};
   def tests: ["p a::rt", "p a::np"];
@@ -58,7 +81,11 @@ report=$(jq -nc -L tools '
     {name: "the registry narrows to the crates scanned",
      got: scoped({"c/src/a.rs::A": tested, "c/sub/src/a.rs::B": tested, "c/srcx.rs::C": tested};
                  ["c/src"]) | keys,
-     want: ["c/src/a.rs::A"]}
+     want: ["c/src/a.rs::A"]},
+
+    {name: "a bit or byte stream step is a codec only when it takes a bit or a byte",
+     got: $found,
+     want: ["a.rs::Hdlc", "a.rs::Kiss", "a.rs::Soft"]}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,

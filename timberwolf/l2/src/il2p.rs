@@ -710,6 +710,27 @@ mod tests {
                 }
             }
         }
+
+        #[test]
+        fn any_damage_corrects_to_the_payload_block_as_many_bytes_away_as_corrected_or_is_refused(
+            data in prop::collection::vec(any::<u8>(), 1..=MAX_BLOCK_DATA),
+            damage in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..=16),
+            crc in prop_oneof![Just(TrailingCrc::Absent), Just(TrailingCrc::Present)],
+        ) {
+            let rs = RsCodec::new(PAYLOAD_NROOTS, 0, 1);
+            let mut wire = payload_block(&data);
+            for (at, error) in damage {
+                let at = at.index(wire.len());
+                wire[at] ^= error;
+            }
+            let mut decoded = vec![0; wire.len() - PAYLOAD_NROOTS];
+            if let Some(corrections) = correct_payload(&rs, &wire, &mut decoded, crc) {
+                let sent = payload_block(&decoded);
+                let differing = sent.iter().zip(&wire).filter(|(a, b)| a != b).count();
+                prop_assert_eq!(differing, corrections);
+                prop_assert!(corrections <= PAYLOAD_NROOTS / 2);
+            }
+        }
     }
 
     #[test]
