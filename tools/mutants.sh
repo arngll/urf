@@ -89,14 +89,21 @@ for crate in $crates; do
     --exclude '**/proofs.rs' "$@" >"$out/log" 2>&1
   status=$?
   for outcome in caught missed timeout; do names "$out" "$outcome" >"$out/$outcome.json"; done
-  jq -nc --arg crate "$crate" --argjson status "$status" \
+  jq -nc --arg crate "$crate" --argjson status "$status" --arg mode "$mode" \
     --slurpfile caught "$out/caught.json" --slurpfile missed "$out/missed.json" \
     --slurpfile timeout "$out/timeout.json" \
     '{crate: $crate, status: $status, caught: $caught[0], missed: $missed[0],
-      timeout: $timeout[0]}'
+      timeout: $timeout[0]}
+     | .refused = if .status | IN(0, 2, 3) | not then "cargo mutants exited \(.status)"
+                  elif $mode != "change" and (.caught + .missed + .timeout | length) == 0
+                  then "cargo mutants tested no mutant"
+                  else null end'
 done >"$scratch/runs"
 
 if [ "$mode" = --rebaseline ]; then
+  jq -sc 'map(select(.refused != null) | {key: .crate, value: .refused}) | from_entries
+          | select(length > 0) | {rebaselined: false, blocked: true, refused: .}
+          | ., ("" | halt_error(2))' "$scratch/runs" || exit 2
   jq -s --slurpfile base "$baseline" '
     reduce .[] as $r ($base[0];
       .[$r.crate] = {caught: ($r.caught | length), missed: $r.missed,
@@ -120,10 +127,10 @@ jq -sc --arg mode "$mode" --slurpfile allowed "$allowed" --slurpfile base "$base
                                             ($mode == "--run" and ($b.missed | index($name))) | not)],
          ratio: ratio($c; $m),
          baseline_ratio: ratio($b.caught; $b.missed | counted | length),
-         status: $r.status}
+         status: $r.status, refused: $r.refused}
       | .blocked = ((.unexplained | length) > 0
                     or ($mode == "--run" and .baseline_ratio != null and .ratio < .baseline_ratio)
-                    or (.status != 0 and .status != 2 and .status != 3))
+                    or .refused != null)
       | {key: $r.crate, value: .})
   | {mode: $mode, crates: from_entries}
   | .blocked = any(.crates[]; .blocked)
