@@ -363,7 +363,13 @@ and the steps above left pieces behind.  Each is a step here:
     taken `backoff` directly.  A wait is a whole number of
     milliseconds, as tokio's timer is: `backon` doubles in `f32`.
 
-Steps 10 to 32 are done (2026-10-13).
+33. **aprsd's `heard` and `task` have no module cycle** (urf-knn.45).
+    What both use, the task's `Command`, `Handle` and `Gone`, moves
+    from `task` to `handle`, below them both; `task` spawns `heard`,
+    and `heard`, `gps_feed` and `serve` feed the task through
+    `handle`.
+
+Steps 10 to 33 are done (2026-10-14).
 
 ## Where things went
 

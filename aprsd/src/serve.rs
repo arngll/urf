@@ -6,7 +6,7 @@ use aprs_api as pb;
 use aprs_api::aprs_server::{Aprs, AprsServer};
 use tonic::{Request, Response, Status};
 
-use crate::task::Handle;
+use crate::handle::Handle;
 
 pub(crate) struct Service {
     handle: Handle,
@@ -18,7 +18,7 @@ impl Service {
     }
 }
 
-fn gone(_: crate::task::Gone) -> Status {
+fn gone(_: crate::handle::Gone) -> Status {
     Status::unavailable("the APRS task is gone")
 }
 

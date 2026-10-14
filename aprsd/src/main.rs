@@ -6,6 +6,7 @@
 #[cfg(test)]
 mod fake_packetd;
 mod gps_feed;
+mod handle;
 mod heard;
 mod is_client;
 mod serve;

@@ -10,104 +10,15 @@ use std::time::Duration;
 use anyhow::Context;
 use aprsd::engine::{Action, Engine};
 use packet_api::packet_client::PacketClient;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
-use urf::types::aprs::Station;
 use urf::types::station::Id;
 use weather_api::weather_client::WeatherClient;
 
-const COMMANDS: usize = 64;
+use crate::handle::{COMMANDS, Command, Handle};
+
 const WEATHER_WAIT: Duration = Duration::from_secs(10);
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the APRS task is gone")]
-pub(crate) struct Gone;
-
-pub(crate) enum Command {
-    Stations { reply: oneshot::Sender<Vec<Station>> },
-    Station { call: String, reply: oneshot::Sender<Option<Station>> },
-    MessagesPending { reply: oneshot::Sender<usize> },
-    SendMessage { addressee: String, text: String, reply: oneshot::Sender<String> },
-    KillObject { name: String, reply: oneshot::Sender<bool> },
-    Weather { report: aprsd::types::WeatherReport, wanted: aprsd::engine::WeatherFor },
-    Fix(aprsd::gps::Fix),
-    IsLine(String),
-    Heard(packet_api::Message),
-}
-
-/// The task's handle: what the gRPC service and the IGate ask of it.
-#[derive(Clone)]
-pub(crate) struct Handle {
-    tx: mpsc::Sender<Command>,
-    killed: Option<std::path::PathBuf>,
-}
-
-impl Handle {
-    async fn ask<T>(&self, command: impl FnOnce(oneshot::Sender<T>) -> Command) -> Result<T, Gone> {
-        let (reply, rx) = oneshot::channel();
-        self.tx.send(command(reply)).await.map_err(|_| Gone)?;
-        rx.await.map_err(|_| Gone)
-    }
-
-    pub(crate) async fn stations(&self) -> Result<Vec<Station>, Gone> {
-        self.ask(|reply| Command::Stations { reply }).await
-    }
-
-    pub(crate) async fn station(&self, call: &str) -> Result<Option<Station>, Gone> {
-        self.ask(|reply| Command::Station { call: call.to_owned(), reply }).await
-    }
-
-    pub(crate) async fn messages_pending(&self) -> Result<usize, Gone> {
-        self.ask(|reply| Command::MessagesPending { reply }).await
-    }
-
-    pub(crate) async fn send_message(
-        &self,
-        addressee: String,
-        text: String,
-    ) -> Result<String, Gone> {
-        self.ask(|reply| Command::SendMessage { addressee, text, reply }).await
-    }
-
-    pub(crate) async fn kill_object(&self, name: String) -> Result<bool, Gone> {
-        let killed = self.ask(|reply| Command::KillObject { name: name.clone(), reply }).await;
-        if killed == Ok(true) {
-            self.record_killed(&name);
-        }
-        killed
-    }
-
-    fn record_killed(&self, name: &str) {
-        if let Some(path) = &self.killed
-            && let Err(e) = aprsd::killed::record(path, name)
-        {
-            tracing::warn!("object {name} killed, but not recorded in {}: {e}", path.display());
-        }
-    }
-
-    pub(crate) async fn fix(&self, fix: aprsd::gps::Fix) -> Result<(), Gone> {
-        self.tx.send(Command::Fix(fix)).await.map_err(|_| Gone)
-    }
-
-    pub(crate) async fn heard(&self, message: packet_api::Message) -> Result<(), Gone> {
-        self.tx.send(Command::Heard(message)).await.map_err(|_| Gone)
-    }
-
-    /// Lines from APRS-IS go in through the same mailbox.
-    pub(crate) fn is_lines(&self) -> mpsc::Sender<String> {
-        let (tx, mut rx) = mpsc::channel::<String>(COMMANDS);
-        let commands = self.tx.clone();
-        tokio::spawn(async move {
-            while let Some(line) = rx.recv().await {
-                if commands.send(Command::IsLine(line)).await.is_err() {
-                    break;
-                }
-            }
-        });
-        tx
-    }
-}
 
 /// Run the engine on `sessions`, hearing on the ports the engine is
 /// configured for.
@@ -120,7 +31,7 @@ pub(crate) fn spawn(
     cancel: CancellationToken,
 ) -> Handle {
     let (tx, rx) = mpsc::channel(COMMANDS);
-    let handle = Handle { tx: tx.clone(), killed };
+    let handle = Handle::new(tx.clone(), killed);
     let request = packet_api::RecvMsgRequest {
         protocols: vec![packet_api::Datagram::Ax25Ui as i32],
         ports: engine.config().ports.clone(),
@@ -294,11 +205,6 @@ async fn run(
 }
 
 #[cfg(test)]
-pub(crate) fn handle(tx: mpsc::Sender<Command>) -> Handle {
-    Handle { tx, killed: None }
-}
-
-#[cfg(test)]
 mod tests {
     use super::WeatherClient;
     use super::{stations, wire};
@@ -366,27 +272,6 @@ mod tests {
         assert_eq!(killed.await.unwrap().into_inner(), aprs_api::KillObjectReply { killed: true });
         let killed = client.kill_object(aprs_api::KillObjectRequest { name: "NOSUCH".into() });
         assert_eq!(killed.await.unwrap().into_inner(), aprs_api::KillObjectReply { killed: false });
-    }
-
-    #[tokio::test]
-    async fn an_object_killed_is_recorded_in_the_killed_objects_file() {
-        let (tx, mut commands) = tokio::sync::mpsc::channel(1);
-        tokio::spawn(async move {
-            while let Some(command) = commands.recv().await {
-                if let Command::KillObject { name, reply } = command {
-                    let _ = reply.send(name == "LEMFEST");
-                }
-            }
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("killed");
-        let handle = Handle::new(tx, Some(path.clone()));
-        assert_eq!(handle.kill_object("NOSUCH".into()).await, Ok(false));
-        assert_eq!(handle.kill_object("LEMFEST".into()).await, Ok(true));
-        assert_eq!(
-            aprsd::killed::load(&path).unwrap(),
-            std::collections::HashSet::from(["LEMFEST".to_owned()])
-        );
     }
 
     #[test]

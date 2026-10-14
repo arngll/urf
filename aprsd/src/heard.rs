@@ -10,7 +10,7 @@ use tonic::Status;
 use tonic::transport::Channel;
 use urf::retry::Backoff;
 
-use crate::task::{Gone, Handle};
+use crate::handle::{Gone, Handle};
 
 pub(crate) const FIRST_RETRY: Duration = Duration::from_millis(100);
 pub(crate) const LONGEST_RETRY: Duration = Duration::from_secs(30);

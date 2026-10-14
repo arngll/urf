@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::task::Handle;
+use crate::handle::Handle;
 
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 
