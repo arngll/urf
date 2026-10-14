@@ -478,7 +478,7 @@ through the `mock_io` adapter that already exists.
 
 ## Relationship to other design docs
 
-- [architecture.md](architecture.md) — overall system architecture.
+- [architecture.md](/docs/design/layering.md) — overall system architecture.
 
 ## Update: application factories behind AppModes (2026-09-02)
 

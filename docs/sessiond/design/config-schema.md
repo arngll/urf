@@ -42,7 +42,7 @@ is an error, not a warning, consistent with the phase-2
 foreign-section rejection.  The nearest-match suggestion comes from
 the recorded known-key set for that section.
 
-**2. A reference document: `docs/config.md`.**
+**2. A reference document: `docs/sessiond/config.md`.**
 
 One page, kept in the repository: every section and key, with type,
 default, which binary consumes it (sessiond, ubbnode, or both), and the
@@ -82,7 +82,7 @@ the reference document is the source to transcribe.
 1. Strict parsing (the safety property; smallest diff surface:
    helper signatures plus the wrapper).
 2. `--check` (thin once strict parsing exists).
-3. `docs/config.md` with its drift tests.
+3. `docs/sessiond/config.md` with its drift tests.
 
 Dead config the strict parser will expose — sections and keys that
 parse into fields nothing reads — gets its own audit task: each is
@@ -139,7 +139,7 @@ silently discarded — it now starts SMTP.
 **Drift.**  A key the parser reads but the schema omits is rejected;
 the parser's own tests, which set real keys and assert the values
 that come back, are what catch it.  A key the schema accepts but no
-code reads is dead config, which usrv-1ny.4 audits.  `docs/config.md`
+code reads is dead config, which usrv-1ny.4 audits.  `docs/sessiond/config.md`
 (usrv-1ny.3) is hand-written and checked against the schema, below.
 
 Out of scope then and landed since: values (usrv-1ny.5, below).
@@ -203,7 +203,7 @@ it does when booting.  `config::summary::summary` renders the lines
 from the finalized `station::Config`, so what `--check` prints is what
 the binary would read, not a second reading of the file.
 
-**The reference (usrv-1ny.3).**  `docs/config.md` is hand-written:
+**The reference (usrv-1ny.3).**  `docs/sessiond/config.md` is hand-written:
 every section and key with its type, default and meaning, the binary
 that reads each section, the presence-means-enabled rule stated once
 with its two exceptions (`isp` and `upnp` also need `enabled #true`),

@@ -29,7 +29,7 @@ Create `src/dcd.rs` with the test module and all unit tests. The struct and impl
 //!
 //! Pure state machine that converts a per-sample squelch decision into
 //! edge-triggered DCD events with configurable deassert hold time.
-//! Design: [dcd-streaming](../docs/design/dcd-streaming.md)
+//! Design: [dcd-streaming](/docs/timberwolf/design/dcd-streaming.md)
 
 /// Tracks DCD (Data Carrier Detect) state transitions.
 ///

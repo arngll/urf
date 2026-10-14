@@ -203,8 +203,8 @@ Good-quality code whose role moves to ukza.  Do not polish it.
   30-field grab-bag) during the port.
 * **AXIP** (`drivers/src/axip/`): the one transport ukza does not
   own; native-async, 30 routing tests.
-* **Protocol lore**: [connected-loop-rewrite.md](connected-loop-rewrite.md)
-  L2-RNR/head-of-line analysis; [netrom-protocol.md](netrom-protocol.md);
+* **Protocol lore**: [connected-loop-rewrite.md](/docs/packetd/design/protocol-lore.md)
+  L2-RNR/head-of-line analysis; [netrom-protocol.md](/docs/packetd/design/protocol-lore.md);
   the WIDEn-N digipeat concept (ubpq has it, ukza does not);
   `tables.rs` active-session eviction-protection refcount idea.
 
@@ -238,7 +238,7 @@ roadmap.
   completed transfers.
 * NNTP XHDR; IMAP STATUS counts and SEARCH criteria (stubs lie to
   clients today).
-* Interlock groups ([interlock-groups.md](interlock-groups.md)) —
+* Interlock groups (`interlock-groups.md`) —
   designed, never built; a ukza-side concern now.
 * Runtime config mutation from web admin — webconfig/mail_admin
   forms render "saved" while discarding input; the honest path is

@@ -37,7 +37,7 @@ are the live ones, and only `tools/interop.sh` runs them.
 `sessiond` reads `sessiond.kdl` and `ubbnode` reads `ubbnode.kdl`, or the path
 given on the command line; both use one schema, and each binary
 refuses the sections it does not run.  `ttylinkd` reads a file of
-its own.  `docs/config.md` is the reference, key by key, and is held
+its own.  `docs/sessiond/config.md` is the reference, key by key, and is held
 to the schema by the tests; `docs/stations/` holds worked
 configurations.  `sessiond --check` and `ubbnode --check` read a file,
 report every error, and otherwise print what would run.

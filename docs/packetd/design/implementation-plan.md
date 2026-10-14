@@ -91,7 +91,7 @@ crc = "3"
 // protocol/src/lib.rs
 //! Protocol logic for AX.25, ARNGLL, and NET/ROM.
 //!
-//! Design: [architecture](../../docs/design/ax25-netrom-architecture.md)
+//! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 ```
 
 - [ ] **Step 4: Create minimal binary crate**
