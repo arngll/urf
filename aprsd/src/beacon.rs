@@ -22,7 +22,7 @@ pub fn format_position_beacon(
 
     match motion {
         Some(motion) => {
-            let course = if motion.course % 360 == 0 { 360 } else { motion.course % 360 };
+            let course = motion.course.degrees();
             info.push_str(&format!("{course:03}/{:03}", motion.speed.round().min(999.0) as u16));
         }
         None if !beacon.phg.is_empty() => info.push_str(&format!("PHG{}", beacon.phg)),

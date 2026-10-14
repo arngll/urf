@@ -5,21 +5,21 @@
 //! Maps APRS symbol table/code pairs to human-readable names.
 //! Reference: APRS101.PDF Chapter 20, Appendix 2.
 
+use urf::types::aprs::Symbol;
+
 /// Return a human-readable name for an APRS symbol.
 ///
-/// `table` is `b'/'` for primary table, `b'\\'` for secondary (alternate) table.
-/// `code` is the symbol code character (ASCII 0x21–0x7E).
+/// `symbol.table()` is `b'/'` for primary table, `b'\\'` for secondary (alternate) table.
+/// `symbol.code()` is the symbol code character (ASCII 0x21–0x7E).
 ///
 /// Returns `"Unknown"` for unrecognized symbols.
-pub fn symbol_name(table: u8, code: u8) -> &'static str {
-    let names: &[(u8, &str)] = match table {
+pub fn symbol_name(symbol: Symbol) -> &'static str {
+    let names: &[(u8, &str)] = match symbol.table() {
         b'/' => &PRIMARY,
-        b'\\' => &ALTERNATE,
         // Overlay characters (0-9, A-Z) use alternate table codes
-        b'0'..=b'9' | b'A'..=b'Z' => &ALTERNATE,
-        _ => return "Unknown",
+        _ => &ALTERNATE,
     };
-    names.iter().find(|(c, _)| *c == code).map_or("Unknown", |(_, name)| name)
+    names.iter().find(|(c, _)| *c == symbol.code()).map_or("Unknown", |(_, name)| name)
 }
 
 /// Primary symbol table (table = '/').

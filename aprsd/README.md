@@ -77,7 +77,9 @@ aprsd does not digipeat: packetd's ports do, by `digipeat-trace`,
 is an APRS object the station beacons, to APRS-IS and on its ports,
 from when it starts and then every `interval` (default `"30m"`): its
 name is 1 to 9 printable characters, and it needs a `position` and a
-`symbol`; `comment` is optional.  A sysop's `APRS OBJECT KILL NAME` at
+`symbol`; `comment` is optional.  A `symbol` is a table, `/`, `\` or
+an overlay `0`-`9` or `A`-`Z`, and a printable code.
+A sysop's `APRS OBJECT KILL NAME` at
 the node sends the object once as killed and beacons it no more; the
 name is matched exactly, case and all.  `killed_objects` names a file
 each kill is written to, one name a line, and an object it names stays

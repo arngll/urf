@@ -413,7 +413,7 @@ impl Engine {
             return actions;
         }
         let info = match &self.position {
-            Some(position) => weather::format_wx_position(position, b'/', report),
+            Some(position) => weather::format_wx_position(position, report),
             None => {
                 let Some(at) = utc(now) else {
                     return actions;
@@ -479,7 +479,7 @@ impl Engine {
             && !self.config.rx_only
             && let Some(position) = self.position
         {
-            let course = self.motion.as_ref().map(|m| f64::from(m.course));
+            let course = self.motion.as_ref().map(|m| f64::from(m.course.degrees()));
             let now_due = match (&self.config.smart, self.beaconed) {
                 (None, _) => due(&mut self.next_beacon, now, beacon.interval.as_secs()),
                 (Some(_), None) => true,

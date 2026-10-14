@@ -6,7 +6,7 @@
 //! longitude/course/speed in the first bytes of the information field.
 
 use crate::error::Error;
-use urf::types::aprs::{CourseSpeed, Symbol};
+use urf::types::aprs::{Course, CourseSpeed, Symbol};
 use urf::types::geo::Position;
 
 /// Result from MIC-E decoding.
@@ -88,6 +88,23 @@ pub fn decode_mic_e(
         lon = -lon;
     }
 
+    let course_speed = course_speed(payload)?;
+
+    // Symbol from payload bytes 6 (code) and 7 (table)
+    let sym_code = payload[6];
+    let sym_table = payload[7];
+
+    // Status text from remaining payload
+    let status = if payload.len() > 8 {
+        String::from_utf8_lossy(&payload[8..]).trim().to_string()
+    } else {
+        String::new()
+    };
+
+    Ok((Position::new(lat, lon), Symbol::try_from([sym_table, sym_code])?, course_speed, status))
+}
+
+fn course_speed(payload: &[u8]) -> Result<CourseSpeed, Error> {
     // Decode speed/course from payload bytes 3-5
     let sp_byte = payload[3] as u16 - 28;
     let dc_byte = payload[4] as u16 - 28;
@@ -101,24 +118,7 @@ pub fn decode_mic_e(
     if course >= 400 {
         course -= 400;
     }
-
-    // Symbol from payload bytes 6 (code) and 7 (table)
-    let sym_code = payload[6];
-    let sym_table = payload[7];
-
-    // Status text from remaining payload
-    let status = if payload.len() > 8 {
-        String::from_utf8_lossy(&payload[8..]).trim().to_string()
-    } else {
-        String::new()
-    };
-
-    Ok((
-        Position::new(lat, lon),
-        Symbol::new(sym_table, sym_code),
-        CourseSpeed { course, speed },
-        status,
-    ))
+    Ok(CourseSpeed { course: Course::try_from(u32::from(course))?, speed })
 }
 
 /// Decode MIC-E position with altitude extraction from the comment field.

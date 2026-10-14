@@ -78,11 +78,11 @@ const ICON_SIZE: i32 = 21;
 /// The icon sheet arranges symbols in a grid of 16 columns. The primary
 /// table (`/`) occupies rows 0-5, the alternate table (`\`) occupies
 /// rows 6-11.
-pub(crate) fn icon_css_position(table: char, code: char) -> (i32, i32) {
-    let code_offset = i32::try_from(u32::from(code).saturating_sub(0x20)).unwrap_or(0);
+pub(crate) fn icon_css_position(symbol: Symbol) -> (i32, i32) {
+    let code_offset = i32::from(symbol.code() - 0x20);
     let col = code_offset % 16;
     let row = code_offset / 16;
-    let table_offset = if table == '\\' { 6 } else { 0 };
+    let table_offset = if symbol.table() == b'\\' { 6 } else { 0 };
     let x = -(col * ICON_SIZE);
     let y = -((row + table_offset) * ICON_SIZE);
     (x, y)
@@ -123,9 +123,8 @@ pub(crate) fn page_aprs_stations(
                     }
                     None => "n/a".to_string(),
                 };
-                @let symbol = st.symbol.unwrap_or_else(|| Symbol::new(b'/', b' '));
-                @let symbol_name = symbol_name(symbol.table, symbol.code);
-                @let (ix, iy) = icon_css_position(symbol.table as char, symbol.code as char);
+                @let symbol_name = st.symbol.map_or("Unknown", symbol_name);
+                @let (ix, iy) = st.symbol.map_or((0, 0), icon_css_position);
                 @let icon_style = format!("background-position: {ix}px {iy}px");
                 tr {
                     td { a href=(format!("/aprs/station/{}", st.id)) { (st.id) } }

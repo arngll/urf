@@ -130,16 +130,17 @@ pub fn format_positionless_wx(
     format!("_{:02}{:02}{:02}{:02}{}", month, day, hour, min, format_wx_fields(report))
 }
 
+const WEATHER: Symbol = match Symbol::try_new(b'/', b'_') {
+    Ok(symbol) => symbol,
+    Err(_) => panic!("/_ is the weather station symbol"),
+};
+
 /// Format a complete weather position packet info field.
 ///
 /// Format: `!ddmm.mmN/dddmm.mmE_ccc/sss...` (weather symbol `_`)
 /// Uses the weather symbol (`_`) as the symbol code.
-pub fn format_wx_position(pos: &Position, symbol_table: u8, report: &WeatherReport) -> String {
-    format!(
-        "!{}{}",
-        encode_uncompressed(pos, Symbol::new(symbol_table, b'_')),
-        format_wx_fields(report)
-    )
+pub fn format_wx_position(pos: &Position, report: &WeatherReport) -> String {
+    format!("!{}{}", encode_uncompressed(pos, WEATHER), format_wx_fields(report))
 }
 
 #[cfg(test)]

@@ -369,7 +369,16 @@ and the steps above left pieces behind.  Each is a step here:
     and `heard`, `gps_feed` and `serve` feed the task through
     `handle`.
 
-Steps 10 to 33 are done (2026-10-14).
+34. **APRS's symbol, course and position ambiguity are bounded**
+    (urf-knn.48).  `urf::types::aprs::Symbol` is a table, `/`, `\`
+    or an overlay `0`-`9` or `A`-`Z`, and a printable code;
+    `aprs::Course` is 0, unknown, to 360, north, as APRS 1.01 has
+    it, and a bearing's north is 360; `geo::Ambiguity` is 0 to 4
+    digits.  Each is read with `TryFrom` where it comes in: aprsd's
+    parsers, its configuration and the `aprs` interface.  A
+    compressed position's overlay `a`-`j` is `0`-`9`.
+
+Steps 10 to 34 are done (2026-10-14).
 
 ## Where things went
 

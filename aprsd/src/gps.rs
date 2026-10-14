@@ -17,7 +17,7 @@ pub fn fix(sentence: &str) -> Option<Fix> {
         nmea::ParseResult::RMC(rmc) if rmc.status_of_fix != RmcStatusOfFix::Invalid => {
             let motion = rmc.true_course.zip(rmc.speed_over_ground).map(|(course, speed)| {
                 urf::types::aprs::CourseSpeed {
-                    course: (f64::from(course).round() as u16) % 360,
+                    course: urf::types::aprs::Course::bearing(f64::from(course).round() as u16),
                     speed: f64::from(speed),
                 }
             });

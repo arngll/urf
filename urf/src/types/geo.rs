@@ -8,12 +8,38 @@ pub struct Position {
     pub lat: f64,
     pub lon: f64,
     /// Number of ambiguous digits (0–4).
-    pub ambiguity: u8,
+    pub ambiguity: Ambiguity,
 }
 
 impl Position {
     pub fn new(lat: f64, lon: f64) -> Self {
-        Self { lat, lon, ambiguity: 0 }
+        Self { lat, lon, ambiguity: Ambiguity::NONE }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ambiguity(u8);
+
+impl Ambiguity {
+    pub const NONE: Self = Self(0);
+
+    pub fn digits(self) -> u8 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("position ambiguity {0} is over 4")]
+pub struct TooAmbiguous(pub u32);
+
+impl TryFrom<u32> for Ambiguity {
+    type Error = TooAmbiguous;
+
+    fn try_from(digits: u32) -> Result<Self, TooAmbiguous> {
+        match u8::try_from(digits) {
+            Ok(digits @ 0..=4) => Ok(Self(digits)),
+            _ => Err(TooAmbiguous(digits)),
+        }
     }
 }
 

@@ -11,14 +11,36 @@ mod wire;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Symbol {
     /// `b'/'` for primary, `b'\\'` for secondary, or overlay char.
-    pub table: u8,
+    table: u8,
     /// Symbol code character.
-    pub code: u8,
+    code: u8,
 }
 
 impl Symbol {
-    pub fn new(table: u8, code: u8) -> Self {
-        Self { table, code }
+    pub const fn try_new(table: u8, code: u8) -> Result<Self, Fault> {
+        if !matches!(table, b'/' | b'\\' | b'0'..=b'9' | b'A'..=b'Z') {
+            return Err(Fault::SymbolTable(table as u32));
+        }
+        if !matches!(code, b'!'..=b'~') {
+            return Err(Fault::SymbolCode(code as u32));
+        }
+        Ok(Self { table, code })
+    }
+
+    pub fn table(self) -> u8 {
+        self.table
+    }
+
+    pub fn code(self) -> u8 {
+        self.code
+    }
+}
+
+impl TryFrom<[u8; 2]> for Symbol {
+    type Error = Fault;
+
+    fn try_from([table, code]: [u8; 2]) -> Result<Self, Fault> {
+        Self::try_new(table, code)
     }
 }
 
@@ -28,11 +50,41 @@ impl fmt::Display for Symbol {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Course(u16);
+
+impl Course {
+    pub const UNKNOWN: Self = Self(0);
+    pub const NORTH: Self = Self(360);
+
+    pub fn bearing(degrees: u16) -> Self {
+        match degrees % 360 {
+            0 => Self::NORTH,
+            degrees => Self(degrees),
+        }
+    }
+
+    pub fn degrees(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<u32> for Course {
+    type Error = Fault;
+
+    fn try_from(degrees: u32) -> Result<Self, Fault> {
+        match u16::try_from(degrees) {
+            Ok(degrees @ 0..=360) => Ok(Self(degrees)),
+            _ => Err(Fault::Course(degrees)),
+        }
+    }
+}
+
 /// Course and speed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CourseSpeed {
     /// Degrees 0–360.
-    pub course: u16,
+    pub course: Course,
     /// Speed in knots.
     pub speed: f64,
 }
@@ -46,13 +98,13 @@ pub struct Unreadable {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Fault {
-    #[error("symbol table {0} is not a byte")]
+    #[error("symbol table {0} is not /, \\, 0-9 or A-Z")]
     SymbolTable(u32),
-    #[error("symbol code {0} is not a byte")]
+    #[error("symbol code {0} is not printable ASCII")]
     SymbolCode(u32),
-    #[error("course {0} is over 65535")]
+    #[error("course {0} is over 360")]
     Course(u32),
-    #[error("position ambiguity {0} is over 255")]
+    #[error("position ambiguity {0} is over 4")]
     Ambiguity(u32),
 }
 

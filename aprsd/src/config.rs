@@ -472,12 +472,17 @@ pub struct AprsBeacon {
     pub status: String,
 }
 
+const DIGI: Symbol = match Symbol::try_new(b'/', b'#') {
+    Ok(symbol) => symbol,
+    Err(_) => panic!("/# is the digipeater symbol"),
+};
+
 impl Default for AprsBeacon {
     fn default() -> Self {
         Self {
             interval: std::time::Duration::from_secs(1800),
             path: vec!["WIDE1-1".to_string(), "WIDE2-1".to_string()],
-            symbol: Symbol::new(b'/', b'#'),
+            symbol: DIGI,
             phg: String::new(),
             status: String::new(),
         }
@@ -718,13 +723,19 @@ fn position(block: &kdl::KdlDocument) -> Result<Option<Position>, ConfigError> {
     }
 }
 
+fn symbol_of(table: u8, code: u8) -> Result<Symbol, ConfigError> {
+    Symbol::try_from([table, code]).map_err(|fault| {
+        invalid("symbol", format!("{}{}", table as char, code as char), fault.to_string())
+    })
+}
+
 fn symbol(block: &kdl::KdlDocument) -> Result<Option<Symbol>, ConfigError> {
     let Some(n) = node(block, "symbol") else {
         return Ok(None);
     };
     match (n.get(0), n.get(1)) {
         (Some(table), Some(code)) => {
-            Ok(Some(Symbol::new(symbol_char("symbol", table)?, symbol_char("symbol", code)?)))
+            symbol_of(symbol_char("symbol", table)?, symbol_char("symbol", code)?).map(Some)
         }
         _ => Err(invalid("symbol", "", "expected a table and a code")),
     }
@@ -791,12 +802,8 @@ impl AprsConfig {
                 if node(d, "path").is_some() {
                     beacon.path = positional_strings(d, "path")?;
                 }
-                if let Some(n) = node(d, "symbol") {
-                    let table = n.get(0).map(|v| symbol_char("symbol", v)).transpose()?;
-                    let code = n.get(1).map(|v| symbol_char("symbol", v)).transpose()?;
-                    if let (Some(table), Some(code)) = (table, code) {
-                        beacon.symbol = Symbol::new(table, code);
-                    }
+                if let Some(symbol) = symbol(d)? {
+                    beacon.symbol = symbol;
                 }
                 if let Some(phg) = text(d, "phg")? {
                     beacon.phg = phg;

@@ -2,8 +2,8 @@
 
 use aprs_api as pb;
 
-use super::{CourseSpeed, Fault, Station, Symbol, Unreadable};
-use crate::types::geo::Position;
+use super::{Course, CourseSpeed, Fault, Station, Symbol, Unreadable};
+use crate::types::geo::{Ambiguity, Position, TooAmbiguous};
 
 impl From<&Station> for pb::StationRecord {
     fn from(st: &Station) -> Self {
@@ -12,11 +12,11 @@ impl From<&Station> for pb::StationRecord {
             position: st.pos.as_ref().map(to_wire),
             symbol: st
                 .symbol
-                .map(|s| pb::Symbol { table: u32::from(s.table), code: u32::from(s.code) }),
-            course_speed: st
-                .course_speed
-                .as_ref()
-                .map(|cs| pb::CourseSpeed { course: u32::from(cs.course), speed: cs.speed }),
+                .map(|s| pb::Symbol { table: u32::from(s.table()), code: u32::from(s.code()) }),
+            course_speed: st.course_speed.as_ref().map(|cs| pb::CourseSpeed {
+                course: u32::from(cs.course.degrees()),
+                speed: cs.speed,
+            }),
             altitude: st.altitude,
             last_comment: st.last_comment.clone(),
             status: st.status.clone(),
@@ -33,23 +33,23 @@ impl From<&Station> for pb::StationRecord {
 }
 
 fn to_wire(p: &Position) -> pb::Position {
-    pb::Position { lat: p.lat, lon: p.lon, ambiguity: u32::from(p.ambiguity) }
+    pb::Position { lat: p.lat, lon: p.lon, ambiguity: u32::from(p.ambiguity.digits()) }
 }
 
 fn from_wire(p: pb::Position) -> Result<Position, Fault> {
-    let ambiguity = u8::try_from(p.ambiguity).map_err(|_| Fault::Ambiguity(p.ambiguity))?;
+    let ambiguity =
+        Ambiguity::try_from(p.ambiguity).map_err(|TooAmbiguous(n)| Fault::Ambiguity(n))?;
     Ok(Position { lat: p.lat, lon: p.lon, ambiguity })
 }
 
 fn symbol_from_wire(s: pb::Symbol) -> Result<Symbol, Fault> {
     let table = u8::try_from(s.table).map_err(|_| Fault::SymbolTable(s.table))?;
     let code = u8::try_from(s.code).map_err(|_| Fault::SymbolCode(s.code))?;
-    Ok(Symbol { table, code })
+    Symbol::try_from([table, code])
 }
 
 fn course_speed_from_wire(cs: pb::CourseSpeed) -> Result<CourseSpeed, Fault> {
-    let course = u16::try_from(cs.course).map_err(|_| Fault::Course(cs.course))?;
-    Ok(CourseSpeed { course, speed: cs.speed })
+    Ok(CourseSpeed { course: Course::try_from(cs.course)?, speed: cs.speed })
 }
 
 fn fix_from_wire(fix: pb::Fix) -> Option<Result<(u64, Position), Fault>> {
@@ -90,8 +90,6 @@ impl TryFrom<pb::StationRecord> for Station {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::aprs::Course;
-    use crate::types::geo::Ambiguity;
 
     #[test]
     fn a_station_is_the_record_the_daemon_serves() {

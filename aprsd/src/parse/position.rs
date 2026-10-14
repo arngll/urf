@@ -4,8 +4,8 @@
 
 use crate::error::Error;
 use crate::types::{Extension, Located, Phg};
-use urf::types::aprs::{CourseSpeed, Symbol};
-use urf::types::geo::Position;
+use urf::types::aprs::{Course, CourseSpeed, Symbol};
+use urf::types::geo::{Ambiguity, Position};
 
 pub fn encode_uncompressed(pos: &Position, symbol: Symbol) -> String {
     let (lat, lon) = (pos.lat.abs(), pos.lon.abs());
@@ -18,11 +18,11 @@ pub fn encode_uncompressed(pos: &Position, symbol: Symbol) -> String {
         lat_deg,
         (lat - f64::from(lat_deg)) * 60.0,
         ns,
-        symbol.table as char,
+        symbol.table() as char,
         lon_deg,
         (lon - f64::from(lon_deg)) * 60.0,
         ew,
-        symbol.code as char,
+        symbol.code() as char,
     )
 }
 
@@ -40,15 +40,20 @@ pub fn parse_uncompressed_position(data: &[u8]) -> Result<(Position, Symbol, &[u
     let sym_code = data[18];
     let rest = &data[19..];
 
+    let pos = parse_lat_lon(lat_str, lon_str)?;
+
+    Ok((pos, Symbol::try_from([sym_table, sym_code])?, rest))
+}
+
+fn parse_lat_lon(lat_str: &[u8], lon_str: &[u8]) -> Result<Position, Error> {
     let (lat, lat_amb) = parse_lat(lat_str)?;
     let (lon, _) = parse_lon(lon_str)?;
-
-    Ok((Position { lat, lon, ambiguity: lat_amb }, Symbol::new(sym_table, sym_code), rest))
+    Ok(Position { lat, lon, ambiguity: lat_amb })
 }
 
 /// Parse latitude string: `ddmm.mmN` (8 bytes).
 /// Spaces indicate ambiguity. Returns (decimal_degrees, ambiguity_level).
-fn parse_lat(s: &[u8]) -> Result<(f64, u8), Error> {
+fn parse_lat(s: &[u8]) -> Result<(f64, Ambiguity), Error> {
     if s.len() != 8 {
         return Err(Error::InvalidPosition("lat length"));
     }
@@ -56,7 +61,7 @@ fn parse_lat(s: &[u8]) -> Result<(f64, u8), Error> {
 }
 
 /// Parse longitude string: `dddmm.mmE` (9 bytes).
-fn parse_lon(s: &[u8]) -> Result<(f64, u8), Error> {
+fn parse_lon(s: &[u8]) -> Result<(f64, Ambiguity), Error> {
     if s.len() != 9 {
         return Err(Error::InvalidPosition("lon length"));
     }
@@ -67,21 +72,17 @@ fn parse_coordinate(
     s: &[u8],
     degree_digits: usize,
     hemispheres: [u8; 2],
-) -> Result<(f64, u8), Error> {
+) -> Result<(f64, Ambiguity), Error> {
     let hemisphere = s[s.len() - 1];
     if !hemispheres.contains(&hemisphere) {
         return Err(Error::InvalidPosition("hemisphere"));
     }
     let mut digits = s[..s.len() - 1].to_vec();
     let dot = degree_digits + 2;
-    let mut ambiguity = 0u8;
-    for pos in [dot + 2, dot + 1, dot - 1, dot - 2] {
-        if digits[pos] == b' ' {
-            ambiguity += 1;
-        } else {
-            break;
-        }
-    }
+    let spaces =
+        [dot + 2, dot + 1, dot - 1, dot - 2].into_iter().take_while(|&at| digits[at] == b' ');
+    let ambiguity = Ambiguity::try_from(spaces.count() as u32)
+        .map_err(|_| Error::InvalidPosition("ambiguity"))?;
     for b in &mut digits {
         if *b == b' ' {
             *b = b'0';
@@ -116,7 +117,7 @@ pub fn parse_compressed_position(data: &[u8]) -> Result<(Located, &[u8]), Error>
         return Err(Error::TooShort("compressed position"));
     }
 
-    let sym_table = data[0];
+    let sym_table = compressed_table(data[0]);
     let y1 = base91_val(data[1])?;
     let y2 = base91_val(data[2])?;
     let y3 = base91_val(data[3])?;
@@ -153,17 +154,16 @@ pub fn parse_compressed_position(data: &[u8]) -> Result<(Located, &[u8]), Error>
             // Altitude: cs_byte and se_byte encode base-91 altitude
             let alt_val = c * 91.0 + s;
             altitude = Some(1.002_f64.powf(alt_val));
-        } else if (0.0..=89.0).contains(&c) {
+        } else {
             // Course/speed
-            course_speed =
-                Some(CourseSpeed { course: (c * 4.0) as u16, speed: 1.08_f64.powf(s) - 1.0 });
+            course_speed = compressed_course_speed(c, s);
         }
     }
 
     Ok((
         Located {
             pos: Position::new(lat, lon),
-            symbol: Symbol::new(sym_table, sym_code),
+            symbol: Symbol::try_from([sym_table, sym_code])?,
             course_speed,
             extension: altitude.map(Extension::Altitude),
             comment: String::new(),
@@ -171,6 +171,21 @@ pub fn parse_compressed_position(data: &[u8]) -> Result<(Located, &[u8]), Error>
         },
         rest,
     ))
+}
+
+fn compressed_table(table: u8) -> u8 {
+    match table {
+        overlay @ b'a'..=b'j' => overlay - b'a' + b'0',
+        table => table,
+    }
+}
+
+fn compressed_course_speed(c: f64, s: f64) -> Option<CourseSpeed> {
+    if !(0.0..=89.0).contains(&c) {
+        return None;
+    }
+    let course = Course::try_from((c * 4.0) as u32).ok()?;
+    Some(CourseSpeed { course, speed: 1.08_f64.powf(s) - 1.0 })
 }
 
 fn base91_val(b: u8) -> Result<u32, Error> {
@@ -188,11 +203,8 @@ pub fn parse_course_speed(data: &[u8]) -> Option<(CourseSpeed, &[u8])> {
     if data[3] != b'/' {
         return None;
     }
-    let course = parse_3digit(&data[..3])?;
+    let course = Course::try_from(u32::from(parse_3digit(&data[..3])?)).ok()?;
     let speed = parse_3digit(&data[4..7])?;
-    if course > 360 {
-        return None;
-    }
     Some((CourseSpeed { course, speed: speed as f64 }, &data[7..]))
 }
 

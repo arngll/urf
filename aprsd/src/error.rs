@@ -16,4 +16,6 @@ pub enum Error {
     InvalidMessage(&'static str),
     #[error("invalid object: {0}")]
     InvalidObject(&'static str),
+    #[error(transparent)]
+    Fault(#[from] urf::types::aprs::Fault),
 }
