@@ -396,3 +396,6 @@ impl Emulator {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
