@@ -89,13 +89,13 @@ sends to the broker, as a JSON trace and as the raw frame, under
 The design documents say why the code is the way it is; read them
 before changing what they govern.
 
-* `docs/design/ax25-netrom-architecture.md`: the node's architecture,
+* `docs/packetd/design/ax25-netrom-architecture.md`: the node's architecture,
   its decisions and the timer model.
-* `docs/design/sequence-windows.md` and `transmit-window.md`: the one
+* `docs/packetd/design/sequence-windows.md` and `transmit-window.md`: the one
   sequence-number type and send window the three connected protocols
   share.
-* `docs/design/arngll-security.md`: the ARNGLL frame security.
-* `docs/design/flexnet.md` and `protocol-lore.md`: what the reference
+* `docs/packetd/design/arngll-security.md`: the ARNGLL frame security.
+* `docs/packetd/design/flexnet.md` and `protocol-lore.md`: what the reference
   implementations do, and why it matters here.
 * `docs/formal/`: TLA+ models of the AX.25 link, its collisions,
   frame lifetime and compression, with the configurations that check

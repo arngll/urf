@@ -3,7 +3,7 @@
 A packet radio station in two daemons over one library, descended from
 `ubpq-rs` and from G8BPQ's LinBPQ.  Both speak to
 [packetd](../packetd), the protocol engine, over its session interface
-([usession](../usession)); neither touches a modem or a frame.
+([packet](../proto/packet)); neither touches a modem or a frame.
 
 | Binary | What it is |
 |--------|------------|
@@ -38,7 +38,7 @@ are the live ones, and only `tools/interop.sh` runs them.
 given on the command line; both use one schema, and each binary
 refuses the sections it does not run.  `ttylinkd` reads a file of
 its own.  `docs/sessiond/config.md` is the reference, key by key, and is held
-to the schema by the tests; `docs/stations/` holds worked
+to the schema by the tests; `docs/sessiond/stations/` holds worked
 configurations.  `sessiond --check` and `ubbnode --check` read a file,
 report every error, and otherwise print what would run.
 
