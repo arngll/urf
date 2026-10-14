@@ -18,6 +18,13 @@
 # Emits JSON; exit 0 = clean, exit 2 = blocked, exit 1 = the tool failed.
 cd "$(dirname "$0")/.." || exit 1
 
+MAX_LOAD=1
+MAX_TCTL=70
+WAIT_SECONDS=600
+POLL_SECONDS=10
+SAMPLE_SECONDS=1
+FALLBACK_CORE=0
+
 usage() {
   jq -nc --arg e "$1" '{blocked: true, error: "\($e); usage: tools/bench.sh [--rebaseline]"}'
   exit 2
@@ -33,20 +40,85 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+sys=${BENCH_SYS:-/sys}
+proc=${BENCH_PROC:-/proc}
+max_load=${BENCH_MAX_LOAD:-$MAX_LOAD}
+max_tctl=${BENCH_MAX_TCTL:-$MAX_TCTL}
+wait_seconds=${BENCH_WAIT:-$WAIT_SECONDS}
 machine=${BENCH_MACHINE:-$(hostname)}
-cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -n 1)
+cpu=$(sed -n 's/^model name[[:space:]]*: //p' "$proc/cpuinfo" 2>/dev/null | head -n 1)
 [ -n "$cpu" ] || cpu=$(uname -m)
 
+preferred_core() {
+  for key in amd_pstate_prefcore_ranking cpuinfo_max_freq; do
+    best=$(for dir in "$sys"/devices/system/cpu/cpu[0-9]*; do
+      [ -r "$dir/cpufreq/$key" ] && printf '%s %s\n' "${dir##*/cpu}" "$(cat "$dir/cpufreq/$key")"
+    done | sort -k2,2nr -k1,1n | head -n 1 | cut -d ' ' -f 1)
+    [ -z "$best" ] || { echo "$best"; return; }
+  done
+  echo "${BENCH_CORE:-$FALLBACK_CORE}"
+}
+
+tctl_sensor() {
+  for label in "$sys"/class/hwmon/hwmon*/temp*_label; do
+    [ -r "$label" ] || continue
+    sensor="$(cat "${label%/*}/name") $(cat "$label")"
+    case $sensor in
+      "k10temp Tctl" | "coretemp Package id 0") printf '%s\n%s\n' "$sensor" "${label%_label}_input"; return ;;
+    esac
+  done
+}
+
+core=$(preferred_core)
+cpufreq=$sys/devices/system/cpu/cpu$core/cpufreq
+sensor=$(tctl_sensor | sed -n 1p)
+tctl_input=$(tctl_sensor | sed -n 2p)
+read_tctl() { [ -z "$tctl_input" ] || cat "$tctl_input"; }
+read_load() { cut -d ' ' -f 1 "$proc/loadavg"; }
+sample_frequency() { cat "$cpufreq/scaling_cur_freq" >>"$scratch/khz" 2>/dev/null; }
+
 scratch=$(mktemp -d) || exit 1
-trap 'rm -rf "$scratch"' EXIT
+sampler=
+trap '[ -z "$sampler" ] || kill "$sampler" 2>/dev/null; rm -rf "$scratch"' EXIT
 
 # Results of a receiver no longer benched must not be read as this run's.
 results=${CARGO_TARGET_DIR:-target}/criterion/realtime
 rm -rf "$results"
-if ! cargo bench -p twmodem --bench realtime -- --noplot >"$scratch/log" 2>&1; then
+failed() {
   jq -nc --rawfile log "$scratch/log" '{blocked: true, error: ($log | .[-2000:])}'
   exit 1
+}
+cargo bench -p twmodem --bench realtime --no-run >"$scratch/log" 2>&1 || failed
+
+waited=0
+while :; do
+  before=$(jq -nc -L tools --argjson core "$core" \
+    --arg governor "$(cat "$cpufreq/scaling_governor" 2>/dev/null)" \
+    --arg epp "$(cat "$cpufreq/energy_performance_preference" 2>/dev/null)" \
+    --arg sensor "$sensor" --arg millidegrees "$(read_tctl)" --arg load "$(read_load)" '
+    include "bench"; conditions($core; $governor; $epp; $sensor; $millidegrees; $load)') || exit 1
+  problem=$(printf '%s' "$before" | jq -r -L tools --argjson load "$max_load" --argjson tctl "$max_tctl" '
+    include "bench"; refusal($load; $tctl) // empty') || exit 1
+  [ -n "$problem" ] && [ "$waited" -lt "$wait_seconds" ] || break
+  sleep "$POLL_SECONDS"
+  waited=$((waited + POLL_SECONDS))
+done
+if [ -n "$problem" ]; then
+  jq -nc --arg machine "$machine" --arg cpu "$cpu" --arg problem "$problem" --argjson conditions "$before" \
+    '{machine: $machine, cpu: $cpu, blocked: true, problem: $problem, conditions: $conditions}'
+  exit 2
 fi
+
+sample_frequency
+(while :; do sleep "$SAMPLE_SECONDS"; sample_frequency; done) >/dev/null 2>&1 &
+sampler=$!
+taskset -c "$core" cargo bench -p twmodem --bench realtime -- --noplot >"$scratch/log" 2>&1 || failed
+kill "$sampler"
+sampler=
+sample_frequency
+conditions=$(printf '%s' "$before" | jq -c -L tools --arg millidegrees "$(read_tctl)" \
+  --arg load "$(read_load)" --rawfile khz "$scratch/khz" '
+  include "bench"; measured($millidegrees; $load; $khz)') || exit 1
 
 for dir in "$results"/*/*/new; do
   [ -f "$dir/benchmark.json" ] || continue
@@ -55,14 +127,16 @@ for dir in "$results"/*/*/new; do
 done | jq -sc -L tools 'include "bench"; map(margin)' >"$scratch/measured" || exit 1
 
 if [ "$mode" = rebaseline ]; then
-  jq -L tools --slurpfile measured "$scratch/measured" --arg machine "$machine" --arg cpu "$cpu" '
-    include "bench"; rebaseline($measured[0]; .; $machine; $cpu)' "$baseline" >"$scratch/baseline" &&
+  jq -L tools --slurpfile measured "$scratch/measured" --arg machine "$machine" --arg cpu "$cpu" \
+    --argjson conditions "$conditions" '
+    include "bench"; rebaseline($measured[0]; .; $machine; $cpu; $conditions)' "$baseline" >"$scratch/baseline" &&
     mv -f "$scratch/baseline" "$baseline" || exit 1
   jq -c --arg machine "$machine" '{rebaselined: true, machine: $machine} + .[$machine]' "$baseline"
   exit 0
 fi
 
-jq -c -L tools --slurpfile measured "$scratch/measured" --arg machine "$machine" --arg cpu "$cpu" '
+jq -c -L tools --slurpfile measured "$scratch/measured" --arg machine "$machine" --arg cpu "$cpu" \
+  --argjson conditions "$conditions" '
   include "bench";
-  check($measured[0]; .; $machine; $cpu)
+  check($measured[0]; .; $machine; $cpu) + {conditions: $conditions}
   | ., if .blocked then "" | halt_error(2) else empty end' "$baseline"

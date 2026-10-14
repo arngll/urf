@@ -36,8 +36,9 @@ A gate's baselines and allow-lists are one file per gate
 (`tools/NAME-baseline.json`, `tools/NAME-allowed.json`), keyed by
 workspace-relative path (`ubbnode/src/mail/engine.rs`) or by crate
 where the gate counts per crate; the real-time gate's is keyed by
-machine (host name, with the CPU it was recorded on), since a margin
-is a property of the machine as much as of the code.  A baseline recorded under a layout
+machine (host name, with the CPU it was recorded on and the
+conditions it was measured in), since a margin is a property of the
+machine as much as of the code.  A baseline recorded under a layout
 that no longer exists is rebased by the daily run, not by hand.
 
 ### Two loops
@@ -78,4 +79,51 @@ that no longer exists is rebased by the daily run, not by hand.
 | `sim.sh` | the deterministic simulations' seeds: packetd's stations, and two ubbnode stations forwarding mail | ukza |
 | `quality.sh`, `inventory` | the gates' combined report | ukza |
 | `decode.sh`, `channel.sh`, `il2p.sh`, `rs.sh` | the modem decodes its corpora and holds its channel minimums; IL2P and RS agree with their references | timberwolf |
-| `bench.sh` | each receiver's real-time margin holds within 10% of this machine's baseline | timberwolf |
+| `bench.sh` | each receiver's real-time margin holds within 10% of this machine's baseline, measured on a preferred core of a cool, idle machine | timberwolf |
+
+### Real-time measurement conditions
+
+A margin measured on a hot or busy machine reads low.  On the
+Ryzen 9 5950X (amd-pstate-epp, `powersave` governor, EPP
+`balance_performance`) one single-threaded run takes Tctl from 67 to
+86 °C and caps the boost clock: the bench's core ran at a median of
+about 4.3 GHz, not 5.09, and the baseline's own code read 6–11% under
+its baseline (timberwolf-z1r.143).  So `bench.sh` controls and
+records the conditions it measures in.
+
+- **Build first.**  `cargo bench --no-run` builds the bench before
+  anything is checked, so the build's heat and load are not measured.
+- **Pin to a preferred core.**  The run goes under `taskset -c CORE`.
+  CORE is the lowest-numbered CPU of the highest
+  `cpufreq/amd_pstate_prefcore_ranking` in sysfs (cores 0, 6, 16 and
+  22 on the 5950X); without a ranking, of the highest
+  `cpufreq/cpuinfo_max_freq`; without either, `BENCH_CORE`, or 0.
+- **Refuse a busy or hot machine.**  Before the run, the one-minute
+  load average (`/proc/loadavg`) must be at most `MAX_LOAD` (1) and
+  the package temperature at most `MAX_TCTL` (70 °C).  The
+  temperature is hwmon's `k10temp` `Tctl`, or `coretemp`
+  `Package id 0`; a machine with neither is not refused for heat.
+  `BENCH_MAX_LOAD` and `BENCH_MAX_TCTL` override the bounds.
+  `bench.sh` polls every 10 s for up to `BENCH_WAIT` seconds (600 by
+  default) for the machine to settle, then reports blocked (exit 2)
+  with the reason, `too busy to measure: load 2.5 is above 1` or
+  `too hot to measure: k10temp Tctl 75 C is above 70 C`, and the
+  conditions it read.  Like every slow check it blocks nothing else.
+- **Record the conditions.**  The report's `conditions` hold the core,
+  the core's governor and EPP, the temperature sensor and its reading
+  before and after the run, the core's median `scaling_cur_freq`
+  during the run in MHz (sampled each second), and the load before
+  and after:
+
+  ```json
+  {"core": 0, "governor": "powersave", "epp": "balance_performance",
+   "temperature": {"sensor": "k10temp Tctl", "before": 62.5, "after": 86.1},
+   "load": {"before": 0.21, "after": 1.04}, "frequency_mhz": 4312}
+  ```
+
+  `--rebaseline` writes the same object into the machine's entry in
+  `bench-baseline.json`, beside `cpu` and `margins`.
+
+`BENCH_SYS` and `BENCH_PROC` move the roots it reads `/sys` and
+`/proc` from; `tools/bench-test.sh` points them at fake trees, with a
+stub `cargo` and `taskset` first on `PATH`.
