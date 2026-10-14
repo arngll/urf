@@ -209,3 +209,31 @@ fn a_removed_listener_stops_answering() {
     // Removing it twice is not an error the caller can act on.
     assert!(!listeners.remove(listener));
 }
+
+#[test]
+fn a_call_waiting_when_its_listener_is_removed_is_refused_though_an_accept_holds_its_queue() {
+    let listeners = Listeners::new();
+    let (listener, calls) =
+        listeners.register(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every, backlog(4));
+    let (attachment, session) = session::attach();
+    let call = Incoming::Link { key: (id("N7LEM"), id("NJ7P")), port: port::Id::num(1), session };
+    assert!(listeners.offer(call).is_ok());
+    let pending_accept = calls.clone();
+
+    assert!(listeners.remove(listener));
+    calls.close();
+
+    assert!(pending_accept.try_take().is_none());
+    assert!(attachment.gone());
+}
+
+#[tokio::test]
+async fn an_accept_waiting_when_its_listener_is_removed_takes_nothing() {
+    let listeners = Listeners::new();
+    let (listener, calls) =
+        listeners.register(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every, backlog(4));
+    let pending_accept = calls.clone();
+    assert!(listeners.remove(listener));
+    calls.close();
+    assert!(pending_accept.take().await.is_none());
+}

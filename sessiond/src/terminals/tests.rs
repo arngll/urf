@@ -855,3 +855,54 @@ async fn a_server_on_tcp_answers_until_stopped() {
     serving.await.unwrap();
     assert!(TcpStream::connect(address).await.is_err());
 }
+
+#[tokio::test]
+async fn closing_a_listener_already_closed_succeeds_and_one_never_issued_is_not_found() {
+    let serving = Serving::start(auth_with(&[]).await).await;
+    let mut client = serving.client();
+    let listener = client.listen(telnet(&free_address())).await.unwrap().into_inner().listener;
+
+    client.hangup(packet_api::CloseRequest { listener }).await.expect("closed");
+    client
+        .hangup(packet_api::CloseRequest { listener })
+        .await
+        .expect("closed again: nothing left to do");
+
+    let never = client
+        .hangup(packet_api::CloseRequest { listener: listener + 1000 })
+        .await
+        .expect_err("a listener never issued");
+    assert_eq!(never.code(), tonic::Code::NotFound);
+}
+
+#[test]
+fn an_offer_waiting_when_its_listener_is_closed_is_refused_though_an_accept_holds_its_queue() {
+    let (sender, offers) = async_channel::bounded(4);
+    let (circuit, _caller) = urf::circuit::pair(1);
+    let address: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
+    sender
+        .try_send(super::Offer {
+            protocol: urf::transport::Protocol::Telnet,
+            remote: address,
+            local: address,
+            user: urf::types::station::Id::try_from("N7LEM").unwrap(),
+            authenticated: false,
+            local_echo: false,
+            circuit,
+        })
+        .unwrap();
+    let pending_accept = offers.clone();
+    let listener = super::Listener {
+        owner: urf::listen::Connection::from(1),
+        protocol: urf::transport::Protocol::Telnet,
+        address,
+        backlog: 4,
+        sender,
+        offers,
+        stop: CancellationToken::new(),
+    };
+
+    drop(listener);
+
+    assert!(pending_accept.try_recv().is_err());
+}

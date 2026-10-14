@@ -3472,3 +3472,19 @@ async fn the_ports_the_engine_offers_are_reported() {
         ]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_a_listener_already_closed_succeeds_and_one_never_issued_is_not_found() {
+    let engine = engine().await;
+    let mut owner = client(&engine).await;
+    let listener = listening(&mut owner, ax25_listen("NJ7P")).await;
+
+    owner.hangup(CloseRequest { listener }).await.expect("closed");
+    owner.hangup(CloseRequest { listener }).await.expect("closed again: nothing left to do");
+
+    let never = owner
+        .hangup(CloseRequest { listener: listener + 1000 })
+        .await
+        .expect_err("a listener never issued");
+    assert_eq!(never.code(), tonic::Code::NotFound);
+}
