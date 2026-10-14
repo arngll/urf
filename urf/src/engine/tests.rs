@@ -77,6 +77,7 @@ enum Heard {
     Disconnected,
     Vanished,
     Binary(bool),
+    Monitored,
 }
 
 /// A `Sessions` server that answers what a test told it to.
@@ -103,6 +104,8 @@ struct Double {
     received: Mutex<Vec<packet_api::Message>>,
     monitor_fails: Mutex<Option<Status>>,
     receiving_fails: Mutex<Option<Status>>,
+    absent: AtomicU64,
+    monitor_ends: std::sync::atomic::AtomicBool,
 }
 
 /// The engine's half of a circuit stream.
@@ -135,6 +138,8 @@ impl Double {
             received: Mutex::new(Vec::new()),
             monitor_fails: Mutex::new(None),
             receiving_fails: Mutex::new(None),
+            absent: AtomicU64::new(0),
+            monitor_ends: std::sync::atomic::AtomicBool::new(false),
         };
         (Arc::new(double), overheard)
     }
@@ -178,6 +183,23 @@ impl Double {
 
     fn failing_to_receive(self: &Arc<Self>, status: Status) -> &Arc<Self> {
         *self.receiving_fails.lock().unwrap() = Some(status);
+        self
+    }
+
+    fn absent_for(self: &Arc<Self>, count: u64) -> &Arc<Self> {
+        self.absent.store(count, Ordering::Relaxed);
+        self
+    }
+
+    fn reported(&self) -> Result<Response<StatusReply>, Status> {
+        if one_less(&self.absent) {
+            return Err(Status::unavailable("the engine is not there"));
+        }
+        Ok(Response::new(self.status.lock().unwrap().clone()))
+    }
+
+    fn ending_the_monitor(self: &Arc<Self>) -> &Arc<Self> {
+        self.monitor_ends.store(true, Ordering::Relaxed);
         self
     }
 
@@ -271,12 +293,7 @@ impl Packet for Double {
             return Err(Status::invalid_argument("the first message must be a take"));
         };
         let _ = self.heard.send(Heard::Took(take.listener));
-        #[allow(deprecated)]
-        if self
-            .refusing
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .is_ok()
-        {
+        if one_less(&self.refusing) {
             return Err(Status::unavailable("this engine has forgotten that listener"));
         }
 
@@ -342,14 +359,13 @@ impl Packet for Double {
         &self,
         _: Request<MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
+        let _ = self.heard.send(Heard::Monitored);
         if let Some(status) = self.monitor_fails.lock().unwrap().clone() {
             return Err(status);
         }
         let events: Vec<Result<Event, Status>> =
             self.monitored.lock().unwrap().iter().cloned().map(Ok).collect();
-        Ok(Response::new(Box::pin(
-            futures_util::stream::iter(events).chain(futures_util::stream::pending()),
-        )))
+        Ok(Response::new(feed(events, self.monitor_ends.load(Ordering::Relaxed))))
     }
 
     async fn routes(&self, _: Request<RoutesRequest>) -> Result<Response<RoutesReply>, Status> {
@@ -357,8 +373,20 @@ impl Packet for Double {
     }
 
     async fn status(&self, _: Request<StatusRequest>) -> Result<Response<StatusReply>, Status> {
-        Ok(Response::new(self.status.lock().unwrap().clone()))
+        self.reported()
     }
+}
+
+fn one_less(count: &AtomicU64) -> bool {
+    count.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok()
+}
+
+fn feed(
+    events: Vec<Result<Event, Status>>,
+    ends: bool,
+) -> Pin<Box<dyn Stream<Item = Result<Event, Status>> + Send>> {
+    let events = futures_util::stream::iter(events);
+    if ends { Box::pin(events) } else { Box::pin(events.chain(futures_util::stream::pending())) }
 }
 
 type ToClient = mpsc::Sender<Result<FromEngine, Status>>;
@@ -1437,7 +1465,7 @@ async fn listeners_lost_with_the_connection_are_registered_again() {
     // One refused accept is what losing the connection looks like
     // from here: the listeners are gone and nothing urf holds says
     // so until it asks.
-    double.refusing_accepts(1);
+    double.refusing_accepts(1).absent_for(1);
     let engine = attach(double).await;
 
     let (arrived, _arrivals) = mpsc::unbounded_channel();
@@ -1456,7 +1484,7 @@ async fn dropping_the_handle_ends_the_attachment() {
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
     // Refuse every accept, so the attachment keeps starting over and
     // says so to the engine each time it does.
-    double.refusing_accepts(u64::MAX);
+    double.refusing_accepts(u64::MAX).absent_for(u64::MAX);
     let engine = attach(double).await;
 
     let (arrived, _arrivals) = mpsc::unbounded_channel();
@@ -1477,7 +1505,7 @@ async fn dropping_the_handle_ends_the_attachment() {
 async fn an_engine_lost_after_it_answered_is_tried_again_soonest() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
-    double.refusing_accepts(u64::MAX);
+    double.refusing_accepts(u64::MAX).absent_for(u64::MAX);
     let sessions = PacketClient::new(dial(&serve(double).await));
     let mut backoff = retrying();
     backoff.wait();
@@ -1512,30 +1540,86 @@ async fn an_engine_that_never_answers_is_tried_again_ever_later() {
 }
 
 #[tokio::test]
-async fn a_monitor_the_engine_fails_to_give_ends_the_attachment() {
+async fn a_monitor_the_engine_fails_to_give_ends_the_attachment_when_the_engine_does_not_answer() {
     let (double, _overheard) =
         Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
-    double.failing_the_monitor(Status::unavailable("the monitor is down"));
-    let sessions = PacketClient::new(dial(&serve(double).await));
-    let mut backoff = retrying();
-
-    let lost = attaching(sessions, &mut backoff).await;
-    assert_eq!((lost.code(), lost.message()), (tonic::Code::Unavailable, "the monitor is down"));
-}
-
-#[tokio::test]
-async fn datagrams_the_engine_fails_to_give_end_the_attachment() {
-    let (double, _overheard) =
-        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
-    double.failing_to_receive(Status::unavailable("the datagram feed is down"));
+    double.failing_the_monitor(Status::unavailable("the monitor is down")).absent_for(u64::MAX);
     let sessions = PacketClient::new(dial(&serve(double).await));
     let mut backoff = retrying();
 
     let lost = attaching(sessions, &mut backoff).await;
     assert_eq!(
         (lost.code(), lost.message()),
-        (tonic::Code::Unavailable, "the datagram feed is down")
+        (tonic::Code::Unavailable, "the engine is not there")
     );
+}
+
+#[tokio::test]
+async fn datagrams_the_engine_fails_to_give_end_the_attachment_when_the_engine_does_not_answer() {
+    let (double, _overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    double
+        .failing_to_receive(Status::unavailable("the datagram feed is down"))
+        .absent_for(u64::MAX);
+    let sessions = PacketClient::new(dial(&serve(double).await));
+    let mut backoff = retrying();
+
+    let lost = attaching(sessions, &mut backoff).await;
+    assert_eq!(
+        (lost.code(), lost.message()),
+        (tonic::Code::Unavailable, "the engine is not there")
+    );
+}
+
+/// Everything the engine hears within `within`.
+async fn heard_within(
+    overheard: &mut mpsc::UnboundedReceiver<Heard>,
+    within: Duration,
+) -> Vec<Heard> {
+    let deadline = tokio::time::Instant::now() + within;
+    let mut seen = Vec::new();
+    while let Ok(Some(heard)) = tokio::time::timeout_at(deadline, overheard.recv()).await {
+        seen.push(heard);
+    }
+    seen
+}
+
+fn counted(seen: &[Heard], wanted: fn(&Heard) -> bool) -> usize {
+    seen.iter().filter(|heard| wanted(heard)).count()
+}
+
+#[tokio::test]
+async fn an_accept_the_engine_refuses_is_taken_again_while_the_engine_answers() {
+    let (double, mut overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    double.refusing_accepts(1);
+    let engine = attach(double).await;
+    let (arrived, _arrivals) = mpsc::unbounded_channel();
+    engine.listen(Arc::new(Recorder(arrived)));
+
+    let seen = heard_within(&mut overheard, Duration::from_secs(2)).await;
+
+    assert_eq!(counted(&seen, |h| matches!(h, Heard::AskedForPorts)), 1, "one attachment");
+    assert_eq!(
+        counted(&seen, |h| matches!(h, Heard::Took(_))),
+        7 * OUTSTANDING_ACCEPTS + 1,
+        "every accept, and the refused one taken again"
+    );
+}
+
+#[tokio::test]
+async fn a_monitor_that_ends_is_asked_for_again_while_the_engine_answers() {
+    let (double, mut overheard) =
+        Double::new(Answer::Converse(established("N7LEM", "VK2DOT", None)), &[1]);
+    double.ending_the_monitor();
+    let engine = attach(double).await;
+    let (arrived, _arrivals) = mpsc::unbounded_channel();
+    engine.listen(Arc::new(Recorder(arrived)));
+
+    let seen = heard_within(&mut overheard, Duration::from_secs(2)).await;
+
+    assert_eq!(counted(&seen, |h| matches!(h, Heard::AskedForPorts)), 1, "one attachment");
+    assert!(counted(&seen, |h| matches!(h, Heard::Monitored)) >= 2, "asked again: {seen:?}");
 }
 
 async fn attaching(sessions: Interface, backoff: &mut Backoff) -> Box<tonic::Status> {
