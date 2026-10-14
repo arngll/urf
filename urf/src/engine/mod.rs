@@ -652,12 +652,13 @@ async fn hang_up(sessions: &mut Interface, registered: Vec<u64>) {
 async fn answer(
     sessions: &mut Interface,
     requests: Vec<Wanted>,
-    watching: &mut JoinSet<Result<Watch, Box<tonic::Status>>>,
+    watching: &mut JoinSet<Result<(), Box<tonic::Status>>>,
     router: &Arc<dyn transport::Router>,
     registered: &mut Vec<u64>,
 ) -> Box<tonic::Status> {
     let mut accepts = JoinSet::new();
     let mut answering: BTreeMap<u64, config::services::Name> = BTreeMap::new();
+    let mut waits: BTreeMap<u64, Backoff> = BTreeMap::new();
     for Wanted { request, service } in requests {
         let what = describe(&request);
         match sessions.listen(request).await {
@@ -668,7 +669,7 @@ async fn answer(
                     answering.insert(listener, service);
                 }
                 for _ in 0..OUTSTANDING_ACCEPTS {
-                    accepts.spawn(take(sessions.clone(), listener));
+                    accepts.spawn(take(sessions.clone(), listener, Duration::ZERO));
                 }
             }
             // The engine declining one listener is not the attachment
@@ -699,13 +700,17 @@ async fn answer(
     loop {
         tokio::select! {
             Some(joined) = accepts.join_next(), if !accepts.is_empty() => match joined {
-                Ok(Ok((listener, established, circuit))) => {
-                    accepts.spawn(take(sessions.clone(), listener));
+                Ok((listener, Ok((established, circuit)))) => {
+                    waits.entry(listener).or_insert_with(retrying).reset();
+                    accepts.spawn(take(sessions.clone(), listener, Duration::ZERO));
                     let service = answering.get(&listener).cloned();
                     arrived(router, &established, circuit, service).await;
                 }
-                Ok(Err(refused)) => {
-                    return Box::new(tonic::Status::unavailable(refused.to_string()));
+                Ok((listener, Err(refused))) => {
+                    let wait = waits.entry(listener).or_insert_with(retrying).wait();
+                    if let Err(gone) = take_again(sessions, listener, &refused, wait, &mut accepts).await {
+                        return gone;
+                    }
                 }
                 // A panic in an accept is a bug, not a lost engine, but
                 // the attachment cannot go on a listener short either.
@@ -718,9 +723,23 @@ async fn answer(
     }
 }
 
-enum Watch {
-    Declined,
-    Ended,
+type Accepting = JoinSet<(u64, Result<(Established, Circuit), EngineError>)>;
+
+async fn take_again(
+    sessions: &mut Interface,
+    listener: u64,
+    refused: &EngineError,
+    wait: Duration,
+    accepts: &mut Accepting,
+) -> Result<(), Box<tonic::Status>> {
+    present(sessions).await?;
+    log::warn!("the protocol engine refused an accept on listener {listener}: {refused}");
+    accepts.spawn(take(sessions.clone(), listener, wait));
+    Ok(())
+}
+
+async fn present(sessions: &mut Interface) -> Result<(), Box<tonic::Status>> {
+    sessions.status(StatusRequest {}).await.map(drop).map_err(Box::new)
 }
 
 async fn wanted(
@@ -735,15 +754,10 @@ async fn wanted(
     }
 }
 
-async fn watched(watching: &mut JoinSet<Result<Watch, Box<tonic::Status>>>) -> Box<tonic::Status> {
+async fn watched(watching: &mut JoinSet<Result<(), Box<tonic::Status>>>) -> Box<tonic::Status> {
     loop {
         match watching.join_next().await {
-            Some(Ok(Ok(Watch::Declined))) => {}
-            Some(Ok(Ok(Watch::Ended))) => {
-                return Box::new(tonic::Status::unavailable(
-                    "the protocol engine stopped reporting",
-                ));
-            }
+            Some(Ok(Ok(()))) => {}
             Some(Ok(Err(status))) => return status,
             Some(Err(panicked)) => return Box::new(tonic::Status::internal(panicked.to_string())),
             None => std::future::pending().await,
@@ -754,7 +768,25 @@ async fn watched(watching: &mut JoinSet<Result<Watch, Box<tonic::Status>>>) -> B
 async fn monitor(
     mut sessions: Interface,
     monitor: broadcast::Sender<MonitorFrame>,
-) -> Result<Watch, Box<tonic::Status>> {
+) -> Result<(), Box<tonic::Status>> {
+    let mut wait = retrying();
+    while let Fed::Ended = monitored(&mut sessions, &monitor, &mut wait).await {
+        present(&mut sessions).await?;
+        tokio::time::sleep(wait.wait()).await;
+    }
+    Ok(())
+}
+
+enum Fed {
+    Declined,
+    Ended,
+}
+
+async fn monitored(
+    sessions: &mut Interface,
+    monitor: &broadcast::Sender<MonitorFrame>,
+    wait: &mut Backoff,
+) -> Fed {
     let request = MonitorRequest {
         heard: false,
         frames: true,
@@ -766,11 +798,15 @@ async fn monitor(
         Ok(reply) => reply.into_inner(),
         Err(status) if status.code() == tonic::Code::Unimplemented => {
             log::warn!("the protocol engine will not be monitored: {}", status.message());
-            return Ok(Watch::Declined);
+            return Fed::Declined;
         }
-        Err(status) => return Err(Box::new(status)),
+        Err(status) => {
+            log::warn!("the protocol engine's monitor failed: {}", status.message());
+            return Fed::Ended;
+        }
     };
-    while let Some(event) = events.message().await.map_err(Box::new)? {
+    wait.reset();
+    while let Ok(Some(event)) = events.message().await {
         if let Some(event::Event::Frame(frame)) = event.event {
             match MonitorFrame::try_from(&frame) {
                 Ok(frame) => {
@@ -780,23 +816,40 @@ async fn monitor(
             }
         }
     }
-    Ok(Watch::Ended)
+    Fed::Ended
 }
 
 async fn datagrams(
     mut sessions: Interface,
     datagrams: broadcast::Sender<Datagram>,
-) -> Result<Watch, Box<tonic::Status>> {
+) -> Result<(), Box<tonic::Status>> {
+    let mut wait = retrying();
+    while let Fed::Ended = received(&mut sessions, &datagrams, &mut wait).await {
+        present(&mut sessions).await?;
+        tokio::time::sleep(wait.wait()).await;
+    }
+    Ok(())
+}
+
+async fn received(
+    sessions: &mut Interface,
+    datagrams: &broadcast::Sender<Datagram>,
+    wait: &mut Backoff,
+) -> Fed {
     let request = RecvMsgRequest { protocols: Vec::new(), ports: Vec::new() };
     let mut messages = match sessions.recv_msg(request).await {
         Ok(reply) => reply.into_inner(),
         Err(status) if status.code() == tonic::Code::Unimplemented => {
             log::warn!("the protocol engine will not hand over datagrams: {}", status.message());
-            return Ok(Watch::Declined);
+            return Fed::Declined;
         }
-        Err(status) => return Err(Box::new(status)),
+        Err(status) => {
+            log::warn!("the protocol engine's datagram feed failed: {}", status.message());
+            return Fed::Ended;
+        }
     };
-    while let Some(received) = messages.message().await.map_err(Box::new)? {
+    wait.reset();
+    while let Ok(Some(received)) = messages.message().await {
         match Datagram::try_from(&received) {
             Ok(datagram) => {
                 let _ = datagrams.send(datagram);
@@ -804,13 +857,13 @@ async fn datagrams(
             Err(e) => log::warn!("a datagram the engine received cannot be named: {e}"),
         }
     }
-    Ok(Watch::Ended)
+    Fed::Ended
 }
 
-async fn heartbeat(mut sessions: Interface) -> Result<Watch, Box<tonic::Status>> {
+async fn heartbeat(mut sessions: Interface) -> Result<(), Box<tonic::Status>> {
     loop {
         tokio::time::sleep(HEARTBEAT).await;
-        sessions.status(StatusRequest {}).await.map_err(Box::new)?;
+        present(&mut sessions).await?;
     }
 }
 
@@ -852,9 +905,18 @@ fn called(station: &packet_api::Station) -> String {
 
 /// Take the next circuit a listener answers.
 async fn take(
+    sessions: Interface,
+    listener: u64,
+    after: Duration,
+) -> (u64, Result<(Established, Circuit), EngineError>) {
+    tokio::time::sleep(after).await;
+    (listener, taken(sessions, listener).await)
+}
+
+async fn taken(
     mut sessions: Interface,
     listener: u64,
-) -> Result<(u64, Established, Circuit), EngineError> {
+) -> Result<(Established, Circuit), EngineError> {
     let (tx, rx) = mpsc::channel(circuit::QUEUE);
     let closed = CancellationToken::new();
     let first = Inbound {
@@ -874,7 +936,7 @@ async fn take(
         Sender::new(tx, closed.clone()),
         Box::new(circuit::Stream::new(stream, closed)),
     );
-    Ok((listener, established, circuit))
+    Ok((established, circuit))
 }
 
 /// Hand an accepted circuit to the router.
