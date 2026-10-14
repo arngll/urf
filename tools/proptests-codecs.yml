@@ -8,9 +8,21 @@ id: codec-fn
 language: Rust
 rule:
   kind: function_item
-  has:
-    field: name
-    regex: '^(parse|parse_with_modulus|decode|from_bytes|from_wire|read|parser|encode|encode_into|encode_bit|to_bytes|to_wire|write|write_to|serialize|deframe|frame|unescape|escape|push_bit|push_bit_soft|push_byte|scramble_bit|descramble_bit)$'
+  any:
+    - has:
+        field: name
+        regex: '^(parse|parse_with_modulus|decode|from_bytes|from_wire|read|parser|encode|encode_into|to_bytes|to_wire|write|write_to|serialize|frame|unescape|escape)$'
+    - all:
+        - has:
+            field: name
+            regex: '^(deframe|encode_bit|push_bit|push_bit_soft|push_byte|scramble_bit|descramble_bit)$'
+        - has:
+            field: parameters
+            has:
+              kind: parameter
+              has:
+                field: type
+                regex: '^(bool|u8)$'
   inside:
     kind: impl_item
     stopBy: end

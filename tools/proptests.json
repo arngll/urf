@@ -201,9 +201,16 @@
   "timberwolf/l2/src/il2p.rs::correct_header": {
     "covered_by": "timberwolf/l2/src/il2p.rs::Il2pDecoder"
   },
+  "timberwolf/l2/src/il2p.rs::correct_payload": {
+    "round_trip": "twl2 il2p::tests::a_payload_block_damaged_in_its_last_byte_is_corrected_unless_sent_zero_without_the_crc",
+    "never_panics": "twl2 il2p::tests::any_damage_corrects_to_the_payload_block_as_many_bytes_away_as_corrected_or_is_refused"
+  },
   "timberwolf/l2/src/il2p.rs::descramble_block": {
     "round_trip": "twl2 il2p::tests::a_block_descrambles_to_itself",
     "never_panics": "twl2 il2p::tests::any_bytes_descramble_to_the_block_that_scrambles_to_them"
+  },
+  "timberwolf/l2/src/il2p.rs::scramble_bit": {
+    "covered_by": "timberwolf/l2/src/il2p.rs::scramble_block"
   },
   "timberwolf/l2/src/il2p.rs::scramble_block": {
     "round_trip": "twl2 il2p::tests::a_block_descrambles_to_itself",
