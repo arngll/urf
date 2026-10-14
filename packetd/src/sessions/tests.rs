@@ -3488,3 +3488,37 @@ async fn closing_a_listener_already_closed_succeeds_and_one_never_issued_is_not_
         .expect_err("a listener never issued");
     assert_eq!(never.code(), tonic::Code::NotFound);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_its_client_gives_up_before_it_is_answered_ends_at_once() {
+    let engine = engine().await;
+    let mut client = client(&engine).await;
+    let (to_engine, from_client) = tokio::sync::mpsc::channel(1);
+    to_engine
+        .send(packet_api::Outbound {
+            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
+                endpoint: Some(packet_api::endpoint::Endpoint::Ax25(packet_api::Ax25Endpoint {
+                    dst: Some(packet_api::Station::from(id("W1AW"))),
+                    src: Some(packet_api::Station::from(id("NJ7P"))),
+                    via: vec![],
+                    port: None,
+                    paclen: None,
+                    report_outstanding: false,
+                })),
+            })),
+        })
+        .await
+        .unwrap();
+    let dialling = tokio::spawn(async move {
+        client.dial(tokio_stream::wrappers::ReceiverStream::new(from_client)).await
+    });
+    engine.wire.recv_timeout(Duration::from_secs(5)).expect("the call goes out");
+
+    drop(to_engine);
+
+    let answered = tokio::time::timeout(Duration::from_secs(2), dialling)
+        .await
+        .expect("a call given up ends without waiting for the far end")
+        .unwrap();
+    assert_eq!(answered.unwrap_err().code(), tonic::Code::Cancelled);
+}
