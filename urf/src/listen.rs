@@ -153,11 +153,11 @@ where
 }
 
 #[cfg(feature = "packet-api")]
-pub fn given_up(over: Option<Result<packet_api::Inbound, tonic::Status>>) -> tonic::Status {
+pub fn given_up<T>(over: Option<Result<T, tonic::Status>>) -> tonic::Status {
     match over {
         Some(Ok(_)) => tonic::Status::failed_precondition("nothing may be sent before Established"),
         Some(Err(status)) => status,
-        None => tonic::Status::cancelled("accept given up"),
+        None => tonic::Status::cancelled("given up before Established"),
     }
 }
 

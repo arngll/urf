@@ -1532,32 +1532,16 @@ impl Service {
     async fn placed(
         &self,
         placed: Placed,
-        requests: Streaming<Outbound>,
+        mut requests: Streaming<Outbound>,
     ) -> Result<Response<CircuitStream>, Status> {
         let Placed { ends, session, asked } = placed;
         let (mut reader, writer) = session.split();
-        // Whoever placed it has already sent what opens it; wait for
-        // the answer.
-        match reader.recv().await {
-            Some(Received::Connected) => {}
-            Some(Received::Closed(why)) => {
-                let (reason, detail) = failure_of(why);
-                return Ok(Response::new(
-                    Box::pin(tokio_stream::once(Ok(failed(reason, detail)))) as CircuitStream
-                ));
+        match came_up(ends.protocol, &mut reader, &writer, &mut requests).await {
+            Ok(()) => {
+                Ok(self.establish(ends, false, reader, writer, outbound_data(requests), asked))
             }
-            // It went away before answering.  FailureReason has no
-            // word for that -- see ukza-7fy -- and guessing between
-            // "refused" and "timed out" would tell the operator
-            // something we do not know.
-            Some(Received::Data { .. } | Received::Reset(_) | Received::Lost(_)) | None => {
-                return Ok(refused(
-                    FailureReason::Unspecified,
-                    format!("the {} ended before it came up", what_ended(ends.protocol)),
-                ));
-            }
+            Err(over) => over,
         }
-        Ok(self.establish(ends, false, reader, writer, outbound_data(requests), asked))
     }
 
     /// A circuit that has come up, whichever end started it: the
@@ -1685,6 +1669,51 @@ fn port_named(switch: &switch::Handle, name: &str) -> Result<port::Id, Status> {
 enum FromClient {
     Data(Bytes),
     Done,
+}
+
+/// Wait for the answer to a call this station placed.  `Err` is what
+/// the client is told when the call did not come up.
+async fn came_up(
+    protocol: Kind,
+    reader: &mut session::Reader,
+    writer: &session::Writer,
+    requests: &mut Streaming<Outbound>,
+) -> Result<(), Result<Response<CircuitStream>, Status>> {
+    // Whoever placed it has already sent what opens it; wait for
+    // the answer.
+    match answer_unless_given_up(reader, writer, requests).await {
+        Ok(Some(Received::Connected)) => Ok(()),
+        Ok(Some(Received::Closed(why))) => {
+            let (reason, detail) = failure_of(why);
+            Err(Ok(refused(reason, detail)))
+        }
+        // It went away before answering.  FailureReason has no
+        // word for that -- see ukza-7fy -- and guessing between
+        // "refused" and "timed out" would tell the operator
+        // something we do not know.
+        Ok(Some(Received::Data { .. } | Received::Reset(_) | Received::Lost(_)) | None) => {
+            Err(Ok(refused(
+                FailureReason::Unspecified,
+                format!("the {} ended before it came up", what_ended(protocol)),
+            )))
+        }
+        Err(given_up) => Err(Err(given_up)),
+    }
+}
+
+async fn answer_unless_given_up(
+    reader: &mut session::Reader,
+    writer: &session::Writer,
+    requests: &mut Streaming<Outbound>,
+) -> Result<Option<Received>, Status> {
+    tokio::select! {
+        answer = reader.recv() => Ok(answer),
+        over = requests.next() => {
+            let writer = writer.clone();
+            let _ = tokio::task::spawn_blocking(move || writer.disconnect()).await;
+            Err(urf::listen::given_up(over))
+        }
+    }
 }
 
 fn answered(call: listener::Incoming) -> (Ends, session::Session) {
