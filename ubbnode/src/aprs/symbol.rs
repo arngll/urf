@@ -214,37 +214,41 @@ const ALTERNATE: [(u8, &str); 90] = [
 mod tests {
     use super::*;
 
+    fn symbol(table_and_code: [u8; 2]) -> Symbol {
+        Symbol::try_from(table_and_code).unwrap()
+    }
+
     #[test]
     fn primary_symbols() {
-        assert_eq!(symbol_name(b'/', b'-'), "House QTH");
-        assert_eq!(symbol_name(b'/', b'>'), "Car");
-        assert_eq!(symbol_name(b'/', b'h'), "Hospital");
-        assert_eq!(symbol_name(b'/', b'#'), "Digi");
-        assert_eq!(symbol_name(b'/', b'r'), "Repeater");
-        assert_eq!(symbol_name(b'/', b'_'), "Weather Station");
-        assert_eq!(symbol_name(b'/', b'^'), "Large Aircraft");
-        assert_eq!(symbol_name(b'/', b'Y'), "Yacht");
+        assert_eq!(symbol_name(symbol(*b"/-")), "House QTH");
+        assert_eq!(symbol_name(symbol(*b"/>")), "Car");
+        assert_eq!(symbol_name(symbol(*b"/h")), "Hospital");
+        assert_eq!(symbol_name(symbol(*b"/#")), "Digi");
+        assert_eq!(symbol_name(symbol(*b"/r")), "Repeater");
+        assert_eq!(symbol_name(symbol(*b"/_")), "Weather Station");
+        assert_eq!(symbol_name(symbol(*b"/^")), "Large Aircraft");
+        assert_eq!(symbol_name(symbol(*b"/Y")), "Yacht");
     }
 
     #[test]
     fn alternate_symbols() {
-        assert_eq!(symbol_name(b'\\', b'!'), "Emergency");
-        assert_eq!(symbol_name(b'\\', b'+'), "Church");
-        assert_eq!(symbol_name(b'\\', b'L'), "Lighthouse");
-        assert_eq!(symbol_name(b'\\', b'R'), "Restaurant");
-        assert_eq!(symbol_name(b'\\', b'9'), "Gas Station");
+        assert_eq!(symbol_name(symbol(*b"\\!")), "Emergency");
+        assert_eq!(symbol_name(symbol(*b"\\+")), "Church");
+        assert_eq!(symbol_name(symbol(*b"\\L")), "Lighthouse");
+        assert_eq!(symbol_name(symbol(*b"\\R")), "Restaurant");
+        assert_eq!(symbol_name(symbol(*b"\\9")), "Gas Station");
     }
 
     #[test]
     fn overlay_uses_alternate() {
         // Overlay characters 0-9, A-Z use the alternate table
-        assert_eq!(symbol_name(b'1', b'!'), "Emergency");
-        assert_eq!(symbol_name(b'A', b'R'), "Restaurant");
+        assert_eq!(symbol_name(symbol(*b"1!")), "Emergency");
+        assert_eq!(symbol_name(symbol(*b"AR")), "Restaurant");
     }
 
     #[test]
     fn unknown_symbol() {
-        assert_eq!(symbol_name(b'/', 0xFF), "Unknown");
-        assert_eq!(symbol_name(0xFF, b'A'), "Unknown");
+        assert_eq!(symbol_name(symbol(*b"/~")), "Unknown");
+        assert_eq!(symbol_name(symbol(*b"\\~")), "Unknown");
     }
 }

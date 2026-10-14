@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn station_list_page() {
         let mut w1aw = station("W1AW", Some(Position::new(41.71, -72.73)), "ARRL HQ");
-        w1aw.symbol = Some(Symbol::new(b'/', b'-'));
+        w1aw.symbol = Some(Symbol::try_from(*b"/-").unwrap());
         let mut n0pos = station("N0POS", None, "");
         n0pos.packet_count = 1;
         n0pos.last_heard = 0;
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn icon_css_position_primary_table() {
         // '!' is 0x21 → offset 1 → col 1, row 0
-        let (x, y) = icon_css_position('/', '!');
+        let (x, y) = icon_css_position(Symbol::try_from(*b"/!").unwrap());
         assert_eq!(x, -21);
         assert_eq!(y, 0);
     }
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn icon_css_position_alternate_table() {
         // '!' is 0x21 → offset 1 → col 1, row 0; alternate table adds 6 rows
-        let (x, y) = icon_css_position('\\', '!');
+        let (x, y) = icon_css_position(Symbol::try_from(*b"\\!").unwrap());
         assert_eq!(x, -21);
         assert_eq!(y, -(6 * 21));
     }
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn icon_css_position_house() {
         // '-' is 0x2D → offset 13 → col 13, row 0
-        let (x, y) = icon_css_position('/', '-');
+        let (x, y) = icon_css_position(Symbol::try_from(*b"/-").unwrap());
         assert_eq!(x, -(13 * 21));
         assert_eq!(y, 0);
     }

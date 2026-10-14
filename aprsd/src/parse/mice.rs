@@ -169,6 +169,8 @@ fn decode_dest_char(ch: u8) -> Result<(u8, bool, bool), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::types::aprs::{Course, Fault};
+    use urf::types::geo::Ambiguity;
 
     #[test]
     fn the_altitude_in_the_status_is_read() {
@@ -183,9 +185,9 @@ mod tests {
         let (pos, symbol, moving, status) = decode_mic_e(b"S32UVT", b"(_fn\"Oj/").unwrap();
         assert_eq!((pos.lat * 1e5).round() / 1e5, 33.42733);
         assert_eq!((pos.lon * 1e5).round() / 1e5, -112.129);
-        assert_eq!(pos.ambiguity, 0);
-        assert_eq!(symbol, Symbol::new(b'/', b'j'));
-        assert_eq!(moving, CourseSpeed { course: 251, speed: 20.0 });
+        assert_eq!(pos.ambiguity, Ambiguity::NONE);
+        assert_eq!(symbol, Symbol::try_from(*b"/j").unwrap());
+        assert_eq!(moving, CourseSpeed { course: Course::try_from(251).unwrap(), speed: 20.0 });
         assert_eq!(status, "");
     }
 
@@ -193,7 +195,16 @@ mod tests {
     fn a_stationary_packet_has_no_course_or_speed() {
         let stationary = [b'(', b'_', b'f', 28 + 80, 28 + 4, 28, b'j', b'/'];
         let (_, _, moving, _) = decode_mic_e(b"S32UVT", &stationary).unwrap();
-        assert_eq!(moving, CourseSpeed { course: 0, speed: 0.0 });
+        assert_eq!(moving, CourseSpeed { course: Course::UNKNOWN, speed: 0.0 });
+    }
+
+    #[test]
+    fn a_packet_whose_course_is_over_360_does_not_decode() {
+        let turning = [b'(', b'_', b'f', 28, 28 + 3, 28 + 61, b'j', b'/'];
+        assert_eq!(
+            decode_mic_e(b"S32UVT", &turning).unwrap_err().to_string(),
+            Fault::Course(361).to_string()
+        );
     }
 
     #[test]

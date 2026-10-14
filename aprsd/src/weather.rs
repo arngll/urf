@@ -291,7 +291,7 @@ mod tests {
             temperature: Some(72),
             ..Default::default()
         };
-        let s = format_wx_position(&Position::new(42.0, -72.0), b'/', &report);
+        let s = format_wx_position(&Position::new(42.0, -72.0), &report);
         assert_eq!(s, "!4200.00N/07200.00W_180/005t072");
     }
 }

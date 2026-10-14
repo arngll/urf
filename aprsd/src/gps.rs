@@ -39,7 +39,7 @@ mod tests {
         fix(sentence).map(|fix| {
             (
                 format!("{:.4} {:.4}", fix.position.lat, fix.position.lon),
-                fix.motion.map(|m| (m.course, (m.speed * 10.0).round() / 10.0)),
+                fix.motion.map(|m| (m.course.degrees(), (m.speed * 10.0).round() / 10.0)),
             )
         })
     }
@@ -62,6 +62,18 @@ mod tests {
         assert_eq!(
             seen("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,47.0,M,,*4F"),
             Some(("48.1173 11.5167".into(), None))
+        );
+    }
+
+    #[test]
+    fn a_course_due_north_is_360() {
+        assert_eq!(
+            seen("$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,000.0,230394,003.1,W*62"),
+            Some(("48.1173 11.5167".into(), Some((360, 22.4))))
+        );
+        assert_eq!(
+            seen("$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,359.6,230394,003.1,W*6B"),
+            Some(("48.1173 11.5167".into(), Some((360, 22.4))))
         );
     }
 

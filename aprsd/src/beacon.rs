@@ -102,7 +102,7 @@ pub fn calculate_smart_beacon_interval(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::types::aprs::Symbol;
+    use urf::types::aprs::{Course, Symbol};
 
     #[test]
     fn test_position_beacon() {
@@ -117,7 +117,8 @@ mod tests {
 
     #[test]
     fn test_position_south_east() {
-        let config = AprsBeacon { symbol: Symbol::new(b'/', b'-'), ..AprsBeacon::default() };
+        let config =
+            AprsBeacon { symbol: Symbol::try_from(*b"/-").unwrap(), ..AprsBeacon::default() };
         let info = format_position_beacon(&config, &Position::new(-33.86, 151.21), None);
         assert_eq!(info, "!3351.60S/15112.60E-");
     }
@@ -129,8 +130,9 @@ mod tests {
         let moving = |course, speed| {
             format_position_beacon(&config, &here, Some(&CourseSpeed { course, speed }))
         };
-        assert_eq!(moving(90, 36.4), "!4200.00N/07200.00W#090/036");
-        assert_eq!(moving(0, 1000.0), "!4200.00N/07200.00W#360/999", "north is 360");
+        assert_eq!(moving(Course::try_from(90).unwrap(), 36.4), "!4200.00N/07200.00W#090/036");
+        assert_eq!(moving(Course::NORTH, 1000.0), "!4200.00N/07200.00W#360/999");
+        assert_eq!(moving(Course::UNKNOWN, 0.0), "!4200.00N/07200.00W#000/000");
     }
 
     #[test]

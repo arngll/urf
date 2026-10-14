@@ -178,18 +178,38 @@ mod tests {
                 AprsObject {
                     name: crate::types::ObjectName::parse("LEMFEST").unwrap(),
                     position: Position::new(47.6, -122.3),
-                    symbol: Symbol::new(b'/', b'E'),
+                    symbol: Symbol::try_from(*b"/E").unwrap(),
                     comment: "Hamfest".into(),
                     interval: std::time::Duration::from_secs(600),
                 },
                 AprsObject {
                     name: crate::types::ObjectName::parse("W1AW net").unwrap(),
                     position: Position::new(41.7, -72.7),
-                    symbol: Symbol::new(b'\\', b'n'),
+                    symbol: Symbol::try_from(*b"\\n").unwrap(),
                     comment: String::new(),
                     interval: std::time::Duration::from_secs(1800),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_symbol_that_is_not_one_is_refused() {
+        assert_eq!(
+            aprs(r#"object "LEMFEST" { position 47.6 -122.3; symbol "a" "E" }"#),
+            Err(ConfigError::Invalid {
+                key: "symbol".into(),
+                value: "aE".into(),
+                reason: "symbol table 97 is not /, \\, 0-9 or A-Z".into(),
+            })
+        );
+        assert_eq!(
+            aprs(r#"position 47.6 -122.3; beacon { symbol "/" " " }"#),
+            Err(ConfigError::Invalid {
+                key: "symbol".into(),
+                value: "/ ".into(),
+                reason: "symbol code 32 is not printable ASCII".into(),
+            })
         );
     }
 

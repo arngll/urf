@@ -90,3 +90,46 @@ impl Station {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Course, Fault, Symbol};
+
+    #[test]
+    fn a_symbol_is_a_table_or_overlay_and_a_printable_code() {
+        for [table, code] in [*b"/#", *b"\\n", *b"0!", *b"9~", *b"A>", *b"Z_"] {
+            let symbol = Symbol::try_from([table, code]).unwrap();
+            assert_eq!((symbol.table(), symbol.code()), (table, code));
+        }
+        assert_eq!(Symbol::try_from(*b"\\n").unwrap().to_string(), "\\n");
+    }
+
+    #[test]
+    fn a_symbol_with_another_table_or_code_does_not_parse() {
+        assert_eq!(Symbol::try_from(*b"a#"), Err(Fault::SymbolTable(97)));
+        assert_eq!(Symbol::try_from(*b" #"), Err(Fault::SymbolTable(32)));
+        assert_eq!(Symbol::try_from(*b"/ "), Err(Fault::SymbolCode(32)));
+        assert_eq!(Symbol::try_from([b'/', 0x7F]), Err(Fault::SymbolCode(127)));
+        assert_eq!(Symbol::try_from([b'/', 0xFF]), Err(Fault::SymbolCode(255)));
+    }
+
+    #[test]
+    fn a_course_is_0_for_unknown_to_360_for_north() {
+        assert_eq!(Course::try_from(0), Ok(Course::UNKNOWN));
+        assert_eq!(Course::try_from(360), Ok(Course::NORTH));
+        assert_eq!(Course::try_from(90).map(Course::degrees), Ok(90));
+        assert_eq!(Course::UNKNOWN.degrees(), 0);
+        assert_eq!(Course::NORTH.degrees(), 360);
+        assert_eq!(Course::try_from(361), Err(Fault::Course(361)));
+        assert_eq!(Course::try_from(65_536), Err(Fault::Course(65_536)));
+    }
+
+    #[test]
+    fn a_bearing_is_a_course_with_north_at_360() {
+        assert_eq!(Course::bearing(0), Course::NORTH);
+        assert_eq!(Course::bearing(360), Course::NORTH);
+        assert_eq!(Course::bearing(1).degrees(), 1);
+        assert_eq!(Course::bearing(359).degrees(), 359);
+        assert_eq!(Course::bearing(450).degrees(), 90);
+    }
+}

@@ -242,6 +242,8 @@ pub fn parse_phg(data: &[u8]) -> Option<(Phg, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::types::aprs::{Course, Fault};
+    use urf::types::geo::Ambiguity;
 
     #[test]
     fn test_parse_standard_position() {
@@ -250,9 +252,9 @@ mod tests {
         let (pos, sym, rest) = parse_uncompressed_position(data).unwrap();
         assert!((pos.lat - 49.08333).abs() < 0.001);
         assert!((pos.lon - (-72.075)).abs() < 0.001);
-        assert_eq!(pos.ambiguity, 0);
-        assert_eq!(sym.table, b'/');
-        assert_eq!(sym.code, b'k');
+        assert_eq!(pos.ambiguity, Ambiguity::NONE);
+        assert_eq!(sym.table(), b'/');
+        assert_eq!(sym.code(), b'k');
         assert!(rest.is_empty());
     }
 
@@ -262,7 +264,7 @@ mod tests {
         let (pos, sym, rest) = parse_uncompressed_position(data).unwrap();
         assert!((pos.lat - 49.05833).abs() < 0.001);
         assert!((pos.lon - (-72.02917)).abs() < 0.001);
-        assert_eq!(sym.code, b'-');
+        assert_eq!(sym.code(), b'-');
         assert_eq!(rest, b"Hello");
     }
 
@@ -272,7 +274,7 @@ mod tests {
         let (pos, sym, _) = parse_uncompressed_position(data).unwrap();
         assert!(pos.lat < 0.0);
         assert!(pos.lon > 0.0);
-        assert_eq!(sym.table, b'\\');
+        assert_eq!(sym.table(), b'\\');
     }
 
     #[test]
@@ -280,7 +282,7 @@ mod tests {
         // One space replaces last digit of lat minutes
         let data = b"4903.5 N/07201.75W-";
         let (pos, _, _) = parse_uncompressed_position(data).unwrap();
-        assert_eq!(pos.ambiguity, 1);
+        assert_eq!(pos.ambiguity.digits(), 1);
     }
 
     #[test]
@@ -290,7 +292,7 @@ mod tests {
         let (located, rest) = parse_compressed_position(data).unwrap();
         assert!((located.pos.lat - 49.5).abs() < 0.1);
         assert!((located.pos.lon - (-72.75)).abs() < 0.1);
-        assert_eq!(located.symbol.table, b'/');
+        assert_eq!(located.symbol.table(), b'/');
         assert!(rest.is_empty());
     }
 
@@ -298,9 +300,42 @@ mod tests {
     fn test_course_speed_parse() {
         let data = b"088/036extra";
         let (cs, rest) = parse_course_speed(data).unwrap();
-        assert_eq!(cs.course, 88);
+        assert_eq!(cs.course.degrees(), 88);
         assert_eq!(cs.speed, 36.0);
         assert_eq!(rest, b"extra");
+    }
+
+    #[test]
+    fn a_course_of_000_is_unknown_and_one_over_360_is_no_course() {
+        let (cs, _) = parse_course_speed(b"000/000").unwrap();
+        assert_eq!(cs.course, Course::UNKNOWN);
+        let (cs, _) = parse_course_speed(b"360/010").unwrap();
+        assert_eq!(cs.course, Course::NORTH);
+        assert!(parse_course_speed(b"361/010").is_none());
+    }
+
+    #[test]
+    fn a_position_whose_symbol_is_not_one_does_not_parse() {
+        assert_eq!(
+            parse_uncompressed_position(b"4905.00Na07204.50Wk").unwrap_err().to_string(),
+            Fault::SymbolTable(97).to_string()
+        );
+        assert_eq!(
+            parse_uncompressed_position(b"4905.00N/07204.50W ").unwrap_err().to_string(),
+            Fault::SymbolCode(32).to_string()
+        );
+        assert_eq!(
+            parse_compressed_position(b"/5L!!<*e7 7P[").unwrap_err().to_string(),
+            Fault::SymbolCode(32).to_string()
+        );
+    }
+
+    #[test]
+    fn a_compressed_overlay_a_to_j_is_the_overlay_0_to_9() {
+        let (located, _) = parse_compressed_position(b"a5L!!<*e7>7P[").unwrap();
+        assert_eq!(located.symbol, Symbol::try_from(*b"0>").unwrap());
+        let (located, _) = parse_compressed_position(b"j5L!!<*e7>7P[").unwrap();
+        assert_eq!(located.symbol, Symbol::try_from(*b"9>").unwrap());
     }
 
     #[test]
@@ -331,15 +366,15 @@ mod tests {
     #[test]
     fn encoding_a_position_is_the_inverse_of_parsing_it() {
         let pos = Position::new(49.08333, -72.075);
-        let encoded = encode_uncompressed(&pos, Symbol::new(b'/', b'k'));
+        let encoded = encode_uncompressed(&pos, Symbol::try_from(*b"/k").unwrap());
         assert_eq!(encoded, "4905.00N/07204.50Wk");
         let (parsed, symbol, rest) = parse_uncompressed_position(encoded.as_bytes()).unwrap();
         assert!((parsed.lat - pos.lat).abs() < 0.0001);
         assert!((parsed.lon - pos.lon).abs() < 0.0001);
-        assert_eq!(symbol, Symbol::new(b'/', b'k'));
+        assert_eq!(symbol, Symbol::try_from(*b"/k").unwrap());
         assert_eq!(rest, b"");
         assert_eq!(
-            encode_uncompressed(&Position::new(-33.86, 151.21), Symbol::new(b'\\', b'-')),
+            encode_uncompressed(&Position::new(-33.86, 151.21), Symbol::try_from(*b"\\-").unwrap()),
             "3351.60S\\15112.60E-"
         );
     }

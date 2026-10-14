@@ -111,7 +111,7 @@ mod tests {
                 name: "LEMFEST".into(),
                 state: ObjState::Live,
                 pos: Position::new(47.6, -122.3),
-                symbol: Symbol::new(b'/', b'E'),
+                symbol: Symbol::try_from(*b"/E").unwrap(),
                 comment: "Hamfest".into(),
             })
         );

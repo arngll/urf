@@ -137,13 +137,13 @@ mod tests {
     fn db() -> StationDb {
         StationDb::with_limits(5000, STATION_AGE_SECS)
     }
-    use urf::types::aprs::{CourseSpeed, Symbol};
+    use urf::types::aprs::{Course, CourseSpeed, Symbol};
     use urf::types::geo::Position;
 
     fn pos_payload(lat: f64, lon: f64) -> Payload {
         Payload::Position(Located {
             pos: Position::new(lat, lon),
-            symbol: Symbol::new(b'/', b'k'),
+            symbol: Symbol::try_from(*b"/k").unwrap(),
             course_speed: None,
             extension: None,
             comment: "test".to_string(),
@@ -211,8 +211,8 @@ mod tests {
         let mut db = db();
         let mic_e = Payload::Position(Located {
             pos: Position::new(42.0, -72.0),
-            symbol: Symbol::new(b'/', b'>'),
-            course_speed: Some(CourseSpeed { course: 180, speed: 45.0 }),
+            symbol: Symbol::try_from(*b"/>").unwrap(),
+            course_speed: Some(CourseSpeed { course: Course::try_from(180).unwrap(), speed: 45.0 }),
             extension: None,
             comment: "En Route".to_string(),
             messaging: false,

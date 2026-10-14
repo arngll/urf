@@ -90,14 +90,20 @@ impl TryFrom<pb::StationRecord> for Station {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::aprs::Course;
+    use crate::types::geo::Ambiguity;
 
     #[test]
     fn a_station_is_the_record_the_daemon_serves() {
         let st = Station {
             id: "W1AW-9".into(),
-            pos: Some(Position { lat: 42.0, lon: -72.0, ambiguity: 1 }),
-            symbol: Some(Symbol::new(b'/', b'#')),
-            course_speed: Some(CourseSpeed { course: 90, speed: 12.5 }),
+            pos: Some(Position {
+                lat: 42.0,
+                lon: -72.0,
+                ambiguity: Ambiguity::try_from(1).unwrap(),
+            }),
+            symbol: Some(Symbol::try_from(*b"/#").unwrap()),
+            course_speed: Some(CourseSpeed { course: Course::try_from(90).unwrap(), speed: 12.5 }),
             altitude: Some(120.0),
             last_comment: "hi".into(),
             status: "ok".into(),
@@ -152,9 +158,13 @@ mod tests {
     fn station() -> Station {
         Station {
             id: "W1AW-9".into(),
-            pos: Some(Position { lat: 42.0, lon: -72.0, ambiguity: 1 }),
-            symbol: Some(Symbol::new(b'/', b'#')),
-            course_speed: Some(CourseSpeed { course: 90, speed: 12.5 }),
+            pos: Some(Position {
+                lat: 42.0,
+                lon: -72.0,
+                ambiguity: Ambiguity::try_from(1).unwrap(),
+            }),
+            symbol: Some(Symbol::try_from(*b"/#").unwrap()),
+            course_speed: Some(CourseSpeed { course: Course::try_from(90).unwrap(), speed: 12.5 }),
             altitude: Some(120.0),
             last_comment: "hi".into(),
             status: "ok".into(),
@@ -184,6 +194,24 @@ mod tests {
     }
 
     #[test]
+    fn a_record_whose_symbol_table_is_not_a_table_or_overlay_does_not_parse() {
+        let r = aprs_api::StationRecord {
+            symbol: Some(aprs_api::Symbol { table: u32::from(b'a'), code: u32::from(b'#') }),
+            ..record()
+        };
+        assert_eq!(Station::try_from(r), unreadable(Fault::SymbolTable(97)));
+    }
+
+    #[test]
+    fn a_record_whose_symbol_code_is_not_printable_does_not_parse() {
+        let r = aprs_api::StationRecord {
+            symbol: Some(aprs_api::Symbol { table: u32::from(b'/'), code: u32::from(b' ') }),
+            ..record()
+        };
+        assert_eq!(Station::try_from(r), unreadable(Fault::SymbolCode(32)));
+    }
+
+    #[test]
     fn a_record_whose_symbol_code_is_not_a_byte_does_not_parse() {
         let r = aprs_api::StationRecord {
             symbol: Some(aprs_api::Symbol { table: u32::from(b'/'), code: 300 }),
@@ -193,44 +221,44 @@ mod tests {
     }
 
     #[test]
-    fn a_record_whose_course_does_not_fit_does_not_parse() {
+    fn a_record_whose_course_is_over_360_does_not_parse() {
         let r = aprs_api::StationRecord {
-            course_speed: Some(aprs_api::CourseSpeed { course: 65_536, speed: 12.5 }),
+            course_speed: Some(aprs_api::CourseSpeed { course: 361, speed: 12.5 }),
             ..record()
         };
-        assert_eq!(Station::try_from(r), unreadable(Fault::Course(65_536)));
+        assert_eq!(Station::try_from(r), unreadable(Fault::Course(361)));
     }
 
     #[test]
-    fn a_record_whose_ambiguity_does_not_fit_does_not_parse() {
+    fn a_record_whose_ambiguity_is_over_4_does_not_parse() {
         let r = aprs_api::StationRecord {
-            position: Some(aprs_api::Position { lat: 42.0, lon: -72.0, ambiguity: 256 }),
+            position: Some(aprs_api::Position { lat: 42.0, lon: -72.0, ambiguity: 5 }),
             ..record()
         };
-        assert_eq!(Station::try_from(r), unreadable(Fault::Ambiguity(256)));
+        assert_eq!(Station::try_from(r), unreadable(Fault::Ambiguity(5)));
     }
 
     #[test]
-    fn a_record_whose_history_has_an_ambiguity_that_does_not_fit_does_not_parse() {
+    fn a_record_whose_history_has_an_ambiguity_over_4_does_not_parse() {
         let r = aprs_api::StationRecord {
             history: vec![aprs_api::Fix {
                 at: 1_799_999_000,
-                position: Some(aprs_api::Position { lat: 41.0, lon: -71.0, ambiguity: 300 }),
+                position: Some(aprs_api::Position { lat: 41.0, lon: -71.0, ambiguity: 5 }),
             }],
             ..record()
         };
-        assert_eq!(Station::try_from(r), unreadable(Fault::Ambiguity(300)));
+        assert_eq!(Station::try_from(r), unreadable(Fault::Ambiguity(5)));
     }
 
     #[test]
     fn an_unreadable_record_names_the_station_and_the_field() {
         let e = Unreadable { id: "W1AW-9".into(), fault: Fault::SymbolTable(256) };
-        assert_eq!(e.to_string(), "station W1AW-9: symbol table 256 is not a byte");
+        assert_eq!(e.to_string(), "station W1AW-9: symbol table 256 is not /, \\, 0-9 or A-Z");
         let e = Unreadable { id: "W1AW-9".into(), fault: Fault::SymbolCode(300) };
-        assert_eq!(e.to_string(), "station W1AW-9: symbol code 300 is not a byte");
-        let e = Unreadable { id: "W1AW-9".into(), fault: Fault::Course(65_536) };
-        assert_eq!(e.to_string(), "station W1AW-9: course 65536 is over 65535");
-        let e = Unreadable { id: "W1AW-9".into(), fault: Fault::Ambiguity(256) };
-        assert_eq!(e.to_string(), "station W1AW-9: position ambiguity 256 is over 255");
+        assert_eq!(e.to_string(), "station W1AW-9: symbol code 300 is not printable ASCII");
+        let e = Unreadable { id: "W1AW-9".into(), fault: Fault::Course(361) };
+        assert_eq!(e.to_string(), "station W1AW-9: course 361 is over 360");
+        let e = Unreadable { id: "W1AW-9".into(), fault: Fault::Ambiguity(5) };
+        assert_eq!(e.to_string(), "station W1AW-9: position ambiguity 5 is over 4");
     }
 }

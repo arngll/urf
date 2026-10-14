@@ -1016,7 +1016,7 @@ mod tests {
                 objects: vec![crate::config::AprsObject {
                     name: crate::types::ObjectName::parse("LEMFEST").unwrap(),
                     position: Position::new(47.6, -122.3),
-                    symbol: Symbol::new(b'/', b'E'),
+                    symbol: Symbol::try_from(*b"/E").unwrap(),
                     comment: "Hamfest".into(),
                     interval: Duration::from_secs(600),
                 }],
