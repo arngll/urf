@@ -215,6 +215,11 @@ impl Calls {
         self.0.recv().await.ok()
     }
 
+    pub(crate) fn close(&self) {
+        self.0.close();
+        while self.0.try_recv().is_ok() {}
+    }
+
     /// How many calls are waiting.
     pub(crate) fn waiting(&self) -> usize {
         self.0.len()
@@ -329,6 +334,10 @@ impl Listeners {
         let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.insert(id, Registered { kind, address, ports, backlog, waiting });
         (id, Calls(calls))
+    }
+
+    pub(crate) fn issued(&self, id: Id) -> bool {
+        id.0 < self.next.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// What a listener answers, for `Status`; `None` once it is gone.

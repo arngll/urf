@@ -85,6 +85,14 @@ struct Listener {
 impl Drop for Listener {
     fn drop(&mut self) {
         self.stop.cancel();
+        self.refuse_waiting();
+    }
+}
+
+impl Listener {
+    fn refuse_waiting(&self) {
+        self.sender.close();
+        while self.offers.try_recv().is_ok() {}
     }
 }
 
@@ -216,6 +224,12 @@ impl Service {
         });
         log::info!("{service} is listening for {protocol} on {address} (listener {id})");
         Ok(id)
+    }
+
+    fn unheld(&self, id: u64, held_elsewhere: bool) -> Result<Response<CloseReply>, Status> {
+        (!held_elsewhere && id < self.inner.next_listener.load(Ordering::Relaxed))
+            .then(|| Response::new(CloseReply {}))
+            .ok_or_else(|| Status::not_found(format!("no such listener: {id}")))
     }
 
     fn register(&self, listener: Listener) -> u64 {
@@ -393,7 +407,7 @@ impl Packet for Service {
                 listeners.remove(&id);
                 Ok(Response::new(CloseReply {}))
             }
-            _ => Err(Status::not_found(format!("no such listener: {id}"))),
+            other => self.unheld(id, other.is_some()),
         }
     }
 

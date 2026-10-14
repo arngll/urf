@@ -336,6 +336,21 @@ impl Inner {
         Some((calls, kind))
     }
 
+    fn close(&self, entry: &ListenerEntry) {
+        self.switch.listeners().remove(entry.id);
+        entry.calls.close();
+        self.release(entry.id);
+    }
+
+    fn unheld(&self, key: u64) -> Result<Response<CloseReply>, Status> {
+        let id = listener::Id(key);
+        let closed = self.switch.listeners().issued(id)
+            && !self.lock_listeners().values().any(|entry| entry.id == id);
+        closed
+            .then(|| Response::new(CloseReply {}))
+            .ok_or_else(|| Status::not_found(format!("no such listener: {key}")))
+    }
+
     fn lock_listeners(
         &self,
     ) -> std::sync::MutexGuard<'_, BTreeMap<(Connection, u64), ListenerEntry>> {
@@ -351,8 +366,7 @@ impl Inner {
             keys.into_iter().filter_map(|k| table.remove(&k)).collect()
         };
         for entry in gone {
-            self.switch.listeners().remove(entry.id);
-            self.release(entry.id);
+            self.close(&entry);
             info!(
                 connection = %connection,
                 listener = entry.id.0,
@@ -1150,12 +1164,11 @@ impl Packet for Service {
         let entry = self.lock_listeners().remove(&(connection, key));
         match entry {
             Some(entry) => {
-                self.switch.listeners().remove(entry.id);
-                self.release(entry.id);
+                self.close(&entry);
                 info!(listener = key, "listener closed");
                 Ok(Response::new(CloseReply {}))
             }
-            None => Err(Status::not_found(format!("no such listener: {key}"))),
+            None => self.unheld(key),
         }
     }
 
