@@ -1,13 +1,12 @@
 # The Packet API
 
-DRAFT for owner review (urf-e5u, 2026-10-13; revised the same day
-for the owner's decisions, recorded in 12.1).  A sockets-like gRPC
+Approved by the owner (urf-e5u, 2026-10-13; the decisions are in
+12.1).  A sockets-like gRPC
 interface to a packet radio protocol implementation: AX.25, NET/ROM, ROSE
 and ARNGLL.  It replaces `service Packet` in
 `proto/packet/proto/packet.proto`, whose rules are in
 [session-interface.md](../../sessiond/design/session-interface.md).
-Once approved, this document governs the new proto, and the two
-change together.
+This document governs the new proto, and the two change together.
 
 The interface is meant to be published: another group writing a
 node, a BBS, an APRS client or a TNC emulator should be able to
