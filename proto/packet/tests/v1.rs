@@ -80,6 +80,12 @@ fn the_packet_and_station_services_are_named_in_their_package() {
 
 pub fn clients(
     channel: tonic::transport::Channel,
-) -> (v1::packet_client::PacketClient<tonic::transport::Channel>, v1::station_client::StationClient<tonic::transport::Channel>) {
-    (v1::packet_client::PacketClient::new(channel.clone()), v1::station_client::StationClient::new(channel))
+) -> (
+    v1::packet_client::PacketClient<tonic::transport::Channel>,
+    v1::station_client::StationClient<tonic::transport::Channel>,
+) {
+    (
+        v1::packet_client::PacketClient::new(channel.clone()),
+        v1::station_client::StationClient::new(channel),
+    )
 }

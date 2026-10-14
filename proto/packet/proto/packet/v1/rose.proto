@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: ISC
+syntax = "proto3";
+package packet.v1.rose;
+
+import "google/protobuf/duration.proto";
+import "packet/v1/ax25.proto";
+
+message Address {
+  string dnic = 1;     // T5: 4 digits
+  string number = 2;   // T5: 6 digits
+}
+
+// The ROSE node this station is (6.11).
+message Node {
+  packet.v1.ax25.Address callsign = 1;  // its L2 links (SIOCRSSL2CALL in Linux)
+  repeated Address addresses = 2;       // the X.121 addresses it answers for
+}
+
+// The calling or called station: the X.121 address and the callsign,
+// as a ROSE CALL REQUEST's facilities carry them.
+message Station {
+  Address address = 1;
+  packet.v1.ax25.Address callsign = 2;
+}
+
+message Options {
+  optional google.protobuf.Duration t1 = 1;    // call request timeout
+  optional google.protobuf.Duration t2 = 2;    // reset request timeout
+  optional google.protobuf.Duration t3 = 3;    // clear request timeout
+  optional google.protobuf.Duration idle = 4;  // 0 = off
+  optional bool q_bit = 5;   // carry the Q bit as a leading byte
+}
+
+message Connect {
+  Address destination = 1;
+  // The callsign called at that address.  Unset calls the user's own.
+  optional packet.v1.ax25.Address called = 2;
+  packet.v1.ax25.Address user = 3;   // the operator the call is for
+  repeated packet.v1.ax25.Address via = 4;  // digipeater facility, 0-6
+  Options options = 5;
+}
+
+message Listen {
+  optional Address address = 1;      // unset: every address
+  optional packet.v1.ax25.Address callsign = 2;  // unset: any called station
+  Options options = 3;
+}
+
+message Caller {
+  Station remote = 1;
+  Station local = 2;
+  repeated packet.v1.ax25.Address via = 3;
+}
+
+message Established {
+  Station remote = 1;
+  Station local = 2;
+  uint32 lci = 3;
+}
+
+// A CLEAR REQUEST or CLEAR INDICATION: ISO 8208's cause and
+// diagnostic.
+message Cleared {
+  uint32 cause = 1;        // 0-255, ISO 8208 table 6
+  uint32 diagnostic = 2;   // 0-255, ISO 8208 annex E
+  bool local = 3;          // we cleared it: timeout or our disconnect
+}
+
+message Reset {
+  uint32 cause = 1;
+  uint32 diagnostic = 2;
+}
+
+message Refuse {
+  uint32 cause = 1;        // sent in the CLEAR REQUEST
+  uint32 diagnostic = 2;
+}
+
+message Packet {
+  uint32 lci = 1;
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    TYPE_CALL_REQUEST = 1;
+    TYPE_CALL_ACCEPTED = 2;
+    TYPE_CLEAR_REQUEST = 3;
+    TYPE_CLEAR_CONFIRMATION = 4;
+    TYPE_DATA = 5;
+    TYPE_RR = 6;
+    TYPE_RNR = 7;
+    TYPE_RESET_REQUEST = 8;
+    TYPE_RESET_CONFIRMATION = 9;
+    TYPE_RESTART_REQUEST = 10;
+    TYPE_RESTART_CONFIRMATION = 11;
+    TYPE_DIAGNOSTIC = 12;
+  }
+  Type type = 2;
+  optional Station calling = 3;   // call request
+  optional Station called = 4;
+  optional Cleared cleared = 5;   // clear request
+  bytes data = 6;
+}
