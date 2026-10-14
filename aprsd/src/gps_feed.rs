@@ -49,7 +49,7 @@ async fn follow(address: &str, handle: &Handle) -> std::io::Result<()> {
 mod tests {
     use tokio::io::AsyncWriteExt;
 
-    use crate::task::Command;
+    use crate::handle::{Command, Handle};
 
     #[tokio::test]
     async fn each_fix_on_the_feed_reaches_the_task() {
@@ -66,7 +66,7 @@ mod tests {
             .unwrap();
         });
         let (tx, mut commands) = tokio::sync::mpsc::channel(4);
-        super::follow(&address, &crate::task::handle(tx)).await.unwrap();
+        super::follow(&address, &Handle::new(tx, None)).await.unwrap();
         let fixes: Vec<aprsd::gps::Fix> = std::iter::from_fn(|| match commands.try_recv() {
             Ok(Command::Fix(fix)) => Some(fix),
             _ => None,

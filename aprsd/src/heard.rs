@@ -70,7 +70,7 @@ mod tests {
     use urf::retry::Backoff;
 
     use crate::fake_packetd::{Engine, Subscription, serve};
-    use crate::task::Command;
+    use crate::handle::{Command, Handle};
 
     const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -115,7 +115,7 @@ mod tests {
     fn hear(at: &Path) -> (mpsc::Receiver<Command>, CancellationToken) {
         let (tx, commands) = mpsc::channel(4);
         let cancel = CancellationToken::new();
-        super::spawn(client(at), request(), crate::task::handle(tx), quick(), cancel.clone());
+        super::spawn(client(at), request(), Handle::new(tx, None), quick(), cancel.clone());
         (commands, cancel)
     }
 
@@ -168,7 +168,7 @@ mod tests {
         let (tx, _commands) = mpsc::channel(4);
         let cancel = CancellationToken::new();
         let hearing =
-            super::spawn(client(&at), request(), crate::task::handle(tx), quick(), cancel.clone());
+            super::spawn(client(&at), request(), Handle::new(tx, None), quick(), cancel.clone());
         cancel.cancel();
         assert!(tokio::time::timeout(PATIENCE, hearing).await.is_ok());
     }

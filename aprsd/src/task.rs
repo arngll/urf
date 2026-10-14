@@ -300,8 +300,9 @@ pub(crate) fn handle(tx: mpsc::Sender<Command>) -> Handle {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Handle, WeatherClient};
+    use super::WeatherClient;
     use super::{stations, wire};
+    use crate::handle::{Command, Handle};
 
     struct Conditions(weather_api::Report);
 
@@ -355,7 +356,7 @@ mod tests {
         let at = listener.local_addr().unwrap();
         tokio::spawn(
             tonic::transport::Server::builder()
-                .add_service(crate::serve::Service::server(Handle { tx, killed: None }))
+                .add_service(crate::serve::Service::server(Handle::new(tx, None)))
                 .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
         );
         let mut client = aprs_api::aprs_client::AprsClient::new(
@@ -379,7 +380,7 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("killed");
-        let handle = Handle { tx, killed: Some(path.clone()) };
+        let handle = Handle::new(tx, Some(path.clone()));
         assert_eq!(handle.kill_object("NOSUCH".into()).await, Ok(false));
         assert_eq!(handle.kill_object("LEMFEST".into()).await, Ok(true));
         assert_eq!(
