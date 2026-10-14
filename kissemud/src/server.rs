@@ -13,11 +13,12 @@ use std::time::Duration;
 use packet_api::packet_client::PacketClient;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 use tonic::transport::Channel;
 use tracing::{debug, error, info, trace, warn};
+use urf::retry::Backoff;
 use urf::types::station;
 
 use crate::config::{Mode, Port};
@@ -30,6 +31,8 @@ use crate::{hostmode, tnc2};
 
 const NO_PROGRAM_POLL: Duration = Duration::from_millis(200);
 const QUEUE: usize = 64;
+const FIRST_RETRY: Duration = Duration::from_millis(100);
+const LONGEST_RETRY: Duration = Duration::from_secs(30);
 
 /// Start the TNC emulator for a given configuration.
 ///
@@ -73,42 +76,96 @@ enum Error {
     Engine(#[from] tonic::transport::Error),
 }
 
-/// The listener at the TNC's callsign, and the task taking its calls.
+/// The task answering calls at the TNC's callsign.
 struct Answering {
-    listener: u64,
+    stop: oneshot::Sender<()>,
     taking: tokio::task::JoinHandle<()>,
+}
+
+impl Answering {
+    /// Stop answering, and close the listener the task holds.
+    async fn stop(self) {
+        let _ = self.stop.send(());
+        let _ = self.taking.await;
+    }
 }
 
 /// Listen at `id` and take every call that arrives, handing each to
 /// the emulator's loop.
-async fn answer_as(
-    client: &mut PacketClient<Channel>,
+fn answer_as(
+    client: PacketClient<Channel>,
     engine: &str,
     port: &str,
-    id: &station::Id,
+    id: station::Id,
     arrivals: mpsc::Sender<Circuit>,
     paclen: watch::Receiver<Option<Paclen>>,
-) -> Result<Answering, engine::Error> {
-    let listener = engine::listen(client, port, id).await?;
-    info!("TNC emulator answers calls to {id} through {engine}");
-    let mut taker = client.clone();
-    let taking = tokio::spawn(async move {
+) -> Answering {
+    let (stop, stopped) = oneshot::channel();
+    let taker =
+        Taker { client, engine: engine.to_owned(), port: port.to_owned(), id, arrivals, paclen };
+    Answering { stop, taking: tokio::spawn(taker.run(stopped)) }
+}
+
+struct Taker {
+    client: PacketClient<Channel>,
+    engine: String,
+    port: String,
+    id: station::Id,
+    arrivals: mpsc::Sender<Circuit>,
+    paclen: watch::Receiver<Option<Paclen>>,
+}
+
+enum Over {
+    Stopped,
+    Failed,
+}
+
+impl Taker {
+    async fn run(mut self, mut stopped: oneshot::Receiver<()>) {
+        let mut wait = Backoff::doubling(FIRST_RETRY, LONGEST_RETRY);
+        while let Over::Failed = self.answer(&mut wait, &mut stopped).await {
+            tokio::select! {
+                () = tokio::time::sleep(wait.wait()) => {}
+                _ = &mut stopped => return,
+            }
+        }
+    }
+
+    async fn answer(&mut self, wait: &mut Backoff, stopped: &mut oneshot::Receiver<()>) -> Over {
+        let listener = match engine::listen(&mut self.client, &self.port, &self.id).await {
+            Ok(listener) => listener,
+            Err(e) => {
+                warn!("TNC emulator cannot answer calls to {}: {e}", self.id);
+                return Over::Failed;
+            }
+        };
+        info!("TNC emulator answers calls to {} through {}", self.id, self.engine);
+        let over = tokio::select! {
+            over = self.take(listener, wait) => over,
+            _ = stopped => Over::Stopped,
+        };
+        engine::close_listener(&mut self.client, listener).await;
+        over
+    }
+
+    async fn take(&self, listener: u64, wait: &mut Backoff) -> Over {
+        let mut taker = self.client.clone();
         loop {
-            let paclen = *paclen.borrow();
+            let paclen = *self.paclen.borrow();
             match engine::accept(&mut taker, listener, paclen).await {
                 Ok(circuit) => {
-                    if arrivals.send(circuit).await.is_err() {
-                        break;
+                    wait.reset();
+                    if self.arrivals.send(circuit).await.is_err() {
+                        return Over::Stopped;
                     }
                 }
                 Err(e) => {
                     debug!("TNC emulator: no more calls at listener {listener}: {e}");
-                    break;
+                    return Over::Failed;
                 }
             }
         }
-    });
-    Ok(Answering { listener, taking })
+    }
 }
 
 /// Main async event loop for a TNC emulator instance.
@@ -264,27 +321,18 @@ struct Emulator {
 
 impl Emulator {
     async fn answer_as(&mut self, id: &station::Id) {
-        if let Some(Answering { listener, taking }) = self.answering.take() {
-            taking.abort();
-            engine::close_listener(&mut self.client, listener).await;
+        if let Some(answering) = self.answering.take() {
+            answering.stop().await;
         }
         self.my_id = *id;
-        self.answering = match answer_as(
-            &mut self.client,
+        self.answering = Some(answer_as(
+            self.client.clone(),
             &self.engine,
             &self.port,
-            id,
+            *id,
             self.arriving.clone(),
             self.paclen.subscribe(),
-        )
-        .await
-        {
-            Ok(answering) => Some(answering),
-            Err(e) => {
-                error!("TNC emulator cannot answer calls to {id}: {e}");
-                None
-            }
-        };
+        ));
     }
 
     async fn monitor(&mut self) -> Result<(), Error> {
