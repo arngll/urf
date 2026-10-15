@@ -4328,9 +4328,8 @@ The pump is not the stream's: it runs until the request stream ends,
 however it ends, or the link lets go of it, so it cannot outlive both
 the client and the link, and what the client sent before it went,
 its Disconnect too, reaches the link (ukza-831.99).  A session gone
-from its link means what sessiond's circuit_lifecycle.tla has
-`SessionGone` mean: nothing more is delivered to it, but its link
-comes down only when its requests end as well.  Its reader going
+from its link means that nothing more is delivered to it, but its
+link comes down only when its requests end as well.  Its reader going
 with the stream stops the delivery; the pump letting go of its
 writer is what ends the link, at once for a client gone without a
 word, and after the goodbye for one that hung up, which waits for

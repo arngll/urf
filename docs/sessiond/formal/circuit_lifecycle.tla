@@ -3,646 +3,468 @@
 EXTENDS Integers, Sequences
 
 CONSTANTS
-    MaxCircuits,
     MaxWrite,
     MaxRead,
-    Cap,
+    Window,
     UpCap,
-    MaxFaults,
-    BiasedGoodbye,
-    GoodbyeWaits,
-    CheckClosedOnSend,
-    NotifyLoss,
-    NotifyReset,
-    ResetWaits,
-    ReservedClose,
-    KeepReasons,
-    CloseKeepsNotices,
-    ReadPastClose,
-    DrainAfterClose,
-    DiscDrains,
-    DropCutsGoodbye,
-    PlacedDropFirst,
-    GoodbyeBounded
+    MaxDetach,
+    HoldsFarEnd,
+    ReportsLoss,
+    DrainsFirst,
+    WaitsForAccept,
+    HoldEnds,
+    AbandonsAtOnce,
+    KeepsCause,
+    ClosedLast,
+    ReapsOrderly,
+    ReapsOwner
 
-ASSUME MaxCircuits \in Nat \ {0}
 ASSUME MaxWrite \in Nat \ {0}
 ASSUME MaxRead \in Nat \ {0}
-ASSUME Cap \in Nat \ {0}
+ASSUME Window \in Nat \ {0}
 ASSUME UpCap \in Nat \ {0}
-ASSUME MaxFaults \in Nat
-ASSUME \A f \in {BiasedGoodbye, GoodbyeWaits, CheckClosedOnSend, NotifyLoss,
-                 NotifyReset, ResetWaits, ReservedClose, KeepReasons,
-                 CloseKeepsNotices, ReadPastClose, DrainAfterClose, DiscDrains,
-                 DropCutsGoodbye, PlacedDropFirst, GoodbyeBounded} : f \in BOOLEAN
+ASSUME MaxDetach \in Nat
+ASSUME \A f \in {HoldsFarEnd, ReportsLoss, DrainsFirst, WaitsForAccept, HoldEnds,
+                 AbandonsAtOnce, KeepsCause, ClosedLast, ReapsOrderly, ReapsOwner} : f \in BOOLEAN
 
-C == 1..MaxCircuits
+States == {"none", "connecting", "held", "established", "closing", "closed"}
 
-Closes == {"Normal", "Timeout", "LinkFailure", "EngineShutdown"}
-Reasons == Closes \cup {"EngineFailure"}
+Causes == {"far_refused", "connect_timed_out", "refused_by_us", "hold_expired",
+           "far_gave_up", "far_disconnected", "timed_out", "shutdown",
+           "shutdown_unacknowledged", "aborted", "owner_gone"}
 
-Msg == [k : {"data", "reset", "loss"}] \cup [k : {"close"}, r : Closes]
+Event == {"established", "data", "loss", "closed"}
 
 VARIABLES
-    eEpoch, nextId, listening, faults, placed,
-    cst, sess, dir, cid, eEp, endedBy, ends,
-    req, cancelled, byeOnWire, dropped, callDone,
-    link, owed, win, stream, streamEnded, cut, eGone, goneSeen, gotBye,
-    eReason, discBy, pendReset, pendLoss,
-    written, farGot, farSent, readData, heardReset, heardLoss, unheard,
-    resetOn, dataAfterClose
+    st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm,
+    conn, attached, stream, detaches,
+    written, farGot, farSent, buf, clientRead, unreported, reportedLoss,
+    sawEstablished, sawClosed
 
-global == <<eEpoch, nextId, listening, faults, placed>>
-client == <<cst, sess, dir, cid, eEp, endedBy, ends, req, cancelled, byeOnWire, dropped, callDone>>
-engine == <<link, owed, win, stream, streamEnded, cut, eGone, goneSeen, gotBye, eReason, discBy, pendReset, pendLoss>>
-ghost == <<written, farGot, farSent, readData, heardReset, heardLoss, unheard, resetOn, dataAfterClose>>
-vars == <<global, client, engine, ghost>>
-
-closeVars == <<link, eReason, discBy, owed, win, pendReset, pendLoss, stream, streamEnded, cut>>
+client == <<conn, attached, accepted, clientRead, sawEstablished, sawClosed>>
+receive == <<farSent, buf, unreported, reportedLoss>>
+vars == <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm,
+          conn, attached, stream, detaches,
+          written, farGot, farSent, buf, clientRead, unreported, reportedLoss,
+          sawEstablished, sawClosed>>
 
 TypeOK ==
-    /\ eEpoch \in 0..MaxFaults
-    /\ nextId \in 1..(MaxCircuits + 1)
-    /\ listening \in BOOLEAN
-    /\ faults \in 0..MaxFaults
-    /\ placed \in 0..MaxCircuits
-    /\ cst \in [C -> {"none", "open", "failed", "dead"}]
-    /\ sess \in [C -> {"none", "reading", "ended"}]
-    /\ dir \in [C -> {"none", "in", "out"}]
-    /\ cid \in [C -> 0..MaxCircuits]
-    /\ eEp \in [C -> 0..MaxFaults]
-    /\ endedBy \in [C -> {"none", "bye"} \cup Reasons]
-    /\ ends \in [C -> 0..2]
-    /\ req \in [C -> 0..Cap]
-    /\ cancelled \in [C -> BOOLEAN]
-    /\ byeOnWire \in [C -> BOOLEAN]
-    /\ dropped \in [C -> BOOLEAN]
-    /\ callDone \in [C -> BOOLEAN]
-    /\ link \in [C -> {"none", "up", "goodbye", "closing", "down"}]
-    /\ owed \in [C -> 0..MaxWrite]
-    /\ win \in [C -> 0..Cap]
-    /\ \A i \in C : stream[i] \in Seq(Msg)
-    /\ streamEnded \in [C -> BOOLEAN]
-    /\ cut \in [C -> {"none", "crash", "conn", "noclose"}]
-    /\ eGone \in [C -> BOOLEAN]
-    /\ goneSeen \in [C -> BOOLEAN]
-    /\ gotBye \in [C -> BOOLEAN]
-    /\ eReason \in [C -> {"none", "crash"} \cup Closes]
-    /\ discBy \in [C -> {"none", "us", "far", "timeout", "failure", "shutdown", "crash"}]
-    /\ pendReset \in [C -> BOOLEAN]
-    /\ pendLoss \in [C -> BOOLEAN]
-    /\ written \in [C -> 0..MaxWrite]
-    /\ farGot \in [C -> 0..MaxWrite]
-    /\ farSent \in [C -> 0..MaxRead]
-    /\ readData \in [C -> 0..MaxRead]
-    /\ heardReset \in [C -> BOOLEAN]
-    /\ heardLoss \in [C -> BOOLEAN]
-    /\ unheard \in [C -> BOOLEAN]
-    /\ resetOn \in [C -> BOOLEAN]
-    /\ dataAfterClose \in [C -> BOOLEAN]
+    /\ st \in States
+    /\ cause \in Causes \cup {"none"}
+    /\ closedWith \in Causes \cup {"none"}
+    /\ link \in {"none", "asking", "held", "up", "disc", "down"}
+    /\ inbound \in BOOLEAN
+    /\ abandoned \in BOOLEAN
+    /\ accepted \in BOOLEAN
+    /\ ua \in 0..2
+    /\ dm \in 0..2
+    /\ conn \in {"up", "lost", "reaped"}
+    /\ attached \in BOOLEAN
+    /\ stream \in Seq(Event)
+    /\ detaches \in 0..MaxDetach
+    /\ written \in 0..MaxWrite
+    /\ farGot \in 0..MaxWrite
+    /\ farSent \in 0..MaxRead
+    /\ buf \in 0..MaxRead
+    /\ clientRead \in 0..MaxRead
+    /\ unreported \in 0..MaxRead
+    /\ reportedLoss \in 0..MaxRead
+    /\ sawEstablished \in BOOLEAN
+    /\ sawClosed \in BOOLEAN
 
 Init ==
-    /\ eEpoch = 0
-    /\ nextId = 1
-    /\ listening = FALSE
-    /\ faults = 0
-    /\ placed = 0
-    /\ cst = [i \in C |-> "none"]
-    /\ sess = [i \in C |-> "none"]
-    /\ dir = [i \in C |-> "none"]
-    /\ cid = [i \in C |-> 0]
-    /\ eEp = [i \in C |-> 0]
-    /\ endedBy = [i \in C |-> "none"]
-    /\ ends = [i \in C |-> 0]
-    /\ req = [i \in C |-> 0]
-    /\ cancelled = [i \in C |-> FALSE]
-    /\ byeOnWire = [i \in C |-> FALSE]
-    /\ dropped = [i \in C |-> FALSE]
-    /\ callDone = [i \in C |-> FALSE]
-    /\ link = [i \in C |-> "none"]
-    /\ owed = [i \in C |-> 0]
-    /\ win = [i \in C |-> 0]
-    /\ stream = [i \in C |-> <<>>]
-    /\ streamEnded = [i \in C |-> FALSE]
-    /\ cut = [i \in C |-> "none"]
-    /\ eGone = [i \in C |-> FALSE]
-    /\ goneSeen = [i \in C |-> FALSE]
-    /\ gotBye = [i \in C |-> FALSE]
-    /\ eReason = [i \in C |-> "none"]
-    /\ discBy = [i \in C |-> "none"]
-    /\ pendReset = [i \in C |-> FALSE]
-    /\ pendLoss = [i \in C |-> FALSE]
-    /\ written = [i \in C |-> 0]
-    /\ farGot = [i \in C |-> 0]
-    /\ farSent = [i \in C |-> 0]
-    /\ readData = [i \in C |-> 0]
-    /\ heardReset = [i \in C |-> FALSE]
-    /\ heardLoss = [i \in C |-> FALSE]
-    /\ unheard = [i \in C |-> FALSE]
-    /\ resetOn = [i \in C |-> FALSE]
-    /\ dataAfterClose = [i \in C |-> FALSE]
+    /\ st = "none"
+    /\ cause = "none"
+    /\ closedWith = "none"
+    /\ link = "none"
+    /\ inbound = FALSE
+    /\ abandoned = FALSE
+    /\ accepted = FALSE
+    /\ ua = 0
+    /\ dm = 0
+    /\ conn = "up"
+    /\ attached = FALSE
+    /\ stream = <<>>
+    /\ detaches = 0
+    /\ written = 0
+    /\ farGot = 0
+    /\ farSent = 0
+    /\ buf = 0
+    /\ clientRead = 0
+    /\ unreported = 0
+    /\ reportedLoss = 0
+    /\ sawEstablished = FALSE
+    /\ sawClosed = FALSE
 
-Live(i) == link[i] \in {"up", "goodbye", "closing"}
+Room == Len(stream) < UpCap
 
-Room(i) == Len(stream[i]) < UpCap
+ClosedQueued == \E k \in 1..Len(stream) : stream[k] = "closed"
 
-Fits(i) == ReservedClose \/ Room(i)
+DataOn(s) == Len(SelectSeq(s, LAMBDA e : e = "data"))
 
-Said(r) == IF KeepReasons THEN r ELSE "Normal"
+Close(why) ==
+    /\ st' = "closed"
+    /\ cause' = why
+    /\ closedWith' = IF closedWith = "none" THEN why ELSE closedWith
 
-Notes(i) ==
-    IF CloseKeepsNotices
-    THEN (IF pendReset[i] THEN <<[k |-> "reset"]>> ELSE <<>>)
-         \o (IF pendLoss[i] THEN <<[k |-> "loss"]>> ELSE <<>>)
-    ELSE <<>>
+Tell(e) ==
+    stream' = IF attached /\ Room THEN Append(stream, e) ELSE stream
 
-Handed(i) ==
-    LET n == IF win[i] < UpCap - Len(stream[i]) THEN win[i] ELSE UpCap - Len(stream[i])
-    IN [m \in 1..n |-> [k |-> "data"]]
+Connect ==
+    /\ st = "none"
+    /\ conn = "up"
+    /\ st' = "connecting"
+    /\ link' = "asking"
+    /\ attached' = TRUE
+    /\ UNCHANGED <<cause, closedWith, inbound, abandoned, accepted, ua, dm, conn, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-CloseAll(S, r, by, keepWin, hand) ==
-    /\ link' = [j \in C |-> IF j \in S THEN "down" ELSE link[j]]
-    /\ eReason' = [j \in C |-> IF j \in S THEN r ELSE eReason[j]]
-    /\ discBy' = [j \in C |-> IF j \in S THEN by ELSE discBy[j]]
-    /\ owed' = [j \in C |-> IF j \in S THEN 0 ELSE owed[j]]
-    /\ win' = [j \in C |-> IF j \in S /\ ~keepWin THEN 0 ELSE win[j]]
-    /\ pendReset' = [j \in C |-> IF j \in S THEN FALSE ELSE pendReset[j]]
-    /\ pendLoss' = [j \in C |-> IF j \in S THEN FALSE ELSE pendLoss[j]]
-    /\ stream' = [j \in C |->
-                    IF j \in S /\ ~eGone[j] /\ Fits(j)
-                    THEN stream[j] \o (IF hand THEN Handed(j) ELSE <<>>) \o Notes(j) \o <<[k |-> "close", r |-> Said(r)]>>
-                    ELSE stream[j]]
-    /\ streamEnded' = [j \in C |-> IF j \in S THEN TRUE ELSE streamEnded[j]]
-    /\ cut' = [j \in C |->
-                 IF j \in S /\ ~eGone[j] /\ ~Fits(j) THEN "noclose" ELSE cut[j]]
+FarAnswers ==
+    /\ link = "asking"
+    /\ IF abandoned
+       THEN /\ link' = "disc"
+            /\ IF ~AbandonsAtOnce /\ attached /\ Room /\ ~ClosedQueued
+               THEN stream' = Append(stream, "established")
+               ELSE UNCHANGED stream
+            /\ UNCHANGED <<st, cause, closedWith>>
+       ELSE /\ link' = "up"
+            /\ st' = "established"
+            /\ Tell("established")
+            /\ UNCHANGED <<cause, closedWith>>
+    /\ UNCHANGED <<inbound, abandoned, accepted, ua, dm, conn, attached, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-Close(i, r, by) == CloseAll({i}, r, by, FALSE, FALSE)
+ConnectFails(why) ==
+    /\ link = "asking"
+    /\ link' = "down"
+    /\ IF st = "connecting" THEN Close(why) ELSE UNCHANGED <<st, cause, closedWith>>
+    /\ UNCHANGED <<inbound, abandoned, accepted, ua, dm, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-Forget(i) ==
-    IF placed # 0 /\ cid[placed] = cid[i] THEN 0 ELSE placed
+FarRefuses == ConnectFails("far_refused")
 
-EndCall(i) ==
-    IF PlacedDropFirst /\ dir[i] = "out"
-    THEN /\ placed' = Forget(i)
-         /\ callDone' = [callDone EXCEPT ![i] = TRUE]
-    ELSE UNCHANGED <<placed, callDone>>
+ConnectTimesOut == ConnectFails("connect_timed_out")
 
-SlotFree(i) ==
-    /\ cst[i] = "none"
-    /\ \A k \in 1..(i - 1) :
-         /\ cst[k] # "none"
-         /\ (cst[k] \in {"failed", "dead"} \/ sess[k] = "ended")
+FarCalls ==
+    /\ st = "none"
+    /\ conn = "up"
+    /\ st' = "held"
+    /\ link' = IF WaitsForAccept THEN "held" ELSE "up"
+    /\ ua' = IF WaitsForAccept THEN ua ELSE ua + 1
+    /\ inbound' = TRUE
+    /\ UNCHANGED <<cause, closedWith, abandoned, accepted, dm, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-Open(i, d) ==
-    /\ SlotFree(i)
-    /\ nextId <= MaxCircuits
-    /\ cst' = [cst EXCEPT ![i] = "open"]
-    /\ sess' = [sess EXCEPT ![i] = "reading"]
-    /\ dir' = [dir EXCEPT ![i] = d]
-    /\ cid' = [cid EXCEPT ![i] = nextId]
-    /\ eEp' = [eEp EXCEPT ![i] = eEpoch]
-    /\ nextId' = nextId + 1
-    /\ link' = [link EXCEPT ![i] = "up"]
+ClientAccepts ==
+    /\ st = "held"
+    /\ conn = "up"
+    /\ accepted' = TRUE
+    /\ ua' = IF link = "held" \/ link = "down" THEN ua + 1 ELSE ua
+    /\ link' = "up"
+    /\ st' = "established"
+    /\ attached' = TRUE
+    /\ stream' = <<"established">>
+    /\ UNCHANGED <<cause, closedWith, inbound, abandoned, dm, conn, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-Listen ==
-    /\ ~listening
-    /\ listening' = TRUE
-    /\ UNCHANGED <<eEpoch, nextId, faults, placed, client, engine, ghost>>
+Refused(why) ==
+    /\ st = "held"
+    /\ dm' = dm + 1
+    /\ link' = "down"
+    /\ Close(why)
+    /\ UNCHANGED <<inbound, abandoned, accepted, ua, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-Dial(i) ==
-    /\ Open(i, "out")
-    /\ placed' = i
-    /\ UNCHANGED <<eEpoch, listening, faults>>
-    /\ UNCHANGED <<endedBy, ends, req, cancelled, byeOnWire, dropped, callDone>>
-    /\ UNCHANGED <<owed, win, stream, streamEnded, cut, eGone, goneSeen, gotBye, eReason, discBy, pendReset, pendLoss>>
-    /\ UNCHANGED ghost
+ClientRefuses ==
+    /\ conn = "up"
+    /\ Refused("refused_by_us")
 
-Accept(i) ==
-    /\ listening
-    /\ Open(i, "in")
-    /\ UNCHANGED <<eEpoch, listening, faults, placed>>
-    /\ UNCHANGED <<endedBy, ends, req, cancelled, byeOnWire, dropped, callDone>>
-    /\ UNCHANGED <<owed, win, stream, streamEnded, cut, eGone, goneSeen, gotBye, eReason, discBy, pendReset, pendLoss>>
-    /\ UNCHANGED ghost
+HoldExpires ==
+    /\ st = "held"
+    /\ link = "held"
+    /\ IF HoldEnds
+       THEN Refused("hold_expired")
+       ELSE /\ dm' = dm + 1
+            /\ link' = "down"
+            /\ UNCHANGED <<st, cause, closedWith, inbound, abandoned, accepted, ua, conn, attached, stream, detaches>>
+            /\ UNCHANGED <<written, farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-Fail(i) ==
-    /\ SlotFree(i)
-    /\ cst' = [cst EXCEPT ![i] = "failed"]
-    /\ UNCHANGED <<global, sess, dir, cid, eEp, endedBy, ends, req, cancelled, byeOnWire, dropped, callDone, engine, ghost>>
+FarGivesUp ==
+    /\ st = "held"
+    /\ link = "held"
+    /\ link' = "down"
+    /\ Close("far_gave_up")
+    /\ UNCHANGED <<inbound, abandoned, accepted, ua, dm, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-SessionWrites(i) ==
-    /\ cst[i] = "open"
-    /\ \/ sess[i] = "reading"
-       \/ ~CheckClosedOnSend /\ endedBy[i] = "bye"
-    /\ written[i] < MaxWrite
-    /\ req[i] < Cap
-    /\ written' = [written EXCEPT ![i] = @ + 1]
-    /\ req' = [req EXCEPT ![i] = @ + 1]
-    /\ UNCHANGED <<global, cst, sess, dir, cid, eEp, endedBy, ends, cancelled, byeOnWire, dropped, callDone>>
-    /\ UNCHANGED engine
-    /\ UNCHANGED <<farGot, farSent, readData, heardReset, heardLoss, unheard, resetOn, dataAfterClose>>
+ClientWrites ==
+    /\ st = "established"
+    /\ conn = "up"
+    /\ attached
+    /\ written < MaxWrite
+    /\ written' = written + 1
+    /\ UNCHANGED <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-ClientForward(i) ==
-    /\ cst[i] = "open"
-    /\ req[i] > 0
-    /\ ~byeOnWire[i]
-    /\ req' = [req EXCEPT ![i] = @ - 1]
-    /\ owed' = IF link[i] = "up" /\ ~eGone[i] THEN [owed EXCEPT ![i] = @ + 1] ELSE owed
-    /\ UNCHANGED <<global, cst, sess, dir, cid, eEp, endedBy, ends, cancelled, byeOnWire, dropped, callDone>>
-    /\ UNCHANGED <<link, win, stream, streamEnded, cut, eGone, goneSeen, gotBye, eReason, discBy, pendReset, pendLoss>>
-    /\ UNCHANGED ghost
+FarAcks ==
+    /\ link = "up"
+    /\ farGot < written
+    /\ farGot' = farGot + 1
+    /\ UNCHANGED <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<written, receive, clientRead, sawEstablished, sawClosed>>
 
-SessionHangsUp(i) ==
-    /\ cst[i] = "open"
-    /\ sess[i] = "reading"
-    /\ endedBy[i] = "none"
-    /\ sess' = [sess EXCEPT ![i] = "ended"]
-    /\ endedBy' = [endedBy EXCEPT ![i] = "bye"]
-    /\ ends' = [ends EXCEPT ![i] = @ + 1]
-    /\ cancelled' = [cancelled EXCEPT ![i] = TRUE]
-    /\ EndCall(i)
-    /\ UNCHANGED <<eEpoch, nextId, listening, faults, cst, dir, cid, eEp, req, byeOnWire, dropped>>
-    /\ UNCHANGED engine
-    /\ UNCHANGED ghost
+FarSends ==
+    /\ link = "up"
+    /\ st \in {"established", "closing"}
+    /\ farSent < MaxRead
+    /\ buf < Window \/ ~HoldsFarEnd
+    /\ farSent' = farSent + 1
+    /\ buf' = IF buf < Window THEN buf + 1 ELSE buf
+    /\ UNCHANGED <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, unreported, reportedLoss, client>>
 
-ClientEmitBye(i) ==
-    /\ cst[i] = "open"
-    /\ cancelled[i]
-    /\ ~byeOnWire[i]
-    /\ ~eGone[i]
-    /\ BiasedGoodbye => req[i] = 0
-    /\ byeOnWire' = [byeOnWire EXCEPT ![i] = TRUE]
-    /\ req' = [req EXCEPT ![i] = 0]
-    /\ UNCHANGED <<global, cst, sess, dir, cid, eEp, endedBy, ends, cancelled, dropped, callDone>>
-    /\ UNCHANGED engine
-    /\ UNCHANGED ghost
+Deliver ==
+    /\ buf > 0
+    /\ attached
+    /\ Room
+    /\ ~ClosedQueued \/ ~ClosedLast
+    /\ buf' = buf - 1
+    /\ stream' = Append(stream, "data")
+    /\ UNCHANGED <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm, conn, attached, detaches>>
+    /\ UNCHANGED <<written, farGot, farSent, unreported, reportedLoss, client>>
 
-ClientDrops(i) ==
-    /\ cst[i] = "open"
-    /\ byeOnWire[i]
-    /\ ~dropped[i]
-    /\ dropped' = [dropped EXCEPT ![i] = TRUE]
-    /\ eGone' = [eGone EXCEPT ![i] = TRUE]
-    /\ UNCHANGED <<global, cst, sess, dir, cid, eEp, endedBy, ends, req, cancelled, byeOnWire, callDone>>
-    /\ UNCHANGED <<link, owed, win, stream, streamEnded, cut, goneSeen, gotBye, eReason, discBy, pendReset, pendLoss>>
-    /\ UNCHANGED ghost
+SayClosed ==
+    /\ st = "closed"
+    /\ attached
+    /\ Room
+    /\ ~ClosedQueued
+    /\ buf = 0 \/ ~ClosedLast
+    /\ stream' = Append(stream, "closed")
+    /\ UNCHANGED <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm, conn, attached, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, client>>
 
-ReadOne(i) ==
-    LET m == Head(stream[i]) IN
-    /\ stream' = [stream EXCEPT ![i] = Tail(@)]
-    /\ readData' = IF m.k = "data" THEN [readData EXCEPT ![i] = @ + 1] ELSE readData
-    /\ heardReset' = IF m.k = "reset" THEN [heardReset EXCEPT ![i] = TRUE] ELSE heardReset
-    /\ unheard' = IF m.k = "reset" THEN [unheard EXCEPT ![i] = FALSE] ELSE unheard
-    /\ heardLoss' = IF m.k = "loss" THEN [heardLoss EXCEPT ![i] = TRUE] ELSE heardLoss
-    /\ IF m.k = "close"
-       THEN /\ ends' = [ends EXCEPT ![i] = @ + 1]
-            /\ endedBy' = [endedBy EXCEPT ![i] = IF @ = "none" THEN m.r ELSE @]
-            /\ IF ReadPastClose
-               THEN UNCHANGED <<sess, placed, callDone>>
-               ELSE /\ sess' = [sess EXCEPT ![i] = "ended"]
-                    /\ EndCall(i)
-       ELSE UNCHANGED <<ends, endedBy, sess, placed, callDone>>
+ClientReads ==
+    /\ attached
+    /\ conn = "up"
+    /\ stream # <<>>
+    /\ LET e == Head(stream) IN
+       /\ stream' = Tail(stream)
+       /\ clientRead' = IF e = "data" THEN clientRead + 1 ELSE clientRead
+       /\ sawEstablished' = (sawEstablished \/ e = "established")
+       /\ sawClosed' = (sawClosed \/ e = "closed")
+       /\ attached' = (e # "closed")
+    /\ UNCHANGED <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm, conn, detaches>>
+    /\ UNCHANGED <<written, farGot, receive>>
 
-ClientReads(i) ==
-    /\ cst[i] = "open"
-    /\ sess[i] = "reading"
-    /\ stream[i] # <<>>
-    /\ ReadOne(i)
-    /\ UNCHANGED <<eEpoch, nextId, listening, faults, cst, dir, cid, eEp, req, cancelled, byeOnWire, dropped>>
-    /\ UNCHANGED <<link, owed, win, streamEnded, cut, eGone, goneSeen, gotBye, eReason, discBy, pendReset, pendLoss>>
-    /\ UNCHANGED <<written, farGot, farSent, resetOn, dataAfterClose>>
+Detached ==
+    /\ attached' = FALSE
+    /\ stream' = <<>>
+    /\ unreported' = unreported + DataOn(stream)
 
-ClientReadsEnd(i) ==
-    /\ cst[i] = "open"
-    /\ sess[i] = "reading"
-    /\ stream[i] = <<>>
-    /\ streamEnded[i]
-    /\ sess' = [sess EXCEPT ![i] = "ended"]
-    /\ ends' = [ends EXCEPT ![i] = @ + 1]
-    /\ endedBy' = [endedBy EXCEPT ![i] = IF @ = "none" THEN "EngineFailure" ELSE @]
-    /\ EndCall(i)
-    /\ UNCHANGED <<eEpoch, nextId, listening, faults, cst, dir, cid, eEp, req, cancelled, byeOnWire, dropped>>
-    /\ UNCHANGED engine
-    /\ UNCHANGED ghost
+ClientDetaches ==
+    /\ attached
+    /\ detaches < MaxDetach
+    /\ detaches' = detaches + 1
+    /\ Detached
+    /\ UNCHANGED <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm, conn>>
+    /\ UNCHANGED <<written, farGot, farSent, buf, reportedLoss, clientRead, sawEstablished, sawClosed>>
 
-LateCallEnded(i) ==
-    /\ ~PlacedDropFirst
-    /\ dir[i] = "out"
-    /\ sess[i] = "ended"
-    /\ ~callDone[i]
-    /\ placed' = Forget(i)
-    /\ callDone' = [callDone EXCEPT ![i] = TRUE]
-    /\ UNCHANGED <<eEpoch, nextId, listening, faults, cst, sess, dir, cid, eEp, endedBy, ends, req, cancelled, byeOnWire, dropped>>
-    /\ UNCHANGED engine
-    /\ UNCHANGED ghost
+ClientAttaches ==
+    /\ ~attached
+    /\ conn = "up"
+    /\ st \in {"connecting", "established", "closing", "closed"}
+    /\ ~sawClosed
+    /\ attached' = TRUE
+    /\ stream' = IF ReportsLoss /\ unreported > 0 THEN <<"loss">> ELSE <<>>
+    /\ reportedLoss' = IF ReportsLoss THEN reportedLoss + unreported ELSE reportedLoss
+    /\ unreported' = IF ReportsLoss THEN 0 ELSE unreported
+    /\ UNCHANGED <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm, conn, detaches>>
+    /\ UNCHANGED <<written, farGot, farSent, buf, clientRead, sawEstablished, sawClosed>>
 
-EngineGetsBye(i) ==
-    /\ byeOnWire[i]
-    /\ ~gotBye[i]
-    /\ gotBye' = [gotBye EXCEPT ![i] = TRUE]
-    /\ CASE link[i] = "up" /\ GoodbyeWaits ->
-              /\ link' = [link EXCEPT ![i] = "goodbye"]
-              /\ UNCHANGED <<eReason, discBy, owed, win, pendReset, pendLoss, stream, streamEnded, cut>>
-         [] link[i] = "up" ->
-              Close(i, "Normal", "us")
-         [] link[i] = "closing" ->
-              Close(i, "Normal", "far")
-         [] OTHER ->
-              UNCHANGED closeVars
-    /\ UNCHANGED <<global, client, eGone, goneSeen>>
-    /\ UNCHANGED ghost
+Abandon ==
+    /\ abandoned' = TRUE
+    /\ Close("aborted")
 
-LinkGoodbye(i) ==
-    /\ link[i] = "goodbye"
-    /\ owed[i] = 0
-    /\ Close(i, "Normal", "us")
-    /\ UNCHANGED <<global, client, eGone, goneSeen, gotBye>>
-    /\ UNCHANGED ghost
+Orderly(why) ==
+    CASE st = "established" ->
+           /\ st' = "closing"
+           /\ cause' = why
+           /\ UNCHANGED <<closedWith, abandoned, link, dm, written>>
+      [] st = "connecting" ->
+           /\ Abandon
+           /\ UNCHANGED <<link, dm, written>>
+      [] st = "held" ->
+           /\ dm' = dm + 1
+           /\ link' = "down"
+           /\ Close(IF why = "owner_gone" THEN "owner_gone" ELSE "refused_by_us")
+           /\ UNCHANGED <<abandoned, written>>
+      [] OTHER ->
+           UNCHANGED <<st, cause, closedWith, abandoned, link, dm, written>>
 
-SessionGone(i) ==
-    /\ eGone[i]
-    /\ ~goneSeen[i]
-    /\ Live(i)
-    /\ DropCutsGoodbye \/ ~byeOnWire[i] \/ gotBye[i]
-    /\ goneSeen' = [goneSeen EXCEPT ![i] = TRUE]
-    /\ IF gotBye[i] /\ ~DropCutsGoodbye
-       THEN UNCHANGED closeVars
-       ELSE Close(i, "Normal", "us")
-    /\ UNCHANGED <<global, client, eGone, gotBye>>
-    /\ UNCHANGED ghost
+Abortive(why) ==
+    CASE st \in {"established", "closing"} ->
+           /\ link' = IF link = "up" THEN "disc" ELSE link
+           /\ Close(why)
+           /\ UNCHANGED <<abandoned, dm, written>>
+      [] st = "connecting" ->
+           /\ Abandon
+           /\ UNCHANGED <<link, dm, written>>
+      [] st = "held" ->
+           /\ dm' = dm + 1
+           /\ link' = "down"
+           /\ Close(why)
+           /\ UNCHANGED <<abandoned, written>>
+      [] st = "closed" /\ ~KeepsCause ->
+           /\ cause' = why
+           /\ UNCHANGED <<st, closedWith, abandoned, link, dm, written>>
+      [] OTHER ->
+           UNCHANGED <<st, cause, closedWith, abandoned, link, dm, written>>
 
-FarAcks(i) ==
-    /\ link[i] \in {"up", "goodbye"}
-    /\ owed[i] > 0
-    /\ owed' = [owed EXCEPT ![i] = @ - 1]
-    /\ farGot' = [farGot EXCEPT ![i] = @ + 1]
-    /\ UNCHANGED <<global, client>>
-    /\ UNCHANGED <<link, win, stream, streamEnded, cut, eGone, goneSeen, gotBye, eReason, discBy, pendReset, pendLoss>>
-    /\ UNCHANGED <<written, farSent, readData, heardReset, heardLoss, unheard, resetOn, dataAfterClose>>
+ClientDisconnects ==
+    /\ conn = "up"
+    /\ st # "none"
+    /\ Orderly("shutdown")
+    /\ UNCHANGED <<inbound, accepted, ua, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-Direct(i) ==
-    /\ Room(i)
-    /\ ~eGone[i]
-    /\ win[i] = 0
-    /\ ~pendReset[i]
-    /\ ~pendLoss[i]
+ClientAborts ==
+    /\ conn = "up"
+    /\ st # "none"
+    /\ Abortive("aborted")
+    /\ UNCHANGED <<inbound, accepted, ua, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-FarSends(i) ==
-    /\ link[i] \in {"up", "goodbye"}
-    /\ farSent[i] < MaxRead
-    /\ win[i] < Cap
-    /\ farSent' = [farSent EXCEPT ![i] = @ + 1]
-    /\ IF Direct(i)
-       THEN /\ stream' = [stream EXCEPT ![i] = Append(@, [k |-> "data"])]
-            /\ UNCHANGED win
-       ELSE /\ win' = [win EXCEPT ![i] = @ + 1]
-            /\ UNCHANGED stream
-    /\ UNCHANGED <<global, client>>
-    /\ UNCHANGED <<link, owed, streamEnded, cut, eGone, goneSeen, gotBye, eReason, discBy, pendReset, pendLoss>>
-    /\ UNCHANGED <<written, farGot, readData, heardReset, heardLoss, unheard, resetOn, dataAfterClose>>
+SendsDisc ==
+    /\ st = "closing"
+    /\ link = "up"
+    /\ farGot = written \/ ~DrainsFirst
+    /\ link' = "disc"
+    /\ UNCHANGED <<st, cause, closedWith, inbound, abandoned, accepted, ua, dm, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, client>>
 
-EngineLoses(i) ==
-    /\ faults < MaxFaults
-    /\ link[i] \in {"up", "goodbye"}
-    /\ farSent[i] < MaxRead
-    /\ faults' = faults + 1
-    /\ farSent' = [farSent EXCEPT ![i] = @ + 1]
-    /\ IF NotifyLoss /\ Direct(i)
-       THEN /\ stream' = [stream EXCEPT ![i] = Append(@, [k |-> "loss"])]
-            /\ UNCHANGED pendLoss
-       ELSE /\ pendLoss' = IF NotifyLoss THEN [pendLoss EXCEPT ![i] = TRUE] ELSE pendLoss
-            /\ UNCHANGED stream
-    /\ UNCHANGED <<eEpoch, nextId, listening, placed, client>>
-    /\ UNCHANGED <<link, owed, win, streamEnded, cut, eGone, goneSeen, gotBye, eReason, discBy, pendReset>>
-    /\ UNCHANGED <<written, farGot, readData, heardReset, heardLoss, unheard, resetOn, dataAfterClose>>
+LinkDown(why) ==
+    /\ link' = "down"
+    /\ IF st = "closing" THEN Close(why) ELSE UNCHANGED <<st, cause, closedWith>>
+    /\ UNCHANGED <<inbound, abandoned, accepted, ua, dm, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, client>>
 
-FarResets(i) ==
-    /\ faults < MaxFaults
-    /\ link[i] \in {"up", "goodbye"}
-    /\ faults' = faults + 1
-    /\ owed' = [owed EXCEPT ![i] = 0]
-    /\ win' = [win EXCEPT ![i] = 0]
-    /\ resetOn' = [resetOn EXCEPT ![i] = TRUE]
-    /\ unheard' = [unheard EXCEPT ![i] = TRUE]
-    /\ IF ~NotifyReset
-       THEN UNCHANGED <<pendReset, stream>>
-       ELSE IF Room(i) /\ ~eGone[i]
-            THEN /\ stream' = [stream EXCEPT ![i] = Append(@, [k |-> "reset"])]
-                 /\ UNCHANGED pendReset
-            ELSE /\ pendReset' = IF ResetWaits THEN [pendReset EXCEPT ![i] = TRUE] ELSE pendReset
-                 /\ UNCHANGED stream
-    /\ UNCHANGED <<eEpoch, nextId, listening, placed, client>>
-    /\ UNCHANGED <<link, streamEnded, cut, eGone, goneSeen, gotBye, eReason, discBy, pendLoss>>
-    /\ UNCHANGED <<written, farGot, farSent, readData, heardReset, heardLoss, dataAfterClose>>
+FarAnswersDisc ==
+    /\ link = "disc"
+    /\ LinkDown(cause)
 
-Deliver(i) ==
-    /\ \/ Live(i)
-       \/ DrainAfterClose /\ link[i] = "down" /\ eReason[i] # "crash"
-    /\ ~eGone[i]
-    /\ Room(i)
-    /\ \/ pendReset[i]
-       \/ pendLoss[i]
-       \/ win[i] > 0
-    /\ CASE pendReset[i] ->
-              /\ stream' = [stream EXCEPT ![i] = Append(@, [k |-> "reset"])]
-              /\ pendReset' = [pendReset EXCEPT ![i] = FALSE]
-              /\ UNCHANGED <<pendLoss, win, dataAfterClose>>
-         [] pendLoss[i] ->
-              /\ stream' = [stream EXCEPT ![i] = Append(@, [k |-> "loss"])]
-              /\ pendLoss' = [pendLoss EXCEPT ![i] = FALSE]
-              /\ UNCHANGED <<pendReset, win, dataAfterClose>>
-         [] OTHER ->
-              /\ stream' = [stream EXCEPT ![i] = Append(@, [k |-> "data"])]
-              /\ win' = [win EXCEPT ![i] = @ - 1]
-              /\ dataAfterClose' = [dataAfterClose EXCEPT ![i] = @ \/ streamEnded[i]]
-              /\ UNCHANGED <<pendReset, pendLoss>>
-    /\ UNCHANGED <<global, client>>
-    /\ UNCHANGED <<link, owed, streamEnded, cut, eGone, goneSeen, gotBye, eReason, discBy>>
-    /\ UNCHANGED <<written, farGot, farSent, readData, heardReset, heardLoss, unheard, resetOn>>
+DiscUnanswered ==
+    /\ link = "disc"
+    /\ LinkDown("shutdown_unacknowledged")
 
-FarDisconnects(i) ==
-    /\ link[i] \in {"up", "goodbye"}
-    /\ IF DiscDrains /\ ~DrainAfterClose
-       THEN /\ link' = [link EXCEPT ![i] = "closing"]
-            /\ owed' = [owed EXCEPT ![i] = 0]
-            /\ discBy' = [discBy EXCEPT ![i] = "far"]
-            /\ UNCHANGED <<eReason, win, pendReset, pendLoss, stream, streamEnded, cut>>
-       ELSE CloseAll({i}, "Normal", "far", DrainAfterClose, ~DrainAfterClose)
-    /\ UNCHANGED <<global, client, eGone, goneSeen, gotBye>>
-    /\ UNCHANGED ghost
+FarDisconnects ==
+    /\ link = "up"
+    /\ st \in {"established", "closing"}
+    /\ link' = "down"
+    /\ Close("far_disconnected")
+    /\ UNCHANGED <<inbound, abandoned, accepted, ua, dm, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, client>>
 
-SayClosed(i) ==
-    /\ link[i] = "closing"
-    /\ \/ eGone[i]
-       \/ gotBye[i]
-       \/ win[i] = 0 /\ ~pendReset[i] /\ ~pendLoss[i]
-    /\ Close(i, "Normal", "far")
-    /\ UNCHANGED <<global, client, eGone, goneSeen, gotBye>>
-    /\ UNCHANGED ghost
+LinkTimesOut ==
+    /\ link = "up"
+    /\ st \in {"established", "closing"}
+    /\ farGot < written
+    /\ link' = "down"
+    /\ Close("timed_out")
+    /\ UNCHANGED <<inbound, abandoned, accepted, ua, dm, conn, attached, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, client>>
 
-Timeout(i) ==
-    /\ owed[i] > 0
-    /\ \/ link[i] = "up"
-       \/ link[i] = "goodbye" /\ GoodbyeBounded
-    /\ Close(i, "Timeout", "timeout")
-    /\ UNCHANGED <<global, client, eGone, goneSeen, gotBye>>
-    /\ UNCHANGED ghost
+ConnectionLost ==
+    /\ conn = "up"
+    /\ detaches < MaxDetach
+    /\ conn' = "lost"
+    /\ detaches' = detaches + 1
+    /\ IF attached THEN Detached ELSE UNCHANGED <<attached, stream, unreported>>
+    /\ UNCHANGED <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm>>
+    /\ UNCHANGED <<written, farGot, farSent, buf, reportedLoss, clientRead, sawEstablished, sawClosed>>
 
-LinkFails(i) ==
-    /\ faults < MaxFaults
-    /\ link[i] \in {"up", "goodbye"}
-    /\ faults' = faults + 1
-    /\ Close(i, "LinkFailure", "failure")
-    /\ UNCHANGED <<eEpoch, nextId, listening, placed, client, eGone, goneSeen, gotBye>>
-    /\ UNCHANGED ghost
+Resumes ==
+    /\ conn = "lost"
+    /\ conn' = "up"
+    /\ UNCHANGED <<st, cause, closedWith, link, inbound, abandoned, accepted, ua, dm, attached, stream, detaches>>
+    /\ UNCHANGED <<written, farGot, receive, clientRead, sawEstablished, sawClosed>>
 
-EngineStops ==
-    /\ faults < MaxFaults
-    /\ faults' = faults + 1
-    /\ eEpoch' = eEpoch + 1
-    /\ nextId' = 1
-    /\ listening' = FALSE
-    /\ CloseAll({j \in C : Live(j)}, "EngineShutdown", "shutdown", FALSE, FALSE)
-    /\ UNCHANGED <<placed, client, eGone, goneSeen, gotBye>>
-    /\ UNCHANGED ghost
-
-EngineCrash ==
-    /\ faults < MaxFaults
-    /\ faults' = faults + 1
-    /\ eEpoch' = eEpoch + 1
-    /\ nextId' = 1
-    /\ listening' = FALSE
-    /\ LET S == {j \in C : Live(j)} IN
-       /\ link' = [j \in C |-> IF j \in S THEN "down" ELSE link[j]]
-       /\ eReason' = [j \in C |-> IF j \in S THEN "crash" ELSE eReason[j]]
-       /\ discBy' = [j \in C |-> IF j \in S THEN "crash" ELSE discBy[j]]
-       /\ owed' = [j \in C |-> IF j \in S THEN 0 ELSE owed[j]]
-       /\ win' = [j \in C |-> IF j \in S THEN 0 ELSE win[j]]
-       /\ pendReset' = [j \in C |-> IF j \in S THEN FALSE ELSE pendReset[j]]
-       /\ pendLoss' = [j \in C |-> IF j \in S THEN FALSE ELSE pendLoss[j]]
-       /\ cut' = [j \in C |-> IF j \in S /\ ~streamEnded[j] THEN "crash" ELSE cut[j]]
-       /\ streamEnded' = [j \in C |-> IF j \in S THEN TRUE ELSE streamEnded[j]]
-    /\ UNCHANGED <<placed, client, stream, eGone, goneSeen, gotBye>>
-    /\ UNCHANGED ghost
-
-ConnectionDrops ==
-    /\ faults < MaxFaults
-    /\ faults' = faults + 1
-    /\ listening' = FALSE
-    /\ LET S == {j \in C : cst[j] = "open"} IN
-       /\ eGone' = [j \in C |-> IF j \in S THEN TRUE ELSE eGone[j]]
-       /\ cut' = [j \in C |-> IF j \in S /\ ~streamEnded[j] THEN "conn" ELSE cut[j]]
-       /\ streamEnded' = [j \in C |-> IF j \in S THEN TRUE ELSE streamEnded[j]]
-    /\ UNCHANGED <<eEpoch, nextId, placed, client>>
-    /\ UNCHANGED <<link, owed, win, stream, goneSeen, gotBye, eReason, discBy, pendReset, pendLoss>>
-    /\ UNCHANGED ghost
-
-ClientCrash ==
-    /\ faults < MaxFaults
-    /\ faults' = faults + 1
-    /\ listening' = FALSE
-    /\ placed' = 0
-    /\ LET S == {j \in C : cst[j] = "open"} IN
-       /\ cst' = [j \in C |-> IF j \in S THEN "dead" ELSE cst[j]]
-       /\ req' = [j \in C |-> IF j \in S THEN 0 ELSE req[j]]
-       /\ eGone' = [j \in C |-> IF j \in S THEN TRUE ELSE eGone[j]]
-    /\ UNCHANGED <<eEpoch, nextId, sess, dir, cid, eEp, endedBy, ends, cancelled, byeOnWire, dropped, callDone>>
-    /\ UNCHANGED <<link, owed, win, stream, streamEnded, cut, goneSeen, gotBye, eReason, discBy, pendReset, pendLoss>>
-    /\ UNCHANGED ghost
-
-Fair(i) ==
-    \/ ClientForward(i)
-    \/ ClientEmitBye(i)
-    \/ SessionHangsUp(i)
-    \/ ClientReads(i)
-    \/ ClientReadsEnd(i)
-    \/ EngineGetsBye(i)
-    \/ LinkGoodbye(i)
-    \/ SessionGone(i)
-    \/ Deliver(i)
-    \/ SayClosed(i)
-    \/ Timeout(i)
-
-Unfair(i) ==
-    \/ Dial(i)
-    \/ Accept(i)
-    \/ Fail(i)
-    \/ SessionWrites(i)
-    \/ ClientDrops(i)
-    \/ LateCallEnded(i)
-    \/ FarAcks(i)
-    \/ FarSends(i)
-    \/ EngineLoses(i)
-    \/ FarResets(i)
-    \/ FarDisconnects(i)
-    \/ LinkFails(i)
+GraceEnds ==
+    /\ conn = "lost"
+    /\ conn' = "reaped"
+    /\ IF ~ReapsOwner
+       THEN UNCHANGED <<st, cause, closedWith, abandoned, link, dm, written>>
+       ELSE IF ReapsOrderly
+            THEN Orderly("owner_gone")
+            ELSE Abortive("owner_gone")
+    /\ UNCHANGED <<inbound, accepted, ua, attached, stream, detaches>>
+    /\ UNCHANGED <<farGot, receive, clientRead, sawEstablished, sawClosed>>
 
 Next ==
-    \/ Listen
-    \/ EngineStops
-    \/ EngineCrash
-    \/ ConnectionDrops
-    \/ ClientCrash
-    \/ \E i \in C : Fair(i) \/ Unfair(i)
+    \/ Connect
+    \/ FarAnswers
+    \/ FarRefuses
+    \/ ConnectTimesOut
+    \/ FarCalls
+    \/ ClientAccepts
+    \/ ClientRefuses
+    \/ HoldExpires
+    \/ FarGivesUp
+    \/ ClientWrites
+    \/ FarAcks
+    \/ FarSends
+    \/ Deliver
+    \/ SayClosed
+    \/ ClientReads
+    \/ ClientDetaches
+    \/ ClientAttaches
+    \/ ClientDisconnects
+    \/ ClientAborts
+    \/ SendsDisc
+    \/ FarAnswersDisc
+    \/ DiscUnanswered
+    \/ FarDisconnects
+    \/ LinkTimesOut
+    \/ ConnectionLost
+    \/ Resumes
+    \/ GraceEnds
 
 Spec ==
     /\ Init
     /\ [][Next]_vars
-    /\ \A i \in C :
-         /\ WF_vars(ClientForward(i))
-         /\ WF_vars(ClientEmitBye(i))
-         /\ WF_vars(SessionHangsUp(i))
-         /\ WF_vars(ClientReads(i))
-         /\ WF_vars(ClientReadsEnd(i))
-         /\ WF_vars(EngineGetsBye(i))
-         /\ WF_vars(LinkGoodbye(i))
-         /\ WF_vars(SessionGone(i))
-         /\ WF_vars(Deliver(i))
-         /\ WF_vars(SayClosed(i))
-         /\ WF_vars(Timeout(i))
+    /\ WF_vars(ConnectTimesOut)
+    /\ WF_vars(HoldExpires)
+    /\ WF_vars(SendsDisc)
+    /\ WF_vars(DiscUnanswered)
+    /\ WF_vars(LinkTimesOut)
+    /\ WF_vars(GraceEnds)
 
-EndsOnce == \A i \in C : ends[i] <= 1
+AnswersAfterAccept == ua > 0 => accepted
 
-NoDataAfterClosed == \A i \in C : ~dataAfterClose[i]
+AnsweredOnce == ua + dm <= 1
 
 GoodbyeLosesNothing ==
-    \A i \in C :
-        (byeOnWire[i] /\ link[i] = "down" /\ discBy[i] = "us" /\ ~resetOn[i])
-            => farGot[i] = written[i]
+    (st = "closed" /\ cause \in {"shutdown", "owner_gone"}) => farGot = written
 
 NothingLostUnsaid ==
-    \A i \in C :
-        (endedBy[i] = "Normal" /\ ~heardReset[i] /\ ~heardLoss[i])
-            => readData[i] = farSent[i]
+    sawClosed => clientRead + reportedLoss = farSent
 
-BothSidesAgree ==
-    \A i \in C :
-        /\ endedBy[i] = "EngineFailure" => cut[i] \in {"crash", "conn"}
-        /\ endedBy[i] \in Closes => endedBy[i] = eReason[i]
+ClosedIsLast ==
+    \A k \in 1..Len(stream) : stream[k] = "closed" => k = Len(stream)
 
-IdsNeverConfused ==
-    /\ \A i, j \in C :
-         (i # j /\ cst[i] \in {"open", "dead"} /\ cst[j] \in {"open", "dead"} /\ eEp[i] = eEp[j])
-             => cid[i] # cid[j]
-    /\ \A i \in C :
-         (dir[i] = "out" /\ cst[i] = "open" /\ sess[i] = "reading") => placed = i
+NeverEstablishedOnceAbandoned == abandoned => ~sawEstablished
 
-ResetHeard ==
-    \A i \in C : endedBy[i] \in Closes => ~unheard[i]
+CauseKept == st = "closed" => cause = closedWith
 
 SafetyInvariant ==
     /\ TypeOK
-    /\ EndsOnce
-    /\ NoDataAfterClosed
+    /\ AnswersAfterAccept
+    /\ AnsweredOnce
     /\ GoodbyeLosesNothing
     /\ NothingLostUnsaid
-    /\ BothSidesAgree
-    /\ IdsNeverConfused
-    /\ ResetHeard
+    /\ ClosedIsLast
+    /\ NeverEstablishedOnceAbandoned
+    /\ CauseKept
 
-EveryCircuitEnds ==
-    \A i \in C :
-        (cst[i] = "open")
-            ~> ((cst[i] = "dead" \/ sess[i] = "ended") /\ link[i] \in {"none", "down"})
+OwnerGoneEnds == conn = "reaped" ~> (st \in {"none", "closed"} /\ link \in {"none", "down"})
 
 ====

@@ -862,8 +862,7 @@ fn loss_reason(why: session::Loss) -> packet_api::LossReason {
 /// goodbye waits for the peer to take what the client wrote; hyper
 /// reads a reset as the end of the body, so a reset is too.  A stream
 /// that breaks is a client gone without a word: the pump lets go of
-/// the link, which is what the link hears, and it comes down at once
-/// (the model's SessionGone in sessiond's circuit_lifecycle.tla).
+/// the link, which is what the link hears, and it comes down at once.
 fn pump_into_link<S>(mut requests: S, writer: session::Writer) -> tokio::task::JoinHandle<()>
 where
     S: Stream<Item = Result<FromClient, Status>> + Send + Unpin + 'static,

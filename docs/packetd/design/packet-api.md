@@ -1190,6 +1190,67 @@ and every layer 3 circuit on the link.
 and the NET/ROM and ROSE frames it originates, are from the
 configured node callsign and ROSE L2 callsign.
 
+### 6.12 The circuit, checked
+
+[circuit_lifecycle.tla](/docs/sessiond/formal/circuit_lifecycle.tla)
+specifies one circuit of this interface, from a `Connect` or a held
+call to `CLOSED`, across the client, the implementation and the far
+station (owner, 2026-10-15: revised in place from the old
+interface's model).  `tools/tla.sh` checks it.  The specification
+holds no prose; this section is its explanation, and the two change
+together.
+
+Data is counted, not named.  The client writes whole pieces, which
+the implementation accepts at once (`written`), and the far end
+acknowledges them in order (`farGot`).  What the far end sends waits
+in the implementation, at most `Window` pieces of it (`buf`), until
+an attachment has room for it; the attachment is a queue of
+`UpCap` events (`established`, `data`, `loss`, `closed`).  An
+attachment that ends takes the data on it with it; that count is
+what the next `Attach` reports as `Loss{DETACHED}` (F6).  The
+client's connection may be lost and resumed, or the grace period may
+end and the client be reaped (6.5); detaching and connection losses
+together are bounded by `MaxDetach`.  An abandoned AX.25 connect
+follows C4.2 (L4): the link goes on asking, and DISC answers a UA.
+
+What it holds to:
+
+* **AnswersAfterAccept** (A2, A3).  No UA goes to a held call before
+  a client accepts it.
+* **AnsweredOnce** (A3, A4).  A held call is answered once: accepted,
+  or refused by the client, the hold timeout or the owner's reaping.
+* **GoodbyeLosesNothing** (L2, 6.5).  A circuit closed by an orderly
+  disconnect, the client's own or its owner's reaping, has had
+  everything the client wrote acknowledged by the far end.
+* **NothingLostUnsaid** (F3, F4, F6).  A client that reads `Closed`
+  has read everything the far end sent, or been told by `Loss`
+  exactly how much it missed.
+* **ClosedIsLast** (L8).  Nothing follows `Closed` on an attachment.
+* **NeverEstablishedOnceAbandoned** (L4).  A client that abandoned a
+  connect never reads `Established`.
+* **CauseKept** (L6, L7).  Once `CLOSED`, a circuit's cause does not
+  change; `Disconnect` and `Abort` then do nothing.
+* **OwnerGoneEnds**, under fairness for the timers: once its client
+  is reaped, every circuit closes and its link comes down.
+
+`circuit_lifecycle.cfg` holds every invariant and
+`circuit_lifecycle_liveness.cfg` holds OwnerGoneEnds.  Each other
+configuration changes one thing and must violate what the manifest
+names:
+
+| Configuration | Changes | Violates |
+|---|---|---|
+| `answer_first` | UA on arrival, as packetd does today (step 9) | AnswersAfterAccept |
+| `accept_after_expiry` | the hold timeout answers DM but leaves the call held | AnsweredOnce |
+| `disc_undrained` | DISC before the client's data is acknowledged | GoodbyeLosesNothing |
+| `reap_aborts` | reaping an owner aborts its circuits | GoodbyeLosesNothing |
+| `abandon_late` | `Established` is told after an abandon, when the UA comes | NeverEstablishedOnceAbandoned |
+| `silent_detach` | `Attach` reports no loss | NothingLostUnsaid |
+| `overrun` | the far end is not held when the window is full | NothingLostUnsaid |
+| `data_after_closed` | data delivered after `Closed` | ClosedIsLast |
+| `abort_rewrites_cause` | `Abort` on a `CLOSED` circuit sets its cause | CauseKept |
+| `unreaped` | reaping a client leaves its circuits | OwnerGoneEnds |
+
 ## 7. The service
 
 ```proto
