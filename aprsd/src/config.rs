@@ -110,6 +110,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn kz2x_is_a_configuration() {
+        let daemon =
+            Daemon::parse(include_str!("../../docs/sessiond/stations/kz2x/aprsd.kdl")).unwrap();
+        assert_eq!(daemon.engine, "unix:/run/packetd/sessions.sock");
+        assert_eq!(daemon.serve, std::net::SocketAddr::from(([127, 0, 0, 1], 60053)));
+        let aprs = daemon.aprs;
+        assert_eq!((aprs.id.as_str(), aprs.ports), ("KZ2X-5", vec!["vhf1".to_owned()]));
+        let beacon = aprs.beacon.unwrap();
+        assert_eq!(
+            (beacon.interval, beacon.status.as_str()),
+            (std::time::Duration::from_secs(600), "Cambridge MA USA")
+        );
+        let igate = aprs.igate.unwrap();
+        assert_eq!((igate.host.as_str(), igate.port), ("noam.aprs2.net", 14580));
+    }
+
+    #[test]
     fn passcode_known() {
         assert_eq!(u16::from(compute_passcode("N0CALL")), 13023);
         assert_eq!(u16::from(compute_passcode("n0call-7")), 13023, "SSID and case do not count");

@@ -642,6 +642,17 @@ fn parse_framing(s: &str) -> Result<Framing> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn kz2x_is_a_configuration() {
+        let config =
+            DaemonConfig::parse(include_str!("../../docs/sessiond/stations/kz2x/timberwolf.kdl"))
+                .unwrap();
+        assert_eq!(
+            config.channels.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["2m", "aprs"]
+        );
+    }
+
     const MINIMAL: &str = r#"
 server {
     listen {

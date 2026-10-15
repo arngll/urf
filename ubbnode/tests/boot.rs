@@ -476,3 +476,34 @@ fn http_answers(port: u16) {
     http.read_to_string(&mut response).expect("read HTTP response");
     assert!(response.starts_with("HTTP/1.1 200"), "expected 200, got: {response:.120}");
 }
+
+#[test]
+fn kz2x_passes_check() {
+    let config = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../docs/sessiond/stations/kz2x/ubbnode.kdl");
+
+    let output = spawn_ubbnode_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        [
+            "station: KZ2X",
+            "tnc: unix:/run/packetd/sessions.sock",
+            "daemon: unix:/run/sessiond/sessions.sock",
+            "tls: self-signed certificate",
+            "node: answers at KZNODE (quality 200)",
+            "telnet: [::]:23",
+            "ssh: [::]:22",
+            "http: 127.0.0.1:8080",
+            "finger: [::]:79",
+            "convers: answers at KZ2X-7, KZCONV (quality 180)",
+            "spawn TIP: /opt/local/sbin/axpad, answers at KZ2X-1, KZPAD (quality 235)",
+            "spawn TTYLINK: /opt/local/sbin/ttylinkd -f /opt/local/etc/ax25/ttylinkd.conf, answers at KZ2X-4",
+            "beacon ID: to ID as KZ2X-1 on port vhf0 every 30m",
+            "beacon BEACON: to BEACON on port vhf0 every 1h",
+            "aprs: at http://127.0.0.1:60053",
+            "",
+        ]
+        .join("\n")
+    );
+}

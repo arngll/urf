@@ -1,0 +1,5 @@
+Error: Failed to parse config: configuration does not match the schema:
+  line 99: unknown key "id" in services > aprs
+  line 100: unknown key "ports" in services > aprs
+  line 101: unknown key "beacon" in services > aprs
+  line 106: unknown key "igate" in services > aprs

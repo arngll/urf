@@ -362,3 +362,16 @@ sessions {{
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "daemon exit status: {:?}", output.status);
 }
+
+#[test]
+fn kz2x_passes_check() {
+    let config =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/sessiond/stations/kz2x/sessiond.kdl");
+
+    let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "station: KZ2X\ntnc: unix:/run/packetd/sessions.sock\nsessions: unix /run/sessiond/sessions.sock\n"
+    );
+}
