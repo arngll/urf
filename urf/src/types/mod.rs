@@ -23,7 +23,6 @@ pub mod keys;
 #[cfg(feature = "full")]
 pub mod message;
 pub mod netrom;
-#[cfg(feature = "full")]
 pub mod port;
 pub mod rose;
 pub mod station;

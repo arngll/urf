@@ -1175,8 +1175,19 @@ fn parse_medium(children: &kdl::KdlDocument, port_label: &str) -> Result<Medium,
     }
 }
 
+fn port_name(text: &str) -> Result<port::Name, ConfigError> {
+    urf::types::port::Name::parse(text).map(|name| port::Name::from(name.to_string())).map_err(
+        |e| ConfigError::InvalidValue {
+            node: "port".to_owned(),
+            field: "name (first argument)",
+            value: text.to_owned(),
+            reason: e.to_string(),
+        },
+    )
+}
+
 fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, ConfigError> {
-    let name = port::Name::from(first_str(node, "port", "name (first argument)")?);
+    let name = port_name(first_str(node, "port", "name (first argument)")?)?;
 
     let children = children(node, &format!("port \"{name}\""))?;
 
