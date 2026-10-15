@@ -4,7 +4,8 @@ use super::{Event, Frames};
 use crate::framing::Framing;
 use crate::iq::Iq;
 use crate::psk::{
-    Mode, coding,
+    Mode,
+    coding::{self, Fit},
     constellation::{Bit, SoftSymbol},
     dsss,
     quadrants::Quadrants,
@@ -62,10 +63,13 @@ struct Hypotheses {
     /// into code symbols.
     paths: Vec<Path>,
     each: usize,
+    hold: Hold,
     heard: Vec<Frame>,
     held: Vec<Frame>,
     framed: Vec<Span>,
 }
+
+const FLAG_BITS: u64 = 8;
 
 struct Frame {
     span: Span,
@@ -89,12 +93,38 @@ impl Span {
         self.path != other.path && self.flags > other.flags
     }
 
+    fn flags_began(&self) -> u64 {
+        self.opened.saturating_sub(FLAG_BITS * u64::from(self.flags.get()))
+    }
+
     fn opened_within(&self, other: &Self) -> bool {
-        other.opened < self.opened && self.opened < other.closed
+        other.opened < self.flags_began() && self.opened < other.closed
     }
 
     fn overlaps(&self, other: &Self) -> bool {
         self.opened < other.closed && other.opened < self.closed
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Hold {
+    OpenedByALoneFlag,
+    Every,
+}
+
+impl Hold {
+    fn of(coding: &coding::Code) -> Self {
+        match coding {
+            coding::Code::None | coding::Code::LdpcTc512 => Self::OpenedByALoneFlag,
+            coding::Code::ViterbiK7 => Self::Every,
+        }
+    }
+
+    fn holds(self, span: &Span) -> bool {
+        match self {
+            Self::OpenedByALoneFlag => span.opened_by_a_lone_flag(),
+            Self::Every => true,
+        }
     }
 }
 
@@ -105,6 +135,7 @@ impl Hypotheses {
         Self {
             each: paths.len() / count,
             paths,
+            hold: Hold::of(coding),
             heard: Vec::new(),
             held: Vec::new(),
             framed: Vec::new(),
@@ -121,7 +152,7 @@ impl Hypotheses {
     fn settle(&mut self, events: &mut Vec<Event>) {
         for heard in self.heard.drain(..) {
             self.framed.push(heard.span);
-            if heard.span.opened_by_a_lone_flag() {
+            if self.hold.holds(&heard.span) {
                 self.held.push(heard);
             } else {
                 events.push(heard.event);
@@ -169,9 +200,10 @@ impl Path {
     }
 
     fn new(fec: coding::Decoder, framings: &[Framing]) -> Self {
+        let in_step = fec.in_step();
         Self {
             fec,
-            deframer: Deframer { frames: Frames::new(framings), clock: 0 },
+            deframer: Deframer { frames: Frames::new(framings), clock: 0, in_step },
             ieee: framings.contains(&Framing::Ieee802154).then(Ieee::new),
         }
     }
@@ -190,7 +222,7 @@ impl Path {
     }
 
     fn open(&self, index: usize) -> Option<Span> {
-        matches!(self.fec, coding::Decoder::None).then(|| self.deframer.open(index)).flatten()
+        self.deframer.open_in_step(index)
     }
 
     fn deframe(
@@ -200,11 +232,10 @@ impl Path {
         events: &mut Vec<Event>,
         heard: &mut Vec<Frame>,
     ) {
+        let hearing = &mut Hearing { index, events, heard };
         match &mut self.fec {
-            coding::Decoder::None => {
-                self.deframer.push_soft(soft, &mut Hearing { index, events, heard });
-            }
-            fec => self.deframer.push_decided(&fec.decide(soft), events),
+            coding::Decoder::None => self.deframer.push_soft(soft, hearing),
+            fec => self.deframer.push_decided(&fec.decide(soft), hearing),
         }
     }
 }
@@ -212,6 +243,7 @@ impl Path {
 struct Deframer {
     frames: Frames,
     clock: u64,
+    in_step: bool,
 }
 
 struct Hearing<'a> {
@@ -227,14 +259,17 @@ impl Deframer {
         }
     }
 
-    fn push_decided(&mut self, decided: &[coding::Decided], events: &mut Vec<Event>) {
+    fn push_decided(&mut self, decided: &[coding::Decided], hearing: &mut Hearing) {
         for decided in decided {
-            let from = events.len();
-            self.frames.push(decided.value, decided.value, events);
-            if !decided.agreeing {
-                refuse_decoded(events, from);
-            }
+            let open = self.open_in_step(hearing.index);
+            let from = hearing.events.len();
+            self.frames.push(decided.value, decided.value, hearing.events);
+            self.take(open, from, decided.fit, hearing);
         }
+    }
+
+    fn open_in_step(&self, index: usize) -> Option<Span> {
+        if self.in_step { self.open(index) } else { None }
     }
 
     fn open(&self, index: usize) -> Option<Span> {
@@ -247,11 +282,19 @@ impl Deframer {
     }
 
     fn push(&mut self, bit: Bit, hearing: &mut Hearing) {
-        let open = self.open(hearing.index);
+        let open = self.open_in_step(hearing.index);
         let from = hearing.events.len();
         self.frames.push_soft(bit.value, bit.reliability, hearing.events);
+        self.take(open, from, Fit::Agrees, hearing);
+    }
+
+    fn take(&mut self, open: Option<Span>, from: usize, fit: Fit, hearing: &mut Hearing) {
         self.clock += 1;
         if hearing.events.len() == from {
+            return;
+        }
+        if fit == Fit::Disagrees {
+            refuse_decoded(hearing.events, from);
             return;
         }
         let closed = self.clock;
@@ -260,6 +303,11 @@ impl Deframer {
             .events
             .drain(from..)
             .filter_map(|event| match (event, open) {
+                (Event::Decoded { framing: Framing::Hdlc, .. }, Some(span))
+                    if fit == Fit::AsNoise && span.opened_by_a_lone_flag() =>
+                {
+                    None
+                }
                 (event @ Event::Decoded { framing: Framing::Hdlc, .. }, Some(span)) => {
                     heard.push(Frame { span: Span { closed, ..span }, event });
                     None

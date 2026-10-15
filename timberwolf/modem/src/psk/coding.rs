@@ -108,6 +108,8 @@ const AGREEMENT_STEPS: f32 = 256.0;
 
 const AGREEING_ABOVE: f32 = 0.85;
 
+const NOISE_FITS_UP_TO: f32 = 0.875;
+
 #[derive(Default)]
 struct Agreement {
     path: f32,
@@ -121,19 +123,32 @@ impl Agreement {
         self.symbols = self.symbols * kept + magnitude;
     }
 
-    fn agrees(&self) -> bool {
-        self.path > AGREEING_ABOVE * self.symbols
+    fn fit(&self) -> Fit {
+        if self.path <= AGREEING_ABOVE * self.symbols {
+            Fit::Disagrees
+        } else if self.path <= NOISE_FITS_UP_TO * self.symbols {
+            Fit::AsNoise
+        } else {
+            Fit::Agrees
+        }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    Disagrees,
+    AsNoise,
+    Agrees,
 }
 
 pub struct Decided {
     pub value: bool,
-    pub agreeing: bool,
+    pub fit: Fit,
 }
 
 impl Decided {
     fn agreed(value: bool) -> Self {
-        Self { value, agreeing: true }
+        Self { value, fit: Fit::Agrees }
     }
 }
 
@@ -142,6 +157,13 @@ fn hard_bits(symbols: &[SoftSymbol]) -> impl Iterator<Item = bool> + '_ {
 }
 
 impl Decoder {
+    pub fn in_step(&self) -> bool {
+        match self {
+            Self::None | Self::Viterbi(_) => true,
+            Self::Ldpc(_) => false,
+        }
+    }
+
     pub fn decode(&mut self, symbols: &[SoftSymbol]) -> Vec<bool> {
         self.decide(symbols).into_iter().map(|decided| decided.value).collect()
     }
@@ -152,9 +174,7 @@ impl Decoder {
                 .iter()
                 .flat_map(|symbol| symbol.llr.into_iter().take(usize::from(symbol.num_bits)))
                 .filter_map(|llr| {
-                    decoder
-                        .push(llr)
-                        .map(|value| Decided { value, agreeing: decoder.agreement.agrees() })
+                    decoder.push(llr).map(|value| Decided { value, fit: decoder.agreement.fit() })
                 })
                 .collect(),
             Self::None => hard_bits(symbols).map(Decided::agreed).collect(),

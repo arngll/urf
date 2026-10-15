@@ -847,18 +847,23 @@ frames, where a turned keying's fill makes none and turned data makes
 one by chance, at one bit position in 256, and two in a row at one in
 65536.  The HDLC decoder counts the flags in a row that opened the span
 it receives and the bits it has heard since (`hdlc::Opening`), each
-uncoded path counts the bits it has deframed, and the receiver takes a
-frame opened by two flags or more as it is heard.  A frame opened by
-a lone flag it holds while another path receives a span opened by more
-flags after the frame opened and before it closed, as
-the keying's flags open its frame's span inside seed 179's; it refuses
-the frame if another path's frame that overlaps it and was opened by
-more flags passes its FCS, and otherwise takes it.  Holding is what
+uncoded path counts the bits it has deframed, and the receiver takes
+an uncoded frame opened by two flags or more as it is heard.  A frame
+opened by a lone flag it holds while another path receives a span
+opened by more flags, all of them heard after the frame opened, before
+it closed, as the keying's flags open its frame's span inside seed
+179's; it refuses the frame if another path's frame that overlaps it
+and was opened by more flags passes its FCS, and otherwise takes it.  Holding is what
 refuses seed 179's: that frame closed before the keying's own did.  A
 span opened before the frame is not waited on: at -6 dB a keying's
 garbled flags left its last frame opened by a lone flag, and two such
 frames waited past the end of their recordings on spans of turned bits
 that two chance flags had opened before them and that no flag closed.
+Nor is a run of flags that began before the frame opened: that is the
+frame's own keying heard on another path a few bits off, and over
+seeds 1-200 four genuine K=7 frames, the last of their recordings,
+waited past the end on such runs, 30 and 33 flags, that ended 1 to 3
+bits after their own (timberwolf-z1r.147).
 
 The receiver refuses on a frame, not on flags.  A frame's payload
 turned can hold any number of flags (a run of ASCII zeros, 0x30, is a
@@ -913,12 +918,14 @@ decodes every case's sent frames as main does, 935356 and 933388, and
 refuses the one wrong frame main decodes from an uncoded path:
 every-phase seed 80 of O-QPSK 16000's uncoded HDLC drift case at 18 dB,
 19 bytes holding a turned fill, 0x4d 0x4d 0x4d.  Main's other wrong
-HDLC frames come from K=7 paths (seed 58 of QPSK 16000's K=7 HDLC drift
+HDLC frames came from K=7 paths (seed 58 of QPSK 16000's K=7 HDLC drift
 case at -6 dB, seed 119 of its phase case at 0 dB, and every-phase seed
-119 of its noise and phase cases at 0 dB) and remain; IL2P's wrong
-header-only frames are unchanged.  Seed 179's frame no longer appears
-on main since the loops changed, so its recorded keyings are a unit
-test.
+119 of its noise and phase cases at 0 dB).  With the noise level and
+the K=7 arbitration the receiver decodes, over the same seeds and
+cases, every frame main does in every case, 935356 and 933388, and no
+wrong HDLC frame; its 93 wrong frames are main's wrong IL2P frames,
+unchanged (timberwolf-z1r.147).  Seed 179's frame no longer appears on
+main since the loops changed, so its recorded keyings are a unit test.
 
 The daemon suppresses duplicate valid payloads through its
 existing frame emitter. Rejected hypotheses still contribute per-path
