@@ -1092,10 +1092,6 @@ pub enum Demuxed {
     Asked(CircuitId, Asked),
     /// The circuit named, and what the frame did.
     On { circuit: CircuitId, local_node: station::Id, effects: Effects },
-    /// No circuit answers to the name: the far end is told so with a
-    /// reset naming it, unless what it sent was a reset, which is never
-    /// answered, or a connect request, refused when every name is in
-    /// use and not answered when it does not parse.
     Unknown {
         /// The circuit the frame named.
         named: CircuitId,
