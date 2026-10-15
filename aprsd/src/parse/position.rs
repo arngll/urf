@@ -184,8 +184,7 @@ fn compressed_course_speed(c: f64, s: f64) -> Option<CourseSpeed> {
     if !(0.0..=89.0).contains(&c) {
         return None;
     }
-    let course = Course::try_from((c * 4.0) as u32).ok()?;
-    Some(CourseSpeed { course, speed: 1.08_f64.powf(s) - 1.0 })
+    Some(CourseSpeed { course: Course::bearing((c * 4.0) as u16), speed: 1.08_f64.powf(s) - 1.0 })
 }
 
 fn base91_val(b: u8) -> Result<u32, Error> {
