@@ -78,7 +78,10 @@ fn an_alias_is_one_to_six_bytes_from_space_to_z_and_trailing_spaces_are_padding(
     assert_eq!(netrom::Alias::try_from(&alias("BBS   ")), netrom::Alias::try_from(&alias("BBS")));
     assert_eq!(netrom::Alias::try_from(&alias("#A z")).map(|a| a.to_string()), Ok("#A Z".into()));
     assert_eq!(refused(netrom::Alias::try_from(&alias(""))), "alias: \"\" is not an alias");
-    assert_eq!(refused(netrom::Alias::try_from(&alias("      "))), "alias: \"      \" is not an alias");
+    assert_eq!(
+        refused(netrom::Alias::try_from(&alias("      "))),
+        "alias: \"      \" is not an alias"
+    );
     assert_eq!(
         refused(netrom::Alias::try_from(&alias("LEMHUBX"))),
         "alias: \"LEMHUBX\" is not an alias"
@@ -99,7 +102,10 @@ fn an_x121_address_crosses_as_its_dnic_and_national_number() {
 
 #[test]
 fn a_dnic_is_four_digits_and_a_national_number_six() {
-    assert_eq!(refused(rose::Address::try_from(&x121("310", "555123"))), "dnic: \"310\" is not 4 digits");
+    assert_eq!(
+        refused(rose::Address::try_from(&x121("310", "555123"))),
+        "dnic: \"310\" is not 4 digits"
+    );
     assert_eq!(
         refused(rose::Address::try_from(&x121("3100", "5551234"))),
         "number: \"5551234\" is not 6 digits"
