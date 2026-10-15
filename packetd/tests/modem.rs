@@ -94,6 +94,33 @@ fn health_says_serving_only_while_the_modem_is_there() {
 }
 
 #[test]
+fn a_modem_not_there_yet_is_waited_for() {
+    let dir = log_dir();
+    let bins = bins();
+    let [port] = testkit::free_ports::<1>();
+    let modem = Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+    let a = Packetd::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
+    let a_sessions = a.sessions.url();
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        assert_eq!(
+            health(&a_sessions).await,
+            ServingStatus::NotServing,
+            "A:\n{}",
+            tail(&dir.join("a.log"))
+        );
+        let _ether = ether_again(&bins, &dir, &modem);
+        assert_eq!(
+            health_becomes(&a_sessions, ServingStatus::Serving, Duration::from_secs(40)).await,
+            ServingStatus::Serving,
+            "the modem is there but A still says it does not serve:\n{}",
+            tail(&dir.join("a.log"))
+        );
+    });
+}
+
+#[test]
 fn a_link_comes_down_when_its_modem_comes_back() {
     let dir = log_dir();
     let bins = bins();
