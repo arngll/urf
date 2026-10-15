@@ -34,6 +34,8 @@ pub(crate) enum Aside {
 pub(crate) trait LineUi: Send {
     type Collect: Send;
 
+    const PROGRAM: &'static str;
+
     fn stack(&self) -> &CommandStack;
 
     fn greeting(&mut self) -> Option<String>;
@@ -81,7 +83,7 @@ impl<U: LineUi> LineMode<U> {
                     }
                 }
                 Response::Disconnect => {
-                    let _ = tty.send("73 de unode\n").await;
+                    let _ = tty.send(&format!("73 de {}\n", U::PROGRAM)).await;
                     return Err(None);
                 }
                 Response::Transition(next) => return Err(Some(Leave::To(next))),

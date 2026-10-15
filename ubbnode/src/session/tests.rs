@@ -589,7 +589,7 @@ async fn bbs_normal_command_after_welcome() {
             )
             .to_owned(),
             "W1AW BBS>\n".to_owned(),
-            "73 de unode\n".to_owned(),
+            "73 de ubb\n".to_owned(),
         ]
     );
 }

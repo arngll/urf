@@ -289,6 +289,8 @@ impl TextUi {
 impl LineUi for TextUi {
     type Collect = urf::identity::Token;
 
+    const PROGRAM: &'static str = "unode";
+
     fn stack(&self) -> &crate::command::stack::CommandStack {
         &self.stack
     }
