@@ -187,6 +187,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aprs",
+ "clap",
  "jiff",
  "kdl",
  "log",
@@ -2903,9 +2904,11 @@ name = "kissemud"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "clap",
  "kdl",
  "nix 0.31.3",
  "packet",
+ "tempfile",
  "testkit",
  "thiserror 2.0.21",
  "tokio",
@@ -6030,6 +6033,7 @@ dependencies = [
  "opentelemetry_sdk",
  "proptest",
  "serialport",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tonic",
@@ -6467,6 +6471,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "bytes",
+ "clap",
  "log",
  "rand 0.10.3",
  "rustix",

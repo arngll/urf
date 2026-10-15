@@ -40,7 +40,8 @@ refuses the sections it does not run.  `ttylinkd` reads a file of
 its own.  `docs/sessiond/config.md` is the reference, key by key, and is held
 to the schema by the tests; `docs/sessiond/stations/` holds worked
 configurations.  `sessiond --check` and `ubbnode --check` read a file,
-report every error, and otherwise print what would run.
+report every error, and otherwise print what would run; `ttylinkd`,
+`packetd`, `aprsd`, `kissemud` and `timberwolf` take `--check` as well.
 
 ## Design
 

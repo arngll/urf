@@ -4,7 +4,10 @@ given on the command line.  Both files use the same schema; each
 binary refuses the sections it does not run.  `ttylinkd` reads its
 own file, described last.  `sessiond --check` and
 `ubbnode --check` read a file, report every error in it, and otherwise
-print what would run.
+print what would run; so does `ttylinkd --check`.  `packetd`, `aprsd`,
+`kissemud` and `timberwolf` take `--check` too: each reads its file,
+prints what would run or names the error its parser stops at, and
+exits.  None of them binds, dials, or opens a device.
 
 **Presence means enabled.**  A service runs when its section is
 present in the file; leaving the section out turns it off.

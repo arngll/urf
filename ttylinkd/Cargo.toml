@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+clap.workspace = true
 urf.workspace = true
 anyhow = { workspace = true }
 async-trait = { workspace = true }

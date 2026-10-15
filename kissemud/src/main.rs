@@ -17,10 +17,27 @@ use anyhow::Context;
 
 use config::Config;
 
+#[derive(clap::Parser)]
+#[command(name = "kissemud")]
+struct Args {
+    config: std::path::PathBuf,
+    #[arg(long, help = "Check the configuration, say what would run, and exit")]
+    check: bool,
+}
+
+fn read(path: &std::path::Path) -> anyhow::Result<Config> {
+    let shown = path.display();
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {shown}"))?;
+    Config::parse(&text).with_context(|| format!("parsing {shown}"))
+}
+
 fn main() -> anyhow::Result<()> {
-    let path = std::env::args().nth(1).context("usage: kissemud <config.kdl>")?;
-    let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
-    let config = Config::parse(&text).with_context(|| format!("parsing {path}"))?;
+    let args = <Args as clap::Parser>::parse();
+    let config = read(&args.config)?;
+    if args.check {
+        println!("{}", config.summary().join("\n"));
+        return Ok(());
+    }
 
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {

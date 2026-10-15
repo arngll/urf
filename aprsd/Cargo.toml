@@ -7,6 +7,7 @@ license = "ISC"
 description = "An APRS daemon: IGate, beacons and messaging on packetd's session interface, serving its station database to ubbnode"
 
 [dependencies]
+clap.workspace = true
 anyhow = "1"
 nmea = { version = "0.8", default-features = false, features = ["std", "GGA", "RMC"] }
 

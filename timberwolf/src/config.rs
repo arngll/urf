@@ -638,6 +638,8 @@ fn parse_framing(s: &str) -> Result<Framing> {
     }
 }
 
+mod summary;
+
 #[cfg(test)]
 mod tests {
     use super::*;

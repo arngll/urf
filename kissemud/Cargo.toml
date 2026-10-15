@@ -6,6 +6,7 @@ license = "ISC"
 description = "A TNC emulator: TNC2 command mode on a PTY, speaking packetd's session interface"
 
 [dependencies]
+clap.workspace = true
 anyhow = "1"
 kdl = "6"
 nix = { version = "0.31", features = ["fs", "term"] }

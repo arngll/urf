@@ -105,6 +105,8 @@ impl Default for SmartBeaconConfig {
     }
 }
 
+mod summary;
+
 #[cfg(test)]
 mod tests {
     use super::*;

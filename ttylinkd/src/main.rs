@@ -39,13 +39,30 @@ use urf::types::station;
 /// How much a circuit or a terminal holds before it waits.
 const QUEUE: usize = 64;
 
+#[derive(clap::Parser)]
+#[command(name = "ttylinkd")]
+struct Args {
+    config: std::path::PathBuf,
+    #[arg(long, help = "Check the configuration, say what would run, and exit")]
+    check: bool,
+}
+
+fn read(path: &std::path::Path) -> anyhow::Result<Config> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(urf::config::parse_kdl_ttylinkd_config(&text)?)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let args = <Args as clap::Parser>::parse();
     let signals =
         urf::shutdown::Signals::register().context("Failed to install signal handlers")?;
-    let path = std::env::args().nth(1).context("usage: ttylinkd <config.kdl>")?;
-    let text = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
-    let config = Arc::new(urf::config::parse_kdl_ttylinkd_config(&text)?);
+    let config = Arc::new(read(&args.config)?);
+    if args.check {
+        println!("{}", urf::config::ttylinkd::summary(&config).join("\n"));
+        return Ok(());
+    }
 
     // The station's one way of setting up logging, so a workspace
     // that unifies features does not end up with two loggers.

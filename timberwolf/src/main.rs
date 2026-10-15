@@ -74,6 +74,9 @@ struct Args {
     /// List available audio devices and exit.
     #[arg(long)]
     list_devices: bool,
+
+    #[arg(long, help = "Check the configuration, say what would run, and exit")]
+    check: bool,
 }
 
 /// Build a tonic server (with optional TLS) and add the modem service.
@@ -152,6 +155,21 @@ fn ptt_for(ch: &config::ChannelConfig) -> Result<Box<dyn ptt::Ptt>> {
     })
 }
 
+fn configured(path: &str) -> Result<DaemonConfig> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading config file: {path}"))?;
+    DaemonConfig::parse(&text).with_context(|| format!("parsing config file: {path}"))
+}
+
+fn meters(enabled: bool) -> Result<Option<opentelemetry_sdk::metrics::SdkMeterProvider>> {
+    enabled
+        .then(|| {
+            tracing::info!("OpenTelemetry metrics enabled");
+            metrics::init().context("initializing OTel metrics")
+        })
+        .transpose()
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
@@ -171,25 +189,21 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    // Load configuration.
+    let cfg = configured(&args.config)?;
+    if args.check {
+        println!("{}", cfg.summary().join("\n"));
+        return Ok(());
+    }
+
     let telemetry = urf::telemetry::TelemetryConfig {
         log_filter: args.log_level.clone(),
         ..urf::telemetry::TelemetryConfig::default()
     };
     let _telemetry = urf::telemetry::init("timberwolf", &telemetry)?;
 
-    // Load configuration.
-    let config_text = std::fs::read_to_string(&args.config)
-        .with_context(|| format!("reading config file: {}", args.config))?;
-    let cfg = DaemonConfig::parse(&config_text)
-        .with_context(|| format!("parsing config file: {}", args.config))?;
-
     // Initialize OTel metrics if enabled.
-    let _meter_provider = if cfg.server.telemetry {
-        tracing::info!("OpenTelemetry metrics enabled");
-        Some(metrics::init().context("initializing OTel metrics")?)
-    } else {
-        None
-    };
+    let _meter_provider = meters(cfg.server.telemetry)?;
 
     tracing::info!(
         "timberwolf starting: {} channel(s), {} listener(s)",

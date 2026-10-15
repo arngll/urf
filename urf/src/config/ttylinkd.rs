@@ -40,3 +40,17 @@ pub struct Operator {
     pub callsigns: Vec<station::Callsign>,
     pub identity: PathBuf,
 }
+
+pub fn summary(config: &Config) -> Vec<String> {
+    let talk = &config.talk;
+    let operator = &talk.operator;
+    vec![
+        format!("daemon: {}", config.daemon),
+        format!("talk: {}, {} at once", listed(&talk.addresses), talk.at_once),
+        format!("operator: tcp {} for {}", operator.address, listed(&operator.callsigns)),
+    ]
+}
+
+fn listed(items: &[impl std::fmt::Display]) -> String {
+    items.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+}

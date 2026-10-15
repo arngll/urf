@@ -167,6 +167,28 @@ impl Port {
     }
 }
 
+impl Config {
+    pub(crate) fn summary(&self) -> Vec<String> {
+        std::iter::once(format!("daemon: {}", self.daemon))
+            .chain(self.ports.iter().map(Port::summary))
+            .collect()
+    }
+}
+
+impl Port {
+    fn summary(&self) -> String {
+        let at = self.pty_path.display();
+        if !self.enabled {
+            return format!("tnc {at}: disabled");
+        }
+        let mode = match self.mode {
+            Mode::Tnc2 => "tnc2",
+            Mode::Wa8ded => "wa8ded",
+        };
+        format!("tnc {at}: {} on {}, {mode}, streams {}", self.id, self.port, self.streams)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

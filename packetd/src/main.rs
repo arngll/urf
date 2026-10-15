@@ -64,6 +64,8 @@ use tracing::info;
 struct Args {
     /// Path to KDL configuration file.
     config: std::path::PathBuf,
+    #[arg(long, help = "Check the configuration, say what would run, and exit")]
+    check: bool,
 }
 
 /// The wall clock, in milliseconds since the epoch, as the session
@@ -141,8 +143,28 @@ fn shutdown_on_signal() -> std::io::Result<Arc<AtomicBool>> {
     Ok(shutdown)
 }
 
+fn configured(path: &std::path::Path) -> anyhow::Result<config::Config> {
+    Ok(config::Config::parse(&std::fs::read_to_string(path)?)?)
+}
+
+fn meters(enabled: bool) -> anyhow::Result<Option<opentelemetry_sdk::metrics::SdkMeterProvider>> {
+    enabled
+        .then(|| {
+            info!("OpenTelemetry metrics enabled");
+            metrics::init().context("initializing OTel metrics")
+        })
+        .transpose()
+}
+
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
+
+    // Load and parse configuration.
+    let config = configured(&args.config)?;
+    if args.check {
+        println!("{}", config.summary().join("\n"));
+        return Ok(());
+    }
 
     // One runtime for the process.  The modem client and the session
     // server both run on it; neither owns it.
@@ -152,17 +174,8 @@ fn main() -> anyhow::Result<()> {
         urf::telemetry::init("packetd", &urf::telemetry::TelemetryConfig::default())?
     };
 
-    // Load and parse configuration.
-    let config_text = std::fs::read_to_string(&args.config)?;
-    let config = config::Config::parse(&config_text)?;
-
     // Initialize OTel metrics if enabled.
-    let _meter_provider = if config.node.telemetry {
-        info!("OpenTelemetry metrics enabled");
-        Some(metrics::init().context("initializing OTel metrics")?)
-    } else {
-        None
-    };
+    let _meter_provider = meters(config.node.telemetry)?;
 
     // Register signal handlers for graceful shutdown.
     let shutdown = shutdown_on_signal()?;

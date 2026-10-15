@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: ISC
+
+use urf::types::duration::friendly;
+
+use super::{AprsConfig, Daemon};
+
+impl Daemon {
+    pub fn summary(&self) -> Vec<String> {
+        let mut out = vec![
+            format!("engine: {}", self.engine),
+            format!("serve: tcp {}", self.serve),
+            station(&self.aprs),
+        ];
+        if let Some(beacon) = &self.aprs.beacon {
+            out.push(format!("beacon: every {}", friendly(beacon.interval)));
+        }
+        if let Some(igate) = &self.aprs.igate {
+            let receiving = if igate.passcode.is_some() { "" } else { ", receive only" };
+            out.push(format!("igate: {}:{}{receiving}", igate.host, igate.port));
+        }
+        out.extend(self.aprs.objects.iter().map(|object| {
+            format!("object {}: every {}", object.name.as_str(), friendly(object.interval))
+        }));
+        if let Some(weather) = &self.aprs.weather {
+            out.push(format!("weather: {} every {}", weather.address, friendly(weather.interval)));
+        }
+        if let Some(gps) = &self.aprs.gps {
+            out.push(format!("gps: {}:{}", gps.host, gps.port));
+        }
+        out
+    }
+}
+
+fn station(aprs: &AprsConfig) -> String {
+    let ports = if aprs.ports.is_empty() {
+        "every port the engine offers".to_owned()
+    } else {
+        aprs.ports.join(", ")
+    };
+    let receiving = if aprs.rx_only { ", receive only" } else { "" };
+    format!("aprs: {} on {ports}{receiving}", aprs.id)
+}
