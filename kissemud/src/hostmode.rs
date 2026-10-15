@@ -651,10 +651,7 @@ mod tests {
         let mut s = Session::new(id("N7LEM"), Streams::new(4).unwrap());
         assert_eq!(s.greeting(), []);
         assert_eq!(s.process_input(b"hello\r"), []);
-        assert_eq!(
-            s.process_input(&[ESC, b'I', b' ', b'w', b'1', b'a', b'w', b'\r']),
-            [Action::AnswerAs(id("W1AW"))]
-        );
+        assert_eq!(s.process_input(&[ESC, b'I', b' ', b'w', b'1', b'a', b'w', b'\r']), []);
         assert_eq!(s.process_input(b"\x1bJHOST1\r"), []);
         assert_eq!(said(&mut s, 1, "G"), [1, 0]);
         assert_eq!(said(&mut s, 1, "I"), reply(1, 1, "W1AW"));
@@ -676,10 +673,7 @@ mod tests {
     fn host_commands_answer_as_wa8ded_documents() {
         let mut s = host_session();
         assert_eq!(said(&mut s, 0, "I"), reply(0, 1, "N7LEM"));
-        assert_eq!(
-            command(&mut s, 0, "I w1aw-7"),
-            [Action::AnswerAs(id("W1AW-7")), Action::Output(vec![0, 0])]
-        );
+        assert_eq!(command(&mut s, 0, "I w1aw-7"), [Action::Output(vec![0, 0])]);
         assert_eq!(said(&mut s, 3, "I"), reply(3, 1, "W1AW-7"));
         assert_eq!(said(&mut s, 0, "I 1234567890"), reply(0, 2, "INVALID CALLSIGN"));
         assert_eq!(
@@ -688,7 +682,7 @@ mod tests {
         );
         for parameter in [
             "@B", "E 1", "F 3", "K 0", "N 10", "O 4", "P 64", "Q", "R 0", "T 30", "U 0", "W 10",
-            "X 1", "Z 0", "T",
+            "X 1", "Y 1", "Y", "Z 0", "T",
         ] {
             assert_eq!(said(&mut s, 0, parameter), reply(0, 2, "INVALID COMMAND"), "{parameter}");
         }
@@ -746,8 +740,8 @@ mod tests {
     fn data_goes_both_ways_on_a_connected_channel() {
         let mut s = host_session();
         assert_eq!(said(&mut s, 1, "G"), [1, 0]);
-        let (stream, actions) = s.on_incoming(id("KZ2X")).unwrap();
-        assert_eq!((stream, actions), (0, vec![]));
+        command(&mut s, 1, "C KZ2X");
+        assert_eq!(s.on_connected(0), []);
         assert_eq!(s.on_data_received(0, b"hello\r"), []);
         let long = [b'x'; 300];
         s.on_data_received(0, &long);
@@ -775,7 +769,8 @@ mod tests {
     #[test]
     fn l_reports_the_frames_the_engine_has_unsent_and_unacknowledged_and_its_tries() {
         let mut s = host_session();
-        s.on_incoming(id("KZ2X")).unwrap();
+        command(&mut s, 1, "C KZ2X");
+        s.on_connected(0);
         assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "1 0 0 0 0 4"));
         let counts = engine::Outstanding { unsent: 2, unacked: 3, tries: 1 };
         assert_eq!(s.on_outstanding(0, counts), []);
@@ -786,13 +781,10 @@ mod tests {
     }
 
     #[test]
-    fn y_limits_the_channels_that_take_calls_and_255_polls_every_channel() {
+    fn a_poll_of_255_names_every_channel_with_something_waiting() {
         let mut s = host_session();
-        assert_eq!(said(&mut s, 0, "Y"), reply(0, 1, "4"));
-        assert_eq!(said(&mut s, 0, "Y 1"), [0, 0]);
-        assert_eq!(said(&mut s, 0, "Y 5"), reply(0, 2, "INVALID VALUE"));
-        assert_eq!(s.on_incoming(id("KZ2X")).map(|(stream, _)| stream), Some(0));
-        assert_eq!(s.on_incoming(id("W1AW")), None);
+        command(&mut s, 1, "C KZ2X");
+        s.on_connected(0);
         assert_eq!(said(&mut s, 255, "G"), [255, 1, 2, 0]);
         command(&mut s, 3, "C W1AW");
         s.on_connected(2);

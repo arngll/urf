@@ -516,6 +516,12 @@ mod tests {
         Session::new(id("N7LEM"), Streams::new(4).unwrap())
     }
 
+    fn connect(s: &mut Session, call: &str) {
+        s.process_input(format!("C {call}\r").as_bytes());
+        s.on_connected(s.current_stream());
+        s.process_input(b"\x03");
+    }
+
     /// Collect all Output actions into a single byte vector.
     fn collect_output(actions: &[Action]) -> Vec<u8> {
         actions
@@ -544,31 +550,9 @@ mod tests {
     fn mycall_set() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
-        assert_eq!(
-            s.process_input(b"MYCALL w1aw-7\r"),
-            vec![Action::AnswerAs(id("W1AW-7")), Action::Output(b"cmd: ".to_vec())]
-        );
+        assert_eq!(s.process_input(b"MYCALL w1aw-7\r"), vec![Action::Output(b"cmd: ".to_vec())]);
         let actions = s.process_input(b"MYCALL\r");
         assert_eq!(collect_output(&actions), b"MYCALL W1AW-7\r\ncmd: ");
-    }
-
-    #[test]
-    fn an_incoming_call_takes_the_first_free_stream_and_says_who_called() {
-        let mut s = Session::new(id("N7LEM-7"), Streams::new(2).unwrap());
-        s.process_input(b"ECHO OFF\r");
-        let (stream, actions) = s.on_incoming(id("W1AW")).unwrap();
-        assert_eq!(stream, 0);
-        assert_eq!(collect_output(&actions), b"*** CONNECTED to W1AW\r\n");
-        let (stream, _) = s.on_incoming(id("VK2DOT-3")).unwrap();
-        assert_eq!(stream, 1);
-        assert_eq!(s.on_incoming(id("KZ2X")), None, "every stream is up");
-        assert_eq!(
-            collect_output(&s.process_input(b"STATUS\r")),
-            b"A: CONNECTED W1AW\r\nB: CONNECTED VK2DOT-3\r\ncmd: "
-        );
-        s.process_input(b"D\r");
-        let (stream, _) = s.on_incoming(id("KZ2X")).unwrap();
-        assert_eq!(stream, 0, "the stream hung up is free again");
     }
 
     #[test]
@@ -641,8 +625,9 @@ mod tests {
         let mut s = Session::new(id("N7LEM"), Streams::new(2).unwrap());
         s.process_input(b"ECHO OFF\r");
         s.process_input(b"C W1AW\r");
-        let (stream, _) = s.on_incoming(id("KZ2X")).unwrap();
-        assert_eq!(stream, 1);
+        s.process_input(b"S B\rC KZ2X\r");
+        s.on_connected(1);
+        s.process_input(b"\x03S A\r");
         assert_eq!(
             collect_output(&s.process_input(b"STATUS\r")),
             b"A: CONNECTING W1AW\r\nB: CONNECTED KZ2X\r\ncmd: "
@@ -688,7 +673,7 @@ mod tests {
     fn converse_mode() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
-        s.on_incoming(id("VK2DOT")).unwrap();
+        connect(&mut s, "VK2DOT");
         s.process_input(b"CONV\r");
         assert_eq!(*s.mode(), Mode::Converse);
 
@@ -722,7 +707,7 @@ mod tests {
     #[test]
     fn transparent_mode() {
         let mut s = make_session();
-        s.on_incoming(id("VK2DOT")).unwrap();
+        connect(&mut s, "VK2DOT");
         s.process_input(b"TRANS\r");
         assert_eq!(*s.mode(), Mode::Transparent);
 
@@ -770,7 +755,7 @@ mod tests {
             [Action::Paclen(Paclen::try_from("236").unwrap()), Action::Output(b"cmd: ".to_vec())]
         );
         s.process_input(b"ECHO OFF\r");
-        s.on_incoming(id("VK2DOT")).unwrap();
+        connect(&mut s, "VK2DOT");
         assert_eq!(
             s.process_input(b"PACLEN 4\r"),
             [Action::Paclen(Paclen::try_from("4").unwrap()), Action::Output(b"cmd: ".to_vec())]
@@ -789,7 +774,7 @@ mod tests {
     fn paclen_is_1_to_255_and_0_is_256() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
-        s.on_incoming(id("VK2DOT")).unwrap();
+        connect(&mut s, "VK2DOT");
         assert_eq!(collect_output(&s.process_input(b"PACLEN 256\r")), b"?Bad PACLEN: 256\r\ncmd: ");
         assert_eq!(collect_output(&s.process_input(b"PACLEN x\r")), b"?Bad PACLEN: x\r\ncmd: ");
         assert_eq!(collect_output(&s.process_input(b"PACLEN\r")), b"PACLEN 236\r\ncmd: ");
@@ -858,7 +843,9 @@ mod tests {
         let mut s = Session::new(id("N7LEM"), Streams::new(3).unwrap());
         s.process_input(b"ECHO OFF\r");
         s.process_input(b"C W1AW\r");
-        s.on_incoming(id("KZ2X")).unwrap();
+        s.process_input(b"S B\rC KZ2X\r");
+        s.on_connected(1);
+        s.process_input(b"\x03");
         assert_eq!(
             s.process_input(b"RESET\r"),
             [
@@ -971,7 +958,7 @@ mod tests {
     #[test]
     fn the_frames_outstanding_are_not_shown() {
         let mut s = make_session();
-        s.on_incoming(id("W1AW")).unwrap();
+        connect(&mut s, "W1AW");
         let counts = engine::Outstanding { unsent: 2, unacked: 3, tries: 1 };
         assert_eq!(s.on_outstanding(0, counts), []);
     }
@@ -980,8 +967,8 @@ mod tests {
     fn data_the_engine_lost_is_shown_with_who_sent_it() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
-        let (stream, _) = s.on_incoming(id("W1AW")).unwrap();
-        assert_eq!(collect_output(&s.on_lost(stream)), b"*** DATA LOST from W1AW\r\n");
+        connect(&mut s, "W1AW");
+        assert_eq!(collect_output(&s.on_lost(0)), b"*** DATA LOST from W1AW\r\n");
     }
 
     #[test]

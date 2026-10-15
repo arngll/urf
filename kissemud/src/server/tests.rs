@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::io::Read;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,18 +15,19 @@ use tokio_stream::Stream;
 use tonic::{Request, Response, Status, Streaming};
 
 use super::*;
+use crate::config::Streams;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Heard {
     Listened(u64),
     Took(u64),
     HungUp(u64),
+    Monitored,
 }
 
 struct Double {
     heard: mpsc::UnboundedSender<Heard>,
     next: AtomicU64,
-    refusing: AtomicU64,
 }
 
 type Replies<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
@@ -54,13 +56,6 @@ impl Packet for Double {
             return Err(Status::invalid_argument("the first message must be a take"));
         };
         let _ = self.heard.send(Heard::Took(take.listener));
-        if self
-            .refusing
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .is_ok()
-        {
-            return Err(Status::unavailable("listener closed"));
-        }
         Ok(Response::new(Box::pin(tokio_stream::pending())))
     }
 
@@ -95,6 +90,7 @@ impl Packet for Double {
         &self,
         _: Request<MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
+        let _ = self.heard.send(Heard::Monitored);
         Err(Status::unimplemented("monitor"))
     }
 
@@ -107,9 +103,9 @@ impl Packet for Double {
     }
 }
 
-async fn serve(refusing: u64) -> (String, mpsc::UnboundedReceiver<Heard>) {
+async fn serve() -> (String, mpsc::UnboundedReceiver<Heard>) {
     let (heard, overheard) = mpsc::unbounded_channel();
-    let double = Double { heard, next: AtomicU64::new(1), refusing: AtomicU64::new(refusing) };
+    let double = Double { heard, next: AtomicU64::new(1) };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
@@ -121,28 +117,50 @@ async fn serve(refusing: u64) -> (String, mpsc::UnboundedReceiver<Heard>) {
     (address, overheard)
 }
 
-async fn next(overheard: &mut mpsc::UnboundedReceiver<Heard>) -> Heard {
-    tokio::time::timeout(Duration::from_secs(10), overheard.recv())
+async fn read_until(terminal: std::fs::File, needle: &'static str) -> (std::fs::File, String) {
+    let reading = tokio::task::spawn_blocking(move || {
+        let mut terminal = terminal;
+        let mut seen = String::new();
+        let mut buf = [0u8; 256];
+        while !seen.contains(needle) {
+            let n = terminal.read(&mut buf).unwrap();
+            assert_ne!(n, 0, "the PTY closed before {needle:?}; seen {seen:?}");
+            seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        (terminal, seen)
+    });
+    tokio::time::timeout(Duration::from_secs(10), reading)
         .await
-        .expect("the engine heard nothing more")
-        .expect("the engine is gone")
+        .unwrap_or_else(|_| panic!("no {needle:?} on the PTY"))
+        .unwrap()
 }
 
-#[tokio::test]
-async fn an_accept_that_fails_closes_its_listener_and_the_tnc_listens_again() {
-    let (address, mut overheard) = serve(1).await;
-    let client = engine::dial(&address).await.unwrap();
-    let (arriving, _arrivals) = mpsc::channel(1);
-    let id = station::Id::try_from("N7LEM-7").unwrap();
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tnc_asks_the_engine_for_no_listener_at_its_callsign_or_at_a_new_mycall() {
+    let (address, mut overheard) = serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let pty_path = dir.path().join("tnc0");
+    let master = open_pty(&PtyConfig { symlink_path: pty_path.clone() }).unwrap();
+    let config = Port {
+        enabled: true,
+        pty_path: pty_path.clone(),
+        streams: Streams::default(),
+        id: station::Id::try_from("N7LEM-7").unwrap(),
+        port: "vhf".into(),
+        mode: Mode::Tnc2,
+    };
+    let emulating = tokio::spawn(tnc_emu_loop(master, config, address));
 
-    let answering = answer_as(client, &address, "vhf", id, arriving, watch::channel(None).1);
+    let terminal = std::fs::OpenOptions::new().read(true).write(true).open(&pty_path).unwrap();
+    let (mut terminal, _) = read_until(terminal, "cmd: ").await;
+    std::io::Write::write_all(&mut terminal, b"ECHO OFF\rMYCALL W1AW\rMON ON\r").unwrap();
+    let (_terminal, seen) = read_until(terminal, "monitor\r\ncmd: ").await;
 
-    assert_eq!(next(&mut overheard).await, Heard::Listened(1));
-    assert_eq!(next(&mut overheard).await, Heard::Took(1));
-    assert_eq!(next(&mut overheard).await, Heard::HungUp(1));
-    assert_eq!(next(&mut overheard).await, Heard::Listened(2));
-    assert_eq!(next(&mut overheard).await, Heard::Took(2));
-
-    answering.stop().await;
-    assert_eq!(next(&mut overheard).await, Heard::HungUp(2));
+    assert_eq!(seen, "ECHO OFFcmd: cmd: *** MONITOR FAILED: the engine refused: monitor\r\ncmd: ");
+    let mut heard = Vec::new();
+    while let Ok(what) = overheard.try_recv() {
+        heard.push(what);
+    }
+    assert_eq!(heard, [Heard::Monitored]);
+    emulating.abort();
 }
