@@ -273,11 +273,16 @@ digipeaters as direct fields:
   digipeaters `Vec<WireId>` + a `Body`: what follows the addresses,
   by frame kind.  `Body::I` holds N(S), N(R), P, a `Pid` and the
   info; `Body::S` its kind, N(R), P/F and any info; `Body::U` its
-  kind, P/F, a `Pid` if it is a UI frame with one, and the info.  An
-  I frame always has a PID: one with nothing after its control field
-  does not parse (`Error::TooShort`), and a link drops it as it drops
-  any frame it cannot read.  `Frame::control()` gives the
-  `ControlField` the body was read from.  `CommandResponse` is
+  kind, an `Unnumbered`, P/F and the info.  `Unnumbered::Ui` holds
+  the UI frame's `Pid`; no other kind has one (ukza-831.123).  An I
+  or a UI frame always has a PID: one with nothing after its control
+  field does not parse (`Error::TooShort`).  A link drops such an I
+  frame as it drops any frame it cannot read; a UI frame's control
+  field is one byte under either modulus, so `Addressed::parse`
+  refuses one with no PID, as it refuses a U frame of a kind it does
+  not know, and the switch drops it unrouted, as JNOS2 drops a UI
+  frame with no PID (`2.0q/ax25.c:997-1003`).  `Frame::control()`
+  gives the `ControlField` the body was read from.  `CommandResponse` is
   derived from the `c` fields of destination and source, not stored
   separately.  Encodes/decodes the HDLC extension bit chain per
   AX.25 sections 3.12.1-3.12.5.
@@ -297,6 +302,8 @@ digipeaters as direct fields:
   - `U { kind: UnnumberedKind, poll_final: bool }`
 - **Frame constructors** — `Frame::command_u`, `command_i`, `command_s`
   accept `Poll`; `Frame::response_u`, `response_s` accept `Final`.
+  `command_u` and `response_u` take an `Unnumbered`, so a UI frame
+  is built with its PID.
   The P/F enums are collapsed to `bool` inside `ControlField` (wire
   level) — the type safety lives at the construction API, not the
   stored representation.

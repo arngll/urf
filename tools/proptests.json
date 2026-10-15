@@ -31,6 +31,9 @@
   "packetd/protocol/src/ax25/frame.rs::Path": {
     "covered_by": "packetd/protocol/src/ax25/frame.rs::Addressed"
   },
+  "packetd/protocol/src/ax25/frame.rs::Unnumbered": {
+    "covered_by": "packetd/protocol/src/ax25/frame.rs::Frame"
+  },
   "packetd/protocol/src/ax25/frame.rs::decode_control_mod128": {
     "covered_by": "packetd/protocol/src/ax25/frame.rs::Frame"
   },

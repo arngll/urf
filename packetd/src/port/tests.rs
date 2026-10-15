@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use protocol::ax25::Unnumbered;
 use protocol::ax25::state::Mod8Window;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -8,7 +9,6 @@ use std::sync::Arc;
 use crate::config::Ax25Params;
 
 use urf::types::station;
-use urf_protocol::ax25::UnnumberedKind;
 
 impl Mac {
     /// A Mac on modem `tw`, channel `2m`, at 1200 baud with a 600 s
@@ -491,7 +491,7 @@ fn sabm(dst: &str, src: &str) -> Bytes {
     protocol::ax25::Frame::command_u(
         test_id(dst),
         test_id(src),
-        UnnumberedKind::Sabm,
+        Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     )
     .encode()
@@ -718,7 +718,7 @@ fn run_loop_processes_frame_from_channel() {
     let sabm = protocol::ax25::Frame::command_u(
         test_id("VK3XX-1"),
         test_id("N7LEM"),
-        UnnumberedKind::Sabm,
+        Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
     let raw = sabm.encode();

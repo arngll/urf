@@ -11,6 +11,7 @@ use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use super::Frame;
+use super::frame::Unnumbered;
 use super::xid::Order;
 use crate::timers::TimerChange;
 use bitflags::bitflags;
@@ -807,7 +808,7 @@ impl XidAnswered {
 /// the link up at.
 pub trait Asked: Copy + std::fmt::Debug + PartialEq + Eq {
     /// The command sent, and sent again on T1.
-    const KIND: UnnumberedKind;
+    const KIND: Unnumbered;
     /// The modulus a UA to it is acceptance of.
     const MODULUS: Modulus;
     /// What a DM or FRMR to it means.
@@ -837,7 +838,7 @@ pub enum Refusal {
 pub struct Sabm;
 
 impl Asked for Sabm {
-    const KIND: UnnumberedKind = UnnumberedKind::Sabm;
+    const KIND: Unnumbered = Unnumbered::Sabm;
     const MODULUS: Modulus = Modulus::Mod8;
 }
 
@@ -846,7 +847,7 @@ impl Asked for Sabm {
 pub struct Sabme;
 
 impl Asked for Sabme {
-    const KIND: UnnumberedKind = UnnumberedKind::Sabme;
+    const KIND: Unnumbered = Unnumbered::Sabme;
     const MODULUS: Modulus = Modulus::Mod128;
 }
 
@@ -862,7 +863,7 @@ impl Asked for Sabme {
 pub struct Tentative;
 
 impl Asked for Tentative {
-    const KIND: UnnumberedKind = UnnumberedKind::Sabme;
+    const KIND: Unnumbered = Unnumbered::Sabme;
     const MODULUS: Modulus = Modulus::Mod128;
     const REFUSAL: Refusal = Refusal::Version;
 }
@@ -881,7 +882,7 @@ impl Asked for Tentative {
 pub struct Refused;
 
 impl Asked for Refused {
-    const KIND: UnnumberedKind = UnnumberedKind::Sabme;
+    const KIND: Unnumbered = Unnumbered::Sabme;
     const MODULUS: Modulus = Modulus::Mod128;
     const REFUSAL: Refusal = Refusal::Waiting;
 }
@@ -1775,7 +1776,7 @@ impl Connected {
     /// because this method consumes `self` — the Connected state, and
     /// the windows it holds, are dropped for AwaitingRelease.
     pub(crate) fn on_disconnect_request(self, ctx: &LinkContext) -> (AwaitingRelease, Effects) {
-        let disc = command_u(ctx, UnnumberedKind::Disc);
+        let disc = command_u(ctx, Unnumbered::Disc);
         let effects = Effects {
             transmit: vec![disc],
             timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1()),
@@ -1806,7 +1807,7 @@ impl Connected {
     /// this method consumes `self` — the Connected state, and the
     /// windows it holds, are dropped for Disconnected.
     pub(crate) fn on_disc(mut self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
-        let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
+        let ua = response_u_echoing(ctx, Unnumbered::Ua, frame);
         // What the peer sent before it hung up goes first: the window
         // it is in goes with this state.
         let mut indications = self.undelivered();
@@ -1833,7 +1834,7 @@ impl Connected {
         ctx: &LinkContext,
         frame: &Frame,
     ) -> (Disconnected, Effects) {
-        let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
+        let dm = response_u_echoing(ctx, Unnumbered::Dm, frame);
         let mut indications = self.undelivered();
         indications.push(Indication::ConnectRefused);
         let effects = Effects {
@@ -1885,7 +1886,7 @@ impl Connected {
     fn given_up(self, ctx: &LinkContext, mut indications: Vec<Indication>) -> ConnectRequestResult {
         indications.push(Indication::Failed);
         let effects = Effects {
-            transmit: vec![command_u(ctx, UnnumberedKind::Disc)],
+            transmit: vec![command_u(ctx, Unnumbered::Disc)],
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications,
             round_trip: RoundTrip::None,
@@ -1913,7 +1914,7 @@ impl Connected {
     /// A copy of the SABM(E) this link answered: answered again, since
     /// the peer may be waiting on it, and nothing else.
     pub(crate) fn answer_again(&mut self, ctx: &LinkContext, frame: &Frame) {
-        self.windows.tx.push(response_u_echoing(ctx, UnnumberedKind::Ua, frame));
+        self.windows.tx.push(response_u_echoing(ctx, Unnumbered::Ua, frame));
     }
 
     /// SABM(E) received while connected: the peer starts the link over
@@ -1933,7 +1934,7 @@ impl Connected {
         let mut indications = self.undelivered();
         indications.push(Indication::Error { code: ErrorCode::F });
         ctx.start_over(modulus);
-        let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
+        let ua = response_u_echoing(ctx, Unnumbered::Ua, frame);
         let mut connected = Connected::initial(RejectMode::Rej, ctx.params.window_size);
         connected.windows.guard_lifetime(ctx);
         connected.windows.tx.push(ua);
@@ -1981,7 +1982,7 @@ impl Connected {
         if self.windows.untouched() {
             self.apply_negotiated_params(ctx);
         }
-        let answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame).with_info(Bytes::from(
+        let answer = response_u_echoing(ctx, Unnumbered::Xid, frame).with_info(Bytes::from(
             super::xid::XidParams::from_params(&ctx.params).encode_answer(),
         ));
         self.windows.tx.push(answer);
@@ -2012,7 +2013,7 @@ impl TimerRecovery {
             // DM (6.3.5, SDL C4.5c), so a peer that can hear us does
             // not go on as though the link were up.
             let dm =
-                Frame::response_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Dm, Final::NotFinal);
+                Frame::response_u(ctx.remote_id, ctx.local_id, Unnumbered::Dm, Final::NotFinal);
             // What the peer sent that the session has not taken goes
             // to it first, the window going with this state.
             let code = self.exhausted();
@@ -2448,12 +2449,12 @@ fn doubted(peer: &super::xid::XidParams) -> Vec<Indication> {
         .collect()
 }
 
-fn command_u(ctx: &LinkContext, kind: UnnumberedKind) -> Frame {
+fn command_u(ctx: &LinkContext, kind: Unnumbered) -> Frame {
     Frame::command_u(ctx.remote_id, ctx.local_id, kind, Poll::Poll)
 }
 
 /// Build a response U-frame with F copied from incoming frame's P bit.
-fn response_u_echoing(ctx: &LinkContext, kind: UnnumberedKind, frame: &Frame) -> Frame {
+fn response_u_echoing(ctx: &LinkContext, kind: Unnumbered, frame: &Frame) -> Frame {
     Frame::response_u(ctx.remote_id, ctx.local_id, kind, Final::from_bit(frame.poll_final()))
 }
 
@@ -2466,7 +2467,7 @@ pub(crate) fn unasked_ua() -> Effects {
 /// DM in answer to `frame`, F copying P: there is no link here for it
 /// to act on.
 fn answer_dm(ctx: &LinkContext, frame: &Frame) -> Effects {
-    Effects { transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)], ..Effects::EMPTY }
+    Effects { transmit: vec![response_u_echoing(ctx, Unnumbered::Dm, frame)], ..Effects::EMPTY }
 }
 
 // ---------------------------------------------------------------------------
@@ -2490,11 +2491,9 @@ impl Disconnected {
             ),
             // The operator has already said what this station speaks,
             // so there is nothing to ask it.
-            Version::V20 => {
-                ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, UnnumberedKind::Sabm))
-            }
+            Version::V20 => ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, Unnumbered::Sabm)),
             Version::V20Plus => {
-                ConnectRequestResult::Sabme(SabmeSent::new(), ask(ctx, UnnumberedKind::Sabme))
+                ConnectRequestResult::Sabme(SabmeSent::new(), ask(ctx, Unnumbered::Sabme))
             }
         }
     }
@@ -2530,7 +2529,7 @@ impl Disconnected {
         ctx: &LinkContext,
         frame: &Frame,
     ) -> (Disconnected, Effects) {
-        let dm = response_u_echoing(ctx, UnnumberedKind::Dm, frame);
+        let dm = response_u_echoing(ctx, Unnumbered::Dm, frame);
         (
             Disconnected,
             Effects {
@@ -2571,7 +2570,7 @@ impl Disconnected {
             // Nothing was offered, so no compression is accepted.
             None => super::xid::XidParams { can_compress: false, ..ours },
         };
-        let answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame)
+        let answer = response_u_echoing(ctx, Unnumbered::Xid, frame)
             .with_info(Bytes::from(said.encode_answer()));
         (
             XidAnswered,
@@ -2599,7 +2598,7 @@ impl Disconnected {
     /// Peer sends UI while disconnected — deliver payload.
     pub(crate) fn on_ui(self, ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
         let transmit = if frame.poll_final() {
-            vec![Frame::response_u(ctx.remote_id, ctx.local_id, UnnumberedKind::Dm, Final::Final)]
+            vec![Frame::response_u(ctx.remote_id, ctx.local_id, Unnumbered::Dm, Final::Final)]
         } else {
             Vec::new()
         };
@@ -2649,7 +2648,7 @@ fn accept_connection(
 ) -> (Connected, WindowEffects) {
     ctx.params = ctx.params.at(modulus);
     ctx.params.reject_mode = reject_mode;
-    let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
+    let ua = response_u_echoing(ctx, Unnumbered::Ua, frame);
     let mut connected = Connected::initial(reject_mode, ctx.params.window_size);
     connected.windows.guard_lifetime(ctx);
     connected.windows.tx.push(ua);
@@ -2704,7 +2703,7 @@ fn came_up(
 /// [ax25_collision.tla](/docs/packetd/formal/ax25_collision.tla).
 fn collided_differently(ctx: &LinkContext, frame: &Frame) -> (Disconnected, Effects) {
     let effects = Effects {
-        transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)],
+        transmit: vec![response_u_echoing(ctx, Unnumbered::Dm, frame)],
         timers: Timers::stop(TimerId::T1),
         indications: vec![Indication::Disconnect { remote: ctx.remote_id }],
         round_trip: RoundTrip::None,
@@ -2724,7 +2723,7 @@ fn collided_alike(
     frame: &Frame,
     modulus: Modulus,
 ) -> (Connected, WindowEffects) {
-    let ua = response_u_echoing(ctx, UnnumberedKind::Ua, frame);
+    let ua = response_u_echoing(ctx, Unnumbered::Ua, frame);
     answering(came_up(ctx, modulus, Some(ua)), modulus)
 }
 
@@ -2751,7 +2750,7 @@ pub(crate) fn answering(
 const U_FRAME_OCTETS: u32 = 7 + 7 + 1 + 2;
 
 /// Send `kind` as a command with P=1, and start T1 on it.
-fn ask(ctx: &LinkContext, kind: UnnumberedKind) -> Effects {
+fn ask(ctx: &LinkContext, kind: Unnumbered) -> Effects {
     Effects {
         transmit: vec![command_u(ctx, kind)],
         timers: Timers::start(TimerId::T1, ctx.timing.t1()),
@@ -2779,11 +2778,11 @@ fn asked_again(
     match modulus {
         Modulus::Mod8 => ConnectRequestResult::Sabm(
             SabmSent { after_frmr: true, ..SabmSent::new() },
-            effects(UnnumberedKind::Sabm),
+            effects(Unnumbered::Sabm),
         ),
         Modulus::Mod128 => ConnectRequestResult::Sabme(
             SabmeSent { after_frmr: true, ..SabmeSent::new() },
-            effects(UnnumberedKind::Sabme),
+            effects(Unnumbered::Sabme),
         ),
     }
 }
@@ -2791,7 +2790,7 @@ fn asked_again(
 /// The XID command that opens a negotiated call: what this station can
 /// do, rather than what any link is running.
 fn ask_xid(ctx: &LinkContext, order: Order) -> Effects {
-    let frame = command_u(ctx, UnnumberedKind::Xid).with_info(Bytes::from(
+    let frame = command_u(ctx, Unnumbered::Xid).with_info(Bytes::from(
         super::xid::XidParams::command(&ctx.params, ctx.version.speaks_v22(), order),
     ));
     // Timed by its own size rather than by a longest frame's: the
@@ -2817,7 +2816,7 @@ fn no_negotiation(ctx: &mut LinkContext) -> ConnectRequestResult {
         return ConnectRequestResult::Refused(Disconnected, effects);
     }
     ctx.settle(NegotiatedParams::v2_0_defaults());
-    ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, UnnumberedKind::Sabm))
+    ConnectRequestResult::Sabm(SabmSent::new(), ask(ctx, Unnumbered::Sabm))
 }
 
 impl XidSent {
@@ -2839,10 +2838,10 @@ impl XidSent {
         let told = |effects: Effects| Effects { indications: doubted(&peer), ..effects };
         match ctx.params.modulus() {
             Modulus::Mod128 => {
-                ConnectRequestResult::Sabme(SabmeSent::new(), told(ask(ctx, UnnumberedKind::Sabme)))
+                ConnectRequestResult::Sabme(SabmeSent::new(), told(ask(ctx, Unnumbered::Sabme)))
             }
             Modulus::Mod8 => {
-                ConnectRequestResult::Sabm(SabmSent::new(), told(ask(ctx, UnnumberedKind::Sabm)))
+                ConnectRequestResult::Sabm(SabmSent::new(), told(ask(ctx, Unnumbered::Sabm)))
             }
         }
     }
@@ -2872,7 +2871,7 @@ impl XidSent {
             return no_negotiation(ctx);
         }
         ctx.settle(NegotiatedParams::defaults_at(Modulus::Mod128));
-        ConnectRequestResult::SabmeTried(SabmeTried::new(), ask(ctx, UnnumberedKind::Sabme))
+        ConnectRequestResult::SabmeTried(SabmeTried::new(), ask(ctx, Unnumbered::Sabme))
     }
 
     /// The peer's DISC: it has no link with us to release, and is told
@@ -2902,7 +2901,7 @@ impl XidSent {
             Ok(peer) => super::xid::XidParams::from_params(&ours.negotiate(&peer)),
             Err(_) => super::xid::XidParams { can_compress: false, ..ours },
         };
-        let answer = response_u_echoing(ctx, UnnumberedKind::Xid, frame)
+        let answer = response_u_echoing(ctx, Unnumbered::Xid, frame)
             .with_info(Bytes::from(said.encode_answer()));
         Effects { transmit: vec![answer], ..Effects::EMPTY }
     }
@@ -2995,7 +2994,7 @@ impl<M: Asked> Asking<M> {
     pub(crate) fn on_peer_same(self, ctx: &mut LinkContext, frame: &Frame) -> Reply<M> {
         if self.disconnect_requested {
             let out = Effects {
-                transmit: vec![response_u_echoing(ctx, UnnumberedKind::Ua, frame)],
+                transmit: vec![response_u_echoing(ctx, Unnumbered::Ua, frame)],
                 ..Effects::EMPTY
             };
             return Reply::Asking(self, out);
@@ -3030,7 +3029,7 @@ impl<M: Asked> Asking<M> {
             return Reply::Asking(self, unasked_ua());
         }
         if self.disconnect_requested {
-            return Reply::Released(AwaitingRelease::new(), ask(ctx, UnnumberedKind::Disc));
+            return Reply::Released(AwaitingRelease::new(), ask(ctx, Unnumbered::Disc));
         }
         let (up, out) = came_up(ctx, M::MODULUS, None);
         Reply::Up(self.bound(up), out)
@@ -3163,7 +3162,7 @@ impl AwaitingRelease {
     /// crossed.  Answer it UA and go on waiting for the answer to ours.
     pub(crate) fn on_disc(self, ctx: &LinkContext, frame: &Frame) -> (Self, Effects) {
         let effects = Effects {
-            transmit: vec![response_u_echoing(ctx, UnnumberedKind::Ua, frame)],
+            transmit: vec![response_u_echoing(ctx, Unnumbered::Ua, frame)],
             ..Effects::EMPTY
         };
         (self, effects)
@@ -3194,10 +3193,7 @@ impl AwaitingRelease {
         if !answered {
             return Effects::EMPTY;
         }
-        Effects {
-            transmit: vec![response_u_echoing(ctx, UnnumberedKind::Dm, frame)],
-            ..Effects::EMPTY
-        }
+        Effects { transmit: vec![response_u_echoing(ctx, Unnumbered::Dm, frame)], ..Effects::EMPTY }
     }
 
     /// T1 expired — retry DISC or give up.
@@ -3209,7 +3205,7 @@ impl AwaitingRelease {
             };
             return Retry::GiveUp(Disconnected, effects);
         }
-        let disc = command_u(ctx, UnnumberedKind::Disc);
+        let disc = command_u(ctx, Unnumbered::Disc);
         let effects = Effects {
             transmit: vec![disc],
             timers: Timers::start(TimerId::T1, ctx.timing.t1()),

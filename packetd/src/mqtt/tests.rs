@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use protocol::ax25::Unnumbered;
 use urf_protocol::ax25::Pid;
-use urf_protocol::ax25::UnnumberedKind;
 
 fn id(call: &str) -> station::Id {
     station::Id::try_from(call).unwrap()
@@ -33,7 +33,7 @@ fn a_frame_that_is_not_ax25_has_no_trace() {
 
 #[test]
 fn the_control_text_says_the_kind_the_numbers_and_the_bit() {
-    let sabm = Frame::command_u(id("W1AW"), id("N7LEM"), UnnumberedKind::Sabm, Poll::Poll);
+    let sabm = Frame::command_u(id("W1AW"), id("N7LEM"), Unnumbered::Sabm, Poll::Poll);
     assert_eq!(control_text(&sabm), "SABM p");
 }
 

@@ -2,6 +2,7 @@
 
 //! The link thread's worked examples: a link driven by frames and commands through a test switch, and what reaches the session and the port.
 
+use protocol::ax25::Unnumbered;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -242,11 +243,11 @@ fn sent(port_rx: &crossbeam_channel::Receiver<Bytes>, expect: &str) -> Frame {
 
 /// Create a SABM command frame: N7LEM -> NJ7P.
 fn sabm_frame() -> Frame {
-    Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Sabm, Poll::Poll)
+    Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Sabm, Poll::Poll)
 }
 
 fn disc_frame() -> Frame {
-    Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Disc, Poll::Poll)
+    Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Disc, Poll::Poll)
 }
 
 /// A link stepped at a time of the caller's choosing times what it
@@ -614,8 +615,7 @@ fn process_effects_empty() {
 fn process_effects_transmit() {
     let (mut lt, _frame_tx, port_rx, _mgmt_rx) = test_link_thread();
 
-    let frame =
-        Frame::command_u(test_id("N7LEM"), test_id("NJ7P"), UnnumberedKind::Ua, Poll::NoPoll);
+    let frame = Frame::command_u(test_id("N7LEM"), test_id("NJ7P"), Unnumbered::Ua, Poll::NoPoll);
     let expected_bytes = frame.encode();
 
     let effects = Effects {
@@ -670,8 +670,7 @@ fn link_lifecycle_connect_disconnect() {
     assert!(is_ua(ua.control()), "expected UA, got {:?}", ua.control());
 
     // 2. DISC from peer -> UA response, link returns to Disconnected.
-    let disc =
-        Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Disc, Poll::Poll);
+    let disc = Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Disc, Poll::Poll);
     deliver(&mut lt, &frame_tx, &disc);
 
     let disc_ua = sent(&port_rx, "expected UA for DISC");
@@ -910,7 +909,7 @@ fn dropping_the_session_takes_the_link_down() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Ua, Final::Final),
+        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Ua, Final::Final),
     );
     assert!(lt.finished(), "and then has nothing left to do");
 }
@@ -1045,7 +1044,7 @@ fn an_answered_xid_whose_sabm_never_comes_is_reaped() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Xid, Poll::Poll),
+        &Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Xid, Poll::Poll),
     );
     let answered_at = lt.timing.now;
     assert_eq!(
@@ -1125,8 +1124,8 @@ fn connected_at(
     let (attachment, mut session) = session::attach();
     lt.attach(attachment);
     let kind = match modulus {
-        Modulus::Mod8 => UnnumberedKind::Sabm,
-        Modulus::Mod128 => UnnumberedKind::Sabme,
+        Modulus::Mod8 => Unnumbered::Sabm,
+        Modulus::Mod128 => Unnumbered::Sabme,
     };
     deliver(
         &mut lt,
@@ -1370,10 +1369,9 @@ fn a_bare_sabm_after_a_compressing_link_came_down_is_sent_nothing_compressed() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
     let (attachment, session) = session::attach();
     lt.attach(attachment);
-    let mut xid =
-        Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Xid, Poll::Poll)
-            .encode()
-            .to_vec();
+    let mut xid = Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Xid, Poll::Poll)
+        .encode()
+        .to_vec();
     xid.extend_from_slice(&[0x82, 0x80, 0x00, 0x02, 0x10, 0x00]);
     deliver(&mut lt, &frame_tx, &Frame::parse(&xid).expect("an XID"));
     deliver(&mut lt, &frame_tx, &sabm_frame());
@@ -1394,10 +1392,9 @@ fn a_bare_sabm_after_a_compressing_link_came_down_is_sent_nothing_compressed() {
 }
 
 fn xid_offering(parameters: &[u8]) -> Frame {
-    let mut xid =
-        Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Xid, Poll::Poll)
-            .encode()
-            .to_vec();
+    let mut xid = Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Xid, Poll::Poll)
+        .encode()
+        .to_vec();
     xid.extend_from_slice(&[0x82, 0x80, 0x00, u8::try_from(parameters.len()).unwrap()]);
     xid.extend_from_slice(parameters);
     Frame::parse(&xid).expect("an XID")
@@ -1797,7 +1794,7 @@ fn text_on_a_link_the_router_placed_reaches_no_listener_and_the_link_stays() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Ua, Final::Final),
+        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Ua, Final::Final),
     );
     assert_eq!(router_session.try_recv(), Some(Received::Connected));
     assert!(calls.try_take().is_none());
@@ -1955,7 +1952,7 @@ fn a_peer_asking_for_v22_on_a_v20_only_link_ends_it_and_the_session_hears() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Sabme, Poll::Poll),
+        &Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Sabme, Poll::Poll),
     );
     let reply = sent(&port_rx, "a DM refusing the SABME");
     assert_eq!(
@@ -2093,7 +2090,7 @@ fn a_session_given_a_link_that_is_still_calling_waits_for_it_to_come_up() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Ua, Final::Final),
+        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Ua, Final::Final),
     );
     assert_eq!(session.try_recv(), Some(Received::Connected));
 }
@@ -2121,7 +2118,7 @@ fn a_call_through_a_digipeater_is_addressed_through_it() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Ua, Final::Final),
+        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Ua, Final::Final),
     );
     assert_eq!(session.try_recv(), Some(Received::Connected));
     session.send(Pid::NoLayer3, Bytes::from_static(b"through the digi")).unwrap();
@@ -2138,7 +2135,7 @@ fn a_link_that_goes_down_tells_its_session() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Disc, Poll::Poll),
+        &Frame::command_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Disc, Poll::Poll),
     );
 
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
@@ -2388,14 +2385,14 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::command_u(test_id("VE7APU"), test_id("W1AW"), UnnumberedKind::Sabm, Poll::Poll)
+        &Frame::command_u(test_id("VE7APU"), test_id("W1AW"), Unnumbered::Sabm, Poll::Poll)
             .with_digipeaters(&via),
     );
 
     let mut ua = Frame::response_u(
         test_id("W1AW"),
         test_id("VE7APU"),
-        UnnumberedKind::Ua,
+        Unnumbered::Ua,
         urf_protocol::ax25::Final::Final,
     );
     ua.along(&[(test_id("201478"), true), (test_id("NJ7P"), true)]);
@@ -2420,7 +2417,7 @@ fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
     deliver(
         &mut lt,
         &frame_tx,
-        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Dm, Final::Final),
+        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), Unnumbered::Dm, Final::Final),
     );
     assert_eq!(session.try_recv(), Some(Received::Closed(session::Closed::Normal)));
     assert!(!lt.finished(), "the link waits out the lifetime");

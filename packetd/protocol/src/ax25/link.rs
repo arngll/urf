@@ -6,7 +6,7 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
-use super::frame::Body;
+use super::frame::{Body, Unnumbered};
 use super::state::{
     Answered, Asked, Asking, AwaitingRelease, Busy, ConnectRequestResult, Connected, Dama,
     Disconnected, Effects, ErrorCode, IFrame, Indication, LinkContext, Released, Reply, Retry,
@@ -600,7 +600,7 @@ impl<M: Asked> Asking<M> {
             UnnumberedKind::Ua => replied(self.on_ua(ctx, frame), stay),
             // Both called at once, and asked for the same thing: the
             // request we answer is the link (6.3.6.2).
-            kind if kind == M::KIND => replied(self.on_peer_same(ctx, frame), stay),
+            kind if kind == M::KIND.into() => replied(self.on_peer_same(ctx, frame), stay),
             // Different things: both ends start over (6.3.6.2).
             UnnumberedKind::Sabm | UnnumberedKind::Sabme => {
                 let (next, out) = self.on_peer_other(ctx, frame);
@@ -877,25 +877,25 @@ fn unnumbered_on(
     mut connected: Connected,
     ctx: &mut LinkContext,
     frame: &Frame,
-    kind: UnnumberedKind,
+    kind: Unnumbered,
     stay: impl FnOnce(Connected) -> Up,
 ) -> Transition {
     match kind {
-        UnnumberedKind::Disc => {
+        Unnumbered::Disc => {
             let (next, out) = connected.on_disc(ctx, frame);
             Transition::Disconnected(next, out)
         }
-        UnnumberedKind::Frmr => Transition::Asked(connected.on_frmr(ctx)),
-        UnnumberedKind::Dm => {
+        Unnumbered::Frmr => Transition::Asked(connected.on_frmr(ctx)),
+        Unnumbered::Dm => {
             let (next, out) = connected.on_peer_dm(ctx);
             Transition::Disconnected(next, out)
         }
-        UnnumberedKind::Sabme if !ctx.version.speaks_v22() => {
+        Unnumbered::Sabme if !ctx.version.speaks_v22() => {
             let (next, out) = connected.refuse_connection(ctx, frame);
             Transition::Disconnected(next, out)
         }
-        UnnumberedKind::Sabm | UnnumberedKind::Sabme => sabm_on(connected, ctx, frame, kind, stay),
-        UnnumberedKind::Xid if frame.command_response() == CommandResponse::Command => {
+        Unnumbered::Sabm | Unnumbered::Sabme => sabm_on(connected, ctx, frame, kind.into(), stay),
+        Unnumbered::Xid if frame.command_response() == CommandResponse::Command => {
             // The peer's proposal on a live link, answered.
             // Nothing of ours is ever out here: 6.3.2 has
             // the negotiation happen before the connection
@@ -915,7 +915,7 @@ fn unnumbered_on(
         // since it says nothing but yes; the difference that
         // matters shows up as the first frame that will not
         // read at this modulus, which is error J.
-        UnnumberedKind::Ua => Transition::Up(stay(connected), unexpected_ua()),
+        Unnumbered::Ua => Transition::Up(stay(connected), unexpected_ua()),
         _ => Transition::Up(stay(connected), WindowEffects::NONE),
     }
 }

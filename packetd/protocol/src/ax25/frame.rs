@@ -489,36 +489,74 @@ pub struct Frame {
     pub(crate) body: Body,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unnumbered {
+    Sabm,
+    Sabme,
+    Disc,
+    Dm,
+    Ua,
+    Frmr,
+    Ui(Pid),
+    Xid,
+    Test,
+}
+
+impl Unnumbered {
+    pub(crate) fn read(kind: UnnumberedKind, input: &mut Input<'_>) -> Result<Self, Error> {
+        Ok(match kind {
+            UnnumberedKind::Sabm => Self::Sabm,
+            UnnumberedKind::Sabme => Self::Sabme,
+            UnnumberedKind::Disc => Self::Disc,
+            UnnumberedKind::Dm => Self::Dm,
+            UnnumberedKind::Ua => Self::Ua,
+            UnnumberedKind::Frmr => Self::Frmr,
+            UnnumberedKind::Ui => Self::Ui(pid(input)?),
+            UnnumberedKind::Xid => Self::Xid,
+            UnnumberedKind::Test => Self::Test,
+        })
+    }
+
+    fn pid(self) -> Option<Pid> {
+        if let Self::Ui(pid) = self { Some(pid) } else { None }
+    }
+}
+
+impl From<Unnumbered> for UnnumberedKind {
+    fn from(kind: Unnumbered) -> Self {
+        match kind {
+            Unnumbered::Sabm => Self::Sabm,
+            Unnumbered::Sabme => Self::Sabme,
+            Unnumbered::Disc => Self::Disc,
+            Unnumbered::Dm => Self::Dm,
+            Unnumbered::Ua => Self::Ua,
+            Unnumbered::Frmr => Self::Frmr,
+            Unnumbered::Ui(_) => Self::Ui,
+            Unnumbered::Xid => Self::Xid,
+            Unnumbered::Test => Self::Test,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Body {
     I { ns: Seq, nr: Seq, poll: Poll, pid: Pid, info: Bytes },
     S { kind: SupervisoryKind, nr: Seq, poll_final: PollFinal, info: Bytes },
-    U { kind: UnnumberedKind, poll_final: PollFinal, pid: Option<Pid>, info: Bytes },
+    U { kind: Unnumbered, poll_final: PollFinal, info: Bytes },
 }
 
 impl Body {
     fn read(control: ControlField, input: &mut Input<'_>) -> Result<Self, Error> {
         Ok(match control {
-            ControlField::I { ns, nr, poll } => Self::I {
-                ns,
-                nr,
-                poll,
-                pid: Pid::from_byte(binary::u8::<_, Error>.parse_next(input)?),
-                info: rest(input),
-            },
+            ControlField::I { ns, nr, poll } => {
+                Self::I { ns, nr, poll, pid: pid(input)?, info: rest(input) }
+            }
             ControlField::S { kind, nr, poll_final } => {
                 Self::S { kind, nr, poll_final, info: rest(input) }
             }
-            ControlField::U { kind, poll_final } => Self::U {
-                kind,
-                poll_final,
-                pid: if kind == UnnumberedKind::Ui {
-                    input.next_token().map(Pid::from_byte)
-                } else {
-                    None
-                },
-                info: rest(input),
-            },
+            ControlField::U { kind, poll_final } => {
+                Self::U { kind: Unnumbered::read(kind, input)?, poll_final, info: rest(input) }
+            }
         })
     }
 
@@ -526,14 +564,14 @@ impl Body {
         match *self {
             Self::I { ns, nr, poll, .. } => ControlField::I { ns, nr, poll },
             Self::S { kind, nr, poll_final, .. } => ControlField::S { kind, nr, poll_final },
-            Self::U { kind, poll_final, .. } => ControlField::U { kind, poll_final },
+            Self::U { kind, poll_final, .. } => ControlField::U { kind: kind.into(), poll_final },
         }
     }
 
     fn pid(&self) -> Option<Pid> {
         match *self {
             Self::I { pid, .. } => Some(pid),
-            Self::U { pid, .. } => pid,
+            Self::U { kind, .. } => kind.pid(),
             Self::S { .. } => None,
         }
     }
@@ -549,6 +587,10 @@ impl Body {
             Self::I { info, .. } | Self::S { info, .. } | Self::U { info, .. } => info,
         }
     }
+}
+
+fn pid(input: &mut Input<'_>) -> Result<Pid, Error> {
+    binary::u8.map(Pid::from_byte).parse_next(input)
 }
 
 fn rest(input: &mut Input<'_>) -> Bytes {
@@ -628,15 +670,10 @@ impl Frame {
     }
 
     /// Build a command U-frame (dst C=1, src C=0).
-    pub fn command_u(dst: station::Id, src: station::Id, kind: UnnumberedKind, poll: Poll) -> Self {
+    pub fn command_u(dst: station::Id, src: station::Id, kind: Unnumbered, poll: Poll) -> Self {
         Self {
             path: Path::command(dst, src),
-            body: Body::U {
-                kind,
-                poll_final: PollFinal::Poll(poll),
-                pid: None,
-                info: Bytes::new(),
-            },
+            body: Body::U { kind, poll_final: PollFinal::Poll(poll), info: Bytes::new() },
         }
     }
 
@@ -644,17 +681,12 @@ impl Frame {
     pub fn response_u(
         dst: station::Id,
         src: station::Id,
-        kind: UnnumberedKind,
+        kind: Unnumbered,
         final_bit: Final,
     ) -> Self {
         Self {
             path: Path::response(dst, src),
-            body: Body::U {
-                kind,
-                poll_final: PollFinal::Final(final_bit),
-                pid: None,
-                info: Bytes::new(),
-            },
+            body: Body::U { kind, poll_final: PollFinal::Final(final_bit), info: Bytes::new() },
         }
     }
 
@@ -750,16 +782,9 @@ impl Frame {
         pid: Pid,
         info: &[u8],
     ) -> Self {
-        Self {
-            path: Path::command(dst, src),
-            body: Body::U {
-                kind: UnnumberedKind::Ui,
-                poll_final: PollFinal::Poll(Poll::NoPoll),
-                pid: Some(pid),
-                info: Bytes::copy_from_slice(info),
-            },
-        }
-        .with_digipeaters(via)
+        Self::command_u(dst, src, Unnumbered::Ui(pid), Poll::NoPoll)
+            .with_info(Bytes::copy_from_slice(info))
+            .with_digipeaters(via)
     }
 
     /// The digipeaters, in order.
@@ -826,6 +851,10 @@ fn body(input: &mut Input<'_>, cr: CommandResponse, modulus: Modulus) -> Result<
     Body::read(control, input)
 }
 
+fn peek_unnumbered(input: &mut Input<'_>, cr: CommandResponse) -> Result<Body, Error> {
+    peek(|input: &mut Input<'_>| body(input, cr, Modulus::Mod8)).parse_next(input)
+}
+
 /// An AX.25 frame parsed to its addresses, the rest held as it came.
 ///
 /// The [`Path`] is all a switch may know of a frame before a link
@@ -864,12 +893,11 @@ impl Addressed {
         }
         let path = Path::parser(input)?;
         let first = peek(binary::u8::<_, Error>).parse_next(input)?;
-        let rest = token::rest::<_, Error>.parse_next(input)?;
-        let addressed = Self { path, rest: Bytes::copy_from_slice(rest) };
         if first & 0x03 == 0x03 {
-            decode_control_mod8(first, addressed.command_response())?;
+            peek_unnumbered(input, path.command_response())?;
         }
-        Ok(addressed)
+        let rest = token::rest::<_, Error>.parse_next(input)?;
+        Ok(Self { path, rest: Bytes::copy_from_slice(rest) })
     }
 
     /// The address field.
@@ -945,20 +973,12 @@ impl Addressed {
 
     pub fn ui(&self) -> Option<Frame> {
         // A UI frame's control field is one byte under either modulus.
-        let control = *self.rest.first()?;
         if self.unnumbered()? != UnnumberedKind::Ui {
             return None;
         }
-        let poll_bit = control & !U_TYPE_MASK != 0;
-        Some(Frame {
-            path: self.path.clone(),
-            body: Body::U {
-                kind: UnnumberedKind::Ui,
-                poll_final: poll_final(poll_bit, self.command_response()),
-                pid: self.rest.get(1).copied().map(Pid::from_byte),
-                info: self.rest.slice(self.rest.len().min(2)..),
-            },
-        })
+        let body =
+            body(&mut Input::new(&self.rest), self.command_response(), Modulus::Mod8).ok()?;
+        Some(Frame { path: self.path.clone(), body })
     }
 
     /// Encode back to bytes: the addresses as they now are, then the

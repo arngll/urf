@@ -6,7 +6,7 @@
 //! modulus; and the TLA+ model's traces replayed against the code.
 
 use super::super::Path;
-use super::super::frame::Body;
+use super::super::frame::{Body, Unnumbered};
 use super::*;
 use bytes::Bytes;
 use urf_protocol::ax25::{ControlField, PollFinal, SupervisoryKind, UnnumberedKind};
@@ -481,7 +481,7 @@ fn test_ctx() -> LinkContext {
 }
 
 /// Build a command U-frame from peer (NJ7P←N7LEM) for testing.
-fn inbound_u_frame(kind: UnnumberedKind, poll: bool) -> Frame {
+fn inbound_u_frame(kind: Unnumbered, poll: bool) -> Frame {
     Frame {
         path: Path::command(
             station::Id::try_from("NJ7P").unwrap(),
@@ -490,7 +490,6 @@ fn inbound_u_frame(kind: UnnumberedKind, poll: bool) -> Frame {
         body: Body::U {
             kind,
             poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
-            pid: None,
             info: Bytes::new(),
         },
     }
@@ -503,9 +502,8 @@ fn ui_frame(poll: bool, data: &[u8]) -> Frame {
             station::Id::try_from("N7LEM").unwrap(),
         ),
         body: Body::U {
-            kind: UnnumberedKind::Ui,
+            kind: Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
             poll_final: PollFinal::Poll(if poll { Poll::Poll } else { Poll::NoPoll }),
-            pid: Some(urf_protocol::ax25::Pid::NoLayer3),
             info: Bytes::copy_from_slice(data),
         },
     }
@@ -611,7 +609,7 @@ fn v20_plus_asks_a_station_that_answers_no_xid_nothing() {
         ControlField::U { kind: UnnumberedKind::Sabme, poll_final: PollFinal::Poll(Poll::Poll) }
     );
 
-    let ua = Frame::response_u(ctx.local_id, ctx.remote_id, UnnumberedKind::Ua, Final::Final);
+    let ua = Frame::response_u(ctx.local_id, ctx.remote_id, Unnumbered::Ua, Final::Final);
     let (mut connected, effects) = up(state.on_ua(&mut ctx, &ua));
     assert_eq!(connected.modulus(), Modulus::Mod128);
     assert_eq!(connected.windows.tx.take_frames(), vec![], "no XID follows the UA");
@@ -624,7 +622,7 @@ fn disconnected_on_sabm() {
     let t3 = ctx.params.idle_timeout;
     let remote = ctx.remote_id;
     let (mut state, effects) =
-        Disconnected.on_sabm(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
+        Disconnected.on_sabm(&mut ctx, &inbound_u_frame(Unnumbered::Sabm, true));
 
     // Connected in mod-8 mode
     assert_eq!(state.vs().value(), 0);
@@ -655,7 +653,7 @@ fn disconnected_on_sabm() {
 fn disconnected_on_sabme() {
     let mut ctx = test_ctx();
     let (mut state, effects) =
-        Disconnected.on_sabme(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabme, true));
+        Disconnected.on_sabme(&mut ctx, &inbound_u_frame(Unnumbered::Sabme, true));
 
     assert_eq!(state.modulus(), Modulus::Mod128);
     assert_eq!(state.vs().value(), 0);
@@ -672,15 +670,14 @@ fn disconnected_on_sabme() {
 
 #[test]
 fn a_bare_sabm_or_sabme_starts_the_parameters_over() {
-    for (kind, modulus) in
-        [(UnnumberedKind::Sabm, Modulus::Mod8), (UnnumberedKind::Sabme, Modulus::Mod128)]
+    for (kind, modulus) in [(Unnumbered::Sabm, Modulus::Mod8), (Unnumbered::Sabme, Modulus::Mod128)]
     {
         let mut ctx = test_ctx();
         ctx.params = ctx.params.with_compression(true);
         ctx.params.max_info_len = 64;
         let sabm = inbound_u_frame(kind, true);
         let _ = match kind {
-            UnnumberedKind::Sabm => Disconnected.on_sabm(&mut ctx, &sabm),
+            Unnumbered::Sabm => Disconnected.on_sabm(&mut ctx, &sabm),
             _ => Disconnected.on_sabme(&mut ctx, &sabm),
         };
         assert!(!ctx.compression(), "{kind:?}");
@@ -693,7 +690,7 @@ fn a_bare_sabm_or_sabme_starts_the_parameters_over() {
 fn disconnected_on_disc() {
     let ctx = test_ctx();
     let (state, effects) =
-        Disconnected.answer_command(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
+        Disconnected.answer_command(&ctx, &inbound_u_frame(Unnumbered::Disc, true));
 
     assert_eq!(state, Disconnected);
 
@@ -712,8 +709,7 @@ fn disconnected_on_disc() {
 #[test]
 fn disconnected_on_disc_p0() {
     let ctx = test_ctx();
-    let (_, effects) =
-        Disconnected.answer_command(&ctx, &inbound_u_frame(UnnumberedKind::Disc, false));
+    let (_, effects) = Disconnected.answer_command(&ctx, &inbound_u_frame(Unnumbered::Disc, false));
 
     let [ref dm] = effects.transmit[..] else {
         panic!("expected Send");
@@ -759,11 +755,11 @@ fn disconnected_on_ui_p1_also_sends_dm() {
 // --- SabmSent and SabmeSent transitions ---
 
 fn ua_frame() -> Frame {
-    inbound_u_frame(UnnumberedKind::Ua, true)
+    inbound_u_frame(Unnumbered::Ua, true)
 }
 
 fn dm_frame() -> Frame {
-    inbound_u_frame(UnnumberedKind::Dm, true)
+    inbound_u_frame(Unnumbered::Dm, true)
 }
 
 #[test]
@@ -828,7 +824,7 @@ fn a_dm_or_frmr_to_our_sabme_is_the_peer_refusing_the_call() {
     let frmr = Frame::response_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Frmr,
+        Unnumbered::Frmr,
         Final::Final,
     );
     let from_frmr = refused_call(SabmeSent::new().on_frmr(&ctx, &frmr));
@@ -939,7 +935,7 @@ fn a_dm_to_our_xid_asks_with_a_tentative_sabme() {
     let dm = Frame::response_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Dm,
+        Unnumbered::Dm,
         Final::Final,
     );
     let result = XidSent { retry_count: 0, order: Order::Figure }.on_dm(&mut ctx, &dm);
@@ -954,7 +950,7 @@ fn a_dm_to_our_xid_asks_with_a_tentative_sabme() {
             transmit: vec![Frame::command_u(
                 ctx.remote_id,
                 ctx.local_id,
-                UnnumberedKind::Sabme,
+                Unnumbered::Sabme,
                 Poll::Poll
             )],
             timers: Timers::start(TimerId::T1, ctx.timing.t1()),
@@ -984,7 +980,7 @@ fn frmr() -> Frame {
     Frame::response_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Frmr,
+        Unnumbered::Frmr,
         Final::Final,
     )
 }
@@ -1040,7 +1036,7 @@ fn an_xid_response_that_agrees_to_mod_128_makes_the_v2_2_connection() {
     let mut answer = Frame::response_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Xid,
+        Unnumbered::Xid,
         Final::Final,
     );
     answer = answer.with_info(Bytes::from(peer.encode()));
@@ -1070,7 +1066,7 @@ fn an_xid_response_that_asks_for_mod_8_makes_the_v2_0_connection() {
     let mut answer = Frame::response_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Xid,
+        Unnumbered::Xid,
         Final::Final,
     );
     answer = answer.with_info(Bytes::from(peer.encode()));
@@ -2413,7 +2409,7 @@ fn connected_disconnect_request() {
 fn connected_on_disc() {
     let ctx = test_ctx();
     let conn = default_connected();
-    let (state, effects) = conn.on_disc(&ctx, &inbound_u_frame(UnnumberedKind::Disc, true));
+    let (state, effects) = conn.on_disc(&ctx, &inbound_u_frame(Unnumbered::Disc, true));
 
     assert_eq!(state, Disconnected);
 
@@ -2614,7 +2610,7 @@ fn giving_up_at_n2_sends_dm_with_f_clear() {
             transmit: vec![Frame::response_u(
                 ctx.remote_id,
                 ctx.local_id,
-                UnnumberedKind::Dm,
+                Unnumbered::Dm,
                 Final::NotFinal,
             )],
             indications: vec![Indication::Error { code: ErrorCode::I }],
@@ -2853,7 +2849,7 @@ fn connected_sabm_while_connected_resets() {
 
     // SABM received while connected → link reset.
     let (mut reset, effects) =
-        conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
+        conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(Unnumbered::Sabm, true));
 
     // All sequence numbers reset to zero.
     assert_eq!(reset.vs().value(), 0);
@@ -2888,7 +2884,7 @@ fn a_sabm_on_a_mod_128_link_starts_it_over_at_mod_8_with_the_ports_parameters() 
     let conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
 
     let (reset, effects) =
-        conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(UnnumberedKind::Sabm, true));
+        conn.on_sabm_while_connected(&mut ctx, &inbound_u_frame(Unnumbered::Sabm, true));
 
     assert_eq!(ctx.params, NegotiatedParams::v2_0_defaults());
     assert_eq!(reset.modulus(), Modulus::Mod8);
@@ -2900,7 +2896,7 @@ fn a_sabm_on_a_mod_128_link_starts_it_over_at_mod_8_with_the_ports_parameters() 
 fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
     let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
     let awaiting = SabmeSent::new();
-    let sabme = inbound_u_frame(UnnumberedKind::Sabme, true);
+    let sabme = inbound_u_frame(Unnumbered::Sabme, true);
 
     // Both called at once, at the same modulus: the request we
     // answer is the link, so our own is abandoned rather than
@@ -2925,7 +2921,7 @@ fn a_peers_sabm_at_our_modulus_is_the_link_and_another_modulus_is_refused() {
     // things: section 6.3.6.2 has both ends enter the disconnected
     // state and send DM, so our own request goes with it.
     let awaiting = SabmeSent::new();
-    let sabm = inbound_u_frame(UnnumberedKind::Sabm, true);
+    let sabm = inbound_u_frame(Unnumbered::Sabm, true);
     let (Disconnected, effects) = awaiting.on_peer_other(&ctx, &sabm);
     let [answer] = &effects.transmit[..] else {
         panic!("an answer");
@@ -2958,7 +2954,7 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
     let sabm = Frame::command_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Sabm,
+        Unnumbered::Sabm,
         Poll::Poll,
     );
 
@@ -2985,7 +2981,7 @@ fn a_v20_link_that_takes_the_peers_sabm_is_up_at_once() {
 fn a_link_asked_for_after_an_frmr_that_comes_up_on_a_crossing_sabm_keeps_its_bound() {
     let mut ctx = test_ctx();
     let awaiting = SabmSent { after_frmr: true, ..SabmSent::new() };
-    let sabm = Frame::command_u(ctx.local_id, ctx.remote_id, UnnumberedKind::Sabm, Poll::Poll);
+    let sabm = Frame::command_u(ctx.local_id, ctx.remote_id, Unnumbered::Sabm, Poll::Poll);
 
     let (connected, _) = up(awaiting.on_peer_same(&mut ctx, &sabm));
     assert_eq!(connected.taken, Taken::NothingSinceFrmr);
@@ -2995,7 +2991,7 @@ fn a_link_asked_for_after_an_frmr_that_comes_up_on_a_crossing_sabm_keeps_its_bou
             transmit: vec![Frame::command_u(
                 ctx.remote_id,
                 ctx.local_id,
-                UnnumberedKind::Disc,
+                Unnumbered::Disc,
                 Poll::Poll,
             )],
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
@@ -3025,7 +3021,7 @@ fn an_xid_command_is_answered_with_what_both_agree_on() {
     let mut xid = Frame::command_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Xid,
+        Unnumbered::Xid,
         Poll::Poll,
     );
     xid = xid.with_info(Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode()));
@@ -3605,7 +3601,7 @@ fn xid_response_saying(params: &NegotiatedParams) -> Frame {
     let mut answer = Frame::response_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Xid,
+        Unnumbered::Xid,
         Final::Final,
     );
     answer = answer
@@ -3645,7 +3641,7 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
     let mut xid = Frame::command_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Xid,
+        Unnumbered::Xid,
         Poll::Poll,
     );
     xid = xid.with_info(Bytes::from(super::super::xid::XidParams::from_params(&proposed).encode()));
@@ -3730,7 +3726,7 @@ fn a_receive_limit_that_is_not_believed_is_told() {
 
     let mut ctx = ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128));
     let mut conn = Connected::initial(RejectMode::Rej, ctx.params.window_size);
-    let mut xid = inbound_u_frame(UnnumberedKind::Xid, true);
+    let mut xid = inbound_u_frame(Unnumbered::Xid, true);
     xid = xid.with_info(Bytes::from(super::super::xid::XidParams::from_params(&peer).encode()));
     let effects = conn.on_xid_command(&mut ctx, &xid);
     assert_eq!(ctx.params.max_info_len, 256);
@@ -3765,7 +3761,7 @@ fn an_xid_after_a_wrap_keeps_a_frame_not_yet_taken() {
     assert_eq!(conn.windows.rx.vr(), Seq::new(0, Modulus::Mod8).unwrap());
     let _ = conn.take_frames();
 
-    let _ = conn.on_xid_command(&mut ctx, &inbound_u_frame(UnnumberedKind::Xid, true));
+    let _ = conn.on_xid_command(&mut ctx, &inbound_u_frame(Unnumbered::Xid, true));
 
     assert_eq!(
         conn.take_rx_data(&ctx),
@@ -3791,13 +3787,13 @@ fn under_v22_a_station_that_will_not_negotiate_fails_the_call() {
     let dm = Frame::response_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Dm,
+        Unnumbered::Dm,
         Final::Final,
     );
     let mut unreadable = Frame::response_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Xid,
+        Unnumbered::Xid,
         Final::Final,
     );
     unreadable = unreadable.with_info(Bytes::from_static(&[0x00]));
@@ -3828,7 +3824,7 @@ fn an_xid_crossing_ours_is_answered_with_what_the_two_offers_settle_on() {
         ..Configured::default()
     });
     let ctx = test_ctx();
-    let mut xid = inbound_u_frame(UnnumberedKind::Xid, true);
+    let mut xid = inbound_u_frame(Unnumbered::Xid, true);
     xid = xid.with_info(Bytes::from(super::super::xid::XidParams::from_params(&peer).encode()));
     let effects = XidSent { retry_count: 0, order: Order::Figure }.on_xid_command(&ctx, &xid);
     let [answer] = &effects.transmit[..] else {

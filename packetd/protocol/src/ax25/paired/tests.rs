@@ -17,7 +17,7 @@ use std::num::NonZeroU32;
 use bytes::Bytes;
 use proptest::prelude::*;
 
-use super::frame::{CommandResponse, Frame};
+use super::frame::{CommandResponse, Frame, Unnumbered};
 use super::link::{Event, Link};
 use super::state::{Disconnected, Effects, Indication, LinkContext, NegotiatedParams, Version};
 use crate::tests::strategy;
@@ -154,7 +154,7 @@ impl End {
             return vec![Frame::response_u(
                 self.ctx.remote_id,
                 self.ctx.local_id,
-                UnnumberedKind::Dm,
+                Unnumbered::Dm,
                 final_bit,
             )];
         }

@@ -7,6 +7,7 @@
 //! slave, and as a watcher of the traffic.
 
 use super::*;
+use protocol::ax25::Unnumbered;
 use std::collections::BTreeMap as Map;
 use std::time::Duration;
 
@@ -398,8 +399,7 @@ async fn read_hello(circuit: &mut tonic::Streaming<packet_api::FromEngine>) {
 }
 
 fn sabm() -> Bytes {
-    protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), UnnumberedKind::Sabm, Poll::Poll)
-        .encode()
+    protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabm, Poll::Poll).encode()
 }
 
 async fn listening(
@@ -1047,7 +1047,7 @@ async fn a_client_that_outruns_the_link_is_stopped_within_the_window() {
 
 async fn peer_hangs_up(engine: &Engine, circuit: &mut tonic::Streaming<packet_api::FromEngine>) {
     let disc =
-        protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), UnnumberedKind::Disc, Poll::Poll);
+        protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Disc, Poll::Poll);
     engine.switch.route_frame(VHF, &disc.encode());
     let closed = match tokio::time::timeout(Duration::from_secs(5), circuit.message())
         .await
@@ -1195,12 +1195,8 @@ async fn a_v22_caller_is_answered_and_its_frames_reach_the_application() {
     let listener = listening(&mut client, ax25_listen("NJ7P")).await;
 
     // The caller asks for v2.2, which this engine speaks.
-    let sabme = protocol::ax25::Frame::command_u(
-        id("NJ7P"),
-        id("N7LEM"),
-        UnnumberedKind::Sabme,
-        Poll::Poll,
-    );
+    let sabme =
+        protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabme, Poll::Poll);
     engine.switch.route_frame(VHF, &sabme.encode());
     let answer = wait_for(&engine.wire, |f| matches!(f.control(), ControlField::U { .. }));
     assert_eq!(
@@ -1408,12 +1404,8 @@ async fn a_v22_link_cut_to_a_paclen_sends_plain_pieces_rather_than_segments() {
     let engine = engine().await;
     let mut client = client(&engine).await;
     let listener = listening(&mut client, ax25_listen("NJ7P")).await;
-    let sabme = protocol::ax25::Frame::command_u(
-        id("NJ7P"),
-        id("N7LEM"),
-        UnnumberedKind::Sabme,
-        Poll::Poll,
-    );
+    let sabme =
+        protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabme, Poll::Poll);
     engine.switch.route_frame(VHF, &sabme.encode());
     wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
     engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod128));
@@ -1452,7 +1444,7 @@ async fn a_placed_call_has_its_i_frames_cut_to_the_paclen_its_endpoint_names() {
                 &protocol::ax25::Frame::response_u(
                     id("NJ7P"),
                     id("N7LEM"),
-                    UnnumberedKind::Ua,
+                    Unnumbered::Ua,
                     urf_protocol::ax25::Final::Final,
                 )
                 .encode(),
@@ -1655,12 +1647,8 @@ async fn a_call_to_an_alias_is_answered_as_and_reported_under_the_alias() {
     let listener = listening(&mut client, ax25_listen("RELAY")).await;
 
     // N7LEM calls RELAY, an alias of the port whose callsign is NJ7P.
-    let sabm = protocol::ax25::Frame::command_u(
-        id("RELAY"),
-        id("N7LEM"),
-        UnnumberedKind::Sabm,
-        Poll::Poll,
-    );
+    let sabm =
+        protocol::ax25::Frame::command_u(id("RELAY"), id("N7LEM"), Unnumbered::Sabm, Poll::Poll);
     engine.switch.route_frame(VHF, &sabm.encode());
     let ua = wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
     assert_eq!(ua.src_id(), &id("RELAY"), "the UA is RELAY's");
@@ -1947,13 +1935,8 @@ async fn a_listen_takes_a_connection_the_backlog_had_no_room_for() {
     wait_for(&engine.wire, |f| unnumbered(UnnumberedKind::Ua)(f) && f.dst_id() == &id("N7LEM"));
     engine.switch.route_frame(
         VHF,
-        &protocol::ax25::Frame::command_u(
-            id("NJ7P"),
-            id("VK2DOT"),
-            UnnumberedKind::Sabm,
-            Poll::Poll,
-        )
-        .encode(),
+        &protocol::ax25::Frame::command_u(id("NJ7P"), id("VK2DOT"), Unnumbered::Sabm, Poll::Poll)
+            .encode(),
     );
     wait_for(&engine.wire, |f| unnumbered(UnnumberedKind::Ua)(f) && f.dst_id() == &id("VK2DOT"));
 
@@ -2969,7 +2952,7 @@ async fn dama_engine() -> Engine {
 
 /// A master's SABM to us, which is a poll.
 fn master_sabm(from: &str) -> Bytes {
-    protocol::ax25::Frame::command_u(id("NJ7P"), id(from), UnnumberedKind::Sabm, Poll::Poll)
+    protocol::ax25::Frame::command_u(id("NJ7P"), id(from), Unnumbered::Sabm, Poll::Poll)
         .as_dama_master()
         .encode()
 }
@@ -3185,12 +3168,8 @@ async fn a_watcher_is_told_the_modulus_of_the_frames_on_the_engines_links() {
     let _listener = listening(&mut client, ax25_listen("NJ7P")).await;
     let mut watching = monitoring(&mut client, every_frame()).await;
 
-    let sabme = protocol::ax25::Frame::command_u(
-        id("NJ7P"),
-        id("N7LEM"),
-        UnnumberedKind::Sabme,
-        Poll::Poll,
-    );
+    let sabme =
+        protocol::ax25::Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabme, Poll::Poll);
     engine.switch.route_frame(VHF, &sabme.encode());
     assert_eq!(
         modulus(&monitored_frame(&mut watching, "the SABME should be reported").await),
@@ -3376,7 +3355,7 @@ async fn a_call_the_peer_refuses_fails_as_refused() {
                     &protocol::ax25::Frame::response_u(
                         id("NJ7P"),
                         id("W1AW"),
-                        UnnumberedKind::Dm,
+                        Unnumbered::Dm,
                         urf_protocol::ax25::Final::Final,
                     )
                     .encode(),
@@ -3433,7 +3412,7 @@ async fn a_client_that_says_disconnect_hears_close() {
         &protocol::ax25::Frame::response_u(
             id("NJ7P"),
             id("N7LEM"),
-            UnnumberedKind::Ua,
+            Unnumbered::Ua,
             urf_protocol::ax25::Final::Final,
         )
         .encode(),

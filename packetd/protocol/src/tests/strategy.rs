@@ -8,7 +8,7 @@ use bytes::Bytes;
 use proptest::prelude::*;
 
 use crate::arngll::beacon::{Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, SignalReport};
-use crate::ax25::frame::{Body, CommandResponse, Frame, Path};
+use crate::ax25::frame::{Body, CommandResponse, Frame, Path, Unnumbered};
 use crate::ax25::xid::{Classes, HdlcOptions, XidParams};
 use crate::netrom::frame::Frame as NetRomFrame;
 use crate::netrom::header::{
@@ -107,20 +107,13 @@ fn control(modulus: Modulus, cr: CommandResponse) -> impl Strategy<Value = Contr
     ]
 }
 
-/// A frame at `modulus` as the parser gives one back: an I frame has
-/// a PID, a UI frame has one exactly when anything follows its control
-/// field, and no other frame has one.
+/// A frame at `modulus` as the parser gives one back: an I or a UI
+/// frame has a PID, and no other frame has one.
 pub(crate) fn frame(modulus: Modulus) -> impl Strategy<Value = Frame> {
     path().prop_flat_map(move |path| {
         let cr = path.command_response();
-        (
-            Just(path),
-            control(modulus, cr),
-            any::<u8>(),
-            prop::collection::vec(any::<u8>(), 0..64),
-            any::<bool>(),
-        )
-            .prop_map(|(path, control, pid, info, bare)| {
+        (Just(path), control(modulus, cr), any::<u8>(), prop::collection::vec(any::<u8>(), 0..64))
+            .prop_map(|(path, control, pid, info)| {
                 let pid = Pid::from_byte(pid);
                 let info = Bytes::from(info);
                 let body = match control {
@@ -128,14 +121,11 @@ pub(crate) fn frame(modulus: Modulus) -> impl Strategy<Value = Frame> {
                     ControlField::S { kind, nr, poll_final } => {
                         Body::S { kind, nr, poll_final, info }
                     }
-                    ControlField::U { kind: UnnumberedKind::Ui, poll_final } => Body::U {
-                        kind: UnnumberedKind::Ui,
-                        poll_final,
-                        pid: (!bare).then_some(pid),
-                        info: if bare { Bytes::new() } else { info },
-                    },
                     ControlField::U { kind, poll_final } => {
-                        Body::U { kind, poll_final, pid: None, info }
+                        let pid = [pid.to_byte()];
+                        let kind = Unnumbered::read(kind, &mut crate::wire::Input::new(&pid))
+                            .expect("a PID for a UI frame");
+                        Body::U { kind, poll_final, info }
                     }
                 };
                 Frame { path, body }
