@@ -649,6 +649,29 @@ mod tests {
         }
 
         #[test]
+        fn bits_descramble_to_themselves_five_bits_after_they_scramble(
+            bits in prop::collection::vec(0..=1i32, 0..=8 * MAX_BLOCK_DATA),
+        ) {
+            let (mut tx, mut rx) = (0x00F, 0x1F0);
+            let scrambled: Vec<i32> = bits
+                .iter()
+                .chain(&[0; 5])
+                .map(|&bit| scramble_bit(&mut tx, bit))
+                .skip(5)
+                .collect();
+            let descrambled: Vec<i32> =
+                scrambled.into_iter().map(|bit| descramble_bit(&mut rx, bit)).collect();
+            prop_assert_eq!(descrambled, bits);
+        }
+
+        #[test]
+        fn any_register_steps_any_bit_to_a_bit(register in any::<i32>(), bit in any::<i32>()) {
+            let (mut tx, mut rx) = (register, register);
+            prop_assert!(matches!(scramble_bit(&mut tx, bit), 0 | 1));
+            prop_assert!(matches!(descramble_bit(&mut rx, bit), 0 | 1));
+        }
+
+        #[test]
         fn any_bytes_descramble_to_the_block_that_scrambles_to_them(
             wire in prop::collection::vec(any::<u8>(), 0..=MAX_BLOCK_DATA),
         ) {

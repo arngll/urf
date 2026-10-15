@@ -11,6 +11,13 @@ codewords have implicit leading zero bytes; a correction that changes those
 implicit bytes is invalid, and the RS decoder never makes one.
 Payload blocks use the same order with 16 parity bytes.
 
+The scrambler and descrambler are a bit-level pair, `scramble_bit` and
+`descramble_bit`, the x^9 + x^4 + 1 steps Direwolf's are; `scramble_block`
+and `descramble_block` run them over a block. Started from the transmit
+register 0x00F and the receive register 0x1F0, any bits scrambled with five
+zero bits after them, the first five scrambled bits dropped, descramble to
+themselves (timberwolf-z1r.148).
+
 The decoder hunts for the sync word on every bit, also while it collects
 a packet: each sync word starts a candidate packet of its own, an error in
 a candidate's header, payload or CRC ends that candidate alone, and a
