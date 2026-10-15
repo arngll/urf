@@ -1175,7 +1175,7 @@ fn parse_sabm_frame() {
     let frame = Frame::command_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Sabm,
+        Unnumbered::Sabm,
         Poll::Poll,
     );
     let bytes = frame.encode();
@@ -1437,9 +1437,16 @@ fn addressed_names_a_u_frame_under_either_modulus() {
         .encode()
     };
     let named = |bytes: Bytes| Addressed::parse(&bytes).unwrap().unnumbered();
-    assert_eq!(named(u(UnnumberedKind::Sabm)), Some(UnnumberedKind::Sabm));
-    assert_eq!(named(u(UnnumberedKind::Sabme)), Some(UnnumberedKind::Sabme));
-    assert_eq!(named(u(UnnumberedKind::Ui)), Some(UnnumberedKind::Ui));
+    assert_eq!(named(u(Unnumbered::Sabm)), Some(UnnumberedKind::Sabm));
+    assert_eq!(named(u(Unnumbered::Sabme)), Some(UnnumberedKind::Sabme));
+    let ui = Frame::ui(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        &[],
+        Pid::NoLayer3,
+        b"",
+    );
+    assert_eq!(named(ui.encode()), Some(UnnumberedKind::Ui));
     assert_eq!(named(v22_i_frame().encode()), None, "an I-frame is not a U-frame");
 }
 
@@ -1456,14 +1463,76 @@ fn addressed_gives_a_ui_frame_whole_under_either_modulus() {
 }
 
 #[test]
-fn addressed_gives_a_bare_ui_frame_with_its_poll_bit_and_no_pid() {
-    let bare = Frame::command_u(
+fn addressed_gives_a_polled_ui_frame_with_its_poll_bit_and_pid() {
+    let polled = Frame::command_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Ui,
+        Unnumbered::Ui(Pid::NoLayer3),
         Poll::Poll,
+    )
+    .with_info(Bytes::from_static(b"hello"));
+    assert!(polled.is_poll());
+    assert_eq!(
+        polled.body,
+        Body::U {
+            kind: Unnumbered::Ui(Pid::NoLayer3),
+            poll_final: PollFinal::Poll(Poll::Poll),
+            info: Bytes::from_static(b"hello"),
+        }
     );
-    assert_eq!(Addressed::parse(&bare.encode()).unwrap().ui(), Some(bare));
+    assert_eq!(Addressed::parse(&polled.encode()).unwrap().ui(), Some(polled.clone()));
+    assert_eq!(Frame::parse(&polled.encode()), Ok(polled));
+}
+
+#[test]
+fn a_ui_frame_with_no_pid_is_refused_at_parse() {
+    let ui = Frame::ui(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        &[],
+        Pid::NoLayer3,
+        b"",
+    )
+    .encode();
+    assert_eq!(ui.len(), 16);
+    let bare = &ui[..15];
+    assert_eq!(Addressed::parse(bare), Err(Error::TooShort(15)));
+    assert_eq!(Frame::parse(bare), Err(Error::TooShort(15)));
+    assert_eq!(Frame::parse_with_modulus(bare, Modulus::Mod128), Err(Error::TooShort(15)));
+    assert_eq!(crate::classify(bare), Err(crate::ClassifyError::Unrecognized));
+}
+
+#[test]
+fn only_a_ui_frame_of_the_unnumbered_frames_has_a_pid() {
+    for (kind, wire, pid) in [
+        (Unnumbered::Sabm, UnnumberedKind::Sabm, None),
+        (Unnumbered::Sabme, UnnumberedKind::Sabme, None),
+        (Unnumbered::Disc, UnnumberedKind::Disc, None),
+        (Unnumbered::Dm, UnnumberedKind::Dm, None),
+        (Unnumbered::Ua, UnnumberedKind::Ua, None),
+        (Unnumbered::Frmr, UnnumberedKind::Frmr, None),
+        (Unnumbered::Xid, UnnumberedKind::Xid, None),
+        (Unnumbered::Test, UnnumberedKind::Test, None),
+        (Unnumbered::Ui(Pid::NetRom), UnnumberedKind::Ui, Some(Pid::NetRom)),
+    ] {
+        assert_eq!(UnnumberedKind::from(kind), wire);
+        let frame = Frame::command_u(
+            station::Id::try_from("NJ7P").unwrap(),
+            station::Id::try_from("N7LEM").unwrap(),
+            kind,
+            Poll::Poll,
+        );
+        assert_eq!(
+            frame.body,
+            Body::U { kind, poll_final: PollFinal::Poll(Poll::Poll), info: Bytes::new() }
+        );
+        assert_eq!(
+            frame.control(),
+            ControlField::U { kind: wire, poll_final: PollFinal::Poll(Poll::Poll) }
+        );
+        assert_eq!(frame.pid(), pid);
+        assert_eq!(Frame::parse(&frame.encode()), Ok(frame));
+    }
 }
 
 #[test]
@@ -1471,7 +1540,7 @@ fn addressed_gives_no_ui_frame_for_any_other_frame() {
     let sabm = Frame::command_u(
         station::Id::try_from("NJ7P").unwrap(),
         station::Id::try_from("N7LEM").unwrap(),
-        UnnumberedKind::Sabm,
+        Unnumbered::Sabm,
         Poll::Poll,
     );
     assert_eq!(Addressed::parse(&sabm.encode()).unwrap().ui(), None);
