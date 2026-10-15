@@ -301,6 +301,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn leaving_the_bbs_says_73_de_ubb() {
+        let mut mode = make_bbs_mode();
+        let mut io = MockIo::with_input(vec!["B"]);
+        let mut state = test_state();
+
+        assert_eq!(mode.run(io.tty(), &mut state).await, None);
+        assert_eq!(
+            io.take_output().await,
+            [
+                "[ubb-0.1.0-FHB$]\nWelcome to the BBS, N7LEM.\n0 messages, 0 new for you.\n",
+                "N7LEM BBS> ",
+                "73 de ubb\n"
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn disconnect_on_quit() {
         let mut mode = make_bbs_mode();
         let mut io = MockIo::with_input(vec!["QUIT"]);
