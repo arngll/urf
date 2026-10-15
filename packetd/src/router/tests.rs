@@ -871,3 +871,62 @@ fn a_configured_inp3_neighbor_is_called_with_two_tries_at_start_and_30_s_after_i
     assert!(c.router.step(Picked::Nothing, start + Duration::from_secs(30)));
     assert_eq!(calls_placed(&c), vec![two]);
 }
+
+#[test]
+fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let (_listener, calls) = router.switch.listeners().register(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(call("NJ7P-2")),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
+    let (attachment, session) = session::attach();
+    router.links.adopt(Via { id: call("VK2AAA"), port: small }, session, || None);
+    let request = protocol::netrom::header::ConnectRequestInfo {
+        window: 4,
+        user: call("VK2AAA-3"),
+        node: call("VK2AAA"),
+        t1: None,
+    };
+    for (dialled, index, id) in [("NJ7P-2", 5, 9), ("NJ7P-3", 6, 10)] {
+        router.on_local(
+            small,
+            &Frame::new(
+                NetworkHeader::new(call("VK2AAA").into(), call(dialled).into(), 7),
+                &TransportHeader::new(index, id, 0, 0, Opcode::ConnectRequest),
+                &request.encode(),
+            ),
+        );
+    }
+    assert_eq!(
+        netrom_frames_sent(&attachment),
+        vec![
+            Frame::new(
+                NetworkHeader::new(call("NJ7P-2").into(), call("VK2AAA").into(), 7),
+                &TransportHeader::new(5, 9, 1, 1, Opcode::ConnectAck),
+                &[4]
+            ),
+            Frame::new(
+                NetworkHeader::new(call("NJ7P-3").into(), call("VK2AAA").into(), 7),
+                &TransportHeader::new(6, 10, 2, 2, Opcode::ConnectAck)
+                    .with_flags(false, false, true),
+                b""
+            ),
+        ]
+    );
+    let _offered = calls.try_take().expect("offered to the application's listener");
+
+    let now = router.now;
+    let data = Request::Data { pid: Pid::NetRom, data: Bytes::from_static(b"hi"), paclen: None };
+    assert!(router.step(Picked::Session(CircuitId::new(1, 1), Ok(data)), now));
+    assert_eq!(
+        netrom_frames_sent(&attachment),
+        vec![Frame::new(
+            NetworkHeader::new(call("NJ7P-2").into(), call("VK2AAA").into(), 7),
+            &TransportHeader::new(5, 9, 0, 0, Opcode::Information),
+            b"hi"
+        )]
+    );
+}

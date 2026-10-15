@@ -96,7 +96,17 @@ fn data(effects: &Effects) -> Vec<&[u8]> {
 }
 
 fn heard(circuits: &mut Circuits, from: &str, header: &TransportHeader, info: Bytes) -> Demuxed {
-    circuits.on_frame(t0(), id(from), header, info, &params())
+    heard_at(circuits, from, "NJ7P", header, info)
+}
+
+fn heard_at(
+    circuits: &mut Circuits,
+    from: &str,
+    dialled: &str,
+    header: &TransportHeader,
+    info: Bytes,
+) -> Demuxed {
+    circuits.on_frame(t0(), id(from), id(dialled), header, info, &params())
 }
 
 fn opened(circuits: &mut Circuits, node: &str) -> CircuitId {
@@ -229,7 +239,7 @@ fn request(window: u8) -> (TransportHeader, ConnectRequestInfo) {
 #[test]
 fn a_request_from_the_far_end_is_asked_and_accept_answers_it() {
     let (header, info) = request(3);
-    let (mut c, asked) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+    let (mut c, asked) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
     assert_eq!(
         asked,
         Asked { node: id("N7LEM"), user: id("N7LEM-3"), window: Window::new(3).unwrap() }
@@ -270,7 +280,7 @@ fn the_far_ends_t1_is_ours_until_a_round_trip_is_measured() {
             t1: theirs.map(|seconds| CircuitT1::new(seconds).unwrap()),
             ..info
         };
-        let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+        let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
         let _ = c.accept();
         let effects = c.send(t0(), Bytes::from_static(b"x"));
         assert_eq!(
@@ -285,7 +295,7 @@ fn the_far_ends_t1_is_ours_until_a_round_trip_is_measured() {
 fn a_proposed_window_of_zero_or_too_big_is_ours() {
     for proposed in [0, 200] {
         let (header, info) = request(proposed);
-        let (_, asked) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+        let (_, asked) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
         assert_eq!(asked.window, Window::new(4).unwrap());
     }
 }
@@ -293,7 +303,7 @@ fn a_proposed_window_of_zero_or_too_big_is_ours() {
 #[test]
 fn refuse_answers_with_choke_and_closes() {
     let (header, info) = request(4);
-    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
     let effects = c.refuse();
     assert_eq!(
         effects.transmit,
@@ -306,7 +316,7 @@ fn refuse_answers_with_choke_and_closes() {
     assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
     assert!(c.is_closed());
     // A disconnect while the request waits is a refusal too.
-    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
     assert_eq!(c.disconnect(), effects);
 }
 
@@ -618,7 +628,7 @@ fn a_goodbye_while_connecting_with_nothing_held_closes_at_once() {
 #[test]
 fn a_send_on_a_circuit_not_yet_accepted_does_nothing() {
     let (header, info) = request(4);
-    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
     assert_eq!(c.send(t0(), Bytes::from_static(b"a")), Effects::default());
     assert_eq!(c.t1_expired(t0()), Effects::default());
 }
@@ -890,7 +900,7 @@ fn the_far_ends_disconnect_request_is_acknowledged_and_closes() {
     assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
     // While their request waits on the session: they gave up.
     let (header, info) = request_from_far_end();
-    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
     let effects = c.on_frame(t0(), &request, Bytes::new());
     assert_eq!(effects.indications, vec![Indication::Closed(Closed::Peer)]);
     assert_eq!(Closed::Peer.to_string(), "disconnected by the far end");
@@ -942,14 +952,15 @@ fn a_reset_while_connecting_ends_the_circuit() {
         );
         assert_eq!(
             heard(&mut circuits, "N7LEM", &header, Bytes::new()),
-            Demuxed::On(
-                ours,
-                Effects {
+            Demuxed::On {
+                circuit: ours,
+                local_node: id("NJ7P"),
+                effects: Effects {
                     transmit: vec![],
                     timers: Timers { t1: Some(TimerChange::Stop), t2: None },
                     indications: vec![Indication::Closed(Closed::Peer)],
-                }
-            ),
+                },
+            },
             "{header:?}"
         );
         assert!(circuits.is_empty());
@@ -1011,7 +1022,9 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     );
     assert_eq!(circuits.len(), 2);
     // The same request again finds the same circuit.
-    let Demuxed::On(again, effects) = heard(&mut circuits, "N7LEM", &header, bytes.clone()) else {
+    let Demuxed::On { circuit: again, effects, .. } =
+        heard(&mut circuits, "N7LEM", &header, bytes.clone())
+    else {
         panic!("the same circuit");
     };
     assert_eq!(again, theirs);
@@ -1032,7 +1045,8 @@ fn circuits_are_found_by_our_name_and_a_request_by_the_far_ends() {
     assert_eq!(circuits.iter().count(), 3);
     // A frame names our circuit.
     let hi = hdr(theirs, 0, 0, Opcode::Information);
-    let Demuxed::On(named, effects) = heard(&mut circuits, "N7LEM", &hi, Bytes::from_static(b"hi"))
+    let Demuxed::On { circuit: named, effects, .. } =
+        heard(&mut circuits, "N7LEM", &hi, Bytes::from_static(b"hi"))
     else {
         panic!("found");
     };
@@ -1088,7 +1102,7 @@ fn with_every_name_held_a_circuit_is_refused_until_one_is_free() {
     );
     assert_eq!(
         heard(&mut circuits, "N7LEM", &header, info),
-        Demuxed::On(theirs, Effects::default()),
+        Demuxed::On { circuit: theirs, local_node: id("NJ7P"), effects: Effects::default() },
         "a request repeated finds its circuit"
     );
     assert_eq!(circuits.len(), 65280);
@@ -1103,7 +1117,7 @@ fn a_closed_circuit_is_forgotten() {
     let ours = opened(&mut circuits, "N7LEM");
     assert!(!circuits.is_empty());
     let refused = hdr(ours, 0, 0, Opcode::ConnectAck).with_flags(false, false, true);
-    let Demuxed::On(_, effects) = heard(&mut circuits, "N7LEM", &refused, Bytes::new()) else {
+    let Demuxed::On { effects, .. } = heard(&mut circuits, "N7LEM", &refused, Bytes::new()) else {
         panic!("found");
     };
     assert_eq!(effects.indications, vec![Indication::Closed(Closed::Refused)]);
@@ -1183,7 +1197,7 @@ fn call(a_params: Params, b_params: Params) -> (End, End, Asked) {
     let request = &to_b[0];
     let info = ConnectRequestInfo::parse(&request.info).unwrap();
     let (b_circuit, asked) =
-        Circuit::answer(CircuitId::new(7, 7), id("A"), &request.header, &info, b_params);
+        Circuit::answer(CircuitId::new(7, 7), id("A"), id("B"), &request.header, &info, b_params);
     let (b, _) = End::new(b_circuit, Effects::default());
     (a, b, asked)
 }
@@ -1687,7 +1701,8 @@ fn made(circuits: &mut Circuits) -> CircuitId {
 fn made_by(circuits: &mut Circuits, dialled: &str, answering: &str) -> CircuitId {
     let ours = opened(circuits, dialled);
     let ack = hdr(ours, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
-    let Demuxed::On(_, effects) = heard(circuits, answering, &ack, Bytes::from_static(&[4])) else {
+    let Demuxed::On { effects, .. } = heard(circuits, answering, &ack, Bytes::from_static(&[4]))
+    else {
         panic!("our circuit");
     };
     assert!(matches!(effects.indications[..], [Indication::Connected { .. }]));
@@ -1742,7 +1757,8 @@ fn a_reset_closes_the_circuit_whose_far_end_it_names() {
         heard(&mut circuits, "N7LEM", &reset(other), Bytes::new()),
         Demuxed::Unknown { named: other, answer: None }
     );
-    let Demuxed::On(closed, effects) = heard(&mut circuits, "N7LEM", &reset(REMOTE), Bytes::new())
+    let Demuxed::On { circuit: closed, effects, .. } =
+        heard(&mut circuits, "N7LEM", &reset(REMOTE), Bytes::new())
     else {
         panic!("our circuit");
     };
@@ -1757,7 +1773,7 @@ fn a_reset_while_disconnecting_is_the_disconnect_done() {
     let mut circuits = Circuits::default();
     let ours = made(&mut circuits);
     let _ = circuits.drive(ours, Circuit::disconnect);
-    let Demuxed::On(_, effects) = heard(&mut circuits, "N7LEM", &reset(REMOTE), Bytes::new())
+    let Demuxed::On { effects, .. } = heard(&mut circuits, "N7LEM", &reset(REMOTE), Bytes::new())
     else {
         panic!("our circuit");
     };
@@ -1775,7 +1791,8 @@ fn a_reset_naming_the_pair_in_either_place_closes_the_circuit() {
     ] {
         let mut circuits = Circuits::default();
         let ours = made(&mut circuits);
-        let Demuxed::On(closed, effects) = heard(&mut circuits, "N7LEM", &header, Bytes::new())
+        let Demuxed::On { circuit: closed, effects, .. } =
+            heard(&mut circuits, "N7LEM", &header, Bytes::new())
         else {
             panic!("our circuit: {header:?}");
         };
@@ -1789,7 +1806,7 @@ fn a_reset_naming_the_pair_in_either_place_closes_the_circuit() {
 #[test]
 fn a_closed_circuit_refuses_nothing_and_a_refusal_to_it_ends_nothing() {
     let (header, info) = request(4);
-    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), &header, &info, params());
+    let (mut c, _) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
     let _ = c.refuse();
     assert!(c.is_closed());
     assert_eq!(c.refuse(), Effects::default());
@@ -1823,7 +1840,8 @@ fn deaf_to(circuits: &mut Circuits, from: &str, named: CircuitId) {
 
 fn delivered(circuits: &mut Circuits, from: &str, named: CircuitId, seq: u8) -> Vec<u8> {
     let header = hdr(named, seq, 0, Opcode::Information);
-    let Demuxed::On(local, effects) = heard(circuits, from, &header, Bytes::from_static(b"hi"))
+    let Demuxed::On { circuit: local, effects, .. } =
+        heard(circuits, from, &header, Bytes::from_static(b"hi"))
     else {
         panic!("{from} drives {named}");
     };
@@ -1842,6 +1860,37 @@ fn a_circuit_asked_for_hears_only_the_node_that_asked() {
     let _ = circuits.drive(theirs, Circuit::accept);
     deaf_to(&mut circuits, "W1AW", theirs);
     assert_eq!(delivered(&mut circuits, "N7LEM", theirs, 0), b"hi");
+}
+
+#[test]
+fn a_circuit_asked_of_us_speaks_from_the_callsign_dialled() {
+    let mut circuits = Circuits::default();
+    let (header, info) = request(4);
+    let info = Bytes::copy_from_slice(&info.encode());
+    let Demuxed::Asked(theirs, _) = heard_at(&mut circuits, "N7LEM", "NJ7P-2", &header, info)
+    else {
+        panic!("a new circuit");
+    };
+    assert_eq!(circuits.get(theirs).expect("held").local_node(), id("NJ7P-2"));
+    let _ = circuits.drive(theirs, Circuit::accept);
+    let bye = hdr(theirs, 0, 0, Opcode::DisconnectRequest);
+    let Demuxed::On { circuit, local_node, effects } =
+        heard_at(&mut circuits, "N7LEM", "NJ7P-2", &bye, Bytes::new())
+    else {
+        panic!("{theirs} is held");
+    };
+    assert_eq!((circuit, local_node), (theirs, id("NJ7P-2")));
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Peer)]);
+    assert!(circuits.get(theirs).is_none());
+}
+
+#[test]
+fn a_circuit_we_open_speaks_from_our_node() {
+    let mut circuits = Circuits::default();
+    let ours = opened(&mut circuits, "N7LEM-7");
+    assert_eq!(circuits.get(ours).expect("held").local_node(), id("NJ7P"));
+    let (c, _) = connecting(params());
+    assert_eq!(c.local_node(), id("NJ7P"));
 }
 
 #[test]
