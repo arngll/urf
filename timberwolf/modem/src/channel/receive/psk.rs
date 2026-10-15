@@ -3,14 +3,18 @@
 use super::{Event, Frames};
 use crate::framing::Framing;
 use crate::iq::Iq;
-use crate::psk::{Mode, coding, constellation::SoftSymbol, dsss, quadrants::Quadrants};
+use crate::psk::{
+    Mode, coding,
+    constellation::{Bit, SoftSymbol},
+    dsss,
+    quadrants::Quadrants,
+};
+use std::num::NonZeroU32;
 use twl2::ieee802154::Ieee802154Decoder;
 
 pub struct Psk {
     demod: Quadrants,
-    /// Each hypothesis's paths, one for each way of splitting its bits
-    /// into code symbols.
-    paths: Vec<Vec<Path>>,
+    hypotheses: Hypotheses,
 }
 
 impl Psk {
@@ -23,16 +27,17 @@ impl Psk {
         framings: &[Framing],
     ) -> Self {
         let demod = demodulator(mode, symbol_rate, sample_rate, rrc_alpha, coding, framings);
-        let paths = (0..demod.hypotheses()).map(|_| Path::each(&coding, mode, framings)).collect();
-        Self { demod, paths }
+        let hypotheses = Hypotheses::new(&coding, mode, framings, demod.hypotheses());
+        Self { demod, hypotheses }
     }
 
     pub fn process(&mut self, samples: &[Iq]) -> Vec<Event> {
         let mut events = Vec::new();
-        let paths = &mut self.paths;
+        let hypotheses = &mut self.hypotheses;
         self.demod.process(samples, |hypothesis, soft| {
-            Path::process_each(&mut paths[hypothesis], soft, &mut events);
+            hypotheses.hear(hypothesis, soft, &mut events);
         });
+        self.hypotheses.settle(&mut events);
         events
     }
 }
@@ -52,9 +57,105 @@ fn demodulator(
     }
 }
 
+struct Hypotheses {
+    /// Each hypothesis's paths, one for each way of splitting its bits
+    /// into code symbols.
+    paths: Vec<Path>,
+    each: usize,
+    heard: Vec<Frame>,
+    held: Vec<Frame>,
+    framed: Vec<Span>,
+}
+
+struct Frame {
+    span: Span,
+    event: Event,
+}
+
+#[derive(Clone, Copy)]
+struct Span {
+    path: usize,
+    opened: u64,
+    closed: u64,
+    flags: NonZeroU32,
+}
+
+impl Span {
+    fn opened_by_a_lone_flag(&self) -> bool {
+        self.flags.get() == 1
+    }
+
+    fn outranks(&self, other: &Self) -> bool {
+        self.path != other.path && self.flags > other.flags
+    }
+
+    fn opened_within(&self, other: &Self) -> bool {
+        other.opened < self.opened && self.opened < other.closed
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        self.opened < other.closed && other.opened < self.closed
+    }
+}
+
+impl Hypotheses {
+    fn new(coding: &coding::Code, mode: Mode, framings: &[Framing], count: usize) -> Self {
+        let paths: Vec<Path> =
+            (0..count).flat_map(|_| Path::each(coding, mode, framings)).collect();
+        Self {
+            each: paths.len() / count,
+            paths,
+            heard: Vec::new(),
+            held: Vec::new(),
+            framed: Vec::new(),
+        }
+    }
+
+    fn hear(&mut self, hypothesis: usize, soft: &[SoftSymbol], events: &mut Vec<Event>) {
+        let first = hypothesis * self.each;
+        for (index, path) in (first..).zip(&mut self.paths[first..first + self.each]) {
+            path.process(soft, index, events, &mut self.heard);
+        }
+    }
+
+    fn settle(&mut self, events: &mut Vec<Event>) {
+        for heard in self.heard.drain(..) {
+            self.framed.push(heard.span);
+            if heard.span.opened_by_a_lone_flag() {
+                self.held.push(heard);
+            } else {
+                events.push(heard.event);
+            }
+        }
+        let open: Vec<Span> =
+            self.paths.iter().enumerate().filter_map(|(index, path)| path.open(index)).collect();
+        self.decide(&open, events);
+        let since = open
+            .iter()
+            .chain(self.held.iter().map(|held| &held.span))
+            .map(|span| span.opened)
+            .min();
+        self.framed.retain(|span| since.is_some_and(|since| span.closed > since));
+    }
+
+    fn decide(&mut self, open: &[Span], events: &mut Vec<Event>) {
+        for held in std::mem::take(&mut self.held) {
+            let span = held.span;
+            if self.framed.iter().any(|other| other.outranks(&span) && other.overlaps(&span)) {
+                continue;
+            }
+            if open.iter().any(|other| other.outranks(&span) && other.opened_within(&span)) {
+                self.held.push(held);
+            } else {
+                events.push(held.event);
+            }
+        }
+    }
+}
+
 struct Path {
     fec: coding::Decoder,
-    frames: Frames,
+    deframer: Deframer,
     ieee: Option<Ieee>,
 }
 
@@ -67,44 +168,106 @@ impl Path {
             .collect()
     }
 
-    fn process_each(paths: &mut [Self], soft: &[SoftSymbol], events: &mut Vec<Event>) {
-        for path in paths {
-            path.process(soft, events);
-        }
-    }
-
     fn new(fec: coding::Decoder, framings: &[Framing]) -> Self {
         Self {
             fec,
-            frames: Frames::new(framings),
+            deframer: Deframer { frames: Frames::new(framings), clock: 0 },
             ieee: framings.contains(&Framing::Ieee802154).then(Ieee::new),
         }
     }
 
-    fn process(&mut self, soft: &[SoftSymbol], events: &mut Vec<Event>) {
-        self.deframe(soft, events);
+    fn process(
+        &mut self,
+        soft: &[SoftSymbol],
+        index: usize,
+        events: &mut Vec<Event>,
+        heard: &mut Vec<Frame>,
+    ) {
+        self.deframe(soft, index, events, heard);
         if let Some(ieee) = &mut self.ieee {
             ieee.process(soft, events);
         }
     }
 
-    fn deframe(&mut self, soft: &[SoftSymbol], events: &mut Vec<Event>) {
+    fn open(&self, index: usize) -> Option<Span> {
+        matches!(self.fec, coding::Decoder::None).then(|| self.deframer.open(index)).flatten()
+    }
+
+    fn deframe(
+        &mut self,
+        soft: &[SoftSymbol],
+        index: usize,
+        events: &mut Vec<Event>,
+        heard: &mut Vec<Frame>,
+    ) {
         match &mut self.fec {
             coding::Decoder::None => {
-                for bit in soft.iter().flat_map(SoftSymbol::decisions) {
-                    self.frames.push_soft(bit.value, bit.reliability, events);
-                }
+                self.deframer.push_soft(soft, &mut Hearing { index, events, heard });
             }
-            fec => {
-                for decided in fec.decide(soft) {
-                    let from = events.len();
-                    self.frames.push(decided.value, decided.value, events);
-                    if !decided.agreeing {
-                        refuse_decoded(events, from);
-                    }
-                }
+            fec => self.deframer.push_decided(&fec.decide(soft), events),
+        }
+    }
+}
+
+struct Deframer {
+    frames: Frames,
+    clock: u64,
+}
+
+struct Hearing<'a> {
+    index: usize,
+    events: &'a mut Vec<Event>,
+    heard: &'a mut Vec<Frame>,
+}
+
+impl Deframer {
+    fn push_soft(&mut self, soft: &[SoftSymbol], hearing: &mut Hearing) {
+        for bit in soft.iter().flat_map(SoftSymbol::decisions) {
+            self.push(bit, hearing);
+        }
+    }
+
+    fn push_decided(&mut self, decided: &[coding::Decided], events: &mut Vec<Event>) {
+        for decided in decided {
+            let from = events.len();
+            self.frames.push(decided.value, decided.value, events);
+            if !decided.agreeing {
+                refuse_decoded(events, from);
             }
         }
+    }
+
+    fn open(&self, index: usize) -> Option<Span> {
+        self.frames.hdlc_opening().map(|opening| Span {
+            path: index,
+            opened: self.clock - u64::from(opening.age),
+            closed: self.clock,
+            flags: opening.flags,
+        })
+    }
+
+    fn push(&mut self, bit: Bit, hearing: &mut Hearing) {
+        let open = self.open(hearing.index);
+        let from = hearing.events.len();
+        self.frames.push_soft(bit.value, bit.reliability, hearing.events);
+        self.clock += 1;
+        if hearing.events.len() == from {
+            return;
+        }
+        let closed = self.clock;
+        let heard = &mut *hearing.heard;
+        let rest: Vec<Event> = hearing
+            .events
+            .drain(from..)
+            .filter_map(|event| match (event, open) {
+                (event @ Event::Decoded { framing: Framing::Hdlc, .. }, Some(span)) => {
+                    heard.push(Frame { span: Span { closed, ..span }, event });
+                    None
+                }
+                (event, _) => Some(event),
+            })
+            .collect();
+        hearing.events.extend(rest);
     }
 }
 
@@ -199,7 +362,7 @@ mod tests {
     fn heard(symbols: &[SoftSymbol]) -> Vec<Result<Vec<u8>, Framing>> {
         let mut path = Path::new(coding::Code::None.decoder(), &[IL2P_CRC]);
         let mut events = Vec::new();
-        path.process(symbols, &mut events);
+        path.process(symbols, 0, &mut events, &mut Vec::new());
         events
             .into_iter()
             .map(|event| match event {
@@ -250,7 +413,7 @@ mod tests {
     fn heard_k7(symbols: &[SoftSymbol]) -> Vec<Vec<u8>> {
         let mut path = Path::new(coding::Code::ViterbiK7.decoder(), &[Framing::Hdlc]);
         let mut events = Vec::new();
-        path.process(symbols, &mut events);
+        path.process(symbols, 0, &mut events, &mut Vec::new());
         events
             .into_iter()
             .filter_map(|event| match event {

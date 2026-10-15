@@ -3,7 +3,7 @@
 use super::Event;
 use crate::framing::Framing;
 use twl2::fx25::Fx25Decoder;
-use twl2::hdlc::HdlcDecoder;
+use twl2::hdlc::{HdlcDecoder, Opening};
 use twl2::il2p::{Il2pDecoder, Il2pError, Il2pFrame, TrailingCrc};
 
 pub(super) struct Frames {
@@ -25,6 +25,10 @@ impl Frames {
                 .map(Il2pDecoder::new),
             buffer: [0; 4096],
         }
+    }
+
+    pub(super) fn hdlc_opening(&self) -> Option<Opening> {
+        self.hdlc.as_ref().and_then(HdlcDecoder::opening)
     }
 
     pub(super) fn push(&mut self, decoded: bool, raw: bool, events: &mut Vec<Event>) {

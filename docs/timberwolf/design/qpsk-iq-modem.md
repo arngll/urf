@@ -802,12 +802,78 @@ of O-QPSK and QPSK at 1600 and 16000 symbols a second the agreement
 refuses all three wrong K=7 frames and no genuine one; over all 999
 cases the stack then decodes 32213 frames more than main and one wrong
 frame, from an uncoded path (seed 179 of QPSK 16000's uncoded HDLC drift
-case at 6 dB: 0xba 0x03 0x1f, 38 bytes of 0x8b, 0x75, a turned keying's
+case at 6 dB: 0xba 0x03 0x1f, 32 bytes of 0x8b, 0x75, a turned keying's
 repeating fill), where main decodes three such.  Resetting the
 survivor state at a keying's start would only change which turned
-keyings decode to frames, and arbitrating between hypotheses would not
-see a turned keying whose frame no other hypothesis decodes at that
-moment. The daemon suppresses duplicate valid payloads through its
+keyings decode to frames.
+
+An uncoded path has no code to measure its fit with, and a quarter turn
+maps the QPSK constellation onto itself: the four demodulators are one
+loop fed rotated input, so their carrier, timing and decision
+statistics are the same and their decisions are rotations of each other
+(seed 179's are, bit for bit).  Only the bits tell the rotations apart,
+and of the bits only the framing's are known.  In seed 179 the second
+keying's flags reached quadrant 3 turned to the repeating octet 0x8b,
+which holds no flag; a flag the bits between the two keyings made there
+opened a span, the turned flags kept it open, and a flag the turned
+frame made by chance closed it 36 bytes later, its FCS checking.
+Quadrant 0 heard the keying's flags, 31 in a row, and its frame within
+that span (timberwolf-z1r.139).
+
+Of HDLC frames on different paths that overlap, one at most is the
+keying's, and the flags in a row that opened each say which.  A
+keying puts 32 flags before its first frame and two between its
+frames, where a turned keying's fill makes none and turned data makes
+one by chance, at one bit position in 256, and two in a row at one in
+65536.  The HDLC decoder counts the flags in a row that opened the span
+it receives and the bits it has heard since (`hdlc::Opening`), each
+uncoded path counts the bits it has deframed, and the receiver takes a
+frame opened by two flags or more as it is heard.  A frame opened by
+a lone flag it holds while another path receives a span opened by more
+flags after the frame opened and before it closed, as
+the keying's flags open its frame's span inside seed 179's; it refuses
+the frame if another path's frame that overlaps it and was opened by
+more flags passes its FCS, and otherwise takes it.  Holding is what
+refuses seed 179's: that frame closed before the keying's own did.  A
+span opened before the frame is not waited on: at -6 dB a keying's
+garbled flags left its last frame opened by a lone flag, and two such
+frames waited past the end of their recordings on spans of turned bits
+that two chance flags had opened before them and that no flag closed.
+
+The receiver refuses on a frame, not on flags.  A frame's payload
+turned can hold any number of flags (a run of ASCII zeros, 0x30, is a
+run of flags turned half a turn), so refusing a frame across which
+another quadrant hears flags would lose such frames; only the other
+quadrant's frame checking shows its keying.  For the same reason a
+frame opened by two flags or more is not held.  A path still in the
+previous keying's tail when a turned keying follows with no gap is in
+a span opened by five flags across which another quadrant hears that
+keying's flags; so is a path in a keying's second frame whose payload
+another quadrant hears as flags.  Only the other quadrant's frame
+checking tells them apart, and holding for it would hold the second
+frame for as long as that quadrant's span lasts.  The K=7 and LDPC
+paths are left to their codes: their decided bits are not in step
+across paths (an LDPC path decides a block at once), and arbitrated by
+their bit counts they lost 5350 genuine LDPC HDLC frames over seeds
+1-200.  What still passes on an uncoded path is a frame opened by a
+lone flag across a keying whose own frame fails its FCS, and a frame
+opened by the previous keying's flags across a turned keying that
+follows with no gap; each needs its span's FCS to check by chance.
+
+Over seeds 1-200 of the 999 O-QPSK, QPSK and DSSS cases, as sent and
+with each keying's phase turned (`channel --every-phase`), the receiver
+decodes every case's sent frames as main does, 935356 and 933388, and
+refuses the one wrong frame main decodes from an uncoded path:
+every-phase seed 80 of O-QPSK 16000's uncoded HDLC drift case at 18 dB,
+19 bytes holding a turned fill, 0x4d 0x4d 0x4d.  Main's other wrong
+HDLC frames come from K=7 paths (seed 58 of QPSK 16000's K=7 HDLC drift
+case at -6 dB, seed 119 of its phase case at 0 dB, and every-phase seed
+119 of its noise and phase cases at 0 dB) and remain; IL2P's wrong
+header-only frames are unchanged.  Seed 179's frame no longer appears
+on main since the loops changed, so its recorded keyings are a unit
+test.
+
+The daemon suppresses duplicate valid payloads through its
 existing frame emitter. Rejected hypotheses still contribute per-path
 failure observations, like AFSK diversity paths. This requires four PSK
 demodulators per configured PSK receive path, and for O-QPSK eight FEC and

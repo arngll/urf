@@ -4,6 +4,8 @@
 //! encoding used by the JS reference encoder). Detects flag sequences,
 //! removes bit stuffing, validates FCS, and emits complete frames.
 
+use std::num::NonZeroU32;
+
 use bytes::Bytes;
 
 use crate::fcs::{check_hdlc_fcs, reverse_bits};
@@ -47,6 +49,12 @@ impl Stuffer {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opening {
+    pub flags: NonZeroU32,
+    pub age: u32,
+}
+
 /// Internal decoder state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -76,6 +84,8 @@ pub struct HdlcDecoder {
     current_byte: u8,
     /// Number of bits collected in `current_byte` (0..8).
     bit_pos: u8,
+    flags: u32,
+    age: u32,
 }
 
 impl HdlcDecoder {
@@ -88,7 +98,14 @@ impl HdlcDecoder {
             pos: 0,
             current_byte: 0,
             bit_pos: 0,
+            flags: 0,
+            age: 0,
         }
+    }
+
+    pub fn opening(&self) -> Option<Opening> {
+        let flags = NonZeroU32::new(self.flags).filter(|_| self.state == State::Receiving)?;
+        Some(Opening { flags, age: self.age })
     }
 
     /// Feed one bit into the decoder.
@@ -138,12 +155,13 @@ impl HdlcDecoder {
 
     fn step(&mut self, bit: bool, buf: &mut [u8]) -> Result<Step, HdlcError> {
         self.shift_reg = (self.shift_reg << 1) | u8::from(bit);
+        self.age = self.age.saturating_add(1);
 
         match self.state {
             State::Idle => {
                 if self.shift_reg == 0x7E {
                     // Opening flag found — begin receiving.
-                    self.begin_receiving();
+                    self.begin_receiving(1);
                     return Ok(Step::Opened);
                 }
                 Ok(Step::Hunting)
@@ -153,7 +171,7 @@ impl HdlcDecoder {
                 if self.shift_reg == 0x7E {
                     let assembled_len = self.pos;
                     // Prepare for the next frame (this flag is also a potential opener).
-                    self.begin_receiving();
+                    self.begin_receiving(self.flags_in_a_row_after(assembled_len));
                     return Ok(Step::Closed(assembled_len));
                 }
                 self.unstuffed(bit, buf)
@@ -182,9 +200,15 @@ impl HdlcDecoder {
         Ok(Step::Data)
     }
 
+    fn flags_in_a_row_after(&self, assembled_len: usize) -> u32 {
+        if assembled_len == 0 { self.flags.saturating_add(1) } else { 1 }
+    }
+
     /// Transition to receiving state with clean counters.
-    fn begin_receiving(&mut self) {
+    fn begin_receiving(&mut self, flags: u32) {
         self.state = State::Receiving;
+        self.flags = flags;
+        self.age = 0;
         self.ones_count = 0;
         self.pos = 0;
         self.current_byte = 0;
@@ -214,6 +238,7 @@ impl HdlcDecoder {
     /// Reset to idle state.
     fn reset(&mut self) {
         self.state = State::Idle;
+        self.flags = 0;
         self.shift_reg = 0;
         self.ones_count = 0;
         self.pos = 0;
@@ -412,6 +437,8 @@ mod tests {
                     pos,
                     current_byte,
                     bit_pos,
+                    flags: 1,
+                    age: 0,
                 })
             })
     }
