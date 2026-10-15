@@ -415,6 +415,9 @@ impl FrontEnd for Session {
             Some(link) if *link == Link::Calling => *link = Link::Up,
             _ => return vec![Action::Disconnect { stream }],
         }
+        if self.mode == Mode::Command {
+            self.mode = Mode::Converse;
+        }
         let call = self.stream_calls.get(stream as usize).map_or_else(String::new, shown);
         vec![Action::Output(format!("*** CONNECTED to {call}\r\n").into_bytes())]
     }
