@@ -32,6 +32,8 @@ pub mod dial;
 pub mod kdl;
 #[cfg(feature = "listen")]
 pub mod listen;
+#[cfg(feature = "packet-api")]
+pub mod packet;
 #[cfg(feature = "retry")]
 pub mod retry;
 #[cfg(feature = "shutdown")]
