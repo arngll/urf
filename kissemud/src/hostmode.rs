@@ -70,7 +70,6 @@ pub(crate) struct Session {
     my_id: station::Id,
     input: Input,
     channels: Vec<Channel>,
-    answering: usize,
     unproto: Path,
     filter: Option<Filter>,
     monitor_asked: VecDeque<u8>,
@@ -79,11 +78,10 @@ pub(crate) struct Session {
 
 impl Session {
     pub(crate) fn new(my_id: station::Id, streams: Streams) -> Self {
-        let count = usize::from(streams.get());
         Self {
             my_id,
             input: Input::Terminal(Vec::new()),
-            channels: (0..count)
+            channels: (0..streams.get())
                 .map(|_| Channel {
                     link: Link::Down,
                     status: VecDeque::new(),
@@ -91,7 +89,6 @@ impl Session {
                     outstanding: engine::Outstanding::default(),
                 })
                 .collect(),
-            answering: count,
             unproto: Path { dst: station::Id::try_from("CQ").unwrap(), via: Vec::new() },
             filter: None,
             monitor_asked: VecDeque::new(),
@@ -133,13 +130,10 @@ impl Session {
                 self.input = Input::Channel;
                 Vec::new()
             }
-            "I" => match station::Id::try_from(args) {
-                Ok(id) => {
-                    self.my_id = id;
-                    vec![Action::AnswerAs(id)]
-                }
-                Err(_) => Vec::new(),
-            },
+            "I" => {
+                self.my_id = station::Id::try_from(args).unwrap_or(self.my_id);
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }
@@ -193,7 +187,6 @@ impl Session {
             b'C' => self.connect(channel, args),
             b'D' => self.disconnect(channel),
             b'M' => self.monitor(channel, args),
-            b'Y' => self.answering(channel, args),
             b'J' if args.eq_ignore_ascii_case("HOST0") => {
                 self.input = Input::Terminal(Vec::new());
                 reply(channel, Code::Ok, "")
@@ -299,9 +292,7 @@ impl Session {
         match station::Id::try_from(args) {
             Ok(id) => {
                 self.my_id = id;
-                let mut actions = vec![Action::AnswerAs(id)];
-                actions.extend(reply(channel, Code::Ok, ""));
-                actions
+                reply(channel, Code::Ok, "")
             }
             Err(_) => reply(channel, Code::Error, "INVALID CALLSIGN"),
         }
@@ -399,19 +390,6 @@ impl Session {
         vec![Action::Monitor(true)]
     }
 
-    fn answering(&mut self, channel: u8, args: &str) -> Vec<Action> {
-        if args.is_empty() {
-            return reply(channel, Code::Message, &self.answering.to_string());
-        }
-        match args.parse::<usize>() {
-            Ok(count) if count <= self.channels.len() => {
-                self.answering = count;
-                reply(channel, Code::Ok, "")
-            }
-            _ => reply(channel, Code::Error, "INVALID VALUE"),
-        }
-    }
-
     fn tell(&mut self, stream: u8, status: impl FnOnce(u8, station::Id) -> String) {
         let channel = stream + 1;
         if let Some(c) = self.channel(channel)
@@ -489,14 +467,6 @@ impl FrontEnd for Session {
             });
         }
         actions
-    }
-
-    fn on_incoming(&mut self, remote: station::Id) -> Option<(u8, Vec<Action>)> {
-        let n = self.channels[..self.answering].iter().position(|c| c.link == Link::Down)?;
-        let c = &mut self.channels[n];
-        c.link = Link::Up(remote);
-        c.status.push_back(format!("({}) CONNECTED to {remote}", n + 1));
-        Some((n as u8, Vec::new()))
     }
 
     fn on_connected(&mut self, stream: u8) -> Vec<Action> {

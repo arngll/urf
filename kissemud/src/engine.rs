@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: ISC
 
 //! The engine, spoken to directly over its session interface: a TNC
-//! places a call with `Connect`, and answers one with `Listen` and
-//! `Accept`.  Nothing else of the interface is needed.
+//! places a call with `Connect`.  Nothing else of the interface is
+//! needed.
 
 use std::fmt;
 use std::num::NonZeroU16;
 
 use packet_api::packet_client::PacketClient;
 use packet_api::{
-    Ax25Endpoint, Endpoint, FromEngine, Inbound, Outbound, Station, endpoint, from_engine, inbound,
-    outbound,
+    Ax25Endpoint, Endpoint, FromEngine, Outbound, Station, endpoint, from_engine, outbound,
 };
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -100,40 +99,17 @@ pub(crate) enum Event {
 }
 
 /// A circuit's sending half: what the TNC types goes up it, and a
-/// disconnect ends it.  A placed call and a taken one send different
-/// messages for the same things.
-pub(crate) enum Uplink {
-    Placed(mpsc::Sender<Outbound>),
-    Taken(mpsc::Sender<Inbound>),
-}
+/// disconnect ends it.
+pub(crate) struct Uplink(mpsc::Sender<Outbound>);
 
 impl Uplink {
     pub(crate) async fn send(&self, data: Vec<u8>) {
-        let _ = match self {
-            Self::Placed(up) => {
-                up.send(Outbound { message: Some(outbound::Message::Data(data)) }).await.is_ok()
-            }
-            Self::Taken(up) => {
-                up.send(Inbound { message: Some(inbound::Message::Data(data)) }).await.is_ok()
-            }
-        };
+        let _ = self.0.send(Outbound { message: Some(outbound::Message::Data(data)) }).await;
     }
 
     pub(crate) async fn disconnect(&self) {
-        let _ = match self {
-            Self::Placed(up) => up
-                .send(Outbound {
-                    message: Some(outbound::Message::Disconnect(packet_api::Disconnect {})),
-                })
-                .await
-                .is_ok(),
-            Self::Taken(up) => up
-                .send(Inbound {
-                    message: Some(inbound::Message::Disconnect(packet_api::Disconnect {})),
-                })
-                .await
-                .is_ok(),
-        };
+        let disconnect = outbound::Message::Disconnect(packet_api::Disconnect {});
+        let _ = self.0.send(Outbound { message: Some(disconnect) }).await;
     }
 }
 
@@ -160,41 +136,7 @@ pub(crate) async fn call(
         .await
         .map_err(|_| Error::Unanswered)?;
     let stream = client.dial(ReceiverStream::new(from_us)).await?.into_inner();
-    established(stream, Uplink::Placed(to_engine)).await
-}
-
-/// Listen for calls to `id` over AX.25 on `port`.
-pub(crate) async fn listen(
-    client: &mut PacketClient<Channel>,
-    port: &str,
-    id: &station::Id,
-) -> Result<u64, Error> {
-    let reply = client
-        .listen(packet_api::ListenRequest {
-            listen: Some(packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-                station: Some(wire(id)),
-                ports: vec![port.to_owned()],
-            })),
-            backlog: None,
-        })
-        .await?;
-    Ok(reply.into_inner().listener)
-}
-
-pub(crate) async fn close_listener(client: &mut PacketClient<Channel>, listener: u64) {
-    let _ = client.hangup(packet_api::CloseRequest { listener }).await;
-}
-
-/// Take the next call waiting at `listener`, which waits for one.
-pub(crate) async fn accept(
-    client: &mut PacketClient<Channel>,
-    listener: u64,
-    paclen: Option<Paclen>,
-) -> Result<Circuit, Error> {
-    let (to_engine, from_us) = mpsc::channel(QUEUE);
-    to_engine.send(take(listener, paclen)).await.map_err(|_| Error::Unanswered)?;
-    let stream = client.accept(ReceiverStream::new(from_us)).await?.into_inner();
-    established(stream, Uplink::Taken(to_engine)).await
+    established(stream, Uplink(to_engine)).await
 }
 
 pub(crate) async fn send_ui(
@@ -330,16 +272,6 @@ fn ax25_endpoint(port: &str, from: &station::Id, path: &Path, paclen: Option<Pac
     }
 }
 
-fn take(listener: u64, paclen: Option<Paclen>) -> Inbound {
-    Inbound {
-        message: Some(inbound::Message::Take(packet_api::Take {
-            listener,
-            paclen: paclen.map(u32::from),
-            report_outstanding: true,
-        })),
-    }
-}
-
 impl From<urf::types::station::WireError> for Error {
     fn from(e: urf::types::station::WireError) -> Self {
         Self::Failed(e.to_string())
@@ -349,15 +281,6 @@ impl From<urf::types::station::WireError> for Error {
 impl From<tonic::Status> for Error {
     fn from(status: tonic::Status) -> Self {
         Self::Refused(status.message().to_owned())
-    }
-}
-
-impl fmt::Debug for Uplink {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Placed(_) => "a placed call",
-            Self::Taken(_) => "a taken call",
-        })
     }
 }
 
@@ -381,26 +304,6 @@ mod tests {
                     paclen: Some(128),
                     report_outstanding: true,
                 })),
-            }
-        );
-        assert_eq!(
-            take(7, Some(paclen)),
-            Inbound {
-                message: Some(inbound::Message::Take(packet_api::Take {
-                    listener: 7,
-                    paclen: Some(128),
-                    report_outstanding: true,
-                }))
-            }
-        );
-        assert_eq!(
-            take(7, None),
-            Inbound {
-                message: Some(inbound::Message::Take(packet_api::Take {
-                    listener: 7,
-                    paclen: None,
-                    report_outstanding: true,
-                }))
             }
         );
     }

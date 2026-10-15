@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 //! kissemud — a TNC where there is none: TNC2 command mode on a PTY,
-//! its calls placed and answered through packetd's session interface.
+//! its calls placed through packetd's session interface.
 
 mod config;
 mod engine;

@@ -13,13 +13,11 @@ use std::time::Duration;
 use packet_api::packet_client::PacketClient;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 use tonic::transport::Channel;
 use tracing::{debug, error, info, trace, warn};
-use urf::retry::Backoff;
-use urf::types::station;
 
 use crate::config::{Mode, Port};
 use crate::engine::Paclen;
@@ -31,8 +29,6 @@ use crate::{hostmode, tnc2};
 
 const NO_PROGRAM_POLL: Duration = Duration::from_millis(200);
 const QUEUE: usize = 64;
-const FIRST_RETRY: Duration = Duration::from_millis(100);
-const LONGEST_RETRY: Duration = Duration::from_secs(30);
 
 /// Start the TNC emulator for a given configuration.
 ///
@@ -76,98 +72,6 @@ enum Error {
     Engine(#[from] tonic::transport::Error),
 }
 
-/// The task answering calls at the TNC's callsign.
-struct Answering {
-    stop: oneshot::Sender<()>,
-    taking: tokio::task::JoinHandle<()>,
-}
-
-impl Answering {
-    /// Stop answering, and close the listener the task holds.
-    async fn stop(self) {
-        let _ = self.stop.send(());
-        let _ = self.taking.await;
-    }
-}
-
-/// Listen at `id` and take every call that arrives, handing each to
-/// the emulator's loop.
-fn answer_as(
-    client: PacketClient<Channel>,
-    engine: &str,
-    port: &str,
-    id: station::Id,
-    arrivals: mpsc::Sender<Circuit>,
-    paclen: watch::Receiver<Option<Paclen>>,
-) -> Answering {
-    let (stop, stopped) = oneshot::channel();
-    let taker =
-        Taker { client, engine: engine.to_owned(), port: port.to_owned(), id, arrivals, paclen };
-    Answering { stop, taking: tokio::spawn(taker.run(stopped)) }
-}
-
-struct Taker {
-    client: PacketClient<Channel>,
-    engine: String,
-    port: String,
-    id: station::Id,
-    arrivals: mpsc::Sender<Circuit>,
-    paclen: watch::Receiver<Option<Paclen>>,
-}
-
-enum Over {
-    Stopped,
-    Failed,
-}
-
-impl Taker {
-    async fn run(mut self, mut stopped: oneshot::Receiver<()>) {
-        let mut wait = Backoff::doubling(FIRST_RETRY, LONGEST_RETRY);
-        while let Over::Failed = self.answer(&mut wait, &mut stopped).await {
-            tokio::select! {
-                () = tokio::time::sleep(wait.wait()) => {}
-                _ = &mut stopped => return,
-            }
-        }
-    }
-
-    async fn answer(&mut self, wait: &mut Backoff, stopped: &mut oneshot::Receiver<()>) -> Over {
-        let listener = match engine::listen(&mut self.client, &self.port, &self.id).await {
-            Ok(listener) => listener,
-            Err(e) => {
-                warn!("TNC emulator cannot answer calls to {}: {e}", self.id);
-                return Over::Failed;
-            }
-        };
-        info!("TNC emulator answers calls to {} through {}", self.id, self.engine);
-        let over = tokio::select! {
-            over = self.take(listener, wait) => over,
-            _ = stopped => Over::Stopped,
-        };
-        engine::close_listener(&mut self.client, listener).await;
-        over
-    }
-
-    async fn take(&self, listener: u64, wait: &mut Backoff) -> Over {
-        let mut taker = self.client.clone();
-        loop {
-            let paclen = *self.paclen.borrow();
-            match engine::accept(&mut taker, listener, paclen).await {
-                Ok(circuit) => {
-                    wait.reset();
-                    if self.arrivals.send(circuit).await.is_err() {
-                        return Over::Stopped;
-                    }
-                }
-                Err(e) => {
-                    debug!("TNC emulator: no more calls at listener {listener}: {e}");
-                    return Over::Failed;
-                }
-            }
-        }
-    }
-}
-
 /// Main async event loop for a TNC emulator instance.
 async fn tnc_emu_loop(
     master: nix::pty::PtyMaster,
@@ -176,7 +80,6 @@ async fn tnc_emu_loop(
 ) -> Result<(), Error> {
     let pty = AsyncFd::with_interest(master, Interest::READABLE | Interest::WRITABLE)?;
     let client = engine::dial(&engine).await?;
-    let (arriving, mut arrivals) = mpsc::channel(4);
     let (hearing, mut heard) = mpsc::channel(QUEUE);
     let (placing, mut placed) = mpsc::channel(4);
     let mut emulator = Emulator {
@@ -185,23 +88,18 @@ async fn tnc_emu_loop(
             Mode::Tnc2 => Box::new(tnc2::Session::new(config.id, config.streams)),
             Mode::Wa8ded => Box::new(hostmode::Session::new(config.id, config.streams)),
         },
-        engine,
         port: config.port.clone(),
         client,
-        arriving,
-        answering: None,
-        paclen: watch::channel(None).0,
+        paclen: None,
         hearing,
         monitoring: None,
         placing,
-        my_id: config.id,
         uplinks: HashMap::new(),
         events: StreamMap::new(),
     };
 
     let greeting = emulator.session.greeting();
     emulator.dispatch(greeting).await?;
-    emulator.answer_as(&config.id).await;
 
     let mut read_buf = [0u8; 512];
 
@@ -230,21 +128,6 @@ async fn tnc_emu_loop(
                         break;
                     }
                     Err(_would_block) => {}
-                }
-            }
-
-            Some(circuit) = arrivals.recv() => {
-                let remote = circuit.remote;
-                match emulator.session.on_incoming(remote) {
-                    Some((stream, actions)) => {
-                        info!("TNC emu: {remote} connected on stream {stream}");
-                        emulator.take(stream, circuit);
-                        emulator.dispatch(actions).await?;
-                    }
-                    None => {
-                        info!("TNC emu: {remote} refused, every stream is up");
-                        circuit.up.disconnect().await;
-                    }
                 }
             }
 
@@ -305,36 +188,17 @@ async fn tnc_emu_loop(
 struct Emulator {
     pty: AsyncFd<nix::pty::PtyMaster>,
     session: Box<dyn FrontEnd>,
-    engine: String,
     port: String,
     client: PacketClient<Channel>,
-    arriving: mpsc::Sender<Circuit>,
-    answering: Option<Answering>,
-    paclen: watch::Sender<Option<Paclen>>,
+    paclen: Option<Paclen>,
     hearing: mpsc::Sender<packet_api::MonitoredFrame>,
     placing: mpsc::Sender<(u8, Result<Circuit, engine::Error>)>,
     monitoring: Option<tokio::task::JoinHandle<()>>,
-    my_id: station::Id,
     uplinks: HashMap<u8, Uplink>,
     events: StreamMap<u8, ReceiverStream<Event>>,
 }
 
 impl Emulator {
-    async fn answer_as(&mut self, id: &station::Id) {
-        if let Some(answering) = self.answering.take() {
-            answering.stop().await;
-        }
-        self.my_id = *id;
-        self.answering = Some(answer_as(
-            self.client.clone(),
-            &self.engine,
-            &self.port,
-            *id,
-            self.arriving.clone(),
-            self.paclen.subscribe(),
-        ));
-    }
-
     async fn monitor(&mut self) -> Result<(), Error> {
         if self.monitoring.as_ref().is_some_and(|monitoring| !monitoring.is_finished()) {
             let actions = self.session.on_monitoring();
@@ -385,7 +249,7 @@ impl Emulator {
                     let mut client = self.client.clone();
                     let port = self.port.clone();
                     let placing = self.placing.clone();
-                    let paclen = *self.paclen.borrow();
+                    let paclen = self.paclen;
                     tokio::spawn(async move {
                         let call = engine::call(&mut client, &port, &user, &path, paclen).await;
                         let _ = placing.send((stream, call)).await;
@@ -402,10 +266,7 @@ impl Emulator {
                         up.send(data).await;
                     }
                 }
-                Action::AnswerAs(id) => self.answer_as(&id).await,
-                Action::Paclen(paclen) => {
-                    self.paclen.send_replace(Some(paclen));
-                }
+                Action::Paclen(paclen) => self.paclen = Some(paclen),
                 Action::Monitor(true) => self.monitor().await?,
                 Action::Monitor(false) => {
                     if let Some(monitoring) = self.monitoring.take() {

@@ -216,7 +216,7 @@ impl Session {
         match station::Id::try_from(args) {
             Ok(id) => {
                 self.my_id = id;
-                vec![Action::AnswerAs(id), prompt]
+                vec![prompt]
             }
             Err(e) => {
                 let said = format!("?Bad callsign: {e}\r\n");
@@ -399,14 +399,6 @@ impl FrontEnd for Session {
         }
 
         actions
-    }
-
-    fn on_incoming(&mut self, remote: station::Id) -> Option<(u8, Vec<Action>)> {
-        let stream = self.links.iter().position(|&link| link == Link::Down)?;
-        self.stream_calls[stream] = Some(remote);
-        self.links[stream] = Link::Up;
-        let said = format!("*** CONNECTED to {remote}\r\n");
-        Some((stream as u8, vec![Action::Output(said.into_bytes())]))
     }
 
     /// Notify the session that a connection was established.

@@ -34,8 +34,8 @@ pub(crate) struct Port {
     pub(crate) enabled: bool,
     pub(crate) pty_path: PathBuf,
     pub(crate) streams: Streams,
-    /// The station the TNC identifies as and answers calls to;
-    /// `MYCALL` at the TNC changes it.
+    /// The station the TNC identifies as; `MYCALL` at the TNC
+    /// changes it.
     pub(crate) id: station::Id,
     pub(crate) port: String,
     pub(crate) mode: Mode,

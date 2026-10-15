@@ -91,7 +91,7 @@ Two programs serve it:
 | RHP (`ubbnode/src/rhp/handler.rs`) | Dial, through `Connector` | Opens AX.25 calls for WhatsPac.  `connect().await` runs inside the WebSocket loop (`handler.rs:155`), so one slow call stalls every other handle on that socket. |
 | ttylinkd (`ttylinkd/src/main.rs:78-82`) | Listen, Accept, Hangup, and the attachment's Monitor, RecvMsg and Status | Inbound AX.25 talk sessions. |
 | aprsd (`aprsd/src/main.rs:34-53`, `task.rs`) | Ports once, RecvMsg (AX.25 UI on its ports, PID 0xF0), SendMsg | Receives every UI frame on a port whatever its destination (APRS destinations are APxxxx).  Transmits UI with PID 0xF0. |
-| kissemud (`kissemud/src/engine.rs`, `server.rs`) | Dial, Listen, Accept, Hangup, SendMsg, Monitor (frames, one port) | `AnswerAs` changes callsign with a Hangup then a Listen (`server.rs:265-287`).  BUSY and REFUSED become the TNC's `*** BUSY`. |
+| kissemud (`kissemud/src/engine.rs`, `server.rs`) | Dial, SendMsg, Monitor (frames, one port) | It registers no listener: no remote station may connect to it (usrv-6so.240).  BUSY and REFUSED become the TNC's `*** BUSY`. |
 | `packetd/src/bin/call.rs` | Dial, SendMsg, RecvMsg | Interactive test client.  Half-closes its request stream to hang up. |
 | packetd and sessiond tests | All | `packetd/tests/support/mod.rs:24-215`. |
 
@@ -145,9 +145,6 @@ frames.  No client sets `paclen` or `report_outstanding` on a Take.
     (`urf/src/engine/mod.rs:702-704`), and when Monitor or RecvMsg
     ends (`mod.rs:733-747`).  Every listener is torn down and
     re-registered, and callers are refused in the meantime.
-  - kissemud's accept task exits on its first error and leaves the
-    listener registered (`kissemud/src/server.rs:95-108`).  Callers
-    then fill its backlog and wait for nobody.
   - aprsd never resubscribes after RecvMsg ends
     (`aprsd/src/task.rs:287-294`), so APRS is deaf after a packetd
     restart.

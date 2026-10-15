@@ -26,7 +26,6 @@ pub(crate) enum Action {
         stream: u8,
         data: Vec<u8>,
     },
-    AnswerAs(station::Id),
     Paclen(Paclen),
     Monitor(bool),
     Unproto {
@@ -39,7 +38,6 @@ pub(crate) enum Action {
 pub(crate) trait FrontEnd: Send + Sync {
     fn greeting(&self) -> Vec<Action>;
     fn process_input(&mut self, data: &[u8]) -> Vec<Action>;
-    fn on_incoming(&mut self, remote: station::Id) -> Option<(u8, Vec<Action>)>;
     fn on_connected(&mut self, stream: u8) -> Vec<Action>;
     fn on_connect_failed(&mut self, stream: u8, failure: &engine::Error) -> Vec<Action>;
     fn on_data_received(&mut self, stream: u8, data: &[u8]) -> Vec<Action>;
