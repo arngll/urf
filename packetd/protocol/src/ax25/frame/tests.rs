@@ -1459,7 +1459,36 @@ fn addressed_gives_a_ui_frame_whole_under_either_modulus() {
         Pid::NoLayer3,
         b"hello",
     );
-    assert_eq!(Addressed::parse(&ui.encode()).unwrap().ui(), Some(ui));
+    assert_eq!(Addressed::parse(&ui.encode()).unwrap().ui().map(Frame::from), Some(ui));
+}
+
+#[test]
+fn addressed_gives_a_ui_frames_path_pid_and_info() {
+    let ui = Frame::ui(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        &[station::Id::try_from("WIDE2-2").unwrap()],
+        Pid::NetRom,
+        b"hello",
+    );
+    let heard = Addressed::parse(&ui.encode()).unwrap().ui().unwrap();
+    assert_eq!(heard.path(), ui.path());
+    assert_eq!(heard.pid(), Pid::NetRom);
+    assert_eq!(heard.info(), &Bytes::from_static(b"hello"));
+}
+
+#[test]
+fn addressed_gives_a_ui_frames_info_from_its_own_bytes() {
+    let ui = Frame::ui(
+        station::Id::try_from("NJ7P").unwrap(),
+        station::Id::try_from("N7LEM").unwrap(),
+        &[],
+        Pid::NoLayer3,
+        b"hello",
+    );
+    let addressed = Addressed::parse(&ui.encode()).unwrap();
+    let heard = addressed.ui().unwrap();
+    assert_eq!(heard.info().as_ptr(), addressed.rest[2..].as_ptr());
 }
 
 #[test]
@@ -1480,7 +1509,10 @@ fn addressed_gives_a_polled_ui_frame_with_its_poll_bit_and_pid() {
             info: Bytes::from_static(b"hello"),
         }
     );
-    assert_eq!(Addressed::parse(&polled.encode()).unwrap().ui(), Some(polled.clone()));
+    assert_eq!(
+        Addressed::parse(&polled.encode()).unwrap().ui().map(Frame::from),
+        Some(polled.clone())
+    );
     assert_eq!(Frame::parse(&polled.encode()), Ok(polled));
 }
 
@@ -1761,7 +1793,7 @@ mod properties {
                 ControlField::U { kind: UnnumberedKind::Ui, .. }
             );
             let addressed = Addressed::parse(&frame.encode()).unwrap();
-            prop_assert_eq!(addressed.ui(), is_ui.then_some(frame));
+            prop_assert_eq!(addressed.ui().map(Frame::from), is_ui.then_some(frame));
         }
 
         #[test]
