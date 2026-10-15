@@ -183,7 +183,7 @@ mod tests {
         let sessions = urf::sessions::Sessions::new();
         let record = urf::sessions::SessionRecord {
             remote: Some(urf::transport::Address::Station(station::Id::parse("KZ2X-7").unwrap())),
-            port: Some("vhf1".into()),
+            port: Some(urf::types::port::Name::parse("vhf1").unwrap()),
             ..urf::sessions::SessionRecord::new(
                 station::Id::parse("KZ2X").unwrap(),
                 station::Id::parse("N7LEM").unwrap(),

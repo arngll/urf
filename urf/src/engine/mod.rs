@@ -459,9 +459,10 @@ impl Attached {
             Sender::new(tx, closed.clone()),
             Box::new(circuit::Stream::new(stream, closed)),
         );
-        let port = address::settled_on(&established);
-        let protocol = match address::spoken(&established) {
-            Ok(protocol) => protocol,
+        let named = address::settled_on(&established)
+            .and_then(|port| address::spoken(&established).map(|protocol| (port, protocol)));
+        let (port, protocol) = match named {
+            Ok(named) => named,
             Err(e) => {
                 circuit.disconnect();
                 return Err(EngineError::Failed(e.to_string()));

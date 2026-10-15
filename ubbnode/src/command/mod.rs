@@ -151,7 +151,7 @@ pub(crate) struct AprsStation {
     /// Number of packets received.
     pub packet_count: u32,
     /// Port the station was last heard on.
-    pub last_port: port::Name,
+    pub last_port: Option<port::Name>,
 }
 
 /// System and per-port statistics (for the `STATS` command).

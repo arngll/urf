@@ -231,7 +231,7 @@ mod tests {
         let mut io = MockIo::new();
         let user = io.feed();
         let heard = |port: &str| MonitorFrame {
-            port: port.into(),
+            port: urf::types::port::Name::parse(port).unwrap(),
             direction: Direction::Rx,
             raw: bytes::Bytes::from(ui_frame("W1AW", "CQ", b"hello")),
             timestamp: jiff::Timestamp::from_second(45296).unwrap(),

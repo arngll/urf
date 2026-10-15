@@ -282,7 +282,10 @@ impl ResponseFormat for command::AprsData {
             let _ = writeln!(
                 out,
                 "  {:<10} Pos={} Pkts={} Port={}{range}",
-                st.id, pos_str, st.packet_count, st.last_port,
+                st.id,
+                pos_str,
+                st.packet_count,
+                st.last_port.as_deref().unwrap_or_default(),
             );
         }
         out
@@ -463,14 +466,14 @@ mod tests {
                     pos: Some((41.71, -72.73)),
                     range: Some(crate::aprs::geo::Range { km: 12.34, bearing: 245.6 }),
                     packet_count: 42,
-                    last_port: "vhf0".into(),
+                    last_port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
                 },
                 command::AprsStation {
                     id: id("N0POS"),
                     pos: None,
                     range: None,
                     packet_count: 1,
-                    last_port: "vhf0".into(),
+                    last_port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
                 },
             ],
         };
@@ -618,7 +621,7 @@ mod tests {
     fn mheard_entry(call: &str, port: &str) -> command::MheardEntry {
         command::MheardEntry {
             id: id(call),
-            port: Some(port.into()),
+            port: Some(urf::types::port::Name::parse(port).unwrap()),
             last_heard: "2026-03-04T14:30:00Z".parse::<jiff::Timestamp>().unwrap(),
             count: 42,
             mode: crate::types::mheard::Mode::Packet,

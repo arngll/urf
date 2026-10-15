@@ -253,7 +253,7 @@ mod tests {
             num,
             Port {
                 num,
-                name: "2m".into(),
+                name: urf::types::port::Name::parse("2m").unwrap(),
                 station: None,
                 modem: "tw".to_owned(),
                 channel: "2m".to_owned(),
@@ -313,7 +313,7 @@ mod tests {
         let (sent, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let config = MailBeaconConfig {
             every: std::time::Duration::from_secs(600),
-            ports: vec!["2m".into()],
+            ports: vec![urf::types::port::Name::parse("2m").unwrap()],
             headers: true,
             mail_for: true,
         };
@@ -329,11 +329,17 @@ mod tests {
         let fbb = station::Id::parse("FBB").unwrap();
         let mail = station::Id::parse("MAIL").unwrap();
         let header = "1      N      4 WX            N7LEM  040324 Storm\r1      !!\r";
-        assert_eq!(heard.recv().await.unwrap(), ("2m".into(), fbb, header.as_bytes().to_vec()));
-        assert_eq!(heard.recv().await.unwrap(), ("2m".into(), mail, b"Mail for: K1ABC\r".to_vec()));
         assert_eq!(
             heard.recv().await.unwrap(),
-            ("2m".into(), mail, b"Mail for: K1ABC\r".to_vec()),
+            (urf::types::port::Name::parse("2m").unwrap(), fbb, header.as_bytes().to_vec())
+        );
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            (urf::types::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec())
+        );
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            (urf::types::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec()),
             "the next beacon repeats who has mail and says nothing of the bulletin already announced"
         );
         cancel.cancel();
@@ -366,7 +372,10 @@ mod tests {
         );
 
         let mail = station::Id::parse("MAIL").unwrap();
-        assert_eq!(heard.recv().await.unwrap(), ("2m".into(), mail, b"Mail for: K1ABC\r".to_vec()));
+        assert_eq!(
+            heard.recv().await.unwrap(),
+            (urf::types::port::Name::parse("2m").unwrap(), mail, b"Mail for: K1ABC\r".to_vec())
+        );
         cancel.cancel();
     }
 }

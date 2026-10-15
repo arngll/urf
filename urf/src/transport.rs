@@ -412,8 +412,16 @@ mod tests {
         let c = Unattached;
         let dst = station::Id::parse("BEACON").unwrap();
         let src = station::Id::parse("N0CALL").unwrap();
-        let err =
-            c.send_ui(&"vhf0".into(), src, dst, &[], Bytes::from_static(b"hi")).await.unwrap_err();
+        let err = c
+            .send_ui(
+                &crate::types::port::Name::parse("vhf0").unwrap(),
+                src,
+                dst,
+                &[],
+                Bytes::from_static(b"hi"),
+            )
+            .await
+            .unwrap_err();
         assert_eq!(err, EngineError::NoBackend);
     }
 
@@ -430,7 +438,7 @@ mod tests {
     fn a_call_reads_back_as_the_operator_dialled_it() {
         assert_eq!(
             Endpoint::Ax25 {
-                port: Some("udp0".into()),
+                port: Some(crate::types::port::Name::parse("udp0").unwrap()),
                 dst: id("VK2DOT"),
                 via: Vec::new(),
                 src: id("N7LEM")
@@ -440,7 +448,7 @@ mod tests {
         );
         assert_eq!(
             Endpoint::Ax25 {
-                port: Some("udp0".into()),
+                port: Some(crate::types::port::Name::parse("udp0").unwrap()),
                 dst: id("VK2DOT"),
                 via: vec![id("N1CALL"), id("N2CALL")],
                 src: id("N7LEM"),

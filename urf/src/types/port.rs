@@ -12,25 +12,60 @@ use std::fmt;
 use std::num::NonZeroU16;
 use std::str::FromStr;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Name(String);
 
+const NAME_CHARS: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NameError {
+    #[error("a port name is empty")]
+    Empty,
+    #[error("a port name is longer than {NAME_CHARS} characters: {0}")]
+    TooLong(String),
+    #[error("a port name has a character outside A-Z, a-z, 0-9, - and _: {0:?}")]
+    BadChar(char),
+}
+
 impl Name {
+    pub fn parse(text: &str) -> Result<Self, NameError> {
+        if let Some(bad) =
+            text.chars().find(|c| !(c.is_ascii_alphanumeric() || *c == '-' || *c == '_'))
+        {
+            return Err(NameError::BadChar(bad));
+        }
+        match text.len() {
+            0 => Err(NameError::Empty),
+            1..=NAME_CHARS => Ok(Self(text.to_owned())),
+            _ => Err(NameError::TooLong(text.to_owned())),
+        }
+    }
+
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl From<String> for Name {
-    fn from(name: String) -> Self {
-        Self(name)
+impl TryFrom<&str> for Name {
+    type Error = NameError;
+
+    fn try_from(text: &str) -> Result<Self, NameError> {
+        Self::parse(text)
     }
 }
 
-impl From<&str> for Name {
-    fn from(name: &str) -> Self {
-        Self(name.to_owned())
+impl TryFrom<String> for Name {
+    type Error = NameError;
+
+    fn try_from(text: String) -> Result<Self, NameError> {
+        Self::parse(&text)
+    }
+}
+
+impl From<Name> for String {
+    fn from(name: Name) -> Self {
+        name.0
     }
 }
 
@@ -247,7 +282,7 @@ mod tests {
 
     #[test]
     fn port_names_join_as_their_text() {
-        assert_eq!([Name::from("vhf"), Name::from("hf")].join(", "), "vhf, hf");
+        assert_eq!([Name::parse("vhf").unwrap(), Name::parse("hf").unwrap()].join(", "), "vhf, hf");
     }
 
     #[test]
@@ -434,7 +469,10 @@ mod name_tests {
     fn a_port_name_is_read_from_text_and_from_configuration() {
         assert_eq!(Name::try_from("vhf"), Name::parse("vhf"));
         assert_eq!(Name::try_from("vhf".to_owned()), Name::parse("vhf"));
-        assert_eq!(serde_json::from_value::<Name>(serde_json::json!("vhf")).ok(), Name::parse("vhf").ok());
+        assert_eq!(
+            serde_json::from_value::<Name>(serde_json::json!("vhf")).ok(),
+            Name::parse("vhf").ok()
+        );
         assert!(serde_json::from_value::<Name>(serde_json::json!("v hf")).is_err());
     }
 

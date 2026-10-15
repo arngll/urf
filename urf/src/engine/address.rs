@@ -62,6 +62,8 @@ pub enum Error {
     Obsolescence(u32),
     #[error("hop count {0} is out of range (0-255)")]
     Hops(u32),
+    #[error("\"{name}\" is not a port name: {source}")]
+    NotAPort { name: String, source: port::NameError },
     #[error("\"{address}\" is not an X.121 address: {source}")]
     NotAnX121 { address: String, source: rose::Error },
     #[error("\"{address}\" is not a HAM-64 address: {source}")]
@@ -119,7 +121,7 @@ impl TryFrom<&ListenerStatus> for transport::ListenerStatus {
         Ok(Self {
             protocol: protocol(listener.protocol)?,
             address: listener.address.as_ref().map(TryInto::try_into).transpose()?,
-            ports: listener.ports.iter().cloned().map(Into::into).collect(),
+            ports: listener.ports.iter().map(|name| port_named(name)).collect::<Result<_, _>>()?,
             backlog: listener.backlog,
             pending: listener.pending,
         })
@@ -136,7 +138,7 @@ impl TryFrom<&CircuitStatus> for transport::CircuitStatus {
             remote: required(circuit.remote.as_ref(), "remote")?,
             local: required(circuit.local.as_ref(), "local")?,
             user: circuit.user.as_ref().map(station::Id::try_from).transpose()?,
-            port: circuit.port.clone().map(Into::into),
+            port: circuit.port.as_deref().map(port_named).transpose()?,
             opened: at_unix_ms(circuit.opened_unix_ms)?,
             inbound: circuit.inbound,
         })
@@ -165,7 +167,7 @@ impl TryFrom<&packet_api::Message> for Datagram {
     type Error = Error;
 
     fn try_from(received: &packet_api::Message) -> Result<Self, Error> {
-        let port = received.port.clone().into();
+        let port = port_named(&received.port)?;
         let at = at_unix_ms(received.at_unix_ms)?;
         let payload = bytes::Bytes::from(received.payload.clone());
         match received.addressing.as_ref() {
@@ -304,7 +306,7 @@ impl TryFrom<&MonitoredFrame> for MonitorFrame {
 
     fn try_from(frame: &MonitoredFrame) -> Result<Self, Error> {
         Ok(Self {
-            port: frame.port.clone().into(),
+            port: port_named(&frame.port)?,
             direction: if frame.transmitted { Direction::Tx } else { Direction::Rx },
             raw: bytes::Bytes::from(frame.frame.clone()),
             timestamp: at_unix_ms(frame.at_unix_ms)?,
@@ -365,7 +367,7 @@ impl TryFrom<&Destination> for routing::Destination {
             neighbor: required(dest.neighbor.as_ref(), "neighbor")?,
             quality: quality(dest.quality)?,
             word,
-            port: dest.port.clone().into(),
+            port: port_named(&dest.port)?,
         })
     }
 }
@@ -376,7 +378,7 @@ impl TryFrom<&Neighbor> for routing::Neighbor {
     fn try_from(neighbor: &Neighbor) -> Result<Self, Error> {
         Ok(Self {
             station: required(neighbor.station.as_ref(), "neighbor")?,
-            port: neighbor.port.clone().into(),
+            port: port_named(&neighbor.port)?,
             quality: quality(neighbor.quality)?,
             locked: neighbor.locked,
         })
@@ -451,8 +453,12 @@ pub(super) fn spoken(established: &Established) -> Result<transport::Protocol, E
     transport::Protocol::try_from(protocol)
 }
 
-pub(super) fn settled_on(established: &Established) -> Option<port::Name> {
-    established.port.clone().map(Into::into)
+pub(super) fn settled_on(established: &Established) -> Result<Option<port::Name>, Error> {
+    established.port.as_deref().map(port_named).transpose()
+}
+
+fn port_named(name: &str) -> Result<port::Name, Error> {
+    port::Name::parse(name).map_err(|source| Error::NotAPort { name: name.to_owned(), source })
 }
 
 impl TryFrom<&Established> for Info {
@@ -467,7 +473,7 @@ impl TryFrom<&Established> for Info {
             authenticated: established.authenticated,
             local_echo: established.local_echo,
             protocol,
-            port: settled_on(established),
+            port: settled_on(established)?,
             circuit: CircuitId(established.circuit_id),
             service: None,
         })
@@ -489,6 +495,7 @@ pub(crate) fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port
                 log::warn!("{:?} is past the last port urf can number", p.name);
                 return None;
             };
+            let name = port_named(&p.name).map_err(|e| log::warn!("{e}")).ok()?;
             let station = match p.station.as_ref().map(station::Id::try_from) {
                 Some(Ok(id)) => Some(id),
                 Some(Err(e)) => {
@@ -500,7 +507,7 @@ pub(crate) fn offered(reply: &PortsReply) -> BTreeMap<port::Num, transport::Port
             Some((
                 num,
                 transport::Port {
-                    name: p.name.clone().into(),
+                    name,
                     num,
                     station,
                     modem: p.modem.clone(),

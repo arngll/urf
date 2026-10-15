@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(
             endpoint,
             Endpoint::Ax25 {
-                port: Some("hf0".into()),
+                port: Some(urf::types::port::Name::parse("hf0").unwrap()),
                 dst: id("W1AW"),
                 via: Vec::new(),
                 src: id("K1ABC"),

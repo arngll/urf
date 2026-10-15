@@ -560,6 +560,10 @@
     "round_trip": "urf types::netrom::alias::tests::properties::an_alias_parses_back",
     "never_panics": "urf types::netrom::alias::tests::properties::any_text_is_an_alias_or_is_refused"
   },
+  "urf/src/types/port.rs::Name": {
+    "round_trip": "urf types::port::name_tests::a_port_name_parses_back",
+    "never_panics": "urf types::port::name_tests::any_text_is_a_port_name_or_is_refused"
+  },
   "urf/src/types/rose.rs::Address": {
     "round_trip": "urf types::rose::tests::proptests::every_ten_digit_string_is_an_address_and_no_other_digit_string_is",
     "never_panics": "urf types::rose::tests::proptests::any_text_is_an_address_or_is_refused"

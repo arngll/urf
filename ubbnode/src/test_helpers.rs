@@ -196,7 +196,7 @@ impl Connector for Double {
         Ok(urf::transport::Established {
             id: urf::transport::CircuitId(9),
             protocol: urf::transport::Protocol::Ax25,
-            port: Some("vhf0".into()),
+            port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
             circuit: near,
         })
     }
@@ -248,7 +248,7 @@ pub(crate) fn ports_named(
                 num,
                 urf::transport::Port {
                     num,
-                    name: name.into(),
+                    name: urf::types::port::Name::parse(name).unwrap(),
                     station: None,
                     modem: "test".to_owned(),
                     channel: name.to_owned(),

@@ -654,7 +654,7 @@ mod tests {
                 neighbor: w1aw,
                 quality: Quality::MAX,
                 word: Word::Inp3 { hops: 3, rtt: Duration::from_millis(400) },
-                port: "vhf0".into(),
+                port: urf::types::port::Name::parse("vhf0").unwrap(),
             }],
             neighbors: Vec::new(),
         };

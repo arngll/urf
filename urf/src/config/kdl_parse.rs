@@ -103,6 +103,14 @@ fn comma_list(text: &str) -> impl Iterator<Item = &str> {
     text.split(',').map(str::trim).filter(|item| !item.is_empty())
 }
 
+fn port_of(key: &str, text: &str) -> Result<crate::types::port::Name, ConfigError> {
+    crate::types::port::Name::parse(text).map_err(|e| invalid(key, text, e.to_string()))
+}
+
+fn port_list(key: &str, text: &str) -> Result<Vec<crate::types::port::Name>, ConfigError> {
+    comma_list(text).map(|name| port_of(key, name)).collect()
+}
+
 /// A comma-separated list of station IDs, each read as `key` says.
 fn station_list(key: &str, text: &str) -> Result<Vec<station::Id>, ConfigError> {
     comma_list(text).map(|call| station_id_of(key, call)).collect()
@@ -463,7 +471,10 @@ fn parse_mail_beacon(doc: &KdlDocument) -> Result<config::MailBeaconConfig, Conf
     Ok(config::MailBeaconConfig {
         every,
         ports: match kdl_node(doc, "port") {
-            Some(_) => positional_strings(doc, "port")?.into_iter().map(Into::into).collect(),
+            Some(_) => positional_strings(doc, "port")?
+                .iter()
+                .map(|name| port_of("port", name))
+                .collect::<Result<_, _>>()?,
             None => Vec::new(),
         },
         headers: kdl_bool(doc, "headers")?.unwrap_or(true),
@@ -564,7 +575,11 @@ fn parse_gateway_service(
                 Some(list) => station_list("gateway call via", list)?,
                 None => Vec::new(),
             };
-            GatewayCall::Ax25 { port: port.into(), dst: callsign(dst)?, via }
+            GatewayCall::Ax25 {
+                port: port_of("gateway call ax25 port", &port)?,
+                dst: callsign(dst)?,
+                via,
+            }
         }
         ["netrom", dst] => GatewayCall::Netrom { dst: callsign(dst)? },
         _ => {
@@ -690,8 +705,7 @@ fn parse_address_block(doc: &KdlDocument) -> Result<Vec<config::services::Addres
                 let ports = match node.get("ports").and_then(KdlValue::as_string) {
                     None => config::services::Ports::Every,
                     Some(list) => {
-                        let named: Vec<_> =
-                            comma_list(list).map(crate::types::port::Name::from).collect();
+                        let named = port_list("address ax25 ports", list)?;
                         if named.is_empty() {
                             return Err(invalid(
                                 &format!("address ax25 {id} ports"),
@@ -753,7 +767,8 @@ fn parse_beacon(node: &KdlNode) -> Result<config::services::BeaconConfig, Config
         .transpose()?
         .unwrap_or_default();
     let ports = beacon_property(node, "port")
-        .map(|named| comma_list(&named).map(crate::types::port::Name::from).collect())
+        .map(|named| port_list("beacon port", &named))
+        .transpose()?
         .unwrap_or_default();
     let every = beacon_property(node, "every")
         .ok_or_else(|| ConfigError::Missing("beacon every".into()))
@@ -834,7 +849,7 @@ fn parse_forward_via(doc: &KdlDocument) -> Result<ForwardVia, ConfigError> {
         None => Vec::new(),
         Some(value) => station_list("ax25 via", &string_of("ax25 via", value)?)?,
     };
-    Ok(ForwardVia::Ax25 { port: port.into(), via })
+    Ok(ForwardVia::Ax25 { port: port_of("ax25 port", &port)?, via })
 }
 
 fn parse_abtp_partner(doc: &KdlDocument) -> Result<Option<config::AbtpPartner>, ConfigError> {

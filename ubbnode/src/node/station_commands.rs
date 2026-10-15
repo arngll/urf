@@ -307,7 +307,7 @@ mod tests {
             neighbor: id(via),
             quality: quality(q),
             word: routing::Word::Netrom { obsolescence: 6 },
-            port: on.into(),
+            port: port::Name::parse(on).unwrap(),
         }
     }
 
@@ -324,13 +324,13 @@ mod tests {
             neighbors: vec![
                 routing::Neighbor {
                     station: id("VK2ABC"),
-                    port: "vhf1".into(),
+                    port: urf::types::port::Name::parse("vhf1").unwrap(),
                     quality: quality(100),
                     locked: false,
                 },
                 routing::Neighbor {
                     station: id("VK2DOT-2"),
-                    port: "vhf0".into(),
+                    port: urf::types::port::Name::parse("vhf0").unwrap(),
                     quality: quality(192),
                     locked: true,
                 },
@@ -363,7 +363,7 @@ mod tests {
                     remote: Address::Station(id("VK2DOT-2")),
                     local: Address::Station(id("N7LEM")),
                     user: None,
-                    port: Some("vhf0".into()),
+                    port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
                     opened,
                     inbound: true,
                 },
@@ -438,7 +438,7 @@ mod tests {
                 port::Num::new(num).unwrap(),
                 urf::transport::Port {
                     num: port::Num::new(num).unwrap(),
-                    name: name.into(),
+                    name: urf::types::port::Name::parse(name).unwrap(),
                     station: station.map(|s| station::Id::parse(s).unwrap()),
                     modem: modem.into(),
                     channel: channel.into(),
@@ -506,7 +506,7 @@ mod tests {
             mheard
                 .update(&crate::types::mheard::Heard {
                     id: id(call),
-                    port: Some(port.into()),
+                    port: Some(port::Name::parse(port).unwrap()),
                     mode: crate::types::mheard::Mode::Packet,
                     timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
                     digis: vec![],
@@ -538,7 +538,7 @@ mod tests {
         mheard
             .update(&crate::types::mheard::Heard {
                 id: id("N7LEM"),
-                port: Some("vhf0".into()),
+                port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
                 mode: crate::types::mheard::Mode::Packet,
                 timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
                 digis: vec![],

@@ -716,7 +716,7 @@ mod tests {
 
     fn on(port: &str, raw: Vec<u8>) -> MonitorFrame {
         MonitorFrame {
-            port: port.into(),
+            port: crate::types::port::Name::parse(port).unwrap(),
             direction: Direction::Rx,
             raw: raw.into(),
             timestamp: at(45296),

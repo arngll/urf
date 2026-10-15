@@ -70,7 +70,7 @@ mod tests {
             from: Some(id("KZ2X-1")),
             to: id("ID"),
             via: Vec::new(),
-            ports: ports.iter().map(|p| (*p).into()).collect(),
+            ports: ports.iter().map(|p| urf::types::port::Name::parse(p).unwrap()).collect(),
             every: std::time::Duration::from_secs(1800),
             text: "KZ2X-1/N".into(),
         }
@@ -83,7 +83,7 @@ mod tests {
                 num,
                 urf::transport::Port {
                     num,
-                    name: name.into(),
+                    name: urf::types::port::Name::parse(name).unwrap(),
                     station: None,
                     modem: "tw".to_owned(),
                     channel: name.to_owned(),
@@ -96,11 +96,15 @@ mod tests {
     #[test]
     fn a_beacon_goes_out_on_the_ports_it_names_that_the_engine_offers() {
         let names = |wanted: &[&str]| {
-            let wanted: Vec<port::Name> = wanted.iter().map(|p| (*p).into()).collect();
+            let wanted: Vec<port::Name> =
+                wanted.iter().map(|p| port::Name::parse(p).unwrap()).collect();
             urf::transport::sending_ports(&ports(), &wanted)
         };
-        assert_eq!(names(&["2m"]), vec![port::Name::from("2m")]);
-        assert_eq!(names(&[]), vec![port::Name::from("2m"), port::Name::from("aprs")]);
+        assert_eq!(names(&["2m"]), vec![port::Name::parse("2m").unwrap()]);
+        assert_eq!(
+            names(&[]),
+            vec![port::Name::parse("2m").unwrap(), port::Name::parse("aprs").unwrap()]
+        );
         assert_eq!(names(&["70cm"]), Vec::<port::Name>::new());
     }
 

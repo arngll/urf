@@ -702,7 +702,7 @@ mod tests {
         let key = ts.sessions.insert(record);
         let state = State::from_key(id("KZ2X"), Proven::Nothing, id("N7LEM"), key, &ts.sessions);
         let endpoint = Endpoint::Ax25 {
-            port: Some("vhf0".into()),
+            port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
             dst: id("VK2DOT"),
             via: Vec::new(),
             src: id("KZ2X"),

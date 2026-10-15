@@ -421,7 +421,7 @@ mod tests {
         config.services.get_or_insert_with(Default::default).gateway = vec![GatewayServiceConfig {
             name: urf::config::services::Name::parse("RMS").unwrap(),
             call: GatewayCall::Ax25 {
-                port: "hf0".into(),
+                port: urf::types::port::Name::parse("hf0").unwrap(),
                 dst: id("GB7XYZ-10"),
                 via: vec![id("RELAY")],
             },
@@ -450,7 +450,7 @@ mod tests {
         assert_eq!(
             endpoint,
             urf::transport::Endpoint::Ax25 {
-                port: Some("hf0".into()),
+                port: Some(urf::types::port::Name::parse("hf0").unwrap()),
                 dst: id("GB7XYZ-10"),
                 via: vec![id("RELAY")],
                 src: id("VK2DOT-15"),

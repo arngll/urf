@@ -318,7 +318,7 @@ mod tests {
             ));
             sessions.insert(SessionRecord {
                 remote: Some(Address::Station(id("N7LEM"))),
-                port: Some("vhf0".into()),
+                port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
                 ..SessionRecord::new(
                     id("N7LEM"),
                     id("VK2DOT"),

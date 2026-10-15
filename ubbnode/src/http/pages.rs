@@ -429,7 +429,7 @@ mod tests {
     fn heard(id: &str, port: &str, digis: Vec<Id>) -> crate::types::mheard::Heard {
         crate::types::mheard::Heard {
             id: Id::parse(id).unwrap(),
-            port: Some(port.into()),
+            port: Some(urf::types::port::Name::parse(port).unwrap()),
             mode: crate::types::mheard::Mode::Packet,
             timestamp: Timestamp::constant(1_700_000_000, 0),
             digis,
@@ -708,7 +708,7 @@ mod tests {
             frame_type: "I".into(),
             body: String::new(),
             full_text: "W1AW>N7LEM [P/F]".into(),
-            port: "vhf0".into(),
+            port: urf::types::port::Name::parse("vhf0").unwrap(),
             direction: Direction::Rx,
         };
         let body = page_monitor(&test_call(), &[frame]).into_string();

@@ -403,7 +403,7 @@ async fn status(handles: &AprsHandles) -> command::AprsData {
                     .zip(st.pos)
                     .map(|(here, there)| crate::aprs::geo::range(&here, &there)),
                 packet_count: st.packet_count,
-                last_port: st.last_port.into(),
+                last_port: urf::types::port::Name::parse(&st.last_port).ok(),
             })
         })
         .collect();

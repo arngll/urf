@@ -614,7 +614,12 @@ fn established(local: &str, remote: &str, on: Option<&str>) -> Established {
 }
 
 fn a_call_to(dst: &str) -> Endpoint {
-    Endpoint::Ax25 { port: Some("port1".into()), dst: id(dst), via: Vec::new(), src: id("N7LEM") }
+    Endpoint::Ax25 {
+        port: Some(crate::types::port::Name::parse("port1").unwrap()),
+        dst: id(dst),
+        via: Vec::new(),
+        src: id("N7LEM"),
+    }
 }
 
 /// N7LEM, whose BBS answers at N7LEM-1 and advertises LEMBBS.
@@ -653,7 +658,7 @@ fn offering(names: &[&str]) -> BTreeMap<port::Num, engine_seam::Port> {
                 num,
                 engine_seam::Port {
                     num,
-                    name: (*name).into(),
+                    name: port::Name::parse(name).unwrap(),
                     station: None,
                     modem: "tw".to_owned(),
                     channel: (*name).to_owned(),
@@ -670,7 +675,10 @@ fn a_service_that_answers_on_some_ports_is_listened_for_on_those_alone() {
         bbs: Some(crate::config::MailConfig {
             address: vec![ServiceAddress::Ax25 {
                 id: id("N7LEM-1"),
-                ports: crate::config::services::Ports::Only(vec!["vhf0".into(), "udp0".into()]),
+                ports: crate::config::services::Ports::Only(vec![
+                    crate::types::port::Name::parse("vhf0").unwrap(),
+                    crate::types::port::Name::parse("udp0").unwrap(),
+                ]),
             }],
             ..Default::default()
         }),
@@ -1165,7 +1173,7 @@ async fn a_datagram_goes_out_as_an_unnumbered_frame() {
 
     engine
         .send_ui(
-            &"port2".into(),
+            &crate::types::port::Name::parse("port2").unwrap(),
             id("N7LEM-9"),
             id("BEACON"),
             &[id("WIDE1-1")],
@@ -1224,11 +1232,11 @@ async fn the_routing_tables_are_read_from_the_engine() {
                 neighbor: id("VK2DOT-2"),
                 quality: netrom::routing::Quality::new(192).expect("a quality"),
                 word: netrom::routing::Word::Netrom { obsolescence: 6 },
-                port: "port1".into(),
+                port: crate::types::port::Name::parse("port1").unwrap(),
             }],
             neighbors: vec![netrom::routing::Neighbor {
                 station: id("VK2DOT-2"),
-                port: "port1".into(),
+                port: crate::types::port::Name::parse("port1").unwrap(),
                 quality: netrom::routing::Quality::new(192).expect("a quality"),
                 locked: false,
             }],
@@ -1278,7 +1286,7 @@ async fn the_engines_status_is_read_from_the_engine() {
                 remote: engine_seam::Address::Station(id("VK2DOT-2")),
                 local: engine_seam::Address::Station(id("N7LEM")),
                 user: None,
-                port: Some("port1".into()),
+                port: Some(crate::types::port::Name::parse("port1").unwrap()),
                 opened: jiff::Timestamp::from_millisecond(1_800_000_000_000).expect("a time"),
                 inbound: true,
             }],
@@ -1301,7 +1309,7 @@ async fn the_ports_the_engine_offers_are_read_as_the_attachment_starts() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let described = |num: u16, n: u16| crate::transport::Port {
-        name: format!("port{n}").into(),
+        name: port::Name::parse(&format!("port{n}")).unwrap(),
         num: port::Num::new(num).unwrap(),
         station: None,
         modem: "tw".into(),
@@ -1347,7 +1355,7 @@ async fn a_frame_the_engine_monitors_reaches_the_monitor() {
     assert_eq!(
         frame,
         MonitorFrame {
-            port: "port1".into(),
+            port: crate::types::port::Name::parse("port1").unwrap(),
             direction: crate::events::Direction::Rx,
             raw: Bytes::from_static(&[0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60]),
             timestamp: jiff::Timestamp::from_millisecond(1_800_000_000_500).expect("a time"),
@@ -1381,7 +1389,7 @@ async fn a_datagram_the_engine_receives_reaches_a_subscriber() {
     assert_eq!(
         datagram,
         Datagram::Ui {
-            port: "port1".into(),
+            port: crate::types::port::Name::parse("port1").unwrap(),
             src: id("W1AW"),
             dst: id("APRS"),
             via: vec![id("WIDE1-1")],

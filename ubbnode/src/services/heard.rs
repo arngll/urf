@@ -35,7 +35,7 @@ mod tests {
     fn heard_on(call: &str, at: i64) -> heard_types::Heard {
         heard_types::Heard {
             id: station::Id::parse(call).unwrap(),
-            port: Some("vhf0".into()),
+            port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
             mode: heard_types::Mode::Packet,
             timestamp: jiff::Timestamp::from_second(at).unwrap(),
             digis: Vec::new(),

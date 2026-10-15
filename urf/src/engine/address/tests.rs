@@ -66,7 +66,7 @@ fn an_address_the_engine_leaves_unset_is_reported_absent() {
 #[test]
 fn an_ax25_call_names_its_port_its_digipeaters_and_where_it_is_placed_from() {
     let endpoint = transport::Endpoint::Ax25 {
-        port: Some("udp0".into()),
+        port: Some(crate::types::port::Name::parse("udp0").unwrap()),
         dst: id("VK2DOT"),
         via: vec![id("N1CALL"), id("N2CALL-2")],
         src: id("N7LEM-1"),
@@ -357,7 +357,7 @@ fn the_routing_tables_read_back_in_urfs_terms_and_drop_what_they_cannot_name() {
                     neighbor: id("VK2DOT-2"),
                     quality: routing::Quality::new(192).unwrap(),
                     word: routing::Word::Netrom { obsolescence: 6 },
-                    port: "vhf0".into(),
+                    port: crate::types::port::Name::parse("vhf0").unwrap(),
                 },
                 routing::Destination {
                     station: id("VK4QQQ"),
@@ -368,12 +368,12 @@ fn the_routing_tables_read_back_in_urfs_terms_and_drop_what_they_cannot_name() {
                         hops: 2,
                         rtt: std::time::Duration::from_millis(1230),
                     },
-                    port: "vhf0".into(),
+                    port: crate::types::port::Name::parse("vhf0").unwrap(),
                 },
             ],
             neighbors: vec![routing::Neighbor {
                 station: id("VK2DOT-2"),
-                port: "vhf0".into(),
+                port: crate::types::port::Name::parse("vhf0").unwrap(),
                 quality: routing::Quality::new(192).unwrap(),
                 locked: true,
             }],
@@ -485,7 +485,10 @@ fn the_engines_status_reads_back_in_urfs_terms_and_drops_what_it_cannot_name() {
                 transport::ListenerStatus {
                     protocol: transport::Protocol::Ax25,
                     address: Some(transport::Address::Station(id("N7LEM"))),
-                    ports: vec!["vhf0".into(), "vhf1".into()],
+                    ports: vec![
+                        crate::types::port::Name::parse("vhf0").unwrap(),
+                        crate::types::port::Name::parse("vhf1").unwrap()
+                    ],
                     backlog: 4,
                     pending: 1,
                 },
@@ -503,7 +506,7 @@ fn the_engines_status_reads_back_in_urfs_terms_and_drops_what_it_cannot_name() {
                 remote: transport::Address::Station(id("VK2DOT-2")),
                 local: transport::Address::Station(id("N7LEM")),
                 user: None,
-                port: Some("vhf0".into()),
+                port: Some(crate::types::port::Name::parse("vhf0").unwrap()),
                 opened: jiff::Timestamp::from_millisecond(1_800_000_000_000).unwrap(),
                 inbound: true,
             }],
@@ -527,7 +530,7 @@ fn a_received_datagram_has_its_addressing_port_payload_and_time() {
     assert_eq!(
         Datagram::try_from(&ui).unwrap(),
         Datagram::Ui {
-            port: "vhf0".into(),
+            port: crate::types::port::Name::parse("vhf0").unwrap(),
             src: id("W1AW"),
             dst: id("APRS"),
             via: vec![id("WIDE1-1")],
@@ -575,7 +578,7 @@ fn a_received_datagram_has_its_addressing_port_payload_and_time() {
     assert_eq!(
         Datagram::try_from(&arngll).unwrap(),
         Datagram::Arngll {
-            port: "vhf1".into(),
+            port: crate::types::port::Name::parse("vhf1").unwrap(),
             src: arngll::Address::parse("N7LEM/1").unwrap(),
             dst: arngll::Address::parse("VK2DOT").unwrap(),
             relay: None,
@@ -604,7 +607,7 @@ fn an_arngll_message_names_its_relay_and_which_way_it_was_going() {
     assert_eq!(
         sent_on,
         Datagram::Arngll {
-            port: "vhf1".into(),
+            port: crate::types::port::Name::parse("vhf1").unwrap(),
             src: arngll::Address::parse("N7LEM").unwrap(),
             dst: arngll::Address::parse("VK2DOT").unwrap(),
             relay: Some((arngll::Address::parse("VK3XX").unwrap(), arngll::Direction::Outbound)),
@@ -642,7 +645,7 @@ fn a_monitored_frame_is_the_bytes_the_port_the_direction_and_the_time() {
     assert_eq!(
         MonitorFrame::try_from(&heard).unwrap(),
         MonitorFrame {
-            port: "vhf1".into(),
+            port: crate::types::port::Name::parse("vhf1").unwrap(),
             direction: Direction::Rx,
             raw: bytes::Bytes::from_static(&[0x9c, 0x6e, 0x98, 0x8a, 0x9a, 0x40, 0x60]),
             timestamp: jiff::Timestamp::from_millisecond(1_800_000_000_500).unwrap(),
@@ -666,7 +669,7 @@ fn urf_numbers_the_ports_by_the_order_the_engine_reports_them() {
         ],
     };
     let described = |num: u16, name: &str, station: Option<&str>| transport::Port {
-        name: name.into(),
+        name: port::Name::parse(name).unwrap(),
         num: port(num),
         station: station.map(|s| station::Id::parse(s).unwrap()),
         modem: "tw".into(),
@@ -686,7 +689,7 @@ fn urf_numbers_the_ports_by_the_order_the_engine_reports_them() {
 
 proptest::proptest! {
     #[test]
-    fn an_offered_port_name_reaches_the_wire_unchanged(name in ".{0,40}") {
+    fn an_offered_port_name_reaches_the_wire_unchanged(name in "[A-Za-z0-9_-]{1,32}") {
         let ports = offered(&PortsReply {
             ports: vec![packet_api::Port {
                 name: name.clone(), station: None, modem: "tw".into(), channel: "ch0".into(),

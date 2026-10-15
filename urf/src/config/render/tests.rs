@@ -47,11 +47,8 @@ fn path() -> impl Strategy<Value = PathBuf> {
     text().prop_map(PathBuf::from)
 }
 
-fn listed_port() -> impl Strategy<Value = port::Name> {
-    text()
-        .prop_map(|text| text.replace(',', "").trim().to_owned())
-        .prop_filter("a port is named", |text| !text.is_empty())
-        .prop_map(port::Name::from)
+fn port_name() -> impl Strategy<Value = port::Name> {
+    "[A-Za-z0-9_-]{1,32}".prop_map(|text| port::Name::parse(&text).unwrap())
 }
 
 fn socket() -> impl Strategy<Value = SocketAddr> {
@@ -72,7 +69,7 @@ fn bindings() -> impl Strategy<Value = Bindings> {
 }
 
 fn radio_address() -> impl Strategy<Value = Address> {
-    let ports = prop_oneof![Just(Ports::Every), vec(listed_port(), 1..3).prop_map(Ports::Only)];
+    let ports = prop_oneof![Just(Ports::Every), vec(port_name(), 1..3).prop_map(Ports::Only)];
     prop_oneof![
         (id(), ports).prop_map(|(id, ports)| Address::Ax25 { id, ports }),
         (alias(), 1u8..=255).prop_map(|(alias, quality)| Address::Netrom {
@@ -181,8 +178,7 @@ fn at_call() -> impl Strategy<Value = AtCall> {
 fn forward_via() -> impl Strategy<Value = ForwardVia> {
     prop_oneof![
         Just(ForwardVia::Netrom),
-        (text(), vec(id(), 0..2))
-            .prop_map(|(port, via)| ForwardVia::Ax25 { port: port.into(), via }),
+        (port_name(), vec(id(), 0..2)).prop_map(|(port, via)| ForwardVia::Ax25 { port, via }),
     ]
 }
 
@@ -405,10 +401,10 @@ fn maint() -> impl Strategy<Value = cfg::MaintConfig> {
 }
 
 fn mail_beacon() -> impl Strategy<Value = cfg::MailBeaconConfig> {
-    (nonzero(any_duration()), vec(text(), 0..2), any::<bool>(), any::<bool>()).prop_map(
+    (nonzero(any_duration()), vec(port_name(), 0..2), any::<bool>(), any::<bool>()).prop_map(
         |(every, ports, headers, mail_for)| cfg::MailBeaconConfig {
             every,
-            ports: ports.into_iter().map(port::Name::from).collect(),
+            ports,
             headers,
             mail_for,
         },
@@ -537,8 +533,8 @@ fn spawn() -> BoxedStrategy<services::SpawnServiceConfig> {
 
 fn gateway() -> BoxedStrategy<services::GatewayServiceConfig> {
     let call = prop_oneof![
-        (text(), id(), vec(id(), 0..2)).prop_map(|(port, dst, via)| GatewayCall::Ax25 {
-            port: port.into(),
+        (port_name(), id(), vec(id(), 0..2)).prop_map(|(port, dst, via)| GatewayCall::Ax25 {
+            port,
             dst,
             via
         }),
@@ -571,7 +567,7 @@ fn convers() -> BoxedStrategy<cfg::ConversConfig> {
 }
 
 fn beacon() -> BoxedStrategy<services::BeaconConfig> {
-    (text(), text(), option::of(id()), id(), vec(id(), 0..2), vec(listed_port(), 0..2), spanned())
+    (text(), text(), option::of(id()), id(), vec(id(), 0..2), vec(port_name(), 0..2), spanned())
         .prop_map(|(name, text, from, to, via, ports, every)| services::BeaconConfig {
             name,
             from,
