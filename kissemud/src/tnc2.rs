@@ -942,6 +942,19 @@ mod tests {
     }
 
     #[test]
+    fn a_connect_answered_puts_the_tnc_in_converse_mode() {
+        let mut s = make_session();
+        s.process_input(b"ECHO OFF\r");
+        s.process_input(b"C VK2DOT\r");
+        assert_eq!(collect_output(&s.on_connected(0)), b"*** CONNECTED to VK2DOT\r\n");
+        assert_eq!(*s.mode(), Mode::Converse);
+        assert_eq!(
+            s.process_input(b"L\r"),
+            [Action::SendData { stream: 0, data: b"L\r".to_vec() }]
+        );
+    }
+
+    #[test]
     fn on_disconnected_returns_to_command() {
         let mut s = make_session();
         s.links[0] = Link::Up;
