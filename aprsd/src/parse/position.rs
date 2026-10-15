@@ -309,6 +309,16 @@ mod tests {
     }
 
     #[test]
+    fn a_compressed_course_of_0_is_north_as_linbpq_and_direwolf_read_it() {
+        let degrees = |c: u8| {
+            let mut data = *b"/5L!!<*e7>7P[";
+            data[10] = c;
+            parse_compressed_position(&data).unwrap().0.course_speed.map(|cs| cs.course.degrees())
+        };
+        assert_eq!(b"!\"7z{".map(degrees), [Some(360), Some(4), Some(88), Some(356), None]);
+    }
+
+    #[test]
     fn test_course_speed_parse() {
         let data = b"088/036extra";
         let (cs, rest) = parse_course_speed(data).unwrap();

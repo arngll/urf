@@ -376,7 +376,10 @@ and the steps above left pieces behind.  Each is a step here:
     it, and a bearing's north is 360; `geo::Ambiguity` is 0 to 4
     digits.  Each is read with `TryFrom` where it comes in: aprsd's
     parsers, its configuration and the `aprs` interface.  A
-    compressed position's overlay `a`-`j` is `0`-`9`.
+    compressed position's overlay `a`-`j` is `0`-`9`.  A compressed
+    course byte c is (c−33)×4 degrees, as LinBPQ and Direwolf read
+    it, so `!`, 0, is a known course, north, and decodes as 360
+    (urf-knn.52, Dan, 2026-10-15).
 
 Steps 10 to 34 are done (2026-10-14).
 
