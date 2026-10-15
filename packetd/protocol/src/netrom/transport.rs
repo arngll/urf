@@ -324,6 +324,7 @@ struct Held {
 #[allow(clippy::struct_excessive_bools)]
 pub struct Circuit {
     local: CircuitId,
+    local_node: station::Id,
     /// The node at the far end.
     far: FarNode,
     state: State,
@@ -382,11 +383,18 @@ fn receiving(window: Window) -> ReceiveWindow<Mod256, Held> {
 }
 
 impl Circuit {
-    fn new(local: CircuitId, far: FarNode, state: State, params: Params) -> Self {
+    fn new(
+        local: CircuitId,
+        local_node: station::Id,
+        far: FarNode,
+        state: State,
+        params: Params,
+    ) -> Self {
         let rtt = JacobsonKarels::new(params.max_rto);
         let unmeasured_rto = params.min_rto;
         Self {
             local,
+            local_node,
             far,
             state,
             window: params.window,
@@ -425,7 +433,7 @@ impl Circuit {
             t1: Some(CircuitT1::whole_seconds(params.min_rto)),
         };
         let mut circuit =
-            Self::new(local, FarNode::asked(node), State::AwaitingAck { request }, params);
+            Self::new(local, origin, FarNode::asked(node), State::AwaitingAck { request }, params);
         let mut effects = Effects::default();
         circuit.send_request(&mut effects, &request);
         circuit.start_t1(&mut effects);
@@ -437,6 +445,7 @@ impl Circuit {
     pub fn answer(
         local: CircuitId,
         node: station::Id,
+        dialled: station::Id,
         header: &TransportHeader,
         request: &ConnectRequestInfo,
         params: Params,
@@ -447,6 +456,7 @@ impl Circuit {
         let unmeasured_rto = far_ends_t1(request).unwrap_or(params.min_rto);
         let mut circuit = Self::new(
             local,
+            dialled,
             FarNode::asking(node),
             State::AwaitingAccept { remote, proposed },
             params,
@@ -479,6 +489,10 @@ impl Circuit {
             State::AwaitingAck { .. } => self.local == pair,
             _ => self.remote() == Some(pair),
         }
+    }
+
+    pub fn local_node(&self) -> station::Id {
+        self.local_node
     }
 
     /// The node at the far end.
@@ -1077,7 +1091,7 @@ pub enum Demuxed {
     /// answers.
     Asked(CircuitId, Asked),
     /// The circuit named, and what the frame did.
-    On(CircuitId, Effects),
+    On { circuit: CircuitId, local_node: station::Id, effects: Effects },
     /// No circuit answers to the name: the far end is told so with a
     /// reset naming it, unless what it sent was a reset, which is never
     /// answered, or a connect request, refused when every name is in
@@ -1123,6 +1137,7 @@ impl Circuits {
         &mut self,
         now: Instant,
         origin: station::Id,
+        dialled: station::Id,
         header: &TransportHeader,
         info: Bytes,
         params: &Params,
@@ -1130,16 +1145,16 @@ impl Circuits {
         let named = CircuitId::new(header.circuit_index(), header.circuit_id());
         let local = match header.opcode() {
             Opcode::Reset => return self.on_reset(origin, named, header),
-            Opcode::ConnectRequest => match self.requested(origin, named, header, &info, params) {
-                ControlFlow::Continue(local) => local,
-                ControlFlow::Break(demuxed) => return demuxed,
-            },
+            Opcode::ConnectRequest => {
+                match self.requested(origin, dialled, named, header, &info, params) {
+                    ControlFlow::Continue(local) => local,
+                    ControlFlow::Break(demuxed) => return demuxed,
+                }
+            }
             _ => named,
         };
-        match self.drive_from(origin, header.opcode(), local, |c| c.on_frame(now, header, info)) {
-            Some(effects) => Demuxed::On(local, effects),
-            None => Demuxed::Unknown { named, answer: Some(reset(named)) },
-        }
+        self.drive_from(origin, header.opcode(), local, |c| c.on_frame(now, header, info))
+            .unwrap_or(Demuxed::Unknown { named, answer: Some(reset(named)) })
     }
 
     /// A connect request: the circuit it asked for before, if this is
@@ -1148,6 +1163,7 @@ impl Circuits {
     fn requested(
         &mut self,
         origin: station::Id,
+        dialled: station::Id,
         named: CircuitId,
         header: &TransportHeader,
         info: &Bytes,
@@ -1168,7 +1184,8 @@ impl Circuits {
             return ControlFlow::Break(Demuxed::Unknown { named, answer: Some(refusal(named)) });
         };
         let local = *vacant.key();
-        let (circuit, asked) = Circuit::answer(local, origin, header, &request, params.clone());
+        let (circuit, asked) =
+            Circuit::answer(local, origin, dialled, header, &request, params.clone());
         vacant.insert(circuit);
         ControlFlow::Break(Demuxed::Asked(local, asked))
     }
@@ -1190,10 +1207,9 @@ impl Circuits {
             .values()
             .find(|c| c.far.knows(origin) && (c.named_by_reset(named) || c.named_by_reset(pair)))
             .map(Circuit::local);
-        match local.and_then(|local| Some((local, self.drive(local, Circuit::on_reset)?))) {
-            Some((local, effects)) => Demuxed::On(local, effects),
-            None => Demuxed::Unknown { named, answer: None },
-        }
+        local
+            .and_then(|local| self.driven(local, Circuit::on_reset))
+            .unwrap_or(Demuxed::Unknown { named, answer: None })
     }
 
     fn drive_from(
@@ -1202,11 +1218,21 @@ impl Circuits {
         opcode: Opcode,
         local: CircuitId,
         act: impl FnOnce(&mut Circuit) -> Effects,
-    ) -> Option<Effects> {
+    ) -> Option<Demuxed> {
         if !self.circuits.get_mut(&local)?.far.hears(origin, opcode) {
             return None;
         }
-        self.drive(local, act)
+        self.driven(local, act)
+    }
+
+    fn driven(
+        &mut self,
+        circuit: CircuitId,
+        act: impl FnOnce(&mut Circuit) -> Effects,
+    ) -> Option<Demuxed> {
+        let local_node = self.circuits.get(&circuit)?.local_node;
+        let effects = self.drive(circuit, act)?;
+        Some(Demuxed::On { circuit, local_node, effects })
     }
 
     /// Do something with a circuit, and forget it if that closed it.

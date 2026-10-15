@@ -802,7 +802,8 @@ impl Router {
         let Some((transport, info)) = transport_of(port, origin, frame) else {
             return;
         };
-        let demuxed = self.circuits.on_frame(self.now, origin, &transport, info, &self.params);
+        let demuxed =
+            self.circuits.on_frame(self.now, origin, dialled, &transport, info, &self.params);
         self.demuxed(port, origin, dialled, demuxed);
     }
 
@@ -816,7 +817,9 @@ impl Router {
     ) {
         match demuxed {
             Demuxed::Asked(id, asked) => self.asked(id, port, dialled, asked),
-            Demuxed::On(id, effects) => self.apply(id, origin, effects),
+            Demuxed::On { circuit, local_node, effects } => {
+                self.apply(circuit, local_node, origin, effects);
+            }
             Demuxed::Unknown { named, answer } => self.unknown(origin, dialled, named, answer),
         }
     }
@@ -930,7 +933,7 @@ impl Router {
                 }));
                 self.served.insert(id, Served::new(session));
                 info!(circuit = %id, %node, %user, "circuit requested");
-                self.apply(id, node, effects);
+                self.apply(id, self.node, node, effects);
             }
             Command::Advertise { callsign, alias, quality } => {
                 info!(%callsign, %alias, %quality, "advertising");
@@ -990,11 +993,12 @@ impl Router {
 
     /// Do something with a circuit, and what it produces.
     fn drive(&mut self, id: CircuitId, act: impl FnOnce(&mut Circuit) -> Effects) {
-        let Some(remote) = self.circuits.get(id).map(Circuit::remote_node) else {
+        let Some(circuit) = self.circuits.get(id) else {
             return;
         };
+        let (local, remote) = (circuit.local_node(), circuit.remote_node());
         if let Some(effects) = self.circuits.drive(id, act) {
-            self.apply(id, remote, effects);
+            self.apply(id, local, remote, effects);
         }
     }
 
@@ -1002,7 +1006,7 @@ impl Router {
     /// to its session.  The node stays active in the table while any
     /// circuit to it is open, so a full table does not evict the route
     /// the circuit is using.
-    fn apply(&mut self, id: CircuitId, remote: station::Id, effects: Effects) {
+    fn apply(&mut self, id: CircuitId, local: station::Id, remote: station::Id, effects: Effects) {
         let now = self.now;
         debug!(
             circuit = %id, %remote, frames = effects.transmit.len(),
@@ -1011,7 +1015,7 @@ impl Router {
         );
         for out in effects.transmit {
             let frame = Frame::new(
-                NetworkHeader::new(self.node.into(), remote.into(), self.ttl),
+                NetworkHeader::new(local.into(), remote.into(), self.ttl),
                 &out.header,
                 &out.info,
             );

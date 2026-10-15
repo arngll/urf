@@ -2093,19 +2093,35 @@ indications), and the router owns the timers.  Model:
   callsign, its `SendConACK` swapping the request's addresses
   (`L4Code.c:1757-1787`), but sets the circuit's own callsign to its
   node's (`SETUPNEWCIRCUIT`, `L4Code.c:2029`) and sends every later
-  frame from it (`L4Code.c:332`, `483`, `1547`, `2781`); packetd
-  likewise answers a circuit dialled at an application callsign from
-  its node's callsign, acknowledgment included.  Nothing on the wire
-  ties that node to the callsign dialled before it speaks, so until
-  then the first node to name the circuit is taken for it; after, no
-  third node is heard.  A reset or a repeated connect request finds a
+  frame from it (`L4Code.c:332`, `483`, `1547`, `2781`).  Nothing on
+  the wire ties that node to the callsign dialled before it speaks, so
+  until then the first node to name the circuit is taken for it;
+  after, no third node is heard.  A reset or a repeated connect request finds a
   circuit only from a node it already knows.  The network header's
   origin is not authenticated, so this keeps a circuit from cross-talk
   and from frames other nodes send it in error, not from a forger.
   LinBPQ finds a circuit by its index and id alone
   (`L4Code.c:2231-2240`), and Linux's `nr_find_socket` likewise
   (`af_netrom.c:165-180`); checking the origin as well refuses
-  nothing either sends on a circuit of its own.  A new request comes back as
+  nothing either sends on a circuit of its own.  A circuit speaks
+  from one callsign of ours, its `local_node`: a circuit we open, from
+  our node's callsign, which its connect request names; a circuit
+  asked of us, from the callsign the request was dialled at, our
+  node's or an application's, its acknowledgment or refusal and every
+  frame after (ukza-831.122).  Linux does the same: a circuit it
+  answers takes the callsign dialled as its own (`af_netrom.c:987`)
+  and sends every frame from it (`nr_out.c:197`, which
+  `nr_write_internal` sends its control frames by, `nr_subr.c:207`).
+  LinBPQ acknowledges from the callsign dialled but sends later frames
+  from its node's; it finds those frames by index and id alone, so
+  either is taken, but it takes a reset on a circuit
+  it dialled only from the node it dialled (`L4Code.c:2216-2218`), and
+  a Linux end that also checks the origin of every frame, as
+  linux-netdev/mod-orphan PR 14 makes `nr_find_socket` do, takes only
+  the callsign dialled.  Answering from the callsign dialled is the
+  one choice every end takes.  `Demuxed::On` carries the circuit's
+  `local_node`, since a frame that closes a circuit removes it before
+  the router frames the answer.  A new request comes back as
   `Demuxed::Asked`, not as an indication, with the node, user and
   window it asks for; the router offers it to the listeners on the
   port it was heard on, and accepts or refuses it in the same step, so
