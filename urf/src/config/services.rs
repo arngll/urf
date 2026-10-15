@@ -40,7 +40,7 @@ pub struct TcpBinding {
     /// Resolved socket address.
     pub addr: SocketAddr,
     /// Per-binding TLS configuration, if any.
-    pub tls: Option<TlsConfig>,
+    pub tls: Option<Tls>,
 }
 
 impl TcpBinding {
@@ -112,6 +112,12 @@ pub struct TlsConfig {
     pub key: PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Tls {
+    Station,
+    Own(TlsConfig),
+}
+
 /// A multi-transport address binding.
 ///
 /// Used by services reachable via AX.25, NET/ROM, and/or TCP
@@ -147,6 +153,15 @@ pub enum Address {
         /// The quality to advertise the alias at.
         quality: netrom::routing::Quality,
     },
+}
+
+impl Address {
+    fn tcp(&self) -> Option<&TcpBinding> {
+        match self {
+            Self::Tcp(binding) => Some(binding),
+            Self::Ax25 { .. } | Self::Netrom { .. } => None,
+        }
+    }
 }
 
 impl std::fmt::Display for Address {
@@ -331,6 +346,42 @@ pub struct ServicesConfig {
 }
 
 impl ServicesConfig {
+    pub(crate) fn bindings(&self) -> impl Iterator<Item = &TcpBinding> {
+        let mail = self.bbs.as_ref().map(|bbs| &bbs.listeners);
+        self.listening()
+            .into_iter()
+            .chain(mail.map_or([None; 5], super::Listeners::listening))
+            .flatten()
+            .flatten()
+            .chain(self.answering().filter_map(Address::tcp))
+    }
+
+    fn listening(&self) -> [Option<&[TcpBinding]>; 5] {
+        [
+            self.telnet.as_ref().map(|s| &*s.tcp),
+            self.ssh.as_ref().map(|s| &*s.tcp),
+            self.http.as_ref().map(|s| &*s.tcp),
+            self.finger.as_ref().map(|s| &*s.tcp),
+            self.relay.as_ref().map(|s| &*s.tcp),
+        ]
+    }
+
+    fn answering(&self) -> impl Iterator<Item = &Address> {
+        let bbs = self.bbs.as_ref();
+        [
+            self.node.as_ref().map(|s| &s.address),
+            self.chat.as_ref().map(|s| &s.address),
+            self.convers.as_ref().map(|s| &s.address),
+            bbs.map(|s| &s.address),
+            bbs.and_then(|s| s.abtp.as_ref()).map(|s| &s.address),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.spawn.iter().map(|s| &s.address))
+        .chain(self.gateway.iter().map(|s| &s.address))
+        .flatten()
+    }
+
     pub fn transmit_at(&self, listener: &SocketAddr) -> Transmit {
         let telnet = self.telnet.as_ref().filter(|t| t.tcp.iter().any(|b| b.addr == *listener));
         let ssh = self.ssh.as_ref().filter(|s| s.tcp.iter().any(|b| b.addr == *listener));
@@ -367,10 +418,10 @@ mod tests {
     fn tcp_binding_with_tls() {
         let binding = TcpBinding {
             addr: "[::1]:8443".parse().unwrap(),
-            tls: Some(TlsConfig {
+            tls: Some(Tls::Own(TlsConfig {
                 cert: "/etc/ubbnode/cert.pem".into(),
                 key: "/etc/ubbnode/key.pem".into(),
-            }),
+            })),
         };
         assert_eq!(binding.addr.port(), 8443);
         assert!(binding.tls.is_some());
@@ -455,10 +506,10 @@ mod tests {
                 TcpBinding { addr: "0.0.0.0:8080".parse().unwrap(), tls: None },
                 TcpBinding {
                     addr: "0.0.0.0:8443".parse().unwrap(),
-                    tls: Some(TlsConfig {
+                    tls: Some(Tls::Own(TlsConfig {
                         cert: "/etc/ubbnode/cert.pem".into(),
                         key: "/etc/ubbnode/key.pem".into(),
-                    }),
+                    })),
                 },
             ])
             .unwrap(),

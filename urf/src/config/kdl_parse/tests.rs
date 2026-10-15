@@ -383,7 +383,10 @@ services {
     assert_eq!(telnet.tcp[1].addr, "[::]:8443".parse().unwrap());
     assert_eq!(
         telnet.tcp[1].tls,
-        Some(config::services::TlsConfig { cert: "c.pem".into(), key: "k.pem".into() })
+        Some(config::services::Tls::Own(config::services::TlsConfig {
+            cert: "c.pem".into(),
+            key: "k.pem".into()
+        }))
     );
     assert_eq!(
         svc.node.unwrap().address,
@@ -1056,6 +1059,17 @@ fn a_binding_that_presents_the_station_certificate_needs_one() {
     assert_eq!(
         value_error("services { telnet { address tcp \"*\" 992 { tls { cert \"c.pem\" } } } }"),
         "missing tls.key"
+    );
+    let telnet = accept(
+        "tls { auto_cert #true }\nservices { telnet { address tcp \"*\" 23; address tcp \"*\" 992 { tls {} } } }",
+    )
+    .services
+    .unwrap()
+    .telnet
+    .unwrap();
+    assert_eq!(
+        telnet.tcp.iter().map(|b| b.tls.clone()).collect::<Vec<_>>(),
+        [None, Some(config::services::Tls::Station)]
     );
 }
 

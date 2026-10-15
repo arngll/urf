@@ -815,17 +815,50 @@ fn parse_tcp_binding_node(node: &KdlNode) -> Result<config::services::TcpBinding
         host.parse().map_err(|_| invalid("address tcp", host, "expected an IP address or *"))?
     };
     let addr = std::net::SocketAddr::new(ip, port);
-    let tls = match node.children().and_then(|c| kdl_children(c, "tls")) {
-        Some(tls_doc) => {
-            let cert = kdl_str(tls_doc, "cert")?
-                .ok_or_else(|| ConfigError::Missing("tls.cert".to_string()))?;
-            let key = kdl_str(tls_doc, "key")?
-                .ok_or_else(|| ConfigError::Missing("tls.key".to_string()))?;
-            Some(config::services::TlsConfig { cert: cert.into(), key: key.into() })
-        }
-        None => None,
-    };
+    let tls = node.children().and_then(|c| kdl_children(c, "tls")).map(binding_tls).transpose()?;
     Ok(config::services::TcpBinding { addr, tls })
+}
+
+fn binding_tls(doc: &KdlDocument) -> Result<config::services::Tls, ConfigError> {
+    match (kdl_str(doc, "cert")?, kdl_str(doc, "key")?) {
+        (None, None) => Ok(config::services::Tls::Station),
+        (Some(cert), Some(key)) => Ok(config::services::Tls::Own(config::services::TlsConfig {
+            cert: cert.into(),
+            key: key.into(),
+        })),
+        (None, Some(_)) => Err(ConfigError::Missing("tls.cert".to_string())),
+        (Some(_), None) => Err(ConfigError::Missing("tls.key".to_string())),
+    }
+}
+
+type TlsAndServices = (Option<config::Tls>, Option<config::services::ServicesConfig>);
+
+fn tls_and_services(doc: &KdlDocument) -> Result<TlsAndServices, ConfigError> {
+    let tls = kdl_children(doc, "tls").map(parse_tls_config).transpose()?.flatten();
+    let services =
+        kdl_children(doc, "services").map(|d| services_section(d, tls.as_ref())).transpose()?;
+    Ok((tls, services))
+}
+
+fn services_section(
+    doc: &KdlDocument,
+    tls: Option<&config::Tls>,
+) -> Result<config::services::ServicesConfig, ConfigError> {
+    let services = parse_services(doc)?;
+    let presenting = |binding: &&config::services::TcpBinding| {
+        binding.tls == Some(config::services::Tls::Station)
+    };
+    if tls.is_none()
+        && let Some(binding) = services.bindings().find(presenting)
+    {
+        return Err(ConfigError::InvalidValue {
+            key: "address tcp".to_string(),
+            value: binding.addr.to_string(),
+            reason: "its tls presents the station's certificate, and there is no tls section"
+                .to_string(),
+        });
+    }
+    Ok(services)
 }
 
 fn parse_chat_link_config(doc: &KdlDocument) -> Result<ChatLinkConfig, ConfigError> {
@@ -1156,6 +1189,7 @@ pub(crate) fn parse_station_config(
         return Err(ConfigError::Missing("station.id".to_string()));
     };
     let station = parse_station_stanza(station_doc)?;
+    let (tls, services) = tls_and_services(doc)?;
     let mut cfg = crate::config::Config {
         station,
         netrom: kdl_children(doc, "netrom")
@@ -1165,8 +1199,8 @@ pub(crate) fn parse_station_config(
                     .ok_or_else(|| ConfigError::Missing("netrom id".into()))
             })
             .transpose()?,
-        tls: kdl_children(doc, "tls").map(parse_tls_config).transpose()?.flatten(),
-        services: kdl_children(doc, "services").map(parse_services).transpose()?,
+        tls,
+        services,
         telemetry: kdl_children(doc, "telemetry")
             .map(parse_telemetry_config)
             .transpose()?

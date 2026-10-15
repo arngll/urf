@@ -108,6 +108,21 @@ pub(crate) enum Tls {
     SelfSigned,
 }
 
+impl Tls {
+    fn presented(tls: &config::services::Tls, station: Option<&Self>) -> Option<Self> {
+        match tls {
+            config::services::Tls::Own(own) => {
+                Some(Self::Files { cert: absolute(&own.cert), key: absolute(&own.key) })
+            }
+            config::services::Tls::Station => station.cloned(),
+        }
+    }
+}
+
+fn absolute(path: &std::path::Path) -> std::path::PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ssh {
     pub service: config::services::Name,
@@ -207,9 +222,6 @@ impl Listeners {
     }
 
     pub fn terminals(config: &crate::config::Config) -> Self {
-        let absolute = |path: &std::path::Path| {
-            std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
-        };
         let station_tls = match &config.tls {
             Some(config::Tls::Pem { cert, key }) => {
                 Some(Tls::Files { cert: absolute(cert), key: absolute(key) })
@@ -222,12 +234,7 @@ impl Listeners {
                          binding: &config::services::TcpBinding| Telnet {
             service,
             address: binding.addr,
-            tls: match &binding.tls {
-                Some(own) => {
-                    Some(Tls::Files { cert: absolute(&own.cert), key: absolute(&own.key) })
-                }
-                None => station_tls.clone(),
-            },
+            tls: binding.tls.as_ref().and_then(|tls| Tls::presented(tls, station_tls.as_ref())),
             srp,
         };
         let services = config.services.as_ref();

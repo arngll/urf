@@ -718,6 +718,18 @@ pub struct Listeners {
     pub ftp: Option<FtpConfig>,
 }
 
+impl Listeners {
+    fn listening(&self) -> [Option<&[services::TcpBinding]>; 5] {
+        [
+            self.smtp.as_ref().map(|s| &*s.tcp),
+            self.pop3.as_ref().map(|s| &*s.tcp),
+            self.nntp.as_ref().map(|s| &*s.tcp),
+            self.imap.as_ref().map(|s| &*s.tcp),
+            self.ftp.as_ref().map(|s| &*s.tcp),
+        ]
+    }
+}
+
 /// Where a White Pages broadcast is sent, written `TO` or `TO@BBS`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WpAddress {

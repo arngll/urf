@@ -1644,12 +1644,12 @@ async fn attaching(sessions: Interface, backoff: &mut Backoff) -> Box<tonic::Sta
 #[test]
 fn ubbnode_listens_on_sessiond_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     use crate::config::services::{
-        Bindings, Name, Program, SpawnServiceConfig, TcpBinding, TlsConfig,
+        Bindings, Name, Program, SpawnServiceConfig, TcpBinding, Tls, TlsConfig,
     };
     use crate::config::{SshConfig, TelnetConfig};
     let binding = |addr: &str, tls: Option<(&str, &str)>| TcpBinding {
         addr: addr.parse().unwrap(),
-        tls: tls.map(|(cert, key)| TlsConfig { cert: cert.into(), key: key.into() }),
+        tls: tls.map(|(cert, key)| Tls::Own(TlsConfig { cert: cert.into(), key: key.into() })),
     };
     let mut config = crate::config::Config::new(crate::config::StationConfig::new(id("N7LEM")));
     config.services = Some(ServicesConfig {
@@ -1732,5 +1732,24 @@ fn ubbnode_listens_on_sessiond_for_its_telnet_and_ssh_bindings_and_its_spawn_por
             backlog: None,
         },
         "a binding without a tls block of its own is plain, whatever the station's certificate"
+    );
+
+    config.services.as_mut().unwrap().spawn[0].address[1] = ServiceAddress::Tcp(TcpBinding {
+        addr: "[::]:8023".parse().unwrap(),
+        tls: Some(Tls::Station),
+    });
+    let requests = Listeners::terminals(&config).requests(&offering(&[]));
+    assert_eq!(
+        requests[2].request,
+        ListenRequest {
+            listen: Some(listen_request::Listen::Telnet(packet_api::TelnetListen {
+                address: Some(packet_api::Socket { address: "[::]:8023".into() }),
+                tls: Some(packet_api::Tls { cert: String::new(), key: String::new() }),
+                srp: false,
+                service: "WX".to_owned(),
+            })),
+            backlog: None,
+        },
+        "tls {{}} presents the station's certificate, and auto_cert is self-signed"
     );
 }

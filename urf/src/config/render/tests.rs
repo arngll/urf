@@ -60,7 +60,11 @@ fn socket() -> impl Strategy<Value = SocketAddr> {
 }
 
 fn binding() -> impl Strategy<Value = TcpBinding> {
-    let tls = (path(), path()).prop_map(|(cert, key)| services::TlsConfig { cert, key });
+    let tls = prop_oneof![
+        Just(services::Tls::Station),
+        (path(), path())
+            .prop_map(|(cert, key)| services::Tls::Own(services::TlsConfig { cert, key })),
+    ];
     (socket(), option::of(tls)).prop_map(|(addr, tls)| TcpBinding { addr, tls })
 }
 
@@ -725,6 +729,12 @@ fn isp() -> BoxedStrategy<cfg::IspConfig> {
         .boxed()
 }
 
+fn presenting(offered: Option<&ServicesConfig>) -> Option<cfg::Tls> {
+    offered
+        .is_some_and(|s| s.bindings().any(|b| b.tls == Some(services::Tls::Station)))
+        .then_some(cfg::Tls::SelfSigned)
+}
+
 fn station_config() -> BoxedStrategy<crate::config::Config> {
     let tls = prop_oneof![
         (path(), path()).prop_map(|(cert, key)| cfg::Tls::Pem { cert, key }),
@@ -755,6 +765,7 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
     )
         .prop_map(
             |(station, netrom, tls, tnc, sessions, daemon, services, telemetry, storage, isp)| {
+                let tls = tls.or(presenting(services.as_ref()));
                 crate::config::Config {
                     station,
                     netrom,

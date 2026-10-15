@@ -204,10 +204,16 @@ fn binding(binding: &TcpBinding) -> KdlNode {
     let address = tcp_address(&binding.addr);
     match &binding.tls {
         None => address,
-        Some(tls) => with_children(
-            address,
-            vec![block("tls", vec![value("cert", path(&tls.cert)), value("key", path(&tls.key))])],
-        ),
+        Some(tls) => with_children(address, vec![binding_tls(tls)]),
+    }
+}
+
+fn binding_tls(tls: &config::services::Tls) -> KdlNode {
+    match tls {
+        config::services::Tls::Station => block("tls", Vec::new()),
+        config::services::Tls::Own(own) => {
+            block("tls", vec![value("cert", path(&own.cert)), value("key", path(&own.key))])
+        }
     }
 }
 

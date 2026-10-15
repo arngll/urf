@@ -231,7 +231,7 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
     let tls_state = tls::resolve(sc.tls.as_ref(), &node_id_str)
         .map_err(|e| anyhow::anyhow!("TLS configuration error: {e}"))?;
     if tls_state.is_some() {
-        log::info!("TLS enabled for all internet-facing servers");
+        log::info!("TLS certificate ready for the bindings that say tls");
     }
 
     let stores = ubbnode::store::StoreHandles { messages, profiles, wp, hadr, mheard };
@@ -446,6 +446,23 @@ fn spawn_beacons(
     }
 }
 
+fn presented(
+    binding: &urf::config::services::TcpBinding,
+    station: Option<&tls::TlsState>,
+) -> anyhow::Result<Option<tls::TlsState>> {
+    match &binding.tls {
+        None => Ok(None),
+        Some(urf::config::services::Tls::Own(own)) => {
+            Ok(Some(tls::load_from_pem(&own.cert, &own.key).map_err(|e| {
+                anyhow::anyhow!("TLS configuration error on {}: {e}", binding.addr)
+            })?))
+        }
+        Some(urf::config::services::Tls::Station) => station.cloned().map(Some).ok_or_else(|| {
+            anyhow::anyhow!("{}: tls asks for the station's certificate", binding.addr)
+        }),
+    }
+}
+
 async fn start_servers(
     sc: &urf::config::Config,
     w: &Wiring,
@@ -457,17 +474,8 @@ async fn start_servers(
     let svc =
         sc.services.clone().unwrap_or_else(urf::config::services::ServicesConfig::station_defaults);
 
-    // A binding that names its own certificate serves it; any other
-    // serves the station's.
     let tls_for =
-        |binding: &urf::config::services::TcpBinding| -> anyhow::Result<Option<tls::TlsState>> {
-            match &binding.tls {
-                Some(own) => Ok(Some(tls::load_from_pem(&own.cert, &own.key).map_err(|e| {
-                    anyhow::anyhow!("TLS configuration error on {}: {e}", binding.addr)
-                })?)),
-                None => Ok(w.tls_state.clone()),
-            }
-        };
+        |binding: &urf::config::services::TcpBinding| presented(binding, w.tls_state.as_ref());
 
     let mail = svc.bbs.as_ref();
     if let Some(cfg) = &svc.http {
