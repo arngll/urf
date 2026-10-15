@@ -148,6 +148,13 @@ fn scramble_bit(state: &mut i32, in_bit: i32) -> i32 {
     out_bit
 }
 
+fn descramble_bit(state: &mut i32, in_bit: i32) -> i32 {
+    // Descramble bit (from Direwolf).
+    let out_bit = (in_bit ^ *state) & 1;
+    *state = ((*state >> 1) | ((in_bit & 1) << 8)) ^ ((in_bit & 1) << 3);
+    out_bit
+}
+
 struct BitsOut<'a> {
     output: &'a mut [u8],
     byte: usize, // output byte index
@@ -180,9 +187,7 @@ pub(crate) fn descramble_block(input: &[u8], output: &mut [u8]) {
         let mut m = 0x80u8;
         while m != 0 {
             let in_bit = if byte & m != 0 { 1 } else { 0 };
-            // Descramble bit (from Direwolf).
-            let out_bit = (in_bit ^ state) & 1;
-            state = ((state >> 1) | ((in_bit & 1) << 8)) ^ ((in_bit & 1) << 3);
+            let out_bit = descramble_bit(&mut state, in_bit);
 
             if out_bit != 0 {
                 output[b] |= m;
