@@ -1,0 +1,24 @@
+// KZ2X-5 on 144.390: beacon and igate, which
+// Direwolf did.
+
+daemon {
+    address unix "/run/packetd/sessions.sock"
+}
+
+serve {
+    address tcp "127.0.0.1" 60053
+}
+
+aprs {
+    id "KZ2X-5"
+    ports "vhf1"
+    position 42.3736 -71.1097
+    beacon {
+        interval "10m"
+        symbol "/" "#"
+        status "Cambridge MA USA"
+    }
+    igate {
+        address tcp "noam.aprs2.net" 14580
+    }
+}

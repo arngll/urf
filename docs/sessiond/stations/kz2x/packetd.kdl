@@ -2,9 +2,10 @@
 //
 // packetd owns the links: AX.25 on each port, NET/ROM and INP3 between
 // nodes, ROSE where an X.121 number is called, and the session
-// interface sessiond and ubbnode reach it over.  It knows nothing about
-// axpad, ttylinkd or APRS; those are ubbnode's, and they arrive here
-// as circuits addressed to the callsigns ubbnode listens for.
+// interface sessiond, ubbnode and aprsd reach it over.  It knows nothing
+// about axpad, ttylinkd or APRS; axpad and ttylinkd are ubbnode's, and
+// they arrive here as circuits addressed to the callsigns ubbnode
+// listens for, and APRS is aprsd's.
 //
 // A port has no callsign of its own: the station is KZ2X, and that
 // is what packetd puts on a frame it originates.  The post gives each
@@ -57,7 +58,7 @@ port "vhf0" {
     quality 200
 }
 
-// 144.390.  ubbnode's APRS service beacons and igates here, and the
+// 144.390.  aprsd beacons and igates here, and the
 // port digipeats;
 // nothing answers a connect, so its quality is the floor.
 port "vhf1" {

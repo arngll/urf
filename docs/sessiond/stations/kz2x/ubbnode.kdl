@@ -93,20 +93,8 @@ services {
             "KZ2X-1 Unix and public access dial-through for Amateur Radio Timesharing.  Cambridge MA USA"
     }
 
-    // KZ2X-5 on 144.390: beacon and igate, which
-    // Direwolf did.
     aprs {
-        id "KZ2X-5"
-        ports "vhf1"
-        beacon {
-            interval 600
-            symbol "/" "#"
-            status "Cambridge MA USA"
-        }
-        igate {
-            address tcp "noam.aprs2.net" 14580
-            passcode 00000
-        }
+        address url "http://127.0.0.1:60053"
     }
 
     // sessiond binds these and does the login; what it hands over is a
