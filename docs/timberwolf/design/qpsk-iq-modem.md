@@ -807,6 +807,26 @@ repeating fill), where main decodes three such.  Resetting the
 survivor state at a keying's start would only change which turned
 keyings decode to frames.
 
+Noise fits the decoder's path as well.  Over 400000 steps of symbols
+drawn at random the agreement is 0.851 in the median and 0.875 at
+most, whatever their scale: half of a stretch with no keying on it
+agrees above 0.85, and a frame its deframer completes there passes
+if its FCS checks by chance.  Seed 58 of QPSK 16000's K=7 HDLC drift
+case at -6 dB decoded such a frame, 14 bytes opened by a lone flag,
+its path agreeing 0.858 and a quarter turn of it 0.872
+(timberwolf-z1r.147).  No bound on the agreement alone refuses it:
+over seeds 1-200 a genuine frame two flags opened decoded at 0.858
+too, and refusing a frame whose hypothesis fits worse than another
+hypothesis at its last bit lost 3837 genuine frames.  Each K=7 decoder says with each bit
+how its path fits the symbols (`coding::Fit`): no better than a
+quarter turn of a codeword, at 0.85 or below; as noise does, up to
+0.875; or as a codeword does.  A path refuses every frame it
+completes while it fits no better than a quarter turn, as before, and
+an HDLC frame a lone flag opened while it fits as noise does: a
+keying puts two flags or more before each of its frames, and noise
+makes a lone flag at one bit position in 256 and two in a row at one
+in 65536.
+
 An uncoded path has no code to measure its fit with, and a quarter turn
 maps the QPSK constellation onto itself: the four demodulators are one
 loop fed rotated input, so their carrier, timing and decision
@@ -851,14 +871,41 @@ a span opened by five flags across which another quadrant hears that
 keying's flags; so is a path in a keying's second frame whose payload
 another quadrant hears as flags.  Only the other quadrant's frame
 checking tells them apart, and holding for it would hold the second
-frame for as long as that quadrant's span lasts.  The K=7 and LDPC
-paths are left to their codes: their decided bits are not in step
-across paths (an LDPC path decides a block at once), and arbitrated by
-their bit counts they lost 5350 genuine LDPC HDLC frames over seeds
-1-200.  What still passes on an uncoded path is a frame opened by a
-lone flag across a keying whose own frame fails its FCS, and a frame
-opened by the previous keying's flags across a turned keying that
-follows with no gap; each needs its span's FCS to check by chance.
+frame for as long as that quadrant's span lasts.  The LDPC paths are
+left to their code: their decided bits are not in step across paths
+(an LDPC path decides a block at once), and arbitrated by their bit
+counts they lost 5350 genuine LDPC HDLC frames over seeds 1-200.
+What still passes on an uncoded path is a frame opened by a lone flag
+across a keying whose own frame fails its FCS, and a frame opened by
+the previous keying's flags across a turned keying that follows with
+no gap; each needs its span's FCS to check by chance.
+
+A K=7 path's decided bits are in step across the hypotheses
+(`coding::Decoder::in_step`), as an uncoded path's are: each decodes
+a bit a code symbol through the same traceback.  The code cannot see
+a half turn.  Every generator of the K=7 code has odd weight, so the
+complement of a codeword is a codeword, of the complemented bits: the
+hypothesis half a turn from a keying's decodes its bits complemented
+and agrees with its symbols as well as the keying's own does.  A run
+of flags complemented holds no flag.  In seed 119 of QPSK 16000's
+K=7 HDLC phase case at 0 dB quadrant 3 was in a span its first
+keying's tail had opened, five flags, when the second keying arrived
+half a turn from the first; the turned preamble, 0xc0 repeated at the
+span's alignment, held no flag, a flag the turned frame made by
+chance closed the span 39 bytes later, and its FCS checked, while
+quadrant 1 heard the second keying's 28 flags and its frame within
+that span (timberwolf-z1r.147).  K=7 paths therefore join the
+arbitration, and the receiver holds every frame a K=7 path takes, not
+only one a lone flag opened, while another K=7 path receives a span
+more flags opened within it, refusing it if such a frame passes its
+FCS.  An uncoded frame two flags or more opened is not held, since a
+quadrant that hears a keying's second frame's payload as flags would
+hold it for as long as that span lasts.  A K=7 frame is: a K=7
+path's quarter turns decode to bits as random as noise's, which hold
+two flags in a row at one bit position in 65536, and its half turn
+makes a run of flags only where the keying's own bits hold a run of
+their complement, 0x81 repeated, so another K=7 path seldom hears
+more flags within a frame of a keying it is not hearing.
 
 Over seeds 1-200 of the 999 O-QPSK, QPSK and DSSS cases, as sent and
 with each keying's phase turned (`channel --every-phase`), the receiver

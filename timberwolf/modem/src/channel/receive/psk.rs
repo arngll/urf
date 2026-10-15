@@ -393,27 +393,32 @@ mod tests {
         assert_eq!(heard(&symbols(&damaged(&[27, 67, 107]), &[])), vec![Err(IL2P_CRC)]);
     }
 
-    fn k7_keying(every: Option<usize>) -> Vec<SoftSymbol> {
-        let qpsk = crate::channel::Modulation::Psk {
-            mode: Mode::Qpsk,
-            symbol_rate: 16000.0,
-            rrc_alpha: 0.25,
-            coding: coding::Code::ViterbiK7,
-        };
-        let mut bits = framing::preamble(Framing::Hdlc, qpsk, None);
-        bits.extend(framing::frame(UI_FRAME, Framing::Hdlc).unwrap());
-        bits.extend(framing::tail(Framing::Hdlc, qpsk, None));
-        let mut coded = coding::Code::ViterbiK7.encode(&bits);
+    const K7_QPSK: crate::channel::Modulation = crate::channel::Modulation::Psk {
+        mode: Mode::Qpsk,
+        symbol_rate: 16000.0,
+        rrc_alpha: 0.25,
+        coding: coding::Code::ViterbiK7,
+    };
+
+    fn k7_keying_bits(frame: &[u8]) -> Vec<bool> {
+        let mut bits = framing::preamble(Framing::Hdlc, K7_QPSK, None);
+        bits.extend(framing::frame(frame, Framing::Hdlc).unwrap());
+        bits.extend(framing::tail(Framing::Hdlc, K7_QPSK, None));
+        coding::Code::ViterbiK7.encode(&bits)
+    }
+
+    fn contradicted(mut coded: Vec<bool>, every: Option<usize>) -> Vec<SoftSymbol> {
         if let Some(every) = every {
             coded.iter_mut().step_by(every).for_each(|bit| *bit = !*bit);
         }
         symbols(&coded, &[])
     }
 
-    fn heard_k7(symbols: &[SoftSymbol]) -> Vec<Vec<u8>> {
-        let mut path = Path::new(coding::Code::ViterbiK7.decoder(), &[Framing::Hdlc]);
-        let mut events = Vec::new();
-        path.process(symbols, 0, &mut events, &mut Vec::new());
+    fn k7_keying(every: Option<usize>) -> Vec<SoftSymbol> {
+        contradicted(k7_keying_bits(UI_FRAME), every)
+    }
+
+    fn decoded(events: Vec<Event>) -> Vec<Vec<u8>> {
         events
             .into_iter()
             .filter_map(|event| match event {
@@ -423,10 +428,78 @@ mod tests {
             .collect()
     }
 
+    fn heard_k7(symbols: &[SoftSymbol]) -> Vec<Vec<u8>> {
+        let mut hypotheses =
+            Hypotheses::new(&coding::Code::ViterbiK7, Mode::Qpsk, &[Framing::Hdlc], 1);
+        let mut events = Vec::new();
+        hypotheses.hear(0, symbols, &mut events);
+        hypotheses.settle(&mut events);
+        decoded(events)
+    }
+
     #[test]
     fn a_k7_path_takes_a_frame_from_a_codeword_stream_and_none_from_a_stream_that_is_no_codeword() {
         assert_eq!(heard_k7(&k7_keying(None)), vec![UI_FRAME.to_vec()]);
         assert_eq!(heard_k7(&k7_keying(Some(8))), Vec::<Vec<u8>>::new());
+    }
+
+    const FLAG: [bool; 8] = [false, true, true, true, true, true, true, false];
+
+    fn k7_frame_after_zeros(flags: usize, every: Option<usize>) -> Vec<SoftSymbol> {
+        let mut bits = vec![false; 400];
+        bits.extend(std::iter::repeat_n(FLAG, flags - 1).flatten());
+        bits.extend(framing::frame(UI_FRAME, Framing::Hdlc).unwrap());
+        bits.extend([false; 200]);
+        contradicted(coding::Code::ViterbiK7.encode(&bits), every)
+    }
+
+    #[test]
+    fn a_k7_path_fitting_its_symbols_as_noise_does_takes_a_frame_two_flags_opened_and_none_a_lone_flag_opened()
+     {
+        assert_eq!(heard_k7(&k7_frame_after_zeros(1, None)), vec![UI_FRAME.to_vec()]);
+        assert_eq!(heard_k7(&k7_frame_after_zeros(1, Some(14))), Vec::<Vec<u8>>::new());
+        assert_eq!(heard_k7(&k7_frame_after_zeros(2, Some(14))), vec![UI_FRAME.to_vec()]);
+    }
+
+    const HALF_TURNED_FRAME: &[u8] = b"\x1f\x76\x3b\x81hello, world";
+
+    fn heard_by_each_k7_quadrant(
+        first: &[bool],
+        second: &[bool],
+        quadrants: usize,
+    ) -> Vec<Vec<u8>> {
+        let symbols: Vec<Vec<SoftSymbol>> = (0..quadrants)
+            .map(|quarters| [turned(first, quarters), turned(second, quarters + 2)].concat())
+            .collect();
+        heard_by_each(coding::Code::ViterbiK7, &symbols)
+    }
+
+    #[test]
+    fn a_k7_quadrant_takes_its_frame_though_another_hears_more_of_its_keyings_flags_end_later() {
+        let frame = framing::frame(UI_FRAME, Framing::Hdlc).unwrap();
+        let early: Vec<bool> =
+            [vec![false; 8 * 19], FLAG.repeat(10), frame.clone(), vec![false; 300]].concat();
+        let mut late: Vec<bool> =
+            [vec![false; 4], FLAG.repeat(30), frame[..frame.len() - 8].to_vec(), vec![false; 300]]
+                .concat();
+        late.truncate(early.len());
+        let symbols =
+            [early, late].map(|bits| symbols(&coding::Code::ViterbiK7.encode(&bits), &[]));
+        assert_eq!(heard_by_each(coding::Code::ViterbiK7, &symbols), vec![UI_FRAME.to_vec()]);
+    }
+
+    #[test]
+    fn a_k7_quadrant_takes_no_frame_its_keyings_tail_opened_across_a_keying_half_a_turn_away() {
+        let (first, second) = (k7_keying_bits(UI_FRAME), k7_keying_bits(HALF_TURNED_FRAME));
+        let turned_fill = [&[0xc0][..], &[0x60; 32], &[0x20, 0xf8]].concat();
+        assert_eq!(
+            heard_by_each_k7_quadrant(&first, &second, 1),
+            vec![UI_FRAME.to_vec(), turned_fill]
+        );
+        assert_eq!(
+            heard_by_each_k7_quadrant(&first, &second, 4),
+            vec![UI_FRAME.to_vec(), HALF_TURNED_FRAME.to_vec()]
+        );
     }
 
     const SEED_179_KEYINGS: &str = "50464661a139865f9f9f9f9fabda817046a5e3e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e41052565020207390661411919868286df3f3f3f3f3f0";
@@ -454,24 +527,22 @@ mod tests {
             .collect()
     }
 
-    fn heard_by_each_quadrant(bits: &[bool]) -> Vec<Vec<u8>> {
-        let quadrants: Vec<Vec<SoftSymbol>> =
-            (0..4).map(|quarters| turned(bits, quarters)).collect();
-        let mut hypotheses = Hypotheses::new(&coding::Code::None, Mode::Qpsk, &[Framing::Hdlc], 4);
+    fn heard_by_each(code: coding::Code, quadrants: &[Vec<SoftSymbol>]) -> Vec<Vec<u8>> {
+        let mut hypotheses = Hypotheses::new(&code, Mode::Qpsk, &[Framing::Hdlc], quadrants.len());
         let mut events = Vec::new();
-        for at in 0..bits.len() / 2 {
+        for at in 0..quadrants[0].len() {
             for (hypothesis, symbols) in quadrants.iter().enumerate() {
                 hypotheses.hear(hypothesis, &symbols[at..=at], &mut events);
             }
             hypotheses.settle(&mut events);
         }
-        events
-            .into_iter()
-            .filter_map(|event| match event {
-                Event::Decoded { payload, .. } => Some(payload.to_vec()),
-                Event::Rejected(_) => None,
-            })
-            .collect()
+        decoded(events)
+    }
+
+    fn heard_by_each_quadrant(bits: &[bool]) -> Vec<Vec<u8>> {
+        let quadrants: Vec<Vec<SoftSymbol>> =
+            (0..4).map(|quarters| turned(bits, quarters)).collect();
+        heard_by_each(coding::Code::None, &quadrants)
     }
 
     #[test]

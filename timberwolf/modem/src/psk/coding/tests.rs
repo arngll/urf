@@ -6,7 +6,7 @@
 
 use proptest::prelude::*;
 
-use super::{Code, Decided, SoftSymbol};
+use super::{Code, Decided, Fit, SoftSymbol};
 
 /// The Viterbi stream's traceback: the symbols it holds before it
 /// decides the first bit.
@@ -105,7 +105,7 @@ fn bits() -> Vec<bool> {
 #[test]
 fn a_k7_path_agrees_with_a_codeword_stream() {
     let decided = Code::ViterbiK7.decoder().decide(&qpsk(&Code::ViterbiK7.encode(&bits())));
-    assert!(decided.iter().all(|decided| decided.agreeing));
+    assert!(decided.iter().all(|decided| decided.fit == Fit::Agrees));
 }
 
 #[test]
@@ -115,13 +115,49 @@ fn a_k7_path_decodes_a_stream_contradicting_one_coded_bit_in_eight_but_does_not_
         decided.iter().map(|decided| decided.value).collect::<Vec<_>>(),
         bits()[..decided.len()]
     );
-    assert!(decided[decided.len() / 2..].iter().all(|decided| !decided.agreeing));
+    assert!(decided[decided.len() / 2..].iter().all(|decided| decided.fit == Fit::Disagrees));
 }
 
 #[test]
 fn the_uncoded_and_ldpc_paths_always_agree() {
     for code in [Code::None, Code::LdpcTc512] {
         let sent = code.encode(&bits());
-        assert!(code.decoder().decide(&qpsk(&sent)).iter().all(|decided| decided.agreeing));
+        assert!(
+            code.decoder().decide(&qpsk(&sent)).iter().all(|decided| decided.fit == Fit::Agrees)
+        );
     }
+}
+
+#[test]
+fn a_k7_path_fits_a_codeword_stream_contradicting_one_coded_bit_in_fourteen_as_noise_does() {
+    let decided: Vec<Decided> = Code::ViterbiK7.decoder().decide(&contradicted(&bits(), 14));
+    assert!(decided[decided.len() / 2..].iter().all(|decided| decided.fit == Fit::AsNoise));
+}
+
+fn gaussian(rng: &mut proptest::test_runner::TestRng) -> f32 {
+    let uniform = |rng: &mut proptest::test_runner::TestRng| {
+        (rng.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (radius, angle) = (uniform(rng).max(f64::MIN_POSITIVE), uniform(rng));
+    ((-2.0 * radius.ln()).sqrt() * (std::f64::consts::TAU * angle).cos()) as f32
+}
+
+#[test]
+fn a_k7_path_fits_random_symbols_as_noise_does_or_worse_and_never_as_a_codeword_does() {
+    let mut rng = proptest::test_runner::TestRng::deterministic_rng(
+        proptest::test_runner::RngAlgorithm::ChaCha,
+    );
+    let symbols: Vec<SoftSymbol> = (0..20_000)
+        .map(|_| SoftSymbol {
+            bits: 0,
+            num_bits: 2,
+            llr: [gaussian(&mut rng), gaussian(&mut rng), 0.0],
+        })
+        .collect();
+    let fits: Vec<Fit> =
+        Code::ViterbiK7.decoder().decide(&symbols).iter().map(|decided| decided.fit).collect();
+    assert_eq!(
+        [Fit::Disagrees, Fit::AsNoise, Fit::Agrees].map(|fit| fits.contains(&fit)),
+        [true, true, false]
+    );
 }
