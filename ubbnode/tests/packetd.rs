@@ -374,6 +374,33 @@ fn ubbnode_attaches_to_its_engine_over_a_socket() {
 
 #[test]
 #[ignore = "stands a live packetd up: tools/interop.sh"]
+fn ubbnode_answers_again_once_its_engine_restarts() {
+    let bin = Bins::from_env();
+    let mut stations = Stations::new(bin);
+    let modem = stations.ether(&["2m"]);
+    let socket = stations.packetd_at_socket("N7LEM", "2m", &modem);
+    stations.packetd("VK2DOT", "2m", &modem, "");
+    stations.ubbnode_over(&format!("unix \"{}\"", socket.display()));
+    let reaches_the_node = |stations: &Stations| {
+        stations.call_until(
+            &["N7LEM", "--from", "VK2DOT", "--sessions", &stations.sessions(0), "--seconds", "3"],
+            "N7LEM > ",
+            "over PROTOCOL_AX25",
+            Duration::from_secs(60),
+        )
+    };
+    reaches_the_node(&stations);
+
+    drop(stations.children.remove(1));
+    let station = Station::new("N7LEM", &modem).sessions_at(&socket).port("vhf", "2m");
+    let again = Packetd::start(&stations.bin, stations.dir.path(), "n7lem-again", &station);
+    stations.children.push(again.child);
+
+    reaches_the_node(&stations);
+}
+
+#[test]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
 fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
@@ -419,6 +446,62 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
         Duration::from_secs(40),
     );
     assert!(stdout.contains("Welcome to chat!"), "{stdout:?}");
+}
+
+fn connect_until(node: &mut Telnet, command: &str, answered: &str, within: Duration) {
+    let deadline = Instant::now() + within;
+    loop {
+        node.say(command);
+        match node.try_expect(answered, Duration::from_secs(15)) {
+            Ok(_) => return,
+            Err(why) => {
+                assert!(Instant::now() < deadline, "{command}: {why}");
+                node.expect("N7LEM > ", Duration::from_secs(15));
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn a_caller_at_the_node_prompt_connects_out_over_ax25_and_netrom() {
+    let bin = Bins::from_env();
+    let mut stations = Stations::new(bin);
+    let modem = stations.ether(&["2m"]);
+    let a = stations.packetd("N7LEM", "2m", &modem, &netrom_block(""));
+    let b = stations.packetd("VK2DOT", "2m", &modem, &netrom_block(""));
+    let telnet = stations.ubbnode(a);
+    stations.ubbnode_as(
+        "VK2DOT",
+        b,
+        "",
+        r#"
+node {
+    address netrom "DOTNOD" quality=200
+}
+chat {
+    welcome "Welcome to chat!"
+    address ax25 "VK2DOT-2"
+}
+"#,
+    );
+
+    let mut node = Telnet::connect(telnet, Duration::from_secs(10));
+    node.expect("user: ", Duration::from_secs(10));
+    node.say("W1AW");
+    node.expect("N7LEM > ", Duration::from_secs(10));
+
+    connect_until(&mut node, "C 1 VK2DOT-2", "welcome to VK2DOT-2 chat", Duration::from_secs(40));
+    node.say("/B");
+    node.expect("N7LEM > ", Duration::from_secs(30));
+
+    connect_until(&mut node, "C DOTNOD", "VK2DOT > ", Duration::from_secs(60));
+    node.say("PORTS");
+    let ports = node.expect("VK2DOT > ", Duration::from_secs(30));
+    assert!(ports.contains("  1 vhf      VK2DOT    tw:2m"), "{ports}");
+    node.say("BYE");
+    node.expect("N7LEM > ", Duration::from_secs(30));
 }
 
 #[test]

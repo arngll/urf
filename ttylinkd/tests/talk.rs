@@ -10,12 +10,12 @@
 //! them over AX.25.  The packetd binaries are found where `PACKETD_BIN`
 //! points; `tools/interop.sh` runs this.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use testkit::packetd::{Bins, Ether, Packetd, Station};
-use testkit::{Telnet, log_dir, write_file};
+use testkit::packetd::{Address, Bins, Ether, Packetd, Station};
+use testkit::{ChildGuard, Telnet, log_dir, write_file};
 use urf::types::station;
 
 #[test]
@@ -33,53 +33,7 @@ fn a_caller_reaches_an_operator_at_the_keyboard() {
     let calling =
         Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
 
-    let identity = dir.join("identity.db");
-    let kz2x = station::Callsign::new("KZ2X").unwrap();
-    let credentials = urf::identity::Credentials::new(
-        &mut rand::rng(),
-        &urf::identity::Params::new(8, 1, 1, None).unwrap(),
-        &kz2x,
-        "secret",
-    )
-    .unwrap();
-    urf::identity::store::Handle::open(&identity)
-        .unwrap()
-        .update(&kz2x, move |record| record.set(credentials))
-        .unwrap();
-
-    // ttylinkd answers at KZ2X-2 and takes operators on its own port.
-    let config = write_file(
-        &dir,
-        "ttylinkd.kdl",
-        &format!(
-            r#"
-daemon {{
-    address url "{}"
-}}
-
-talk {{
-    address ax25 "KZ2X-2"
-    at_once 1
-    offer "*** call from"
-    away "Nobody is at the keyboard.  Please leave mail."
-    operator {{
-        address tcp "127.0.0.1" 0
-        callsign "KZ2X"
-        identity "{}"
-    }}
-}}
-"#,
-            answering.sessions.url(),
-            identity.display()
-        ),
-    );
-    let ttylinkd = testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_ttylinkd")),
-        &[config.to_str().unwrap()],
-        &dir.join("ttylinkd.log"),
-        &[("RUST_LOG", "info")],
-    );
-    ttylinkd.says("ttylinkd answers at ", Duration::from_secs(10));
+    let ttylinkd = ttylinkd(&dir, &answering.sessions);
     let terminals = ttylinkd.bound("ttylinkd", Duration::from_secs(10)).port();
 
     let mut stranger = Telnet::connect(terminals, Duration::from_secs(10));
@@ -93,12 +47,7 @@ talk {{
     guessing.say("wrong");
     guessing.expect("ttylinkd: login failed.", Duration::from_secs(10));
 
-    let mut operator = Telnet::connect(terminals, Duration::from_secs(10));
-    operator.expect("callsign: ", Duration::from_secs(10));
-    operator.say("kz2x");
-    operator.expect("password: ", Duration::from_secs(10));
-    operator.say("secret");
-    operator.expect("ttylinkd: KZ2X, waiting for a call.", Duration::from_secs(10));
+    let mut operator = operator_at(terminals);
     ttylinkd.says("operator KZ2X (0) attached a terminal from ", Duration::from_secs(10));
 
     // W1AW calls KZ2X-2 and says something.
@@ -135,4 +84,113 @@ talk {{
         "what the operator typed reaches the caller: {stdout:?}\nttylinkd:\n{}",
         ttylinkd.tail()
     );
+}
+
+#[test]
+#[ignore = "stands a live packetd up: tools/interop.sh"]
+fn a_caller_reaches_the_operator_once_the_engine_restarts() {
+    let bins = Bins::from_env();
+    let dir = log_dir();
+    let ether = Ether::start(&bins, &dir, &["2m"]);
+    let socket = testkit::socket_at(&dir, "kz2x.sock");
+    let station = Station::new("KZ2X", &ether.at).sessions_at(&socket).port("vhf", "2m");
+    let answering = Packetd::start(&bins, &dir, "kz2x", &station);
+    let calling =
+        Packetd::start(&bins, &dir, "w1aw", &Station::new("W1AW", &ether.at).port("vhf", "2m"));
+    let ttylinkd = ttylinkd(&dir, &answering.sessions);
+    let terminals = ttylinkd.bound("ttylinkd", Duration::from_secs(10)).port();
+    let mut operator = operator_at(terminals);
+
+    drop(answering);
+    let _again = Packetd::start(&bins, &dir, "kz2x-again", &station);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (_, _, stderr) = bins.place_call(&[
+            "KZ2X-2",
+            "--from",
+            "W1AW",
+            "--port",
+            "vhf",
+            "--sessions",
+            &calling.sessions.url(),
+            "--send",
+            "hello again",
+            "--seconds",
+            "5",
+        ]);
+        if operator.try_expect("*** call from W1AW", Duration::from_secs(5)).is_ok() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no call reached the operator after the engine restarted: {stderr}\nttylinkd:\n{}",
+            ttylinkd.tail()
+        );
+    }
+}
+
+fn operator_identity(dir: &Path) -> PathBuf {
+    let identity = dir.join("identity.db");
+    let kz2x = station::Callsign::new("KZ2X").unwrap();
+    let credentials = urf::identity::Credentials::new(
+        &mut rand::rng(),
+        &urf::identity::Params::new(8, 1, 1, None).unwrap(),
+        &kz2x,
+        "secret",
+    )
+    .unwrap();
+    urf::identity::store::Handle::open(&identity)
+        .unwrap()
+        .update(&kz2x, move |record| record.set(credentials))
+        .unwrap();
+    identity
+}
+
+fn ttylinkd(dir: &Path, engine: &Address) -> ChildGuard {
+    let identity = operator_identity(dir);
+
+    // ttylinkd answers at KZ2X-2 and takes operators on its own port.
+    let config = write_file(
+        dir,
+        "ttylinkd.kdl",
+        &format!(
+            r#"
+daemon {{
+    address {}
+}}
+
+talk {{
+    address ax25 "KZ2X-2"
+    at_once 1
+    offer "*** call from"
+    away "Nobody is at the keyboard.  Please leave mail."
+    operator {{
+        address tcp "127.0.0.1" 0
+        callsign "KZ2X"
+        identity "{}"
+    }}
+}}
+"#,
+            engine.kdl(),
+            identity.display()
+        ),
+    );
+    let ttylinkd = testkit::process::spawn_with(
+        Path::new(env!("CARGO_BIN_EXE_ttylinkd")),
+        &[config.to_str().unwrap()],
+        &dir.join("ttylinkd.log"),
+        &[("RUST_LOG", "info")],
+    );
+    ttylinkd.says("ttylinkd answers at ", Duration::from_secs(10));
+    ttylinkd
+}
+
+fn operator_at(terminals: u16) -> Telnet {
+    let mut operator = Telnet::connect(terminals, Duration::from_secs(10));
+    operator.expect("callsign: ", Duration::from_secs(10));
+    operator.say("kz2x");
+    operator.expect("password: ", Duration::from_secs(10));
+    operator.say("secret");
+    operator.expect("ttylinkd: KZ2X, waiting for a call.", Duration::from_secs(10));
+    operator
 }
