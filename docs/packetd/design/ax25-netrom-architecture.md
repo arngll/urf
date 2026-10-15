@@ -4349,8 +4349,12 @@ router did not place brings the router a `session::Session` for that
 link, made once, on which it writes NET/ROM back down the link and
 hears the link come up or go; a link the router places for a
 neighbor (`Handle::call_for_netrom`) is given the router's end at
-birth and no text session, so text arriving on it is offered to
-listeners as on any link.  The router's writes go through the link
+birth and no text session, and text arriving on it is offered to
+nobody: no one called this node, and what arrives is the far end's
+connect text, from a node that offered the link to its own listener.
+Offered here, this node's prompt would answer that node's, and each
+answer the other's for as long as the link stays up (ukza-831.124).
+The router's writes go through the link
 thread like a session's, and never block the router: `Writer::try_send`
 hands data back when the link has all it can hold.  When the router
 lets go of a link that has no text session, the link comes down.
@@ -4366,8 +4370,8 @@ same way, with `Closed::InternodeLink`, whose detail says so: LinBPQ
 drops text on an internode link, and nothing on the link would tell
 a far end of either kind that a session had joined it, so a caller
 would wait for a greeting that comes only after it speaks.  Text a
-peer sends on such a link is still offered to listeners as any
-link's first text frame.  Text nobody takes on a link the router
+peer sends on such a link it opened is still offered to listeners as
+any link's first text frame.  Text nobody takes on a link the router
 uses is dropped and the link kept; on any other link it still brings
 the link down.
 

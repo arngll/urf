@@ -87,6 +87,7 @@ pub(crate) struct LinkThread {
     /// neighbor's link was admitted by the network layer and is
     /// nobody's until its first frame says whose.
     admitted_by_a_text_service: bool,
+    placed_by_us: bool,
 }
 
 /// When the link's timers are due and what they measure.
@@ -247,6 +248,7 @@ impl LinkThread {
             session_connected: false,
             route: born.origin.route(),
             admitted_by_a_text_service: born.origin.admitted_by_a_text_service(),
+            placed_by_us: matches!(born.origin, switch::Origin::Outbound { .. }),
         };
         lt.switch.numbered(&lt.key, lt.ctx.modulus());
         // A link not yet up owes nobody an offer: it makes its own when
@@ -1077,7 +1079,7 @@ impl LinkThread {
         }
         let (attachment, session) = session::attach();
         let call = crate::listener::Incoming::Link { key: self.key, port: self.port_id, session };
-        match self.switch.listeners().offer(call) {
+        match self.offer(call) {
             Ok(()) => {
                 info!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -1108,6 +1110,13 @@ impl LinkThread {
             // and what the link is for is not settled yet.
             Err(_) => false,
         }
+    }
+
+    fn offer(&self, call: crate::listener::Incoming) -> Result<(), crate::listener::Incoming> {
+        if self.placed_by_us {
+            return Err(call);
+        }
+        self.switch.listeners().offer(call)
     }
 
     /// Whether text nobody serves is dropped rather than ending the
