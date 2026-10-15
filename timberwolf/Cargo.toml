@@ -33,6 +33,7 @@ kdl.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+tempfile.workspace = true
 
 # loom stands in for std::sync when the loom models run
 # (RUSTFLAGS='--cfg timberwolf_loom', tools/loom.sh); src/sync.rs picks one.

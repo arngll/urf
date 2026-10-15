@@ -376,3 +376,23 @@ fn kz2x_passes_check() {
         "station: KZ2X\ntnc: unix:/run/packetd/sessions.sock\nsessions: unix /run/sessiond/sessions.sock\n"
     );
 }
+
+#[test]
+fn check_says_what_kz2x_would_run() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_sessiond"))
+        .args([
+            "--check",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/sessiond/stations/kz2x/sessiond.kdl"),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
+        (
+            Some(0),
+            "station: KZ2X\ntnc: unix:/run/packetd/sessions.sock\nsessions: unix /run/sessiond/sessions.sock\n"
+        ),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

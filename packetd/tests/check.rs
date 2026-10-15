@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: ISC
+
+use std::process::{Command, Output};
+
+fn check(config: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_packetd")).args(["--check", config]).output().unwrap()
+}
+
+#[test]
+fn check_says_what_kz2x_would_run_and_exits() {
+    let output =
+        check(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/sessiond/stations/kz2x/packetd.kdl"));
+    assert_eq!(
+        (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
+        (
+            Some(0),
+            "node: KZ2X, hamaddr KZ2X\n\
+             sessions: unix /run/packetd/sessions.sock\n\
+             modem tcp: http://127.0.0.1:10095/\n\
+             modem tw: unix:/run/timberwolf/modem.sock\n\
+             modem udp0: http://127.0.0.1:10093/\n\
+             modem udp1: http://127.0.0.1:10094/\n\
+             port 1 vhf0: modem tw channel 2m, AFSK1200 HDLC\n\
+             port 2 vhf1: modem tw channel aprs, AFSK1200 HDLC\n\
+             port 3 udp0: modem udp0 channel peers, AFSK1200 HDLC\n\
+             port 4 udp1: modem udp1 channel loopback, AFSK1200 HDLC\n\
+             port 5 kw1u: modem tcp channel kw1u, AFSK1200 HDLC\n\
+             netrom: KZ2X, routes 5\n\
+             rose: 2403110100, routes 1\n"
+        ),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn check_names_what_it_refuses_and_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("packetd.kdl");
+    std::fs::write(&config, "node {\n    callsign \"KZ2X\"\n}\n").unwrap();
+    let output = check(config.to_str().unwrap());
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).as_ref(),
+            String::from_utf8_lossy(&output.stderr).as_ref()
+        ),
+        (Some(1), "", "Error: missing required field 'hamaddr' in node 'node'\n")
+    );
+}

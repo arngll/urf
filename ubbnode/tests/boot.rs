@@ -508,3 +508,38 @@ fn kz2x_passes_check() {
         .join("\n")
     );
 }
+
+#[test]
+fn check_says_what_kz2x_would_run() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ubbnode"))
+        .args([
+            "--check",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/sessiond/stations/kz2x/ubbnode.kdl"),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
+        (
+            Some(0),
+            "station: KZ2X\n\
+             tnc: unix:/run/packetd/sessions.sock\n\
+             daemon: unix:/run/sessiond/sessions.sock\n\
+             tls: self-signed certificate\n\
+             node: answers at KZNODE (quality 200)\n\
+             telnet: [::]:23\n\
+             ssh: [::]:22\n\
+             http: 127.0.0.1:8080\n\
+             finger: [::]:79\n\
+             convers: answers at KZ2X-7, KZCONV (quality 180)\n\
+             spawn TIP: /opt/local/sbin/axpad, answers at KZ2X-1, KZPAD (quality 235)\n\
+             spawn TTYLINK: /opt/local/sbin/ttylinkd -f /opt/local/etc/ax25/ttylinkd.conf, \
+             answers at KZ2X-4\n\
+             beacon ID: to ID as KZ2X-1 on port vhf0 every 30m\n\
+             beacon BEACON: to BEACON on port vhf0 every 1h\n\
+             aprs: at http://127.0.0.1:60053\n"
+        ),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
