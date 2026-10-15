@@ -1,3 +1,0 @@
-station: KZ2X
-tnc: unix:/run/packetd/sessions.sock
-sessions: unix /run/sessiond/sessions.sock

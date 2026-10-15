@@ -479,8 +479,9 @@ fn http_answers(port: u16) {
 
 #[test]
 fn kz2x_passes_check() {
-    let config = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../docs/sessiond/stations/kz2x/ubbnode.kdl");
+    let dir = tempfile::tempdir().unwrap();
+    let config =
+        write_config(dir.path(), include_str!("../../docs/sessiond/stations/kz2x/ubbnode.kdl"));
 
     let output = spawn_ubbnode_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));

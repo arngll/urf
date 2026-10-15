@@ -365,8 +365,9 @@ sessions {{
 
 #[test]
 fn kz2x_passes_check() {
+    let dir = tempfile::tempdir().unwrap();
     let config =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/sessiond/stations/kz2x/sessiond.kdl");
+        write_config(dir.path(), include_str!("../../docs/sessiond/stations/kz2x/sessiond.kdl"));
 
     let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
