@@ -658,6 +658,42 @@ mod tests {
         assert!(matches!(decode_hdlc_bytes(&[0x7E, 0x7E, 0x7E]), Ok(None)));
     }
 
+    fn openings(bits: impl IntoIterator<Item = bool>) -> Vec<Option<(u32, u32)>> {
+        let mut decoder = HdlcDecoder::new();
+        let mut buf = [0u8; 256];
+        bits.into_iter()
+            .map(|bit| {
+                let _ = decoder.push_bit(bit, &mut buf);
+                decoder.opening().map(|opening| (opening.flags.get(), opening.age))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_span_is_opened_by_the_flags_in_a_row_before_it_and_aged_by_the_bits_heard_since() {
+        let heard = openings(FLAG.iter().chain(&FLAG).chain(&FLAG).copied().chain([true, false]));
+        let mut expected = vec![None; 7];
+        expected.push(Some((1, 0)));
+        expected.extend((1..8).map(|age| Some((1, age))));
+        expected.push(Some((2, 0)));
+        expected.extend((1..8).map(|age| Some((2, age))));
+        expected.extend([Some((3, 0)), Some((3, 1)), Some((3, 2))]);
+        assert_eq!(heard, expected);
+    }
+
+    #[test]
+    fn a_flag_after_a_whole_byte_opens_a_span_of_one_flag() {
+        let bits = FLAG.iter().chain(&FLAG).copied().chain([false; 8]).chain(FLAG);
+        assert_eq!(openings(bits).last(), Some(&Some((1, 0))));
+    }
+
+    #[test]
+    fn no_span_is_open_while_hunting_or_after_an_abort() {
+        let heard = openings([true; 3].into_iter().chain(FLAG).chain([true; 7]));
+        assert_eq!(heard[..3], [None; 3]);
+        assert_eq!(heard.last(), Some(&None));
+    }
+
     fn decode_soft(frame: &[u8], flipped: Option<usize>) -> Option<Bytes> {
         let mut encoded = [0u8; 256];
         let len = crate::hdlc_encode::hdlc_encode(frame, &mut encoded).unwrap();

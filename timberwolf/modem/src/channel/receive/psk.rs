@@ -265,4 +265,75 @@ mod tests {
         assert_eq!(heard_k7(&k7_keying(None)), vec![UI_FRAME.to_vec()]);
         assert_eq!(heard_k7(&k7_keying(Some(8))), Vec::<Vec<u8>>::new());
     }
+
+    const SEED_179_KEYINGS: &str = "50464661a139865f9f9f9f9fabda817046a5e3e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e41052565020207390661411919868286df3f3f3f3f3f0";
+
+    const RECEIVE_READY: &[u8] = b"\x82\xa0\xa4\xa6\x40\x40\xe0\x9c\x60\x86\x82\x98\x98\x61\x41";
+
+    fn hex_bits(hex: &str) -> Vec<bool> {
+        (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+            .flat_map(|byte| (0..8).rev().map(move |bit| byte >> bit & 1 == 1))
+            .collect()
+    }
+
+    fn turned(bits: &[bool], quarters: usize) -> Vec<SoftSymbol> {
+        let rail = |bit: bool| if bit { -1.0 } else { 1.0 };
+        bits.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[i, q]| {
+                let point =
+                    (0..quarters).fold(iq(rail(i), rail(q)), |point, _| iq(-point.im, point.re));
+                demap(Constellation::Qpsk, point)
+            })
+            .collect()
+    }
+
+    fn heard_by_each_quadrant(bits: &[bool]) -> Vec<Vec<u8>> {
+        let quadrants: Vec<Vec<SoftSymbol>> =
+            (0..4).map(|quarters| turned(bits, quarters)).collect();
+        let mut hypotheses = Hypotheses::new(&coding::Code::None, Mode::Qpsk, &[Framing::Hdlc], 4);
+        let mut events = Vec::new();
+        for at in 0..bits.len() / 2 {
+            for (hypothesis, symbols) in quadrants.iter().enumerate() {
+                hypotheses.hear(hypothesis, &symbols[at..=at], &mut events);
+            }
+            hypotheses.settle(&mut events);
+        }
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Decoded { payload, .. } => Some(payload.to_vec()),
+                Event::Rejected(_) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_quadrant_takes_no_frame_a_lone_flag_opened_across_a_keying_another_quadrant_heard_the_flags_and_frame_of()
+     {
+        assert_eq!(
+            heard_by_each_quadrant(&hex_bits(SEED_179_KEYINGS)),
+            vec![RECEIVE_READY.to_vec()]
+        );
+    }
+
+    #[test]
+    fn a_quadrant_takes_its_frames_though_a_turned_quadrant_hears_flags_in_them() {
+        let qpsk = crate::channel::Modulation::Psk {
+            mode: Mode::Qpsk,
+            symbol_rate: 16000.0,
+            rrc_alpha: 0.25,
+            coding: coding::Code::None,
+        };
+        let frames = [[UI_FRAME, &[b'0'; 48]].concat(), [UI_FRAME, b"!", &[b'0'; 48]].concat()];
+        let mut bits = framing::preamble(Framing::Hdlc, qpsk, None);
+        for frame in &frames {
+            bits.extend(framing::frame(frame, Framing::Hdlc).unwrap());
+        }
+        bits.extend(framing::tail(Framing::Hdlc, qpsk, None));
+        assert_eq!(heard_by_each_quadrant(&bits), frames);
+    }
 }
