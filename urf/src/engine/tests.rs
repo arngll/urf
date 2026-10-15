@@ -1725,12 +1725,12 @@ fn ubbnode_listens_on_sessiond_for_its_telnet_and_ssh_bindings_and_its_spawn_por
         ListenRequest {
             listen: Some(listen_request::Listen::Telnet(packet_api::TelnetListen {
                 address: Some(packet_api::Socket { address: "127.0.0.1:8010".into() }),
-                tls: Some(packet_api::Tls { cert: String::new(), key: String::new() }),
+                tls: None,
                 srp: false,
                 service: "telnet".to_owned(),
             })),
             backlog: None,
         },
-        "a binding without its own certificate takes the station's, and auto_cert is self-signed"
+        "a binding without a tls block of its own is plain, whatever the station's certificate"
     );
 }

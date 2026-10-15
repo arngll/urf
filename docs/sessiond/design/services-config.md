@@ -192,10 +192,19 @@ services {
     another is never answered.
   - `netrom <alias>` with `quality=N` — NET/ROM alias and quality.
 
-- **TLS is per TCP binding, not global.**  Each `tcp` entry can
-  have its own TLS configuration.  This replaces the global
-  `TlsConfig`.  A service can have both a plaintext and TLS
-  binding simultaneously (e.g., HTTP on 8080 and HTTPS on 8443).
+- **TLS is per TCP binding, not global.**  A binding is plain unless
+  it has a `tls` block of its own; nothing is inherited station-wide.
+  The certificate source is configured once, in the top-level `tls`
+  section (`cert_path` and `key_path`, or `auto_cert`), and a binding
+  opts in to it with an empty block, `address tcp "*" 992 { tls {} }`.
+  A binding may instead name a certificate of its own, `tls { cert
+  "…"; key "…" }`.  An empty `tls` block in a file with no `tls`
+  section is refused.  A service can have both a plaintext and TLS
+  binding simultaneously (e.g., telnet on 23 and 992, HTTP on 8080
+  and HTTPS on 8443).  Dan, 2026-10-15 (usrv-6so.235): a station-wide
+  certificate had made every listener TLS-only, telnet on port 23
+  among them, so plain telnet clients and LinBPQ and JNOS2 telnet
+  forwarding heard nothing.
 
 - **Nesting follows ownership.**  SMTP, POP3, and NNTP are children
   of `mail` because they serve the mail store.  Chat links are

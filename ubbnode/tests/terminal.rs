@@ -123,3 +123,45 @@ fn telnet_and_ssh_reach_ubbnode_through_sessiond() {
         Ok(())
     });
 }
+
+#[test]
+fn plain_telnet_reaches_the_login_prompt_beside_a_tls_listener() {
+    let dir = scratch_dir();
+    let daemon = Daemon::start(dir.path());
+    let ubbnode = write_config(
+        dir.path(),
+        &format!(
+            r#"
+{}{}
+tls {{
+    auto_cert #true
+}}
+services {{
+    telnet {{
+        address tcp "127.0.0.1" 0
+    }}
+    spawn "ECHO" {{
+        command "/bin/cat"
+        address tcp "127.0.0.1" 0 {{ tls {{}} }}
+    }}
+}}
+"#,
+            support::station(&dir.path().join("data")),
+            daemon.section(),
+        ),
+    );
+    let ubbnode = spawn_ubbnode(&ubbnode);
+    let asked = |service| daemon.child.bound(service, Duration::from_secs(10)).port();
+    let (telnet, echo) = (asked("telnet"), asked("ECHO"));
+    against(vec![daemon.child, ubbnode], || {
+        let mut plain = connect(telnet, Duration::from_secs(10));
+        expect(&mut plain, "user: ", Duration::from_secs(5))?;
+
+        let mut secured = connect(echo, Duration::from_secs(10));
+        say(&mut secured, "K1ABC");
+        match expect(&mut secured, "user: ", Duration::from_secs(2)) {
+            Ok(heard) => Err(format!("the TLS listener answered in the clear: {heard:?}")),
+            Err(_) => Ok(()),
+        }
+    });
+}

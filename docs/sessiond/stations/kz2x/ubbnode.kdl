@@ -99,7 +99,10 @@ services {
 
     // sessiond binds these and does the login; what it hands over is a
     // caller already proven, arriving here as a circuit.
-    telnet { address tcp "*" 23 }
+    telnet {
+        address tcp "*" 23
+        address tcp "*" 992 { tls {} }
+    }
     ssh { address tcp "*" 22 }
 
     http { address tcp "127.0.0.1" 8080 }

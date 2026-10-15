@@ -449,7 +449,7 @@ fn the_reference_config_passes_check() {
             "node: answers at LEM (quality 200)",
             "telnet: 127.0.0.1:8010",
             "ssh: [::]:8022",
-            "http: [::]:8080",
+            "http: [::]:8080, [::]:8443 (tls)",
             "finger: 127.0.0.1:79",
             "bbs: answers at N7LEM-1, LEMBBS (quality 200)",
             "smtp: 127.0.0.1:2525",
@@ -493,7 +493,7 @@ fn kz2x_passes_check() {
             "daemon: unix:/run/sessiond/sessions.sock",
             "tls: self-signed certificate",
             "node: answers at KZNODE (quality 200)",
-            "telnet: [::]:23",
+            "telnet: [::]:23, [::]:992 (tls)",
             "ssh: [::]:22",
             "http: 127.0.0.1:8080",
             "finger: [::]:79",
@@ -527,7 +527,7 @@ fn check_says_what_kz2x_would_run() {
              daemon: unix:/run/sessiond/sessions.sock\n\
              tls: self-signed certificate\n\
              node: answers at KZNODE (quality 200)\n\
-             telnet: [::]:23\n\
+             telnet: [::]:23, [::]:992 (tls)\n\
              ssh: [::]:22\n\
              http: 127.0.0.1:8080\n\
              finger: [::]:79\n\

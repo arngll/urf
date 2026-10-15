@@ -1044,6 +1044,22 @@ telnet {
 }
 
 #[test]
+fn a_binding_that_presents_the_station_certificate_needs_one() {
+    let refused = "address tcp = \"[::]:992\": its tls presents the station's certificate, and there is no tls section";
+    assert_eq!(value_error("services { telnet { address tcp \"*\" 992 { tls {} } } }"), refused);
+    assert_eq!(
+        value_error(
+            "services { spawn \"ECHO\" { command \"/bin/cat\"; address tcp \"*\" 992 { tls {} } } }"
+        ),
+        refused
+    );
+    assert_eq!(
+        value_error("services { telnet { address tcp \"*\" 992 { tls { cert \"c.pem\" } } } }"),
+        "missing tls.key"
+    );
+}
+
+#[test]
 fn a_chat_link_without_a_remote_is_refused() {
     assert_eq!(value_error("services { chat { link { alias \"HUB\" } } }"), "missing link.remote");
 }

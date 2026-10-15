@@ -76,6 +76,7 @@ tnc {
 services {
     http {
         address tcp "*" 8080
+        address tcp "*" 8443 { tls {} }
     }
     finger {
         address tcp "*" 79
@@ -139,7 +140,8 @@ single server.  The config layer handles this:
 - **TLS**: `TlsConfig` (cert paths, auto-cert flag) is resolved
   once to a `TlsState` at startup (runtime work: reading cert
   files, optional self-signed generation).  The `TlsState` is
-  passed by reference to servers that need it.
+  passed by reference to the servers whose bindings say `tls`;
+  a binding without it is plain.
 
 Both are legitimate runtime construction that belongs in main.rs —
 the config layer provides the inputs, main.rs does the IO (file

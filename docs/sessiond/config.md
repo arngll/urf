@@ -57,7 +57,10 @@ services {
     }
     telnet { address tcp "127.0.0.1" 8010 }
     ssh { address tcp "*" 8022 }
-    http { address tcp "*" 8080 }
+    http {
+        address tcp "*" 8080
+        address tcp "*" 8443 { tls {} }
+    }
     finger { address tcp "127.0.0.1" 79 }
     bbs {
         address ax25 "N7LEM-1"
@@ -187,7 +190,10 @@ NET/ROM (usrv-6so.227).
 
 ## `tls` (ubbnode)
 
-The certificate listeners present when they name none of their own.
+The station's certificate: what a binding that says `tls` and names
+no certificate of its own presents.  It makes no listener TLS by
+itself; a binding without a `tls` block of its own is plain, whatever
+this says.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -288,9 +294,9 @@ Every listening service takes these.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.telnet.address` | `tcp "host" port`, repeats | none | Bind this address; `"*"` is every interface.  Every address given is listened on. |
-| `services.telnet.address.tls` | block | none | Serve TLS on this binding with its own certificate, in place of the station's. |
-| `services.telnet.address.tls.cert` | path | required | The certificate. |
-| `services.telnet.address.tls.key` | path | required | Its private key. |
+| `services.telnet.address.tls` | block | none | Serve TLS on this binding.  Empty, `tls {}`, it presents the station's certificate, and the file must have a `tls` section; with `cert` and `key`, its own.  Without it the binding is plain. |
+| `services.telnet.address.tls.cert` | path | none | The binding's own certificate; given with `key`. |
+| `services.telnet.address.tls.key` | path | none | Its private key; given with `cert`. |
 | `services.telnet.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | Who may connect out over the air from a session here without having proved the callsign they logged in as: anyone who reaches the listener, only a caller who reached a loopback listener, or nobody.  A caller who gave a password or an SRP-6a proof may regardless, and so may a station that arrived over the air, which is transmitting already. |
 
 ### `services.ssh`
