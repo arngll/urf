@@ -389,7 +389,7 @@ impl Mac {
     pub(crate) fn passes(
         &self,
         frame: &mut protocol::ax25::Addressed,
-        heard: &protocol::ax25::Frame,
+        heard: &protocol::ax25::Ui,
         now: Instant,
     ) -> bool {
         let mut passed = frame.clone();
@@ -397,8 +397,8 @@ impl Mac {
             return false;
         }
         let key = crate::dupe::Key {
-            src: *heard.src_id(),
-            dst: *heard.dst_id(),
+            src: *heard.path().src_id(),
+            dst: *heard.path().dst_id(),
             info: heard.info().clone(),
         };
         if !self.repeated.first(key, now) {

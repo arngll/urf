@@ -220,9 +220,10 @@ it came; the link thread finishes the parse with
 control field is one byte under either modulus, so
 `Addressed::unnumbered` tells the switch whether a frame asks for a
 connection, and for which version, before any link exists, and
-`Addressed::ui` gives a UI frame whole, its PID and information, for
-the datagram subscribers and the duplicate check of a digipeat by
-alias, without a parse that could fail.
+`Addressed::ui` gives a UI frame's parts, its addresses, its PID and
+its information sliced from the frame's own bytes, for the datagram
+subscribers and the duplicate check of a digipeat by alias, without a
+parse that could fail.
 
 Discrimination heuristic:
 - AX.25: the first 6 bytes of the destination address have bit 0 = 0

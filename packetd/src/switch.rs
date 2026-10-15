@@ -921,7 +921,7 @@ impl Handle {
         &self,
         hearing: port::Id,
         frame: &mut protocol::ax25::Addressed,
-        heard: Option<&protocol::ax25::Frame>,
+        heard: Option<&protocol::ax25::Ui>,
         now: Instant,
     ) -> Option<port::Id> {
         if let Some(hop) = self.repeat(hearing, frame, heard.is_some()) {
@@ -1067,20 +1067,18 @@ impl Handle {
     }
 
     /// Hand a UI frame heard on `port_id` to the datagram subscribers.
-    fn publish_ui(&self, port_id: port::Id, frame: &protocol::ax25::Frame) {
-        let Some(pid) = frame.pid() else {
-            return;
-        };
+    fn publish_ui(&self, port_id: port::Id, ui: &protocol::ax25::Ui) {
+        let path = ui.path();
         self.shared.datagrams.publish(
             &crate::datagram::Datagram {
                 port: port_id,
                 addressing: crate::datagram::Addressing::Ax25 {
-                    src: *frame.src_id(),
-                    dst: *frame.dst_id(),
-                    via: frame.digipeaters(),
-                    pid,
+                    src: *path.src_id(),
+                    dst: *path.dst_id(),
+                    via: path.digipeaters(),
+                    pid: ui.pid(),
                 },
-                payload: frame.info().clone(),
+                payload: ui.info().clone(),
                 at_unix_ms: crate::now_unix_ms(),
             },
             "subscriber_behind",

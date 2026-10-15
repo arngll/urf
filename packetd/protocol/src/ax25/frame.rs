@@ -971,14 +971,17 @@ impl Addressed {
         UnnumberedKind::from_repr(first & U_TYPE_MASK)
     }
 
-    pub fn ui(&self) -> Option<Frame> {
+    pub fn ui(&self) -> Option<Ui> {
+        let mut input = Input::new(&self.rest);
         // A UI frame's control field is one byte under either modulus.
-        if self.unnumbered()? != UnnumberedKind::Ui {
+        let ControlField::U { kind: UnnumberedKind::Ui, poll_final } =
+            control(&mut input, self.command_response(), Modulus::Mod8).ok()?
+        else {
             return None;
-        }
-        let body =
-            body(&mut Input::new(&self.rest), self.command_response(), Modulus::Mod8).ok()?;
-        Some(Frame { path: self.path.clone(), body })
+        };
+        let pid = pid(&mut input).ok()?;
+        let info = self.rest.slice(wire::at(&input)..);
+        Some(Ui { path: self.path.clone(), poll_final, pid, info })
     }
 
     /// Encode back to bytes: the addresses as they now are, then the
@@ -994,6 +997,41 @@ impl Addressed {
         let cr = self.command_response();
         let body = body(&mut Input::new(&self.rest), cr, modulus)?;
         Ok(Frame { path: self.path, body })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ui {
+    path: Path,
+    poll_final: PollFinal,
+    pid: Pid,
+    info: Bytes,
+}
+
+impl Ui {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn pid(&self) -> Pid {
+        self.pid
+    }
+
+    pub fn info(&self) -> &Bytes {
+        &self.info
+    }
+}
+
+impl From<Ui> for Frame {
+    fn from(ui: Ui) -> Self {
+        Self {
+            path: ui.path,
+            body: Body::U {
+                kind: Unnumbered::Ui(ui.pid),
+                poll_final: ui.poll_final,
+                info: ui.info,
+            },
+        }
     }
 }
 
