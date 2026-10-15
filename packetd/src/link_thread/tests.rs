@@ -1776,6 +1776,46 @@ fn text_nobody_serves_on_a_link_the_router_uses_is_dropped_and_the_link_stays() 
 }
 
 #[test]
+fn text_on_a_link_the_router_placed_reaches_no_listener_and_the_link_stays() {
+    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let (router, mut router_session) = session::attach();
+    let link_params = LinkParams { version: Version::V20, ..test_link_params() };
+    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
+        born(key, link_params, origin, switch::Served::Router(router)),
+        Instant::now(),
+    );
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    lt.taps.netrom = Some(netrom_tx);
+    let (_listener, calls) = lt.switch.listeners().register(
+        crate::listener::Kind::Ax25,
+        crate::listener::Address::Station(test_id("NJ7P")),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
+    sent(&port_rx, "the SABM");
+    deliver(
+        &mut lt,
+        &frame_tx,
+        &Frame::response_u(test_id("NJ7P"), test_id("N7LEM"), UnnumberedKind::Ua, Final::Final),
+    );
+    assert_eq!(router_session.try_recv(), Some(Received::Connected));
+    assert!(calls.try_take().is_none());
+
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"N7LEM node\r"));
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::NetRom, b"nodes"));
+
+    assert!(calls.try_take().is_none());
+    assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"nodes");
+    assert!(
+        !controls(&port_rx)
+            .iter()
+            .any(|c| matches!(c, ControlField::U { kind: UnnumberedKind::Disc, .. }))
+    );
+    assert!(matches!(lt.link, Link::Connected(_)));
+}
+
+#[test]
 fn a_link_placed_for_netrom_tells_the_router_it_is_up_and_that_it_is_gone() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
     let (router, mut session) = session::attach();
