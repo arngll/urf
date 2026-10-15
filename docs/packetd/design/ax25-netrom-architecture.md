@@ -2642,7 +2642,10 @@ the table, and for each modem:
   modulation and framing the port chose for the frame.
 
 Reconnection is per modem: each receive stream reconnects with its
-own backoff, so one modem going away does not touch the others.
+own backoff, so one modem going away does not touch the others.  A
+modem not there yet when packetd starts is one that has gone away:
+its client dials lazily, the daemon serves NOT_SERVING, and its
+ports carry frames once its stream opens (ukza-831.125).
 
 No async types leak into port threads or protocol logic.  The
 adapter and the session server (`sessions`) are the two async

@@ -158,37 +158,31 @@ pub(crate) fn demux_frame(
 /// Returns a handle with per-port channel pairs.  Background tasks run
 /// on `runtime`, which the process owns: the session server needs the
 /// same one, and a process wants one runtime, not one per subsystem.
-pub(crate) fn start(
-    runtime: &tokio::runtime::Handle,
-    modems: &[ModemSpec],
-) -> anyhow::Result<ModemHandle> {
+pub(crate) fn start(runtime: &tokio::runtime::Handle, modems: &[ModemSpec]) -> ModemHandle {
     let mut port_handles = HashMap::new();
     let mut connected = HashMap::new();
     for modem in modems {
         info!(modem = %modem.name, address = %modem.address, "connecting to modem");
-        let (ports, up) = connect(runtime, modem).map_err(|e| {
-            anyhow::anyhow!("connecting to modem \"{}\" at {}: {e}", modem.name, modem.address)
-        })?;
+        let (ports, up) = connect(runtime, modem);
         port_handles.extend(ports);
         connected.insert(modem.name.to_string(), up);
     }
-    Ok(ModemHandle { ports: port_handles, connected })
+    ModemHandle { ports: port_handles, connected }
 }
 
 /// A client for the modem at `address`.
-async fn dial(
+fn dial(
     address: &crate::config::ModemAddress,
-) -> anyhow::Result<modem_api::modem_client::ModemClient<tonic::transport::Channel>> {
-    match address {
+) -> modem_api::modem_client::ModemClient<tonic::transport::Channel> {
+    let channel = match address {
         crate::config::ModemAddress::Tcp(uri) => {
-            let endpoint = tonic::transport::Endpoint::from(uri.clone());
-            Ok(modem_api::modem_client::ModemClient::connect(endpoint).await?)
+            tonic::transport::Endpoint::from(uri.clone()).connect_lazy()
         }
         crate::config::ModemAddress::Unix(path) => {
-            let channel = urf::dial::unix(path.clone()).await?;
-            Ok(modem_api::modem_client::ModemClient::new(channel))
+            urf::dial::unix_lazy(urf::dial::unix_endpoint(), path.clone())
         }
-    }
+    };
+    modem_api::modem_client::ModemClient::new(channel)
 }
 
 /// Connect to one modem and start its bridges: a receive loop for
@@ -196,14 +190,15 @@ async fn dial(
 fn connect(
     runtime: &tokio::runtime::Handle,
     modem: &ModemSpec,
-) -> anyhow::Result<(HashMap<crate::port::Name, PortHandle>, tokio::sync::watch::Receiver<bool>)> {
+) -> (HashMap<crate::port::Name, PortHandle>, tokio::sync::watch::Receiver<bool>) {
     // Connect the gRPC client on the runtime.
     // Tighten max_decoding_message_size from tonic's 4 MiB default
     // to match MAX_RAW_FRAME_SIZE — defense in depth against a
     // misbehaving modem server allocating oversized messages.
-    let client = runtime
-        .block_on(dial(&modem.address))?
-        .max_decoding_message_size(MAX_RAW_FRAME_SIZE + 1024);
+    let client = {
+        let _runtime = runtime.enter();
+        dial(&modem.address).max_decoding_message_size(MAX_RAW_FRAME_SIZE + 1024)
+    };
 
     // Build per-port channels.
     // inbound: modem → port (receive path)
@@ -243,7 +238,7 @@ fn connect(
         receive_loop(&name, client, demux_senders, up_tx).await;
     });
 
-    Ok((port_handles, up_rx))
+    (port_handles, up_rx)
 }
 
 // ---------------------------------------------------------------------------

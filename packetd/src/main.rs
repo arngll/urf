@@ -168,7 +168,7 @@ fn main() -> anyhow::Result<()> {
     let shutdown = shutdown_on_signal()?;
 
     let modem_specs = modem_adapter::specs(&config);
-    let mut modem = modem_adapter::start(runtime.handle(), &modem_specs)?;
+    let mut modem = modem_adapter::start(runtime.handle(), &modem_specs);
     let node_id = urf::types::station::Id::from(config.node.callsign);
     let ports = ports_of(&config, &mut modem, node_id)?;
 
