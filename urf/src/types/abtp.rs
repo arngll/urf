@@ -71,6 +71,8 @@ mod tests {
     use super::*;
 
     proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(1024))]
+
         #[test]
         fn password_serde_agrees_with_construction(text in ".{0,80}") {
             let decoded = serde_json::from_value::<Password>(serde_json::json!(&text)).map_err(|e| e.to_string());

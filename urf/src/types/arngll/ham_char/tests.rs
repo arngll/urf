@@ -22,6 +22,31 @@ impl Chunk {
     }
 }
 
+mod properties {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_chunk_crosses_to_its_u16_and_back(value in 0x0640u16..=0xF9FF) {
+            if let Ok(chunk) = Chunk::try_from(value) {
+                prop_assert_eq!(u16::from(chunk), value);
+                prop_assert_eq!(Chunk::try_from(u16::from(chunk)), Ok(chunk));
+            }
+        }
+
+        #[test]
+        fn any_u16_is_a_chunk_or_is_refused(value in any::<u16>()) {
+            if let Ok(chunk) = Chunk::try_from(value) {
+                prop_assert_eq!(u16::from(chunk), value);
+            }
+        }
+    }
+}
+
 // --- HamChar: character set mapping ---
 
 #[test]

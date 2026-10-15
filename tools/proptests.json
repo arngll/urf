@@ -516,9 +516,41 @@
     "round_trip": "urf config::tnc::tests::properties::an_address_parses_back",
     "never_panics": "urf config::tnc::tests::properties::any_text_is_an_address_or_is_refused"
   },
+  "urf/src/engine/address.rs::crate::circuit::Close": {
+    "round_trip": "urf engine::address::tests::notice_properties::a_reset_loss_or_close_crosses_and_comes_back",
+    "never_panics": "urf engine::address::tests::notice_properties::any_reset_loss_or_close_is_one_or_is_refused"
+  },
+  "urf/src/engine/address.rs::crate::circuit::Loss": {
+    "round_trip": "urf engine::address::tests::notice_properties::a_reset_loss_or_close_crosses_and_comes_back",
+    "never_panics": "urf engine::address::tests::notice_properties::any_reset_loss_or_close_is_one_or_is_refused"
+  },
+  "urf/src/engine/address.rs::crate::circuit::Reset": {
+    "round_trip": "urf engine::address::tests::notice_properties::a_reset_loss_or_close_crosses_and_comes_back",
+    "never_panics": "urf engine::address::tests::notice_properties::any_reset_loss_or_close_is_one_or_is_refused"
+  },
   "urf/src/monitor.rs::Decoder": {
     "decode_only": "the monitor reads the frames the engine reports and writes none",
     "never_panics": "urf monitor::tests::properties::any_frames_are_decoded_or_passed_over"
+  },
+  "urf/src/packet/wire.rs::ClientPid": {
+    "round_trip": "urf packet::tests::properties::a_pid_is_a_clients_exactly_when_it_is_a_byte_the_implementation_does_not_own",
+    "never_panics": "urf packet::tests::properties::a_pid_is_a_clients_exactly_when_it_is_a_byte_the_implementation_does_not_own"
+  },
+  "urf/src/packet/wire.rs::arngll::Address": {
+    "round_trip": "urf packet::tests::properties::a_ham64_address_crosses_and_comes_back",
+    "never_panics": "urf packet::tests::properties::any_text_is_a_ham64_address_or_is_refused"
+  },
+  "urf/src/packet/wire.rs::netrom::Alias": {
+    "round_trip": "urf packet::tests::properties::an_alias_crosses_and_comes_back",
+    "never_panics": "urf packet::tests::properties::any_text_is_an_alias_or_is_refused"
+  },
+  "urf/src/packet/wire.rs::rose::Address": {
+    "round_trip": "urf packet::tests::properties::an_x121_address_crosses_and_comes_back",
+    "never_panics": "urf packet::tests::properties::any_dnic_and_number_are_an_address_or_are_refused"
+  },
+  "urf/src/packet/wire.rs::station::Id": {
+    "round_trip": "urf packet::tests::properties::a_station_crosses_and_comes_back",
+    "never_panics": "urf packet::tests::properties::any_ax25_address_is_a_station_or_is_refused"
   },
   "urf/src/sessions.rs::Sessions": {
     "not_a_codec": "write takes the session table's lock; it reads no bytes"
@@ -533,6 +565,10 @@
   "urf/src/tty.rs::TtyWriter": {
     "not_a_codec": "write sends bytes on a circuit; it parses nothing"
   },
+  "urf/src/types/abtp.rs::Password": {
+    "round_trip": "urf types::abtp::tests::password_serde_agrees_with_construction",
+    "never_panics": "urf types::abtp::tests::password_serde_agrees_with_construction"
+  },
   "urf/src/types/arngll.rs::Address": {
     "round_trip": "urf types::arngll::tests::proptests::every_string_of_the_alphabet_up_to_twelve_is_an_address",
     "never_panics": "urf types::arngll::tests::proptests::any_text_is_an_address_or_is_refused"
@@ -540,6 +576,10 @@
   "urf/src/types/arngll/ham_addr.rs::HamAddr": {
     "round_trip": "urf types::arngll::ham_addr::tests::properties::a_callsign_reads_back_from_its_address",
     "never_panics": "urf types::arngll::ham_addr::tests::properties::any_bytes_or_text_are_an_address_or_are_refused"
+  },
+  "urf/src/types/arngll/ham_char.rs::Chunk": {
+    "round_trip": "urf types::arngll::ham_char::tests::properties::a_chunk_crosses_to_its_u16_and_back",
+    "never_panics": "urf types::arngll::ham_char::tests::properties::any_u16_is_a_chunk_or_is_refused"
   },
   "urf/src/types/message.rs::Destination": {
     "decode_only": "parse reads a destination as it is typed; a destination is written as its columns, not as one text",
@@ -564,6 +604,10 @@
     "round_trip": "urf types::port::name_tests::a_port_name_parses_back",
     "never_panics": "urf types::port::name_tests::any_text_is_a_port_name_or_is_refused"
   },
+  "urf/src/types/port.rs::Num": {
+    "round_trip": "urf types::port::tests::a_u32_is_a_port_exactly_when_it_is_from_1_to_65535",
+    "never_panics": "urf types::port::tests::a_u32_is_a_port_exactly_when_it_is_from_1_to_65535"
+  },
   "urf/src/types/rose.rs::Address": {
     "round_trip": "urf types::rose::tests::proptests::every_ten_digit_string_is_an_address_and_no_other_digit_string_is",
     "never_panics": "urf types::rose::tests::proptests::any_text_is_an_address_or_is_refused"
@@ -571,8 +615,16 @@
   "urf/src/types/rose.rs::Digit": {
     "covered_by": "urf/src/types/rose.rs::Address"
   },
+  "urf/src/types/station.rs::Callsign": {
+    "round_trip": "urf types::station::callsign_tests::properties::a_callsign_reads_back_as_it_displays",
+    "never_panics": "urf types::station::callsign_tests::properties::any_text_parses_or_is_refused"
+  },
   "urf/src/types/station.rs::Id": {
     "round_trip": "urf types::station::tests::proptests::id_parse_display_roundtrip",
     "never_panics": "urf types::station::tests::proptests::any_text_is_a_station_or_is_refused"
+  },
+  "urf/src/types/station/wire.rs::Id": {
+    "round_trip": "urf types::station::callsign_tests::properties::a_station_crosses_to_the_old_interface_and_comes_back",
+    "never_panics": "urf types::station::callsign_tests::properties::any_old_interface_station_is_an_id_or_is_refused"
   }
 }

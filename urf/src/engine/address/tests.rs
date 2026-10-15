@@ -736,3 +736,37 @@ fn an_arrival_says_whether_the_caller_proved_the_callsign() {
     assert!(Info::try_from(&telnet(true)).unwrap().authenticated);
     assert!(!Info::try_from(&telnet(false)).unwrap().authenticated);
 }
+
+mod notice_properties {
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_reset_loss_or_close_crosses_and_comes_back(reason in 1i32..=5, detail in ".{0,12}") {
+            let reset = packet_api::Reset { reason: 1, detail: detail.clone() };
+            prop_assert_eq!(packet_api::Reset::from(crate::circuit::Reset::try_from(&reset).unwrap()), reset);
+            let loss = packet_api::Loss { reason: reason.min(4), detail: detail.clone() };
+            prop_assert_eq!(packet_api::Loss::from(crate::circuit::Loss::try_from(&loss).unwrap()), loss);
+            let close = packet_api::Close { reason, detail };
+            prop_assert_eq!(packet_api::Close::from(crate::circuit::Close::try_from(&close).unwrap()), close);
+        }
+
+        #[test]
+        fn any_reset_loss_or_close_is_one_or_is_refused(reason in any::<i32>(), detail in any::<String>()) {
+            let reset = packet_api::Reset { reason, detail: detail.clone() };
+            if let Ok(read) = crate::circuit::Reset::try_from(&reset) {
+                prop_assert_eq!(packet_api::Reset::from(read), reset);
+            }
+            let loss = packet_api::Loss { reason, detail: detail.clone() };
+            if let Ok(read) = crate::circuit::Loss::try_from(&loss) {
+                prop_assert_eq!(packet_api::Loss::from(read), loss);
+            }
+            let close = packet_api::Close { reason, detail };
+            if let Ok(read) = crate::circuit::Close::try_from(&close) {
+                prop_assert_eq!(packet_api::Close::from(read), close);
+            }
+        }
+    }
+}
