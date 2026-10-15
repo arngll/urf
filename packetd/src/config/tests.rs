@@ -2148,3 +2148,28 @@ fn kz2x_is_a_configuration() {
         ["kw1u", "udp0", "udp1", "vhf0", "vhf1"]
     );
 }
+
+#[test]
+fn a_port_whose_name_is_not_one_is_refused() {
+    for (name, why) in [
+        ("v hf", "a port name has a character outside A-Z, a-z, 0-9, - and _: ' '"),
+        ("vhf$", "a port name has a character outside A-Z, a-z, 0-9, - and _: '$'"),
+        ("", "a port name is empty"),
+    ] {
+        let err = Config::parse(&on_modems(&format!(
+            r#"
+port "{name}" {{
+    modem "tw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+}}
+"#
+        )))
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("invalid value \"{name}\" for 'name (first argument)' in node 'port': {why}")
+        );
+    }
+}
