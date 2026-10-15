@@ -23,6 +23,33 @@ struct Soft;
 impl Soft {
     fn decode(&mut self, symbol: &f32) -> Option<bool> { None }
 }
+struct Wire;
+struct Station;
+impl TryFrom<&Wire> for Station {
+    type Error = ();
+    fn try_from(wire: &Wire) -> Result<Self, ()> { Err(()) }
+}
+impl From<Station> for Wire {
+    fn from(station: Station) -> Self { Wire }
+}
+struct Byte;
+struct Pid;
+impl TryFrom<Byte> for Pid {
+    type Error = ();
+    fn try_from(byte: Byte) -> Result<Self, ()> { Err(()) }
+}
+impl From<Pid> for Byte {
+    fn from(pid: Pid) -> Self { Byte }
+}
+struct OneWay;
+impl TryFrom<u32> for OneWay {
+    type Error = ();
+    fn try_from(n: u32) -> Result<Self, ()> { Err(()) }
+}
+struct Shown;
+impl From<Shown> for String {
+    fn from(shown: Shown) -> Self { String::new() }
+}
 EOF
 found=$(cd "$fixture" && ast-grep scan --rule "$OLDPWD/tools/proptests-codecs.yml" --json=stream a.rs |
   jq -s -c '[.[] | "\(.file)::\(.metaVariables.single.T.text)"] | unique')
@@ -83,9 +110,9 @@ report=$(jq -nc -L tools --argjson found "${found:-null}" '
                  ["c/src"]) | keys,
      want: ["c/src/a.rs::A"]},
 
-    {name: "a bit or byte stream step is a codec only when it takes a bit or a byte",
+    {name: "a bit or byte stream step is a codec only when it takes a bit or a byte, and a TryFrom is one only beside the From back",
      got: $found,
-     want: ["a.rs::Hdlc", "a.rs::Kiss", "a.rs::Soft"]}
+     want: ["a.rs::Hdlc", "a.rs::Kiss", "a.rs::Pid", "a.rs::Soft", "a.rs::Station"]}
   ]
   | map(select(.got != .want) | {name, got, want}) as $failures
   | {cases: length, failed: ($failures | length), failures: $failures,
