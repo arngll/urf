@@ -56,3 +56,22 @@ rule:
           has:
             field: name
             regex: '^(tests|proofs|loom_models)$'
+---
+id: codec-conversion
+language: Rust
+rule:
+  kind: impl_item
+  any:
+    - pattern: impl TryFrom<&$X> for $T { $$$ }
+    - pattern: impl TryFrom<$X> for $T { $$$ }
+  inside:
+    kind: source_file
+    has:
+      pattern: impl From<$T> for $X { $$$ }
+  not:
+    inside:
+      kind: mod_item
+      stopBy: end
+      has:
+        field: name
+        regex: '^(tests|proofs|loom_models)$'
