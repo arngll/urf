@@ -762,12 +762,24 @@ circuit, `Abort` cuts the drain short.  On a `CLOSED` circuit it
 does nothing and succeeds.
 
 **L4. Abandon.**  `Disconnect` or `Abort` on a `CONNECTING` circuit
-stops the implementation retrying, and sends whatever ends the attempt:
-- AX.25: DISC, if a SABM went out.
-- NET/ROM: DISCONNECT REQUEST.
+abandons the call.  The circuit is `CLOSED` at once, and what the
+far end sees depends on the protocol:
+- AX.25: the link follows AX.25 2.2 SDL C4.2, which requeues a
+  disconnect request made while awaiting connection.  The SABM(E)
+  retries go on.  If the far end answers with UA, the link comes
+  up and is disconnected at once with DISC; a DM or N2 unanswered
+  ends it without a link.  The far end may therefore see a
+  completed connect followed by a disconnect.  This is the
+  behaviour ukza-831.96.33 chose (owner, 2026-10-15), and
+  `ax25_connected.tla` models it as `HangUpWhileAwaiting` and
+  `PeerUaWhileHungUp`.
+- NET/ROM: the implementation stops sending CONNECT REQUEST and
+  closes the circuit.  A CONNECT ACK that arrives later names no
+  circuit and is answered with a reset.
 - ROSE: CLEAR REQUEST.
 
-The far end never sees a completed connect.  This fixes urf-e5u.5.
+The client's side of the call ends at once in every protocol
+(urf-e5u.5).
 
 **L5. Ordered with data.**  `Disconnect` and `Abort` exist both as
 unary RPCs and as messages on the circuit's attachment.  On the
@@ -2472,8 +2484,9 @@ The operator types `C 2 W1AW VIA K1ABC`.
 5. W1AW sends DISC.  packetd delivers what it had acknowledged,
    then `closed{ax25{DISCONNECTED}}`.
 6. If the operator aborts during step 3, the node drops the
-   `Circuit`.  Its task sends `Disconnect` on the attachment, packetd stops retrying SABM and sends DISC, and the far end never
-   sees a completed connect (L4).
+   `Circuit`.  Its task sends `Disconnect` on the attachment, and
+   the circuit is `CLOSED` at once.  The link goes on asking, as
+   C4.2 has it: if W1AW answers UA, packetd sends DISC (L4).
 7. If another client already holds `vhf` and the user's flipped
    call, `connect` fails `ALREADY_EXISTS` (`IN_USE`), and the node
    prints "in use".
