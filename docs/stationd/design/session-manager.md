@@ -499,7 +499,6 @@ Down, to every member of the topic, in one order per topic:
 | `Changed{topic, member}` | someone's attributes or name changed |
 | `Invited{topic, from, to}` | CONVERS: an invitation |
 | `TopicSet{topic, by, text}` | CONVERS: a channel's topic |
-| `Missed{topic, count}` | this subscriber fell behind and lost `count` messages |
 
 Every message down also carries:
 
@@ -533,13 +532,27 @@ member is the component's.
 its topics, its own `Said` included, so every member sees one order.
 Changing chat topic or CONVERS channel is `Leave` then `Join`.  When
 a participant's stream or session ends, the bus publishes `Departed`
-for each topic it was on.  Each subscriber's queue is bounded; when
-it is full the bus drops that subscriber's oldest message and sends
-`Missed`, after which the subscriber may ask `Members` again, so a
-slow RF user cannot hold up a room.  The bus keeps no history: a
-joiner who asks for a chat room's past lines (`History`) gets them
-from the chat component, which keeps the room's history, as `Said`
-messages to that member only.
+for each topic it was on.
+
+**A reader that falls behind.**  The bus drops nothing.  Each
+reader's queue has a limit; while a reader's queue stays at or over
+its limit for longer than a configured period, or reaches a hard
+cap, the bus ends that reader's `Bus` stream with
+`RESOURCE_EXHAUSTED` and publishes `Departed` for it on every topic,
+so a slow RF user cannot hold up a room and no reader ever sees a
+gap.  The rule is the same for every reader, the chat and CONVERS
+components' links included.  The mode tells its caller it was
+disconnected for falling behind.
+
+**History.**  The bus keeps none.  The chat component keeps each
+room's recent lines, those said here and those heard over its links,
+and the CONVERS component each channel's; a joiner who asks
+(`History`) gets them as `Said` messages to that member only, with
+their original `at`, `origin` and `sequence`.
+
+**Two conferences.**  Chat and CONVERS are two components with two
+topic spaces and no bridge: a chat member and a CONVERS member never
+see each other.
 
 ### 4.5 Outgoing calls
 
@@ -742,7 +755,8 @@ what is true when it closes.
 7. **The bus and the chat and CONVERS components.**  The bus as 4.4.1
    says; the components hold the links and relay to and from the
    bus.  Criterion: tests with two `Bus` clients assert the exact
-   `Joined`, `Arrived`, `Said`, `Departed` and `Missed` sequences,
+   `Joined`, `Arrived`, `Said` and `Departed` sequences, that a reader
+   held at its limit past the period is disconnected and departs,
    that `from` is the session's caller whatever the client sends, and
    that a line said locally is relayed on a chat link and a CONVERS
    link to a simulated peer, and a line from the peer is heard.
@@ -813,10 +827,22 @@ The owner's answers to what section 7 left open, 2026-10-16:
 
 7. **ttylink talk handling** is done by stationd's operator-port
    component, and ttylinkd is deleted (4.8).
-8. **Chat history.**  The chat component keeps the room's history and
-   answers a joiner's request for it with `Said` messages to that
-   member only; the bus keeps none (4.4.1).
+8. **History.**  The chat component keeps each room's history, lines
+   heard over links included, and the CONVERS component keeps each
+   channel's; each answers a joiner's request with `Said` messages to
+   that member only; the bus keeps none (4.4.1).
 9. **`Call` through stationd** is accepted (4.5).
+10. **The bus's metadata.**  Every message down carries `at`,
+    `origin`, `sequence` and `kind`; a private line's `to` names a
+    member of the conference; CONVERS's rename, invite and channel
+    topic and the `Members` and `History` requests are bus messages;
+    each UI is a ubbnode mode that formats what the bus carries
+    (4.4.1).
+11. **No bridge.**  Chat and CONVERS are two components in stationd
+    with separate topic spaces and no bridge between them (4.4.1).
+12. **A reader that falls behind** is disconnected once its queue
+    stays at its limit past a configured period; the bus never drops
+    a message (4.4.1).
 
 ## 7. Still open
 
