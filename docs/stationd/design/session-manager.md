@@ -236,11 +236,7 @@ stationd is the station.  It reads the station configuration and:
    Before routing it refuses a barred caller, records a layer 3
    caller in MHEARD, and decides what the caller has proved.
 4. **Spawns the service's program** with fork/exec, one process per
-   session, attached as the service's configuration says
-   (session-daemon.md, "attachment"):
-   - a Unix domain socket pair on standard input, output and error,
-     or a PTY, with or without signal handling;
-   - with or without `urf::tty` in front, in stationd.
+   session, attached as the service's configuration says (4.1.1).
    stationd copies bytes between the session (circuit, telnet, SSH
    channel, WebSocket) and the child, with packet.v1's flow control
    reaching the child as a full socket.  The session ends when either
@@ -254,11 +250,97 @@ stationd is the station.  It reads the station configuration and:
 6. **Hosts the shared state and the station services** (4.3).
 7. **Serves the station socket** (4.4) to the processes it spawned.
 
-ubbnode's own attachment is the socket pair, raw, with no TTY layer
-in stationd: ubbnode runs `urf::tty` itself, as it does now, so its
-switches between cooked and raw (BBS binary transfer, DIDADIT, ABTP)
-stay ordered with its data in one process (scope.md's option (b)).  A
-foreign program gets a PTY or the TTY layer by configuration.
+### 4.1.1 Attachment and the line discipline
+
+The owner's ruling (2026-10-16): stationd runs `urf::tty` on
+interactive sessions (telnet, SSH, the web terminal, and RF sessions
+that invoke ubbnode), and the program it invokes controls that
+discipline through an explicit interface to stationd, the analogue of
+termios.  ubbnode does not run `urf::tty` itself: it reads lines in
+cooked mode and bytes in raw mode from stationd's discipline, and
+changes modes through `Tty`.
+
+**Attachment kinds**, one per service:
+
+| Kind | The child's stdin, stdout and stderr | Line discipline |
+|---|---|---|
+| `tty` | a Unix domain socket pair | stationd's `urf::tty`, controlled by the child through `Tty` (below) |
+| `socket` | a Unix domain socket pair | none: bytes as they arrive |
+| `pty` | the slave side of a fresh PTY, with or without signal handling (`ISIG`) | the kernel's, set by the child with `tcsetattr(3)`; none from stationd |
+
+A program on `socket` or `pty` gets no discipline from stationd and
+does its own editing and echo, or leaves them to the kernel's PTY.
+
+Each `spawn` service in the station configuration names its
+attachment beside its `program`, `args` and `address` lines
+(`urf::config::services::SpawnServiceConfig` gains the field):
+
+```kdl
+spawn "NODE" {
+    program "/usr/libexec/urf/ubbnode"
+    address ax25 "N7LEM" port="vhf"
+    address tcp "[::]:23"
+    attach "tty"
+}
+spawn "TIP" {
+    program "/usr/local/bin/tip-gateway"
+    address ax25 "N7LEM-5"
+    attach "pty" signals=#false
+}
+```
+
+The node, BBS and chat services are spawn services for ubbnode with
+`attach "tty"`; ubbnode's arguments say which it starts in.
+
+**What the discipline does where.**  stationd sets each session's
+initial terminal from its origin:
+
+| Origin | Echo | Line ending |
+|---|---|---|
+| telnet, SSH | `Character` | `CrLf` |
+| web terminal | `Character` | `Lf` |
+| AX.25, NET/ROM, ROSE | none (the caller's terminal echoes) | `Cr` |
+
+The mode starts `Cooked`, and the character set is the service's.
+Backspace and DEL, word kill (^W) and line kill (^U) matter on
+full-duplex telnet and SSH, where the caller types into the station a
+character at a time.  On half-duplex RF a line arrives whole, so they
+seldom occur, and where they do they edit the line as typed.  The
+discipline therefore runs the same on both.
+
+**The `Tty` service** is on the session's station socket (4.4), so
+it lives exactly as long as the session.  Its operations take
+`urf::tty`'s `Mode`, `EchoPolicy`, `LineEnding` and `Charset`:
+
+| Operation | termios analogue | Effect |
+|---|---|---|
+| `Get` | `tcgetattr` | the mode, echo, line ending and character set in force, and the input and output offsets (below) |
+| `SetMode(Cooked \| Raw)` | `ICANON` on or off | cooked: line editing, echo as set, output line-ending conversion; raw: bytes pass both ways untouched, with no echo |
+| `SetEcho(None \| Character \| Line)` | `ECHO` | `None` while a password is typed |
+| `SetCharset(Ascii \| Utf8)` | `IUTF8` | how erase counts a character |
+| `Drain` | `tcdrain` | returns when every byte the child has written has been handed to the session's transport |
+
+The line ending is fixed by the origin, and `Get` reports it.
+
+**Ordering.**  A mode change must take effect at an exact point in
+the data, which a channel beside the data does not give by itself.
+Every `Set` therefore names the output offset: the number of bytes
+the child has written to its stdout so far.  stationd applies the
+change after it has read exactly that many bytes from the child, as
+`tcsetattr(TCSADRAIN)` does, and answers with the input offset: the
+number of bytes it had delivered to the child's stdin when the
+change took effect.  Bytes before that offset were processed under
+the old settings, and bytes after it under the new.  A partial line
+held in cooked mode when raw is set is delivered as raw bytes at that
+point, as clearing `ICANON` makes pending input readable.  A BBS that
+writes its "go binary" line and sets raw therefore knows that its
+prompt went out cooked and that the first byte of the transfer is
+read raw.
+
+**Lifetime.**  `Tty` exists from the spawn to the end of the session.
+On a `socket` or `pty` session every `Tty` call is
+`FAILED_PRECONDITION`.  When the session ends, stationd closes the
+station socket with it.
 
 ### 4.2 ubbnode, the per-session program
 
@@ -268,7 +350,9 @@ output and its identity in the environment.  It:
 - opens the stores it needs directly (`identity.db`, the message,
   profile, WP, HADR and MHEARD stores), as SQLite is meant to be used
   by many processes (2.3);
-- runs one `Session` over a `Tty` on its standard input and output;
+- runs one `Session` over its standard input and output, reading
+  lines in cooked mode and bytes in raw mode from stationd's
+  discipline, and setting mode and echo through `Tty` (4.1.1);
 - places outgoing calls itself (4.5);
 - reaches chat, CONVERS, forwarding and the session table through the
   station socket (4.4);
@@ -336,13 +420,18 @@ modes stay in ubbnode.
 
 ### 4.4 The station socket
 
-stationd serves a gRPC service on a Unix domain socket, `proto/station`
-(package `station.v1`), to the processes it spawned.  gRPC because
-every other interface between urf's programs is gRPC, and its streams
-fit chat.  stationd passes the socket's path in the environment
-(`STATION`), and the peer's credentials (`SO_PEERCRED`) tie a
-connection to the session stationd spawned, so a child speaks only as
-its own session's caller.  The services:
+Each spawned process gets a station socket of its own: one end of a
+Unix domain socket pair that stationd creates for the session and the
+child inherits across exec as descriptor 3, as it inherits its
+standard input and output (scope.md: "children inherit their
+descriptors").  stationd serves gRPC on the other end, `proto/station`
+(package `station.v1`).  gRPC because every other interface between
+urf's programs is gRPC, and its streams fit chat.  The socket is the
+session: it needs no name, path or credential check, a child speaks
+only as its own session's caller, and it is closed when the session
+ends.  The services:
+
+- **`Tty`**: the line discipline's control, 4.1.1.
 
 - **`Chat`**: a bidirectional stream; the first message joins as the
   session's caller (name and QTH from the profile store), then lines
@@ -368,8 +457,9 @@ and chat between two of the station's own sessions is not a circuit.
 
 A session's `CONNECT` is the child's own packet.v1 circuit, through
 `urf::packet` to packetd, as a Linux program calls `connect(2)` on an
-AF_AX25 socket.  stationd is not in the path: the child relays its
-`Tty` to the circuit (`session/mode/gateway.rs`) until the user
+AF_AX25 socket.  stationd's packetd attachment is not in the path:
+the child relays its standard input and output, cooked by stationd's
+discipline, to the circuit (`session/mode/gateway.rs`) until the user
 leaves.
 
 session-wiring.md says which callsign the call uses: the user's
@@ -405,7 +495,8 @@ are unaffected.  Open question 2.
 | `proto/terminal`, `urf::terminal`, `sessiond/src/terminals/` (the `terminal.v1` server and descriptors) | deleted; stationd's telnet and SSH sessions go to its own router |
 | `sessiond/src/telnet/`, `sessiond/src/terminals/{telnet,ssh}.rs` (the protocols and login) | kept in stationd |
 | `ubbnode/src/router.rs` | its rules move to stationd's router; the file is deleted |
-| `ubbnode/src/radio/` | replaced by ubbnode's stdio-to-`Tty` bridge |
+| `ubbnode/src/radio/` | deleted; stationd bridges a circuit to its `urf::tty` |
+| `urf::tty` | runs in stationd only, one per `tty` session, controlled by `Tty`; ubbnode's `Session` reads its standard input instead |
 | ubbnode's Internet servers, `http/`, `rhp/`, `isp/`, `upnp.rs` | move to stationd |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | `ssh/sftp.rs` | stationd's SSH, in-process over the message store |
@@ -434,20 +525,25 @@ Each task is one bead; the criterion is what is true when it closes.
    mail routing, filters and delivery, and the FBB, B1/B2, ABTP and
    DIDADIT protocols.  Criterion: ubbnode and sessiond build against
    them in `urf`; their tests pass there.
-3. **`proto/station`.**  `station.v1` with `Chat`, `Convers`,
-   `Forward` and `Sessions`, and a client handle in `urf`.
-   Criterion: the proto round-trip tests pass.
+3. **`proto/station`.**  `station.v1` with `Tty`, `Chat`, `Convers`,
+   `Forward` and `Sessions`, and a client handle in `urf` over an
+   inherited descriptor.  Criterion: the proto round-trip tests pass.
 4. **The rename lands**, sessiond to stationd (another agent's).
 5. **stationd's session manager.**  It listens on packetd and on TCP
    for the configured services, routes by destination, refuses barred
-   callers, spawns with each attachment (socket pair or PTY, with or
-   without `urf::tty`), sets the environment and ends sessions from
-   either side.  `proto/terminal`, `urf::terminal` and the
+   callers, spawns with each attachment (`tty`, `socket`, `pty`),
+   runs `urf::tty` on `tty` sessions with the initial terminal 4.1.1
+   gives each origin, serves `Tty` on descriptor 3 with the offset
+   ordering, sets the environment and ends sessions from either side.  `proto/terminal`, `urf::terminal` and the
    `terminal.v1` server are deleted.  Criterion: a test configures a
    spawn service running a fixture program that prints its
    environment and echoes; a telnet caller and an AX.25 caller
    through a live packetd each see the exact expected lines, and the
-   fixture's pids differ.
+   fixture's pids differ.  A second test sets raw after writing a
+   prompt and asserts the exact bytes: the prompt with the origin's
+   line ending, then input bytes after the returned offset unedited
+   and unechoed, a ^U among them; and that every `Tty` call on a
+   `socket` session is `FAILED_PRECONDITION`.
 6. **stationd configures packetd** with `Configure` and `Route*` from
    the station configuration.  Criterion: after boot, packetd's
    `Configuration` equals the identity the configuration names.
@@ -465,7 +561,9 @@ Each task is one bead; the criterion is what is true when it closes.
    stationd.
 9. **ubbnode is a per-session program.**  `main.rs` takes the session
    on stdio and its identity from the environment, opens the stores,
-   runs one `Session`, places `CONNECT` through `urf::packet`, and
+   runs one `Session` over stdin and stdout with no `urf::tty` of its
+   own, sets raw, cooked and echo through `Tty` (BBS binary transfer,
+   DIDADIT, ABTP, password entry), places `CONNECT` through `urf::packet`, and
    uses `station.v1` for chat, CONVERS, forwarding and USERS.
    Everything 4.2 lists as leaving it is deleted.  Criterion:
    ubbnode's unit tests pass, and a test runs the binary over a
@@ -505,9 +603,11 @@ ttylinkd, aprsd, kissemud and agwemud follow after, in that order.
 3. **Where the shared code lives** (4.3).  Recommendation: `urf`.
    The alternative is a library crate of its own for the stores and
    mail protocols.
-4. **The station socket** (4.4): gRPC, the name `station.v1`, the
-   `STATION` variable.  Recommendation: as written; the owner names
-   them.
+4. **The station socket** (4.4): gRPC on an inherited descriptor 3,
+   the name `station.v1`, and `Tty` with offsets for ordering (4.1.1).
+   Recommendation: as written; the owner names them.  The other
+   ordering is in-band control on the data socket, which the ruling's
+   explicit RPC rules out.
 5. **ttylinkd as a spawned program.**  A call to the talk address
    spawns ttylinkd, which must reach whoever is at the console.
    Recommendation: the operator's console client connects to a
