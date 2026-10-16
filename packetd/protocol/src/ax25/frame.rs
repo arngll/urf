@@ -768,7 +768,7 @@ impl Frame {
     }
 
     #[must_use]
-    pub(crate) fn with_info(mut self, info: Bytes) -> Self {
+    pub fn with_info(mut self, info: Bytes) -> Self {
         *self.body.info_mut() = info;
         self
     }

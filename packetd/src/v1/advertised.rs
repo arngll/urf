@@ -40,6 +40,15 @@ pub(crate) struct Advertised {
 }
 
 impl Advertised {
+    pub(crate) fn taken_by_another(&self, advertisement: &Advertisement) -> bool {
+        self.held.iter().any(|(_, held)| {
+            held.station != advertisement.station
+                && held.aliases.iter().any(|(alias, _)| {
+                    advertisement.aliases.iter().any(|(wanted, _)| wanted == alias)
+                })
+        })
+    }
+
     pub(crate) fn hold(
         &mut self,
         listener: listener::Id,

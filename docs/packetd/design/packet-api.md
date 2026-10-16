@@ -2710,8 +2710,8 @@ each to be closed later:
   `Configure` and `Configuration` answer `UNIMPLEMENTED`.
 - **The monitor** fills `Observed.raw`, `port`, `at`, `direction` and
   `ax25`, but not `layer3`, and never reports `Dropped`.
-- **Raw frames** (B3) and **`SetOptions`** answer `UNIMPLEMENTED`;
-  `Calls` does not offer held calls again on a new stream (A7).
+- **`SetOptions`** answers `UNIMPLEMENTED`, and `Calls` does not
+  offer held calls again on a new stream (A7).
 
 1. **Approve this document.**
 2. **Add the v1 protos** under `proto/packet/proto/packet/v1/`:

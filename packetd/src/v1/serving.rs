@@ -514,6 +514,13 @@ impl Packet for Service {
             .unwrap_or(DEFAULT_BACKLOG);
         let hold =
             request.hold.as_ref().map_or(default_hold(listened.kind), from_duration).min(MAX_HOLD);
+        if listened.advertise.as_ref().is_some_and(|a| self.lock_advertised().taken_by_another(a)) {
+            return Err(status(
+                tonic::Code::AlreadyExists,
+                v1::ErrorReason::AliasInUse,
+                "another callsign advertises that alias",
+            ));
+        }
         self.live().holds.hold(owner, listened.holds.clone())?;
         let (number, descriptor) =
             match self.objects.issue_for(owner, objects::Kind::Listener).await {

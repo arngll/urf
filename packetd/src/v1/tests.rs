@@ -1207,7 +1207,12 @@ async fn bound_datagrams(
     (up, events)
 }
 
-fn raw(source: &str, via: &[(&str, bool)], command: bool, control: v1::ax25::control::Kind) -> v1::DatagramUp {
+fn raw(
+    source: &str,
+    via: &[(&str, bool)],
+    command: bool,
+    control: v1::ax25::control::Kind,
+) -> v1::DatagramUp {
     v1::DatagramUp {
         message: Some(v1::datagram_up::Message::Send(v1::DatagramSend {
             sequence: 3,
@@ -1216,7 +1221,10 @@ fn raw(source: &str, via: &[(&str, bool)], command: bool, control: v1::ax25::con
                 source: Some(address(source)),
                 via: via
                     .iter()
-                    .map(|&(hop, repeated)| v1::ax25::Digipeater { address: Some(address(hop)), repeated })
+                    .map(|&(hop, repeated)| v1::ax25::Digipeater {
+                        address: Some(address(hop)),
+                        repeated,
+                    })
                     .collect(),
                 command,
                 control: Some(v1::ax25::Control { kind: Some(control) }),
@@ -1229,7 +1237,10 @@ fn raw(source: &str, via: &[(&str, bool)], command: bool, control: v1::ax25::con
 }
 
 fn ui_control() -> v1::ax25::control::Kind {
-    v1::ax25::control::Kind::U(v1::ax25::Unnumbered { kind: v1::ax25::unnumbered::Kind::Ui.into(), poll_final: false })
+    v1::ax25::control::Kind::U(v1::ax25::Unnumbered {
+        kind: v1::ax25::unnumbered::Kind::Ui.into(),
+        poll_final: false,
+    })
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1246,7 +1257,8 @@ async fn a_raw_frame_goes_as_given_from_the_bound_address_or_through_it() {
     events.next().await.unwrap().unwrap();
 
     up.send(raw("VK2DOT", &[("N7LEM-10", true)], true, ui_control())).await.unwrap();
-    let mut repeated = protocol::ax25::Frame::ui(id("W1AW"), id("VK2DOT"), &[], Pid::NoLayer3, b"raw");
+    let mut repeated =
+        protocol::ax25::Frame::ui(id("W1AW"), id("VK2DOT"), &[], Pid::NoLayer3, b"raw");
     repeated.along(&[(id("N7LEM-10"), true)]);
     assert_eq!(wait_for(&engine.wire, unnumbered(UnnumberedKind::Ui)), repeated);
     events.next().await.unwrap().unwrap();
