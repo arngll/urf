@@ -174,3 +174,6 @@ async fn send(id: u32, handle: u32, data: &[u8], conn: &RhpConnection) -> RhpRes
     }
     RhpResponse::send_ok(id, handle)
 }
+
+#[cfg(test)]
+mod tests;
