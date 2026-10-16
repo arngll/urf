@@ -1327,9 +1327,15 @@ async fn a_new_calls_stream_replaces_the_old_and_is_offered_the_calls_still_held
 #[tokio::test(flavor = "multi_thread")]
 async fn a_monitor_that_falls_behind_is_told_how_many_frames_it_lost() {
     let engine = engine().await;
-    let mut client = registered(&engine.address).await;
-    let mut watching = client
-        .packet
+    let channel = tonic::transport::Endpoint::from_shared(engine.address.clone())
+        .unwrap()
+        .initial_stream_window_size(1024)
+        .connect()
+        .await
+        .unwrap();
+    let mut packet = PacketClient::new(channel);
+    packet.register(v1::RegisterRequest { resume: None }).await.unwrap();
+    let mut watching = packet
         .monitor(v1::MonitorRequest { heard: false, frames: true, ports: Vec::new(), filter: None })
         .await
         .unwrap()
