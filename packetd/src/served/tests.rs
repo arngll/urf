@@ -193,3 +193,81 @@ async fn a_close_still_waiting_when_the_thread_stops_is_told() {
     let told: Vec<Received> = std::iter::from_fn(|| session.try_recv()).collect();
     assert_eq!(told.last(), Some(&Received::Closed(session::Closed::Busy)));
 }
+
+#[test]
+fn a_held_call_let_go_unanswered_is_refused_once() {
+    let mut holding: Holding<u8, &str> = Holding::default();
+    let held = holding.hold(1, "one");
+    drop(held);
+    assert!(matches!(holding.next(), Some(Answer::Refuse(1, "one"))));
+    assert!(holding.next().is_none());
+}
+
+#[test]
+fn a_held_call_answered_is_accepted_and_the_reply_reaches_the_answerer() {
+    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut answered = holding.hold(1, "one").answer();
+    let Some(Answer::Accept(1, "one", reply)) = holding.next() else {
+        panic!("the answer is an accept of call 1");
+    };
+    let (_attachment, session) = crate::session::attach();
+    reply.send(Some(session));
+    assert!(matches!(answered.try_recv(), Ok(Some(_))));
+    assert!(holding.next().is_none(), "an answered call is not refused as well");
+}
+
+#[test]
+fn an_answer_to_a_call_no_longer_held_is_none_and_not_given() {
+    let mut holding: Holding<u8, &str> = Holding::default();
+    let first = holding.hold(1, "first");
+    assert_eq!(holding.release(1), Some("first"));
+    let _second = holding.hold(1, "second");
+    let mut answered = first.answer();
+    assert!(holding.next().is_none());
+    assert!(matches!(answered.try_recv(), Ok(None)));
+    assert_eq!(holding.release(1), Some("second"));
+}
+
+#[test]
+fn a_refusal_from_a_call_held_before_is_not_given() {
+    let mut holding: Holding<u8, &str> = Holding::default();
+    let first = holding.hold(1, "first");
+    holding.release(1);
+    let _second = holding.hold(1, "second");
+    drop(first);
+    assert!(holding.next().is_none());
+}
+
+struct Countdown {
+    left: u8,
+    picked: std::cell::RefCell<Vec<Duration>>,
+}
+
+impl Thread for Countdown {
+    type Tap = ();
+    type Command = ();
+    type Key = u8;
+
+    fn deadline(&self) -> Option<Instant> {
+        None
+    }
+
+    fn pick(&self, timeout: Duration) -> Picked<(), (), u8> {
+        self.picked.borrow_mut().push(timeout);
+        Picked::Nothing
+    }
+
+    fn step(&mut self, picked: Picked<(), (), u8>, _now: Instant) -> bool {
+        assert!(matches!(picked, Picked::Nothing));
+        self.left -= 1;
+        self.left > 0
+    }
+}
+
+#[test]
+fn a_thread_is_stepped_with_what_it_picked_until_it_stops() {
+    let mut thread = Countdown { left: 3, picked: std::cell::RefCell::default() };
+    run(&mut thread);
+    assert_eq!(thread.left, 0);
+    assert_eq!(*thread.picked.borrow(), [POLL, POLL, POLL]);
+}
