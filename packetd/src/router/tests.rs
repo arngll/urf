@@ -71,19 +71,7 @@ fn test_router_with(
             inp3: false,
         })
         .collect();
-    let mut config = NetromConfig {
-        quality: Quality::new(192).expect("a quality"),
-        broadcast_interval: Duration::from_secs(300),
-        ttl: 7,
-        min_quality: 10,
-        max_destinations: std::num::NonZeroU16::new(400).expect("room for one"),
-        obsolescence_init: 6,
-        window: protocol::netrom::transport::Window::new(4).expect("a window"),
-        paclen: std::num::NonZeroU16::new(236).unwrap(),
-        n2: 5,
-        ack_delay: Duration::from_millis(1000),
-        inp3: None,
-    };
+    let mut config = test_config();
     configure(&mut config, &mut routes);
     let setup = Setup {
         switch,
@@ -95,6 +83,59 @@ fn test_router_with(
         tap: crossbeam_channel::never(),
     };
     (Router::new(setup, commands_rx, nodes_rx, Instant::now()), small, large, small_rx)
+}
+
+fn test_config() -> NetromConfig {
+    NetromConfig {
+        quality: Quality::new(192).expect("a quality"),
+        broadcast_interval: Duration::from_secs(300),
+        ttl: 7,
+        min_quality: 10,
+        max_destinations: std::num::NonZeroU16::new(400).expect("room for one"),
+        obsolescence_init: 6,
+        window: protocol::netrom::transport::Window::new(4).expect("a window"),
+        paclen: std::num::NonZeroU16::new(236).unwrap(),
+        n2: 5,
+        ack_delay: Duration::from_millis(1000),
+        inp3: None,
+    }
+}
+
+#[test]
+fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
+    let vhf = port::Id::new(1).expect("a port");
+    let node = station::Id::try_from("NJ7P-1").expect("a station");
+    let neighbor = station::Id::try_from("VK2AAA").expect("a station");
+    let (mac, wire) = test_mac("vhf", 256);
+    let (mgmt, mgmt_rx) = crossbeam_channel::unbounded();
+    let (tap, tapped) = crossbeam_channel::bounded(1);
+    let switch = switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(vhf, mac)])), node, mgmt)
+        .with_taps(switch::Taps { netrom: Some(tap), rose: None });
+    let setup = Setup {
+        switch: switch.clone(),
+        node,
+        alias: Alias::BLANK,
+        config: test_config(),
+        routes: vec![StaticRoute {
+            neighbor,
+            port: vhf,
+            quality: Quality::new(200).expect("a quality"),
+            inp3: false,
+        }],
+        ports: BTreeMap::from([(vhf, PortNetrom::default())]),
+        tap: tapped,
+    };
+    let (_handle, _router) = build(setup, Instant::now());
+
+    let sabm = protocol::ax25::Frame::command_u(
+        node,
+        neighbor,
+        protocol::ax25::Unnumbered::Sabm,
+        urf_protocol::ax25::Poll::Poll,
+    );
+    switch.route_frame(vhf, &sabm.encode());
+    assert!(wire.try_recv().is_err(), "no DM");
+    assert!(matches!(mgmt_rx.try_recv(), Ok(switch::Command::NewLink(_))));
 }
 
 #[test]
