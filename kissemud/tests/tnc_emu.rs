@@ -201,7 +201,12 @@ fn what_one_tnc_sends_unproto_another_monitors() {
     let mut seen = String::new();
     expect(&mut sending, &mut seen, "cmd: ", Duration::from_secs(10));
     sending.write_all(b"ECHO OFF\rUNPROTO CQ VIA WIDE1-1\rK\rhello all\r").unwrap();
-    expect(&mut monitoring, &mut heard, "N7LEM-7>CQ,WIDE1-1:hello all\r\n", Duration::from_secs(30));
+    expect(
+        &mut monitoring,
+        &mut heard,
+        "N7LEM-7>CQ,WIDE1-1:hello all\r\n",
+        Duration::from_secs(30),
+    );
     sending.write_all(b"\x03MYCALL N7LEM\rK\rhello all\r").unwrap();
 
     expect(&mut monitoring, &mut heard, "N7LEM>CQ,WIDE1-1:hello all\r\n", Duration::from_secs(30));
