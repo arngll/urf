@@ -210,11 +210,6 @@ impl NodeCommands {
                 Ok(Evaluated::text(state.apply_idletime(limit)))
             }
             Self::Connect(target) => {
-                if !state.proven.may_transmit() {
-                    return Ok(Evaluated::text(
-                        "*** CONNECT: prove your callsign here before transmitting\n".to_owned(),
-                    ));
-                }
                 let endpoint = match target {
                     // An address this station answers at is reached
                     // here, whatever protocol would otherwise route
@@ -784,22 +779,6 @@ mod tests {
             panic!("an AX.25 link")
         };
         assert_eq!(src, &station::Id::parse("N7LEM").unwrap());
-    }
-
-    #[tokio::test]
-    async fn a_session_that_may_not_transmit_is_refused_a_connection_out() {
-        let mut stack = session_stack();
-        let mut state = State::new(
-            station::Id::parse("K1ABC").unwrap(),
-            Proven::ListeningOnly,
-            station::Id::parse("N7LEM").unwrap(),
-        );
-        assert_eq!(
-            say(&mut stack, &mut state, "connect VK2DOT").await,
-            vec![Response::Output(
-                "*** CONNECT: prove your callsign here before transmitting\n".into()
-            )]
-        );
     }
 
     #[tokio::test]

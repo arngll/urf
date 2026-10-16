@@ -193,7 +193,10 @@ impl Router {
         };
         let program = self.program(&service);
         let manager = self.manager.clone();
-        let terminal = arrival.origin.terminal();
+        let mut terminal = arrival.origin.terminal();
+        if service == Service::Abtp {
+            terminal.mode = Mode::Raw;
+        }
         tokio::spawn(async move { manager.run(program, arrival.caller, terminal, circuit).await });
         Answered::Transfer
     }

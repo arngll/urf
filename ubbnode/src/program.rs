@@ -63,10 +63,6 @@ impl Caller {
         })
     }
 
-    fn over_the_air(&self) -> bool {
-        matches!(self.protocol, Protocol::Ax25 | Protocol::NetRom | Protocol::Rose)
-    }
-
     fn origin(&self) -> urf::sessions::Origin {
         use urf::transport::Protocol as Wire;
         match self.protocol {
@@ -80,11 +76,10 @@ impl Caller {
     }
 
     fn proven(&self, auth: &urf::auth::AuthService) -> Proven {
-        match (self.authenticated, self.over_the_air()) {
-            (true, _) if auth.is_sysop(self.id.operator()) => Proven::Sysop,
-            (true, _) => Proven::Callsign,
-            (false, true) => Proven::Nothing,
-            (false, false) => Proven::ListeningOnly,
+        match self.authenticated {
+            true if auth.is_sysop(self.id.operator()) => Proven::Sysop,
+            true => Proven::Callsign,
+            false => Proven::Nothing,
         }
     }
 }

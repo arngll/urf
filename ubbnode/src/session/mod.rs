@@ -166,7 +166,6 @@ impl Trail {
 pub(crate) enum Proven {
     #[default]
     Nothing,
-    ListeningOnly,
     Callsign,
     Sysop,
 }
@@ -174,10 +173,6 @@ pub(crate) enum Proven {
 impl Proven {
     pub(crate) fn sysop(self) -> bool {
         self == Self::Sysop
-    }
-
-    pub(crate) fn may_transmit(self) -> bool {
-        self != Self::ListeningOnly
     }
 }
 
