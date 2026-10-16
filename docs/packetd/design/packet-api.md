@@ -2683,6 +2683,8 @@ holds the generated code alone (layering.md, step 11).
 This narrows the 2026-09-17 ruling that the interface has two
 servers: there are now two interfaces, each with one server.
 
+The interface is [terminal-interface.md](../../sessiond/design/terminal-interface.md).
+
 ## 11. Migration
 
 Each step is one bead-sized task under urf-e5u.  Each is test-first,
@@ -2751,7 +2753,8 @@ the meantime.
     `Option<Handle>` in place of `Connector`.
 15. **The terminal interface.**  sessiond's telnet and SSH move
     from the packet API to `proto/terminal` (10.9), with its own
-    design note.  The urf handle offers its sessions to ubbnode's
+    design note,
+    [terminal-interface.md](../../sessiond/design/terminal-interface.md).  The urf handle offers its sessions to ubbnode's
     router as in 10.9.
 16. **Clients move to the handle, one bead each:**
     - aprsd;
