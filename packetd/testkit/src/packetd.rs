@@ -31,7 +31,7 @@ impl Bins {
 
     /// The binaries in `dir`, which must hold all three.
     pub fn at(dir: PathBuf) -> Self {
-        for binary in ["packetd", "ether", "call"] {
+        for binary in ["packetd", "ether", "call", "packetctl"] {
             assert!(
                 dir.join(binary).is_file(),
                 "{} holds no built {binary}; run tools/interop.sh",
@@ -54,6 +54,11 @@ impl Bins {
     /// The `call` binary.
     pub fn call(&self) -> PathBuf {
         self.dir.join("call")
+    }
+
+    #[allow(missing_docs)]
+    pub fn packetctl(&self) -> PathBuf {
+        self.dir.join("packetctl")
     }
 
     /// Another binary built beside them, `axinetd` say.
@@ -180,6 +185,9 @@ pub struct Station {
     modem: String,
     ports: Vec<String>,
     blocks: Vec<String>,
+    identities: Vec<(String, Vec<String>)>,
+    netrom_routes: Vec<String>,
+    rose: Option<(String, String)>,
 }
 
 impl Station {
@@ -192,6 +200,9 @@ impl Station {
             modem: format!("address {}", modem.kdl()),
             ports: Vec::new(),
             blocks: Vec::new(),
+            identities: Vec::new(),
+            netrom_routes: Vec::new(),
+            rose: None,
         }
     }
 
@@ -212,6 +223,7 @@ impl Station {
     /// a protocol's own settings.
     #[must_use]
     pub fn port_with(mut self, name: &str, channel: &str, extra: &str) -> Self {
+        self.identities.push((name.to_owned(), Vec::new()));
         let extra: String = extra.lines().map(|line| format!("    {line}\n")).collect();
         self.ports.push(format!(
             "port \"{name}\" {{\n    modem \"tw\"\n    channel \"{channel}\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n{extra}}}\n"
@@ -226,6 +238,55 @@ impl Station {
         self
     }
 
+    #[allow(missing_docs)]
+    #[must_use]
+    pub fn digipeat(mut self, port: &str, alias: &str) -> Self {
+        if let Some((_, lines)) = self.identities.iter_mut().find(|(name, _)| name == port) {
+            lines.push(format!("digipeat \"{alias}\""));
+        }
+        self
+    }
+
+    #[allow(missing_docs)]
+    #[must_use]
+    pub fn netrom_route(mut self, route: &str) -> Self {
+        self.netrom_routes.push(route.trim().to_owned());
+        self
+    }
+
+    #[allow(missing_docs)]
+    #[must_use]
+    pub fn rose(mut self, address: &str, routes: &str) -> Self {
+        self.rose = Some((address.to_owned(), routes.to_owned()));
+        self
+    }
+
+    #[allow(missing_docs)]
+    pub fn to_packetctl(&self) -> String {
+        let call = &self.callsign;
+        let mut out = format!("arngll \"{call}\"\n");
+        for (name, lines) in &self.identities {
+            let lines: String = lines.iter().map(|line| format!("    {line}\n")).collect();
+            out.push_str(&format!("\nport \"{name}\" {{\n    callsign \"{call}\"\n{lines}}}\n"));
+        }
+        if self.blocks.iter().any(|block| block.trim_start().starts_with("netrom")) {
+            let routes: String =
+                self.netrom_routes.iter().map(|route| format!("    {route}\n")).collect();
+            out.push_str(&format!("\nnetrom {{\n    callsign \"{call}\"\n{routes}}}\n"));
+        }
+        if let Some((address, routes)) = &self.rose {
+            let routes: String = routes
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| format!("    {}\n", line.trim()))
+                .collect();
+            out.push_str(&format!(
+                "\nrose {{\n    callsign \"{call}\"\n    address \"{address}\"\n{routes}}}\n"
+            ));
+        }
+        out
+    }
+
     /// The station's callsign.
     pub fn callsign(&self) -> &str {
         &self.callsign
@@ -238,8 +299,7 @@ impl Station {
             None => "address tcp \"127.0.0.1\" 0".to_owned(),
         };
         format!(
-            "node {{\n    callsign \"{call}\"\n    hamaddr \"{call}\"\n}}\n\nsessions {{\n    {sessions}\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
-            call = self.callsign,
+            "sessions {{\n    {sessions}\n}}\n\nmodem \"tw\" {{\n    {modem}\n}}\n\n{ports}{blocks}",
             modem = self.modem,
             ports = self.ports.join("\n"),
             blocks = self.blocks.join("\n"),
@@ -259,14 +319,37 @@ impl Packetd {
     /// Start `station`, its config and log under `dir` as `name.kdl`
     /// and `name.log`; ready when its session interface answers.
     pub fn start(bins: &Bins, dir: &Path, name: &str, station: &Station) -> Self {
-        Self::launch(bins, dir, name, &station.to_kdl(), station.sessions.as_deref())
+        let packetd = Self::launch(bins, dir, name, &station.to_kdl(), station.sessions.as_deref());
+        packetd.apply(bins, dir, name, &station.to_packetctl());
+        packetd
+    }
+
+    #[allow(missing_docs)]
+    pub fn apply(&self, bins: &Bins, dir: &Path, name: &str, packetctl: &str) {
+        let config = write_file(dir, &format!("{name}.packetctl.kdl"), packetctl);
+        let output = Command::new(bins.packetctl())
+            .arg("--config")
+            .arg(&config)
+            .arg("--packetd")
+            .arg(self.sessions.url())
+            .arg("apply")
+            .output()
+            .expect("run packetctl");
+        assert!(
+            output.status.success(),
+            "packetctl apply for {name} failed:\n{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     /// Start a packetd from `kdl` written as `name.kdl` under `dir`,
     /// logging beside it; ready when the session interface the file
     /// names answers.
-    pub fn start_kdl(bins: &Bins, dir: &Path, name: &str, kdl: &str) -> Self {
-        Self::launch(bins, dir, name, kdl, sessions_socket(kdl).as_deref())
+    pub fn start_kdl(bins: &Bins, dir: &Path, name: &str, kdl: &str, packetctl: &str) -> Self {
+        let packetd = Self::launch(bins, dir, name, kdl, sessions_socket(kdl).as_deref());
+        packetd.apply(bins, dir, name, packetctl);
+        packetd
     }
 
     fn launch(bins: &Bins, dir: &Path, name: &str, kdl: &str, socket: Option<&Path>) -> Self {
