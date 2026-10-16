@@ -1355,3 +1355,33 @@ async fn a_monitor_that_falls_behind_is_told_how_many_frames_it_lost() {
         assert!(std::time::Instant::now() < deadline, "no Dropped was reported");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_monitor_decodes_a_nodes_broadcast() {
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let mut watching = client
+        .packet
+        .monitor(v1::MonitorRequest { heard: false, frames: true, ports: Vec::new(), filter: None })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut body = vec![0xFF];
+    body.extend_from_slice(b"LEMHUB");
+    let nodes = protocol::ax25::Frame::ui(id("NODES"), id("N7LEM"), &[], Pid::NetRom, &body).encode();
+    engine.switch.route_frame(VHF, &nodes);
+    let event = tokio::time::timeout(Duration::from_secs(5), watching.next()).await.unwrap().unwrap().unwrap();
+    let Some(v1::monitor_event::Event::Observed(observed)) = event.event else {
+        panic!("expected Observed");
+    };
+    let Some(v1::observed::Layer3::Netrom(packet)) = observed.layer3 else {
+        panic!("a NET/ROM packet, got {:?}", observed.layer3);
+    };
+    assert_eq!(
+        packet.body,
+        Some(v1::netrom::packet::Body::Nodes(v1::netrom::Nodes {
+            sender: Some(v1::netrom::Alias { alias: "LEMHUB".to_owned() }),
+            entries: Vec::new(),
+        }))
+    );
+}
