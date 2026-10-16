@@ -466,24 +466,52 @@ from a participant:
 |---|---|
 | `Join{topic, attributes}` | join the topic as this session's caller |
 | `Leave{topic}` | leave it |
-| `Say{topic, text, to}` | say a line to the topic, or to one member of it when `to` is set |
+| `Say{topic, kind, text, to}` | say a line to the topic, or to one member of the conference when `to` is set |
 | `Update{topic, attributes}` | change one's attributes |
+| `Rename{name}` | CONVERS: take another name (`/name`) |
+| `Invite{to, topic}` | CONVERS: invite a member to a channel |
+| `SetTopic{topic, text}` | CONVERS: set a channel's topic |
+| `Members{topic}` | ask for the topic's members again |
+| `History{topic}` | chat: ask for the room's past lines |
 
 Down, to every member of the topic, in one order per topic:
 
 | Message | Meaning |
 |---|---|
-| `Joined{topic, members}` | to the joiner only: who is on the topic now |
+| `Joined{topic, members}` | to the joiner only, and in answer to `Members`: who is on the topic now |
 | `Arrived{topic, member}` | someone joined |
 | `Departed{topic, member}` | someone left, or their session or link ended |
-| `Said{topic, from, text, to}` | a line, to the topic or to one member |
-| `Changed{topic, member}` | someone's attributes changed |
+| `Said{topic, from, kind, text, to}` | a line, to the topic or to one member |
+| `Changed{topic, member}` | someone's attributes or name changed |
+| `Invited{topic, from, to}` | CONVERS: an invitation |
+| `TopicSet{topic, by, text}` | CONVERS: a channel's topic |
 | `Missed{topic, count}` | this subscriber fell behind and lost `count` messages |
+
+Every message down also carries:
+
+- `at`: when stationd heard it, or the time a link reported for it;
+- `origin`: said here, or heard over a link, naming that link's node;
+- `sequence`: its place in the topic's one order, so a participant
+  sees a gap and orders replayed history against what it hears live.
+
+`kind` tells a line said from a line acted (an action) and from a
+notice the component itself publishes.
+
+`to`, in `Say` and `Said`, names a member of the conference (chat or
+CONVERS), not of one topic, as CONVERS `UMSG` and BPQ's private
+messages reach a user wherever they are.
 
 stationd stamps `from` and the member in `Join` with the session's
 caller, so a participant cannot speak as anyone else.  The
 components publish for remote members with the remote node named,
 and hear everything said locally, which they relay on their links.
+
+The bus carries what was said and who said it, not how it is shown.
+Each UI is a ubbnode mode (`ubbnode chat`, `ubbnode convers`), which
+formats what it hears as its conference does: BPQ's `KZ2X:` style,
+CONVERS's `<kz2x>:`, bells and join notices.  A mode keeps only its
+display state (verbose, sounds); what other stations see of a
+member is the component's.
 
 **Joining, leaving, saying, hearing.**  A participant joins with
 `Join` and learns the topic's members from `Joined`; it says with
@@ -493,9 +521,10 @@ Changing chat topic or CONVERS channel is `Leave` then `Join`.  When
 a participant's stream or session ends, the bus publishes `Departed`
 for each topic it was on.  Each subscriber's queue is bounded; when
 it is full the bus drops that subscriber's oldest message and sends
-`Missed`, so a slow RF user cannot hold up a room.  The bus keeps no
-history: a joiner who asks for a chat room's past lines gets them from
-the chat component, which keeps the room's history, as `Said`
+`Missed`, after which the subscriber may ask `Members` again, so a
+slow RF user cannot hold up a room.  The bus keeps no history: a
+joiner who asks for a chat room's past lines (`History`) gets them
+from the chat component, which keeps the room's history, as `Said`
 messages to that member only.
 
 ### 4.5 Outgoing calls
