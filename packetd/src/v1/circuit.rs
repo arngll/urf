@@ -420,7 +420,7 @@ impl Task {
     }
 
     fn fail(&mut self, failed: v1::ConnectFailed) {
-        self.failed = Some(failed.clone());
+        self.failed = Some(failed);
         self.state = State::Closed;
         let closed = closed_after(&failed);
         self.pending.push_back(event(v1::circuit_event::Event::ConnectFailed(failed)));

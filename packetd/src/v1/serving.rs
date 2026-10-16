@@ -2,8 +2,8 @@
 
 use super::*;
 
-fn reply<T>(message: T) -> Result<Response<T>, Status> {
-    Ok(Response::new(message))
+fn reply<T>(message: T) -> Response<T> {
+    Response::new(message)
 }
 
 fn not_offered(what: &str) -> Status {
@@ -382,13 +382,13 @@ impl Packet for Service {
         let on = connection_of(&request)?;
         let resume = request.into_inner().resume.map(|client| client.descriptor);
         let registered = self.objects.register(on, resume).await.map_err(refused)?;
-        reply(v1::RegisterReply {
+        Ok(reply(v1::RegisterReply {
             client: Some(v1::Client { descriptor: registered.client }),
             instance: self.objects.instance().0.to_vec(),
             grace: Some(duration(self.objects.grace())),
             retention: Some(duration(circuit::RETENTION)),
             resumed: registered.resumed,
-        })
+        }))
     }
 
     async fn unregister(
@@ -397,7 +397,7 @@ impl Packet for Service {
     ) -> Result<Response<v1::UnregisterReply>, Status> {
         let client = request.into_inner().client.map(|c| c.descriptor).unwrap_or_default();
         self.objects.unregister(client).await.map_err(refused)?;
-        reply(v1::UnregisterReply {})
+        Ok(reply(v1::UnregisterReply {}))
     }
 
     async fn connect(
@@ -415,7 +415,7 @@ impl Packet for Service {
             Some(v1::connect_request::Protocol::Rose(rose)) => self.place_rose(rose)?,
             None => return Err(wire::malformed("protocol", "not set")),
         };
-        reply(self.place(owner, placing).await?)
+        Ok(reply(self.place(owner, placing).await?))
     }
 
     async fn attach(
@@ -444,14 +444,14 @@ impl Packet for Service {
             .ok_or_else(|| refused(Refused::UnknownDescriptor))?;
         tokio::spawn(async move {
             while let Some(Ok(message)) = ups.next().await {
-                if let Some(up) = up(message) {
-                    if !handle.up(up).await {
-                        return;
-                    }
+                if let Some(up) = up(message)
+                    && !handle.up(up).await
+                {
+                    return;
                 }
             }
         });
-        reply(events(events_rx))
+        Ok(reply(events(events_rx)))
     }
 
     async fn set_options(
@@ -474,7 +474,7 @@ impl Packet for Service {
                 found_state(state)
             }
         };
-        reply(v1::DisconnectReply { found: Some(found) })
+        Ok(reply(v1::DisconnectReply { found: Some(found) }))
     }
 
     async fn abort(
@@ -490,7 +490,7 @@ impl Packet for Service {
                 found_state(state)
             }
         };
-        reply(v1::AbortReply { found: Some(found) })
+        Ok(reply(v1::AbortReply { found: Some(found) }))
     }
 
     async fn listen(
@@ -512,12 +512,8 @@ impl Packet for Service {
             })
             .transpose()?
             .unwrap_or(DEFAULT_BACKLOG);
-        let hold = request
-            .hold
-            .as_ref()
-            .map(from_duration)
-            .unwrap_or(default_hold(listened.kind))
-            .min(MAX_HOLD);
+        let hold =
+            request.hold.as_ref().map_or(default_hold(listened.kind), from_duration).min(MAX_HOLD);
         self.live().holds.hold(owner, listened.holds.clone())?;
         let (number, descriptor) =
             match self.objects.issue_for(owner, objects::Kind::Listener).await {
@@ -553,12 +549,12 @@ impl Packet for Service {
             },
         );
         info!(listener = number.0, client = owner.0, "listening");
-        reply(v1::ListenReply {
+        Ok(reply(v1::ListenReply {
             listener: Some(v1::Listener { descriptor }),
             number: number.0,
             backlog: u32::try_from(backlog.get()).unwrap_or(u32::MAX),
             hold: Some(duration(hold)),
-        })
+        }))
     }
 
     async fn calls(
@@ -583,7 +579,7 @@ impl Packet for Service {
         tokio::spawn(
             async move { service.take_calls(owner, number, calls, hold, paclen, tx).await },
         );
-        reply(events(rx))
+        Ok(reply(events(rx)))
     }
 
     async fn accept(
@@ -601,7 +597,7 @@ impl Packet for Service {
             _ => None,
         };
         match handle.accept(paclen).await {
-            Ok(established) => reply(v1::AcceptReply { established: Some(established) }),
+            Ok(established) => Ok(reply(v1::AcceptReply { established: Some(established) })),
             Err(State::Closed) => Err(status(
                 tonic::Code::FailedPrecondition,
                 v1::ErrorReason::HoldExpired,
@@ -623,7 +619,7 @@ impl Packet for Service {
         match handle.snapshot().state {
             State::Held => {
                 handle.refuse().await;
-                reply(v1::RefuseReply {})
+                Ok(reply(v1::RefuseReply {}))
             }
             State::Closed => Err(status(
                 tonic::Code::FailedPrecondition,
@@ -667,7 +663,7 @@ impl Packet for Service {
             }
         };
         self.live().binds.insert(number, Bound { owner, port, address, holds: vec![held] });
-        reply(v1::BindReply { bind: Some(v1::Bind { descriptor }), number: number.0 })
+        Ok(reply(v1::BindReply { bind: Some(v1::Bind { descriptor }), number: number.0 }))
     }
 
     async fn datagram(
@@ -719,14 +715,14 @@ impl Packet for Service {
                 if closed { found_state(State::Closed) } else { forgotten() }
             }
         };
-        reply(v1::CloseReply { found: Some(found) })
+        Ok(reply(v1::CloseReply { found: Some(found) }))
     }
 
     async fn monitor(
         &self,
         request: Request<v1::MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
-        self.watch(request.into_inner())
+        self.watch(&request.into_inner())
     }
 }
 
@@ -748,7 +744,7 @@ impl Station for Service {
 
     async fn info(&self, _: Request<v1::InfoRequest>) -> Result<Response<v1::InfoReply>, Status> {
         let (netrom, rose, arngll) = self.offered();
-        reply(v1::InfoReply {
+        Ok(reply(v1::InfoReply {
             instance: self.objects.instance().0.to_vec(),
             software: concat!("packetd ", env!("CARGO_PKG_VERSION")).to_owned(),
             ax25: true,
@@ -757,21 +753,21 @@ impl Station for Service {
             arngll,
             max_queued: u32::try_from(crate::session::UP_CAPACITY).unwrap_or(u32::MAX),
             keepalive: Some(duration(KEEPALIVE)),
-        })
+        }))
     }
 
     async fn ports(
         &self,
         _: Request<v1::PortsRequest>,
     ) -> Result<Response<v1::PortsReply>, Status> {
-        reply(v1::PortsReply {
+        Ok(reply(v1::PortsReply {
             ports: self
                 .switch
                 .port_list()
                 .into_iter()
                 .map(|p| v1::Port { name: p.name.to_string() })
                 .collect(),
-        })
+        }))
     }
 
     async fn routes(
@@ -782,7 +778,7 @@ impl Station for Service {
             return Err(not_offered("this node does no NET/ROM"));
         };
         let table = router.routes().await.map_err(|router::NoRouter| refused(Refused::Stopping))?;
-        reply(v1::RoutesReply {
+        Ok(reply(v1::RoutesReply {
             destinations: table
                 .destinations
                 .into_iter()
@@ -819,7 +815,7 @@ impl Station for Service {
                     locked: n.locked,
                 })
                 .collect(),
-        })
+        }))
     }
 
     async fn objects(
@@ -830,7 +826,7 @@ impl Station for Service {
         let me = self.objects.client_of(on).await.ok();
         let live = self.live();
         let mine = |owner: Number| me == Some(owner);
-        reply(v1::ObjectsReply {
+        Ok(reply(v1::ObjectsReply {
             listeners: live
                 .listeners
                 .iter()
@@ -898,7 +894,7 @@ impl Station for Service {
                     }),
                 })
                 .collect(),
-        })
+        }))
     }
 }
 

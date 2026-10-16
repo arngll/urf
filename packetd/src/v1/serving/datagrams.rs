@@ -4,8 +4,8 @@ use super::*;
 
 type DatagramEvents = mpsc::Sender<Result<v1::DatagramEvent, Status>>;
 
-fn datagram_event(event: v1::datagram_event::Event) -> Result<v1::DatagramEvent, Status> {
-    Ok(v1::DatagramEvent { event: Some(event) })
+fn datagram_event(event: v1::datagram_event::Event) -> v1::DatagramEvent {
+    v1::DatagramEvent { event: Some(event) }
 }
 
 struct Wanted {
@@ -113,19 +113,18 @@ impl Service {
             ports: Ports::named([port]),
         });
         let (tx, rx) = mpsc::channel(crate::session::UP_CAPACITY);
-        let _ = tx.try_send(datagram_event(v1::datagram_event::Event::Opened(v1::Opened {})));
+        let _ = tx.try_send(Ok(datagram_event(v1::datagram_event::Event::Opened(v1::Opened {}))));
         let hearing = tx.clone();
         tokio::spawn(async move {
             let mut heard = tokio_stream::wrappers::ReceiverStream::new(heard);
             while let Some(d) = heard.next().await {
-                if let Some(received) = received(&d, &wanted) {
-                    if hearing
-                        .send(datagram_event(v1::datagram_event::Event::Received(received)))
+                if let Some(received) = received(&d, &wanted)
+                    && hearing
+                        .send(Ok(datagram_event(v1::datagram_event::Event::Received(received))))
                         .await
                         .is_err()
-                    {
-                        return;
-                    }
+                {
+                    return;
                 }
             }
         });
@@ -139,7 +138,7 @@ impl Service {
                 }
             }
         });
-        reply(events(rx))
+        Ok(reply(events(rx)))
     }
 
     async fn send(
@@ -188,10 +187,10 @@ impl Service {
             _ => return Err(wire::malformed("send", "not of the bound address's protocol")),
         };
         let _ = events
-            .send(datagram_event(v1::datagram_event::Event::Sent(v1::Sent {
+            .send(Ok(datagram_event(v1::datagram_event::Event::Sent(v1::Sent {
                 sequence: send.sequence,
                 protocol: Some(sent),
-            })))
+            }))))
             .await;
         Ok(())
     }

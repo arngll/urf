@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn observed(service: &Service, f: crate::monitor::Frame, pids: &[u8]) -> Option<v1::Observed> {
+fn observed(service: &Service, f: &crate::monitor::Frame, pids: &[u8]) -> Option<v1::Observed> {
     let pid = f.parsed.as_ref().and_then(protocol::ax25::Frame::pid).map(Pid::to_byte);
     if !pids.is_empty() && !pid.is_some_and(|p| pids.contains(&p)) {
         return None;
@@ -41,7 +41,7 @@ fn observed(service: &Service, f: crate::monitor::Frame, pids: &[u8]) -> Option<
 impl Service {
     pub(super) fn watch(
         &self,
-        request: v1::MonitorRequest,
+        request: &v1::MonitorRequest,
     ) -> Result<Response<Events<v1::MonitorEvent>>, Status> {
         let ports = request
             .ports
@@ -72,7 +72,7 @@ impl Service {
         let stream = tokio_stream::wrappers::ReceiverStream::new(watching).filter_map(move |e| {
             let event = match e {
                 crate::monitor::Event::Frame(f) => {
-                    v1::monitor_event::Event::Observed(Box::new(observed(&service, f, &pids)?))
+                    v1::monitor_event::Event::Observed(Box::new(observed(&service, &f, &pids)?))
                 }
                 crate::monitor::Event::Heard(h) => v1::monitor_event::Event::Heard(v1::Heard {
                     port: service.port_name(h.port),
@@ -83,6 +83,6 @@ impl Service {
             };
             Some(Ok(v1::MonitorEvent { event: Some(event) }))
         });
-        reply(Box::pin(stream) as Events<v1::MonitorEvent>)
+        Ok(reply(Box::pin(stream) as Events<v1::MonitorEvent>))
     }
 }
