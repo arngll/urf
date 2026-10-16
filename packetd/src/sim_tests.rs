@@ -32,7 +32,7 @@ use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::config::{NetromConfig, PortNetrom, StaticRoute};
 use crate::link_thread::{LinkThread, Woke};
-use crate::listener::{Address, Calls, Incoming, Kind, Ports};
+use crate::listener::{self, Address, Answer, Calls, Incoming, Kind, Ports};
 use crate::rose::{self, Rose};
 use crate::router::{self, Router};
 use crate::served::Picked;
@@ -690,6 +690,7 @@ struct Run {
     names: &'static [&'static str],
     stations: Vec<Station>,
     ends: [End; 2],
+    answering: Option<tokio::sync::oneshot::Receiver<Option<session::Session>>>,
     air: Air,
     /// When each station's modem goes away and comes back, if it does.
     resets: Vec<Option<Instant>>,
@@ -726,6 +727,7 @@ impl Run {
             names,
             stations: names.iter().map(|call| Station::new(call, start, &plan)).collect(),
             ends: [End::new(0, plan.pieces), End::new(1_000_000, plan.pieces)],
+            answering: None,
             air: Air {
                 seed,
                 impairments: plan.air,
@@ -894,18 +896,37 @@ impl Run {
         if self.ends[1].reader.is_some() {
             return false;
         }
-        let session = match self.stations[self.stations.len() - 1].calls.try_take() {
-            Some(
-                Incoming::Link { session, .. }
-                | Incoming::Circuit { session, .. }
-                | Incoming::Rose { session, .. },
-            ) => session,
-            Some(Incoming::Held { held, .. }) => match held.accept() {
-                Some(session) => session,
-                None => return false,
-            },
-            None => return false,
+        let session = if let Some(answering) = &mut self.answering {
+            match answering.try_recv() {
+                Ok(Some(session)) => session,
+                Ok(None) | Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    self.answering = None;
+                    return false;
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return false,
+            }
+        } else {
+            match self.stations[self.stations.len() - 1].calls.try_take() {
+                Some(Incoming::Link { session, .. } | Incoming::Rose { session, .. }) => session,
+                Some(Incoming::Circuit { session: Answer::Up(session), .. }) => session,
+                Some(Incoming::Circuit {
+                    session: Answer::Held(listener::Held::Netrom(held)),
+                    ..
+                }) => {
+                    self.answering = Some(held.answer());
+                    return true;
+                }
+                Some(Incoming::Held { held, .. }) => match held.accept() {
+                    Some(session) => session,
+                    None => return false,
+                },
+                Some(Incoming::Circuit {
+                    session: Answer::Held(listener::Held::Ax25(_)), ..
+                })
+                | None => return false,
+            }
         };
+        self.answering = None;
         let (reader, writer) = session.split();
         self.ends[1].reader = Some(reader);
         self.ends[1].writer = Some(writer);

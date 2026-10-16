@@ -4171,7 +4171,10 @@ An AX.25 call to a listener is held: the switch keeps the SABM
 unanswered (`switch::Held`), the listener's `Calls` stream offers it,
 and `Accept` answers it with UA, `Refuse`, the hold running out or
 the hold dropped with DM.  A SABM again while it is held is the same
-call.  NET/ROM and ROSE calls are confirmed as they are offered.
+call.  A NET/ROM call is held the same way: the router keeps the
+circuit awaiting accept and offers it, and `Accept` sends the CONNECT
+ACK, a refusal or the hold running out the choked one
+(`router::Held`).  A ROSE call is confirmed as it is offered.
 Each address a listener or bind names is held for its client
 (`Holds`), so a second client asking for it is refused as in use.
 

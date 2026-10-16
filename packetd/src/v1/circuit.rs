@@ -174,7 +174,7 @@ struct Task {
     shown: watch::Sender<Snapshot>,
     reader: Option<session::Reader>,
     writer: Option<session::Writer>,
-    held: Option<Box<crate::switch::Held>>,
+    held: Option<crate::listener::Held>,
     paclen: Option<NonZeroU16>,
     attachment: Option<Events>,
     pending: VecDeque<v1::CircuitEvent>,
@@ -360,7 +360,7 @@ impl Task {
             return Err(self.state);
         }
         if let Some(held) = self.held.take() {
-            let Some(session) = held.accept() else {
+            let Some(session) = held.accept().await else {
                 self.close(closed_local(v1::local::Reason::NoRoom));
                 return Err(State::Closed);
             };

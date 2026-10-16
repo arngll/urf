@@ -116,6 +116,39 @@ pub(crate) struct Handle {
     commands: crossbeam_channel::Sender<Command>,
 }
 
+enum Answered {
+    Accept(CircuitId, u64, tokio::sync::oneshot::Sender<Option<session::Session>>),
+    Refuse(CircuitId, u64),
+}
+
+pub(crate) struct Held {
+    answers: crossbeam_channel::Sender<Answered>,
+    id: CircuitId,
+    serial: u64,
+    answered: bool,
+}
+
+impl Held {
+    pub(crate) async fn accept(self) -> Option<session::Session> {
+        self.answer().await.ok().flatten()
+    }
+
+    pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<session::Session>> {
+        self.answered = true;
+        let (reply, session) = tokio::sync::oneshot::channel();
+        let _ = self.answers.send(Answered::Accept(self.id, self.serial, reply));
+        session
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if !self.answered {
+            let _ = self.answers.send(Answered::Refuse(self.id, self.serial));
+        }
+    }
+}
+
 /// The router is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NoRouter;
@@ -349,6 +382,9 @@ pub(crate) struct Router {
     links: Links<Option<Probe>>,
     served: BTreeMap<CircuitId, Served>,
     answered_at: BTreeMap<CircuitId, station::Id>,
+    holding: BTreeMap<CircuitId, u64>,
+    serial: u64,
+    answers: (crossbeam_channel::Sender<Answered>, crossbeam_channel::Receiver<Answered>),
     timers: Timers<Timer>,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
@@ -420,6 +456,9 @@ impl Router {
             links: Links::new(Owner::Netrom),
             served: BTreeMap::new(),
             answered_at: BTreeMap::new(),
+            holding: BTreeMap::new(),
+            serial: 0,
+            answers: crossbeam_channel::unbounded(),
             timers,
             tap: setup.tap,
             commands,
@@ -485,6 +524,7 @@ impl Router {
         self.flush_all();
         self.poll_probes();
         self.poll_nodes_heard();
+        self.poll_answers();
         self.deliver_pending();
         self.tell_switch_neighbors();
     }
@@ -910,7 +950,7 @@ impl Router {
                             user,
                             dialled: node,
                             by_inp3: false,
-                            session: s,
+                            session: crate::listener::Answer::Up(s),
                         }
                     });
                     return;
@@ -1072,17 +1112,52 @@ impl Router {
         dialled: station::Id,
         by_inp3: bool,
     ) {
-        let (attachment, session) = session::attach();
+        self.serial += 1;
+        let held =
+            Held { answers: self.answers.0.clone(), id, serial: self.serial, answered: false };
+        let session = crate::listener::Answer::Held(crate::listener::Held::Netrom(held));
+        self.holding.insert(id, self.serial);
         let call = Incoming::Circuit { port, node, user, dialled, by_inp3, session };
         if self.switch.listeners().offer(call).is_ok() {
-            self.served.insert(id, Served::new(attachment));
             self.answered_at.insert(id, dialled);
-            self.drive(id, Circuit::accept);
-            self.tell(id, Received::Connected);
         } else {
             info!(%node, %user, %dialled, "nobody listens for the circuit; refused");
+            self.holding.remove(&id);
             self.drive(id, Circuit::refuse);
         }
+    }
+
+    fn poll_answers(&mut self) {
+        while let Ok(answered) = self.answers.1.try_recv() {
+            match answered {
+                Answered::Accept(id, serial, reply) => {
+                    let _ = reply.send(self.accept_held(id, serial));
+                }
+                Answered::Refuse(id, serial) => {
+                    if self.holding.get(&id) == Some(&serial) {
+                        self.holding.remove(&id);
+                        self.answered_at.remove(&id);
+                        self.drive(id, Circuit::refuse);
+                    }
+                }
+            }
+        }
+    }
+
+    fn accept_held(&mut self, id: CircuitId, serial: u64) -> Option<session::Session> {
+        if self.holding.get(&id) != Some(&serial) {
+            return None;
+        }
+        self.holding.remove(&id);
+        if !self.circuits.get(id).is_some_and(Circuit::awaits_accept) {
+            self.answered_at.remove(&id);
+            return None;
+        }
+        let (attachment, session) = session::attach();
+        self.served.insert(id, Served::new(attachment));
+        self.drive(id, Circuit::accept);
+        self.tell(id, Received::Connected);
+        Some(session)
     }
 
     // --- links ---

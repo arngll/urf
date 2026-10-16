@@ -900,23 +900,32 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
             ),
         );
     }
+    let crate::listener::Incoming::Circuit {
+        session: crate::listener::Answer::Held(crate::listener::Held::Netrom(held)),
+        ..
+    } = calls.try_take().expect("offered to the application's listener")
+    else {
+        panic!("a NET/ROM call is offered held");
+    };
+    let mut answered = held.answer();
+    assert!(router.step(Picked::Nothing, router.now));
+    let _session = answered.try_recv().expect("answered").expect("accepted");
     assert_eq!(
         netrom_frames_sent(&attachment),
         vec![
-            Frame::new(
-                NetworkHeader::new(call("NJ7P-2").into(), call("VK2AAA").into(), 7),
-                &TransportHeader::new(5, 9, 1, 1, Opcode::ConnectAck),
-                &[4]
-            ),
             Frame::new(
                 NetworkHeader::new(call("NJ7P-3").into(), call("VK2AAA").into(), 7),
                 &TransportHeader::new(6, 10, 2, 2, Opcode::ConnectAck)
                     .with_flags(false, false, true),
                 b""
             ),
+            Frame::new(
+                NetworkHeader::new(call("NJ7P-2").into(), call("VK2AAA").into(), 7),
+                &TransportHeader::new(5, 9, 1, 1, Opcode::ConnectAck),
+                &[4]
+            ),
         ]
     );
-    let _offered = calls.try_take().expect("offered to the application's listener");
 
     let now = router.now;
     let data = Request::Data { pid: Pid::NetRom, data: Bytes::from_static(b"hi"), paclen: None };

@@ -93,7 +93,7 @@ fn circuit_to(dialled: &str, by_inp3: bool) -> Incoming {
         user: id("N7LEM-5"),
         dialled: id(dialled),
         by_inp3,
-        session,
+        session: Answer::Up(session),
     }
 }
 

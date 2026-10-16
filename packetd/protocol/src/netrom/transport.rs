@@ -466,6 +466,10 @@ impl Circuit {
         (circuit, asked)
     }
 
+    pub fn awaits_accept(&self) -> bool {
+        matches!(self.state, State::AwaitingAccept { .. })
+    }
+
     /// This end's name for the circuit.
     pub fn local(&self) -> CircuitId {
         self.local

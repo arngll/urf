@@ -55,7 +55,21 @@ pub(crate) enum Kind {
 
 pub(crate) enum Answer {
     Up(Session),
-    Held(Box<crate::switch::Held>),
+    Held(Held),
+}
+
+pub(crate) enum Held {
+    Ax25(Box<crate::switch::Held>),
+    Netrom(crate::router::Held),
+}
+
+impl Held {
+    pub(crate) async fn accept(self) -> Option<Session> {
+        match self {
+            Self::Ax25(held) => held.accept(),
+            Self::Netrom(held) => held.accept().await,
+        }
+    }
 }
 
 /// A call that arrived for a listener and is waiting to be taken.
@@ -94,7 +108,7 @@ pub(crate) enum Incoming {
         /// an INP3 listener answers.
         by_inp3: bool,
         /// The session's end of the circuit.
-        session: Session,
+        session: Answer,
     },
     /// A ROSE virtual call to this node's X.121 address, offered
     /// before it is accepted: taking it is accepting.
@@ -158,7 +172,7 @@ impl Incoming {
                 remote: Address::Station(key.0),
                 local: Address::Station(key.1),
                 user: None,
-                session: Answer::Held(held),
+                session: Answer::Held(Held::Ax25(held)),
             },
             Self::Link { key, session, .. } => Taken {
                 protocol,
@@ -174,7 +188,7 @@ impl Incoming {
                 remote: Address::Station(node),
                 local: Address::Station(dialled),
                 user: Some(user),
-                session: Answer::Up(session),
+                session,
             },
             // A ROSE call: the calling node is the remote, what it
             // dialled is ours, and the operator is from the
