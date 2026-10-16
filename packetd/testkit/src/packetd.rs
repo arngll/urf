@@ -56,7 +56,7 @@ impl Bins {
         self.dir.join("call")
     }
 
-    #[allow(missing_docs)]
+    /// The `packetctl` binary.
     pub fn packetctl(&self) -> PathBuf {
         self.dir.join("packetctl")
     }
@@ -238,7 +238,8 @@ impl Station {
         self
     }
 
-    #[allow(missing_docs)]
+    /// Digipeat for `alias` on the port named `port`, which must
+    /// already be added; for a port not yet added this does nothing.
     #[must_use]
     pub fn digipeat(mut self, port: &str, alias: &str) -> Self {
         if let Some((_, lines)) = self.identities.iter_mut().find(|(name, _)| name == port) {
@@ -247,21 +248,28 @@ impl Station {
         self
     }
 
-    #[allow(missing_docs)]
+    /// A NET/ROM `route` line, written into the `netrom` block of
+    /// [`to_packetctl`](Self::to_packetctl) when the station has a
+    /// `netrom` block.
     #[must_use]
     pub fn netrom_route(mut self, route: &str) -> Self {
         self.netrom_routes.push(route.trim().to_owned());
         self
     }
 
-    #[allow(missing_docs)]
+    /// A ROSE identity at `address`, with `routes` as its `route`
+    /// lines, one per line.
     #[must_use]
     pub fn rose(mut self, address: &str, routes: &str) -> Self {
         self.rose = Some((address.to_owned(), routes.to_owned()));
         self
     }
 
-    #[allow(missing_docs)]
+    /// The `packetctl` configuration that applies the station's
+    /// identity: its ARNGLL callsign, each port's callsign and
+    /// digipeat aliases, its NET/ROM callsign and routes when it has a
+    /// `netrom` block, and its ROSE callsign, address and routes when
+    /// it has a ROSE identity.
     pub fn to_packetctl(&self) -> String {
         let call = &self.callsign;
         let mut out = format!("arngll \"{call}\"\n");
@@ -324,7 +332,9 @@ impl Packetd {
         packetd
     }
 
-    #[allow(missing_docs)]
+    /// Write `packetctl` under `dir` as `name.packetctl.kdl` and run
+    /// `packetctl apply` with it against this packetd; panics if
+    /// `packetctl` fails.
     pub fn apply(&self, bins: &Bins, dir: &Path, name: &str, packetctl: &str) {
         let config = write_file(dir, &format!("{name}.packetctl.kdl"), packetctl);
         let output = Command::new(bins.packetctl())
