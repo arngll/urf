@@ -903,6 +903,7 @@ impl Rose {
         let offered = self.switch.listeners().offer(Incoming::Rose {
             port: via.port,
             called: facilities.called.address,
+            callsign: facilities.called.call,
             calling: facilities.calling.address,
             user: facilities.calling.call,
             session: crate::listener::Answer::Held(crate::listener::Held::Rose(held)),
@@ -1241,7 +1242,7 @@ impl Rose {
         let dst = placing.called.address;
         let user = placing.calling;
         if self.serves(dst) {
-            self.over_the_loopback(dst, user, attachment);
+            self.over_the_loopback(dst, placing.called.call, user, attachment);
             return;
         }
         let mut alternatives = self.alternatives(&dst, None);
@@ -1291,13 +1292,20 @@ impl Rose {
 
     /// Hand a call from `user` to `dst`, an address served here, to the
     /// listeners over the loopback.
-    fn over_the_loopback(&self, dst: Address, user: station::Id, attachment: Attachment) {
+    fn over_the_loopback(
+        &self,
+        dst: Address,
+        callsign: station::Id,
+        user: station::Id,
+        attachment: Attachment,
+    ) {
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
         let here = self.address;
         crate::loopback::hand_over(&self.switch, attachment, dst, |session| {
             crate::listener::Incoming::Rose {
                 port: crate::port::LOCAL,
                 called: here,
+                callsign,
                 calling: here,
                 user,
                 session: crate::listener::Answer::Up(session),

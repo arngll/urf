@@ -120,7 +120,7 @@ pub(crate) fn caller(taken: &Taken, port: String) -> v1::Caller {
             }),
             local: Some(v1::rose::Station {
                 address: x121_of(taken.local).map(rose),
-                callsign: None,
+                callsign: taken.called.map(ax25),
             }),
             via: Vec::new(),
         }),
@@ -149,7 +149,7 @@ pub(crate) fn established_inbound(number: u64, taken: &Taken, port: String) -> v
             }),
             local: Some(v1::rose::Station {
                 address: x121_of(taken.local).map(rose),
-                callsign: None,
+                callsign: taken.called.map(ax25),
             }),
             lci: 0,
         }),

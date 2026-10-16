@@ -128,6 +128,7 @@ pub(crate) enum Incoming {
         port: port::Id,
         /// What was dialled: this node's address.
         called: rose::Address,
+        callsign: station::Id,
         /// The calling node's address.
         calling: rose::Address,
         /// The operator calling, from the facilities.
@@ -156,6 +157,7 @@ pub(crate) struct Taken {
     /// apart from its addresses.  `None` on an AX.25 link, whose
     /// remote is the operator.
     pub(crate) user: Option<station::Id>,
+    pub(crate) called: Option<station::Id>,
     /// The session's end of it.
     pub(crate) session: Answer,
 }
@@ -183,6 +185,7 @@ impl Incoming {
                 remote: Address::Station(key.0),
                 local: Address::Station(key.1),
                 user: None,
+                called: None,
                 session: Answer::Held(Held::Ax25(held)),
             },
             Self::Link { key, session, .. } => Taken {
@@ -190,6 +193,7 @@ impl Incoming {
                 remote: Address::Station(key.0),
                 local: Address::Station(key.1),
                 user: None,
+                called: None,
                 session: Answer::Up(session),
             },
             // The remote is the node that asked, and what it dialled
@@ -199,16 +203,18 @@ impl Incoming {
                 remote: Address::Station(node),
                 local: Address::Station(dialled),
                 user: Some(user),
+                called: None,
                 session,
             },
             // A ROSE call: the calling node is the remote, what it
             // dialled is ours, and the operator is from the
             // facilities.
-            Self::Rose { called, calling, user, session, .. } => Taken {
+            Self::Rose { called, callsign, calling, user, session, .. } => Taken {
                 protocol,
                 remote: Address::X121(calling),
                 local: Address::X121(called),
                 user: Some(user),
+                called: Some(callsign),
                 session,
             },
         }
