@@ -125,6 +125,10 @@ pub(crate) enum Closed {
     /// The far end is full: no free channel, a busy number, a
     /// congested network.
     Busy,
+    Cleared {
+        cause: u8,
+        diagnostic: u8,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

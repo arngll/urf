@@ -1356,7 +1356,10 @@ impl Rose {
     fn call_closed(&mut self, key: CallKey, why: Closed) {
         let to_session = match why {
             Closed::Timeout => session::Closed::Timeout,
-            Closed::Refused { cause, .. } | Closed::Peer { cause, .. } => closed_for(cause),
+            Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0 } => session::Closed::Normal,
+            Closed::Refused { cause, diagnostic } | Closed::Peer { cause, diagnostic } => {
+                session::Closed::Cleared { cause: u8::from(cause), diagnostic }
+            }
             Closed::Local => session::Closed::Normal,
         };
         match why {

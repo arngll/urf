@@ -654,7 +654,10 @@ fn a_call_cleared_while_data_is_kept_hands_it_out_before_closed() {
         pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(piece),
     }));
-    wanted.push(crate::session::Received::Closed(crate::session::Closed::Busy));
+    wanted.push(crate::session::Received::Closed(crate::session::Closed::Cleared {
+        cause: 0x01,
+        diagnostic: 0,
+    }));
     assert_eq!(heard, wanted);
 }
 
@@ -871,7 +874,10 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     refuse(&l, &mut rose, Cause::NotObtainable);
     assert_eq!(
         told(&mut reader),
-        vec![crate::session::Received::Closed(crate::session::Closed::LinkFailure)]
+        vec![crate::session::Received::Closed(crate::session::Closed::Cleared {
+            cause: 0x09,
+            diagnostic: 0
+        })]
     );
 }
 

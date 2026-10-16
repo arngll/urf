@@ -549,7 +549,10 @@ fn ended_locally(why: session::Closed) -> Option<v1::local::Reason> {
         session::Closed::AlreadyLinked | session::Closed::InternodeLink => {
             Some(Reason::AlreadyLinked)
         }
-        session::Closed::Normal | session::Closed::Timeout | session::Closed::Busy => None,
+        session::Closed::Normal
+        | session::Closed::Timeout
+        | session::Closed::Busy
+        | session::Closed::Cleared { .. } => None,
     }
 }
 
@@ -609,6 +612,7 @@ fn closed_after(failed: &v1::ConnectFailed) -> v1::Closed {
 
 fn cleared(why: session::Closed) -> v1::rose::Cleared {
     let (cause, diagnostic) = match why {
+        session::Closed::Cleared { cause, diagnostic } => (u32::from(cause), u32::from(diagnostic)),
         session::Closed::Busy => (0x05, 0),
         _ => (0, 0),
     };
