@@ -244,3 +244,27 @@ async fn an_accept_waiting_when_its_listener_is_removed_takes_nothing() {
     calls.close();
     assert!(pending_accept.take().await.is_none());
 }
+
+#[test]
+fn a_rose_call_taken_names_the_callsign_called_at_the_address() {
+    let (_attachment, session) = session::attach();
+    let x121 = |digits: &str| rose::Address::parse_str(digits).unwrap();
+    let taken = Incoming::Rose {
+        port: port::Id::num(1),
+        called: x121("2043651001"),
+        callsign: id("NJ7P-3"),
+        calling: x121("5050123456"),
+        user: id("VK2DOT"),
+        session: Answer::Up(session),
+    }
+    .taken();
+    assert_eq!(
+        (taken.local, taken.called, taken.remote, taken.user),
+        (
+            Address::X121(x121("2043651001")),
+            Some(id("NJ7P-3")),
+            Address::X121(x121("5050123456")),
+            Some(id("VK2DOT"))
+        )
+    );
+}
