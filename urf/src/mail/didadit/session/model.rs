@@ -6,8 +6,8 @@ use std::num::NonZeroU16;
 use proptest::prelude::*;
 
 use super::{Action, DidaditSession, State};
-use crate::mail::protocol::didadit::block::{self, BlockType, Digest, InfoFields};
-use crate::mail::protocol::didadit::framing;
+use crate::mail::didadit::block::{self, BlockType, Digest, InfoFields};
+use crate::mail::didadit::framing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fate {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use proptest::prelude::*;
-use urf::mail::protocol::abtp;
-use urf::mail::protocol::didadit;
+use urf::mail::abtp;
+use urf::mail::didadit;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(1024))]

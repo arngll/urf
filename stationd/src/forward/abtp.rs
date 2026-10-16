@@ -6,13 +6,13 @@ use tokio::time::Duration;
 
 use urf::circuit::Circuit;
 use urf::mail::abtp::Outbound;
+use urf::mail::abtp::handshake;
+use urf::mail::abtp::handshake::Caller;
 use urf::mail::abtp::outbound::Step;
 use urf::mail::forward::abtp::Frames;
 use urf::mail::forward::abtp::Gone;
 use urf::mail::forward::abtp::framed;
 use urf::mail::forward::session::Ledger;
-use urf::mail::protocol::abtp::handshake;
-use urf::mail::protocol::abtp::handshake::Caller;
 use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
 use urf::types::abtp::Key;
@@ -174,10 +174,10 @@ mod tests {
     use urf::circuit::Received;
     use urf::circuit::pair;
     use urf::mail::abtp::Inbound;
+    use urf::mail::abtp::handshake;
     use urf::mail::abtp::inbound;
     use urf::mail::fbb::proposal;
     use urf::mail::fbb::proposal::Kind;
-    use urf::mail::protocol::abtp::handshake;
     use urf::types::crypto::srp;
     use urf::types::message;
 
@@ -303,8 +303,8 @@ mod tests {
             for step in inbound.on_frame(&frame).unwrap() {
                 let out = match step {
                     inbound::Step::Send(frame) => vec![frame],
-                    inbound::Step::Store { body, .. } => {
-                        bodies.push(body);
+                    inbound::Step::Store(delivery) => {
+                        bodies.push(delivery.body.to_vec());
                         inbound.stored(outcome.clone()).unwrap()
                     }
                 };

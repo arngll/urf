@@ -10,14 +10,7 @@ fn test_key() -> Key {
 }
 
 fn make_transfer() -> Transfer {
-    Transfer {
-        transfer_type: TransferType::File,
-        direction: Direction::Push,
-        filename: "test.txt".into(),
-        total_size: 0,
-        crc32: 0,
-        compressed: false,
-    }
+    Transfer { filename: "test.txt".into(), total_size: 0, crc32: 0, compressed: false }
 }
 
 #[test]
@@ -173,7 +166,6 @@ fn retransmit_response() {
         header: FrameHeader {
             kind: Kind::Retransmit,
             direction: Direction::Pull,
-            transfer_type: TransferType::File,
             seq: 0,
             retx_index: 0,
         },
@@ -187,42 +179,6 @@ fn retransmit_response() {
     // Should resend frame 0.
     assert_eq!(actions.len(), 1);
     assert!(matches!(&actions[0], Action::SendFrame(_)));
-}
-
-#[test]
-fn crc32_matches_between_sender_and_receiver() {
-    let key = test_key();
-    let mut sender = AbtpSession::new(&key);
-    let mut receiver = AbtpSession::new(&key);
-
-    let data = b"CRC32 integrity test data";
-    let expected_crc = {
-        let mut hasher = crc32fast::Hasher::new();
-        hasher.update(data);
-        hasher.finalize()
-    };
-
-    sender.begin_send(make_transfer()).unwrap();
-    let finished = sender.send_data(data, true).unwrap();
-    assert_eq!(finished.crc32, Some(expected_crc));
-
-    let send_actions = sender.drain_actions();
-    receiver.begin_receive(make_transfer()).unwrap();
-    for action in &send_actions {
-        if let Action::SendFrame(frame_data) = action {
-            receiver.receive_frame(frame_data).unwrap();
-        }
-    }
-
-    let rx_actions = receiver.drain_actions();
-    let rx_crc = rx_actions
-        .iter()
-        .find_map(|a| match a {
-            Action::TransferComplete { crc32 } => Some(*crc32),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(rx_crc, expected_crc);
 }
 
 #[test]
@@ -264,24 +220,6 @@ fn duplicate_frames_ignored() {
     let actions = receiver.drain_actions();
     let deliver_count = actions.iter().filter(|a| matches!(a, Action::DeliverPayload(_))).count();
     assert_eq!(deliver_count, 1, "duplicate frames should be ignored");
-}
-
-#[test]
-fn stream_mode_bidirectional() {
-    let key = test_key();
-    let mut session = AbtpSession::new(&key);
-
-    let transfer = Transfer {
-        transfer_type: TransferType::Stream,
-        direction: Direction::Bidirectional,
-        ..Transfer::default()
-    };
-    session.begin_send(transfer).unwrap();
-    session.send_data(b"command", true).unwrap();
-
-    let actions = session.drain_actions();
-    assert_eq!(actions.len(), 1);
-    assert!(matches!(&actions[0], Action::SendFrame(_)));
 }
 
 #[test]
@@ -452,7 +390,6 @@ fn report(missing: &[u16], progress: u16, key: &Key) -> Vec<u8> {
         header: FrameHeader {
             kind: Kind::Retransmit,
             direction: Direction::Pull,
-            transfer_type: TransferType::File,
             seq: 0,
             retx_index: progress,
         },
@@ -610,7 +547,6 @@ fn data_frame(seq: u16, key: &Key) -> Vec<u8> {
         header: FrameHeader {
             kind: Kind::Data { eot: false, compressed: false },
             direction: Direction::Push,
-            transfer_type: TransferType::File,
             seq,
             retx_index: 0,
         },
@@ -666,6 +602,7 @@ fn an_acknowledgment_names_the_crc_of_what_arrived() {
     let sent = sender.drain_actions();
     receiver.begin_receive(make_transfer()).unwrap();
     let crc = completed(&receive_all(&mut receiver, &sent));
+    assert_eq!(crc, crc32fast::hash(b"mail"));
     assert_eq!(finished.crc32, Some(crc));
 
     receiver.acknowledge(crc).unwrap();
@@ -724,13 +661,7 @@ fn a_short_acknowledgment_is_malformed() {
     let key = test_key();
     let mut sender = AbtpSession::new(&key);
     let short = Frame {
-        header: FrameHeader {
-            kind: Kind::Ack,
-            direction: Direction::Pull,
-            transfer_type: TransferType::File,
-            seq: 0,
-            retx_index: 0,
-        },
+        header: FrameHeader { kind: Kind::Ack, direction: Direction::Pull, seq: 0, retx_index: 0 },
         payload: vec![1, 2],
     }
     .encode(&key);
@@ -745,8 +676,6 @@ fn a_short_acknowledgment_is_malformed() {
 #[test]
 fn transfer_round_trip() {
     let transfer = Transfer {
-        transfer_type: TransferType::Mail,
-        direction: Direction::Push,
         filename: "msg_12345.eml".into(),
         total_size: 4096,
         crc32: 0xDEADBEEF,
@@ -760,14 +689,7 @@ fn transfer_round_trip() {
 
 #[test]
 fn transfer_decode_empty_filename() {
-    let transfer = Transfer {
-        transfer_type: TransferType::Text,
-        direction: Direction::Bidirectional,
-        filename: String::new(),
-        total_size: 0,
-        crc32: 0,
-        compressed: false,
-    };
+    let transfer = Transfer { filename: String::new(), total_size: 0, crc32: 0, compressed: false };
 
     let encoded = transfer.encode();
     let decoded = Transfer::decode_init(&encoded).unwrap();
@@ -825,8 +747,6 @@ fn init_frame_triggers_transfer_requested() {
         Action::TransferRequested(t) => t,
         other => panic!("expected TransferRequested, got: {other:?}"),
     };
-    assert_eq!(requested.transfer_type, TransferType::File);
-    assert_eq!(requested.direction, Direction::Push);
     assert_eq!(requested.filename, "test.txt");
     // Receiver still Ready (hasn't called begin_receive yet).
     assert_eq!(receiver.state(), State::Ready);
@@ -886,8 +806,6 @@ fn end_to_end_with_init_frame() {
 #[test]
 fn an_init_payload_decodes_and_a_short_or_overrun_one_is_refused() {
     let transfer = Transfer {
-        transfer_type: TransferType::Mail,
-        direction: Direction::Push,
         filename: "12_N7LEM".into(),
         total_size: 512,
         crc32: 0xDEAD_BEEF,
@@ -895,9 +813,9 @@ fn an_init_payload_decodes_and_a_short_or_overrun_one_is_refused() {
     };
     let payload = transfer.encode();
     assert_eq!(Transfer::decode_init(&payload), Some(transfer));
-    assert_eq!(Transfer::decode_init(&payload[..16]), None);
+    assert_eq!(Transfer::decode_init(&payload[..14]), None);
     let mut overrun = payload.clone();
-    overrun[15] = 0xFF;
+    overrun[13] = 0xFF;
     assert_eq!(Transfer::decode_init(&overrun), None);
 }
 

@@ -11,22 +11,10 @@ fn header() -> impl Strategy<Value = FrameHeader> {
         Just(Kind::Nak),
         (any::<bool>(), any::<bool>()).prop_map(|(eot, compressed)| Kind::Data { eot, compressed }),
     ];
-    (
-        kind,
-        prop::sample::select(vec![Direction::Push, Direction::Pull, Direction::Bidirectional]),
-        prop::sample::select(vec![
-            TransferType::File,
-            TransferType::Text,
-            TransferType::Stream,
-            TransferType::Mail,
-        ]),
-        any::<u16>(),
-        any::<u16>(),
-    )
-        .prop_map(|(kind, direction, transfer_type, seq, retx_index)| FrameHeader {
+    (kind, prop::sample::select(vec![Direction::Push, Direction::Pull]), any::<u16>(), any::<u16>())
+        .prop_map(|(kind, direction, seq, retx_index)| FrameHeader {
             kind,
             direction,
-            transfer_type,
             seq,
             retx_index,
         })

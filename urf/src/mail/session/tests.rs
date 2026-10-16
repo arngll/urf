@@ -1302,7 +1302,7 @@ fn didadit_receive_error() {
     let mut sender = DidaditSession::new_sender(InfoFields {
         filename: "EBID".into(),
         file_size: 10,
-        file_md5: crate::mail::protocol::didadit::block::Digest([0xDD; 16]),
+        file_md5: crate::mail::didadit::block::Digest([0xDD; 16]),
         file_date: None,
         protocol_version: 1,
     });
@@ -1322,12 +1322,12 @@ fn didadit_receive_error() {
     sender.drain_actions(); // Consume INFO send.
 
     // Inject an ABORT block directly.
-    let abort = crate::mail::protocol::didadit::block::Block {
-        block_type: crate::mail::protocol::didadit::block::BlockType::Abort,
+    let abort = crate::mail::didadit::block::Block {
+        block_type: crate::mail::didadit::block::BlockType::Abort,
         payload: Vec::new(),
     };
     let wire = abort.encode();
-    let framed = crate::mail::protocol::didadit::framing::encode(&wire);
+    let framed = crate::mail::didadit::framing::encode(&wire);
     let (fwd, _outcome) = binary_phase.process_data(&mut framed.clone());
     assert!(
         fwd.iter().any(|a| matches!(a, FwdAction::Error(_))),

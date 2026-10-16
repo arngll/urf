@@ -7,7 +7,7 @@ Inbound and outbound mail end to end over an SRP-6a session key
 
 ## Overview
 
-The ABTP protocol layer (`src/protocol/abtp/`) provides a sans-IO
+The ABTP protocol layer (`urf/src/mail/abtp/`) provides a sans-IO
 state machine (`AbtpSession`), COBS framing (`framing::frames`),
 and HMAC-SHA256 authenticated frames.  This document covers the
 wiring needed to connect the protocol to the session mode
@@ -75,7 +75,7 @@ is routed to it; every partner gets one on its `fwd_interval`.
 
 ### Message Framing over ABTP
 
-Each mail message is one ABTP transfer (type = `TransferType::Mail`)
+Each mail message is one ABTP transfer (every frame's type byte is 3, mail)
 whose INIT names the BID as the filename and the CRC-32 of the whole
 payload.  The payload is a structured envelope:
 
@@ -95,8 +95,8 @@ inside JSON, so the first NUL is the separator (`mail::abtp::Envelope`).
 The receiver answers every transfer.  Once the message is in the
 store, or the store already knew its BID, it sends a frame flagged
 `ACK` whose payload is the CRC-32 of what it kept; when it cannot keep
-the message (a transfer of another type, a CRC that is not the one
-announced, a payload that is not an envelope, a store error) it sends
+the message (a CRC that is not the one announced, a payload that is
+not an envelope, a store error) it sends
 `NAK` with the reason.  The sender marks a message forwarded only on
 an `ACK` naming the CRC it sent; a refused message stays queued.
 
@@ -170,8 +170,9 @@ fills.
 `mail::abtp::Outbound` takes the transmit queue and sends one message
 at a time, moving to the next on `ACK` or `NAK`; it yields
 `Step::Send` (a frame to write), `Step::MarkForwarded`, `Step::Refused`
-and `Step::Done`.  `mail::abtp::Inbound` accepts `Mail` transfers and
-yields `Step::Send` and `Step::Store { envelope, body }`; the shell
+and `Step::Done`.  `mail::abtp::Inbound` accepts the transfers and
+yields `Step::Send` and `Step::Store(delivery)`, the message as a
+`mail::Delivery`; the shell
 answers `stored(Ok(()))` or `stored(Err(reason))` and sends what comes
 back.  Both are sans-IO over `AbtpSession`; the shells only move bytes
 and call handles, as `apps::forward::session` does over
@@ -179,7 +180,7 @@ and call handles, as `apps::forward::session` does over
 
 ### SRP-6a Key Exchange
 
-The exchange (`protocol::abtp::handshake`, sans-IO over
+The exchange (`mail::abtp::handshake`, sans-IO over
 `types::crypto::srp`) happens on the raw circuit, COBS-framed, before
 the first ABTP frame:
 

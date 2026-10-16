@@ -17,7 +17,7 @@ use crate::circuit::Delimited;
 /// # Examples
 ///
 /// ```
-/// use urf::mail::protocol::abtp::framing;
+/// use urf::mail::abtp::framing;
 ///
 /// let payload = b"hello";
 /// let framed = framing::encode(payload);
@@ -59,7 +59,7 @@ const COBS_DELIM: u8 = 0x00;
 /// The frames of a COBS stream, each decoded and ended by `0x00`.
 ///
 /// ```
-/// use urf::mail::protocol::abtp::framing;
+/// use urf::mail::abtp::framing;
 /// use bytes::BytesMut;
 /// use tokio_util::codec::Decoder;
 ///

@@ -69,8 +69,6 @@ fn transfer(pieces: &[Vec<u8>], fates: Vec<Fate>, back: Vec<Fate>) -> (Transfer,
     let key = Key::from([0x5A; 32]);
     let data = pieces.concat();
     let announced = Transfer {
-        transfer_type: TransferType::Mail,
-        direction: Direction::Push,
         filename: "mail".into(),
         total_size: data.len() as u64,
         crc32: crc32fast::hash(&data),

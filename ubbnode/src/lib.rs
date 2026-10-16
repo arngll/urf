@@ -9,7 +9,7 @@
 //! [the crate layering](/docs/design/layering.md).  Its modules form no
 //! cycle; from the bottom:
 //!
-//! - [`urf::types`], [`urf::store`], [`urf::mail::protocol`], [`definitions`] — the node's
+//! - [`urf::types`], [`urf::store`], [`urf::mail::abtp`], [`urf::mail::didadit`], [`definitions`] — the node's
 //!   own types, its SQLite stores, the ABTP and DIDADIT protocols, and
 //!   the command definitions and reader the command language and the
 //!   chat engine share.

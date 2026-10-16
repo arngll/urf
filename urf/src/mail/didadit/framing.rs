@@ -31,7 +31,7 @@ const TFESC: u8 = 0xDD;
 /// # Examples
 ///
 /// ```
-/// use urf::mail::protocol::didadit::framing;
+/// use urf::mail::didadit::framing;
 ///
 /// let payload = b"hello";
 /// let framed = framing::encode(payload);
@@ -124,7 +124,7 @@ pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
 /// The frames of a SLIP stream, each decoded and bookended by `FEND`.
 ///
 /// ```
-/// use urf::mail::protocol::didadit::framing;
+/// use urf::mail::didadit::framing;
 /// use bytes::BytesMut;
 /// use tokio_util::codec::Decoder;
 ///

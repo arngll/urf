@@ -3,9 +3,9 @@
 use log::{info, warn};
 
 use urf::mail::Delivery;
-use urf::mail::protocol::didadit::block::InfoFields;
-use urf::mail::protocol::didadit::session::Action;
-use urf::mail::protocol::didadit::session::DidaditSession;
+use urf::mail::didadit::block::InfoFields;
+use urf::mail::didadit::session::Action;
+use urf::mail::didadit::session::DidaditSession;
 use urf::store::StoreError;
 use urf::types::message;
 
@@ -189,7 +189,7 @@ mod tests {
     use crate::session::Proven;
     use bytes::Bytes;
     use tokio::sync::mpsc;
-    use urf::mail::protocol::didadit::session::Action;
+    use urf::mail::didadit::session::Action;
     use urf::tty;
     use urf::tty::NetworkHandle;
     use urf::types::message;

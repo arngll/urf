@@ -32,11 +32,11 @@ use crate::mail::fbb::sid::SidFlags;
 use crate::config::DEFAULT_MAX_FBB_BLOCK_SIZE;
 use crate::config::ForwardRemoteConfig;
 use crate::config::Forwarding;
+use crate::mail::didadit::block::InfoFields;
+use crate::mail::didadit::block::TooLarge;
+use crate::mail::didadit::session::Action as DidaditAction;
+use crate::mail::didadit::session::DidaditSession;
 use crate::mail::fbb::transfer;
-use crate::mail::protocol::didadit::block::InfoFields;
-use crate::mail::protocol::didadit::block::TooLarge;
-use crate::mail::protocol::didadit::session::Action as DidaditAction;
-use crate::mail::protocol::didadit::session::DidaditSession;
 use crate::types::message;
 
 // ---------------------------------------------------------------------------

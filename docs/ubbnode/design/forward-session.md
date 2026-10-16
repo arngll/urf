@@ -404,7 +404,7 @@ caller only sends.
 A partner whose block has `abtp` is called by
 `stationd::forward::abtp::run_abtp_session` from the same timer and the
 same TX queue; the sans-IO sequencer is `mail::abtp::Outbound` over
-`protocol::abtp::AbtpSession`, and the runner follows the same event
+`mail::abtp::AbtpSession`, and the runner follows the same event
 loop pattern.  See [abtp-wiring.md](abtp-wiring.md).
 
 ## FBB transfer headers

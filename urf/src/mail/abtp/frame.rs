@@ -117,7 +117,7 @@ impl Kind {
 // ---------------------------------------------------------------------------
 
 /// Transfer direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, num_enum::TryFromPrimitive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, num_enum::TryFromPrimitive)]
 #[num_enum(error_type(name = FrameError, constructor = FrameError::InvalidDirection))]
 #[repr(u8)]
 pub enum Direction {
@@ -125,26 +125,9 @@ pub enum Direction {
     Push = 0x00,
     /// Receiver → Sender (pull / reply).
     Pull = 0x01,
-    /// Bidirectional (interactive stream).
-    #[default]
-    Bidirectional = 0x02,
 }
 
-/// Transfer type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, num_enum::TryFromPrimitive)]
-#[num_enum(error_type(name = FrameError, constructor = FrameError::InvalidTransferType))]
-#[repr(u8)]
-pub enum TransferType {
-    /// Binary file transfer (resume-capable).
-    File = 0,
-    /// Text transfer (line-ending conversion).
-    Text = 1,
-    /// Interactive stream (no pause/resume).
-    #[default]
-    Stream = 2,
-    /// Mail message (RFC 5322 format).
-    Mail = 3,
-}
+const MAIL: u8 = 0x03;
 
 // ---------------------------------------------------------------------------
 // Frame header and errors
@@ -156,8 +139,6 @@ pub struct FrameHeader {
     pub kind: Kind,
     /// Transfer direction.
     pub direction: Direction,
-    /// Transfer type.
-    pub transfer_type: TransferType,
     /// Frame sequence number within the transfer.
     pub seq: u16,
     /// Retransmit bitmap index (meaningful only for [`Kind::Retransmit`]).
@@ -173,7 +154,7 @@ impl FrameHeader {
             self.kind.bits(),
             PROTOCOL_VERSION,
             self.direction as u8,
-            self.transfer_type as u8,
+            MAIL,
             seq_hi,
             seq_lo,
             retx_hi,
@@ -192,10 +173,12 @@ impl FrameHeader {
         if version != PROTOCOL_VERSION {
             return Err(FrameError::UnsupportedVersion(version));
         }
+        if transfer_type != MAIL {
+            return Err(FrameError::InvalidTransferType(transfer_type));
+        }
         let header = Self {
             kind: Kind::parse(flags)?,
             direction: Direction::try_from(direction)?,
-            transfer_type: TransferType::try_from(transfer_type)?,
             seq,
             retx_index,
         };
@@ -252,14 +235,13 @@ impl Frame {
     /// # Examples
     ///
     /// ```
-    /// use urf::mail::protocol::abtp::frame::{Frame, FrameHeader, Direction, Kind, TransferType};
+    /// use urf::mail::abtp::frame::{Frame, FrameHeader, Direction, Kind};
     /// use urf::types::abtp::Key;
     ///
     /// let frame = Frame {
     ///     header: FrameHeader {
     ///         kind: Kind::Data { eot: false, compressed: false },
     ///         direction: Direction::Push,
-    ///         transfer_type: TransferType::File,
     ///         seq: 0,
     ///         retx_index: 0,
     ///     },
@@ -375,8 +357,10 @@ mod tests {
     #[test]
     fn an_unknown_direction_or_transfer_type_is_refused() {
         assert_eq!(Direction::try_from(9u8), Err(FrameError::InvalidDirection(9)));
-        assert_eq!(TransferType::try_from(9u8), Err(FrameError::InvalidTransferType(9)));
-        assert_eq!(Direction::try_from(2u8).ok(), Some(Direction::Bidirectional));
+        assert_eq!(Direction::try_from(2u8), Err(FrameError::InvalidDirection(2)));
+        let mut file = make_frame(DATA, 0, b"").header.bytes(0);
+        file[3] = 0x00;
+        assert_eq!(FrameHeader::parse(&file), Err(FrameError::InvalidTransferType(0)));
     }
 
     fn test_key() -> Key {
@@ -385,13 +369,7 @@ mod tests {
 
     fn make_frame(kind: Kind, seq: u16, payload: &[u8]) -> Frame {
         Frame {
-            header: FrameHeader {
-                kind,
-                direction: Direction::Push,
-                transfer_type: TransferType::File,
-                seq,
-                retx_index: 0,
-            },
+            header: FrameHeader { kind, direction: Direction::Push, seq, retx_index: 0 },
             payload: payload.to_vec(),
         }
     }
@@ -409,12 +387,12 @@ mod tests {
         let header = FrameHeader {
             kind: Kind::Data { eot: true, compressed: false },
             direction: Direction::Push,
-            transfer_type: TransferType::File,
             seq: 0x0102,
             retx_index: 0x0304,
         };
         let bytes = header.bytes(0x0506);
         assert_eq!(bytes[1], PROTOCOL_VERSION);
+        assert_eq!(bytes[3], 0x03);
         assert_eq!(&bytes[4..], &[0x01, 0x02, 0x03, 0x04, 0x05, 0x06]);
         assert_eq!(FrameHeader::parse(&bytes), Ok((header, 0x0506)));
     }
@@ -524,19 +502,10 @@ mod tests {
 
     #[test]
     fn direction_roundtrip() {
-        for dir in [Direction::Push, Direction::Pull, Direction::Bidirectional] {
+        for dir in [Direction::Push, Direction::Pull] {
             assert_eq!(Direction::try_from(dir as u8).unwrap(), dir);
         }
         assert!(Direction::try_from(0xFF).is_err());
-    }
-
-    #[test]
-    fn transfer_type_roundtrip() {
-        for tt in [TransferType::File, TransferType::Text, TransferType::Stream, TransferType::Mail]
-        {
-            assert_eq!(TransferType::try_from(tt as u8).unwrap(), tt);
-        }
-        assert!(TransferType::try_from(0xFF).is_err());
     }
 
     #[test]
@@ -572,15 +541,9 @@ mod tests {
     #[test]
     fn all_directions_in_frame() {
         let key = test_key();
-        for dir in [Direction::Push, Direction::Pull, Direction::Bidirectional] {
+        for dir in [Direction::Push, Direction::Pull] {
             let frame = Frame {
-                header: FrameHeader {
-                    kind: DATA,
-                    direction: dir,
-                    transfer_type: TransferType::Stream,
-                    seq: 0,
-                    retx_index: 0,
-                },
+                header: FrameHeader { kind: DATA, direction: dir, seq: 0, retx_index: 0 },
                 payload: vec![],
             };
             let encoded = frame.encode(&key);
@@ -596,7 +559,6 @@ mod tests {
             header: FrameHeader {
                 kind: Kind::Retransmit,
                 direction: Direction::Pull,
-                transfer_type: TransferType::File,
                 seq: 0,
                 retx_index: 1234,
             },

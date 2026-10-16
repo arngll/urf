@@ -441,7 +441,7 @@ impl ForwardTask {
             let dst = abtp.id.unwrap_or(*remote);
             log::info!("ABTP[{remote}]: initiating session to {dst} ({} messages)", tx_queue.len());
             let called = endpoint(&config.via, dst, &self.my_id);
-            let caller = urf::mail::protocol::abtp::handshake::Caller::new(
+            let caller = urf::mail::abtp::handshake::Caller::new(
                 &mut self.rng,
                 &self.my_id,
                 abtp.password.as_str(),

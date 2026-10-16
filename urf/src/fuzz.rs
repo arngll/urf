@@ -2,15 +2,15 @@
 
 use crate::types::abtp::Key;
 
+use crate::mail::abtp::frame::{self, Frame};
+use crate::mail::abtp::session::{AbtpSession, Transfer};
+use crate::mail::abtp::{self, handshake};
+use crate::mail::didadit::block::{self, Block, BlockType};
+use crate::mail::didadit::framing;
+use crate::mail::didadit::session::DidaditSession;
 use crate::mail::fbb::bodies::Bodies;
 use crate::mail::fbb::lzhuf::{self, Framing};
 use crate::mail::fbb::{b2, proposal, sid, transfer};
-use crate::mail::protocol::abtp::frame::{self, Frame};
-use crate::mail::protocol::abtp::session::{AbtpSession, Transfer};
-use crate::mail::protocol::abtp::{self, handshake};
-use crate::mail::protocol::didadit::block::{self, Block, BlockType};
-use crate::mail::protocol::didadit::framing;
-use crate::mail::protocol::didadit::session::DidaditSession;
 
 const LIMIT: usize = 1 << 20;
 

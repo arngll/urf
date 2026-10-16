@@ -17,7 +17,7 @@ use winnow::binary::{le_u16, le_u32, le_u64, length_take, u8 as byte};
 use winnow::error::ContextError;
 use winnow::prelude::*;
 
-use super::frame::{self, Direction, Frame, FrameHeader, Kind, TransferType};
+use super::frame::{self, Direction, Frame, FrameHeader, Kind};
 use crate::types::abtp::Key;
 
 // ---------------------------------------------------------------------------
@@ -35,14 +35,10 @@ pub enum State {
     Receiving,
 }
 
-/// Transfer metadata for file or stream transfers.
+/// Transfer metadata.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Transfer {
-    /// Transfer type.
-    pub transfer_type: TransferType,
-    /// Transfer direction from our perspective.
-    pub direction: Direction,
-    /// Filename (for file transfers).
+    /// Filename.
     pub filename: String,
     /// Total size in bytes (0 if unknown / streaming).
     pub total_size: u64,
@@ -57,15 +53,13 @@ impl Transfer {
     ///
     /// Binary format:
     /// ```text
-    /// [1B type][1B direction][1B compressed][4B crc32 LE][8B total_size LE]
+    /// [1B compressed][4B crc32 LE][8B total_size LE]
     /// [2B filename_len LE][N filename UTF-8]
     /// ```
     pub(crate) fn encode(&self) -> Vec<u8> {
         let name_bytes = self.filename.as_bytes();
         let name_len = name_bytes.len().min(u16::MAX as usize);
-        let mut buf = Vec::with_capacity(17 + name_len);
-        buf.push(self.transfer_type as u8);
-        buf.push(self.direction as u8);
+        let mut buf = Vec::with_capacity(15 + name_len);
         buf.push(u8::from(self.compressed));
         buf.extend_from_slice(&self.crc32.to_le_bytes());
         buf.extend_from_slice(&self.total_size.to_le_bytes());
@@ -80,18 +74,12 @@ impl Transfer {
     /// enum values.
     pub fn decode_init(data: &[u8]) -> Option<Self> {
         let mut input = data;
-        let (transfer_type, direction, compressed, crc32, total_size, name) = (
-            byte::<_, ContextError>.verify_map(|b| TransferType::try_from(b).ok()),
-            byte.verify_map(|b| Direction::try_from(b).ok()),
-            byte.map(|b| b != 0),
-            le_u32,
-            le_u64,
-            length_take(le_u16),
-        )
-            .parse_next(&mut input)
-            .ok()?;
+        let (compressed, crc32, total_size, name) =
+            (byte::<_, ContextError>.map(|b| b != 0), le_u32, le_u64, length_take(le_u16))
+                .parse_next(&mut input)
+                .ok()?;
         let filename = String::from_utf8_lossy(name).into_owned();
-        Some(Self { transfer_type, direction, filename, total_size, crc32, compressed })
+        Some(Self { filename, total_size, crc32, compressed })
     }
 }
 
@@ -103,7 +91,7 @@ impl Transfer {
 enum Stage {
     Ready,
     Sending(Transfer),
-    Receiving(Transfer),
+    Receiving,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,7 +229,7 @@ impl AbtpSession {
         match self.stage {
             Stage::Ready => State::Ready,
             Stage::Sending(_) => State::Sending,
-            Stage::Receiving(_) => State::Receiving,
+            Stage::Receiving => State::Receiving,
         }
     }
 
@@ -264,8 +252,7 @@ impl AbtpSession {
         let payload = transfer.encode();
         let header = FrameHeader {
             kind: Kind::Init,
-            direction: transfer.direction,
-            transfer_type: transfer.transfer_type,
+            direction: Direction::Push,
             seq: self.outgoing,
             retx_index: 0,
         };
@@ -298,8 +285,7 @@ impl AbtpSession {
         let Stage::Sending(transfer) = &self.stage else {
             return Err(Error::WrongState { expected: State::Sending, actual: self.state() });
         };
-        let (direction, transfer_type, compressed) =
-            (transfer.direction, transfer.transfer_type, transfer.compressed);
+        let compressed = transfer.compressed;
 
         self.tx_crc.update(data);
         let chunks: Vec<&[u8]> =
@@ -308,23 +294,17 @@ impl AbtpSession {
         for (index, chunk) in chunks.iter().enumerate() {
             let eot = is_last && index + 1 == chunks.len();
             let kind = Kind::Data { eot, compressed };
-            last = Some(self.send_data_frame(kind, direction, transfer_type, chunk));
+            last = Some(self.send_data_frame(kind, chunk));
         }
         let crc32 = is_last.then(|| self.finish_sending(last));
         Ok(Sent { frames: chunks.len(), crc32 })
     }
 
-    fn send_data_frame(
-        &mut self,
-        kind: Kind,
-        direction: Direction,
-        transfer_type: TransferType,
-        payload: &[u8],
-    ) -> Vec<u8> {
+    fn send_data_frame(&mut self, kind: Kind, payload: &[u8]) -> Vec<u8> {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1);
         let frame = Frame {
-            header: FrameHeader { kind, direction, transfer_type, seq, retx_index: 0 },
+            header: FrameHeader { kind, direction: Direction::Push, seq, retx_index: 0 },
             payload: payload.to_vec(),
         };
         let encoded = frame.encode(&self.session_key);
@@ -352,9 +332,9 @@ impl AbtpSession {
     /// Begin receiving a transfer.
     pub fn begin_receive(&mut self, transfer: Transfer) -> Result<(), Error> {
         self.expect(State::Ready)?;
-        self.answering = Some(Exchange { number: self.heard_init, transfer: transfer.clone() });
+        self.answering = Some(Exchange { number: self.heard_init, transfer });
         self.answered = None;
-        self.stage = Stage::Receiving(transfer);
+        self.stage = Stage::Receiving;
         self.next_expected_seq = 0;
         self.received_frames.clear();
         self.rx_crc = crc32fast::Hasher::new();
@@ -515,14 +495,13 @@ impl AbtpSession {
     }
 
     fn send_request(&mut self, missing: &[u16]) {
-        let Stage::Receiving(transfer) = &self.stage else {
+        let Stage::Receiving = self.stage else {
             return;
         };
         let frame = Frame {
             header: FrameHeader {
                 kind: Kind::Retransmit,
                 direction: Direction::Pull,
-                transfer_type: transfer.transfer_type,
                 seq: 0,
                 retx_index: self.next_expected_seq,
             },
@@ -553,7 +532,7 @@ impl AbtpSession {
     pub(crate) fn refuse(&mut self, reason: &str) -> Result<(), Error> {
         match self.stage {
             Stage::Ready => {}
-            Stage::Receiving(_) => {
+            Stage::Receiving => {
                 self.received_frames.clear();
                 self.stage = Stage::Ready;
             }
@@ -573,7 +552,6 @@ impl AbtpSession {
             header: FrameHeader {
                 kind,
                 direction: Direction::Pull,
-                transfer_type: exchange.transfer.transfer_type,
                 seq: exchange.number,
                 retx_index: 0,
             },

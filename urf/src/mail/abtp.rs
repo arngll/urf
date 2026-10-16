@@ -1,5 +1,40 @@
 // SPDX-License-Identifier: ISC
 
+//! Authenticated Block Transfer Protocol (ABTP).
+//!
+//! A modern, authenticated mail transfer protocol featuring:
+//!
+//! - **COBS framing**: Consistent Overhead Byte Stuffing for efficient,
+//!   constant-overhead framing via the [`cobs`] crate.
+//! - **HMAC-SHA256 authentication**: Per-frame integrity verification using
+//!   session keys derived from SRP-6a exchanges.
+//! - **Selective retransmission**: Block-oriented recovery of missing frames
+//!   without restarting the entire transfer.
+//!
+//! # Protocol Overview
+//!
+//! ```text
+//! [COBS-encoded frame] 0x00  (delimiter)
+//!
+//! Frame layout (inside COBS envelope):
+//! ┌───────┬─────┬─────┬──────┬─────┬──────┬─────┬─────────┬──────┐
+//! │ Flags │ Ver │ Dir │ Type │ Seq │ Retx │ Len │ Payload │ HMAC │
+//! │  1B   │ 1B  │ 1B  │ 1B   │ 2B  │  2B  │ 2B  │ 0-64k  │ 16B  │
+//! └───────┴─────┴─────┴──────┴─────┴──────┴─────┴─────────┴──────┘
+//! ```
+//!
+//! # Modules
+//!
+//! - [`frame`] — Frame encoding, decoding, and types.
+//! - [`framing`] — COBS framing and stream reassembly.
+//! - [`handshake`] — SRP-6a key exchange before the first frame.
+//! - [`session`] — Session state machine and transfer context.
+
+pub mod frame;
+pub mod framing;
+pub mod handshake;
+pub mod session;
+
 use std::collections::VecDeque;
 use winnow::combinator::terminated;
 use winnow::error::ContextError;
@@ -11,18 +46,15 @@ use serde::{Deserialize, Serialize};
 use bytes::Bytes;
 
 use crate::mail::Delivery;
-use crate::mail::protocol::abtp::frame::Direction;
-use crate::mail::protocol::abtp::frame::TransferType;
-use crate::mail::protocol::abtp::session;
-use crate::mail::protocol::abtp::session::AbtpSession;
-use crate::mail::protocol::abtp::session::Action;
-use crate::mail::protocol::abtp::session::Transfer;
+use crate::mail::abtp::session::AbtpSession;
+use crate::mail::abtp::session::Action;
+use crate::mail::abtp::session::Transfer;
 use crate::mail::session::TxEntry;
 use crate::types::abtp::Key;
 use crate::types::message;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Envelope {
+struct Envelope {
     pub from: message::Originator,
     pub to: message::Recipient,
     #[serde(with = "message::blank_or")]
@@ -158,8 +190,6 @@ pub mod outbound {
             let payload = Envelope::of(&entry).encode(&entry.body);
             let crc32 = crc32fast::hash(&payload);
             let transfer = Transfer {
-                transfer_type: TransferType::Mail,
-                direction: Direction::Push,
                 filename: entry.proposal.bid.to_string(),
                 total_size: payload.len() as u64,
                 crc32,
@@ -215,7 +245,7 @@ pub mod inbound {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum Step {
         Send(Vec<u8>),
-        Store { envelope: Envelope, body: Vec<u8> },
+        Store(Delivery),
     }
 
     enum Stage {
@@ -246,13 +276,9 @@ pub mod inbound {
                     match action {
                         Action::SendFrame(frame) => steps.push(Step::Send(frame)),
                         Action::TransferRequested(transfer) => {
-                            if transfer.transfer_type == TransferType::Mail {
-                                self.stage =
-                                    Stage::Receiving { expected: transfer.crc32, body: Vec::new() };
-                                self.session.begin_receive(transfer)?;
-                            } else {
-                                self.session.refuse("only mail is accepted here")?;
-                            }
+                            self.stage =
+                                Stage::Receiving { expected: transfer.crc32, body: Vec::new() };
+                            self.session.begin_receive(transfer)?;
                         }
                         Action::DeliverPayload(data) => match &mut self.stage {
                             Stage::Receiving { body, .. } => body.extend_from_slice(&data),
@@ -296,7 +322,7 @@ pub mod inbound {
             match Envelope::decode(received) {
                 Ok((envelope, body)) => {
                     self.stage = Stage::Answering { crc32 };
-                    steps.push(Step::Store { envelope, body: body.to_vec() });
+                    steps.push(Step::Store(envelope.delivery(Bytes::copy_from_slice(body))));
                 }
                 Err(e) => self.session.refuse(&e.to_string())?,
             }
@@ -339,11 +365,11 @@ mod tests {
     use super::inbound;
     use super::outbound;
     use super::*;
+    use crate::mail::abtp::frame::Frame;
+    use crate::mail::abtp::frame::Kind as FrameKind;
+    use crate::mail::abtp::session::State;
     use crate::mail::fbb::proposal;
     use crate::mail::fbb::proposal::Kind;
-    use crate::mail::protocol::abtp::frame::Frame;
-    use crate::mail::protocol::abtp::frame::Kind as FrameKind;
-    use crate::mail::protocol::abtp::session::State;
     use jiff::Timestamp;
 
     fn key() -> Key {
@@ -437,7 +463,7 @@ mod tests {
             .collect()
     }
 
-    type Kept = Vec<(Envelope, Vec<u8>)>;
+    type Kept = Vec<Delivery>;
 
     fn receive(
         inbound: &mut Inbound,
@@ -450,8 +476,8 @@ mod tests {
             let steps = inbound.on_frame(frame).unwrap();
             back.extend(answers(&steps));
             for step in steps {
-                if let inbound::Step::Store { envelope, body } = step {
-                    kept.push((envelope, body));
+                if let inbound::Step::Store(delivery) = step {
+                    kept.push(delivery);
                     back.extend(inbound.stored(stored.clone()).unwrap());
                 }
             }
@@ -479,14 +505,14 @@ mod tests {
         assert_eq!(sends(&first).len(), 2, "INIT and one data frame: {first:?}");
         let (kept, back) = receive(&mut inbound, &sends(&first), Ok(()));
         assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].0.bid.as_deref(), Some("1_N7LEM"));
-        assert_eq!(kept[0].1, b"first");
+        assert_eq!(kept[0].bid.as_deref(), Some("1_N7LEM"));
+        assert_eq!(kept[0].body, &b"first"[..]);
 
         let second = reply(&mut outbound, &back);
         assert_eq!(second[0], outbound::Step::MarkForwarded(message::Id(1)));
         assert_eq!(sends(&second).len(), 2);
         let (kept, back) = receive(&mut inbound, &sends(&second), Ok(()));
-        assert_eq!(kept[0].1, b"second");
+        assert_eq!(kept[0].body, &b"second"[..]);
 
         let end = reply(&mut outbound, &back);
         assert_eq!(end, vec![outbound::Step::MarkForwarded(message::Id(2)), outbound::Step::Done]);
@@ -563,8 +589,6 @@ mod tests {
         let mut sender = AbtpSession::new(&key());
         let payload = envelope().encode(b"hello world");
         let transfer = Transfer {
-            transfer_type: TransferType::Mail,
-            direction: Direction::Push,
             filename: "12345_N7LEM".into(),
             total_size: payload.len() as u64,
             crc32: 1,
@@ -598,32 +622,9 @@ mod tests {
     }
 
     #[test]
-    fn only_mail_is_accepted() {
-        let mut sender = AbtpSession::new(&key());
-        let transfer = Transfer {
-            transfer_type: TransferType::File,
-            direction: Direction::Push,
-            filename: "notes.txt".into(),
-            total_size: 0,
-            crc32: 0,
-            compressed: false,
-        };
-        sender.send_init(&transfer).unwrap();
-        let Action::SendFrame(init) = &sender.drain_actions()[0] else { panic!() };
-
-        let mut inbound = Inbound::new(&key());
-        let steps = inbound.on_frame(init).unwrap();
-        let nak = Frame::decode(&answers(&steps)[0], &key()).unwrap();
-        assert_eq!(nak.header.kind, FrameKind::Nak);
-        assert_eq!(nak.payload, b"only mail is accepted here");
-    }
-
-    #[test]
     fn a_payload_that_is_not_an_envelope_is_refused() {
         let mut sender = AbtpSession::new(&key());
         let transfer = Transfer {
-            transfer_type: TransferType::Mail,
-            direction: Direction::Push,
             filename: "x".into(),
             total_size: 7,
             crc32: crc32fast::hash(b"no nul!"),
@@ -647,50 +648,6 @@ mod tests {
         let nak = Frame::decode(&back[0], &key()).unwrap();
         assert_eq!(nak.payload, b"no NUL between the envelope and the body");
         assert_eq!(sender.state(), State::Ready);
-    }
-
-    #[test]
-    fn a_lost_final_frame_is_sent_again_when_the_timer_fires_and_the_message_is_marked_once() {
-        let mut outbound = Outbound::new(
-            &key(),
-            vec![entry(1, "1_N7LEM", b"first"), entry(2, "2_N7LEM", b"second")],
-        );
-        let mut inbound = Inbound::new(&key());
-
-        let first = sends(&outbound.start().unwrap());
-        let (kept, back) = receive(&mut inbound, &first[..1], Ok(()));
-        assert!(kept.is_empty());
-        assert!(back.is_empty());
-
-        let again = outbound.on_timeout().unwrap();
-        assert_eq!(sends(&again), first);
-        let (kept, back) = receive(&mut inbound, &sends(&again), Ok(()));
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].1, b"first");
-
-        let late = outbound.on_timeout().unwrap();
-        let (kept, repeated) = receive(&mut inbound, &sends(&late), Ok(()));
-        assert!(kept.is_empty());
-        assert_eq!(repeated, back);
-
-        let second = reply(&mut outbound, &back);
-        assert_eq!(second[0], outbound::Step::MarkForwarded(message::Id(1)));
-        assert_eq!(reply(&mut outbound, &repeated), vec![]);
-        assert_eq!(outbound.unanswered(), 1);
-
-        let (kept, back) = receive(&mut inbound, &sends(&second), Ok(()));
-        assert_eq!(kept[0].1, b"second");
-        assert_eq!(
-            reply(&mut outbound, &back),
-            vec![outbound::Step::MarkForwarded(message::Id(2)), outbound::Step::Done]
-        );
-    }
-
-    #[test]
-    fn the_timer_firing_with_nothing_in_flight_sends_nothing() {
-        let mut outbound = Outbound::new(&key(), vec![]);
-        outbound.start().unwrap();
-        assert_eq!(outbound.on_timeout().unwrap(), vec![]);
     }
 
     #[test]

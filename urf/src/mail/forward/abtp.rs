@@ -6,12 +6,13 @@ use tokio_util::codec::Decoder;
 
 use crate::circuit::Delimited;
 use crate::circuit::Received;
+use crate::mail::Delivery;
 use crate::mail::abtp::Inbound;
+use crate::mail::abtp::framing;
+use crate::mail::abtp::handshake;
 use crate::mail::abtp::inbound;
 use crate::mail::forward::Rejection;
 use crate::mail::forward::session::Link;
-use crate::mail::protocol::abtp::framing;
-use crate::mail::protocol::abtp::handshake;
 use crate::types::abtp::Key;
 use crate::types::station;
 
@@ -70,8 +71,8 @@ pub async fn answer(answering: &Answering<'_>, link: &mut impl Link) {
         for step in steps {
             let out = match step {
                 inbound::Step::Send(frame) => vec![frame],
-                inbound::Step::Store { envelope, body } => {
-                    let outcome = store(answering, &envelope, body).await;
+                inbound::Step::Store(delivery) => {
+                    let outcome = store(answering, delivery).await;
                     match inbound.stored(outcome) {
                         Ok(frames) => frames,
                         Err(e) => {
@@ -122,18 +123,14 @@ async fn identify_caller(
 
 async fn store(
     answering: &Answering<'_>,
-    envelope: &crate::mail::abtp::Envelope,
-    body: Vec<u8>,
+    delivery: Delivery,
 ) -> Result<(), crate::mail::forward::Error> {
     let remote = answering.remote;
-    let bid = envelope.bid.as_ref().map_or_else(String::new, ToString::to_string);
-    match answering.forward.receive_message(envelope.delivery(body.into())).await {
+    let bid = delivery.bid.as_ref().map_or_else(String::new, ToString::to_string);
+    let (from, dst) = (delivery.from.clone(), delivery.dst.clone());
+    match answering.forward.receive_message(delivery).await {
         Ok(msg_id) => {
-            log::info!(
-                "ABTP {remote}: stored message #{msg_id} from {} to {} (bid={bid})",
-                envelope.from,
-                envelope.to
-            );
+            log::info!("ABTP {remote}: stored message #{msg_id} from {from} to {dst} (bid={bid})");
             Ok(())
         }
         Err(crate::mail::forward::Error::Rejected(Rejection::DuplicateBid(_))) => {

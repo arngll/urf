@@ -10,11 +10,11 @@ pub mod abtp;
 pub mod bbs;
 pub mod bbs_config;
 pub mod delivery;
+pub mod didadit;
 pub mod fbb;
 pub mod file;
 pub mod filters;
 pub mod forward;
-pub mod protocol;
 pub mod session;
 pub mod sysop;
 
