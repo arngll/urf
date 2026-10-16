@@ -1804,13 +1804,13 @@ port "hf" {}
         Some(config::NetromStation {
             id: id("N7LEM-3"),
             routes: vec![
-                config::NetromRoute {
+                identity::NetromRoute {
                     neighbour: id("VK2DOT"),
                     port: port("vhf"),
                     quality: 200,
                     inp3: true
                 },
-                config::NetromRoute {
+                identity::NetromRoute {
                     neighbour: id("G8BPQ-2"),
                     port: port("hf"),
                     quality: 0,
@@ -1821,19 +1821,19 @@ port "hf" {}
     );
     assert_eq!(
         config.rose,
-        Some(config::RoseStation {
+        Some(identity::Rose {
             callsign: id("N7LEM"),
             addresses: vec![x121("3100555123")],
             routes: vec![
-                config::RoseRoute {
+                identity::RoseRoute {
                     prefix: x121("3100000000"),
-                    digits: config::RoseDigits::new(4).unwrap(),
+                    digits: identity::RoseDigits::new(4).unwrap(),
                     neighbour: id("VK2DOT"),
                     port: port("vhf"),
                 },
-                config::RoseRoute {
+                identity::RoseRoute {
                     prefix: x121("2080000000"),
-                    digits: config::RoseDigits::new(2).unwrap(),
+                    digits: identity::RoseDigits::new(2).unwrap(),
                     neighbour: id("G8BPQ"),
                     port: port("hf"),
                 },
@@ -1844,12 +1844,12 @@ port "hf" {}
     assert_eq!(
         config.ports,
         vec![
-            config::PortIdentity {
+            identity::Port {
                 name: port("vhf"),
                 callsign: Some(id("N7LEM-1")),
                 digipeat: vec![id("N7LEM-7"), id("RELAY")],
             },
-            config::PortIdentity { name: port("hf"), callsign: None, digipeat: Vec::new() },
+            identity::Port { name: port("hf"), callsign: None, digipeat: Vec::new() },
         ]
     );
 }

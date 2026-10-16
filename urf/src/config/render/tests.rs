@@ -18,6 +18,7 @@ use crate::config::{
     Security, TimeBand, Transmit, tnc, ttylinkd,
 };
 use crate::config::{parse_kdl_station_config, parse_kdl_ttylinkd_config};
+use crate::packet::identity;
 use crate::types::{abtp, ha, message, netrom, port, station};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;
@@ -743,9 +744,9 @@ fn presenting(offered: Option<&ServicesConfig>) -> Option<cfg::Tls> {
 
 type Identity = (
     Option<cfg::NetromStation>,
-    Option<cfg::RoseStation>,
+    Option<identity::Rose>,
     Option<crate::types::arngll::Address>,
-    Vec<cfg::PortIdentity>,
+    Vec<identity::Port>,
 );
 
 fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
@@ -754,24 +755,24 @@ fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
 
 fn identity() -> BoxedStrategy<Identity> {
     let netrom_route = (id(), port_name(), any::<u8>(), any::<bool>()).prop_map(
-        |(neighbour, port, quality, inp3)| cfg::NetromRoute { neighbour, port, quality, inp3 },
+        |(neighbour, port, quality, inp3)| identity::NetromRoute { neighbour, port, quality, inp3 },
     );
     let netrom =
         (id(), vec(netrom_route, 0..3)).prop_map(|(id, routes)| cfg::NetromStation { id, routes });
     let rose_route = ("[0-9]{1,10}", 0u8..=10, id(), port_name()).prop_map(
-        |(prefix, digits, neighbour, port)| cfg::RoseRoute {
+        |(prefix, digits, neighbour, port)| identity::RoseRoute {
             prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
-            digits: cfg::RoseDigits::new(digits).unwrap(),
+            digits: identity::RoseDigits::new(digits).unwrap(),
             neighbour,
             port,
         },
     );
     let rose = (id(), vec(x121(), 0..3), vec(rose_route, 0..3))
-        .prop_map(|(callsign, addresses, routes)| cfg::RoseStation { callsign, addresses, routes });
+        .prop_map(|(callsign, addresses, routes)| identity::Rose { callsign, addresses, routes });
     let arngll =
         "[A-Z][A-Z0-9]{0,5}".prop_map(|text| crate::types::arngll::Address::parse(&text).unwrap());
     let port = (port_name(), option::of(id()), vec(id(), 0..3))
-        .prop_map(|(name, callsign, digipeat)| cfg::PortIdentity { name, callsign, digipeat });
+        .prop_map(|(name, callsign, digipeat)| identity::Port { name, callsign, digipeat });
     (option::of(netrom), option::of(rose), option::of(arngll), vec(port, 0..3)).boxed()
 }
 
