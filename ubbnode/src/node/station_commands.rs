@@ -97,15 +97,7 @@ fn ports_listing(ports: &std::collections::BTreeMap<port::Num, urf::transport::P
     }
     let mut out = String::from("Ports:\n");
     for p in ports.values() {
-        let station = p.station.as_ref().map_or_else(|| "-".to_string(), ToString::to_string);
-        // The loopback is on no modem and no channel, which is what
-        // makes it the loopback.
-        let where_at = if p.modem.is_empty() && p.channel.is_empty() {
-            "-".to_string()
-        } else {
-            format!("{}:{}", p.modem, p.channel)
-        };
-        let _ = writeln!(out, "{:>3} {:<8} {:<9} {where_at}", p.num, p.name, station);
+        let _ = writeln!(out, "{:>3} {}", p.num, p.name);
     }
     out
 }
@@ -432,28 +424,19 @@ mod tests {
     }
 
     #[test]
-    fn ports_lists_each_port_with_its_name_callsign_modem_and_channel() {
-        let port = |num: u16, name: &str, station: Option<&str>, modem: &str, channel: &str| {
+    fn ports_lists_each_port_by_number_and_name() {
+        let port = |num: u16, name: &str| {
             (
                 port::Num::new(num).unwrap(),
                 urf::transport::Port {
                     num: port::Num::new(num).unwrap(),
                     name: urf::types::port::Name::parse(name).unwrap(),
-                    station: station.map(|s| station::Id::parse(s).unwrap()),
-                    modem: modem.into(),
-                    channel: channel.into(),
                 },
             )
         };
-        let ports = std::collections::BTreeMap::from([
-            port(1, "vhf0", Some("KZ2X-3"), "tw", "vhf0"),
-            port(2, "vhf1", Some("KZ2X"), "tw", "vhf1"),
-            port(3, "udp0", None, "udp", "udp0"),
-        ]);
-        assert_eq!(
-            ports_listing(&ports),
-            "Ports:\n  1 vhf0     KZ2X-3    tw:vhf0\n  2 vhf1     KZ2X      tw:vhf1\n  3 udp0     -         udp:udp0\n"
-        );
+        let ports =
+            std::collections::BTreeMap::from([port(1, "vhf0"), port(2, "vhf1"), port(3, "udp0")]);
+        assert_eq!(ports_listing(&ports), "Ports:\n  1 vhf0\n  2 vhf1\n  3 udp0\n");
         assert_eq!(
             ports_listing(&std::collections::BTreeMap::new()),
             "No ports — protocol engine not attached\n"

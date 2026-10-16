@@ -79,16 +79,7 @@ mod tests {
     fn ports() -> BTreeMap<port::Num, urf::transport::Port> {
         let port = |num: u16, name: &str| {
             let num = port::Num::new(num).unwrap();
-            (
-                num,
-                urf::transport::Port {
-                    num,
-                    name: urf::types::port::Name::parse(name).unwrap(),
-                    station: None,
-                    modem: "tw".to_owned(),
-                    channel: name.to_owned(),
-                },
-            )
+            (num, urf::transport::Port { num, name: urf::types::port::Name::parse(name).unwrap() })
         };
         BTreeMap::from([port(1, "2m"), port(2, "aprs")])
     }

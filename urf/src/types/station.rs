@@ -652,4 +652,3 @@ mod tests {
 
 #[cfg(test)]
 mod callsign_tests;
-

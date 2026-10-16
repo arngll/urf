@@ -210,10 +210,8 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
 
     // Monitor broadcast channel — created here, cloned to all consumers.
     let (monitor_tx, _) = tokio::sync::broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
-    let (datagram_tx, _) =
-        tokio::sync::broadcast::channel(urf::transport::DATAGRAM_BROADCAST_CAPACITY);
 
-    let connector = attach_engine(sc, &my_id, &destinations, &monitor_tx, &datagram_tx);
+    let connector = attach_engine(sc, &my_id, &destinations, &monitor_tx);
 
     // Monitor log ring buffer + subscriber task.
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
@@ -324,7 +322,6 @@ fn attach_engine(
     my_id: &station::Id,
     destinations: &urf::session::Destinations,
     monitor_tx: &tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
-    datagram_tx: &tokio::sync::broadcast::Sender<urf::transport::Datagram>,
 ) -> Arc<dyn urf::transport::Connector> {
     match &sc.tnc {
         Some(engine) => {
@@ -333,12 +330,8 @@ fn attach_engine(
                 sc.netrom.as_ref().map(|netrom| &netrom.id),
                 destinations,
             );
-            let attached = urf::engine::Attached::attach(
-                &engine.address,
-                listeners,
-                monitor_tx.clone(),
-                datagram_tx.clone(),
-            );
+            let attached =
+                urf::engine::Attached::attach(&engine.address, listeners, monitor_tx.clone());
             log::info!("Protocol engine: {}", engine.address);
             Arc::new(attached)
         }

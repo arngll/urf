@@ -91,9 +91,7 @@ async fn answer(config: Arc<Config>) -> anyhow::Result<impl Future<Output = anyh
     log::info!("ttylinkd is listening for operators on {at}");
 
     let (monitor, _) = broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
-    let (datagrams, _) = broadcast::channel(urf::transport::DATAGRAM_BROADCAST_CAPACITY);
-    let attached =
-        Attached::attach(&config.daemon, Listeners::at(&config.talk.addresses), monitor, datagrams);
+    let attached = Attached::attach(&config.daemon, Listeners::at(&config.talk.addresses), monitor);
     attached.listen(Arc::new(Talk { config: Arc::clone(&config), operators: operators.clone() }));
     for address in &config.talk.addresses {
         log::info!("ttylinkd answers at {address} through {}", config.daemon);

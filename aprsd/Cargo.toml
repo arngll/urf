@@ -21,7 +21,6 @@ tokio-stream.workspace = true
 tokio-util.workspace = true
 tonic.workspace = true
 tracing.workspace = true
-packet-api.workspace = true
 urf.workspace = true
 weather-api.workspace = true
 

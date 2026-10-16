@@ -4215,6 +4215,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "terminal"
+version = "0.1.0"
+dependencies = [
+ "prost",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+]
+
+[[package]]
 name = "termtree"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4863,6 +4873,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "packet",
+ "prost-types",
  "rand 0.10.3",
  "rcgen",
  "rusqlite",
@@ -4875,12 +4886,14 @@ dependencies = [
  "srp",
  "strsim",
  "strum",
+ "terminal",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "tokio-stream",
  "tokio-util",
  "tonic",
+ "tonic-types",
  "tower",
  "tracing",
  "tracing-log",

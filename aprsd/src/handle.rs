@@ -18,7 +18,7 @@ pub(crate) enum Command {
     Weather { report: aprsd::types::WeatherReport, wanted: aprsd::engine::WeatherFor },
     Fix(aprsd::gps::Fix),
     IsLine(String),
-    Heard(packet_api::Message),
+    Heard(urf::packet::Received),
 }
 
 /// The task's handle: what the gRPC service and the IGate ask of it.
@@ -79,7 +79,7 @@ impl Handle {
         self.tx.send(Command::Fix(fix)).await.map_err(|_| Gone)
     }
 
-    pub(crate) async fn heard(&self, message: packet_api::Message) -> Result<(), Gone> {
+    pub(crate) async fn heard(&self, message: urf::packet::Received) -> Result<(), Gone> {
         self.tx.send(Command::Heard(message)).await.map_err(|_| Gone)
     }
 

@@ -5,11 +5,11 @@
 //! answers, ticks it once a second, and answers the handle's
 //! questions.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::Context;
 use aprsd::engine::{Action, Engine};
-use packet_api::packet_client::PacketClient;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
@@ -20,32 +20,36 @@ use crate::handle::{COMMANDS, Command, Handle};
 
 const WEATHER_WAIT: Duration = Duration::from_secs(10);
 
-/// Run the engine on `sessions`, hearing on the ports the engine is
-/// configured for.
-pub(crate) fn spawn(
+pub(crate) async fn spawn(
     engine: Engine,
-    sessions: PacketClient<Channel>,
+    packet: urf::packet::Handle,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     weather: Option<WeatherClient<Channel>>,
     killed: Option<std::path::PathBuf>,
     cancel: CancellationToken,
-) -> Handle {
+) -> anyhow::Result<Handle> {
     let (tx, rx) = mpsc::channel(COMMANDS);
     let handle = Handle::new(tx.clone(), killed);
-    let request = packet_api::RecvMsgRequest {
-        protocols: vec![packet_api::Datagram::Ax25Ui as i32],
-        ports: engine.config().ports.clone(),
-    };
-    let backoff =
-        urf::retry::Backoff::doubling(crate::heard::FIRST_RETRY, crate::heard::LONGEST_RETRY);
-    crate::heard::spawn(sessions.clone(), request, handle.clone(), backoff, cancel.clone());
-    let outlets = Outlets { sessions, aprs_is_tx, weather, mailbox: tx };
+    let id = Id::parse(&engine.config().id).context("the APRS callsign")?;
+    let mut senders = BTreeMap::new();
+    for name in &engine.config().ports {
+        let port = urf::types::port::Name::parse(name).context("an APRS port")?;
+        let bind = packet
+            .bind(port, id, vec![PID])
+            .await
+            .with_context(|| format!("binding {id} on {name}"))?;
+        senders.insert(name.clone(), bind.sender());
+        crate::heard::spawn(bind, handle.clone(), cancel.clone());
+    }
+    let outlets = Outlets { senders, aprs_is_tx, weather, mailbox: tx };
     tokio::spawn(run(engine, outlets, rx, cancel));
-    handle
+    Ok(handle)
 }
 
+const PID: u8 = 0xF0;
+
 struct Outlets {
-    sessions: PacketClient<Channel>,
+    senders: BTreeMap<String, urf::packet::Sender>,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     weather: Option<WeatherClient<Channel>>,
     mailbox: mpsc::Sender<Command>,
@@ -70,39 +74,27 @@ fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
-/// A callsign as the engine keeps it, `CALL` or `CALL-SSID`, as the
-/// session interface addresses it; none for text that is neither.
-fn wire(id: &str) -> Option<packet_api::Station> {
-    urf::types::station::Id::parse(id).ok().map(packet_api::Station::from)
-}
-
-fn stations(ax25: &packet_api::Ax25Datagram) -> anyhow::Result<(String, String, Vec<String>)> {
-    let shown = |station: &packet_api::Station| Id::try_from(station).map(|id| id.to_string());
-    let src = ax25.src.as_ref().context("an AX.25 datagram with no source")?;
-    let dst = ax25.dst.as_ref().context("an AX.25 datagram with no destination")?;
-    Ok((shown(src)?, shown(dst)?, ax25.via.iter().map(shown).collect::<Result<_, _>>()?))
-}
-
-fn hear(engine: &mut Engine, message: packet_api::Message) -> Vec<Action> {
-    let Some(packet_api::message::Addressing::Ax25(ax25)) = message.addressing else {
+fn hear(engine: &mut Engine, received: urf::packet::Received) -> Vec<Action> {
+    let urf::packet::Received::Ui { port, at, ui } = received else {
         return Vec::new();
     };
-    if ax25.pid.unwrap_or(0xF0) != 0xF0 {
+    if ui.pid != PID {
         return Vec::new();
     }
-    let (src, dst, path) = match stations(&ax25) {
-        Ok(stations) => stations,
-        Err(e) => {
-            tracing::warn!("APRS RF: a frame heard on {}: {e}", message.port);
-            return Vec::new();
-        }
-    };
-    let when = u64::try_from(message.at_unix_ms.div_euclid(1000)).unwrap_or_default();
-    engine.process_rf_frame(&src, &dst, &path, &message.payload, &message.port, when)
+    let path: Vec<String> = ui.via.iter().map(|(hop, _)| hop.to_string()).collect();
+    let when = at.map_or_else(unix_now, |at| u64::try_from(at.as_second()).unwrap_or_default());
+    engine.process_rf_frame(
+        &ui.source.to_string(),
+        &ui.destination.to_string(),
+        &path,
+        &ui.info,
+        port.as_ref(),
+        when,
+    )
 }
 
-async fn dispatch(actions: Vec<Action>, src: &str, dst: &str, outlets: &mut Outlets) {
-    let Outlets { sessions, aprs_is_tx, weather, mailbox } = outlets;
+async fn dispatch(actions: Vec<Action>, dst: &str, outlets: &mut Outlets) {
+    let Outlets { senders, aprs_is_tx, weather, mailbox } = outlets;
     for action in actions {
         match action {
             Action::SendToIs { line } => {
@@ -113,25 +105,19 @@ async fn dispatch(actions: Vec<Action>, src: &str, dst: &str, outlets: &mut Outl
                 }
             }
             Action::TransmitRf { port, info } => {
-                let (Some(src), Some(dst)) = (wire(src), wire(dst)) else {
-                    tracing::warn!("APRS RF: {src:?} or {dst:?} is not a station");
+                let Ok(dst) = Id::parse(dst) else {
+                    tracing::warn!("APRS RF: {dst:?} is not a station");
                     continue;
                 };
-                let request = packet_api::SendMsgRequest {
-                    port,
-                    addressing: Some(packet_api::send_msg_request::Addressing::Ax25(
-                        packet_api::Ax25Datagram {
-                            src: Some(src),
-                            dst: Some(dst),
-                            via: Vec::new(),
-                            pid: Some(0xF0),
-                        },
-                    )),
-                    payload: info,
-                    ack: None,
+                let Some(sender) = senders.get(&port) else {
+                    tracing::warn!("APRS RF: no bind on {port}");
+                    continue;
                 };
-                if let Err(e) = sessions.send_msg(request).await {
-                    tracing::debug!("APRS RF transmit failed: {}", e.message());
+                let pid = urf::packet::ClientPid::try_from(u32::from(PID));
+                if let Ok(pid) = pid
+                    && let Err(e) = sender.send_ui(dst, &[], pid, info.into()).await
+                {
+                    tracing::debug!("APRS RF transmit failed: {e}");
                 }
             }
             Action::MessageDelivered { msg_no } => {
@@ -157,7 +143,7 @@ async fn run(
     tick.tick().await;
 
     loop {
-        let (src, dst) = (engine.config().id.clone(), engine.config().dst.clone());
+        let dst = engine.config().dst.clone();
         tokio::select! {
             biased;
 
@@ -179,26 +165,26 @@ async fn run(
                 Command::KillObject { name, reply } => {
                     let killed = engine.kill_object(&name, unix_now());
                     let _ = reply.send(killed.is_some());
-                    dispatch(killed.unwrap_or_default(), &src, &dst, &mut outlets).await;
+                    dispatch(killed.unwrap_or_default(), &dst, &mut outlets).await;
                 }
                 Command::Weather { report, wanted } => {
                     let actions = engine.weather(&report, wanted, unix_now());
-                    dispatch(actions, &src, &dst, &mut outlets).await;
+                    dispatch(actions, &dst, &mut outlets).await;
                 }
                 Command::Fix(fix) => engine.fix(fix),
                 Command::IsLine(line) => {
                     let actions = engine.process_is_packet(&line, unix_now());
-                    dispatch(actions, &src, &dst, &mut outlets).await;
+                    dispatch(actions, &dst, &mut outlets).await;
                 }
                 Command::Heard(message) => {
                     let actions = hear(&mut engine, message);
-                    dispatch(actions, &src, &dst, &mut outlets).await;
+                    dispatch(actions, &dst, &mut outlets).await;
                 }
             },
 
             _ = tick.tick() => {
                 let actions = engine.tick(unix_now());
-                dispatch(actions, &src, &dst, &mut outlets).await;
+                dispatch(actions, &dst, &mut outlets).await;
             }
         }
     }
@@ -207,7 +193,6 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::WeatherClient;
-    use super::{stations, wire};
     use crate::handle::{Command, Handle};
 
     struct Conditions(weather_api::Report);
@@ -272,45 +257,5 @@ mod tests {
         assert_eq!(killed.await.unwrap().into_inner(), aprs_api::KillObjectReply { killed: true });
         let killed = client.kill_object(aprs_api::KillObjectRequest { name: "NOSUCH".into() });
         assert_eq!(killed.await.unwrap().into_inner(), aprs_api::KillObjectReply { killed: false });
-    }
-
-    #[test]
-    fn a_callsign_with_or_without_an_ssid_is_a_station_and_other_text_is_not() {
-        assert_eq!(wire("N7LEM"), Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 0 }));
-        assert_eq!(
-            wire("N7LEM-9"),
-            Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 9 })
-        );
-        assert_eq!(
-            wire("n7lem-9"),
-            Some(packet_api::Station { callsign: "N7LEM".into(), ssid: 9 })
-        );
-        for text in ["", "N7LEM-16", "TOOLONG1", "WIDE1-1-1"] {
-            assert_eq!(wire(text), None, "{text}");
-        }
-    }
-
-    #[test]
-    fn a_heard_frame_names_its_stations_and_one_that_is_not_a_station_is_an_error() {
-        let station =
-            |callsign: &str, ssid| packet_api::Station { callsign: callsign.into(), ssid };
-        let ax25 = |src, via| packet_api::Ax25Datagram {
-            src,
-            dst: Some(station("APRS", 0)),
-            via,
-            pid: Some(0xF0),
-        };
-        assert_eq!(
-            stations(&ax25(Some(station("N7LEM", 9)), vec![station("WIDE1", 1)])).unwrap(),
-            ("N7LEM-9".to_owned(), "APRS".to_owned(), vec!["WIDE1-1".to_owned()])
-        );
-        assert_eq!(
-            stations(&ax25(Some(station("N7LEM", 16)), vec![])).unwrap_err().to_string(),
-            "SSID 16 is out of range (0-15)"
-        );
-        assert_eq!(
-            stations(&ax25(None, vec![])).unwrap_err().to_string(),
-            "an AX.25 datagram with no source"
-        );
     }
 }

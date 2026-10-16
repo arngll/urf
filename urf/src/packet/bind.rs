@@ -36,11 +36,16 @@ type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>>;
 type Up = Arc<Mutex<Option<mpsc::Sender<v1::DatagramUp>>>>;
 
 pub struct Bind {
-    up: Up,
-    pending: Pending,
-    next: AtomicU64,
+    sender: Sender,
     received: mpsc::Receiver<Received>,
     _task: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Clone)]
+pub struct Sender {
+    up: Up,
+    pending: Pending,
+    next: Arc<AtomicU64>,
 }
 
 struct Binding {
@@ -83,9 +88,34 @@ impl Bind {
         let bind = binding.bind().await?;
         let events = binding.open(bind.clone()).await?;
         let task = tokio::spawn(binding.run(bind, events));
-        Ok(Self { up, pending, next: AtomicU64::new(1), received: receiving, _task: task })
+        let sender = Sender { up, pending, next: Arc::new(AtomicU64::new(1)) };
+        Ok(Self { sender, received: receiving, _task: task })
     }
 
+    pub fn sender(&self) -> Sender {
+        self.sender.clone()
+    }
+
+    pub async fn send_ui(
+        &self,
+        destination: station::Id,
+        via: &[station::Id],
+        pid: ClientPid,
+        info: Bytes,
+    ) -> Result<(), Error> {
+        self.sender.send_ui(destination, via, pid, info).await
+    }
+
+    pub async fn send_raw(&self, frame: v1::ax25::Frame) -> Result<(), Error> {
+        self.sender.send(v1::datagram_send::Message::Raw(frame)).await
+    }
+
+    pub async fn recv(&mut self) -> Option<Received> {
+        self.received.recv().await
+    }
+}
+
+impl Sender {
     pub async fn send_ui(
         &self,
         destination: station::Id,
@@ -108,10 +138,6 @@ impl Bind {
         self.send(v1::datagram_send::Message::Ui(ui)).await
     }
 
-    pub async fn send_raw(&self, frame: v1::ax25::Frame) -> Result<(), Error> {
-        self.send(v1::datagram_send::Message::Raw(frame)).await
-    }
-
     async fn send(&self, message: v1::datagram_send::Message) -> Result<(), Error> {
         let sequence = self.next.fetch_add(1, Ordering::Relaxed);
         let (sent, heard) = oneshot::channel();
@@ -124,10 +150,6 @@ impl Bind {
             .await
             .map_err(|_| gone())?;
         heard.await.map_err(|_| gone())
-    }
-
-    pub async fn recv(&mut self) -> Option<Received> {
-        self.received.recv().await
     }
 }
 

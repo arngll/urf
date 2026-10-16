@@ -394,13 +394,7 @@ async fn ports_returns_output() {
     assert_eq!(
         responses,
         vec![Response::Output(
-            concat!(
-                "Ports:\n",
-                "  1 vhf0     -         test:vhf0\n",
-                "  2 vhf1     -         test:vhf1\n",
-                "  3 udp0     -         test:udp0\n",
-            )
-            .into()
+            concat!("Ports:\n", "  1 vhf0\n", "  2 vhf1\n", "  3 udp0\n",).into()
         )]
     );
 }

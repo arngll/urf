@@ -86,6 +86,8 @@ pub enum LossReason {
     Interleaved,
     #[strum(serialize = "reassembly failed")]
     Reassembly,
+    #[strum(serialize = "lost while detached")]
+    Detached,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

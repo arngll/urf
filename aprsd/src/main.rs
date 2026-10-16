@@ -3,8 +3,6 @@
 //! aprsd — APRS on packetd's session interface: an IGate,
 //! beacons and messaging, serving what it hears to ubbnode.
 
-#[cfg(test)]
-mod fake_packetd;
 mod gps_feed;
 mod handle;
 mod heard;
@@ -15,7 +13,6 @@ mod task;
 use anyhow::Context;
 use aprsd::config::{AprsConfig, AprsWeather, Daemon};
 use aprsd::engine::Engine;
-use packet_api::packet_client::PacketClient;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use weather_api::weather_client::WeatherClient;
@@ -50,14 +47,24 @@ fn main() -> anyhow::Result<()> {
     })
 }
 
-async fn offered_ports(
-    sessions: &mut PacketClient<tonic::transport::Channel>,
+const FIRST_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+const LONGEST_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn registered(
+    channel: tonic::transport::Channel,
     mut backoff: urf::retry::Backoff,
-) -> Vec<String> {
+) -> (urf::packet::Handle, Vec<String>) {
     loop {
-        match sessions.ports(packet_api::PortsRequest {}).await {
-            Ok(reply) => return reply.into_inner().ports.into_iter().map(|p| p.name).collect(),
-            Err(status) => tracing::warn!("the engine is out of reach: {}", status.message()),
+        let attached = async {
+            let packet = urf::packet::Handle::register(channel.clone()).await?;
+            let ports = packet.ports().await?;
+            Ok::<_, urf::packet::Error>((packet, ports))
+        };
+        match attached.await {
+            Ok((packet, ports)) => {
+                return (packet, ports.iter().map(ToString::to_string).collect());
+            }
+            Err(e) => tracing::warn!("the engine is out of reach: {e}"),
         }
         tokio::time::sleep(backoff.wait()).await;
     }
@@ -104,12 +111,8 @@ fn weather_client(
 async fn run(mut config: Daemon) -> anyhow::Result<()> {
     let channel = urf::dial::dial_lazy(&config.engine)
         .with_context(|| format!("reaching the engine at {}", config.engine))?;
-    let mut sessions = PacketClient::new(channel);
-    let offered = offered_ports(
-        &mut sessions,
-        urf::retry::Backoff::doubling(heard::FIRST_RETRY, heard::LONGEST_RETRY),
-    )
-    .await;
+    let (packet, offered) =
+        registered(channel, urf::retry::Backoff::doubling(FIRST_RETRY, LONGEST_RETRY)).await;
     forget_killed(&mut config.aprs)?;
     let engine = Engine::for_service(&config.aprs, &offered);
     tracing::info!(
@@ -124,12 +127,13 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
     let weather = weather_client(config.aprs.weather.as_ref())?;
     let handle = task::spawn(
         engine,
-        sessions,
+        packet,
         uplink.as_ref().map(|(_, (tx, _))| tx.clone()),
         weather,
         config.aprs.killed_objects.clone(),
         cancel.child_token(),
-    );
+    )
+    .await?;
     if let Some(gps) = &config.aprs.gps {
         tracing::info!("GPS: following {}:{}", gps.host, gps.port);
         gps_feed::spawn(gps.host.clone(), gps.port, handle.clone(), cancel.child_token());
@@ -156,29 +160,4 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
     tracing::info!("shutdown signal received");
     cancel.cancel();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use packet_api::packet_client::PacketClient;
-
-    use crate::fake_packetd::{Engine, serve};
-
-    #[tokio::test]
-    async fn the_ports_of_an_engine_not_there_at_first_are_asked_for_once_it_is() {
-        let dir = tempfile::tempdir().unwrap();
-        let at = dir.path().join("packetd.sock");
-        let mut sessions =
-            PacketClient::new(urf::dial::dial_lazy(&format!("unix:{}", at.display())).unwrap());
-        let backoff =
-            urf::retry::Backoff::doubling(Duration::from_millis(10), Duration::from_millis(20));
-        let (offered, _served) =
-            tokio::join!(super::offered_ports(&mut sessions, backoff), async {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                serve(&at, Engine::new(&["vhf", "uhf"], []).0)
-            });
-        assert_eq!(offered, ["vhf", "uhf"]);
-    }
 }

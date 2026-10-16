@@ -13,11 +13,8 @@ fn offered(nums: &[u16]) -> BTreeMap<port::Num, transport::Port> {
         .map(|&n| {
             let num = port::Num::new(n).expect("a port number");
             let port = transport::Port {
-                name: format!("port{n}").into(),
+                name: port::Name::parse(&format!("port{n}")).expect("a port name"),
                 num,
-                station: None,
-                modem: "tw".into(),
-                channel: format!("ch{n}"),
             };
             (num, port)
         })

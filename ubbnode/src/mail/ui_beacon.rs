@@ -249,16 +249,7 @@ mod tests {
 
     fn two_meters() -> BTreeMap<port::Num, Port> {
         let num = port::Num::new(1).unwrap();
-        BTreeMap::from([(
-            num,
-            Port {
-                num,
-                name: urf::types::port::Name::parse("2m").unwrap(),
-                station: None,
-                modem: "tw".to_owned(),
-                channel: "2m".to_owned(),
-            },
-        )])
+        BTreeMap::from([(num, Port { num, name: urf::types::port::Name::parse("2m").unwrap() })])
     }
 
     #[async_trait::async_trait]

@@ -192,7 +192,6 @@ dependencies = [
  "kdl",
  "log",
  "nmea",
- "packet",
  "tempfile",
  "testkit",
  "thiserror 2.0.21",

@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use crate::circuit::Circuit;
 use crate::config;
-use crate::types::{arngll, netrom, port, rose, station};
+use crate::types::{netrom, port, rose, station};
 use bytes::Bytes;
 
 /// Why the engine did not answer: there is none attached, or it
@@ -93,29 +93,6 @@ pub struct Established {
     pub protocol: Protocol,
     pub port: Option<port::Name>,
     pub circuit: Circuit,
-}
-
-pub const DATAGRAM_BROADCAST_CAPACITY: usize = 64;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Datagram {
-    Ui {
-        port: port::Name,
-        src: station::Id,
-        dst: station::Id,
-        via: Vec<station::Id>,
-        pid: u8,
-        payload: Bytes,
-        at: jiff::Timestamp,
-    },
-    Arngll {
-        port: port::Name,
-        src: arngll::Address,
-        dst: arngll::Address,
-        relay: Option<(arngll::Address, arngll::Direction)>,
-        payload: Bytes,
-        at: jiff::Timestamp,
-    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
@@ -256,16 +233,12 @@ pub trait Connector: Send + Sync {
     fn listen(&self, router: Arc<dyn Router>);
 }
 
-/// A port the engine offers: the operator's name for it, the number
-/// urf gave it, the callsign it answers on, and the modem and
-/// channel it is on.
+/// A port the engine offers: the operator's name for it and the
+/// number urf gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Port {
     pub name: port::Name,
     pub num: port::Num,
-    pub station: Option<station::Id>,
-    pub modem: String,
-    pub channel: String,
 }
 
 pub fn numbered(ports: &BTreeMap<port::Num, Port>, name: &port::Name) -> Option<port::Num> {

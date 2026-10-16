@@ -244,16 +244,7 @@ pub(crate) fn ports_named(
         .iter()
         .map(|&(num, name)| {
             let num = urf::types::port::Num::new(num).expect("a port number");
-            (
-                num,
-                urf::transport::Port {
-                    num,
-                    name: urf::types::port::Name::parse(name).unwrap(),
-                    station: None,
-                    modem: "test".to_owned(),
-                    channel: name.to_owned(),
-                },
-            )
+            (num, urf::transport::Port { num, name: urf::types::port::Name::parse(name).unwrap() })
         })
         .collect()
 }

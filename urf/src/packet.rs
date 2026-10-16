@@ -16,7 +16,7 @@ use tokio::sync::{Mutex, watch};
 use tonic::transport::Channel;
 use tonic_types::StatusExt;
 
-pub use bind::{Bind, Received, Ui};
+pub use bind::{Bind, Received, Sender, Ui};
 pub use circuit::{Circuit, Event, Writer};
 pub use ends::{Caller, Closed, Connect, ConnectFailed, Ends, Established, Listen, Local};
 pub use listener::{Held, Listener};
@@ -212,6 +212,9 @@ impl Handle {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) mod double;
 
 #[cfg(test)]
 mod handle_tests;

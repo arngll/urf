@@ -521,18 +521,6 @@
     "round_trip": "urf config::tnc::tests::properties::an_address_parses_back",
     "never_panics": "urf config::tnc::tests::properties::any_text_is_an_address_or_is_refused"
   },
-  "urf/src/engine/address.rs::crate::circuit::Close": {
-    "round_trip": "urf engine::address::tests::notice_properties::a_reset_loss_or_close_crosses_and_comes_back",
-    "never_panics": "urf engine::address::tests::notice_properties::any_reset_loss_or_close_is_one_or_is_refused"
-  },
-  "urf/src/engine/address.rs::crate::circuit::Loss": {
-    "round_trip": "urf engine::address::tests::notice_properties::a_reset_loss_or_close_crosses_and_comes_back",
-    "never_panics": "urf engine::address::tests::notice_properties::any_reset_loss_or_close_is_one_or_is_refused"
-  },
-  "urf/src/engine/address.rs::crate::circuit::Reset": {
-    "round_trip": "urf engine::address::tests::notice_properties::a_reset_loss_or_close_crosses_and_comes_back",
-    "never_panics": "urf engine::address::tests::notice_properties::any_reset_loss_or_close_is_one_or_is_refused"
-  },
   "urf/src/monitor.rs::Decoder": {
     "decode_only": "the monitor reads the frames the engine reports and writes none",
     "never_panics": "urf monitor::tests::properties::any_frames_are_decoded_or_passed_over"
