@@ -264,3 +264,76 @@ impl Pid {
         u8::from(self)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seq(n: u8, modulus: Modulus) -> Seq {
+        Seq::new(n, modulus).unwrap()
+    }
+
+    #[test]
+    fn a_control_field_displays_its_kind_its_numbers_and_its_bit() {
+        let i = ControlField::I {
+            ns: seq(2, Modulus::Mod8),
+            nr: seq(5, Modulus::Mod8),
+            poll: Poll::Poll,
+        };
+        assert_eq!(i.to_string(), "I s2 r5 p");
+        let i = ControlField::I {
+            ns: seq(100, Modulus::Mod128),
+            nr: seq(5, Modulus::Mod128),
+            poll: Poll::NoPoll,
+        };
+        assert_eq!(i.to_string(), "I s100 r5");
+        let rr = ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: seq(3, Modulus::Mod8),
+            poll_final: PollFinal::Final(Final::Final),
+        };
+        assert_eq!(rr.to_string(), "RR r3 f");
+        let rej = ControlField::S {
+            kind: SupervisoryKind::Rej,
+            nr: seq(7, Modulus::Mod8),
+            poll_final: PollFinal::Poll(Poll::NoPoll),
+        };
+        assert_eq!(rej.to_string(), "REJ r7");
+        let sabm =
+            ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) };
+        assert_eq!(sabm.to_string(), "SABM p");
+        let ua = ControlField::U {
+            kind: UnnumberedKind::Ua,
+            poll_final: PollFinal::Final(Final::NotFinal),
+        };
+        assert_eq!(ua.to_string(), "UA");
+    }
+
+    #[test]
+    fn the_poll_and_final_bits_come_from_a_bit_and_the_command_bit() {
+        assert_eq!(Poll::from_bit(true), Poll::Poll);
+        assert_eq!(Poll::from_bit(false), Poll::NoPoll);
+        assert_eq!(PollFinal::from_bit(true, true), PollFinal::Poll(Poll::Poll));
+        assert_eq!(PollFinal::from_bit(false, true), PollFinal::Poll(Poll::NoPoll));
+        assert_eq!(PollFinal::from_bit(true, false), PollFinal::Final(Final::Final));
+        assert_eq!(PollFinal::from_bit(false, false), PollFinal::Final(Final::NotFinal));
+    }
+
+    #[test]
+    fn the_pids_the_implementation_owns_name_their_owner() {
+        assert_eq!(Pid::X25Plp.owner(), Some("ROSE"));
+        assert_eq!(Pid::SegmentationFragment.owner(), Some("segmentation"));
+        assert_eq!(Pid::NetRom.owner(), Some("NET/ROM"));
+        assert_eq!(Pid::NoLayer3.owner(), None);
+        assert_eq!(Pid::ArpaInternet.owner(), None);
+        assert_eq!(Pid::Other(0x42).owner(), None);
+    }
+
+    #[test]
+    fn a_pid_is_its_byte() {
+        assert_eq!(Pid::from(0xF0), Pid::NoLayer3);
+        assert_eq!(Pid::from(0x42), Pid::Other(0x42));
+        assert_eq!(u8::from(Pid::NetRom), 0xCF);
+        assert_eq!(u8::from(Pid::Other(0x42)), 0x42);
+    }
+}

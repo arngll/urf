@@ -3,7 +3,12 @@
 use packet_api::v1;
 use proptest::prelude::*;
 
-use super::{ClientPid, Malformed};
+use bytes::Bytes;
+use urf_protocol::ax25::{
+    ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
+};
+
+use super::{ClientPid, Frame, Hop, Malformed};
 use crate::types::{arngll, netrom, rose, station};
 
 fn ax25(callsign: &str, ssid: u32) -> v1::ax25::Address {
@@ -158,6 +163,255 @@ fn a_client_may_use_any_pid_but_the_implementations_own() {
     assert_eq!(refused(ClientPid::try_from(0x100)), "pid: 256 is not 0 to 255");
 }
 
+fn id(s: &str) -> station::Id {
+    station::Id::parse(s).unwrap()
+}
+
+fn seq(n: u8, modulus: Modulus) -> Seq {
+    Seq::new(n, modulus).unwrap()
+}
+
+fn v1_frame(
+    src: &str,
+    dst: &str,
+    via: &[(&str, bool)],
+    command: bool,
+    kind: v1::ax25::control::Kind,
+) -> v1::ax25::Frame {
+    v1::ax25::Frame {
+        destination: Some(id(dst).into()),
+        source: Some(id(src).into()),
+        via: via
+            .iter()
+            .map(|&(call, repeated)| v1::ax25::Digipeater {
+                address: Some(id(call).into()),
+                repeated,
+            })
+            .collect(),
+        command,
+        control: Some(v1::ax25::Control { kind: Some(kind) }),
+        modulus: v1::ax25::Modulus::Unspecified.into(),
+        pid: None,
+        info: Vec::new(),
+    }
+}
+
+fn v1_ui(src: &str, dst: &str, via: &[(&str, bool)], info: &[u8]) -> v1::ax25::Frame {
+    let kind = v1::ax25::control::Kind::U(v1::ax25::Unnumbered {
+        kind: v1::ax25::unnumbered::Kind::Ui.into(),
+        poll_final: false,
+    });
+    v1::ax25::Frame { pid: Some(0xF0), info: info.to_vec(), ..v1_frame(src, dst, via, true, kind) }
+}
+
+fn v1_i(
+    modulus: v1::ax25::Modulus,
+    src: &str,
+    dst: &str,
+    ns: u8,
+    nr: u8,
+    info: &[u8],
+) -> v1::ax25::Frame {
+    let kind = v1::ax25::control::Kind::I(v1::ax25::Information {
+        ns: ns.into(),
+        nr: nr.into(),
+        poll: false,
+    });
+    v1::ax25::Frame {
+        pid: Some(0xF0),
+        info: info.to_vec(),
+        modulus: modulus.into(),
+        ..v1_frame(src, dst, &[], true, kind)
+    }
+}
+
+fn v1_s(
+    command: bool,
+    kind: v1::ax25::supervisory::Kind,
+    nr: u8,
+    poll_final: bool,
+) -> v1::ax25::Frame {
+    let kind = v1::ax25::control::Kind::S(v1::ax25::Supervisory {
+        kind: kind.into(),
+        nr: nr.into(),
+        poll_final,
+    });
+    v1::ax25::Frame {
+        modulus: v1::ax25::Modulus::Modulus8.into(),
+        ..v1_frame("KZ2X", "W1AW", &[], command, kind)
+    }
+}
+
+fn v1_sabm(src: &str, dst: &str) -> v1::ax25::Frame {
+    let kind = v1::ax25::control::Kind::U(v1::ax25::Unnumbered {
+        kind: v1::ax25::unnumbered::Kind::Sabm.into(),
+        poll_final: true,
+    });
+    v1_frame(src, dst, &[], true, kind)
+}
+
+fn heard(frame: &v1::ax25::Frame) -> Frame {
+    Frame::try_from(frame).unwrap()
+}
+
+#[test]
+fn a_heard_frame_is_what_packetd_read_of_it_and_crosses_back() {
+    let seen = v1_ui("W1AW", "APRS", &[("RELAY", true), ("WIDE2-1", false)], b"hi");
+    let frame = heard(&seen);
+    assert_eq!(
+        frame,
+        Frame {
+            src: id("W1AW"),
+            dst: id("APRS"),
+            via: vec![
+                Hop { id: id("RELAY"), repeated: true },
+                Hop { id: id("WIDE2-1"), repeated: false }
+            ],
+            control: ControlField::U {
+                kind: UnnumberedKind::Ui,
+                poll_final: PollFinal::Poll(Poll::NoPoll)
+            },
+            pid: Some(Pid::NoLayer3),
+            info: Bytes::from_static(b"hi"),
+        }
+    );
+    assert_eq!(v1::ax25::Frame::from(&frame), seen);
+    let sabm = heard(&v1_sabm("KZ2X", "W1AW"));
+    assert_eq!(
+        (sabm.control, sabm.pid, sabm.info),
+        (
+            ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) },
+            None,
+            Bytes::new()
+        )
+    );
+    assert_eq!(v1::ax25::Frame::from(&sabm), v1_sabm("KZ2X", "W1AW"));
+}
+
+#[test]
+fn an_i_frame_is_numbered_under_the_modulus_packetd_says() {
+    let seen = v1_i(v1::ax25::Modulus::Modulus128, "KZ2X", "W1AW", 100, 5, b"good morning");
+    let frame = heard(&seen);
+    assert_eq!(
+        frame.control,
+        ControlField::I {
+            ns: seq(100, Modulus::Mod128),
+            nr: seq(5, Modulus::Mod128),
+            poll: Poll::NoPoll
+        }
+    );
+    assert_eq!(v1::ax25::Frame::from(&frame), seen);
+    let seen = v1_i(v1::ax25::Modulus::Modulus8, "KZ2X", "W1AW", 2, 5, b"good morning");
+    assert_eq!(
+        heard(&seen).control,
+        ControlField::I {
+            ns: seq(2, Modulus::Mod8),
+            nr: seq(5, Modulus::Mod8),
+            poll: Poll::NoPoll
+        }
+    );
+    assert_eq!(v1::ax25::Frame::from(&heard(&seen)), seen);
+}
+
+#[test]
+fn an_i_or_s_frame_under_no_modulus_is_malformed() {
+    let unsaid = v1_i(v1::ax25::Modulus::Unspecified, "KZ2X", "W1AW", 2, 5, b"good morning");
+    assert_eq!(refused(Frame::try_from(&unsaid)), "modulus: is absent");
+    let mut rr = v1_s(true, v1::ax25::supervisory::Kind::Rr, 3, false);
+    rr.modulus = v1::ax25::Modulus::Unspecified.into();
+    assert_eq!(refused(Frame::try_from(&rr)), "modulus: is absent");
+}
+
+#[test]
+fn a_sequence_number_beyond_the_modulus_is_malformed() {
+    let seen = v1_i(v1::ax25::Modulus::Modulus8, "KZ2X", "W1AW", 9, 5, b"");
+    assert_eq!(refused(Frame::try_from(&seen)), "control.i.ns: 9 is not under modulus 8");
+    let seen = v1_i(v1::ax25::Modulus::Modulus128, "KZ2X", "W1AW", 1, 300, b"");
+    assert_eq!(refused(Frame::try_from(&seen)), "control.i.nr: 300 is not under modulus 128");
+    let seen = v1_s(true, v1::ax25::supervisory::Kind::Rr, 8, false);
+    assert_eq!(refused(Frame::try_from(&seen)), "control.s.nr: 8 is not under modulus 8");
+}
+
+#[test]
+fn a_supervisory_frame_is_a_command_or_a_response_by_the_command_bit() {
+    let rr = heard(&v1_s(true, v1::ax25::supervisory::Kind::Rr, 3, true));
+    assert_eq!(
+        rr.control,
+        ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: seq(3, Modulus::Mod8),
+            poll_final: PollFinal::Poll(Poll::Poll)
+        }
+    );
+    let rej = heard(&v1_s(false, v1::ax25::supervisory::Kind::Rej, 3, true));
+    assert_eq!(
+        rej.control,
+        ControlField::S {
+            kind: SupervisoryKind::Rej,
+            nr: seq(3, Modulus::Mod8),
+            poll_final: PollFinal::Final(Final::Final)
+        }
+    );
+    let back = v1::ax25::Frame::from(&rej);
+    assert_eq!((back.command, back.modulus), (false, i32::from(v1::ax25::Modulus::Modulus8)));
+}
+
+#[test]
+fn a_frame_missing_a_field_names_it() {
+    let mut uncontrolled = v1_ui("W1AW", "APRS", &[], b"hi");
+    uncontrolled.control = None;
+    assert_eq!(refused(Frame::try_from(&uncontrolled)), "control: is absent");
+    let mut unaddressed = v1_ui("W1AW", "APRS", &[], b"hi");
+    unaddressed.source = None;
+    assert_eq!(refused(Frame::try_from(&unaddressed)), "source: is absent");
+    let mut unaddressed = v1_ui("W1AW", "APRS", &[], b"hi");
+    unaddressed.destination = None;
+    assert_eq!(refused(Frame::try_from(&unaddressed)), "destination: is absent");
+    let mut unrouted = v1_ui("W1AW", "APRS", &[("RELAY", true)], b"hi");
+    unrouted.via[0].address = None;
+    assert_eq!(refused(Frame::try_from(&unrouted)), "via: is absent");
+    let mut unkinded = v1_s(true, v1::ax25::supervisory::Kind::Unspecified, 3, false);
+    assert_eq!(refused(Frame::try_from(&unkinded)), "control.s.kind: is absent");
+    unkinded.control = Some(v1::ax25::Control {
+        kind: Some(v1::ax25::control::Kind::U(v1::ax25::Unnumbered {
+            kind: v1::ax25::unnumbered::Kind::Unspecified.into(),
+            poll_final: false,
+        })),
+    });
+    assert_eq!(refused(Frame::try_from(&unkinded)), "control.u.kind: is absent");
+    let mut wide = v1_ui("W1AW", "APRS", &[], b"hi");
+    wide.pid = Some(256);
+    assert_eq!(refused(Frame::try_from(&wide)), "pid: 256 is not 0 to 255");
+    let mut lower = v1_ui("W1AW", "APRS", &[], b"hi");
+    lower.source = Some(ax25("", 0));
+    assert_eq!(refused(Frame::try_from(&lower)), "callsign: callsign is empty");
+}
+
+#[test]
+fn the_frame_type_is_the_control_field_with_the_pid_and_length_where_there_is_information() {
+    assert_eq!(heard(&v1_ui("W1AW", "APRS", &[], b"hello\r")).frame_type(), "UI pid=F0 len=6");
+    let i = v1_i(v1::ax25::Modulus::Modulus8, "KZ2X", "W1AW", 2, 5, b"good morning");
+    assert_eq!(heard(&i).frame_type(), "I s2 r5 pid=F0 len=12");
+    assert_eq!(heard(&v1_sabm("KZ2X", "W1AW")).frame_type(), "SABM p");
+    let rr = v1_s(false, v1::ax25::supervisory::Kind::Rr, 3, true);
+    assert_eq!(heard(&rr).frame_type(), "RR r3 f");
+}
+
+#[test]
+fn only_i_and_ui_frames_carry_information() {
+    assert!(heard(&v1_ui("W1AW", "APRS", &[], b"hi")).carries_information());
+    let i = v1_i(v1::ax25::Modulus::Modulus8, "KZ2X", "W1AW", 2, 5, b"");
+    assert!(heard(&i).carries_information());
+    assert!(!heard(&v1_sabm("KZ2X", "W1AW")).carries_information());
+    assert!(!heard(&v1_s(true, v1::ax25::supervisory::Kind::Rr, 3, false)).carries_information());
+}
+
+#[test]
+fn a_hop_displays_with_a_star_once_it_has_repeated() {
+    assert_eq!(Hop { id: id("RELAY"), repeated: true }.to_string(), "RELAY*");
+    assert_eq!(Hop { id: id("WIDE2-1"), repeated: false }.to_string(), "WIDE2-1");
+}
+
 mod properties {
     use super::*;
 
@@ -230,5 +484,84 @@ mod properties {
                 prop_assert_eq!(u32::from(client), pid);
             }
         }
+
+        #[test]
+        fn a_frame_crosses_and_comes_back(frame in any_frame()) {
+            let crossed = v1::ax25::Frame::from(&frame);
+            prop_assert_eq!(Frame::try_from(&crossed), Ok(frame));
+        }
+    }
+
+    fn any_station() -> impl Strategy<Value = station::Id> {
+        ("[A-Z0-9]{1,6}", 0u8..16).prop_map(|(call, ssid)| {
+            station::Id::new(
+                station::Callsign::new(&call).unwrap(),
+                station::Ssid::from_repr(ssid).unwrap(),
+            )
+        })
+    }
+
+    fn any_control() -> impl Strategy<Value = ControlField> {
+        let modulus = prop_oneof![Just(Modulus::Mod8), Just(Modulus::Mod128)];
+        let poll_final = prop_oneof![
+            Just(PollFinal::Poll(Poll::Poll)),
+            Just(PollFinal::Poll(Poll::NoPoll)),
+            Just(PollFinal::Final(Final::Final)),
+            Just(PollFinal::Final(Final::NotFinal)),
+        ];
+        let supervisory = prop_oneof![
+            Just(SupervisoryKind::Rr),
+            Just(SupervisoryKind::Rnr),
+            Just(SupervisoryKind::Rej),
+            Just(SupervisoryKind::Srej),
+        ];
+        let unnumbered = prop_oneof![
+            Just(UnnumberedKind::Sabm),
+            Just(UnnumberedKind::Sabme),
+            Just(UnnumberedKind::Disc),
+            Just(UnnumberedKind::Dm),
+            Just(UnnumberedKind::Ua),
+            Just(UnnumberedKind::Frmr),
+            Just(UnnumberedKind::Ui),
+            Just(UnnumberedKind::Xid),
+            Just(UnnumberedKind::Test),
+        ];
+        prop_oneof![
+            (modulus.clone(), any::<u8>(), any::<u8>(), any::<bool>()).prop_map(
+                |(m, ns, nr, poll)| {
+                    ControlField::I {
+                        ns: Seq::wrapping(ns, m),
+                        nr: Seq::wrapping(nr, m),
+                        poll: Poll::from_bit(poll),
+                    }
+                }
+            ),
+            (modulus, supervisory, any::<u8>(), poll_final.clone()).prop_map(
+                |(m, kind, nr, poll_final)| {
+                    ControlField::S { kind, nr: Seq::wrapping(nr, m), poll_final }
+                }
+            ),
+            (unnumbered, poll_final)
+                .prop_map(|(kind, poll_final)| ControlField::U { kind, poll_final }),
+        ]
+    }
+
+    fn any_frame() -> impl Strategy<Value = Frame> {
+        (
+            any_station(),
+            any_station(),
+            prop::collection::vec((any_station(), any::<bool>()), 0..8),
+            any_control(),
+            prop::option::of(any::<u8>().prop_map(Pid::from)),
+            prop::collection::vec(any::<u8>(), 0..64),
+        )
+            .prop_map(|(src, dst, via, control, pid, info)| Frame {
+                src,
+                dst,
+                via: via.into_iter().map(|(id, repeated)| Hop { id, repeated }).collect(),
+                control,
+                pid,
+                info: Bytes::from(info),
+            })
     }
 }
