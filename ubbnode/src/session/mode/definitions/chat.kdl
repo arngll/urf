@@ -1,11 +1,11 @@
 binds "ChatCommands"
-command "t*opic" category="Chat" help="Join a topic, or list them" returns="text" {
+command "t*opic" category="Chat" help="Join a topic, or show yours" returns="text" {
     args {
         param "topic" type="word" min=0
     }
 }
 command "u*sers" category="Chat" help="List users in this topic" returns="text"
-command "j*oin" category="Chat" help="Join a topic, or list them" bind="topic" returns="text" {
+command "j*oin" category="Chat" help="Join a topic, or show yours" bind="topic" returns="text" {
     args {
         param "topic" type="word" min=0
     }
@@ -30,14 +30,11 @@ command "e*cho" category="Profile" help="Toggle echo of your own lines" returns=
 command "a*lert" category="Profile" help="Toggle bells" returns="text"
 command "shown*ames" category="Profile" help="Toggle name display" returns="text"
 command "ti*me" category="Profile" help="Toggle timestamps" returns="text"
-command "k*nown" category="Info" help="Show known nodes" returns="text"
-command "p*orts" category="Info" help="Show link status" returns="text"
 command "hi*story" category="Info" help="Show the last so many minutes" returns="text" {
     args {
         param "minutes" type="int" default=5
     }
 }
-command "f*orce" category="Info" help="Force link reconnect" returns="text"
 command "h*elp" category="Chat" help="Show this help" returns="text"
 command "b*ye" category="Chat" help="Leave chat" exits=#true
 command "quit" category="Chat" help="Disconnect from the node" exits=#true

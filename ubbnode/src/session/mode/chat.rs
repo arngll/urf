@@ -3,105 +3,465 @@
 //! Chat session mode.
 //!
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md)
-//!
-//! [`ChatMode`] implements [`Mode`] for the interactive chat relay.
-//! It bridges between the session's IO adapter and the chat engine
-//! via two channels: incoming chat messages arrive on `chat_rx`,
-//! and user input is forwarded to `input_tx`.  The mode handles
-//! exit commands (`/B`, `/QUIT`) locally; all other input (including
-//! slash commands like `/T`, `/U`, `/S`) is forwarded to the engine.
 
-use tokio::sync::mpsc;
+use std::fmt::Write as _;
 
-use crate::session::State;
+use urf::chat::message::Topic as Room;
+use urf::station::bus::{
+    Attributes, Down, Event, Kind, Listener, Member, Node, Speaker, Topic, Up,
+};
 use urf::tty::Tty;
+use urf::types::station;
 
 use super::{Leave, Mode};
+use crate::definitions::bind::{Bound, Reads, Signature};
+use crate::definitions::{Definitions, Diagnostic, Invocation, ValueType};
+use crate::session::State;
 use async_trait::async_trait;
 
-/// Chat session mode.
-///
-/// Constructed with pre-joined state: a channel for incoming chat
-/// messages and a channel for forwarding user input.  The chat
-/// engine handles slash command processing, message routing, and
-/// user lifecycle; this mode is purely the IO relay.
-///
-/// Cached by the session across mode transitions.  While in another
-/// mode (e.g., Node), chat messages buffer in `chat_rx` and are
-/// delivered when the user returns to Chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ChatCommands {
+    Topic(String),
+    Users,
+    Send(station::Id, String),
+    Name(String),
+    Qth(String),
+    Echo,
+    Alert,
+    ShowNames,
+    Time,
+    History(u32),
+    Help,
+    Bye,
+    Quit,
+}
+
+const SIGNATURES: &[Signature] = &[
+    Signature {
+        operation: "topic",
+        params: &[Reads::optional("topic", ValueType::Word)],
+        quals: &[],
+    },
+    Signature { operation: "users", params: &[], quals: &[] },
+    Signature {
+        operation: "send",
+        params: &[
+            Reads::required("call", ValueType::Station),
+            Reads::required("text", ValueType::Text),
+        ],
+        quals: &[],
+    },
+    Signature {
+        operation: "name",
+        params: &[Reads::optional("name", ValueType::Text)],
+        quals: &[],
+    },
+    Signature { operation: "qth", params: &[Reads::optional("qth", ValueType::Text)], quals: &[] },
+    Signature { operation: "echo", params: &[], quals: &[] },
+    Signature { operation: "alert", params: &[], quals: &[] },
+    Signature { operation: "shownames", params: &[], quals: &[] },
+    Signature { operation: "time", params: &[], quals: &[] },
+    Signature {
+        operation: "history",
+        params: &[Reads::optional("minutes", ValueType::Int)],
+        quals: &[],
+    },
+    Signature { operation: "help", params: &[], quals: &[] },
+    Signature { operation: "bye", params: &[], quals: &[] },
+    Signature { operation: "quit", params: &[], quals: &[] },
+];
+
+const CHAT: &str = include_str!("definitions/chat.kdl");
+
+fn definitions() -> &'static Definitions {
+    static PARSED: std::sync::OnceLock<Definitions> = std::sync::OnceLock::new();
+    PARSED.get_or_init(|| {
+        Definitions::parse(CHAT).expect("the chat definitions are checked by their test")
+    })
+}
+
+impl Bound for ChatCommands {
+    const NAME: &'static str = "ChatCommands";
+
+    fn signatures() -> &'static [Signature] {
+        SIGNATURES
+    }
+
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        let word = |name| bound.word_opt(name).map(Option::unwrap_or_default);
+        let text = |name| bound.text_opt(name).map(Option::unwrap_or_default);
+        Ok(match operation {
+            "topic" => Self::Topic(word("topic")?),
+            "users" => Self::Users,
+            "send" => Self::Send(bound.station("call")?, bound.text("text")?),
+            "name" => Self::Name(text("name")?),
+            "qth" => Self::Qth(text("qth")?),
+            "echo" => Self::Echo,
+            "alert" => Self::Alert,
+            "shownames" => Self::ShowNames,
+            "time" => Self::Time,
+            "history" => Self::History(minutes(bound)?),
+            "help" => Self::Help,
+            "bye" => Self::Bye,
+            "quit" => Self::Quit,
+            other => return Err(Diagnostic::Unknown(other.to_owned())),
+        })
+    }
+}
+
+fn minutes(bound: &Invocation<'_>) -> Result<u32, Diagnostic> {
+    let n = bound.int("minutes")?;
+    u32::try_from(n).map_err(|_| Diagnostic::BadValue {
+        verb: bound.verb.name.clone(),
+        place: "minutes".to_owned(),
+        expected: "minutes".to_owned(),
+        got: n.to_string(),
+    })
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Display {
+    echo: bool,
+    bells: bool,
+    names: bool,
+    times: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Nothing,
+    Users,
+    Joining,
+}
+
+enum Then {
+    Show(Option<String>),
+    Leave(Option<Leave>),
+}
+
+enum Gone {
+    Behind,
+    Ended,
+}
+
+const GREETING: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub(crate) const BEHIND: &str = "*** You were disconnected from chat for falling behind.\n";
+
+pub(crate) struct Joining {
+    pub(crate) caller: station::Id,
+    pub(crate) attributes: Attributes,
+    pub(crate) greeting: String,
+}
+
 pub(crate) struct ChatMode {
-    /// Incoming chat messages from the engine.
-    chat_rx: mpsc::Receiver<String>,
-    /// Sender for forwarding user input to the engine.
-    input_tx: mpsc::Sender<String>,
-    /// Welcome text (sent on first entry only).
+    speaker: Speaker,
+    listener: Listener,
+    caller: station::Id,
+    room: Room,
+    attributes: Attributes,
+    display: Display,
+    asked: Asked,
+    history: Option<(jiff::Timestamp, jiff::Timestamp)>,
     greeting: Option<String>,
 }
 
+fn listing(members: &[Member]) -> String {
+    let mut out = String::new();
+    for member in members {
+        let _ = match &member.node {
+            Node::Here => writeln!(out, "  {}", member.callsign),
+            Node::Remote(node) => writeln!(out, "  {} @ {node}", member.callsign),
+        };
+    }
+    out
+}
+
+fn help() -> String {
+    let mut out = String::from("Chat commands:\n");
+    for entry in definitions().help() {
+        let _ = writeln!(out, "  /{:<12} {}", entry.command, entry.description);
+    }
+    out
+}
+
+fn toggle(flag: &mut bool, label: &str) -> String {
+    *flag = !*flag;
+    format!("{label}: {}\n", if *flag { "ON" } else { "OFF" })
+}
+
+fn arrived_or_left(member: &Member, what: &str) -> String {
+    match &member.node {
+        Node::Here => format!("*** {} has {what} the chat\n", member.callsign),
+        Node::Remote(node) => format!("*** {} ({node}) has {what} the chat\n", member.callsign),
+    }
+}
+
 impl ChatMode {
-    /// Create a new chat mode with pre-joined state.
-    ///
-    /// - `chat_rx`: channel delivering formatted chat messages from
-    ///   the engine.
-    /// - `input_tx`: channel for forwarding user-typed lines to the
-    ///   engine (slash commands, chat text, etc.).
-    /// - `greeting`: text to send on first entry (user list, motd).
-    pub(crate) fn new(
-        chat_rx: mpsc::Receiver<String>,
-        input_tx: mpsc::Sender<String>,
-        greeting: Option<String>,
-    ) -> Self {
-        Self { chat_rx, input_tx, greeting }
+    pub(crate) async fn join(
+        mut bus: urf::station::bus::Bus,
+        joining: Joining,
+    ) -> Result<Self, urf::station::Error> {
+        let (speaker, listener) = bus.attach().await?;
+        let room = Room::default();
+        let join =
+            Up::Join { topic: Topic::Chat(room.clone()), attributes: joining.attributes.clone() };
+        speaker.send(&join).await?;
+        Ok(Self {
+            speaker,
+            listener,
+            caller: joining.caller,
+            room,
+            attributes: joining.attributes,
+            display: Display::default(),
+            asked: Asked::Joining,
+            history: None,
+            greeting: Some(joining.greeting),
+        })
     }
 
-    /// The chat relay loop.
-    ///
-    /// Multiplexes between user input, incoming chat messages, and
-    /// idle timeout using `tokio::select!`.
+    fn topic(&self) -> Topic {
+        Topic::Chat(self.room.clone())
+    }
+
+    fn mine(&self, member: &Member) -> bool {
+        member.node == Node::Here && member.callsign.eq_ignore_ascii_case(&self.caller.to_string())
+    }
+
+    async fn say(&self, up: Up) {
+        if let Err(e) = self.speaker.send(&up).await {
+            log::info!("Chat {}: {e}", self.caller);
+        }
+    }
+
+    async fn update(&self) {
+        self.say(Up::Update { topic: self.topic(), attributes: self.attributes.clone() }).await;
+    }
+
+    async fn moved(&mut self, new: String) -> String {
+        let room = Room::new(new);
+        if room != self.room {
+            self.say(Up::Leave { topic: self.topic() }).await;
+            self.room = room;
+            self.say(Up::Join { topic: self.topic(), attributes: self.attributes.clone() }).await;
+            self.asked = Asked::Users;
+        }
+        format!("Topic changed to: {}\n", self.room)
+    }
+
+    async fn command(&mut self, command: ChatCommands) -> Then {
+        let shown = match command {
+            ChatCommands::Topic(new) if new.is_empty() => format!("Topic: {}\n", self.room),
+            ChatCommands::Topic(new) => self.moved(new).await,
+            ChatCommands::Users => {
+                self.asked = Asked::Users;
+                self.say(Up::Members { topic: self.topic() }).await;
+                return Then::Show(None);
+            }
+            ChatCommands::Send(to, text) => {
+                let to = to.to_string();
+                let say = Up::Say {
+                    topic: self.topic(),
+                    kind: Kind::Line,
+                    text: text.clone(),
+                    to: Some(to.clone()),
+                };
+                self.say(say).await;
+                format!("Private to {to}: {text}\n")
+            }
+            ChatCommands::Name(name) if name.is_empty() => {
+                format!("Name: {}\n", self.attributes.name)
+            }
+            ChatCommands::Name(name) => {
+                self.attributes.name.clone_from(&name);
+                self.update().await;
+                format!("Name set to: {name}\n")
+            }
+            ChatCommands::Qth(qth) if qth.is_empty() => format!("QTH: {}\n", self.attributes.qth),
+            ChatCommands::Qth(qth) => {
+                self.attributes.qth.clone_from(&qth);
+                self.update().await;
+                format!("QTH set to: {qth}\n")
+            }
+            ChatCommands::Echo => toggle(&mut self.display.echo, "Echo"),
+            ChatCommands::Alert => toggle(&mut self.display.bells, "Bells"),
+            ChatCommands::ShowNames => toggle(&mut self.display.names, "Show Names"),
+            ChatCommands::Time => toggle(&mut self.display.times, "Show Time"),
+            ChatCommands::History(minutes) => {
+                let now = jiff::Timestamp::now();
+                let since = now - jiff::SignedDuration::from_secs(i64::from(minutes) * 60);
+                self.history = Some((since, now));
+                self.say(Up::History { topic: self.topic() }).await;
+                format!("History (last {minutes} min):\n")
+            }
+            ChatCommands::Help => help(),
+            ChatCommands::Bye => return Then::Leave(Some(Leave::Back)),
+            ChatCommands::Quit => return Then::Leave(None),
+        };
+        Then::Show(Some(shown))
+    }
+
+    async fn typed(&mut self, line: &str) -> Then {
+        if line.is_empty() {
+            return Then::Show(None);
+        }
+        let Some(command) = line.strip_prefix('/') else {
+            let text = line.to_owned();
+            self.say(Up::Say { topic: self.topic(), kind: Kind::Line, text, to: None }).await;
+            return Then::Show(None);
+        };
+        let bound = match definitions().resolve(command) {
+            Ok(bound) => bound,
+            Err(shown) => return Then::Show(Some(format!("{shown}\n"))),
+        };
+        match ChatCommands::bind(&bound.verb.bind, &bound) {
+            Ok(command) => self.command(command).await,
+            Err(shown) => Then::Show(Some(format!("{shown}\n"))),
+        }
+    }
+
+    fn line(&self, down: &Down, from: &Member, text: &str) -> String {
+        let mut out = String::new();
+        if self.display.bells && !self.mine(from) {
+            out.push('\x07');
+        }
+        if self.display.times {
+            let _ = write!(out, "{} ", down.at.strftime("%H:%M"));
+        }
+        out.push_str(&from.callsign);
+        if self.display.names && !from.attributes.name.is_empty() {
+            let _ = write!(out, " ({})", from.attributes.name);
+        }
+        let _ = writeln!(out, ": {text}");
+        out
+    }
+
+    fn replayed_too_early(&self, down: &Down) -> bool {
+        self.history.is_some_and(|(since, asked)| down.at < asked && down.at < since)
+    }
+
+    fn said(
+        &self,
+        down: &Down,
+        from: &Member,
+        kind: Kind,
+        text: &str,
+        to: Option<&str>,
+    ) -> Option<String> {
+        if self.replayed_too_early(down) {
+            return None;
+        }
+        let shown = self.display.echo || !self.mine(from);
+        match (kind, to) {
+            (_, Some(_)) if self.mine(from) => None,
+            (_, Some(_)) => Some(format!("*** Private from {}: {text}\n", from.callsign)),
+            (Kind::Notice, None) => Some(format!("*** {text}\n")),
+            (Kind::Action, None) if shown => Some(format!("* {} {text}\n", from.callsign)),
+            (Kind::Line, None) if shown => Some(self.line(down, from, text)),
+            (Kind::Action | Kind::Line, None) => None,
+        }
+    }
+
+    fn members(&mut self, members: &[Member]) -> Option<String> {
+        match std::mem::replace(&mut self.asked, Asked::Nothing) {
+            Asked::Users => Some(format!("Users in topic {}:\n{}", self.room, listing(members))),
+            Asked::Joining => {
+                let greeting = self.greeting.take().unwrap_or_default();
+                Some(format!("{greeting}Users:\n{}", listing(members)))
+            }
+            Asked::Nothing => None,
+        }
+    }
+
+    fn heard(&mut self, down: &Down) -> Option<String> {
+        if down.event.topic() != &self.topic() {
+            return None;
+        }
+        match &down.event {
+            Event::Joined { members, .. } => self.members(members),
+            Event::Arrived { member, .. } if !self.mine(member) => {
+                Some(arrived_or_left(member, "joined"))
+            }
+            Event::Departed { member, .. } if !self.mine(member) => {
+                Some(arrived_or_left(member, "left"))
+            }
+            Event::Said { from, kind, text, to, .. } => {
+                self.said(down, from, *kind, text, to.as_deref())
+            }
+            Event::TopicSet { by, text, .. } => {
+                Some(format!("*** {} set the topic: {text}\n", by.callsign))
+            }
+            Event::Invited { from, .. } => {
+                Some(format!("*** {} invites you to {}\n", from.callsign, self.room))
+            }
+            Event::Arrived { .. } | Event::Departed { .. } | Event::Changed { .. } => None,
+        }
+    }
+
+    async fn heard_from_bus(&mut self) -> Result<Option<String>, Gone> {
+        match self.listener.next().await {
+            Ok(Some(down)) => Ok(self.heard(&down)),
+            Ok(None) => Err(Gone::Ended),
+            Err(e) if e.fell_behind() => Err(Gone::Behind),
+            Err(_) => Err(Gone::Ended),
+        }
+    }
+
+    async fn greet(&mut self, tty: &mut Tty) -> Option<Leave> {
+        while self.greeting.is_some() {
+            let heard = tokio::time::timeout(GREETING, self.heard_from_bus()).await;
+            let shown = match heard {
+                Ok(Ok(shown)) => shown,
+                Ok(Err(Gone::Behind)) => {
+                    let _ = tty.send(BEHIND).await;
+                    return Some(Leave::Back);
+                }
+                Ok(Err(Gone::Ended)) => return Some(Leave::Back),
+                Err(_) => self.greeting.take(),
+            };
+            if let Some(text) = shown
+                && tty.send(&text).await.is_err()
+            {
+                return None;
+            }
+        }
+        None
+    }
+
     async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
+        if let Some(left) = self.greet(tty).await {
+            return Some(left);
+        }
         loop {
             let idle_deadline = state.idle_deadline();
-            tokio::select! {
+            let shown = tokio::select! {
                 line = tty.read_line() => {
-                    match line {
-                        Ok(line) => {
-                            state.touch();
-                            let line = String::from_utf8_lossy(&line);
-                            let trimmed = line.trim();
-
-                            // Exit commands are handled locally.
-                            if super::is_bye(trimmed) {
-                                return Some(Leave::Back);
-                            }
-                            if trimmed.eq_ignore_ascii_case("/QUIT") {
-                                return None;
-                            }
-
-                            // Everything else goes to the chat engine.
-                            if self.input_tx.send(trimmed.to_string()).await.is_err() {
-                                return None; // Engine disconnected.
-                            }
-                        }
-                        Err(_) => return None,
+                    let Ok(line) = line else { return None };
+                    state.touch();
+                    let line = String::from_utf8_lossy(&line).trim().to_owned();
+                    match self.typed(&line).await {
+                        Then::Show(shown) => shown,
+                        Then::Leave(leave) => return leave,
                     }
                 }
-
-                msg = self.chat_rx.recv() => {
-                    match msg {
-                        Some(text) => {
-                            if tty.send(&text).await.is_err() {
-                                return None;
-                            }
-                        }
-                        None => return None, // Engine shut down.
+                heard = self.heard_from_bus() => match heard {
+                    Ok(shown) => shown,
+                    Err(Gone::Behind) => {
+                        let _ = tty.send(BEHIND).await;
+                        return Some(Leave::Back);
                     }
-                }
-
+                    Err(Gone::Ended) => return Some(Leave::Back),
+                },
                 () = tokio::time::sleep_until(idle_deadline) => {
                     tty.timed_out().await;
                     state.touch();
                     return Some(Leave::Back);
                 }
+            };
+            if let Some(text) = shown
+                && tty.send(&text).await.is_err()
+            {
+                return None;
             }
         }
     }
@@ -110,258 +470,11 @@ impl ChatMode {
 #[async_trait]
 impl Mode for ChatMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        if let Some(greeting) = self.greeting.take()
-            && tty.send(&greeting).await.is_err()
-        {
-            return None;
-        }
-
         self.relay(tty, state).await
     }
 
-    fn suspend(&mut self, _tty: &mut Tty) {
-        // Chat session stays active while in another mode.
-        // Messages buffer in chat_rx until the user returns.
-    }
+    fn suspend(&mut self, _tty: &mut Tty) {}
 }
-
-// ── Tests ────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests {
-
-    use urf::types::station;
-
-    use super::*;
-
-    use crate::session::Proven;
-    use crate::session::mock_io::MockIo;
-    use crate::session::mode::Mode;
-
-    fn id(s: &str) -> station::Id {
-        station::Id::parse(s).unwrap()
-    }
-
-    fn test_state() -> State {
-        State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"))
-    }
-
-    /// Create a ChatMode with connected channels.
-    ///
-    /// Returns `(mode, chat_tx, input_rx)`:
-    /// - `chat_tx`: send chat messages to the mode (simulates engine)
-    /// - `input_rx`: receive user input forwarded by the mode
-    fn make_chat_mode(welcome: &str) -> (ChatMode, mpsc::Sender<String>, mpsc::Receiver<String>) {
-        let (chat_tx, chat_rx) = mpsc::channel(16);
-        let (input_tx, input_rx) = mpsc::channel(16);
-        let mode =
-            ChatMode::new(chat_rx, input_tx, (!welcome.is_empty()).then(|| welcome.to_owned()));
-        (mode, chat_tx, input_rx)
-    }
-
-    // ── First-entry tests ───────────────────────────────────────
-
-    #[tokio::test]
-    async fn an_idle_chat_goes_back_with_a_fresh_idle_time() {
-        let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
-        let mut io = MockIo::new();
-        let _user = io.feed();
-        let mut state = test_state();
-        state.idle_timeout = std::time::Duration::from_secs(1);
-        state.last_activity = tokio::time::Instant::now() - std::time::Duration::from_secs(2);
-
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
-        assert_eq!(io.take_output().await, ["Timeout\n"]);
-        assert!(state.idle_deadline() > tokio::time::Instant::now());
-    }
-
-    #[tokio::test]
-    async fn first_run_sends_welcome() {
-        let (mut mode, _chat_tx, _input_rx) = make_chat_mode("Welcome to chat!\n");
-        let mut io = MockIo::with_input(vec!["/B"]);
-        let mut state = test_state();
-
-        let result = mode.run(io.tty(), &mut state).await;
-
-        assert_eq!(result, Some(Leave::Back));
-        let output = io.take_output().await;
-        assert_eq!(output[0], "Welcome to chat!\n");
-    }
-
-    #[tokio::test]
-    async fn resume_skips_welcome() {
-        let (mut mode, _chat_tx, _input_rx) = make_chat_mode("Welcome!\n");
-        let mut state = test_state();
-
-        // First run.
-        let mut io = MockIo::with_input(vec!["/B"]);
-        mode.run(io.tty(), &mut state).await;
-
-        // Second run (resume).
-        let mut io = MockIo::with_input(vec!["/B"]);
-        mode.run(io.tty(), &mut state).await;
-        let output = io.take_output().await;
-        for line in &output {
-            assert_ne!(line, "Welcome!\n", "resume should not re-send welcome");
-        }
-    }
-
-    // ── Exit command tests ──────────────────────────────────────
-
-    #[tokio::test]
-    async fn slash_b_goes_back() {
-        let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
-        let mut io = MockIo::with_input(vec!["/B"]);
-        let mut state = test_state();
-
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
-    }
-
-    #[tokio::test]
-    async fn slash_bye_goes_back() {
-        let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
-        let mut io = MockIo::with_input(vec!["/bye"]);
-        let mut state = test_state();
-
-        assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
-    }
-
-    #[tokio::test]
-    async fn slash_quit_disconnects() {
-        let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
-        let mut io = MockIo::with_input(vec!["/QUIT"]);
-        let mut state = test_state();
-
-        assert_eq!(mode.run(io.tty(), &mut state).await, None);
-    }
-
-    // ── Input forwarding tests ──────────────────────────────────
-
-    #[tokio::test]
-    async fn user_input_forwarded_to_engine() {
-        let (mut mode, _chat_tx, mut input_rx) = make_chat_mode("");
-        let mut io = MockIo::with_input(vec!["Hello world", "/B"]);
-        let mut state = test_state();
-
-        mode.run(io.tty(), &mut state).await;
-
-        let forwarded = input_rx.try_recv().unwrap();
-        assert_eq!(forwarded, "Hello world");
-    }
-
-    #[tokio::test]
-    async fn slash_commands_forwarded_to_engine() {
-        let (mut mode, _chat_tx, mut input_rx) = make_chat_mode("");
-        // /T is a chat command, should be forwarded (not handled locally).
-        let mut io = MockIo::with_input(vec!["/T General", "/B"]);
-        let mut state = test_state();
-
-        mode.run(io.tty(), &mut state).await;
-
-        let forwarded = input_rx.try_recv().unwrap();
-        assert_eq!(forwarded, "/T General");
-    }
-
-    // ── Message delivery tests ──────────────────────────────────
-    //
-    // These use ChannelIo so that read_line pends until input is
-    // available, making tokio::select! deterministic: the chat_rx
-    // branch fires first because it has a buffered message, while
-    // read_line is still waiting.
-
-    #[tokio::test]
-    async fn chat_message_delivered_to_user() {
-        let (chat_tx, chat_rx) = mpsc::channel(16);
-        let (input_tx, _input_rx) = mpsc::channel(16);
-        let mut io = MockIo::new();
-        let user = io.feed();
-
-        let mut mode = ChatMode::new(chat_rx, input_tx, None);
-
-        let mut state = test_state();
-
-        // Buffer a chat message before starting the relay.
-        chat_tx.send("VK2DOT: Hello!\n".into()).await.unwrap();
-
-        // After the message is delivered, send /B to exit cleanly.
-        let chat_tx_clone = chat_tx.clone();
-        tokio::spawn(async move {
-            // Give the relay loop time to deliver the message.
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            drop(chat_tx_clone);
-            user.send(bytes::Bytes::from("/B\r")).await.unwrap();
-        });
-
-        let result = mode.run(io.tty(), &mut state).await;
-
-        assert_eq!(result, Some(Leave::Back));
-        let output = io.take_output().await;
-        assert_eq!(output, vec!["VK2DOT: Hello!\n"]);
-    }
-
-    #[tokio::test]
-    async fn multiple_chat_messages_delivered() {
-        let (chat_tx, chat_rx) = mpsc::channel(16);
-        let (input_tx, _input_rx) = mpsc::channel(16);
-        let mut io = MockIo::new();
-        let user = io.feed();
-
-        let mut mode = ChatMode::new(chat_rx, input_tx, None);
-
-        let mut state = test_state();
-
-        // Buffer two messages.
-        chat_tx.send("VK2DOT: First\n".into()).await.unwrap();
-        chat_tx.send("N7LEM: Second\n".into()).await.unwrap();
-
-        // Keep chat_tx alive so the engine doesn't appear to shut
-        // down.  Send /B after a delay to exit cleanly.
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            user.send(bytes::Bytes::from("/B\r")).await.unwrap();
-            // Keep chat_tx alive until after /B is processed —
-            // dropping it immediately makes chat_rx return None,
-            // racing with the /B in tokio::select!.
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            drop(chat_tx);
-        });
-
-        let result = mode.run(io.tty(), &mut state).await;
-
-        assert_eq!(result, Some(Leave::Back));
-        let output = io.take_output().await;
-        assert_eq!(output, vec!["VK2DOT: First\n", "N7LEM: Second\n"]);
-    }
-
-    // ── Disconnect tests ────────────────────────────────────────
-
-    #[tokio::test]
-    async fn disconnect_on_io_exhaustion() {
-        let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
-        let mut io = MockIo::with_input(vec![]); // The caller hung up.
-        let mut state = test_state();
-
-        assert_eq!(mode.run(io.tty(), &mut state).await, None);
-    }
-
-    #[tokio::test]
-    async fn disconnect_on_engine_shutdown() {
-        let (mut mode, chat_tx, _input_rx) = make_chat_mode("");
-        drop(chat_tx); // Engine gone.
-        let mut io = MockIo::new();
-        let mut state = test_state();
-
-        assert_eq!(mode.run(io.tty(), &mut state).await, None);
-    }
-
-    // ── Suspend test ────────────────────────────────────────────
-
-    #[tokio::test]
-    async fn suspend_is_no_op() {
-        let (mut mode, _chat_tx, _input_rx) = make_chat_mode("");
-        let mut io = MockIo::new();
-
-        mode.suspend(io.tty());
-        // No panic, no side effects.
-    }
-}
+mod tests;

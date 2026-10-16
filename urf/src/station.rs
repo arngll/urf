@@ -33,6 +33,12 @@ pub enum Error {
     Malformed(&'static str),
 }
 
+impl Error {
+    pub fn fell_behind(&self) -> bool {
+        matches!(self, Self::Status(status) if status.code() == tonic::Code::ResourceExhausted)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumString)]
 pub enum Protocol {
     #[strum(serialize = "AX.25")]

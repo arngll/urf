@@ -13,7 +13,6 @@
 //!   own types, its SQLite stores, the ABTP and DIDADIT protocols, and
 //!   the command definitions and reader the command language and the
 //!   chat engine share.
-//! - [`chat`], [`convers`] — the chat and CONVERS engines.
 //! - [`session`], [`command`] — the session
 //!   modes and the command language they read.
 //! - [`node`], [`bbs`] — the applications, and [`services`], the
@@ -25,10 +24,6 @@
 
 // The node's own types, its stores, and the ABTP and DIDADIT protocols.
 pub(crate) mod definitions;
-
-// The engines: mail and its forwarding, chat and CONVERS.
-pub mod chat;
-pub mod convers;
 
 // Sessions: the modes, the command language they read, the bridge from a circuit to a TTY, and routing arrivals to a service.
 pub mod command;

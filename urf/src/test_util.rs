@@ -267,3 +267,72 @@ pub fn forward_for(messages: &crate::store::message::Handle) -> crate::mail::for
     });
     crate::mail::forward::Handle::new(tx)
 }
+
+pub use tonic::Status;
+
+pub struct FakeBus {
+    pub heard: tokio::sync::mpsc::UnboundedReceiver<crate::station::bus::Up>,
+    pub tell: tokio::sync::mpsc::UnboundedSender<Result<crate::station::bus::Down, tonic::Status>>,
+}
+
+struct Attachable {
+    heard: tokio::sync::mpsc::UnboundedSender<crate::station::bus::Up>,
+    told: std::sync::Mutex<
+        Option<
+            tokio::sync::mpsc::UnboundedReceiver<Result<crate::station::bus::Down, tonic::Status>>,
+        >,
+    >,
+}
+
+type Told = std::pin::Pin<
+    Box<dyn tokio_stream::Stream<Item = Result<station_api::v1::Down, tonic::Status>> + Send>,
+>;
+
+#[tonic::async_trait]
+impl station_api::v1::bus_server::Bus for Attachable {
+    type AttachStream = Told;
+
+    async fn attach(
+        &self,
+        request: tonic::Request<tonic::Streaming<station_api::v1::Up>>,
+    ) -> Result<tonic::Response<Told>, tonic::Status> {
+        use tokio_stream::StreamExt;
+        let mut up = request.into_inner();
+        let heard = self.heard.clone();
+        tokio::spawn(async move {
+            while let Some(Ok(message)) = up.next().await {
+                if let Ok(message) = crate::station::bus::Up::try_from(message) {
+                    let _ = heard.send(message);
+                }
+            }
+        });
+        let told = self
+            .told
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .ok_or_else(|| tonic::Status::already_exists("attached once"))?;
+        let told = tokio_stream::wrappers::UnboundedReceiverStream::new(told)
+            .map(|down| down.map(|down| station_api::v1::Down::from(&down)));
+        Ok(tonic::Response::new(Box::pin(told)))
+    }
+}
+
+pub async fn fake_bus() -> (crate::station::bus::Bus, FakeBus) {
+    let (heard, heard_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tell, told) = tokio::sync::mpsc::unbounded_channel();
+    let service = Attachable { heard, told: std::sync::Mutex::new(Some(told)) };
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+    ours.set_nonblocking(true).expect("a nonblocking socket");
+    let ours = tokio::net::UnixStream::from_std(ours).expect("a tokio socket");
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(station_api::v1::bus_server::BusServer::new(service))
+            .serve_with_incoming(tokio_stream::StreamExt::chain(
+                tokio_stream::once(Ok::<_, std::io::Error>(ours)),
+                tokio_stream::pending(),
+            )),
+    );
+    let socket = crate::station::Socket::over(theirs.into()).await.expect("the station socket");
+    (socket.bus(), FakeBus { heard: heard_rx, tell })
+}

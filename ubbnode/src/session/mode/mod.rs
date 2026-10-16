@@ -24,6 +24,8 @@
 //! fallback.
 
 mod abtp;
+#[cfg(test)]
+pub(crate) mod bus_tests;
 pub(crate) mod chat;
 pub(crate) mod convers;
 pub(crate) mod didadit;

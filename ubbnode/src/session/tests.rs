@@ -694,34 +694,23 @@ async fn session_survives_gateway_abort_then_commands() {
     );
 }
 
-fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
-    use crate::services::chat as chat_service;
-    use crate::services::convers as convers_service;
-    let (ts, cancel) = spawn_station();
-    let packet: std::sync::Arc<urf::packet::Protocol> =
-        std::sync::Arc::new(urf::packet::Protocol::none());
-    let chat = chat_service::spawn_chat_task(
-        crate::chat::Config {
-            enabled: true,
-            node_id: id("N7LEM"),
-            node_alias: None,
-            welcome_msg: String::new(),
-            links: Vec::new(),
-        },
-        packet.clone(),
-        cancel.clone(),
-    );
-    let convers = convers_service::spawn(
-        &urf::config::ConversConfig::default(),
-        &id("N7LEM"),
-        &packet,
-        cancel,
-    );
-    let services = crate::services::ServiceHandles {
-        chat: Some(chat),
-        convers: Some(convers),
-        ..Default::default()
-    };
+async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
+    use urf::station::bus::{Event, Up};
+    let mut config = urf::test_util::test_config();
+    let services = config.services.get_or_insert_with(Default::default);
+    services.chat = Some(urf::config::ChatConfig::default());
+    services.convers = Some(urf::config::ConversConfig::default());
+    let (ts, _cancel) = crate::test_helpers::spawn_station_with_config(config);
+    let (bus, mut fake) = urf::test_util::fake_bus().await;
+    tokio::spawn(async move {
+        while let Some(up) = fake.heard.recv().await {
+            if let Up::Join { topic, .. } = up {
+                let members = vec![mode::bus_tests::here("W1AW", "")];
+                let _ = fake.tell.send(Ok(mode::bus_tests::down(Event::Joined { topic, members })));
+            }
+        }
+    });
+    let services = crate::services::ServiceHandles { bus: Some(bus), ..Default::default() };
     let modes = std::sync::Arc::new(crate::wiring::app_modes(
         &ts.station_view(),
         &ts.engine_handles(),
@@ -736,7 +725,7 @@ fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
 #[tokio::test]
 async fn a_caller_who_came_from_the_node_leaves_chat_for_the_node() {
     let mut io = MockIo::with_input(vec!["CHAT", "/B", "BYE"]);
-    let mut session = talking_session(&mut io, mode::Next::Node);
+    let mut session = talking_session(&mut io, mode::Next::Node).await;
     session.run().await;
     assert_eq!(
         io.take_output().await,
@@ -754,7 +743,7 @@ async fn dialed(initial: mode::Next, lines: &[&str]) -> Vec<String> {
     for line in lines {
         io.push_input(line);
     }
-    let mut session = talking_session(&mut io, initial);
+    let mut session = talking_session(&mut io, initial).await;
     let ended = tokio::time::timeout(std::time::Duration::from_secs(30), session.run()).await;
     let said = io.take_output().await;
     assert_eq!(ended, Ok(()), "the session hangs up: {said:?}");
@@ -774,8 +763,8 @@ async fn a_caller_who_dialed_convers_and_quits_is_hung_up() {
     assert_eq!(
         dialed(mode::Next::ConversAddress, &["/name W1AW", "/quit"]).await,
         [
-            "CONVERS.  Type /name <yours> before you speak, /? for help.\r\n",
-            "*** You are W1AW on channel 0.\r\n"
+            "CONVERS.  Type /name <yours> before you speak, /? for help.\n",
+            "*** You are W1AW on channel 0.\n"
         ]
     );
 }

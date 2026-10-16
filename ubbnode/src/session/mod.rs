@@ -438,7 +438,7 @@ pub(crate) mod mock_io {
     use urf::tty::Tty;
 
     /// What the TTY wrote, as a transport would have seen it.
-    type Written = Arc<Mutex<Vec<Vec<u8>>>>;
+    pub(crate) type Written = Arc<Mutex<Vec<Vec<u8>>>>;
 
     struct Loopback(Written);
 

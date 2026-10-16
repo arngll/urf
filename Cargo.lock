@@ -6623,7 +6623,6 @@ dependencies = [
  "kdl",
  "log",
  "loom",
- "lru",
  "md-5 0.11.0",
  "proptest",
  "prost-types",

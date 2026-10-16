@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: ISC
+
+use std::time::Duration;
+
+use urf::station::bus::{Attributes, Down, Event, Kind, Member, Node, Topic, Up};
+
+use crate::session::mock_io::Written;
+
+pub(crate) fn here(callsign: &str, name: &str) -> Member {
+    Member {
+        callsign: callsign.to_owned(),
+        node: Node::Here,
+        attributes: Attributes { name: name.to_owned(), ..Attributes::default() },
+    }
+}
+
+pub(crate) fn down(event: Event) -> Down {
+    Down { at: jiff::Timestamp::now(), origin: Node::Here, sequence: 1, event }
+}
+
+pub(crate) fn said(topic: &Topic, from: Member, text: &str, to: Option<&str>) -> Event {
+    Event::Said {
+        topic: topic.clone(),
+        from,
+        kind: Kind::Line,
+        text: text.to_owned(),
+        to: to.map(str::to_owned),
+    }
+}
+
+pub(crate) async fn heard(bus: &mut urf::test_util::FakeBus) -> Up {
+    tokio::time::timeout(Duration::from_secs(5), bus.heard.recv())
+        .await
+        .expect("the mode says something within five seconds")
+        .expect("the mode is attached")
+}
+
+pub(crate) async fn shown(written: &Written, needle: &str) -> String {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let all: String = written
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|w| String::from_utf8_lossy(w).into_owned())
+            .collect();
+        if all.contains(needle) {
+            return all;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no {needle:?} in {all:?}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}

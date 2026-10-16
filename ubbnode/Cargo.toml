@@ -27,7 +27,6 @@ thiserror = "2"
 urf.workspace = true
 unicode-width = "0.2"
 winnow = "1"
-lru = "0.18"
 
 [target.'cfg(ubbnode_loom)'.dependencies]
 loom = "0.7.2"

@@ -59,8 +59,8 @@ pub(crate) fn factory(
         forward: services.forward.clone(),
         aprs: services.aprs.clone(),
         mail_configured: services.bbs().is_some(),
-        chat_configured: services.chat.is_some(),
-        convers_configured: services.convers.is_some(),
+        chat_configured: services.chat(&station.config).is_some(),
+        convers_configured: services.convers(&station.config).is_some(),
         auth: auth.clone(),
     };
     Box::new(move |state| -> AppModeFuture {
@@ -316,14 +316,12 @@ mod tests {
     /// is not reachable.
     #[tokio::test]
     async fn a_station_running_the_conference_reaches_it_from_its_own_node_prompt() {
-        let (ts, _cancel) = spawn_station();
-        let convers = crate::services::convers::spawn(
-            &urf::config::ConversConfig::default(),
-            &ts.my_id,
-            &ts.packet,
-            tokio_util::sync::CancellationToken::new(),
-        );
-        let services = ServiceHandles { convers: Some(convers), ..Default::default() };
+        let mut config = urf::test_util::test_config();
+        config.services.get_or_insert_with(Default::default).convers =
+            Some(urf::config::ConversConfig::default());
+        let (ts, _cancel) = crate::test_helpers::spawn_station_with_config(config);
+        let (bus, _fake) = urf::test_util::fake_bus().await;
+        let services = ServiceHandles { bus: Some(bus), ..Default::default() };
         let make = factory(
             &ts.station_view(),
             &ts.engine_handles(),

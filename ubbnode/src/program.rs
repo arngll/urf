@@ -201,7 +201,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         forward: Some(forward.clone()),
         aprs: connect_aprs(&config),
         bbs_config: urf::mail::BbsConfig::from_station_config(&config),
-        ..crate::services::ServiceHandles::default()
+        bus: Some(socket.bus()),
     };
     let maker = Maker::with_mail(
         engine.clone(),

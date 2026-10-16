@@ -7,7 +7,7 @@ use super::*;
 const SHIPPED: [&str; 3] = [
     include_str!("../bbs/definitions/bbs.kdl"),
     include_str!("../node/definitions/station.kdl"),
-    include_str!("../chat/definitions/chat.kdl"),
+    include_str!("../session/mode/definitions/chat.kdl"),
 ];
 
 fn value_type() -> impl Strategy<Value = ValueType> {
