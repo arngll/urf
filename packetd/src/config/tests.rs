@@ -387,7 +387,7 @@ mqtt {{
 
 #[test]
 fn a_broker_is_reached_over_tcp() {
-    let err = Config::parse(&format!(
+    let err = unaudited(&format!(
         r#"
 node {{
     callsign "VK3XX"
@@ -404,10 +404,9 @@ mqtt {{
     address unix "/run/mqtt.sock"
 }}
 "#
-    ))
-    .unwrap_err();
+    ));
     assert_eq!(
-        err.to_string(),
+        err,
         "invalid value \"unix\" for 'address' in node 'mqtt': a broker is reached over tcp"
     );
 }
@@ -441,6 +440,10 @@ fn address_error(sessions: &str, modem: &str) -> String {
     Config::parse(&with_addresses(sessions, modem)).unwrap_err().to_string()
 }
 
+fn unaudited_address(sessions: &str, modem: &str) -> String {
+    unaudited(&with_addresses(sessions, modem))
+}
+
 #[test]
 fn an_address_names_its_kind() {
     let cfg = addressed("address tcp \"::1\" 60052", MODEM_URL);
@@ -458,7 +461,7 @@ fn an_address_names_its_kind() {
 
     assert_eq!(address_error("", MODEM_URL), "missing required field 'address' in node 'sessions'");
     assert_eq!(
-        address_error("tcp \"127.0.0.1\" 50052", MODEM_URL),
+        unaudited_address("tcp \"127.0.0.1\" 50052", MODEM_URL),
         "missing required field 'address' in node 'sessions'"
     );
     assert_eq!(
@@ -466,11 +469,11 @@ fn an_address_names_its_kind() {
         "missing required field 'address' in node 'modem \"tw\"'"
     );
     assert_eq!(
-        address_error("address tpc \"::1\" 60052", MODEM_URL),
+        unaudited_address("address tpc \"::1\" 60052", MODEM_URL),
         "invalid value \"tpc\" for 'address' in node 'sessions': expected tcp or unix"
     );
     assert_eq!(
-        address_error(SESSIONS_TCP, "address \"unix:/run/timberwolf/modem.sock\""),
+        unaudited_address(SESSIONS_TCP, "address \"unix:/run/timberwolf/modem.sock\""),
         "invalid value \"unix:/run/timberwolf/modem.sock\" for 'address' in node 'modem \"tw\"': expected unix or url"
     );
     assert_eq!(
@@ -1663,6 +1666,10 @@ fn refusal(text: &str) -> String {
     Config::parse(text).unwrap_err().to_string()
 }
 
+fn unaudited(text: &str) -> String {
+    Config::from_kdl(&text.parse().unwrap()).unwrap_err().to_string()
+}
+
 #[test]
 fn a_modem_on_a_unix_socket_is_written_as_a_unix_address() {
     assert_eq!(
@@ -1711,14 +1718,14 @@ fn a_node_with_a_bad_hamaddr_is_refused() {
 #[test]
 fn a_stanza_without_its_block_or_its_name_is_refused() {
     assert_eq!(
-        refusal(
+        unaudited(
             &MINIMAL_CONFIG
                 .replace("sessions {\n    address tcp \"127.0.0.1\" 50052\n}", "sessions")
         ),
         "missing required field 'children block' in node 'sessions'"
     );
     assert_eq!(
-        refusal(&MINIMAL_CONFIG.replace("port \"vhf\" {", "port {")),
+        unaudited(&MINIMAL_CONFIG.replace("port \"vhf\" {", "port {")),
         "missing required field 'name (first argument)' in node 'port'"
     );
 }
@@ -1726,17 +1733,17 @@ fn a_stanza_without_its_block_or_its_name_is_refused() {
 #[test]
 fn an_address_without_its_host_or_port_is_refused() {
     assert_eq!(
-        refusal(&MINIMAL_CONFIG.replace("address tcp \"127.0.0.1\" 50052", "address tcp")),
+        unaudited(&MINIMAL_CONFIG.replace("address tcp \"127.0.0.1\" 50052", "address tcp")),
         "field 'address tcp' in node 'sessions' must be a host"
     );
     assert_eq!(
-        refusal(
+        unaudited(
             &MINIMAL_CONFIG.replace("address tcp \"127.0.0.1\" 50052", "address tcp \"127.0.0.1\"")
         ),
         "field 'address tcp' in node 'sessions' must be a port"
     );
     assert_eq!(
-        refusal(&format!("{MINIMAL_CONFIG}mqtt {{\n    address tcp \"127.0.0.1\"\n}}\n")),
+        unaudited(&format!("{MINIMAL_CONFIG}mqtt {{\n    address tcp \"127.0.0.1\"\n}}\n")),
         "field 'address tcp' in node 'mqtt' must be a port"
     );
 }
@@ -1822,11 +1829,11 @@ fn a_port_names_its_n_n_aliases_and_the_hops_it_honours() {
 
 #[test]
 fn a_bad_n_n_alias_is_refused() {
+    assert_eq!(
+        unaudited(&config_with_ax25("digipeat-trace hops=2")),
+        "field 'digipeat-trace' in node 'port \"vhf\"' must be an alias name"
+    );
     for (line, refused) in [
-        (
-            "digipeat-trace hops=2",
-            "field 'digipeat-trace' in node 'port \"vhf\"' must be an alias name",
-        ),
         (
             "digipeat-trace \"WIDE\"",
             "field 'digipeat-trace' in node 'port \"vhf\"' must be hops=1..=7",
@@ -1864,7 +1871,10 @@ fn a_port_sets_its_xid_retries() {
 
 #[test]
 fn digipeat_aliases_are_positional_callsigns() {
-    let cfg = Config::parse(&config_with_ax25("digipeat-aliases \"RELAY\" note=\"x\"")).unwrap();
+    let cfg = Config::from_kdl(
+        &config_with_ax25("digipeat-aliases \"RELAY\" note=\"x\"").parse().unwrap(),
+    )
+    .unwrap();
     assert_eq!(cfg.ports["vhf"].digipeat_aliases, vec![station::Id::try_from("RELAY").unwrap()]);
     assert_eq!(
         refusal(&config_with_ax25("digipeat-aliases 5")),
@@ -2006,7 +2016,9 @@ fn a_netrom_stanza_with_a_bad_callsign_or_quality_is_refused() {
         "missing required field 'broadcast-interval' in node 'netrom'"
     );
     assert_eq!(
-        with("    broadcast-interval 3600\n", "    broadcast-interval\n"),
+        unaudited(
+            &FULL_CONFIG.replace("    broadcast-interval 3600\n", "    broadcast-interval\n")
+        ),
         "field 'broadcast-interval' in node 'netrom' must be an integer, or a duration with units such as \"10m\""
     );
 }
@@ -2172,4 +2184,32 @@ port "{name}" {{
             format!("invalid value \"{name}\" for 'name (first argument)' in node 'port': {why}")
         );
     }
+}
+
+#[test]
+fn the_schema_refuses_a_file_before_the_parser_reads_it() {
+    let mismatch = |problem: &str| format!("configuration does not match the schema:\n  {problem}");
+    assert_eq!(
+        refusal(&config_with_ax25("digipeat-aliases \"RELAY\" note=\"x\"")),
+        mismatch("line 19: \"digipeat-aliases\" in port takes no properties, got \"note\"")
+    );
+    assert_eq!(
+        refusal(
+            &MINIMAL_CONFIG
+                .replace("sessions {\n    address tcp \"127.0.0.1\" 50052\n}", "sessions")
+        ),
+        mismatch("line 6: \"sessions\" at the top level takes a block")
+    );
+    assert_eq!(
+        refusal(&MINIMAL_CONFIG.replace("port \"vhf\" {", "port {")),
+        mismatch("line 14: \"port\" at the top level takes 1 value, got 0")
+    );
+    assert_eq!(
+        refusal(&format!("{MINIMAL_CONFIG}mqtt {{\n    address unix \"/run/mqtt.sock\"\n}}\n")),
+        mismatch("line 21: unknown address kind \"unix\" in mqtt; a mqtt address is tcp")
+    );
+    assert_eq!(
+        refusal(&config_with_ax25("digipeat-trace hops=2")),
+        mismatch("line 19: \"digipeat-trace\" in port takes 1 value, got 0")
+    );
 }

@@ -214,8 +214,7 @@ impl Station {
     pub fn port_with(mut self, name: &str, channel: &str, extra: &str) -> Self {
         let extra: String = extra.lines().map(|line| format!("    {line}\n")).collect();
         self.ports.push(format!(
-            "port \"{name}\" {{\n    number {}\n    modem \"tw\"\n    channel \"{channel}\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n{extra}}}\n",
-            self.ports.len() + 1
+            "port \"{name}\" {{\n    modem \"tw\"\n    channel \"{channel}\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n{extra}}}\n"
         ));
         self
     }

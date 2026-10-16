@@ -6,7 +6,8 @@ own file, described last.  `sessiond --check` and
 `ubbnode --check` read a file, report every error in it, and otherwise
 print what would run; so does `ttylinkd --check`.  `packetd`, `aprsd`,
 `kissemud` and `timberwolf` take `--check` too: each reads its file,
-prints what would run or names the error its parser stops at, and
+holds it to its own schema, and prints what would run, or names every
+key the schema refuses, or the first value its parser refuses, and
 exits.  None of them binds, dials, or opens a device.
 
 **Presence means enabled.**  A service runs when its section is

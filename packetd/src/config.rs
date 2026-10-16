@@ -22,6 +22,7 @@ use urf::types::station::Callsign;
 
 use crate::port;
 
+mod schema;
 mod summary;
 
 // ---------------------------------------------------------------------------
@@ -34,6 +35,8 @@ pub(crate) enum ConfigError {
     /// The KDL text could not be parsed.
     #[error("KDL parse error: {0}")]
     Kdl(#[from] kdl::KdlError),
+    #[error(transparent)]
+    Schema(#[from] urf::kdl::schema::Mismatches),
     /// A required node is missing from the document.
     #[error("missing required node: {0}")]
     MissingNode(&'static str),
@@ -869,8 +872,7 @@ impl Config {
 
     /// Parse a KDL string into a typed `Config`.
     pub(crate) fn parse(input: &str) -> Result<Self, ConfigError> {
-        let doc: kdl::KdlDocument = input.parse()?;
-        Self::from_kdl(&doc)
+        Self::from_kdl(&schema::audited(input)?)
     }
 }
 

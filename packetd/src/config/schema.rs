@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: ISC
+
+use urf::kdl::schema::{
+    Args, Kind, Positional, Section, Type, key, kind, some_values, values, with,
+};
+
+use super::ConfigError;
+
+const ANY_VALUES: Args = Args { positional: Positional::AtLeast(0), properties: &[] };
+
+const fn named(properties: &'static [&'static str]) -> Args {
+    Args { positional: Positional::Exactly(1), properties }
+}
+
+static NODE: Section = Section {
+    keys: &[
+        key("callsign", Type::Value),
+        key("hamaddr", Type::Value),
+        key("alias", Type::Value),
+        key("telemetry", Type::Value),
+        key("max-links", Type::Value),
+    ],
+};
+
+static SESSIONS_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
+
+static SESSIONS: Section = Section { keys: &[key("address", Type::Addresses(&SESSIONS_ADDRESS))] };
+
+static MODEM_ADDRESS: [Kind; 2] = [kind("unix", 1), kind("url", 1)];
+
+static MODEM: Section = Section { keys: &[key("address", Type::Addresses(&MODEM_ADDRESS))] };
+
+static PORT_NETROM: Section = Section {
+    keys: &[
+        key("enabled", Type::Value),
+        key("quality", Type::Value),
+        key("normalize", Type::Value),
+    ],
+};
+
+static ARNGLL_SECURITY: Section = Section {
+    keys: &[
+        key("mic", Type::Value),
+        key("counter-file", Type::Value),
+        with("key", Type::Values, named(&["peer", "index"])),
+        key("send-index", Type::Value),
+    ],
+};
+
+static ARNGLL: Section = Section {
+    keys: &[
+        key("ack-timeout", Type::Value),
+        key("retries", Type::Value),
+        key("beacon-interval", Type::Value),
+        key("protocol", Type::Value),
+        key("network-name", Type::Value),
+        key("netid", Type::Value),
+        key("security", Type::Block(&ARNGLL_SECURITY)),
+    ],
+};
+
+static PORT: Section = Section {
+    keys: &[
+        key("modem", Type::Value),
+        key("channel", Type::Value),
+        key("callsign", Type::Value),
+        key("hamaddr", Type::Value),
+        key("rate", Type::Value),
+        with("modulation", Type::Value, some_values()),
+        with("framing", Type::Value, some_values()),
+        key("t1", Type::Value),
+        key("t2", Type::Value),
+        key("t3", Type::Value),
+        key("n2", Type::Value),
+        key("xid-retries", Type::Value),
+        key("max-frame-size", Type::Value),
+        key("window-size", Type::Value),
+        with("kill-timeout", Type::Value, ANY_VALUES),
+        key("frame-lifetime", Type::Value),
+        key("compression", Type::Value),
+        key("dama-slave", Type::Value),
+        with("digipeat-aliases", Type::Value, ANY_VALUES),
+        key("digipeat-to", Type::Value),
+        key("digipeat", Type::Value),
+        with("digipeat-trace", Type::Values, named(&["hops"])),
+        with("digipeat-flood", Type::Values, named(&["hops"])),
+        key("digipeat-preempt", Type::Value),
+        with("netrom", Type::ValueOrBlock(&PORT_NETROM), values(0)),
+        with("arngll", Type::ValueOrBlock(&ARNGLL), values(0)),
+    ],
+};
+
+static INP3: Section = Section {
+    keys: &[
+        key("max-hops", Type::Value),
+        key("max-rtt", Type::Value),
+        key("rtt-interval", Type::Value),
+        key("rtt-timeout", Type::Value),
+        key("rtt-retries", Type::Value),
+        key("negative-delay", Type::Value),
+        key("positive-delay", Type::Value),
+        key("rif-interval", Type::Value),
+    ],
+};
+
+static NETROM: Section = Section {
+    keys: &[
+        key("callsign", Type::Value),
+        key("quality", Type::Value),
+        key("broadcast-interval", Type::Value),
+        key("ttl", Type::Value),
+        key("min-quality", Type::Value),
+        key("max-destinations", Type::Value),
+        key("obsolescence-init", Type::Value),
+        key("window-size", Type::Value),
+        key("paclen", Type::Value),
+        key("n2", Type::Value),
+        key("ack-delay", Type::Value),
+        with("route", Type::Values, named(&["port", "quality", "inp3"])),
+        with("inp3", Type::ValueOrBlock(&INP3), values(0)),
+    ],
+};
+
+static ROSE: Section = Section {
+    keys: &[
+        key("address", Type::Value),
+        with("route", Type::Values, named(&["via", "port", "mask"])),
+        key("t1", Type::Value),
+        key("t2", Type::Value),
+        key("t3", Type::Value),
+        key("hold-back", Type::Value),
+        key("idle", Type::Value),
+        key("window", Type::Value),
+        key("max-calls", Type::Value),
+        key("out-of-order", Type::Value),
+        with("coverage", Type::Value, ANY_VALUES),
+        key("user-port", Type::Value),
+    ],
+};
+
+static MQTT_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
+
+static MQTT: Section = Section {
+    keys: &[
+        key("address", Type::Addresses(&MQTT_ADDRESS)),
+        key("user", Type::Value),
+        key("password", Type::Value),
+    ],
+};
+
+static CONFIG: Section = Section {
+    keys: &[
+        key("node", Type::Block(&NODE)),
+        key("sessions", Type::Block(&SESSIONS)),
+        with("modem", Type::Blocks(&MODEM), values(1)),
+        with("port", Type::Blocks(&PORT), values(1)),
+        key("netrom", Type::Block(&NETROM)),
+        key("rose", Type::Block(&ROSE)),
+        key("mqtt", Type::Block(&MQTT)),
+        key("peers", Type::Table(values(1))),
+    ],
+};
+
+pub(super) fn audited(input: &str) -> Result<kdl::KdlDocument, ConfigError> {
+    let doc: kdl::KdlDocument = input.parse()?;
+    urf::kdl::schema::audit(input, &doc, &CONFIG)?;
+    Ok(doc)
+}

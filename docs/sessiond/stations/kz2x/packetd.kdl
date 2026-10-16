@@ -55,7 +55,9 @@ port "vhf0" {
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
-    quality 200
+    netrom {
+        quality 200
+    }
 }
 
 // 144.390.  aprsd beacons and igates here, and the
@@ -66,7 +68,9 @@ port "vhf1" {
     channel "aprs"
     modulation "AFSK1200"
     framing "HDLC"
-    quality 10
+    netrom {
+        quality 10
+    }
     digipeat-trace "WIDE" hops=2
 }
 
@@ -75,7 +79,9 @@ port "udp0" {
     channel "peers"
     modulation "AFSK1200"
     framing "HDLC"
-    quality 200
+    netrom {
+        quality 200
+    }
 }
 
 port "udp1" {
@@ -83,7 +89,9 @@ port "udp1" {
     channel "loopback"
     modulation "AFSK1200"
     framing "HDLC"
-    quality 200
+    netrom {
+        quality 200
+    }
 }
 
 // The AXTCP link to KW1U.
@@ -92,7 +100,9 @@ port "kw1u" {
     channel "kw1u"
     modulation "AFSK1200"
     framing "HDLC"
-    quality 200
+    netrom {
+        quality 200
+    }
 }
 
 netrom {

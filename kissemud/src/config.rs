@@ -20,6 +20,8 @@ use std::path::PathBuf;
 
 use urf::types::station;
 
+mod schema;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
     /// The engine's session interface, as `engine::dial` takes it:
@@ -84,6 +86,8 @@ pub(crate) enum Error {
     Missing(String),
     #[error("{key} = {value:?}: {reason}")]
     Invalid { key: String, value: String, reason: String },
+    #[error(transparent)]
+    Schema(#[from] urf::kdl::schema::Mismatches),
 }
 
 impl From<urf::kdl::Invalid> for Error {
@@ -103,8 +107,7 @@ fn text<'a>(block: &'a kdl::KdlDocument, key: &str) -> Option<&'a str> {
 
 impl Config {
     pub(crate) fn parse(input: &str) -> Result<Self, Error> {
-        let doc: kdl::KdlDocument =
-            input.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
+        let doc = schema::audited(input)?;
         let daemon = doc
             .get("daemon")
             .and_then(|n| n.children())
@@ -245,7 +248,7 @@ mod tests {
             Config::parse("daemon {\n    address tcp \"127.0.0.1\" 60052\n}\n")
                 .unwrap_err()
                 .to_string(),
-            "daemon.address = \"tcp\": expected unix \"/path\" or url \"http://host:port\""
+            "configuration does not match the schema:\n  line 2: unknown address kind \"tcp\" in daemon; a daemon address is unix or url"
         );
         assert_eq!(Config::parse("tnc_emu_port {}\n").unwrap_err().to_string(), "missing daemon");
     }

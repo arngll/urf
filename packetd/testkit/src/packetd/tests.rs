@@ -12,7 +12,7 @@ fn a_station_with_two_ports_is_numbered_in_order() {
         .to_kdl();
     assert_eq!(
         kdl,
-        "node {\n    callsign \"N7LEM\"\n    hamaddr \"N7LEM\"\n}\n\nsessions {\n    address tcp \"127.0.0.1\" 0\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    number 1\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    number 2\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 1000\n    t2 300\n}\nnetrom {\n    quality 200\n}\n"
+        "node {\n    callsign \"N7LEM\"\n    hamaddr \"N7LEM\"\n}\n\nsessions {\n    address tcp \"127.0.0.1\" 0\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 1000\n    t2 300\n}\nnetrom {\n    quality 200\n}\n"
     );
 }
 

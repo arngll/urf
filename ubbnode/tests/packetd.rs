@@ -532,7 +532,6 @@ modem "tw" {{
 }}
 
 port "vhf" {{
-    number 1
     modem "tw"
     channel "2m"
     modulation "AFSK1200"
@@ -540,7 +539,6 @@ port "vhf" {{
 }}
 
 port "uhf" {{
-    number 2
     modem "tw"
     channel "70cm"
     modulation "AFSK1200"

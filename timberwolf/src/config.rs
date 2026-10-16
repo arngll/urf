@@ -239,7 +239,7 @@ pub use twmodem::framing::Framing;
 impl DaemonConfig {
     /// Parse a KDL configuration string.
     pub fn parse(input: &str) -> Result<Self> {
-        let doc: KdlDocument = input.parse().context("invalid KDL syntax")?;
+        let doc = schema::audited(input)?;
 
         let server = parse_server(&doc)?;
         let channels = parse_channels(&doc)?;
@@ -638,6 +638,7 @@ fn parse_framing(s: &str) -> Result<Framing> {
     }
 }
 
+mod schema;
 mod summary;
 
 #[cfg(test)]

@@ -43,8 +43,8 @@ pub enum ConfigError {
     Missing(String),
     #[error("invalid value for {key}: '{value}' ({reason})")]
     InvalidValue { key: String, value: String, reason: String },
-    #[error("configuration does not match the schema:\n  {}", .0.join("\n  "))]
-    Schema(Vec<String>),
+    #[error(transparent)]
+    Schema(#[from] crate::kdl::schema::Mismatches),
     #[error("configuration has sections another binary reads:\n  {}", .0.join("\n  "))]
     Misplaced(Vec<String>),
 }

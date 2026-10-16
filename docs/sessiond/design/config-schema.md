@@ -272,6 +272,39 @@ config it belongs in, in place of the hand-kept lists the two mains
 used to carry.  The declaration is the schema's, so a new key says
 where it goes once.
 
+## The other daemons' schemas (2026-10-16, ukza-831.128)
+
+packetd, aprsd, kissemud and timberwolf held their files to nothing but
+their parsers, which stop at the first error, so `--check` named one
+error a run and a key no parser read was ignored.  Each now declares
+its sections in its own `config/schema.rs` and runs the same audit
+before its parser, so `--check` names every key the schema refuses at
+once, as sessiond, ubbnode and ttylinkd do; the first value the parser
+refuses is still the only one named.
+
+The audit and the types a schema is written in moved from
+`urf::config::schema`, which only the `full` build has, to
+`urf::kdl::schema` in the `kdl` feature, which the four daemons build
+with; `urf::config::schema` keeps the station's and ttylinkd's sections
+and the misplaced-key check.  Two additions came with the move:
+
+* `Type::Table` is a block of keys the operator names, each held to
+  the values it takes: packetd's `peers { "NJ7P" "v22" }`.
+* `audit_noting` names a key written where it does not belong with
+  where it does, as the station's services always were; aprsd's
+  `digipeat` block is refused that way, pointing at packetd's
+  `digipeat-trace` and `digipeat-flood`, in place of its parser's own
+  refusal.
+
+The audit found dead config in what the repository ships: KZ2X's
+`packetd.kdl` gave each port a `quality`, which packetd never read
+(a port's NET/ROM quality is `netrom { quality }` in its block, where
+the file now says it), and testkit's ports, ubbnode's two-port test
+station and packetd's README numbered each port with a `number` that
+packetd ignores, a port being numbered by where it stands.  A port's
+`digipeat-aliases` takes no properties; one given any is refused
+rather than read past.
+
 ## Open questions from review (2026-09-03)
 
 Raised against the schema once it made the whole config surface

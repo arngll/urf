@@ -105,6 +105,7 @@ impl Default for SmartBeaconConfig {
     }
 }
 
+mod schema;
 mod summary;
 
 #[cfg(test)]
@@ -147,6 +148,10 @@ mod tests {
         assert!(validate_passcode("W1AW", pc));
     }
 
+    fn refused(mismatch: &str) -> ConfigError {
+        ConfigError::Schema(urf::kdl::schema::Mismatches(vec![mismatch.to_owned()]))
+    }
+
     fn aprs(block: &str) -> Result<AprsConfig, ConfigError> {
         Daemon::parse(&format!(
             "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
@@ -158,12 +163,11 @@ mod tests {
 
     #[test]
     fn a_digipeat_block_is_refused_as_packetds() {
-        let refused = aprs(r#"digipeat { trace "WIDE" hops=7 }"#);
-        assert_eq!(refused, Err(ConfigError::Digipeat));
         assert_eq!(
-            refused.unwrap_err().to_string(),
-            "aprs.digipeat: digipeating is packetd's; name the aliases on its port with \
-             digipeat-trace and digipeat-flood"
+            aprs(r#"digipeat { trace "WIDE" hops=7 }"#).unwrap_err().to_string(),
+            "configuration does not match the schema:\n  line 5: unknown key \"digipeat\" in aprs \
+             (digipeating is packetd's; name the aliases on its port with digipeat-trace and \
+             digipeat-flood)"
         );
     }
 
@@ -312,14 +316,13 @@ mod tests {
             aprs(r#"weather { interval "10m" }"#),
             Err(ConfigError::Missing("aprs.weather.address".into()))
         );
-        assert_eq!(aprs("weather"), Err(ConfigError::Missing("aprs.weather.address".into())));
+        assert_eq!(aprs("weather"), Err(refused("line 5: \"weather\" in aprs takes a block")));
         assert_eq!(
             aprs(r#"weather { address tcp "127.0.0.1" 50071 }"#),
-            Err(ConfigError::Invalid {
-                key: "aprs.weather.address".into(),
-                value: "tcp".into(),
-                reason: "expected unix \"/path\" or url \"http://host:port\"".into(),
-            })
+            Err(refused(
+                "line 5: unknown address kind \"tcp\" in aprs > weather; a weather address is unix \
+                 or url"
+            ))
         );
         assert_eq!(
             aprs(r#"weather { address url "http://127.0.0.1:50071"; interval 0 }"#),
@@ -374,7 +377,7 @@ mod tests {
 
     #[test]
     fn a_bad_gps_block_is_refused() {
-        assert_eq!(aprs("gps"), Err(ConfigError::Missing("aprs.gps.address".into())));
+        assert_eq!(aprs("gps"), Err(refused("line 5: \"gps\" in aprs takes a block")));
         assert_eq!(
             aprs(r#"gps { address tcp "127.0.0.1" 2947; fast_rate 0 }"#),
             Err(ConfigError::Invalid {
@@ -576,11 +579,8 @@ pub enum ConfigError {
     Missing(String),
     #[error("{key} = {value:?}: {reason}")]
     Invalid { key: String, value: String, reason: String },
-    #[error(
-        "aprs.digipeat: digipeating is packetd's; name the aliases on its port with \
-         digipeat-trace and digipeat-flood"
-    )]
-    Digipeat,
+    #[error(transparent)]
+    Schema(#[from] urf::kdl::schema::Mismatches),
 }
 
 impl From<urf::kdl::Invalid> for ConfigError {
@@ -863,9 +863,6 @@ impl AprsConfig {
                 })
             }
         };
-        if node(block, "digipeat").is_some() {
-            return Err(ConfigError::Digipeat);
-        }
         let max_stations = match integer(block, "max_stations")? {
             None => 5000,
             Some(n) => {
@@ -891,8 +888,7 @@ impl AprsConfig {
 
 impl Daemon {
     pub fn parse(input: &str) -> Result<Self, ConfigError> {
-        let doc: kdl::KdlDocument =
-            input.parse().map_err(|e: kdl::KdlError| ConfigError::Kdl(e.to_string()))?;
+        let doc = schema::audited(input)?;
         let daemon = node(&doc, "daemon")
             .and_then(|n| n.children())
             .ok_or_else(|| ConfigError::Missing("daemon".into()))?;

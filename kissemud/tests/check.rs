@@ -13,6 +13,14 @@ fn check(text: &str) -> (Output, std::path::PathBuf, tempfile::TempDir) {
     (output, config, dir)
 }
 
+fn failure(output: &Output) -> (Option<i32>, String, String) {
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
 #[test]
 fn check_says_what_the_daemon_would_run_and_exits() {
     let (output, _, _dir) = check(
@@ -45,19 +53,14 @@ fn check_names_what_it_refuses_and_fails() {
          tnc_emu_port {\n    id \"N7LEM-7\"\n    port \"vhf\"\n}\n",
     );
     assert_eq!(
-        (
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout).as_ref(),
-            String::from_utf8_lossy(&output.stderr).as_ref()
-        ),
+        failure(&output),
         (
             Some(1),
-            "",
+            String::new(),
             format!(
                 "Error: parsing {}\n\nCaused by:\n    missing tnc_emu_port pty_path\n",
                 config.display()
             )
-            .as_str()
         )
     );
 }
@@ -72,14 +75,10 @@ fn check_names_every_key_its_schema_refuses() {
          mode \"wa8ded\" \"tnc2\"\n}\n",
     );
     assert_eq!(
-        (
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout).as_ref(),
-            String::from_utf8_lossy(&output.stderr).as_ref()
-        ),
+        failure(&output),
         (
             Some(1),
-            "",
+            String::new(),
             format!(
                 "Error: parsing {}\n\nCaused by:\n    \
                  configuration does not match the schema:\n      \
@@ -87,7 +86,6 @@ fn check_names_every_key_its_schema_refuses() {
                  line 14: \"mode\" in tnc_emu_port takes 1 value, got 2\n",
                 config.display()
             )
-            .as_str()
         )
     );
 }

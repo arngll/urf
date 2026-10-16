@@ -33,7 +33,7 @@ packet-api = [
     "dep:jiff",
     "dep:log",
 ]
-kdl = ["dep:kdl", "dep:jiff"]
+kdl = ["dep:kdl", "dep:jiff", "dep:strsim"]
 retry = ["dep:backon"]
 full = [
     "telemetry",
