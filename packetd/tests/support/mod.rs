@@ -120,7 +120,7 @@ pub struct Taken {
     pub established: v1::Established,
     pub circuit: tonic::Streaming<v1::CircuitEvent>,
     pub to_engine: tokio::sync::mpsc::Sender<v1::AttachUp>,
-    _client: Client,
+    client: Client,
 }
 
 pub fn data_of(event: &v1::CircuitEvent) -> Option<&[u8]> {
@@ -266,7 +266,7 @@ impl Listening {
             .established
             .expect("Established");
         let (to_engine, circuit) = attached(&mut self.client, circuit).await;
-        Taken { established, circuit, to_engine, _client: self.client }
+        Taken { established, circuit, to_engine, client: self.client }
     }
 
     pub async fn answer_all(mut self) {
@@ -285,6 +285,25 @@ impl Listening {
 }
 
 impl Taken {
+    pub async fn connect(
+        &mut self,
+        protocol: v1::connect_request::Protocol,
+    ) -> (tokio::sync::mpsc::Sender<v1::AttachUp>, tonic::Streaming<v1::CircuitEvent>) {
+        let circuit = self
+            .client
+            .packet
+            .connect(v1::ConnectRequest {
+                r#type: v1::SocketType::Stream.into(),
+                protocol: Some(protocol),
+            })
+            .await
+            .unwrap()
+            .into_inner()
+            .circuit
+            .unwrap();
+        attached(&mut self.client, circuit).await
+    }
+
     /// A line of text down the circuit.
     pub async fn say(&mut self, text: &str) {
         self.to_engine

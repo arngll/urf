@@ -491,7 +491,11 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     // the operator's socket with it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
-    let held = runtime.spawn(greet_and_wait(listener, "packetd answering LinBPQ"));
+    let inbound = runtime.spawn(async {
+        let mut taken = listener.accept().await;
+        taken.say("packetd answering LinBPQ").await;
+        taken
+    });
 
     // LinBPQ calls in.  Its operator stays on the session.
     let mut node = Node::login(pair.telnet);
@@ -505,30 +509,62 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     });
 
     // With that one up, packetd calls out on the same port.
-    let (_, stdout, stderr) = bins().place_call(&[
-        "G8BPQ-1",
-        "--from",
-        "N7LEM",
-        "--protocol",
-        "ax25",
-        "--port",
-        "udp",
-        "--sessions",
-        &pair.sessions,
-        "--send",
-        "PORTS",
-        "--seconds",
-        "30",
-    ]);
+    let mut taken = runtime.block_on(inbound).unwrap();
+    let (established, answer) = runtime.block_on(async {
+        let (to_bpq, mut from_bpq) = taken
+            .connect(packet_api::v1::connect_request::Protocol::Ax25(
+                packet_api::v1::ax25::Connect {
+                    destination: Some(station("G8BPQ-1")),
+                    source: Some(station("N7LEM")),
+                    via: vec![],
+                    port: Some("udp".into()),
+                    options: None,
+                },
+            ))
+            .await;
+        let established = from_bpq.message().await.unwrap().and_then(|first| first.event);
+        to_bpq
+            .send(packet_api::v1::AttachUp {
+                message: Some(packet_api::v1::attach_up::Message::Data(b"PORTS\r".to_vec())),
+            })
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while !answer.contains("AXIP") {
+            match tokio::time::timeout_at(deadline, from_bpq.message()).await {
+                Ok(Ok(Some(event))) => {
+                    if let Some(data) = support::data_of(&event) {
+                        answer.push_str(&String::from_utf8_lossy(data));
+                    }
+                }
+                _ => break,
+            }
+        }
+        to_bpq
+            .send(packet_api::v1::AttachUp {
+                message: Some(packet_api::v1::attach_up::Message::Disconnect(
+                    packet_api::v1::Disconnect {},
+                )),
+            })
+            .await
+            .unwrap();
+        while let Ok(Some(event)) = from_bpq.message().await {
+            if support::is_closed(&event) {
+                break;
+            }
+        }
+        (established, answer)
+    });
     assert!(
-        stderr.contains("connected to G8BPQ-1"),
-        "the outbound link did not come up beside the inbound one:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
+        matches!(established, Some(packet_api::v1::circuit_event::Event::Established(_))),
+        "the outbound link did not come up beside the inbound one: {established:?}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))
     );
     assert!(
-        stdout.contains("AXIP"),
-        "the outbound link's answer did not come back:\nstdout: {stdout}\nlinbpq:\n{}\npacketd:\n{}",
+        answer.contains("AXIP"),
+        "the outbound link's answer did not come back:\nheard: {answer}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))
     );
@@ -538,10 +574,16 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     // operator goes.
     drop(node);
     let closed = runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(30), held)
-            .await
-            .expect("the inbound session should end with the operator")
-            .unwrap()
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(Ok(event)) = tokio_stream::StreamExt::next(&mut taken.circuit).await {
+                if support::is_closed(&event) {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .expect("the inbound session should end with the operator")
     });
     assert!(
         closed,

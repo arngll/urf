@@ -233,6 +233,22 @@ impl Dialed {
         }
         Ok(std::mem::take(&mut self.heard))
     }
+
+    async fn hang_up(mut self) {
+        self.to_engine
+            .send(packet_api::v1::AttachUp {
+                message: Some(packet_api::v1::attach_up::Message::Disconnect(
+                    packet_api::v1::Disconnect {},
+                )),
+            })
+            .await
+            .unwrap();
+        while let Ok(Some(event)) = self.circuit.message().await {
+            if support::is_closed(&event) {
+                break;
+            }
+        }
+    }
 }
 
 /// Answer the first link `listening` takes with `greeting`, read until
@@ -357,7 +373,9 @@ fn a_call_from_packetd_has_its_xid_refused_with_dm_and_comes_up_at_v2_2_with_sab
         let mut caller = Dialed::to(&pair.sessions[0], JNOS2, "N7LEM").await;
         // Its mailbox waits for the caller to speak first.
         caller.say("").await;
-        caller.hear(">\r", Duration::from_secs(20)).await
+        let heard = caller.hear(">\r", Duration::from_secs(20)).await;
+        caller.hang_up().await;
+        heard
     });
     assert_eq!(heard.as_deref(), Ok(mailbox_banner("n7lem").as_str()), "{}", pair.logs());
 
