@@ -6,7 +6,10 @@ use super::file::{File, Refused};
 use super::plan;
 
 fn ax25(call: &str) -> Option<v1::ax25::Address> {
-    Some(v1::ax25::Address { callsign: call.split('-').next().unwrap().to_owned(), ssid: ssid(call) })
+    Some(v1::ax25::Address {
+        callsign: call.split('-').next().unwrap().to_owned(),
+        ssid: ssid(call),
+    })
 }
 
 fn ssid(call: &str) -> u32 {
@@ -87,7 +90,9 @@ fn a_file_is_the_static_routes_route_add_sends() {
 
 #[test]
 fn a_digipeater_names_only_its_port() {
-    let file = File::parse("port \"2m\" {\n    callsign \"N7LEM-1\"\n    digipeat \"WIDE1-1\"\n}\n").unwrap();
+    let file =
+        File::parse("port \"2m\" {\n    callsign \"N7LEM-1\"\n    digipeat \"WIDE1-1\"\n}\n")
+            .unwrap();
     assert_eq!(
         file.identity(),
         v1::ConfigureRequest {
@@ -121,7 +126,10 @@ fn what_is_not_an_identity_is_refused_naming_it() {
         Some(Refused::Unknown("node".into()))
     );
     assert_eq!(
-        File::parse("netrom {\n    callsign \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=300\n}\n").err(),
+        File::parse(
+            "netrom {\n    callsign \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=300\n}\n"
+        )
+        .err(),
         Some(Refused::Invalid {
             block: "netrom route".into(),
             field: "quality",
@@ -131,7 +139,13 @@ fn what_is_not_an_identity_is_refused_naming_it() {
 }
 
 fn neighbour(call: &str, port: &str, locked: bool) -> v1::netrom::Neighbour {
-    v1::netrom::Neighbour { node: ax25(call), port: port.to_owned(), quality: 192, locked, inp3: false }
+    v1::netrom::Neighbour {
+        node: ax25(call),
+        port: port.to_owned(),
+        quality: 192,
+        locked,
+        inp3: false,
+    }
 }
 
 #[test]

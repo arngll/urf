@@ -138,10 +138,7 @@ fn ax25(call: &str) -> packet_api::v1::ax25::Address {
 
 fn node(call: &str) -> packet_api::v1::ConfigureRequest {
     packet_api::v1::ConfigureRequest {
-        netrom: Some(packet_api::v1::netrom::Node {
-            callsign: Some(ax25(call)),
-            alias: None,
-        }),
+        netrom: Some(packet_api::v1::netrom::Node { callsign: Some(ax25(call)), alias: None }),
         ..Default::default()
     }
 }
