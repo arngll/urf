@@ -1176,3 +1176,124 @@ async fn a_held_call_nobody_answers_in_its_hold_is_answered_dm() {
     let _ = fire.send(());
     wait_for(&engine.wire, unnumbered(UnnumberedKind::Dm));
 }
+
+async fn bound_datagrams(
+    client: &mut Client,
+    address_bound: &str,
+) -> (tokio::sync::mpsc::Sender<v1::DatagramUp>, tonic::Streaming<v1::DatagramEvent>) {
+    let bind = client
+        .packet
+        .bind(v1::BindRequest {
+            port: "vhf".to_owned(),
+            protocol: Some(v1::bind_request::Protocol::Ax25(address(address_bound))),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .bind;
+    let (up, ups) = tokio::sync::mpsc::channel(4);
+    up.send(v1::DatagramUp {
+        message: Some(v1::datagram_up::Message::Open(v1::DatagramOpen { bind, filter: None })),
+    })
+    .await
+    .unwrap();
+    let mut events = client
+        .packet
+        .datagram(tokio_stream::wrappers::ReceiverStream::new(ups))
+        .await
+        .unwrap()
+        .into_inner();
+    events.next().await.unwrap().unwrap();
+    (up, events)
+}
+
+fn raw(source: &str, via: &[(&str, bool)], command: bool, control: v1::ax25::control::Kind) -> v1::DatagramUp {
+    v1::DatagramUp {
+        message: Some(v1::datagram_up::Message::Send(v1::DatagramSend {
+            sequence: 3,
+            message: Some(v1::datagram_send::Message::Raw(v1::ax25::Frame {
+                destination: Some(address("W1AW")),
+                source: Some(address(source)),
+                via: via
+                    .iter()
+                    .map(|&(hop, repeated)| v1::ax25::Digipeater { address: Some(address(hop)), repeated })
+                    .collect(),
+                command,
+                control: Some(v1::ax25::Control { kind: Some(control) }),
+                modulus: v1::ax25::Modulus::Modulus8.into(),
+                pid: Some(0xF0),
+                info: b"raw".to_vec(),
+            })),
+        })),
+    }
+}
+
+fn ui_control() -> v1::ax25::control::Kind {
+    v1::ax25::control::Kind::U(v1::ax25::Unnumbered { kind: v1::ax25::unnumbered::Kind::Ui.into(), poll_final: false })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raw_frame_goes_as_given_from_the_bound_address_or_through_it() {
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let (up, mut events) = bound_datagrams(&mut client, "N7LEM-10").await;
+
+    up.send(raw("N7LEM-10", &[], true, ui_control())).await.unwrap();
+    assert_eq!(
+        wait_for(&engine.wire, unnumbered(UnnumberedKind::Ui)),
+        protocol::ax25::Frame::ui(id("W1AW"), id("N7LEM-10"), &[], Pid::NoLayer3, b"raw")
+    );
+    events.next().await.unwrap().unwrap();
+
+    up.send(raw("VK2DOT", &[("N7LEM-10", true)], true, ui_control())).await.unwrap();
+    let mut repeated = protocol::ax25::Frame::ui(id("W1AW"), id("VK2DOT"), &[], Pid::NoLayer3, b"raw");
+    repeated.along(&[(id("N7LEM-10"), true)]);
+    assert_eq!(wait_for(&engine.wire, unnumbered(UnnumberedKind::Ui)), repeated);
+    events.next().await.unwrap().unwrap();
+
+    let rr = v1::ax25::control::Kind::S(v1::ax25::Supervisory {
+        kind: v1::ax25::supervisory::Kind::Rr.into(),
+        nr: 3,
+        poll_final: true,
+    });
+    up.send(raw("N7LEM-10", &[], false, rr)).await.unwrap();
+    assert_eq!(
+        wait_for(&engine.wire, |f| matches!(f.control(), ControlField::S { .. })),
+        protocol::ax25::Frame::response_s(
+            id("W1AW"),
+            id("N7LEM-10"),
+            SupervisoryKind::Rr,
+            Seq::new(3, Modulus::Mod8).unwrap(),
+            Final::Final
+        )
+    );
+    events.next().await.unwrap().unwrap();
+
+    up.send(raw("VK2DOT", &[("N7LEM-10", false)], true, ui_control())).await.unwrap();
+    let status = events.next().await.unwrap().unwrap_err();
+    assert_eq!(reason(&status), (tonic::Code::InvalidArgument, "SOURCE_NOT_BOUND".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_alias_advertised_for_one_callsign_is_in_use_for_another() {
+    let mut a = netrom_engine("N7LEM").await;
+    let mut b = netrom_engine("VK2DOT").await;
+    wire_together(&mut a, &mut b);
+    let mut client = registered(&a.address).await;
+    let listen = |call: &str| v1::ListenRequest {
+        r#type: v1::SocketType::Seqpacket.into(),
+        protocol: Some(v1::listen_request::Protocol::Netrom(v1::netrom::Listen {
+            address: Some(address(call)),
+            advertise: vec![v1::netrom::Advertisement {
+                alias: Some(v1::netrom::Alias { alias: "LEMBBS".to_owned() }),
+                quality: 200,
+            }],
+            options: None,
+        })),
+        backlog: None,
+        hold: None,
+    };
+    client.packet.listen(listen("N7LEM-1")).await.unwrap();
+    let status = client.packet.listen(listen("N7LEM-2")).await.unwrap_err();
+    assert_eq!(reason(&status), (tonic::Code::AlreadyExists, "ALIAS_IN_USE".to_owned()));
+}
