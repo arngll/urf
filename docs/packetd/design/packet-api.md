@@ -2570,8 +2570,14 @@ impl Handle {
     pub async fn bind(&self, to: bind::Request) -> Result<Bind, Error>;
     pub async fn monitor(&self, filter: monitor::Filter) -> Result<Monitor, Error>;
     pub async fn ports(&self) -> Result<Vec<Port>, Error>;
-    pub async fn routes(&self) -> Result<netrom::Routes, Error>;
     pub async fn objects(&self) -> Result<Objects, Error>;
+    // The station's identity and routes (6.11, 6.13), as v1 messages.
+    pub async fn configure(&self, identity: v1::ConfigureRequest)
+        -> Result<v1::ConfigureReply, Error>;
+    pub async fn configuration(&self) -> Result<v1::ConfigureReply, Error>;
+    pub async fn route_add(&self, route: v1::RouteAddRequest) -> Result<(), Error>;
+    pub async fn route_remove(&self, route: v1::RouteRemoveRequest) -> Result<(), Error>;
+    pub async fn route_stat(&self) -> Result<v1::RouteStatReply, Error>;
 }
 
 pub struct Circuit { /* task owning the descriptor and its attachment */ }
