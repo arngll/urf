@@ -16,17 +16,45 @@ fn raw(terminal: &std::fs::File) {
     tcsetattr(terminal.as_fd(), SetArg::TCSANOW, &settings).unwrap();
 }
 
+fn read_by(
+    mut terminal: &std::fs::File,
+    buf: &mut [u8],
+    deadline: Instant,
+) -> std::io::Result<usize> {
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    let left = deadline.saturating_duration_since(Instant::now());
+    let timeout = PollTimeout::try_from(left).unwrap_or(PollTimeout::MAX);
+    match poll(&mut [PollFd::new(terminal.as_fd(), PollFlags::POLLIN)], timeout)? {
+        0 => Err(std::io::ErrorKind::TimedOut.into()),
+        _ => terminal.read(buf),
+    }
+}
+
+fn read_exact_by(
+    terminal: &std::fs::File,
+    buf: &mut [u8],
+    deadline: Instant,
+) -> std::io::Result<()> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match read_by(terminal, &mut buf[filled..], deadline)? {
+            0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+            n => filled += n,
+        }
+    }
+    Ok(())
+}
+
 fn expect(terminal: &mut std::fs::File, seen: &mut String, needle: &str, within: Duration) {
     let deadline = Instant::now() + within;
     let mut buf = [0u8; 1024];
     while !seen.contains(needle) {
-        assert!(
-            Instant::now() < deadline,
-            "no {needle:?} on the PTY within {within:?}; seen:\n{seen}"
-        );
-        match terminal.read(&mut buf) {
+        match read_by(terminal, &mut buf, deadline) {
             Ok(0) => panic!("the PTY closed before {needle:?}; seen:\n{seen}"),
             Ok(n) => seen.push_str(&String::from_utf8_lossy(&buf[..n])),
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                panic!("no {needle:?} on the PTY within {within:?}; seen:\n{seen}")
+            }
             Err(e) => panic!("reading the PTY: {e}; seen:\n{seen}"),
         }
     }
@@ -184,27 +212,28 @@ fn what_one_tnc_sends_unproto_another_monitors() {
     expect(&mut monitoring, &mut heard, "N7LEM>CQ,WIDE1-1:hello all\r\n", Duration::from_secs(30));
 }
 
-fn host_reply(terminal: &mut std::fs::File) -> Vec<u8> {
+fn host_reply(terminal: &std::fs::File) -> Vec<u8> {
+    let deadline = Instant::now() + Duration::from_secs(10);
     let mut byte = [0u8; 1];
     let mut reply = Vec::new();
     for _ in 0..2 {
-        terminal.read_exact(&mut byte).unwrap();
+        read_exact_by(terminal, &mut byte, deadline).unwrap();
         reply.push(byte[0]);
     }
     match reply[1] {
         0 => {}
         1..=5 => loop {
-            terminal.read_exact(&mut byte).unwrap();
+            read_exact_by(terminal, &mut byte, deadline).unwrap();
             reply.push(byte[0]);
             if byte[0] == 0 {
                 break;
             }
         },
         _ => {
-            terminal.read_exact(&mut byte).unwrap();
+            read_exact_by(terminal, &mut byte, deadline).unwrap();
             reply.push(byte[0]);
             let mut data = vec![0u8; usize::from(byte[0]) + 1];
-            terminal.read_exact(&mut data).unwrap();
+            read_exact_by(terminal, &mut data, deadline).unwrap();
             reply.extend_from_slice(&data);
         }
     }

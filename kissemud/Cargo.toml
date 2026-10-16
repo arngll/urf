@@ -20,5 +20,6 @@ urf = { path = "../urf", default-features = false, features = ["telemetry", "shu
 packet-api = { workspace = true }
 
 [dev-dependencies]
+nix = { version = "0.31", features = ["poll", "term"] }
 tempfile.workspace = true
 testkit = { path = "../packetd/testkit" }
