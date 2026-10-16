@@ -94,9 +94,8 @@ packetd/
 └── build.rs               # tonic-build for proto compilation
 ```
 
-The session interface's proto is not here: it is the `usession` crate,
-shared with sessiond, and sessiond's `docs/design/session-interface.md`
-governs it.
+The `packet.v1` proto is not here: it is `proto/packet`, shared with
+its clients, and [packet-api.md](packet-api.md) governs it.
 
 **What a model is for.**  The models in `docs/formal` are checked
 against the specification, not against the code.  Where a model and
@@ -121,7 +120,7 @@ routing.  The `hamaddr` module is a shared foundation used by ARNGLL
 frames, and later by IPv6-over-ARNGLL address derivation.  Tested
 with unit tests and property tests against known byte sequences.
 
-**`packetd`** — binary crate.  Depends on `protocol`, `usession`,
+**`packetd`** — binary crate.  Depends on `protocol`, `packet-api`,
 `tonic`, `tokio`, `crossbeam`, `kdl`.  Contains the async modem
 adapter and the session server, the OS threads for ports and links,
 config parsing, and the orchestration logic.
@@ -2475,10 +2474,9 @@ config load time (parse, don't validate).
 
 Every port has a `number`, from 1 to 65535 and unique among the
 ports.  It is the operator's, so adding a port renumbers nothing; it
-is the `port::Id` the switch routes by, what `Ports` reports to the
-session daemon, and what that daemon's operator types.  A port number
-off the wire, in `Listen` or an `Ax25Endpoint`, is parsed into
-`port::Id` at the session boundary, and one outside that range is
+is the `port::Id` the switch routes by.  `packet.v1` names a port by
+its name alone (T8), and the server turns a name into the `port::Id`
+at the boundary; one no port has is
 refused as an invalid argument that names it.
 
 Ports are protocol-agnostic — they have both AX.25 and ARNGLL
@@ -2628,9 +2626,8 @@ transmitted the same way.  A modem that does not say how it heard a
 frame (`MODULATION_UNKNOWN`, as axinetd and ether report) leaves the
 port's own choice in force.
 
-`Ports` still reports a port's number, name and callsign; the modem
-behind it is the config's business (ukza-65v.5 would add it to the
-wire report).
+`Ports` reports a port's name and what it offers; the modem behind it
+is the config's business.
 
 #### `modem`
 
@@ -2656,7 +2653,7 @@ its client dials lazily, the daemon serves NOT_SERVING, and its
 ports carry frames once its stream opens (ukza-831.125).
 
 No async types leak into port threads or protocol logic.  The
-adapter and the session server (`sessions`) are the two async
+adapter and the `packet.v1` server (`v1`) are the two async
 subsystems, both on that runtime, and both reach the threads over
 crossbeam channels.
 
@@ -2670,7 +2667,7 @@ stream breaks until the next `ReceiveFrames` opens, and the gauge
 follow from it (ukza-rvm, ukza-y09, ukza-y8o):
 
 * **Health.**  `grpc.health.v1` is served on the session interface
-  beside `usession.Sessions`; the overall service and the named one
+  beside `packet.v1.Packet`; the overall service and the named one
   say SERVING only while every modem's stream is up.  A probe
   (`grpc_health_probe`, or a systemd/monit check built on it) reads
   the daemon's state without differencing counters.
@@ -3689,7 +3686,7 @@ change from an earlier draft of this document, which had the session
 issue a read that the link thread held on a oneshot until data
 arrived.  Pushing is what `src/session.rs` does, and the reason is
 that a session lives in another process across a streaming interface
-(see sessiond's `docs/design/session-interface.md`): a request per frame
+([packet-api.md](packet-api.md)): a request per frame
 would cost a round trip per frame, and the link thread would still
 have to hold the pending read, so the oneshot bought nothing that the
 channel's capacity does not already provide.
@@ -4142,54 +4139,50 @@ busy.
 ### Session Boundary
 
 Sessions live in another process: ubbnode, with its node shell, BBS
-and services.  The engine serves the session
-interface sessiond's `docs/design/session-interface.md` specifies, over
-gRPC (`sessions`, tonic, on the process runtime): `Listen`,
-`CloseListener`, `Accept` and `Connect` for circuits; `SendMsg` and
-`RecvMsg` for datagrams; `Ports`,
-`Status`, `Monitor` and `Routes`.  A circuit is one bidirectional
-gRPC stream, and its window is the backpressure boundary — when the
-application is slow the stream's window fills, the link thread sees
-pressure, and the protocol machinery (RNR) propagates it to the peer
-(see Backpressure Summary).  A client's Disconnect is its goodbye:
-the pump hands it to the link, which comes down once the peer has
-taken what the session wrote, not before: a session that says a
-greeting and hangs up is entitled to have the greeting delivered,
-since the engine answered for it when it took it.  The end of the
-request stream hangs up as a Disconnect does, and so does a reset,
-which hyper reads as the end of the body.  A request stream that
-breaks, with the connection under it, is a client gone without a
-word: the pump lets go of the link, and the link comes down at
-once.  A link that starts over under a
-circuit (the peer's SABM(E) while it was up) is a `Reset` on the
-stream, with a reason as Close has one: the circuit stays up, what
-was in flight either way is gone, and whether that is survivable is
-the client's to decide.  Where the proto has a reason, a circuit
-that cannot be opened is a `Failed` on the stream, not a gRPC
-status: `NotSupported` for a protocol the engine does not speak,
-`NoSuchListener` for an Accept on a listener that is gone,
-`Refused` when the peer answers our SABM with DM, `Timeout` when it
-answers nothing, `NoSuchPort` for a port that is not there or, with no port named, a source no port answers to,
-`AlreadyLinked` when this engine already has a link to the station
-with a session on it, or with NET/ROM or ROSE on it (the detail says
-it is an internode link: LinBPQ drops text on such a link, and
-nothing on the link would tell the far end a session had joined it,
-so the session would wait on a far end that never greets it), and
-`EngineFull` when it has no room for
-another link.  `Busy` is the far end's, and nothing here says it
-yet: a peer's DM is `Refused`.
-A daemon shutting down takes every link down and closes each
-circuit with `EngineShutdown`, so a client is told rather than left
-with a stream that ended.
+and services.  The engine serves `packet.v1`, which
+[packet-api.md](packet-api.md) specifies, over gRPC (`v1`, tonic, on
+the process runtime).  A client registers, and everything it makes
+is an object of the server's, named by a descriptor
+(`objects::Table`, owned by the `objects::Handle` task): an
+HMAC-SHA256 tag over the instance, the object's kind and number and
+its owner, so a descriptor from another instance or another client
+names nothing.  A client whose connection goes keeps its objects for
+a grace period, 30 s, and may resume them by registering again with
+its descriptor; past that it is reaped, and so is everything it
+owned.
+
+A circuit is a task of its own (`v1::circuit`), not a stream: the
+link's `session::Session` belongs to it, and a client reads and
+writes it through an attachment, one at a time, a new one replacing
+the old.  The attachment's window is the backpressure boundary — when
+the application is slow the stream's window fills, the circuit stops
+taking from the link, the link thread sees pressure, and the protocol
+machinery (RNR) propagates it to the peer (see Backpressure Summary).
+A client's `Disconnect` is its goodbye: the circuit hands it to the
+link, which comes down once the peer has taken what the session
+wrote; `Abort` takes it down at once.  A circuit outlives a detach:
+what arrives while no attachment reads is kept within the window, and
+what does not fit is counted as `Loss` on the next attachment.  A
+link that starts over under a circuit is a `Reset` on the attachment.
+A circuit that ends is kept, closed with its cause, for 5 minutes, so
+a client that was away reads why.
+
+An AX.25 call to a listener is held: the switch keeps the SABM
+unanswered (`switch::Held`), the listener's `Calls` stream offers it,
+and `Accept` answers it with UA, `Refuse`, the hold running out or
+the hold dropped with DM.  A SABM again while it is held is the same
+call.  NET/ROM and ROSE calls are confirmed as they are offered.
+Each address a listener or bind names is held for its client
+(`Holds`), so a second client asking for it is refused as in use.
 
 **Datagrams** (`datagram`).  Every UI frame heard on a port, whoever
 it is for and whether or not it was digipeated, and every ARNGLL
 data frame for one of the port's HAM-64 addresses, is published to
-the subscribers the session server made through `RecvMsg`, filtered
+the subscribers the server made for each bind's `Datagram` stream, filtered
 by protocol and port, without waiting: a subscriber that has fallen
 behind loses the datagram, as a receiver not listening loses a frame
 on the air, and the loss is counted.  Each UI frame heard says its
-PID.  `SendMsg` builds a UI frame with the PID given (0xF0, no layer
+PID.  A `DatagramSend` on a bind builds a UI frame with the PID given (0xF0, no layer
 3, when none is) or an ARNGLL data frame from an address the named
 port answers to, and no other, and transmits it on that port.  A
 NODES broadcast heard is a UI frame like any other, PID 0xCF to
@@ -4217,7 +4210,7 @@ frame the relay sent on, whose checksum the sender never sent.  The
 senders waiting are `acks::Awaited`, keyed by port and the
 `arngll::relay::Ack` they await, its checksum and the station it
 names, and the switch hands an Ack it hears to them, and one in any
-other station's name to nobody; the `SendMsg` succeeds once
+other station's name to nobody; the send is `Sent` once
 acknowledged, which is what `call --msg` reports, and fails as
 unavailable after the last try.  The switch acknowledges only what
 was sent to one of the port's
@@ -4285,57 +4278,18 @@ publish through `subscribers`, without waiting, and describe a frame
 only when someone is watching.
 
 ```
-packetd ←gRPC (usession)→ ubbnode (node shell, BBS, services)
-        ←gRPC (usession)→ call (an operator dialling by hand)
+packetd ←gRPC (packet.v1)→ ubbnode (node shell, BBS, services)
+        ←gRPC (packet.v1)→ call (an operator dialling by hand)
 ```
 
-A listener belongs to the client connection that made it.  The
-session server gives every accepted socket a `Connection` identity,
-which tonic puts in each request's extensions; `Listen` keys the
-listener by it, `CloseListener` and `Accept` find only their own
-connection's listeners, and when the socket is dropped, which is
-how hyper marks the end of a connection whichever side ended it,
-that connection's listeners are removed from the server's table and
-the switch's.  A daemon that restarts therefore finds no stale
-listener answering callers it does not serve.  The server binds its
-socket before it starts, so an address it cannot listen on stops the
-daemon rather than leaving it running with nobody able to reach it;
-the server ends with the runtime on shutdown.
-
-An `Accept` waits on its listener's queue of answered calls.  Its
-handler is not canceled when the client gives the RPC up: hyper
-lets it run on, and the give-up reaches it as the end of the request
-stream (a reset, once the client has dropped its side).  The handler
-waits on both the queue and the request stream, and a give-up that
-arrives before a call returns without taking one, so the call stays
-queued for the next `Accept`, and `Status` reports it as pending.  A
-call that arrives in the same moment as the give-up is taken by the
-ending `Accept` and ends with it; that window is the time the reset
-takes to reach the engine.  The queue is a bounded tokio channel, its bound the
-listener's backlog (a `NonZeroUsize`: a request that says none gets
-the default), and the switch offers into it without waiting, so a
-full backlog is that listener refusing.
-
-A circuit's place in the engine belongs to its response stream.  The
-stream owns a guard that put the circuit in the table `Status`
-reports from; the guard drops with the stream, so the circuit leaves
-`Status` however the stream ends, a Close from the link or the client
-going away.  A client that goes away drops the stream where it waits,
-and nothing after that point runs, which is why the cleanup is a
-`Drop` and not the end of the generator.
-
-The pump is not the stream's: it runs until the request stream ends,
-however it ends, or the link lets go of it, so it cannot outlive both
-the client and the link, and what the client sent before it went,
-its Disconnect too, reaches the link (ukza-831.99).  A session gone
-from its link means that nothing more is delivered to it, but its
-link comes down only when its requests end as well.  Its reader going
-with the stream stops the delivery; the pump letting go of its
-writer is what ends the link, at once for a client gone without a
-word, and after the goodbye for one that hung up, which waits for
-the peer to take what it wrote as any goodbye does, bounded by T1
-and N2.  A close still waiting for the session to read is sent when
-it goes.
+The server gives every accepted socket a `Connection` identity,
+which tonic puts in each request's extensions, and that is how a
+request finds the client it acts for.  When the socket is dropped,
+which is how hyper marks the end of a connection whichever side ended
+it, the client lapses and its grace period begins.  The server binds
+its socket before it starts, so an address it cannot listen on stops
+the daemon rather than leaving it running with nobody able to reach
+it; the server ends with the runtime on shutdown.
 
 ### PID Multiplexing and Head-of-Line Blocking
 
