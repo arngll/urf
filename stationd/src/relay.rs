@@ -267,7 +267,7 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
             framed.get_mut().write_all(b"No packetd attached\r\n").await?;
             return Ok(());
         }
-        Err(ProtocolError::Failed(reason)) => {
+        Err(reason) => {
             framed.get_mut().write_all(format!("Connect failed: {reason}\r\n").as_bytes()).await?;
             return Ok(());
         }

@@ -176,7 +176,7 @@ fn a_netrom_call_between_two_packetd_reaches_the_listener_and_answers() {
         "5",
     ]);
     assert!(
-        stderr.contains("call failed: Local(AlreadyLinked)"),
+        stderr.contains("call failed: already linked"),
         "the AX.25 call on the internode link was not refused:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))

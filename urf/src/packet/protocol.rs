@@ -34,6 +34,8 @@ pub enum ProtocolError {
     NotConfigured,
     #[error("{0}")]
     Failed(String),
+    #[error(transparent)]
+    NotEstablished(packet::NotEstablished),
 }
 
 pub struct Protocol(Inner, Option<crate::station::call::Calls>);
@@ -388,7 +390,7 @@ impl Attached {
             Ok(established) => established,
             Err(why) => {
                 log::info!("call to {endpoint} failed: {why}");
-                return Err(failed(why));
+                return Err(ProtocolError::NotEstablished(why));
             }
         };
         let info = wire::info(&established);
@@ -597,7 +599,7 @@ impl From<Result<&transport::Status, &ProtocolError>> for Attachment {
                 circuits: status.circuits.len(),
             },
             Err(ProtocolError::NotConfigured) => Self::NotAttached,
-            Err(ProtocolError::Failed(reason)) => Self::OutOfReach(reason.clone()),
+            Err(why) => Self::OutOfReach(why.to_string()),
         }
     }
 }

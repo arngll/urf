@@ -22,7 +22,10 @@ use tonic_types::StatusExt;
 
 pub use bind::{Bind, Received, Sender, Ui};
 pub use circuit::{Circuit, Event, Writer};
-pub use ends::{Caller, Closed, Connect, ConnectFailed, Ends, Established, Listen, Local};
+pub use ends::{
+    Caller, Closed, Connect, ConnectFailed, Ends, Established, Listen, Local, NotEstablished,
+    failed,
+};
 #[cfg(feature = "full")]
 pub use identity::Identity;
 pub use listener::{Held, Listener};

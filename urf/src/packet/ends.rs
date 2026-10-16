@@ -278,59 +278,94 @@ impl From<i32> for Local {
     }
 }
 
+pub mod failed {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+    pub enum Ax25 {
+        #[strum(serialize = "busy")]
+        Refused,
+        #[strum(serialize = "timed out")]
+        TimedOut,
+        #[strum(serialize = "frame rejected")]
+        FrameReject,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+    pub enum Netrom {
+        #[strum(serialize = "busy")]
+        Refused,
+        #[strum(serialize = "timed out")]
+        TimedOut,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectFailed {
     Local(Local),
-    Refused,
-    TimedOut,
-    FrameReject,
+    Ax25(failed::Ax25),
+    Netrom(failed::Netrom),
     Cleared { cause: u32, diagnostic: u32 },
-    Malformed,
-    Unknown,
 }
 
 impl std::fmt::Display for ConnectFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Local(local) => write!(f, "{local}"),
-            Self::Refused => f.write_str("busy"),
-            Self::TimedOut => f.write_str("timed out"),
-            Self::FrameReject => f.write_str("frame rejected"),
+            Self::Ax25(ax25) => write!(f, "{ax25}"),
+            Self::Netrom(netrom) => write!(f, "{netrom}"),
             Self::Cleared { cause, diagnostic } => {
                 write!(f, "cleared, cause {cause} diagnostic {diagnostic}")
             }
-            Self::Malformed => f.write_str("established with ends that do not parse"),
-            Self::Unknown => f.write_str("failed"),
         }
     }
 }
 
-impl From<&v1::ConnectFailed> for ConnectFailed {
-    fn from(failed: &v1::ConnectFailed) -> Self {
-        use v1::connect_failed::Cause;
-        match &failed.cause {
-            Some(Cause::Local(local)) => Self::Local(Local::from(local.reason)),
-            Some(Cause::Ax25(ax25)) => {
-                match v1::ax25::connect_failed::Reason::try_from(ax25.reason) {
-                    Ok(v1::ax25::connect_failed::Reason::Refused) => Self::Refused,
-                    Ok(v1::ax25::connect_failed::Reason::TimedOut) => Self::TimedOut,
-                    Ok(v1::ax25::connect_failed::Reason::FrameReject) => Self::FrameReject,
-                    _ => Self::Unknown,
-                }
-            }
-            Some(Cause::Netrom(netrom)) => {
-                match v1::netrom::connect_failed::Reason::try_from(netrom.reason) {
-                    Ok(v1::netrom::connect_failed::Reason::Refused) => Self::Refused,
-                    Ok(v1::netrom::connect_failed::Reason::TimedOut) => Self::TimedOut,
-                    _ => Self::Unknown,
-                }
-            }
-            Some(Cause::Rose(rose)) => {
-                Self::Cleared { cause: rose.cause, diagnostic: rose.diagnostic }
-            }
-            None => Self::Unknown,
+fn ax25_failed(reason: i32) -> Result<failed::Ax25, Malformed> {
+    use v1::ax25::connect_failed::Reason;
+    match Reason::try_from(reason) {
+        Ok(Reason::Refused) => Ok(failed::Ax25::Refused),
+        Ok(Reason::TimedOut) => Ok(failed::Ax25::TimedOut),
+        Ok(Reason::FrameReject) => Ok(failed::Ax25::FrameReject),
+        Ok(Reason::Unspecified) | Err(_) => {
+            Err(Malformed::of("reason", format!("{reason} is not an AX.25 connect failure")))
         }
     }
+}
+
+fn netrom_failed(reason: i32) -> Result<failed::Netrom, Malformed> {
+    use v1::netrom::connect_failed::Reason;
+    match Reason::try_from(reason) {
+        Ok(Reason::Refused) => Ok(failed::Netrom::Refused),
+        Ok(Reason::TimedOut) => Ok(failed::Netrom::TimedOut),
+        Ok(Reason::Unspecified) | Err(_) => {
+            Err(Malformed::of("reason", format!("{reason} is not a NET/ROM connect failure")))
+        }
+    }
+}
+
+impl TryFrom<&v1::ConnectFailed> for ConnectFailed {
+    type Error = Malformed;
+
+    fn try_from(failed: &v1::ConnectFailed) -> Result<Self, Malformed> {
+        use v1::connect_failed::Cause;
+        match failed.cause.as_ref().ok_or_else(|| Malformed::absent("cause"))? {
+            Cause::Local(local) => Ok(Self::Local(Local::from(local.reason))),
+            Cause::Ax25(ax25) => ax25_failed(ax25.reason).map(Self::Ax25),
+            Cause::Netrom(netrom) => netrom_failed(netrom.reason).map(Self::Netrom),
+            Cause::Rose(rose) => {
+                Ok(Self::Cleared { cause: rose.cause, diagnostic: rose.diagnostic })
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotEstablished {
+    #[error("{0}")]
+    Failed(ConnectFailed),
+    #[error("closed before it was established: {0}")]
+    Closed(Closed),
+    #[error("packetd's answer does not parse: {0}")]
+    Malformed(Malformed),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

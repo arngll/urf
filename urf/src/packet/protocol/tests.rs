@@ -114,7 +114,7 @@ async fn a_refused_call_fails_saying_busy() {
     ready(&protocol).await;
     let endpoint =
         Endpoint::Ax25 { port: Some(vhf()), dst: id("W1AW"), via: Vec::new(), src: id("N7LEM") };
-    let refused = protocol.connect(endpoint).await.unwrap_err();
+    let refused = protocol.connect(endpoint).await.err().expect("the call refused");
     assert_eq!(
         (&refused, refused.to_string()),
         (

@@ -122,9 +122,11 @@ pub(crate) async fn call(
         port: Some(port),
     };
     let mut placed = client.connect(to).await.map_err(|e| Error::Refused(e.to_string()))?;
-    let established = placed.established().await.map_err(|failed| match failed {
-        urf::packet::ConnectFailed::Refused => Error::Busy(failed.to_string()),
-        _ => Error::Failed(failed.to_string()),
+    let established = placed.established().await.map_err(|why| match why {
+        urf::packet::NotEstablished::Failed(urf::packet::ConnectFailed::Ax25(
+            urf::packet::failed::Ax25::Refused,
+        )) => Error::Busy(why.to_string()),
+        _ => Error::Failed(why.to_string()),
     })?;
     let urf::packet::Ends::Ax25 { remote, .. } = established.ends else {
         return Err(Error::Failed("the far end is not an AX.25 station".to_owned()));

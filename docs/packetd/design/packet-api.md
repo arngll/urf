@@ -2596,7 +2596,7 @@ impl Handle {
 pub struct Circuit { /* task owning the descriptor and its attachment */ }
 
 impl Circuit {
-    pub async fn established(&mut self) -> Result<&Established, ConnectFailed>;
+    pub async fn established(&mut self) -> Result<&Established, NotEstablished>;
     pub async fn send(&self, data: Bytes) -> Result<(), Closed>;   // F5
     pub async fn recv(&mut self) -> Event;  // Data | Reset | Loss | Outstanding | Closed
     pub async fn set(&self, options: Options) -> Result<Options, Closed>;
@@ -2636,6 +2636,18 @@ impl Bind {
   (`station::Id`, `netrom::Alias`, `rose::Address`, `port::Name`).
   The proto types never leave `urf::packet`, and conversion is
   `TryFrom` at the boundary (T10).
+- **The connect outcome.**  `established()` says which of three
+  things happened.  `NotEstablished::Failed` carries packetd's
+  `ConnectFailed` with its typed reason: `Local`, `Ax25` (refused,
+  timed out, frame reject), `Netrom` (refused, timed out) or ROSE's
+  `Cleared` cause and diagnostic.  `NotEstablished::Closed` is a
+  `Closed` that came before `Established`, with its cause: L1 allows
+  only `Established` or `ConnectFailed`, so the client names it rather
+  than folding it into a failure.  `NotEstablished::Malformed` is an
+  answer that does not parse, such as a `ConnectFailed` with no cause
+  or a reason this client does not know.  stationd's `Call` ends such
+  a call `BUSY` for a refusal, `NO_ANSWER` for a timeout, `NO_ROUTE`
+  for `Local.NO_ROUTE`, and `FAILED` otherwise (urf-e5u.20.1).
 - **The client task.**  `Handle` owns registration.  It keeps the
   connection, resumes the client after a connection loss (C3), and
   tells every handle when it has.
@@ -2728,8 +2740,8 @@ callsign, advertises LEMHUB and returns `ListenReply{hold 30 s}`.
 stationd's forward task connects to GB7ABC over NET/ROM.
 
 - If the far node answers CONNECT ACK with choke, `established()`
-  returns `ConnectFailed::Netrom(Refused)`, and the forward log says
-  "refused".
+  returns `NotEstablished::Failed(ConnectFailed::Netrom(Refused))`,
+  and the forward log says "refused".
 - If no route is known, it is `ConnectFailed::Local(NoRoute)`, and
   the task waits for a routes change rather than its next timer.
 

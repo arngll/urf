@@ -460,7 +460,7 @@ async fn call(
             protocol(&established.ends)
         ),
         Err(failed) => {
-            eprintln!("call failed: {failed:?}");
+            eprintln!("call failed: {failed}");
             return Ok(1);
         }
     }

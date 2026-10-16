@@ -457,7 +457,7 @@ impl Maker {
             Err(ProtocolError::NotConfigured) => {
                 return Box::new(ErrorStub::new("No packetd attached\n".into()));
             }
-            Err(ProtocolError::Failed(reason)) => {
+            Err(reason) => {
                 return Box::new(ErrorStub::new(format!("Connect failed: {reason}\n")));
             }
         };

@@ -8,7 +8,7 @@ use packet_api::v1;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-use super::{Closed, ConnectFailed, Error, Established, Handle, Local, is};
+use super::{Closed, ConnectFailed, Error, Established, Handle, Local, NotEstablished, is};
 
 const UP: usize = 8;
 const FIRST_WAIT: Duration = Duration::from_millis(100);
@@ -63,7 +63,7 @@ pub struct Circuit {
     read: u64,
     generation: u64,
     established: Option<Established>,
-    failed: Option<ConnectFailed>,
+    failed: Option<NotEstablished>,
     closed: Option<Closed>,
 }
 
@@ -128,7 +128,7 @@ impl Circuit {
         self.writer.send(data).await
     }
 
-    pub async fn established(&mut self) -> Result<Established, ConnectFailed> {
+    pub async fn established(&mut self) -> Result<Established, NotEstablished> {
         loop {
             if let Some(outcome) = self.outcome() {
                 return outcome;
@@ -139,19 +139,14 @@ impl Circuit {
         }
     }
 
-    fn outcome(&self) -> Option<Result<Established, ConnectFailed>> {
+    fn outcome(&self) -> Option<Result<Established, NotEstablished>> {
         if let Some(established) = &self.established {
             return Some(Ok(established.clone()));
         }
-        if let Some(failed) = self.failed {
-            return Some(Err(failed));
+        if let Some(failed) = &self.failed {
+            return Some(Err(failed.clone()));
         }
-        self.closed.map(|closed| {
-            Err(match closed {
-                Closed::Local(local) => ConnectFailed::Local(local),
-                _ => ConnectFailed::Unknown,
-            })
-        })
+        self.closed.map(|closed| Err(NotEstablished::Closed(closed)))
     }
 
     fn unexpected(&mut self, event: Event) {
@@ -195,7 +190,10 @@ impl Circuit {
                 None
             }
             E::ConnectFailed(failed) => {
-                self.failed = Some(ConnectFailed::from(&failed));
+                self.failed = Some(
+                    ConnectFailed::try_from(&failed)
+                        .map_or_else(NotEstablished::Malformed, NotEstablished::Failed),
+                );
                 self.closed = Some(Closed::Unknown);
                 None
             }
@@ -223,7 +221,7 @@ impl Circuit {
             Err(why) => {
                 log::warn!("circuit {}: {why}", self.number);
                 if self.established.is_none() {
-                    self.failed = Some(ConnectFailed::Malformed);
+                    self.failed = Some(NotEstablished::Malformed(why));
                 }
             }
         }

@@ -106,7 +106,7 @@ fn absent(what: &str, why: &ProtocolError) -> String {
         ProtocolError::NotConfigured => {
             format!("No {what} \u{2014} packetd not attached\n")
         }
-        ProtocolError::Failed(reason) => format!("No {what}: {reason}\n"),
+        reason => format!("No {what}: {reason}\n"),
     }
 }
 

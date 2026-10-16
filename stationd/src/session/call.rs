@@ -12,7 +12,7 @@ use tonic::{Request, Response, Status, Streaming};
 
 use super::Caller;
 use urf::circuit::{self, Received};
-use urf::packet::Protocol as Packetd;
+use urf::packet::{Protocol as Packetd, ProtocolError};
 use urf::station::Protocol;
 use urf::transport::Endpoint;
 use urf::types::{rose, station};
@@ -100,6 +100,23 @@ fn reason(close: &circuit::Close) -> v1::ended::Reason {
     }
 }
 
+fn unreached(why: &ProtocolError) -> v1::ended::Reason {
+    use urf::packet::{ConnectFailed, Local, failed};
+    let ProtocolError::NotEstablished(urf::packet::NotEstablished::Failed(connect)) = why else {
+        return v1::ended::Reason::Failed;
+    };
+    match connect {
+        ConnectFailed::Ax25(failed::Ax25::Refused)
+        | ConnectFailed::Netrom(failed::Netrom::Refused) => v1::ended::Reason::Busy,
+        ConnectFailed::Ax25(failed::Ax25::TimedOut)
+        | ConnectFailed::Netrom(failed::Netrom::TimedOut) => v1::ended::Reason::NoAnswer,
+        ConnectFailed::Local(Local::NoRoute) => v1::ended::Reason::NoRoute,
+        ConnectFailed::Ax25(failed::Ax25::FrameReject)
+        | ConnectFailed::Local(_)
+        | ConnectFailed::Cleared { .. } => v1::ended::Reason::Failed,
+    }
+}
+
 pub(super) struct Call {
     pub(super) calls: Calls,
     pub(super) caller: Caller,
@@ -147,7 +164,7 @@ impl v1::call_server::Call for Call {
             Ok(established) => established,
             Err(e) => {
                 log::info!("{}'s call failed: {e}", self.caller.id);
-                let _ = down.send(Ok(ended(v1::ended::Reason::Failed))).await;
+                let _ = down.send(Ok(ended(unreached(&e)))).await;
                 return Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(
                     from_call,
                 ))));
