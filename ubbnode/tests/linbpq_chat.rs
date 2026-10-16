@@ -122,7 +122,6 @@ netrom {
     max-destinations 200
     obsolescence-init 30
     window-size 4
-    route "W9BPQ" port="udp" quality=200
 }
 "#;
 
@@ -210,7 +209,10 @@ impl Network {
         wait_for_port("axinetd", modem, Duration::from_secs(10));
 
         let modem = Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem)));
-        let station = Station::new("N7LEM", &modem).port("udp", "2m").block(PACKETD_NETROM);
+        let station = Station::new("N7LEM", &modem)
+            .port("udp", "2m")
+            .block(PACKETD_NETROM)
+            .netrom_route(r#"route "W9BPQ" port="udp" quality=200"#);
         let packetd = Packetd::start(&bins, dir.path(), "packetd", &station);
         let Address::Tcp(sessions) = packetd.sessions else {
             panic!("packetd serves sessions at a socket, not a port");

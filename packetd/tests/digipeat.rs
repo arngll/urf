@@ -31,8 +31,10 @@ use testkit::packetd::Bins;
 fn relay_station(modem: u16, callsign: &str, alias: &str, channels: [&str; 2]) -> Station {
     let [first, second] = channels;
     Station::new(callsign, &modem_at(modem))
-        .port_with("p1", first, &format!("digipeat-aliases \"{alias}\"\ndigipeat-to 2"))
-        .port_with("p2", second, &format!("digipeat-aliases \"{alias}\"\ndigipeat-to 1"))
+        .port_with("p1", first, "digipeat-to 2")
+        .port_with("p2", second, "digipeat-to 1")
+        .digipeat("p1", alias)
+        .digipeat("p2", alias)
 }
 
 /// A packetd with one port, for an end of the chain.

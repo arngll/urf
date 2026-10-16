@@ -33,9 +33,9 @@ fn packetd_station(modem: u16, callsign: &str, netrom: Option<&str>) -> Station 
         Station::new(callsign, &Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem))))
             .port("udp", "2m");
     match netrom {
-        Some(neighbor) => station.block(&format!(
-            "netrom {{\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n    route \"{neighbor}\" port=\"udp\" quality=200\n}}\n"
-        )),
+        Some(neighbor) => station
+            .block("netrom {\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n}\n")
+            .netrom_route(&format!("route \"{neighbor}\" port=\"udp\" quality=200")),
         None => station,
     }
 }

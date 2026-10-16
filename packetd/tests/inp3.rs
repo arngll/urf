@@ -64,7 +64,8 @@ fn trip(d: &packet_api::v1::netrom::Destination) -> Option<std::time::Duration> 
 }
 
 fn node_station(callsign: &str, modem: &Address, routes: &str) -> Station {
-    Station::new(callsign, modem).block(&format!(
+    let station = routes.lines().fold(Station::new(callsign, modem), Station::netrom_route);
+    station.block(&format!(
         r#"netrom {{
     quality 200
     broadcast-interval 3600
@@ -73,7 +74,6 @@ fn node_station(callsign: &str, modem: &Address, routes: &str) -> Station {
     max-destinations 200
     obsolescence-init 6
     window-size 4
-{routes}
     inp3 {{
         max-hops 4
         max-rtt 90
@@ -279,8 +279,12 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     runtime.block_on(async {
         let mut on_c = client_at(&c_sessions).await;
         loop {
-            let routes =
-                on_c.station.route_stat(packet_api::v1::RouteStatRequest {}).await.unwrap().into_inner();
+            let routes = on_c
+                .station
+                .route_stat(packet_api::v1::RouteStatRequest {})
+                .await
+                .unwrap()
+                .into_inner();
             if !routes.destinations.iter().any(|d| d.node == Some(station("N7LEM"))) {
                 break;
             }

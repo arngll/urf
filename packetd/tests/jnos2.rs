@@ -168,9 +168,9 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
             Station::new(call, &Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem))))
                 .port("kiss", "link");
         let station = if netrom {
-            station.block(&format!(
-                "netrom {{\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n    route \"{JNOS2}\" port=\"kiss\" quality=200\n}}\n"
-            ))
+            station
+                .block("netrom {\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n}\n")
+                .netrom_route(&format!("route \"{JNOS2}\" port=\"kiss\" quality=200"))
         } else {
             station
         };
@@ -561,8 +561,12 @@ async fn routed(sessions: &str, node: &str) {
         Duration::from_secs(120),
         |routes| format!("no route to {node}: {routes:?}"),
         async || {
-            let routes =
-                client.station.route_stat(packet_api::v1::RouteStatRequest {}).await.unwrap().into_inner();
+            let routes = client
+                .station
+                .route_stat(packet_api::v1::RouteStatRequest {})
+                .await
+                .unwrap()
+                .into_inner();
             routes
                 .destinations
                 .iter()

@@ -343,15 +343,6 @@ impl Packetd {
         );
     }
 
-    /// Start a packetd from `kdl` written as `name.kdl` under `dir`,
-    /// logging beside it; ready when the session interface the file
-    /// names answers.
-    pub fn start_kdl(bins: &Bins, dir: &Path, name: &str, kdl: &str, packetctl: &str) -> Self {
-        let packetd = Self::launch(bins, dir, name, kdl, sessions_socket(kdl).as_deref());
-        packetd.apply(bins, dir, name, packetctl);
-        packetd
-    }
-
     fn launch(bins: &Bins, dir: &Path, name: &str, kdl: &str, socket: Option<&Path>) -> Self {
         let config = write_file(dir, &format!("{name}.kdl"), kdl);
         let child = spawn(
@@ -368,17 +359,6 @@ impl Packetd {
         };
         Self { child, sessions }
     }
-}
-
-/// The socket the sessions block of `kdl` names, if it names one: the
-/// modem may be at a socket too, so only that block is read.
-fn sessions_socket(kdl: &str) -> Option<PathBuf> {
-    kdl.split("sessions {")
-        .nth(1)
-        .and_then(|block| block.split('}').next())
-        .and_then(|block| block.split("address unix \"").nth(1))
-        .and_then(|rest| rest.split('"').next())
-        .map(PathBuf::from)
 }
 
 #[cfg(test)]

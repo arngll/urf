@@ -25,10 +25,9 @@ use testkit::{ChildGuard, Telnet, free_ports, spawn, wait_for_port, wait_for_soc
 
 /// A NET/ROM node broadcasting every second, with INP3 to the
 /// configured neighbors when there are any, on fast timers.
-fn netrom_block(routes: &str) -> String {
-    format!(
-        r#"
-netrom {{
+fn netrom_block() -> String {
+    r#"
+netrom {
     quality 200
     broadcast-interval 1
     ttl 7
@@ -36,30 +35,29 @@ netrom {{
     max-destinations 200
     obsolescence-init 6
     window-size 4
-{routes}
-    inp3 {{
+    inp3 {
         max-hops 4
         rtt-interval 2
         rtt-timeout 2
         rtt-retries 1
         negative-delay 2
         positive-delay 30
-    }}
-}}
+    }
+}
 "#
-    )
+    .to_owned()
 }
 
-/// A ROSE node at `address` reaching `other_address` through `other`.
-fn rose_block(address: &str, other: &str, other_address: &str) -> String {
-    format!(
-        r#"
-rose {{
-    address "{address}"
-    route "{other_address}" via="{other}" port="vhf"
-}}
-"#
-    )
+fn rose_node(
+    address: &'static str,
+    other: &'static str,
+    other_address: &'static str,
+) -> impl FnOnce(Station) -> Station {
+    move |station| {
+        station
+            .block("rose {\n}\n")
+            .rose(address, &format!(r#"route "{other_address}" via="{other}" port="vhf""#))
+    }
 }
 
 /// ubbnode attached to the packetd serving sessions on `engine_port`,
@@ -176,13 +174,19 @@ impl Stations {
 
     /// A packetd named `callsign` on the modem at `modem`, doing what
     /// `blocks` say; its session port.
-    fn packetd(&mut self, callsign: &str, channel: &str, modem: &Address, blocks: &str) -> u16 {
-        let station = Station::new(callsign, modem).port("vhf", channel).block(blocks);
-        self.packetd_from(&callsign.to_lowercase(), &station.to_kdl())
+    fn packetd(
+        &mut self,
+        callsign: &str,
+        channel: &str,
+        modem: &Address,
+        with: impl FnOnce(Station) -> Station,
+    ) -> u16 {
+        let station = with(Station::new(callsign, modem).port("vhf", channel));
+        self.packetd_from(&callsign.to_lowercase(), &station)
     }
 
-    fn packetd_from(&mut self, name: &str, kdl: &str) -> u16 {
-        let packetd = Packetd::start_kdl(&self.bin, self.dir.path(), name, kdl);
+    fn packetd_from(&mut self, name: &str, station: &Station) -> u16 {
+        let packetd = Packetd::start(&self.bin, self.dir.path(), name, station);
         let Address::Tcp(at) = packetd.sessions else {
             panic!("{name} serves sessions at a socket, not a port");
         };
@@ -311,11 +315,15 @@ impl Stations {
 }
 
 /// Two packetd on one ether channel, ubbnode on the first.
-fn pair(bin: Bins, a_blocks: &str, b_blocks: &str) -> Stations {
+fn pair(
+    bin: Bins,
+    a_with: impl FnOnce(Station) -> Station,
+    b_with: impl FnOnce(Station) -> Station,
+) -> Stations {
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.packetd("N7LEM", "2m", &modem, a_blocks);
-    stations.packetd("VK2DOT", "2m", &modem, b_blocks);
+    let a = stations.packetd("N7LEM", "2m", &modem, a_with);
+    stations.packetd("VK2DOT", "2m", &modem, b_with);
     stations.ubbnode(a);
     stations
 }
@@ -324,7 +332,7 @@ fn pair(bin: Bins, a_blocks: &str, b_blocks: &str) -> Stations {
 #[ignore = "stands a live packetd up: tools/interop.sh"]
 fn a_call_through_a_live_packetd_reaches_the_node_prompt() {
     let bin = Bins::from_env();
-    let stations = pair(bin, "", "");
+    let stations = pair(bin, |s| s, |s| s);
     let (stdout, _) = stations.call_until(
         &[
             "N7LEM",
@@ -378,7 +386,7 @@ fn ubbnode_answers_again_once_its_engine_restarts() {
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
     let socket = stations.packetd_at_socket("N7LEM", "2m", &modem);
-    stations.packetd("VK2DOT", "2m", &modem, "");
+    stations.packetd("VK2DOT", "2m", &modem, |s| s);
     stations.ubbnode_over(&format!("unix \"{}\"", socket.display()));
     let reaches_the_node = |stations: &Stations| {
         stations.call_until(
@@ -404,8 +412,8 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.packetd("N7LEM", "2m", &modem, &netrom_block(""));
-    let b = stations.packetd("VK2DOT", "2m", &modem, &netrom_block(""));
+    let a = stations.packetd("N7LEM", "2m", &modem, |s| s.block(&netrom_block()));
+    let b = stations.packetd("VK2DOT", "2m", &modem, |s| s.block(&netrom_block()));
     stations.ubbnode(a);
     stations.ubbnode_as("VK2DOT", b, "", "");
     let (stdout, _) = stations.call_until(
@@ -468,8 +476,8 @@ fn a_caller_at_the_node_prompt_connects_out_over_ax25_and_netrom() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.packetd("N7LEM", "2m", &modem, &netrom_block(""));
-    let b = stations.packetd("VK2DOT", "2m", &modem, &netrom_block(""));
+    let a = stations.packetd("N7LEM", "2m", &modem, |s| s.block(&netrom_block()));
+    let b = stations.packetd("VK2DOT", "2m", &modem, |s| s.block(&netrom_block()));
     let telnet = stations.ubbnode(a);
     stations.ubbnode_as(
         "VK2DOT",
@@ -509,54 +517,19 @@ fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m", "70cm"]);
-    let a = stations.packetd(
-        "N7LEM",
-        "2m",
-        &modem,
-        &netrom_block(r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#),
-    );
-    let b_config = format!(
-        r#"
-node {{
-    callsign "VK2DOT"
-    hamaddr "VK2DOT"
-}}
-
-sessions {{
-    address tcp "127.0.0.1" 0
-}}
-
-modem "tw" {{
-    address {}
-}}
-
-port "vhf" {{
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-
-port "uhf" {{
-    modem "tw"
-    channel "70cm"
-    modulation "AFSK1200"
-    framing "HDLC"
-}}
-{}
-"#,
-        modem.kdl(),
-        netrom_block(
-            "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true"
-        )
-    );
-    let b = stations.packetd_from("vk2dot", &b_config);
-    let c = stations.packetd(
-        "VK3XX",
-        "70cm",
-        &modem,
-        &netrom_block(r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#),
-    );
+    let a = stations.packetd("N7LEM", "2m", &modem, |s| {
+        s.block(&netrom_block()).netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
+    });
+    let b_station = Station::new("VK2DOT", &modem)
+        .port("vhf", "2m")
+        .port("uhf", "70cm")
+        .block(&netrom_block())
+        .netrom_route(r#"route "N7LEM" port="vhf" quality=200 inp3=#true"#)
+        .netrom_route(r#"route "VK3XX" port="uhf" quality=200 inp3=#true"#);
+    let b = stations.packetd_from("vk2dot", &b_station);
+    let c = stations.packetd("VK3XX", "70cm", &modem, |s| {
+        s.block(&netrom_block()).netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
+    });
     stations.ubbnode(a);
     stations.ubbnode_as("VK2DOT", b, "", "");
     stations.ubbnode_as("VK3XX", c, "", "");
@@ -588,8 +561,8 @@ fn a_rose_call_reaches_the_node_prompt() {
     let bin = Bins::from_env();
     let stations = pair(
         bin,
-        &rose_block("2080000001", "VK2DOT", "2080000002"),
-        &rose_block("2080000002", "N7LEM", "2080000001"),
+        rose_node("2080000001", "VK2DOT", "2080000002"),
+        rose_node("2080000002", "N7LEM", "2080000001"),
     );
     let (stdout, _) = stations.call_until(
         &[
@@ -616,7 +589,7 @@ fn a_rose_call_reaches_the_node_prompt() {
 #[ignore = "stands a live packetd up: tools/interop.sh"]
 fn an_arngll_datagram_to_the_node_is_acknowledged_by_its_engine() {
     let bin = Bins::from_env();
-    let stations = pair(bin, "", "");
+    let stations = pair(bin, |s| s, |s| s);
     let (ok, stdout, stderr) = stations.call(&[
         "N7LEM",
         "--from",
@@ -662,8 +635,8 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
         wait_for_port(name, modem, Duration::from_secs(10));
     }
     let at = |port: u16| Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
-    let a = stations.packetd("N7LEM", "2m", &at(a_modem), "");
-    stations.packetd("VK2DOT", "2m", &at(b_modem), "");
+    let a = stations.packetd("N7LEM", "2m", &at(a_modem), |s| s);
+    stations.packetd("VK2DOT", "2m", &at(b_modem), |s| s);
     stations.ubbnode(a);
     let (stdout, _) = stations.call_until(
         &[
@@ -703,8 +676,8 @@ fn a_message_posted_on_one_ubbnode_reaches_another_over_abtp() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.packetd("N7LEM", "2m", &modem, "");
-    let b = stations.packetd("VK2DOT", "2m", &modem, "");
+    let a = stations.packetd("N7LEM", "2m", &modem, |s| s);
+    let b = stations.packetd("VK2DOT", "2m", &modem, |s| s);
     let a_telnet = stations.ubbnode_as(
         "N7LEM",
         a,

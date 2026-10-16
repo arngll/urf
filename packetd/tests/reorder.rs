@@ -75,10 +75,9 @@ fn duplicated(dir: &LogDir) -> usize {
 /// retried within the test.
 const PORT_TIMERS: &str = "t1 1000\nt2 300\nn2 20\nframe-lifetime 500";
 
-fn netrom_block(routes: &str) -> String {
-    format!(
-        r#"
-netrom {{
+fn netrom_block() -> String {
+    r#"
+netrom {
     quality 200
     broadcast-interval 1
     ttl 7
@@ -86,10 +85,9 @@ netrom {{
     max-destinations 200
     obsolescence-init 6
     window-size 4
-{routes}
-}}
+}
 "#
-    )
+    .to_owned()
 }
 
 fn logs(dir: &LogDir, names: &[&str]) -> String {
@@ -166,8 +164,12 @@ async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Durati
         within,
         |routes| format!("{what}: {routes:?}"),
         async || {
-            let routes =
-                client.station.route_stat(packet_api::v1::RouteStatRequest {}).await.unwrap().into_inner();
+            let routes = client
+                .station
+                .route_stat(packet_api::v1::RouteStatRequest {})
+                .await
+                .unwrap()
+                .into_inner();
             routes
                 .destinations
                 .iter()
@@ -189,9 +191,7 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
     let bins = bins();
     let ether = jittery_ether(&bins, &dir, &["2m"]);
     let on_ether = |callsign: &str| {
-        Station::new(callsign, &ether.at)
-            .port_with("vhf", "2m", PORT_TIMERS)
-            .block(&netrom_block(""))
+        Station::new(callsign, &ether.at).port_with("vhf", "2m", PORT_TIMERS).block(&netrom_block())
     };
     let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
@@ -246,10 +246,9 @@ fn an_inp3_call_two_hops_away_hears_its_data_once_and_in_order_over_jittery_dupl
     let dir = log_dir();
     let bins = bins();
     let ether = jittery_ether(&bins, &dir, &["2m", "70cm"]);
-    let inp3 = |routes: &str| {
-        format!(
-            r#"
-netrom {{
+    let inp3 = || {
+        r#"
+netrom {
     quality 200
     broadcast-interval 3600
     ttl 7
@@ -257,8 +256,7 @@ netrom {{
     max-destinations 200
     obsolescence-init 6
     window-size 4
-{routes}
-    inp3 {{
+    inp3 {
         max-hops 4
         max-rtt 90
         rtt-interval 2
@@ -266,10 +264,10 @@ netrom {{
         rtt-retries 1
         negative-delay 2
         positive-delay 30
-    }}
-}}
+    }
+}
 "#
-        )
+        .to_owned()
     };
     let a = Packetd::start(
         &bins,
@@ -277,7 +275,8 @@ netrom {{
         "a",
         &Station::new("N7LEM", &ether.at)
             .port_with("vhf", "2m", PORT_TIMERS)
-            .block(&inp3(r#"    route "VK2DOT" port="vhf" quality=200 inp3=#true"#)),
+            .block(&inp3())
+            .netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#),
     );
     let b = Packetd::start(
         &bins,
@@ -286,9 +285,9 @@ netrom {{
         &Station::new("VK2DOT", &ether.at)
             .port_with("vhf", "2m", PORT_TIMERS)
             .port_with("uhf", "70cm", PORT_TIMERS)
-            .block(&inp3(
-                "    route \"N7LEM\" port=\"vhf\" quality=200 inp3=#true\n    route \"VK3XX\" port=\"uhf\" quality=200 inp3=#true",
-            )),
+            .block(&inp3())
+            .netrom_route(r#"route "N7LEM" port="vhf" quality=200 inp3=#true"#)
+            .netrom_route(r#"route "VK3XX" port="uhf" quality=200 inp3=#true"#),
     );
     let c = Packetd::start(
         &bins,
@@ -296,7 +295,8 @@ netrom {{
         "c",
         &Station::new("VK3XX", &ether.at)
             .port_with("uhf", "70cm", PORT_TIMERS)
-            .block(&inp3(r#"    route "VK2DOT" port="uhf" quality=200 inp3=#true"#)),
+            .block(&inp3())
+            .netrom_route(r#"route "VK2DOT" port="uhf" quality=200 inp3=#true"#),
     );
     let a_sessions = a.sessions.url();
     let c_sessions = c.sessions.url();
@@ -356,9 +356,8 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
     let rose = |callsign: &str, address: &str, other: &str, other_address: &str| {
         Station::new(callsign, &ether.at)
             .port_with("vhf", "2m", PORT_TIMERS)
-            .block(&format!(
-                "rose {{\n    address \"{address}\"\n    max-calls 50\n    route \"{other_address}\" via=\"{other}\" port=\"vhf\"\n}}\n"
-            ))
+            .block("rose {\n    max-calls 50\n}\n")
+            .rose(address, &format!(r#"route "{other_address}" via="{other}" port="vhf""#))
     };
     let a = Packetd::start(&bins, &dir, "a", &rose("N7LEM", "2080000001", "VK2DOT", "2080000002"));
     let b = Packetd::start(&bins, &dir, "b", &rose("VK2DOT", "2080000002", "N7LEM", "2080000001"));

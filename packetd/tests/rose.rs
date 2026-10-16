@@ -153,7 +153,8 @@ impl Three {
 fn routed(callsign: &str, modem: &Address, address: &str, routes: &str) -> Station {
     Station::new(callsign, modem)
         .port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3")
-        .block(&format!("rose {{\n    address \"{address}\"\n    max-calls 50\n{routes}\n}}\n"))
+        .block("rose {\n    max-calls 50\n}\n")
+        .rose(address, routes)
 }
 
 /// A packetd station on the ether's 2m channel that does ROSE at
@@ -739,12 +740,10 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
         &bins,
         &dir,
         "b",
-        &routed(
-            "VK2DOT",
-            &ether.at,
-            "2080000002",
-            "    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"\n    user-port \"vhf\"",
-        ),
+        &Station::new("VK2DOT", &ether.at)
+            .port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3")
+            .block("rose {\n    max-calls 50\n    user-port \"vhf\"\n}\n")
+            .rose("2080000002", r#"route "2080000001" via="N7LEM" port="vhf""#),
     );
     let user = Packetd::start(
         &bins,
