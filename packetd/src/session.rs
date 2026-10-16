@@ -290,6 +290,10 @@ impl Reader {
         self.up.recv().await
     }
 
+    pub(crate) fn close(&mut self) {
+        self.up.close();
+    }
+
     pub(crate) fn outstanding(&self) -> tokio::sync::watch::Receiver<Outstanding> {
         self.outstanding.clone()
     }

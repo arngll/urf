@@ -432,6 +432,10 @@ impl Origin {
     pub(crate) fn admitted_by_a_text_service(&self) -> bool {
         matches!(self, Self::Inbound { admitted: Admitted::TextService, .. })
     }
+
+    pub(crate) fn admitted_for_layer3(&self) -> bool {
+        matches!(self, Self::Inbound { admitted: Admitted::NetworkLayer, .. })
+    }
 }
 
 /// Who a new link is made for.
@@ -1426,9 +1430,7 @@ impl Handle {
         // -- NET/ROM, INP3, ROSE -- which this node runs on its own
         // callsign, and which a neighbor reaches by opening a link
         // to it.  A caller nothing serves is better refused now than
-        // connected to a node with nothing to offer.  Text arriving
-        // on a link admitted for the network layer, with nobody to
-        // take a session, disconnects it then.
+        // connected to a node with nothing to offer.
         let dialled = key.1;
         let network = self.shared.taps.any() && Some(dialled) == mac.local_id();
         let text = self.shared.listeners.answers(dialled, port_id);

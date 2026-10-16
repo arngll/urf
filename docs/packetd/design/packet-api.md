@@ -1186,7 +1186,9 @@ AX.25 listener on that callsign, if there is one, as a held circuit
 that rides the link (`ax25.Caller.on_layer3_link`):
 - `Accept` sends nothing on the air, since the link is up.
 - `Refuse`, the hold timeout, or no listener discard the text, and
-  the `Objects` counts say how much.  The link stays up for layer 3.
+  `ObjectsReply.text_on_layer3_links` counts the pieces and bytes
+  discarded.  The link stays up for layer 3, and the next text on it
+  is offered again.
 
 **I6. Layer 3 on a text link.**  NET/ROM or ROSE frames that arrive
 on a link accepted under S2 go to layer 3.  The text circuit is
@@ -1196,9 +1198,12 @@ NET/ROM appears on its link.
 **I7. A shared link ends when nothing uses it.**  A text circuit that
 ends by `Disconnect` while layer 3 still uses its link closes as
 `ax25.Closed.SHUTDOWN` once its data is acknowledged, and no DISC is
-sent.  The implementation sends DISC when neither a text circuit nor
-layer 3 uses the link.  A far end's DISC or DM ends the text circuit
-and every layer 3 circuit on the link.
+sent; one that is aborted, or whose client goes, leaves it without
+DISC as well.  Layer 3 uses a link accepted under S1, and a link that
+NET/ROM or ROSE placed or has carried a frame on.  The implementation
+sends DISC when neither a text circuit nor layer 3 uses the link.  A
+far end's DISC or DM ends the text circuit and every layer 3 circuit
+on the link.
 
 **I8. Links out.**  The implementation's own links to neighbours,
 and the NET/ROM and ROSE frames it originates, are from the

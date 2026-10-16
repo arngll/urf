@@ -82,6 +82,7 @@ pub(crate) struct Opened {
     pub(crate) paclen: Option<NonZeroU16>,
     pub(crate) outstanding: bool,
     pub(crate) failed: Option<v1::ConnectFailed>,
+    pub(crate) discarded: Option<Arc<crate::switch::Discarded>>,
 }
 
 pub(crate) fn connecting(opened: Opened, forgotten: mpsc::UnboundedSender<Number>) -> Handle {
@@ -184,6 +185,7 @@ struct Task {
     disconnecting: bool,
     failed: Option<v1::ConnectFailed>,
     counts: Option<watch::Receiver<session::Outstanding>>,
+    discarded: Option<Arc<crate::switch::Discarded>>,
 }
 
 impl Task {
@@ -214,6 +216,7 @@ impl Task {
             disconnecting: false,
             failed: None,
             counts,
+            discarded: opened.discarded,
         };
         if let Some(failed) = opened.failed {
             task.fail(failed);
@@ -350,7 +353,7 @@ impl Task {
             return;
         }
         self.writer = None;
-        self.reader = None;
+        discard(self.reader.take(), self.discarded.as_deref());
         self.held = None;
         self.close(closed_local(why));
     }
@@ -487,6 +490,18 @@ impl Task {
                     return;
                 }
             }
+        }
+    }
+}
+
+fn discard(reader: Option<session::Reader>, discarded: Option<&crate::switch::Discarded>) {
+    let (Some(mut reader), Some(discarded)) = (reader, discarded) else {
+        return;
+    };
+    reader.close();
+    while let Ok(Some(received)) = reader.try_recv() {
+        if let Received::Data { data, .. } = received {
+            discarded.text(&data);
         }
     }
 }

@@ -202,6 +202,7 @@ impl Service {
                     paclen,
                     outstanding,
                     failed,
+                    discarded: None,
                 },
                 holds,
             )
@@ -321,6 +322,10 @@ impl Service {
         })
     }
 
+    fn discarded_riding(&self, taken: &listener::Taken) -> Option<Arc<switch::Discarded>> {
+        taken.on_layer3_link.then(|| Arc::clone(self.switch.discarded()))
+    }
+
     async fn take_calls(
         &self,
         owner: Number,
@@ -339,6 +344,7 @@ impl Service {
                 return;
             };
             let caller = wire::caller(&taken, port.clone());
+            let discarded = self.discarded_riding(&taken);
             let opened = circuit::Opened {
                 owner,
                 number,
@@ -348,6 +354,7 @@ impl Service {
                 paclen,
                 outstanding: false,
                 failed: None,
+                discarded,
             };
             let handle =
                 circuit::held(opened, self.forgotten.clone(), (hold, Arc::clone(&self.hold_timer)));

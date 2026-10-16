@@ -82,12 +82,7 @@ pub(crate) struct LinkThread {
     /// named, or, for a link a peer opened, the way its request came,
     /// the other way about.
     route: switch::Route,
-    /// Whether a text service is what admitted this link, and so
-    /// whether it is offered one when the link comes up.  A
-    /// neighbor's link was admitted by the network layer and is
-    /// nobody's until its first frame says whose.
-    admitted_by_a_text_service: bool,
-    placed_by_us: bool,
+    origin: switch::Origin,
 }
 
 /// When the link's timers are due and what they measure.
@@ -247,17 +242,28 @@ impl LinkThread {
             pending: Pending::default(),
             session_connected: false,
             route: born.origin.route(),
-            admitted_by_a_text_service: born.origin.admitted_by_a_text_service(),
-            placed_by_us: matches!(born.origin, switch::Origin::Outbound { .. }),
+            origin: born.origin,
         };
         lt.switch.numbered(&lt.key, lt.ctx.modulus());
         // A link not yet up owes nobody an offer: it makes its own when
         // it comes up.
         lt.serve(born.served);
-        if matches!(born.origin, switch::Origin::Outbound { .. }) {
+        if lt.placed_by_us() {
             lt.call();
         }
         lt
+    }
+
+    /// Whether a text service is what admitted this link, and so
+    /// whether it is offered one when the link comes up.  A
+    /// neighbor's link was admitted by the network layer and is
+    /// nobody's until its first frame says whose.
+    fn admitted_by_a_text_service(&self) -> bool {
+        self.origin.admitted_by_a_text_service()
+    }
+
+    fn placed_by_us(&self) -> bool {
+        matches!(self.origin, switch::Origin::Outbound { .. })
     }
 
     /// Whether the link is up: the peer has answered and the windows
@@ -300,7 +306,7 @@ impl LinkThread {
                 // offered now, so a caller waiting to be greeted is
                 // not stranded by the order the two arrived in.
                 if self.session.is_none()
-                    && self.admitted_by_a_text_service
+                    && self.admitted_by_a_text_service()
                     && self.is_up()
                     && self.offer_connection(false)
                 {
@@ -704,7 +710,7 @@ impl LinkThread {
             );
             self.queued.disconnect_when_sent = true;
         } else {
-            self.handle_event(Event::DisconnectRequest);
+            self.end_text();
         }
     }
 
@@ -743,7 +749,39 @@ impl LinkThread {
             "what the session wrote has gone; disconnecting"
         );
         self.queued.disconnect_when_sent = false;
-        self.handle_event(Event::DisconnectRequest);
+        self.end_text();
+    }
+
+    fn end_text(&mut self) {
+        if self.layer3_uses() {
+            debug!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                "text circuit ended; layer 3 keeps the link"
+            );
+            self.release_session(session::Closed::Normal);
+        } else {
+            self.handle_event(Event::DisconnectRequest);
+        }
+    }
+
+    fn release_session(&mut self, why: session::Closed) {
+        self.session_connected = false;
+        self.pending.reset = None;
+        self.queued.held = None;
+        self.queued.disconnect_when_sent = false;
+        let unread = std::mem::take(&mut self.pending.text);
+        if self.layer3_uses() {
+            unread.iter().for_each(|received| self.discard(received));
+        }
+        if let Some(attached) = self.session.take() {
+            attached.send_closed(why);
+        }
+    }
+
+    fn discard(&self, received: &session::Received) {
+        if let session::Received::Data { data, .. } = received {
+            self.switch.discarded().text(data);
+        }
     }
 
     /// Offer what is held to the transmit window, piece by piece.
@@ -921,6 +959,7 @@ impl LinkThread {
                 return false;
             }
             Room::Gone if self.text_is_dropped() => {
+                self.discard(&received);
                 crate::metrics::record_frame_dropped("no_session");
                 debug!(
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -1082,7 +1121,7 @@ impl LinkThread {
             key: self.key,
             port: self.port_id,
             session,
-            on_layer3_link: false,
+            on_layer3_link: self.layer3_uses(),
         };
         match self.offer(call) {
             Ok(()) => {
@@ -1094,7 +1133,7 @@ impl LinkThread {
                 self.session_connected = false;
                 true
             }
-            Err(_) if self.has_owner() => {
+            Err(_) if self.layer3_uses() => {
                 // The router, or ROSE, uses this link: it stays, and
                 // the text nobody serves is dropped.
                 warn!(
@@ -1118,7 +1157,7 @@ impl LinkThread {
     }
 
     fn offer(&self, call: crate::listener::Incoming) -> Result<(), crate::listener::Incoming> {
-        if self.placed_by_us {
+        if self.placed_by_us() {
             return Err(call);
         }
         self.switch.listeners().offer(call)
@@ -1128,7 +1167,11 @@ impl LinkThread {
     /// link: on a link the router uses, the link is worth more than
     /// the text.
     fn text_is_dropped(&self) -> bool {
-        self.session.is_none() && self.has_owner()
+        self.session.is_none() && self.layer3_uses()
+    }
+
+    fn layer3_uses(&self) -> bool {
+        self.origin.admitted_for_layer3() || self.has_owner()
     }
 
     /// Whether the router or ROSE uses this link.
@@ -1318,12 +1361,10 @@ impl LinkThread {
     fn session_gone(&mut self) {
         info!(
             port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-            "session gone — disconnecting"
+            "session gone"
         );
-        self.session = None;
-        self.session_connected = false;
-        self.pending.reset = None;
-        self.handle_event(Event::DisconnectRequest);
+        self.release_session(session::Closed::Normal);
+        self.end_text();
     }
 
     /// Send a DisconnectRequest through the state machine so DISC
@@ -1453,7 +1494,7 @@ impl LinkThread {
                 // waiting to be spoken to first.  A neighbor's link
                 // was admitted by the network layer and waits for its
                 // first frame to say whose it is.
-                if self.session.is_none() && self.admitted_by_a_text_service {
+                if self.session.is_none() && self.admitted_by_a_text_service() {
                     self.offer_connection(false);
                 }
                 self.tell_connected();
