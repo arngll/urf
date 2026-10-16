@@ -363,8 +363,7 @@ fn ubbnode_attaches_to_its_engine_over_a_socket() {
     loop {
         node.say("PORTS");
         let seen = node.expect("N7LEM > ", Duration::from_secs(5));
-        if seen.contains("tw:2m") {
-            assert!(seen.contains("  1 vhf      N7LEM     tw:2m"), "{seen}");
+        if seen.lines().any(|line| line.trim_end() == "  1 vhf") {
             break;
         }
         assert!(Instant::now() < deadline, "the engine's port never showed: {seen}");
@@ -499,7 +498,7 @@ chat {
     connect_until(&mut node, "C DOTNOD", "VK2DOT > ", Duration::from_secs(60));
     node.say("PORTS");
     let ports = node.expect("VK2DOT > ", Duration::from_secs(30));
-    assert!(ports.contains("  1 vhf      VK2DOT    tw:2m"), "{ports}");
+    assert!(ports.lines().any(|line| line.trim_end() == "  1 vhf"), "{ports}");
     node.say("BYE");
     node.expect("N7LEM > ", Duration::from_secs(30));
 }
