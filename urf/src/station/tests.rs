@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: ISC
+
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
+use std::process::Command;
+
+use station_api::v1;
+use tokio::net::UnixStream;
+
+use super::Socket;
+
+const CHILD: &str = "URF_STATION_SOCKET_CHILD";
+const TEST: &str = "station::tests::a_child_reaches_stationd_over_the_socket_it_inherits";
+
+struct Table;
+
+#[tonic::async_trait]
+impl v1::sessions_server::Sessions for Table {
+    async fn list(
+        &self,
+        _: tonic::Request<v1::ListRequest>,
+    ) -> Result<tonic::Response<v1::ListReply>, tonic::Status> {
+        Ok(tonic::Response::new(v1::ListReply {
+            sessions: vec![v1::Session {
+                number: 7,
+                caller: "KZ2X-7".into(),
+                protocol: v1::Protocol::Ax25.into(),
+                service: "NODE".into(),
+                pid: 4242,
+                since: Some(prost_types::Timestamp { seconds: 1_760_000_000, nanos: 0 }),
+            }],
+        }))
+    }
+}
+
+struct Discipline;
+
+#[tonic::async_trait]
+impl v1::tty_server::Tty for Discipline {
+    async fn get(
+        &self,
+        _: tonic::Request<v1::GetRequest>,
+    ) -> Result<tonic::Response<v1::Terminal>, tonic::Status> {
+        Ok(tonic::Response::new(v1::Terminal {
+            mode: v1::Mode::Cooked.into(),
+            echo: v1::Echo::Character.into(),
+            line_ending: v1::LineEnding::Crlf.into(),
+            charset: v1::Charset::Ascii.into(),
+            input: 3,
+            output: 11,
+        }))
+    }
+
+    async fn set_mode(
+        &self,
+        request: tonic::Request<v1::SetModeRequest>,
+    ) -> Result<tonic::Response<v1::Applied>, tonic::Status> {
+        Ok(tonic::Response::new(v1::Applied { input: request.into_inner().output + 100 }))
+    }
+
+    async fn set_echo(
+        &self,
+        _: tonic::Request<v1::SetEchoRequest>,
+    ) -> Result<tonic::Response<v1::Applied>, tonic::Status> {
+        Err(tonic::Status::failed_precondition("a socket session has no discipline"))
+    }
+
+    async fn set_charset(
+        &self,
+        _: tonic::Request<v1::SetCharsetRequest>,
+    ) -> Result<tonic::Response<v1::Applied>, tonic::Status> {
+        Err(tonic::Status::failed_precondition("a socket session has no discipline"))
+    }
+
+    async fn drain(
+        &self,
+        _: tonic::Request<v1::DrainRequest>,
+    ) -> Result<tonic::Response<v1::DrainReply>, tonic::Status> {
+        Ok(tonic::Response::new(v1::DrainReply {}))
+    }
+}
+
+async fn as_child() {
+    let socket = Socket::inherited().await.unwrap();
+    assert!(matches!(Socket::inherited().await, Err(super::Error::Taken)));
+    for session in socket.sessions().list().await.unwrap() {
+        eprintln!(
+            "{} {} {} {} {} {}",
+            session.number,
+            session.caller,
+            session.protocol,
+            session.service,
+            session.pid,
+            session.since
+        );
+    }
+    let mut tty = socket.tty();
+    eprintln!("{:?}", tty.get().await.unwrap());
+    eprintln!("{:?}", tty.set_mode(crate::tty::Mode::Raw, super::tty::Written(20)).await.unwrap());
+    let refused = tty.set_echo(None, super::tty::Written(20)).await.unwrap_err();
+    let super::Error::Status(status) = refused else { panic!("{refused:?}") };
+    eprintln!("{:?}", status.code());
+}
+
+#[tokio::test]
+async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
+    if std::env::var_os(CHILD).is_some() {
+        return as_child().await;
+    }
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    let theirs = OwnedFd::from(theirs);
+    let raw = theirs.as_raw_fd();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args([TEST, "--exact", "--nocapture", "--test-threads", "1"]).env(CHILD, "1");
+    unsafe {
+        command.pre_exec(move || {
+            let mut three = OwnedFd::from_raw_fd(super::DESCRIPTOR);
+            let duped = rustix::io::dup2(OwnedFd::from_raw_fd(raw).as_fd(), &mut three);
+            std::mem::forget(three);
+            duped.map_err(std::io::Error::from)
+        });
+    }
+    let child = command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(theirs);
+    let child = tokio::task::spawn_blocking(move || child.wait_with_output());
+    ours.set_nonblocking(true).unwrap();
+    let ours = UnixStream::from_std(ours).unwrap();
+    let server = tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(v1::sessions_server::SessionsServer::new(Table))
+            .add_service(v1::tty_server::TtyServer::new(Discipline))
+            .serve_with_incoming(tokio_stream::iter([Ok::<_, std::io::Error>(ours)])),
+    );
+    let output = child.await.unwrap().unwrap();
+    server.abort();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let printed = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        printed.lines().collect::<Vec<_>>(),
+        [
+            "7 KZ2X-7 AX.25 NODE 4242 2025-10-09T08:53:20Z",
+            "Terminal { mode: Cooked, echo: Some(Character), line_ending: CrLf, charset: Ascii, \
+             delivered: Delivered(3), written: Written(11) }",
+            "Delivered(120)",
+            "FailedPrecondition",
+        ]
+    );
+}

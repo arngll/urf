@@ -1,0 +1,517 @@
+// SPDX-License-Identifier: ISC
+// Copyright (C) 2026 Dan Cross (KZ2X)
+
+syntax = "proto3";
+
+package station.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+service Tty {
+  rpc Get(GetRequest) returns (Terminal);
+  rpc SetMode(SetModeRequest) returns (Applied);
+  rpc SetEcho(SetEchoRequest) returns (Applied);
+  rpc SetCharset(SetCharsetRequest) returns (Applied);
+  rpc Drain(DrainRequest) returns (DrainReply);
+}
+
+enum Mode {
+  MODE_UNSPECIFIED = 0;
+  MODE_COOKED = 1;
+  MODE_RAW = 2;
+}
+
+enum Echo {
+  ECHO_UNSPECIFIED = 0;
+  ECHO_NONE = 1;
+  ECHO_CHARACTER = 2;
+  ECHO_LINE = 3;
+}
+
+enum LineEnding {
+  LINE_ENDING_UNSPECIFIED = 0;
+  LINE_ENDING_CR = 1;
+  LINE_ENDING_LF = 2;
+  LINE_ENDING_CRLF = 3;
+}
+
+enum Charset {
+  CHARSET_UNSPECIFIED = 0;
+  CHARSET_ASCII = 1;
+  CHARSET_UTF8 = 2;
+}
+
+message GetRequest {}
+
+message Terminal {
+  Mode mode = 1;
+  Echo echo = 2;
+  LineEnding line_ending = 3;
+  Charset charset = 4;
+  uint64 input = 5;
+  uint64 output = 6;
+}
+
+message SetModeRequest {
+  Mode mode = 1;
+  uint64 output = 2;
+}
+
+message SetEchoRequest {
+  Echo echo = 1;
+  uint64 output = 2;
+}
+
+message SetCharsetRequest {
+  Charset charset = 1;
+  uint64 output = 2;
+}
+
+message Applied {
+  uint64 input = 1;
+}
+
+message DrainRequest {
+  uint64 output = 1;
+}
+
+message DrainReply {}
+
+service Bus {
+  rpc Attach(stream Up) returns (stream Down);
+}
+
+message Topic {
+  oneof conference {
+    string chat = 1;
+    uint32 convers = 2;
+  }
+}
+
+message Attributes {
+  string name = 1;
+  string qth = 2;
+  string personal = 3;
+}
+
+message Node {
+  oneof node {
+    Here here = 1;
+    string remote = 2;
+  }
+}
+
+message Here {}
+
+message Member {
+  string callsign = 1;
+  Node node = 2;
+  Attributes attributes = 3;
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_LINE = 1;
+  KIND_ACTION = 2;
+  KIND_NOTICE = 3;
+}
+
+message Up {
+  oneof message {
+    Join join = 1;
+    Leave leave = 2;
+    Say say = 3;
+    Update update = 4;
+    Rename rename = 5;
+    Invite invite = 6;
+    SetTopic set_topic = 7;
+    Members members = 8;
+    History history = 9;
+  }
+}
+
+message Join {
+  Topic topic = 1;
+  Attributes attributes = 2;
+}
+
+message Leave {
+  Topic topic = 1;
+}
+
+message Say {
+  Topic topic = 1;
+  Kind kind = 2;
+  string text = 3;
+  optional string to = 4;
+}
+
+message Update {
+  Topic topic = 1;
+  Attributes attributes = 2;
+}
+
+message Rename {
+  string name = 1;
+}
+
+message Invite {
+  string to = 1;
+  Topic topic = 2;
+}
+
+message SetTopic {
+  Topic topic = 1;
+  string text = 2;
+}
+
+message Members {
+  Topic topic = 1;
+}
+
+message History {
+  Topic topic = 1;
+}
+
+message Down {
+  google.protobuf.Timestamp at = 1;
+  Node origin = 2;
+  uint64 sequence = 3;
+  oneof message {
+    Joined joined = 4;
+    Arrived arrived = 5;
+    Departed departed = 6;
+    Said said = 7;
+    Changed changed = 8;
+    Invited invited = 9;
+    TopicSet topic_set = 10;
+    Missed missed = 11;
+  }
+}
+
+message Joined {
+  Topic topic = 1;
+  repeated Member members = 2;
+}
+
+message Arrived {
+  Topic topic = 1;
+  Member member = 2;
+}
+
+message Departed {
+  Topic topic = 1;
+  Member member = 2;
+}
+
+message Said {
+  Topic topic = 1;
+  Member from = 2;
+  Kind kind = 3;
+  string text = 4;
+  optional string to = 5;
+}
+
+message Changed {
+  Topic topic = 1;
+  Member member = 2;
+}
+
+message Invited {
+  Topic topic = 1;
+  Member from = 2;
+  string to = 3;
+}
+
+message TopicSet {
+  Topic topic = 1;
+  Member by = 2;
+  string text = 3;
+}
+
+message Missed {
+  Topic topic = 1;
+  uint64 count = 2;
+}
+
+service Call {
+  rpc Connect(stream CallUp) returns (stream CallDown);
+}
+
+message Address {
+  string callsign = 1;
+  uint32 ssid = 2;
+}
+
+message Endpoint {
+  oneof endpoint {
+    NetRom netrom = 1;
+    Ax25 ax25 = 2;
+    Rose rose = 3;
+  }
+}
+
+message NetRom {
+  Address destination = 1;
+}
+
+message Ax25 {
+  string port = 1;
+  Address destination = 2;
+  repeated Address via = 3;
+}
+
+message Rose {
+  string dnic = 1;
+  string number = 2;
+  optional Address called = 3;
+}
+
+message CallUp {
+  oneof message {
+    Endpoint endpoint = 1;
+    bytes data = 2;
+  }
+}
+
+message CallDown {
+  oneof message {
+    Connected connected = 1;
+    bytes data = 2;
+    Ended ended = 3;
+  }
+}
+
+message Connected {
+  Address source = 1;
+}
+
+message Ended {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_DISCONNECTED = 1;
+    REASON_BUSY = 2;
+    REASON_NO_ANSWER = 3;
+    REASON_NO_ROUTE = 4;
+    REASON_FAILED = 5;
+  }
+  Reason reason = 1;
+}
+
+service Forward {
+  rpc ReceiveMessage(ReceiveMessageRequest) returns (ReceiveMessageReply);
+  rpc Dispositions(DispositionsRequest) returns (DispositionsReply);
+  rpc Reached(PartnerRequest) returns (ReachedReply);
+  rpc SessionEnded(SessionEndedRequest) returns (SessionEndedReply);
+  rpc ForwardNow(PartnerRequest) returns (ForwardNowReply);
+  rpc RoutePending(RoutePendingRequest) returns (RoutePendingReply);
+  rpc RunHousekeeping(RunHousekeepingRequest) returns (RunHousekeepingReply);
+  rpc Partners(PartnersRequest) returns (PartnersReply);
+  rpc Partner(PartnerRequest) returns (PartnerReply);
+  rpc TxQueue(PartnerRequest) returns (TxQueueReply);
+  rpc Offer(PartnerRequest) returns (OfferReply);
+}
+
+enum MessageType {
+  MESSAGE_TYPE_UNSPECIFIED = 0;
+  MESSAGE_TYPE_PERSONAL = 1;
+  MESSAGE_TYPE_BULLETIN = 2;
+  MESSAGE_TYPE_TRAFFIC = 3;
+}
+
+message Attachment {
+  string name = 1;
+  string content_type = 2;
+  bytes data = 3;
+}
+
+message Delivery {
+  MessageType type = 1;
+  string from = 2;
+  string to = 3;
+  string at = 4;
+  string bid = 5;
+  string subject = 6;
+  bytes body = 7;
+  repeated Attachment attachments = 8;
+}
+
+message ReceiveMessageRequest {
+  Delivery delivery = 1;
+}
+
+message ReceiveMessageReply {
+  enum Rejection {
+    REJECTION_UNSPECIFIED = 0;
+    REJECTION_FILTERED = 1;
+    REJECTION_DUPLICATE_BID = 2;
+  }
+  oneof outcome {
+    uint32 stored = 1;
+    Rejection rejected = 2;
+  }
+}
+
+enum Format {
+  FORMAT_UNSPECIFIED = 0;
+  FORMAT_ASCII = 1;
+  FORMAT_BINARY = 2;
+}
+
+message Proposal {
+  oneof proposal {
+    ProposedMessage message = 1;
+    Encapsulated encapsulated = 2;
+  }
+}
+
+message ProposedMessage {
+  Format format = 1;
+  MessageType type = 2;
+  string from = 3;
+  string to = 4;
+  string at = 5;
+  string bid = 6;
+  uint64 size = 7;
+}
+
+message Encapsulated {
+  string bid = 1;
+  uint64 size = 2;
+  uint64 compressed_size = 3;
+}
+
+message Disposition {
+  oneof disposition {
+    Accept accept = 1;
+    Reject reject = 2;
+    Defer defer = 3;
+    uint64 restart = 4;
+  }
+}
+
+message Accept {}
+message Reject {}
+message Defer {}
+
+message DispositionsRequest {
+  repeated Proposal proposals = 1;
+}
+
+message DispositionsReply {
+  repeated Disposition dispositions = 1;
+}
+
+message PartnerRequest {
+  Address remote = 1;
+}
+
+message ReachedReply {}
+
+message SessionEndedRequest {
+  Address remote = 1;
+  repeated string destinations = 2;
+  google.protobuf.Duration rtt = 3;
+  oneof outcome {
+    uint64 delivered = 4;
+    Failed failed = 5;
+  }
+}
+
+message Failed {}
+
+message SessionEndedReply {}
+
+message ForwardNowReply {
+  enum Called {
+    CALLED_UNSPECIFIED = 0;
+    CALLED_STARTED = 1;
+    CALLED_ALREADY_FORWARDING = 2;
+    CALLED_NOT_A_PARTNER = 3;
+    CALLED_FAILED = 4;
+  }
+  Called called = 1;
+}
+
+message RoutePendingRequest {}
+
+message RoutePendingReply {
+  uint64 routed = 1;
+}
+
+message RunHousekeepingRequest {}
+
+message RunHousekeepingReply {
+  uint64 expired = 1;
+  uint64 purged = 2;
+  uint64 bids_removed = 3;
+  uint64 old_logs_deleted = 4;
+  uint64 non_delivery_reports = 5;
+}
+
+message PartnersRequest {}
+
+message Partner {
+  Address remote = 1;
+  uint64 queued = 2;
+}
+
+message PartnersReply {
+  repeated Partner partners = 1;
+}
+
+message PartnerReply {
+  optional Partner partner = 1;
+}
+
+message TxQueueReply {
+  repeated uint32 messages = 1;
+}
+
+message SidFlags {
+  bool blocked = 1;
+  bool hierarchical = 2;
+  bool compressed = 3;
+  bool b1 = 4;
+  bool b2 = 5;
+  bool didadit = 6;
+}
+
+message Offer {
+  SidFlags sid = 1;
+  google.protobuf.Duration open_for = 2;
+}
+
+message OfferReply {
+  optional Offer offer = 1;
+}
+
+service Sessions {
+  rpc List(ListRequest) returns (ListReply);
+}
+
+enum Protocol {
+  PROTOCOL_UNSPECIFIED = 0;
+  PROTOCOL_AX25 = 1;
+  PROTOCOL_NETROM = 2;
+  PROTOCOL_ROSE = 3;
+  PROTOCOL_TELNET = 4;
+  PROTOCOL_SSH = 5;
+  PROTOCOL_HTTP = 6;
+}
+
+message ListRequest {}
+
+message Session {
+  uint64 number = 1;
+  string caller = 2;
+  Protocol protocol = 3;
+  string service = 4;
+  uint32 pid = 5;
+  google.protobuf.Timestamp since = 6;
+}
+
+message ListReply {
+  repeated Session sessions = 1;
+}

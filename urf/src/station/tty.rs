@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: ISC
+
+use station_api::v1;
+use tonic::transport::Channel;
+
+use super::Error;
+use crate::tty::{Charset, EchoPolicy, LineEnding, Mode};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Written(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Delivered(pub u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Terminal {
+    pub mode: Mode,
+    pub echo: Option<EchoPolicy>,
+    pub line_ending: LineEnding,
+    pub charset: Charset,
+    pub delivered: Delivered,
+    pub written: Written,
+}
+
+pub fn mode(mode: Mode) -> v1::Mode {
+    match mode {
+        Mode::Cooked => v1::Mode::Cooked,
+        Mode::Raw => v1::Mode::Raw,
+    }
+}
+
+pub fn echo(echo: Option<EchoPolicy>) -> v1::Echo {
+    match echo {
+        None => v1::Echo::None,
+        Some(EchoPolicy::Character) => v1::Echo::Character,
+        Some(EchoPolicy::Line) => v1::Echo::Line,
+    }
+}
+
+pub fn line_ending(ending: LineEnding) -> v1::LineEnding {
+    match ending {
+        LineEnding::Cr => v1::LineEnding::Cr,
+        LineEnding::Lf => v1::LineEnding::Lf,
+        LineEnding::CrLf => v1::LineEnding::Crlf,
+    }
+}
+
+pub fn charset(charset: Charset) -> v1::Charset {
+    match charset {
+        Charset::Ascii => v1::Charset::Ascii,
+        Charset::Utf8 => v1::Charset::Utf8,
+    }
+}
+
+pub fn read_mode(mode: v1::Mode) -> Option<Mode> {
+    match mode {
+        v1::Mode::Unspecified => None,
+        v1::Mode::Cooked => Some(Mode::Cooked),
+        v1::Mode::Raw => Some(Mode::Raw),
+    }
+}
+
+pub fn read_echo(echo: v1::Echo) -> Option<Option<EchoPolicy>> {
+    match echo {
+        v1::Echo::Unspecified => None,
+        v1::Echo::None => Some(None),
+        v1::Echo::Character => Some(Some(EchoPolicy::Character)),
+        v1::Echo::Line => Some(Some(EchoPolicy::Line)),
+    }
+}
+
+pub fn read_line_ending(ending: v1::LineEnding) -> Option<LineEnding> {
+    match ending {
+        v1::LineEnding::Unspecified => None,
+        v1::LineEnding::Cr => Some(LineEnding::Cr),
+        v1::LineEnding::Lf => Some(LineEnding::Lf),
+        v1::LineEnding::Crlf => Some(LineEnding::CrLf),
+    }
+}
+
+pub fn read_charset(charset: v1::Charset) -> Option<Charset> {
+    match charset {
+        v1::Charset::Unspecified => None,
+        v1::Charset::Ascii => Some(Charset::Ascii),
+        v1::Charset::Utf8 => Some(Charset::Utf8),
+    }
+}
+
+impl TryFrom<v1::Terminal> for Terminal {
+    type Error = Error;
+
+    fn try_from(terminal: v1::Terminal) -> Result<Self, Error> {
+        Ok(Self {
+            mode: read_mode(terminal.mode()).ok_or(Error::Malformed("mode"))?,
+            echo: read_echo(terminal.echo()).ok_or(Error::Malformed("echo"))?,
+            line_ending: read_line_ending(terminal.line_ending())
+                .ok_or(Error::Malformed("line ending"))?,
+            charset: read_charset(terminal.charset()).ok_or(Error::Malformed("charset"))?,
+            delivered: Delivered(terminal.input),
+            written: Written(terminal.output),
+        })
+    }
+}
+
+impl From<Terminal> for v1::Terminal {
+    fn from(terminal: Terminal) -> Self {
+        Self {
+            mode: mode(terminal.mode).into(),
+            echo: echo(terminal.echo).into(),
+            line_ending: line_ending(terminal.line_ending).into(),
+            charset: charset(terminal.charset).into(),
+            input: terminal.delivered.0,
+            output: terminal.written.0,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Tty {
+    client: v1::tty_client::TtyClient<Channel>,
+}
+
+impl Tty {
+    pub(super) fn new(channel: Channel) -> Self {
+        Self { client: v1::tty_client::TtyClient::new(channel) }
+    }
+
+    pub async fn get(&mut self) -> Result<Terminal, Error> {
+        self.client.get(v1::GetRequest {}).await?.into_inner().try_into()
+    }
+
+    pub async fn set_mode(&mut self, to: Mode, after: Written) -> Result<Delivered, Error> {
+        let request = v1::SetModeRequest { mode: mode(to).into(), output: after.0 };
+        Ok(Delivered(self.client.set_mode(request).await?.into_inner().input))
+    }
+
+    pub async fn set_echo(
+        &mut self,
+        to: Option<EchoPolicy>,
+        after: Written,
+    ) -> Result<Delivered, Error> {
+        let request = v1::SetEchoRequest { echo: echo(to).into(), output: after.0 };
+        Ok(Delivered(self.client.set_echo(request).await?.into_inner().input))
+    }
+
+    pub async fn set_charset(&mut self, to: Charset, after: Written) -> Result<Delivered, Error> {
+        let request = v1::SetCharsetRequest { charset: charset(to).into(), output: after.0 };
+        Ok(Delivered(self.client.set_charset(request).await?.into_inner().input))
+    }
+
+    pub async fn drain(&mut self, after: Written) -> Result<(), Error> {
+        self.client.drain(v1::DrainRequest { output: after.0 }).await?;
+        Ok(())
+    }
+}

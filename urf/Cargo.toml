@@ -83,6 +83,8 @@ full = [
     "dep:tracing-opentelemetry",
     "dep:tracing-subscriber",
     "dep:unicode-width",
+    "dep:station-api",
+    "dep:prost-types",
     "dep:md-5",
     "dep:hex",
     "dep:cobs",
@@ -149,6 +151,7 @@ tracing-opentelemetry = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 unicode-width = { workspace = true, optional = true }
 winnow.workspace = true
+station-api = { workspace = true, optional = true }
 md-5 = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 cobs = { workspace = true, optional = true }
@@ -166,6 +169,7 @@ crc32fast = { workspace = true, optional = true }
 loom = "0.7.2"
 
 [dev-dependencies]
+rustix = { workspace = true }
 serde_json.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
