@@ -1,6 +1,7 @@
 # The Session Manager
 
-DRAFT for owner review, 2026-10-16.  Governs the restoration of the
+DRAFT for owner review, 2026-10-16; revised to the owner's answers
+of the same day (section 6).  Governs the restoration of the
 per-session design: stationd spawns a program for each session, and
 ubbnode is that program.  Supersedes the parts of
 [session-daemon.md](../../stationd/design/session-daemon.md) and
@@ -243,10 +244,8 @@ stationd is the station.  It reads the station configuration and:
    side ends: the child's exit disconnects the circuit; the circuit's
    end closes the child's descriptor and, after a grace period,
    signals it.  stationd reaps every child.
-5. **Passes the session's identity in the environment**, with the
-   names already in use (`ubbnode/src/session/mod.rs`,
-   `State::environment`, usrv-rxj): `CALLSIGN`, `NODE`,
-   `AUTHENTICATED`, `ROLES`, `PACLEN`, `PROTOCOL`, `REMOTE`, `PORT`.
+5. **Passes the caller in the environment** (4.6): `URF_REMOTE_USER`,
+   `URF_PROTOCOL`, `URF_AUTHENTICATED`, `URF_CONFIG`.
 6. **Hosts the shared state and the station services** (4.3).
 7. **Serves the station socket** (4.4) to the processes it spawned.
 
@@ -345,7 +344,8 @@ station socket with it.
 ### 4.2 ubbnode, the per-session program
 
 ubbnode is started by stationd with the session on standard input and
-output and its identity in the environment.  It:
+output, its station socket on descriptor 3, and the caller in the
+environment (4.6).  It:
 
 - opens the stores it needs directly (`identity.db`, the message,
   profile, WP, HADR and MHEARD stores), as SQLite is meant to be used
@@ -353,11 +353,12 @@ output and its identity in the environment.  It:
 - runs one `Session` over its standard input and output, reading
   lines in cooked mode and bytes in raw mode from stationd's
   discipline, and setting mode and echo through `Tty` (4.1.1);
-- places outgoing calls itself (4.5);
-- reaches chat, CONVERS, forwarding and the session table through the
-  station socket (4.4);
-- subscribes to packetd's `Monitor` itself for the MONITOR command,
-  and reads NODES, ROUTES, LINKS and PORTS from packetd itself;
+- places outgoing calls through the station socket (4.5);
+- takes part in chat and CONVERS on the bus (4.4.1), and reaches
+  forwarding and the session table through the station socket;
+- subscribes to packetd's `Monitor` for the MONITOR command, and reads
+  NODES, ROUTES, LINKS and PORTS from packetd, through `urf::packet`;
+  it places no call there;
 - asks aprsd directly for the APRS commands, as now;
 - exits when the session ends.
 
@@ -367,79 +368,67 @@ It listens for nothing and serves nothing.  `main.rs`, `router.rs`,
 
 ### 4.3 Where shared state and station services live
 
-**Recommendation: in stationd.**  stationd already holds the
-session table and every Internet listener, and the shared state is
-station state in the same sense:
+Decided (owner, 2026-10-16): chat and CONVERS talk to remote systems,
+so their link side is stationd's.  The users taking part
+interactively run programs separate from stationd: ubbnode in its
+chat or CONVERS mode.  stationd's chat and CONVERS components reach
+those programs over a local publish/subscribe bus (4.4.1), not by a
+per-session call.  Everything else in classes (b) and (c) is
+stationd's.
 
 | What | Where | Reached by a session through |
 |---|---|---|
 | session table | stationd | station socket, `Sessions` |
-| chat room and its links to other nodes | stationd | station socket, `Chat` |
-| CONVERS conference and its host links | stationd | station socket, `Convers` |
+| the bus, and on it the chat rooms and CONVERS channels | stationd | station socket, `Bus` |
+| chat links to other nodes: RTL handshake, keepalives, gossip relay, duplicate suppression | stationd's chat component, a bus client | — |
+| CONVERS host links | stationd's CONVERS component, a bus client | — |
 | forwarding schedule, outbound forward sessions, connect scripts, housekeeping | stationd | station socket, `Forward` |
+| outgoing calls for a session | stationd | station socket, `Call` |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway, UPnP | stationd | — |
 | HTTP (pages, webmail, admin, webconfig, logs, APRS pages, metrics, RHP, web terminal), SMTP, POP3, IMAP, NNTP, FTP, finger, relay, SFTP | stationd | — |
+| the ttylink operator port | stationd (4.8) | — |
 | the stores | SQLite files | opened directly by every process |
-| monitor and routing tables | packetd | packet.v1, directly |
+| monitor and routing tables | packetd | packet.v1, read directly |
 
-Chat and CONVERS are the hard case because one address carries two
-kinds of caller.  A configured link partner calling the chat address
-is a node-to-node link, and a person calling it is a user.  With the
-room in stationd, stationd's router tells them apart as
+One address carries two kinds of caller.  A configured link partner
+calling the chat or CONVERS address is a node-to-node link, and a
+person calling it is a user.  stationd's router tells them apart as
 `ServiceRouter::answer_chat_link` does today, by caller: a link goes
-to the room in-process, and a user gets a spawned ubbnode in chat
-mode, which joins the room over the station socket.  Outbound links
-are the room's own packet.v1 circuits.
+to the component in-process, and a user gets a spawned ubbnode in
+chat or CONVERS mode.  Outbound links are the components' own
+packet.v1 circuits.
 
-The other placement considered:
+`chat/engine.rs` and `convers/engine.rs` split along that line.  The
+link protocols, the gossip relay and duplicate suppression go to
+stationd's components.  The user's side, reading slash commands and
+formatting what is heard, goes to ubbnode's chat and CONVERS modes.
+Who is in which room or channel is the bus's presence (4.4.1).
 
-- **Separate long-running programs** (a chat server, a CONVERS
-  server, a forwarding daemon), each supervised by stationd.  Each
-  shared-state owner is then its own failure domain, and chat could
-  be "convers is convers" in scope.md's sense.  Against it: a link
-  partner's circuit arrives at stationd, which holds the listener
-  (packet.v1 6.9 allows one NET/ROM listener per callsign), so
-  stationd must relay each link circuit's bytes to that program over
-  yet another socket; each program needs its own configuration
-  reading, supervision and restart policy; and stationd still serves
-  SMTP and the relay, which need the forwarding schedule, so the
-  forwarding daemon would be one more hop for stationd itself.  It
-  buys isolation stationd's tasks already have as separate tasks, at
-  the cost of four processes and three more interfaces.
-
-Code placement follows: programs never depend on programs
-([layering](../../design/layering.md)), so what both stationd and
-ubbnode use moves into a library both depend on.  That is the stores
-and their record types; mail routing, filters and delivery; and the
-FBB, B1/B2, ABTP and DIDADIT protocols.  The recommendation is `urf`
-(`urf::store::{message, profile, wp, hadr, mheard}`, `urf::mail`),
-since `urf` is by definition what more than one program shares.  The
-chat and CONVERS rooms, the forwarding schedule and every server move
-to stationd; the node, the BBS, the command language and the session
-modes stay in ubbnode.
+Code placement (decided, owner, 2026-10-16): what both stationd and
+ubbnode use is in `urf`, since programs never depend on programs
+([layering](../../design/layering.md)).  That is the stores and their
+record types (`urf::store::{message, profile, wp, hadr, mheard}`);
+mail routing, filters and delivery, and the FBB, B1/B2, ABTP and
+DIDADIT protocols (`urf::mail`); and the chat and CONVERS wire
+formats the bus messages carry.  The components, the forwarding
+schedule and every server move to stationd; the node, the BBS, the
+command language and the session modes stay in ubbnode.
 
 ### 4.4 The station socket
 
-Each spawned process gets a station socket of its own: one end of a
-Unix domain socket pair that stationd creates for the session and the
-child inherits across exec as descriptor 3, as it inherits its
-standard input and output (scope.md: "children inherit their
-descriptors").  stationd serves gRPC on the other end, `proto/station`
-(package `station.v1`).  gRPC because every other interface between
-urf's programs is gRPC, and its streams fit chat.  The socket is the
-session: it needs no name, path or credential check, a child speaks
-only as its own session's caller, and it is closed when the session
-ends.  The services:
+Decided (owner, 2026-10-16), as proposed.  Each spawned process gets
+a station socket of its own: one end of a Unix domain socket pair
+that stationd creates for the session and the child inherits across
+exec as descriptor 3, as it inherits its standard input and output
+(scope.md: "children inherit their descriptors").  stationd serves
+gRPC on the other end, `proto/station` (package `station.v1`).  The
+socket is the session: it needs no name, path or credential check, a
+child speaks only as its own session's caller, and stationd closes it
+when the session ends.  The services:
 
-- **`Tty`**: the line discipline's control, 4.1.1.
-
-- **`Chat`**: a bidirectional stream; the first message joins as the
-  session's caller (name and QTH from the profile store), then lines
-  typed go up and lines said come down.  The room parses slash
-  commands, as `chat/engine.rs` does now.  `Post` for the node's
-  one-line post.
-- **`Convers`**: the same shape, `signed_on` or `arrived`, then
-  lines.
+- **`Tty`**: the line discipline's control (4.1.1).
+- **`Bus`**: chat and CONVERS (4.4.1).
+- **`Call`**: an outgoing call for this session (4.5).
 - **`Forward`**: the requests of `forward/service.rs`'s
   `ForwardCommand` that need the schedule: `ReceiveMessage`,
   `Dispositions`, `Reached`, `SessionEnded`, `ForwardNow`,
@@ -448,45 +437,127 @@ ends.  The services:
   hearing a SID, ABTP) speaks the protocol itself and goes through
   `Forward` for what the schedule decides.
 - **`Sessions`**: the session table, for USERS; each entry names its
-  caller, origin, service and child's pid.
+  caller, protocol, service and child's pid.
 
-packet.v1 is not this channel: it is packetd's, it carries circuits,
-and chat between two of the station's own sessions is not a circuit.
+#### 4.4.1 The bus
+
+The bus is a task in stationd.  Its clients are the processes stationd
+spawned, each through `Bus` on its own station socket, and stationd's
+chat and CONVERS components in-process.  It has no socket of its own:
+every participant is a session stationd spawned, so the station
+socket already says who is speaking, which a shared socket among
+processes of one user could not.
+
+**Topics.**  A topic is a name: `chat/<room>` for a chat room and
+`convers/<channel>` for a CONVERS channel, its number in decimal.  The
+chat component subscribes to every `chat/` topic and the CONVERS
+component to every `convers/` topic.  A topic exists while anyone is
+joined to it.
+
+**A member** is a callsign, the node it is on (this station, or the
+remote node a link reported it from), and its attributes: the name
+and QTH from the profile store for chat, and the personal text for
+CONVERS.
+
+**Messages.**  `Bus` is one bidirectional stream per process.  Up,
+from a participant:
+
+| Message | Meaning |
+|---|---|
+| `Join{topic, attributes}` | join the topic as this session's caller |
+| `Leave{topic}` | leave it |
+| `Say{topic, text, to}` | say a line to the topic, or to one member of it when `to` is set |
+| `Update{topic, attributes}` | change one's attributes |
+
+Down, to every member of the topic, in one order per topic:
+
+| Message | Meaning |
+|---|---|
+| `Joined{topic, members}` | to the joiner only: who is on the topic now |
+| `Arrived{topic, member}` | someone joined |
+| `Departed{topic, member}` | someone left, or their session or link ended |
+| `Said{topic, from, text, to}` | a line, to the topic or to one member |
+| `Changed{topic, member}` | someone's attributes changed |
+| `Missed{topic, count}` | this subscriber fell behind and lost `count` messages |
+
+stationd stamps `from` and the member in `Join` with the session's
+caller, so a participant cannot speak as anyone else.  The
+components publish for remote members with the remote node named,
+and hear everything said locally, which they relay on their links.
+
+**Joining, leaving, saying, hearing.**  A participant joins with
+`Join` and learns the topic's members from `Joined`; it says with
+`Say` and hears every `Said`, `Arrived`, `Departed` and `Changed` on
+its topics, its own `Said` included, so every member sees one order.
+Changing chat topic or CONVERS channel is `Leave` then `Join`.  When
+a participant's stream or session ends, the bus publishes `Departed`
+for each topic it was on.  Each subscriber's queue is bounded; when
+it is full the bus drops that subscriber's oldest message and sends
+`Missed`, so a slow RF user cannot hold up a room.
 
 ### 4.5 Outgoing calls
 
-A session's `CONNECT` is the child's own packet.v1 circuit, through
-`urf::packet` to packetd, as a Linux program calls `connect(2)` on an
-AF_AX25 socket.  stationd's packetd attachment is not in the path:
-the child relays its standard input and output, cooked by stationd's
-discipline, to the circuit (`session/mode/gateway.rs`) until the user
-leaves.
+Decided (owner, 2026-10-16): a program run for a user never connects
+out as the station's callsign.
 
-session-wiring.md says which callsign the call uses: the user's
-callsign, with the SSID flipped for an over-the-air caller; the
-caller's own for a telnet, SSH or web caller.  packetd refuses an
-AX.25 call from a (port, address) another client holds (packet-api.md
-6.9, U1–U2).  stationd's listeners hold the station's AX.25
-addresses, so a user whose callsign is the station's, who would call
-as `station.ax25_callsign`, is refused `IN_USE` when that address is
-one stationd listens on.  NET/ROM and ROSE circuits hold nothing and
-are unaffected.  Open question 2.
+A session's `CONNECT` is a `Call` on its station socket: a
+bidirectional stream whose first message names the endpoint
+(`node/connect.rs`'s forms: a NET/ROM callsign, a port and callsign
+with digipeaters, a ROSE address).  stationd places the circuit on its
+own packetd attachment, with the source session-wiring.md gives: the
+caller's callsign, with the SSID flipped for an over-the-air caller,
+and the caller's own for a telnet, SSH or web caller.  The stream then
+carries the circuit's bytes both ways and ends with the circuit's
+close reason.  The child relays its standard input and output to it
+(`session/mode/gateway.rs`) until the user leaves.
+
+stationd refuses the call, `PERMISSION_DENIED`, when that source is
+any of the station's own callsigns: the station callsign,
+`station.ax25_callsign`, `station.netrom_callsign`, or any address a
+service answers at.  It refuses a caller who has not proved they may
+transmit (`router.rs`'s `may_transmit_unproved`) the same way.  The
+station socket is where this is enforced because packetd cannot be
+the place: packet.v1 lets any client use any callsign (packet-api.md
+6.9), stationd and its children are packet.v1 clients alike, and
+packet.v1 stays as it is.  Since stationd places every call, the
+earlier `IN_USE` problem (a child calling from an address stationd's
+listener holds) does not arise.  Children run as stationd's user and
+can reach packetd's socket; that is not a security boundary (4.6).
 
 ### 4.6 Identity and authentication
 
+Decided (owner, 2026-10-16):
+
+- stationd is unprivileged and never runs as root.  Its children run
+  as the same user.  There is no per-service user or group.
+  Protecting data is the administrator's job, with ordinary file
+  permissions.
 - **Internet callers log in at stationd**: telnet (callsign and
-  password, or SRP-6a), SSH (password or key), the web terminal
-  (HTTP login), against `identity.db`.  `AUTHENTICATED` is true,
-  `ROLES` names the caller's roles.
+  password, or SRP-6a), SSH (password or key), the web terminal (HTTP
+  login), against `identity.db`.
 - **RF callers are who packetd says**: the operator packetd names
-  behind the circuit, else the caller's address.  `AUTHENTICATED` is
-  false.  Whether such a caller may transmit through the station
-  (`Proven::ListeningOnly`, `router.rs` `may_transmit_unproved`) is
-  decided by stationd and passed in the environment.
+  behind the circuit, else the caller's address.
 - **Sysop at the node prompt**: the PASSWORD challenge runs in
   ubbnode against `identity.db`, as now, and lasts for that process.
-- The mail servers check passwords in stationd, as now in ubbnode,
-  through `urf::auth`.
+  An authenticated caller's roles are read from `identity.db` by the
+  child.
+- The mail servers check passwords in stationd through `urf::auth`.
+
+The child learns who the caller is from the environment stationd sets
+at spawn.  The whole set:
+
+| Variable | Value | Set |
+|---|---|---|
+| `URF_REMOTE_USER` | the caller's callsign, uppercase ASCII, with `-SSID` when the SSID is not 0: `KZ2X`, `KZ2X-7`.  A telnet, SSH or web login names an operator, with no SSID. | always |
+| `URF_PROTOCOL` | how the caller reached the station: `AX.25`, `NET/ROM`, `ROSE`, `telnet`, `ssh` or `http` (the web terminal).  A NET/ROM circuit routed by INP3 is `NET/ROM`. | always |
+| `URF_AUTHENTICATED` | `true` when the caller authenticated to stationd.  Unset or any other value means not authenticated. | only when true |
+| `URF_CONFIG` | the path of the station configuration stationd read, so the child finds the stores and its definitions | always |
+
+The old names go: `CALLSIGN` and `AUTHENTICATED` become
+`URF_REMOTE_USER` and `URF_AUTHENTICATED`; `PROTOCOL` becomes
+`URF_PROTOCOL`.  `NODE` is in the configuration; `ROLES` is in
+`identity.db`; `PACLEN`, `REMOTE` and `PORT` are stationd's, which
+holds the circuit, places the calls and keeps the session table.
 
 ### 4.7 What becomes of each piece
 
@@ -500,119 +571,205 @@ are unaffected.  Open question 2.
 | ubbnode's Internet servers, `http/`, `rhp/`, `isp/`, `upnp.rs` | move to stationd |
 | the web terminal (`http/terminal.rs`, `ws_io.rs`) | stationd's HTTP; each WebSocket is a session that spawns ubbnode |
 | `ssh/sftp.rs` | stationd's SSH, in-process over the message store |
+| `chat/`, `convers/`, `services/{chat,convers}.rs` | link side to stationd's components; user side to ubbnode's modes; wire formats to `urf` |
 | `urf::transport::Router`, `Answered` | stationd's router; ubbnode has none |
 | `urf::sessions` | stationd's session table |
-| `urf::packet` | kept; used by stationd and by every child that places a call |
+| `urf::packet` | kept; stationd's attachment, and children's reads of the monitor and routing tables |
 | `session/mode/spawn.rs`, `Next::Spawn` | deleted; stationd spawns |
-| ttylinkd | a program stationd spawns per call on the talk addresses (open question 5); later priority |
+| ttylinkd | deleted; stationd's operator port (4.8) |
 | aprsd | unchanged: a packet.v1 datagram client, no sessions; later priority |
 | kissemud, agwemud | unchanged; last |
 | `sim_tests` | kept, moved with the forwarding code to stationd; it drives the forwarding schedule and the answering side's protocol in one process over simulated circuits, which is what it tests; process boundaries are tested by the live tests below |
 | session-daemon.md, scope.md, layering.md, terminal-interface.md, http-terminal.md, keyboard-to-keyboard.md | updated to this design; terminal-interface.md deleted |
 
+### 4.8 The ttylink operator port
+
+Decided (owner, 2026-10-16): stationd listens on a ttylink operator
+port that speaks SSH and has some number of slots.  The operator
+connects and authenticates to stationd directly, and each slot is an
+SSH channel; the operator's client multiplexes between the active
+slots.
+
+**Slots.**  The operator's client opens a session channel for each
+slot it wants, up to the port's `slots`.  A channel with no call on
+it is a free slot.  The operator is:
+
+- **available**: connected, with a free slot;
+- **busy**: connected, with no free slot;
+- **away**: nothing connected.
+
+**A call** to a ttylink address (`address ax25 "KZ2X-4"`, a NET/ROM
+alias, TCP port 87) while the operator is available is given a free
+slot.  The caller is sent `Welcome to TTY-Link at <station>` and the
+operator's channel is sent one line naming the caller, how they
+came, and the time, rung with a bell, as JNOS does.  Then each line
+one types goes to the other.  stationd runs `urf::tty` on both ends
+in cooked mode, as on any session of their protocols.  The caller's
+disconnect sends `*** <caller> disconnected` on the channel and frees
+the slot; the operator ending the channel ends the call, and the
+caller is told the operator has left.
+
+**Unanswered.**  A call while the operator is away is sent the
+port's `away` text, and while busy its `busy` text, after the owner's
+2026-09-19 ruling that a missed call leaves mail: both texts tell the
+caller to leave mail, and the defaults are `The operator is away.
+Leave mail for <operator> at <bbs>.` and `The operator is busy.
+Leave mail for <operator> at <bbs>.`.  stationd then disconnects once
+the text is delivered.  No call waits for a slot.
+
+**Configuration**, in the station configuration:
+
+```kdl
+ttylink {
+    address ax25 "KZ2X-4"
+    address netrom "KZTALK" quality=200
+    address tcp "[::]:87"
+    operator {
+        address tcp "[::]:9030"
+        callsign "KZ2X"
+        slots 2
+        busy "The operator is busy.  Leave mail for KZ2X at KZ2X."
+        away "The operator is away.  Leave mail for KZ2X at KZ2X."
+    }
+}
+```
+
+`callsign` names who may log in to the operator port, against
+`identity.db` by password or SSH key.  `slots` is required and at
+least 1.
+
+**ttylinkd goes.**  Recommendation: stationd's operator-port
+component does the talk handling itself rather than spawning a
+ttylinkd per call and bridging it to a slot.  The talk is a relay
+between two sessions stationd already holds, the call and the SSH
+channel, plus a banner and two refusal texts; a spawned ttylinkd
+would have nothing to do that stationd would not have to do for it
+again on each side.  `operators.rs`'s available, busy and away logic
+moves into the component.
+
 ## 5. Plan
 
-Each task is one bead; the criterion is what is true when it closes.
+Each task is one bead under urf-5l8, in this order; the criterion is
+what is true when it closes.
 
 1. **The stores are safe across processes.**  Every write is a
    `BEGIN IMMEDIATE` transaction; every read-modify-write runs inside
    one; schema creation and migration run inside one at open.
-   Criterion: a test runs two processes (or two `DbActor`s on one
-   file) that each make 1000 interleaved get-or-create, WP, HADR,
-   MHEARD and message-create writes; it asserts the exact final row
-   counts and values and that no call returned `SQLITE_BUSY`.
-2. **Shared code moves to `urf`.**  The stores, their record types,
-   mail routing, filters and delivery, and the FBB, B1/B2, ABTP and
-   DIDADIT protocols.  Criterion: ubbnode and stationd build against
-   them in `urf`; their tests pass there.
-3. **`proto/station`.**  `station.v1` with `Tty`, `Chat`, `Convers`,
+   Criterion: a test runs two processes on one set of files that each
+   make 1000 interleaved get-or-create, WP, HADR, MHEARD and
+   message-create writes; it asserts the exact final row counts and
+   values and that no call returned `SQLITE_BUSY`.
+2. **Shared code moves to `urf`**: the stores and their record types,
+   mail routing, filters and delivery, the FBB, B1/B2, ABTP and
+   DIDADIT protocols, and the chat and CONVERS wire formats.
+   Criterion: ubbnode and stationd build against them in `urf`, and
+   their tests pass there.
+3. **`proto/station`**: `station.v1` with `Tty`, `Bus`, `Call`,
    `Forward` and `Sessions`, and a client handle in `urf` over an
-   inherited descriptor.  Criterion: the proto round-trip tests pass.
-4. **The rename lands**, sessiond to stationd (another agent's).
-5. **stationd's session manager.**  It listens on packetd and on TCP
+   inherited descriptor 3.  Criterion: the proto round-trip tests
+   pass.
+4. **stationd's session manager.**  It listens on packetd and on TCP
    for the configured services, routes by destination, refuses barred
    callers, spawns with each attachment (`tty`, `socket`, `pty`),
    runs `urf::tty` on `tty` sessions with the initial terminal 4.1.1
    gives each origin, serves `Tty` on descriptor 3 with the offset
-   ordering, sets the environment and ends sessions from either side.  `proto/terminal`, `urf::terminal` and the
-   `terminal.v1` server are deleted.  Criterion: a test configures a
-   spawn service running a fixture program that prints its
-   environment and echoes; a telnet caller and an AX.25 caller
-   through a live packetd each see the exact expected lines, and the
-   fixture's pids differ.  A second test sets raw after writing a
-   prompt and asserts the exact bytes: the prompt with the origin's
-   line ending, then input bytes after the returned offset unedited
-   and unechoed, a ^U among them; and that every `Tty` call on a
+   ordering, sets the 4.6 environment, and ends sessions from either
+   side.  `proto/terminal`, `urf::terminal` and the `terminal.v1`
+   server are deleted.  Criterion: a fixture program that prints its
+   environment and echoes is reached by a telnet caller and by an
+   AX.25 caller through a live packetd; each sees the exact expected
+   lines, and the two pids differ.  A second test sets raw after
+   writing a prompt and asserts the exact bytes: the prompt with the
+   origin's line ending, then the input after the returned offset
+   unedited and unechoed, a ^U among it; and every `Tty` call on a
    `socket` session is `FAILED_PRECONDITION`.
-6. **stationd configures packetd** with `Configure` and `Route*` from
+5. **stationd configures packetd** with `Configure` and `Route*` from
    the station configuration.  Criterion: after boot, packetd's
-   `Configuration` equals the identity the configuration names.
-7. **stationd hosts the shared state and services**: chat with its
-   links, CONVERS with its links, the forwarding schedule and
-   outbound forwarding, beacons, MHEARD, heard trimming, WP
-   housekeeping, the ISP gateway, UPnP, and serves `station.v1`.
-   `sim_tests` moves with forwarding.  Criterion: their tests pass in
-   stationd, `sim.sh` passes, and a `station.v1` client test joins
-   chat and reads an exact line.
-8. **stationd serves the Internet protocols**: HTTP with every page,
+   `Configuration` and `RouteStat` equal what the configuration
+   names.
+6. **`Call`.**  stationd places a session's outgoing call with the
+   source session-wiring.md gives and refuses the station's own
+   callsigns and unproved callers.  Criterion: tests assert the exact
+   source callsign for an RF, a telnet and an SSH caller, and
+   `PERMISSION_DENIED` for a caller logged in as the station callsign
+   and for one who has not proved they may transmit.
+7. **The bus and the chat and CONVERS components.**  The bus as 4.4.1
+   says; the components hold the links and relay to and from the
+   bus.  Criterion: tests with two `Bus` clients assert the exact
+   `Joined`, `Arrived`, `Said`, `Departed` and `Missed` sequences,
+   that `from` is the session's caller whatever the client sends, and
+   that a line said locally is relayed on a chat link and a CONVERS
+   link to a simulated peer, and a line from the peer is heard.
+8. **stationd hosts the other services**: the forwarding schedule and
+   outbound forwarding, `Forward` and `Sessions`, beacons, mail
+   beacons, MHEARD, heard trimming, WP housekeeping, the ISP gateway
+   and UPnP.  `sim_tests` moves with forwarding.  Criterion: their
+   tests pass in stationd, and `sim.sh` passes.
+9. **stationd serves the Internet protocols**: HTTP with every page,
    webmail, admin, webconfig, RHP and the web terminal, SMTP, POP3,
    IMAP, NNTP, FTP, finger, the relay and SFTP.  Criterion: their
    tests pass in stationd, and the boot test probes each against
    stationd.
-9. **ubbnode is a per-session program.**  `main.rs` takes the session
-   on stdio and its identity from the environment, opens the stores,
-   runs one `Session` over stdin and stdout with no `urf::tty` of its
-   own, sets raw, cooked and echo through `Tty` (BBS binary transfer,
-   DIDADIT, ABTP, password entry), places `CONNECT` through `urf::packet`, and
-   uses `station.v1` for chat, CONVERS, forwarding and USERS.
-   Everything 4.2 lists as leaving it is deleted.  Criterion:
-   ubbnode's unit tests pass, and a test runs the binary over a
-   socket pair with a fixed environment and asserts the exact node
-   prompt and the reply to one command.
-10. **Live tests.**  Criteria, each an exact transcript:
+10. **ubbnode is a per-session program.**  It takes the session on
+    standard input and output and the caller from the 4.6
+    environment, opens the stores, runs one `Session` with no
+    `urf::tty` of its own, sets raw, cooked and echo through `Tty`
+    (BBS binary transfer, DIDADIT, ABTP, password entry), places
+    `CONNECT` through `Call`, and uses `Bus`, `Forward` and
+    `Sessions`.  Everything 4.2 lists as leaving it is deleted.
+    Criterion: ubbnode's unit tests pass, and a test runs the binary
+    over a socket pair with a fixed environment and a test `station.v1`
+    server on descriptor 3, and asserts the exact node prompt and the
+    reply to one command.
+11. **Live tests**, each an exact transcript:
     - a telnet caller and an AX.25 caller reach the node prompt at
-      once, and `station.v1` `Sessions` shows two ubbnode processes
-      with different pids;
+      once, and `Sessions` shows two ubbnode processes with different
+      pids;
     - a telnet user and an AX.25 user join CHAT, in two processes,
       and a line one types reaches the other exactly;
     - the same for CONVERS;
-    - a node `CONNECT` from a spawned ubbnode reaches LinBPQ's
-      prompt;
-    - `tools/interop.sh` passes with stationd and per-session
-      ubbnode: LinBPQ and JNOS2 calling the node, the BBS and chat;
-      BBS forwarding both ways with LinBPQ; the LinBPQ chat link.
-11. **The documents follow** (4.7).
+    - a node `CONNECT` from a spawned ubbnode reaches LinBPQ's prompt
+      from the caller's SSID-flipped callsign;
+    - `tools/interop.sh` passes: LinBPQ and JNOS2 calling the node,
+      the BBS and chat; BBS forwarding both ways with LinBPQ; the
+      LinBPQ chat link.
+12. **The ttylink operator port**, and ttylinkd deleted.  Criterion:
+    tests assert the exact texts an AX.25 caller sees when the
+    operator is away, busy, and available, the operator channel's
+    notice line, a line each way, and that a slot is freed when the
+    caller disconnects.
+13. **The documents follow** (4.7).
 
-ttylinkd, aprsd, kissemud and agwemud follow after, in that order.
+aprsd, kissemud and agwemud follow, in that order.
 
-## 6. Open questions for the owner
+## 6. Decisions
 
-1. **Shared state and services in stationd, or in separate
-   programs?**  Recommendation: stationd (4.3).  The cost is a large
-   stationd; the alternative costs a socket and a supervised process
-   per service, and a byte relay for every chat and CONVERS link.
-2. **A user whose AX.25 call would come from an address stationd
-   listens on** (4.5).  Options: (a) the configuration must give
-   `station.ax25_callsign` an address no service listens on, checked
-   at parse; (b) stationd places that call for the child and relays
-   it; (c) the station's own callsign may not place AX.25 calls from
-   the prompt.  Recommendation: (a): it keeps the child a plain
-   packet.v1 client, and it is the same rule session-wiring.md already
-   states for why a node's AX.25 callsign differs from its NET/ROM
-   one.
-3. **Where the shared code lives** (4.3).  Recommendation: `urf`.
-   The alternative is a library crate of its own for the stores and
-   mail protocols.
-4. **The station socket** (4.4): gRPC on an inherited descriptor 3,
-   the name `station.v1`, and `Tty` with offsets for ordering (4.1.1).
-   Recommendation: as written; the owner names them.  The other
-   ordering is in-band control on the data socket, which the ruling's
-   explicit RPC rules out.
-5. **ttylinkd as a spawned program.**  A call to the talk address
-   spawns ttylinkd, which must reach whoever is at the console.
-   Recommendation: the operator's console client connects to a
-   socket stationd serves, and stationd joins the spawned ttylinkd's
-   session to it; designed when ttylinkd's turn comes.
-6. **Which user a child runs as.**  ax25d names a user per service.
-   Recommendation: each service's configuration names the user and
-   group the program runs as, defaulting to stationd's own.
+The owner's answers to this document's open questions, 2026-10-16:
+
+1. **Shared state and services.**  The link side of chat and CONVERS
+   is stationd's; the users run separate programs that reach
+   stationd's components over a local publish/subscribe bus;
+   everything else in (b) and (c) is stationd's (4.3, 4.4.1).
+2. **The station's own callsign.**  Forbidden: a program run for a
+   user never connects out as the station's callsign.  Enforced at
+   the station socket's `Call` (4.5).  The `IN_USE` workaround is
+   dropped.
+3. **Shared code** is in `urf` (4.3).
+4. **Users and identity.**  stationd is unprivileged and never runs as
+   root; its children run as the same user; no per-service user or
+   group; protecting data is the administrator's.  The caller is in
+   `URF_` variables (4.6).
+5. **The station socket** is descriptor 3, gRPC `station.v1`, and
+   `Tty` with byte offsets (4.4, 4.1.1).
+6. **ttylink** is an SSH operator port in stationd with slots (4.8).
+
+## 7. Still open
+
+1. **ttylinkd or stationd for the talk handling** (4.8).
+   Recommendation: stationd's operator-port component; ttylinkd is
+   deleted.
+2. **The bus's chat history.**  The chat room keeps its last 1440
+   records today, and a joiner can ask for them.  Recommendation: the
+   chat component keeps that history and answers a joiner's request
+   for it on the bus as `Said` messages to that member only, so the
+   bus itself keeps no history.
