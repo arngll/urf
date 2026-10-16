@@ -141,7 +141,6 @@ fn node(call: &str) -> packet_api::v1::ConfigureRequest {
         netrom: Some(packet_api::v1::netrom::Node {
             callsign: Some(ax25(call)),
             alias: None,
-            quality: 200,
         }),
         ..Default::default()
     }
