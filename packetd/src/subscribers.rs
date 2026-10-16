@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use crate::sync::RwLock;
+use crate::sync::{AtomicU64, RwLock};
 
 /// What a subscriber wants of what is published.
 pub(crate) trait Wants<T> {
@@ -26,6 +26,16 @@ const QUEUE: usize = 64;
 struct Subscriber<F, T> {
     filter: F,
     tx: tokio::sync::mpsc::Sender<T>,
+    lost: Arc<AtomicU64>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Lost(Arc<AtomicU64>);
+
+impl Lost {
+    pub(crate) fn take(&self) -> u64 {
+        self.0.swap(0, std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 /// Everyone who asked.
@@ -50,10 +60,15 @@ impl<F, T> Default for Subscribers<F, T> {
 impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     /// Receive what `filter` admits, until the receiver is dropped.
     pub(crate) fn subscribe(&self, filter: F) -> tokio::sync::mpsc::Receiver<T> {
+        self.subscribe_counting(filter).0
+    }
+
+    pub(crate) fn subscribe_counting(&self, filter: F) -> (tokio::sync::mpsc::Receiver<T>, Lost) {
         let (tx, rx) = tokio::sync::mpsc::channel(QUEUE);
+        let lost = Arc::new(AtomicU64::new(0));
         let mut table = self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.push(Subscriber { filter, tx });
-        rx
+        table.push(Subscriber { filter, tx, lost: Arc::clone(&lost) });
+        (rx, Lost(lost))
     }
 
     /// Whether anyone is subscribed at all, so a publisher can skip
@@ -68,10 +83,11 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     pub(crate) fn publish(&self, item: &T, dropped: &'static str) {
         let table = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut gone = false;
-        for Subscriber { filter, tx } in table.iter() {
+        for Subscriber { filter, tx, lost } in table.iter() {
             if tx.is_closed() {
                 gone = true;
             } else if filter.wants(item) && tx.try_send(item.clone()).is_err() {
+                lost.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 crate::metrics::record_frame_dropped(dropped);
             }
         }

@@ -61,7 +61,7 @@ impl Service {
             ),
             _ => (Vec::new(), Vec::new()),
         };
-        let watching = self.switch.monitor().subscribe(crate::monitor::Filter {
+        let (watching, lost) = self.switch.monitor().subscribe_counting(crate::monitor::Filter {
             heard: request.heard,
             frames: request.frames,
             ports: Ports::named(ports),
@@ -69,20 +69,30 @@ impl Service {
             stations: stations.into_iter().collect(),
         });
         let service = self.clone();
-        let stream = tokio_stream::wrappers::ReceiverStream::new(watching).filter_map(move |e| {
-            let event = match e {
-                crate::monitor::Event::Frame(f) => {
-                    v1::monitor_event::Event::Observed(Box::new(observed(&service, &f, &pids)?))
+        let stream = async_stream::stream! {
+            let mut watching = watching;
+            while let Some(e) = watching.recv().await {
+                let count = lost.take();
+                if count > 0 {
+                    yield Ok(v1::MonitorEvent {
+                        event: Some(v1::monitor_event::Event::Dropped(v1::Dropped { count })),
+                    });
                 }
-                crate::monitor::Event::Heard(h) => v1::monitor_event::Event::Heard(v1::Heard {
-                    port: service.port_name(h.port),
-                    at: Some(wire::timestamp(h.at_unix_ms)),
-                    station: Some(v1::heard::Station::Ax25(wire::ax25(h.station))),
-                    digipeated: h.digipeated,
-                }),
-            };
-            Some(Ok(v1::MonitorEvent { event: Some(event) }))
-        });
+                let event = match e {
+                    crate::monitor::Event::Frame(f) => match observed(&service, &f, &pids) {
+                        Some(observed) => v1::monitor_event::Event::Observed(Box::new(observed)),
+                        None => continue,
+                    },
+                    crate::monitor::Event::Heard(h) => v1::monitor_event::Event::Heard(v1::Heard {
+                        port: service.port_name(h.port),
+                        at: Some(wire::timestamp(h.at_unix_ms)),
+                        station: Some(v1::heard::Station::Ax25(wire::ax25(h.station))),
+                        digipeated: h.digipeated,
+                    }),
+                };
+                yield Ok(v1::MonitorEvent { event: Some(event) });
+            }
+        };
         Ok(reply(Box::pin(stream) as Events<v1::MonitorEvent>))
     }
 }

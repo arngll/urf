@@ -252,7 +252,7 @@ impl Service {
             BoundAddress::Ax25(_) => crate::datagram::Protocol::Ax25Ui,
             BoundAddress::Arngll(_) => crate::datagram::Protocol::Arngll,
         };
-        let heard = self.switch.datagrams().subscribe(crate::datagram::Filter {
+        let (heard, lost) = self.switch.datagrams().subscribe_counting(crate::datagram::Filter {
             protocols: std::iter::once(protocol).collect(),
             ports: Ports::named([port]),
         });
@@ -262,6 +262,17 @@ impl Service {
         tokio::spawn(async move {
             let mut heard = tokio_stream::wrappers::ReceiverStream::new(heard);
             while let Some(d) = heard.next().await {
+                let count = lost.take();
+                if count > 0
+                    && hearing
+                        .send(Ok(datagram_event(v1::datagram_event::Event::Dropped(v1::Dropped {
+                            count,
+                        }))))
+                        .await
+                        .is_err()
+                {
+                    return;
+                }
                 if let Some(received) = received(&d, &wanted)
                     && hearing
                         .send(Ok(datagram_event(v1::datagram_event::Event::Received(received))))

@@ -2709,7 +2709,7 @@ each to be closed later:
 - **The station identity is still packetd's configuration** (step 6):
   `Configure` and `Configuration` answer `UNIMPLEMENTED`.
 - **The monitor** fills `Observed.raw`, `port`, `at`, `direction` and
-  `ax25`, but not `layer3`, and never reports `Dropped`.
+  `ax25`, but not `layer3`.
 - **`SetOptions`** answers `UNIMPLEMENTED`.
 
 1. **Approve this document.**

@@ -1334,7 +1334,8 @@ async fn a_monitor_that_falls_behind_is_told_how_many_frames_it_lost() {
         .await
         .unwrap()
         .into_inner();
-    let heard = protocol::ax25::Frame::ui(id("APRS"), id("W1AW"), &[], Pid::NoLayer3, b"hi").encode();
+    let heard =
+        protocol::ax25::Frame::ui(id("APRS"), id("W1AW"), &[], Pid::NoLayer3, b"hi").encode();
     engine.switch.route_frame(VHF, &heard);
     tokio::time::timeout(Duration::from_secs(5), watching.next()).await.unwrap().unwrap().unwrap();
     for _ in 0..1000 {
@@ -1342,7 +1343,11 @@ async fn a_monitor_that_falls_behind_is_told_how_many_frames_it_lost() {
     }
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
-        let event = tokio::time::timeout(Duration::from_secs(5), watching.next()).await.unwrap().unwrap().unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(5), watching.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
         if let Some(v1::monitor_event::Event::Dropped(dropped)) = event.event {
             assert!(dropped.count > 0);
             return;
