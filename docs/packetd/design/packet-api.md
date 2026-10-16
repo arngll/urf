@@ -2708,7 +2708,8 @@ each to be closed later:
   link is up.
 - **The station identity is still packetd's configuration** (step 6):
   `Configure` and `Configuration` answer `UNIMPLEMENTED`.
-- **The monitor** decodes NET/ROM in `Observed.layer3`, but not ROSE.
+- **The monitor** decodes a ROSE REJECT as `TYPE_UNSPECIFIED`:
+  `rose.Packet.Type` names no REJECT.
 - **`SetOptions`**, and options on an attachment, change only an
   AX.25 circuit's paclen; anything else is `INVALID_ARGUMENT`.
 

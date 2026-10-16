@@ -98,13 +98,76 @@ fn circuit(info: &[u8]) -> Option<v1::netrom::Packet> {
     })
 }
 
-fn layer3(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
-    if parsed.pid()? != Pid::NetRom {
-        return None;
-    }
+fn netrom(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
     let info = parsed.info();
     let packet = if info.first() == Some(&0xFF) { nodes(parsed, info) } else { circuit(info) }?;
     Some(v1::observed::Layer3::Netrom(packet))
+}
+
+fn party(party: &protocol::rose::facility::Party) -> v1::rose::Station {
+    v1::rose::Station {
+        address: Some(wire::rose(party.address)),
+        callsign: Some(wire::ax25(party.call)),
+    }
+}
+
+fn call_request(
+    dest: urf::types::rose::Address,
+    src: urf::types::rose::Address,
+    facilities: &[u8],
+) -> (Option<v1::rose::Station>, Option<v1::rose::Station>) {
+    match protocol::rose::facility::Facilities::parse(facilities) {
+        Ok((facilities, _)) => (Some(party(&facilities.calling)), Some(party(&facilities.called))),
+        Err(_) => {
+            let bare = |a| v1::rose::Station { address: Some(wire::rose(a)), callsign: None };
+            (Some(bare(src)), Some(bare(dest)))
+        }
+    }
+}
+
+fn rose(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
+    use protocol::rose::packet::PacketBody as B;
+    use v1::rose::packet::Type as T;
+    let packet = protocol::rose::packet::Packet::parse(parsed.info()).ok()?;
+    let mut decoded = v1::rose::Packet { lci: u32::from(packet.lci.value()), ..Default::default() };
+    let kind = match packet.body {
+        B::CallRequest { dest, src, facilities } => {
+            (decoded.calling, decoded.called) = call_request(dest, src, &facilities);
+            T::CallRequest
+        }
+        B::CallAccepted => T::CallAccepted,
+        B::ClearRequest { cause, diagnostic, .. } => {
+            decoded.cleared = Some(v1::rose::Cleared {
+                cause: u32::from(u8::from(cause)),
+                diagnostic: u32::from(diagnostic),
+                local: false,
+            });
+            T::ClearRequest
+        }
+        B::ClearConfirmation => T::ClearConfirmation,
+        B::ResetRequest { .. } => T::ResetRequest,
+        B::ResetConfirmation => T::ResetConfirmation,
+        B::RestartRequest { .. } => T::RestartRequest,
+        B::RestartConfirmation => T::RestartConfirmation,
+        B::Data { data, .. } => {
+            decoded.data = data.to_vec();
+            T::Data
+        }
+        B::Rr { .. } => T::Rr,
+        B::Rnr { .. } => T::Rnr,
+        B::Rej { .. } => T::Unspecified,
+        B::Diagnostic { .. } => T::Diagnostic,
+    };
+    decoded.r#type = kind.into();
+    Some(v1::observed::Layer3::Rose(decoded))
+}
+
+fn layer3(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
+    match parsed.pid()? {
+        Pid::NetRom => netrom(parsed),
+        Pid::X25Plp => rose(parsed),
+        _ => None,
+    }
 }
 
 impl Service {

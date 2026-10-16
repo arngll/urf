@@ -1441,7 +1441,8 @@ async fn the_monitor_decodes_a_rose_clear_request() {
         },
     };
     let frame =
-        protocol::ax25::Frame::ui(id("NJ7P"), id("W1AW"), &[], Pid::X25Plp, &clear.encode()).encode();
+        protocol::ax25::Frame::ui(id("NJ7P"), id("W1AW"), &[], Pid::X25Plp, &clear.encode())
+            .encode();
     engine.switch.route_frame(VHF, &frame);
     let event = tokio::time::timeout(Duration::from_secs(5), watching.next())
         .await
