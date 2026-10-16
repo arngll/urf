@@ -1390,3 +1390,24 @@ async fn the_monitor_decodes_a_nodes_broadcast() {
         }))
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_circuit_takes_a_new_paclen() {
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let (circuit, up, _events) = accepted_circuit(&engine, &mut client).await;
+    let paclen = |n: u32| v1::Options {
+        protocol: Some(v1::options::Protocol::Ax25(v1::ax25::Options { paclen: Some(n), ..Default::default() })),
+    };
+    let effective = client
+        .packet
+        .set_options(v1::SetOptionsRequest { circuit: Some(circuit), options: Some(paclen(4)) })
+        .await
+        .unwrap()
+        .into_inner()
+        .effective;
+    assert_eq!(effective, Some(paclen(4)));
+    up.send(data(b"ABCDEFGH")).await.unwrap();
+    assert_eq!(wait_for(&engine.wire, information).info().as_ref(), b"ABCD");
+    assert_eq!(wait_for(&engine.wire, information).info().as_ref(), b"EFGH");
+}
