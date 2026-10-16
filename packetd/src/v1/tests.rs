@@ -1319,6 +1319,7 @@ async fn a_new_calls_stream_replaces_the_old_and_is_offered_the_calls_still_held
     let (first, mut old) = held(&mut client, listener.clone()).await;
     let (again, _new) = held(&mut client, listener).await;
     assert_eq!(again.circuit, first.circuit);
-    let replaced = tokio::time::timeout(Duration::from_secs(5), old.message()).await.unwrap().unwrap_err();
+    let replaced =
+        tokio::time::timeout(Duration::from_secs(5), old.message()).await.unwrap().unwrap_err();
     assert_eq!(reason(&replaced), (tonic::Code::Aborted, "REPLACED".to_owned()));
 }

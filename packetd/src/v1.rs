@@ -160,6 +160,8 @@ struct Listening {
     paclen: Option<NonZeroU16>,
     holds: Vec<Held>,
     request: v1::ListenRequest,
+    offered: Vec<(Number, v1::Held)>,
+    taking: Option<(tokio::task::AbortHandle, mpsc::Sender<Result<v1::CallsEvent, Status>>)>,
 }
 
 struct Bound {

@@ -296,6 +296,9 @@ impl Service {
                 number: number.0,
                 caller: Some(caller),
             };
+            if let Some(listening) = self.live().listeners.get_mut(&listener) {
+                listening.offered.push((number, held.clone()));
+            }
             let sent = events
                 .send(Ok(v1::CallsEvent { event: Some(v1::calls_event::Event::Held(held)) }))
                 .await;
@@ -553,6 +556,8 @@ impl Packet for Service {
                 paclen: listened.paclen,
                 holds: listened.holds,
                 request: request.clone(),
+                offered: Vec::new(),
+                taking: None,
             },
         );
         info!(listener = number.0, client = owner.0, "listening");
@@ -575,17 +580,31 @@ impl Packet for Service {
         let Named::Ours(number) = named else {
             return Err(refused(Refused::StaleInstance));
         };
-        let (owner, calls, hold, paclen) = {
-            let live = self.live();
-            let listening =
-                live.listeners.get(&number).ok_or_else(|| refused(Refused::UnknownDescriptor))?;
-            (listening.owner, listening.calls.clone(), listening.hold, listening.paclen)
-        };
-        let (tx, rx) = mpsc::channel(crate::session::UP_CAPACITY);
+        let (tx, rx) = mpsc::channel(crate::session::UP_CAPACITY + MAX_BACKLOG);
+        let mut live = self.live();
+        let circuits: BTreeMap<Number, State> =
+            live.circuits.iter().map(|(n, (c, _))| (*n, c.snapshot().state)).collect();
+        let listening =
+            live.listeners.get_mut(&number).ok_or_else(|| refused(Refused::UnknownDescriptor))?;
+        if let Some((old, events)) = listening.taking.take() {
+            old.abort();
+            let _ = events.try_send(Err(circuit::replaced()));
+        }
+        listening.offered.retain(|(n, _)| circuits.get(n) == Some(&State::Held));
+        for (_, held) in &listening.offered {
+            let _ = tx.try_send(Ok(v1::CallsEvent {
+                event: Some(v1::calls_event::Event::Held(held.clone())),
+            }));
+        }
+        let (owner, calls, hold, paclen) =
+            (listening.owner, listening.calls.clone(), listening.hold, listening.paclen);
         let service = self.clone();
-        tokio::spawn(
-            async move { service.take_calls(owner, number, calls, hold, paclen, tx).await },
-        );
+        let calling = tx.clone();
+        let task = tokio::spawn(async move {
+            service.take_calls(owner, number, calls, hold, paclen, calling).await;
+        });
+        listening.taking = Some((task.abort_handle(), tx));
+        drop(live);
         Ok(reply(events(rx)))
     }
 

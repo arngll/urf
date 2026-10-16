@@ -499,7 +499,7 @@ async fn recv(reader: Option<&mut session::Reader>) -> Option<Received> {
     }
 }
 
-fn replaced() -> Status {
+pub(crate) fn replaced() -> Status {
     crate::v1::status(
         tonic::Code::Aborted,
         v1::ErrorReason::Replaced,
