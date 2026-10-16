@@ -850,7 +850,7 @@ async fn a_netrom_circuit_between_two_nodes_is_placed_held_accepted_and_spoken_o
         .await
         .unwrap()
         .into_inner();
-    let (_b_up, mut b_events) = attach(&mut on_b, connected.circuit.unwrap(), 0).await;
+    let (b_up, mut b_events) = attach(&mut on_b, connected.circuit.unwrap(), 0).await;
     next(&mut b_events).await;
     let (held, _calls) = held(&mut on_a, listener).await;
     let a_circuit = held.circuit.unwrap();
@@ -858,13 +858,43 @@ async fn a_netrom_circuit_between_two_nodes_is_placed_held_accepted_and_spoken_o
         .accept(v1::AcceptRequest { circuit: Some(a_circuit.clone()), options: None })
         .await
         .unwrap();
-    let v1::circuit_event::Event::Established(_) = next(&mut b_events).await else {
+    let v1::circuit_event::Event::Established(established) = next(&mut b_events).await else {
         panic!("B's circuit is established");
     };
+    assert_eq!(
+        established.protocol,
+        Some(v1::established::Protocol::Netrom(v1::netrom::Established {
+            remote: Some(v1::netrom::Address {
+                node: Some(address("N7LEM")),
+                user: Some(address("N7LEM"))
+            }),
+            local: Some(v1::netrom::Address {
+                node: Some(address("VK2DOT")),
+                user: Some(address("VK2DOT-5"))
+            }),
+            window: 0,
+        })),
+        "the node called, and the operator here it is for"
+    );
     let (a_up, mut a_events) = attach(&mut on_a, a_circuit, 0).await;
     next(&mut a_events).await;
     a_up.send(data(b"WELCOME")).await.unwrap();
     assert_eq!(next(&mut b_events).await, v1::circuit_event::Event::Data(b"WELCOME".to_vec()));
+    b_up.send(data(b"HELLO")).await.unwrap();
+    assert_eq!(next(&mut a_events).await, v1::circuit_event::Event::Data(b"HELLO".to_vec()));
+    b_up.send(v1::AttachUp {
+        message: Some(v1::attach_up::Message::Disconnect(v1::Disconnect {})),
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(next(&mut a_events).await, v1::circuit_event::Event::Closed(_)),
+        "A hears B hang up"
+    );
+    assert!(
+        matches!(next(&mut b_events).await, v1::circuit_event::Event::Closed(_)),
+        "B's disconnect completes"
+    );
 }
 
 /// An engine whose one port, NJ7P, is a DAMA slave.
