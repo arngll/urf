@@ -1309,3 +1309,16 @@ async fn an_alias_advertised_for_one_callsign_is_in_use_for_another() {
     let status = client.packet.listen(listen("N7LEM-2")).await.unwrap_err();
     assert_eq!(reason(&status), (tonic::Code::AlreadyExists, "ALIAS_IN_USE".to_owned()));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_calls_stream_replaces_the_old_and_is_offered_the_calls_still_held() {
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let listener = listen_ax25(&mut client, "NJ7P").await.listener.unwrap();
+    engine.switch.route_frame(VHF, &sabm());
+    let (first, mut old) = held(&mut client, listener.clone()).await;
+    let (again, _new) = held(&mut client, listener).await;
+    assert_eq!(again.circuit, first.circuit);
+    let replaced = tokio::time::timeout(Duration::from_secs(5), old.message()).await.unwrap().unwrap_err();
+    assert_eq!(reason(&replaced), (tonic::Code::Aborted, "REPLACED".to_owned()));
+}
