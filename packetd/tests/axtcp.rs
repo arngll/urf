@@ -13,9 +13,10 @@
 use std::time::Duration;
 
 mod support;
+use support::ax25_listen;
 use support::{
-    Address, Packetd, Station, bins, free_ports, listening, log_dir, say_and_hang_up, spawn,
-    station, tail, wait_for_port,
+    Address, Packetd, Station, bins, free_ports, listening, log_dir, say_and_hang_up, spawn, tail,
+    wait_for_port,
 };
 
 /// A station on one axinetd channel, at the modem on `modem`.
@@ -55,13 +56,7 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
     let b = Packetd::start(&bins, &dir, "b", &station_on(b_modem, "VK2DOT"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &a.sessions.url(),
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&a.sessions.url(), ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, "N7LEM over TCP"));
 
     let (_, stdout, stderr) = bins.place_call(&[
@@ -124,13 +119,8 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     let packetd = Packetd::start(&bins, &dir, "packetd", &station_on(modem, "N7LEM"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _listener = runtime.block_on(listening(
-        &packetd.sessions.url(),
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&packetd.sessions.url(), ax25_listen("N7LEM")));
+    let _accepting = runtime.spawn(listener.accept());
 
     let mut host = std::net::TcpStream::connect(("127.0.0.1", kiss)).unwrap();
     host.set_read_timeout(Some(Duration::from_secs(10))).unwrap();

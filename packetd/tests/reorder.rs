@@ -24,6 +24,8 @@ use std::path::Path;
 use std::time::Duration;
 
 mod support;
+use support::ax25_listen;
+use support::rose_listen;
 use support::{
     Ether, LogDir, Packetd, Station, bins, client_at, listening, log_dir, netrom_listen,
     node_answering, say_lines_and_hang_up, station, tail, until_async,
@@ -111,13 +113,7 @@ fn ax25_lines(peers: &str) {
     let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &a_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
     let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
@@ -170,12 +166,13 @@ async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Durati
         within,
         |routes| format!("{what}: {routes:?}"),
         async || {
-            let routes = client.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
+            let routes =
+                client.station.routes(packet_api::v1::RoutesRequest {}).await.unwrap().into_inner();
             routes
                 .destinations
                 .iter()
                 .any(|d| {
-                    d.station == Some(station(call))
+                    d.node == Some(station(call))
                         && alias
                             .is_none_or(|a| d.alias.as_ref().map(|x| x.alias.as_str()) == Some(a))
                 })
@@ -309,16 +306,7 @@ netrom {{
     // daemon's node would, or they announce nothing (ukza-4y8).
     let _b_node = runtime.block_on(node_answering(&b.sessions.url(), "VK2DOT"));
     let _c_node = runtime.block_on(node_answering(&c_sessions, "VK3XX"));
-    let listener = runtime.block_on(listening(
-        &a_sessions,
-        packet_api::listen_request::Listen::Inp3(packet_api::Inp3Listen {
-            station: Some(station("N7LEM")),
-            advertise: vec![packet_api::Advertisement {
-                alias: Some(packet_api::Alias { alias: "NODEA".into() }),
-                quality: 255,
-            }],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&a_sessions, netrom_listen("N7LEM", "NODEA")));
     runtime.block_on(learned(
         &c_sessions,
         "N7LEM",
@@ -378,10 +366,7 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
     let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &a_sessions,
-        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
-    ));
+    let listener = runtime.block_on(listening(&a_sessions, rose_listen()));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
     let (_, stdout, stderr) = bins.place_call(&[
         "2080000001",
@@ -399,7 +384,7 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
         "120",
     ]);
     assert!(
-        stderr.contains("connected to 2080000001") && stderr.contains("over PROTOCOL_ROSE"),
+        stderr.contains("connected to 2080000001") && stderr.contains("over rose"),
         "the call was not placed over ROSE:\nstderr: {stderr}\n{}",
         logs(&dir, &["ether", "a", "b"])
     );

@@ -24,8 +24,9 @@ use tonic_health::pb::health_check_response::ServingStatus;
 use tonic_health::pb::health_client::HealthClient;
 
 mod support;
+use support::ax25_listen;
 use support::{
-    Address, Ether, Packetd, Station, bins, dial, listening, log_dir, station, tail, tried_async,
+    Address, Ether, Packetd, Station, bins, dial, listening, log_dir, tail, tried_async,
 };
 use testkit::packetd::Bins;
 
@@ -132,13 +133,7 @@ fn a_link_comes_down_when_its_modem_comes_back() {
     let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &a_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
     let caller = std::thread::spawn(move || {
         support::bins().place_call(&[
             "N7LEM",
@@ -159,8 +154,8 @@ fn a_link_comes_down_when_its_modem_comes_back() {
 
     let closed_by = runtime.block_on(async {
         let mut taken = listener.accept().await;
-        while let Some(Ok(msg)) = taken.circuit.next().await {
-            if matches!(msg.message, Some(packet_api::from_engine::Message::Data(_))) {
+        while let Some(Ok(event)) = taken.circuit.next().await {
+            if support::data_of(&event).is_some() {
                 break;
             }
         }
@@ -169,9 +164,9 @@ fn a_link_comes_down_when_its_modem_comes_back() {
         let _second = ether_again(&bins, &dir, &modem);
         let restarted = Instant::now();
         let closed = tokio::time::timeout(Duration::from_secs(60), async {
-            while let Some(Ok(msg)) = taken.circuit.next().await {
-                if let Some(packet_api::from_engine::Message::Close(close)) = msg.message {
-                    return Some(close);
+            while let Some(Ok(event)) = taken.circuit.next().await {
+                if let Some(packet_api::v1::circuit_event::Event::Closed(closed)) = event.event {
+                    return Some(closed);
                 }
             }
             None

@@ -17,9 +17,10 @@
 use std::time::Duration;
 
 mod support;
+use support::ax25_listen;
 use support::{
     Ether, Packetd, Station, bins, hear_then_say_and_hang_up, listening, log_dir, serve_circuit,
-    station, tail,
+    tail,
 };
 
 #[test]
@@ -42,18 +43,12 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
     let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &a_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        packet_api::Protocol::Ax25,
+        support::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -120,13 +115,7 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
     // the link comes down, however many times the channel loses it.
     // It waits to be spoken to so that the caller is established:
     // greeting on connect is its own case, in tests/linbpq.rs.
-    let listener = runtime.block_on(listening(
-        &a_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(hear_then_say_and_hang_up(listener, "hello and goodbye"));
 
     let (_, stdout, stderr) = bins.place_call(&[

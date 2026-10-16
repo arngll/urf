@@ -14,9 +14,10 @@ use std::time::Duration;
 use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
 mod support;
+use support::ax25_listen;
 use support::{
-    Address, Ether, Packetd, Station, bins, listening, log_dir, parsed, serve_circuit, station,
-    tail, unnumbered, watch,
+    Address, Ether, Packetd, Station, bins, listening, log_dir, parsed, serve_circuit, tail,
+    unnumbered, watch,
 };
 
 /// A packetd station on the ether's 2m channel that does AX.25 alone,
@@ -28,7 +29,7 @@ fn station_with(callsign: &str, modem: &Address, extra: &str) -> Station {
 /// Whether the caller's line is on the wire as an I-frame read at
 /// `modulus`.  `call` ends what it sends with a carriage return, as a
 /// station types it.
-fn text_at(seen: &[packet_api::MonitoredFrame], modulus: Modulus) -> bool {
+fn text_at(seen: &[packet_api::v1::Observed], modulus: Modulus) -> bool {
     parsed(seen, modulus).iter().any(|f| {
         matches!(f.control(), ControlField::I { .. })
             && f.pid() == Some(urf_protocol::ax25::Pid::NoLayer3)
@@ -37,7 +38,7 @@ fn text_at(seen: &[packet_api::MonitoredFrame], modulus: Modulus) -> bool {
 }
 
 /// The information of every XID frame the monitor saw.
-fn xids(seen: &[packet_api::MonitoredFrame]) -> std::vec::Vec<bytes::Bytes> {
+fn xids(seen: &[packet_api::v1::Observed]) -> std::vec::Vec<bytes::Bytes> {
     parsed(seen, Modulus::Mod8)
         .iter()
         .filter(|f| matches!(f.control(), ControlField::U { kind: UnnumberedKind::Xid, .. }))
@@ -50,7 +51,7 @@ fn xids(seen: &[packet_api::MonitoredFrame]) -> std::vec::Vec<bytes::Bytes> {
 fn call_between(
     a_extra: &str,
     b_extra: &str,
-) -> (std::vec::Vec<packet_api::MonitoredFrame>, String, String) {
+) -> (std::vec::Vec<packet_api::v1::Observed>, String, String) {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
@@ -60,18 +61,12 @@ fn call_between(
     let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &a_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: std::vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        packet_api::Protocol::Ax25,
+        support::Protocol::Ax25,
         Some("vhf"),
         None,
     ));

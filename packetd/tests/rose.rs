@@ -11,47 +11,54 @@ use std::process::Command;
 use std::time::Duration;
 
 mod support;
+use support::ax25_listen;
+use support::rose_listen;
 use support::{
-    Address, Ether, Packetd, Station, bins, client_at, greet_and_wait, listening,
-    listening_backlog, log_dir, log_says, plain, serve_circuit, station, tail, until,
+    Address, Ether, Packetd, Station, bins, greet_and_wait, listening, listening_backlog, log_dir,
+    log_says, plain, serve_circuit, station, tail, until,
 };
+
+struct HeldCall {
+    events: tonic::Streaming<packet_api::v1::CircuitEvent>,
+    to_engine: tokio::sync::mpsc::Sender<packet_api::v1::AttachUp>,
+    _client: support::Client,
+}
+
+impl HeldCall {
+    async fn let_go(mut self) {
+        let _ = self
+            .to_engine
+            .send(packet_api::v1::AttachUp {
+                message: Some(packet_api::v1::attach_up::Message::Disconnect(
+                    packet_api::v1::Disconnect {},
+                )),
+            })
+            .await;
+        while let Ok(Some(event)) = self.events.message().await {
+            if support::is_closed(&event) {
+                break;
+            }
+        }
+    }
+}
 
 /// A ROSE call placed at `sessions` to `dst` for `user`, calling
 /// `called`: the circuit once the engine has it up, and the way to
 /// send on it, which keeps the call up while it is held.
-async fn place_rose_call(
-    sessions: &str,
-    dst: &str,
-    user: &str,
-    called: &str,
-) -> (tonic::Streaming<packet_api::FromEngine>, tokio::sync::mpsc::Sender<packet_api::Outbound>) {
-    let mut client = client_at(sessions).await;
-    let (to_engine, from_us) = tokio::sync::mpsc::channel(8);
+async fn place_rose_call(sessions: &str, dst: &str, user: &str, called: &str) -> HeldCall {
     let address = urf::types::rose::Address::parse_str(dst).unwrap();
-    to_engine
-        .send(packet_api::Outbound {
-            message: Some(packet_api::outbound::Message::Endpoint(packet_api::Endpoint {
-                endpoint: Some(packet_api::endpoint::Endpoint::Rose(packet_api::RoseEndpoint {
-                    dst: Some(packet_api::X121 { address: address.digits() }),
-                    user: Some(station(user)),
-                    called: Some(station(called)),
-                })),
-            })),
-        })
-        .await
-        .unwrap();
-    let mut circuit = client
-        .dial(tokio_stream::wrappers::ReceiverStream::new(from_us))
-        .await
-        .unwrap()
-        .into_inner();
-    let first = circuit.message().await.unwrap().expect("Established");
-    assert!(
-        matches!(first.message, Some(packet_api::from_engine::Message::Established(_))),
-        "the call to {dst} did not come up: {:?}",
-        first.message
-    );
-    (circuit, to_engine)
+    let (events, to_engine, client) = support::connected(
+        sessions,
+        packet_api::v1::connect_request::Protocol::Rose(packet_api::v1::rose::Connect {
+            destination: Some(packet_api::v1::rose::Address::from(address)),
+            called: Some(station(called)),
+            user: Some(station(user)),
+            via: vec![],
+            options: None,
+        }),
+    )
+    .await;
+    HeldCall { events, to_engine, _client: client }
 }
 
 /// One ether and three packetd on it, A, B and C, each with these route
@@ -189,15 +196,12 @@ fn a_rose_call_between_two_packetd_reaches_the_listener_and_answers() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // A serves whatever is dialled over ROSE, before B calls.
-    let listener = runtime.block_on(listening(
-        &a_sessions,
-        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
-    ));
+    let listener = runtime.block_on(listening(&a_sessions, rose_listen()));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEA",
         "hello from the caller",
-        packet_api::Protocol::Rose,
+        support::Protocol::Rose,
         Some("vhf"),
         Some(station("VK2DOT-5")),
     ));
@@ -219,7 +223,7 @@ fn a_rose_call_between_two_packetd_reaches_the_listener_and_answers() {
         "10",
     ]);
     assert!(
-        stderr.contains("connected to 2080000001") && stderr.contains("over PROTOCOL_ROSE"),
+        stderr.contains("connected to 2080000001") && stderr.contains("over rose"),
         "the call was not placed over ROSE:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -238,7 +242,7 @@ fn a_rose_call_between_two_packetd_reaches_the_listener_and_answers() {
     });
     let a_log = plain(&std::fs::read_to_string(dir.join("a.log")).unwrap());
     assert!(
-        a_log.contains("ROSE: call taken") && a_log.contains("called_call=N7LEM-9"),
+        a_log.contains("ROSE: call held") && a_log.contains("called_call=N7LEM-9"),
         "A did not take a call for N7LEM-9:\n{}",
         tail(&dir.join("a.log"))
     );
@@ -299,15 +303,12 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // C serves whatever is dialled over ROSE, before A calls.
-    let listener = runtime.block_on(listening(
-        &c_sessions,
-        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
-    ));
+    let listener = runtime.block_on(listening(&c_sessions, rose_listen()));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEC",
         "hello from the caller",
-        packet_api::Protocol::Rose,
+        support::Protocol::Rose,
         Some("vhf"),
         Some(station("N7LEM-5")),
     ));
@@ -329,7 +330,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
         "10",
     ]);
     assert!(
-        stderr.contains("connected to 2080000003") && stderr.contains("over PROTOCOL_ROSE"),
+        stderr.contains("connected to 2080000003") && stderr.contains("over rose"),
         "the call was not placed over ROSE:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         logs()
     );
@@ -359,7 +360,7 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     );
     let c_log = plain(&std::fs::read_to_string(dir.join("c.log")).unwrap());
     assert!(
-        c_log.contains("ROSE: call taken") && c_log.contains("called_call=VK3XX-9"),
+        c_log.contains("ROSE: call held") && c_log.contains("called_call=VK3XX-9"),
         "C did not take a call for VK3XX-9:\n{}",
         logs()
     );
@@ -424,10 +425,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // C greets and stays; it will not live to see the end.
-    let listener = runtime.block_on(listening(
-        &c_sessions,
-        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
-    ));
+    let listener = runtime.block_on(listening(&c_sessions, rose_listen()));
     let _server = runtime.spawn(greet_and_wait(listener, "hello from NODEC"));
 
     // The call from A, through B, kept up for as long as it lasts.
@@ -475,7 +473,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     let output = caller.wait_with_output().expect("the caller's output");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
-        stderr.contains("the call ended: CLOSE_REASON_LINK_FAILURE"),
+        stderr.contains("the call ended: Cleared { cause: 9, diagnostic: 0, local: false }"),
         "the caller did not report the call ending ({status}):\nstderr: {stderr}\n{}",
         logs()
     );
@@ -501,7 +499,7 @@ fn a_call_that_loops_back_to_a_transit_node_is_refused() {
     );
     let (stdout, stderr) = three.call_from_a("2080000009", "10");
     assert!(
-        stderr.contains("call failed: FAILURE_REASON_NO_ROUTE"),
+        stderr.contains("call failed: Cleared { cause: 9, diagnostic: 0 }"),
         "the caller was not refused as no route:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         three.logs()
     );
@@ -539,11 +537,8 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // C takes every call, and holds them.
-    let _listener = runtime.block_on(listening_backlog(
-        &three.c_sessions,
-        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
-        Some(64),
-    ));
+    let listener = runtime.block_on(listening_backlog(&three.c_sessions, rose_listen(), Some(64)));
+    let _answering = runtime.spawn(listener.answer_all());
 
     // B fills its channels to C: the test's nodes hold 50 calls per
     // neighbor, Linux's limit, and B takes them from the top as the
@@ -567,7 +562,7 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
 
     let (stdout, stderr) = three.call_from_a("2080000003", "10");
     assert!(
-        stderr.contains("call failed: FAILURE_REASON_BUSY"),
+        stderr.contains("call failed: Cleared { cause: 5, diagnostic: 0 }"),
         "the caller was not refused as busy:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         three.logs()
     );
@@ -597,11 +592,8 @@ fn every_clear_reaches_the_neighbor_when_many_calls_let_go_at_once() {
         "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let _listener = runtime.block_on(listening_backlog(
-        &three.c_sessions,
-        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
-        Some(64),
-    ));
+    let listener = runtime.block_on(listening_backlog(&three.c_sessions, rose_listen(), Some(64)));
+    let _answering = runtime.spawn(listener.answer_all());
     let held: Vec<_> = runtime.block_on(async {
         let mut held = Vec::new();
         for n in 0..50 {
@@ -617,7 +609,12 @@ fn every_clear_reaches_the_neighbor_when_many_calls_let_go_at_once() {
         }
         held
     });
-    drop(held);
+    let letting_go: Vec<_> = held.into_iter().map(|call| runtime.spawn(call.let_go())).collect();
+    runtime.block_on(async {
+        for call in letting_go {
+            call.await.unwrap();
+        }
+    });
 
     until(
         Duration::from_secs(30),
@@ -663,15 +660,12 @@ fn a_user_calls_through_a_switch(fields: &[&str]) {
         &Station::new("W1AW", &ether.at).port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3"),
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &a.sessions.url(),
-        packet_api::listen_request::Listen::Rose(packet_api::RoseListen { address: None }),
-    ));
+    let listener = runtime.block_on(listening(&a.sessions.url(), rose_listen()));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEA",
         "hello from the user",
-        packet_api::Protocol::Rose,
+        support::Protocol::Rose,
         Some("vhf"),
         Some(station("W1AW")),
     ));
@@ -709,7 +703,7 @@ fn a_user_calls_through_a_switch(fields: &[&str]) {
     });
     let a_log = plain(&std::fs::read_to_string(dir.join("a.log")).unwrap());
     assert!(
-        a_log.contains("ROSE: call taken") && a_log.contains("called_call=N7LEM-9"),
+        a_log.contains("ROSE: call held") && a_log.contains("called_call=N7LEM-9"),
         "A did not take a call for N7LEM-9:\n{}",
         logs()
     );
@@ -759,13 +753,7 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
         &Station::new("W1AW", &ether.at).port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3"),
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &user.sessions.url(),
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("W1AW")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&user.sessions.url(), ax25_listen("W1AW")));
     let server = runtime.spawn(greet_and_wait(listener, "hello from W1AW"));
 
     let (_, stdout, stderr) = bins.place_call(&[

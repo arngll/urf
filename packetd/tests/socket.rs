@@ -7,9 +7,10 @@
 use std::time::Duration;
 
 mod support;
+use support::ax25_listen;
 use support::{
     Address, Ether, Packetd, Station, bins, client_at, listening, log_dir, serve_circuit,
-    socket_at, station, tail,
+    socket_at, tail,
 };
 
 #[test]
@@ -25,18 +26,12 @@ fn a_call_goes_between_two_packetd_on_a_modem_at_a_socket_path() {
     let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &a_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&a_sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello over the socket",
         "hello from the caller",
-        packet_api::Protocol::Ax25,
+        support::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -90,26 +85,15 @@ fn the_session_interface_is_served_on_a_socket_path() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let ports = runtime.block_on(async {
         let mut client = client_at(&a.sessions.url()).await;
-        client.ports(packet_api::PortsRequest {}).await.unwrap().into_inner().ports
+        client.station.ports(packet_api::v1::PortsRequest {}).await.unwrap().into_inner().ports
     });
     assert_eq!(
         ports,
         [
-            packet_api::Port {
-                name: "vhf".into(),
-                station: Some(station("N7LEM")),
-                modem: "tw".into(),
-                channel: "2m".into(),
-            },
+            packet_api::v1::Port { name: "vhf".into() },
             // The loopback, where a call to an address this station
-            // answers at is served.  No modem and no channel: it is
-            // the one port nothing is transmitted on.
-            packet_api::Port {
-                name: "LOCAL".into(),
-                station: Some(station("N7LEM")),
-                modem: String::new(),
-                channel: String::new(),
-            }
+            // answers at is served.
+            packet_api::v1::Port { name: "LOCAL".into() },
         ]
     );
 }

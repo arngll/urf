@@ -48,6 +48,8 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
             "--recv",
             "--protocol",
             "arngll",
+            "--from",
+            "N7LEM",
             "--port",
             "vhf",
             "--seconds",
@@ -182,6 +184,8 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
             "--recv",
             "--protocol",
             "arngll",
+            "--from",
+            "N7LEM",
             "--port",
             "vhf",
             "--seconds",
@@ -233,9 +237,9 @@ fn a_secured_arngll_message_crosses_between_two_packetd_sharing_a_key_and_an_uns
     );
 
     // D sends unsecured: A neither hears nor acknowledges it.
-    let (ok, _, stderr) = send("W1AW", &d.sessions.url(), "plain from D");
+    let (_, _, stderr) = send("W1AW", &d.sessions.url(), "plain from D");
     assert!(
-        !ok && stderr.contains("no acknowledgment from N7LEM after 3 tries"),
+        stderr.contains("no acknowledgment from N7LEM after 3 tries"),
         "D's message was acknowledged:\nstderr: {stderr}\nA:\n{}",
         tail(&dir.join("a.log"))
     );

@@ -22,6 +22,7 @@
 use std::time::Duration;
 
 mod support;
+use support::ax25_listen;
 use support::{
     Address, Ether, LogDir, Packetd, Station, bins, client_at, listening, log_dir, netrom_listen,
     node_answering, say_and_hang_up, serve_netrom, station, tail, until_async,
@@ -84,11 +85,16 @@ fn nodes() -> Nodes {
             Duration::from_secs(20),
             |routes| format!("B never learned N7LEM: {routes:?}"),
             async || {
-                let routes = on_b.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
+                let routes = on_b
+                    .station
+                    .routes(packet_api::v1::RoutesRequest {})
+                    .await
+                    .unwrap()
+                    .into_inner();
                 routes
                     .destinations
                     .iter()
-                    .any(|d| d.station == Some(station("N7LEM")))
+                    .any(|d| d.node == Some(station("N7LEM")))
                     .then_some(())
                     .ok_or(routes)
             },
@@ -119,7 +125,6 @@ fn a_netrom_call_between_two_packetd_reaches_the_listener_and_answers() {
         listener,
         "hello from NODEA",
         "hello from the caller",
-        "vhf",
         "VK2DOT-5",
     ));
 
@@ -171,9 +176,7 @@ fn a_netrom_call_between_two_packetd_reaches_the_listener_and_answers() {
         "5",
     ]);
     assert!(
-        stderr.contains(
-            "FAILURE_REASON_ALREADY_LINKED: the link to that station is an internode link"
-        ),
+        stderr.contains("call failed: Local(AlreadyLinked)"),
         "the AX.25 call on the internode link was not refused:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -189,13 +192,7 @@ fn a_link_to_the_node_from_a_station_that_is_not_a_neighbor_is_greeted_before_it
     let nodes = nodes();
     let (dir, runtime) = (&nodes.dir, &nodes.runtime);
 
-    let listener = runtime.block_on(listening(
-        &nodes.a_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&nodes.a_sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, "hello from N7LEM"));
 
     let (_, stdout, stderr) = bins().place_call(&[
@@ -265,7 +262,6 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
         listener,
         "hello from NODEA",
         "hello from the caller",
-        "vhf",
         "VK3XX-5",
     ));
 
@@ -276,19 +272,24 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
             Duration::from_secs(30),
             |routes| format!("C never learned N7LEM two hops away: {routes:?}\n{}", logs()),
             async || {
-                let routes = on_c.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
-                let found = routes
-                    .destinations
-                    .iter()
-                    .find(|d| d.station == Some(station("N7LEM")))
-                    .cloned();
+                let routes = on_c
+                    .station
+                    .routes(packet_api::v1::RoutesRequest {})
+                    .await
+                    .unwrap()
+                    .into_inner();
+                let found =
+                    routes.destinations.iter().find(|d| d.node == Some(station("N7LEM"))).cloned();
                 found.ok_or(routes)
             },
         )
         .await;
-        assert_eq!(to_a.neighbor, Some(station("VK2DOT")));
+        assert_eq!(to_a.neighbour, Some(station("VK2DOT")));
         assert_eq!(to_a.port, "uhf", "C reaches its neighbor on its own port");
-        assert_eq!(to_a.hops, None, "NODES says how good a route is, not how long it is");
+        assert!(
+            matches!(to_a.learned, Some(packet_api::v1::netrom::destination::Learned::Nodes(_))),
+            "NODES says how good a route is, not how long it is"
+        );
         assert_eq!(to_a.alias.map(|a| a.alias), Some("NODEA".into()));
     });
 

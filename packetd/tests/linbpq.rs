@@ -21,6 +21,7 @@ use std::path::Path;
 use std::time::Duration;
 
 mod support;
+use support::ax25_listen;
 use support::{
     Address, Ether, Node, Packetd, Station, bins, bpq_config, free_ports, greet_and_wait,
     linbpq_bin, listening, log_dir, log_says, netrom_listen, plain, say_and_hang_up, serve_netrom,
@@ -158,7 +159,7 @@ fn a_call_from_packetd_reaches_linbpqs_node_and_its_answer_comes_back() {
         "20",
     ]);
     assert!(
-        stderr.contains("connected to G8BPQ-1") && stderr.contains("over PROTOCOL_AX25"),
+        stderr.contains("connected to G8BPQ-1") && stderr.contains("over ax25"),
         "no AX.25 link to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))
@@ -212,7 +213,7 @@ fn a_second_call_to_linbpq_lands_and_asks_at_most_twice() {
 
     let first = ask();
     assert!(
-        first.contains("CLOSE_REASON_NORMAL"),
+        support::ended_normally(&first),
         "the first call did not reach LinBPQ's node: {first}
 linbpq:
 {}
@@ -226,7 +227,7 @@ packetd:
     let mut frames = runtime.block_on(watch(&pair.sessions));
     let second = ask();
     assert!(
-        second.contains("CLOSE_REASON_NORMAL"),
+        support::ended_normally(&second),
         "the second call did not reach LinBPQ's node: {second}
 linbpq:
 {}
@@ -368,7 +369,7 @@ fn a_call_to_linbpq_completes_over_a_channel_that_loses() {
         tail(&pair.dir.join("packetd.log"))
     );
     assert!(
-        stderr.contains("CLOSE_REASON_NORMAL"),
+        support::ended_normally(&stderr),
         "LinBPQ never acted on the frame and hung up:\nstdout: {stdout}\nstderr: {stderr}\nether:\n{}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("ether.log")),
         tail(&pair.dir.join("linbpq.log")),
@@ -398,13 +399,7 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
     let greeting = format!("{bulk}END OF BULK\r");
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &pair.sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, greeting.leak()));
     let mut frames = runtime.block_on(watch(&pair.sessions));
 
@@ -495,13 +490,7 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     // up here would end LinBPQ's session and, with DisconnectOnClose,
     // the operator's socket with it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &pair.sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
     let held = runtime.spawn(greet_and_wait(listener, "packetd answering LinBPQ"));
 
     // LinBPQ calls in.  Its operator stays on the session.
@@ -576,13 +565,7 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
     let pair = pair(&bin, "N7LEM", "G8BPQ-1", None);
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &pair.sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
     // A listener that greets and then waits to be hung up on.
     let held = runtime.spawn(greet_and_wait(listener, "packetd waiting to be hung up on"));
 
@@ -625,13 +608,7 @@ fn a_call_from_linbpq_reaches_a_listener_on_packetd() {
     // without waiting to be spoken to first: a caller expects the
     // banner on connect, and LinBPQ's operator is one (ukza-7fy.14).
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &pair.sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(say_and_hang_up(listener, "packetd answering LinBPQ"));
 
     // LinBPQ's operator calls it from the node prompt.
@@ -698,12 +675,16 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
                 )
             },
             async || {
-                let routes =
-                    client.routes(packet_api::RoutesRequest {}).await.unwrap().into_inner();
+                let routes = client
+                    .station
+                    .routes(packet_api::v1::RoutesRequest {})
+                    .await
+                    .unwrap()
+                    .into_inner();
                 routes
                     .destinations
                     .iter()
-                    .any(|d| d.station == Some(station("G8BPQ-3")))
+                    .any(|d| d.node == Some(station("G8BPQ-3")))
                     .then_some(())
                     .ok_or(routes)
             },
@@ -727,7 +708,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
         "30",
     ]);
     assert!(
-        stderr.contains("connected to G8BPQ-3") && stderr.contains("over PROTOCOL_NETROM"),
+        stderr.contains("connected to G8BPQ-3") && stderr.contains("over netrom"),
         "no NET/ROM circuit to LinBPQ:\nstdout: {stdout}\nstderr: {stderr}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))
@@ -834,13 +815,7 @@ fn a_call_linbpq_digipeats_reaches_a_node_behind_it() {
     let trio = trio_with(&bin, "G8BPQ-4", Some("G8BPQ-4"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &trio.answerer,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("VK2DOT")),
-            ports: std::vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&trio.answerer, ax25_listen("VK2DOT")));
     let server = runtime.spawn(say_and_hang_up(listener, "the node behind the digi"));
 
     let (_, stdout, stderr) = bins().place_call(&[
@@ -904,7 +879,6 @@ fn a_netrom_circuit_from_linbpq_reaches_a_listener_on_packetd() {
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        "udp",
         "VK3XX-1",
     ));
 
@@ -966,13 +940,7 @@ fn a_call_linbpq_digipeats_reaches_the_station_behind_it() {
 
     // The station behind the digipeater answers whoever calls it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &trio.answerer,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("VK2DOT")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&trio.answerer, ax25_listen("VK2DOT")));
     let server = runtime.spawn(say_and_hang_up(listener, "VK2DOT behind the digi"));
 
     // The caller names LinBPQ as the digipeater, and speaks first so
@@ -1042,7 +1010,6 @@ fn a_service_linbpq_asks_for_by_number_is_refused_out_loud() {
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        "udp",
         "VK3XX-1",
     ));
 

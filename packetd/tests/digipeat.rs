@@ -19,9 +19,10 @@ use std::path::Path;
 use std::time::Duration;
 
 mod support;
+use support::ax25_listen;
 use support::{
     Address, Node, Packetd, Station, bins, bpq_config, free_ports, linbpq_bin, listening, log_dir,
-    say_and_hang_up, spawn, station, tail, wait_for_port, write_file,
+    say_and_hang_up, spawn, tail, wait_for_port, write_file,
 };
 use testkit::packetd::Bins;
 
@@ -96,13 +97,7 @@ fn a_call_packetd_digipeats_between_two_packetd_reaches_the_far_end() {
 
     // The far end greets whoever calls it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &b.sessions.url(),
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("VK2DOT")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&b.sessions.url(), ax25_listen("VK2DOT")));
     let server = runtime.spawn(say_and_hang_up(listener, "VK2DOT behind the relay"));
 
     let (_, stdout, stderr) = bins.place_call(&[
@@ -337,13 +332,7 @@ fn a_call_from_linbpq_through_packetd_reaches_packetd() {
 
     // The packetd at the far end greets whoever calls it.
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(
-        &b_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("VK2DOT")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(&b_sessions, ax25_listen("VK2DOT")));
     let server = runtime.spawn(say_and_hang_up(listener, "VK2DOT through the relay"));
 
     let mut node = Node::login(telnet);

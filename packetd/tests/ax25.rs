@@ -11,6 +11,7 @@
 use std::time::Duration;
 
 mod support;
+use support::ax25_listen;
 use support::{LogDir, Packetd, Station, bins, listening, log_dir, serve_circuit, station, tail};
 
 /// The ether and the two stations on it, N7LEM and VK2DOT, each with
@@ -52,18 +53,12 @@ fn an_ax25_call_between_two_packetd_reaches_the_listener_and_answers() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // A listens on its callsign, on every port, before B calls.
-    let listener = runtime.block_on(listening(
-        a_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(a_sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        packet_api::Protocol::Ax25,
+        support::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -85,7 +80,7 @@ fn an_ax25_call_between_two_packetd_reaches_the_listener_and_answers() {
         "10",
     ]);
     assert!(
-        stderr.contains("connected to N7LEM") && stderr.contains("over PROTOCOL_AX25"),
+        stderr.contains("connected to N7LEM") && stderr.contains("over ax25"),
         "the call was not placed over AX.25:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -116,18 +111,12 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
 
     // The BBS on N7LEM-4, where the port is N7LEM and nothing else
     // on the station answers to the SSID.
-    let listener = runtime.block_on(listening(
-        a_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM-4")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(a_sessions, ax25_listen("N7LEM-4")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from the BBS",
         "hello from the caller",
-        packet_api::Protocol::Ax25,
+        support::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -148,7 +137,7 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
         "10",
     ]);
     assert!(
-        stderr.contains("connected to N7LEM-4") && stderr.contains("over PROTOCOL_AX25"),
+        stderr.contains("connected to N7LEM-4") && stderr.contains("over ax25"),
         "the call to the service callsign was not answered:\nstdout: {stdout}\nstderr: {stderr}\nA:\n{}\nB:\n{}",
         tail(&dir.join("a.log")),
         tail(&dir.join("b.log"))
@@ -178,23 +167,12 @@ fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
-    let listener = runtime.block_on(listening(
-        a_sessions,
-        packet_api::listen_request::Listen::Ax25(packet_api::Ax25Listen {
-            station: Some(station("N7LEM")),
-            ports: vec![],
-        }),
-    ));
+    let listener = runtime.block_on(listening(a_sessions, ax25_listen("N7LEM")));
     let server = runtime.spawn(async move {
         let mut taken = listener.accept().await;
-        let heard = taken.established.remote.clone();
+        let heard = taken.remote();
         taken.say("hello from N7LEM").await;
-        let mut said = Vec::new();
-        while let Ok(Some(msg)) = taken.circuit.message().await {
-            if let Some(packet_api::from_engine::Message::Data(data)) = msg.message {
-                said.extend(data);
-            }
-        }
+        let said = taken.read_to_end().await;
         (heard, String::from_utf8_lossy(&said).into_owned())
     });
 
@@ -225,11 +203,6 @@ fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered
             .expect("the listener should finish")
             .unwrap()
     });
-    assert_eq!(
-        heard,
-        Some(packet_api::Address {
-            address: Some(packet_api::address::Address::Station(station("KZ2X"))),
-        })
-    );
+    assert_eq!(heard, Some(station("KZ2X")));
     assert_eq!(said, "hello from the caller\r");
 }
