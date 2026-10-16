@@ -1464,3 +1464,69 @@ async fn the_monitor_decodes_a_rose_clear_request() {
         }))
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_netrom_call_is_held_unconfirmed_until_refused() {
+    let mut a = netrom_engine("N7LEM").await;
+    let mut b = netrom_engine("VK2DOT").await;
+    wire_together(&mut a, &mut b);
+    let mut on_a = registered(&a.address).await;
+    let mut on_b = registered(&b.address).await;
+    let listener = on_a
+        .packet
+        .listen(v1::ListenRequest {
+            r#type: v1::SocketType::Seqpacket.into(),
+            protocol: Some(v1::listen_request::Protocol::Netrom(v1::netrom::Listen {
+                address: Some(address("N7LEM")),
+                advertise: vec![v1::netrom::Advertisement {
+                    alias: Some(v1::netrom::Alias { alias: "NODEA".to_owned() }),
+                    quality: 255,
+                }],
+                options: None,
+            })),
+            backlog: None,
+            hold: None,
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .listener
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let routes = on_b.station.routes(v1::RoutesRequest {}).await.unwrap().into_inner();
+        if routes.destinations.iter().any(|d| d.node == Some(address("N7LEM"))) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "B never learned N7LEM");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let connected = on_b
+        .packet
+        .connect(v1::ConnectRequest {
+            r#type: v1::SocketType::Seqpacket.into(),
+            protocol: Some(v1::connect_request::Protocol::Netrom(v1::netrom::Connect {
+                destination: Some(address("N7LEM")),
+                user: Some(address("VK2DOT-5")),
+                options: None,
+            })),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let (_b_up, mut b_events) = attach(&mut on_b, connected.circuit.unwrap(), 0).await;
+    next(&mut b_events).await;
+    let (held, _calls) = held(&mut on_a, listener).await;
+    let unanswered = tokio::time::timeout(Duration::from_millis(500), b_events.message()).await;
+    assert!(unanswered.is_err(), "B heard {unanswered:?} before A answered");
+    on_a.packet.refuse(v1::RefuseRequest { circuit: held.circuit, protocol: None }).await.unwrap();
+    let v1::circuit_event::Event::ConnectFailed(failed) = next(&mut b_events).await else {
+        panic!("B's call fails");
+    };
+    assert_eq!(
+        failed.cause,
+        Some(v1::connect_failed::Cause::Netrom(v1::netrom::ConnectFailed {
+            reason: v1::netrom::connect_failed::Reason::Refused.into()
+        }))
+    );
+}
