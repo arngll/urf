@@ -13,45 +13,45 @@ use tokio::time::{Duration, Instant, sleep};
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::forward::service::ForwardError;
+use crate::mail::forward::Error as ForwardError;
 
-use crate::forward::service::ForwardHandle;
-use crate::mail::Rejection;
+use crate::circuit;
+use crate::circuit::Circuit;
+use crate::circuit::Loss;
+use crate::circuit::Received;
+use crate::circuit::Reset;
+use crate::config::ForwardRemoteConfig;
+use crate::config::Forwarding;
+use crate::mail::Delivery;
+use crate::mail::fbb::HANGUP_WAIT;
+use crate::mail::fbb::sid::SidFlags;
+use crate::mail::fbb::take_line;
+use crate::mail::forward::Handle as ForwardHandle;
+use crate::mail::forward::Rejection;
 use crate::mail::script::Script;
 use crate::mail::script::ScriptFlags;
 use crate::mail::script::executor::Running;
 use crate::mail::script::parse_script;
-use urf::circuit;
-use urf::circuit::Circuit;
-use urf::circuit::Loss;
-use urf::circuit::Received;
-use urf::circuit::Reset;
-use urf::config::ForwardRemoteConfig;
-use urf::config::Forwarding;
-use urf::mail::Delivery;
-use urf::mail::fbb::HANGUP_WAIT;
-use urf::mail::fbb::sid::SidFlags;
-use urf::mail::fbb::take_line;
-use urf::mail::session::AwaitingSid;
-use urf::mail::session::BinaryPhase;
-use urf::mail::session::End;
-use urf::mail::session::FwdAction;
-use urf::mail::session::LinePhase;
-use urf::mail::session::Transition;
-use urf::mail::session::TxEntry;
-use urf::transport::Endpoint;
-use urf::types::fwd_history::Outcome;
-use urf::types::message;
-use urf::types::station;
+use crate::mail::session::AwaitingSid;
+use crate::mail::session::BinaryPhase;
+use crate::mail::session::End;
+use crate::mail::session::FwdAction;
+use crate::mail::session::LinePhase;
+use crate::mail::session::Transition;
+use crate::mail::session::TxEntry;
+use crate::transport::Endpoint;
+use crate::types::fwd_history::Outcome;
+use crate::types::message;
+use crate::types::station;
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum Error {
+pub enum Error {
     #[error(transparent)]
-    Transport(#[from] urf::circuit::Error),
+    Transport(#[from] crate::circuit::Error),
     #[error(transparent)]
     Forward(#[from] ForwardError),
     #[error("protocol error: {0}")]
-    Session(#[from] urf::mail::session::Error),
+    Session(#[from] crate::mail::session::Error),
     #[error("script: {0}")]
     Script(String),
     #[error("link reset {0} during script")]
@@ -64,7 +64,7 @@ pub(crate) enum Error {
     ScriptTimeout(Duration),
 }
 
-pub(crate) struct Ledger {
+pub struct Ledger {
     started: tokio::time::Instant,
     destinations: Vec<message::At>,
     sizes: std::collections::HashMap<message::Id, u64>,
@@ -72,7 +72,7 @@ pub(crate) struct Ledger {
 }
 
 impl Ledger {
-    pub(crate) fn open(tx_queue: &[TxEntry]) -> Self {
+    pub fn open(tx_queue: &[TxEntry]) -> Self {
         let mut destinations: Vec<message::At> = tx_queue
             .iter()
             .map(|entry| {
@@ -94,11 +94,11 @@ impl Ledger {
         }
     }
 
-    pub(crate) fn taken(&mut self, msg_id: message::Id) {
+    pub fn taken(&mut self, msg_id: message::Id) {
         self.delivered += self.sizes.get(&msg_id).copied().unwrap_or(0);
     }
 
-    pub(crate) async fn close(self, fwd: &ForwardHandle, remote: &station::Id, complete: bool) {
+    pub async fn close(self, fwd: &ForwardHandle, remote: &station::Id, complete: bool) {
         if self.destinations.is_empty() {
             return;
         }
@@ -121,8 +121,8 @@ const BBS_IDLE_TIME: Duration = Duration::from_secs(900);
 /// Connects to `endpoint` through packetd, optionally runs
 /// a connect script for multi-hop routing, then exchanges FBB protocol
 /// and disconnects.  Store mutations go through the `ForwardHandle`.
-pub(crate) async fn run_forward_session(
-    packet: Arc<urf::packet::Protocol>,
+pub async fn run_forward_session(
+    packet: Arc<crate::packet::Protocol>,
     fwd: ForwardHandle,
     remote: station::Id,
     endpoint: Endpoint,
@@ -213,7 +213,7 @@ pub(crate) async fn run_forward_session(
     log::info!("Forward[{remote}]: session with {dst} complete");
 }
 
-pub(crate) trait Link: Send {
+pub trait Link: Send {
     fn recv(
         &mut self,
     ) -> impl std::future::Future<Output = Result<Received, circuit::Error>> + Send;
@@ -238,7 +238,7 @@ impl Link for Circuit {
     }
 }
 
-pub(crate) async fn answer<L: Link>(
+pub async fn answer<L: Link>(
     fwd: &ForwardHandle,
     remote: &station::Id,
     l4: &mut L,
@@ -261,7 +261,7 @@ pub(crate) async fn answer<L: Link>(
     outcome
 }
 
-pub(crate) async fn hang_up<L: Link>(l4: &mut L, end: End) {
+pub async fn hang_up<L: Link>(l4: &mut L, end: End) {
     if end == End::PartnerDisconnects {
         let gone = async { while let Ok(Received::Data(_)) = l4.recv().await {} };
         let _ = tokio::time::timeout(HANGUP_WAIT, gone).await;
@@ -370,7 +370,7 @@ async fn run_script_phase(
     remote: &station::Id,
     script_lines: &[String],
     l4: &mut Circuit,
-    packet: &urf::packet::Protocol,
+    packet: &crate::packet::Protocol,
     started_at: Timestamp,
 ) -> Result<ScriptFlags, Error> {
     let started = Instant::now();
@@ -442,7 +442,7 @@ async fn wait(l4: &mut Circuit, delay: Duration, line_buf: &mut Vec<u8>) -> Resu
 }
 
 fn script_heard(
-    received: Result<Received, urf::circuit::Error>,
+    received: Result<Received, crate::circuit::Error>,
     line_buf: &mut Vec<u8>,
 ) -> Result<(), Error> {
     match received {
@@ -457,14 +457,14 @@ fn script_heard(
     }
 }
 
-async fn port_busy(packet: &urf::packet::Protocol, port: urf::types::port::Num) -> bool {
+async fn port_busy(packet: &crate::packet::Protocol, port: crate::types::port::Num) -> bool {
     let ports = packet.ports();
     match packet.status().await {
         Ok(status) => status.circuits.iter().any(|circuit| {
             circuit
                 .port
                 .as_ref()
-                .and_then(|name| urf::transport::numbered(&ports, name))
+                .and_then(|name| crate::transport::numbered(&ports, name))
                 .is_some_and(|num| num == port)
         }),
         Err(e) => {
@@ -521,15 +521,15 @@ mod tests {
     use super::*;
     use tokio::sync::mpsc;
 
-    use crate::forward::service::ForwardCommand;
-    use urf::circuit::Close;
-    use urf::circuit::pair;
-    use urf::mail::fbb::lzhuf;
-    use urf::mail::fbb::proposal::Disposition;
-    use urf::mail::fbb::sid;
-    use urf::mail::fbb::transfer;
-    use urf::store::StoreError;
-    use urf::types::message;
+    use crate::circuit::Close;
+    use crate::circuit::pair;
+    use crate::mail::fbb::lzhuf;
+    use crate::mail::fbb::proposal::Disposition;
+    use crate::mail::fbb::sid;
+    use crate::mail::fbb::transfer;
+    use crate::mail::forward::Command as ForwardCommand;
+    use crate::store::StoreError;
+    use crate::types::message;
 
     type Recorded = (Vec<String>, Vec<message::Id>);
 
@@ -577,7 +577,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
         let (calls_tx, mut calls) = mpsc::channel(1);
-        let packet = Arc::new(crate::test_helpers::Double::answering(calls_tx).protocol());
+        let packet = Arc::new(crate::test_util::Double::answering(calls_tx).protocol());
         let (fwd, _stored) = recording_forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let endpoint = Endpoint::Netrom { dst: remote, user: remote };
@@ -642,7 +642,7 @@ mod tests {
         let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
         let began = Instant::now();
         let remote = station::Id::parse("W1AW").unwrap();
-        let none = urf::packet::Protocol::none();
+        let none = crate::packet::Protocol::none();
         let phase =
             run_script_phase(&remote, &script, &mut ours, &none, Timestamp::constant(12 * 3600, 0));
         partner.disconnect();
@@ -659,7 +659,7 @@ mod tests {
             &station::Id::parse("W1AW").unwrap(),
             &script,
             &mut ours,
-            &urf::packet::Protocol::none(),
+            &crate::packet::Protocol::none(),
             Timestamp::constant(12 * 3600, 0),
         )
         .await
@@ -865,13 +865,13 @@ mod tests {
 
     fn queued(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
         TxEntry {
-            proposal: urf::mail::fbb::proposal::Message {
-                format: urf::mail::fbb::proposal::Kind::Binary,
+            proposal: crate::mail::fbb::proposal::Message {
+                format: crate::mail::fbb::proposal::Kind::Binary,
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: to.into(),
-                at_bbs: urf::types::message::At::new(at_bbs),
-                bid: urf::types::message::Bid::new(&format!("{msg_id}_N7LEM")).unwrap(),
+                at_bbs: crate::types::message::At::new(at_bbs),
+                bid: crate::types::message::Bid::new(&format!("{msg_id}_N7LEM")).unwrap(),
                 size,
             },
             msg_id: message::Id(msg_id),
@@ -940,14 +940,14 @@ mod tests {
 
     async fn scripted(
         script: &[&str],
-        heard: Vec<Result<Received, urf::circuit::Error>>,
+        heard: Vec<Result<Received, crate::circuit::Error>>,
     ) -> Result<ScriptFlags, Error> {
         heard_then(script, heard, true).await
     }
 
     async fn heard_then(
         script: &[&str],
-        heard: Vec<Result<Received, urf::circuit::Error>>,
+        heard: Vec<Result<Received, crate::circuit::Error>>,
         hang_up: bool,
     ) -> Result<ScriptFlags, Error> {
         let (near, _far) = pair(16);
@@ -957,25 +957,25 @@ mod tests {
             tx.send(received).await.unwrap();
         }
         let _held = (!hang_up).then_some(tx);
-        let mut l4 = Circuit::new(sender, Box::new(urf::test_util::Scripted(rx)));
+        let mut l4 = Circuit::new(sender, Box::new(crate::test_util::Scripted(rx)));
         let lines: Vec<String> = script.iter().map(|line| (*line).to_owned()).collect();
         let remote = station::Id::parse("W1AW").unwrap();
-        let packet = crate::test_helpers::Double::default().protocol();
+        let packet = crate::test_util::Double::default().protocol();
         run_script_phase(&remote, &lines, &mut l4, &packet, Timestamp::UNIX_EPOCH).await
     }
 
     fn reset() -> Reset {
-        Reset { reason: urf::circuit::ResetReason::Remote, detail: "SABM".to_owned() }
+        Reset { reason: crate::circuit::ResetReason::Remote, detail: "SABM".to_owned() }
     }
 
     fn loss() -> Loss {
-        Loss { reason: urf::circuit::LossReason::Reassembly, detail: "gap".to_owned() }
+        Loss { reason: crate::circuit::LossReason::Reassembly, detail: "gap".to_owned() }
     }
 
     #[tokio::test]
     async fn a_script_finishes_on_a_connected_line_split_across_frames() {
         let heard = vec![
-            Ok(Received::Terminal(urf::circuit::Terminal::Binary(false))),
+            Ok(Received::Terminal(crate::circuit::Terminal::Binary(false))),
             Ok(Received::Data(bytes::Bytes::from_static(b"*** CONNECTED"))),
             Ok(Received::Data(bytes::Bytes::from_static(b" to W1AW\r"))),
         ];
@@ -1014,7 +1014,7 @@ mod tests {
     }
 
     async fn phased(
-        heard: Vec<Result<Received, urf::circuit::Error>>,
+        heard: Vec<Result<Received, crate::circuit::Error>>,
         hang_up: bool,
         idle: Option<Duration>,
     ) -> (End, Vec<u8>) {
@@ -1025,7 +1025,7 @@ mod tests {
             tx.send(received).await.unwrap();
         }
         let _held = (!hang_up).then_some(tx);
-        let mut ours = Circuit::new(sender, Box::new(urf::test_util::Scripted(rx)));
+        let mut ours = Circuit::new(sender, Box::new(crate::test_util::Scripted(rx)));
         let (fwd, _stored) = recording_forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(
@@ -1045,12 +1045,12 @@ mod tests {
     #[tokio::test]
     async fn a_forward_ends_on_a_reset_a_loss_or_a_close_and_passes_a_terminal_setting_over() {
         let sid = || Ok(Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\r")));
-        let terminal = || Ok(Received::Terminal(urf::circuit::Terminal::Binary(false)));
+        let terminal = || Ok(Received::Terminal(crate::circuit::Terminal::Binary(false)));
         let ended = [
             Ok(Received::Reset(reset())),
             Ok(Received::Lost(loss())),
             Ok(Received::Closed(Close::normal())),
-            Err(urf::circuit::Error::Disconnected),
+            Err(crate::circuit::Error::Disconnected),
         ];
         for end in ended {
             let (end, sent) = phased(vec![terminal(), sid(), end, sid()], false, None).await;

@@ -73,30 +73,6 @@ impl HousekeepingConfig {
     }
 }
 
-/// Results of a housekeeping run.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct HousekeepingResult {
-    pub expired: usize,
-    pub purged: usize,
-    pub bids_removed: usize,
-    pub old_logs_deleted: usize,
-    pub non_delivery_reports: usize,
-}
-
-impl std::fmt::Display for HousekeepingResult {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "expired={}, purged={}, bids_removed={}, logs_deleted={}, ndr={}",
-            self.expired,
-            self.purged,
-            self.bids_removed,
-            self.old_logs_deleted,
-            self.non_delivery_reports,
-        )
-    }
-}
-
 /// Generate a traffic report showing per-type message counts.
 pub(crate) fn generate_traffic_report(headers: &[message::Header]) -> String {
     let mut personal = 0u32;

@@ -147,7 +147,7 @@ struct Wiring {
     maker: ubbnode::session::mode::Maker,
     app_modes: Arc<ubbnode::session::mode::AppModes>,
     auth: auth::AuthService,
-    forward: ubbnode::forward::service::ForwardHandle,
+    forward: urf::mail::forward::Handle,
     sessions: urf::sessions::Sessions,
     packet: Arc<urf::packet::Protocol>,
     tls_state: Option<tls::TlsState>,
@@ -335,7 +335,7 @@ fn attach_packetd(
 struct Engines {
     chat: Option<chat::Handle>,
     convers: Option<ubbnode::services::convers::Handle>,
-    forward: ubbnode::forward::service::ForwardHandle,
+    forward: urf::mail::forward::Handle,
 }
 
 fn spawn_engines(

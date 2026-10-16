@@ -5,10 +5,10 @@
 //! Scripts are parsed from configuration and executed by the forward
 //! session to establish connections through intermediate nodes.
 
-pub(crate) mod executor;
-pub(crate) mod parser;
-pub(crate) mod types;
+pub mod executor;
+pub mod parser;
+pub mod types;
 
-pub(crate) use executor::Script;
-pub(crate) use parser::parse_script;
-pub(crate) use types::ScriptFlags;
+pub use executor::Script;
+pub use parser::parse_script;
+pub use types::ScriptFlags;

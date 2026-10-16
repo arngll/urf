@@ -359,7 +359,7 @@ mod tests {
         std::mem::forget(cancel);
         NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            packet: std::sync::Arc::new(crate::test_helpers::Double::offering().protocol()),
+            packet: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
             my_id: ts.my_id,
             my_alias: ts.my_alias,
             config: std::sync::Arc::clone(&ts.config),
@@ -494,9 +494,9 @@ mod tests {
         };
         let mut handles = handles_with(urf::test_util::test_config());
         handles.packet = std::sync::Arc::new(
-            crate::test_helpers::Double {
+            urf::test_util::Double {
                 status: Some(Status { listeners: vec![listening], circuits: Vec::new() }),
-                ..crate::test_helpers::Double::offering()
+                ..urf::test_util::Double::offering()
             }
             .protocol(),
         );
@@ -648,7 +648,7 @@ mod tests {
         std::mem::forget(cancel);
         let handles = NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            packet: std::sync::Arc::new(crate::test_helpers::Double::offering().protocol()),
+            packet: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
             my_id: ts.my_id,
             my_alias: ts.my_alias,
             config: std::sync::Arc::clone(&ts.config),
@@ -713,7 +713,7 @@ mod tests {
         std::mem::forget(cancel);
         let handles = NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            packet: std::sync::Arc::new(crate::test_helpers::Double::offering().protocol()),
+            packet: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
             my_id: ts.my_id,
             my_alias: ts.my_alias,
             config: std::sync::Arc::clone(&ts.config),

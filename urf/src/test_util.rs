@@ -121,3 +121,78 @@ impl crate::circuit::Reader for Scripted {
 
 pub type Script =
     tokio::sync::mpsc::Sender<Result<crate::circuit::Received, crate::circuit::Error>>;
+
+/// A packet that offers the engine's answers a test chooses: the
+/// ports it lists, the routes it knows, and where it puts a call.
+#[derive(Default)]
+pub struct Double {
+    pub ports: Vec<(u16, &'static str)>,
+    pub routes: Option<crate::types::netrom::routing::Tables>,
+    pub answering:
+        Option<tokio::sync::mpsc::Sender<(crate::transport::Endpoint, crate::circuit::Circuit)>>,
+    pub status: Option<crate::transport::Status>,
+}
+
+impl Double {
+    /// Three ports and nothing else.
+    pub fn offering() -> Self {
+        Self { ports: vec![(1, "vhf0"), (2, "vhf1"), (3, "udp0")], ..Self::default() }
+    }
+
+    /// Every call is answered by handing its far end to `calls`.
+    pub fn answering(
+        calls: tokio::sync::mpsc::Sender<(crate::transport::Endpoint, crate::circuit::Circuit)>,
+    ) -> Self {
+        Self { ports: vec![(1, "vhf0"), (7, "hf0")], answering: Some(calls), ..Self::default() }
+    }
+
+    /// The route table given, on the offering's three ports.
+    pub fn routing(tables: crate::types::netrom::routing::Tables) -> Self {
+        Self { routes: Some(tables), ..Self::offering() }
+    }
+}
+
+impl Double {
+    pub fn protocol(self) -> crate::packet::Protocol {
+        let dial = self.answering.map(|calls| -> crate::packet::Dial {
+            Box::new(move |endpoint| {
+                let calls = calls.clone();
+                Box::pin(async move {
+                    let (near, far) = crate::circuit::pair(16);
+                    calls.send((endpoint, far)).await.expect("the test holds the far end");
+                    Ok(crate::transport::Established {
+                        id: crate::transport::CircuitId(9),
+                        protocol: crate::transport::Protocol::Ax25,
+                        port: Some(crate::types::port::Name::parse("vhf0").unwrap()),
+                        circuit: near,
+                    })
+                })
+            })
+        });
+        crate::packet::Protocol::double(crate::packet::Scripted {
+            ports: ports_named(&self.ports),
+            dial,
+            ui: None,
+            routes: self.routes,
+            status: self.status,
+        })
+    }
+}
+
+pub fn ports_named(
+    ports: &[(u16, &str)],
+) -> std::collections::BTreeMap<crate::types::port::Num, crate::transport::Port> {
+    ports
+        .iter()
+        .map(|&(num, name)| {
+            let num = crate::types::port::Num::new(num).expect("a port number");
+            (
+                num,
+                crate::transport::Port {
+                    num,
+                    name: crate::types::port::Name::parse(name).unwrap(),
+                },
+            )
+        })
+        .collect()
+}

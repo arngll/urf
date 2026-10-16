@@ -53,12 +53,12 @@ use urf::types::keys::SessionKey;
 use urf::types::station;
 
 use super::State;
-use crate::forward::session::Link;
 use async_trait::async_trait;
 use bytes::Bytes;
 use urf::circuit;
 use urf::circuit::Close;
 use urf::circuit::Received;
+use urf::mail::forward::session::Link;
 use urf::tty;
 use urf::tty::Tty;
 
@@ -406,7 +406,7 @@ pub struct MailHandles {
     pub clock: urf::types::time::Clock,
     pub messages: urf::store::message::Handle,
     pub profiles: urf::store::profile::Handle,
-    pub forward: crate::forward::service::ForwardHandle,
+    pub forward: urf::mail::forward::Handle,
     pub identity: urf::identity::Local,
 }
 
@@ -687,7 +687,7 @@ mod tests {
     async fn a_placed_call_is_paired_with_the_session_that_placed_it_until_it_ends() {
         let (mut ts, _cancel) = spawn_station();
         let (far_tx, mut far_rx) = tokio::sync::mpsc::channel(1);
-        ts.packet = Arc::new(crate::test_helpers::Double::answering(far_tx).protocol());
+        ts.packet = Arc::new(urf::test_util::Double::answering(far_tx).protocol());
         let (maker, app_modes) = (ts.maker(), ts.app_modes());
         let record = SessionRecord {
             remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),
@@ -1034,15 +1034,13 @@ mod tests {
 
     #[tokio::test]
     async fn abtp_from_a_caller_with_no_partner_block_ends_the_session() {
-        use crate::forward::service::ForwardCommand;
-        use crate::forward::service::ForwardHandle;
         let (ts, _cancel) = spawn_station();
         let (tx, mut rx) = tokio::sync::mpsc::channel(4);
         let asked = tokio::spawn(async move {
             let mut asked = Vec::new();
             while let Some(cmd) = rx.recv().await {
                 match cmd {
-                    ForwardCommand::IsPartner { remote, reply } => {
+                    urf::mail::forward::Command::IsPartner { remote, reply } => {
                         asked.push(remote.to_string());
                         let _ = reply.send(false);
                     }
@@ -1058,7 +1056,7 @@ mod tests {
                 clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 messages: ts.messages.clone(),
                 profiles: ts.profiles.clone(),
-                forward: ForwardHandle::new(tx),
+                forward: urf::mail::forward::Handle::new(tx),
                 identity: ts.identity.clone(),
             },
         );

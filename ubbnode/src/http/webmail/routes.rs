@@ -80,7 +80,7 @@ struct WebMailState {
     profiles: urf::store::profile::Handle,
     wp: urf::store::wp::Handle,
     auth: urf::auth::AuthService,
-    bbs: Option<(crate::forward::service::ForwardHandle, urf::mail::BbsConfig)>,
+    bbs: Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)>,
     sessions: Arc<Mutex<SessionStore>>,
     secure: bool,
 }

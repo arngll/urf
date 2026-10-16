@@ -8,8 +8,6 @@
 //! command parsing are the responsibility of the UIs, [`super::TextUi`]
 //! and the webmail.
 
-use crate::forward::service::ForwardError;
-use crate::forward::service::ForwardHandle;
 use jiff::Timestamp;
 use urf::config::FilterResult;
 use urf::mail::BbsConfig;
@@ -35,7 +33,7 @@ pub(crate) enum SendError {
     Store(#[from] StoreError),
     /// The forward task is unreachable, so nothing was stored.
     #[error(transparent)]
-    Forward(#[from] ForwardError),
+    Forward(#[from] urf::mail::forward::Error),
 }
 
 #[derive(Clone)]
@@ -43,7 +41,7 @@ pub(crate) struct Mail {
     pub messages: message_store::Handle,
     pub profiles: profile::Handle,
     pub wp: urf::store::wp::Handle,
-    pub forward: ForwardHandle,
+    pub forward: urf::mail::forward::Handle,
     pub config: BbsConfig,
     pub clock: Clock,
 }
@@ -78,7 +76,7 @@ pub(crate) struct Bbs {
     /// Not the store: a message this station composes has to be
     /// offered to the forward partners it is addressed for, and the
     /// task that owns the forward engine is what does both (usrv-3gx).
-    forward: ForwardHandle,
+    forward: urf::mail::forward::Handle,
     /// The message being composed, from SEND until its body is done.
     composing: Option<Composition>,
     /// BBS configuration (sysop calls, filters, etc.).
@@ -514,7 +512,7 @@ impl Bbs {
     }
 
     /// The forward task, to be told a message was stored.
-    pub(crate) fn forward(&self) -> ForwardHandle {
+    pub(crate) fn forward(&self) -> urf::mail::forward::Handle {
         self.forward.clone()
     }
 
@@ -812,7 +810,7 @@ pub(crate) mod tests_support {
         profiles: &profile::Handle,
         wp: &urf::store::wp::Handle,
         hadr: &urf::store::hadr::Handle,
-    ) -> ForwardHandle {
+    ) -> urf::mail::forward::Handle {
         let remote = urf::config::ForwardRemoteConfig {
             to_calls: vec!["W1AW".into()],
             ..urf::config::ForwardRemoteConfig::new(

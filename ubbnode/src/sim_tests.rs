@@ -12,7 +12,6 @@ use rand::{RngExt, SeedableRng};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::forward::service::ForwardHandle;
 use urf::circuit::{self, Circuit, Received, Sender, Sent};
 use urf::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
 use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
@@ -344,7 +343,7 @@ impl Line {
 struct Station {
     id: station::Id,
     messages: message_store::Handle,
-    forward: ForwardHandle,
+    forward: urf::mail::forward::Handle,
     line: Arc<Line>,
     router: Arc<dyn Router>,
 }
@@ -466,7 +465,7 @@ fn machinery(
     clock: Clock,
     packet: Arc<urf::packet::Protocol>,
     stores: &urf::store::Stores,
-    forward: &ForwardHandle,
+    forward: &urf::mail::forward::Handle,
     identity: urf::identity::Local,
     auth: &urf::auth::AuthService,
 ) -> crate::session::mode::Machinery {

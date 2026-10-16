@@ -330,7 +330,6 @@ use winnow::ascii::Caseless;
 use winnow::error::ContextError;
 use winnow::prelude::*;
 
-use crate::forward::service::ForwardHandle;
 use urf::types::message;
 use urf::types::station;
 
@@ -344,7 +343,7 @@ pub async fn start_smtp_server(
     binding: serve::Binding,
     auth: auth::AuthService,
     node_id: station::Id,
-    forward: Option<ForwardHandle>,
+    forward: Option<urf::mail::forward::Handle>,
     isp_gateway: bool,
 ) -> Result<JoinHandle<()>, std::io::Error> {
     let serve::Binding { addr, cancel, tls } = binding;
@@ -366,7 +365,7 @@ async fn handle_smtp_connection<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,
-    forward: Option<&ForwardHandle>,
+    forward: Option<&urf::mail::forward::Handle>,
     isp_gateway: bool,
 ) -> Result<(), Error>
 where
@@ -416,7 +415,7 @@ struct Connection<'a, S> {
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
-    forward: Option<&'a ForwardHandle>,
+    forward: Option<&'a urf::mail::forward::Handle>,
     clock: urf::types::time::Clock,
 }
 

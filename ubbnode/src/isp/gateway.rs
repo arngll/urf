@@ -14,7 +14,6 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{rest, take_till};
 
-use crate::forward::service::ForwardHandle;
 use futures_util::StreamExt;
 use rustls_pki_types::ServerName;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
@@ -46,7 +45,7 @@ use super::smtp_client::{
 pub fn start_isp_gateway(
     config: IspConfig,
     messages: urf::store::message::Handle,
-    forward: Option<ForwardHandle>,
+    forward: Option<urf::mail::forward::Handle>,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     if let Some(smtp) = &config.smtp {
@@ -232,7 +231,11 @@ async fn poll_pop3(pop3: &Pop3Account, tls: &TlsConnector) -> Result<Vec<Receive
 /// Parses the email routing (destination callsign, message type) from the To:
 /// address, converts email attachments to the forward engine's format, and
 /// calls `receive_message` which handles BID dedup, filtering, and storage.
-async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail, gmail_mode: bool) {
+async fn deliver_inbound(
+    forward: Option<&urf::mail::forward::Handle>,
+    email: &ReceivedEmail,
+    gmail_mode: bool,
+) {
     let routing = parse_email_routing(&email.to, gmail_mode);
 
     let from_call = message::Sender::from(urf::mail::rfc822::local_part(&email.from));
@@ -410,7 +413,7 @@ fn collect_queued_outbound(
 
 /// Confirm successful SMTP delivery via the send queue.
 async fn confirm_isp_sent(
-    forward: Option<&ForwardHandle>,
+    forward: Option<&urf::mail::forward::Handle>,
     msg_id: message::Id,
     isp_id: &station::Id,
 ) {

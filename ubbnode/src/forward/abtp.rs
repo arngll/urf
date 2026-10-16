@@ -6,13 +6,12 @@ use bytes::{Bytes, BytesMut};
 use tokio::time::Duration;
 use tokio_util::codec::Decoder;
 
-use super::session::{Ledger, Link};
-use crate::forward::service::ForwardHandle;
 use urf::circuit::Circuit;
 use urf::circuit::Delimited;
 use urf::circuit::Received;
 use urf::mail::abtp::Outbound;
 use urf::mail::abtp::outbound::Step;
+use urf::mail::forward::session::{Ledger, Link};
 use urf::mail::protocol::abtp::framing;
 use urf::mail::protocol::abtp::handshake;
 use urf::mail::protocol::abtp::handshake::Caller;
@@ -34,7 +33,7 @@ pub(crate) struct Call {
 
 pub(crate) async fn run_abtp_session(
     packet: Arc<urf::packet::Protocol>,
-    fwd: ForwardHandle,
+    fwd: urf::mail::forward::Handle,
     call: Call,
 ) {
     let Call { remote, endpoint, caller, tx_queue } = call;
@@ -64,7 +63,7 @@ pub(crate) async fn run_abtp_session(
 }
 
 async fn session(
-    fwd: &ForwardHandle,
+    fwd: &urf::mail::forward::Handle,
     remote: &station::Id,
     caller: Caller,
     tx_queue: Vec<TxEntry>,
@@ -86,7 +85,7 @@ async fn identify(caller: Caller, frames: &mut Frames, l4: &mut Circuit) -> Resu
 }
 
 async fn exchange(
-    fwd: &ForwardHandle,
+    fwd: &urf::mail::forward::Handle,
     remote: &station::Id,
     mut outbound: Outbound,
     frames: &mut Frames,
@@ -128,7 +127,7 @@ async fn send(l4: &Circuit, frame: Vec<u8>) -> Result<(), Error> {
 }
 
 async fn perform(
-    fwd: &ForwardHandle,
+    fwd: &urf::mail::forward::Handle,
     remote: &station::Id,
     l4: &Circuit,
     steps: Vec<Step>,
@@ -166,7 +165,7 @@ enum Error {
     #[error(transparent)]
     Transport(#[from] urf::circuit::Error),
     #[error(transparent)]
-    Forward(#[from] crate::forward::service::ForwardError),
+    Forward(#[from] urf::mail::forward::Error),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -229,7 +228,6 @@ mod tests {
     use super::*;
     use tokio::sync::mpsc;
 
-    use crate::forward::service::ForwardCommand;
     use urf::circuit::pair;
     use urf::mail::abtp::Inbound;
     use urf::mail::abtp::inbound;
@@ -265,13 +263,14 @@ mod tests {
         }
     }
 
-    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<Vec<(message::Id, String)>>) {
+    fn recording_forward()
+    -> (urf::mail::forward::Handle, tokio::task::JoinHandle<Vec<(message::Id, String)>>) {
         let (tx, mut rx) = mpsc::channel(4);
         let confirmed = tokio::spawn(async move {
             let mut got = Vec::new();
             while let Some(cmd) = rx.recv().await {
                 match cmd {
-                    ForwardCommand::ConfirmSent { msg_id, remote } => {
+                    urf::mail::forward::Command::ConfirmSent { msg_id, remote } => {
                         got.push((msg_id, remote.to_string()));
                     }
                     other => panic!("unexpected {other:?}"),
@@ -279,7 +278,7 @@ mod tests {
             }
             got
         });
-        (ForwardHandle::new(tx), confirmed)
+        (urf::mail::forward::Handle::new(tx), confirmed)
     }
 
     async fn answer(far: &Circuit, frame: Vec<u8>) {

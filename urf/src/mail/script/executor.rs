@@ -31,25 +31,25 @@ const ERROR_KEYWORDS: &[&str] = &[
 const SUCCESS_KEYWORDS: &[&str] = &[" CONNECTED", "OK", "PACLEN", "###LINK MADE"];
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Script {
+pub struct Script {
     commands: Vec<ScriptCommand>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum Running {
+pub enum Running {
     AwaitingLine(AwaitingLine),
     Paused { delay: Duration, then: Ready },
-    Interlocked { port: urf::types::port::Num, then: Ready },
+    Interlocked { port: crate::types::port::Num, then: Ready },
     Done(ScriptFlags),
     Retry { delay: Duration, script: Script },
     Failed(String),
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) struct AwaitingLine(Run);
+pub struct AwaitingLine(Run);
 
 #[derive(Debug, PartialEq)]
-pub(crate) struct Ready(Run);
+pub struct Ready(Run);
 
 #[derive(Debug, PartialEq)]
 struct Run {
@@ -67,13 +67,13 @@ struct Run {
 }
 
 impl Script {
-    pub(crate) fn new(commands: Vec<ScriptCommand>) -> Self {
+    pub fn new(commands: Vec<ScriptCommand>) -> Self {
         Self { commands }
     }
 
     /// Extract the first Connect callsign from the script (the L4 target).
     /// Returns None if no Connect command exists.
-    pub(crate) fn first_connect_call(&self) -> Option<&str> {
+    pub fn first_connect_call(&self) -> Option<&str> {
         self.commands.iter().find_map(|cmd| match cmd {
             ScriptCommand::Connect { call } => Some(call.as_str()),
             _ => None,
@@ -83,7 +83,7 @@ impl Script {
     /// Start script execution. Checks time bands and emits initial actions.
     ///
     /// `now` is used for TIMES checks.
-    pub(crate) fn start(self, now: Timestamp) -> (Vec<Vec<u8>>, Running) {
+    pub fn start(self, now: Timestamp) -> (Vec<Vec<u8>>, Running) {
         // Check for TIMES restriction at the start
         for cmd in &self.commands {
             if let ScriptCommand::Times(band) = cmd
@@ -107,7 +107,7 @@ impl Script {
 
 impl AwaitingLine {
     /// Called when a line of text is received from the remote.
-    pub(crate) fn line(self, line: &str) -> (Vec<Vec<u8>>, Running) {
+    pub fn line(self, line: &str) -> (Vec<Vec<u8>>, Running) {
         let upper = line.to_ascii_uppercase();
 
         // Check for error keywords
@@ -132,17 +132,17 @@ impl AwaitingLine {
 
 impl Ready {
     /// Called when a timer expires (from PAUSE or retry delay).
-    pub(crate) fn elapsed(self) -> (Vec<Vec<u8>>, Running) {
+    pub fn elapsed(self) -> (Vec<Vec<u8>>, Running) {
         self.0.advance()
     }
 
     /// Called when the interlocked port is free (no active connections).
-    pub(crate) fn free(self) -> (Vec<Vec<u8>>, Running) {
+    pub fn free(self) -> (Vec<Vec<u8>>, Running) {
         self.0.advance()
     }
 
     /// Called when the interlocked port is busy (has active connections).
-    pub(crate) fn busy(self) -> Running {
+    pub fn busy(self) -> Running {
         Running::Failed("Interlocked port is busy".into())
     }
 }
@@ -481,7 +481,7 @@ mod tests {
         let (sends, running) = started(&["C RELAY", "INTERLOCK 2", "C W1AW"]);
         assert_eq!(sends, Vec::<Vec<u8>>::new());
         assert!(
-            matches!(running, Running::Interlocked { port, .. } if port == urf::types::port::Num::new(2).unwrap())
+            matches!(running, Running::Interlocked { port, .. } if port == crate::types::port::Num::new(2).unwrap())
         );
         let (sends, running) = ready(running).free();
         assert_eq!(sends, [b"C W1AW\r".to_vec()]);

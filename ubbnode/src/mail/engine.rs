@@ -22,7 +22,6 @@ use urf::mail::fbb::proposal::Kind;
 
 use crate::mail::housekeeping;
 use crate::mail::housekeeping::HousekeepingConfig;
-use crate::mail::housekeeping::HousekeepingResult;
 use urf::config::FilterResult;
 use urf::config::ForwardRemoteConfig;
 use urf::config::MailFilterConfig;
@@ -30,6 +29,7 @@ use urf::mail::Attachment;
 use urf::mail::Delivery;
 use urf::mail::fbb::proposal::Proposal;
 use urf::mail::filters;
+use urf::mail::forward::{HousekeepingResult, Partner, Rejection};
 use urf::mail::r_line;
 use urf::mail::routing;
 use urf::mail::session::TxEntry;
@@ -40,31 +40,6 @@ use urf::store::profile;
 use urf::store::wp;
 use urf::types::message;
 use urf::types::station;
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum Rejection {
-    #[error("rejected by filter")]
-    Filtered,
-    #[error("duplicate BID: {0}")]
-    DuplicateBid(message::Bid),
-    #[error("{0}")]
-    Store(StoreError),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Partner {
-    pub config: Arc<ForwardRemoteConfig>,
-    pub queued: usize,
-}
-
-impl From<StoreError> for Rejection {
-    fn from(e: StoreError) -> Self {
-        match e {
-            StoreError::DuplicateBid(bid) => Self::DuplicateBid(bid),
-            other => Self::Store(other),
-        }
-    }
-}
 
 struct Scheduled {
     config: Arc<ForwardRemoteConfig>,

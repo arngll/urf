@@ -21,11 +21,10 @@ use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
-use crate::forward::service::Called;
-use crate::forward::service::ForwardHandle;
-use crate::forward::service::Queued;
-use crate::forward::service::Queuing;
 use crate::session::State;
+use urf::mail::forward::Called;
+use urf::mail::forward::Queued;
+use urf::mail::forward::Queuing;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::message::Selection;
@@ -113,7 +112,7 @@ impl Bound for BbsSysopCommands {
 }
 
 async fn forward_now(
-    forward: ForwardHandle,
+    forward: urf::mail::forward::Handle,
     partner: &station::Id,
 ) -> Result<Evaluated, Diagnostic> {
     let said = match forward.forward_now(partner).await {
@@ -127,7 +126,7 @@ async fn forward_now(
 }
 
 async fn queue_for(
-    forward: ForwardHandle,
+    forward: urf::mail::forward::Handle,
     partner: &station::Id,
     ids: Vec<message::Id>,
 ) -> Result<Evaluated, Diagnostic> {

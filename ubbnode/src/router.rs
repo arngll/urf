@@ -432,7 +432,7 @@ mod tests {
         }];
         let (mut ts, _cancel) = crate::test_helpers::spawn_station_with_config(config);
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
-        ts.packet = Arc::new(crate::test_helpers::Double::answering(calls_tx).protocol());
+        ts.packet = Arc::new(urf::test_util::Double::answering(calls_tx).protocol());
         let router = router(&ts, Destinations::from_config(&ts.config).unwrap());
         let (near, mut far) = urf::circuit::pair(16);
         router
@@ -486,7 +486,7 @@ mod tests {
                 welcome_msg: String::new(),
                 links: vec![crate::chat::engine::LinkCfg { id: id("VK2DOT"), alias: None }],
             },
-            Arc::new(crate::test_helpers::Double::default().protocol()),
+            Arc::new(urf::test_util::Double::default().protocol()),
             cancel,
         )
     }

@@ -2,7 +2,6 @@
 
 use log::{info, warn};
 
-use crate::forward::service::ForwardError;
 use urf::mail::Delivery;
 use urf::mail::protocol::didadit::block::InfoFields;
 use urf::mail::protocol::didadit::session::Action;
@@ -32,7 +31,7 @@ enum Failed {
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
-    Forward(#[from] ForwardError),
+    Forward(#[from] urf::mail::forward::Error),
     #[error("{0}")]
     Protocol(String),
 }
@@ -187,7 +186,6 @@ impl Mode for DidaditMode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forward::service::ForwardHandle;
     use crate::session::Proven;
     use bytes::Bytes;
     use tokio::sync::mpsc;
@@ -223,7 +221,7 @@ mod tests {
                 )),
                 messages: ts.messages.clone(),
                 profiles: ts.profiles.clone(),
-                forward: ForwardHandle::new(tx),
+                forward: urf::mail::forward::Handle::new(tx),
                 identity: ts.identity.clone(),
             },
             Transfer::Upload,
@@ -264,7 +262,7 @@ mod tests {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             messages: ts.messages.clone(),
             profiles: ts.profiles.clone(),
-            forward: ForwardHandle::new(forward_tx),
+            forward: urf::mail::forward::Handle::new(forward_tx),
             identity: ts.identity.clone(),
         };
         let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();

@@ -10,15 +10,15 @@
 //! the BBS welcome, followed by the prompt a LinBPQ caller waits for,
 //! and theirs is the line that brought us here.  What remains is the
 //! proposal and receive loop, which
-//! [`answer`](crate::forward::session::answer) drives over a
+//! [`answer`](urf::mail::forward::session::answer) drives over a
 //! [`Link`]; this module is the bridge from a session's [`Tty`] to it.
 //!
 //! The same protocol over TCP is [`relay`](crate::relay), which
 //! authenticates a caller first.  A session already knows who called.
 
-use crate::forward::session as forward;
 use crate::session::State;
 use urf::mail::fbb::sid::SidFlags;
+use urf::mail::forward::session as forward;
 use urf::tty::Tty;
 
 use super::{Bridge, Leave, MailHandles, Mode};
@@ -70,10 +70,10 @@ impl Mode for FbbRelayMode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forward::session::Link;
     use crate::session::mock_io::MockIo;
     use bytes::Bytes;
     use urf::circuit::Received;
+    use urf::mail::forward::session::Link;
 
     #[tokio::test]
     async fn a_kill_character_in_a_block_is_data() {

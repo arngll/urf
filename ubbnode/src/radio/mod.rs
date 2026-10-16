@@ -88,10 +88,6 @@ mod tests {
 
     use crate::session::mode::Next;
 
-    use crate::forward::service::ForwardCommand;
-
-    use crate::forward::service::ForwardHandle;
-    use crate::mail::Rejection;
     use bytes::{Bytes, BytesMut};
     use tokio_util::codec::Decoder;
     use urf::circuit::Circuit;
@@ -102,6 +98,7 @@ mod tests {
     use urf::mail::abtp::outbound::Step;
     use urf::mail::fbb::proposal;
     use urf::mail::fbb::proposal::Kind;
+    use urf::mail::forward::Rejection;
     use urf::mail::protocol::abtp::frame;
     use urf::mail::protocol::abtp::frame::Frame;
     use urf::mail::protocol::abtp::framing;
@@ -138,10 +135,10 @@ mod tests {
             let mut got = Vec::new();
             while let Some(cmd) = rx.recv().await {
                 match cmd {
-                    ForwardCommand::IsPartner { reply, .. } => {
+                    urf::mail::forward::Command::IsPartner { reply, .. } => {
                         let _ = reply.send(true);
                     }
-                    ForwardCommand::ReceiveMessage { delivery, reply } => {
+                    urf::mail::forward::Command::ReceiveMessage { delivery, reply } => {
                         let _ = reply.send(outcome());
                         got.push((
                             delivery.from.to_string(),
@@ -162,7 +159,7 @@ mod tests {
                 clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 messages: ts.messages.clone(),
                 profiles: ts.profiles.clone(),
-                forward: ForwardHandle::new(tx),
+                forward: urf::mail::forward::Handle::new(tx),
                 identity: ts.identity.clone(),
             },
         );

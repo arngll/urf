@@ -13,9 +13,8 @@ use axum::routing::get;
 use maud::{Markup, html};
 use serde::Deserialize;
 
-use crate::forward::service::ForwardError;
-use crate::mail::engine::Partner;
 use urf::identity;
+use urf::mail::forward::Partner;
 use urf::store::StoreError;
 
 use crate::http::HttpState;
@@ -31,7 +30,7 @@ enum Error {
     #[error("store: {0}")]
     Store(#[from] StoreError),
     #[error("{0}")]
-    Forward(#[from] ForwardError),
+    Forward(#[from] urf::mail::forward::Error),
     #[error("{0}")]
     Identity(#[from] identity::Error),
     #[error("{0}")]

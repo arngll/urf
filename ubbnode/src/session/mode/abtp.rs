@@ -17,12 +17,11 @@ use log::{info, warn};
 use crate::forward::abtp::Frames;
 
 use crate::forward::abtp::Gone;
-use crate::forward::service::ForwardError;
-use crate::forward::session::Link;
-use crate::mail::Rejection;
 use urf::circuit;
 use urf::mail::abtp::Inbound;
 use urf::mail::abtp::inbound::Step;
+use urf::mail::forward::Rejection;
+use urf::mail::forward::session::Link;
 use urf::mail::protocol::abtp::framing;
 use urf::mail::protocol::abtp::handshake;
 use urf::types::abtp::Key;
@@ -151,7 +150,7 @@ impl AbtpMode {
         remote: &station::Id,
         envelope: &urf::mail::abtp::Envelope,
         body: Vec<u8>,
-    ) -> Result<(), ForwardError> {
+    ) -> Result<(), urf::mail::forward::Error> {
         let bid = envelope.bid.as_ref().map_or_else(String::new, ToString::to_string);
         match self.mail.forward.receive_message(envelope.delivery(body.into())).await {
             Ok(msg_id) => {
@@ -161,7 +160,7 @@ impl AbtpMode {
                 );
                 Ok(())
             }
-            Err(ForwardError::Rejected(Rejection::DuplicateBid(_))) => {
+            Err(urf::mail::forward::Error::Rejected(Rejection::DuplicateBid(_))) => {
                 info!("ABTP {remote}: already have bid={bid}");
                 Ok(())
             }

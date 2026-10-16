@@ -80,7 +80,7 @@ pub(crate) fn spawn_station_with_config(
         config,
         monitor_log,
         started_at: Timestamp::now(),
-        packet: Arc::new(Double::offering().protocol()),
+        packet: Arc::new(urf::test_util::Double::offering().protocol()),
         sessions: Sessions::new(),
         profiles,
         wp,
@@ -150,73 +150,4 @@ impl TestStation {
             &self.auth,
         ))
     }
-}
-
-/// A packet that offers the engine's answers a test chooses: the
-/// ports it lists, the routes it knows, and where it puts a call.
-#[derive(Default)]
-pub(crate) struct Double {
-    pub ports: Vec<(u16, &'static str)>,
-    pub routes: Option<urf::types::netrom::routing::Tables>,
-    pub answering:
-        Option<tokio::sync::mpsc::Sender<(urf::transport::Endpoint, urf::circuit::Circuit)>>,
-    pub status: Option<urf::transport::Status>,
-}
-
-impl Double {
-    /// Three ports and nothing else.
-    pub(crate) fn offering() -> Self {
-        Self { ports: vec![(1, "vhf0"), (2, "vhf1"), (3, "udp0")], ..Self::default() }
-    }
-
-    /// Every call is answered by handing its far end to `calls`.
-    pub(crate) fn answering(
-        calls: tokio::sync::mpsc::Sender<(urf::transport::Endpoint, urf::circuit::Circuit)>,
-    ) -> Self {
-        Self { ports: vec![(1, "vhf0"), (7, "hf0")], answering: Some(calls), ..Self::default() }
-    }
-
-    /// The route table given, on the offering's three ports.
-    pub(crate) fn routing(tables: urf::types::netrom::routing::Tables) -> Self {
-        Self { routes: Some(tables), ..Self::offering() }
-    }
-}
-
-impl Double {
-    pub(crate) fn protocol(self) -> urf::packet::Protocol {
-        let dial = self.answering.map(|calls| -> urf::packet::Dial {
-            Box::new(move |endpoint| {
-                let calls = calls.clone();
-                Box::pin(async move {
-                    let (near, far) = urf::circuit::pair(16);
-                    calls.send((endpoint, far)).await.expect("the test holds the far end");
-                    Ok(urf::transport::Established {
-                        id: urf::transport::CircuitId(9),
-                        protocol: urf::transport::Protocol::Ax25,
-                        port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
-                        circuit: near,
-                    })
-                })
-            })
-        });
-        urf::packet::Protocol::double(urf::packet::Scripted {
-            ports: ports_named(&self.ports),
-            dial,
-            ui: None,
-            routes: self.routes,
-            status: self.status,
-        })
-    }
-}
-
-pub(crate) fn ports_named(
-    ports: &[(u16, &str)],
-) -> std::collections::BTreeMap<urf::types::port::Num, urf::transport::Port> {
-    ports
-        .iter()
-        .map(|&(num, name)| {
-            let num = urf::types::port::Num::new(num).expect("a port number");
-            (num, urf::transport::Port { num, name: urf::types::port::Name::parse(name).unwrap() })
-        })
-        .collect()
 }

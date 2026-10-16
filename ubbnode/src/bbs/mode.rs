@@ -13,7 +13,6 @@
 //! [`AppModes`](crate::session::mode::AppModes) registry.
 
 use crate::command::line::LineMode;
-use crate::forward::service::ForwardHandle;
 use crate::session::mode::AppModeFactory;
 use crate::session::mode::AppModeFuture;
 use crate::session::mode::Kind;
@@ -34,7 +33,7 @@ use super::{Bbs, Caller, TextUi};
 /// for the authenticated callsign.
 pub(crate) fn factory(
     stores: &Stores,
-    forward: ForwardHandle,
+    forward: urf::mail::forward::Handle,
     config: BbsConfig,
     auth: urf::auth::AuthService,
 ) -> AppModeFactory {

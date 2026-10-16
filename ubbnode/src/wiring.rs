@@ -173,9 +173,9 @@ mod tests {
     use crate::session::mode::Cache;
     use crate::session::mode::Leave;
     use crate::session::mode::Next;
-    use crate::test_helpers::Double;
     use crate::test_helpers::spawn_station;
     use urf::circuit::Received;
+    use urf::test_util::Double;
     use urf::types::station;
 
     fn id(text: &str) -> station::Id {

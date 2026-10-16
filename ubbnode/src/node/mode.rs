@@ -79,7 +79,7 @@ struct Wired {
     mheard: urf::store::mheard::Handle,
     wp: urf::store::wp::Handle,
     hadr: urf::store::hadr::Handle,
-    forward: Option<crate::forward::service::ForwardHandle>,
+    forward: Option<urf::mail::forward::Handle>,
     aprs: Option<crate::aprs::client::Client>,
     mail_configured: bool,
     chat_configured: bool,

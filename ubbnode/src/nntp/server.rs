@@ -6,7 +6,6 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-use crate::forward::service::ForwardHandle;
 use urf::mail::wire;
 use urf::store::StoreError;
 use urf::types::message;
@@ -27,7 +26,7 @@ pub async fn start_nntp_server(
     auth: auth::AuthService,
     node_id: station::Id,
     messages: urf::store::message::Handle,
-    forward: Option<ForwardHandle>,
+    forward: Option<urf::mail::forward::Handle>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
     let serve::Binding { addr, cancel, tls } = binding;
     let listener = TcpListener::bind(addr).await?;
@@ -48,7 +47,7 @@ async fn handle_nntp_connection<S>(
     auth: &auth::AuthService,
     node_id: &station::Id,
     messages: &urf::store::message::Handle,
-    forward: Option<&ForwardHandle>,
+    forward: Option<&urf::mail::forward::Handle>,
 ) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -107,7 +106,7 @@ struct Connection<'a, S> {
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
     messages: &'a urf::store::message::Handle,
-    forward: Option<&'a ForwardHandle>,
+    forward: Option<&'a urf::mail::forward::Handle>,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {

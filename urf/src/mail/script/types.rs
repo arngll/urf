@@ -4,12 +4,12 @@
 
 use std::time::Duration;
 
-use urf::config::TimeBand;
-use urf::types::message;
+use crate::config::TimeBand;
+use crate::types::message;
 
 /// A parsed connect script command.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ScriptCommand {
+pub enum ScriptCommand {
     /// Time band restriction — only connect during this window.
     Times(TimeBand),
     /// Connect to a callsign. First occurrence = L4 target; subsequent = sent as text.
@@ -27,7 +27,7 @@ pub(crate) enum ScriptCommand {
     /// Use text-mode forwarding instead of FBB binary.
     TextForwarding,
     /// Interlock: only connect if the specified port is free.
-    Interlock { port: urf::types::port::Num },
+    Interlock { port: crate::types::port::Num },
     /// Set idle timeout for this session.
     IdleTime { idle: Duration },
     /// Remote system needs LF line endings.
@@ -38,7 +38,7 @@ pub(crate) enum ScriptCommand {
 
 /// Flags accumulated from script execution.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct ScriptFlags {
+pub struct ScriptFlags {
     pub text_forwarding: bool,
     pub msg_filter: Option<MsgTypeFilter>,
     pub idle_time: Option<Duration>,
@@ -46,12 +46,12 @@ pub(crate) struct ScriptFlags {
 
 /// Message type filter from MSGTYPE command: the kinds a session sends.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct MsgTypeFilter(Vec<message::Type>);
+pub struct MsgTypeFilter(Vec<message::Type>);
 
 impl MsgTypeFilter {
     /// The kinds whose letters appear in `letters`, in the order the
     /// types are declared.
-    pub(crate) fn from_letters(letters: &str) -> Self {
+    pub fn from_letters(letters: &str) -> Self {
         let letters = letters.to_ascii_uppercase();
         Self(
             [message::Type::Personal, message::Type::Bulletin, message::Type::Traffic]
@@ -61,7 +61,7 @@ impl MsgTypeFilter {
         )
     }
 
-    pub(crate) fn allows(&self, kind: message::Type) -> bool {
+    pub fn allows(&self, kind: message::Type) -> bool {
         self.0.contains(&kind)
     }
 }

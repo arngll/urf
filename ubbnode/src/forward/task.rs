@@ -6,11 +6,11 @@
 //! - Periodically ticks the forward engine timer, initiating outgoing
 //!   forward sessions when remotes are ready.
 //! - Receives forwarded messages from remote stations (via
-//!   [`ForwardCommand::ReceiveMessage`]).
+//!   [`urf::mail::forward::Command::ReceiveMessage`]).
 //! - Runs housekeeping (message expiry, BID cleanup).
 //! - Answers queries from the web admin and BBS commands.
 //!
-//! All interaction goes through [`ForwardHandle`], which wraps the
+//! All interaction goes through [`urf::mail::forward::Handle`], which wraps the
 //! command channel.
 
 use jiff::Timestamp;
@@ -20,26 +20,22 @@ use tokio_util::sync::CancellationToken;
 
 use std::sync::Arc;
 
-use crate::forward::service::Called;
+use urf::mail::forward::Called;
 
-use crate::forward::service::FORWARD_CMD_CAPACITY;
+use urf::mail::forward::FORWARD_CMD_CAPACITY;
 
-use crate::forward::service::ForwardCommand;
+use urf::mail::forward::Queued;
 
-use crate::forward::service::ForwardHandle;
-
-use crate::forward::service::Queued;
-
-use crate::forward::service::Queuing;
 use crate::mail::ForwardEngine;
 use crate::mail::HousekeepingConfig;
-use crate::mail::HousekeepingResult;
-use crate::mail::Rejection;
 use urf::config;
 use urf::config::AutofwdConfig;
 use urf::config::ForwardVia;
 use urf::mail::Delivery;
 use urf::mail::fbb::sid::Offer;
+use urf::mail::forward::HousekeepingResult;
+use urf::mail::forward::Queuing;
+use urf::mail::forward::Rejection;
 use urf::mail::r_line;
 use urf::store::StoreError;
 use urf::store::hadr;
@@ -73,8 +69,8 @@ pub struct Setup {
 /// sessions are spawned as sub-tasks when remotes become ready.
 /// Housekeeping (message expiry, BID cleanup) runs periodically at
 /// `maint_interval` (`None` disables periodic housekeeping; it can
-/// still be triggered via [`ForwardCommand::RunHousekeeping`]).
-pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHandle {
+/// still be triggered via [`urf::mail::forward::Command::RunHousekeeping`]).
+pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> urf::mail::forward::Handle {
     let Setup {
         clock,
         engine,
@@ -90,7 +86,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
     } = setup;
     let urf::store::Stores { messages, profiles, wp, hadr, mheard: _ } = stores;
     let (tx, rx) = mpsc::channel(FORWARD_CMD_CAPACITY);
-    let handle = ForwardHandle::new(tx);
+    let handle = urf::mail::forward::Handle::new(tx);
     let task = ForwardTask {
         clock,
         engine,
@@ -124,7 +120,7 @@ struct ForwardTask {
     autofwd: AutofwdConfig,
     packet: Arc<urf::packet::Protocol>,
     my_id: station::Id,
-    handle: ForwardHandle,
+    handle: urf::mail::forward::Handle,
     wp_broadcast_to: Vec<config::WpAddress>,
     sessions: std::collections::HashMap<station::Id, tokio::task::JoinHandle<()>>,
     rng: rand::rngs::StdRng,
@@ -153,7 +149,7 @@ impl ForwardTask {
     async fn run(
         mut self,
         maint_interval: Option<Duration>,
-        mut rx: mpsc::Receiver<ForwardCommand>,
+        mut rx: mpsc::Receiver<urf::mail::forward::Command>,
         cancel: CancellationToken,
     ) {
         let mut tick = tokio::time::interval(Duration::from_secs(60));
@@ -240,61 +236,61 @@ impl ForwardTask {
     }
 
     /// Process a single forward command.
-    fn process(&mut self, cmd: ForwardCommand) {
+    fn process(&mut self, cmd: urf::mail::forward::Command) {
         match cmd {
-            ForwardCommand::ReceiveMessage { delivery, reply } => {
+            urf::mail::forward::Command::ReceiveMessage { delivery, reply } => {
                 let _ = reply.send(self.receive(delivery));
             }
-            ForwardCommand::Dispositions { proposals, reply } => {
+            urf::mail::forward::Command::Dispositions { proposals, reply } => {
                 let _ = reply.send(self.engine.dispositions(&proposals, &self.messages));
             }
-            ForwardCommand::RoutePending { reply } => {
+            urf::mail::forward::Command::RoutePending { reply } => {
                 let _ = reply.send(self.route_pending());
             }
-            ForwardCommand::ConfirmSent { msg_id, remote } => {
+            urf::mail::forward::Command::ConfirmSent { msg_id, remote } => {
                 let remote = self.partner(remote);
                 if let Err(e) = self.messages.confirm_sent(msg_id, &remote, self.clock.now()) {
                     log::error!("confirm_sent({msg_id}, {remote}): {e}");
                 }
             }
-            ForwardCommand::RunHousekeeping { reply } => {
+            urf::mail::forward::Command::RunHousekeeping { reply } => {
                 let _ = reply.send(self.housekeep(self.clock.now()));
             }
-            ForwardCommand::Partners { reply } => {
+            urf::mail::forward::Command::Partners { reply } => {
                 let _ = reply.send(self.engine.partners(&self.messages));
             }
-            ForwardCommand::Partner { remote, reply } => {
+            urf::mail::forward::Command::Partner { remote, reply } => {
                 let remote = self.partner(remote);
                 let _ = reply.send(self.engine.partner(&self.messages, &remote));
             }
-            ForwardCommand::TxQueue { remote, reply } => {
+            urf::mail::forward::Command::TxQueue { remote, reply } => {
                 let remote = self.partner(remote);
                 let queue = self.engine.build_tx_queue(&remote, &self.messages);
                 let _ = reply.send(queue);
             }
-            ForwardCommand::Reached { remote } => {
+            urf::mail::forward::Command::Reached { remote } => {
                 let remote = self.partner(remote);
                 self.engine.reached(&remote, self.clock.now());
             }
-            ForwardCommand::SessionEnded { remote, destinations, outcome, reply } => {
+            urf::mail::forward::Command::SessionEnded { remote, destinations, outcome, reply } => {
                 let remote = self.partner(remote);
                 self.session_ended(remote, destinations, outcome, reply);
             }
-            ForwardCommand::Offer { remote, reply } => {
+            urf::mail::forward::Command::Offer { remote, reply } => {
                 let remote = self.partner(remote);
                 let _ = reply
                     .send(self.engine.remote_config(&remote).map(|c| Offer::to(Some(c.as_ref()))));
             }
-            ForwardCommand::ForwardNow { remote, reply } => {
+            urf::mail::forward::Command::ForwardNow { remote, reply } => {
                 let _ = reply.send(self.forward_now(remote));
             }
-            ForwardCommand::QueueFor { remote, msg_ids, reply } => {
+            urf::mail::forward::Command::QueueFor { remote, msg_ids, reply } => {
                 let _ = reply.send(self.queue_for(remote, &msg_ids));
             }
-            ForwardCommand::Reroute { reply } => {
+            urf::mail::forward::Command::Reroute { reply } => {
                 let _ = reply.send(self.reroute());
             }
-            ForwardCommand::IsPartner { remote, reply } => {
+            urf::mail::forward::Command::IsPartner { remote, reply } => {
                 let remote = self.partner(remote);
                 let _ = reply.send(self.engine.remote_config(&remote).is_some());
             }
@@ -460,8 +456,8 @@ impl ForwardTask {
 
         // Get connect script.
         if !config.connect_script.is_empty() {
-            let commands = crate::mail::script::parse_script(&config.connect_script);
-            let script = crate::mail::script::Script::new(commands);
+            let commands = urf::mail::script::parse_script(&config.connect_script);
+            let script = urf::mail::script::Script::new(commands);
             if let Some(first_call) = script.first_connect_call() {
                 match station::Id::parse(first_call) {
                     Ok(id) => {
@@ -486,7 +482,7 @@ impl ForwardTask {
         );
 
         let called = endpoint(&config.via, dst, &self.my_id);
-        let session = tokio::spawn(super::run_forward_session(
+        let session = tokio::spawn(urf::mail::forward::session::run_forward_session(
             self.packet.clone(),
             self.handle.clone(),
             *remote,
@@ -669,7 +665,7 @@ mod tests {
                 stores: urf::store::Stores { messages, profiles, wp, hadr: hadr.clone(), mheard },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
-                packet: Arc::new(crate::test_helpers::Double::routing(tables).protocol()),
+                packet: Arc::new(urf::test_util::Double::routing(tables).protocol()),
                 my_id: station::Id::parse("N7LEM").unwrap(),
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
@@ -708,7 +704,7 @@ mod tests {
         wp: urf::store::wp::Handle,
         hadr: urf::store::hadr::Handle,
         cancel: CancellationToken,
-    ) -> crate::forward::service::ForwardHandle {
+    ) -> urf::mail::forward::Handle {
         let (ts, _cancel) = crate::test_helpers::spawn_station();
         let packet = ts.packet.clone();
         let my_id = ts.my_id;
@@ -819,7 +815,7 @@ mod tests {
 
     fn answered_task_for(
         partner: urf::config::ForwardRemoteConfig,
-    ) -> (ForwardHandle, Calls, CancellationToken) {
+    ) -> (urf::mail::forward::Handle, Calls, CancellationToken) {
         let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
         let engine =
@@ -834,7 +830,7 @@ mod tests {
                 stores: urf::store::Stores { messages, profiles, wp, hadr, mheard },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
-                packet: Arc::new(crate::test_helpers::Double::answering(calls_tx).protocol()),
+                packet: Arc::new(urf::test_util::Double::answering(calls_tx).protocol()),
                 my_id: station::Id::parse("N7LEM").unwrap(),
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
@@ -1112,8 +1108,8 @@ mod tests {
         cancel.cancel();
     }
 
-    fn forwarding_to_ab8pa() -> (ForwardHandle, message_store::Handle, wp::Handle, CancellationToken)
-    {
+    fn forwarding_to_ab8pa()
+    -> (urf::mail::forward::Handle, message_store::Handle, wp::Handle, CancellationToken) {
         use urf::config::AtCall;
         use urf::config::ForwardRemoteConfig;
 
@@ -1140,7 +1136,7 @@ mod tests {
     }
 
     async fn a_reply_is_queued_for_ab8pa(
-        forward: &ForwardHandle,
+        forward: &urf::mail::forward::Handle,
         messages: &message_store::Handle,
         to: &str,
     ) {
@@ -1345,7 +1341,7 @@ mod tests {
         let result = handle.run_housekeeping().await.unwrap();
         assert_eq!(
             result,
-            crate::mail::HousekeepingResult::default(),
+            urf::mail::forward::HousekeepingResult::default(),
             "nothing to expire in an empty store"
         );
 
@@ -1354,7 +1350,7 @@ mod tests {
 
     async fn housekeeping_with_white_pages(
         wp_enabled: bool,
-    ) -> (ForwardHandle, message_store::Handle, CancellationToken) {
+    ) -> (urf::mail::forward::Handle, message_store::Handle, CancellationToken) {
         let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
         wp.update(

@@ -30,7 +30,6 @@ use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
-use crate::forward::service::ForwardHandle;
 use crate::session::State;
 use async_trait::async_trait;
 use urf::monitor::MonitorFrame;
@@ -52,7 +51,7 @@ pub(crate) struct SysopHandles {
     pub sessions: urf::sessions::SessionsView,
     pub hadr: urf::store::hadr::Handle,
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
-    pub forward: Option<ForwardHandle>,
+    pub forward: Option<urf::mail::forward::Handle>,
     pub capture: urf::monitor::Capture,
     pub aprs: Option<super::service_commands::AprsHandles>,
 }
