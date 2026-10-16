@@ -35,7 +35,7 @@ fn backlog(n: usize) -> NonZeroUsize {
 
 fn call_to(dialled: &str, port: port::Id) -> Incoming {
     let (_attachment, session) = session::attach();
-    Incoming::Link { key: (id("N7LEM"), id(dialled)), port, session }
+    Incoming::Link { key: (id("N7LEM"), id(dialled)), port, session, on_layer3_link: false }
 }
 
 fn key_of(call: &Incoming) -> LinkKey {
@@ -223,7 +223,12 @@ fn a_call_waiting_when_its_listener_is_removed_is_refused_though_an_accept_holds
     let (listener, calls) =
         listeners.register(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every, backlog(4));
     let (attachment, session) = session::attach();
-    let call = Incoming::Link { key: (id("N7LEM"), id("NJ7P")), port: port::Id::num(1), session };
+    let call = Incoming::Link {
+        key: (id("N7LEM"), id("NJ7P")),
+        port: port::Id::num(1),
+        session,
+        on_layer3_link: false,
+    };
     assert!(listeners.offer(call).is_ok());
     let pending_accept = calls.clone();
 

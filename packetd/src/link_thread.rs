@@ -1078,7 +1078,12 @@ impl LinkThread {
             return false;
         }
         let (attachment, session) = session::attach();
-        let call = crate::listener::Incoming::Link { key: self.key, port: self.port_id, session };
+        let call = crate::listener::Incoming::Link {
+            key: self.key,
+            port: self.port_id,
+            session,
+            on_layer3_link: false,
+        };
         match self.offer(call) {
             Ok(()) => {
                 info!(

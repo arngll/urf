@@ -570,6 +570,7 @@ message ObjectsReply {
   repeated ListenerStatus listeners = 1;
   repeated CircuitStatus circuits = 2;
   repeated BindStatus binds = 3;
+  ax25.Discarded text_on_layer3_links = 4;
 }
 
 message ListenerStatus {

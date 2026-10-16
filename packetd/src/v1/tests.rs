@@ -1728,3 +1728,100 @@ async fn a_route_for_a_protocol_the_node_does_not_run_is_refused() {
         .unwrap_err();
     assert_eq!(reason(&refused), (tonic::Code::Unimplemented, "PROTOCOL_NOT_OFFERED".to_owned()));
 }
+
+async fn neighbours_layer3_link() -> Engine {
+    let route = crate::identity::StaticRoute {
+        neighbor: id("N7LEM"),
+        port: VHF,
+        quality: Quality::new(200).unwrap(),
+        inp3: false,
+    };
+    let engine = netrom_engine_with("NJ7P", vec![route], None).await;
+    engine.switch.route_frame(VHF, &sabm());
+    wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
+    engine
+}
+
+fn link_frames(sent: Vec<protocol::ax25::Frame>) -> Vec<ControlField> {
+    sent.into_iter()
+        .map(|f| f.control())
+        .filter(|c| matches!(c, ControlField::U { kind, .. } if *kind != UnnumberedKind::Ui))
+        .collect()
+}
+
+async fn text_held_on_the_link(engine: &Engine, client: &mut Client) -> v1::Held {
+    let listener = listen_ax25(client, "NJ7P").await.listener.unwrap();
+    engine.switch.route_frame(VHF, &caller_i_frame(0, Pid::NoLayer3, b"hello"));
+    held(client, listener).await.0
+}
+
+async fn discarded_on_layer3_links(client: &mut Client, want: v1::ax25::Discarded) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let objects = client.station.objects(v1::ObjectsRequest {}).await.unwrap().into_inner();
+        if objects.text_on_layer3_links == Some(want) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "discarded {:?}, not {want:?}",
+            objects.text_on_layer3_links
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn text_on_a_neighbours_layer3_link_is_held_riding_it_and_accepted_with_nothing_on_the_air() {
+    let engine = neighbours_layer3_link().await;
+    let mut client = registered(&engine.address).await;
+    let held = text_held_on_the_link(&engine, &mut client).await;
+    let Some(v1::caller::Protocol::Ax25(caller)) = held.caller.unwrap().protocol else {
+        panic!("an AX.25 caller");
+    };
+    assert_eq!(
+        (caller.remote, caller.local, caller.on_layer3_link),
+        (Some(address("N7LEM")), Some(address("NJ7P")), true)
+    );
+
+    let circuit = held.circuit.unwrap();
+    client
+        .packet
+        .accept(v1::AcceptRequest { circuit: Some(circuit.clone()), options: None })
+        .await
+        .unwrap();
+    assert_eq!(link_frames(quiet(&engine.wire, Duration::from_millis(300))), vec![]);
+    let (_up, mut events) = attach(&mut client, circuit, 0).await;
+    let v1::circuit_event::Event::Attached(attached) = next(&mut events).await else {
+        panic!("Attached first");
+    };
+    assert_eq!(attached.state(), v1::State::Established);
+    assert_eq!(next(&mut events).await, v1::circuit_event::Event::Data(b"hello".to_vec()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn text_refused_on_a_layer3_link_is_discarded_and_counted_and_the_link_stays() {
+    let engine = neighbours_layer3_link().await;
+    let mut client = registered(&engine.address).await;
+    let held = text_held_on_the_link(&engine, &mut client).await;
+    client
+        .packet
+        .refuse(v1::RefuseRequest { circuit: held.circuit, protocol: None })
+        .await
+        .unwrap();
+    discarded_on_layer3_links(&mut client, v1::ax25::Discarded { count: 1, bytes: 5 }).await;
+    assert_eq!(link_frames(quiet(&engine.wire, Duration::from_millis(300))), vec![]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn text_held_past_its_hold_on_a_layer3_link_is_discarded_and_counted_and_the_link_stays() {
+    let mut engine = neighbours_layer3_link().await;
+    let mut client = registered(&engine.address).await;
+    let _held = text_held_on_the_link(&engine, &mut client).await;
+    let (after, fire) =
+        tokio::time::timeout(Duration::from_secs(5), engine.graces.recv()).await.unwrap().unwrap();
+    assert_eq!(after, Duration::from_secs(5));
+    let _ = fire.send(());
+    discarded_on_layer3_links(&mut client, v1::ax25::Discarded { count: 1, bytes: 5 }).await;
+    assert_eq!(link_frames(quiet(&engine.wire, Duration::from_millis(300))), vec![]);
+}

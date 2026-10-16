@@ -2476,3 +2476,171 @@ fn a_session_is_told_what_it_wrote_that_is_unsent_and_unacknowledged_and_the_tri
     stepped(&mut lt, late);
     assert_eq!(*outstanding.borrow(), counted(0, 0, 0));
 }
+
+fn layer3_link() -> (
+    LinkThread,
+    FrameTx,
+    crossbeam_channel::Receiver<Bytes>,
+    crossbeam_channel::Receiver<switch::Tapped>,
+) {
+    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let origin = switch::Origin::Inbound {
+        via: std::vec::Vec::new(),
+        admitted: switch::Admitted::NetworkLayer,
+    };
+    let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
+        born(key, test_link_params(), origin, switch::Served::Nobody),
+        Instant::now(),
+    );
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    lt.taps.netrom = Some(netrom_tx);
+    deliver(&mut lt, &frame_tx, &sabm_frame());
+    assert!(is_ua(sent(&port_rx, "UA for the SABM").control()));
+    (lt, frame_tx, port_rx, netrom_rx)
+}
+
+fn listening_at_nj7p(lt: &LinkThread) -> crate::listener::Calls {
+    lt.switch
+        .listeners()
+        .register(
+            crate::listener::Kind::Ax25,
+            crate::listener::Address::Station(test_id("NJ7P")),
+            crate::listener::Ports::Every,
+            std::num::NonZeroUsize::new(4).unwrap(),
+        )
+        .1
+}
+
+fn riding(calls: &crate::listener::Calls) -> session::Session {
+    match calls.try_take().expect("the text is offered") {
+        crate::listener::Incoming::Link { key, session, on_layer3_link: true, .. } => {
+            assert_eq!(key, (test_id("N7LEM"), test_id("NJ7P")));
+            session
+        }
+        _ => panic!("a circuit riding the layer 3 link"),
+    }
+}
+
+#[test]
+fn text_on_a_layer3_link_is_offered_as_a_circuit_riding_it_and_nothing_goes_on_the_air() {
+    let (mut lt, frame_tx, port_rx, _netrom_rx) = layer3_link();
+    let calls = listening_at_nj7p(&lt);
+    assert!(calls.try_take().is_none(), "a layer 3 link is offered to nobody when it comes up");
+
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
+    let mut session = riding(&calls);
+    assert_eq!(session.try_recv(), Some(Received::Connected));
+    assert_eq!(
+        session.try_recv(),
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"hello") })
+    );
+    assert_eq!(controls(&port_rx), vec![]);
+    assert!(calls.try_take().is_none(), "offered once");
+}
+
+#[test]
+fn text_on_a_layer3_link_nobody_listens_for_is_discarded_and_counted_and_the_link_stays() {
+    let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
+
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
+    deliver(&mut lt, &frame_tx, &i_frame(1, b"again!"));
+    deliver(&mut lt, &frame_tx, &i_frame_with(2, Pid::NetRom, b"nodes"));
+
+    assert_eq!(controls(&port_rx), vec![]);
+    assert!(matches!(lt.link, Link::Connected(_)));
+    assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"nodes");
+    assert_eq!(lt.switch.discarded().total(), switch::Discards { count: 2, bytes: 11 });
+}
+
+#[test]
+fn a_circuit_refused_on_a_layer3_link_leaves_the_link_up_for_layer3() {
+    let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
+    let calls = listening_at_nj7p(&lt);
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
+    drop(riding(&calls));
+    lt.process_requests();
+
+    deliver(&mut lt, &frame_tx, &i_frame_with(1, Pid::NetRom, b"nodes"));
+    assert_eq!(controls(&port_rx), vec![]);
+    assert!(matches!(lt.link, Link::Connected(_)));
+    assert_eq!(&netrom_rx.try_recv().expect("tapped").data[..], b"nodes");
+}
+
+#[test]
+fn a_circuit_riding_a_layer3_link_that_hangs_up_closes_and_sends_no_disc() {
+    let (mut lt, frame_tx, port_rx, _netrom_rx) = layer3_link();
+    let calls = listening_at_nj7p(&lt);
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
+    let mut session = riding(&calls);
+    assert_eq!(session.try_recv(), Some(Received::Connected));
+    assert_eq!(
+        session.try_recv(),
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"hello") })
+    );
+
+    session.disconnect().unwrap();
+    lt.process_requests();
+    assert_eq!(controls(&port_rx), vec![]);
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+    assert!(matches!(lt.link, Link::Connected(_)));
+}
+
+fn shared_link()
+-> (LinkThread, FrameTx, crossbeam_channel::Receiver<Bytes>, session::Session, session::Session) {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(Received::Connected));
+    let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
+    lt.taps.netrom = Some(netrom_tx);
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
+    let mut router = netrom_rx.try_recv().expect("tapped").session.expect("the router's end");
+    assert_eq!(router.try_recv(), Some(Received::Connected));
+    (lt, frame_tx, port_rx, session, router)
+}
+
+#[test]
+fn a_text_circuit_that_hangs_up_on_a_link_layer3_uses_closes_once_acknowledged_without_disc() {
+    let (mut lt, frame_tx, port_rx, mut session, mut router) = shared_link();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"bye")).unwrap();
+    lt.process_requests();
+    assert_eq!(i_frame_info(&port_rx), b"bye");
+    session.disconnect().unwrap();
+    lt.process_requests();
+    assert_eq!(controls(&port_rx), vec![]);
+    assert_eq!(session.try_recv(), None, "the close waits for the peer to take what was written");
+
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    assert_eq!(controls(&port_rx), vec![], "no DISC: layer 3 still uses the link");
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(router.try_recv(), None);
+    assert!(matches!(lt.link, Link::Connected(_)));
+
+    drop(router);
+    lt.drain_to_session();
+    assert_eq!(
+        controls(&port_rx),
+        vec![ControlField::U {
+            kind: UnnumberedKind::Disc,
+            poll_final: PollFinal::Poll(Poll::Poll),
+        }],
+        "neither text nor layer 3 uses the link now"
+    );
+}
+
+#[test]
+fn a_text_circuit_that_goes_from_a_link_layer3_uses_leaves_it_up() {
+    let (mut lt, _frame_tx, port_rx, session, mut router) = shared_link();
+    drop(session);
+    lt.process_requests();
+    assert_eq!(controls(&port_rx), vec![]);
+    assert_eq!(router.try_recv(), None);
+    assert!(matches!(lt.link, Link::Connected(_)));
+}
+
+#[test]
+fn the_far_ends_disc_ends_the_text_circuit_and_layer3_on_a_shared_link() {
+    let (mut lt, frame_tx, port_rx, mut session, mut router) = shared_link();
+    deliver(&mut lt, &frame_tx, &disc_frame());
+    assert_eq!(controls(&port_rx).into_iter().filter(|c| is_ua(*c)).count(), 1);
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(router.try_recv(), Some(Received::Closed(Closed::Normal)));
+}

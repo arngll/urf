@@ -1007,6 +1007,7 @@ impl Station for Service {
                     protocol: Some(bound_status(b.address)),
                 })
                 .collect(),
+            text_on_layer3_links: Some(discarded(self.switch.discarded().total())),
         }))
     }
 }
@@ -1046,6 +1047,10 @@ fn circuit_status(number: Number, c: &circuit::Handle, mine: bool) -> v1::Circui
             v1::established::Protocol::Rose(r) => v1::circuit_status::Protocol::Rose(r),
         }),
     }
+}
+
+fn discarded(discards: switch::Discards) -> v1::ax25::Discarded {
+    v1::ax25::Discarded { count: discards.count, bytes: discards.bytes }
 }
 
 fn bound_status(address: BoundAddress) -> v1::bind_status::Protocol {

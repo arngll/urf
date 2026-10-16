@@ -106,7 +106,7 @@ pub(crate) fn caller(taken: &Taken, port: String) -> v1::Caller {
             via: Vec::new(),
             port,
             version: v1::ax25::Version::Unspecified.into(),
-            on_layer3_link: false,
+            on_layer3_link: taken.on_layer3_link,
         }),
         Kind::Netrom | Kind::Inp3 => v1::caller::Protocol::Netrom(v1::netrom::Caller {
             remote: station_of(taken.remote).map(|node| netrom(node, taken.user)),

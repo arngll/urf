@@ -27,7 +27,7 @@ use urf_protocol::ax25::UnnumberedKind;
 use crate::listener::Listeners;
 use crate::port;
 use crate::session;
-use crate::sync::RwLock;
+use crate::sync::{Mutex, RwLock};
 
 /// Whether this frame is asking to open a link.
 ///
@@ -175,6 +175,32 @@ impl Taps {
     /// Whether either owner has a tap.
     pub(crate) fn any(&self) -> bool {
         Owner::ALL.iter().any(|&owner| self.get(owner).is_some())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Discards {
+    pub(crate) count: u64,
+    pub(crate) bytes: u64,
+}
+
+pub(crate) struct Discarded(Mutex<Discards>);
+
+impl Default for Discarded {
+    fn default() -> Self {
+        Self(Mutex::new(Discards::default()))
+    }
+}
+
+impl Discarded {
+    pub(crate) fn text(&self, data: &Bytes) {
+        let mut discards = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        discards.count += 1;
+        discards.bytes += data.len() as u64;
+    }
+
+    pub(crate) fn total(&self) -> Discards {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -550,6 +576,7 @@ struct Shared {
     /// is admitted for the network layer rather than greeted.
     neighbors: Arc<RwLock<Neighbors>>,
     held: Arc<RwLock<BTreeSet<LinkKey>>>,
+    discarded: Arc<Discarded>,
 }
 
 impl Handle {
@@ -571,6 +598,7 @@ impl Handle {
                 acks: Arc::new(crate::acks::Awaited::default()),
                 neighbors: Arc::new(RwLock::new(Neighbors::default())),
                 held: Arc::new(RwLock::new(BTreeSet::new())),
+                discarded: Arc::new(Discarded::default()),
                 rose_users: None,
             }),
             mgmt,
@@ -590,6 +618,10 @@ impl Handle {
     /// Who wants the datagrams heard on the air.
     pub(crate) fn datagrams(&self) -> &crate::datagram::Subscribers {
         &self.shared.datagrams
+    }
+
+    pub(crate) fn discarded(&self) -> &Arc<Discarded> {
+        &self.shared.discarded
     }
 
     /// Where a link sends what is not text.

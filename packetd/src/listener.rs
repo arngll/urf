@@ -103,6 +103,7 @@ pub(crate) enum Incoming {
         port: port::Id,
         /// The session's end of the link, already connected.
         session: Session,
+        on_layer3_link: bool,
     },
     /// A NET/ROM circuit a node asked for, offered before it is
     /// accepted: taking it is accepting.
@@ -158,6 +159,7 @@ pub(crate) struct Taken {
     /// remote is the operator.
     pub(crate) user: Option<station::Id>,
     pub(crate) called: Option<station::Id>,
+    pub(crate) on_layer3_link: bool,
     /// The session's end of it.
     pub(crate) session: Answer,
 }
@@ -186,14 +188,16 @@ impl Incoming {
                 local: Address::Station(key.1),
                 user: None,
                 called: None,
+                on_layer3_link: false,
                 session: Answer::Held(Held::Ax25(held)),
             },
-            Self::Link { key, session, .. } => Taken {
+            Self::Link { key, session, on_layer3_link, .. } => Taken {
                 protocol,
                 remote: Address::Station(key.0),
                 local: Address::Station(key.1),
                 user: None,
                 called: None,
+                on_layer3_link,
                 session: Answer::Up(session),
             },
             // The remote is the node that asked, and what it dialled
@@ -204,6 +208,7 @@ impl Incoming {
                 local: Address::Station(dialled),
                 user: Some(user),
                 called: None,
+                on_layer3_link: false,
                 session,
             },
             // A ROSE call: the calling node is the remote, what it
@@ -215,6 +220,7 @@ impl Incoming {
                 local: Address::X121(called),
                 user: Some(user),
                 called: Some(callsign),
+                on_layer3_link: false,
                 session,
             },
         }

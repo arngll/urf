@@ -1899,6 +1899,7 @@ message ObjectsReply {
   repeated ListenerStatus listeners = 1;
   repeated CircuitStatus circuits = 2;
   repeated BindStatus binds = 3;
+  ax25.Discarded text_on_layer3_links = 4;
 }
 
 message ListenerStatus {
@@ -2075,6 +2076,11 @@ message Outstanding {
   uint32 unsent = 1;
   uint32 unacknowledged = 2;
   uint32 tries = 3;
+}
+
+message Discarded {
+  uint64 count = 1;
+  uint64 bytes = 2;
 }
 
 message Refuse {}                  // answered with DM

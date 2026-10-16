@@ -133,6 +133,11 @@ message Outstanding {
   uint32 tries = 3;
 }
 
+message Discarded {
+  uint64 count = 1;
+  uint64 bytes = 2;
+}
+
 message Refuse {}                  // answered with DM
 
 // ---- Datagrams and raw frames ----
