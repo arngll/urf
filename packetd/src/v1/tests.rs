@@ -402,8 +402,6 @@ async fn accepted_circuit(
 ) -> (v1::Circuit, Up, tonic::Streaming<v1::CircuitEvent>) {
     let listener = listen_ax25(client, "NJ7P").await.listener.unwrap();
     engine.switch.route_frame(VHF, &sabm());
-    wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
-    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
     let (held, _calls) = held(client, listener).await;
     let circuit = held.circuit.unwrap();
     client
@@ -411,6 +409,8 @@ async fn accepted_circuit(
         .accept(v1::AcceptRequest { circuit: Some(circuit.clone()), options: None })
         .await
         .unwrap();
+    wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
+    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
     let (up, mut events) = attach(client, circuit.clone(), 0).await;
     let v1::circuit_event::Event::Attached(attached) = next(&mut events).await else {
         panic!("Attached first");
@@ -478,8 +478,6 @@ async fn a_held_call_offers_its_caller() {
     let mut client = registered(&engine.address).await;
     let listener = listen_ax25(&mut client, "NJ7P").await.listener.unwrap();
     engine.switch.route_frame(VHF, &sabm());
-    wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
-    engine.switch.route_frame(VHF, &first_text("NJ7P", "N7LEM", Modulus::Mod8));
     let (held, _calls) = held(&mut client, listener).await;
     let Some(v1::caller::Protocol::Ax25(caller)) = held.caller.unwrap().protocol else {
         panic!("an AX.25 caller");
@@ -924,8 +922,10 @@ fn on_wire(wire: &crossbeam_channel::Receiver<Bytes>) -> protocol::ax25::Frame {
 async fn a_dama_slave_port_answers_a_master_only_in_the_turn_it_is_given() {
     let engine = dama_engine().await;
     let mut client = registered(&engine.address).await;
-    listen_ax25(&mut client, "NJ7P").await;
+    let listener = listen_ax25(&mut client, "NJ7P").await.listener.unwrap();
     engine.switch.route_frame(VHF, &master_sabm("N7LEM"));
+    let (held, _calls) = held(&mut client, listener).await;
+    client.packet.accept(v1::AcceptRequest { circuit: held.circuit, options: None }).await.unwrap();
     assert_eq!(
         on_wire(&engine.wire).control(),
         ControlField::U { kind: UnnumberedKind::Ua, poll_final: PollFinal::Final(Final::Final) },
@@ -954,9 +954,20 @@ async fn a_dama_slave_port_answers_a_master_only_in_the_turn_it_is_given() {
 async fn a_poll_on_one_link_gives_the_turn_to_every_link_of_the_port() {
     let engine = dama_engine().await;
     let mut client = registered(&engine.address).await;
-    listen_ax25(&mut client, "NJ7P").await;
+    let listener = listen_ax25(&mut client, "NJ7P").await.listener.unwrap();
+    let mut calls = client
+        .packet
+        .calls(v1::CallsRequest { listener: Some(listener) })
+        .await
+        .unwrap()
+        .into_inner();
     for master in ["N7LEM", "VK3XX"] {
         engine.switch.route_frame(VHF, &master_sabm(master));
+        let event = tokio::time::timeout(Duration::from_secs(5), calls.message()).await.unwrap().unwrap().unwrap();
+        let Some(v1::calls_event::Event::Held(held)) = event.event else {
+            panic!("expected Held");
+        };
+        client.packet.accept(v1::AcceptRequest { circuit: held.circuit, options: None }).await.unwrap();
         assert_eq!(
             on_wire(&engine.wire).control().to_owned(),
             ControlField::U {
@@ -1091,4 +1102,61 @@ async fn an_arngll_message_to_a_station_is_sent_again_until_acknowledged() {
             }))
         }))
     );
+}
+
+fn quiet(wire: &crossbeam_channel::Receiver<Bytes>, during: Duration) -> Vec<protocol::ax25::Frame> {
+    let deadline = std::time::Instant::now() + during;
+    let mut sent = Vec::new();
+    while let Ok(raw) = wire.recv_deadline(deadline) {
+        sent.push(protocol::ax25::Frame::parse(&raw).expect("valid AX.25"));
+    }
+    sent
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_is_held_unanswered_until_it_is_accepted_and_its_sabm_again_is_the_same_call() {
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let listener = listen_ax25(&mut client, "NJ7P").await.listener.unwrap();
+    engine.switch.route_frame(VHF, &sabm());
+    let (held, mut calls) = held(&mut client, listener).await;
+    engine.switch.route_frame(VHF, &sabm());
+    assert_eq!(quiet(&engine.wire, Duration::from_millis(300)), Vec::new(), "no UA before the accept");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), calls.message()).await.is_err(),
+        "the SABM again is the call already held"
+    );
+    client
+        .packet
+        .accept(v1::AcceptRequest { circuit: held.circuit, options: None })
+        .await
+        .unwrap();
+    let ua = wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
+    assert_eq!(ua.dst_id(), &id("N7LEM"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_call_refused_is_answered_dm() {
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let listener = listen_ax25(&mut client, "NJ7P").await.listener.unwrap();
+    engine.switch.route_frame(VHF, &sabm());
+    let (held, _calls) = held(&mut client, listener).await;
+    client.packet.refuse(v1::RefuseRequest { circuit: held.circuit, protocol: None }).await.unwrap();
+    let dm = wait_for(&engine.wire, unnumbered(UnnumberedKind::Dm));
+    assert_eq!(dm.dst_id(), &id("N7LEM"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_call_nobody_answers_in_its_hold_is_answered_dm() {
+    let mut engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let reply = listen_ax25(&mut client, "NJ7P").await;
+    assert_eq!(reply.hold, Some(prost_types::Duration { seconds: 5, nanos: 0 }));
+    engine.switch.route_frame(VHF, &sabm());
+    let (_held, _calls) = held(&mut client, reply.listener.unwrap()).await;
+    let (after, fire) = tokio::time::timeout(Duration::from_secs(5), engine.graces.recv()).await.unwrap().unwrap();
+    assert_eq!(after, Duration::from_secs(5));
+    let _ = fire.send(());
+    wait_for(&engine.wire, unnumbered(UnnumberedKind::Dm));
 }
