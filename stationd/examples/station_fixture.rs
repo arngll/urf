@@ -58,10 +58,20 @@ async fn refused() {
     println!("drain {}", code(tty.drain(Written(0)).await));
 }
 
+async fn sessions() {
+    let socket = urf::station::Socket::inherited().await.unwrap();
+    let mut listed = socket.sessions().list().await.unwrap();
+    listed.sort_by_key(|session| session.number);
+    for session in listed {
+        println!("{} {} {} pid {}", session.caller, session.protocol, session.service, session.pid);
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("raw") => raw().await,
+        Some("sessions") => sessions().await,
         Some("refused") => refused().await,
         _ => echo(),
     }
