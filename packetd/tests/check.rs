@@ -48,3 +48,33 @@ fn check_names_what_it_refuses_and_fails() {
         (Some(1), "", "Error: missing required field 'hamaddr' in node 'node'\n")
     );
 }
+
+#[test]
+fn check_names_every_key_its_schema_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("packetd.kdl");
+    std::fs::write(
+        &config,
+        "node {\n    callsign \"KZ2X\"\n    hamaddr \"KZ2X\"\n    telemtry #true\n}\n\
+         sessions {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
+         modem \"tw\" {\n    address unix \"/run/timberwolf/modem.sock\"\n}\n\
+         port \"vhf0\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    \
+         framing \"HDLC\"\n    quality 200\n}\n",
+    )
+    .unwrap();
+    let output = check(config.to_str().unwrap());
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).as_ref(),
+            String::from_utf8_lossy(&output.stderr).as_ref()
+        ),
+        (
+            Some(1),
+            "",
+            "Error: configuration does not match the schema:\n  \
+             line 4: unknown key \"telemtry\" in node (did you mean \"telemetry\"?)\n  \
+             line 17: unknown key \"quality\" in port\n"
+        )
+    );
+}

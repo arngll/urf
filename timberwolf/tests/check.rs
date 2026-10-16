@@ -84,3 +84,39 @@ fn check_names_what_it_refuses_and_fails() {
         )
     );
 }
+
+#[test]
+fn check_names_every_key_its_schema_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("timberwolf.kdl");
+    std::fs::write(
+        &config,
+        "server {\n    listen {\n        unix \"/run/timberwolf/modem.sock\"\n    }\n}\n\
+         channel \"2m\" {\n    device \"default\"\n    sample-rate 48000\n    modulation {\n        \
+         afsk1200\n    }\n    tx-dealy \"120ms\"\n    framing \"hdlc\"\n}\n\
+         channel \"aprs\" {\n    device \"hw:1,0\"\n    sample-rate 48000\n    modulation {\n        \
+         afsk1200 {\n            path agc=#true windw=1.5\n        }\n    }\n    framing \"hdlc\"\n}\n",
+    )
+    .unwrap();
+    let output = check(config.to_str().unwrap());
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).as_ref(),
+            String::from_utf8_lossy(&output.stderr).as_ref()
+        ),
+        (
+            Some(1),
+            "",
+            format!(
+                "Error: parsing config file: {}\n\nCaused by:\n    \
+                 configuration does not match the schema:\n      \
+                 line 12: unknown key \"tx-dealy\" in channel (did you mean \"tx-delay\"?)\n      \
+                 line 20: unknown property \"windw\" on \"path\" in channel > modulation > afsk1200 \
+                 (did you mean \"window\"?)\n",
+                config.display()
+            )
+            .as_str()
+        )
+    );
+}

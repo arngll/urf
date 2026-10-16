@@ -46,3 +46,37 @@ fn check_names_what_it_refuses_and_fails() {
         )
     );
 }
+
+#[test]
+fn check_names_every_key_its_schema_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("aprsd.kdl");
+    std::fs::write(
+        &config,
+        "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
+         serve {\n    address tcp \"127.0.0.1\" 60053\n}\n\
+         aprs {\n    id \"KZ2X-5\"\n    port \"vhf1\"\n    beacon {\n        interval \"10m\"\n        \
+         simbol \"/\" \"#\"\n    }\n}\n",
+    )
+    .unwrap();
+    let output = check(config.to_str().unwrap());
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).as_ref(),
+            String::from_utf8_lossy(&output.stderr).as_ref()
+        ),
+        (
+            Some(1),
+            "",
+            format!(
+                "Error: parsing {}\n\nCaused by:\n    \
+                 configuration does not match the schema:\n      \
+                 line 9: unknown key \"port\" in aprs (did you mean \"ports\"?)\n      \
+                 line 12: unknown key \"simbol\" in aprs > beacon (did you mean \"symbol\"?)\n",
+                config.display()
+            )
+            .as_str()
+        )
+    );
+}

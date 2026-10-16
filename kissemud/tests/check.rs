@@ -61,3 +61,33 @@ fn check_names_what_it_refuses_and_fails() {
         )
     );
 }
+
+#[test]
+fn check_names_every_key_its_schema_refuses() {
+    let (output, config, _dir) = check(
+        "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
+         tnc_emu_port {\n    id \"N7LEM-7\"\n    pty_path \"/run/kissemud/tnc0\"\n    port \"vhf\"\n    \
+         stream 4\n}\n\
+         tnc_emu_port {\n    id \"N7LEM-8\"\n    pty_path \"/run/kissemud/tnc1\"\n    port \"hf\"\n    \
+         mode \"wa8ded\" \"tnc2\"\n}\n",
+    );
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).as_ref(),
+            String::from_utf8_lossy(&output.stderr).as_ref()
+        ),
+        (
+            Some(1),
+            "",
+            format!(
+                "Error: parsing {}\n\nCaused by:\n    \
+                 configuration does not match the schema:\n      \
+                 line 8: unknown key \"stream\" in tnc_emu_port (did you mean \"streams\"?)\n      \
+                 line 14: \"mode\" in tnc_emu_port takes 1 value, got 2\n",
+                config.display()
+            )
+            .as_str()
+        )
+    );
+}
