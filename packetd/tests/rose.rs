@@ -489,7 +489,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
 /// sends it to B, B to C, C back to A, and A, a transit node for it
 /// now, to B again.  B sees its own switched call come back, the
 /// same caller calling the same callsign, and clears it as not
-/// obtainable, so the caller hears no route rather than the call
+/// obtainable, so the caller hears out of order rather than the call
 /// circling until the channels run out.
 #[test]
 fn a_call_that_loops_back_to_a_transit_node_is_refused() {
@@ -501,7 +501,7 @@ fn a_call_that_loops_back_to_a_transit_node_is_refused() {
     let (stdout, stderr) = three.call_from_a("2080000009", "10");
     assert!(
         stderr.contains("call failed: cleared, cause 9 diagnostic 0"),
-        "the caller was not refused as no route:\nstdout: {stdout}\nstderr: {stderr}\n{}",
+        "the caller was not refused as out of order:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         three.logs()
     );
     assert!(
