@@ -135,6 +135,26 @@ struct Waiting {
     circuit: Circuit,
 }
 
+trait Owned {
+    fn owner(&self) -> Connection;
+}
+
+impl Owned for Listener {
+    fn owner(&self) -> Connection {
+        self.owner
+    }
+}
+
+impl Owned for Waiting {
+    fn owner(&self) -> Connection {
+        self.owner
+    }
+}
+
+fn release<T: Owned>(objects: &mut HashMap<u64, T>, connection: Connection) {
+    objects.retain(|_, object| object.owner() != connection);
+}
+
 fn protocol_of(listen: &Listen) -> &'static str {
     match listen {
         Listen::Telnet { .. } => "Telnet",
@@ -165,8 +185,8 @@ impl Service {
     }
 
     fn connection_lost(&self, connection: Connection) {
-        self.listeners().retain(|_, listener| listener.owner != connection);
-        self.sessions().retain(|_, waiting| waiting.owner != connection);
+        release(&mut self.listeners(), connection);
+        release(&mut self.sessions(), connection);
     }
 
     fn incoming<IO, S>(
@@ -340,22 +360,30 @@ where
     S: Stream<Item = Result<AttachUp, Status>> + Unpin,
 {
     while let Some(Ok(request)) = requests.next().await {
-        let delivered = match request.message {
-            Some(attach_up::Message::Data(data)) => sender.send(data.into()).await,
-            Some(attach_up::Message::Binary(binary)) => {
-                sender.set_terminal(circuit::Terminal::Binary(binary)).await
-            }
+        match request.message {
             Some(attach_up::Message::Disconnect(_)) => {
                 ours.cancel();
                 break;
             }
-            Some(attach_up::Message::Attach(_)) | None => Ok(()),
-        };
-        if delivered.is_err() {
-            return;
+            Some(message) => {
+                if deliver(&sender, message).await.is_err() {
+                    return;
+                }
+            }
+            None => {}
         }
     }
     sender.disconnect();
+}
+
+async fn deliver(sender: &Sender, message: attach_up::Message) -> Result<(), circuit::Error> {
+    match message {
+        attach_up::Message::Data(data) => sender.send(data.into()).await,
+        attach_up::Message::Binary(binary) => {
+            sender.set_terminal(circuit::Terminal::Binary(binary)).await
+        }
+        attach_up::Message::Attach(_) | attach_up::Message::Disconnect(_) => Ok(()),
+    }
 }
 
 fn event(event: session_event::Event) -> Result<SessionEvent, Status> {

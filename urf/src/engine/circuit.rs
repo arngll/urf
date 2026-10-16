@@ -19,12 +19,7 @@ pub(super) fn adapt(placed: packet::Circuit) -> Circuit {
 
 async fn write(writer: packet::Writer, mut rx: mpsc::Receiver<Sent>, closed: CancellationToken) {
     loop {
-        let next = tokio::select! {
-            biased;
-            sent = rx.recv() => sent,
-            () = closed.cancelled() => None,
-        };
-        match next {
+        match circuit::next_sent(&mut rx, &closed).await {
             Some(Sent::Data(data)) => {
                 if writer.send(data).await.is_err() {
                     return;

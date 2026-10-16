@@ -38,17 +38,20 @@ pub(super) fn random_ed25519() -> russh::keys::PrivateKey {
 pub(super) fn host_key(
     path: Option<&std::path::Path>,
 ) -> Result<russh::keys::PrivateKey, HostKeyError> {
-    if let Some(path) = path.filter(|path| path.exists()) {
-        return Ok(russh::keys::load_secret_key(path, None)?);
+    match path {
+        Some(path) if path.exists() => Ok(russh::keys::load_secret_key(path, None)?),
+        Some(path) => generated_at(path),
+        None => Ok(random_ed25519()),
     }
+}
+
+fn generated_at(path: &std::path::Path) -> Result<russh::keys::PrivateKey, HostKeyError> {
     let key = random_ed25519();
-    if let Some(path) = path {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, key.to_openssh(russh::keys::ssh_key::LineEnding::LF)?)?;
-        log::info!("SSH: generated a host key at {}", path.display());
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
     }
+    std::fs::write(path, key.to_openssh(russh::keys::ssh_key::LineEnding::LF)?)?;
+    log::info!("SSH: generated a host key at {}", path.display());
     Ok(key)
 }
 

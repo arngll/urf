@@ -228,20 +228,38 @@ fn a_session_that_ends_without_a_close_is_sessiond_failing() {
     );
 }
 
-#[test]
-fn ubbnode_listens_on_sessiond_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
-    use crate::config::services::{
-        Address as ServiceAddress, Bindings, Program, ServicesConfig, SpawnServiceConfig,
-        TcpBinding, Tls as BindingTls, TlsConfig,
-    };
-    use crate::config::{SshConfig, TelnetConfig};
-    let binding = |addr: &str, tls: Option<(&str, &str)>| TcpBinding {
+use crate::config::services::{
+    Address as ServiceAddress, Bindings, Program, ServicesConfig, SpawnServiceConfig, TcpBinding,
+    Tls as BindingTls, TlsConfig,
+};
+
+fn binding(addr: &str, tls: Option<(&str, &str)>) -> TcpBinding {
+    TcpBinding {
         addr: addr.parse().unwrap(),
         tls: tls
             .map(|(cert, key)| BindingTls::Own(TlsConfig { cert: cert.into(), key: key.into() })),
-    };
-    let id = |text: &str| station::Id::parse(text).unwrap();
-    let mut config = crate::config::Config::new(crate::config::StationConfig::new(id("N7LEM")));
+    }
+}
+
+fn spawned_wx() -> SpawnServiceConfig {
+    SpawnServiceConfig {
+        name: Name::parse("WX").unwrap(),
+        program: Program::parse("/usr/local/bin/wx").unwrap(),
+        args: Vec::new(),
+        address: vec![
+            ServiceAddress::Ax25 {
+                id: station::Id::parse("N7LEM-4").unwrap(),
+                ports: crate::config::services::Ports::Every,
+            },
+            ServiceAddress::Tcp(binding("[::]:8023", None)),
+        ],
+    }
+}
+
+fn station_config() -> crate::config::Config {
+    use crate::config::{SshConfig, TelnetConfig};
+    let id = station::Id::parse("N7LEM").unwrap();
+    let mut config = crate::config::Config::new(crate::config::StationConfig::new(id));
     config.services = Some(ServicesConfig {
         bbs: Some(crate::config::MailConfig { srp: true, ..Default::default() }),
         telnet: Some(TelnetConfig {
@@ -257,40 +275,26 @@ fn ubbnode_listens_on_sessiond_for_its_telnet_and_ssh_bindings_and_its_spawn_por
             host_key: Some("/etc/sessiond/ssh_host_key".into()),
             transmit: crate::config::Transmit::default(),
         }),
-        spawn: vec![SpawnServiceConfig {
-            name: Name::parse("WX").unwrap(),
-            program: Program::parse("/usr/local/bin/wx").unwrap(),
-            args: Vec::new(),
-            address: vec![
-                ServiceAddress::Ax25 {
-                    id: id("N7LEM-4"),
-                    ports: crate::config::services::Ports::Every,
-                },
-                ServiceAddress::Tcp(binding("[::]:8023", None)),
-            ],
-        }],
+        spawn: vec![spawned_wx()],
         ..ServicesConfig::default()
     });
-    let telnet = |service: &str, address: &str, tls: Option<Tls>, srp: bool| Listen::Telnet {
-        service: Name::parse(service).unwrap(),
-        address: at(address),
-        tls,
-        srp,
-    };
+    config
+}
+
+fn telnet_on(service: &str, address: &str, tls: Option<Tls>, srp: bool) -> Listen {
+    Listen::Telnet { service: Name::parse(service).unwrap(), address: at(address), tls, srp }
+}
+
+#[test]
+fn ubbnode_listens_on_sessiond_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
+    let files =
+        Tls::Files { cert: "/etc/sessiond/cert.pem".into(), key: "/etc/sessiond/key.pem".into() };
     assert_eq!(
-        super::listens(&config),
+        super::listens(&station_config()),
         vec![
-            telnet("telnet", "127.0.0.1:8010", None, true),
-            telnet(
-                "telnet",
-                "[::]:8443",
-                Some(Tls::Files {
-                    cert: "/etc/sessiond/cert.pem".into(),
-                    key: "/etc/sessiond/key.pem".into()
-                }),
-                true
-            ),
-            telnet("WX", "[::]:8023", None, true),
+            telnet_on("telnet", "127.0.0.1:8010", None, true),
+            telnet_on("telnet", "[::]:8443", Some(files), true),
+            telnet_on("WX", "[::]:8023", None, true),
             Listen::Ssh {
                 service: Name::parse("ssh").unwrap(),
                 address: at("127.0.0.1:8022"),
@@ -298,22 +302,26 @@ fn ubbnode_listens_on_sessiond_for_its_telnet_and_ssh_bindings_and_its_spawn_por
             },
         ]
     );
+}
 
+#[test]
+fn a_binding_without_a_tls_block_of_its_own_is_plain_whatever_the_stations_certificate() {
+    let mut config = station_config();
     config.tls = Some(crate::config::Tls::SelfSigned);
     config.services.as_mut().unwrap().bbs.as_mut().unwrap().srp = false;
-    assert_eq!(
-        super::listens(&config)[0],
-        telnet("telnet", "127.0.0.1:8010", None, false),
-        "a binding without a tls block of its own is plain, whatever the station's certificate"
-    );
+    assert_eq!(super::listens(&config)[0], telnet_on("telnet", "127.0.0.1:8010", None, false));
+}
 
+#[test]
+fn an_empty_tls_block_presents_the_stations_certificate_and_auto_cert_is_self_signed() {
+    let mut config = station_config();
+    config.tls = Some(crate::config::Tls::SelfSigned);
     config.services.as_mut().unwrap().spawn[0].address[1] = ServiceAddress::Tcp(TcpBinding {
         addr: "[::]:8023".parse().unwrap(),
         tls: Some(BindingTls::Station),
     });
     assert_eq!(
         super::listens(&config)[2],
-        telnet("WX", "[::]:8023", Some(Tls::SelfSigned), false),
-        "tls {{}} presents the station's certificate, and auto_cert is self-signed"
+        telnet_on("WX", "[::]:8023", Some(Tls::SelfSigned), true)
     );
 }

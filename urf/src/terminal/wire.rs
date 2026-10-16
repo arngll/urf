@@ -14,23 +14,22 @@ use crate::transport::{Address, CircuitId, Info, Protocol};
 use crate::types::station;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{field}: {why}")]
-pub struct Malformed {
-    field: &'static str,
-    why: String,
+pub enum Malformed {
+    #[error("{0}: unset")]
+    Unset(&'static str),
+    #[error("{field}: {why}")]
+    Invalid { field: &'static str, why: String },
 }
 
 impl Malformed {
     fn new(field: &'static str, why: impl ToString) -> Self {
-        Self { field, why: why.to_string() }
-    }
-
-    fn missing(field: &'static str) -> Self {
-        Self::new(field, "unset")
+        Self::Invalid { field, why: why.to_string() }
     }
 
     pub fn field(&self) -> &'static str {
-        self.field
+        match self {
+            Self::Unset(field) | Self::Invalid { field, .. } => field,
+        }
     }
 }
 
@@ -60,7 +59,7 @@ fn socket_of(
     address: Option<&v1::SocketAddress>,
     field: &'static str,
 ) -> Result<SocketAddr, Malformed> {
-    socket(address.ok_or_else(|| Malformed::missing(field))?)
+    socket(address.ok_or(Malformed::Unset(field))?)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +126,7 @@ fn tls(tls: &v1::Tls) -> Result<Tls, Malformed> {
             key: file(&pem.key, "tls.pem.key")?,
         }),
         Some(v1::tls::Certificate::SelfSigned(_)) => Ok(Tls::SelfSigned),
-        None => Err(Malformed::missing("tls.certificate")),
+        None => Err(Malformed::Unset("tls.certificate")),
     }
 }
 
@@ -174,7 +173,7 @@ impl TryFrom<&v1::ListenRequest> for Request {
                     .map(|path| file(path, "ssh.host_key"))
                     .transpose()?,
             },
-            None => return Err(Malformed::missing("protocol")),
+            None => return Err(Malformed::Unset("protocol")),
         };
         let backlog = request.backlog.map(Backlog::try_from).transpose()?.unwrap_or_default();
         Ok(Self { listen, backlog })
@@ -195,7 +194,7 @@ fn spoken(offered: &v1::Offered) -> Result<(Protocol, bool, bool), Malformed> {
                 }
             }
         }
-        None => Err(Malformed::missing("protocol")),
+        None => Err(Malformed::Unset("protocol")),
     }
 }
 

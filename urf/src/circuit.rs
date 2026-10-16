@@ -147,6 +147,17 @@ impl From<Sent> for Received {
     }
 }
 
+pub(crate) async fn next_sent(
+    rx: &mut mpsc::Receiver<Sent>,
+    closed: &CancellationToken,
+) -> Option<Sent> {
+    tokio::select! {
+        biased;
+        sent = rx.recv() => sent,
+        () = closed.cancelled() => None,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Sender {
     tx: mpsc::Sender<Sent>,

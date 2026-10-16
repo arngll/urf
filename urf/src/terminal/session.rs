@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::{Client, wire};
-use crate::circuit::{Circuit, Error, Reader, Received, Sender, Sent, Terminal};
+use crate::circuit::{self, Circuit, Error, Reader, Received, Sender, Sent, Terminal};
 use crate::config::services::Name;
 use crate::transport::Router;
 
@@ -107,12 +107,7 @@ async fn next_request(
     closed: &CancellationToken,
 ) -> (Option<v1::AttachUp>, Phase) {
     use v1::attach_up::Message;
-    let next = tokio::select! {
-        biased;
-        sent = rx.recv() => sent,
-        () = closed.cancelled() => None,
-    };
-    match next {
+    match circuit::next_sent(rx, closed).await {
         Some(Sent::Data(data)) => (Some(up(Message::Data(data.into()))), Phase::Open),
         Some(Sent::Terminal(Terminal::Binary(binary))) => {
             (Some(up(Message::Binary(binary))), Phase::Open)
