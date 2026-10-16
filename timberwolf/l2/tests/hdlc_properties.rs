@@ -6,7 +6,7 @@
 
 use proptest::prelude::*;
 use twl2::chase::chase_correct;
-use twl2::fcs::{check_hdlc_fcs, crc16_hdlc};
+use twl2::fcs::{X25, check_hdlc_fcs};
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::{hdlc_encode, hdlc_encode_bits};
 
@@ -124,7 +124,7 @@ proptest! {
         flip in any::<prop::sample::Index>(),
     ) {
         let mut sent = frame.clone();
-        sent.extend(crc16_hdlc(&frame).to_le_bytes());
+        sent.extend(X25.checksum(&frame).to_le_bytes());
         prop_assert!(check_hdlc_fcs(&sent));
         let bit = flip.index(sent.len() * 8);
         sent[bit / 8] ^= 1 << (bit % 8);
@@ -141,7 +141,7 @@ proptest! {
         sure in 1.0f32..2.0,
     ) {
         let mut received = frame.clone();
-        received.extend(crc16_hdlc(&frame).to_le_bytes());
+        received.extend(X25.checksum(&frame).to_le_bytes());
         let mut magnitudes = vec![sure; received.len() * 8];
         for &position in &flipped {
             received[position / 8] ^= 1 << (7 - position % 8);

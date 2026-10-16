@@ -83,12 +83,12 @@ fn flip(frame: &mut [u8], positions: &[usize], mask: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fcs::crc16_hdlc;
+    use crate::fcs::X25;
 
     /// Build a frame with valid FCS appended.
     fn make_frame_with_fcs(payload: &[u8]) -> Vec<u8> {
         let mut frame = payload.to_vec();
-        let crc = crc16_hdlc(payload);
+        let crc = X25.checksum(payload);
         frame.push(crc as u8);
         frame.push((crc >> 8) as u8);
         frame

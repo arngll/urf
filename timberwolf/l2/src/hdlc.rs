@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 
 use bytes::Bytes;
 
-use crate::fcs::{check_hdlc_fcs, reverse_bits};
+use crate::fcs::check_hdlc_fcs;
 
 /// Minimum valid AX.25 frame length in bytes (addresses + control + FCS).
 const MIN_FRAME_LEN: usize = 15;
@@ -277,7 +277,7 @@ fn assembled(buf: &mut [u8], assembled_len: usize) -> Option<&mut [u8]> {
     // original frame + FCS.
     let frame = &mut buf[..assembled_len];
     for byte in frame.iter_mut() {
-        *byte = reverse_bits(*byte);
+        *byte = byte.reverse_bits();
     }
     Some(frame)
 }

@@ -11,7 +11,7 @@
 use std::fs;
 use std::path::Path;
 
-use twl2::fcs::crc16_hdlc;
+use twl2::fcs::X25;
 use twl2::fx25::TAGS;
 use twl2::fx25_encode::{fx25_encode, select_tag};
 use twl2::hdlc_encode::hdlc_encode;
@@ -100,7 +100,7 @@ fn rs_il2p() -> Result<Vec<u8>, String> {
 /// flipped one weakest.
 fn chase() -> Vec<u8> {
     let mut frame = FRAME.to_vec();
-    frame.extend(crc16_hdlc(&FRAME).to_le_bytes());
+    frame.extend(X25.checksum(&FRAME).to_le_bytes());
     frame[4] ^= 0x10;
     let magnitudes = (0..frame.len() * 8).map(|bit| if bit == 4 * 8 + 3 { 0.1 } else { 1.0 });
     [vec![frame.len() as u8], frame, floats(magnitudes)].concat()

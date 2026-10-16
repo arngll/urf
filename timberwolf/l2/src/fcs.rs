@@ -4,71 +4,24 @@
 //! Both use the same generator polynomial x^16 + x^12 + x^5 + 1, but differ in
 //! reflection and initialization.
 
-/// HDLC FCS good-check residue: running CRC-16/ISO-HDLC (without final XOR)
-/// over a valid frame+FCS yields this constant.
-const HDLC_GOOD_FCS: u16 = 0xF0B8;
-
 /// CRC-16/ISO-HDLC (AX.25): poly 0x1021, init 0xFFFF, reflected in/out, XOR 0xFFFF.
 ///
 /// Check value for b"123456789" is 0x906E.
-pub fn crc16_hdlc(data: &[u8]) -> u16 {
-    // Reflected polynomial: 0x8408
-    let mut crc: u16 = 0xFFFF;
-    for &byte in data {
-        crc ^= u16::from(byte);
-        for _ in 0..8 {
-            if crc & 1 != 0 {
-                crc = (crc >> 1) ^ 0x8408;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    crc ^ 0xFFFF
-}
-
-/// Validate an HDLC frame with appended FCS by checking the residue.
-///
-/// Computes CRC-16/ISO-HDLC without final XOR over the entire `data_with_fcs`
-/// slice (frame bytes followed by the two FCS bytes in little-endian order).
-/// Returns true when the residue equals 0xF0B8.
-pub fn check_hdlc_fcs(data_with_fcs: &[u8]) -> bool {
-    // Run the CRC engine without the final XOR to get the raw residue.
-    let mut crc: u16 = 0xFFFF;
-    for &byte in data_with_fcs {
-        crc ^= u16::from(byte);
-        for _ in 0..8 {
-            if crc & 1 != 0 {
-                crc = (crc >> 1) ^ 0x8408;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    crc == HDLC_GOOD_FCS
-}
+pub const X25: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_IBM_SDLC);
 
 /// CRC-16/CCITT-FALSE (802.15.4/ARNGLL): poly 0x1021, init 0xFFFF, not reflected.
 ///
 /// Check value for b"123456789" is 0x29B1.
-pub fn crc16_ccitt_false(data: &[u8]) -> u16 {
-    let mut crc: u16 = 0xFFFF;
-    for &byte in data {
-        crc ^= u16::from(byte) << 8;
-        for _ in 0..8 {
-            if crc & 0x8000 != 0 {
-                crc = (crc << 1) ^ 0x1021;
-            } else {
-                crc <<= 1;
-            }
-        }
-    }
-    crc
-}
+pub const CCITT_FALSE: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_IBM_3740);
 
-/// Reverse the bits in a single byte.
-pub(crate) fn reverse_bits(byte: u8) -> u8 {
-    byte.reverse_bits()
+/// Validate an HDLC frame with appended FCS.
+///
+/// `data_with_fcs` is the frame bytes followed by the two FCS bytes in
+/// little-endian order.
+pub fn check_hdlc_fcs(data_with_fcs: &[u8]) -> bool {
+    data_with_fcs
+        .split_last_chunk::<2>()
+        .is_some_and(|(frame, fcs)| X25.checksum(frame).to_le_bytes() == *fcs)
 }
 
 #[cfg(test)]
@@ -216,5 +169,4 @@ mod tests {
             prop_assert!(!check_hdlc_fcs(&sent));
         }
     }
-
 }

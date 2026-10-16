@@ -6582,6 +6582,7 @@ name = "twl2"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "crc",
  "gf256",
  "proptest",
  "serde_json",

@@ -4,7 +4,7 @@
 //! MSB-first over-the-air convention used by the JS reference encoder),
 //! applies bit stuffing, and wraps the result in opening and closing flags.
 
-use crate::fcs::{crc16_hdlc, reverse_bits};
+use crate::fcs::X25;
 use crate::hdlc::{HdlcError, Stuffer};
 
 /// Encode a raw frame into an HDLC bit sequence, as [`hdlc_encode`]
@@ -39,7 +39,7 @@ pub fn hdlc_encode(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
     writer.write_byte(0x7E)?;
 
     // Compute FCS on the original (unreversed) frame bytes.
-    let fcs = crc16_hdlc(frame);
+    let fcs = X25.checksum(frame);
 
     // Build the payload: bit-reversed frame bytes + FCS bytes (also bit-reversed).
     // The FCS is little-endian in the standard, so low byte first.
@@ -49,7 +49,7 @@ pub fn hdlc_encode(frame: &[u8], buf: &mut [u8]) -> Result<usize, HdlcError> {
     // Bit-reverse each frame byte and each FCS byte, then bit-stuff MSB-first.
     let mut stuffer = Stuffer::default();
     for &orig_byte in frame.iter().chain(&[fcs_lo, fcs_hi]) {
-        let reversed = reverse_bits(orig_byte);
+        let reversed = orig_byte.reverse_bits();
         for bit_idx in (0..8).rev() {
             let bit = (reversed >> bit_idx) & 1 != 0;
             writer.write_bit(bit)?;

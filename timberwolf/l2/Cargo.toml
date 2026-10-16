@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 bytes = "1"
+crc = { workspace = true }
 gf256 = "0.3"
 thiserror = "2"
 

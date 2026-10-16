@@ -12,7 +12,7 @@
 //!
 //! Design: [IL2P wire decoding](/docs/timberwolf/design/il2p-wire.md)
 
-use crate::fcs::crc16_hdlc;
+use crate::fcs::X25;
 use crate::il2p::{
     BlockLayout, HEADER_NROOTS, MAX_PAYLOAD_BYTES, PAYLOAD_NROOTS, SYNC_WORD, TrailingCrc, hamming,
     header, scramble_block,
@@ -62,7 +62,7 @@ pub fn il2p_encode(packet: &[u8], crc: TrailingCrc) -> Result<Vec<u8>, Il2pEncod
         output.extend(rs_block(block, PAYLOAD_NROOTS));
     }
     if crc == TrailingCrc::Present {
-        output.extend(hamming::encode(crc16_hdlc(packet)));
+        output.extend(hamming::encode(X25.checksum(packet)));
     }
     Ok(output)
 }

@@ -6,7 +6,7 @@
 
 use bytes::Bytes;
 
-use crate::fcs::crc16_ccitt_false;
+use crate::fcs::CCITT_FALSE;
 
 /// SFD (Start Frame Delimiter) value for IEEE 802.15.4.
 const SFD: u8 = 0xA7;
@@ -146,7 +146,7 @@ impl Ieee802154Decoder {
         let payload = &buf[..payload_len];
         let wire_fcs = u16::from_be_bytes([buf[payload_len], buf[payload_len + 1]]);
 
-        let computed_fcs = crc16_ccitt_false(payload);
+        let computed_fcs = CCITT_FALSE.checksum(payload);
 
         self.reset();
 
@@ -213,7 +213,7 @@ impl Ieee802154Encoder {
         buf[payload_start..payload_start + payload.len()].copy_from_slice(payload);
 
         // FCS: CRC-16/CCITT-FALSE over payload, big-endian.
-        let fcs = crc16_ccitt_false(payload);
+        let fcs = CCITT_FALSE.checksum(payload);
         buf[payload_start + payload.len()] = (fcs >> 8) as u8;
         buf[payload_start + payload.len() + 1] = (fcs & 0xFF) as u8;
 
@@ -418,7 +418,7 @@ mod tests {
     fn single_preamble_byte_works() {
         // Only 1 preamble byte instead of 4.
         let payload = [0xAB];
-        let fcs = crc16_ccitt_false(&payload);
+        let fcs = CCITT_FALSE.checksum(&payload);
         let wire = [
             0x00, // single preamble byte
             SFD,
@@ -435,7 +435,7 @@ mod tests {
     #[test]
     fn ten_preamble_bytes_works() {
         let payload = [0xCD];
-        let fcs = crc16_ccitt_false(&payload);
+        let fcs = CCITT_FALSE.checksum(&payload);
         let mut wire = vec![0x00; 10]; // 10 preamble bytes
         wire.push(SFD);
         wire.push(0x03); // length = 1 + 2
@@ -454,7 +454,7 @@ mod tests {
         // Preamble followed by a wrong SFD should reset, then a valid frame
         // should still decode.
         let payload = [0xEF];
-        let fcs = crc16_ccitt_false(&payload);
+        let fcs = CCITT_FALSE.checksum(&payload);
         let wire = [
             0x00,
             0x00,
@@ -526,7 +526,7 @@ mod tests {
         assert_eq!(&wire[6..9], &[0x01, 0x02, 0x03]);
 
         // FCS: CRC-16/CCITT-FALSE of [0x01, 0x02, 0x03], big-endian.
-        let expected_fcs = crc16_ccitt_false(&[0x01, 0x02, 0x03]);
+        let expected_fcs = CCITT_FALSE.checksum(&[0x01, 0x02, 0x03]);
         assert_eq!(wire[9], (expected_fcs >> 8) as u8);
         assert_eq!(wire[10], (expected_fcs & 0xFF) as u8);
     }

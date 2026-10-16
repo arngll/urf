@@ -25,7 +25,7 @@ pub(crate) mod header;
 use bytes::Bytes;
 use header::HeaderInfo;
 
-use crate::fcs::crc16_hdlc;
+use crate::fcs::X25;
 use crate::rs::RsCodec;
 
 /// IL2P sync word: 0xF15E48, transmitted MSB first (24 bits).
@@ -413,7 +413,7 @@ fn reassemble(
 /// correction need no confirmation, as in il2p-test.
 fn confirm(frame: Il2pFrame, received: &Received) -> Result<Option<Il2pFrame>, Il2pError> {
     let wire = &received.wire;
-    let crc = crc16_hdlc(&frame.data);
+    let crc = X25.checksum(&frame.data);
     if frame.rs_corrections == 0
         || hamming::decode(wire) == crc
         || hamming::distance(wire, crc) <= MAX_CRC_DISTANCE
