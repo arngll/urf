@@ -33,3 +33,15 @@ fn a_subscriber_that_went_away_is_forgotten_by_the_next_publish() {
     subscribers.publish(&1, "test");
     assert_eq!(subscribers.0.read().unwrap().len(), 1);
 }
+
+#[test]
+fn a_subscriber_that_counts_is_told_how_many_it_lost_once() {
+    let subscribers: Subscribers<Everything, u32> = Subscribers::default();
+    let (mut behind, lost) = subscribers.subscribe_counting(Everything);
+    for item in 0..(QUEUE as u32 + 3) {
+        subscribers.publish(&item, "test");
+    }
+    assert_eq!(lost.take(), 3);
+    assert_eq!(lost.take(), 0);
+    assert_eq!(behind.try_recv().ok(), Some(0));
+}

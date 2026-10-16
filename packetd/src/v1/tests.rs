@@ -1323,3 +1323,30 @@ async fn a_new_calls_stream_replaces_the_old_and_is_offered_the_calls_still_held
         tokio::time::timeout(Duration::from_secs(5), old.message()).await.unwrap().unwrap_err();
     assert_eq!(reason(&replaced), (tonic::Code::Aborted, "REPLACED".to_owned()));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_monitor_that_falls_behind_is_told_how_many_frames_it_lost() {
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let mut watching = client
+        .packet
+        .monitor(v1::MonitorRequest { heard: false, frames: true, ports: Vec::new(), filter: None })
+        .await
+        .unwrap()
+        .into_inner();
+    let heard = protocol::ax25::Frame::ui(id("APRS"), id("W1AW"), &[], Pid::NoLayer3, b"hi").encode();
+    engine.switch.route_frame(VHF, &heard);
+    tokio::time::timeout(Duration::from_secs(5), watching.next()).await.unwrap().unwrap().unwrap();
+    for _ in 0..1000 {
+        engine.switch.route_frame(VHF, &heard);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(5), watching.next()).await.unwrap().unwrap().unwrap();
+        if let Some(v1::monitor_event::Event::Dropped(dropped)) = event.event {
+            assert!(dropped.count > 0);
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "no Dropped was reported");
+    }
+}
