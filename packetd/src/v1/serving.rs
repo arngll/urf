@@ -159,7 +159,7 @@ impl Service {
                     number,
                     protocol,
                     established: v1::Established { number: number.0, protocol: Some(established) },
-                    session,
+                    session: session.map(crate::listener::Answer::Up),
                     paclen,
                     outstanding,
                     failed,

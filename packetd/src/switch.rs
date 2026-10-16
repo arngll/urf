@@ -327,6 +327,54 @@ struct Neighbors {
     netrom: BTreeSet<Via<port::Id>>,
 }
 
+pub(crate) struct Held {
+    switch: Handle,
+    port: port::Id,
+    key: LinkKey,
+    call: Option<(protocol::ax25::Addressed, Origin)>,
+}
+
+impl Held {
+    pub(crate) fn accept(mut self) -> Option<crate::session::Session> {
+        let (frame, origin) = self.call.take()?;
+        self.switch.unhold(&self.key);
+        let mac = Arc::clone(self.switch.mac(self.port)?);
+        let (attachment, session) = crate::session::attach();
+        match self.switch.open_inbound(
+            self.port,
+            &mac,
+            self.key,
+            frame,
+            origin,
+            Served::Session(attachment),
+        ) {
+            None => Some(session),
+            Some(frame) => {
+                self.switch.answer_disconnected(self.port, &mac, self.key, frame);
+                None
+            }
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let Some((frame, _)) = self.call.take() else {
+            return;
+        };
+        self.switch.unhold(&self.key);
+        if let Some(mac) = self.switch.mac(self.port).cloned() {
+            self.switch.answer_disconnected(self.port, &mac, self.key, frame);
+        }
+    }
+}
+
+impl Handle {
+    fn unhold(&self, key: &LinkKey) {
+        self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
+    }
+}
+
 /// What was in service on the station ID a peer dialled, which is
 /// what admitted its link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -509,6 +557,7 @@ struct Shared {
     /// The stations this node knows as neighbors, which a link from
     /// is admitted for the network layer rather than greeted.
     neighbors: Arc<RwLock<Neighbors>>,
+    held: Arc<RwLock<BTreeSet<LinkKey>>>,
 }
 
 impl Handle {
@@ -541,6 +590,7 @@ impl Handle {
                 monitor: crate::monitor::Subscribers::default(),
                 acks: Arc::new(crate::acks::Awaited::default()),
                 neighbors: Arc::new(RwLock::new(Neighbors::default())),
+                held: Arc::new(RwLock::new(BTreeSet::new())),
                 rose_users: None,
             }),
             mgmt,
@@ -1283,9 +1333,43 @@ impl Handle {
             return;
         }
 
+        if self.is_held(&key) {
+            return;
+        }
         match self.admits(port_id, mac, &key, &frame) {
+            Some(Admitted::TextService) => self.hold(port_id, mac, key, frame),
             Some(admitted) => self.open_link(port_id, mac, key, frame, admitted),
             None => self.answer_disconnected(port_id, mac, key, frame),
+        }
+    }
+
+    fn is_held(&self, key: &LinkKey) -> bool {
+        self.shared.held.read().unwrap_or_else(std::sync::PoisonError::into_inner).contains(key)
+    }
+
+    fn hold(
+        &self,
+        port_id: port::Id,
+        mac: &port::Mac,
+        key: LinkKey,
+        frame: protocol::ax25::Addressed,
+    ) {
+        let via = frame.digipeaters();
+        let origin = Origin::Inbound { via, admitted: Admitted::TextService };
+        self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key);
+        let held = Box::new(Held {
+            switch: self.clone(),
+            port: port_id,
+            key,
+            call: Some((frame, origin)),
+        });
+        if let Err(refused) = self.shared.listeners.offer(crate::listener::Incoming::Held {
+            key,
+            port: port_id,
+            held,
+        }) {
+            tracing::debug!(port = %mac.name(), remote = %key.0, local = %key.1, "no listener took the call");
+            drop(refused);
         }
     }
 

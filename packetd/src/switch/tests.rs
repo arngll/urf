@@ -442,7 +442,7 @@ fn dispatch_rejects_at_max_links() {
     let mut ports = BTreeMap::new();
     ports.insert(VHF, test_mac("vhf", port_tx));
     let handle = Handle::with_max_links(Arc::new(ports), test_id("NJ7P"), mgmt_tx, 1);
-    let (_listener, _calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(test_id("NJ7P")),
         crate::listener::Ports::Every,
@@ -457,6 +457,7 @@ fn dispatch_rejects_at_max_links() {
         urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm1.encode());
+    let _session = calls.accept_held();
     assert_eq!(handle.link_count(), 1, "first link should be created");
 
     // Second SABM from a different source: should be rejected.
@@ -702,7 +703,7 @@ fn test_handle_speaking_v20_to(
 #[test]
 fn route_frame_ax25_for_us_creates_link() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let (_listener, _calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(test_id("NJ7P")),
         crate::listener::Ports::Every,
@@ -718,6 +719,7 @@ fn route_frame_ax25_for_us_creates_link() {
     );
     let raw = sabm.encode();
     handle.route_frame(VHF, &raw);
+    let _session = calls.accept_held();
 
     // A link entry should exist.
     let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
@@ -999,7 +1001,7 @@ fn a_call_nobody_serves_is_refused_with_f_copied_from_p() {
 #[test]
 fn a_ui_frame_belongs_to_no_link() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let (_listener, _calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(test_id("NJ7P")),
         crate::listener::Ports::Every,
@@ -1014,6 +1016,7 @@ fn a_ui_frame_belongs_to_no_link() {
         urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm.encode());
+    let _session = calls.accept_held();
     let frame_rx = match mgmt_rx.try_recv().expect("a NewLink for the call") {
         Command::NewLink(Born { inbox, .. }) => inbox.frames,
         other => panic!("expected NewLink, got {other:?}"),
@@ -1124,6 +1127,7 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
         urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(VHF, &sabm.encode());
+    let _session = calls.accept_held();
 
     // The link is RELAY's: it answers as RELAY, and it is the
     // listener for RELAY that its first text frame will be offered
@@ -1131,11 +1135,14 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
     match mgmt_rx.try_recv().expect("a NewLink for the call") {
         Command::NewLink(Born { key, served, .. }) => {
             assert_eq!(key, (test_id("N7LEM"), test_id("RELAY")));
-            assert!(matches!(served, Served::Nobody), "the text session waits for text");
+            assert!(
+                matches!(served, Served::Session(_)),
+                "the call is the session that accepted it"
+            );
         }
         other => panic!("expected NewLink, got {other:?}"),
     }
-    assert!(calls.try_take().is_none(), "nothing is offered at SABM");
+    assert!(calls.try_take().is_none(), "the call is offered once");
 }
 
 #[test]
@@ -1172,7 +1179,7 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
     assert!(handle.identity(test_id("W1AW"), Some(one)).is_none());
 
     // A SABM heard on port two builds the link on port two.
-    let (_listener, _calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(test_id("NJ7P")),
         crate::listener::Ports::Every,
@@ -1185,6 +1192,7 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
         urf_protocol::ax25::Poll::Poll,
     );
     handle.route_frame(two, &sabm.encode());
+    let _session = calls.accept_held();
     match mgmt_rx.try_recv().expect("a NewLink") {
         Command::NewLink(Born { port, key, .. }) => {
             assert_eq!(port, two);
@@ -1200,7 +1208,7 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
     let (handle, mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
     let (netrom_tx, _netrom_rx) = crossbeam_channel::unbounded();
     let handle = handle.with_taps(Taps { netrom: Some(netrom_tx), rose: None });
-    let (_listener, _calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(test_id("NJ7P")),
         crate::listener::Ports::Every,
@@ -1222,7 +1230,21 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
     };
 
     assert_eq!(admitted("N7LEM"), Admitted::NetworkLayer);
-    assert_eq!(admitted("W1AW"), Admitted::TextService);
+    let sabm = Frame::command_u(
+        test_id("NJ7P"),
+        test_id("W1AW"),
+        protocol::ax25::Unnumbered::Sabm,
+        urf_protocol::ax25::Poll::Poll,
+    );
+    handle.route_frame(VHF, &sabm.encode());
+    assert!(mgmt_rx.try_recv().is_err(), "a call for the text service is held, not linked");
+    let _session = calls.accept_held();
+    match mgmt_rx.try_recv().expect("a NewLink once accepted") {
+        Command::NewLink(Born { origin: Origin::Inbound { admitted, .. }, .. }) => {
+            assert_eq!(admitted, Admitted::TextService);
+        }
+        other => panic!("expected an inbound NewLink, got {other:?}"),
+    }
 }
 
 #[test]
@@ -1326,7 +1348,7 @@ fn route_frame_ax25_digipeat_self_test_no_retransmit() {
     // alias RELAY. After marking H, path is complete and dst is us
     // — deliver without retransmitting.
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
-    let (_listener, _calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(test_id("NJ7P")),
         crate::listener::Ports::Every,
@@ -1342,6 +1364,7 @@ fn route_frame_ax25_digipeat_self_test_no_retransmit() {
     .with_digipeaters(&[test_id("RELAY")]);
     let raw = frame.encode();
     handle.route_frame(VHF, &raw);
+    let _session = calls.accept_held();
 
     // Should NOT retransmit (we're the final destination).
     assert!(

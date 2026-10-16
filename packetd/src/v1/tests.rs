@@ -963,11 +963,19 @@ async fn a_poll_on_one_link_gives_the_turn_to_every_link_of_the_port() {
         .into_inner();
     for master in ["N7LEM", "VK3XX"] {
         engine.switch.route_frame(VHF, &master_sabm(master));
-        let event = tokio::time::timeout(Duration::from_secs(5), calls.message()).await.unwrap().unwrap().unwrap();
+        let event = tokio::time::timeout(Duration::from_secs(5), calls.message())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
         let Some(v1::calls_event::Event::Held(held)) = event.event else {
             panic!("expected Held");
         };
-        client.packet.accept(v1::AcceptRequest { circuit: held.circuit, options: None }).await.unwrap();
+        client
+            .packet
+            .accept(v1::AcceptRequest { circuit: held.circuit, options: None })
+            .await
+            .unwrap();
         assert_eq!(
             on_wire(&engine.wire).control().to_owned(),
             ControlField::U {
@@ -1104,7 +1112,10 @@ async fn an_arngll_message_to_a_station_is_sent_again_until_acknowledged() {
     );
 }
 
-fn quiet(wire: &crossbeam_channel::Receiver<Bytes>, during: Duration) -> Vec<protocol::ax25::Frame> {
+fn quiet(
+    wire: &crossbeam_channel::Receiver<Bytes>,
+    during: Duration,
+) -> Vec<protocol::ax25::Frame> {
     let deadline = std::time::Instant::now() + during;
     let mut sent = Vec::new();
     while let Ok(raw) = wire.recv_deadline(deadline) {
@@ -1121,16 +1132,16 @@ async fn a_call_is_held_unanswered_until_it_is_accepted_and_its_sabm_again_is_th
     engine.switch.route_frame(VHF, &sabm());
     let (held, mut calls) = held(&mut client, listener).await;
     engine.switch.route_frame(VHF, &sabm());
-    assert_eq!(quiet(&engine.wire, Duration::from_millis(300)), Vec::new(), "no UA before the accept");
+    assert_eq!(
+        quiet(&engine.wire, Duration::from_millis(300)),
+        Vec::new(),
+        "no UA before the accept"
+    );
     assert!(
         tokio::time::timeout(Duration::from_millis(300), calls.message()).await.is_err(),
         "the SABM again is the call already held"
     );
-    client
-        .packet
-        .accept(v1::AcceptRequest { circuit: held.circuit, options: None })
-        .await
-        .unwrap();
+    client.packet.accept(v1::AcceptRequest { circuit: held.circuit, options: None }).await.unwrap();
     let ua = wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));
     assert_eq!(ua.dst_id(), &id("N7LEM"));
 }
@@ -1142,7 +1153,11 @@ async fn a_held_call_refused_is_answered_dm() {
     let listener = listen_ax25(&mut client, "NJ7P").await.listener.unwrap();
     engine.switch.route_frame(VHF, &sabm());
     let (held, _calls) = held(&mut client, listener).await;
-    client.packet.refuse(v1::RefuseRequest { circuit: held.circuit, protocol: None }).await.unwrap();
+    client
+        .packet
+        .refuse(v1::RefuseRequest { circuit: held.circuit, protocol: None })
+        .await
+        .unwrap();
     let dm = wait_for(&engine.wire, unnumbered(UnnumberedKind::Dm));
     assert_eq!(dm.dst_id(), &id("N7LEM"));
 }
@@ -1155,7 +1170,8 @@ async fn a_held_call_nobody_answers_in_its_hold_is_answered_dm() {
     assert_eq!(reply.hold, Some(prost_types::Duration { seconds: 5, nanos: 0 }));
     engine.switch.route_frame(VHF, &sabm());
     let (_held, _calls) = held(&mut client, reply.listener.unwrap()).await;
-    let (after, fire) = tokio::time::timeout(Duration::from_secs(5), engine.graces.recv()).await.unwrap().unwrap();
+    let (after, fire) =
+        tokio::time::timeout(Duration::from_secs(5), engine.graces.recv()).await.unwrap().unwrap();
     assert_eq!(after, Duration::from_secs(5));
     let _ = fire.send(());
     wait_for(&engine.wire, unnumbered(UnnumberedKind::Dm));

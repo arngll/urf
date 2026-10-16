@@ -894,13 +894,17 @@ impl Run {
         if self.ends[1].reader.is_some() {
             return false;
         }
-        let Some(
-            Incoming::Link { session, .. }
-            | Incoming::Circuit { session, .. }
-            | Incoming::Rose { session, .. },
-        ) = self.stations[self.stations.len() - 1].calls.try_take()
-        else {
-            return false;
+        let session = match self.stations[self.stations.len() - 1].calls.try_take() {
+            Some(
+                Incoming::Link { session, .. }
+                | Incoming::Circuit { session, .. }
+                | Incoming::Rose { session, .. },
+            ) => session,
+            Some(Incoming::Held { held, .. }) => match held.accept() {
+                Some(session) => session,
+                None => return false,
+            },
+            None => return false,
         };
         let (reader, writer) = session.split();
         self.ends[1].reader = Some(reader);

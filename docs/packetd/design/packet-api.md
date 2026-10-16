@@ -2700,11 +2700,12 @@ The steps are kept below as the record of what the plan was.
 packetd serves `packet.v1` with these differences from sections 6 to 8,
 each to be closed later:
 
-- **Held calls are already answered at layer 2.**  packetd offers an
-  AX.25 call once the link is up, as it did before, so the far end has
-  had its UA when the call is held (A2), and a refusal or a hold
-  timeout disconnects rather than answering DM.  NET/ROM and ROSE
-  calls are confirmed when they are offered, as before.
+- **Only AX.25 calls are held unanswered** (A2): a SABM or SABME to a
+  listener waits for `Accept` before its UA, and a refusal or the hold
+  running out answers DM.  NET/ROM and ROSE calls are still confirmed
+  when they are offered, so their refusal disconnects.  A text frame
+  on a link admitted for the network layer is still offered once the
+  link is up.
 - **The station identity is still packetd's configuration** (step 6):
   `Configure` and `Configuration` answer `UNIMPLEMENTED`.
 - **The monitor** fills `Observed.raw`, `port`, `at`, `direction` and

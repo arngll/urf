@@ -702,7 +702,7 @@ fn run_loop_processes_frame_from_channel() {
 
     let (mut port, switch) = port_on_switch(&config, port_handle(in_rx, out_tx), mgmt_tx);
     // The node answers only calls a listener registered for.
-    let (_listener, _calls) = switch.listeners().register(
+    let (_listener, calls) = switch.listeners().register(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(test_id("VK3XX-1")),
         crate::listener::Ports::Every,
@@ -727,6 +727,7 @@ fn run_loop_processes_frame_from_channel() {
 
     // Run the loop -- it processes the frame then exits on disconnect.
     port.run();
+    let _session = calls.accept_held();
 
     // A link entry should have been created in the switch.
     let key: switch::LinkKey = (test_id("N7LEM"), test_id("VK3XX-1"));

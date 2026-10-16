@@ -53,8 +53,18 @@ pub(crate) enum Kind {
     Rose,
 }
 
+pub(crate) enum Answer {
+    Up(Session),
+    Held(Box<crate::switch::Held>),
+}
+
 /// A call that arrived for a listener and is waiting to be taken.
 pub(crate) enum Incoming {
+    Held {
+        key: LinkKey,
+        port: port::Id,
+        held: Box<crate::switch::Held>,
+    },
     /// An AX.25 link a peer opened, offered when its first text frame
     /// arrived.
     Link {
@@ -122,7 +132,7 @@ pub(crate) struct Taken {
     /// remote is the operator.
     pub(crate) user: Option<station::Id>,
     /// The session's end of it.
-    pub(crate) session: Session,
+    pub(crate) session: Answer,
 }
 
 impl Incoming {
@@ -132,7 +142,7 @@ impl Incoming {
     /// or a NET/ROM one, those of the route's own word first.
     fn kinds(&self) -> (Kind, Option<Kind>) {
         match self {
-            Self::Link { .. } => (Kind::Ax25, None),
+            Self::Link { .. } | Self::Held { .. } => (Kind::Ax25, None),
             Self::Circuit { by_inp3: true, .. } => (Kind::Inp3, Some(Kind::Netrom)),
             Self::Circuit { by_inp3: false, .. } => (Kind::Netrom, Some(Kind::Inp3)),
             Self::Rose { .. } => (Kind::Rose, None),
@@ -143,12 +153,19 @@ impl Incoming {
     pub(crate) fn taken(self) -> Taken {
         let protocol = self.kinds().0;
         match self {
+            Self::Held { key, held, .. } => Taken {
+                protocol,
+                remote: Address::Station(key.0),
+                local: Address::Station(key.1),
+                user: None,
+                session: Answer::Held(held),
+            },
             Self::Link { key, session, .. } => Taken {
                 protocol,
                 remote: Address::Station(key.0),
                 local: Address::Station(key.1),
                 user: None,
-                session,
+                session: Answer::Up(session),
             },
             // The remote is the node that asked, and what it dialled
             // is ours.
@@ -157,7 +174,7 @@ impl Incoming {
                 remote: Address::Station(node),
                 local: Address::Station(dialled),
                 user: Some(user),
-                session,
+                session: Answer::Up(session),
             },
             // A ROSE call: the calling node is the remote, what it
             // dialled is ours, and the operator is from the
@@ -167,7 +184,7 @@ impl Incoming {
                 remote: Address::X121(calling),
                 local: Address::X121(called),
                 user: Some(user),
-                session,
+                session: Answer::Up(session),
             },
         }
     }
@@ -175,7 +192,7 @@ impl Incoming {
     /// The address the caller dialled.
     fn dialled(&self) -> Address {
         match self {
-            Self::Link { key, .. } => Address::Station(key.1),
+            Self::Link { key, .. } | Self::Held { key, .. } => Address::Station(key.1),
             Self::Circuit { dialled, .. } => Address::Station(*dialled),
             Self::Rose { called, .. } => Address::X121(*called),
         }
@@ -185,7 +202,7 @@ impl Incoming {
     /// the links, which any listener of its kind answers.
     fn matched_on(&self) -> Option<port::Id> {
         match self {
-            Self::Link { port, .. } => Some(*port),
+            Self::Link { port, .. } | Self::Held { port, .. } => Some(*port),
             Self::Circuit { .. } | Self::Rose { .. } => None,
         }
     }
@@ -194,7 +211,10 @@ impl Incoming {
     /// link, so every one of them has one.
     pub(crate) fn arrived_on(&self) -> port::Id {
         match self {
-            Self::Link { port, .. } | Self::Circuit { port, .. } | Self::Rose { port, .. } => *port,
+            Self::Link { port, .. }
+            | Self::Held { port, .. }
+            | Self::Circuit { port, .. }
+            | Self::Rose { port, .. } => *port,
         }
     }
 }

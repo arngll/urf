@@ -8,6 +8,13 @@ impl Calls {
     pub(crate) fn try_take(&self) -> Option<Incoming> {
         self.0.try_recv().ok()
     }
+
+    pub(crate) fn accept_held(&self) -> Session {
+        match self.try_take() {
+            Some(Incoming::Held { held, .. }) => held.accept().expect("the held call is answered"),
+            _ => panic!("a held call"),
+        }
+    }
 }
 
 impl Listeners {

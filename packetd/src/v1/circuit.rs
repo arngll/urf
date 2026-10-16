@@ -76,7 +76,7 @@ pub(crate) struct Opened {
     pub(crate) number: Number,
     pub(crate) protocol: Kind,
     pub(crate) established: v1::Established,
-    pub(crate) session: Option<session::Session>,
+    pub(crate) session: Option<crate::listener::Answer>,
     pub(crate) paclen: Option<NonZeroU16>,
     pub(crate) outstanding: bool,
     pub(crate) failed: Option<v1::ConnectFailed>,
@@ -168,6 +168,7 @@ struct Task {
     shown: watch::Sender<Snapshot>,
     reader: Option<session::Reader>,
     writer: Option<session::Writer>,
+    held: Option<Box<crate::switch::Held>>,
     paclen: Option<NonZeroU16>,
     attachment: Option<Events>,
     pending: VecDeque<v1::CircuitEvent>,
@@ -181,12 +182,13 @@ struct Task {
 
 impl Task {
     fn new(opened: Opened, state: State, shown: watch::Sender<Snapshot>) -> Self {
-        let (reader, writer) = match opened.session {
-            Some(session) => {
+        let (reader, writer, held) = match opened.session {
+            Some(crate::listener::Answer::Up(session)) => {
                 let (reader, writer) = session.split();
-                (Some(reader), Some(writer))
+                (Some(reader), Some(writer), None)
             }
-            None => (None, None),
+            Some(crate::listener::Answer::Held(held)) => (None, None, Some(held)),
+            None => (None, None, None),
         };
         let counts =
             reader.as_ref().filter(|_| opened.outstanding).map(session::Reader::outstanding);
@@ -196,6 +198,7 @@ impl Task {
             shown,
             reader,
             writer,
+            held,
             paclen: opened.paclen,
             attachment: None,
             pending: VecDeque::new(),
@@ -341,12 +344,23 @@ impl Task {
         }
         self.writer = None;
         self.reader = None;
+        self.held = None;
         self.close(closed_local(why));
     }
 
     async fn accept(&mut self, paclen: Option<NonZeroU16>) -> Result<v1::Established, State> {
         if self.state != State::Held {
             return Err(self.state);
+        }
+        if let Some(held) = self.held.take() {
+            let Some(session) = held.accept() else {
+                self.close(closed_local(v1::local::Reason::NoRoom));
+                return Err(State::Closed);
+            };
+            let (reader, writer) = session.split();
+            self.counts = None;
+            self.reader = Some(reader);
+            self.writer = Some(writer);
         }
         match recv(self.reader.as_mut()).await {
             Some(Received::Connected) => {}
