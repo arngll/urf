@@ -16,6 +16,14 @@ impl Malformed {
         Self { field, why: why.to_string() }
     }
 
+    pub(super) fn of(field: &'static str, why: impl ToString) -> Self {
+        Self::new(field, why)
+    }
+
+    pub(super) fn absent(field: &'static str) -> Self {
+        Self::new(field, "is absent")
+    }
+
     pub fn field(&self) -> &'static str {
         self.field
     }

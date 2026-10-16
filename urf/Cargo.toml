@@ -22,7 +22,17 @@ telemetry = [
 shutdown = ["dep:tokio"]
 dial = ["dep:tokio", "dep:tonic", "dep:tower", "dep:hyper-util"]
 listen = ["dep:tokio", "dep:tonic", "dep:tokio-stream"]
-packet-api = ["dep:packet-api"]
+packet-api = [
+    "dep:packet-api",
+    "dep:tokio",
+    "dep:tokio-stream",
+    "dep:tonic",
+    "dep:tonic-types",
+    "dep:prost-types",
+    "dep:bytes",
+    "dep:jiff",
+    "dep:log",
+]
 kdl = ["dep:kdl", "dep:jiff"]
 retry = ["dep:backon"]
 full = [
@@ -97,6 +107,8 @@ opentelemetry-appender-tracing = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
 packet-api = { workspace = true, optional = true }
+prost-types = { workspace = true, optional = true }
+tonic-types = { workspace = true, optional = true }
 aprs-api = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 rcgen = { workspace = true, optional = true }

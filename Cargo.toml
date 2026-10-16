@@ -116,6 +116,7 @@ tokio = { version = "1", features = ["full"] }
 tonic = { version = "0.14", features = ["tls-aws-lc"] }
 tonic-health = "0.14"
 tonic-prost = "0.14"
+tonic-types = "0.14"
 tonic-prost-build = "0.14"
 tower-http = { version = "0.7", features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
 tower = { version = "0.5", features = ["util"] }
