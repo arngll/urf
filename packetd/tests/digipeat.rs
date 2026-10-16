@@ -156,7 +156,7 @@ fn bpq_end(
     telnet: u16,
     through: &[(&str, u16)],
 ) -> support::ChildGuard {
-    let cfg = bpq_config(nodecall, "BPQNOD", through, udp, telnet, false);
+    let cfg = bpq_config(nodecall, "BPQNOD", through, udp, telnet, false, &[]);
     let at = dir.join(name);
     std::fs::create_dir_all(&at).unwrap();
     write_file(&at, "bpq32.cfg", &cfg);

@@ -12,6 +12,8 @@
 
 #![warn(missing_docs)]
 
+pub mod jnos2;
+pub mod linbpq;
 pub mod logs;
 pub mod packetd;
 pub mod ports;

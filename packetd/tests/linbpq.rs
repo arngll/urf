@@ -84,8 +84,15 @@ fn pair_over(
         None => (bpq_udp, packetd_udp),
     };
 
-    let cfg =
-        bpq_config(nodecall, "BPQNOD", &[(packetd_call, bpq_sends_to)], bpq_udp, telnet, false);
+    let cfg = bpq_config(
+        nodecall,
+        "BPQNOD",
+        &[(packetd_call, bpq_sends_to)],
+        bpq_udp,
+        telnet,
+        false,
+        &[],
+    );
     write_file(&dir, "bpq32.cfg", &cfg);
     let at = dir.to_str().unwrap();
     children.push(spawn(
@@ -795,8 +802,15 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
     let [bpq_udp, telnet, a_udp, a_modem, b_udp, b_modem] = free_ports::<6>();
     let mut children = Vec::new();
 
-    let cfg =
-        bpq_config(digi, "BPQNOD", &[("N7LEM", a_udp), ("VK2DOT", b_udp)], bpq_udp, telnet, true);
+    let cfg = bpq_config(
+        digi,
+        "BPQNOD",
+        &[("N7LEM", a_udp), ("VK2DOT", b_udp)],
+        bpq_udp,
+        telnet,
+        true,
+        &[],
+    );
     write_file(&dir, "bpq32.cfg", &cfg);
     let at = dir.to_str().unwrap();
     children.push(spawn(

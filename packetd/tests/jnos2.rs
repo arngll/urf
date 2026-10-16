@@ -17,7 +17,6 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use protocol::ax25::{CommandResponse, Frame};
@@ -29,21 +28,7 @@ use support::{
     Address, Packetd, SerialLine, Station, bins, free_ports, listening, log_dir, netrom_listen,
     parsed, spawn, station, tail, until, until_async, wait_for_port, watch, write_file,
 };
-
-/// JNOS2's callsign, and so its NET/ROM node's.
-const JNOS2: &str = "VE4JN";
-
-/// Where a built JNOS2 is.  Unset or wrong is a failure, not a reason
-/// to pass quietly: these tests are `#[ignore]`d, so reaching here
-/// means somebody asked for them (usrv-861).
-fn jnos2_bin() -> PathBuf {
-    let bin = PathBuf::from(
-        std::env::var_os("JNOS2_BIN")
-            .unwrap_or_else(|| panic!("JNOS2_BIN is not set; run these through tools/interop.sh")),
-    );
-    assert!(bin.is_file(), "JNOS2_BIN={} is no built jnos; run tools/interop.sh", bin.display());
-    bin
-}
+use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner, mailbox_prompt};
 
 /// JNOS2 and packetd stations, each on a KISS link of its own to one of
 /// JNOS2's serial ports, `kiss0` on.
@@ -77,42 +62,6 @@ impl Net {
         format!("jnos logs:\n{jnos}\n{ours}")
     }
 }
-
-/// JNOS2's `autoexec.nos` for a TNC at each of `devices`, with its
-/// NET/ROM node up when `netrom` says.
-///
-/// A link is v2.0's as JNOS2 runs one, 256 octets and seven frames
-/// out.  Its `ax25 window` is what it receives before RNR, and the
-/// default of 2048 is what its XID would send as PI 6.
-fn autoexec(devices: &[String], netrom: bool) -> String {
-    let ports: String = devices
-        .iter()
-        .enumerate()
-        .map(|(n, device)| {
-            format!(
-                "attach asy {device} - ax25 kiss{n} 4096 1024 9600\nifconfig kiss{n} ax25 paclen 256\nifconfig kiss{n} ax25 maxframe 7\n"
-            )
-        })
-        .collect();
-    let netrom = if netrom {
-        let interfaces: String =
-            (0..devices.len()).map(|n| format!("netrom interface kiss{n} 192\n")).collect();
-        format!(
-            "attach netrom\nnetrom alias JNODE\n{interfaces}netrom nodetimer 5\nnetrom minquality 10\nstart netrom\n"
-        )
-    } else {
-        String::new()
-    };
-    format!(
-        "hostname jnos2.test\nip address 44.128.0.1\nax25 mycall {JNOS2}\n{ports}{netrom}log on\nstart ax25\n"
-    )
-}
-
-/// Who may do what at JNOS2's mailbox: anyone may use its gateway.
-/// An AX.25 caller's rights are read from `varaperm` rather than
-/// `ax25perm`, since its mailbox falls from the AX.25 case into the
-/// VARA one (mailbox.c), so both say the same.
-const FTPUSERS: &str = "ax25perm * / 0x3f\nvaraperm * / 0x3f\nnrperm * / 0x3f\n";
 
 /// JNOS2 and one packetd, N7LEM.
 fn pair(netrom: bool) -> Net {
@@ -336,22 +285,6 @@ fn greeting() -> String {
 /// and a third of 89.
 fn long_line() -> String {
     (0..20).map(|n| format!("{n:02}{}", "-".repeat(28))).collect()
-}
-
-/// What JNOS2's mailbox says to a caller it has not met, down to its
-/// prompt.
-fn mailbox_banner(area: &str) -> String {
-    format!(
-        "[JNOS-2.0q.1-B1FHIM$]\r\rYou have 0 messages.\r\r\u{7}Please type 'REGISTER' at the > prompt.\r{}",
-        mailbox_prompt(area)
-    )
-}
-
-/// JNOS2's mailbox prompt, which an empty line draws again.
-fn mailbox_prompt(area: &str) -> String {
-    format!(
-        "Area: {area} Current msg# 0.\r?,A,B,C,CONV,D,E,F,H,I,IH,IP,J,K,L,M,N,NR,O,P,PI,R,S,T,U,V,W,X,Z >\r"
-    )
 }
 
 /// A call from packetd to JNOS2's mailbox.
