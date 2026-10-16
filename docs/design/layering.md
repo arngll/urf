@@ -1,6 +1,6 @@
 # Crate layering
 
-## Problem
+## Problem (2026-10-06)
 
 `sessiond` is meant to be the session daemon, a program.  It is also
 the library that `ubbnode` (noded) and `ttylinkd` link: noded uses
@@ -33,12 +33,13 @@ From the bottom:
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Received` | `sessiond::protocol::transport` |
    | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, `Connector` | `sessiond::core::transport` |
    | `urf::session`, `urf::sessions` | Routing a circuit to a session, and the table of live sessions | `sessiond::core::{session, sessions}` |
-   | `urf::engine` | The gRPC attachment to a packet engine | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32) |
-   | `urf::terminal` | The client of stationd's terminal interface ([terminal-interface](../stationd/design/terminal-interface.md)): the telnet and SSH listeners the services ask for, and the handle that offers their sessions to a router | `urf::engine`'s terminal listeners (urf-e5u.21) |
+   | `urf::packet` | The gRPC attachment to packetd: listeners, circuits, calls, the monitor, and the identity and routes stationd configures | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32); `urf::engine` renamed |
+   | `urf::station` | The client of the station socket a program stationd spawns inherits on descriptor 3 ([session-manager](../stationd/design/session-manager.md) 4.4): `Tty`, `Bus`, `Call`, `Forward` and `Sessions` | urf-5l8.3 |
+   | `urf::mail`, `urf::chat`, `urf::convers`, `urf::aprs` | Mail routing, filters, delivery, forwarding and the BBS, with the FBB, B1/B2, ABTP and DIDADIT protocols; the chat and CONVERS wire formats; the APRS client | ubbnode (urf-5l8.2, urf-5l8.9) |
    | `urf::monitor` | Decoding and keeping monitored frames | `sessiond::core::monitor`, less the MHEARD updater |
    | `urf::tty` | The terminal line discipline | `sessiond::apps::tty` |
    | `urf::identity`, `urf::auth` | Who a caller is, and logging them in | `sessiond::identity`, `sessiond::apps::auth` |
-   | `urf::store` | The SQLite actor that every store runs on | `sessiond::store::{actor, error, schema}`, `db_path` |
+   | `urf::store` | The SQLite actor that every store runs on, safe across processes, and the message, profile, WP, HADR and MHEARD stores | `sessiond::store::{actor, error, schema}`, `db_path`; the stores from ubbnode (urf-5l8.1, urf-5l8.2) |
    | `urf::serve`, `urf::tls` | The TCP accept loop and TLS for every server | `sessiond::apps::{serve, tls}` |
    | `urf::telemetry`, `urf::shutdown` | Tracing/OTLP setup and signal handling | `sessiond::{telemetry, shutdown}` |
    | `urf::test_util` | Fixtures for tests in any crate (feature `test-util`) | `sessiond::test_util` |
@@ -55,19 +56,20 @@ From the bottom:
 
 2. **Programs**, each depending on `urf` and `urf-protocol` and never
    on another program:
-   - **`stationd`** — the station daemon, a binary: it terminates
-     telnet and SSH and offers their sessions on the terminal
-     interface, `proto/terminal` (`terminals`, `telnet`).
-   - **`ubbnode`** — the node, BBS, mail and chat application and
-     every server in front of its stores.  A library for its
-     integration tests, and the binary.  Its
-     modules are siblings, with no `apps/` umbrella: `session` (the
-     session modes), `router`, `command`, `node`, `bbs`, `mail`,
-     `chat`, `convers`, `forward`, `store`, `http`, the protocol
-     servers, and `services`.
-   - **`ttylinkd`**, **`aprsd`**, **`kissemud`** — unchanged in
-     shape; `ttylinkd` and `aprsd` take what they shared with
-     stationd from `urf`.
+   - **`stationd`** — the station daemon and session manager
+     ([session-manager](../stationd/design/session-manager.md)): it
+     listens on packetd and on TCP, routes each caller by destination,
+     and spawns one process per session; it hosts the bus and the chat
+     and CONVERS components, forwarding and the station's other
+     services, every Internet server, and the ttylink operator port.
+   - **`ubbnode`** — the per-session program: the node, BBS, chat,
+     CONVERS, ABTP and gateway modes, each run for one session on
+     standard input and output, with the station socket on descriptor
+     3.  Its modules are siblings: `session` (the session modes),
+     `command`, `commands`, `definitions`, `node`, `bbs` and
+     `wiring`.
+   - **`aprsd`**, **`kissemud`** — unchanged in shape; `aprsd` takes
+     what it shared with stationd from `urf`.
 
 Within `urf` and within each program, a module depends only on
 modules at or below its own level.  No module imports a program.
@@ -87,8 +89,10 @@ modules in this order):
 5. `circuit`, `transport`, `events`, `session`, `sessions`,
    `monitor`, `tty` — circuits and the session interface's terms,
    routing a circuit to a session, monitored frames and the terminal.
-6. `engine`, `terminal` — the attachments to a packet engine and to
-   stationd's terminals.
+6. `chat`, `convers`, `aprs`, `mail`, `packet`, `station` — the
+   chat and CONVERS wire formats, the APRS client, mail, and the
+   attachments to packetd and to the station socket.  `packet`,
+   `station` and `mail` form a cycle (urf-5l8.17).
 
 `test_util` is above them all, for tests.
 
@@ -384,6 +388,17 @@ and the steps above left pieces behind.  Each is a step here:
     (urf-knn.52, Dan, 2026-10-15).
 
 Steps 10 to 34 are done (2026-10-14).
+
+## The per-session design (urf-5l8, 2026-10-16)
+
+stationd became the session manager and ubbnode the program it spawns
+for each session, as [session-manager](../stationd/design/session-manager.md)
+says.  `proto/terminal`, `urf::terminal` and ttylinkd were deleted;
+the stores, mail, forwarding's drivers, the chat and CONVERS wire
+formats and the APRS client moved from ubbnode to `urf`; the servers,
+forwarding's schedule and the station's services moved from ubbnode
+to stationd.  The table below is the layout of 2026-10-06; its
+`ubbnode::` rows name where those modules were before this.
 
 ## Where things went
 

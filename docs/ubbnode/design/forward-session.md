@@ -2,30 +2,34 @@
 
 ## Overview
 
-The forward session is ubbnode's outbound message forwarding system. It
-exchanges FBB-format messages with remote BBS stations on a configurable
-schedule. The architecture separates concerns into four layers:
+The forward session is the station's outbound message forwarding
+system. It exchanges FBB-format messages with remote BBS stations on a
+configurable schedule. The forwarding schedule runs in stationd
+([session-manager.md](../../stationd/design/session-manager.md) 4.3,
+urf-5l8.8); a BBS session in a spawned ubbnode that receives
+forwarding reaches it through station.v1 `Forward`. The architecture
+separates concerns into four layers:
 
-1. **ForwardEngine** (`mail::engine`) — timer scheduling, partner
-   configuration, TX queue building
-2. **Forward task** (`apps::forward::task`) — long-lived service
-   spawning individual sessions
-3. **State machine** (`mail::session`) — pure protocol logic, no I/O
-4. **Session runner** (`apps::forward::session`) — async I/O wrapper
-   driving the state machine
+1. **ForwardEngine** (`stationd/src/mail/engine.rs`) — timer
+   scheduling, partner configuration, TX queue building
+2. **Forward task** (`stationd/src/forward/task.rs`) — long-lived
+   service spawning individual sessions
+3. **State machine** (`urf::mail::session`) — pure protocol logic, no
+   I/O
+4. **Session runner** (`urf::mail::forward::session`) — async I/O
+   wrapper driving the state machine
 
 ## File Locations
 
 | Component        | Path                                      |
 |------------------|-------------------------------------------|
-| Task             | `src/apps/forward/task.rs`                |
-| Session runner   | `src/apps/forward/session.rs`             |
-| Module exports   | `src/apps/forward/mod.rs`                 |
-| Command types    | `src/core/services/forward.rs`            |
-| Engine           | `src/mail/engine.rs`                      |
-| State machine    | `src/mail/session.rs`                     |
-| Receive over a session | `src/apps/session/mode/fbb_relay.rs` |
-| Receive over TCP | `src/apps/relay.rs`                       |
+| Task             | `stationd/src/forward/task.rs`            |
+| Session runner   | `urf/src/mail/forward/session.rs`         |
+| Command types and handle | `urf/src/mail/forward.rs`         |
+| Engine           | `stationd/src/mail/engine.rs`             |
+| State machine    | `urf/src/mail/session.rs`                 |
+| Receive over a session | `ubbnode/src/session/mode/fbb_relay.rs`, through `urf::station::forward` |
+| Receive over TCP | `stationd/src/relay.rs`                   |
 
 ## Triggering Mechanism
 

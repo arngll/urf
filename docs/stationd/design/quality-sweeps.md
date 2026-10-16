@@ -7,6 +7,8 @@ bead of the sweep; each bead lands as one commit.
 
 ## Partitions
 
+As the tree was for `usrv-6so` (2026-09); the paths are that tree's.
+
 1. Application core: `src/apps/session/`, `node/`, `bbs/`, the TTY,
    commands and formatting, auth, terminals, the session router.
 2. Application protocols: HTTP, webmail, webconfig, mail admin, SMTP,

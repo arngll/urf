@@ -20,9 +20,8 @@ which transport they sit on.  The links and circuits themselves,
 their windows, timers and digipeating, live in the protocol engine
 (packetd) behind `packet.v1`
 ([packet-api.md](../../packetd/design/packet-api.md)); telnet and SSH
-live in stationd behind `terminal.v1`
-([terminal-interface.md](terminal-interface.md)).  Nothing here sees
-a frame.
+live in stationd ([session-manager.md](session-manager.md)).  Nothing
+here sees a frame.
 
 ### transport::Circuit
 
@@ -63,33 +62,36 @@ a conversation ended from the other side is `Received::Closed`'s
 
 ### Where circuits come from
 
-- **The engine.**  `urf::engine` takes each circuit from
+- **packetd.**  `urf::packet::Protocol` takes each circuit from
   `urf::packet`: `connect` for a call the station places, a
-  listener's `accept` for one it answers.  `engine::circuit::adapt`
-  makes it a `transport::Circuit`: a task writes what the `Sender`
-  sends to the circuit's `Writer`, and ends with `Disconnect` once
-  the token is cancelled or the sender dropped, after what was sent
-  before; another reads the circuit's events into `Received`
-  (`engine::circuit::Stream`).  The circuit's attachment window is
-  the only queue: a `Sender` holds at most `circuit::QUEUE` chunks
-  ahead of it, so backpressure is the engine's RNR or choke, not a
-  buffer of ours.
-- **The terminals.**  stationd serves telnet and SSH on
-  `terminal.v1` ([terminal-interface.md](terminal-interface.md)),
-  and ubbnode takes each session through `urf::terminal::Handle` as
-  any other circuit.
+  listener's `accept` for one it answers.  `adapt`
+  (`urf/src/packet/protocol/circuit.rs`) makes it a
+  `transport::Circuit`: a task writes what the `Sender` sends to the
+  circuit's `Writer`, and ends with `Disconnect` once the token is
+  cancelled or the sender dropped, after what was sent before;
+  another reads the circuit's events into `Received` (`Stream`).  The
+  circuit's attachment window is the only queue: a `Sender` holds at
+  most `circuit::QUEUE` chunks ahead of it, so backpressure is
+  packetd's RNR or choke, not a buffer of ours.
+- **The terminals.**  stationd serves telnet, SSH and the web
+  terminal itself, and offers each logged-in caller to its router as
+  a circuit.
 - **Tests** use `transport::pair` directly, or a `Reader` that
   scripts what a session hears.
 
 ### Arrival
 
-`Connector::listen(router)` hands each accepted circuit to the
-`Router` (`apps::session_router::ServiceRouter`) with its `Info`:
-who called, what they called, over which protocol and port.  The
-router resolves the called address against the station's
-`Destinations`, records the session, and spawns the session in the
-service's initial mode over the circuit; a caller it cannot name or
-will not serve is disconnected with a line saying why.
+`Protocol::listen(router)` hands each accepted circuit to stationd's
+`Router` (`stationd/src/router.rs`) with its `Info`: who called, what
+they called, over which protocol and port.  The router resolves the
+called address against the station's `Destinations`, refuses a barred
+caller, and has the session manager spawn the service's program over
+the circuit, with the attachment and environment
+[session-manager.md](session-manager.md) 4.1.1 and 4.6 give; a caller
+it cannot name or will not serve is disconnected with a line saying
+why.  A program stationd spawns places its calls through station.v1
+`Call` (session-manager.md 4.5), and stationd places them on its own
+attachment.
 
 ### CTEXT
 

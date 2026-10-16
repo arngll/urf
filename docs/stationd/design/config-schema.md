@@ -286,7 +286,8 @@ The audit and the types a schema is written in moved from
 `urf::config::schema`, which only the `full` build has, to
 `urf::kdl::schema` in the `kdl` feature, which the four daemons build
 with; `urf::config::schema` keeps the station's and ttylinkd's sections
-and the misplaced-key check.  Two additions came with the move:
+and the misplaced-key check.  urf-5l8.12 deleted ttylinkd; its talk is
+the station configuration's `ttylink` block.  Two additions came with the move:
 
 * `Type::Table` is a block of keys the operator names, each held to
   the values it takes: packetd's `peers { "NJ7P" "v22" }`.

@@ -3313,7 +3313,7 @@ configured without a router or ROSE is refused `Unimplemented`, since
 nothing above the link layer could be in service on that station ID
 and the client should hear so at once rather than wait for calls that
 cannot come; a client registering several listeners keeps the rest,
-which is what ubbnode does.  A listen that is taken is offered the links
+which is what stationd does.  A listen that is taken is offered the links
 already up with nobody serving them.  stationd's interop tests run packetd
 the same way.  A third, `axinetd`, is a modem whose radio is the
 Internet: each channel is one UDP peer, and a frame goes to it as
@@ -4136,8 +4136,9 @@ busy.
 
 ### Session Boundary
 
-Sessions live in another process: ubbnode, with its node shell, BBS
-and services.  The engine serves `packet.v1`, which
+Sessions live in another process: stationd, which runs a ubbnode for
+each session with its node shell and BBS, and hosts the station's
+services.  The engine serves `packet.v1`, which
 [packet-api.md](packet-api.md) specifies, over gRPC (`v1`, tonic, on
 the process runtime).  A client registers, and everything it makes
 is an object of the server's, named by a descriptor
@@ -4281,7 +4282,7 @@ publish through `subscribers`, without waiting, and describe a frame
 only when someone is watching.
 
 ```
-packetd ←gRPC (packet.v1)→ ubbnode (node shell, BBS, services)
+packetd ←gRPC (packet.v1)→ stationd (sessions, services; a ubbnode per session)
         ←gRPC (packet.v1)→ call (an operator dialling by hand)
 ```
 

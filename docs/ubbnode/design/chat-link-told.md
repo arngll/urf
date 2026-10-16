@@ -246,9 +246,11 @@ matters.
 
 ## Local users
 
-Chat is part of ubbnode. Users connected to the local node do not go
-through the link protocol: each topic is a publish-subscribe channel
-in the node, a local user subscribes to the topics it is in, and what
+Chat is stationd's chat component, and each local user is a `ubbnode
+chat` process on the station bus
+([session-manager.md](../../stationd/design/session-manager.md) 4.4.1).
+Users connected to the local node do not go through the link protocol:
+each topic is a publish-subscribe channel in the node, a local user subscribes to the topics it is in, and what
 a local user says is published to its topic once. The links subscribe
 too, one subscriber per linked node, and send on what the told sets
 and split horizon allow.

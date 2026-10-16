@@ -62,12 +62,11 @@ role, and the only one so far.  A callsign is granted it by a row,
 
 Argon2id is slow on purpose, and how slow is its work factor: the
 memory it fills, the passes it makes over it, and the lanes it splits
-it into.  ubbnode hashes a new password — the BBS's `PASSWORD`, the mail
-admin's user form, `--add-sysop` — at the factor `station.password_hash`
-names, or Argon2's own default (19456 KiB, 2 passes, 1 lane) when it
+it into.  A new password — the BBS's `PASSWORD` and `ubbnode
+--add-sysop` in ubbnode, the mail admin's user form in stationd — is
+hashed at the factor `station.password_hash` names, or Argon2's own default (19456 KiB, 2 passes, 1 lane) when it
 names none.  The factor is written into the hash, so checking a
-password costs what hashing it did, in whichever program checks it;
-stationd and ttylinkd only check, and name no factor.  Tests hash at the
+password costs what hashing it did, in whichever program checks it.  Tests hash at the
 least factor Argon2 allows (8 KiB, 1 pass, 1 lane), so a test waits on
 the event it names and not on seconds of hashing that a loaded machine
 stretches past its deadline (usrv-6so.189.23).
@@ -119,14 +118,14 @@ One answer: `is_sysop(call)` is whether the callsign holds the
 - **Telnet and SSH, in stationd:** a telnet caller gives a callsign, and
   a callsign that is sysop or has credentials must give a password
   or an SRP-6a proof; an SSH caller authenticates by password or a
-  registered public key.  The logged-in callsign reaches ubbnode as a
-  circuit's user, and whether it was checked reaches it as the
-  circuit's `authenticated` (see
-  [terminal-interface.md](terminal-interface.md)); ubbnode makes the
+  registered public key.  stationd spawns ubbnode for the session
+  with the logged-in callsign as `URF_REMOTE_USER` and whether it was
+  checked as `URF_AUTHENTICATED`
+  ([session-manager.md](session-manager.md) 4.6); ubbnode makes the
   session sysop when the caller proved the callsign and it holds the
   role.  A callsign the identity database does not know is admitted
   under the name it typed and proved nothing, so it gets nothing.
-- **Webmail and mail protocols, in ubbnode:** `verify` says
+- **Webmail and mail protocols, in stationd:** `verify` says
   `Authenticated { sysop }`.
 - **HTTP Basic (webconfig, editor, terminal, mail admin):** the user
   name is the callsign (empty means the station's); the name and

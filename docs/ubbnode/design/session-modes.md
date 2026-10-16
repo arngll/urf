@@ -545,3 +545,21 @@ router maps each configured service to the `Next` a session starts in
 (`apps::session_router`).  It is deleted.  `Next::FbbRelay` holds the
 partner's SID flags, parsed from the line that brought the BBS there,
 so the receive loop agrees on how bodies are compressed (usrv-eb0).
+
+## Update: one session per process (2026-10-16)
+
+ubbnode is the program stationd spawns for each session
+([session-manager.md](../../stationd/design/session-manager.md),
+urf-5l8.10).  A process runs one `Session`, over its standard input
+and output, for the caller the `URF_` environment names; there is no
+listener, router or `ModeMaker` shared between sessions.  The initial
+mode is the program's argument, `ubbnode node|bbs|chat|convers|abtp|gateway
+NAME` (`ubbnode/src/program.rs`), which stationd's router chooses
+from the service the caller reached.  The session's `Tty` is
+`urf::tty::remote`'s, so cooked and raw, and echo, go to stationd's
+discipline through station.v1 `Tty`.  `Next::Call` places its call
+through station.v1 `Call`; the Chat and CONVERS modes are clients of
+the station bus; the spawn mode and `Next::Spawn` are deleted, since
+stationd spawns.  `Next` is `Node`, `Bbs`, `Chat`, `Convers`,
+`ConversAddress`, `Call`, `FbbRelay`, `Abtp` and `Didadit`; the
+External and TTYLink rows of the table above were never built.

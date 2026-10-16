@@ -5,9 +5,17 @@ of the same day (section 6).  Governs the restoration of the
 per-session design: stationd spawns a program for each session, and
 ubbnode is that program.  Supersedes the parts of
 [session-daemon.md](../../stationd/design/session-daemon.md) and
-[terminal-interface.md](../../stationd/design/terminal-interface.md)
-that make ubbnode a long-running daemon.  Paths below are as the tree
-is today: `stationd/` is the crate renamed from `sessiond`.
+terminal-interface.md, now deleted, that made ubbnode a long-running
+daemon.  Paths below are as the tree was when it was written:
+`stationd/` is the crate renamed from `sessiond`.
+
+**Status (2026-10-16).**  The plan in section 5 has landed, one bead
+each under urf-5l8: the stores across processes (urf-5l8.1), shared
+code in `urf` (.2), `proto/station` (.3), the session manager (.4),
+packetd's configuration (.5), `Call` (.6), the bus and the chat and
+CONVERS components (.7), the station's services (.8), the Internet
+servers (.9), ubbnode as a per-session program (.10), the live tests
+(.11), the ttylink operator port (.12) and these documents (.13).
 
 ## 1. Problem
 

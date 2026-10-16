@@ -1,5 +1,14 @@
 # Keyboard to keyboard
 
+**Status (2026-10-16).**  ttylink is stationd's operator port,
+[session-manager.md](session-manager.md) 4.8 (urf-5l8.12): the
+operator logs in to stationd over SSH, each SSH channel is a slot,
+and stationd relays a call to a free slot itself.  ttylinkd, the
+client of the session interface this document planned, is deleted,
+and the configuration is 4.8's `ttylink` block in the station
+configuration.  The rulings of 2026-09-19 below stand; where this
+document says the client or its own file, 4.8 governs.
+
 ## Problem
 
 The oldest use of AX.25 is two operators typing at each other.  The
@@ -174,9 +183,10 @@ So talk is not a mode inside ubbnode.  It is a client of the session
 interface in its own right, the way ubbnode is: it registers a
 listener for the talk address, and `Accept` gives it a stream in
 each direction — what arrived from the network comes to it, what it
-sends goes to the far end.  That is the shape of our own
-`ttylinkd`, and it puts the operator's terminal in the daemon rather
-than in the node, which is where NOS has always had it.
+sends goes to the far end.  That was the shape of `ttylinkd` until
+urf-5l8.12; stationd's operator port keeps what it was for, the
+operator's terminal in the daemon rather than in the node, which is
+where NOS has always had it.
 
 This keeps the node out of it.  ubbnode does not gain a `Service`
 variant, a `Next` variant, or a mode; a station that wants talk runs
@@ -273,9 +283,9 @@ SSID 4 is the ttylink SSID by convention: a station that answers
 keyboard-to-keyboard answers there, and an operator calling one
 knows to try it without being told.
 
-The reference configuration already reserves it.
-`docs/stationd/stations/kz2x/ubbnode.kdl` spawns `ttylinkd` at `KZ2X-4` and
-says why in a comment: the BSD ntalk chat request, one conversation
+The reference configuration already reserved it on 2026-09-19:
+`docs/stationd/stations/kz2x/ubbnode.kdl` spawned `ttylinkd` at `KZ2X-4` and
+said why in a comment: the BSD ntalk chat request, one conversation
 per call, "not the node's chat, which is a room several callers
 share".  That station runs no `services.chat` at all, and the
 example in [config](../config.md) puts chat on `-2`.  So the address
@@ -291,34 +301,29 @@ surface, and the reference already does.
 
 ## Configuration
 
-Its own file, as stationd and ubbnode have their own, naming the session
-interface it is a client of and the addresses it answers at:
+In the station configuration, as [session-manager.md](session-manager.md)
+4.8 gives it:
 
 ```kdl
-daemon {
-    address unix "/run/packetd/sessions.sock"
-}
-
-talk {
+ttylink {
     address ax25 "KZ2X-4"
     address netrom "KZTALK" quality=200
-    at_once 2
+    address tcp "*" 87
     operator {
-        address tcp "127.0.0.1" 9030
+        address tcp "*" 9030
         callsign "KZ2X"
-        identity "/var/lib/ubbnode/identity.db"
+        slots 2
+        busy "The operator is busy.  Leave mail for KZ2X at KZ2X."
+        away "The operator is away.  Leave mail for KZ2X at KZ2X."
     }
 }
 ```
 
 The addresses are the same kinds every listener takes, which is what
 makes talk reachable over AX.25 and NET/ROM alike — `ax25 ttycall`
-and the NET/ROM listener, in one list.  `at_once` is how many
+and the NET/ROM listener, in one list.  `slots` is how many
 conversations it will hold; past that a caller is refused rather
-than queued.  The operators who may answer, the texts a caller sees
-while a call is offered and when it is refused, and how long it is
-offered before it is refused belong here too: `busy` and `away` are
-`SysopBusy` split in two.
+than queued.  `busy` and `away` are `SysopBusy` split in two.
 
 ## The conference next door
 

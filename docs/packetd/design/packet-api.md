@@ -64,6 +64,8 @@ The owner's other decisions on the first draft are in 12.1.
 
 ## 2. Today's API and its clients
 
+As they were on 2026-10-13, before v1; a record.
+
 ### 2.1 The service
 
 `service Packet` (`proto/packet/proto/packet.proto:13-54`) has these
@@ -2646,7 +2648,7 @@ impl Bind {
 - **packetd restarts.**  On `STALE_INSTANCE` the task registers anew.
   Each `Circuit` ends as `Closed::Restarted`.  Each `Listener` and
   `Bind` re-creates its object with the same request and keeps the
-  same handle, so ttylinkd, aprsd and kissemud see a log line and
+  same handle, so stationd, aprsd and kissemud see a log line and
   nothing else.  This fixes urf-e5u.1, .3 and .4 structurally.
 - **Cancellation.**  `connect` returns a `Circuit` in `CONNECTING`,
   and dropping it abandons the call (L4).  RHP can open calls
@@ -2663,12 +2665,13 @@ impl Bind {
 
 ## 10. Worked examples
 
-### 10.1 ubbnode: node CONNECT over AX.25, with digipeaters
+### 10.1 stationd: a node CONNECT over AX.25, with digipeaters
 
-The operator types `C 2 W1AW VIA K1ABC`.
+The operator types `C 2 W1AW VIA K1ABC` at the node prompt.
 
-1. The node resolves port 2 to `port::Name("vhf")`.
-2. It calls `packet.connect(connect::Request::Ax25 { destination:
+1. The node resolves port 2 to `port::Name("vhf")` and asks
+   stationd for the call through station.v1 `Call`.
+2. stationd calls `packet.connect(connect::Request::Ax25 { destination:
    w1aw, source: user.flipped(), via: vec![k1abc], port: Some(vhf),
    .. })`.
 3. Wire:
@@ -2689,39 +2692,40 @@ The operator types `C 2 W1AW VIA K1ABC`.
    call, `connect` fails `ALREADY_EXISTS` (`IN_USE`), and the node
    prints "in use".
 
-### 10.2 ubbnode: answering NET/ROM, and a restart
+### 10.2 stationd: answering NET/ROM, and a restart
 
-At start, the station's `packetctl apply` sends `Configure` with its
-NET/ROM node (callsign and alias), its ROSE node and its digipeat
-addresses, and adds its static routes (6.14).  packetd begins
+At start, stationd sends `Configure` with its NET/ROM node (callsign
+and alias), its ROSE node and its digipeat addresses, and adds its
+static routes, from the station configuration (6.14).  packetd begins
 NODES broadcasts.  Then, for the node service (`address { netrom "LEMHUB"
-quality=200 }`), ubbnode calls `packet.listen(Netrom { address:
+quality=200 }`), stationd calls `packet.listen(Netrom { address:
 node_call, advertise: [LEMHUB/200] })`.  packetd holds the
 callsign, advertises LEMHUB and returns `ListenReply{hold 30 s}`.
 
 1. GB7XYZ sends a CONNECT REQUEST for user G4ABC.  packetd holds
    it and sends `Held{circuit, caller{netrom{remote{node GB7XYZ,
    user G4ABC}}}}` on `Calls`.
-2. The router resolves the service and calls `held.accept(..)`.
-   packetd sends CONNECT ACK, and the circuit is `ESTABLISHED`.
+2. stationd's router resolves the service and calls `held.accept(..)`.
+   packetd sends CONNECT ACK, and the circuit is `ESTABLISHED`;
+   stationd spawns `ubbnode node` for the session.
 3. If the router cannot serve G4ABC, it calls `held.refuse(..)`, and
-   GB7XYZ gets CONNECT ACK with choke.  If ubbnode is too slow, the
+   GB7XYZ gets CONNECT ACK with choke.  If stationd is too slow, the
    hold expires after 30 s with the same answer.
-4. **Connection loss**, with a grace period (5.3).  If ubbnode's
+4. **Connection loss**, with a grace period (5.3).  If stationd's
    connection to packetd drops for 5 s, the circuit stays
    `ESTABLISHED`, and G4ABC is held choked.  The `Handle` task
    reconnects and resumes the client, and the circuit re-attaches.  If 300 bytes were in flight and lost,
    `Loss{DETACHED, 300}` arrives, and the session tells G4ABC.
-5. **Process restart.**  If ubbnode itself restarts, the old client
+5. **Process restart.**  If stationd itself restarts, the old client
    is reaped after the grace period.  Its circuits get an orderly
    disconnect as `OWNER_GONE`, and the new process listens again.
 6. **packetd restart.**  If packetd restarts, the `Handle` task gets
    `STALE_INSTANCE`.  Every session reads `Closed::Restarted`, and
    the `Listener` handle listens again.
 
-### 10.3 ubbnode: BBS forwarding over a typed failure
+### 10.3 stationd: BBS forwarding over a typed failure
 
-The forward task connects to GB7ABC over NET/ROM.
+stationd's forward task connects to GB7ABC over NET/ROM.
 
 - If the far node answers CONNECT ACK with choke, `established()`
   returns `ConnectFailed::Netrom(Refused)`, and the forward log says
@@ -2729,7 +2733,7 @@ The forward task connects to GB7ABC over NET/ROM.
 - If no route is known, it is `ConnectFailed::Local(NoRoute)`, and
   the task waits for a routes change rather than its next timer.
 
-### 10.4 ttylinkd
+### 10.4 The ttylink operator port
 
 ```rust
 let mut talk = packet.listen(listen::Request::Ax25 { address: Some(talk_call), ports: vec![], .. }).await?;
@@ -2740,8 +2744,11 @@ loop {
 }
 ```
 
-ttylinkd keeps one `Listener` for its life.  A packetd restart is a
-log line.
+stationd answers at the ttylink address and relays each call to a
+free slot of the operator port
+([session-manager.md](../../stationd/design/session-manager.md) 4.8).
+It keeps one `Listener` for its life.  A packetd restart is a log
+line.
 
 ### 10.5 aprsd
 
@@ -2805,25 +2812,14 @@ given in hex.
 
 ### 10.9 Terminals
 
-Telnet and SSH leave the published API (owner, 2026-10-13).  They
-get a gRPC interface of their own between urf's programs, outside
-the published packet API.  It is a crate `proto/terminal`, beside
-`proto/modem`, `proto/weather` and `proto/aprs`, and like them it
-holds the generated code alone (layering.md, step 11).
-
-- stationd serves it.
-- ubbnode consumes it, as would any other program that answers
-  terminal sessions.
-- It is not part of the `urf` library, which serves nothing.  The
-  client code that ubbnode shares with other programs may live in
-  `urf`, as the packet client's does, and presents a terminal
-  session to ubbnode's router through the same session-facing type
-  as a radio circuit.
-
-This narrows the 2026-09-17 ruling that the interface has two
-servers: there are now two interfaces, each with one server.
-
-The interface is [terminal-interface.md](../../stationd/design/terminal-interface.md).
+Telnet and SSH leave the published API (owner, 2026-10-13).
+stationd terminates them, logs the caller in, and routes the session
+as it routes a circuit from packetd, spawning the service's program
+([session-manager.md](../../stationd/design/session-manager.md)); no
+interface between programs carries them.  From urf-e5u.21 until
+urf-5l8.4 (both 2026-10-16) they had one, `proto/terminal`
+(`terminal.v1`), which stationd served and ubbnode consumed through
+`urf::terminal`; both are deleted.
 
 ## 11. Migration
 
@@ -2915,13 +2911,13 @@ each to be closed later:
     `Option<Handle>` in place of `Connector`.
 15. **The terminal interface.**  stationd's telnet and SSH move
     from the packet API to `proto/terminal` (10.9), with its own
-    design note,
-    [terminal-interface.md](../../stationd/design/terminal-interface.md).  The urf handle offers its sessions to ubbnode's
-    router as in 10.9.
+    design note, terminal-interface.md.  The urf handle offers its
+    sessions to ubbnode's router.  Done (urf-e5u.21), and undone the
+    same day by urf-5l8.4, which deleted the interface and its note.
 16. **Clients move to the handle, one bead each:**
     - aprsd;
     - kissemud;
-    - ttylinkd;
+    - ttylinkd (deleted since, urf-5l8.12);
     - ubbnode's sessions and router;
     - ubbnode's RHP;
     - `call`.
@@ -2944,7 +2940,7 @@ each to be closed later:
 | Socket model | Server-side objects named by opaque descriptors; live until disconnected or reaped (5.1). |
 | Reconnect | Descriptors survive for a grace period, configurable and 30 s by default; loss in the gap is reported exactly, with no replay (5.3). |
 | Package naming | Per-protocol packages: `packet.v1.ax25.Address`. |
-| Telnet and SSH | Leave the published API for `proto/terminal`, an interface between our programs that stationd serves (10.9). |
+| Telnet and SSH | Leave the published API for `proto/terminal`, an interface between our programs that stationd serves (10.9).  Since urf-5l8.4 stationd answers them itself, and `proto/terminal` is deleted. |
 | INP3 | A NET/ROM routing method; one NET/ROM listener per callsign (8.2). |
 | AX.25 socket types | STREAM and SEQPACKET both in v1. |
 | Screening | Always on; held until accepted or refused (6.7). |

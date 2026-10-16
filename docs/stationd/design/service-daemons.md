@@ -6,6 +6,15 @@ Ruled by the owner on 2026-09-22, deciding the questions
 APRS and the TNC emulator leave usrv for daemons of their own, and
 the MQTT monitoring bridge leaves usrv for ukza.
 
+**Status (2026-10-16).**  The table below is the ruling of
+2026-09-22.  Since urf-5l8 ([session-manager.md](session-manager.md)),
+usrv is `stationd` and holds the sessions and terminals, the HTTP and
+mail servers and the station's long-running services; noded is
+`ubbnode`, the program stationd spawns for each session; ttylinkd is
+deleted, and an operator's terminal is stationd's ttylink operator
+port.  ukza is `packetd`, uaprsd is `aprsd` and utncemud is
+`kissemud`, which are as ruled here.
+
 ## The shape
 
 One binary per kind of service on the ports:

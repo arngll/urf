@@ -5,8 +5,8 @@ Bead `usrv-6so.189.1` makes the measurements behind `usrv-6so.158`,
 
 ## Code metrics
 
-`tools/metrics.sh` copies the Rust sources under `src`, `noded` and
-`ttylinkd` into a temporary tree and runs `rust-stats-generator analyze
+`tools/metrics.sh` copies the Rust sources of the workspace's member
+crates, or of the crates `-p` names, into a temporary tree and runs `rust-stats-generator analyze
 --skip-tests --format json` once over that tree. One analysis includes
 clones between crates. Build output directories are excluded. Measurements
 come from the installed stock analyzer, with its `--skip-tests` behavior.
@@ -172,11 +172,12 @@ blocking sections.
 
 ## Mail simulation
 
-`ubbnode/src/sim_tests.rs` is a deterministic simulation of two
+`stationd/src/sim_tests.rs` is a deterministic simulation of two
 stations, N7LEM and NJ7P, forwarding mail to each other
-(usrv-6so.189.13).  Each is ubbnode as `main.rs` wires it: in-memory
-stores, its forward task, and the router, BBS and ABTP modes that answer
-the other's calls.  Between them, in place of the engine, is a
+(usrv-6so.189.13; moved from ubbnode by urf-5l8.8).  Each is stationd's
+forwarding as `main.rs` wires it: in-memory stores, its forward task,
+and the answering side's FBB and ABTP protocols
+(`urf::mail::forward`) that answer the other's calls, in one process.  Between them, in place of the engine, is a
 connector whose circuits pass each piece sent through a faulty link.
 Everything runs on one current-thread tokio runtime with its clock
 paused, so time is virtual and a run's order is the scheduler's alone;
@@ -186,8 +187,8 @@ the seed: what each station posts and when (one to four personal
 messages of up to 3,000 bytes in the first twenty minutes), whether a
 call is answered, and what becomes of each piece.  The seed also picks
 the protocol both stations forward by: FBB with LZHUF bodies (B0), B1,
-B2, or ABTP.  DIDADIT is not among them: a ubbnode BBS never offers it,
-so two ubbnode stations never use it.  The ABTP caller's ephemeral and
+B2, or ABTP.  DIDADIT is not among them: our BBS never offers it, so
+two of our stations never use it.  The ABTP caller's ephemeral and
 the answering station's challenge are drawn from generators seeded from
 the run, the forward task's and the identity store's, so a handshake's
 bytes are the same each time too.
@@ -212,7 +213,7 @@ seed a multiple of 50 runs twice and must trace the same way.  A
 violation panics with `seed N: why`.  The ordinary test runs seeds 1 to
 4, one of each protocol; the ignored `seeds` test runs `SIM_SEEDS`
 from `SIM_FIRST`, and `tools/sim.sh` runs it beside packetd's.  It
-builds ubbnode's optimized, with debug assertions and overflow checks,
+builds stationd's optimized, with debug assertions and overflow checks,
 because the ABTP handshake's arithmetic is slow unoptimized, and with
 `--cfg tokio_unstable`, under which the simulation also seeds the
 runtime's own random choices (which `select!` branch it polls first).

@@ -1,12 +1,14 @@
 # The Session Daemon
 
-> **Status (2026-10):** the split this document planned is done, and
-> the crate layout it describes is superseded by
-> [the crate layering](../../design/layering.md): the session daemon
-> is `stationd`, a program with no library; what noded ran is the
-> `ubbnode` crate; and what both share, the TTY included, is in
-> `urf`.  The table there maps this document's paths to where the
-> code now is.
+> **Status (2026-10-16):** a record.  The design that governs is
+> [session-manager.md](session-manager.md) (urf-5l8): the session
+> daemon is `stationd`, which spawns a program for each session, and
+> ubbnode is that program, as the definitions below say usrv and
+> noded were meant to be.  What phases 2, 4 and 5 built instead, a
+> long-running noded that held the stores and the listeners and took
+> its sessions from ukza and from usrv, is gone: stationd listens on
+> packetd and on TCP and hosts the stores' long-running users itself.
+> The crate layout is [the crate layering](../../design/layering.md)'s.
 
 DRAFT for owner review.  Design for usrv-h6i, governed by
 [scope.md](scope.md).  Names the owner-decision points inline;
@@ -269,12 +271,13 @@ Every phase lands gate-green with the station fully functional.
      a supervised child of usrv, a per-session `noded`, and a local
      session-creation interface of the daemon's own.  A local program
      that wants a session is a session-interface client like noded.
-   * Since urf-e5u.21 (2026-10-16) the terminal protocols have an
-     interface of their own, [terminal-interface.md](terminal-interface.md),
-     in place of the session interface: `TelnetListen` and
-     `SshListen` are `terminal.v1` requests, and the circuits are
-     `terminal.v1` sessions that `urf::terminal::Handle` hands to
-     noded's router.
+   * From urf-e5u.21 (2026-10-16) the terminal protocols had an
+     interface of their own, `terminal.v1`, in place of the session
+     interface: `TelnetListen` and `SshListen` were its requests, and
+     its sessions went to noded's router through
+     `urf::terminal::Handle`.  urf-5l8.4 deleted it the same day:
+     stationd routes telnet and SSH callers itself and spawns a
+     program per session ([session-manager.md](session-manager.md)).
 5. **ukza attaches.**  The daemon's `Connector` becomes the gRPC
    client (gated on ukza-7fy); radio sessions flow through the
    session router (`core::session::Router`) — destination routing

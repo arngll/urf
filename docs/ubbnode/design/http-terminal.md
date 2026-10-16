@@ -1,5 +1,21 @@
 # HTTP Terminal: WebSocket Session Architecture
 
+**Status (2026-10-16).**  The WebSocket terminal is stationd's, as
+[session-manager.md](../../stationd/design/session-manager.md) 4.7
+says (urf-5l8.9, urf-5l8.10).  stationd's HTTP server serves
+`/terminal/` and `/terminal/ws` with the sysop authentication below.
+Each WebSocket is a session: `ws_bridge` (`stationd/src/http/ws_io.rs`)
+carries it over a circuit to stationd's session manager, which runs
+`urf::tty` on it with the web terminal's initial terminal (4.1.1:
+`Character` erase, `Lf` line ending) and spawns `ubbnode node` with the
+sysop's callsign as `URF_REMOTE_USER` and `http` as `URF_PROTOCOL`.
+ubbnode's session reads the terminal on its standard input, as it
+does for any other caller; there is no `WsIo` and no `session::Io`
+for the WebSocket.  A text message is a line: the bridge turns `\n`
+into `\r` and ends the line with `\r`; a binary message is sent as
+it is.  The sections below are the design of the in-process terminal
+this replaced, kept as a record.
+
 ## Problem
 
 `apps/src/http/terminal.rs` (1247 lines) completely bypasses the

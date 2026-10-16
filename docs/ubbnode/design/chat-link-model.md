@@ -6,8 +6,9 @@ coming up and going down, users joining and leaving and changing
 topic, the gossip of user, topic and node presence between nodes, and
 the relay of what users say with duplicate suppression. It is written
 from LinBPQ's chat server, which `services.chat` interoperates with,
-not from `chat::Engine`, so the code can be checked against it. ubbnode's
-behavior appears only as seeded variants. The specification and its
+not from `chat::Engine`, so the code can be checked against it. The
+code is stationd's chat component (`stationd/src/chat/`, urf-5l8.7),
+which was ubbnode's; its behavior appears only as seeded variants. The specification and its
 configurations have an SPDX line only; this document is their prose.
 
 ## Sources
@@ -116,7 +117,7 @@ expiries, dials, and user moves (joins, leaves and topic changes).
   state, which follows the `OK` on the circuit, a frame at a time with
   `ReadFrame`.
 - `ReadFrame(n, c)`: the gossip rules above, and with `BreakLoops`,
-  ubbnode's loop rules (see Breaking loops, below): a node link for a
+  stationd's loop rules (see Breaking loops, below): a node link for a
   node already known on another circuit closes, in the same step,
   whichever of those circuits is the later link in callsign order,
   and one for the reader itself closes the circuit it came on. With
@@ -195,7 +196,7 @@ PresenceAgreesWhenQuiet (with `ToldIsHeard`) and ReachesItsTopic in one
 run. The speaker's line goes to both its links, so the node across the
 cycle can hear it twice, and only the duplicate list keeps it from
 being shown twice (`dup_expires`). Presence and delivery hold with
-ubbnode's loop breaking and told sets, and without them they do not (see
+stationd's loop breaking and told sets, and without them they do not (see
 LinBPQ's limitations and Breaking loops, below).
 `chat_links_liveness.cfg` is the same cycle with no moves and three
 dials, and holds EventuallyQuiet, the one property it checks.
@@ -264,11 +265,11 @@ the window before either end hears of the other's node, and then:
 
 Neither shows a message twice or keeps a frame circulating.
 `cycle_no_break` and `cycle_reach_no_break` show this with
-`BreakLoops` off; ubbnode breaks the cycle instead (below).
+`BreakLoops` off; stationd breaks the cycle instead (below).
 
 ## Breaking loops
 
-ubbnode finds a cycle of links and breaks it (usrv-6so.189.52), as its
+stationd finds a cycle of links and breaks it (usrv-6so.189.52), as its
 CONVERS does ([convers](/docs/ubbnode/design/convers.md)) and as JNOS2 does
 (`convers.c` 2920-2941), rather than keep LinBPQ's window.
 `BreakLoops` is that behavior. The configurations that show one of
@@ -331,7 +332,7 @@ now forget. Three repair rules (keeping a user whose node was known
 on another circuit, answering a leave, answering an unlink) each fixed
 one case of that, and each patch moved the failure in `cycle` rather
 than removing it ([chat-link-told](/docs/ubbnode/design/chat-link-told.md)).
-With `BreakLoops`, ubbnode records it instead.
+With `BreakLoops`, stationd records it instead.
 
 - Each end of a link holds `told[n][c]`: the nodes it sent a node
   link for, and the users it sent a join for, each with the topic it
@@ -417,25 +418,25 @@ same frames applied in the same order with nothing between them, their
 relays sent in the same order. A violation found with it is one the
 finer reading has too.
 
-## Where ubbnode does not follow LinBPQ
+## Where stationd does not follow LinBPQ
 
 When both ends of a link call each other at once, each hears the
 other's `*RTL` while its own call waits for `OK`. LinBPQ's newer-wins
 (`rtloginl`, 2616-2640) has each close its own call and answer the
 other's, so both circuits die; its two-minute `makelinks` delay and
 the time its connect scripts take make that rare, and there is no
-tie-break. ubbnode redials in seconds, so two ubbnode nodes that started
-together called each other in step for good. ubbnode breaks the tie by
+tie-break. Ours redials in seconds, so two of our nodes that started
+together called each other in step for good. stationd breaks the tie by
 chat callsign: of two ends that are both calling, the one whose
 callsign orders first keeps its call and declines the other's, and the
 other yields (`Decline`, and `Replace` from calling only for the end
 that orders after). A linked end still yields to a newer call, as
 LinBPQ does, since its circuit may be dead at the far end.
 
-Against LinBPQ the tie-break does not help: LinBPQ yields to ubbnode's
-call while ubbnode, if it orders first, declines LinBPQ's, and the link
-comes up; but if ubbnode orders after, both yield and both circuits die.
-So ubbnode also spreads its redials: the delay grows from 5 seconds up to
+Against LinBPQ the tie-break does not help: LinBPQ yields to stationd's
+call while stationd, if it orders first, declines LinBPQ's, and the link
+comes up; but if stationd orders after, both yield and both circuits die.
+So stationd also spreads its redials: the delay grows from 5 seconds up to
 5 minutes until a link comes up, reset only by a link that is linked,
 not by a circuit that connects and dies before `OK`, and each delay is
 drawn from a range, so two ends that failed together do not call
@@ -455,10 +456,10 @@ corrupt-frame check; CONVERS.
 
 ## The code
 
-| Model | ubbnode |
+| Model | stationd |
 |---|---|
 | `Dial` | `LinkTask::dial` asks `Engine::may_dial` (`Command::MayDial`), which refuses while the link's node is known, then `connect_link`, and `Engine::link_connected` sends `*RTL` |
-| `Answer`, `Replace`, `Decline` | `ServiceRouter::answer_chat_link` and `Handle::answer` hand a circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Engine::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Engine::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
+| `Answer`, `Replace`, `Decline` | stationd's `Router` and the chat `Handle::answer` hand a circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Engine::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Engine::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
 | `ReadOk` | `handle_ok`: `hang_up` if the node became known, else `linked`, which clears the link's `told` (`Link::told`, a `Told` of nodes and `Joined` users) and calls `tell_links` |
 | `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame` (with `heard_again`, which picks the later link by `edge`, `break_loop` for a node heard of on a second link, and, when the later link is not the one the node link came on, `forget` of that link and `hear` of the node on the one it came on), `handle_node_unlink_frame`, then `tell_links` after every frame, which compares, for every linked link, `due` with the link's `told` and sends the `difference` (`node_link_frame`, `join_frames`, topics, leaves, unlinks); `cn` is `Node::refs`, a user's circuit is `User::via`, and `told[n][c]` is `Link::told` |
 | `UserJoin`, `UserLeave` | `user_login`, `user_logout`, each `show` and `tell_links` |

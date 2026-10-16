@@ -73,7 +73,7 @@ which holds six characters.
 
 ## The SMTP server
 
-ubbnode's SMTP server reads a `RCPT TO` address as LinBPQ's does
+stationd's SMTP server reads a `RCPT TO` address as LinBPQ's does
 (`MailTCP.c` 1983-1996, 2036-2047), not as its bead
 (usrv-6so.187.125) first put it, which had every address outside this
 BBS's domain be an email destination.  `smtp/user@domain`, the form an

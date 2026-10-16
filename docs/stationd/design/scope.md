@@ -2,6 +2,10 @@
 
 DRAFT for owner review, 2026-09-02.  Records the owner's scope and
 architecture rulings from the beads × salvage-audit direction review.
+The programs have since been renamed: usrv is `stationd`, ukza is
+`packetd` and noded is `ubbnode`.  The session and application rows
+below are as [session-manager.md](session-manager.md) built them
+(urf-5l8, 2026-10-16).
 This document is the measure for roadmap decisions; when a feature is
 weighed, the question is "does the Linux AX.25 stack and its daemon
 suite do this," not "does LinBPQ do this."
@@ -18,8 +22,8 @@ explicitly not a goal.
 | Device | timberwolf | Softmodem; gRPC frame source/sink.  The device model — no legacy hardware TNCs. |
 | Device | AXUDP daemon (possible) | Same shape as timberwolf: a gRPC frame source/sink tunneling AX.25 over UDP.  ukza attaches to any frame transport, RF and IP alike. |
 | Protocol | ukza | Solely the protocols: AX.25, NET/ROM, ROSE, ARNGLL, INP3.  State restricted to the protocol state machines. |
-| Session | usrv (the session daemon) | Keeps the name and the repository.  Handles logical sessions for both RF and Internet protocols: implements telnet and SSH, handles incoming RF sessions from ukza; owns the session and its semantics — endpoints, registry, auth; spawns programs for incoming sessions and accepts local session-creation connections. |
-| Application | noded | The node/BBS/mail program, split out of today's usrv; spawned by the daemon like any other program.  Serves the station's HTTP/HTTPS (web app + terminal), creating sessions via the daemon's local interface. |
+| Session | stationd (the station daemon) | Handles logical sessions for both RF and Internet protocols: implements telnet and SSH, takes incoming RF sessions from packetd; owns the session and its semantics — endpoints, registry, auth; routes each caller by destination and spawns a program for the session.  Hosts what is long-running: the bus and the chat and CONVERS links, forwarding, beacons, and the station's HTTP/HTTPS (web app + terminal) and other Internet servers. |
+| Application | ubbnode | The node/BBS program, spawned by stationd for each session like any other program.  It holds the session on standard input and output and reaches the station's services through the station socket. |
 
 ## The session interface
 

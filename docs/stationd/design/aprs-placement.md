@@ -3,6 +3,12 @@
 usrv-6so.102, asked by the owner on 2026-09-21.  This is an analysis
 of the trade-offs, not a decision; the owner decides.
 
+**Status (2026-10-16).**  A record: the owner decided on 2026-09-22
+([service-daemons](service-daemons.md)), and APRS is aprsd's.  The
+programs it names have changed since: usrv is stationd, noded is
+ubbnode, spawned by stationd for each session
+([session-manager.md](session-manager.md)), and ttylinkd is deleted.
+
 ## What APRS is today
 
 The APRS implementation is three layers:

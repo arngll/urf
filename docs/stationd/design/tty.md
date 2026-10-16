@@ -1,5 +1,14 @@
 # TTY — Transport-Agnostic Line Discipline
 
+**Where it runs (2026-10-16).**  `urf::tty` runs in stationd, one per
+`tty` session, and the program stationd spawns controls it through
+station.v1 `Tty` on descriptor 3
+([session-manager.md](session-manager.md) 4.1.1, urf-5l8.4).  In the
+child, `urf::tty::remote::spawn` gives the session the same `Tty`, a
+`TtyReader` and `TtyWriter` over its standard input and output, and
+sends each mode or echo change to stationd through a `Control` with
+the offset of the output written before it.
+
 ## Problem
 
 Every transport (SSH, telnet, radio, WebSocket) independently
@@ -122,12 +131,10 @@ which kind of read — the TTY decides.
 When the session switches mode, the TTY also notifies the
 `NetworkHandle` via `set_mode`.  This allows transports to
 adjust their behavior (e.g., telnet option renegotiation, SSH
-handler-side echo suppression).  Telnet and SSH end in the session
-daemon and the TTY runs in the node, so the radio handle, which
-writes to the node's circuit, says the change on the circuit
-(`Terminal::Binary`) in order with the data around it; the
-[terminal interface](terminal-interface.md#sessions) carries it to the
-transport.
+handler-side echo suppression).  The TTY runs in stationd on the
+session's circuit, so its handle says the change on the circuit
+(`Terminal::Binary`) in order with the data around it, and the telnet
+or SSH end of the circuit carries it to the transport.
 
 ### Mode transitions
 

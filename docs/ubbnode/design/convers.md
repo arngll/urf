@@ -108,24 +108,27 @@ reachable from every station but the one hosting it is not reachable.
 
 | Piece | Where |
 | --- | --- |
-| The conference: who is on which channel, here and elsewhere | `src/convers/engine.rs`, `types.rs` — sans-IO |
-| The wire | `src/convers/protocol.rs` — sans-IO |
-| The task that owns the conference, and one task per link | `src/core/services/convers.rs` |
-| The relay between a caller's TTY and the task | `src/apps/session/mode/convers.rs` |
-| `CONVERS` at the node prompt | `src/apps/node/definitions/convers.kdl`, `ConversCommands` |
-| A caller from the air | `Service::Convers` in the destinations table |
+| The conference: who is on which channel, here and elsewhere | `stationd/src/convers/conference.rs` — sans-IO |
+| The wire | `urf/src/convers/protocol.rs` — sans-IO |
+| The component that owns the conference, and one task per link | `stationd/src/convers/task.rs`, a client of the station bus |
+| A caller's mode, a client of the bus over the station socket | `ubbnode/src/session/mode/convers.rs` (`ubbnode convers`) |
+| `CONVERS` at the node prompt | `ubbnode/src/node/definitions/convers.kdl`, `ConversCommands` |
+| A caller from the air | `Service::Convers` in stationd's destinations table |
 | What it is told | `services.convers` |
 
-The task owns the conference and every caller and link it can reach,
-so nothing is shared and there are no locks: a caller's mode and a
-link's task send it commands and it answers them.  `Conference`
-returns what it wants said and the task says it, which is what keeps
-the conference itself free of IO.
+The component in stationd owns the conference and every link, so
+nothing is shared and there are no locks.  A caller is a `ubbnode
+convers` process of their own, which joins `convers/<channel>` on
+the bus ([session-manager.md](../../stationd/design/session-manager.md)
+4.4.1) and formats what it hears; the component hears everything said
+on the bus and relays it on its links, and publishes what the links
+say.  `Conference` returns what it wants said and the component says
+it, which is what keeps the conference itself free of IO.
 
-A caller is closed by dropping them: `Say::Close` removes their
-sender, the mode's channel ends, and the mode returns the caller to
-the node prompt.  That is how `/bye` leaves without the conference
-knowing anything about sessions.
+A caller leaves with `/bye`: the mode leaves the bus topic and
+returns the caller to the node prompt, and the bus tells the others
+`Departed`.  A caller whose queue stays at its limit is disconnected
+by the bus and told so.
 
 A link is told apart from a caller by the mark on the lines it sends,
 which is the only way in for either: a circuit is a person until it
