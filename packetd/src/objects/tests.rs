@@ -131,17 +131,27 @@ fn a_connection_that_registers_anew_leaves_its_old_client_to_its_grace() {
 }
 
 #[test]
-fn closing_names_what_it_found() {
+fn an_object_is_named_by_its_owner_alone() {
     let mut table = table();
     let client = registered(&mut table, on(1));
     let mut other = Table::new(Instance([8; 16]), Key([1; 64]));
-    let theirs = other.issue_forgotten(Number(1), Kind::Listener);
-    let forgotten = table.issue_forgotten(Number(1), Kind::Listener);
-    assert_eq!(table.close(on(2), Kind::Listener, &forgotten), Err(Refused::NotRegistered));
-    assert_eq!(table.close(on(1), Kind::Listener, &forgotten), Ok(Found::Forgotten));
-    assert_eq!(table.close(on(1), Kind::Bind, &forgotten), Err(Refused::UnknownDescriptor));
-    assert_eq!(table.close(on(1), Kind::Listener, &client), Err(Refused::UnknownDescriptor));
-    assert_eq!(table.close(on(1), Kind::Listener, &theirs), Ok(Found::StaleInstance));
-    let someone_elses = table.issue_forgotten(Number(5), Kind::Listener);
-    assert_eq!(table.close(on(1), Kind::Listener, &someone_elses), Err(Refused::UnknownDescriptor));
+    let (_, theirs) = other.issue_for(Number(1), Kind::Listener);
+    let (number, ours) = table.issue_for(table.client_of(on(1)).unwrap(), Kind::Listener);
+    assert_eq!(table.named(on(2), Kind::Listener, &ours), Err(Refused::NotRegistered));
+    assert_eq!(table.named(on(1), Kind::Listener, &ours), Ok(Named::Ours(number)));
+    assert_eq!(table.named(on(1), Kind::Bind, &ours), Err(Refused::UnknownDescriptor));
+    assert_eq!(table.named(on(1), Kind::Listener, &client), Err(Refused::UnknownDescriptor));
+    assert_eq!(table.named(on(1), Kind::Listener, &theirs), Ok(Named::Stale));
+    let (_, someone_elses) = table.issue_for(Number(5), Kind::Listener);
+    assert_eq!(table.named(on(1), Kind::Listener, &someone_elses), Err(Refused::UnknownDescriptor));
+}
+
+#[test]
+fn a_reaped_client_is_reported_once() {
+    let mut table = table();
+    let client = registered(&mut table, on(1));
+    table.unregister(&client).unwrap();
+    table.unregister(&client).unwrap();
+    assert_eq!(table.take_reaped(), vec![Number(1)]);
+    assert_eq!(table.take_reaped(), Vec::<Number>::new());
 }

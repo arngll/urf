@@ -107,11 +107,6 @@ impl Mac {
         self.dama_slave = true;
         self
     }
-
-    /// The same Mac, secured as `security` says (for tests).
-    pub(crate) fn with_security(self, security: crate::security::Port) -> Self {
-        Self { security: Some(security), ..self }
-    }
 }
 
 impl Id {

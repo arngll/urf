@@ -182,8 +182,8 @@ fn a_listener_that_names_the_port_is_offered_the_call_before_one_on_every_port()
 fn no_ports_named_is_every_port() {
     assert_eq!(Ports::named([]), Ports::Every);
     assert_eq!(
-        Ports::named([port::Id::num(2), port::Id::num(1)]).iter().collect::<Vec<_>>(),
-        vec![port::Id::num(1), port::Id::num(2)]
+        Ports::named([port::Id::num(2), port::Id::num(1)]),
+        Ports::Only([port::Id::num(1), port::Id::num(2)].into_iter().collect())
     );
 }
 

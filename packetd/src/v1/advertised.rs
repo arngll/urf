@@ -8,9 +8,9 @@ use crate::listener;
 use crate::router;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Advertisement {
-    pub(super) station: station::Id,
-    pub(super) aliases: Vec<(Alias, Quality)>,
+pub(crate) struct Advertisement {
+    pub(crate) station: station::Id,
+    pub(crate) aliases: Vec<(Alias, Quality)>,
 }
 
 impl Advertisement {
@@ -20,13 +20,13 @@ impl Advertisement {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Change {
+pub(crate) enum Change {
     Advertise(station::Id, Alias, Quality),
     Withdraw(station::Id),
 }
 
 impl Change {
-    pub(super) fn tell(self, router: &router::Handle) {
+    pub(crate) fn tell(self, router: &router::Handle) {
         match self {
             Self::Advertise(station, alias, quality) => router.advertise(station, alias, quality),
             Self::Withdraw(station) => router.withdraw(station),
@@ -35,12 +35,12 @@ impl Change {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Advertised {
+pub(crate) struct Advertised {
     held: Vec<(listener::Id, Advertisement)>,
 }
 
 impl Advertised {
-    pub(super) fn hold(
+    pub(crate) fn hold(
         &mut self,
         listener: listener::Id,
         advertisement: Advertisement,
@@ -50,7 +50,7 @@ impl Advertised {
         changes
     }
 
-    pub(super) fn release(&mut self, listener: listener::Id) -> Vec<Change> {
+    pub(crate) fn release(&mut self, listener: listener::Id) -> Vec<Change> {
         let Some(at) = self.held.iter().position(|(held, _)| *held == listener) else {
             return Vec::new();
         };

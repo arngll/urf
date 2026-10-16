@@ -627,9 +627,5 @@
   "urf/src/types/station.rs::Id": {
     "round_trip": "urf types::station::tests::proptests::id_parse_display_roundtrip",
     "never_panics": "urf types::station::tests::proptests::any_text_is_a_station_or_is_refused"
-  },
-  "urf/src/types/station/wire.rs::Id": {
-    "round_trip": "urf types::station::callsign_tests::properties::a_station_crosses_to_the_old_interface_and_comes_back",
-    "never_panics": "urf types::station::callsign_tests::properties::any_old_interface_station_is_an_id_or_is_refused"
   }
 }

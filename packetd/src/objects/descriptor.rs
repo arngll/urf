@@ -31,6 +31,7 @@ impl Key {
 #[repr(u8)]
 pub(crate) enum Kind {
     Client = 1,
+    Circuit = 2,
     Listener = 3,
     Bind = 4,
 }

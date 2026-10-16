@@ -270,16 +270,6 @@ impl Ports {
             Self::Only(set) => set.contains(&port),
         }
     }
-
-    /// The ports named, in order; none for `Every`.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = port::Id> + '_ {
-        match self {
-            Self::Every => None,
-            Self::Only(set) => Some(set.iter().copied()),
-        }
-        .into_iter()
-        .flatten()
-    }
 }
 
 /// What a listener answers, and where its calls queue up.
@@ -287,21 +277,8 @@ struct Registered {
     kind: Kind,
     address: Address,
     ports: Ports,
-    /// How many calls may wait.  Bounded: a backlog that grew without
-    /// limit would accept callers the far end will never serve, and
-    /// they would sit connected to nobody.
-    backlog: NonZeroUsize,
     /// Calls waiting to be taken.
     waiting: async_channel::Sender<Incoming>,
-}
-
-/// A listener as `Status` reports it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Description {
-    pub(crate) kind: Kind,
-    pub(crate) address: Address,
-    pub(crate) ports: Ports,
-    pub(crate) backlog: NonZeroUsize,
 }
 
 /// Every listener the session daemon has registered.
@@ -332,23 +309,8 @@ impl Listeners {
         let id = Id(self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let (waiting, calls) = async_channel::bounded(backlog.get());
         let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.insert(id, Registered { kind, address, ports, backlog, waiting });
+        table.insert(id, Registered { kind, address, ports, waiting });
         (id, Calls(calls))
-    }
-
-    pub(crate) fn issued(&self, id: Id) -> bool {
-        id.0 < self.next.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// What a listener answers, for `Status`; `None` once it is gone.
-    pub(crate) fn describe(&self, id: Id) -> Option<Description> {
-        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.get(&id).map(|l| Description {
-            kind: l.kind,
-            address: l.address,
-            ports: l.ports.clone(),
-            backlog: l.backlog,
-        })
     }
 
     /// Drop a listener.  Calls already taken are unaffected; calls

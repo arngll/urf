@@ -10,7 +10,7 @@ clap.workspace = true
 anyhow = "1"
 kdl = "6"
 nix = { version = "0.31", features = ["fs", "term"] }
-urf-protocol = { workspace = true, features = ["packet-api"] }
+urf-protocol = { workspace = true }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }

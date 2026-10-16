@@ -653,7 +653,3 @@ mod tests {
 #[cfg(test)]
 mod callsign_tests;
 
-#[cfg(feature = "packet-api")]
-mod wire;
-#[cfg(feature = "packet-api")]
-pub use wire::WireError;

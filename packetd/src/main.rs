@@ -41,7 +41,6 @@ mod router;
 mod security;
 mod served;
 mod session;
-mod sessions;
 #[cfg(test)]
 mod sim_tests;
 mod subscribers;
@@ -109,7 +108,7 @@ fn watch_modems(
                 health.set_service_status("", status).await;
                 health
                     .set_service_status(
-                        <packet_api::packet_server::PacketServer<sessions::Service> as tonic::server::NamedService>::NAME,
+                        packet_api::v1::packet_server::SERVICE_NAME,
                         status,
                     )
                     .await;
@@ -205,7 +204,7 @@ fn main() -> anyhow::Result<()> {
     // daemon that is already waiting can register its listeners before
     // the first frame arrives.
     let (health, health_service) = tonic_health::server::health_reporter();
-    let sessions_at = sessions::serve(
+    let sessions_at = v1::serve(
         runtime.handle(),
         &config.sessions,
         switch.clone(),

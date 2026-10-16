@@ -158,23 +158,6 @@ mod properties {
         fn any_text_parses_or_is_refused(text in ".{0,12}") {
             let _ = Callsign::try_from(text.as_str());
         }
-
-        #[cfg(feature = "packet-api")]
-        #[test]
-        fn a_station_crosses_to_the_old_interface_and_comes_back(callsign in "[A-Z0-9]{1,6}", ssid in 0u32..16) {
-            let wire = packet_api::Station { callsign, ssid };
-            let id = Id::try_from(&wire).unwrap();
-            prop_assert_eq!(packet_api::Station::from(id), wire);
-        }
-
-        #[cfg(feature = "packet-api")]
-        #[test]
-        fn any_old_interface_station_is_an_id_or_is_refused(callsign in any::<String>(), ssid in any::<u32>()) {
-            let wire = packet_api::Station { callsign, ssid };
-            if let Ok(id) = Id::try_from(&wire) {
-                prop_assert_eq!(Id::try_from(&packet_api::Station::from(id)), Ok(id));
-            }
-        }
     }
 }
 

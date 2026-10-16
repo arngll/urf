@@ -25,9 +25,9 @@ pub(crate) enum Refused {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Found {
-    Forgotten,
-    StaleInstance,
+pub(crate) enum Named {
+    Ours(Number),
+    Stale,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +52,7 @@ pub(crate) struct Table {
     next: u64,
     clients: BTreeMap<Number, Client>,
     acting: BTreeMap<Connection, Number>,
+    reaped: Vec<Number>,
 }
 
 impl Table {
@@ -61,10 +62,11 @@ impl Table {
             next: 1,
             clients: BTreeMap::new(),
             acting: BTreeMap::new(),
+            reaped: Vec::new(),
         }
     }
 
-    fn issue(&mut self) -> Number {
+    fn next_number(&mut self) -> Number {
         let number = Number(self.next);
         self.next += 1;
         number
@@ -85,7 +87,7 @@ impl Table {
     }
 
     fn new_client(&mut self) -> Number {
-        let client = self.issue();
+        let client = self.next_number();
         self.clients.insert(client, Client { acting: None, epoch: 0 });
         client
     }
@@ -136,8 +138,19 @@ impl Table {
     }
 
     fn reap(&mut self, client: Number) {
-        self.clients.remove(&client);
+        if self.clients.remove(&client).is_some() {
+            self.reaped.push(client);
+        }
         self.acting.retain(|_, acting| *acting != client);
+    }
+
+    pub(crate) fn take_reaped(&mut self) -> Vec<Number> {
+        std::mem::take(&mut self.reaped)
+    }
+
+    pub(crate) fn issue_for(&mut self, owner: Number, kind: Kind) -> (Number, Vec<u8>) {
+        let number = self.next_number();
+        (number, self.minter.mint(kind, number, owner))
     }
 
     pub(crate) fn unregister(&mut self, descriptor: &[u8]) -> Result<(), Refused> {
@@ -155,25 +168,19 @@ impl Table {
         self.acting.get(&on).copied().ok_or(Refused::NotRegistered)
     }
 
-    pub(crate) fn close(
+    pub(crate) fn named(
         &self,
         on: Connection,
         kind: Kind,
         descriptor: &[u8],
-    ) -> Result<Found, Refused> {
+    ) -> Result<Named, Refused> {
         let client = self.client_of(on)?;
         match self.minter.read(kind, descriptor) {
-            Err(Refused::StaleInstance) => Ok(Found::StaleInstance),
+            Err(Refused::StaleInstance) => Ok(Named::Stale),
             Err(refused) => Err(refused),
             Ok(read) if read.owner != client => Err(Refused::UnknownDescriptor),
-            Ok(_) => Ok(Found::Forgotten),
+            Ok(read) => Ok(Named::Ours(read.number)),
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn issue_forgotten(&mut self, owner: Number, kind: Kind) -> Vec<u8> {
-        let number = self.issue();
-        self.minter.mint(kind, number, owner)
     }
 }
 
@@ -182,7 +189,9 @@ type Reply<T> = oneshot::Sender<Result<T, Refused>>;
 enum Command {
     Register { on: Connection, resume: Option<Vec<u8>>, reply: Reply<Registered> },
     Unregister { client: Vec<u8>, reply: Reply<()> },
-    Close { on: Connection, kind: Kind, descriptor: Vec<u8>, reply: Reply<Found> },
+    Named { on: Connection, kind: Kind, descriptor: Vec<u8>, reply: Reply<Named> },
+    IssueFor { owner: Number, kind: Kind, reply: Reply<(Number, Vec<u8>)> },
+    ClientOf { on: Connection, reply: Reply<Number> },
     ConnectionLost(Connection),
     Lapsed(Lapse),
 }
@@ -199,12 +208,18 @@ pub(crate) fn start(
     key: Key,
     grace: Duration,
     timer: Arc<dyn Timer>,
-) -> Handle {
+) -> (Handle, mpsc::UnboundedReceiver<Number>) {
     let (commands, mailbox) = mpsc::unbounded_channel();
-    let owner =
-        Owner { table: Table::new(instance, key), commands: commands.downgrade(), grace, timer };
+    let (reaped, reaping) = mpsc::unbounded_channel();
+    let owner = Owner {
+        table: Table::new(instance, key),
+        commands: commands.downgrade(),
+        grace,
+        timer,
+        reaped,
+    };
     tokio::spawn(owner.run(mailbox));
-    Handle { commands, instance, grace }
+    (Handle { commands, instance, grace }, reaping)
 }
 
 struct Owner {
@@ -212,12 +227,16 @@ struct Owner {
     commands: mpsc::WeakUnboundedSender<Command>,
     grace: Duration,
     timer: Arc<dyn Timer>,
+    reaped: mpsc::UnboundedSender<Number>,
 }
 
 impl Owner {
     async fn run(mut self, mut mailbox: mpsc::UnboundedReceiver<Command>) {
         while let Some(command) = mailbox.recv().await {
             self.obey(command);
+            for client in self.table.take_reaped() {
+                let _ = self.reaped.send(client);
+            }
         }
     }
 
@@ -234,8 +253,14 @@ impl Owner {
             Command::Unregister { client, reply } => {
                 let _ = reply.send(self.table.unregister(&client));
             }
-            Command::Close { on, kind, descriptor, reply } => {
-                let _ = reply.send(self.table.close(on, kind, &descriptor));
+            Command::Named { on, kind, descriptor, reply } => {
+                let _ = reply.send(self.table.named(on, kind, &descriptor));
+            }
+            Command::IssueFor { owner, kind, reply } => {
+                let _ = reply.send(Ok(self.table.issue_for(owner, kind)));
+            }
+            Command::ClientOf { on, reply } => {
+                let _ = reply.send(self.table.client_of(on));
             }
             Command::ConnectionLost(on) => {
                 let lapse = self.table.connection_lost(on);
@@ -286,13 +311,25 @@ impl Handle {
         self.ask(|reply| Command::Unregister { client, reply }).await
     }
 
-    pub(crate) async fn close(
+    pub(crate) async fn named(
         &self,
         on: Connection,
         kind: Kind,
         descriptor: Vec<u8>,
-    ) -> Result<Found, Refused> {
-        self.ask(|reply| Command::Close { on, kind, descriptor, reply }).await
+    ) -> Result<Named, Refused> {
+        self.ask(|reply| Command::Named { on, kind, descriptor, reply }).await
+    }
+
+    pub(crate) async fn issue_for(
+        &self,
+        owner: Number,
+        kind: Kind,
+    ) -> Result<(Number, Vec<u8>), Refused> {
+        self.ask(|reply| Command::IssueFor { owner, kind, reply }).await
+    }
+
+    pub(crate) async fn client_of(&self, on: Connection) -> Result<Number, Refused> {
+        self.ask(|reply| Command::ClientOf { on, reply }).await
     }
 
     pub(crate) fn connection_lost(&self, on: Connection) {
