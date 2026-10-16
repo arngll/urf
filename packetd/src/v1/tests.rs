@@ -1397,7 +1397,10 @@ async fn a_live_circuit_takes_a_new_paclen() {
     let mut client = registered(&engine.address).await;
     let (circuit, up, _events) = accepted_circuit(&engine, &mut client).await;
     let paclen = |n: u32| v1::Options {
-        protocol: Some(v1::options::Protocol::Ax25(v1::ax25::Options { paclen: Some(n), ..Default::default() })),
+        protocol: Some(v1::options::Protocol::Ax25(v1::ax25::Options {
+            paclen: Some(n),
+            ..Default::default()
+        })),
     };
     let effective = client
         .packet

@@ -360,6 +360,9 @@ fn up(message: v1::AttachUp) -> Option<circuit::Up> {
         v1::attach_up::Message::Data(data) => Some(circuit::Up::Data(Bytes::from(data))),
         v1::attach_up::Message::Disconnect(_) => Some(circuit::Up::Disconnect),
         v1::attach_up::Message::Abort(_) => Some(circuit::Up::Abort),
+        v1::attach_up::Message::Options(v1::Options {
+            protocol: Some(v1::options::Protocol::Ax25(ax25)),
+        }) => wire::paclen(Some(&ax25)).ok().map(circuit::Up::Paclen),
         v1::attach_up::Message::Attach(_) | v1::attach_up::Message::Options(_) => None,
     }
 }
@@ -459,9 +462,30 @@ impl Packet for Service {
 
     async fn set_options(
         &self,
-        _: Request<v1::SetOptionsRequest>,
+        request: Request<v1::SetOptionsRequest>,
     ) -> Result<Response<v1::SetOptionsReply>, Status> {
-        Err(Status::unimplemented("packetd does not change a circuit's options yet"))
+        let on = connection_of(&request)?;
+        let request = request.into_inner();
+        let handle = match self.circuit(on, request.circuit).await? {
+            Ok(handle) => handle,
+            Err(found) => return Err(found_status(&found)),
+        };
+        let Some(v1::options::Protocol::Ax25(ax25)) = request.options.and_then(|o| o.protocol)
+        else {
+            return Err(wire::malformed(
+                "options",
+                "only an AX.25 paclen can change on a live circuit",
+            ));
+        };
+        let paclen = wire::paclen(Some(&ax25))?;
+        if !handle.paclen(paclen).await {
+            return Err(wrong_state(State::Closed));
+        }
+        let effective =
+            v1::ax25::Options { paclen: paclen.map(|p| u32::from(p.get())), ..Default::default() };
+        Ok(reply(v1::SetOptionsReply {
+            effective: Some(v1::Options { protocol: Some(v1::options::Protocol::Ax25(effective)) }),
+        }))
     }
 
     async fn disconnect(

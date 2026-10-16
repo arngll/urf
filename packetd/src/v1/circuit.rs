@@ -52,6 +52,7 @@ pub(crate) enum Up {
     Data(Bytes),
     Disconnect,
     Abort,
+    Paclen(Option<NonZeroU16>),
 }
 
 enum Command {
@@ -60,6 +61,7 @@ enum Command {
     Accept { paclen: Option<NonZeroU16>, reply: oneshot::Sender<Result<v1::Established, State>> },
     Refuse,
     Expire,
+    Paclen(Option<NonZeroU16>),
 }
 
 #[derive(Clone)]
@@ -152,6 +154,10 @@ impl Handle {
         answer.await.unwrap_or(Err(State::Closed))
     }
 
+    pub(crate) async fn paclen(&self, paclen: Option<NonZeroU16>) -> bool {
+        self.commands.send(Command::Paclen(paclen)).await.is_ok()
+    }
+
     pub(crate) async fn refuse(&self) {
         let _ = self.commands.send(Command::Refuse).await;
     }
@@ -241,6 +247,7 @@ impl Task {
             Command::Up(Up::Data(data)) => self.write(data).await,
             Command::Up(Up::Disconnect) => self.disconnect().await,
             Command::Up(Up::Abort) => self.abort(),
+            Command::Up(Up::Paclen(paclen)) | Command::Paclen(paclen) => self.paclen = paclen,
             Command::Accept { paclen, reply } => {
                 let _ = reply.send(self.accept(paclen).await);
             }

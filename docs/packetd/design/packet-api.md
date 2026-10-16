@@ -2709,7 +2709,8 @@ each to be closed later:
 - **The station identity is still packetd's configuration** (step 6):
   `Configure` and `Configuration` answer `UNIMPLEMENTED`.
 - **The monitor** decodes NET/ROM in `Observed.layer3`, but not ROSE.
-- **`SetOptions`** answers `UNIMPLEMENTED`.
+- **`SetOptions`**, and options on an attachment, change only an
+  AX.25 circuit's paclen; anything else is `INVALID_ARGUMENT`.
 
 1. **Approve this document.**
 2. **Add the v1 protos** under `proto/packet/proto/packet/v1/`:
