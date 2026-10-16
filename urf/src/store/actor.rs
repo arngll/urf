@@ -25,10 +25,12 @@ use crate::store::error::StoreError;
 const CHANNEL_CAPACITY: usize = 256;
 
 /// Standard PRAGMA settings applied to every store connection.
-const PRAGMAS: &str = "PRAGMA busy_timeout = 5000;
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
+const PRAGMAS: &str = "PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;";
+
+const BUSY_TIMEOUT: &str = "PRAGMA busy_timeout = 5000;";
+const WAL: &str = "PRAGMA journal_mode = WAL;";
+const WAIT_FOR_WRITER: &str = "BEGIN IMMEDIATE; COMMIT;";
 
 const QUERY_ONLY: &str = "query_only";
 
@@ -53,6 +55,8 @@ impl DbActor {
     /// given schema, then spawn the actor thread.
     pub fn open(path: &Path, schema: &'static str, thread_name: &str) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
+        conn.execute_batch(BUSY_TIMEOUT)?;
+        wal(&conn)?;
         conn.execute_batch(PRAGMAS)?;
         conn.pragma_update(None, QUERY_ONLY, true)?;
         immediate(&conn, |tx| tx.execute_batch(schema))?;
@@ -113,6 +117,16 @@ impl DbActor {
             _ => reply_rx.recv(),
         };
         reply.map_err(|_| StoreError::Gone)?
+    }
+}
+
+fn wal(conn: &Connection) -> Result<(), StoreError> {
+    match conn.execute_batch(WAL) {
+        Err(err) if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
+            conn.execute_batch(WAIT_FOR_WRITER)?;
+            conn.execute_batch(WAL).map_err(StoreError::from)
+        }
+        done => done.map_err(StoreError::from),
     }
 }
 

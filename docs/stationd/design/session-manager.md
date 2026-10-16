@@ -173,8 +173,17 @@ owner's ruling of 2026-09-16.
 The cure (section 5, task 1): every transaction that writes is
 `BEGIN IMMEDIATE`; every read-modify-write runs inside one; schema
 creation and migration run inside one at open.  WAL and
-`busy_timeout` stay as they are.  A store connection is one per
-process per database, on the `DbActor` thread, as now.
+`busy_timeout` stay as they are, with `busy_timeout` set first.
+Turning a database that is not yet in WAL to WAL is itself a read
+then a write: SQLite reads the header and then upgrades to write it,
+and the upgrade fails with `SQLITE_BUSY` at once, without the busy
+handler, when another connection holds the write lock, as it does
+when several processes open a new database together.  An open that
+gets `SQLITE_BUSY` from `PRAGMA journal_mode = WAL` waits for that
+writer with `BEGIN IMMEDIATE; COMMIT;`, under the busy handler, and
+sets WAL once more; the database is then in WAL and nothing is left
+to write.  A second `SQLITE_BUSY` fails the open.  A store connection
+is one per process per database, on the `DbActor` thread, as now.
 
 ## 3. What ubbnode does today
 
