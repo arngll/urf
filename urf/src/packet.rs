@@ -5,6 +5,8 @@ mod circuit;
 mod ends;
 mod listener;
 mod monitor;
+#[cfg(feature = "full")]
+mod protocol;
 mod wire;
 
 use std::sync::Arc;
@@ -21,6 +23,10 @@ pub use circuit::{Circuit, Event, Writer};
 pub use ends::{Caller, Closed, Connect, ConnectFailed, Ends, Established, Listen, Local};
 pub use listener::{Held, Listener};
 pub use monitor::{Monitor, Observed};
+#[cfg(all(feature = "full", any(test, feature = "test-util")))]
+pub use protocol::{Dial, Scripted, SentUi};
+#[cfg(feature = "full")]
+pub use protocol::{Listeners, Protocol, ProtocolError, dial};
 pub use wire::{ClientPid, Malformed};
 
 use crate::types::{port, station};

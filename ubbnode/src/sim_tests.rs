@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -18,10 +17,8 @@ use crate::store::message as message_store;
 use urf::circuit::{self, Circuit, Received, Sender, Sent};
 use urf::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
 use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
-use urf::transport::{
-    Address, Answered, CircuitId, Connector, Endpoint, EngineError, Established, Info, Protocol,
-    Router,
-};
+use urf::packet::ProtocolError;
+use urf::transport::{Address, Answered, CircuitId, Endpoint, Established, Info, Protocol, Router};
 use urf::types::message;
 use urf::types::station;
 use urf::types::time::Clock;
@@ -292,16 +289,15 @@ struct Line {
     rng: Mutex<StdRng>,
 }
 
-#[async_trait::async_trait]
-impl Connector for Line {
-    async fn connect(&self, endpoint: Endpoint) -> Result<Established, EngineError> {
+impl Line {
+    async fn dial(self: Arc<Self>, endpoint: Endpoint) -> Result<Established, ProtocolError> {
         let (dst, protocol) = match &endpoint {
             Endpoint::Netrom { dst, .. } => (*dst, Protocol::Netrom),
             Endpoint::Ax25 { dst, .. } => (*dst, Protocol::Ax25),
-            other => return Err(EngineError::Failed(format!("{other} is not on the air"))),
+            other => return Err(ProtocolError::Failed(format!("{other} is not on the air"))),
         };
         let Some(far) = self.far.get().filter(|_| self.answers.contains(&dst)) else {
-            return Err(EngineError::Failed(format!("{dst} does not answer")));
+            return Err(ProtocolError::Failed(format!("{dst} does not answer")));
         };
         let call = self.air.call();
         let refused = self.air.faulty()
@@ -312,7 +308,7 @@ impl Connector for Line {
                 .random_ratio(1, 8);
         if refused {
             self.air.note(format!("{call} {} to {dst} refused", self.me));
-            return Err(EngineError::Failed(format!("{dst} did not answer")));
+            return Err(ProtocolError::Failed(format!("{dst} did not answer")));
         }
         self.air.note(format!("{call} {} to {dst} answered", self.me));
         let (near, far_end) = circuit_between(&self.air, call);
@@ -334,30 +330,15 @@ impl Connector for Line {
         Ok(Established { id: CircuitId(call), protocol, port: None, circuit: near })
     }
 
-    async fn send_ui(
-        &self,
-        _port: &urf::types::port::Name,
-        _src: station::Id,
-        _dst: station::Id,
-        _path: &[station::Id],
-        _payload: Bytes,
-    ) -> Result<(), EngineError> {
-        Ok(())
+    fn protocol(self: &Arc<Self>) -> urf::packet::Protocol {
+        let line = Arc::clone(self);
+        let (ui, _unheard) = tokio::sync::mpsc::unbounded_channel();
+        urf::packet::Protocol::double(urf::packet::Scripted {
+            dial: Some(Box::new(move |endpoint| Box::pin(Arc::clone(&line).dial(endpoint)))),
+            ui: Some(ui),
+            ..urf::packet::Scripted::default()
+        })
     }
-
-    fn ports(&self) -> BTreeMap<urf::types::port::Num, urf::transport::Port> {
-        BTreeMap::new()
-    }
-
-    async fn routes(&self) -> Result<urf::types::netrom::routing::Tables, EngineError> {
-        Err(EngineError::NoBackend)
-    }
-
-    async fn status(&self) -> Result<urf::transport::Status, EngineError> {
-        Err(EngineError::NoBackend)
-    }
-
-    fn listen(&self, _router: Arc<dyn Router>) {}
 }
 
 struct Station {
@@ -411,7 +392,7 @@ async fn station(
         far: OnceLock::new(),
         rng: Mutex::new(draws(air.seed, CONNECTS, n)),
     });
-    let connector: Arc<dyn Connector> = line.clone();
+    let packet = Arc::new(line.protocol());
     let cancel = CancellationToken::new();
     let stores = crate::store::StoreHandles { messages, profiles, wp, hadr, mheard };
     let forward = crate::forward::task::spawn_forward_task(
@@ -422,7 +403,7 @@ async fn station(
             stores: stores.clone(),
             autofwd: urf::config::AutofwdConfig::default(),
             maint_interval: None,
-            connector: connector.clone(),
+            packet: packet.clone(),
             my_id: me,
             wp_enabled: false,
             wp_broadcast_to: Vec::new(),
@@ -430,7 +411,7 @@ async fn station(
         },
         cancel.child_token(),
     );
-    let machinery = machinery(&config, clock, connector, &stores, &forward, identity, &auth);
+    let machinery = machinery(&config, clock, packet, &stores, &forward, identity, &auth);
     let router: Arc<dyn Router> = Arc::new(crate::router::ServiceRouter::new(
         urf::session::Destinations::from_config(&config)
             .unwrap_or_else(|e| panic!("destinations: {e}")),
@@ -483,7 +464,7 @@ async fn identity(
 fn machinery(
     config: &Arc<urf::config::Config>,
     clock: Clock,
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     stores: &crate::store::StoreHandles,
     forward: &ForwardHandle,
     identity: urf::identity::Local,
@@ -500,7 +481,7 @@ fn machinery(
         started_at: Timestamp::constant(1_700_000_000, 0),
     };
     let engine = crate::session::mode::EngineHandles {
-        connector,
+        packet,
         sessions: sessions.clone(),
         monitor_tx,
         capture: urf::monitor::Capture::default(),

@@ -2516,9 +2516,15 @@ impl Bind {
 - **Cancellation.**  `connect` returns a `Circuit` in `CONNECTING`,
   and dropping it abandons the call (L4).  RHP can open calls
   concurrently instead of awaiting one in its WebSocket loop.
-- **No trait.**  A station with no packetd configured holds no
-  `Handle`.  The places that call `Unattached` today take
-  `Option<Handle>`, and the `Connector` trait retires.
+- **No trait.**  A station holds one concrete
+  `urf::packet::Protocol`, which wraps `Option<Handle>`:
+  `Protocol::none()` for a station with no packetd configured, whose
+  calls, UI frames, routes and status fail `NotConfigured` and which
+  offers no port, and `Protocol::attach` for one with packetd.  A
+  test builds `Protocol::double` from `Scripted`, which answers calls
+  from in-memory circuit pairs and records UI frames, so a
+  simulation of two stations stays deterministic.  The `Connector`
+  trait is gone (owner, 2026-10-16).
 
 ## 10. Worked examples
 
@@ -2693,10 +2699,8 @@ working, so nothing serves both interfaces: the old `service Packet`,
 its messages and every conversion to them are gone, packetd serves
 `packet.v1` alone, and every client moved to it at once.  Steps 1 to
 5 landed as planned; steps 7 to 13 landed together as the cutover of
-packetd, and 14 and 16 with the clients; 18 landed after them.  Of
-17, the old service is gone, but ubbnode still reaches `urf::packet`
-through `urf::engine`'s `Connector` trait and `Attached`, until the
-owner chooses what replaces them for its test doubles.  The steps are
+packetd, and 14 and 16 with the clients; 18 landed after them.  17
+landed as `urf::packet::Protocol`.  The steps are
 kept below as the record of what the plan was.
 
 packetd serves `packet.v1` with these differences from sections 6 to 8,

@@ -81,7 +81,7 @@ pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>
 
 async fn handle_index(State(state): State<HttpState>) -> Markup {
     let session_count = state.engine.sessions.view().len();
-    let engine = state.engine.connector.status().await;
+    let engine = state.engine.packet.status().await;
     pages::page_index(
         &state.station.my_id,
         state.station.my_alias.as_ref(),
@@ -108,7 +108,7 @@ async fn handle_mheard(State(state): State<HttpState>) -> Result<Markup, StatusC
 async fn handle_stats(State(state): State<HttpState>) -> Markup {
     let session_count = state.engine.sessions.view().len();
     let uptime = state.uptime(state.clock.now());
-    let engine = state.engine.connector.status().await;
+    let engine = state.engine.packet.status().await;
     pages::page_stats(
         &state.station.my_id,
         state.station.my_alias.as_ref(),
@@ -302,9 +302,9 @@ async fn handle_signon() -> impl IntoResponse {
 
 async fn handle_rhp_ws(ws: WebSocketUpgrade, State(state): State<HttpState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| {
-        let connector = state.engine.connector.clone();
+        let packet = state.engine.packet.clone();
         let node_id = state.station.my_id;
-        crate::rhp::handler::handle_rhp_connection(socket, connector, node_id)
+        crate::rhp::handler::handle_rhp_connection(socket, packet, node_id)
     })
 }
 

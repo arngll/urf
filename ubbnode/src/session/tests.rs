@@ -207,7 +207,7 @@ use crate::test_helpers::spawn_station;
 
 fn make_session_parts(io: &mut MockIo) -> Session {
     let (mut ts, _cancel) = spawn_station();
-    ts.connector = std::sync::Arc::new(urf::transport::Unattached);
+    ts.packet = std::sync::Arc::new(urf::packet::Protocol::none());
     let state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"));
     Session::new(io.take_tty(), state, ts.maker(), ts.app_modes(), mode::Next::Node)
 }
@@ -698,8 +698,8 @@ fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
     use crate::services::chat as chat_service;
     use crate::services::convers as convers_service;
     let (ts, cancel) = spawn_station();
-    let connector: std::sync::Arc<dyn urf::transport::Connector> =
-        std::sync::Arc::new(urf::transport::Unattached);
+    let packet: std::sync::Arc<urf::packet::Protocol> =
+        std::sync::Arc::new(urf::packet::Protocol::none());
     let chat = chat_service::spawn_chat_task(
         crate::chat::Config {
             enabled: true,
@@ -708,13 +708,13 @@ fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
             welcome_msg: String::new(),
             links: Vec::new(),
         },
-        connector.clone(),
+        packet.clone(),
         cancel.clone(),
     );
     let convers = convers_service::spawn(
         &urf::config::ConversConfig::default(),
         &id("N7LEM"),
-        &connector,
+        &packet,
         cancel,
     );
     let services = crate::services::ServiceHandles {

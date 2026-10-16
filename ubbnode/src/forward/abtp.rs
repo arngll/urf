@@ -17,7 +17,6 @@ use crate::protocol::abtp::handshake::Caller;
 use urf::circuit::Circuit;
 use urf::circuit::Delimited;
 use urf::circuit::Received;
-use urf::transport::Connector;
 use urf::transport::Endpoint;
 use urf::types::abtp::Key;
 use urf::types::station;
@@ -34,7 +33,7 @@ pub(crate) struct Call {
 }
 
 pub(crate) async fn run_abtp_session(
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     fwd: ForwardHandle,
     call: Call,
 ) {
@@ -42,7 +41,7 @@ pub(crate) async fn run_abtp_session(
     let dst = endpoint.to_string();
     let mut ledger = Ledger::open(&tx_queue);
     log::info!("ABTP[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
-    let mut circuit = match connector.connect(endpoint).await {
+    let mut circuit = match packet.connect(endpoint).await {
         Ok(established) => established.circuit,
         Err(e) => {
             log::warn!("ABTP[{remote}]: connect to {dst} failed: {e}");

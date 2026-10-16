@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-//! The protocol engine, attached.
-//!
 //! Design: [packet-api](/docs/packetd/design/packet-api.md)
 
 mod circuit;
@@ -21,7 +19,7 @@ use crate::packet;
 use crate::retry::Backoff;
 use crate::session::Destinations;
 use crate::sync::RwLock;
-use crate::transport::{self, CircuitId, Connector, Endpoint, EngineError};
+use crate::transport::{self, CircuitId, Endpoint};
 use crate::types::{netrom, port, station};
 
 const FIRST_RETRY: Duration = Duration::from_millis(100);
@@ -29,6 +27,191 @@ const LONGEST_RETRY: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const KEEPALIVE: Duration = Duration::from_secs(20);
 const WINDOW: u32 = 16 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProtocolError {
+    #[error("no packetd configured")]
+    NotConfigured,
+    #[error("{0}")]
+    Failed(String),
+}
+
+pub struct Protocol(Inner);
+
+enum Inner {
+    NotConfigured,
+    Attached(Attached),
+    #[cfg(any(test, feature = "test-util"))]
+    Scripted(Scripted),
+}
+
+impl Protocol {
+    pub fn none() -> Self {
+        Self(Inner::NotConfigured)
+    }
+
+    pub fn attach(
+        address: &config::tnc::Address,
+        listeners: Listeners,
+        monitor: broadcast::Sender<MonitorFrame>,
+    ) -> Self {
+        Self(Inner::Attached(Attached::attach(address, listeners, monitor)))
+    }
+
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn double(scripted: Scripted) -> Self {
+        Self(Inner::Scripted(scripted))
+    }
+
+    pub async fn connect(
+        &self,
+        endpoint: Endpoint,
+    ) -> Result<transport::Established, ProtocolError> {
+        match &self.0 {
+            Inner::NotConfigured => {
+                log::debug!("call to {endpoint} refused: no packetd configured");
+                Err(ProtocolError::NotConfigured)
+            }
+            Inner::Attached(attached) => attached.connect(endpoint).await,
+            #[cfg(any(test, feature = "test-util"))]
+            Inner::Scripted(scripted) => scripted.connect(endpoint).await,
+        }
+    }
+
+    pub async fn send_ui(
+        &self,
+        port: &port::Name,
+        src: station::Id,
+        dst: station::Id,
+        path: &[station::Id],
+        payload: Bytes,
+    ) -> Result<(), ProtocolError> {
+        match &self.0 {
+            Inner::NotConfigured => {
+                log::debug!("UI frame to {dst} dropped: no packetd configured");
+                Err(ProtocolError::NotConfigured)
+            }
+            Inner::Attached(attached) => attached.send_ui(port, src, dst, path, payload).await,
+            #[cfg(any(test, feature = "test-util"))]
+            Inner::Scripted(scripted) => scripted.send_ui(SentUi {
+                port: port.clone(),
+                src,
+                dst,
+                path: path.to_vec(),
+                payload,
+            }),
+        }
+    }
+
+    pub fn ports(&self) -> BTreeMap<port::Num, transport::Port> {
+        match &self.0 {
+            Inner::NotConfigured => BTreeMap::new(),
+            Inner::Attached(attached) => attached.ports.offered(),
+            #[cfg(any(test, feature = "test-util"))]
+            Inner::Scripted(scripted) => scripted.ports.clone(),
+        }
+    }
+
+    pub async fn routes(&self) -> Result<netrom::routing::Tables, ProtocolError> {
+        match &self.0 {
+            Inner::NotConfigured => Err(ProtocolError::NotConfigured),
+            Inner::Attached(attached) => {
+                let reply = attached.handle()?.routes().await.map_err(failed)?;
+                Ok(wire::tables(&reply))
+            }
+            #[cfg(any(test, feature = "test-util"))]
+            Inner::Scripted(scripted) => {
+                scripted.routes.clone().ok_or(ProtocolError::NotConfigured)
+            }
+        }
+    }
+
+    pub async fn status(&self) -> Result<transport::Status, ProtocolError> {
+        match &self.0 {
+            Inner::NotConfigured => Err(ProtocolError::NotConfigured),
+            Inner::Attached(attached) => {
+                let reply = attached.handle()?.objects().await.map_err(failed)?;
+                Ok(wire::status(&reply))
+            }
+            #[cfg(any(test, feature = "test-util"))]
+            Inner::Scripted(scripted) => {
+                scripted.status.clone().ok_or(ProtocolError::NotConfigured)
+            }
+        }
+    }
+
+    pub fn listen(&self, router: Arc<dyn transport::Router>) {
+        if let Inner::Attached(attached) = &self.0 {
+            let _ = attached.router.send(Some(router));
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+pub type Dial = Box<
+    dyn Fn(
+            Endpoint,
+        ) -> futures_util::future::BoxFuture<
+            'static,
+            Result<transport::Established, ProtocolError>,
+        > + Send
+        + Sync,
+>;
+
+#[cfg(any(test, feature = "test-util"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentUi {
+    pub port: port::Name,
+    pub src: station::Id,
+    pub dst: station::Id,
+    pub path: Vec<station::Id>,
+    pub payload: Bytes,
+}
+
+#[cfg(any(test, feature = "test-util"))]
+#[derive(Default)]
+pub struct Scripted {
+    pub ports: BTreeMap<port::Num, transport::Port>,
+    pub dial: Option<Dial>,
+    pub ui: Option<tokio::sync::mpsc::UnboundedSender<SentUi>>,
+    pub routes: Option<netrom::routing::Tables>,
+    pub status: Option<transport::Status>,
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl Scripted {
+    pub fn answering(
+        calls: tokio::sync::mpsc::Sender<(Endpoint, crate::circuit::Circuit)>,
+    ) -> Self {
+        let dial: Dial = Box::new(move |endpoint| {
+            let calls = calls.clone();
+            Box::pin(async move {
+                let (near, far) = crate::circuit::pair(16);
+                let (protocol, port) = match &endpoint {
+                    Endpoint::Ax25 { port, .. } => (transport::Protocol::Ax25, port.clone()),
+                    Endpoint::Netrom { .. } => (transport::Protocol::Netrom, None),
+                    Endpoint::Rose { .. } => (transport::Protocol::Rose, None),
+                };
+                calls.send((endpoint, far)).await.map_err(failed)?;
+                Ok(transport::Established { id: CircuitId(1), protocol, port, circuit: near })
+            })
+        });
+        Self { dial: Some(dial), ..Self::default() }
+    }
+
+    async fn connect(&self, endpoint: Endpoint) -> Result<transport::Established, ProtocolError> {
+        match &self.dial {
+            Some(dial) => dial(endpoint).await,
+            None => Err(ProtocolError::NotConfigured),
+        }
+    }
+
+    fn send_ui(&self, sent: SentUi) -> Result<(), ProtocolError> {
+        let ui = self.ui.as_ref().ok_or(ProtocolError::NotConfigured)?;
+        let _ = ui.send(sent);
+        Ok(())
+    }
+}
 
 fn retrying() -> Backoff {
     Backoff::doubling(FIRST_RETRY, LONGEST_RETRY)
@@ -119,7 +302,7 @@ fn answering_ports(
         .filter(|name| {
             let known = transport::numbered(offered, name).is_some();
             if !known {
-                log::warn!("address ax25 {id}: this engine offers no port named {name:?}");
+                log::warn!("address ax25 {id}: packetd offers no port named {name:?}");
             }
             known
         })
@@ -153,7 +336,7 @@ pub fn dial(address: &config::tnc::Address) -> tonic::transport::Channel {
 
 type Binds = Mutex<BTreeMap<(port::Name, station::Id), packet::Bind>>;
 
-pub struct Attached {
+struct Attached {
     handle: watch::Receiver<Option<packet::Handle>>,
     ports: Arc<Ports>,
     binds: Binds,
@@ -162,7 +345,7 @@ pub struct Attached {
 }
 
 impl Attached {
-    pub fn attach(
+    fn attach(
         address: &config::tnc::Address,
         listeners: Listeners,
         monitor: broadcast::Sender<MonitorFrame>,
@@ -178,21 +361,14 @@ impl Attached {
         Self { handle, ports, binds: Mutex::default(), router, _detached: detached.drop_guard() }
     }
 
-    fn handle(&self) -> Result<packet::Handle, EngineError> {
+    fn handle(&self) -> Result<packet::Handle, ProtocolError> {
         self.handle
             .borrow()
             .clone()
-            .ok_or_else(|| EngineError::Failed("the protocol engine is out of reach".to_owned()))
+            .ok_or_else(|| ProtocolError::Failed("packetd is out of reach".to_owned()))
     }
-}
 
-fn failed(why: impl std::fmt::Display) -> EngineError {
-    EngineError::Failed(why.to_string())
-}
-
-#[async_trait::async_trait]
-impl Connector for Attached {
-    async fn connect(&self, endpoint: Endpoint) -> Result<transport::Established, EngineError> {
+    async fn connect(&self, endpoint: Endpoint) -> Result<transport::Established, ProtocolError> {
         let mut placed = self.handle()?.connect(wire::connect(&endpoint)).await.map_err(failed)?;
         let established = match placed.established().await {
             Ok(established) => established,
@@ -217,7 +393,7 @@ impl Connector for Attached {
         dst: station::Id,
         path: &[station::Id],
         payload: Bytes,
-    ) -> Result<(), EngineError> {
+    ) -> Result<(), ProtocolError> {
         let mut binds = self.binds.lock().await;
         let key = (port.clone(), src);
         if !binds.contains_key(&key) {
@@ -234,24 +410,10 @@ impl Connector for Attached {
         }
         sent.map_err(failed)
     }
+}
 
-    fn ports(&self) -> BTreeMap<port::Num, transport::Port> {
-        self.ports.offered()
-    }
-
-    async fn routes(&self) -> Result<netrom::routing::Tables, EngineError> {
-        let reply = self.handle()?.routes().await.map_err(failed)?;
-        Ok(wire::tables(&reply))
-    }
-
-    async fn status(&self) -> Result<transport::Status, EngineError> {
-        let reply = self.handle()?.objects().await.map_err(failed)?;
-        Ok(wire::status(&reply))
-    }
-
-    fn listen(&self, router: Arc<dyn transport::Router>) {
-        let _ = self.router.send(Some(router));
-    }
+fn failed(why: impl std::fmt::Display) -> ProtocolError {
+    ProtocolError::Failed(why.to_string())
 }
 
 #[derive(Default)]
@@ -299,7 +461,7 @@ impl Attaching {
             match packet::Handle::register(self.channel.clone()).await {
                 Ok(handle) => return handle,
                 Err(why) => {
-                    log::warn!("the protocol engine is out of reach: {why}");
+                    log::warn!("packetd is out of reach: {why}");
                     tokio::time::sleep(backoff.wait()).await;
                 }
             }
@@ -310,10 +472,10 @@ impl Attaching {
         match handle.ports().await {
             Ok(names) => {
                 let offered = wire::offered(names);
-                log::info!("the protocol engine offers {} port(s)", offered.len());
+                log::info!("packetd offers {} port(s)", offered.len());
                 self.ports.offer(offered);
             }
-            Err(why) => log::warn!("the protocol engine's ports: {why}"),
+            Err(why) => log::warn!("packetd's ports: {why}"),
         }
     }
 }
@@ -338,7 +500,7 @@ async fn answer(handle: packet::Handle, on: packet::Listen, router: Arc<dyn tran
         match handle.listen(on.clone()).await {
             Ok(listener) => break listener,
             Err(why) => {
-                log::warn!("the protocol engine will not listen for {on:?}: {why}");
+                log::warn!("packetd will not listen for {on:?}: {why}");
                 if why.reason() == Some(packet_api::v1::ErrorReason::ProtocolNotOffered) {
                     return;
                 }
@@ -376,7 +538,7 @@ async fn monitor(handle: packet::Handle, frames: broadcast::Sender<MonitorFrame>
         match handle.monitor(Vec::new()).await {
             Ok(monitor) => break monitor,
             Err(why) => {
-                log::warn!("the protocol engine will not be monitored: {why}");
+                log::warn!("packetd will not be monitored: {why}");
                 tokio::time::sleep(LONGEST_RETRY).await;
             }
         }

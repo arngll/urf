@@ -8,18 +8,17 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use urf::config::services::BeaconConfig;
-use urf::transport::Connector;
 use urf::types::station;
 
 pub fn spawn(
     beacons: &[BeaconConfig],
-    connector: &Arc<dyn Connector>,
+    packet: &Arc<urf::packet::Protocol>,
     station: &station::Id,
     cancel: &CancellationToken,
 ) -> usize {
     for beacon in beacons {
         let src = beacon.from.unwrap_or(*station);
-        tokio::spawn(run(beacon.clone(), src, connector.clone(), cancel.child_token()));
+        tokio::spawn(run(beacon.clone(), src, packet.clone(), cancel.child_token()));
     }
     beacons.len()
 }
@@ -27,7 +26,7 @@ pub fn spawn(
 async fn run(
     beacon: BeaconConfig,
     src: station::Id,
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     cancel: CancellationToken,
 ) {
     let mut tick = tokio::time::interval(beacon.every);
@@ -37,12 +36,12 @@ async fn run(
             () = cancel.cancelled() => return,
             _ = tick.tick() => {}
         }
-        let ports = urf::transport::sending_ports(&connector.ports(), &beacon.ports);
+        let ports = urf::transport::sending_ports(&packet.ports(), &beacon.ports);
         if ports.is_empty() {
             log::debug!("beacon {}: no port to send on", beacon.name);
         }
         for port in &ports {
-            let sent = connector
+            let sent = packet
                 .send_ui(port, src, beacon.to, &beacon.via, Bytes::from(beacon.text.clone()))
                 .await;
             match sent {
@@ -57,7 +56,6 @@ async fn run(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    use urf::transport::Unattached;
     use urf::types::port;
 
     fn id(s: &str) -> station::Id {
@@ -103,7 +101,7 @@ mod tests {
     async fn every_beacon_configured_is_started() {
         let started = spawn(
             &[beacon("ID", &["2m"]), beacon("WX", &["70cm"])],
-            &(Arc::new(Unattached) as Arc<dyn Connector>),
+            &(Arc::new(urf::packet::Protocol::none())),
             &id("KZ2X"),
             &CancellationToken::new(),
         );

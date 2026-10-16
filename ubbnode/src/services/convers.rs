@@ -32,9 +32,8 @@ use crate::convers::protocol::Host;
 use urf::circuit::Received;
 use urf::circuit::lines;
 use urf::config::ConversConfig;
-use urf::transport::Connector;
+use urf::packet::ProtocolError;
 use urf::transport::Endpoint;
-use urf::transport::EngineError;
 use urf::types::station;
 use urf::types::time::Clock;
 
@@ -156,7 +155,7 @@ impl Handle {
 pub fn spawn(
     config: &ConversConfig,
     local: &station::Id,
-    connector: &Arc<dyn Connector>,
+    packet: &Arc<urf::packet::Protocol>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> Handle {
     let host =
@@ -175,7 +174,7 @@ pub fn spawn(
             *dst,
             *local,
             cmd_tx.clone(),
-            connector.clone(),
+            packet.clone(),
             Relink::new(clock.clone()),
             cancel.clone(),
         ));
@@ -317,12 +316,12 @@ async fn run_link(
     dst: station::Id,
     local: station::Id,
     cmd_tx: mpsc::Sender<Command>,
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     mut relink: Relink,
     cancel: tokio_util::sync::CancellationToken,
 ) {
     loop {
-        match open(link, &dst, &local, &cmd_tx, connector.as_ref(), &mut relink, &cancel).await {
+        match open(link, &dst, &local, &cmd_tx, packet.as_ref(), &mut relink, &cancel).await {
             Ok(()) => log::info!("the conference link to {dst} ended"),
             Err(e) => log::warn!("the conference link to {dst} is not up: {e}"),
         }
@@ -350,11 +349,11 @@ async fn open(
     dst: &station::Id,
     local: &station::Id,
     cmd_tx: &mpsc::Sender<Command>,
-    connector: &dyn Connector,
+    packet: &urf::packet::Protocol,
     relink: &mut Relink,
     cancel: &tokio_util::sync::CancellationToken,
-) -> Result<(), EngineError> {
-    let established = connector.connect(Endpoint::Netrom { dst: *dst, user: *local }).await?;
+) -> Result<(), ProtocolError> {
+    let established = packet.connect(Endpoint::Netrom { dst: *dst, user: *local }).await?;
     let mut circuit = established.circuit;
     log::info!("the conference is linked to {dst}");
     relink.linked();

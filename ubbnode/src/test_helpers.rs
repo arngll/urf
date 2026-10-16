@@ -10,8 +10,6 @@ use tokio_util::sync::CancellationToken;
 use urf::monitor::MonitorLog;
 use urf::sessions::Sessions;
 use urf::test_util::test_config;
-use urf::transport::Connector;
-use urf::transport::Unattached;
 use urf::types::station;
 
 /// Create an in-memory MHeard store handle for tests.
@@ -22,7 +20,7 @@ pub(crate) fn make_mheard() -> crate::store::mheard::Handle {
 
 /// Decomposed test station state.
 ///
-/// Plain public fields for direct access in tests.  The connector is
+/// Plain public fields for direct access in tests.  The packet is
 /// [`Unattached`] — engine-backed operations fail honestly, exactly
 /// as a backendless server behaves in production.
 pub(crate) struct TestStation {
@@ -37,7 +35,7 @@ pub(crate) struct TestStation {
     /// Timestamp when the station was started.
     pub started_at: Timestamp,
     /// Control-plane seam to the (absent) protocol engine.
-    pub connector: Arc<dyn Connector>,
+    pub packet: Arc<urf::packet::Protocol>,
     /// Session registry.
     pub sessions: Sessions,
     pub profiles: crate::store::profile::Handle,
@@ -82,7 +80,7 @@ pub(crate) fn spawn_station_with_config(
         config,
         monitor_log,
         started_at: Timestamp::now(),
-        connector: Arc::new(Double::offering()),
+        packet: Arc::new(Double::offering().protocol()),
         sessions: Sessions::new(),
         profiles,
         wp,
@@ -114,7 +112,7 @@ impl TestStation {
     /// from this test station.
     pub(crate) fn engine_handles(&self) -> crate::session::mode::EngineHandles {
         crate::session::mode::EngineHandles {
-            connector: self.connector.clone(),
+            packet: self.packet.clone(),
             sessions: self.sessions.clone(),
             monitor_tx: self.monitor_tx.clone(),
             capture: urf::monitor::Capture::default(),
@@ -154,7 +152,7 @@ impl TestStation {
     }
 }
 
-/// A connector that offers the engine's answers a test chooses: the
+/// A packet that offers the engine's answers a test chooses: the
 /// ports it lists, the routes it knows, and where it puts a call.
 #[derive(Default)]
 pub(crate) struct Double {
@@ -184,56 +182,30 @@ impl Double {
     }
 }
 
-#[async_trait::async_trait]
-impl Connector for Double {
-    async fn connect(
-        &self,
-        endpoint: urf::transport::Endpoint,
-    ) -> Result<urf::transport::Established, urf::transport::EngineError> {
-        let Some(calls) = &self.answering else { return Unattached.connect(endpoint).await };
-        let (near, far) = urf::circuit::pair(16);
-        calls.send((endpoint, far)).await.expect("the test holds the far end");
-        Ok(urf::transport::Established {
-            id: urf::transport::CircuitId(9),
-            protocol: urf::transport::Protocol::Ax25,
-            port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
-            circuit: near,
+impl Double {
+    pub(crate) fn protocol(self) -> urf::packet::Protocol {
+        let dial = self.answering.map(|calls| -> urf::packet::Dial {
+            Box::new(move |endpoint| {
+                let calls = calls.clone();
+                Box::pin(async move {
+                    let (near, far) = urf::circuit::pair(16);
+                    calls.send((endpoint, far)).await.expect("the test holds the far end");
+                    Ok(urf::transport::Established {
+                        id: urf::transport::CircuitId(9),
+                        protocol: urf::transport::Protocol::Ax25,
+                        port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                        circuit: near,
+                    })
+                })
+            })
+        });
+        urf::packet::Protocol::double(urf::packet::Scripted {
+            ports: ports_named(&self.ports),
+            dial,
+            ui: None,
+            routes: self.routes,
+            status: self.status,
         })
-    }
-
-    async fn send_ui(
-        &self,
-        port: &urf::types::port::Name,
-        src: station::Id,
-        dst: station::Id,
-        path: &[station::Id],
-        payload: bytes::Bytes,
-    ) -> Result<(), urf::transport::EngineError> {
-        Unattached.send_ui(port, src, dst, path, payload).await
-    }
-
-    fn ports(&self) -> std::collections::BTreeMap<urf::types::port::Num, urf::transport::Port> {
-        ports_named(&self.ports)
-    }
-
-    async fn routes(
-        &self,
-    ) -> Result<urf::types::netrom::routing::Tables, urf::transport::EngineError> {
-        match &self.routes {
-            Some(tables) => Ok(tables.clone()),
-            None => Unattached.routes().await,
-        }
-    }
-
-    async fn status(&self) -> Result<urf::transport::Status, urf::transport::EngineError> {
-        match &self.status {
-            Some(status) => Ok(status.clone()),
-            None => Unattached.status().await,
-        }
-    }
-
-    fn listen(&self, router: Arc<dyn urf::transport::Router>) {
-        Unattached.listen(router);
     }
 }
 

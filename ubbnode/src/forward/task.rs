@@ -47,7 +47,6 @@ use urf::config;
 use urf::config::AutofwdConfig;
 use urf::config::ForwardVia;
 use urf::store::StoreError;
-use urf::transport::Connector;
 use urf::transport::Endpoint;
 use urf::types::message;
 use urf::types::station;
@@ -60,7 +59,7 @@ pub struct Setup {
     pub stores: crate::store::StoreHandles,
     pub autofwd: AutofwdConfig,
     pub maint_interval: Option<Duration>,
-    pub connector: Arc<dyn Connector>,
+    pub packet: Arc<urf::packet::Protocol>,
     pub my_id: station::Id,
     pub wp_enabled: bool,
     pub wp_broadcast_to: Vec<config::WpAddress>,
@@ -83,7 +82,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
         stores,
         autofwd,
         maint_interval,
-        connector,
+        packet,
         my_id,
         wp_enabled,
         wp_broadcast_to,
@@ -102,7 +101,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> ForwardHan
         wp_enabled,
         hadr,
         autofwd,
-        connector,
+        packet,
         my_id,
         handle: handle.clone(),
         wp_broadcast_to,
@@ -123,7 +122,7 @@ struct ForwardTask {
     wp_enabled: bool,
     hadr: hadr::Handle,
     autofwd: AutofwdConfig,
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     my_id: station::Id,
     handle: ForwardHandle,
     wp_broadcast_to: Vec<config::WpAddress>,
@@ -345,9 +344,9 @@ impl ForwardTask {
                 log::error!("Forward[{remote}]: recording the session for {dst}: {e}");
             }
         }
-        let (connector, hadr) = (self.connector.clone(), self.hadr.clone());
+        let (packet, hadr) = (self.packet.clone(), self.hadr.clone());
         tokio::spawn(async move {
-            let hops = match connector.routes().await {
+            let hops = match packet.routes().await {
                 Ok(tables) => {
                     tables.destinations.into_iter().find(|d| d.station == remote).and_then(|d| {
                         match d.word {
@@ -451,7 +450,7 @@ impl ForwardTask {
                 abtp.password.as_str(),
             );
             let session = tokio::spawn(super::run_abtp_session(
-                self.connector.clone(),
+                self.packet.clone(),
                 self.handle.clone(),
                 super::abtp::Call { remote: *remote, endpoint: called, caller, tx_queue },
             ));
@@ -488,7 +487,7 @@ impl ForwardTask {
 
         let called = endpoint(&config.via, dst, &self.my_id);
         let session = tokio::spawn(super::run_forward_session(
-            self.connector.clone(),
+            self.packet.clone(),
             self.handle.clone(),
             *remote,
             called,
@@ -676,7 +675,7 @@ mod tests {
                 },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
-                connector: Arc::new(crate::test_helpers::Double::routing(tables)),
+                packet: Arc::new(crate::test_helpers::Double::routing(tables).protocol()),
                 my_id: station::Id::parse("N7LEM").unwrap(),
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
@@ -717,7 +716,7 @@ mod tests {
         cancel: CancellationToken,
     ) -> crate::forward::service::ForwardHandle {
         let (ts, _cancel) = crate::test_helpers::spawn_station();
-        let connector = ts.connector.clone();
+        let packet = ts.packet.clone();
         let my_id = ts.my_id;
         spawn_forward_task(
             Setup {
@@ -733,7 +732,7 @@ mod tests {
                 },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
-                connector,
+                packet,
                 my_id,
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
@@ -841,7 +840,7 @@ mod tests {
                 stores: crate::store::StoreHandles { messages, profiles, wp, hadr, mheard },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
-                connector: Arc::new(crate::test_helpers::Double::answering(calls_tx)),
+                packet: Arc::new(crate::test_helpers::Double::answering(calls_tx).protocol()),
                 my_id: station::Id::parse("N7LEM").unwrap(),
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
@@ -1397,7 +1396,7 @@ mod tests {
                 },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,
-                connector: Arc::new(urf::transport::Unattached),
+                packet: Arc::new(urf::packet::Protocol::none()),
                 my_id: station::Id::parse("N7LEM").unwrap(),
                 wp_enabled,
                 wp_broadcast_to: vec!["WP@W1AW".parse().unwrap(), "WP@VK2DOT".parse().unwrap()],

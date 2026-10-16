@@ -16,9 +16,9 @@ use crate::types::user;
 use crate::types::wp;
 use urf::events::Direction;
 use urf::monitor::DecodedFrame;
+use urf::packet::ProtocolError;
 use urf::sessions::SessionDisplayEntry;
 use urf::sessions::SessionRecord;
-use urf::transport::EngineError;
 use urf::transport::Status;
 use urf::types::aprs::Station;
 use urf::types::message;
@@ -34,7 +34,7 @@ pub(crate) fn page_index(
     id: &urf::types::station::Id,
     alias: Option<&urf::types::netrom::Alias>,
     session_count: usize,
-    engine: Result<&Status, &EngineError>,
+    engine: Result<&Status, &ProtocolError>,
 ) -> Markup {
     let engine = engine_summary(engine);
     let body = html! {
@@ -48,7 +48,7 @@ pub(crate) fn page_index(
     layout::page("Home", id, &body)
 }
 
-fn engine_summary(engine: Result<&Status, &EngineError>) -> String {
+fn engine_summary(engine: Result<&Status, &ProtocolError>) -> String {
     crate::command::EngineState::from(engine).to_string()
 }
 
@@ -126,7 +126,7 @@ pub(crate) fn page_stats(
     alias: Option<&urf::types::netrom::Alias>,
     uptime: std::time::Duration,
     session_count: usize,
-    engine: Result<&Status, &EngineError>,
+    engine: Result<&Status, &ProtocolError>,
 ) -> Markup {
     let uptime = urf::types::duration::friendly(uptime);
 
@@ -440,9 +440,9 @@ mod tests {
 
     #[test]
     fn a_station_without_an_alias_is_named_by_its_call_alone() {
-        let body = page_index(&n7lem(), None, 0, Err(&EngineError::NoBackend)).into_string();
+        let body = page_index(&n7lem(), None, 0, Err(&ProtocolError::NotConfigured)).into_string();
         assert!(body.contains("<h1>N7LEM</h1>"), "{body}");
-        let body = page_index(&n7lem(), Some(&test_alias()), 0, Err(&EngineError::NoBackend))
+        let body = page_index(&n7lem(), Some(&test_alias()), 0, Err(&ProtocolError::NotConfigured))
             .into_string();
         assert!(body.contains("<h1>N7LEM (TEST)</h1>"), "{body}");
     }
@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn nav_bar_links_only_pages_that_exist() {
-        let body = page_index(&n7lem(), Some(&test_alias()), 0, Err(&EngineError::NoBackend))
+        let body = page_index(&n7lem(), Some(&test_alias()), 0, Err(&ProtocolError::NotConfigured))
             .into_string();
         assert!(body.contains("<a href=\"/streams\">Streams</a>"), "{body}");
         assert!(body.contains("<a href=\"/mheard\">MHeard</a>"), "{body}");
@@ -561,7 +561,7 @@ mod tests {
             &n7lem(),
             Some(&test_alias()),
             0,
-            Err(&EngineError::Failed("connection refused".into())),
+            Err(&ProtocolError::Failed("connection refused".into())),
         )
         .into_string();
         assert!(unreachable.contains("out of reach: connection refused"), "{unreachable}");
@@ -569,7 +569,7 @@ mod tests {
 
     #[test]
     fn index_page_renders_all_counters() {
-        let body = page_index(&n7lem(), Some(&test_alias()), 7, Err(&EngineError::NoBackend))
+        let body = page_index(&n7lem(), Some(&test_alias()), 7, Err(&ProtocolError::NotConfigured))
             .into_string();
         assert!(body.contains("N7LEM"), "callsign");
         assert!(body.contains("TEST"), "alias");

@@ -30,7 +30,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
     let mheard = crate::test_helpers::make_mheard();
     let sessions_view = shared.sessions.view();
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
-    let connector = shared.connector.clone();
+    let packet = shared.packet.clone();
 
     use super::super::node_commands::{NodeCommands, NodeHandles};
     use super::super::service_commands::{CmsCommands, WpCommands, WpHandles};
@@ -42,7 +42,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
         Binding::compiled_in(super::super::node_commands::DEFINITIONS),
         NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            connector: shared.connector.clone(),
+            packet: shared.packet.clone(),
             my_id: shared.my_id,
             my_alias: shared.my_alias,
             config: std::sync::Arc::clone(&shared.config),
@@ -57,7 +57,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
         StationHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             timezone: jiff::tz::TimeZone::UTC,
-            connector: shared.connector.clone(),
+            packet: shared.packet.clone(),
             mheard: mheard.clone(),
         },
     );
@@ -87,7 +87,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
         stack,
         None,
         monitor_tx,
-        connector,
+        packet,
     );
     (ui, shared.auth.clone())
 }

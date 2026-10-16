@@ -17,7 +17,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::store::message as message_store;
 use urf::config::MailBeaconConfig;
-use urf::transport::Connector;
 use urf::types::message;
 use urf::types::station;
 
@@ -87,18 +86,18 @@ pub(crate) fn format_mail_for_beacon(callsigns: &[urf::types::message::Recipient
 
 pub fn spawn(
     config: &MailBeaconConfig,
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     station: station::Id,
     messages: message_store::Handle,
     cancel: CancellationToken,
 ) {
-    tokio::spawn(run(config.clone(), station, connector, messages, cancel));
+    tokio::spawn(run(config.clone(), station, packet, messages, cancel));
 }
 
 async fn run(
     config: MailBeaconConfig,
     src: station::Id,
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     messages: message_store::Handle,
     cancel: CancellationToken,
 ) {
@@ -135,14 +134,13 @@ async fn run(
                 Err(e) => log::warn!("mail beacon: reading who has mail: {e}"),
             }
         }
-        let ports = urf::transport::sending_ports(&connector.ports(), &config.ports);
+        let ports = urf::transport::sending_ports(&packet.ports(), &config.ports);
         if ports.is_empty() {
             log::debug!("mail beacon: no port to send on");
         }
         for (dst, payload) in beacons {
             for port in &ports {
-                let sent =
-                    connector.send_ui(port, src, *dst, &[], Bytes::from(payload.clone())).await;
+                let sent = packet.send_ui(port, src, *dst, &[], Bytes::from(payload.clone())).await;
                 match sent {
                     Ok(()) => log::debug!("mail beacon to {dst} sent on port {port}"),
                     Err(e) => log::debug!("mail beacon to {dst} on port {port}: {e}"),
@@ -242,52 +240,25 @@ mod tests {
             "5      K    100 B             A      040324 Subject\r5      !!\r"
         );
     }
-    struct Recording(
-        tokio::sync::mpsc::UnboundedSender<(port::Name, station::Id, Vec<u8>)>,
-        BTreeMap<port::Num, Port>,
-    );
+    fn recording(
+        sent: tokio::sync::mpsc::UnboundedSender<(port::Name, station::Id, Vec<u8>)>,
+    ) -> urf::packet::Protocol {
+        let (ui, mut uis) = tokio::sync::mpsc::unbounded_channel::<urf::packet::SentUi>();
+        tokio::spawn(async move {
+            while let Some(ui) = uis.recv().await {
+                let _ = sent.send((ui.port, ui.dst, ui.payload.to_vec()));
+            }
+        });
+        urf::packet::Protocol::double(urf::packet::Scripted {
+            ports: two_meters(),
+            ui: Some(ui),
+            ..urf::packet::Scripted::default()
+        })
+    }
 
     fn two_meters() -> BTreeMap<port::Num, Port> {
         let num = port::Num::new(1).unwrap();
         BTreeMap::from([(num, Port { num, name: urf::types::port::Name::parse("2m").unwrap() })])
-    }
-
-    #[async_trait::async_trait]
-    impl Connector for Recording {
-        async fn connect(
-            &self,
-            endpoint: urf::transport::Endpoint,
-        ) -> Result<urf::transport::Established, urf::transport::EngineError> {
-            panic!("a beacon places no call, yet {endpoint} was dialled")
-        }
-
-        async fn send_ui(
-            &self,
-            port: &port::Name,
-            _src: station::Id,
-            dst: station::Id,
-            _path: &[station::Id],
-            payload: Bytes,
-        ) -> Result<(), urf::transport::EngineError> {
-            let _ = self.0.send((port.to_owned(), dst, payload.to_vec()));
-            Ok(())
-        }
-
-        fn ports(&self) -> BTreeMap<port::Num, Port> {
-            self.1.clone()
-        }
-
-        async fn routes(
-            &self,
-        ) -> Result<urf::types::netrom::routing::Tables, urf::transport::EngineError> {
-            Err(urf::transport::EngineError::NoBackend)
-        }
-
-        async fn status(&self) -> Result<urf::transport::Status, urf::transport::EngineError> {
-            Err(urf::transport::EngineError::NoBackend)
-        }
-
-        fn listen(&self, _router: Arc<dyn urf::transport::Router>) {}
     }
 
     #[tokio::test(start_paused = true)]
@@ -311,7 +282,7 @@ mod tests {
         let cancel = CancellationToken::new();
         spawn(
             &config,
-            Arc::new(Recording(sent, two_meters())),
+            Arc::new(recording(sent)),
             station::Id::parse("N7LEM").unwrap(),
             store,
             cancel.clone(),
@@ -356,7 +327,7 @@ mod tests {
         let cancel = CancellationToken::new();
         spawn(
             &config,
-            Arc::new(Recording(sent, two_meters())),
+            Arc::new(recording(sent)),
             station::Id::parse("N7LEM").unwrap(),
             store,
             cancel.clone(),

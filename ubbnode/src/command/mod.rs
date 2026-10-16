@@ -178,16 +178,16 @@ pub(crate) enum EngineState {
     OutOfReach(String),
 }
 
-impl From<Result<&urf::transport::Status, &urf::transport::EngineError>> for EngineState {
-    fn from(status: Result<&urf::transport::Status, &urf::transport::EngineError>) -> Self {
-        use urf::transport::EngineError;
+impl From<Result<&urf::transport::Status, &urf::packet::ProtocolError>> for EngineState {
+    fn from(status: Result<&urf::transport::Status, &urf::packet::ProtocolError>) -> Self {
+        use urf::packet::ProtocolError;
         match status {
             Ok(status) => Self::Attached {
                 listeners: status.listeners.len(),
                 circuits: status.circuits.len(),
             },
-            Err(EngineError::NoBackend) => Self::NotAttached,
-            Err(EngineError::Failed(reason)) => Self::OutOfReach(reason.clone()),
+            Err(ProtocolError::NotConfigured) => Self::NotAttached,
+            Err(ProtocolError::Failed(reason)) => Self::OutOfReach(reason.clone()),
         }
     }
 }

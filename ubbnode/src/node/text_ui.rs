@@ -25,7 +25,6 @@ pub(crate) use crate::command::line::Response;
 use crate::session::Proven;
 use crate::session::State;
 use urf::monitor::MonitorFrame;
-use urf::transport::Connector;
 
 // ── TextUi ───────────────────────────────────────────────────────
 
@@ -97,7 +96,7 @@ pub(crate) struct TextUi {
     collect: Option<urf::identity::Token>,
     greeting: Option<String>,
     monitor: broadcast::Sender<MonitorFrame>,
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     /// The monitor subscription, held while the session's LISTEN
     /// names any port.
     heard: Option<broadcast::Receiver<MonitorFrame>>,
@@ -112,7 +111,7 @@ impl TextUi {
         stack: crate::command::stack::CommandStack,
         greeting: Option<String>,
         monitor: broadcast::Sender<MonitorFrame>,
-        connector: Arc<dyn Connector>,
+        packet: Arc<urf::packet::Protocol>,
     ) -> Self {
         Self {
             auth,
@@ -122,7 +121,7 @@ impl TextUi {
             collect: None,
             greeting,
             monitor,
-            connector,
+            packet,
             heard: None,
             decoder: urf::monitor::Decoder::default(),
         }
@@ -271,13 +270,13 @@ impl TextUi {
     /// A heard frame as LISTEN shows it, when it was heard on a port
     /// the session listens to.
     fn listened(
-        connector: &dyn Connector,
+        packet: &urf::packet::Protocol,
         decoder: &mut urf::monitor::Decoder,
         frame: &MonitorFrame,
         state: &State,
     ) -> Option<String> {
         let decoded = decoder.decode(frame)?;
-        let num = urf::transport::numbered(&connector.ports(), &frame.port)?;
+        let num = urf::transport::numbered(&packet.ports(), &frame.port)?;
         if !state.listen.contains(num) {
             return None;
         }
@@ -334,7 +333,7 @@ impl LineUi for TextUi {
             match heard.recv().await {
                 Ok(frame) => {
                     if let Some(text) =
-                        Self::listened(&*self.connector, &mut self.decoder, &frame, state)
+                        Self::listened(&self.packet, &mut self.decoder, &frame, state)
                     {
                         return Aside::Say(text);
                     }

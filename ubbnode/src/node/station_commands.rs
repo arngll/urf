@@ -29,8 +29,7 @@ use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::session::State;
-use urf::transport::Connector;
-use urf::transport::EngineError;
+use urf::packet::ProtocolError;
 use urf::types::netrom::routing;
 use urf::types::port;
 
@@ -48,7 +47,7 @@ pub(crate) fn definitions() -> &'static Binding<StationCommands> {
 pub(crate) struct StationHandles {
     pub clock: urf::types::time::Clock,
     pub timezone: jiff::tz::TimeZone,
-    pub connector: Arc<dyn Connector>,
+    pub packet: Arc<urf::packet::Protocol>,
     pub mheard: crate::store::mheard::Handle,
 }
 
@@ -102,15 +101,17 @@ fn ports_listing(ports: &std::collections::BTreeMap<port::Num, urf::transport::P
     out
 }
 
-fn absent(what: &str, why: &EngineError) -> String {
+fn absent(what: &str, why: &ProtocolError) -> String {
     match why {
-        EngineError::NoBackend => format!("No {what} \u{2014} protocol engine not attached\n"),
-        EngineError::Failed(reason) => format!("No {what}: {reason}\n"),
+        ProtocolError::NotConfigured => {
+            format!("No {what} \u{2014} protocol engine not attached\n")
+        }
+        ProtocolError::Failed(reason) => format!("No {what}: {reason}\n"),
     }
 }
 
-async fn tables(connector: &dyn Connector, what: &str) -> Result<routing::Tables, String> {
-    connector.routes().await.map_err(|e| absent(what, &e))
+async fn tables(packet: &urf::packet::Protocol, what: &str) -> Result<routing::Tables, String> {
+    packet.routes().await.map_err(|e| absent(what, &e))
 }
 
 /// The port a heard-list command was given, when it was; the
@@ -123,7 +124,7 @@ fn heard_on(
     context: &StationHandles,
     port: Option<port::Num>,
 ) -> Result<Vec<command::MheardEntry>, String> {
-    let ports = context.connector.ports();
+    let ports = context.packet.ports();
     let named = match port {
         None => None,
         Some(num) => Some(
@@ -176,7 +177,7 @@ impl Commands for StationCommands {
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
         match self {
-            Self::Ports => Ok(Evaluated::text(ports_listing(&context.connector.ports()))),
+            Self::Ports => Ok(Evaluated::text(ports_listing(&context.packet.ports()))),
             Self::Heard { port } => Ok(Evaluated::text(match heard_on(context, port) {
                 Ok(entries) => {
                     command::MheardDisplay { entries, now: context.clock.now() }.format()
@@ -195,7 +196,7 @@ impl Commands for StationCommands {
                 Ok(Evaluated::text(command::MheardExtDisplay { entries, tz, verbose }.format()))
             }
             Self::Nodes { node } => {
-                Ok(Evaluated::text(match tables(&*context.connector, "nodes").await {
+                Ok(Evaluated::text(match tables(&context.packet, "nodes").await {
                     Err(why) => why,
                     Ok(tables) => match node {
                         None => commands::cmd_nodes(&tables).format(),
@@ -204,16 +205,14 @@ impl Commands for StationCommands {
                     },
                 }))
             }
-            Self::Links => Ok(Evaluated::text(match context.connector.status().await {
+            Self::Links => Ok(Evaluated::text(match context.packet.status().await {
                 Ok(status) => commands::cmd_links(&status, context.clock.now()).format(),
                 Err(why) => absent("links", &why),
             })),
-            Self::Routes => {
-                Ok(Evaluated::text(match tables(&*context.connector, "routes").await {
-                    Ok(tables) => commands::cmd_routes(&tables).format(),
-                    Err(why) => why,
-                }))
-            }
+            Self::Routes => Ok(Evaluated::text(match tables(&context.packet, "routes").await {
+                Ok(tables) => commands::cmd_routes(&tables).format(),
+                Err(why) => why,
+            })),
         }
     }
 }
@@ -226,12 +225,8 @@ mod tests {
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
-    use bytes::Bytes;
-    use urf::transport::Endpoint;
-    use urf::transport::EngineError;
-    use urf::transport::Established;
+
     use urf::transport::Status;
-    use urf::transport::Unattached;
     use urf::types::netrom::Alias;
     use urf::types::station;
 
@@ -252,38 +247,12 @@ mod tests {
     }
 
     /// An engine that knows these tables and has these circuits up.
-    struct Knowing(routing::Tables, Status);
-
-    #[async_trait]
-    impl Connector for Knowing {
-        async fn connect(&self, _: Endpoint) -> Result<Established, EngineError> {
-            Err(EngineError::NoBackend)
-        }
-
-        async fn send_ui(
-            &self,
-            _: &port::Name,
-            _: station::Id,
-            _: station::Id,
-            _: &[station::Id],
-            _: Bytes,
-        ) -> Result<(), EngineError> {
-            Err(EngineError::NoBackend)
-        }
-
-        fn ports(&self) -> std::collections::BTreeMap<port::Num, urf::transport::Port> {
-            std::collections::BTreeMap::new()
-        }
-
-        async fn routes(&self) -> Result<routing::Tables, EngineError> {
-            Ok(self.0.clone())
-        }
-
-        async fn status(&self) -> Result<Status, EngineError> {
-            Ok(self.1.clone())
-        }
-
-        fn listen(&self, _: Arc<dyn urf::transport::Router>) {}
+    fn knowing(tables: routing::Tables, status: Status) -> urf::packet::Protocol {
+        urf::packet::Protocol::double(urf::packet::Scripted {
+            routes: Some(tables),
+            status: Some(status),
+            ..urf::packet::Scripted::default()
+        })
     }
 
     fn dest(
@@ -363,11 +332,11 @@ mod tests {
         }
     }
 
-    fn stack(connector: Arc<dyn Connector>) -> CommandStack {
+    fn stack(packet: Arc<urf::packet::Protocol>) -> CommandStack {
         let handles = StationHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_800_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
-            connector,
+            packet,
             mheard: crate::test_helpers::make_mheard(),
         };
         let parser =
@@ -375,8 +344,8 @@ mod tests {
         CommandStack::new(vec![Box::new(parser)])
     }
 
-    async fn ask(connector: Arc<dyn Connector>, line: &str) -> Vec<Response> {
-        stack(connector).dispatch(line, &mut test_state()).await
+    async fn ask(packet: Arc<urf::packet::Protocol>, line: &str) -> Vec<Response> {
+        stack(packet).dispatch(line, &mut test_state()).await
     }
 
     fn said(text: &str) -> Vec<Response> {
@@ -445,7 +414,7 @@ mod tests {
 
     #[tokio::test]
     async fn ports_and_the_heard_lists_are_worth_their_text() {
-        let unattached: Arc<dyn Connector> = Arc::new(Unattached);
+        let unattached: Arc<urf::packet::Protocol> = Arc::new(urf::packet::Protocol::none());
         assert_eq!(
             ask(unattached.clone(), "ports").await,
             said("No ports — protocol engine not attached\n")
@@ -501,7 +470,7 @@ mod tests {
         let mut context = StationHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::UTC,
-            connector: Arc::new(crate::test_helpers::Double::offering()),
+            packet: Arc::new(crate::test_helpers::Double::offering().protocol()),
             mheard,
         };
         let mut state = test_state();
@@ -532,7 +501,7 @@ mod tests {
         let mut context = StationHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
-            connector: Arc::new(Unattached),
+            packet: Arc::new(urf::packet::Protocol::none()),
             mheard,
         };
         let mut state = test_state();
@@ -556,7 +525,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_engine_is_read_for_nodes_routes_and_links() {
-        let knowing: Arc<dyn Connector> = Arc::new(Knowing(tables(), circuits_up()));
+        let knowing: Arc<urf::packet::Protocol> = Arc::new(knowing(tables(), circuits_up()));
         assert_eq!(
             ask(knowing.clone(), "NODES").await,
             said("Nodes:\nLEMBBS:N7LEM-1  MELB:VK3XYZ     VK4QQQ\n")
@@ -588,7 +557,7 @@ mod tests {
             ..dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 250, "vhf1")
         });
         assert_eq!(
-            ask(Arc::new(Knowing(tables, Status::default())), "NODES MELB").await,
+            ask(Arc::new(knowing(tables, Status::default())), "NODES MELB").await,
             said(
                 "Routes to MELB:VK3XYZ\n> 250 - vhf1 VK2DOT-2 INP3 hops 2 rtt 1230 ms\n  192 6 vhf0 VK2DOT-2\n  100 6 vhf1 VK2ABC\n"
             )
@@ -597,15 +566,15 @@ mod tests {
 
     #[tokio::test]
     async fn an_engine_that_knows_nothing_says_so() {
-        let empty: Arc<dyn Connector> =
-            Arc::new(Knowing(routing::Tables::default(), Status::default()));
+        let empty: Arc<urf::packet::Protocol> =
+            Arc::new(knowing(routing::Tables::default(), Status::default()));
         assert_eq!(ask(empty.clone(), "NODES").await, said("Nodes:\n  (none)\n"));
         assert_eq!(ask(empty, "ROUTES").await, said("Routes:\n  (none)\n"));
     }
 
     #[tokio::test]
     async fn without_an_engine_the_tables_are_absent() {
-        let unattached: Arc<dyn Connector> = Arc::new(Unattached);
+        let unattached: Arc<urf::packet::Protocol> = Arc::new(urf::packet::Protocol::none());
         assert_eq!(
             ask(unattached.clone(), "NODES").await,
             said("No nodes \u{2014} protocol engine not attached\n")

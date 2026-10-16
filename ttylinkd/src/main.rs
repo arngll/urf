@@ -29,9 +29,9 @@ use login::Refused;
 use operators::{Answered as Taken, Operators, Unanswered};
 use urf::circuit::{Circuit, Reader, Received, Terminal};
 use urf::config::ttylinkd::Config;
-use urf::engine::{Attached, Listeners};
 use urf::identity;
-use urf::transport::{Address, Connector, Protocol};
+use urf::packet::Listeners;
+use urf::transport::{Address, Protocol};
 use urf::transport::{Answered, Info, Router};
 use urf::tty;
 use urf::types::station;
@@ -91,14 +91,18 @@ async fn answer(config: Arc<Config>) -> anyhow::Result<impl Future<Output = anyh
     log::info!("ttylinkd is listening for operators on {at}");
 
     let (monitor, _) = broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
-    let attached = Attached::attach(&config.daemon, Listeners::at(&config.talk.addresses), monitor);
-    attached.listen(Arc::new(Talk { config: Arc::clone(&config), operators: operators.clone() }));
+    let packet = urf::packet::Protocol::attach(
+        &config.daemon,
+        Listeners::at(&config.talk.addresses),
+        monitor,
+    );
+    packet.listen(Arc::new(Talk { config: Arc::clone(&config), operators: operators.clone() }));
     for address in &config.talk.addresses {
         log::info!("ttylinkd answers at {address} through {}", config.daemon);
     }
 
     Ok(async move {
-        let _attached = attached;
+        let _packet = packet;
         operator_terminals(listener, operators, identity, config).await
     })
 }

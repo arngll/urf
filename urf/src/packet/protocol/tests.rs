@@ -9,8 +9,8 @@ use tokio::sync::{broadcast, mpsc};
 use super::*;
 use crate::circuit::{Circuit, Received};
 use crate::packet::double::{Double, serve};
-use crate::transport::{Endpoint, Port};
 use crate::transport::{Answered, Info, Router};
+use crate::transport::{Endpoint, Port};
 
 struct Recorder(mpsc::UnboundedSender<(Info, Circuit)>);
 
@@ -30,7 +30,7 @@ fn vhf() -> port::Name {
     port::Name::parse("vhf").unwrap()
 }
 
-async fn attached(double: Double) -> Attached {
+async fn attached(double: Double) -> Protocol {
     let channel = serve(double).await;
     let (monitor, _) = broadcast::channel(4);
     let listeners = Listeners::at(&[config::services::Address::Ax25 {
@@ -43,30 +43,33 @@ async fn attached(double: Double) -> Attached {
         Attaching { channel, listeners, monitor, ports: ports.clone(), registered: handle.0 };
     tokio::spawn(attaching.run(waiting));
     let detached = CancellationToken::new();
-    Attached {
+    Protocol(Inner::Attached(Attached {
         handle: handle.1,
         ports,
         binds: Mutex::default(),
         router,
         _detached: detached.drop_guard(),
-    }
+    }))
 }
 
-async fn ready(engine: &Attached) {
+async fn ready(protocol: &Protocol) {
+    let Inner::Attached(attached) = &protocol.0 else {
+        panic!("attached to packetd");
+    };
     for _ in 0..100 {
-        if !engine.ports().is_empty() && engine.handle.borrow().is_some() {
+        if !protocol.ports().is_empty() && attached.handle.borrow().is_some() {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("the engine never attached");
+    panic!("never attached to packetd");
 }
 
 #[tokio::test]
-async fn the_engines_ports_are_numbered_as_it_lists_them() {
-    let engine = attached(Double::default()).await;
-    ready(&engine).await;
-    let ports = engine.ports();
+async fn packetds_ports_are_numbered_as_it_lists_them() {
+    let protocol = attached(Double::default()).await;
+    ready(&protocol).await;
+    let ports = protocol.ports();
     assert_eq!(
         ports.values().map(|p| (p.num.get(), p.name.clone())).collect::<Vec<_>>(),
         vec![(1, vhf())]
@@ -74,12 +77,12 @@ async fn the_engines_ports_are_numbered_as_it_lists_them() {
 }
 
 #[tokio::test]
-async fn a_call_placed_is_named_by_what_the_engine_said_and_moves_data() {
-    let engine = attached(Double::default()).await;
-    ready(&engine).await;
+async fn a_call_placed_is_named_by_what_packetd_said_and_moves_data() {
+    let protocol = attached(Double::default()).await;
+    ready(&protocol).await;
     let endpoint =
         Endpoint::Ax25 { port: Some(vhf()), dst: id("W1AW"), via: Vec::new(), src: id("N7LEM") };
-    let mut placed = engine.connect(endpoint).await.unwrap();
+    let mut placed = protocol.connect(endpoint).await.unwrap();
     assert_eq!(
         (placed.id, placed.protocol, placed.port),
         (CircuitId(7), transport::Protocol::Ax25, Some(vhf()))
@@ -90,20 +93,20 @@ async fn a_call_placed_is_named_by_what_the_engine_said_and_moves_data() {
 
 #[tokio::test]
 async fn a_refused_call_fails_saying_busy() {
-    let engine = attached(Double { refuse_connect: true, ..Double::default() }).await;
-    ready(&engine).await;
+    let protocol = attached(Double { refuse_connect: true, ..Double::default() }).await;
+    ready(&protocol).await;
     let endpoint =
         Endpoint::Ax25 { port: Some(vhf()), dst: id("W1AW"), via: Vec::new(), src: id("N7LEM") };
-    let refused = engine.connect(endpoint).await.err();
+    let refused = protocol.connect(endpoint).await.err();
     assert_eq!(refused, Some(ProtocolError::Failed("busy".to_owned())));
 }
 
 #[tokio::test]
 async fn a_held_call_reaches_the_router_with_who_called_whom() {
-    let engine = attached(Double::default()).await;
-    ready(&engine).await;
+    let protocol = attached(Double::default()).await;
+    ready(&protocol).await;
     let (arrived, mut arrivals) = mpsc::unbounded_channel();
-    engine.listen(Arc::new(Recorder(arrived)));
+    protocol.listen(Arc::new(Recorder(arrived)));
     let (info, _circuit) =
         tokio::time::timeout(Duration::from_secs(10), arrivals.recv()).await.unwrap().unwrap();
     assert_eq!(
@@ -120,10 +123,10 @@ async fn a_held_call_reaches_the_router_with_who_called_whom() {
 
 #[tokio::test]
 async fn a_ui_frame_goes_out_through_a_bind() {
-    let engine = attached(Double::default()).await;
-    ready(&engine).await;
+    let protocol = attached(Double::default()).await;
+    ready(&protocol).await;
     let sent =
-        engine.send_ui(&vhf(), id("N7LEM"), id("ID"), &[], Bytes::from_static(b"N7LEM")).await;
+        protocol.send_ui(&vhf(), id("N7LEM"), id("ID"), &[], Bytes::from_static(b"N7LEM")).await;
     assert_eq!(sent, Ok(()));
 }
 
@@ -156,12 +159,15 @@ async fn a_double_answers_from_a_circuit_pair_and_records_what_it_sends() {
     assert_eq!(protocol.ports(), two_meters());
     let endpoint = Endpoint::Netrom { dst: id("W1AW"), user: id("N7LEM") };
     let mut placed = protocol.connect(endpoint.clone()).await.unwrap();
-    let (asked, mut far) = dialled.recv().await.unwrap();
+    let (asked, far) = dialled.recv().await.unwrap();
     assert_eq!(asked, endpoint);
     far.sender().send(Bytes::from_static(b"hi")).await.unwrap();
     assert_eq!(placed.circuit.recv().await, Ok(Received::Data(Bytes::from_static(b"hi"))));
     let port = port::Name::parse("2m").unwrap();
-    protocol.send_ui(&port, id("N7LEM"), id("ID"), &[], Bytes::from_static(b"N7LEM")).await.unwrap();
+    protocol
+        .send_ui(&port, id("N7LEM"), id("ID"), &[], Bytes::from_static(b"N7LEM"))
+        .await
+        .unwrap();
     assert_eq!(
         sent.recv().await,
         Some(SentUi {

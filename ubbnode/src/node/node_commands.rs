@@ -49,7 +49,7 @@ pub(crate) fn definitions() -> &'static Binding<NodeCommands> {
 /// What the session's commands run against.
 pub(crate) struct NodeHandles {
     pub clock: urf::types::time::Clock,
-    pub connector: std::sync::Arc<dyn urf::transport::Connector>,
+    pub packet: std::sync::Arc<urf::packet::Protocol>,
     pub my_id: station::Id,
     pub my_alias: Option<urf::types::netrom::Alias>,
     pub config: std::sync::Arc<urf::config::Config>,
@@ -232,7 +232,7 @@ impl NodeCommands {
                     },
                     Target::Netrom { dst } => Endpoint::Netrom { dst, user: state.id },
                     Target::Ax25 { port, dst, via } => {
-                        let ports = handles.connector.ports();
+                        let ports = handles.packet.ports();
                         let Some(port) = urf::transport::named(&ports, port) else {
                             return Ok(Evaluated::text(format!(
                                 "*** CONNECT: there is no port {port}\n"
@@ -265,7 +265,7 @@ impl NodeCommands {
             )),
             Self::Stats => {
                 let up = handles.clock.now().duration_since(handles.started_at);
-                let engine = EngineState::from(handles.connector.status().await.as_ref());
+                let engine = EngineState::from(handles.packet.status().await.as_ref());
                 shown(&commands::cmd_stats(
                     up.max(jiff::SignedDuration::ZERO),
                     &handles.sessions,
@@ -278,7 +278,7 @@ impl NodeCommands {
                 &handles.monitor_log,
                 &handles.sessions,
                 &handles.mheard,
-                EngineState::from(handles.connector.status().await.as_ref()),
+                EngineState::from(handles.packet.status().await.as_ref()),
             )),
             Self::Linked => shown(&commands::cmd_linked(&handles.sessions)),
         }
@@ -359,7 +359,7 @@ mod tests {
         std::mem::forget(cancel);
         NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            connector: std::sync::Arc::new(crate::test_helpers::Double::offering()),
+            packet: std::sync::Arc::new(crate::test_helpers::Double::offering().protocol()),
             my_id: ts.my_id,
             my_alias: ts.my_alias,
             config: std::sync::Arc::clone(&ts.config),
@@ -493,10 +493,13 @@ mod tests {
             pending: 0,
         };
         let mut handles = handles_with(urf::test_util::test_config());
-        handles.connector = std::sync::Arc::new(crate::test_helpers::Double {
-            status: Some(Status { listeners: vec![listening], circuits: Vec::new() }),
-            ..crate::test_helpers::Double::offering()
-        });
+        handles.packet = std::sync::Arc::new(
+            crate::test_helpers::Double {
+                status: Some(Status { listeners: vec![listening], circuits: Vec::new() }),
+                ..crate::test_helpers::Double::offering()
+            }
+            .protocol(),
+        );
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
@@ -645,7 +648,7 @@ mod tests {
         std::mem::forget(cancel);
         let handles = NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            connector: std::sync::Arc::new(crate::test_helpers::Double::offering()),
+            packet: std::sync::Arc::new(crate::test_helpers::Double::offering().protocol()),
             my_id: ts.my_id,
             my_alias: ts.my_alias,
             config: std::sync::Arc::clone(&ts.config),
@@ -710,7 +713,7 @@ mod tests {
         std::mem::forget(cancel);
         let handles = NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            connector: std::sync::Arc::new(crate::test_helpers::Double::offering()),
+            packet: std::sync::Arc::new(crate::test_helpers::Double::offering().protocol()),
             my_id: ts.my_id,
             my_alias: ts.my_alias,
             config: std::sync::Arc::clone(&ts.config),

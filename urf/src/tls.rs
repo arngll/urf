@@ -209,9 +209,9 @@ mod tests {
         });
 
         // Client: connect with a permissive verifier (self-signed).
-        let connector = testing::trust_anything();
+        let packet = testing::trust_anything();
         let domain = rustls_pki_types::ServerName::try_from("localhost").unwrap();
-        let mut client_stream = connector.connect(domain, client_io).await.unwrap();
+        let mut client_stream = packet.connect(domain, client_io).await.unwrap();
 
         client_stream.write_all(b"hello").await.unwrap();
         let mut buf = [0u8; 64];

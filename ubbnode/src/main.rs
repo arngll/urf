@@ -9,10 +9,10 @@
 //! configured server.  All subsystem logic lives in its owning task —
 //! main.rs is pure construction and wiring.
 //!
-//! The station attaches to the protocol engine when the operator
-//! names one — [`Attached`](urf::engine::Attached) speaks the
-//! session interface to packetd — and boots with
-//! [`Unattached`] when they do
+//! The station attaches to packetd when the operator
+//! names one — [`Protocol`](urf::packet::Protocol) speaks
+//! `packet.v1` to it — and boots with
+//! [`Protocol::none`](urf::packet::Protocol::none) when they do
 //! not, so telnet, SSH, HTTP, mail exchange, and chat are fully
 //! functional either way while radio connects are refused honestly.
 
@@ -31,7 +31,6 @@ use urf::config::schema::Owner;
 use urf::config::summary::summary;
 use urf::identity;
 use urf::tls;
-use urf::transport::Unattached;
 use urf::types::station;
 
 #[tokio::main]
@@ -150,7 +149,7 @@ struct Wiring {
     auth: auth::AuthService,
     forward: ubbnode::forward::service::ForwardHandle,
     sessions: urf::sessions::Sessions,
-    connector: Arc<dyn urf::transport::Connector>,
+    packet: Arc<urf::packet::Protocol>,
     tls_state: Option<tls::TlsState>,
     cancel: CancellationToken,
     _daemon: Option<urf::terminal::Handle>,
@@ -211,7 +210,7 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
     // Monitor broadcast channel — created here, cloned to all consumers.
     let (monitor_tx, _) = tokio::sync::broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
 
-    let connector = attach_engine(sc, &my_id, &destinations, &monitor_tx);
+    let packet = attach_packetd(sc, &my_id, &destinations, &monitor_tx);
 
     // Monitor log ring buffer + subscriber task.
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
@@ -233,9 +232,9 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
     }
 
     let stores = ubbnode::store::StoreHandles { messages, profiles, wp, hadr, mheard };
-    let Engines { chat, convers, forward } = spawn_engines(sc, &my_id, &connector, &stores, cancel);
+    let Engines { chat, convers, forward } = spawn_engines(sc, &my_id, &packet, &stores, cancel);
     let aprs = connect_aprs(sc);
-    spawn_beacons(sc, &connector, &my_id, &stores, cancel);
+    spawn_beacons(sc, &packet, &my_id, &stores, cancel);
 
     // The shared session wiring: the Maker (machinery modes) and the
     // application mode registry — every server that runs sessions
@@ -248,7 +247,7 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
         started_at: jiff::Timestamp::now(),
     };
     let engine = ubbnode::session::mode::EngineHandles {
-        connector: connector.clone(),
+        packet: packet.clone(),
         sessions: sessions.clone(),
         monitor_tx: monitor_tx.clone(),
         capture: urf::monitor::Capture::default(),
@@ -290,7 +289,7 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
         stores.mheard.clone(),
         services.chat.clone(),
     ));
-    connector.listen(router.clone());
+    packet.listen(router.clone());
     let _daemon = sc.daemon.as_ref().map(|daemon| {
         log::info!("Session daemon: {}", daemon.address);
         urf::terminal::Handle::spawn(&daemon.address, urf::terminal::listens(sc), router.clone())
@@ -308,34 +307,34 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
         auth,
         forward,
         sessions,
-        connector,
+        packet,
         tls_state,
         cancel: cancel.clone(),
         _daemon,
     })
 }
 
-// The protocol-engine interface: attached where the operator says
-// the engine is, and honestly unattached when they name none.
-fn attach_engine(
+// The packetd interface: attached where the operator says
+// packetd is, and honestly unattached when they name none.
+fn attach_packetd(
     sc: &urf::config::Config,
     my_id: &station::Id,
     destinations: &urf::session::Destinations,
     monitor_tx: &tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
-) -> Arc<dyn urf::transport::Connector> {
+) -> Arc<urf::packet::Protocol> {
     match &sc.tnc {
-        Some(engine) => {
-            let listeners = urf::engine::Listeners::new(
+        Some(tnc) => {
+            let listeners = urf::packet::Listeners::new(
                 my_id,
                 sc.netrom.as_ref().map(|netrom| &netrom.id),
                 destinations,
             );
             let attached =
-                urf::engine::Attached::attach(&engine.address, listeners, monitor_tx.clone());
-            log::info!("Protocol engine: {}", engine.address);
+                urf::packet::Protocol::attach(&tnc.address, listeners, monitor_tx.clone());
+            log::info!("packetd: {}", tnc.address);
             Arc::new(attached)
         }
-        None => Arc::new(Unattached),
+        None => Arc::new(urf::packet::Protocol::none()),
     }
 }
 
@@ -348,7 +347,7 @@ struct Engines {
 fn spawn_engines(
     sc: &urf::config::Config,
     my_id: &station::Id,
-    connector: &Arc<dyn urf::transport::Connector>,
+    packet: &Arc<urf::packet::Protocol>,
     stores: &ubbnode::store::StoreHandles,
     cancel: &CancellationToken,
 ) -> Engines {
@@ -356,11 +355,11 @@ fn spawn_engines(
     let chat_config = ubbnode::chat::Config::from_station_config(sc, my_id);
     let chat = chat_config
         .enabled
-        .then(|| chat::spawn_chat_task(chat_config, connector.clone(), cancel.child_token()));
+        .then(|| chat::spawn_chat_task(chat_config, packet.clone(), cancel.child_token()));
 
     // The CONVERS conference, and the links to other hosts it keeps up.
     let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|convers| {
-        ubbnode::services::convers::spawn(convers, my_id, connector, cancel.child_token())
+        ubbnode::services::convers::spawn(convers, my_id, packet, cancel.child_token())
     });
 
     // Forward engine task — spawned before the Maker so its handle is
@@ -376,7 +375,7 @@ fn spawn_engines(
             stores: stores.clone(),
             autofwd: sc.mail().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
             maint_interval,
-            connector: connector.clone(),
+            packet: packet.clone(),
             my_id: *my_id,
             wp_enabled: sc.mail().is_some_and(|mail| mail.wp_enabled),
             wp_broadcast_to: sc.mail().map(|mail| mail.wp_broadcast_to.clone()).unwrap_or_default(),
@@ -404,7 +403,7 @@ fn connect_aprs(sc: &urf::config::Config) -> Option<ubbnode::aprs::client::Clien
 
 fn spawn_beacons(
     sc: &urf::config::Config,
-    connector: &Arc<dyn urf::transport::Connector>,
+    packet: &Arc<urf::packet::Protocol>,
     my_id: &station::Id,
     stores: &ubbnode::store::StoreHandles,
     cancel: &CancellationToken,
@@ -417,13 +416,13 @@ fn spawn_beacons(
         && !beacons.is_empty()
     {
         let running =
-            ubbnode::services::beacon::spawn(beacons, connector, my_id, &cancel.child_token());
+            ubbnode::services::beacon::spawn(beacons, packet, my_id, &cancel.child_token());
         log::info!("{running} beacon(s) running");
     }
     if let Some(beacon) = sc.mail().and_then(|mail| mail.beacon.as_ref()) {
         ubbnode::mail::ui_beacon::spawn(
             beacon,
-            connector.clone(),
+            packet.clone(),
             *my_id,
             stores.messages.clone(),
             cancel.child_token(),
@@ -569,7 +568,7 @@ async fn start_servers(
                 } else {
                     ubbnode::relay::Login::Open
                 },
-                w.connector.clone(),
+                w.packet.clone(),
                 Some(w.forward.clone()),
                 w.cancel.clone(),
             )

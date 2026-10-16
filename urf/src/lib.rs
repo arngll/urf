@@ -20,7 +20,6 @@
 //!   the table of live sessions.
 //! - [`monitor`] — decoding and keeping monitored frames.
 //! - [`tty`] — the terminal line discipline.
-//! - [`engine`] — the attachment to a packet engine.
 
 #![allow(rustdoc::private_intra_doc_links)]
 
@@ -72,8 +71,6 @@ pub mod transport;
 #[cfg(feature = "full")]
 pub mod tty;
 
-#[cfg(feature = "full")]
-pub mod engine;
 #[cfg(feature = "full")]
 pub mod terminal;
 

@@ -9,7 +9,7 @@ use hyper_util::rt::TokioIo;
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint, Error, Uri};
 
-fn connector(
+fn packet(
     path: PathBuf,
 ) -> impl tower::Service<Uri, Response = TokioIo<UnixStream>, Error = std::io::Error, Future: Send>
 + Clone
@@ -22,18 +22,18 @@ fn connector(
 }
 
 pub fn unix_endpoint() -> Endpoint {
-    // The URI names nothing the connector uses; HTTP/2 wants an
+    // The URI names nothing the packet uses; HTTP/2 wants an
     // authority all the same.
     Endpoint::from_static("http://unix.socket")
 }
 
 /// A channel over the Unix socket at `path`.
 pub async fn unix(path: PathBuf) -> Result<Channel, Error> {
-    unix_endpoint().connect_with_connector(connector(path)).await
+    unix_endpoint().connect_with_connector(packet(path)).await
 }
 
 pub fn unix_lazy(endpoint: Endpoint, path: PathBuf) -> Channel {
-    endpoint.connect_with_connector_lazy(connector(path))
+    endpoint.connect_with_connector_lazy(packet(path))
 }
 
 /// A channel to the service at `target`.

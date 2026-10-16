@@ -98,7 +98,7 @@ pub async fn start_relay_server(
     addr: std::net::SocketAddr,
     fallback_to_relay: bool,
     login: Login,
-    connector: std::sync::Arc<dyn urf::transport::Connector>,
+    packet: std::sync::Arc<urf::packet::Protocol>,
     forward: Option<ForwardHandle>,
     cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
@@ -114,14 +114,14 @@ pub async fn start_relay_server(
     Ok(serve::connections(listener, "RELAY", cancel, None, move |stream, addr| {
         let forward = forward.clone();
         let login = login.clone();
-        let connector = connector.clone();
+        let packet = packet.clone();
         let fallback_msg = fallback_msg.clone();
         async move {
             handle_connection(
                 stream,
                 addr,
                 &login,
-                &connector,
+                &packet,
                 forward.as_ref(),
                 fallback_msg.as_deref(),
             )
@@ -175,7 +175,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
     stream: S,
     addr: SocketAddr,
     login: &Login,
-    connector: &std::sync::Arc<dyn urf::transport::Connector>,
+    packet: &std::sync::Arc<urf::packet::Protocol>,
     forward: Option<&ForwardHandle>,
     fallback_msg: Option<&str>,
 ) -> io::Result<()> {
@@ -221,7 +221,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
         Ok(Mode::Relay) => {}
         Ok(Mode::Pat { port, remote }) => {
             log::info!("Relay {addr}: PAT gateway {call} → {remote} on {port:?}");
-            return pat_gateway(framed, &call, port, &remote, connector).await;
+            return pat_gateway(framed, &call, port, &remote, packet).await;
         }
         Err(Refusal::NotACallsign(text)) => {
             framed.get_mut().write_all(format!("{text} is not a callsign\r\n").as_bytes()).await?;
@@ -251,24 +251,24 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
     id: &station::Id,
     port: Option<port::Num>,
     dst: &station::Id,
-    connector: &std::sync::Arc<dyn urf::transport::Connector>,
+    packet: &std::sync::Arc<urf::packet::Protocol>,
 ) -> io::Result<()> {
-    use urf::transport::EngineError;
+    use urf::packet::ProtocolError;
     use urf::transport::endpoint_for;
-    let endpoint = match endpoint_for(connector.as_ref(), port, id, dst) {
+    let endpoint = match endpoint_for(&packet.ports(), port, id, dst) {
         Ok(endpoint) => endpoint,
         Err(e) => {
             framed.get_mut().write_all(format!("Connect failed: {e}\r\n").as_bytes()).await?;
             return Ok(());
         }
     };
-    let established = match connector.connect(endpoint).await {
+    let established = match packet.connect(endpoint).await {
         Ok(established) => established,
-        Err(EngineError::NoBackend) => {
+        Err(ProtocolError::NotConfigured) => {
             framed.get_mut().write_all(b"No protocol engine attached\r\n").await?;
             return Ok(());
         }
-        Err(EngineError::Failed(reason)) => {
+        Err(ProtocolError::Failed(reason)) => {
             framed.get_mut().write_all(format!("Connect failed: {reason}\r\n").as_bytes()).await?;
             return Ok(());
         }
@@ -437,7 +437,7 @@ mod tests {
             free,
             false,
             Login::Open,
-            std::sync::Arc::new(urf::transport::Unattached),
+            std::sync::Arc::new(urf::packet::Protocol::none()),
             None,
             cancel.clone(),
         )
@@ -466,7 +466,7 @@ mod tests {
             free,
             false,
             login,
-            std::sync::Arc::new(urf::transport::Unattached),
+            std::sync::Arc::new(urf::packet::Protocol::none()),
             None,
             cancel.clone(),
         )
@@ -505,10 +505,11 @@ mod tests {
         use urf::transport::Endpoint;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
-        let connector = std::sync::Arc::new(crate::test_helpers::Double::answering(calls_tx));
+        let packet =
+            std::sync::Arc::new(crate::test_helpers::Double::answering(calls_tx).protocol());
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();
-        let server = start_relay_server(free, false, Login::Open, connector, None, cancel.clone())
+        let server = start_relay_server(free, false, Login::Open, packet, None, cancel.clone())
             .await
             .unwrap();
         async fn heard_until(client: &mut TcpStream, needle: &str) -> String {
@@ -532,7 +533,7 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
                 .await
                 .expect("the call is placed")
-                .expect("the connector");
+                .expect("the packet");
         assert_eq!(
             endpoint,
             Endpoint::Ax25 {
@@ -567,7 +568,7 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_secs(5), calls.recv())
                 .await
                 .expect("the call is placed")
-                .expect("the connector");
+                .expect("the packet");
         assert_eq!(endpoint, Endpoint::Netrom { dst: id("DOTNOD"), user: id("K1ABC") });
 
         cancel.cancel();
@@ -619,7 +620,7 @@ mod tests {
             free,
             false,
             Login::Open,
-            std::sync::Arc::new(urf::transport::Unattached),
+            std::sync::Arc::new(urf::packet::Protocol::none()),
             Some(forward),
             cancel.clone(),
         )

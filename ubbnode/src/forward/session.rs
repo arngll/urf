@@ -40,7 +40,6 @@ use urf::circuit::Received;
 use urf::circuit::Reset;
 use urf::config::ForwardRemoteConfig;
 use urf::config::Forwarding;
-use urf::transport::Connector;
 use urf::transport::Endpoint;
 use urf::types::message;
 use urf::types::station;
@@ -123,7 +122,7 @@ const BBS_IDLE_TIME: Duration = Duration::from_secs(900);
 /// a connect script for multi-hop routing, then exchanges FBB protocol
 /// and disconnects.  Store mutations go through the `ForwardHandle`.
 pub(crate) async fn run_forward_session(
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     fwd: ForwardHandle,
     remote: station::Id,
     endpoint: Endpoint,
@@ -142,7 +141,7 @@ pub(crate) async fn run_forward_session(
     );
 
     // Open the connection through the protocol engine.
-    let mut circuit = match connector.connect(endpoint).await {
+    let mut circuit = match packet.connect(endpoint).await {
         Ok(established) => {
             log::info!("Forward[{remote}]: connected to {dst}");
             established.circuit
@@ -160,8 +159,7 @@ pub(crate) async fn run_forward_session(
     let mut partner = Cow::Borrowed(&*partner);
     let mut idle = Some(BBS_IDLE_TIME);
     if !partner.connect_script.is_empty() {
-        let script =
-            run_script_phase(&remote, &partner.connect_script, l4, connector.as_ref(), now);
+        let script = run_script_phase(&remote, &partner.connect_script, l4, packet.as_ref(), now);
         let outcome = match tokio::time::timeout(partner.con_timeout, script).await {
             Ok(outcome) => outcome,
             Err(_) => Err(Error::ScriptTimeout(partner.con_timeout)),
@@ -372,7 +370,7 @@ async fn run_script_phase(
     remote: &station::Id,
     script_lines: &[String],
     l4: &mut Circuit,
-    connector: &dyn Connector,
+    packet: &urf::packet::Protocol,
     started_at: Timestamp,
 ) -> Result<ScriptFlags, Error> {
     let started = Instant::now();
@@ -399,7 +397,7 @@ async fn run_script_phase(
                 next
             }
             Running::Interlocked { port, then } => {
-                let busy = port_busy(connector, port).await;
+                let busy = port_busy(packet, port).await;
                 log::debug!("interlock on port {port}: {}", if busy { "busy" } else { "free" });
                 if busy {
                     then.busy()
@@ -459,9 +457,9 @@ fn script_heard(
     }
 }
 
-async fn port_busy(connector: &dyn Connector, port: urf::types::port::Num) -> bool {
-    let ports = connector.ports();
-    match connector.status().await {
+async fn port_busy(packet: &urf::packet::Protocol, port: urf::types::port::Num) -> bool {
+    let ports = packet.ports();
+    match packet.status().await {
         Ok(status) => status.circuits.iter().any(|circuit| {
             circuit
                 .port
@@ -531,7 +529,6 @@ mod tests {
     use urf::circuit::Close;
     use urf::circuit::pair;
     use urf::store::StoreError;
-    use urf::transport::Unattached;
     use urf::types::message;
 
     type Recorded = (Vec<String>, Vec<message::Id>);
@@ -580,13 +577,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
         let (calls_tx, mut calls) = mpsc::channel(1);
-        let connector = Arc::new(crate::test_helpers::Double::answering(calls_tx));
+        let packet = Arc::new(crate::test_helpers::Double::answering(calls_tx).protocol());
         let (fwd, _stored) = recording_forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let endpoint = Endpoint::Netrom { dst: remote, user: remote };
         let started = Instant::now();
         let session = tokio::spawn(run_forward_session(
-            connector,
+            packet,
             fwd,
             remote,
             endpoint,
@@ -645,13 +642,9 @@ mod tests {
         let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
         let began = Instant::now();
         let remote = station::Id::parse("W1AW").unwrap();
-        let phase = run_script_phase(
-            &remote,
-            &script,
-            &mut ours,
-            &Unattached,
-            Timestamp::constant(12 * 3600, 0),
-        );
+        let none = urf::packet::Protocol::none();
+        let phase =
+            run_script_phase(&remote, &script, &mut ours, &none, Timestamp::constant(12 * 3600, 0));
         partner.disconnect();
         assert!(matches!(phase.await, Err(Error::ScriptDisconnected)));
         assert_eq!(began.elapsed(), Duration::ZERO);
@@ -666,7 +659,7 @@ mod tests {
             &station::Id::parse("W1AW").unwrap(),
             &script,
             &mut ours,
-            &Unattached,
+            &urf::packet::Protocol::none(),
             Timestamp::constant(12 * 3600, 0),
         )
         .await
@@ -967,8 +960,8 @@ mod tests {
         let mut l4 = Circuit::new(sender, Box::new(urf::test_util::Scripted(rx)));
         let lines: Vec<String> = script.iter().map(|line| (*line).to_owned()).collect();
         let remote = station::Id::parse("W1AW").unwrap();
-        let connector = crate::test_helpers::Double::default();
-        run_script_phase(&remote, &lines, &mut l4, &connector, Timestamp::UNIX_EPOCH).await
+        let packet = crate::test_helpers::Double::default().protocol();
+        run_script_phase(&remote, &lines, &mut l4, &packet, Timestamp::UNIX_EPOCH).await
     }
 
     fn reset() -> Reset {

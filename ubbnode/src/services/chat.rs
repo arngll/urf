@@ -44,12 +44,10 @@ use crate::chat::{
 use urf::retry::Backoff;
 use urf::types::station;
 
-use urf::transport::Connector;
-
 use urf::circuit::Circuit;
 use urf::circuit::Received;
 use urf::circuit::lines;
-use urf::transport::EngineError;
+use urf::packet::ProtocolError;
 
 /// Capacity for the chat command channel.
 const CMD_CHANNEL_CAPACITY: usize = 64;
@@ -305,12 +303,12 @@ pub(crate) enum ChatError {
 /// Spawn the chat task.
 ///
 /// The task owns all link connection logic — it calls
-/// [`Connector::connect`] directly when the engine requests a link
+/// [`Protocol::connect`] directly when the engine requests a link
 /// connection.
 /// No external event loop is needed.
 pub fn spawn_chat_task(
     config: Config,
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> Handle {
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CHANNEL_CAPACITY);
@@ -323,7 +321,7 @@ pub fn spawn_chat_task(
         })
         .unzip();
 
-    tokio::spawn(run_chat_task(engine, answered, cmd_rx, connector, cmd_tx.clone(), cancel));
+    tokio::spawn(run_chat_task(engine, answered, cmd_rx, packet, cmd_tx.clone(), cancel));
 
     Handle { cmd_tx, links: Arc::new(links) }
 }
@@ -337,7 +335,7 @@ async fn run_chat_task(
     mut engine: Engine,
     links: Vec<(LinkId, station::Id, mpsc::Receiver<Circuit>)>,
     mut cmd_rx: mpsc::Receiver<Command>,
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     cmd_tx: mpsc::Sender<Command>,
     cancel: tokio_util::sync::CancellationToken,
 ) {
@@ -356,7 +354,7 @@ async fn run_chat_task(
             link_id,
             dst,
             local,
-            connector: connector.clone(),
+            packet: packet.clone(),
             cmd_tx: cmd_tx.clone(),
             cancel: cancel.clone(),
             answered,
@@ -393,7 +391,7 @@ struct LinkTask {
     link_id: LinkId,
     dst: station::Id,
     local: station::Id,
-    connector: Arc<dyn Connector>,
+    packet: Arc<urf::packet::Protocol>,
     cmd_tx: mpsc::Sender<Command>,
     cancel: tokio_util::sync::CancellationToken,
     answered: mpsc::Receiver<Circuit>,
@@ -486,7 +484,7 @@ impl LinkTask {
             Some(circuit) = self.answered.recv() => return Dialed::Answered(circuit),
         }
         tokio::select! {
-            dialed = connect_link(self.connector.as_ref(), self.link_id, &self.dst, &self.local) => {
+            dialed = connect_link(self.packet.as_ref(), self.link_id, &self.dst, &self.local) => {
                 dialed.map_or(Dialed::Failed, Dialed::Up)
             }
             Some(circuit) = self.answered.recv() => Dialed::Answered(circuit),
@@ -602,17 +600,17 @@ impl LinkTask {
 ///
 /// Returns the connected circuit on success, `None` on failure.
 async fn connect_link(
-    connector: &dyn Connector,
+    packet: &urf::packet::Protocol,
     link_id: LinkId,
     dst: &station::Id,
     local: &station::Id,
 ) -> Option<Circuit> {
-    match connector.connect(urf::transport::Endpoint::Netrom { dst: *dst, user: *local }).await {
+    match packet.connect(urf::transport::Endpoint::Netrom { dst: *dst, user: *local }).await {
         Ok(established) => {
             log::info!("Chat link {link_id:?}: connected to {dst}");
             Some(established.circuit)
         }
-        Err(EngineError::NoBackend) => {
+        Err(ProtocolError::NotConfigured) => {
             log::debug!("Chat link {link_id:?}: no protocol backend attached");
             None
         }
@@ -727,63 +725,6 @@ mod tests {
     use crate::chat::engine::LinkCfg;
     use urf::circuit::Circuit;
 
-    /// Test connector: every connect() hands the far end of an
-    /// in-memory adapter pair to the test.
-    struct TestConnector {
-        accept_tx: mpsc::Sender<(station::Id, Circuit)>,
-    }
-
-    #[async_trait::async_trait]
-    impl Connector for TestConnector {
-        async fn connect(
-            &self,
-            endpoint: urf::transport::Endpoint,
-        ) -> Result<urf::transport::Established, EngineError> {
-            let remote = match endpoint {
-                urf::transport::Endpoint::Netrom { dst, .. } => dst,
-                other => panic!("chat dials NET/ROM circuits, got {other}"),
-            };
-            let (near, far) = urf::circuit::pair(16);
-            self.accept_tx
-                .send((remote, far))
-                .await
-                .map_err(|_| EngineError::Failed("test accept channel closed".into()))?;
-            Ok(urf::transport::Established {
-                id: urf::transport::CircuitId(1),
-                protocol: urf::transport::Protocol::Netrom,
-                port: None,
-                circuit: near,
-            })
-        }
-
-        async fn send_ui(
-            &self,
-            _port: &urf::types::port::Name,
-            _src: station::Id,
-            _dst: station::Id,
-            _path: &[station::Id],
-            _payload: Bytes,
-        ) -> Result<(), EngineError> {
-            Err(EngineError::NoBackend)
-        }
-
-        fn ports(&self) -> std::collections::BTreeMap<urf::types::port::Num, urf::transport::Port> {
-            std::collections::BTreeMap::new()
-        }
-
-        async fn routes(
-            &self,
-        ) -> Result<urf::types::netrom::routing::Tables, urf::transport::EngineError> {
-            Err(urf::transport::EngineError::NoBackend)
-        }
-
-        async fn status(&self) -> Result<urf::transport::Status, urf::transport::EngineError> {
-            Err(urf::transport::EngineError::NoBackend)
-        }
-
-        fn listen(&self, _router: Arc<dyn urf::transport::Router>) {}
-    }
-
     struct Peer {
         peer: std::sync::Mutex<Option<Handle>>,
         together: Option<Arc<tokio::sync::Barrier>>,
@@ -798,14 +739,11 @@ mod tests {
                 dials: std::sync::atomic::AtomicUsize::new(0),
             })
         }
-    }
 
-    #[async_trait::async_trait]
-    impl Connector for Peer {
-        async fn connect(
-            &self,
+        async fn dial(
+            self: Arc<Self>,
             endpoint: urf::transport::Endpoint,
-        ) -> Result<urf::transport::Established, EngineError> {
+        ) -> Result<urf::transport::Established, ProtocolError> {
             let urf::transport::Endpoint::Netrom { dst, user } = endpoint else {
                 panic!("chat dials NET/ROM circuits, got {endpoint}");
             };
@@ -813,10 +751,9 @@ mod tests {
             let peer = self.peer.lock().unwrap().clone().expect("the peer is running");
             let (near, far) = urf::circuit::pair(64);
             match &self.together {
-                None => peer
-                    .answer(&user, far)
-                    .await
-                    .map_err(|_| EngineError::Failed(format!("{dst} took {user} for a person")))?,
+                None => peer.answer(&user, far).await.map_err(|_| {
+                    ProtocolError::Failed(format!("{dst} took {user} for a person"))
+                })?,
                 Some(together) => {
                     let together = Arc::clone(together);
                     tokio::spawn(async move {
@@ -833,32 +770,13 @@ mod tests {
             })
         }
 
-        async fn send_ui(
-            &self,
-            _port: &urf::types::port::Name,
-            _src: station::Id,
-            _dst: station::Id,
-            _path: &[station::Id],
-            _payload: Bytes,
-        ) -> Result<(), EngineError> {
-            Err(EngineError::NoBackend)
+        fn protocol(self: &Arc<Self>) -> Arc<urf::packet::Protocol> {
+            let peer = Arc::clone(self);
+            Arc::new(urf::packet::Protocol::double(urf::packet::Scripted {
+                dial: Some(Box::new(move |endpoint| Box::pin(Arc::clone(&peer).dial(endpoint)))),
+                ..urf::packet::Scripted::default()
+            }))
         }
-
-        fn ports(&self) -> std::collections::BTreeMap<urf::types::port::Num, urf::transport::Port> {
-            std::collections::BTreeMap::new()
-        }
-
-        async fn routes(
-            &self,
-        ) -> Result<urf::types::netrom::routing::Tables, urf::transport::EngineError> {
-            Err(urf::transport::EngineError::NoBackend)
-        }
-
-        async fn status(&self) -> Result<urf::transport::Status, urf::transport::EngineError> {
-            Err(urf::transport::EngineError::NoBackend)
-        }
-
-        fn listen(&self, _router: Arc<dyn urf::transport::Router>) {}
     }
 
     fn chat_station(node: &str, chat: &str, alias: &str, remote: &str) -> Config {
@@ -923,12 +841,12 @@ mod tests {
         let to_a = Peer::new(together);
         let a = spawn_chat_task(
             chat_station("AB8PA", "AB8PA-2", "PGACHT", "AB8PB-2"),
-            to_b.clone(),
+            to_b.protocol(),
             cancel.clone(),
         );
         let b = spawn_chat_task(
             chat_station("AB8PB", "AB8PB-2", "PGBCHT", "AB8PA-2"),
-            to_a.clone(),
+            to_a.protocol(),
             cancel.clone(),
         );
         *to_b.peer.lock().unwrap() = Some(b.clone());
@@ -950,56 +868,35 @@ mod tests {
         (to_b, to_a, a, b)
     }
 
-    /// Test connector that refuses every connect, reporting attempts.
-    struct RefusingConnector {
-        attempt_tx: mpsc::Sender<station::Id>,
-    }
-
-    #[async_trait::async_trait]
-    impl Connector for RefusingConnector {
-        async fn connect(
-            &self,
-            endpoint: urf::transport::Endpoint,
-        ) -> Result<urf::transport::Established, EngineError> {
-            let remote = match endpoint {
-                urf::transport::Endpoint::Netrom { dst, .. } => dst,
-                other => panic!("chat dials NET/ROM circuits, got {other}"),
-            };
-            let _ = self.attempt_tx.send(remote).await;
-            Err(EngineError::Failed(format!("destination not found: {remote}")))
-        }
-
-        async fn send_ui(
-            &self,
-            _port: &urf::types::port::Name,
-            _src: station::Id,
-            _dst: station::Id,
-            _path: &[station::Id],
-            _payload: Bytes,
-        ) -> Result<(), EngineError> {
-            Err(EngineError::NoBackend)
-        }
-
-        fn ports(&self) -> std::collections::BTreeMap<urf::types::port::Num, urf::transport::Port> {
-            std::collections::BTreeMap::new()
-        }
-
-        async fn routes(
-            &self,
-        ) -> Result<urf::types::netrom::routing::Tables, urf::transport::EngineError> {
-            Err(urf::transport::EngineError::NoBackend)
-        }
-
-        async fn status(&self) -> Result<urf::transport::Status, urf::transport::EngineError> {
-            Err(urf::transport::EngineError::NoBackend)
-        }
-
-        fn listen(&self, _router: Arc<dyn urf::transport::Router>) {}
-    }
-
-    fn test_connector() -> (Arc<dyn Connector>, mpsc::Receiver<(station::Id, Circuit)>) {
+    /// Test packet: every connect() hands the far end of an
+    /// in-memory adapter pair to the test.
+    fn test_connector() -> (Arc<urf::packet::Protocol>, mpsc::Receiver<(station::Id, Circuit)>) {
         let (accept_tx, accept_rx) = mpsc::channel(16);
-        (Arc::new(TestConnector { accept_tx }), accept_rx)
+        let dial: urf::packet::Dial = Box::new(move |endpoint| {
+            let accept_tx = accept_tx.clone();
+            Box::pin(async move {
+                let remote = match endpoint {
+                    urf::transport::Endpoint::Netrom { dst, .. } => dst,
+                    other => panic!("chat dials NET/ROM circuits, got {other}"),
+                };
+                let (near, far) = urf::circuit::pair(16);
+                accept_tx
+                    .send((remote, far))
+                    .await
+                    .map_err(|_| ProtocolError::Failed("test accept channel closed".into()))?;
+                Ok(urf::transport::Established {
+                    id: urf::transport::CircuitId(1),
+                    protocol: urf::transport::Protocol::Netrom,
+                    port: None,
+                    circuit: near,
+                })
+            })
+        });
+        let protocol = urf::packet::Protocol::double(urf::packet::Scripted {
+            dial: Some(dial),
+            ..urf::packet::Scripted::default()
+        });
+        (Arc::new(protocol), accept_rx)
     }
 
     fn test_config() -> Config {
@@ -1029,8 +926,8 @@ mod tests {
         config: Config,
         cancel: tokio_util::sync::CancellationToken,
     ) -> (Handle, mpsc::Receiver<(station::Id, Circuit)>) {
-        let (connector, accept_rx) = test_connector();
-        let handle = spawn_chat_task(config, connector, cancel);
+        let (packet, accept_rx) = test_connector();
+        let handle = spawn_chat_task(config, packet, cancel);
         (handle, accept_rx)
     }
 
@@ -1179,7 +1076,7 @@ mod tests {
         cancel.cancel();
     }
 
-    /// Link task spawns at startup and immediately connects via `Connector::connect`.
+    /// Link task spawns at startup and immediately connects via `Protocol::connect`.
     #[tokio::test(start_paused = true)]
     async fn link_task_connects_at_startup() {
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -1299,7 +1196,7 @@ mod tests {
     }
 
     fn link_task(
-        connector: Arc<dyn Connector>,
+        packet: Arc<urf::packet::Protocol>,
         cmd_tx: mpsc::Sender<Command>,
         cancel: &tokio_util::sync::CancellationToken,
         force: &Arc<Notify>,
@@ -1308,7 +1205,7 @@ mod tests {
             link_id: LinkId(0),
             dst: station::Id::parse("VK2DOT").unwrap(),
             local: station::Id::parse("W1AW").unwrap(),
-            connector,
+            packet,
             cmd_tx,
             cancel: cancel.clone(),
             answered: mpsc::channel(1).1,
@@ -1344,11 +1241,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_frame_sent_for_a_circuit_that_ended_is_not_sent_on_the_next() {
-        let (connector, mut accept_rx) = test_connector();
+        let (packet, mut accept_rx) = test_connector();
         let (cmd_tx, mut told) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
+        tokio::spawn(link_task(packet, cmd_tx, &cancel, &force).run());
         let (_, first) = accept_rx.recv().await.unwrap();
         let Some(Command::LinkTaskUp { outbound: ended, .. }) = told.recv().await else {
             panic!("the task says the first circuit is up");
@@ -1376,11 +1273,11 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_link_that_connects_and_dies_before_it_links_waits_longer_each_time_by_a_seeded_amount()
      {
-        let (connector, mut accept_rx) = test_connector();
+        let (packet, mut accept_rx) = test_connector();
         let (cmd_tx, _cmd_rx) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
+        tokio::spawn(link_task(packet, cmd_tx, &cancel, &force).run());
 
         let mut dialed_at = Vec::new();
         for _ in 0..3 {
@@ -1406,11 +1303,11 @@ mod tests {
     }
 
     async fn dialed_after_each_loop(dials: usize, up_for: std::time::Duration) -> Vec<u128> {
-        let (connector, mut accept_rx) = test_connector();
+        let (packet, mut accept_rx) = test_connector();
         let (cmd_tx, mut told) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
+        tokio::spawn(link_task(packet, cmd_tx, &cancel, &force).run());
 
         let mut waits = Vec::new();
         let mut circuits = Vec::new();
@@ -1446,11 +1343,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_close_ends_the_circuit_after_what_is_queued_ahead_of_it() {
-        let (connector, mut accept_rx) = test_connector();
+        let (packet, mut accept_rx) = test_connector();
         let (cmd_tx, mut told) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
+        tokio::spawn(link_task(packet, cmd_tx, &cancel, &force).run());
         let (_, mut far) = accept_rx.recv().await.unwrap();
         let msg_tx = up(&mut told).await;
 
@@ -1474,11 +1371,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_link_task_dials_only_when_the_engine_says_it_may() {
-        let (connector, mut accept_rx) = test_connector();
+        let (packet, mut accept_rx) = test_connector();
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<Command>(64);
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
+        tokio::spawn(link_task(packet, cmd_tx, &cancel, &force).run());
 
         let Some(Command::MayDial { link_id, reply }) = cmd_rx.recv().await else {
             panic!("the task asks before it dials");
@@ -1603,12 +1500,26 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn link_task_connect_fail_retries() {
         let (attempt_tx, mut attempt_rx) = mpsc::channel(16);
-        let connector: Arc<dyn Connector> = Arc::new(RefusingConnector { attempt_tx });
+        let dial: urf::packet::Dial = Box::new(move |endpoint| {
+            let attempt_tx = attempt_tx.clone();
+            Box::pin(async move {
+                let remote = match endpoint {
+                    urf::transport::Endpoint::Netrom { dst, .. } => dst,
+                    other => panic!("chat dials NET/ROM circuits, got {other}"),
+                };
+                let _ = attempt_tx.send(remote).await;
+                Err(ProtocolError::Failed(format!("destination not found: {remote}")))
+            })
+        });
+        let packet = Arc::new(urf::packet::Protocol::double(urf::packet::Scripted {
+            dial: Some(dial),
+            ..urf::packet::Scripted::default()
+        }));
         let (cmd_tx, mut cmd_rx) = dials_allowed();
         let cancel = tokio_util::sync::CancellationToken::new();
         let force = Arc::new(Notify::new());
 
-        tokio::spawn(link_task(connector, cmd_tx, &cancel, &force).run());
+        tokio::spawn(link_task(packet, cmd_tx, &cancel, &force).run());
 
         // The link task attempts a connect, which is refused.
         let remote = tokio::time::timeout(std::time::Duration::from_secs(1), attempt_rx.recv())

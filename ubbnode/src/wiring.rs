@@ -198,7 +198,7 @@ mod tests {
                 welcome_msg: String::new(),
                 links: vec![crate::chat::engine::LinkCfg { id: id("VK2DOT"), alias: None }],
             },
-            std::sync::Arc::new(Double::answering(calls_tx)),
+            std::sync::Arc::new(Double::answering(calls_tx).protocol()),
             cancel.clone(),
         );
         let (_, mut far) = calls.recv().await.unwrap();
@@ -244,7 +244,7 @@ mod tests {
                 welcome_msg: String::new(),
                 links: vec![crate::chat::engine::LinkCfg { id: id("VK2DOT"), alias: None }],
             },
-            std::sync::Arc::new(Double::answering(calls_tx)),
+            std::sync::Arc::new(Double::answering(calls_tx).protocol()),
             cancel.clone(),
         );
         let (_, mut far) = calls.recv().await.unwrap();

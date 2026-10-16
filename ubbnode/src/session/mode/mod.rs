@@ -44,12 +44,11 @@ use jiff::Timestamp;
 use tokio::sync::broadcast;
 use urf::config;
 use urf::monitor::MonitorLog;
+use urf::packet::ProtocolError;
 use urf::sessions::Placed;
 use urf::sessions::Sessions;
 use urf::transport::Address;
-use urf::transport::Connector;
 use urf::transport::Endpoint;
-use urf::transport::EngineError;
 use urf::types::keys::SessionKey;
 use urf::types::station;
 
@@ -357,7 +356,7 @@ impl StationView {
 #[derive(Clone)]
 pub struct EngineHandles {
     /// Control-plane seam to the protocol engine.
-    pub connector: Arc<dyn Connector>,
+    pub packet: Arc<urf::packet::Protocol>,
     /// Session registry (writer; derive views with
     /// [`Sessions::view`]).
     pub sessions: Sessions,
@@ -473,7 +472,7 @@ impl Maker {
             Endpoint::Ax25 { dst, .. } | Endpoint::Netrom { dst, .. } => Address::Station(*dst),
             Endpoint::Rose { dst, .. } => Address::X121(*dst),
         };
-        let connecting = self.engine.connector.connect(endpoint);
+        let connecting = self.engine.packet.connect(endpoint);
         let mut typed = Vec::new();
         tty.set_mode(urf::tty::Mode::Raw);
         let answered = tokio::select! {
@@ -488,10 +487,10 @@ impl Maker {
         };
         let established = match answered {
             Ok(established) => established,
-            Err(EngineError::NoBackend) => {
+            Err(ProtocolError::NotConfigured) => {
                 return Box::new(ErrorStub::new("No protocol engine attached\n".into()));
             }
-            Err(EngineError::Failed(reason)) => {
+            Err(ProtocolError::Failed(reason)) => {
                 return Box::new(ErrorStub::new(format!("Connect failed: {reason}\n")));
             }
         };
@@ -688,7 +687,7 @@ mod tests {
     async fn a_placed_call_is_paired_with_the_session_that_placed_it_until_it_ends() {
         let (mut ts, _cancel) = spawn_station();
         let (far_tx, mut far_rx) = tokio::sync::mpsc::channel(1);
-        ts.connector = Arc::new(crate::test_helpers::Double::answering(far_tx));
+        ts.packet = Arc::new(crate::test_helpers::Double::answering(far_tx).protocol());
         let (maker, app_modes) = (ts.maker(), ts.app_modes());
         let record = SessionRecord {
             remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),

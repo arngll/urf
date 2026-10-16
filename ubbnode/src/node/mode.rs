@@ -93,7 +93,7 @@ impl Wired {
             node_commands::definitions().clone(),
             NodeHandles {
                 clock: urf::types::time::Clock::system(),
-                connector: self.engine.connector.clone(),
+                packet: self.engine.packet.clone(),
                 my_id: self.station.my_id,
                 my_alias: self.station.my_alias,
                 config: std::sync::Arc::clone(&self.station.config),
@@ -108,7 +108,7 @@ impl Wired {
             StationHandles {
                 clock: urf::types::time::Clock::system(),
                 timezone: jiff::tz::TimeZone::system(),
-                connector: self.engine.connector.clone(),
+                packet: self.engine.packet.clone(),
                 mheard: self.mheard.clone(),
             },
         );
@@ -171,7 +171,7 @@ impl Wired {
             self.stack(),
             self.station.config.station.ctext.clone(),
             self.engine.monitor_tx.clone(),
-            self.engine.connector.clone(),
+            self.engine.packet.clone(),
         )
     }
 }
@@ -319,7 +319,7 @@ mod tests {
         let convers = crate::services::convers::spawn(
             &urf::config::ConversConfig::default(),
             &ts.my_id,
-            &ts.connector,
+            &ts.packet,
             tokio_util::sync::CancellationToken::new(),
         );
         let services = ServiceHandles { convers: Some(convers), ..Default::default() };

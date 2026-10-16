@@ -836,7 +836,7 @@ pub(crate) mod tests_support {
                 },
                 autofwd: urf::config::AutofwdConfig::default(),
                 maint_interval: None,
-                connector: std::sync::Arc::new(urf::transport::Unattached),
+                packet: std::sync::Arc::new(urf::packet::Protocol::none()),
                 my_id: urf::types::station::Id::try_from("N7LEM").unwrap(),
                 wp_enabled: false,
                 wp_broadcast_to: Vec::new(),
