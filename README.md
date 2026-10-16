@@ -40,8 +40,9 @@ AGWPE services are also provided.
 
 The workspace's crates, from the bottom:
 
-* `proto/modem`, `proto/packet`, `proto/aprs`: the gRPC interfaces
-  to a modem, to the packet protocol layer, and to the APRS daemon.
+* `proto/modem`, `proto/packet`, `proto/terminal`, `proto/aprs`:
+  the gRPC interfaces to a modem, to the packet protocol layer, to
+  sessiond's telnet and SSH sessions, and to the APRS daemon.
 * `urf`: what every urf program shares: the domain types, the
   station configuration, circuits, the session interface, the
   attachment to a packet engine, the monitor, the terminal line
@@ -53,7 +54,7 @@ The workspace's crates, from the bottom:
 * `packetd`: the packet protocol layer, over its sans-IO protocol
   crate `packetd/protocol`.
 * `sessiond`: the session daemon: telnet and SSH, offered as
-  circuits on the session interface.
+  sessions on the terminal interface (`proto/terminal`).
 * `ubbnode`: the node, BBS, mail and chat application and the
   servers in front of its stores.
 * `ttylinkd`, `aprsd`, `kissemud`: the TTY Link service, the APRS

@@ -6,10 +6,8 @@ use std::sync::OnceLock;
 use tokio_util::sync::CancellationToken;
 use urf::auth::{AuthService, Config};
 use urf::identity::{Local, store};
-use urf::transport::Protocol;
-use urf::types::station;
 
-use super::{Connection, Listener, Live, Service};
+use super::{Connection, Listener, Service, Waiting};
 
 fn service() -> Service {
     static AUTH: OnceLock<AuthService> = OnceLock::new();
@@ -23,23 +21,17 @@ fn listener(owner: u64, port: u16) -> Listener {
     let (sender, offers) = async_channel::bounded(1);
     Listener {
         owner: Connection::from(owner),
-        protocol: Protocol::Telnet,
         address: SocketAddr::from(([127, 0, 0, 1], port)),
-        backlog: 1,
         sender,
         offers,
         stop: CancellationToken::new(),
+        calls: CancellationToken::new(),
     }
 }
 
-fn live(user: &str) -> Live {
-    Live {
-        protocol: Protocol::Telnet,
-        remote: SocketAddr::from(([127, 0, 0, 1], 40000)),
-        local: SocketAddr::from(([127, 0, 0, 1], 6300)),
-        user: station::Id::parse(user).expect("a station"),
-        opened: jiff::Timestamp::UNIX_EPOCH,
-    }
+fn waiting(owner: u64) -> Waiting {
+    let (circuit, _caller) = urf::circuit::pair(1);
+    Waiting { owner: Connection::from(owner), circuit }
 }
 
 #[test]
@@ -61,34 +53,34 @@ fn a_lost_connection_takes_its_own_listeners_and_no_others() {
 }
 
 #[test]
-fn two_circuits_taken_at_once_are_numbered_apart() {
+fn two_sessions_offered_at_once_are_numbered_apart() {
     loom::model(|| {
         let service = service();
         let other = {
             let service = service.clone();
-            loom::thread::spawn(move || service.admit(live("N7LEM")))
+            loom::thread::spawn(move || service.wait(waiting(2)))
         };
-        let mine = service.admit(live("VK2DOT"));
+        let mine = service.wait(waiting(1));
         let theirs = other.join().expect("the other thread");
         assert_ne!(mine, theirs);
-        let circuits = service.circuits();
-        assert_eq!(circuits.get(&mine).map(|l| l.user.to_string()), Some("VK2DOT".to_owned()));
-        assert_eq!(circuits.get(&theirs).map(|l| l.user.to_string()), Some("N7LEM".to_owned()));
+        let sessions = service.sessions();
+        assert_eq!(sessions.get(&mine).map(|w| w.owner), Some(Connection::from(1)));
+        assert_eq!(sessions.get(&theirs).map(|w| w.owner), Some(Connection::from(2)));
     });
 }
 
 #[test]
-fn a_circuit_ending_while_another_is_taken_leaves_the_new_one() {
+fn a_session_attached_while_another_is_offered_leaves_the_new_one_waiting() {
     loom::model(|| {
         let service = service();
-        let ending = service.admit(live("N7LEM"));
-        let hanging_up = {
+        let attached = service.wait(waiting(1));
+        let attaching = {
             let service = service.clone();
-            loom::thread::spawn(move || service.circuits().remove(&ending).is_some())
+            loom::thread::spawn(move || service.sessions().remove(&attached).is_some())
         };
-        let taken = service.admit(live("VK2DOT"));
-        assert!(hanging_up.join().expect("the hanging-up thread"));
-        let left: Vec<u64> = service.circuits().keys().copied().collect();
-        assert_eq!(left, [taken]);
+        let offered = service.wait(waiting(1));
+        assert!(attaching.join().expect("the attaching thread"));
+        let left: Vec<u64> = service.sessions().keys().copied().collect();
+        assert_eq!(left, [offered]);
     });
 }

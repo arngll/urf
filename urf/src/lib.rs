@@ -74,6 +74,8 @@ pub mod tty;
 
 #[cfg(feature = "full")]
 pub mod engine;
+#[cfg(feature = "full")]
+pub mod terminal;
 
 #[cfg(all(feature = "full", any(test, feature = "test-util")))]
 pub mod test_util;

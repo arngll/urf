@@ -153,7 +153,7 @@ struct Wiring {
     connector: Arc<dyn urf::transport::Connector>,
     tls_state: Option<tls::TlsState>,
     cancel: CancellationToken,
-    _daemon: Option<urf::engine::Attached>,
+    _daemon: Option<urf::terminal::Handle>,
 }
 
 impl Wiring {
@@ -294,15 +294,8 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
     ));
     connector.listen(router.clone());
     let _daemon = sc.daemon.as_ref().map(|daemon| {
-        let attached = urf::engine::Attached::attach(
-            &daemon.address,
-            urf::engine::Listeners::terminals(sc),
-            monitor_tx.clone(),
-            datagram_tx.clone(),
-        );
-        urf::transport::Connector::listen(&attached, router.clone());
         log::info!("Session daemon: {}", daemon.address);
-        attached
+        urf::terminal::Handle::spawn(&daemon.address, urf::terminal::listens(sc), router.clone())
     });
 
     Ok(Wiring {

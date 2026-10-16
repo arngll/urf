@@ -114,6 +114,12 @@ impl From<u64> for Connection {
     }
 }
 
+impl From<Connection> for u64 {
+    fn from(connection: Connection) -> Self {
+        connection.0
+    }
+}
+
 impl std::fmt::Display for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)

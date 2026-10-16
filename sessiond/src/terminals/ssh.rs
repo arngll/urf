@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-interface](/docs/sessiond/design/session-interface.md)
+//! Design: [terminal-interface](/docs/sessiond/design/terminal-interface.md)
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -13,12 +13,11 @@ use russh::{Channel, ChannelId};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use super::{CIRCUIT_QUEUE, Offer};
+use super::{CIRCUIT_QUEUE, Channel as Opened, Login, Offer};
 use urf::auth::AuthService;
 use urf::circuit::{Circuit, Received, Sender, pair, pump};
 use urf::identity::Verified;
 use urf::serve;
-use urf::transport::Protocol;
 use urf::types::station;
 
 #[derive(Debug, thiserror::Error)]
@@ -36,13 +35,14 @@ pub(super) fn random_ed25519() -> russh::keys::PrivateKey {
     russh::keys::ssh_key::private::Ed25519Keypair::random(&mut rand::rng()).into()
 }
 
-pub(super) fn host_key(path: &str) -> Result<russh::keys::PrivateKey, HostKeyError> {
-    let path = std::path::Path::new(path);
-    if !path.as_os_str().is_empty() && path.exists() {
+pub(super) fn host_key(
+    path: Option<&std::path::Path>,
+) -> Result<russh::keys::PrivateKey, HostKeyError> {
+    if let Some(path) = path.filter(|path| path.exists()) {
         return Ok(russh::keys::load_secret_key(path, None)?);
     }
     let key = random_ed25519();
-    if !path.as_os_str().is_empty() {
+    if let Some(path) = path {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
@@ -110,22 +110,15 @@ impl Caller {
         Auth::Accept
     }
 
-    fn offer(&self, protocol: Protocol) -> Option<Circuit> {
+    fn offer(&self, channel: Opened) -> Option<Circuit> {
         let user = self.user?;
         let (ours, theirs) = pair(CIRCUIT_QUEUE);
-        let offer = Offer {
-            protocol,
-            remote: self.remote,
-            local: self.local,
-            user,
-            authenticated: true,
-            local_echo: false,
-            circuit: theirs,
-        };
+        let login = Login::Ssh(channel);
+        let offer = Offer { login, remote: self.remote, local: self.local, user, circuit: theirs };
         match self.offers.try_send(offer) {
             Ok(()) => Some(ours),
             Err(e) => {
-                log::info!("SSH from {}: {protocol} not offered: {e}", self.remote);
+                log::info!("SSH from {}: {} not offered: {e}", self.remote, login.named());
                 None
             }
         }
@@ -199,7 +192,7 @@ impl russh::server::Handler for Caller {
             session.channel_failure(channel_id)?;
             return Ok(());
         }
-        let Some(circuit) = self.offer(Protocol::Ssh) else {
+        let Some(circuit) = self.offer(Opened::Shell) else {
             session.channel_failure(channel_id)?;
             return Ok(());
         };
@@ -236,7 +229,7 @@ impl russh::server::Handler for Caller {
             session.channel_failure(channel_id)?;
             return Ok(());
         };
-        let Some(circuit) = self.offer(Protocol::Sftp) else {
+        let Some(circuit) = self.offer(Opened::Sftp) else {
             session.channel_failure(channel_id)?;
             return Ok(());
         };

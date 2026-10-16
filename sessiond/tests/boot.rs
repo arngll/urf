@@ -288,51 +288,30 @@ sessions {{
     child.says("sessiond daemon up", Duration::from_secs(10));
     assert!(socket.exists(), "the daemon serves the session interface on {}", socket.display());
 
-    let telnet =
-        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+    let telnet = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
+        use terminal_api::v1;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let channel = urf::engine::dial(&urf::config::tnc::Address::Unix(socket.clone()));
-        let mut client = packet_api::packet_client::PacketClient::new(channel);
+        let channel = urf::dial::unix(socket.clone()).await.unwrap();
+        let mut client = v1::terminal_client::TerminalClient::new(channel);
         let listener = client
-            .listen(packet_api::ListenRequest {
-                listen: Some(packet_api::listen_request::Listen::Telnet(
-                    packet_api::TelnetListen {
-                        address: Some(packet_api::Socket { address: telnet.clone() }),
-                        tls: None,
-                        srp: false,
-                        service: "telnet".to_owned(),
-                    },
-                )),
+            .listen(v1::ListenRequest {
+                protocol: Some(v1::listen_request::Protocol::Telnet(v1::TelnetListen {
+                    address: Some(urf::terminal::wire::socket_address(telnet)),
+                    tls: None,
+                    srp: false,
+                })),
                 backlog: None,
+                service: "telnet".to_owned(),
             })
             .await
             .unwrap()
             .into_inner()
             .listener;
-        let (to_sessiond, requests) = tokio::sync::mpsc::channel(4);
-        to_sessiond
-            .send(packet_api::Inbound {
-                message: Some(packet_api::inbound::Message::Take(packet_api::Take {
-                    listener,
-                    paclen: None,
-                    report_outstanding: false,
-                })),
-            })
-            .await
-            .unwrap();
-        let accepting = tokio::spawn({
-            let mut client = client.clone();
-            async move {
-                client
-                    .accept(tokio_stream::wrappers::ReceiverStream::new(requests))
-                    .await
-                    .map(tonic::Response::into_inner)
-            }
-        });
+        let mut calls = client.calls(v1::CallsRequest { listener }).await.unwrap().into_inner();
 
-        let mut caller = tokio::net::TcpStream::connect(&telnet).await.unwrap();
+        let mut caller = tokio::net::TcpStream::connect(telnet).await.unwrap();
         let mut heard = Vec::new();
         let mut chunk = [0u8; 256];
         while !String::from_utf8_lossy(&heard).contains("user: ") {
@@ -342,19 +321,20 @@ sessions {{
         }
         caller.write_all(b"W1AW\r\n").await.unwrap();
 
-        let mut circuit = tokio::time::timeout(Duration::from_secs(5), accepting)
+        let offered = tokio::time::timeout(Duration::from_secs(5), calls.message())
             .await
-            .expect("a circuit")
+            .expect("an offer")
             .unwrap()
             .unwrap();
-        let first = circuit.message().await.unwrap().unwrap();
-        let Some(packet_api::from_engine::Message::Established(established)) = first.message else {
-            panic!("expected Established, got {first:?}");
-        };
-        assert_eq!(established.protocol, packet_api::Protocol::Telnet as i32);
         assert_eq!(
-            established.user,
-            Some(packet_api::Station { callsign: "W1AW".into(), ssid: 0 })
+            (offered.user.as_str(), offered.protocol),
+            (
+                "W1AW",
+                Some(v1::offered::Protocol::Telnet(v1::TelnetCaller {
+                    authenticated: false,
+                    local_echo: false
+                }))
+            )
         );
     });
 

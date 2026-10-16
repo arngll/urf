@@ -201,6 +201,11 @@ than enumerating what it answers.
 
 ### Two servers
 
+Superseded (urf-e5u.21, 2026-10-16): sessiond no longer serves this
+interface.  Telnet and SSH have an interface of their own,
+[terminal-interface.md](terminal-interface.md), which ubbnode uses
+through `urf::terminal`.  What follows is the design as it was.
+
 The interface has two servers (Dan, 2026-09-17: "treat telnet et al
 like any other session-level protocol; keep it in usrv").  ukza
 serves it for the radio protocols and usrv for the terminal protocols

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-interface](/docs/sessiond/design/session-interface.md),
+//! Design: [terminal-interface](/docs/sessiond/design/terminal-interface.md),
 //! [session-daemon](/docs/sessiond/design/session-daemon.md)
 
 use std::collections::HashMap;
@@ -8,14 +8,12 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
-use bytes::Bytes;
-use packet_api::packet_server::{Packet, PacketServer};
-use packet_api::{
-    CircuitStatus, CloseReply, CloseRequest, Established, Event, Failed, FailureReason, FromEngine,
-    Inbound, ListenReply, ListenRequest, ListenerStatus, Message, MonitorRequest, Outbound,
-    PortsReply, PortsRequest, RecvMsgRequest, RoutesReply, RoutesRequest, SendMsgReply,
-    SendMsgRequest, Socket, StatusReply, StatusRequest, from_engine, inbound, listen_request,
+use terminal_api::v1::terminal_server::{Terminal, TerminalServer};
+use terminal_api::v1::{
+    self, AttachUp, CallsRequest, CloseReply, CloseRequest, ListenReply, ListenRequest, Offered,
+    SessionEvent, attach_up, session_event,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -25,12 +23,17 @@ use tonic::{Request, Response, Status, Streaming};
 
 use urf::auth::AuthService;
 use urf::circuit::{self, Circuit, Received, Sender};
-use urf::transport::Protocol;
+use urf::listen::Connection;
+use urf::terminal::wire::{self, Backlog};
+use urf::terminal::{Listen, Tls};
 use urf::types::station;
 
 use crate::sync::{AtomicU64, Mutex, MutexGuard};
+use descriptor::{Keys, Kind};
 
+mod descriptor;
 mod ssh;
+mod status;
 mod telnet;
 
 #[cfg(all(test, sessiond_loom))]
@@ -39,23 +42,54 @@ mod loom_models;
 #[cfg(test)]
 mod tests;
 
-const DEFAULT_BACKLOG: usize = 16;
 const CIRCUIT_QUEUE: usize = 32;
-const RADIO: &str = "sessiond speaks telnet and SSH; the radio protocols are packetd's to serve";
-const OUTBOUND: &str = "sessiond answers callers; outbound circuits are packetd's to open";
+const WINDOW: u32 = 16 * 1024;
+const KEEPALIVE: Duration = Duration::from_secs(20);
+const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
 
-enum Terminal {
-    Telnet(packet_api::TelnetListen),
-    Ssh(packet_api::SshListen),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Channel {
+    Shell,
+    Sftp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Login {
+    Telnet { authenticated: bool, local_echo: bool },
+    Ssh(Channel),
+}
+
+impl Login {
+    fn named(self) -> &'static str {
+        match self {
+            Self::Telnet { .. } => "telnet",
+            Self::Ssh(Channel::Shell) => "SSH",
+            Self::Ssh(Channel::Sftp) => "SFTP",
+        }
+    }
+}
+
+impl From<Login> for v1::offered::Protocol {
+    fn from(caller: Login) -> Self {
+        match caller {
+            Login::Telnet { authenticated, local_echo } => {
+                Self::Telnet(v1::TelnetCaller { authenticated, local_echo })
+            }
+            Login::Ssh(channel) => Self::Ssh(v1::SshCaller {
+                channel: match channel {
+                    Channel::Shell => v1::ssh_caller::Channel::Shell,
+                    Channel::Sftp => v1::ssh_caller::Channel::Sftp,
+                } as i32,
+            }),
+        }
+    }
 }
 
 struct Offer {
-    protocol: Protocol,
+    login: Login,
     remote: SocketAddr,
     local: SocketAddr,
     user: station::Id,
-    authenticated: bool,
-    local_echo: bool,
     circuit: Circuit,
 }
 
@@ -66,20 +100,20 @@ pub struct Service {
 
 struct Inner {
     auth: AuthService,
+    keys: Keys,
     listeners: Mutex<HashMap<u64, Listener>>,
-    circuits: Mutex<HashMap<u64, Live>>,
+    sessions: Mutex<HashMap<u64, Waiting>>,
     next_listener: AtomicU64,
-    next_circuit: AtomicU64,
+    next_session: AtomicU64,
 }
 
 struct Listener {
     owner: Connection,
-    protocol: Protocol,
     address: SocketAddr,
-    backlog: usize,
     sender: async_channel::Sender<Offer>,
     offers: async_channel::Receiver<Offer>,
     stop: CancellationToken,
+    calls: CancellationToken,
 }
 
 impl Drop for Listener {
@@ -96,25 +130,28 @@ impl Listener {
     }
 }
 
-struct Live {
-    protocol: Protocol,
-    remote: SocketAddr,
-    local: SocketAddr,
-    user: station::Id,
-    opened: jiff::Timestamp,
+struct Waiting {
+    owner: Connection,
+    circuit: Circuit,
 }
 
-use urf::listen::Connection;
+fn protocol_of(listen: &Listen) -> &'static str {
+    match listen {
+        Listen::Telnet { .. } => "Telnet",
+        Listen::Ssh { .. } => "SSH",
+    }
+}
 
 impl Service {
     pub fn new(auth: AuthService) -> Self {
         Self {
             inner: Arc::new(Inner {
                 auth,
+                keys: Keys::random(),
                 listeners: Mutex::new(HashMap::new()),
-                circuits: Mutex::new(HashMap::new()),
+                sessions: Mutex::new(HashMap::new()),
                 next_listener: AtomicU64::new(1),
-                next_circuit: AtomicU64::new(1),
+                next_session: AtomicU64::new(1),
             }),
         }
     }
@@ -123,12 +160,13 @@ impl Service {
         self.inner.listeners.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn circuits(&self) -> MutexGuard<'_, HashMap<u64, Live>> {
-        self.inner.circuits.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn sessions(&self) -> MutexGuard<'_, HashMap<u64, Waiting>> {
+        self.inner.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn connection_lost(&self, connection: Connection) {
         self.listeners().retain(|_, listener| listener.owner != connection);
+        self.sessions().retain(|_, waiting| waiting.owner != connection);
     }
 
     fn incoming<IO, S>(
@@ -149,382 +187,313 @@ impl Service {
         })
     }
 
+    fn tls(
+        &self,
+        tls: Option<&Tls>,
+        address: SocketAddr,
+    ) -> Result<Option<urf::tls::TlsState>, Status> {
+        let presented = match tls {
+            None => return Ok(None),
+            Some(Tls::SelfSigned) => {
+                urf::tls::generate_self_signed(&self.inner.auth.node_id().to_string())
+            }
+            Some(Tls::Files { cert, key }) => urf::tls::load_from_pem(cert, key),
+        };
+        presented.map(Some).map_err(|e| status::cannot_serve(format!("TLS for {address}: {e}")))
+    }
+
     fn start(
         &self,
         owner: Connection,
-        listen: listen_request::Listen,
-        backlog: usize,
-    ) -> Result<u64, Box<Status>> {
-        let terminal = match listen {
-            listen_request::Listen::Telnet(telnet) => Terminal::Telnet(telnet),
-            listen_request::Listen::Ssh(ssh) => Terminal::Ssh(ssh),
-            listen_request::Listen::Ax25(_)
-            | listen_request::Listen::Netrom(_)
-            | listen_request::Listen::Inp3(_)
-            | listen_request::Listen::Rose(_) => return Err(Status::unimplemented(RADIO).into()),
+        listen: &Listen,
+        backlog: Backlog,
+    ) -> Result<(u64, SocketAddr), Status> {
+        let address = match listen {
+            Listen::Telnet { address, .. } | Listen::Ssh { address, .. } => *address,
         };
-        let (protocol, socket, service) = match &terminal {
-            Terminal::Telnet(telnet) => {
-                (Protocol::Telnet, telnet.address.as_ref(), telnet.service.clone())
-            }
-            Terminal::Ssh(ssh) => (Protocol::Ssh, ssh.address.as_ref(), ssh.service.clone()),
-        };
-        let socket =
-            socket.ok_or_else(|| Status::invalid_argument("the listen names no address"))?;
-        let address: SocketAddr = socket.address.parse().map_err(|_| {
-            Status::invalid_argument(format!("\"{}\" is not a socket address", socket.address))
-        })?;
         if self.listeners().values().any(|l| l.address == address) {
-            return Err(Status::already_exists(format!("{address} is already listened on")).into());
+            return Err(status::in_use(address));
         }
         let bound = std::net::TcpListener::bind(address)
             .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
             .and_then(tokio::net::TcpListener::from_std)
-            .map_err(|e| Status::failed_precondition(format!("cannot listen on {address}: {e}")))?;
+            .map_err(|e| status::cannot_serve(format!("cannot listen on {address}: {e}")))?;
         let address = bound.local_addr().unwrap_or(address);
 
-        let (sender, receiver) = async_channel::bounded(backlog);
+        let (sender, receiver) = async_channel::bounded(backlog.get());
         let stop = CancellationToken::new();
         let auth = self.inner.auth.clone();
-        match terminal {
-            Terminal::Telnet(telnet) => {
-                let tls = match telnet.tls {
-                    None => None,
-                    Some(tls) if tls.cert.is_empty() && tls.key.is_empty() => {
-                        let hostname = auth.node_id().to_string();
-                        Some(urf::tls::generate_self_signed(&hostname).map_err(|e| {
-                            Status::failed_precondition(format!("TLS for {address}: {e}"))
-                        })?)
-                    }
-                    Some(tls) => Some(
-                        urf::tls::load_from_pem(
-                            std::path::Path::new(&tls.cert),
-                            std::path::Path::new(&tls.key),
-                        )
-                        .map_err(|e| Status::invalid_argument(format!("TLS for {address}: {e}")))?,
-                    ),
-                };
-                telnet::run(bound, address, tls, telnet.srp, auth, sender.clone(), stop.clone());
+        match listen {
+            Listen::Telnet { tls, srp, .. } => {
+                let tls = self.tls(tls.as_ref(), address)?;
+                telnet::run(bound, address, tls, *srp, auth, sender.clone(), stop.clone());
             }
-            Terminal::Ssh(ssh) => {
-                let key = ssh::host_key(&ssh.host_key)
-                    .map_err(|e| Status::failed_precondition(format!("SSH on {address}: {e}")))?;
+            Listen::Ssh { host_key, .. } => {
+                let key = ssh::host_key(host_key.as_deref())
+                    .map_err(|e| status::cannot_serve(format!("SSH on {address}: {e}")))?;
                 ssh::run(bound, address, key, auth, sender.clone(), stop.clone());
             }
         }
 
-        let id = self.register(Listener {
+        let number = self.register(Listener {
             owner,
-            protocol,
             address,
-            backlog,
             sender,
             offers: receiver,
             stop,
+            calls: CancellationToken::new(),
         });
-        log::info!("{service} is listening for {protocol} on {address} (listener {id})");
-        Ok(id)
-    }
-
-    fn unheld(&self, id: u64, held_elsewhere: bool) -> Result<Response<CloseReply>, Status> {
-        (!held_elsewhere && id < self.inner.next_listener.load(Ordering::Relaxed))
-            .then(|| Response::new(CloseReply {}))
-            .ok_or_else(|| Status::not_found(format!("no such listener: {id}")))
+        log::info!(
+            "{} is listening for {} on {address} (listener {number})",
+            listen.service(),
+            protocol_of(listen)
+        );
+        Ok((number, address))
     }
 
     fn register(&self, listener: Listener) -> u64 {
-        let id = self.inner.next_listener.fetch_add(1, Ordering::Relaxed);
-        self.listeners().insert(id, listener);
-        id
+        let number = self.inner.next_listener.fetch_add(1, Ordering::Relaxed);
+        self.listeners().insert(number, listener);
+        number
     }
 
-    fn admit(&self, live: Live) -> u64 {
-        let id = self.inner.next_circuit.fetch_add(1, Ordering::Relaxed);
-        self.circuits().insert(id, live);
-        id
+    fn wait(&self, waiting: Waiting) -> u64 {
+        let number = self.inner.next_session.fetch_add(1, Ordering::Relaxed);
+        self.sessions().insert(number, waiting);
+        number
     }
 
-    fn establish(&self, offer: &Offer) -> Established {
-        let circuit_id = self.admit(Live {
-            protocol: offer.protocol,
-            remote: offer.remote,
-            local: offer.local,
-            user: offer.user,
-            opened: jiff::Timestamp::now(),
-        });
-        log::info!(
-            "{} circuit {circuit_id} taken: {} from {} on {}",
-            offer.protocol,
-            offer.user,
-            offer.remote,
-            offer.local
-        );
-        Established {
-            circuit_id,
-            protocol: wire_protocol(offer.protocol) as i32,
-            port: None,
-            remote: Some(wire_socket(offer.remote)),
-            local: Some(wire_socket(offer.local)),
-            user: Some(packet_api::Station::from(&offer.user)),
-            authenticated: offer.authenticated,
-            local_echo: offer.local_echo,
+    fn offered(&self, owner: Connection, offer: Offer) -> Offered {
+        let Offer { login: caller, remote, local, user, circuit } = offer;
+        let number = self.wait(Waiting { owner, circuit });
+        log::info!("{} session {number} offered: {user} from {remote} on {local}", caller.named());
+        Offered {
+            session: Some(v1::Session {
+                descriptor: self.inner.keys.issue(Kind::Session, owner, number),
+            }),
+            number,
+            remote: Some(wire::socket_address(remote)),
+            local: Some(wire::socket_address(local)),
+            user: user.callsign().to_string(),
+            protocol: Some(caller.into()),
         }
     }
-}
 
-fn wire_protocol(protocol: Protocol) -> packet_api::Protocol {
-    match protocol {
-        Protocol::Ax25 => packet_api::Protocol::Ax25,
-        Protocol::Netrom => packet_api::Protocol::Netrom,
-        Protocol::Inp3 => packet_api::Protocol::Inp3,
-        Protocol::Rose => packet_api::Protocol::Rose,
-        Protocol::Telnet => packet_api::Protocol::Telnet,
-        Protocol::Ssh => packet_api::Protocol::Ssh,
-        Protocol::Sftp => packet_api::Protocol::Sftp,
+    fn read(
+        &self,
+        kind: Kind,
+        owner: Connection,
+        descriptor: Option<&[u8]>,
+    ) -> Result<u64, Status> {
+        descriptor
+            .and_then(|descriptor| self.inner.keys.read(kind, owner, descriptor))
+            .ok_or_else(status::unknown)
+    }
+
+    fn take(
+        &self,
+        owner: Connection,
+        session: Option<&v1::Session>,
+    ) -> Result<(u64, Circuit), Status> {
+        let number = self.read(Kind::Session, owner, session.map(|s| s.descriptor.as_slice()))?;
+        let waiting = self.sessions().remove(&number).ok_or_else(status::not_waiting)?;
+        Ok((number, waiting.circuit))
     }
 }
 
-fn wire_socket(address: SocketAddr) -> packet_api::Address {
-    packet_api::Address {
-        address: Some(packet_api::address::Address::Socket(Socket {
-            address: address.to_string(),
-        })),
+fn connection_of<T>(request: &Request<T>) -> Result<Connection, Status> {
+    urf::listen::connection_of(request)
+}
+
+async fn offer_calls(
+    service: Service,
+    owner: Connection,
+    offers: async_channel::Receiver<Offer>,
+    replaced: CancellationToken,
+    to_client: mpsc::Sender<Result<Offered, Status>>,
+) {
+    loop {
+        let permit = tokio::select! {
+            biased;
+            () = replaced.cancelled() => break,
+            permit = to_client.reserve() => match permit {
+                Ok(permit) => permit,
+                Err(_) => return,
+            },
+        };
+        let offer = tokio::select! {
+            biased;
+            () = replaced.cancelled() => break,
+            () = to_client.closed() => return,
+            offer = offers.recv() => match offer {
+                Ok(offer) => offer,
+                Err(_) => return,
+            },
+        };
+        permit.send(Ok(service.offered(owner, offer)));
     }
+    let _ = to_client.send(Err(status::replaced())).await;
 }
 
-fn connection_of<T>(request: &Request<T>) -> Result<Connection, Box<Status>> {
-    urf::listen::connection_of(request).map_err(Box::new)
-}
-
-type Answered = Pin<Box<dyn Stream<Item = Result<FromEngine, Status>> + Send>>;
-
-fn refused(reason: FailureReason, detail: String) -> Response<Answered> {
-    let failed = FromEngine {
-        message: Some(from_engine::Message::Failed(Failed { reason: reason as i32, detail })),
-    };
-    Response::new(Box::pin(tokio_stream::once(Ok(failed))))
-}
-
-fn relayed(received: Result<Received, circuit::Error>) -> Option<from_engine::Message> {
-    Some(match received {
-        Ok(Received::Data(data)) => from_engine::Message::Data(data.to_vec()),
-        Ok(Received::Terminal(circuit::Terminal::LocalEcho(echoes))) => {
-            from_engine::Message::LocalEcho(echoes)
-        }
-        Ok(Received::Terminal(circuit::Terminal::Binary(_))) => return None,
-        Ok(Received::Reset(reset)) => from_engine::Message::Reset(reset.into()),
-        Ok(Received::Lost(loss)) => from_engine::Message::Loss(loss.into()),
-        Ok(Received::Closed(close)) => from_engine::Message::Close(close.into()),
-        Err(circuit::Error::Disconnected) => from_engine::Message::Close(packet_api::Close {
-            reason: packet_api::CloseReason::Normal as i32,
-            detail: String::new(),
-        }),
-    })
-}
-
-async fn pump_in<S>(mut requests: S, sender: Sender)
+async fn pump_in<S>(mut requests: S, sender: Sender, ours: CancellationToken)
 where
-    S: Stream<Item = Result<Inbound, Status>> + Unpin,
+    S: Stream<Item = Result<AttachUp, Status>> + Unpin,
 {
     while let Some(Ok(request)) = requests.next().await {
-        match request.message {
-            Some(inbound::Message::Disconnect(_)) => break,
-            Some(message) => {
-                if deliver(&sender, message).await.is_err() {
-                    return;
-                }
+        let delivered = match request.message {
+            Some(attach_up::Message::Data(data)) => sender.send(data.into()).await,
+            Some(attach_up::Message::Binary(binary)) => {
+                sender.set_terminal(circuit::Terminal::Binary(binary)).await
             }
-            None => {}
+            Some(attach_up::Message::Disconnect(_)) => {
+                ours.cancel();
+                break;
+            }
+            Some(attach_up::Message::Attach(_)) | None => Ok(()),
+        };
+        if delivered.is_err() {
+            return;
         }
     }
     sender.disconnect();
 }
 
-async fn deliver(sender: &Sender, message: inbound::Message) -> Result<(), circuit::Error> {
-    match message {
-        inbound::Message::Data(data) => sender.send(Bytes::from(data)).await,
-        inbound::Message::Binary(binary) => {
-            sender.set_terminal(circuit::Terminal::Binary(binary)).await
+fn event(event: session_event::Event) -> Result<SessionEvent, Status> {
+    Ok(SessionEvent { event: Some(event) })
+}
+
+fn closed(
+    ours: &CancellationToken,
+    received: Result<Received, circuit::Error>,
+) -> v1::closed::Reason {
+    match received {
+        _ if ours.is_cancelled() => v1::closed::Reason::Disconnected,
+        Ok(Received::Closed(circuit::Close { reason: circuit::Reason::LinkFailure, .. })) => {
+            v1::closed::Reason::Broken
         }
-        inbound::Message::Take(_) | inbound::Message::Disconnect(_) => Ok(()),
+        Ok(_) => v1::closed::Reason::HungUp,
+        Err(circuit::Error::Disconnected) => v1::closed::Reason::Disconnected,
+    }
+}
+
+fn relayed(received: &Result<Received, circuit::Error>) -> Option<Option<session_event::Event>> {
+    match received {
+        Ok(Received::Data(data)) => Some(Some(session_event::Event::Data(data.to_vec()))),
+        Ok(Received::Terminal(circuit::Terminal::LocalEcho(echoes))) => {
+            Some(Some(session_event::Event::LocalEcho(*echoes)))
+        }
+        Ok(
+            Received::Terminal(circuit::Terminal::Binary(_))
+            | Received::Reset(_)
+            | Received::Lost(_),
+        ) => Some(None),
+        Ok(Received::Closed(_)) | Err(_) => None,
     }
 }
 
 async fn pump_out(
-    established: Established,
     mut reader: Box<dyn circuit::Reader>,
     sender: Sender,
-    to_client: mpsc::Sender<Result<FromEngine, Status>>,
+    ours: CancellationToken,
+    to_client: mpsc::Sender<Result<SessionEvent, Status>>,
 ) {
-    let first = FromEngine { message: Some(from_engine::Message::Established(established)) };
-    if to_client.send(Ok(first)).await.is_err() {
+    if to_client.send(event(session_event::Event::Attached(v1::Attached {}))).await.is_err() {
         sender.disconnect();
         return;
     }
     loop {
-        let Some(message) = relayed(reader.recv().await) else {
-            continue;
-        };
-        let ended = matches!(message, from_engine::Message::Close(_));
-        if to_client.send(Ok(FromEngine { message: Some(message) })).await.is_err() {
-            if !ended {
-                sender.disconnect();
+        let received = reader.recv().await;
+        let next = match relayed(&received) {
+            Some(Some(next)) => next,
+            Some(None) => continue,
+            None => {
+                let reason = closed(&ours, received) as i32;
+                let _ = to_client
+                    .send(event(session_event::Event::Closed(v1::Closed { reason })))
+                    .await;
+                return;
             }
-            return;
-        }
-        if ended {
+        };
+        if to_client.send(event(next)).await.is_err() {
+            sender.disconnect();
             return;
         }
     }
 }
 
+type Offers = Pin<Box<dyn Stream<Item = Result<Offered, Status>> + Send>>;
+type Events = Pin<Box<dyn Stream<Item = Result<SessionEvent, Status>> + Send>>;
+
 #[tonic::async_trait]
-impl Packet for Service {
+impl Terminal for Service {
     async fn listen(
         &self,
         request: Request<ListenRequest>,
     ) -> Result<Response<ListenReply>, Status> {
-        let owner = connection_of(&request).map_err(|status| *status)?;
-        let request = request.into_inner();
-        let backlog = request
-            .backlog
-            .and_then(|n| usize::try_from(n).ok())
-            .filter(|n| *n > 0)
-            .unwrap_or(DEFAULT_BACKLOG);
-        let listen = request
-            .listen
-            .ok_or_else(|| Status::invalid_argument("the listen names no protocol"))?;
-        let listener = self.start(owner, listen, backlog).map_err(|status| *status)?;
-        Ok(Response::new(ListenReply { listener }))
+        let owner = connection_of(&request)?;
+        let wire::Request { listen, backlog } =
+            wire::Request::try_from(request.get_ref()).map_err(|why| status::malformed(&why))?;
+        let (number, bound) = self.start(owner, &listen, backlog)?;
+        Ok(Response::new(ListenReply {
+            listener: Some(v1::Listener {
+                descriptor: self.inner.keys.issue(Kind::Listener, owner, number),
+            }),
+            number,
+            bound: Some(wire::socket_address(bound)),
+            backlog: backlog.into(),
+        }))
     }
 
-    async fn hangup(&self, request: Request<CloseRequest>) -> Result<Response<CloseReply>, Status> {
-        let owner = connection_of(&request).map_err(|status| *status)?;
-        let id = request.into_inner().listener;
-        let mut listeners = self.listeners();
-        match listeners.get(&id) {
-            Some(listener) if listener.owner == owner => {
-                listeners.remove(&id);
-                Ok(Response::new(CloseReply {}))
-            }
-            other => self.unheld(id, other.is_some()),
-        }
-    }
+    type CallsStream = Offers;
 
-    type AcceptStream = Answered;
-
-    async fn accept(
-        &self,
-        request: Request<Streaming<Inbound>>,
-    ) -> Result<Response<Answered>, Status> {
-        let owner = connection_of(&request).map_err(|status| *status)?;
-        let mut requests = request.into_inner();
-        let take = urf::listen::take(&mut requests).await?;
-        let offers = match self.listeners().get(&take.listener) {
-            Some(listener) if listener.owner == owner => listener.offers.clone(),
-            _ => {
-                return Ok(refused(
-                    FailureReason::NoSuchListener,
-                    format!("no such listener: {}", take.listener),
-                ));
-            }
-        };
-        let offer = tokio::select! {
-            offer = offers.recv() => {
-                offer.map_err(|_| Status::unavailable("listener closed"))?
-            }
-            over = requests.next() => return Err(urf::listen::given_up(over)),
-        };
-
-        let established = self.establish(&offer);
-        let circuit_id = established.circuit_id;
-        let (sender, reader) = offer.circuit.split();
-        tokio::spawn(pump_in(requests, sender.clone()));
-        let (to_client, from_circuit) = mpsc::channel(1);
-        let service = self.clone();
-        tokio::spawn(async move {
-            pump_out(established, reader, sender, to_client).await;
-            service.circuits().remove(&circuit_id);
+    async fn calls(&self, request: Request<CallsRequest>) -> Result<Response<Offers>, Status> {
+        let owner = connection_of(&request)?;
+        let descriptor = request.get_ref().listener.as_ref().map(|l| l.descriptor.as_slice());
+        let number = self.read(Kind::Listener, owner, descriptor)?;
+        let taken = self.listeners().get_mut(&number).map(|listener| {
+            listener.calls.cancel();
+            listener.calls = CancellationToken::new();
+            (listener.offers.clone(), listener.calls.clone())
         });
-        Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(from_circuit))))
+        let Some((offers, replaced)) = taken else {
+            return Ok(Response::new(Box::pin(tokio_stream::empty())));
+        };
+        let (to_client, from_listener) = mpsc::channel(1);
+        tokio::spawn(offer_calls(self.clone(), owner, offers, replaced, to_client));
+        Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(from_listener))))
     }
 
-    type DialStream = Answered;
+    async fn close(&self, request: Request<CloseRequest>) -> Result<Response<CloseReply>, Status> {
+        let owner = connection_of(&request)?;
+        let descriptor = request.get_ref().listener.as_ref().map(|l| l.descriptor.as_slice());
+        let number = self.read(Kind::Listener, owner, descriptor)?;
+        if self.listeners().remove(&number).is_some() {
+            log::info!("listener {number} closed");
+        }
+        Ok(Response::new(CloseReply {}))
+    }
 
-    async fn dial(
+    type AttachStream = Events;
+
+    async fn attach(
         &self,
-        _request: Request<Streaming<Outbound>>,
-    ) -> Result<Response<Answered>, Status> {
-        Err(Status::unimplemented(OUTBOUND))
-    }
-
-    async fn send_msg(
-        &self,
-        _request: Request<SendMsgRequest>,
-    ) -> Result<Response<SendMsgReply>, Status> {
-        Err(Status::unimplemented("sessiond sends and receives no datagrams; packetd does"))
-    }
-
-    type RecvMsgStream = Pin<Box<dyn Stream<Item = Result<Message, Status>> + Send>>;
-
-    async fn recv_msg(
-        &self,
-        _request: Request<RecvMsgRequest>,
-    ) -> Result<Response<Self::RecvMsgStream>, Status> {
-        Err(Status::unimplemented("sessiond sends and receives no datagrams; packetd does"))
-    }
-
-    async fn ports(&self, _request: Request<PortsRequest>) -> Result<Response<PortsReply>, Status> {
-        Ok(Response::new(PortsReply { ports: Vec::new() }))
-    }
-
-    type MonitorStream = Pin<Box<dyn Stream<Item = Result<Event, Status>> + Send>>;
-
-    async fn monitor(
-        &self,
-        _request: Request<MonitorRequest>,
-    ) -> Result<Response<Self::MonitorStream>, Status> {
-        Err(Status::unimplemented("sessiond hears nothing on the air; packetd does"))
-    }
-
-    async fn routes(
-        &self,
-        _request: Request<RoutesRequest>,
-    ) -> Result<Response<RoutesReply>, Status> {
-        Err(Status::unimplemented("sessiond keeps no routes; packetd does"))
-    }
-
-    async fn status(
-        &self,
-        _request: Request<StatusRequest>,
-    ) -> Result<Response<StatusReply>, Status> {
-        let listeners = self
-            .listeners()
-            .iter()
-            .map(|(id, listener)| ListenerStatus {
-                listener: *id,
-                protocol: wire_protocol(listener.protocol) as i32,
-                address: Some(wire_socket(listener.address)),
-                ports: Vec::new(),
-                backlog: u32::try_from(listener.backlog).unwrap_or(u32::MAX),
-                pending: u32::try_from(listener.sender.len()).unwrap_or(u32::MAX),
-            })
-            .collect();
-        let circuits = self
-            .circuits()
-            .iter()
-            .map(|(id, live)| CircuitStatus {
-                circuit_id: *id,
-                protocol: wire_protocol(live.protocol) as i32,
-                remote: Some(wire_socket(live.remote)),
-                local: Some(wire_socket(live.local)),
-                port: None,
-                opened_unix_ms: live.opened.as_millisecond(),
-                inbound: true,
-                user: Some(packet_api::Station::from(&live.user)),
-            })
-            .collect();
-        Ok(Response::new(StatusReply { listeners, circuits }))
+        request: Request<Streaming<AttachUp>>,
+    ) -> Result<Response<Events>, Status> {
+        let owner = connection_of(&request)?;
+        let mut requests = request.into_inner();
+        let Some(AttachUp { message: Some(attach_up::Message::Attach(attach)) }) =
+            requests.message().await?
+        else {
+            return Err(status::not_attached_first());
+        };
+        let (number, circuit) = self.take(owner, attach.session.as_ref())?;
+        log::info!("session {number} attached");
+        let (sender, reader) = circuit.split();
+        let ours = CancellationToken::new();
+        tokio::spawn(pump_in(requests, sender.clone(), ours.clone()));
+        let (to_client, from_session) = mpsc::channel(1);
+        tokio::spawn(pump_out(reader, sender, ours, to_client));
+        Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(from_session))))
     }
 }
 
@@ -587,8 +556,11 @@ pub async fn serve(
     address: &urf::listen::Listen,
     cancel: CancellationToken,
 ) -> std::io::Result<JoinHandle<()>> {
-    let server =
-        tonic::transport::Server::builder().add_service(PacketServer::new(service.clone()));
+    let server = tonic::transport::Server::builder()
+        .initial_stream_window_size(Some(WINDOW))
+        .http2_keepalive_interval(Some(KEEPALIVE))
+        .http2_keepalive_timeout(Some(KEEPALIVE_TIMEOUT))
+        .add_service(TerminalServer::new(service.clone()));
     let listen = address.clone();
     let bound = urf::listen::bind(&listen).await?;
     let incoming = service.incoming(bound.incoming());

@@ -178,7 +178,8 @@ gives up its own echo, and `Closed`, the last event, after which the
 stream ends `OK`.
 
 **S4. Disconnect.**  sessiond writes to the caller everything sent
-before the `Disconnect`, hangs up, and answers `Closed{DISCONNECTED}`.
+before the `Disconnect` and hangs up; the attachment ends with
+`Closed{DISCONNECTED}`.
 
 **S5. Ends.**  `Closed` says why:
 - `HUNG_UP`: the caller closed its connection, or its SSH channel;
@@ -186,8 +187,8 @@ before the `Disconnect`, hangs up, and answers `Closed{DISCONNECTED}`.
 - `DISCONNECTED`: the client's `Disconnect` (S4).
 
 **S6. An attachment that ends without `Disconnect`** — cancelled, or
-with its connection — hangs the caller up at once.  A stream that
-ends without `Closed` means sessiond has gone.
+with its connection — hangs the caller up.  A stream that ends
+without `Closed` means sessiond has gone.
 
 **S7. Owner gone.**  When a connection is lost, sessiond closes its
 listeners (A5) and hangs up every session offered to it, attached or
@@ -395,7 +396,9 @@ inside it; what it takes and gives are urf's parsed types.
   connection free the address; descriptors from another connection
   or never issued are `UNKNOWN_DESCRIPTOR`; a second `Calls`
   replaces the first.
-- urf's tests run the handle against an in-process server.
+- urf's tests pin the conversions: socket addresses, listen
+  requests both ways, offers to `Info`, and session events to what a
+  `Circuit` reads.
 - ubbnode's `tests/terminal.rs` runs sessiond and ubbnode as
   processes: telnet and SSH logins reach the node prompt, `B` ends
   the session with the connection closed, and after sessiond is

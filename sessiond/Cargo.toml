@@ -9,17 +9,19 @@ rust-version.workspace = true
 bytes = { workspace = true }
 futures-util = "0.3"
 hex = "0.4"
-jiff = { workspace = true }
+hmac = { workspace = true }
 log = { workspace = true }
 nectar = "0.4"
 rand = { workspace = true }
 russh = { workspace = true }
+sha2 = "0.11"
 thiserror = "2"
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tonic.workspace = true
 tokio-stream = { version = "0.1", features = ["net"] }
-packet-api = { workspace = true }
+terminal-api = { workspace = true }
+tonic-types = { workspace = true }
 urf.workspace = true
 
 anyhow = { workspace = true }

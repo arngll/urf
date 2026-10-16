@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-interface](/docs/sessiond/design/session-interface.md)
+//! Design: [terminal-interface](/docs/sessiond/design/terminal-interface.md)
 
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -15,13 +15,12 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use super::{CIRCUIT_QUEUE, Offer};
+use super::{CIRCUIT_QUEUE, Login, Offer};
 use crate::telnet::codec::{self, TelnetStream};
 use urf::auth::AuthService;
 use urf::circuit::{Circuit, Close, Reason, Received, Terminal, pair};
 use urf::serve;
 use urf::tls::TlsState;
-use urf::transport::Protocol;
 use urf::types::station;
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
@@ -71,12 +70,10 @@ where
     log::info!("telnet from {remote} on {local}: logged in as {user}");
     let (ours, theirs) = pair(CIRCUIT_QUEUE);
     let offer = Offer {
-        protocol: Protocol::Telnet,
+        login: Login::Telnet { authenticated, local_echo: !telnet.echo },
         remote,
         local,
         user,
-        authenticated,
-        local_echo: !telnet.echo,
         circuit: theirs,
     };
     match offers.try_send(offer) {

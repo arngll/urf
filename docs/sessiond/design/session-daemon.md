@@ -269,6 +269,12 @@ Every phase lands gate-green with the station fully functional.
      a supervised child of usrv, a per-session `noded`, and a local
      session-creation interface of the daemon's own.  A local program
      that wants a session is a session-interface client like noded.
+   * Since urf-e5u.21 (2026-10-16) the terminal protocols have an
+     interface of their own, [terminal-interface.md](terminal-interface.md),
+     in place of the session interface: `TelnetListen` and
+     `SshListen` are `terminal.v1` requests, and the circuits are
+     `terminal.v1` sessions that `urf::terminal::Handle` hands to
+     noded's router.
 5. **ukza attaches.**  The daemon's `Connector` becomes the gRPC
    client (gated on ukza-7fy); radio sessions flow through the
    session router (`core::session::Router`) — destination routing

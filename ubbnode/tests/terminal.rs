@@ -89,7 +89,28 @@ async fn ssh_prompt(port: u16) -> Result<String, String> {
     })
     .await
     .map_err(|_| format!("no prompt over SSH: {:?}", String::from_utf8_lossy(&heard)))?;
-    Ok(String::from_utf8_lossy(&heard).into_owned())
+    let prompt = String::from_utf8_lossy(&heard).into_owned();
+    shell.data(&b"b\r"[..]).await.map_err(|e| format!("SSH bye: {e}"))?;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(message) = shell.wait().await {
+            if matches!(message, russh::ChannelMsg::Eof | russh::ChannelMsg::Close) {
+                return;
+            }
+        }
+    })
+    .await
+    .map_err(|_| "the SSH shell stayed open after B".to_owned())?;
+    Ok(prompt)
+}
+
+fn hung_up(stream: &mut std::net::TcpStream) -> Result<(), String> {
+    use std::io::Read;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut rest = Vec::new();
+    stream
+        .read_to_end(&mut rest)
+        .map(drop)
+        .map_err(|e| format!("the station did not hang up: {e}; got {rest:?}"))
 }
 
 #[test]
@@ -100,6 +121,7 @@ fn telnet_and_ssh_reach_ubbnode_through_sessiond() {
         say(&mut user, "v");
         expect(&mut user, "unode", Duration::from_secs(5))?;
         say(&mut user, "b");
+        hung_up(&mut user)?;
 
         let mut sysop = connect(station.telnet, Duration::from_secs(10));
         expect(&mut sysop, "user: ", Duration::from_secs(5))?;
@@ -108,6 +130,7 @@ fn telnet_and_ssh_reach_ubbnode_through_sessiond() {
         say(&mut sysop, "s3cret");
         expect(&mut sysop, "N7LEM > ", Duration::from_secs(5))?;
         say(&mut sysop, "b");
+        hung_up(&mut sysop)?;
 
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let prompt = runtime.block_on(ssh_prompt(station.ssh))?;
@@ -163,5 +186,43 @@ services {{
             Ok(heard) => Err(format!("the TLS listener answered in the clear: {heard:?}")),
             Err(_) => Ok(()),
         }
+    });
+}
+
+#[test]
+fn ubbnode_answers_telnet_again_once_sessiond_restarts() {
+    let dir = scratch_dir();
+    let daemon = Daemon::start(dir.path());
+    let ubbnode = write_config(
+        dir.path(),
+        &format!(
+            r#"
+{}{}
+services {{
+    telnet {{
+        address tcp "127.0.0.1" 0
+    }}
+}}
+"#,
+            support::station(&dir.path().join("data")),
+            daemon.section(),
+        ),
+    );
+    let ubbnode = spawn_ubbnode(&ubbnode);
+    let first = daemon.child.bound("telnet", Duration::from_secs(10)).port();
+    let mut before = match login(first, "K1ABC") {
+        Ok(before) => before,
+        Err(e) => return against(vec![daemon.child, ubbnode], || Err(e)),
+    };
+    daemon.child.sigterm();
+    let stopped = daemon.child.wait_exit(Duration::from_secs(10));
+    assert!(stopped.status.success(), "sessiond stopped: {:?}", stopped.status);
+    let again = Daemon::start(dir.path());
+    let second = again.child.bound("telnet", Duration::from_secs(20)).port();
+    against(vec![again.child, ubbnode], || {
+        hung_up(&mut before)?;
+        let mut user = login(second, "K1ABC")?;
+        say(&mut user, "b");
+        hung_up(&mut user)
     });
 }
