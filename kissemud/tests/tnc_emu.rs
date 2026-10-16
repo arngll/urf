@@ -32,6 +32,26 @@ fn expect(terminal: &mut std::fs::File, seen: &mut String, needle: &str, within:
     }
 }
 
+#[test]
+fn a_silent_pty_fails_the_expectation_by_its_deadline() {
+    let pty = nix::pty::openpty(None, None).unwrap();
+    let mut terminal = std::fs::File::from(pty.master);
+    let (failed, failure) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut seen = String::new();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            expect(&mut terminal, &mut seen, "cmd: ", Duration::from_millis(200))
+        }));
+        let message = outcome.err().and_then(|panic| panic.downcast::<String>().ok());
+        failed.send(message.map(|message| *message)).unwrap();
+    });
+    assert_eq!(
+        failure.recv_timeout(Duration::from_secs(5)),
+        Ok(Some("no \"cmd: \" on the PTY within 200ms; seen:\n".to_string()))
+    );
+    drop(pty.slave);
+}
+
 fn call_n7lem_7(bins: &Bins, sessions: &str) -> (bool, String, String) {
     bins.place_call(&[
         "N7LEM-7",
