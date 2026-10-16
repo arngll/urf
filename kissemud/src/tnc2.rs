@@ -483,10 +483,6 @@ impl FrontEnd for Session {
         vec![Action::Output(data.to_vec())]
     }
 
-    fn on_outstanding(&mut self, _stream: u8, _outstanding: engine::Outstanding) -> Vec<Action> {
-        Vec::new()
-    }
-
     fn on_reset(&mut self, _stream: u8) -> Vec<Action> {
         Vec::new()
     }
@@ -945,14 +941,6 @@ mod tests {
         assert_eq!(*s.mode(), Mode::Command);
         let output = collect_output(&actions);
         assert!(String::from_utf8_lossy(&output).contains("DISCONNECTED"));
-    }
-
-    #[test]
-    fn the_frames_outstanding_are_not_shown() {
-        let mut s = make_session();
-        connect(&mut s, "W1AW");
-        let counts = engine::Outstanding { unsent: 2, unacked: 3, tries: 1 };
-        assert_eq!(s.on_outstanding(0, counts), []);
     }
 
     #[test]

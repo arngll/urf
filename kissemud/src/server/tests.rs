@@ -3,14 +3,9 @@
 use std::io::Read;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use packet_api::packet_server::{Packet, PacketServer};
-use packet_api::{
-    CloseReply, CloseRequest, Event, FromEngine, Inbound, ListenReply, ListenRequest, Message,
-    MonitorRequest, Outbound, PortsReply, PortsRequest, RecvMsgRequest, RoutesReply, RoutesRequest,
-    SendMsgReply, SendMsgRequest, StatusReply, StatusRequest, inbound,
-};
+use packet_api::v1;
+use packet_api::v1::packet_server::{Packet, PacketServer};
 use tokio_stream::Stream;
 use tonic::{Request, Response, Status, Streaming};
 use urf::types::station;
@@ -20,93 +15,121 @@ use crate::config::Streams;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Heard {
-    Listened(u64),
-    Took(u64),
-    HungUp(u64),
+    Listened,
     Monitored,
 }
 
 struct Double {
     heard: mpsc::UnboundedSender<Heard>,
-    next: AtomicU64,
 }
 
 type Replies<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
+fn no<T>(what: &str) -> Result<T, Status> {
+    Err(Status::unimplemented(what.to_owned()))
+}
+
 #[tonic::async_trait]
 impl Packet for Double {
-    type AcceptStream = Replies<FromEngine>;
-    type DialStream = Replies<FromEngine>;
-    type RecvMsgStream = Replies<Message>;
-    type MonitorStream = Replies<Event>;
+    type AttachStream = Replies<v1::CircuitEvent>;
+    type CallsStream = Replies<v1::CallsEvent>;
+    type DatagramStream = Replies<v1::DatagramEvent>;
+    type MonitorStream = Replies<v1::MonitorEvent>;
 
-    async fn listen(&self, _: Request<ListenRequest>) -> Result<Response<ListenReply>, Status> {
-        let listener = self.next.fetch_add(1, Ordering::Relaxed);
-        let _ = self.heard.send(Heard::Listened(listener));
-        Ok(Response::new(ListenReply { listener }))
+    async fn register(
+        &self,
+        _: Request<v1::RegisterRequest>,
+    ) -> Result<Response<v1::RegisterReply>, Status> {
+        Ok(Response::new(v1::RegisterReply::default()))
     }
-
+    async fn unregister(
+        &self,
+        _: Request<v1::UnregisterRequest>,
+    ) -> Result<Response<v1::UnregisterReply>, Status> {
+        no("unregister")
+    }
+    async fn connect(
+        &self,
+        _: Request<v1::ConnectRequest>,
+    ) -> Result<Response<v1::ConnectReply>, Status> {
+        no("connect")
+    }
+    async fn attach(
+        &self,
+        _: Request<Streaming<v1::AttachUp>>,
+    ) -> Result<Response<Self::AttachStream>, Status> {
+        no("attach")
+    }
+    async fn set_options(
+        &self,
+        _: Request<v1::SetOptionsRequest>,
+    ) -> Result<Response<v1::SetOptionsReply>, Status> {
+        no("set_options")
+    }
+    async fn disconnect(
+        &self,
+        _: Request<v1::DisconnectRequest>,
+    ) -> Result<Response<v1::DisconnectReply>, Status> {
+        no("disconnect")
+    }
+    async fn abort(
+        &self,
+        _: Request<v1::AbortRequest>,
+    ) -> Result<Response<v1::AbortReply>, Status> {
+        no("abort")
+    }
+    async fn listen(
+        &self,
+        _: Request<v1::ListenRequest>,
+    ) -> Result<Response<v1::ListenReply>, Status> {
+        let _ = self.heard.send(Heard::Listened);
+        no("listen")
+    }
+    async fn calls(
+        &self,
+        _: Request<v1::CallsRequest>,
+    ) -> Result<Response<Self::CallsStream>, Status> {
+        no("calls")
+    }
     async fn accept(
         &self,
-        request: Request<Streaming<Inbound>>,
-    ) -> Result<Response<Self::AcceptStream>, Status> {
-        let mut from_client = request.into_inner();
-        let Some(Inbound { message: Some(inbound::Message::Take(take)) }) =
-            from_client.message().await?
-        else {
-            return Err(Status::invalid_argument("the first message must be a take"));
-        };
-        let _ = self.heard.send(Heard::Took(take.listener));
-        Ok(Response::new(Box::pin(tokio_stream::pending())))
+        _: Request<v1::AcceptRequest>,
+    ) -> Result<Response<v1::AcceptReply>, Status> {
+        no("accept")
     }
-
-    async fn dial(
+    async fn refuse(
         &self,
-        _: Request<Streaming<Outbound>>,
-    ) -> Result<Response<Self::DialStream>, Status> {
-        Err(Status::unimplemented("dial"))
+        _: Request<v1::RefuseRequest>,
+    ) -> Result<Response<v1::RefuseReply>, Status> {
+        no("refuse")
     }
-
-    async fn hangup(&self, request: Request<CloseRequest>) -> Result<Response<CloseReply>, Status> {
-        let _ = self.heard.send(Heard::HungUp(request.into_inner().listener));
-        Ok(Response::new(CloseReply {}))
+    async fn bind(&self, _: Request<v1::BindRequest>) -> Result<Response<v1::BindReply>, Status> {
+        no("bind")
     }
-
-    async fn send_msg(&self, _: Request<SendMsgRequest>) -> Result<Response<SendMsgReply>, Status> {
-        Err(Status::unimplemented("send_msg"))
-    }
-
-    async fn recv_msg(
+    async fn datagram(
         &self,
-        _: Request<RecvMsgRequest>,
-    ) -> Result<Response<Self::RecvMsgStream>, Status> {
-        Err(Status::unimplemented("recv_msg"))
+        _: Request<Streaming<v1::DatagramUp>>,
+    ) -> Result<Response<Self::DatagramStream>, Status> {
+        no("datagram")
     }
-
-    async fn ports(&self, _: Request<PortsRequest>) -> Result<Response<PortsReply>, Status> {
-        Err(Status::unimplemented("ports"))
+    async fn close(
+        &self,
+        _: Request<v1::CloseRequest>,
+    ) -> Result<Response<v1::CloseReply>, Status> {
+        no("close")
     }
-
     async fn monitor(
         &self,
-        _: Request<MonitorRequest>,
+        _: Request<v1::MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
         let _ = self.heard.send(Heard::Monitored);
-        Err(Status::unimplemented("monitor"))
-    }
-
-    async fn routes(&self, _: Request<RoutesRequest>) -> Result<Response<RoutesReply>, Status> {
-        Err(Status::unimplemented("routes"))
-    }
-
-    async fn status(&self, _: Request<StatusRequest>) -> Result<Response<StatusReply>, Status> {
-        Err(Status::unimplemented("status"))
+        no("monitor")
     }
 }
 
 async fn serve() -> (String, mpsc::UnboundedReceiver<Heard>) {
     let (heard, overheard) = mpsc::unbounded_channel();
-    let double = Double { heard, next: AtomicU64::new(1) };
+    let double = Double { heard };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);

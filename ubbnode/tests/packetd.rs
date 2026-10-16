@@ -338,7 +338,7 @@ fn a_call_through_a_live_packetd_reaches_the_node_prompt() {
             "3",
         ],
         "N7LEM > ",
-        "over PROTOCOL_AX25",
+        "over ax25",
         Duration::from_secs(30),
     );
     assert!(stdout.contains("Unknown command"), "the node did not refuse BOGUSCMD: {stdout:?}");
@@ -385,7 +385,7 @@ fn ubbnode_answers_again_once_its_engine_restarts() {
         stations.call_until(
             &["N7LEM", "--from", "VK2DOT", "--sessions", &stations.sessions(0), "--seconds", "3"],
             "N7LEM > ",
-            "over PROTOCOL_AX25",
+            "over ax25",
             Duration::from_secs(60),
         )
     };
@@ -424,7 +424,7 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
             "3",
         ],
         "N7LEM > ",
-        "over PROTOCOL_NETROM",
+        "over netrom",
         Duration::from_secs(40),
     );
     assert!(stdout.contains("Unknown command"), "{stdout:?}");
@@ -579,7 +579,7 @@ port "uhf" {{
             "3",
         ],
         "N7LEM > ",
-        "over PROTOCOL_INP3",
+        "over netrom",
         Duration::from_secs(60),
     );
     assert!(stdout.contains("Unknown command"), "{stdout:?}");
@@ -609,7 +609,7 @@ fn a_rose_call_reaches_the_node_prompt() {
             "3",
         ],
         "N7LEM > ",
-        "over PROTOCOL_ROSE",
+        "over rose",
         Duration::from_secs(40),
     );
     assert!(stdout.contains("Unknown command"), "{stdout:?}");
@@ -681,7 +681,7 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
             "3",
         ],
         "N7LEM > ",
-        "over PROTOCOL_AX25",
+        "over ax25",
         Duration::from_secs(30),
     );
     assert!(stdout.contains("Unknown command"), "{stdout:?}");

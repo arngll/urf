@@ -7,13 +7,8 @@
 use std::fmt;
 use std::num::NonZeroU16;
 
-use packet_api::packet_client::PacketClient;
-use packet_api::{
-    Ax25Endpoint, Endpoint, FromEngine, Outbound, Station, endpoint, from_engine, outbound,
-};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
-use tonic::transport::Channel;
 use urf::types::station;
 
 use crate::path::Path;
@@ -70,15 +65,13 @@ pub(crate) enum Error {
     Failed(String),
     #[error("the far end is busy: {0}")]
     Busy(String),
-    #[error("the engine closed the stream without answering")]
-    Unanswered,
 }
 
-/// A client of the engine at `address`: `unix:/path`, or the URL of
-/// its TCP listener.
-pub(crate) async fn dial(address: &str) -> Result<PacketClient<Channel>, tonic::transport::Error> {
-    let channel = urf::dial::dial(address).await?;
-    Ok(PacketClient::new(channel))
+pub(crate) type Client = urf::packet::Handle;
+
+pub(crate) async fn dial(address: &str) -> Result<Client, Error> {
+    let channel = urf::dial::dial(address).await.map_err(|e| Error::Refused(e.to_string()))?;
+    urf::packet::Handle::register(channel).await.map_err(|e| Error::Refused(e.to_string()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -88,132 +81,59 @@ pub(crate) struct Outstanding {
     pub(crate) tries: u32,
 }
 
-/// What a circuit says, once it is up.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Event {
     Data(Vec<u8>),
-    Outstanding(Outstanding),
     Reset(String),
     Lost(String),
     Closed(String),
 }
 
-/// A circuit's sending half: what the TNC types goes up it, and a
-/// disconnect ends it.
-pub(crate) struct Uplink(mpsc::Sender<Outbound>);
+pub(crate) struct Uplink(urf::packet::Writer);
 
 impl Uplink {
     pub(crate) async fn send(&self, data: Vec<u8>) {
-        let _ = self.0.send(Outbound { message: Some(outbound::Message::Data(data)) }).await;
+        let _ = self.0.send(data.into()).await;
     }
 
     pub(crate) async fn disconnect(&self) {
-        let disconnect = outbound::Message::Disconnect(packet_api::Disconnect {});
-        let _ = self.0.send(Outbound { message: Some(disconnect) }).await;
+        self.0.disconnect().await;
     }
 }
 
-/// A circuit that is up: the far end, the way up, and the events
-/// coming down.
 pub(crate) struct Circuit {
     pub(crate) remote: station::Id,
     pub(crate) up: Uplink,
     pub(crate) events: ReceiverStream<Event>,
 }
 
-/// Place a call from `from` along `path` over AX.25, on `port`.
 pub(crate) async fn call(
-    client: &mut PacketClient<Channel>,
+    client: &Client,
     port: &str,
     from: &station::Id,
     path: &Path,
-    paclen: Option<Paclen>,
+    _paclen: Option<Paclen>,
 ) -> Result<Circuit, Error> {
-    let (to_engine, from_us) = mpsc::channel(QUEUE);
-    let endpoint = ax25_endpoint(port, from, path, paclen);
-    to_engine
-        .send(Outbound { message: Some(outbound::Message::Endpoint(endpoint)) })
-        .await
-        .map_err(|_| Error::Unanswered)?;
-    let stream = client.dial(ReceiverStream::new(from_us)).await?.into_inner();
-    established(stream, Uplink(to_engine)).await
-}
-
-pub(crate) async fn send_ui(
-    client: &mut PacketClient<Channel>,
-    port: &str,
-    src: &station::Id,
-    path: &Path,
-    data: &[u8],
-) -> Result<(), Error> {
-    client
-        .send_msg(packet_api::SendMsgRequest {
-            port: port.to_owned(),
-            addressing: Some(packet_api::send_msg_request::Addressing::Ax25(
-                packet_api::Ax25Datagram {
-                    src: Some(wire(src)),
-                    dst: Some(wire(&path.dst)),
-                    via: path.via.iter().map(wire).collect(),
-                    pid: None,
-                },
-            )),
-            payload: data.to_vec(),
-            ack: None,
-        })
-        .await?;
-    Ok(())
-}
-
-pub(crate) async fn monitor(
-    client: &mut PacketClient<Channel>,
-    port: &str,
-) -> Result<tonic::Streaming<packet_api::Event>, Error> {
-    let request = packet_api::MonitorRequest {
-        heard: false,
-        frames: true,
-        ports: vec![port.to_owned()],
-        protocols: Vec::new(),
-        stations: Vec::new(),
+    let port = urf::types::port::Name::parse(port).map_err(|e| Error::Failed(e.to_string()))?;
+    let to = urf::packet::Connect::Ax25 {
+        destination: path.dst,
+        source: *from,
+        via: path.via.clone(),
+        port: Some(port),
     };
-    Ok(client.monitor(request).await?.into_inner())
-}
-
-/// The first message on a circuit's stream says whether there is a
-/// circuit; after it, a task turns the rest into events.
-async fn established(
-    mut stream: tonic::Streaming<FromEngine>,
-    up: Uplink,
-) -> Result<Circuit, Error> {
-    let remote = match stream.message().await?.and_then(|m| m.message) {
-        Some(from_engine::Message::Established(e)) => match e.remote.and_then(|a| a.address) {
-            Some(packet_api::address::Address::Station(station)) => {
-                station::Id::try_from(&station)?
-            }
-            other => {
-                return Err(Error::Failed(format!("the far end is not a station: {other:?}")));
-            }
-        },
-        Some(from_engine::Message::Failed(f)) => {
-            let reason = packet_api::FailureReason::try_from(f.reason);
-            let said = reason
-                .map_or_else(|_| format!("reason {}", f.reason), |r| r.as_str_name().to_owned());
-            let said = format!("{said} {}", f.detail).trim().to_owned();
-            return Err(match reason {
-                Ok(packet_api::FailureReason::Busy | packet_api::FailureReason::Refused) => {
-                    Error::Busy(said)
-                }
-                _ => Error::Failed(said),
-            });
-        }
-        Some(other) => return Err(Error::Failed(format!("the engine said {other:?} first"))),
-        None => return Err(Error::Unanswered),
+    let mut placed = client.connect(to).await.map_err(|e| Error::Refused(e.to_string()))?;
+    let established = placed.established().await.map_err(|failed| match failed {
+        urf::packet::ConnectFailed::Refused => Error::Busy(failed.to_string()),
+        _ => Error::Failed(failed.to_string()),
+    })?;
+    let urf::packet::Ends::Ax25 { remote, .. } = established.ends else {
+        return Err(Error::Failed("the far end is not an AX.25 station".to_owned()));
     };
+    let up = Uplink(placed.writer());
     let (events_tx, events) = mpsc::channel(QUEUE);
     tokio::spawn(async move {
         loop {
-            let Some(event) = event_of(stream.message().await) else {
-                continue;
-            };
+            let event = event_of(placed.recv().await);
             let over = matches!(event, Event::Closed(_));
             if events_tx.send(event).await.is_err() || over {
                 break;
@@ -223,65 +143,36 @@ async fn established(
     Ok(Circuit { remote, up, events: ReceiverStream::new(events) })
 }
 
-fn event_of(message: Result<Option<FromEngine>, tonic::Status>) -> Option<Event> {
-    match message {
-        Ok(Some(FromEngine { message: Some(message) })) => event_said(message),
-        Ok(Some(_)) => None,
-        Ok(None) => Some(Event::Closed("the engine ended the stream".into())),
-        Err(e) => Some(Event::Closed(format!("the stream broke: {e}"))),
-    }
-}
-
-fn event_said(message: from_engine::Message) -> Option<Event> {
-    Some(match message {
-        from_engine::Message::Data(data) => Event::Data(data),
-        from_engine::Message::Reset(r) => Event::Reset(r.detail),
-        from_engine::Message::Outstanding(o) => {
-            Event::Outstanding(Outstanding { unsent: o.unsent, unacked: o.unacked, tries: o.tries })
+fn event_of(event: urf::packet::Event) -> Event {
+    match event {
+        urf::packet::Event::Data(data) => Event::Data(data.to_vec()),
+        urf::packet::Event::Reset => Event::Reset("the link started over".to_owned()),
+        urf::packet::Event::Loss(bytes) => {
+            Event::Lost(bytes.map_or_else(|| "data lost".to_owned(), |n| format!("{n} bytes lost")))
         }
-        from_engine::Message::Close(c) => {
-            let reason = packet_api::CloseReason::try_from(c.reason)
-                .map_or_else(|_| format!("reason {}", c.reason), |r| r.as_str_name().to_owned());
-            Event::Closed(format!("{reason} {}", c.detail).trim().to_owned())
-        }
-        from_engine::Message::Loss(l) => {
-            let reason = packet_api::LossReason::try_from(l.reason)
-                .map_or_else(|_| format!("reason {}", l.reason), |r| r.as_str_name().to_owned());
-            Event::Lost(format!("{reason} {}", l.detail).trim().to_owned())
-        }
-        from_engine::Message::Established(_)
-        | from_engine::Message::Failed(_)
-        | from_engine::Message::LocalEcho(_) => return None,
-    })
-}
-
-fn wire(id: &station::Id) -> Station {
-    Station::from(id)
-}
-
-fn ax25_endpoint(port: &str, from: &station::Id, path: &Path, paclen: Option<Paclen>) -> Endpoint {
-    Endpoint {
-        endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
-            dst: Some(wire(&path.dst)),
-            src: Some(wire(from)),
-            via: path.via.iter().map(wire).collect(),
-            port: Some(port.to_owned()),
-            paclen: paclen.map(u32::from),
-            report_outstanding: true,
-        })),
+        urf::packet::Event::Closed(closed) => Event::Closed(closed.to_string()),
     }
 }
 
-impl From<urf::types::station::WireError> for Error {
-    fn from(e: urf::types::station::WireError) -> Self {
-        Self::Failed(e.to_string())
-    }
+pub(crate) async fn send_ui(
+    client: &Client,
+    port: &str,
+    src: &station::Id,
+    path: &Path,
+    data: &[u8],
+) -> Result<(), Error> {
+    let port = urf::types::port::Name::parse(port).map_err(|e| Error::Failed(e.to_string()))?;
+    let bind =
+        client.bind(port, *src, Vec::new()).await.map_err(|e| Error::Refused(e.to_string()))?;
+    let pid = urf::packet::ClientPid::try_from(0xF0).map_err(|e| Error::Failed(e.to_string()))?;
+    bind.send_ui(path.dst, &path.via, pid, data.to_vec().into())
+        .await
+        .map_err(|e| Error::Refused(e.to_string()))
 }
 
-impl From<tonic::Status> for Error {
-    fn from(status: tonic::Status) -> Self {
-        Self::Refused(status.message().to_owned())
-    }
+pub(crate) async fn monitor(client: &Client, port: &str) -> Result<urf::packet::Monitor, Error> {
+    let port = urf::types::port::Name::parse(port).map_err(|e| Error::Failed(e.to_string()))?;
+    client.monitor(vec![port]).await.map_err(|e| Error::Refused(e.to_string()))
 }
 
 #[cfg(test)]
@@ -289,75 +180,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_call_names_its_port_and_the_paclen_the_engine_cuts_its_i_frames_to() {
-        let id = |s| station::Id::try_from(s).unwrap();
-        let path = Path { dst: id("W1AW"), via: vec![id("RELAY")] };
-        let paclen = Paclen::try_from("128").unwrap();
-        assert_eq!(
-            ax25_endpoint("vhf", &id("N7LEM-7"), &path, Some(paclen)),
-            Endpoint {
-                endpoint: Some(endpoint::Endpoint::Ax25(Ax25Endpoint {
-                    dst: Some(wire(&id("W1AW"))),
-                    src: Some(wire(&id("N7LEM-7"))),
-                    via: vec![wire(&id("RELAY"))],
-                    port: Some("vhf".into()),
-                    paclen: Some(128),
-                    report_outstanding: true,
-                })),
-            }
-        );
-    }
-
-    #[test]
-    fn the_frames_a_circuit_has_outstanding_are_an_event() {
-        let counts = packet_api::Outstanding { unsent: 2, unacked: 3, tries: 1 };
-        assert_eq!(
-            event_of(Ok(Some(FromEngine {
-                message: Some(from_engine::Message::Outstanding(counts))
-            }))),
-            Some(Event::Outstanding(Outstanding { unsent: 2, unacked: 3, tries: 1 }))
-        );
-    }
-
-    #[test]
-    fn data_the_engine_lost_is_an_event() {
-        let loss = packet_api::Loss {
-            reason: packet_api::LossReason::Reassembly.into(),
-            detail: "segments that do not make a whole".into(),
-        };
-        assert_eq!(
-            event_of(Ok(Some(FromEngine { message: Some(from_engine::Message::Loss(loss)) }))),
-            Some(Event::Lost("LOSS_REASON_REASSEMBLY segments that do not make a whole".into()))
-        );
-        let bare = packet_api::Loss { reason: 99, detail: String::new() };
-        assert_eq!(
-            event_of(Ok(Some(FromEngine { message: Some(from_engine::Message::Loss(bare)) }))),
-            Some(Event::Lost("reason 99".into()))
-        );
-    }
-
-    #[test]
     fn a_circuit_says_its_data_its_resets_and_its_close() {
-        let said = |message| event_of(Ok(Some(FromEngine { message: Some(message) })));
         assert_eq!(
-            said(from_engine::Message::Data(b"hi\r".to_vec())),
-            Some(Event::Data(b"hi\r".to_vec()))
+            event_of(urf::packet::Event::Data(b"hi\r".to_vec().into())),
+            Event::Data(b"hi\r".to_vec())
         );
         assert_eq!(
-            said(from_engine::Message::Reset(packet_api::Reset {
-                reason: 1,
-                detail: "SABM".into()
-            })),
-            Some(Event::Reset("SABM".into()))
+            event_of(urf::packet::Event::Reset),
+            Event::Reset("the link started over".into())
         );
+        assert_eq!(event_of(urf::packet::Event::Loss(Some(3))), Event::Lost("3 bytes lost".into()));
         assert_eq!(
-            said(from_engine::Message::Close(packet_api::Close {
-                reason: 1,
-                detail: String::new()
-            })),
-            Some(Event::Closed("CLOSE_REASON_NORMAL".into()))
+            event_of(urf::packet::Event::Closed(urf::packet::Closed::Disconnected)),
+            Event::Closed("disconnected".into())
         );
-        assert_eq!(event_of(Ok(None)), Some(Event::Closed("the engine ended the stream".into())));
-        assert_eq!(event_of(Ok(Some(FromEngine { message: None }))), None);
     }
 }

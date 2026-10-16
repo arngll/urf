@@ -131,7 +131,7 @@ fn a_station_calling_the_tnc_is_not_answered() {
     let (connected, stdout, stderr) = call_n7lem_7(&bins, &calling.sessions.url());
     assert_eq!(
         (connected, stdout.as_str(), stderr.as_str()),
-        (false, "", "call failed: FAILURE_REASON_TIMEOUT: no answer\n"),
+        (false, "", "call failed: TimedOut\n"),
         "kissemud:\n{}",
         kissemud.tail()
     );
@@ -279,7 +279,7 @@ fn a_station_calling_a_wa8ded_tnc_is_not_answered() {
     let (connected, stdout, stderr) = call_n7lem_7(&bins, &calling.sessions.url());
     assert_eq!(
         (connected, stdout.as_str(), stderr.as_str()),
-        (false, "", "call failed: FAILURE_REASON_TIMEOUT: no answer\n"),
+        (false, "", "call failed: TimedOut\n"),
         "kissemud:\n{}",
         kissemud.tail()
     );

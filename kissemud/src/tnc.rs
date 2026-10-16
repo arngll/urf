@@ -41,7 +41,6 @@ pub(crate) trait FrontEnd: Send + Sync {
     fn on_connected(&mut self, stream: u8) -> Vec<Action>;
     fn on_connect_failed(&mut self, stream: u8, failure: &engine::Error) -> Vec<Action>;
     fn on_data_received(&mut self, stream: u8, data: &[u8]) -> Vec<Action>;
-    fn on_outstanding(&mut self, stream: u8, outstanding: engine::Outstanding) -> Vec<Action>;
     fn on_reset(&mut self, stream: u8) -> Vec<Action>;
     fn on_lost(&mut self, stream: u8) -> Vec<Action>;
     fn on_disconnected(&mut self, stream: u8) -> Vec<Action>;

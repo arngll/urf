@@ -10,13 +10,11 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use packet_api::packet_client::PacketClient;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
-use tonic::transport::Channel;
 use tracing::{debug, error, info, trace, warn};
 
 use crate::config::{Mode, Port};
@@ -69,7 +67,7 @@ enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("cannot reach the engine: {0}")]
-    Engine(#[from] tonic::transport::Error),
+    Engine(#[from] engine::Error),
 }
 
 /// Main async event loop for a TNC emulator instance.
@@ -159,9 +157,6 @@ async fn tnc_emu_loop(
             Some((stream, event)) = emulator.events.next(), if !emulator.events.is_empty() => {
                 let actions = match event {
                     Event::Data(data) => emulator.session.on_data_received(stream, &data),
-                    Event::Outstanding(outstanding) => {
-                        emulator.session.on_outstanding(stream, outstanding)
-                    }
                     Event::Reset(reset) => {
                         info!("TNC stream {stream}: link reset {reset}");
                         emulator.session.on_reset(stream)
@@ -189,9 +184,9 @@ struct Emulator {
     pty: AsyncFd<nix::pty::PtyMaster>,
     session: Box<dyn FrontEnd>,
     port: String,
-    client: PacketClient<Channel>,
+    client: engine::Client,
     paclen: Option<Paclen>,
-    hearing: mpsc::Sender<packet_api::MonitoredFrame>,
+    hearing: mpsc::Sender<packet_api::v1::ax25::Frame>,
     placing: mpsc::Sender<(u8, Result<Circuit, engine::Error>)>,
     monitoring: Option<tokio::task::JoinHandle<()>>,
     uplinks: HashMap<u8, Uplink>,
@@ -204,7 +199,7 @@ impl Emulator {
             let actions = self.session.on_monitoring();
             return Box::pin(self.dispatch(actions)).await;
         }
-        let mut frames = match engine::monitor(&mut self.client, &self.port).await {
+        let mut frames = match engine::monitor(&self.client, &self.port).await {
             Ok(frames) => frames,
             Err(e) => {
                 warn!("TNC emulator cannot monitor: {e}");
@@ -215,16 +210,11 @@ impl Emulator {
         let hearing = self.hearing.clone();
         self.monitoring = Some(tokio::spawn(async move {
             loop {
-                match frames.message().await {
-                    Ok(Some(packet_api::Event {
-                        event: Some(packet_api::event::Event::Frame(f)),
-                    })) => {
-                        if hearing.send(f).await.is_err() {
-                            break;
-                        }
-                    }
-                    Ok(Some(_)) => {}
-                    Ok(None) | Err(_) => break,
+                let Some(frame) = frames.next().await.frame else {
+                    continue;
+                };
+                if hearing.send(frame).await.is_err() {
+                    break;
                 }
             }
         }));
@@ -246,12 +236,12 @@ impl Emulator {
                 }
                 Action::Connect { stream, path, user } => {
                     debug!("TNC emu: stream {stream} connecting to {path}");
-                    let mut client = self.client.clone();
+                    let client = self.client.clone();
                     let port = self.port.clone();
                     let placing = self.placing.clone();
                     let paclen = self.paclen;
                     tokio::spawn(async move {
-                        let call = engine::call(&mut client, &port, &user, &path, paclen).await;
+                        let call = engine::call(&client, &port, &user, &path, paclen).await;
                         let _ = placing.send((stream, call)).await;
                     });
                 }
@@ -275,9 +265,7 @@ impl Emulator {
                 }
                 Action::Unproto { src, path, data } => {
                     let actions =
-                        match engine::send_ui(&mut self.client, &self.port, &src, &path, &data)
-                            .await
-                        {
+                        match engine::send_ui(&self.client, &self.port, &src, &path, &data).await {
                             Ok(()) => self.session.on_unproto_sent(),
                             Err(e) => {
                                 warn!("TNC emulator cannot send UNPROTO: {e}");

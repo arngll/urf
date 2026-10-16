@@ -505,13 +505,6 @@ impl FrontEnd for Session {
         Vec::new()
     }
 
-    fn on_outstanding(&mut self, stream: u8, outstanding: engine::Outstanding) -> Vec<Action> {
-        if let Some(c) = self.channel(stream + 1) {
-            c.outstanding = outstanding;
-        }
-        Vec::new()
-    }
-
     fn on_reset(&mut self, stream: u8) -> Vec<Action> {
         self.tell(stream, |channel, remote| format!("({channel}) LINK RESET fm {remote}"));
         Vec::new()
@@ -737,14 +730,11 @@ mod tests {
     }
 
     #[test]
-    fn l_reports_the_frames_the_engine_has_unsent_and_unacknowledged_and_its_tries() {
+    fn l_reports_a_channel_up_with_nothing_outstanding() {
         let mut s = host_session();
         command(&mut s, 1, "C KZ2X");
         s.on_connected(0);
         assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "1 0 0 0 0 4"));
-        let counts = engine::Outstanding { unsent: 2, unacked: 3, tries: 1 };
-        assert_eq!(s.on_outstanding(0, counts), []);
-        assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "1 0 2 3 1 4"));
         assert_eq!(said(&mut s, 2, "L"), reply(2, 1, "0 0 0 0 0 0"));
         s.on_disconnected(0);
         assert_eq!(said(&mut s, 1, "L"), reply(1, 1, "2 0 0 0 0 0"));
