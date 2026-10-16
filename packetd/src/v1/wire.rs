@@ -71,6 +71,19 @@ pub(crate) fn netrom(node: station::Id, user: Option<station::Id>) -> v1::netrom
     v1::netrom::Address { node: Some(ax25(node)), user: user.map(ax25) }
 }
 
+pub(crate) fn rose_placed(
+    dst: urf::types::rose::Address,
+    called: station::Id,
+    here: urf::types::rose::Address,
+    user: station::Id,
+) -> v1::established::Protocol {
+    v1::established::Protocol::Rose(v1::rose::Established {
+        remote: Some(v1::rose::Station { address: Some(rose(dst)), callsign: Some(ax25(called)) }),
+        local: Some(v1::rose::Station { address: Some(rose(here)), callsign: Some(ax25(user)) }),
+        lci: 0,
+    })
+}
+
 fn station_of(address: Address) -> Option<station::Id> {
     match address {
         Address::Station(id) => Some(id),

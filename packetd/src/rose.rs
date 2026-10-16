@@ -80,6 +80,7 @@ pub(crate) const OUT_OF_ORDER: Duration = Duration::from_secs(120);
 #[derive(Clone)]
 pub(crate) struct Handle {
     commands: crossbeam_channel::Sender<Command>,
+    address: Address,
 }
 
 pub(crate) enum Command {
@@ -92,6 +93,10 @@ pub(crate) enum Command {
 pub(crate) struct NoRose;
 
 impl Handle {
+    pub(crate) fn address(&self) -> Address {
+        self.address
+    }
+
     /// Place a call to `dst` for `user`.  The session hears
     /// `Connected`, or `Closed` with why not.
     pub(crate) fn connect(
@@ -160,7 +165,7 @@ pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinH
 /// way to it.
 pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Rose) {
     let (commands, commands_rx) = crossbeam_channel::unbounded();
-    (Handle { commands }, Rose::new(setup, commands_rx, now))
+    (Handle { commands, address: setup.address }, Rose::new(setup, commands_rx, now))
 }
 
 // ---------------------------------------------------------------------------

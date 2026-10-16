@@ -1560,3 +1560,23 @@ async fn a_netrom_call_is_held_unconfirmed_until_refused() {
         }))
     );
 }
+
+#[test]
+fn a_placed_rose_circuit_names_the_address_called_and_this_node_with_its_user() {
+    let here = urf::types::rose::Address::parse("2080000002").unwrap();
+    let there = urf::types::rose::Address::parse("2080000001").unwrap();
+    assert_eq!(
+        super::wire::rose_placed(there, id("N7LEM-9"), here, id("VK2DOT-5")),
+        v1::established::Protocol::Rose(v1::rose::Established {
+            remote: Some(v1::rose::Station {
+                address: Some(v1::rose::Address { dnic: "2080".into(), number: "000001".into() }),
+                callsign: Some(address("N7LEM-9")),
+            }),
+            local: Some(v1::rose::Station {
+                address: Some(v1::rose::Address { dnic: "2080".into(), number: "000002".into() }),
+                callsign: Some(address("VK2DOT-5")),
+            }),
+            lci: 0,
+        })
+    );
+}

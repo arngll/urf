@@ -141,14 +141,7 @@ impl Service {
             .map(|c| wire::station(Some(c), "rose.called"))
             .transpose()?
             .unwrap_or(user);
-        let established = v1::established::Protocol::Rose(v1::rose::Established {
-            remote: Some(v1::rose::Station {
-                address: Some(wire::rose(dst)),
-                callsign: Some(wire::ax25(called)),
-            }),
-            local: Some(v1::rose::Station { address: None, callsign: Some(wire::ax25(user)) }),
-            lci: 0,
-        });
+        let established = wire::rose_placed(dst, called, thread.address(), user);
         let session =
             thread.connect(dst, user, called).map_err(|rose::NoRose| v1::local::Reason::Stopping);
         Ok(Placing {
