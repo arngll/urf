@@ -22,7 +22,6 @@ members = [
   "timberwolf/audio",
   "timberwolf/gpu",
   "timberwolf/testutil",
-  "ttylinkd",
   "ubbnode",
 ]
 resolver = "3"

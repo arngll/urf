@@ -215,11 +215,10 @@ const KZ2X: &str = "station: KZ2X\n\
                     finger: [::]:79\n\
                     convers: answers at KZ2X-7, KZCONV (quality 180)\n\
                     spawn TIP: /opt/local/sbin/axpad, answers at KZ2X-1, KZPAD (quality 235)\n\
-                    spawn TTYLINK: /opt/local/sbin/ttylinkd -f /opt/local/etc/ax25/ttylinkd.conf, \
-                    answers at KZ2X-4\n\
                     beacon ID: to ID as KZ2X-1 on port vhf0 every 30m\n\
                     beacon BEACON: to BEACON on port vhf0 every 1h\n\
-                    aprs: at http://127.0.0.1:60053\n";
+                    aprs: at http://127.0.0.1:60053\n\
+                    ttylink: answers at KZ2X-4; KZ2X takes 2 calls over SSH on [::]:9030\n";
 
 #[test]
 fn kz2x_passes_check() {

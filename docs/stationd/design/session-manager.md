@@ -720,9 +720,9 @@ the text is delivered.  No call waits for a slot.
 ttylink {
     address ax25 "KZ2X-4"
     address netrom "KZTALK" quality=200
-    address tcp "[::]:87"
+    address tcp "*" 87
     operator {
-        address tcp "[::]:9030"
+        address tcp "*" 9030
         callsign "KZ2X"
         slots 2
         busy "The operator is busy.  Leave mail for KZ2X at KZ2X."

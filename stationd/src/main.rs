@@ -19,6 +19,7 @@ mod session;
 mod sim_tests;
 mod sync;
 mod telnet;
+mod ttylink;
 mod upnp;
 
 use std::collections::BTreeSet;
@@ -87,20 +88,24 @@ fn own_callsigns(
     own
 }
 
-fn conferences(
+fn components(
     sc: &urf::config::Config,
     packetd: Option<Arc<urf::packet::Protocol>>,
     bus: &bus::Bus,
     cancel: &tokio_util::sync::CancellationToken,
-) -> router::Conferences {
+) -> router::Components {
     let clock = urf::types::time::Clock::system();
     let chat = chat::Config::from_station_config(sc).map(|config| {
         chat::spawn(config, packetd.clone(), bus, clock.clone(), cancel.child_token())
     });
     let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|config| {
-        convers::spawn(config, &sc.station.id, packetd, bus, clock, cancel.child_token())
+        convers::spawn(config, &sc.station.id, packetd, bus, clock.clone(), cancel.child_token())
     });
-    router::Conferences { chat, convers }
+    let ttylink = sc
+        .ttylink
+        .as_ref()
+        .map(|config| ttylink::Port::new(config, &sc.station.id, sc.bbs_id(), clock));
+    router::Components { chat, convers, ttylink }
 }
 
 fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
@@ -167,8 +172,8 @@ async fn main() -> anyhow::Result<()> {
         Some(forward.clone()),
         GRACE,
     );
-    let conferences = conferences(sc, packetd.clone(), &bus, &cancel);
-    let chat = conferences.chat.clone();
+    let components = components(sc, packetd.clone(), &bus, &cancel);
+    let chat = components.chat.clone();
     let router = Arc::new(router::Router::new(
         destinations.clone(),
         auth.clone(),
@@ -176,7 +181,7 @@ async fn main() -> anyhow::Result<()> {
         manager,
         ubbnode()?,
         sc.services.clone().unwrap_or_default(),
-        conferences,
+        components,
     ));
 
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor, cancel.child_token());

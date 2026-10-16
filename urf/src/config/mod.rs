@@ -22,7 +22,7 @@ pub mod schema;
 pub mod services;
 pub mod summary;
 pub mod tnc;
-pub mod ttylinkd;
+pub mod ttylink;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -131,14 +131,6 @@ fn document(input: &str) -> Result<KdlDocument, ConfigError> {
         };
         ConfigError::Parse { line, message: format!("KDL parse error: {message}") }
     })
-}
-
-pub fn parse_kdl_ttylinkd_config(
-    input: &str,
-) -> Result<crate::config::ttylinkd::Config, ConfigError> {
-    let doc = document(input)?;
-    schema::validate_against(input, &doc, &schema::TTYLINKD)?;
-    kdl_parse::parse_ttylinkd_config(&doc)
 }
 
 /// A parsed but not yet finalized station configuration.
@@ -1006,6 +998,7 @@ pub struct Config {
     pub storage: StorageConfig,
     /// ISP gateway configuration.
     pub isp: Option<IspConfig>,
+    pub ttylink: Option<ttylink::TtyLink>,
 }
 
 impl Config {
@@ -1023,6 +1016,7 @@ impl Config {
             telemetry: crate::telemetry::TelemetryConfig::default(),
             storage: StorageConfig::default(),
             isp: None,
+            ttylink: None,
         }
     }
 
@@ -1223,105 +1217,91 @@ mod config_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{Invocation, parse_kdl_ttylinkd_config};
-    use crate::config::{services, tnc, ttylinkd};
+    use super::{Invocation, parse_kdl_station_config};
+    use crate::config::{services, ttylink};
     use crate::types::station;
 
-    const TTYLINKD: &str = "daemon {\n    address unix \"/run/packetd/sessions.sock\"\n}\ntalk {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"KZ2X\"\n        callsign \"n7lem\"\n        identity \"/var/lib/ubbnode/identity.db\"\n    }\n}\n";
+    const TTYLINK: &str = "station {\n    id \"KZ2X\"\n}\nttylink {\n    address ax25 \"KZ2X-4\"\n    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"kz2x\"\n        slots 2\n    }\n}\n";
+
+    fn ttylink(text: &str) -> Result<Option<ttylink::TtyLink>, String> {
+        parse_kdl_station_config(text)
+            .map(|parsed| parsed.into_config().ttylink)
+            .map_err(|e| e.to_string())
+    }
 
     #[test]
-    fn a_ttylinkd_names_the_daemon_where_it_answers_and_where_an_operator_sits() {
-        let config = parse_kdl_ttylinkd_config(TTYLINKD).unwrap();
-        assert_eq!(config.daemon, tnc::Address::Unix("/run/packetd/sessions.sock".into()));
+    fn a_ttylink_port_names_where_callers_reach_it_and_where_the_operator_logs_in() {
         assert_eq!(
-            config.talk,
-            ttylinkd::Talk {
+            ttylink(TTYLINK).unwrap(),
+            Some(ttylink::TtyLink {
                 addresses: vec![services::Address::Ax25 {
                     id: station::Id::parse("KZ2X-4").unwrap(),
                     ports: services::Ports::Every,
                 }],
-                operator: ttylinkd::Operator {
+                operator: ttylink::Operator {
                     address: "127.0.0.1:9030".parse().unwrap(),
-                    callsigns: vec![
-                        station::Callsign::new("KZ2X").unwrap(),
-                        station::Callsign::new("N7LEM").unwrap(),
-                    ],
-                    identity: "/var/lib/ubbnode/identity.db".into(),
+                    callsign: station::Callsign::new("KZ2X").unwrap(),
+                    slots: std::num::NonZeroUsize::new(2).unwrap(),
+                    busy: None,
+                    away: None,
                 },
-                at_once: std::num::NonZeroUsize::MIN,
-                busy: "The operator is busy.  Please leave mail.".into(),
-                away: "Nobody is at the keyboard.  Please leave mail.".into(),
-                offer: "*** call from".into(),
-            }
+            })
         );
+        assert_eq!(ttylink("station {\n    id \"KZ2X\"\n}\n").unwrap(), None);
     }
 
     #[test]
-    fn a_ttylinkd_advertises_an_alias_and_says_its_texts() {
-        let text = TTYLINKD.replace(
+    fn a_ttylink_port_answers_at_an_alias_and_on_tcp_and_says_its_own_texts() {
+        let text = TTYLINK.replace(
             "    address ax25 \"KZ2X-4\"\n",
-            "    address ax25 \"KZ2X-4\"\n    address netrom \"KZTALK\" quality=180\n    at_once 3\n    busy \"Try later.\"\n    away \"Out.\"\n",
-        );
-        let talk = parse_kdl_ttylinkd_config(&text).unwrap().talk;
+            "    address ax25 \"KZ2X-4\"\n    address netrom \"KZTALK\" quality=200\n    address tcp \"127.0.0.1\" 8787\n",
+        ).replace("        slots 2\n", "        slots 2\n        busy \"Try later.\"\n        away \"Out.\"\n");
+        let port = ttylink(&text).unwrap().unwrap();
         assert_eq!(
-            talk.addresses[1],
+            port.addresses[1],
             services::Address::Netrom {
                 alias: crate::types::netrom::Alias::parse("KZTALK").unwrap(),
-                quality: crate::types::netrom::routing::Quality::new(180).unwrap(),
+                quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
             }
         );
-        assert_eq!(talk.at_once.get(), 3);
-        assert_eq!((talk.busy.as_str(), talk.away.as_str()), ("Try later.", "Out."));
+        assert!(matches!(port.addresses[2], services::Address::Tcp(_)));
+        assert_eq!(port.operator.busy("KZ2X"), "Try later.");
+        assert_eq!(port.operator.away("KZ2X"), "Out.");
     }
 
     #[test]
-    fn a_ttylinkd_is_refused_what_it_cannot_answer_with() {
-        let refused = |text: &str| parse_kdl_ttylinkd_config(text).unwrap_err().to_string();
+    fn a_ttylink_port_is_refused_what_it_cannot_answer_with() {
+        let refused = |text: &str| ttylink(text).unwrap_err();
         assert_eq!(
-            refused(&TTYLINKD.replace("    address ax25 \"KZ2X-4\"\n", "")),
-            "missing required parameter: talk.address"
+            refused(&TTYLINK.replace("    address ax25 \"KZ2X-4\"\n", "")),
+            "missing required parameter: ttylink.address"
         );
         assert_eq!(
             refused(
-                &TTYLINKD
+                &TTYLINK
                     .replace("address ax25 \"KZ2X-4\"", "address netrom \"KZTALK\" quality=200")
             ),
-            "invalid value for talk.address: 'netrom' (an alias advertises a station, so name an ax25 address too)"
+            "invalid value for ttylink.address: 'netrom' (an alias advertises a station, so name an ax25 address too)"
         );
         assert_eq!(
-            refused(
-                &TTYLINKD.replace("        callsign \"KZ2X\"\n        callsign \"n7lem\"\n", "")
-            ),
-            "missing required parameter: talk.operator.callsign"
+            refused(&TTYLINK.replace("        slots 2\n", "")),
+            "missing required parameter: ttylink.operator.slots"
         );
         assert_eq!(
-            refused(
-                &TTYLINKD.replace("        callsign \"n7lem\"\n", "        callsign \"KZ2X-2\"\n")
-            ),
-            "invalid value for talk.operator.callsign: 'KZ2X-2' (invalid character in callsign: -)"
+            refused(&TTYLINK.replace("        slots 2\n", "        slots 0\n")),
+            "invalid value for ttylink.operator.slots: '0' (how many calls at once, so at least one)"
         );
         assert_eq!(
-            refused(&TTYLINKD.replace("        identity \"/var/lib/ubbnode/identity.db\"\n", "")),
-            "missing required parameter: talk.operator.identity"
+            refused(&TTYLINK.replace("        callsign \"kz2x\"\n", "")),
+            "missing required parameter: ttylink.operator.callsign"
         );
         assert_eq!(
-            refused(&TTYLINKD.replace("talk {\n", "talk {\n    at_once 0\n")),
-            "invalid value for talk.at_once: '0' (how many conversations at once, so at least one)"
+            refused(&TTYLINK.replace("callsign \"kz2x\"", "callsign \"KZ2X-2\"")),
+            "invalid value for ttylink.operator.callsign: 'KZ2X-2' (invalid character in callsign: -)"
         );
         assert_eq!(
-            refused(&TTYLINKD.replace("talk {\n", "talk {\n    at-once 2\n")),
-            "configuration does not match the schema:\n  line 5: unknown key \"at-once\" in talk (did you mean \"at_once\"?)"
-        );
-        assert_eq!(
-            refused(&TTYLINKD.replace("address ax25 \"KZ2X-4\"", "address tcp \"0.0.0.0\" 9031")),
-            "configuration does not match the schema:\n  line 5: unknown address kind \"tcp\" in talk; a talk address is ax25 or netrom"
-        );
-        assert_eq!(
-            refused(
-                &TTYLINKD
-                    .replace("    operator {\n        address tcp \"127.0.0.1\" 9030\n        callsign \"KZ2X\"\n        callsign \"n7lem\"\n        identity \"/var/lib/ubbnode/identity.db\"\n    }\n", "")
-            ),
-            "missing required parameter: talk.operator"
+            refused(&TTYLINK.replace("        address tcp \"127.0.0.1\" 9030\n", "")),
+            "missing required parameter: ttylink.operator.address"
         );
     }
 

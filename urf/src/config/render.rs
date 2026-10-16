@@ -7,7 +7,7 @@ use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlValue};
 use crate::config::services::{Address, Bindings, GatewayCall, Ports, ServicesConfig, TcpBinding};
 use crate::config::{
     self, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, IspConfig,
-    LifetimeOverride, MailConfig, Security, Transmit, tnc, ttylinkd,
+    LifetimeOverride, MailConfig, Security, Transmit, tnc, ttylink,
 };
 use crate::packet::identity;
 use crate::types::ha;
@@ -23,6 +23,7 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     nodes.extend(cfg.services.as_ref().map(services));
     nodes.push(telemetry(&cfg.telemetry));
     nodes.extend(cfg.isp.as_ref().map(isp));
+    nodes.extend(cfg.ttylink.as_ref().map(ttylink));
     document(nodes)
 }
 
@@ -77,18 +78,16 @@ fn port_identity(port: &identity::Port) -> KdlNode {
     with_children(node("port", [entry(port.name.as_str())]), c)
 }
 
-pub(crate) fn ttylinkd_config(cfg: &ttylinkd::Config) -> String {
-    let talk = &cfg.talk;
-    let mut operator = vec![tcp_address(&talk.operator.address)];
-    operator.extend(talk.operator.callsigns.iter().map(|c| value("callsign", c.to_string())));
-    operator.push(value("identity", path(&talk.operator.identity)));
-    let mut children = addresses(&talk.addresses);
-    children.push(block("operator", operator));
-    children.push(integer("at_once", u64::try_from(talk.at_once.get()).expect("a count fits")));
-    children.push(value("busy", talk.busy.as_str()));
-    children.push(value("away", talk.away.as_str()));
-    children.push(value("offer", talk.offer.as_str()));
-    document(vec![block("daemon", vec![daemon_address(&cfg.daemon)]), block("talk", children)])
+fn ttylink(port: &ttylink::TtyLink) -> KdlNode {
+    let operator = &port.operator;
+    let mut children = vec![tcp_address(&operator.address)];
+    children.push(value("callsign", operator.callsign.to_string()));
+    children.push(integer("slots", u64::try_from(operator.slots.get()).expect("a count fits")));
+    children.extend(operator.busy.as_deref().map(|busy| value("busy", busy)));
+    children.extend(operator.away.as_deref().map(|away| value("away", away)));
+    let mut c = addresses(&port.addresses);
+    c.push(block("operator", children));
+    block("ttylink", c)
 }
 
 fn document(nodes: Vec<KdlNode>) -> String {

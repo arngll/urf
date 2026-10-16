@@ -10,14 +10,14 @@ use proptest::collection::vec;
 use proptest::option;
 use proptest::prelude::*;
 
+use crate::config::parse_kdl_station_config;
 use crate::config::services::{
     self, Address, Bindings, GatewayCall, Ports, ServicesConfig, TcpBinding,
 };
 use crate::config::{
     self as cfg, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig,
-    Security, TimeBand, Transmit, tnc, ttylinkd,
+    Security, TimeBand, Transmit, tnc, ttylink,
 };
-use crate::config::{parse_kdl_station_config, parse_kdl_ttylinkd_config};
 use crate::packet::identity;
 use crate::types::{abtp, ha, message, netrom, port, station};
 
@@ -797,8 +797,9 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
         telemetry,
         path(),
         option::of(isp()),
+        option::of(ttylink()),
     )
-        .prop_map(|(station, identity, tls, tnc, services, telemetry, storage, isp)| {
+        .prop_map(|(station, identity, tls, tnc, services, telemetry, storage, isp, ttylink)| {
             let tls = tls.or(presenting(services.as_ref()));
             let (netrom, rose, arngll, ports) = identity;
             crate::config::Config {
@@ -816,34 +817,40 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
                     ..cfg::StorageConfig::default()
                 },
                 isp,
+                ttylink,
             }
         })
         .boxed()
 }
 
-fn ttylinkd_config() -> BoxedStrategy<ttylinkd::Config> {
-    let answering = (id(), vec(radio_address(), 0..2)).prop_map(|(first, rest)| {
-        let mut list = vec![Address::Ax25 { id: first, ports: Ports::Every }];
-        list.extend(rest);
-        list
-    });
-    let operator =
-        (socket(), vec(callsign(), 1..4), path()).prop_map(|(address, callsigns, identity)| {
-            ttylinkd::Operator { address, callsigns, identity }
+fn ttylink() -> BoxedStrategy<ttylink::TtyLink> {
+    let answering =
+        (id(), vec(radio_address(), 0..2), option::of(socket())).prop_map(|(first, rest, tcp)| {
+            let mut list = vec![Address::Ax25 { id: first, ports: Ports::Every }];
+            list.extend(rest);
+            list.extend(
+                tcp.map(|addr| {
+                    Address::Tcp(crate::config::services::TcpBinding { addr, tls: None })
+                }),
+            );
+            list
         });
-    (
-        daemon_address(),
-        answering,
-        operator,
+    let operator = (
+        socket(),
+        callsign(),
         (1usize..).prop_map(|n| NonZeroUsize::new(n).unwrap()),
-        text(),
-        text(),
-        text(),
+        option::of(text()),
+        option::of(text()),
     )
-        .prop_map(|(daemon, addresses, operator, at_once, busy, away, offer)| ttylinkd::Config {
-            daemon,
-            talk: ttylinkd::Talk { addresses, operator, at_once, busy, away, offer },
-        })
+        .prop_map(|(address, callsign, slots, busy, away)| ttylink::Operator {
+            address,
+            callsign,
+            slots,
+            busy,
+            away,
+        });
+    (answering, operator)
+        .prop_map(|(addresses, operator)| ttylink::TtyLink { addresses, operator })
         .boxed()
 }
 
@@ -858,29 +865,19 @@ proptest! {
     }
 
     #[test]
-    fn a_ttylinkd_config_parses_back_from_what_it_renders(config in ttylinkd_config()) {
-        let text = super::ttylinkd_config(&config);
-        prop_assert_eq!(parse_kdl_ttylinkd_config(&text).map_err(|e| format!("{e}\n{text}")), Ok(config));
-    }
-
-    #[test]
     fn any_text_is_a_station_config_or_is_refused(bytes in vec(any::<u8>(), 0..512)) {
         let text = String::from_utf8_lossy(&bytes);
         let _ = parse_kdl_station_config(&text);
-        let _ = parse_kdl_ttylinkd_config(&text);
     }
 
     #[test]
     fn any_cut_of_a_rendered_config_parses_or_is_refused(
         config in station_config(),
-        tty in ttylinkd_config(),
         cut in any::<prop::sample::Index>(),
     ) {
-        for text in [super::station_config(&config), super::ttylinkd_config(&tty)] {
-            let at = cut.index(text.len() + 1);
-            let text = String::from_utf8_lossy(&text.as_bytes()[..at]);
-            let _ = parse_kdl_station_config(&text);
-            let _ = parse_kdl_ttylinkd_config(&text);
-        }
+        let text = super::station_config(&config);
+        let at = cut.index(text.len() + 1);
+        let text = String::from_utf8_lossy(&text.as_bytes()[..at]);
+        let _ = parse_kdl_station_config(&text);
     }
 }

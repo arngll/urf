@@ -23,6 +23,7 @@ pub fn summary(sc: &crate::config::Config) -> Vec<String> {
     if let Some(isp) = &sc.isp {
         out.push(isp_line(isp));
     }
+    out.extend(sc.ttylink.as_ref().map(ttylink_line));
     if sc.services.as_ref().is_some_and(|s| s.upnp.is_some()) {
         out.push("upnp: on".to_string());
     }
@@ -159,6 +160,17 @@ fn isp_line(isp: &crate::config::IspConfig) -> String {
     format!("isp: {}", parts.join(", "))
 }
 
+fn ttylink_line(port: &crate::config::ttylink::TtyLink) -> String {
+    let operator = &port.operator;
+    format!(
+        "ttylink: answers at {}; {} takes {} calls over SSH on {}",
+        addresses(&port.addresses),
+        operator.callsign,
+        operator.slots,
+        operator.address
+    )
+}
+
 fn bindings(tcp: &[TcpBinding]) -> String {
     tcp.iter()
         .map(|b| match &b.tls {
@@ -271,6 +283,15 @@ isp {
     pop3_port 995
     account_name "n7lem"
 }
+ttylink {
+    address ax25 "N7LEM-6"
+    address tcp "*" 87
+    operator {
+        address tcp "127.0.0.1" 9030
+        callsign "N7LEM"
+        slots 2
+    }
+}
 "#,
         );
         assert_eq!(
@@ -296,6 +317,7 @@ isp {
                 "spawn WX: /usr/local/bin/wx --raw, answers at N7LEM-4",
                 "aprs: at http://127.0.0.1:60053",
                 "isp: smtp smtp.example.net:587 (starttls), pop3 pop.example.net:995 (tls)",
+                "ttylink: answers at N7LEM-6, [::]:87; N7LEM takes 2 calls over SSH on 127.0.0.1:9030",
                 "upnp: on",
             ]
         );

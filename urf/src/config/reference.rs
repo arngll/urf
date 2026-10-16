@@ -44,15 +44,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::config::{parse_kdl_station_config, parse_kdl_ttylinkd_config, schema};
+    use crate::config::{parse_kdl_station_config, schema};
 
     fn documented() -> BTreeSet<String> {
-        let roots: BTreeSet<&str> = schema::STATION
-            .keys
-            .iter()
-            .chain(schema::TTYLINKD.keys.iter())
-            .map(|k| k.name)
-            .collect();
+        let roots: BTreeSet<&str> = schema::STATION.keys.iter().map(|k| k.name).collect();
         let mut out = BTreeSet::new();
         let mut fenced = false;
         for line in REFERENCE.lines() {
@@ -90,22 +85,15 @@ mod tests {
     fn every_example_in_the_reference_is_accepted() {
         let examples = tagged(REFERENCE);
         assert_eq!(examples.len(), 5);
-        for (tag, example) in examples {
-            let accepted = if tag == "ttylinkd" {
-                parse_kdl_ttylinkd_config(&example).map(|_| ())
-            } else {
-                parse_kdl_station_config(&whole(&example)).map(|_| ())
-            };
-            if let Err(e) = accepted {
+        for (_, example) in examples {
+            if let Err(e) = parse_kdl_station_config(&whole(&example)) {
                 panic!("{e}\n{example}");
             }
         }
     }
 
     fn accepted() -> Vec<String> {
-        let mut keys = schema::inventory();
-        keys.extend(schema::inventory_of(&schema::TTYLINKD));
-        keys
+        schema::inventory()
     }
 
     #[test]

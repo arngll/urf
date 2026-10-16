@@ -654,66 +654,53 @@ fn session_interface(
     }
 }
 
-pub(crate) fn parse_ttylinkd_config(
-    doc: &KdlDocument,
-) -> Result<config::ttylinkd::Config, ConfigError> {
-    let daemon =
-        kdl_children(doc, "daemon").ok_or_else(|| ConfigError::Missing("daemon".into()))?;
-    let daemon = session_interface(daemon, "daemon")?;
-    let talk = kdl_children(doc, "talk").ok_or_else(|| ConfigError::Missing("talk".into()))?;
-    let answering = parse_address_block(talk)?;
-    if answering.is_empty() {
-        return Err(ConfigError::Missing("talk.address".into()));
+fn parse_ttylink(doc: &KdlDocument) -> Result<config::ttylink::TtyLink, ConfigError> {
+    let addresses = parse_address_block(doc)?;
+    if addresses.is_empty() {
+        return Err(ConfigError::Missing("ttylink.address".into()));
     }
-    if !answering.iter().any(|a| matches!(a, config::services::Address::Ax25 { .. })) {
+    let names_a_station =
+        addresses.iter().any(|a| matches!(a, config::services::Address::Ax25 { .. }));
+    let advertises =
+        addresses.iter().any(|a| matches!(a, config::services::Address::Netrom { .. }));
+    if advertises && !names_a_station {
         return Err(invalid(
-            "talk.address",
+            "ttylink.address",
             "netrom",
             "an alias advertises a station, so name an ax25 address too",
         ));
     }
-    let operator = kdl_children(talk, "operator")
-        .ok_or_else(|| ConfigError::Missing("talk.operator".into()))?;
-    let (_, node) = addresses(operator)
+    let operator = kdl_children(doc, "operator")
+        .ok_or_else(|| ConfigError::Missing("ttylink.operator".into()))?;
+    Ok(config::ttylink::TtyLink { addresses, operator: parse_ttylink_operator(operator)? })
+}
+
+fn parse_ttylink_operator(doc: &KdlDocument) -> Result<config::ttylink::Operator, ConfigError> {
+    let (_, node) = addresses(doc)
         .find(|(kind, _)| *kind == "tcp")
-        .ok_or_else(|| ConfigError::Missing("talk.operator.address".into()))?;
+        .ok_or_else(|| ConfigError::Missing("ttylink.operator.address".into()))?;
     let address = parse_tcp_binding_node(node)?.addr;
-    let callsigns = nodes_named(operator, "callsign")
-        .map(|node| {
-            let value = node
-                .get(0)
-                .ok_or_else(|| invalid("talk.operator.callsign", "", "expected a value"))?;
-            let text = string_of("talk.operator.callsign", value)?;
-            station::Callsign::new(&text)
-                .map_err(|e| invalid("talk.operator.callsign", &text, e.to_string()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if callsigns.is_empty() {
-        return Err(ConfigError::Missing("talk.operator.callsign".into()));
-    }
-    let identity = kdl_str(operator, "identity")?
-        .map(std::path::PathBuf::from)
-        .ok_or_else(|| ConfigError::Missing("talk.operator.identity".into()))?;
-    let operator = config::ttylinkd::Operator { address, callsigns, identity };
-    let at_once = match kdl_usize(talk, "at_once")? {
-        None => std::num::NonZeroUsize::MIN,
-        Some(n) => std::num::NonZeroUsize::new(n).ok_or_else(|| {
-            invalid("talk.at_once", n, "how many conversations at once, so at least one")
-        })?,
-    };
-    let text = |key: &str, fallback: &str| -> Result<String, ConfigError> {
-        Ok(kdl_str(talk, key)?.unwrap_or_else(|| fallback.to_owned()))
-    };
-    Ok(config::ttylinkd::Config {
-        daemon,
-        talk: config::ttylinkd::Talk {
-            addresses: answering,
-            operator,
-            at_once,
-            busy: text("busy", "The operator is busy.  Please leave mail.")?,
-            away: text("away", "Nobody is at the keyboard.  Please leave mail.")?,
-            offer: text("offer", "*** call from")?,
-        },
+    Ok(config::ttylink::Operator {
+        address,
+        callsign: parse_ttylink_callsign(doc)?,
+        slots: parse_ttylink_slots(doc)?,
+        busy: kdl_str(doc, "busy")?,
+        away: kdl_str(doc, "away")?,
+    })
+}
+
+fn parse_ttylink_callsign(doc: &KdlDocument) -> Result<station::Callsign, ConfigError> {
+    let callsign = kdl_str(doc, "callsign")?
+        .ok_or_else(|| ConfigError::Missing("ttylink.operator.callsign".into()))?;
+    station::Callsign::new(&callsign)
+        .map_err(|e| invalid("ttylink.operator.callsign", &callsign, e.to_string()))
+}
+
+fn parse_ttylink_slots(doc: &KdlDocument) -> Result<std::num::NonZeroUsize, ConfigError> {
+    let slots = kdl_usize(doc, "slots")?
+        .ok_or_else(|| ConfigError::Missing("ttylink.operator.slots".into()))?;
+    std::num::NonZeroUsize::new(slots).ok_or_else(|| {
+        invalid("ttylink.operator.slots", slots, "how many calls at once, so at least one")
     })
 }
 
@@ -1248,6 +1235,7 @@ pub(crate) fn parse_station_config(
             .transpose()?
             .unwrap_or_default(),
         isp: kdl_children(doc, "isp").map(parse_isp_config).transpose()?,
+        ttylink: kdl_children(doc, "ttylink").map(parse_ttylink).transpose()?,
         tnc: None,
         storage: config::StorageConfig::default(),
     };

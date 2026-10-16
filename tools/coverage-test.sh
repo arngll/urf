@@ -44,7 +44,7 @@ rebaseline_filtered=$(run tools/coverage.sh --rebaseline -p packetd)
 baseline=$(jq -c -L tools 'include "coverage"; {valid: valid,
   relative: all(.files | keys[]; startswith("packetd/") or startswith("timberwolf/")
                                 or startswith("urf/") or startswith("ubbnode/")
-                                or startswith("stationd/") or startswith("ttylinkd/")
+                                or startswith("stationd/")
                                 or startswith("proto/") or startswith("kissemud/")
                                 or startswith("aprsd/"))}' \
   tools/coverage-baseline.json 2>&1 || echo '"unreadable baseline"')

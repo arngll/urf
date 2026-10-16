@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: ISC
+
+use std::sync::Arc;
+
+use bytes::Bytes;
+use urf::circuit::Circuit;
+use urf::station::Protocol;
+use urf::tty::{Charset, EchoPolicy, LineEnding, Mode, Tty, TtyWriter};
+use urf::types::station;
+use urf::types::time::Clock;
+
+use crate::session::{Attachment, attach};
+
+mod slots;
+
+use slots::{Answered, Slots, Unanswered};
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Call {
+    pub(crate) caller: station::Id,
+    pub(crate) protocol: Protocol,
+}
+
+struct Texts {
+    welcome: String,
+    busy: String,
+    away: String,
+}
+
+#[derive(Clone)]
+pub(crate) struct Port {
+    slots: Slots,
+    texts: Arc<Texts>,
+    clock: Clock,
+}
+
+fn operator_terminal() -> urf::tty::Config {
+    urf::tty::Config {
+        echo: Some(EchoPolicy::Character),
+        line_ending: LineEnding::CrLf,
+        mode: Mode::Cooked,
+        charset: Charset::Ascii,
+    }
+}
+
+async fn say(writer: &TtyWriter, text: &str) {
+    let _ = writer.write_str(&format!("{text}\n")).await;
+}
+
+async fn hang_up(attached: &Attachment, text: &str) {
+    say(&attached.writer, text).await;
+    let _ = attached.writer.flush().await;
+    attached.sender.disconnect();
+}
+
+async fn relay(line: Bytes, to: &TtyWriter) {
+    let _ = to.write_text(Bytes::from([&line[..], b"\n"].concat())).await;
+}
+
+impl Port {
+    pub(crate) fn new(
+        config: &urf::config::ttylink::TtyLink,
+        station: &station::Id,
+        bbs: &station::Id,
+        clock: Clock,
+    ) -> Self {
+        let bbs = bbs.to_string();
+        let texts = Texts {
+            welcome: format!("Welcome to TTY-Link at {station}"),
+            busy: config.operator.busy(&bbs),
+            away: config.operator.away(&bbs),
+        };
+        Self { slots: Slots::spawn(config.operator.slots), texts: Arc::new(texts), clock }
+    }
+
+    pub(crate) async fn operate(&self, circuit: Circuit) {
+        let attached = attach(circuit, operator_terminal());
+        let Some(slot) = self.slots.open(attached.writer.clone()).await else {
+            hang_up(&attached, "*** Every slot is open already.").await;
+            return;
+        };
+        let Attachment { reader, writer, sender, hung_up } = attached;
+        let mut tty = Tty::new(reader, writer);
+        loop {
+            tokio::select! {
+                line = tty.read_line() => match line {
+                    Ok(line) => {
+                        if let Some(caller) = self.slots.typed(slot).await {
+                            relay(line, &caller).await;
+                        }
+                    }
+                    Err(_) => break,
+                },
+                () = hung_up.cancelled() => break,
+            }
+        }
+        self.slots.close(slot).await;
+        sender.disconnect();
+    }
+
+    pub(crate) async fn answer(&self, call: Call, terminal: urf::tty::Config, circuit: Circuit) {
+        let attached = attach(circuit, terminal);
+        match self.slots.answer(attached.writer.clone()).await {
+            Ok(answered) => self.talk(call, attached, answered).await,
+            Err(Unanswered::Busy) => hang_up(&attached, &self.texts.busy).await,
+            Err(Unanswered::Away) => hang_up(&attached, &self.texts.away).await,
+        }
+    }
+
+    async fn talk(&self, call: Call, attached: Attachment, answered: Answered) {
+        let Answered { slot, to_operator, left } = answered;
+        say(&attached.writer, &self.texts.welcome).await;
+        let at = urf::types::time::utc(self.clock.now(), "%Y-%m-%d %H:%MZ");
+        let notice =
+            format!("\x07*** TTY-Link call from {} by {} at {at}", call.caller, call.protocol);
+        say(&to_operator, &notice).await;
+        let Attachment { reader, writer, sender, hung_up } = attached;
+        let mut tty = Tty::new(reader, writer.clone());
+        loop {
+            tokio::select! {
+                line = tty.read_line() => match line {
+                    Ok(line) => relay(line, &to_operator).await,
+                    Err(_) => break,
+                },
+                () = hung_up.cancelled() => break,
+                () = left.cancelled() => {
+                    say(&writer, "*** The operator has left.").await;
+                    let _ = writer.flush().await;
+                    sender.disconnect();
+                    return;
+                }
+            }
+        }
+        say(&to_operator, &format!("*** {} disconnected", call.caller)).await;
+        self.slots.done(slot).await;
+        sender.disconnect();
+    }
+}
+
+#[cfg(test)]
+mod tests;

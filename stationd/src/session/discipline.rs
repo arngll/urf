@@ -88,16 +88,28 @@ pub(super) struct Bridged {
     pub(super) done: tokio::task::JoinHandle<()>,
 }
 
+pub(crate) struct Attachment {
+    pub(crate) reader: TtyReader,
+    pub(crate) writer: TtyWriter,
+    pub(crate) sender: circuit::Sender,
+    pub(crate) hung_up: CancellationToken,
+}
+
+pub(crate) fn attach(circuit: Circuit, config: tty::Config) -> Attachment {
+    let (sender, reader) = circuit.split();
+    let (tty_reader, writer, feed) = tty::spawn(config, Network { sender: sender.clone() });
+    let hung_up = CancellationToken::new();
+    tokio::spawn(heard(reader, feed, writer.clone(), hung_up.clone()));
+    Attachment { reader: tty_reader, writer, sender, hung_up }
+}
+
 pub(super) fn start<C>(circuit: Circuit, child: C, config: tty::Config) -> Bridged
 where
     C: AsyncRead + AsyncWrite + Send + 'static,
 {
     let line_ending = config.line_ending;
-    let (sender, reader) = circuit.split();
-    let (tty_reader, writer, feed) = tty::spawn(config, Network { sender: sender.clone() });
+    let Attachment { reader: tty_reader, writer, sender, hung_up } = attach(circuit, config);
     let (from_child, to_child) = tokio::io::split(child);
-    let hung_up = CancellationToken::new();
-    tokio::spawn(heard(reader, feed, writer.clone(), hung_up.clone()));
     tokio::spawn(typed(tty_reader, to_child));
     let (requests, asked) = mpsc::channel(REQUESTS);
     let output = Output { writer, line_ending, written: Written(0), asked: Some(asked) };

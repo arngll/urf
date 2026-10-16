@@ -10,7 +10,7 @@
 //
 //   KZ2X-1   axpad, the public access dial-through  (KZPAD)
 //   KZ2X-3   the NET/ROM callsign circuits are addressed to
-//   KZ2X-4   ttylinkd, the talk link
+//   KZ2X-4   the ttylink operator port, the talk link
 //   KZ2X-5   APRS on 144.390
 //
 // KZ2X-0, KZ2X-2 and KZ2X-15 are port callsigns and belong to packetd.
@@ -60,14 +60,6 @@ services {
         address netrom "KZPAD" quality=235
     }
 
-    // ttylinkd at KZ2X-4: the BSD ntalk chat request, one
-    // conversation per call.  Not the node's chat, which is a room
-    // several callers share.
-    spawn "TTYLINK" {
-        command "/opt/local/sbin/ttylinkd" "-f" "/opt/local/etc/ax25/ttylinkd.conf"
-        address ax25 "KZ2X-4"
-    }
-
     // The CONVERS conference, which NOS and JNOS speak.  KZ2X-7
     // answers callers from the air and KZCONV advertises it into
     // NET/ROM; CONVERS at the node prompt reaches the same room.
@@ -103,4 +95,13 @@ services {
 
     http { address tcp "127.0.0.1" 8080 }
     finger { address tcp "*" 79 }
+}
+
+ttylink {
+    address ax25 "KZ2X-4"
+    operator {
+        address tcp "*" 9030
+        callsign "KZ2X"
+        slots 2
+    }
 }

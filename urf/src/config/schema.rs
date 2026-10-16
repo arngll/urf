@@ -123,8 +123,6 @@ static NETROM_STATION: Section =
 
 static ARNGLL_STATION: Section = Section { keys: &[key("address", Type::Value)] };
 
-static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
-
 static TNC: Section = Section { keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
 
 static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
@@ -132,29 +130,19 @@ static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 static OPERATOR: Section = Section {
     keys: &[
         key("address", Type::Addresses(&OPERATOR_ADDRESS)),
-        key("callsign", Type::Values),
-        key("identity", Type::Value),
-    ],
-};
-
-static TALK_ADDRESS: [Kind; 2] = [
-    Kind { name: "ax25", values: 1, properties: &["ports"], block: None },
-    Kind { name: "netrom", values: 1, properties: &["quality"], block: None },
-];
-
-static TALK: Section = Section {
-    keys: &[
-        key("address", Type::Addresses(&TALK_ADDRESS)),
-        key("operator", Type::Block(&OPERATOR)),
-        key("at_once", Type::Value),
+        key("callsign", Type::Value),
+        key("slots", Type::Value),
         key("busy", Type::Value),
         key("away", Type::Value),
-        key("offer", Type::Value),
     ],
 };
 
-pub(crate) static TTYLINKD: Section =
-    Section { keys: &[key("daemon", Type::Block(&DAEMON)), key("talk", Type::Block(&TALK))] };
+static TTYLINK: Section = Section {
+    keys: &[
+        key("address", Type::Addresses(&RADIO_ADDRESS)),
+        key("operator", Type::Block(&OPERATOR)),
+    ],
+};
 
 static TELEMETRY: Section = Section {
     keys: &[
@@ -409,6 +397,7 @@ pub(crate) static STATION: Section = Section {
         key("tls", Type::Block(&TLS_FILES)),
         key("telemetry", Type::Block(&TELEMETRY)),
         key("isp", Type::Block(&ISP)),
+        key("ttylink", Type::Block(&TTYLINK)),
     ],
 };
 

@@ -1,9 +1,8 @@
 # Configuration reference
 `stationd` and `ubbnode` read one station configuration, station.kdl,
-or the path given on the command line.  `ttylinkd` reads its own
-file, described last.  `stationd --check` and
+or the path given on the command line.  `stationd --check` and
 `ubbnode --check` read a file, report every error in it, and otherwise
-print what would run; so does `ttylinkd --check`.  `packetd`, `aprsd`,
+print what would run.  `packetd`, `aprsd`,
 `kissemud` and `timberwolf` take `--check` too: each reads its file,
 holds it to its own schema, and prints what would run, or names every
 key the schema refuses, or the first value its parser refuses, and
@@ -77,20 +76,22 @@ services {
 }
 ```
 
-## A ttylinkd's config
+## A ttylink operator port
 
-```kdl ttylinkd
-daemon {
-    address unix "/run/packetd/sessions.sock"
+```kdl ttylink
+station {
+    id "KZ2X"
 }
-talk {
+ttylink {
     address ax25 "KZ2X-4"
     address netrom "KZTALK" quality=200
-    at_once 2
+    address tcp "*" 87
     operator {
-        address tcp "127.0.0.1" 9030
+        address tcp "*" 9030
         callsign "KZ2X"
-        identity "/var/lib/ubbnode/identity.db"
+        slots 2
+        busy "The operator is busy.  Leave mail for KZ2X at KZ2X."
+        away "The operator is away.  Leave mail for KZ2X at KZ2X."
     }
 }
 ```
@@ -218,30 +219,27 @@ this says.
 | `tls.key_path` | path | none | Its private key. |
 | `tls.auto_cert` | bool | `#false` | Generate a self-signed certificate instead. |
 
-## `daemon` (ttylinkd)
+## `ttylink` (stationd)
+
+Where stationd answers a person calling to talk to the operator, and
+where the operator connects to take the calls (session-manager.md
+4.8).  The operator logs in over SSH, as `operator.callsign`, by the
+password or key `identity.db` holds, and opens one session channel
+for each call they will take, up to `operator.slots`.  A call while
+a channel is free gets it; a call while every channel has a call is
+told `operator.busy`, and a call while nothing is connected is told
+`operator.away`; both are then hung up on.  A NET/ROM alias
+advertises the first `ax25` address, so the block names one with it.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `daemon.address` | `unix "/path"` or `url "http://host:port"` | required | The session interface a ttylinkd answers calls through: packetd's `sessions.address`. |
-
-## `talk` (ttylinkd)
-
-Where a ttylinkd answers a person calling to talk, and where the
-operators who answer them attach their terminals.  The addresses
-are the radio kinds every listener takes; a NET/ROM alias
-advertises the first `ax25` address, so the block names one.
-
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `talk.address` | `ax25 "CALL-N"` (with `ports="vhf,uhf"`) or `netrom "ALIAS" quality=N` | at least one `ax25` | Where callers reach the talk service; repeats. |
-| `talk.operator` | block | required | Where an operator attaches a terminal. |
-| `talk.operator.address` | `tcp "host" port` | required in the block | The port a terminal connects to. |
-| `talk.operator.callsign` | station callsign | at least one | Who may answer: an operator attaching a terminal logs in as one of these, with the password `identity` holds for them.  Repeats. |
-| `talk.operator.identity` | path | required in the block | The identity database (`identity.db`, the station's) whose passwords the operators prove. |
-| `talk.at_once` | integer, 1 or more | `1` | How many conversations the station holds at once; past that a caller is told the operator is busy. |
-| `talk.busy` | string | `"The operator is busy.  Please leave mail."` | What a caller is told when every operator is in a conversation. |
-| `talk.away` | string | `"Nobody is at the keyboard.  Please leave mail."` | What a caller is told when no operator is attached. |
-| `talk.offer` | string | `"*** call from"` | What an operator's terminal shows when a call arrives, followed by who is calling. |
+| `ttylink.address` | `ax25 "CALL-N"` (with `ports="vhf,uhf"`), `netrom "ALIAS" quality=N` or `tcp "host" port` | at least one | Where callers reach the operator; repeats. |
+| `ttylink.operator` | block | required | Where the operator connects. |
+| `ttylink.operator.address` | `tcp "host" port` | required in the block | The SSH port the operator connects to. |
+| `ttylink.operator.callsign` | station callsign | required in the block | Who may log in to take calls. |
+| `ttylink.operator.slots` | integer, 1 or more | required in the block | How many calls the operator takes at once, one SSH channel each. |
+| `ttylink.operator.busy` | string | `"The operator is busy.  Leave mail for <callsign> at <bbs>."` | What a caller is told when every slot has a call. |
+| `ttylink.operator.away` | string | `"The operator is away.  Leave mail for <callsign> at <bbs>."` | What a caller is told when the operator is not connected. |
 
 ## `telemetry` (both)
 

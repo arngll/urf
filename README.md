@@ -53,12 +53,12 @@ The workspace's crates, from the bottom:
   and GPU crates beneath it.
 * `packetd`: the packet protocol layer, over its sans-IO protocol
   crate `packetd/protocol`.
-* `stationd`: the station daemon: telnet and SSH, offered as
-  sessions on the terminal interface (`proto/terminal`).
+* `stationd`: the station daemon: it listens on packetd and on TCP,
+  runs a program for each session, and holds the ttylink operator
+  port.
 * `ubbnode`: the node, BBS, mail and chat application and the
   servers in front of its stores.
-* `ttylinkd`, `aprsd`, `kissemud`: the TTY Link service, the APRS
-  daemon, and the KISS TNC emulator.
+* `aprsd`, `kissemud`: the APRS daemon and the KISS TNC emulator.
 
 A program depends on `urf` and the gRPC interfaces, never on another
 program, and no crate's modules import one another in a cycle; see

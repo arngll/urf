@@ -37,6 +37,7 @@ pub enum Service {
     Spawn(Arc<config::services::SpawnServiceConfig>),
     Gateway(Arc<config::services::GatewayServiceConfig>),
     Abtp,
+    TtyLink,
 }
 
 impl Service {
@@ -51,6 +52,7 @@ impl Service {
             Self::Spawn(cfg) => cfg.name.clone(),
             Self::Gateway(cfg) => cfg.name.clone(),
             Self::Abtp => config::services::Name::given("ABTP"),
+            Self::TtyLink => config::services::Name::given("ttylink"),
         }
     }
 }
@@ -104,6 +106,8 @@ impl Destinations {
     /// the station cannot know which the caller wanted.
     pub fn from_config(config: &crate::config::Config) -> Result<Self, Error> {
         let mut table = Self::default();
+        let ttylink = config.ttylink.as_ref().map_or(&[][..], |port| port.addresses.as_slice());
+        table.add(ttylink, &Service::TtyLink, None)?;
         let Some(services) = &config.services else { return Ok(table) };
 
         if let Some(mail) = &services.bbs {
@@ -476,6 +480,36 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "the BBS advertises LEMBBS but answers on no station ID: a NET/ROM alias reaches a station ID of its own"
+        );
+    }
+
+    #[test]
+    fn a_caller_at_a_ttylink_address_reaches_the_operator_port() {
+        let mut config = configured();
+        config.ttylink = Some(crate::config::ttylink::TtyLink {
+            addresses: vec![
+                Address::Ax25 { id: id("N7LEM-6"), ports: crate::config::services::Ports::Every },
+                Address::Netrom { alias: alias("LEMTLK"), quality: quality(200) },
+                Address::Tcp(crate::config::services::TcpBinding {
+                    addr: "127.0.0.1:87".parse().unwrap(),
+                    tls: None,
+                }),
+            ],
+            operator: crate::config::ttylink::Operator {
+                address: "127.0.0.1:9030".parse().unwrap(),
+                callsign: crate::types::station::Callsign::new("N7LEM").unwrap(),
+                slots: std::num::NonZeroUsize::MIN,
+                busy: None,
+                away: None,
+            },
+        });
+        let table = Destinations::from_config(&config).unwrap();
+        assert_eq!(table.service_for(&at("N7LEM-6"), None), Service::TtyLink);
+        assert_eq!(table.service_for(&at("LEMTLK"), None), Service::TtyLink);
+        let socket = crate::transport::Address::Socket("127.0.0.1:87".parse().unwrap());
+        assert_eq!(
+            table.service_for(&socket, Some(&config::services::Name::given("ttylink"))),
+            Service::TtyLink
         );
     }
 }

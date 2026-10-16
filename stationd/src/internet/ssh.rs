@@ -57,6 +57,7 @@ fn generated_at(path: &std::path::Path) -> Result<russh::keys::PrivateKey, HostK
 pub(super) struct Listener {
     pub(super) service: urf::config::services::Name,
     pub(super) local: SocketAddr,
+    pub(super) operator: Option<station::Callsign>,
     pub(super) auth: AuthService,
     pub(super) offers: async_channel::Sender<Offer>,
 }
@@ -107,6 +108,24 @@ impl Drop for Caller {
 }
 
 impl Caller {
+    fn admits(&self, user: &str) -> Option<station::Callsign> {
+        let callsign = station::Callsign::new(user).ok()?;
+        match self.listener.operator {
+            Some(operator) if operator != callsign => {
+                log::info!("SSH from {}: {callsign} is not the operator", self.remote);
+                None
+            }
+            Some(_) | None => Some(callsign),
+        }
+    }
+
+    fn shell(&self) -> Opened {
+        match self.listener.operator {
+            Some(_) => Opened::Operator,
+            None => Opened::Shell,
+        }
+    }
+
     fn accepted(&mut self, operator: station::Callsign) -> Auth {
         let id = station::Id::from(operator);
         log::info!("SSH from {} on {}: logged in as {id}", self.remote, self.listener.local);
@@ -140,7 +159,7 @@ impl russh::server::Handler for Caller {
     type Error = russh::Error;
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
-        let Ok(operator) = urf::types::station::Callsign::new(user) else {
+        let Some(operator) = self.admits(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
         if self.listener.auth.flags(&operator).contains(urf::identity::Flags::KEY_ONLY) {
@@ -161,7 +180,7 @@ impl russh::server::Handler for Caller {
         user: &str,
         public_key: &russh::keys::PublicKey,
     ) -> Result<Auth, Self::Error> {
-        let Ok(operator) = urf::types::station::Callsign::new(user) else {
+        let Some(operator) = self.admits(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
         let registered = self.listener.auth.ssh_keys(&operator);
@@ -203,7 +222,7 @@ impl russh::server::Handler for Caller {
             session.channel_failure(channel_id)?;
             return Ok(());
         }
-        let Some(circuit) = self.offer(Opened::Shell) else {
+        let Some(circuit) = self.offer(self.shell()) else {
             session.channel_failure(channel_id)?;
             return Ok(());
         };
@@ -236,7 +255,8 @@ impl russh::server::Handler for Caller {
         name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        let Some(channel) = self.channels.remove(&channel_id).filter(|_| name == "sftp") else {
+        let sftp = name == "sftp" && self.listener.operator.is_none();
+        let Some(channel) = self.channels.remove(&channel_id).filter(|_| sftp) else {
             session.channel_failure(channel_id)?;
             return Ok(());
         };

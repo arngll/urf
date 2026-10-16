@@ -53,12 +53,13 @@ struct Arrival {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Conferences {
+pub(crate) struct Components {
     pub(crate) chat: Option<crate::chat::Handle>,
     pub(crate) convers: Option<crate::convers::Handle>,
+    pub(crate) ttylink: Option<crate::ttylink::Port>,
 }
 
-impl Conferences {
+impl Components {
     async fn linked(
         &self,
         service: &Service,
@@ -76,7 +77,7 @@ impl Conferences {
 
 pub(crate) struct Router {
     destinations: Destinations,
-    conferences: Conferences,
+    components: Components,
     transmit: urf::config::services::ServicesConfig,
     auth: urf::auth::AuthService,
     stores: urf::store::Stores,
@@ -113,9 +114,9 @@ impl Router {
         manager: Manager,
         ubbnode: PathBuf,
         transmit: urf::config::services::ServicesConfig,
-        conferences: Conferences,
+        components: Components,
     ) -> Self {
-        Self { destinations, conferences, transmit, auth, stores, manager, ubbnode }
+        Self { destinations, components, transmit, auth, stores, manager, ubbnode }
     }
 
     fn ubbnode(&self, mode: &str, more: &[&str]) -> Program {
@@ -129,8 +130,8 @@ impl Router {
         }
     }
 
-    fn program(&self, service: &Service) -> Program {
-        match service {
+    fn program(&self, service: &Service) -> Option<Program> {
+        Some(match service {
             Service::Node => self.ubbnode("node", &[]),
             Service::Bbs => self.ubbnode("bbs", &[]),
             Service::Chat => self.ubbnode("chat", &[]),
@@ -143,7 +144,8 @@ impl Router {
                 attach: spawn.attach,
                 service: spawn.name.to_string(),
             },
-        }
+            Service::TtyLink => return None,
+        })
     }
 
     fn heard(&self, caller: station::Id, port: Option<urf::types::port::Name>) {
@@ -184,20 +186,34 @@ impl Router {
         let service = self.destinations.service_for(&arrival.called, arrival.service.as_ref());
         let circuit = match arrival.origin {
             Origin::Radio => {
-                match self.conferences.linked(&service, &arrival.caller.id, circuit).await {
+                match self.components.linked(&service, &arrival.caller.id, circuit).await {
                     Some(circuit) => circuit,
                     None => return Answered::Transfer,
                 }
             }
             Origin::Telnet { .. } | Origin::Ssh | Origin::Web => circuit,
         };
-        let program = self.program(&service);
-        let manager = self.manager.clone();
         let mut terminal = arrival.origin.terminal();
         if service == Service::Abtp {
             terminal.mode = Mode::Raw;
         }
+        let Some(program) = self.program(&service) else {
+            return self.talk(arrival, terminal, circuit);
+        };
+        let manager = self.manager.clone();
         tokio::spawn(async move { manager.run(program, arrival.caller, terminal, circuit).await });
+        Answered::Transfer
+    }
+
+    fn talk(&self, arrival: Arrival, terminal: urf::tty::Config, circuit: Circuit) -> Answered {
+        let Some(port) = self.components.ttylink.clone() else {
+            circuit.disconnect();
+            return Answered::Refused;
+        };
+        let call =
+            crate::ttylink::Call { caller: arrival.caller.id, protocol: arrival.caller.protocol };
+        log::info!("{} called {}: TTY-Link", call.caller, arrival.called);
+        tokio::spawn(async move { port.answer(call, terminal, circuit).await });
         Answered::Transfer
     }
 
@@ -221,6 +237,17 @@ impl Router {
                 (Protocol::Telnet, Origin::Telnet { local_echo }, authenticated)
             }
             Login::Ssh(Channel::Shell) => (Protocol::Ssh, Origin::Ssh, true),
+            Login::Ssh(Channel::Operator) => {
+                log::info!("TTY-Link operator from {} as {}", offer.remote, offer.user);
+                match &self.components.ttylink {
+                    Some(port) => {
+                        let port = port.clone();
+                        tokio::spawn(async move { port.operate(offer.circuit).await });
+                    }
+                    None => offer.circuit.disconnect(),
+                }
+                return;
+            }
             Login::Ssh(Channel::Sftp) => {
                 log::info!("SFTP from {} as {}", offer.remote, offer.user);
                 let sftp = stationd::sftp::SftpSession::new(

@@ -22,6 +22,8 @@ mod forward;
 mod relay;
 mod socket;
 
+pub(crate) use discipline::{Attachment, attach};
+
 const STATION_SOCKET: RawFd = urf::station::DESCRIPTOR;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
