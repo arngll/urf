@@ -195,7 +195,28 @@ impl Handle {
             .collect())
     }
 
-    pub async fn routes(&self) -> Result<v1::RouteStatReply, Error> {
+    pub async fn configure(
+        &self,
+        identity: v1::ConfigureRequest,
+    ) -> Result<v1::ConfigureReply, Error> {
+        Ok(self.station().configure(identity).await?.into_inner())
+    }
+
+    pub async fn configuration(&self) -> Result<v1::ConfigureReply, Error> {
+        Ok(self.station().configuration(v1::ConfigurationRequest {}).await?.into_inner())
+    }
+
+    pub async fn route_add(&self, route: v1::RouteAddRequest) -> Result<(), Error> {
+        self.station().route_add(route).await?;
+        Ok(())
+    }
+
+    pub async fn route_remove(&self, route: v1::RouteRemoveRequest) -> Result<(), Error> {
+        self.station().route_remove(route).await?;
+        Ok(())
+    }
+
+    pub async fn route_stat(&self) -> Result<v1::RouteStatReply, Error> {
         Ok(self.station().route_stat(v1::RouteStatRequest {}).await?.into_inner())
     }
 

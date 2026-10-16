@@ -116,7 +116,7 @@ impl Protocol {
         match &self.0 {
             Inner::NotConfigured => Err(ProtocolError::NotConfigured),
             Inner::Attached(attached) => {
-                let reply = attached.handle()?.routes().await.map_err(failed)?;
+                let reply = attached.handle()?.route_stat().await.map_err(failed)?;
                 Ok(wire::tables(&reply))
             }
             #[cfg(any(test, feature = "test-util"))]

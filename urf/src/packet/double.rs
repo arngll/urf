@@ -52,6 +52,18 @@ pub(crate) struct Double {
     pub(crate) malformed_established: bool,
     pub(crate) forget_next_call: Mutex<bool>,
     pub(crate) stale: Mutex<bool>,
+    pub(crate) station: Mutex<Configured>,
+}
+
+#[derive(Default)]
+pub(crate) struct Configured {
+    generation: u64,
+    identity: Option<v1::ConfigureRequest>,
+    netrom: Vec<v1::netrom::Route>,
+}
+
+fn same_neighbour(a: &v1::netrom::Route, b: &v1::netrom::Route) -> bool {
+    (&a.neighbour, &a.port) == (&b.neighbour, &b.port)
 }
 
 #[tonic::async_trait]
@@ -296,16 +308,83 @@ impl Packet for Double {
 impl Station for Double {
     async fn configure(
         &self,
-        _: Request<v1::ConfigureRequest>,
+        request: Request<v1::ConfigureRequest>,
     ) -> Result<Response<v1::ConfigureReply>, Status> {
-        Err(Status::unimplemented(""))
+        let mut identity = request.into_inner();
+        let mut station = self.station.lock().unwrap();
+        if identity.expected_generation.take().is_some_and(|g| g != station.generation) {
+            return Err(refused(tonic::Code::Aborted, "CONFIGURATION_CHANGED"));
+        }
+        station.generation += 1;
+        station.identity = Some(identity.clone());
+        Ok(Response::new(v1::ConfigureReply {
+            generation: station.generation,
+            identity: Some(identity),
+        }))
     }
 
     async fn configuration(
         &self,
         _: Request<v1::ConfigurationRequest>,
     ) -> Result<Response<v1::ConfigureReply>, Status> {
-        Err(Status::unimplemented(""))
+        let station = self.station.lock().unwrap();
+        Ok(Response::new(v1::ConfigureReply {
+            generation: station.generation,
+            identity: station.identity.clone(),
+        }))
+    }
+
+    async fn route_add(
+        &self,
+        request: Request<v1::RouteAddRequest>,
+    ) -> Result<Response<v1::RouteAddReply>, Status> {
+        let Some(v1::route_add_request::Protocol::Netrom(route)) = request.into_inner().protocol
+        else {
+            return Err(Status::unimplemented(""));
+        };
+        let mut station = self.station.lock().unwrap();
+        station.netrom.retain(|r| !same_neighbour(r, &route));
+        station.netrom.push(route);
+        Ok(Response::new(v1::RouteAddReply {}))
+    }
+
+    async fn route_remove(
+        &self,
+        request: Request<v1::RouteRemoveRequest>,
+    ) -> Result<Response<v1::RouteRemoveReply>, Status> {
+        let Some(v1::route_remove_request::Protocol::Netrom(route)) = request.into_inner().protocol
+        else {
+            return Err(Status::unimplemented(""));
+        };
+        let mut station = self.station.lock().unwrap();
+        let before = station.netrom.len();
+        station.netrom.retain(|r| !same_neighbour(r, &route));
+        if station.netrom.len() == before {
+            return Err(refused(tonic::Code::NotFound, "ROUTE_NOT_FOUND"));
+        }
+        Ok(Response::new(v1::RouteRemoveReply {}))
+    }
+
+    async fn route_stat(
+        &self,
+        _: Request<v1::RouteStatRequest>,
+    ) -> Result<Response<v1::RouteStatReply>, Status> {
+        let station = self.station.lock().unwrap();
+        Ok(Response::new(v1::RouteStatReply {
+            destinations: Vec::new(),
+            neighbours: station
+                .netrom
+                .iter()
+                .map(|r| v1::netrom::Neighbour {
+                    node: r.neighbour.clone(),
+                    port: r.port.clone(),
+                    quality: r.quality,
+                    locked: true,
+                    inp3: r.inp3,
+                })
+                .collect(),
+            rose: Vec::new(),
+        }))
     }
 
     async fn info(&self, _: Request<v1::InfoRequest>) -> Result<Response<v1::InfoReply>, Status> {
@@ -319,27 +398,6 @@ impl Station for Double {
         Ok(Response::new(v1::PortsReply {
             ports: vec![v1::Port { name: "vhf".into() }, v1::Port { name: "not a name".into() }],
         }))
-    }
-
-    async fn route_add(
-        &self,
-        _: Request<v1::RouteAddRequest>,
-    ) -> Result<Response<v1::RouteAddReply>, Status> {
-        Ok(Response::new(v1::RouteAddReply {}))
-    }
-
-    async fn route_remove(
-        &self,
-        _: Request<v1::RouteRemoveRequest>,
-    ) -> Result<Response<v1::RouteRemoveReply>, Status> {
-        Ok(Response::new(v1::RouteRemoveReply {}))
-    }
-
-    async fn route_stat(
-        &self,
-        _: Request<v1::RouteStatRequest>,
-    ) -> Result<Response<v1::RouteStatReply>, Status> {
-        Ok(Response::new(v1::RouteStatReply::default()))
     }
 
     async fn objects(
