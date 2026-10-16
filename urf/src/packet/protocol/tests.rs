@@ -48,16 +48,13 @@ async fn attached(double: Double) -> Protocol {
     };
     tokio::spawn(attaching.run(waiting));
     let detached = CancellationToken::new();
-    Protocol(
-        Inner::Attached(Attached {
-            handle: handle.1,
-            ports,
-            binds: Mutex::default(),
-            router,
-            _detached: detached.drop_guard(),
-        }),
-        None,
-    )
+    Protocol(Inner::Attached(Attached {
+        handle: handle.1,
+        ports,
+        binds: Mutex::default(),
+        router,
+        _detached: detached.drop_guard(),
+    }))
 }
 
 async fn ready(protocol: &Protocol) {

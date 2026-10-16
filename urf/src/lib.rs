@@ -31,8 +31,6 @@ pub mod dial;
 pub mod kdl;
 #[cfg(feature = "listen")]
 pub mod listen;
-#[cfg(feature = "packet-api")]
-pub mod packet;
 #[cfg(feature = "retry")]
 pub mod retry;
 #[cfg(feature = "shutdown")]
@@ -46,17 +44,9 @@ pub mod telemetry;
 pub mod config;
 
 #[cfg(feature = "full")]
-pub mod aprs;
-#[cfg(feature = "full")]
 pub mod auth;
 #[cfg(feature = "full")]
-pub mod chat;
-#[cfg(feature = "full")]
-pub mod convers;
-#[cfg(feature = "full")]
 pub mod identity;
-#[cfg(feature = "full")]
-pub mod mail;
 #[cfg(feature = "full")]
 pub mod serve;
 #[cfg(feature = "full")]
@@ -78,6 +68,17 @@ pub mod sessions;
 pub mod transport;
 #[cfg(feature = "full")]
 pub mod tty;
+
+#[cfg(feature = "full")]
+pub mod aprs;
+#[cfg(feature = "full")]
+pub mod chat;
+#[cfg(feature = "full")]
+pub mod convers;
+#[cfg(feature = "full")]
+pub mod mail;
+#[cfg(feature = "packet-api")]
+pub mod packet;
 
 #[cfg(feature = "full")]
 pub mod station;

@@ -329,6 +329,65 @@ pub async fn fake_bus() -> (crate::station::bus::Bus, FakeBus) {
     (socket.bus(), FakeBus { heard: heard_rx, tell })
 }
 
+struct Answering(tokio::sync::mpsc::Sender<crate::circuit::Circuit>);
+
+type CallDown = std::pin::Pin<
+    Box<dyn tokio_stream::Stream<Item = Result<station_api::v1::CallDown, tonic::Status>> + Send>,
+>;
+
+#[tonic::async_trait]
+impl station_api::v1::call_server::Call for Answering {
+    type ConnectStream = CallDown;
+
+    async fn connect(
+        &self,
+        request: tonic::Request<tonic::Streaming<station_api::v1::CallUp>>,
+    ) -> Result<tonic::Response<CallDown>, tonic::Status> {
+        use station_api::v1::{CallDown, call_down};
+        use tokio_stream::StreamExt;
+        let (near, far) = crate::circuit::pair(16);
+        self.0.send(far).await.map_err(|_| tonic::Status::unavailable("the test is gone"))?;
+        let (sender, reader) = near.split();
+        tokio::spawn(typed(request.into_inner(), sender));
+        let connected = CallDown {
+            message: Some(call_down::Message::Connected(station_api::v1::Connected {
+                source: Some(station_api::v1::Address { callsign: TEST_CALL.into(), ssid: 0 }),
+            })),
+        };
+        let heard = futures_util::stream::unfold(reader, |mut reader| async move {
+            let crate::circuit::Received::Data(data) = reader.recv().await.ok()? else {
+                return None;
+            };
+            let data = CallDown { message: Some(call_down::Message::Data(data.to_vec())) };
+            Some((Ok(data), reader))
+        });
+        Ok(tonic::Response::new(Box::pin(tokio_stream::once(Ok(connected)).chain(heard))))
+    }
+}
+
+async fn typed(mut up: tonic::Streaming<station_api::v1::CallUp>, sender: crate::circuit::Sender) {
+    use tokio_stream::StreamExt;
+    while let Some(Ok(message)) = up.next().await {
+        if let Some(station_api::v1::call_up::Message::Data(data)) = message.message
+            && sender.send(bytes::Bytes::from(data)).await.is_err()
+        {
+            return;
+        }
+    }
+    sender.disconnect();
+}
+
+pub async fn fake_calls()
+-> (crate::station::call::Calls, tokio::sync::mpsc::Receiver<crate::circuit::Circuit>) {
+    let (answered, answers) = tokio::sync::mpsc::channel(1);
+    let socket = station_socket(
+        tonic::transport::Server::builder()
+            .add_service(station_api::v1::call_server::CallServer::new(Answering(answered))),
+    )
+    .await;
+    (socket.calls(), answers)
+}
+
 pub async fn serve_station(
     router: tonic::transport::server::Router,
     socket: std::os::unix::net::UnixStream,

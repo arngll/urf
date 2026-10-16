@@ -130,8 +130,7 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
     )
     .await;
     let endpoint = Endpoint::Netrom { dst: id("VK2DOT"), user: id("KZ2X-7") };
-    let packetd = Packetd::none().calling_through(socket.calls());
-    let mut established = packetd.connect(endpoint).await.unwrap();
+    let mut established = socket.calls().connect(endpoint).await.unwrap().established;
     let (reached, mut far) = placed.recv().await.unwrap();
     assert_eq!(reached, Endpoint::Netrom { dst: id("VK2DOT"), user: id("KZ2X-8") });
     established.circuit.send(bytes::Bytes::from_static(b"hello\r")).await.unwrap();

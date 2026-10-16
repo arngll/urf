@@ -238,7 +238,7 @@ station {
             info: "A node in a shed".into(),
             locator: "FN20xx".into(),
             position: None,
-            password_hash: crate::identity::Params::DEFAULT,
+            password_hash: argon2::Params::DEFAULT,
             max_data_wait: std::time::Duration::from_millis(20),
         }
     );
@@ -268,12 +268,9 @@ fn the_station_names_the_work_factor_it_hashes_passwords_at() {
     };
     assert_eq!(
         parsed("memory_kib 8; passes 1; lanes 1").unwrap(),
-        crate::identity::Params::new(8, 1, 1, None).unwrap()
+        argon2::Params::new(8, 1, 1, None).unwrap()
     );
-    assert_eq!(
-        parsed("passes 3").unwrap(),
-        crate::identity::Params::new(19456, 3, 1, None).unwrap()
-    );
+    assert_eq!(parsed("passes 3").unwrap(), argon2::Params::new(19456, 3, 1, None).unwrap());
     assert_eq!(
         parsed("memory_kib 8; lanes 2").unwrap_err().to_string(),
         "invalid value for station.password_hash: 'm=8,t=2,p=2' (memory cost is too small)"

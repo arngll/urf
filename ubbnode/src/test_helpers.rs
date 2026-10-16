@@ -36,6 +36,7 @@ pub(crate) struct TestStation {
     pub started_at: Timestamp,
     /// Control-plane seam to the (absent) packetd.
     pub packet: Arc<urf::packet::Protocol>,
+    pub calls: Option<urf::station::call::Calls>,
     /// Session registry.
     pub sessions: Sessions,
     pub profiles: urf::store::profile::Handle,
@@ -81,6 +82,7 @@ pub(crate) fn spawn_station_with_config(
         monitor_log,
         started_at: Timestamp::now(),
         packet: Arc::new(urf::test_util::Double::offering().protocol()),
+        calls: None,
         sessions: Sessions::new(),
         profiles,
         wp,
@@ -108,15 +110,16 @@ impl TestStation {
         }
     }
 
-    /// Build [`EngineHandles`](crate::session::mode::EngineHandles)
+    /// Build [`Handles`](crate::session::mode::Handles)
     /// from this test station.
-    pub(crate) fn engine_handles(&self) -> crate::session::mode::EngineHandles {
-        crate::session::mode::EngineHandles {
+    pub(crate) fn handles(&self) -> crate::session::mode::Handles {
+        crate::session::mode::Handles {
             packet: self.packet.clone(),
             sessions: self.sessions.clone(),
             monitor_tx: self.monitor_tx.clone(),
             capture: urf::monitor::Capture::default(),
             station: None,
+            calls: self.calls.clone(),
         }
     }
 
@@ -135,7 +138,7 @@ impl TestStation {
     /// Build a [`Maker`](crate::session::mode::Maker) from this
     /// test station.
     pub(crate) fn maker(&self) -> crate::session::mode::Maker {
-        crate::session::mode::Maker::new(self.engine_handles())
+        crate::session::mode::Maker::new(self.handles())
     }
 
     /// Assemble an [`AppModes`](crate::session::mode::AppModes)
@@ -145,7 +148,7 @@ impl TestStation {
         let services = crate::wiring::ServiceHandles::default();
         Arc::new(crate::wiring::app_modes(
             &self.station_view(),
-            &self.engine_handles(),
+            &self.handles(),
             &self.store_handles(),
             &services,
             &self.auth,

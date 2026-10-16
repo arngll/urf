@@ -446,7 +446,7 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
     };
     let app_modes = Arc::new(crate::wiring::app_modes(
         &ts.station_view(),
-        &ts.engine_handles(),
+        &ts.handles(),
         &stores,
         &services,
         &ts.auth,
@@ -454,7 +454,7 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
     // A Maker with mail, so a partner's SID reaches the
     // forwarding protocol rather than a refusal.
     let maker = mode::Maker::with_mail(
-        ts.engine_handles(),
+        ts.handles(),
         mode::MailHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             messages: stores.messages.clone(),
@@ -612,9 +612,9 @@ async fn maint_requires_sysop_auth() {
 
 // ── Gateway survival tests ──────────────────────────────────
 
-/// Session survives a gateway connect packetd refuses.
+/// Session survives a gateway connect with no station socket.
 ///
-/// The user types `C G8BPQ` → the unattached engine refuses it before
+/// The user types `C G8BPQ` → the missing station socket refuses it before
 /// the user's `/B` arrives, so the node reads `/B` as a command →
 /// user types `BYE` → clean disconnect.  The session must NOT die
 /// during the gateway transition.
@@ -629,7 +629,7 @@ async fn session_survives_gateway_abort() {
         [
             "N7LEM > ",
             "Connecting to G8BPQ...\n",
-            "No packetd attached\n",
+            "No station socket\n",
             "N7LEM > ",
             "*** Unknown command: /B\n",
             "N7LEM > ",
@@ -642,8 +642,8 @@ async fn session_survives_gateway_abort() {
 /// Session survives a failed connect and issues multiple
 /// commands afterwards.
 ///
-/// Verifies the full lifecycle: Node → Gateway (refused by the
-/// unattached engine) → Node → commands → clean disconnect.
+/// Verifies the full lifecycle: Node → Gateway (refused for want of a
+/// station socket) → Node → commands → clean disconnect.
 /// The session must not die during or after the transition.
 #[tokio::test]
 async fn session_survives_gateway_abort_then_commands() {
@@ -656,7 +656,7 @@ async fn session_survives_gateway_abort_then_commands() {
         [
             "N7LEM > ",
             "Connecting to G8BPQ...\n",
-            "No packetd attached\n",
+            "No station socket\n",
             "N7LEM > ",
             "No ports \u{2014} packetd not attached\n",
             "N7LEM > ",
@@ -685,7 +685,7 @@ async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
     let services = crate::wiring::ServiceHandles { bus: Some(bus), ..Default::default() };
     let modes = std::sync::Arc::new(crate::wiring::app_modes(
         &ts.station_view(),
-        &ts.engine_handles(),
+        &ts.handles(),
         &ts.store_handles(),
         &services,
         &ts.auth,

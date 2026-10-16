@@ -8,7 +8,7 @@ use crate::{bbs, node, session};
 use urf::auth;
 use urf::store::Stores;
 
-use session::mode::{AppModeFactory, AppModeFuture, AppModes, EngineHandles, Kind, StationView};
+use session::mode::{AppModeFactory, AppModeFuture, AppModes, Handles, Kind, StationView};
 
 // ── Application sub-structs ──────────────────────────────────────
 //
@@ -25,13 +25,13 @@ use session::mode::{AppModeFactory, AppModeFuture, AppModes, EngineHandles, Kind
 /// every transport that runs sessions.
 pub fn app_modes(
     station: &StationView,
-    engine: &EngineHandles,
+    handles: &Handles,
     stores: &Stores,
     services: &ServiceHandles,
     auth: &auth::AuthService,
 ) -> AppModes {
     let mut modes = AppModes::new();
-    modes.register(Kind::Node, node::mode::factory(station, engine, stores, services, auth));
+    modes.register(Kind::Node, node::mode::factory(station, handles, stores, services, auth));
     match services.bbs() {
         Some((forward, config)) => {
             modes.register(Kind::Bbs, bbs::mode::factory(stores, forward, config, auth.clone()));
@@ -197,13 +197,8 @@ mod tests {
         ts.profiles.put(profile).unwrap();
         let (bus, mut fake) = urf::test_util::fake_bus().await;
         let services = ServiceHandles { bus: Some(bus), ..ServiceHandles::default() };
-        let modes = app_modes(
-            &ts.station_view(),
-            &ts.engine_handles(),
-            &ts.store_handles(),
-            &services,
-            &ts.auth,
-        );
+        let modes =
+            app_modes(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
         let mut cache = Cache::new();
         let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
         let mut io = MockIo::new();

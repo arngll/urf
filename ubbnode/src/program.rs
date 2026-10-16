@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::Context as _;
 
 use crate::session::Proven;
-use crate::session::mode::{EngineHandles, MailHandles, Maker, Next, StationView};
+use crate::session::mode::{Handles, MailHandles, Maker, Next, StationView};
 use urf::config::services::{GatewayCall, Name};
 use urf::station::Protocol;
 use urf::transport::Endpoint;
@@ -121,9 +121,8 @@ fn log_to(config: &urf::config::Config) -> Option<PathBuf> {
 fn packetd(
     config: &urf::config::Config,
     monitor: &tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
-    calls: urf::station::call::Calls,
 ) -> urf::packet::Protocol {
-    let reading = match &config.tnc {
+    match &config.tnc {
         Some(tnc) => urf::packet::Protocol::attach(
             &tnc.address,
             urf::packet::Listeners::default(),
@@ -131,8 +130,7 @@ fn packetd(
             monitor.clone(),
         ),
         None => urf::packet::Protocol::none(),
-    };
-    reading.calling_through(calls)
+    }
 }
 
 fn connect_aprs(config: &urf::config::Config) -> Option<urf::aprs::client::Client> {
@@ -164,7 +162,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let forward = urf::station::forward::spawn(socket.channel(), config.clone());
 
     let (monitor_tx, _) = tokio::sync::broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
-    let packet = Arc::new(packetd(&config, &monitor_tx, socket.calls()));
+    let packet = Arc::new(packetd(&config, &monitor_tx));
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
     let ended = tokio_util::sync::CancellationToken::new();
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor_tx, ended.child_token());
@@ -189,12 +187,13 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         monitor_log,
         started_at: jiff::Timestamp::now(),
     };
-    let engine = EngineHandles {
+    let handles = Handles {
         packet,
         sessions,
         monitor_tx,
         capture: urf::monitor::Capture::default(),
         station: Some(socket.sessions()),
+        calls: Some(socket.calls()),
     };
     let services = crate::wiring::ServiceHandles {
         forward: Some(forward.clone()),
@@ -203,7 +202,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         bus: Some(socket.bus()),
     };
     let maker = Maker::with_mail(
-        engine.clone(),
+        handles.clone(),
         MailHandles {
             clock: urf::types::time::Clock::system(),
             messages: stores.messages.clone(),
@@ -213,7 +212,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         },
     );
     let app_modes =
-        Arc::new(crate::wiring::app_modes(&station, &engine, &stores, &services, &auth));
+        Arc::new(crate::wiring::app_modes(&station, &handles, &stores, &services, &auth));
     log::info!("{} by {}: {mode:?}", caller.id, caller.protocol);
     let mut session = crate::session::Session::new(tty, state, maker, app_modes, next);
     session.run().await;

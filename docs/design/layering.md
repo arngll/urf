@@ -89,12 +89,22 @@ modules in this order):
 5. `circuit`, `transport`, `events`, `session`, `sessions`,
    `monitor`, `tty` — circuits and the session interface's terms,
    routing a circuit to a session, monitored frames and the terminal.
-6. `chat`, `convers`, `aprs`, `mail`, `packet`, `station` — the
-   chat and CONVERS wire formats, the APRS client, mail, and the
-   attachments to packetd and to the station socket.  `packet`,
-   `station` and `mail` form a cycle (urf-5l8.17).
+6. `chat`, `convers`, `aprs`, `mail`, `packet` — the chat and
+   CONVERS wire formats, the APRS client, mail, and the attachment to
+   packetd.
+7. `station` — the client of the station socket, whose `Forward`
+   carries mail's types.
 
-`test_util` is above them all, for tests.
+`test_util` is above them all, for tests.  `lib.rs` declares each
+level as one group of declarations, and `urf/tests/module_levels.rs`
+checks that no module reaches a module above its level and that no
+modules reach one another in a cycle.
+
+`packet` places calls on packetd and knows nothing of the station
+socket.  A program run for a session places its calls through the
+socket's `Call` ([session-manager](../stationd/design/session-manager.md)
+4.5): ubbnode holds `station::call::Calls` beside `packet::Protocol`,
+which it uses for the monitor and the routing tables (urf-5l8.17).
 
 ## What this does not do
 

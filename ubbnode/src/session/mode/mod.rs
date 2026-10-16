@@ -45,7 +45,6 @@ use jiff::Timestamp;
 use tokio::sync::broadcast;
 use urf::mail::fbb::sid::SidFlags;
 use urf::monitor::MonitorLog;
-use urf::packet::ProtocolError;
 use urf::sessions::Placed;
 use urf::sessions::Sessions;
 use urf::transport::Address;
@@ -327,7 +326,7 @@ pub struct StationView {
 
 /// Handles to packetd and shared session state.
 #[derive(Clone)]
-pub struct EngineHandles {
+pub struct Handles {
     /// Control-plane seam to packetd.
     pub packet: Arc<urf::packet::Protocol>,
     /// Session registry (writer; derive views with
@@ -337,6 +336,7 @@ pub struct EngineHandles {
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
     pub capture: urf::monitor::Capture,
     pub station: Option<urf::station::sessions::Sessions>,
+    pub calls: Option<urf::station::call::Calls>,
 }
 
 // ── Maker ────────────────────────────────────────────────────
@@ -354,7 +354,7 @@ pub struct EngineHandles {
 /// Modes never hold or see the `Maker`.
 #[derive(Clone)]
 pub struct Maker {
-    engine: EngineHandles,
+    handles: Handles,
     /// The store and the forward task, where mail is configured.
     ///
     /// What an FBB relay needs: somewhere to put what arrives, and the
@@ -404,18 +404,18 @@ async fn wait_for_interrupt(tty: &mut Tty, typed: &mut Vec<u8>) {
 impl Maker {
     /// Create a `Maker` from daemon-side sub-structs.
     #[cfg(test)]
-    pub(crate) fn new(engine: EngineHandles) -> Self {
-        Self { engine, mail: None }
+    pub(crate) fn new(handles: Handles) -> Self {
+        Self { handles, mail: None }
     }
 
     /// The same, for a station that handles mail.
-    pub fn with_mail(engine: EngineHandles, mail: MailHandles) -> Self {
-        Self { engine, mail: Some(mail) }
+    pub fn with_mail(handles: Handles, mail: MailHandles) -> Self {
+        Self { handles, mail: Some(mail) }
     }
 
     /// Construct a Gateway mode for an outbound connect.
     ///
-    /// Asks packetd to place the call, records it on the
+    /// Asks stationd to place the call, records it on the
     /// caller's session, and spawns a bridge task between the adapter and
     /// the mode's event/command channels.  Returns an [`ErrorStub`]
     /// if the call fails.
@@ -440,7 +440,10 @@ impl Maker {
             Endpoint::Ax25 { dst, .. } | Endpoint::Netrom { dst, .. } => Address::Station(*dst),
             Endpoint::Rose { dst, .. } => Address::X121(*dst),
         };
-        let connecting = self.engine.packet.connect(endpoint);
+        let Some(calls) = &self.handles.calls else {
+            return Box::new(ErrorStub::new("No station socket\n".into()));
+        };
+        let connecting = calls.connect(endpoint);
         let mut typed = Vec::new();
         tty.set_mode(urf::tty::Mode::Raw);
         let answered = tokio::select! {
@@ -454,12 +457,9 @@ impl Maker {
             return Box::new(ErrorStub::new("Connect canceled\n".into()));
         };
         let established = match answered {
-            Ok(established) => established,
-            Err(ProtocolError::NotConfigured) => {
-                return Box::new(ErrorStub::new("No packetd attached\n".into()));
-            }
-            Err(reason) => {
-                return Box::new(ErrorStub::new(format!("Connect failed: {reason}\n")));
+            Ok(placed) => placed.established,
+            Err(refused) => {
+                return Box::new(ErrorStub::new(format!("Connect failed: {refused}\n")));
             }
         };
 
@@ -467,8 +467,8 @@ impl Maker {
         let id = established.id;
         let placed =
             Placed { protocol: established.protocol, called, port: established.port, circuit: id };
-        let recorded = caller.filter(|key| self.engine.sessions.placed(*key, placed));
-        let placed = recorded.map(|key| PlacedCall::new(self.engine.sessions.clone(), key, id));
+        let recorded = caller.filter(|key| self.handles.sessions.placed(*key, placed));
+        let placed = recorded.map(|key| PlacedCall::new(self.handles.sessions.clone(), key, id));
         Box::new(GatewayMode::new(established.circuit, placed))
     }
 
@@ -642,8 +642,8 @@ mod tests {
     #[tokio::test]
     async fn a_placed_call_is_paired_with_the_session_that_placed_it_until_it_ends() {
         let (mut ts, _cancel) = spawn_station();
-        let (far_tx, mut far_rx) = tokio::sync::mpsc::channel(1);
-        ts.packet = Arc::new(urf::test_util::Double::answering(far_tx).protocol());
+        let (calls, mut answered) = urf::test_util::fake_calls().await;
+        ts.calls = Some(calls);
         let (maker, app_modes) = (ts.maker(), ts.app_modes());
         let record = SessionRecord {
             remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),
@@ -666,7 +666,7 @@ mod tests {
         let mut cache = Cache::new();
         let mut io = MockIo::new();
         cache.get_or_create(&Next::Call(endpoint), &maker, &app_modes, &state, io.tty()).await;
-        let (_, far) = far_rx.recv().await.expect("the call reaches the far end");
+        let far = answered.recv().await.expect("the call reaches the far end");
         let mut state = state;
         let users = || {
             crate::commands::build_user_entries(&ts.sessions.view())
@@ -957,7 +957,7 @@ mod tests {
             asked
         });
         let maker = Maker::with_mail(
-            ts.engine_handles(),
+            ts.handles(),
             MailHandles {
                 clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
                 messages: ts.messages.clone(),

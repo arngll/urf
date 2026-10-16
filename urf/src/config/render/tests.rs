@@ -132,10 +132,10 @@ fn route(four_char_continents: bool) -> impl Strategy<Value = ha::Address> {
     })
 }
 
-fn params() -> impl Strategy<Value = crate::identity::Params> {
+fn params() -> impl Strategy<Value = argon2::Params> {
     (1u32..=16, 1u32..=16)
         .prop_flat_map(|(p, t)| (8 * p..=u32::MAX, Just(t), Just(p)))
-        .prop_map(|(m, t, p)| crate::identity::Params::new(m, t, p, None).unwrap())
+        .prop_map(|(m, t, p)| argon2::Params::new(m, t, p, None).unwrap())
 }
 
 fn position() -> impl Strategy<Value = cfg::Position> {

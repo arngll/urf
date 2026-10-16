@@ -16,7 +16,7 @@
 use crate::command::line::LineMode;
 use crate::session::mode::AppModeFactory;
 use crate::session::mode::AppModeFuture;
-use crate::session::mode::EngineHandles;
+use crate::session::mode::Handles;
 use crate::session::mode::Mode;
 use crate::session::mode::Next;
 use crate::session::mode::StationView;
@@ -44,14 +44,14 @@ use crate::command::stack::{CommandParser, CommandStack};
 /// are added only when their subsystem is configured.
 pub(crate) fn factory(
     station: &StationView,
-    engine: &EngineHandles,
+    handles: &Handles,
     stores: &Stores,
     services: &ServiceHandles,
     auth: &urf::auth::AuthService,
 ) -> AppModeFactory {
     let wired = Wired {
         station: station.clone(),
-        engine: engine.clone(),
+        handles: handles.clone(),
         mheard: stores.mheard.clone(),
         wp: stores.wp.clone(),
         hadr: stores.hadr.clone(),
@@ -74,7 +74,7 @@ pub(crate) fn factory(
 #[derive(Clone)]
 struct Wired {
     station: StationView,
-    engine: EngineHandles,
+    handles: Handles,
     mheard: urf::store::mheard::Handle,
     wp: urf::store::wp::Handle,
     hadr: urf::store::hadr::Handle,
@@ -92,15 +92,15 @@ impl Wired {
             node_commands::definitions().clone(),
             NodeHandles {
                 clock: urf::types::time::Clock::system(),
-                packet: self.engine.packet.clone(),
+                packet: self.handles.packet.clone(),
                 my_id: self.station.my_id,
                 my_alias: self.station.my_alias,
                 config: std::sync::Arc::clone(&self.station.config),
                 monitor_log: self.station.monitor_log.clone(),
                 started_at: self.station.started_at,
-                sessions: self.engine.sessions.view(),
+                sessions: self.handles.sessions.view(),
                 mheard: self.mheard.clone(),
-                station: self.engine.station.clone(),
+                station: self.handles.station.clone(),
             },
         );
         let station_tables = DefinitionsParser::<StationCommands>::new(
@@ -108,7 +108,7 @@ impl Wired {
             StationHandles {
                 clock: urf::types::time::Clock::system(),
                 timezone: jiff::tz::TimeZone::system(),
-                packet: self.engine.packet.clone(),
+                packet: self.handles.packet.clone(),
                 mheard: self.mheard.clone(),
             },
         );
@@ -161,17 +161,17 @@ impl Wired {
             self.auth.clone(),
             SysopHandles {
                 config: std::sync::Arc::clone(&self.station.config),
-                sessions: self.engine.sessions.view(),
+                sessions: self.handles.sessions.view(),
                 hadr: self.hadr.clone(),
-                monitor_tx: self.engine.monitor_tx.clone(),
+                monitor_tx: self.handles.monitor_tx.clone(),
                 forward: self.forward.clone(),
-                capture: self.engine.capture.clone(),
+                capture: self.handles.capture.clone(),
                 aprs: self.aprs_handles(),
             },
             self.stack(),
             self.station.config.station.ctext.clone(),
-            self.engine.monitor_tx.clone(),
-            self.engine.packet.clone(),
+            self.handles.monitor_tx.clone(),
+            self.handles.packet.clone(),
         )
     }
 }
@@ -216,15 +216,10 @@ mod tests {
         use urf::monitor::MonitorFrame;
 
         let (ts, _cancel) = spawn_station();
-        let monitor = ts.engine_handles().monitor_tx.clone();
+        let monitor = ts.handles().monitor_tx.clone();
         let services = ServiceHandles::default();
-        let make = factory(
-            &ts.station_view(),
-            &ts.engine_handles(),
-            &ts.store_handles(),
-            &services,
-            &ts.auth,
-        );
+        let make =
+            factory(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
         let mut state = test_state();
         let mut mode = make(&state).await.expect("node factory always succeeds");
         let mut io = MockIo::new();
@@ -261,13 +256,8 @@ mod tests {
     async fn a_session_that_proved_its_sysop_at_login_has_the_sysop_commands() {
         let (ts, _cancel) = spawn_station();
         let services = ServiceHandles::default();
-        let make = factory(
-            &ts.station_view(),
-            &ts.engine_handles(),
-            &ts.store_handles(),
-            &services,
-            &ts.auth,
-        );
+        let make =
+            factory(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
         let id = station::Id::parse("N7LEM").unwrap();
         let mut state = State::new(id, Proven::Sysop, id);
         let mut mode = make(&state).await.expect("node factory always succeeds");
@@ -286,13 +276,8 @@ mod tests {
         config.station.ctext = Some("Welcome to N7LEM\n".into());
         let (ts, _cancel) = crate::test_helpers::spawn_station_with_config(config);
         let services = ServiceHandles::default();
-        let make = factory(
-            &ts.station_view(),
-            &ts.engine_handles(),
-            &ts.store_handles(),
-            &services,
-            &ts.auth,
-        );
+        let make =
+            factory(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
         let mut state = test_state();
         let mut mode = make(&state).await.expect("node factory always succeeds");
 
@@ -320,13 +305,8 @@ mod tests {
         let (ts, _cancel) = crate::test_helpers::spawn_station_with_config(config);
         let (bus, _fake) = urf::test_util::fake_bus().await;
         let services = ServiceHandles { bus: Some(bus), ..Default::default() };
-        let make = factory(
-            &ts.station_view(),
-            &ts.engine_handles(),
-            &ts.store_handles(),
-            &services,
-            &ts.auth,
-        );
+        let make =
+            factory(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
         let mut state = test_state();
         let mut mode = make(&state).await.expect("node factory always succeeds");
 
@@ -385,8 +365,7 @@ mod tests {
                 ),
             ),
         ] {
-            let make =
-                factory(&ts.station_view(), &ts.engine_handles(), &stores, &services, &ts.auth);
+            let make = factory(&ts.station_view(), &ts.handles(), &stores, &services, &ts.auth);
             let mut state = test_state();
             let mut mode = make(&state).await.expect("node factory always succeeds");
             let mut io = MockIo::with_input(vec!["?"]);
@@ -399,13 +378,8 @@ mod tests {
     async fn a_definition_is_collected_without_a_prompt_until_end() {
         let (ts, _cancel) = spawn_station();
         let services = ServiceHandles::default();
-        let make = factory(
-            &ts.station_view(),
-            &ts.engine_handles(),
-            &ts.store_handles(),
-            &services,
-            &ts.auth,
-        );
+        let make =
+            factory(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
         let mut state = test_state();
         let mut mode = make(&state).await.expect("node factory always succeeds");
         let mut io = MockIo::with_input(vec!["def t*est", "version", "end", "test", "b"]);
@@ -429,13 +403,8 @@ mod tests {
     async fn factory_creates_working_mode() {
         let (ts, _cancel) = spawn_station();
         let services = ServiceHandles::default();
-        let make = factory(
-            &ts.station_view(),
-            &ts.engine_handles(),
-            &ts.store_handles(),
-            &services,
-            &ts.auth,
-        );
+        let make =
+            factory(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
 
         let mut state = test_state();
         let mut mode = make(&state).await.expect("node factory always succeeds");
