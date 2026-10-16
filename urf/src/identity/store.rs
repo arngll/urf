@@ -66,7 +66,7 @@ impl Handle {
 
     pub(crate) fn get(&self, operator: &station::Callsign) -> Result<Option<Record>, StoreError> {
         let call = operator.to_string();
-        self.db.call(move |conn| read(conn, &call))
+        self.db.read(move |conn| read(conn, &call))
     }
 
     pub fn update(
@@ -75,18 +75,16 @@ impl Handle {
         change: impl FnOnce(&mut Record) + Send + 'static,
     ) -> Result<(), StoreError> {
         let call = operator.to_string();
-        self.db.call(move |conn| {
-            let tx = conn.unchecked_transaction()?;
-            let mut record = read(&tx, &call)?.unwrap_or_default();
+        self.db.write(move |tx| {
+            let mut record = read(tx, &call)?.unwrap_or_default();
             change(&mut record);
-            write(&tx, &call, &record)?;
-            tx.commit()
+            write(tx, &call, &record)
         })
     }
 
     pub(crate) fn roles(&self, operator: &station::Callsign) -> Result<Vec<Role>, StoreError> {
         let call = operator.to_string();
-        self.db.call(move |conn| {
+        self.db.read(move |conn| {
             let mut statement =
                 conn.prepare("SELECT role FROM roles WHERE call = ?1 ORDER BY role")?;
             let rows = statement.query_map(params![call], |row| row.get::<_, String>(0))?;
@@ -104,7 +102,7 @@ impl Handle {
 
     pub(crate) fn grant(&self, operator: &station::Callsign, role: Role) -> Result<(), StoreError> {
         let call = operator.to_string();
-        self.db.call(move |conn| {
+        self.db.write(move |conn| {
             conn.execute(
                 "INSERT OR IGNORE INTO roles (call, role) VALUES (?1, ?2)",
                 params![call, role.to_string()],
@@ -119,7 +117,7 @@ impl Handle {
         role: Role,
     ) -> Result<(), StoreError> {
         let call = operator.to_string();
-        self.db.call(move |conn| {
+        self.db.write(move |conn| {
             conn.execute(
                 "DELETE FROM roles WHERE call = ?1 AND role = ?2",
                 params![call, role.to_string()],
@@ -150,7 +148,7 @@ fn read(conn: &rusqlite::Connection, call: &str) -> rusqlite::Result<Option<Reco
     .optional()
 }
 
-fn write(conn: &rusqlite::Connection, call: &str, record: &Record) -> rusqlite::Result<()> {
+fn write(conn: &rusqlite::Transaction<'_>, call: &str, record: &Record) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO users (call, password_hash, srp_salt, srp_verifier, ssh_keys, flags) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6) \

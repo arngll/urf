@@ -13,6 +13,9 @@ pub mod mheard;
 pub mod profile;
 pub mod wp;
 
+#[cfg(test)]
+mod processes_tests;
+
 use jiff::Timestamp;
 use urf::store::{StoreError, db_path};
 use urf::types::station;

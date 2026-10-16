@@ -15,7 +15,7 @@ use urf::types::message;
 use urf::types::netrom;
 
 use jiff::Timestamp;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use urf::types::station;
 
 use crate::store::Query;
@@ -42,7 +42,7 @@ impl Handle {
 impl Handle {
     /// Insert or update a profile.
     pub(crate) fn put(&self, profile: user::Profile) -> Result<(), StoreError> {
-        self.db.call(move |conn| upsert_profile(conn, &profile))
+        self.db.write(move |conn| upsert_profile(conn, &profile))
     }
 
     /// Retrieve the profile for `call`, creating a default if absent.
@@ -52,7 +52,7 @@ impl Handle {
         now: Timestamp,
     ) -> Result<user::Profile, StoreError> {
         let operator = *operator;
-        self.db.call(move |conn| do_get_or_create(conn, &operator, now))
+        self.db.write(move |conn| do_get_or_create(conn, &operator, now))
     }
 
     /// Record a login event for `call` (creates the profile if missing).
@@ -62,7 +62,7 @@ impl Handle {
         now: Timestamp,
     ) -> Result<(), StoreError> {
         let operator = *operator;
-        self.db.call(move |conn| {
+        self.db.write(move |conn| {
             let call = operator.as_str();
             do_get_or_create(conn, &operator, now)?;
             conn.execute(
@@ -80,12 +80,12 @@ impl Handle {
         operator: &station::Callsign,
     ) -> Result<Option<user::Profile>, StoreError> {
         let call = operator.to_string();
-        self.db.call(move |conn| do_get_profile(conn, &call))
+        self.db.read(move |conn| do_get_profile(conn, &call))
     }
 
     /// Return the total number of stored profiles.
     pub(crate) fn profile_count(&self) -> Result<usize, StoreError> {
-        self.db.call(|conn| {
+        self.db.read(|conn| {
             conn.query_row("SELECT COUNT(*) FROM profiles", [], |row| {
                 row.get::<_, i64>(0).and_then(column_usize)
             })
@@ -94,7 +94,7 @@ impl Handle {
 
     /// Return all stored profiles.
     pub(crate) fn all_profiles(&self) -> Result<Vec<user::Profile>, StoreError> {
-        self.db.call(do_all_profiles)
+        self.db.read(do_all_profiles)
     }
 
     /// Look up the home BBS for a callsign.
@@ -107,7 +107,7 @@ impl Handle {
 
     pub(crate) fn matching(&self, query: &Query) -> Result<Vec<user::Profile>, StoreError> {
         let query = query.clone();
-        self.db.call(move |conn| do_matching(conn, &query))
+        self.db.read(move |conn| do_matching(conn, &query))
     }
 }
 
@@ -148,7 +148,7 @@ fn do_get_profile(conn: &Connection, call: &str) -> rusqlite::Result<Option<user
 }
 
 fn do_get_or_create(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     operator: &station::Callsign,
     now: Timestamp,
 ) -> Result<user::Profile, StoreError> {
@@ -162,7 +162,7 @@ fn do_get_or_create(
     Ok(profile)
 }
 
-fn upsert_profile(conn: &Connection, p: &user::Profile) -> Result<(), StoreError> {
+fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), StoreError> {
     conn.execute(
         "INSERT INTO profiles (\
             call, name, homebbs, qth, zip, expert, page_len, \
@@ -395,7 +395,7 @@ mod tests {
         store.get_or_create(&who("N7LEM"), now()).unwrap();
         store
             .db
-            .call(|conn| conn.execute("UPDATE profiles SET homebbs = 'w1aw.ct.usa.noam'", []))
+            .write(|conn| conn.execute("UPDATE profiles SET homebbs = 'w1aw.ct.usa.noam'", []))
             .unwrap();
         assert_eq!(
             store.lookup_homebbs(&who("N7LEM")).unwrap().as_deref(),
@@ -406,7 +406,7 @@ mod tests {
         store.put(profile).unwrap();
         let stored: String = store
             .db
-            .call(|conn| conn.query_row("SELECT homebbs FROM profiles", [], |row| row.get(0)))
+            .read(|conn| conn.query_row("SELECT homebbs FROM profiles", [], |row| row.get(0)))
             .unwrap();
         assert_eq!(stored, "");
         assert_eq!(store.lookup_homebbs(&who("N7LEM")).unwrap(), None);

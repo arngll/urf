@@ -13,7 +13,7 @@ use crate::store::param_usize;
 use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use urf::store::actor::DbActor;
 use urf::store::error::StoreError;
@@ -60,7 +60,7 @@ impl Handle {
     /// cannot be reconsidered now -- their partners may have had them
     /// already -- so they count as done.
     fn add_routed_at(&self) -> Result<(), StoreError> {
-        self.db.call(|conn| {
+        self.db.write(|conn| {
             let present: bool = conn
                 .prepare(
                     "SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'routed_at'",
@@ -85,8 +85,7 @@ impl Handle {
 
     fn give_every_message_a_bid(&self) -> Result<(), StoreError> {
         let bbs = self.bbs.to_string();
-        self.db.call(move |conn| {
-            let tx = conn.unchecked_transaction()?;
+        self.db.write(move |tx| {
             tx.execute(
                 "INSERT OR IGNORE INTO msg_bids (bid, created) \
                  SELECT id || '_' || ?1, created FROM message_headers \
@@ -106,12 +105,12 @@ impl Handle {
                 )?;
                 tx.execute_batch(&format!("PRAGMA user_version = {BIDS_RECORDED}"))?;
             }
-            tx.commit()
+            Ok::<(), rusqlite::Error>(())
         })
     }
 
     fn drop_read(&self) -> Result<(), StoreError> {
-        self.db.call(|conn| {
+        self.db.write(|conn| {
             let present: bool = conn
                 .prepare("SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'read'")
                 .and_then(|mut stmt| stmt.exists([]))?;
@@ -128,7 +127,7 @@ impl Handle {
     // -- Routing -------------------------------------------------------------
 
     pub(crate) fn queued(&self) -> Result<std::collections::HashSet<message::Id>, StoreError> {
-        self.db.call(|conn| {
+        self.db.read(|conn| {
             let mut stmt = conn.prepare("SELECT DISTINCT msg_id FROM send_queue")?;
             let ids =
                 stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?;
@@ -137,8 +136,7 @@ impl Handle {
     }
 
     pub(crate) fn unroute_unsent(&self) -> Result<Vec<message::Id>, StoreError> {
-        self.db.call(|conn| {
-            let tx = conn.unchecked_transaction()?;
+        self.db.write(|tx| {
             let ids = {
                 let mut stmt = tx.prepare(
                     "SELECT id FROM message_headers WHERE routed_at IS NOT NULL \
@@ -153,14 +151,13 @@ impl Handle {
                     params![i64::from(id)],
                 )?;
             }
-            tx.commit()?;
             Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
         })
     }
 
     /// Messages the forward engine has not yet considered, oldest first.
     pub(crate) fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
-        self.db.call(|conn| {
+        self.db.read(|conn| {
             let mut stmt =
                 conn.prepare("SELECT id FROM message_headers WHERE routed_at IS NULL ORDER BY id")?;
             let ids =
@@ -181,8 +178,7 @@ impl Handle {
         remotes: Vec<station::Id>,
         now: Timestamp,
     ) -> Result<(), StoreError> {
-        self.db.call(move |conn| {
-            let tx = conn.unchecked_transaction()?;
+        self.db.write(move |tx| {
             let now = now.to_string();
             for remote in &remotes {
                 tx.execute(
@@ -195,7 +191,7 @@ impl Handle {
                 "UPDATE message_headers SET routed_at = ?1 WHERE id = ?2",
                 params![now, i64::from(msg_id.0)],
             )?;
-            tx.commit()
+            Ok::<(), rusqlite::Error>(())
         })
     }
 
@@ -208,7 +204,7 @@ impl Handle {
         bid_max_age: SignedDuration,
         now: Timestamp,
     ) -> Result<(Vec<message::Id>, usize), StoreError> {
-        self.db.call(move |conn| do_run_housekeeping(conn, bid_max_age, now))
+        self.db.write(move |conn| do_run_housekeeping(conn, bid_max_age, now))
     }
 
     // -- Write ---------------------------------------------------------------
@@ -223,7 +219,7 @@ impl Handle {
     ) -> Result<message::Id, StoreError> {
         let body = body.to_string();
         let bbs = self.bbs;
-        self.db.call(move |conn| do_create_message(conn, &bbs, new, &body, &[]))
+        self.db.write(move |conn| do_create_message(conn, &bbs, new, &body, &[]))
     }
 
     /// Create a new message with attachments.
@@ -236,27 +232,27 @@ impl Handle {
         let body = body.to_string();
         let bbs = self.bbs;
         let attachment_data = attachment_data.to_vec();
-        self.db.call(move |conn| do_create_message(conn, &bbs, new, &body, &attachment_data))
+        self.db.write(move |conn| do_create_message(conn, &bbs, new, &body, &attachment_data))
     }
 
     /// Mark a message as killed.
     pub(crate) fn kill_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.call(move |conn| do_kill_message(conn, id))
+        self.db.write(move |conn| do_kill_message(conn, id))
     }
 
     /// Place a message on hold (sysop action).
     pub(crate) fn hold_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.call(move |conn| do_hold(conn, id))
+        self.db.write(move |conn| do_hold(conn, id))
     }
 
     /// Release a held message.
     pub(crate) fn unhold_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.call(move |conn| do_unhold(conn, id))
+        self.db.write(move |conn| do_unhold(conn, id))
     }
 
     /// Mark a message as read by its recipient.
     pub(crate) fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), StoreError> {
-        self.db.call(move |conn| {
+        self.db.write(move |conn| {
             let now = now.to_string();
             conn.execute(
                 "UPDATE message_headers SET read_at = ?1 WHERE id = ?2",
@@ -267,7 +263,7 @@ impl Handle {
     }
 
     pub(crate) fn mark_unread(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.call(move |conn| {
+        self.db.write(move |conn| {
             conn.execute(
                 "UPDATE message_headers SET read_at = NULL WHERE id = ?1",
                 params![i64::from(id.0)],
@@ -278,7 +274,7 @@ impl Handle {
 
     /// Mark a message as delivered (NTS confirmed delivery).
     pub(crate) fn mark_delivered(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.call(move |conn| {
+        self.db.write(move |conn| {
             conn.execute(
                 "UPDATE message_headers SET delivered = 1 WHERE id = ?1 AND killed = 0",
                 params![i64::from(id.0)],
@@ -289,20 +285,20 @@ impl Handle {
 
     /// Reverse a kill, restoring the message to its prior state.
     pub(crate) fn unkill_message(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.call(move |conn| do_unkill(conn, id))
+        self.db.write(move |conn| do_unkill(conn, id))
     }
 
     /// Kill multiple messages by ID.
     pub(crate) fn kill_by_ids(&self, ids: &[message::Id]) -> Result<(), StoreError> {
         let ids = ids.to_vec();
-        self.db.call(move |conn| do_kill_by_ids(conn, &ids))
+        self.db.write(move |conn| do_kill_by_ids(conn, &ids))
     }
 
     /// Override the next message ID counter.
     ///
     /// Rejects values that would collide with existing IDs.
     pub(crate) fn set_next_id(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.call(move |conn| do_set_next_id(conn, id))
+        self.db.write(move |conn| do_set_next_id(conn, id))
     }
 
     // -- Read ----------------------------------------------------------------
@@ -312,12 +308,12 @@ impl Handle {
         &self,
         id: message::Id,
     ) -> Result<Option<message::Header>, StoreError> {
-        self.db.call(move |conn| do_get_header(conn, id))
+        self.db.read(move |conn| do_get_header(conn, id))
     }
 
     /// Read the body text of a message.
     pub(crate) fn read_body(&self, id: message::Id) -> Result<String, StoreError> {
-        self.db.call(move |conn| do_read_body(conn, id))
+        self.db.read(move |conn| do_read_body(conn, id))
     }
 
     /// Read raw attachment data.
@@ -326,7 +322,7 @@ impl Handle {
         msg_id: message::Id,
         index: usize,
     ) -> Result<Vec<u8>, StoreError> {
-        self.db.call(move |conn| do_read_attachment(conn, msg_id, index))
+        self.db.read(move |conn| do_read_attachment(conn, msg_id, index))
     }
 
     /// List personal messages for a user, starting after `since_id`, up to `limit`.
@@ -337,7 +333,7 @@ impl Handle {
         limit: usize,
     ) -> Result<Vec<message::Header>, StoreError> {
         let call = operator.to_string();
-        self.db.call(move |conn| do_list_for_user(conn, &call, since_id, limit))
+        self.db.read(move |conn| do_list_for_user(conn, &call, since_id, limit))
     }
 
     /// List bulletins in a category, starting after `since_id`, up to `limit`.
@@ -348,7 +344,7 @@ impl Handle {
         limit: usize,
     ) -> Result<Vec<message::Header>, StoreError> {
         let category = category.to_string();
-        self.db.call(move |conn| do_list_bulletins(conn, &category, since_id, limit))
+        self.db.read(move |conn| do_list_bulletins(conn, &category, since_id, limit))
     }
 
     /// List all messages starting after `since_id`, up to `limit`.
@@ -357,23 +353,23 @@ impl Handle {
         since_id: message::Id,
         limit: usize,
     ) -> Result<Vec<message::Header>, StoreError> {
-        self.db.call(move |conn| do_list_all(conn, since_id, limit))
+        self.db.read(move |conn| do_list_all(conn, since_id, limit))
     }
 
     /// Count unread personal messages for a user.
     pub(crate) fn count_new_for(&self, call: &station::Callsign) -> Result<usize, StoreError> {
         let call = call.to_string();
-        self.db.call(move |conn| do_count_new_for(conn, &call))
+        self.db.read(move |conn| do_count_new_for(conn, &call))
     }
 
     #[cfg(test)]
     pub(crate) fn forget_bids_for_tests(&self) -> Result<(), StoreError> {
-        self.db.call(|conn| conn.execute_batch("DROP TABLE msg_bids"))
+        self.db.write(|conn| conn.execute_batch("DROP TABLE msg_bids"))
     }
 
     #[cfg(test)]
     pub(crate) fn drop_body_for_tests(&self, id: message::Id) -> Result<(), StoreError> {
-        self.db.call(move |conn| {
+        self.db.write(move |conn| {
             conn.execute("DELETE FROM message_bodies WHERE msg_id = ?1", params![i64::from(id.0)])
                 .map(|_| ())
         })
@@ -382,19 +378,19 @@ impl Handle {
     /// Check whether a BID already exists.
     pub(crate) fn has_bid(&self, bid: &message::Bid) -> Result<bool, StoreError> {
         let bid = bid.to_string();
-        self.db.call(move |conn| do_has_bid(conn, &bid))
+        self.db.read(move |conn| do_has_bid(conn, &bid))
     }
 
     /// Return the total number of live (non-killed) messages.
     pub(crate) fn message_count(&self) -> Result<usize, StoreError> {
-        self.db.call(do_message_count)
+        self.db.read(do_message_count)
     }
 
     pub(crate) fn bulletins_since(
         &self,
         id: message::Id,
     ) -> Result<Vec<message::Header>, StoreError> {
-        self.db.call(move |conn| {
+        self.db.read(move |conn| {
             let mut stmt = conn.prepare(
                 "SELECT * FROM message_headers \
                  WHERE id > ?1 AND msg_type = 'B' AND killed = 0 AND held = 0 ORDER BY id ASC",
@@ -405,7 +401,7 @@ impl Handle {
     }
 
     pub(crate) fn who_has_unread(&self) -> Result<Vec<message::Recipient>, StoreError> {
-        self.db.call(|conn| {
+        self.db.read(|conn| {
             let mut stmt = conn.prepare(
                 "SELECT DISTINCT to_call FROM message_headers \
                  WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 AND held = 0 ORDER BY to_call",
@@ -417,12 +413,12 @@ impl Handle {
 
     /// Return all message headers (owned).
     pub(crate) fn all_headers(&self) -> Result<Vec<message::Header>, StoreError> {
-        self.db.call(do_all_headers)
+        self.db.read(do_all_headers)
     }
 
     /// Return the next message ID that will be assigned.
     pub(crate) fn next_id(&self) -> Result<message::Id, StoreError> {
-        self.db.call(do_next_id)
+        self.db.read(do_next_id)
     }
 
     // -- Send queue ----------------------------------------------------------
@@ -434,7 +430,7 @@ impl Handle {
         remotes: Vec<station::Id>,
         now: Timestamp,
     ) -> Result<(), StoreError> {
-        self.db.call(move |conn| do_enqueue_for_remotes(conn, msg_id, &remotes, now))
+        self.db.write(move |conn| do_enqueue_for_remotes(conn, msg_id, &remotes, now))
     }
 
     /// Confirm successful delivery of a message to a remote.
@@ -448,7 +444,7 @@ impl Handle {
         now: Timestamp,
     ) -> Result<(), StoreError> {
         let remote = *remote;
-        self.db.call(move |conn| do_confirm_sent(conn, msg_id, &remote, now))
+        self.db.write(move |conn| do_confirm_sent(conn, msg_id, &remote, now))
     }
 
     /// Return message IDs pending delivery for a remote.
@@ -459,7 +455,7 @@ impl Handle {
         remote: &station::Id,
     ) -> Result<Vec<message::Id>, StoreError> {
         let remote = *remote;
-        self.db.call(move |conn| do_pending_for_remote(conn, &remote))
+        self.db.read(move |conn| do_pending_for_remote(conn, &remote))
     }
 }
 
@@ -557,15 +553,13 @@ fn do_next_id(conn: &Connection) -> Result<message::Id, StoreError> {
 // -- Transactional write operations -----------------------------------------
 
 fn do_create_message(
-    conn: &Connection,
+    tx: &Transaction<'_>,
     bbs: &station::Id,
     new: message::New,
     body: &str,
     attachment_data: &[Vec<u8>],
 ) -> Result<message::Id, StoreError> {
-    let tx = conn.unchecked_transaction()?;
-
-    let id = do_next_id(&tx)?;
+    let id = do_next_id(tx)?;
     let bid = new.bid.unwrap_or_else(|| message::Bid::assigned(id, bbs));
     tx.execute(
         "INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)",
@@ -630,12 +624,10 @@ fn do_create_message(
         params![new_next.to_string()],
     )?;
 
-    tx.commit()?;
-
     Ok(id)
 }
 
-fn do_kill_message(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+fn do_kill_message(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
     let changed = conn
         .execute("UPDATE message_headers SET killed = 1 WHERE id = ?1", params![i64::from(id.0)])?;
     if changed == 0 {
@@ -644,36 +636,32 @@ fn do_kill_message(conn: &Connection, id: message::Id) -> Result<(), StoreError>
     Ok(())
 }
 
-fn do_hold(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+fn do_hold(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
     conn.execute("UPDATE message_headers SET held = 1 WHERE id = ?1", params![i64::from(id.0)])?;
     Ok(())
 }
 
-fn do_unhold(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+fn do_unhold(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
     conn.execute("UPDATE message_headers SET held = 0 WHERE id = ?1", params![i64::from(id.0)])?;
     Ok(())
 }
 
-fn do_unkill(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+fn do_unkill(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
     conn.execute("UPDATE message_headers SET killed = 0 WHERE id = ?1", params![i64::from(id.0)])?;
     Ok(())
 }
 
-fn do_kill_by_ids(conn: &Connection, ids: &[message::Id]) -> Result<(), StoreError> {
-    let tx = conn.unchecked_transaction()?;
-
+fn do_kill_by_ids(tx: &Transaction<'_>, ids: &[message::Id]) -> Result<(), StoreError> {
     for &id in ids {
         tx.execute(
             "UPDATE message_headers SET killed = 1 WHERE id = ?1",
             params![i64::from(id.0)],
         )?;
     }
-
-    tx.commit()?;
     Ok(())
 }
 
-fn purge_killed_within(tx: &Connection) -> Result<Vec<message::Id>, StoreError> {
+fn purge_killed_within(tx: &Transaction<'_>) -> Result<Vec<message::Id>, StoreError> {
     let ids: Vec<message::Id> = {
         let mut stmt = tx.prepare("SELECT id FROM message_headers WHERE killed = 1")?;
         stmt.query_map([], |row| Ok(message::Id(row.get(0)?)))?.collect::<Result<Vec<_>, _>>()?
@@ -691,7 +679,7 @@ fn purge_killed_within(tx: &Connection) -> Result<Vec<message::Id>, StoreError> 
 }
 
 fn do_expire_bids(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     max_age: SignedDuration,
     now: Timestamp,
 ) -> Result<usize, StoreError> {
@@ -707,7 +695,7 @@ fn bids_created_before(conn: &Connection, cutoff: Timestamp) -> Result<Vec<Strin
         .collect())
 }
 
-fn delete_bids(conn: &Connection, bids: &[String]) -> Result<usize, StoreError> {
+fn delete_bids(conn: &Transaction<'_>, bids: &[String]) -> Result<usize, StoreError> {
     for bid in bids {
         conn.execute("DELETE FROM msg_bids WHERE bid = ?1", params![bid])?;
     }
@@ -724,18 +712,16 @@ fn bids_created(conn: &Connection) -> rusqlite::Result<Vec<(String, Timestamp)>>
 }
 
 fn do_run_housekeeping(
-    conn: &Connection,
+    tx: &Transaction<'_>,
     bid_max_age: SignedDuration,
     now: Timestamp,
 ) -> Result<(Vec<message::Id>, usize), StoreError> {
-    let tx = conn.unchecked_transaction()?;
-    let purged = purge_killed_within(&tx)?;
-    let expired = do_expire_bids(&tx, bid_max_age, now)?;
-    tx.commit()?;
+    let purged = purge_killed_within(tx)?;
+    let expired = do_expire_bids(tx, bid_max_age, now)?;
     Ok((purged, expired))
 }
 
-fn do_set_next_id(conn: &Connection, id: message::Id) -> Result<(), StoreError> {
+fn do_set_next_id(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
     // Reject if the requested ID would collide with existing messages.
     let max_id: u32 =
         conn.query_row("SELECT COALESCE(MAX(id), 0) FROM message_headers", [], |row| row.get(0))?;
@@ -874,12 +860,11 @@ fn do_message_count(conn: &Connection) -> rusqlite::Result<usize> {
 // -- Send queue operations ---------------------------------------------------
 
 fn do_enqueue_for_remotes(
-    conn: &Connection,
+    tx: &Transaction<'_>,
     msg_id: message::Id,
     remotes: &[station::Id],
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let tx = conn.unchecked_transaction()?;
     let now = now.to_string();
     for remote in remotes {
         tx.execute(
@@ -888,18 +873,15 @@ fn do_enqueue_for_remotes(
             params![remote.to_string(), i64::from(msg_id.0), now],
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 
 fn do_confirm_sent(
-    conn: &Connection,
+    tx: &Transaction<'_>,
     msg_id: message::Id,
     remote: &station::Id,
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let tx = conn.unchecked_transaction()?;
-
     tx.execute(
         "DELETE FROM send_queue WHERE remote_id = ?1 AND msg_id = ?2",
         params![remote.to_string(), i64::from(msg_id.0)],
@@ -919,8 +901,6 @@ fn do_confirm_sent(
             params![now, i64::from(msg_id.0)],
         )?;
     }
-
-    tx.commit()?;
     Ok(())
 }
 

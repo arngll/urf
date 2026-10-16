@@ -26,7 +26,7 @@ use winnow::token::{any, take_while};
 
 use crate::types::mheard;
 use jiff::Timestamp;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, params};
 use urf::types::port;
 use urf::types::station;
 
@@ -66,7 +66,7 @@ impl Handle {
     /// [`trim`](Handle::trim) deletes the rest in its own time.
     pub(crate) fn update(&self, heard: &mheard::Heard) -> Result<(), StoreError> {
         let heard = heard.clone();
-        self.db.call(move |conn| do_update(conn, &heard))
+        self.db.write(move |conn| do_update(conn, &heard))
     }
 
     /// Load the newest `keep` entries for a specific port, most recently
@@ -77,19 +77,19 @@ impl Handle {
     ) -> Result<Vec<mheard::Entry>, StoreError> {
         let port = port.to_owned();
         let keep = self.keep;
-        self.db.call(move |conn| do_entries_for_port(conn, &port, keep))
+        self.db.read(move |conn| do_entries_for_port(conn, &port, keep))
     }
 
     /// Load the newest `keep` entries across all ports, most recently
     /// heard first.
     pub(crate) fn all_entries(&self) -> Result<Vec<mheard::Entry>, StoreError> {
         let keep = self.keep;
-        self.db.call(move |conn| do_all_entries(conn, keep))
+        self.db.read(move |conn| do_all_entries(conn, keep))
     }
 
     pub(crate) fn trim(&self) -> Result<usize, StoreError> {
         let keep = self.keep;
-        self.db.call(move |conn| {
+        self.db.write(move |conn| {
             conn.execute(
                 "DELETE FROM mheard WHERE rowid NOT IN (\
                     SELECT rowid FROM mheard ORDER BY last_heard DESC LIMIT ?1\
@@ -101,7 +101,7 @@ impl Handle {
 
     /// Return the total number of stored entries.
     pub(crate) fn count(&self) -> Result<usize, StoreError> {
-        self.db.call(|conn| {
+        self.db.read(|conn| {
             conn.query_row("SELECT COUNT(*) FROM mheard", [], |row| {
                 row.get::<_, i64>(0).and_then(column_usize)
             })
@@ -113,7 +113,7 @@ impl Handle {
 // SQL helpers
 // ---------------------------------------------------------------------------
 
-fn do_update(conn: &Connection, heard: &mheard::Heard) -> Result<(), StoreError> {
+fn do_update(conn: &Transaction<'_>, heard: &mheard::Heard) -> Result<(), StoreError> {
     let port = heard.port.as_deref().unwrap_or_default();
     let station = heard.id.to_string();
     let digis = heard.digis.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");

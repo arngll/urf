@@ -13,7 +13,7 @@ use std::path::Path;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::types::wp;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use urf::types::message;
 use urf::types::station;
 
@@ -51,17 +51,17 @@ impl Handle {
     ) -> Result<bool, StoreError> {
         let call = *call;
         let info = info.clone();
-        self.db.call(move |conn| do_update(conn, call, wp_type, &info, at))
+        self.db.write(move |conn| do_update(conn, call, wp_type, &info, at))
     }
 
     /// Reset the changed flag on all records.
     pub(crate) fn clear_changed(&self) -> Result<(), StoreError> {
-        self.db.call(|conn| conn.execute("UPDATE wp_records SET changed = 0", []).map(|_| ()))
+        self.db.write(|conn| conn.execute("UPDATE wp_records SET changed = 0", []).map(|_| ()))
     }
 
     /// Promote secondary records to primary after stability threshold.
     pub(crate) fn housekeeping(&self, now: Timestamp) -> Result<(), StoreError> {
-        self.db.call(move |conn| do_housekeeping(conn, now))
+        self.db.write(move |conn| do_housekeeping(conn, now))
     }
 
     /// Look up the WP record for a callsign.
@@ -70,7 +70,7 @@ impl Handle {
         call: &station::Callsign,
     ) -> Result<Option<wp::Record>, StoreError> {
         let call = *call;
-        self.db.call(move |conn| do_lookup(conn, &call))
+        self.db.read(move |conn| do_lookup(conn, &call))
     }
 
     /// Look up the home BBS for a callsign.
@@ -79,7 +79,7 @@ impl Handle {
         call: &station::Callsign,
     ) -> Result<Option<message::At>, StoreError> {
         let call = *call;
-        self.db.call(move |conn| {
+        self.db.read(move |conn| {
             Ok::<_, StoreError>(
                 do_lookup(conn, &call)?.and_then(|record| logic::resolve_homebbs(&record).cloned()),
             )
@@ -88,12 +88,12 @@ impl Handle {
 
     pub(crate) fn matching(&self, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
         let query = query.clone();
-        self.db.call(move |conn| do_matching(conn, &query))
+        self.db.read(move |conn| do_matching(conn, &query))
     }
 
     /// Return the total number of stored records.
     pub(crate) fn record_count(&self) -> Result<usize, StoreError> {
-        self.db.call(|conn| {
+        self.db.read(|conn| {
             conn.query_row("SELECT COUNT(*) FROM wp_records", [], |row| {
                 row.get::<_, i64>(0).and_then(column_usize)
             })
@@ -102,7 +102,7 @@ impl Handle {
 
     /// Return all stored records.
     pub(crate) fn all_records(&self) -> Result<Vec<wp::Record>, StoreError> {
-        self.db.call(do_all_records)
+        self.db.read(do_all_records)
     }
 
     /// Generate a WP broadcast message from changed records.
@@ -111,7 +111,7 @@ impl Handle {
         max_age: SignedDuration,
         now: Timestamp,
     ) -> Result<Option<String>, StoreError> {
-        self.db.call(move |conn| {
+        self.db.read(move |conn| {
             Ok::<_, StoreError>(logic::create_broadcast(do_all_records(conn)?.iter(), max_age, now))
         })
     }
@@ -179,7 +179,7 @@ fn do_all_records(conn: &Connection) -> Result<Vec<wp::Record>, StoreError> {
 }
 
 fn do_update(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     call: station::Callsign,
     wp_type: wp::Type,
     info: &wp::UpdateInfo,
@@ -191,7 +191,7 @@ fn do_update(
     Ok(accepted)
 }
 
-fn do_write(conn: &Connection, record: &wp::Record) -> Result<(), StoreError> {
+fn do_write(conn: &Transaction<'_>, record: &wp::Record) -> Result<(), StoreError> {
     conn.execute(
         "INSERT OR REPLACE INTO wp_records (callsign, name, wp_type, changed, seen_count, \
          last_modified, last_seen, first_homebbs, second_homebbs, \
@@ -216,7 +216,7 @@ fn do_write(conn: &Connection, record: &wp::Record) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn do_housekeeping(conn: &Connection, now: Timestamp) -> Result<(), StoreError> {
+fn do_housekeeping(conn: &Transaction<'_>, now: Timestamp) -> Result<(), StoreError> {
     for mut record in do_all_records(conn)? {
         if logic::promote_if_stable(&mut record, now) {
             do_write(conn, &record)?;

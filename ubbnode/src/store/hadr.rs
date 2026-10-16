@@ -21,7 +21,7 @@ use crate::types::fwd_history::Outcome;
 
 use crate::types::fwd_history::PartnerStats;
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use urf::types::station;
 
 use urf::store::error::StoreError;
@@ -58,7 +58,7 @@ impl Handle {
     /// selection; its table is rebuilt with the column nullable and
     /// '' as NULL.
     fn nullable_selection(&self) -> Result<(), StoreError> {
-        self.db.call(|conn| {
+        self.db.write(|conn| {
             let not_null: bool = conn
                 .prepare(
                     "SELECT 1 FROM pragma_table_info('destination_meta') \
@@ -67,8 +67,7 @@ impl Handle {
                 .and_then(|mut stmt| stmt.exists([]))?;
             if not_null {
                 conn.execute_batch(
-                    "BEGIN;\n\
-                     CREATE TABLE destination_meta_nullable (\
+                    "CREATE TABLE destination_meta_nullable (\
                          dst TEXT PRIMARY KEY, \
                          selected_partner TEXT, \
                          last_auto_select INTEGER NOT NULL DEFAULT 0);\n\
@@ -76,8 +75,7 @@ impl Handle {
                          SELECT dst, NULLIF(selected_partner, ''), last_auto_select \
                          FROM destination_meta;\n\
                      DROP TABLE destination_meta;\n\
-                     ALTER TABLE destination_meta_nullable RENAME TO destination_meta;\n\
-                     COMMIT;",
+                     ALTER TABLE destination_meta_nullable RENAME TO destination_meta;",
                 )?;
             }
             Ok::<(), rusqlite::Error>(())
@@ -97,7 +95,7 @@ impl Handle {
         let dst = dst.to_string();
         let partner = partner.to_string();
         let now_ts = now.as_second();
-        self.db.call(move |conn| do_record_fwd(conn, &dst, &partner, outcome, now_ts))
+        self.db.write(move |conn| do_record_fwd(conn, &dst, &partner, outcome, now_ts))
     }
 
     /// Update the hop count for a destination/partner pair.
@@ -109,7 +107,7 @@ impl Handle {
     ) -> Result<(), StoreError> {
         let dst = dst.to_string();
         let partner = partner.to_string();
-        self.db.call(move |conn| {
+        self.db.write(move |conn| {
             conn.execute(
                 "UPDATE partner_stats SET hops = ?1 WHERE dst = ?2 AND partner_call = ?3",
                 params![i64::from(hops), dst, partner],
@@ -126,7 +124,7 @@ impl Handle {
     ) -> Result<(), StoreError> {
         let now_ts = now.as_second();
         let stale_secs = stale.as_secs();
-        self.db.call(move |conn| do_discard_stale(conn, now_ts, stale_secs))
+        self.db.write(move |conn| do_discard_stale(conn, now_ts, stale_secs))
     }
 
     /// Select the best forwarding partner for a destination.
@@ -139,12 +137,12 @@ impl Handle {
         let dst = dst.to_string();
         let now_ts = now.as_second();
         let reselect_secs = i64::try_from(reselect.as_secs()).unwrap_or(i64::MAX);
-        self.db.call(move |conn| do_select_partner(conn, &dst, now_ts, reselect_secs))
+        self.db.write(move |conn| do_select_partner(conn, &dst, now_ts, reselect_secs))
     }
 
     /// Return all tracked destination histories.
     pub(crate) fn destinations(&self) -> Result<Vec<DestinationHistory>, StoreError> {
-        self.db.call(do_destinations)
+        self.db.read(do_destinations)
     }
 
     #[cfg(test)]
@@ -154,7 +152,7 @@ impl Handle {
         selected: Option<&'static str>,
         partner: &'static str,
     ) -> Result<(), StoreError> {
-        self.db.call(move |conn| {
+        self.db.write(move |conn| {
             conn.execute(
                 "INSERT INTO destination_meta (dst, selected_partner) VALUES (?1, ?2)",
                 params![dst, selected],
@@ -173,7 +171,7 @@ impl Handle {
 // ---------------------------------------------------------------------------
 
 fn do_record_fwd(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     dst: &str,
     partner: &str,
     outcome: Outcome,
@@ -235,7 +233,7 @@ fn do_record_fwd(
     Ok(())
 }
 
-fn do_discard_stale(conn: &Connection, now: i64, stale_secs: i64) -> Result<(), StoreError> {
+fn do_discard_stale(conn: &Transaction<'_>, now: i64, stale_secs: i64) -> Result<(), StoreError> {
     let cutoff = now - stale_secs;
     conn.execute("DELETE FROM partner_stats WHERE last_updated < ?1", params![cutoff])?;
 
@@ -248,7 +246,7 @@ fn do_discard_stale(conn: &Connection, now: i64, stale_secs: i64) -> Result<(), 
 }
 
 fn do_select_partner(
-    conn: &Connection,
+    conn: &Transaction<'_>,
     dst: &str,
     now: i64,
     reselect_secs: i64,
