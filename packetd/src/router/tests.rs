@@ -2,13 +2,7 @@
 
 use super::*;
 use crate::identity::StaticRoute;
-
-impl Router {
-    /// What is ready now, without waiting.
-    pub(crate) fn poll(&self) -> Picked<Tapped, Command, CircuitId> {
-        self.pick(Duration::ZERO)
-    }
-}
+use crate::served::Thread as _;
 
 fn test_mac(
     name: &str,

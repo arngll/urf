@@ -60,8 +60,8 @@ pub(crate) enum Answer {
 
 pub(crate) enum Held {
     Ax25(Box<crate::switch::Held>),
-    Netrom(crate::router::Held),
-    Rose(crate::rose::Held),
+    Netrom(crate::served::Held<protocol::netrom::transport::CircuitId>),
+    Rose(crate::served::Held<crate::rose::CallKey>),
 }
 
 impl Held {

@@ -65,7 +65,7 @@ use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::identity::StaticRoute;
 use crate::listener::Incoming;
-use crate::neighbor::Links;
+use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Served, Serving};
 use crate::session::{self, Attachment, Received, Request};
@@ -78,10 +78,6 @@ const LINK_QUEUE: usize = 64;
 /// Pieces a circuit may have waiting for its window before the router
 /// stops taking the session's writes.
 const CIRCUIT_QUEUE: usize = 8;
-
-/// How often the router looks at what it polls: the neighbor links'
-/// readers and the NODES heard.
-const POLL: Duration = Duration::from_millis(200);
 
 /// The first NODES broadcast goes out this long after start, so the
 /// ports are up to send it.
@@ -116,39 +112,6 @@ const INP3_CALL_TRIES: NonZeroU8 = NonZeroU8::new(2).expect("two");
 pub(crate) struct Handle {
     commands: crossbeam_channel::Sender<Command>,
     node: station::Id,
-}
-
-enum Answered {
-    Accept(CircuitId, u64, tokio::sync::oneshot::Sender<Option<session::Session>>),
-    Refuse(CircuitId, u64),
-}
-
-pub(crate) struct Held {
-    answers: crossbeam_channel::Sender<Answered>,
-    id: CircuitId,
-    serial: u64,
-    answered: bool,
-}
-
-impl Held {
-    pub(crate) async fn accept(self) -> Option<session::Session> {
-        self.answer().await.ok().flatten()
-    }
-
-    pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<session::Session>> {
-        self.answered = true;
-        let (reply, session) = tokio::sync::oneshot::channel();
-        let _ = self.answers.send(Answered::Accept(self.id, self.serial, reply));
-        session
-    }
-}
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        if !self.answered {
-            let _ = self.answers.send(Answered::Refuse(self.id, self.serial));
-        }
-    }
 }
 
 /// The router is gone.
@@ -320,9 +283,7 @@ pub(crate) struct Setup {
 
 /// Start the router on a thread of its own.
 pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinHandle<()>)> {
-    let (handle, router) = build(setup, Instant::now());
-    let thread = std::thread::Builder::new().name("router".into()).spawn(move || router.run())?;
-    Ok((handle, thread))
+    served::spawn("router", build(setup, Instant::now()), Router::run)
 }
 
 /// The router, built at `now` and not started, and the way to it.
@@ -413,9 +374,7 @@ pub(crate) struct Router {
     links: Links<Option<Probe>>,
     served: BTreeMap<CircuitId, Served>,
     answered_at: BTreeMap<CircuitId, station::Id>,
-    holding: BTreeMap<CircuitId, u64>,
-    serial: u64,
-    answers: (crossbeam_channel::Sender<Answered>, crossbeam_channel::Receiver<Answered>),
+    holding: served::Holding<CircuitId>,
     timers: Timers<Timer>,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
@@ -487,9 +446,7 @@ impl Router {
             links: Links::new(Owner::Netrom),
             served: BTreeMap::new(),
             answered_at: BTreeMap::new(),
-            holding: BTreeMap::new(),
-            serial: 0,
-            answers: crossbeam_channel::unbounded(),
+            holding: served::Holding::default(),
             timers,
             tap: setup.tap,
             commands,
@@ -527,16 +484,7 @@ impl Router {
     fn run(mut self) {
         info!(node = %self.node, "router started");
         self.begin();
-        loop {
-            let timeout = self
-                .deadline()
-                .map_or(POLL, |at| at.saturating_duration_since(Instant::now()))
-                .min(POLL);
-            let picked = self.pick(timeout);
-            if !self.step(picked, Instant::now()) {
-                break;
-            }
-        }
+        served::run(&mut self);
         info!("router stopped");
     }
 
@@ -561,10 +509,16 @@ impl Router {
         self.deliver_pending();
         self.tell_switch_neighbors();
     }
+}
+
+impl served::Thread for Router {
+    type Tap = Tapped;
+    type Command = Command;
+    type Key = CircuitId;
 
     /// What is waited on: the tap, the commands, and every served
     /// circuit's requests while its window has room for them.
-    fn pick(&self, timeout: Duration) -> Picked<Tapped, Command, CircuitId> {
+    fn pick(&self, timeout: Duration) -> Picked<Tapped, Command, Self::Key> {
         let requests =
             self.requests(|id| self.circuits.get(id).is_some_and(|c| c.queued() < CIRCUIT_QUEUE));
         served::pick(&self.tap, &self.commands, &requests, timeout)
@@ -572,7 +526,7 @@ impl Router {
 
     /// The next time the router has something to do unwoken: a timer,
     /// or a probe.
-    pub(crate) fn deadline(&self) -> Option<Instant> {
+    fn deadline(&self) -> Option<Instant> {
         let probes = self
             .links
             .owns()
@@ -583,11 +537,7 @@ impl Router {
 
     /// What one wake does at `now`: what woke the router, the timers
     /// due, and what it polls.  False once the router has stopped.
-    pub(crate) fn step(
-        &mut self,
-        picked: Picked<Tapped, Command, CircuitId>,
-        now: Instant,
-    ) -> bool {
+    fn step(&mut self, picked: Picked<Tapped, Command, Self::Key>, now: Instant) -> bool {
         self.now = now;
         match picked {
             Picked::Tap(tapped) => self.on_tapped(tapped),
@@ -613,6 +563,9 @@ impl Router {
         self.tend();
         true
     }
+}
+
+impl Router {
     // --- inputs ---
 
     /// A NET/ROM frame off a link.
@@ -1170,43 +1123,31 @@ impl Router {
         dialled: station::Id,
         by_inp3: bool,
     ) {
-        self.serial += 1;
-        let held =
-            Held { answers: self.answers.0.clone(), id, serial: self.serial, answered: false };
+        let held = self.holding.hold(id, ());
         let session = crate::listener::Answer::Held(crate::listener::Held::Netrom(held));
-        self.holding.insert(id, self.serial);
         let call = Incoming::Circuit { port, node, user, dialled, by_inp3, session };
         if self.switch.listeners().offer(call).is_ok() {
             self.answered_at.insert(id, dialled);
         } else {
             info!(%node, %user, %dialled, "nobody listens for the circuit; refused");
-            self.holding.remove(&id);
+            self.holding.release(id);
             self.drive(id, Circuit::refuse);
         }
     }
 
     fn poll_answers(&mut self) {
-        while let Ok(answered) = self.answers.1.try_recv() {
-            match answered {
-                Answered::Accept(id, serial, reply) => {
-                    let _ = reply.send(self.accept_held(id, serial));
-                }
-                Answered::Refuse(id, serial) => {
-                    if self.holding.get(&id) == Some(&serial) {
-                        self.holding.remove(&id);
-                        self.answered_at.remove(&id);
-                        self.drive(id, Circuit::refuse);
-                    }
+        while let Some(answer) = self.holding.next() {
+            match answer {
+                served::Answer::Accept(id, (), reply) => reply.send(self.accept_held(id)),
+                served::Answer::Refuse(id, ()) => {
+                    self.answered_at.remove(&id);
+                    self.drive(id, Circuit::refuse);
                 }
             }
         }
     }
 
-    fn accept_held(&mut self, id: CircuitId, serial: u64) -> Option<session::Session> {
-        if self.holding.get(&id) != Some(&serial) {
-            return None;
-        }
-        self.holding.remove(&id);
+    fn accept_held(&mut self, id: CircuitId) -> Option<session::Session> {
         if !self.circuits.get(id).is_some_and(Circuit::awaits_accept) {
             self.answered_at.remove(&id);
             return None;
@@ -1254,47 +1195,6 @@ impl Router {
         }
         self.links.queue(via, bytes);
         self.flush(via);
-    }
-
-    /// What waits for any link that is up goes down it while it takes
-    /// it.
-    fn flush_all(&mut self) {
-        for via in self.links.flush_all() {
-            self.link_lost(via);
-        }
-    }
-
-    /// What is queued for a neighbor goes down its link while the link
-    /// takes it.
-    fn flush(&mut self, via: Via<port::Id>) {
-        if self.links.flush(via) {
-            self.link_lost(via);
-        }
-    }
-
-    /// What the neighbor links have said: up, or gone.
-    fn poll_links(&mut self) {
-        let polled = self.links.poll();
-        for via in polled.up {
-            info!(neighbor = %via.id, port = %via.port, "link to neighbor up");
-            self.flush(via);
-            if self.inp3_neighbors.contains(&via) {
-                self.start_probe(via);
-            }
-        }
-        for via in polled.lost {
-            self.link_lost(via);
-        }
-    }
-
-    fn link_lost(&mut self, via: Via<port::Id>) {
-        self.links.forget(via);
-        self.table.link_lost(via);
-        if self.table.interlink_lost(via) {
-            self.tell_all_rifs(Telling::Negative { always: true });
-            self.table.forget_negative();
-        }
-        self.relink_later(via);
     }
 
     fn relink_later(&mut self, via: Via<port::Id>) {
@@ -1438,6 +1338,30 @@ fn transport_of(
             debug!(from = %origin, %port, error = %e, "not a NET/ROM transport header");
             None
         }
+    }
+}
+
+impl Linked<Option<Probe>> for Router {
+    fn links(&mut self) -> &mut Links<Option<Probe>> {
+        &mut self.links
+    }
+
+    fn link_up(&mut self, via: Via<port::Id>) {
+        info!(neighbor = %via.id, port = %via.port, "link to neighbor up");
+        self.flush(via);
+        if self.inp3_neighbors.contains(&via) {
+            self.start_probe(via);
+        }
+    }
+
+    fn link_lost(&mut self, via: Via<port::Id>) {
+        self.links.forget(via);
+        self.table.link_lost(via);
+        if self.table.interlink_lost(via) {
+            self.tell_all_rifs(Telling::Negative { always: true });
+            self.table.forget_negative();
+        }
+        self.relink_later(via);
     }
 }
 

@@ -43,6 +43,42 @@ pub(crate) struct Polled {
     pub(crate) lost: Vec<Via<port::Id>>,
 }
 
+pub(crate) trait Linked<T> {
+    fn links(&mut self) -> &mut Links<T>;
+
+    fn link_up(&mut self, via: Via<port::Id>);
+
+    /// The link to a neighbor is gone, and with it every call on it.
+    fn link_lost(&mut self, via: Via<port::Id>);
+
+    /// What waits for any link that is up goes down it while it takes
+    /// it.
+    fn flush_all(&mut self) {
+        for via in self.links().flush_all() {
+            self.link_lost(via);
+        }
+    }
+
+    /// What is queued for a neighbor goes down its link while the link
+    /// takes it.
+    fn flush(&mut self, via: Via<port::Id>) {
+        if self.links().flush(via) {
+            self.link_lost(via);
+        }
+    }
+
+    /// What the neighbor links have said: up, or gone.
+    fn poll_links(&mut self) {
+        let polled = self.links().poll();
+        for via in polled.up {
+            self.link_up(via);
+        }
+        for via in polled.lost {
+            self.link_lost(via);
+        }
+    }
+}
+
 impl<T> Links<T> {
     pub(crate) fn new(owner: Owner) -> Self {
         Self { owner, links: BTreeMap::new() }

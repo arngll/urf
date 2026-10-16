@@ -5,15 +5,8 @@ use std::time::Duration;
 use protocol::rose::facility::{Facilities, Failed, Party};
 
 use super::{Address, Cause, Lci, Packet, PacketBody, refused_here, station};
-
-impl super::Rose {
-    /// What is ready now, without waiting.
-    pub(crate) fn poll(
-        &self,
-    ) -> crate::served::Picked<crate::switch::Tapped, super::Command, super::CallKey> {
-        self.pick(Duration::ZERO)
-    }
-}
+use crate::neighbor::Linked as _;
+use crate::served::Thread as _;
 
 /// What a ROSE thread for this node at `address`, with no neighbors,
 /// is given, the switch it is on, and where its links send it ROSE.
@@ -251,7 +244,7 @@ impl Neighbored {
 
     /// VK2DOT calls NJ7P-3 at [`HERE`] on channel 1 and the call is
     /// offered held, unanswered.
-    fn call_held() -> (Self, super::Held) {
+    fn call_held() -> (Self, crate::served::Held<super::CallKey>) {
         let (setup, switch, tap) = setup_at(HERE);
         let (_listener, calls) = switch.listeners().register(
             crate::listener::Kind::Rose,

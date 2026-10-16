@@ -9,14 +9,17 @@
 //! to the session in front of it (ukza-6tc.8).  Written once, in
 //! order, here.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use crossbeam_channel::Receiver;
 use urf_protocol::ax25::Pid;
 
-use crate::session::{self, Attachment, Received, Request};
+use crate::session::{self, Attachment, Received, Request, Session};
+
+/// How often the links are polled when nothing else happens.
+pub(crate) const POLL: Duration = Duration::from_millis(200);
 
 /// What became of something handed to a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,3 +334,136 @@ pub(crate) fn pick<T, C, K: Copy>(
 
 #[cfg(test)]
 mod picking_tests;
+
+enum Answered<K> {
+    Accept(K, u64, Reply),
+    Refuse(K, u64),
+}
+
+pub(crate) struct Reply(tokio::sync::oneshot::Sender<Option<Session>>);
+
+impl Reply {
+    pub(crate) fn send(self, session: Option<Session>) {
+        let _ = self.0.send(session);
+    }
+}
+
+pub(crate) struct Held<K: Copy> {
+    answers: crossbeam_channel::Sender<Answered<K>>,
+    key: K,
+    serial: u64,
+    answered: bool,
+}
+
+impl<K: Copy> Held<K> {
+    pub(crate) async fn accept(self) -> Option<Session> {
+        self.answer().await.ok().flatten()
+    }
+
+    pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<Session>> {
+        self.answered = true;
+        let (reply, session) = tokio::sync::oneshot::channel();
+        let _ = self.answers.send(Answered::Accept(self.key, self.serial, Reply(reply)));
+        session
+    }
+}
+
+impl<K: Copy> Drop for Held<K> {
+    fn drop(&mut self) {
+        if !self.answered {
+            let _ = self.answers.send(Answered::Refuse(self.key, self.serial));
+        }
+    }
+}
+
+pub(crate) enum Answer<K, V> {
+    Accept(K, V, Reply),
+    Refuse(K, V),
+}
+
+pub(crate) struct Holding<K: Copy, V = ()> {
+    answers: (crossbeam_channel::Sender<Answered<K>>, crossbeam_channel::Receiver<Answered<K>>),
+    serial: u64,
+    held: BTreeMap<K, (u64, V)>,
+}
+
+impl<K: Copy, V> Default for Holding<K, V> {
+    fn default() -> Self {
+        Self { answers: crossbeam_channel::unbounded(), serial: 0, held: BTreeMap::new() }
+    }
+}
+
+impl<K: Copy + Ord, V> Holding<K, V> {
+    pub(crate) fn hold(&mut self, key: K, value: V) -> Held<K> {
+        self.serial += 1;
+        self.held.insert(key, (self.serial, value));
+        Held { answers: self.answers.0.clone(), key, serial: self.serial, answered: false }
+    }
+
+    pub(crate) fn release(&mut self, key: K) -> Option<V> {
+        self.held.remove(&key).map(|(_, value)| value)
+    }
+
+    fn take(&mut self, key: K, serial: u64) -> Option<V> {
+        if self.held.get(&key).is_none_or(|(held, _)| *held != serial) {
+            return None;
+        }
+        self.release(key)
+    }
+
+    pub(crate) fn next(&mut self) -> Option<Answer<K, V>> {
+        while let Ok(answered) = self.answers.1.try_recv() {
+            match answered {
+                Answered::Accept(key, serial, reply) => match self.take(key, serial) {
+                    Some(value) => return Some(Answer::Accept(key, value, reply)),
+                    None => reply.send(None),
+                },
+                Answered::Refuse(key, serial) => {
+                    if let Some(value) = self.take(key, serial) {
+                        return Some(Answer::Refuse(key, value));
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+pub(crate) trait Thread {
+    type Tap;
+    type Command;
+    type Key;
+
+    fn deadline(&self) -> Option<Instant>;
+
+    fn pick(&self, timeout: Duration) -> Picked<Self::Tap, Self::Command, Self::Key>;
+
+    fn step(&mut self, picked: Picked<Self::Tap, Self::Command, Self::Key>, now: Instant) -> bool;
+
+    #[cfg(test)]
+    fn poll(&self) -> Picked<Self::Tap, Self::Command, Self::Key> {
+        self.pick(Duration::ZERO)
+    }
+}
+
+pub(crate) fn run(thread: &mut impl Thread) {
+    loop {
+        let timeout = thread
+            .deadline()
+            .map_or(POLL, |at| at.saturating_duration_since(Instant::now()))
+            .min(POLL);
+        let picked = thread.pick(timeout);
+        if !thread.step(picked, Instant::now()) {
+            break;
+        }
+    }
+}
+
+pub(crate) fn spawn<H, T: Send + 'static>(
+    name: &str,
+    (handle, thread): (H, T),
+    run: fn(T),
+) -> std::io::Result<(H, std::thread::JoinHandle<()>)> {
+    let thread = std::thread::Builder::new().name(name.into()).spawn(move || run(thread))?;
+    Ok((handle, thread))
+}

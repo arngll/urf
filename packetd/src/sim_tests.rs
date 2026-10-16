@@ -36,7 +36,7 @@ use crate::link_thread::{LinkThread, Woke};
 use crate::listener::{Address, Answer, Calls, Incoming, Kind, Ports};
 use crate::rose::{self, Rose};
 use crate::router::{self, Router};
-use crate::served::Picked;
+use crate::served::{Picked, Thread};
 use crate::session::{self, Received};
 use crate::switch::{self, Born, Command, LinkKey, Links, Management, Taps};
 use crate::{config, port};
@@ -252,8 +252,8 @@ impl Layer {
     fn deadline(&self) -> Option<Instant> {
         match self {
             Self::Links => None,
-            Self::Netrom(_, router) => router.as_deref().and_then(Stepping::deadline),
-            Self::Rose(_, rose) => rose.as_deref().and_then(Stepping::deadline),
+            Self::Netrom(_, router) => router.as_deref().and_then(Thread::deadline),
+            Self::Rose(_, rose) => rose.as_deref().and_then(Thread::deadline),
         }
     }
 
@@ -272,60 +272,10 @@ impl Layer {
     }
 }
 
-/// A component the simulation steps rather than runs on a thread: the
-/// router, or ROSE.
-trait Stepping {
-    type Command;
-    type Key;
-    fn poll(&self) -> Picked<switch::Tapped, Self::Command, Self::Key>;
-    fn step(
-        &mut self,
-        picked: Picked<switch::Tapped, Self::Command, Self::Key>,
-        now: Instant,
-    ) -> bool;
-    fn deadline(&self) -> Option<Instant>;
-}
-
-impl Stepping for Router {
-    type Command = router::Command;
-    type Key = protocol::netrom::transport::CircuitId;
-    fn poll(&self) -> Picked<switch::Tapped, Self::Command, Self::Key> {
-        Router::poll(self)
-    }
-    fn step(
-        &mut self,
-        picked: Picked<switch::Tapped, Self::Command, Self::Key>,
-        now: Instant,
-    ) -> bool {
-        Router::step(self, picked, now)
-    }
-    fn deadline(&self) -> Option<Instant> {
-        Router::deadline(self)
-    }
-}
-
-impl Stepping for Rose {
-    type Command = rose::Command;
-    type Key = rose::CallKey;
-    fn poll(&self) -> Picked<switch::Tapped, Self::Command, Self::Key> {
-        Rose::poll(self)
-    }
-    fn step(
-        &mut self,
-        picked: Picked<switch::Tapped, Self::Command, Self::Key>,
-        now: Instant,
-    ) -> bool {
-        Rose::step(self, picked, now)
-    }
-    fn deadline(&self) -> Option<Instant> {
-        Rose::deadline(self)
-    }
-}
-
 /// Step `running` at `now` until nothing is ready for it, once even
 /// so, for its timers; one that has stopped is gone.  True if anything
 /// was ready.
-fn step_until_idle<S: Stepping>(running: &mut Option<Box<S>>, now: Instant) -> bool {
+fn step_until_idle<S: Thread>(running: &mut Option<Box<S>>, now: Instant) -> bool {
     let mut stepped = false;
     while let Some(component) = running {
         let picked = component.poll();

@@ -48,7 +48,7 @@ use urf::types::rose::Address;
 use urf::types::station;
 
 use crate::listener::Incoming;
-use crate::neighbor::Links;
+use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Serving};
 use crate::session::{self, Attachment, Received, Request};
@@ -66,8 +66,6 @@ const LINK_HIGH_WATER: usize = 64;
 /// How many pieces a call holds for its window before its session's
 /// requests are left waiting.
 const CALL_QUEUE: usize = 8;
-/// How often the links are polled when nothing else happens.
-const POLL: Duration = Duration::from_millis(200);
 /// How long a neighbor that cannot be reached is passed over when the
 /// operator does not say: Linux's `ROSE_DEFAULT_FAIL_TIMEOUT`.
 pub(crate) const OUT_OF_ORDER: Duration = Duration::from_secs(120);
@@ -161,9 +159,7 @@ pub(crate) fn random_byte() -> u8 {
 
 /// Start the ROSE thread.
 pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinHandle<()>)> {
-    let (handle, rose) = build(setup, Instant::now());
-    let thread = std::thread::Builder::new().name("rose".into()).spawn(move || rose.run())?;
-    Ok((handle, thread))
+    served::spawn("rose", build(setup, Instant::now()), Rose::run)
 }
 
 /// The ROSE thread's state, built at `now` and not started, and the
@@ -202,39 +198,6 @@ struct Placing {
 }
 
 pub(crate) type CallKey = (Via<port::Id>, Lci);
-
-enum Answered {
-    Accept(CallKey, u64, tokio::sync::oneshot::Sender<Option<session::Session>>),
-    Refuse(CallKey, u64),
-}
-
-pub(crate) struct Held {
-    answers: crossbeam_channel::Sender<Answered>,
-    key: CallKey,
-    serial: u64,
-    answered: bool,
-}
-
-impl Held {
-    pub(crate) async fn accept(self) -> Option<session::Session> {
-        self.answer().await.ok().flatten()
-    }
-
-    pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<session::Session>> {
-        self.answered = true;
-        let (reply, session) = tokio::sync::oneshot::channel();
-        let _ = self.answers.send(Answered::Accept(self.key, self.serial, reply));
-        session
-    }
-}
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        if !self.answered {
-            let _ = self.answers.send(Answered::Refuse(self.key, self.serial));
-        }
-    }
-}
 
 /// A call switched through this node: the other side of the pairing,
 /// and what the CALL REQUEST said, which a call looping back would
@@ -368,9 +331,7 @@ pub(crate) struct Rose {
     users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Users' links spliced to their calls, until both sides end.
     splices: Vec<Splice>,
-    holding: BTreeMap<CallKey, (u64, session::Session)>,
-    serial: u64,
-    answers: (crossbeam_channel::Sender<Answered>, crossbeam_channel::Receiver<Answered>),
+    holding: served::Holding<CallKey, session::Session>,
     commands: crossbeam_channel::Receiver<Command>,
     links: Links<Neighbor>,
     calls: BTreeMap<CallKey, Served>,
@@ -408,9 +369,7 @@ impl Rose {
             user_port: setup.user_port,
             users: setup.users,
             splices: Vec::new(),
-            holding: BTreeMap::new(),
-            serial: 0,
-            answers: crossbeam_channel::unbounded(),
+            holding: served::Holding::default(),
             commands,
             links: Links::new(Owner::Rose),
             calls: BTreeMap::new(),
@@ -427,16 +386,7 @@ impl Rose {
     fn run(mut self) {
         info!(address = %self.address.hyphenated(), "rose started");
         self.tend();
-        loop {
-            let timeout = self
-                .deadline()
-                .map_or(POLL, |at| at.saturating_duration_since(Instant::now()))
-                .min(POLL);
-            let picked = self.pick(timeout);
-            if !self.step(picked, Instant::now()) {
-                break;
-            }
-        }
+        served::run(&mut self);
         info!("rose stopped");
     }
 
@@ -454,26 +404,19 @@ impl Rose {
     }
 
     fn poll_answers(&mut self) {
-        while let Ok(answered) = self.answers.1.try_recv() {
-            match answered {
-                Answered::Accept(key, serial, reply) => {
-                    let _ = reply.send(self.accept_held(key, serial));
+        while let Some(answer) = self.holding.next() {
+            match answer {
+                served::Answer::Accept(key, session, reply) => {
+                    reply.send(self.accept_held(key, session));
                 }
-                Answered::Refuse(key, serial) => {
-                    if self.holding.get(&key).is_some_and(|(held, _)| *held == serial) {
-                        self.holding.remove(&key);
-                        self.drive(key, |c| c.clear(Cause::NumberBusy, 0));
-                    }
+                served::Answer::Refuse(key, _) => {
+                    self.drive(key, |c| c.clear(Cause::NumberBusy, 0));
                 }
             }
         }
     }
 
-    fn accept_held(&mut self, key: CallKey, serial: u64) -> Option<session::Session> {
-        if self.holding.get(&key).is_none_or(|(held, _)| *held != serial) {
-            return None;
-        }
-        let (_, session) = self.holding.remove(&key)?;
+    fn accept_held(&mut self, key: CallKey, session: session::Session) -> Option<session::Session> {
         let deferred = self.calls.get(&key).is_some_and(|s| {
             s.call.state() == protocol::rose::state::State::DeferredCallAcceptance
         });
@@ -484,11 +427,17 @@ impl Rose {
         self.tell(key, Received::Connected);
         Some(session)
     }
+}
+
+impl served::Thread for Rose {
+    type Tap = Tapped;
+    type Command = Command;
+    type Key = CallKey;
 
     /// What is waited on: the tap, the commands, and every served
     /// call's requests while its queue has room and its link is not
     /// pressed.
-    fn pick(&self, timeout: Duration) -> Picked<Tapped, Command, CallKey> {
+    fn pick(&self, timeout: Duration) -> Picked<Tapped, Command, Self::Key> {
         let requests = self.requests(|key| {
             self.calls.get(&key).is_some_and(|s| s.call.queued() < CALL_QUEUE)
                 && !self.pressed(key.0)
@@ -497,13 +446,13 @@ impl Rose {
     }
 
     /// The next time the thread has something to do unwoken: a timer.
-    pub(crate) fn deadline(&self) -> Option<Instant> {
+    fn deadline(&self) -> Option<Instant> {
         self.timers.next()
     }
 
     /// What one wake does at `now`: what woke the thread, the timers
     /// due, and what it polls.  False once the thread has stopped.
-    pub(crate) fn step(&mut self, picked: Picked<Tapped, Command, CallKey>, now: Instant) -> bool {
+    fn step(&mut self, picked: Picked<Tapped, Command, Self::Key>, now: Instant) -> bool {
         self.now = now;
         match picked {
             Picked::Tap(tapped) => self.on_tapped(tapped),
@@ -532,7 +481,9 @@ impl Rose {
         self.tend();
         true
     }
+}
 
+impl Rose {
     // --- inputs ---
 
     /// A ROSE packet off a link: for channel zero, for a call switched
@@ -903,9 +854,7 @@ impl Rose {
             return;
         }
         let (attachment, session) = session::attach();
-        self.serial += 1;
-        let held =
-            Held { answers: self.answers.0.clone(), key, serial: self.serial, answered: false };
+        let held = self.holding.hold(key, session);
         let offered = self.switch.listeners().offer(Incoming::Rose {
             port: via.port,
             called: facilities.called.address,
@@ -918,9 +867,9 @@ impl Rose {
             info!(neighbor = %via.id, %lci, calling = %facilities.calling.address.hyphenated(),
                 user = %facilities.calling.call, called_call = %facilities.called.call,
                 "ROSE: call held");
-            self.holding.insert(key, (self.serial, session));
             self.take_call(key, facilities, attachment, true);
         } else {
+            self.holding.release(key);
             self.nobody_listens(key, facilities);
         }
     }
@@ -1446,47 +1395,6 @@ impl Rose {
             >= LINK_HIGH_WATER
     }
 
-    /// What waits for any link that is up goes down it while it takes
-    /// it.
-    fn flush_all(&mut self) {
-        for via in self.links.flush_all() {
-            self.link_lost(via);
-        }
-    }
-
-    /// What is queued for a neighbor goes down its link while the
-    /// link takes it.
-    fn flush(&mut self, via: Via<port::Id>) {
-        if self.links.flush(via) {
-            self.link_lost(via);
-        }
-    }
-
-    /// What the neighbor links have said: up, or gone.  A link that
-    /// comes up is restarted.
-    fn poll_links(&mut self) {
-        let polled = self.links.poll();
-        for via in polled.up {
-            info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor up");
-            self.out_of_order.remove(&via);
-            if let Some(neighbor) = self.links.own_mut(via) {
-                let effects = neighbor.restart();
-                self.apply_link(via, effects);
-            }
-            self.flush(via);
-        }
-        for via in polled.lost {
-            self.link_lost(via);
-        }
-    }
-
-    /// The link to a neighbor is gone, and with it every call on it.
-    fn link_lost(&mut self, via: Via<port::Id>) {
-        self.forget_link(via);
-        self.timers.cancel(Timer::T0(via));
-        self.calls_lost(via);
-    }
-
     /// Forget the link to `via`, and mark the neighbor out of order if
     /// the link never came up: it could not be opened.
     fn forget_link(&mut self, via: Via<port::Id>) {
@@ -1652,6 +1560,29 @@ fn refused_here(lci: Lci, cause: Cause, at: &Failed) -> Packet {
             diagnostic: 0,
             facilities: Bytes::from(at.encode()),
         },
+    }
+}
+
+impl Linked<Neighbor> for Rose {
+    fn links(&mut self) -> &mut Links<Neighbor> {
+        &mut self.links
+    }
+
+    /// A link that comes up is restarted.
+    fn link_up(&mut self, via: Via<port::Id>) {
+        info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor up");
+        self.out_of_order.remove(&via);
+        if let Some(neighbor) = self.links.own_mut(via) {
+            let effects = neighbor.restart();
+            self.apply_link(via, effects);
+        }
+        self.flush(via);
+    }
+
+    fn link_lost(&mut self, via: Via<port::Id>) {
+        self.forget_link(via);
+        self.timers.cancel(Timer::T0(via));
+        self.calls_lost(via);
     }
 }
 
