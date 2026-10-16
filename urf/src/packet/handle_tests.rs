@@ -120,3 +120,14 @@ async fn a_client_unregisters() {
     let handle = Handle::register(serve(Double::default()).await).await.unwrap();
     assert!(handle.unregister().await.is_ok());
 }
+
+#[tokio::test]
+async fn a_call_established_with_ends_urf_cannot_read_fails_rather_than_waits() {
+    let double = Double { malformed_established: true, ..Double::default() };
+    let handle = Handle::register(serve(double).await).await.unwrap();
+    let mut circuit = handle.connect(call()).await.unwrap();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), circuit.established())
+        .await
+        .expect("the outcome, not a wait");
+    assert_eq!(outcome, Err(ConnectFailed::Malformed));
+}
