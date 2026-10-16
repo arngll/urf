@@ -562,7 +562,7 @@ async fn routed(sessions: &str, node: &str) {
         |routes| format!("no route to {node}: {routes:?}"),
         async || {
             let routes =
-                client.station.routes(packet_api::v1::RoutesRequest {}).await.unwrap().into_inner();
+                client.station.route_stat(packet_api::v1::RouteStatRequest {}).await.unwrap().into_inner();
             routes
                 .destinations
                 .iter()

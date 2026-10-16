@@ -719,7 +719,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
             async || {
                 let routes = client
                     .station
-                    .routes(packet_api::v1::RoutesRequest {})
+                    .route_stat(packet_api::v1::RouteStatRequest {})
                     .await
                     .unwrap()
                     .into_inner();

@@ -87,7 +87,7 @@ fn nodes() -> Nodes {
             async || {
                 let routes = on_b
                     .station
-                    .routes(packet_api::v1::RoutesRequest {})
+                    .route_stat(packet_api::v1::RouteStatRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -274,7 +274,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
             async || {
                 let routes = on_c
                     .station
-                    .routes(packet_api::v1::RoutesRequest {})
+                    .route_stat(packet_api::v1::RouteStatRequest {})
                     .await
                     .unwrap()
                     .into_inner();

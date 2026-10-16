@@ -177,7 +177,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             async || {
                 let routes = on_c
                     .station
-                    .routes(packet_api::v1::RoutesRequest {})
+                    .route_stat(packet_api::v1::RouteStatRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -215,7 +215,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             async || {
                 let routes = on_a
                     .station
-                    .routes(packet_api::v1::RoutesRequest {})
+                    .route_stat(packet_api::v1::RouteStatRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -280,7 +280,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         let mut on_c = client_at(&c_sessions).await;
         loop {
             let routes =
-                on_c.station.routes(packet_api::v1::RoutesRequest {}).await.unwrap().into_inner();
+                on_c.station.route_stat(packet_api::v1::RouteStatRequest {}).await.unwrap().into_inner();
             if !routes.destinations.iter().any(|d| d.node == Some(station("N7LEM"))) {
                 break;
             }
