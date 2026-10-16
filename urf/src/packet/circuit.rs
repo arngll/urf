@@ -220,7 +220,12 @@ impl Circuit {
         };
         match Established::try_from(established) {
             Ok(established) => self.established = Some(established),
-            Err(why) => log::warn!("circuit {}: {why}", self.number),
+            Err(why) => {
+                log::warn!("circuit {}: {why}", self.number);
+                if self.established.is_none() {
+                    self.failed = Some(ConnectFailed::Malformed);
+                }
+            }
         }
     }
 

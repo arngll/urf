@@ -285,6 +285,7 @@ pub enum ConnectFailed {
     TimedOut,
     FrameReject,
     Cleared { cause: u32, diagnostic: u32 },
+    Malformed,
     Unknown,
 }
 
@@ -298,6 +299,7 @@ impl std::fmt::Display for ConnectFailed {
             Self::Cleared { cause, diagnostic } => {
                 write!(f, "cleared, cause {cause} diagnostic {diagnostic}")
             }
+            Self::Malformed => f.write_str("established with ends that do not parse"),
             Self::Unknown => f.write_str("failed"),
         }
     }
