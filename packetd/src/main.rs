@@ -107,10 +107,7 @@ fn watch_modems(
                 };
                 health.set_service_status("", status).await;
                 health
-                    .set_service_status(
-                        packet_api::v1::packet_server::SERVICE_NAME,
-                        status,
-                    )
+                    .set_service_status(packet_api::v1::packet_server::SERVICE_NAME, status)
                     .await;
                 if up.changed().await.is_err() {
                     return;
