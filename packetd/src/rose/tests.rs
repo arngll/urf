@@ -1431,3 +1431,22 @@ fn a_held_call_refused_is_cleared_number_busy() {
     );
     neighbored.stop();
 }
+
+/// A call the far end clears tells its session the clear's own cause
+/// and diagnostic, whatever they mean to the switch.
+#[test]
+fn a_call_the_far_end_clears_tells_its_session_the_cause_and_diagnostic() {
+    let (neighbored, session) = Neighbored::call_taken();
+    let (mut reader, _writer) = session.split();
+    neighbored.vk2dot_sends(PacketBody::ClearRequest {
+        cause: Cause::OutOfOrder,
+        diagnostic: 0x42,
+        facilities: bytes::Bytes::new(),
+    });
+    let closed = testkit::polled(HEARD_WITHIN, || match reader.try_recv() {
+        Ok(Some(crate::session::Received::Closed(why))) => Some(why),
+        _ => None,
+    });
+    assert_eq!(closed, Some(crate::session::Closed::Cleared { cause: 0x09, diagnostic: 0x42 }));
+    neighbored.stop();
+}
