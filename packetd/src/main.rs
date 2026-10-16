@@ -34,6 +34,7 @@ mod modem_adapter;
 mod monitor;
 mod mqtt;
 mod neighbor;
+mod objects;
 mod port;
 mod rose;
 mod router;
@@ -47,6 +48,7 @@ mod subscribers;
 mod switch;
 mod sync;
 mod timers;
+mod v1;
 
 pub use modem_api as modem;
 
