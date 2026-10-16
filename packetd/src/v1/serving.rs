@@ -23,6 +23,27 @@ struct Placing {
     holds: Vec<Held>,
 }
 
+fn backlog(asked: Option<u32>) -> Result<NonZeroUsize, Status> {
+    asked
+        .map(|n| {
+            usize::try_from(n)
+                .ok()
+                .filter(|n| (1..=MAX_BACKLOG).contains(n))
+                .and_then(NonZeroUsize::new)
+                .ok_or_else(|| wire::malformed("backlog", "not 1 to 1024"))
+        })
+        .transpose()
+        .map(|n| n.unwrap_or(DEFAULT_BACKLOG))
+}
+
+fn alias_in_use() -> Status {
+    status(
+        tonic::Code::AlreadyExists,
+        v1::ErrorReason::AliasInUse,
+        "another callsign advertises that alias",
+    )
+}
+
 impl Service {
     fn local_for(
         &self,
@@ -171,93 +192,94 @@ impl Service {
     }
 
     fn listened(&self, request: &v1::ListenRequest) -> Result<Listened, Status> {
-        let ports_of = |ports: Ports| -> Vec<port::Id> {
-            match ports {
-                Ports::Every => self.switch.port_list().iter().map(|p| p.id).collect(),
-                Ports::Only(set) => set.into_iter().collect(),
-            }
-        };
         match &request.protocol {
-            Some(v1::listen_request::Protocol::Ax25(ax25)) => {
-                let address = ax25
-                    .address
-                    .as_ref()
-                    .map(|a| wire::station(Some(a), "ax25.address"))
-                    .transpose()?;
-                let ports = ax25
-                    .ports
-                    .iter()
-                    .enumerate()
-                    .map(|(at, p)| self.port_named(p, &format!("ax25.ports[{at}]")))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let ports = Ports::named(ports);
-                let holds = address
-                    .map(|address| {
-                        ports_of(ports.clone())
-                            .into_iter()
-                            .map(|port| Held::Ax25 { port, address })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                Ok(Listened {
-                    kind: Kind::Ax25,
-                    address: address.map_or(Address::Any, Address::Station),
-                    ports,
-                    advertise: None,
-                    paclen: wire::paclen(ax25.options.as_ref())?,
-                    holds,
-                })
-            }
-            Some(v1::listen_request::Protocol::Netrom(netrom)) => {
-                if self.router.is_none() {
-                    return Err(not_offered("this node does no NET/ROM"));
-                }
-                let address = netrom
-                    .address
-                    .as_ref()
-                    .map(|a| wire::station(Some(a), "netrom.address"))
-                    .transpose()?;
-                let advertise = match address {
-                    Some(station) if !netrom.advertise.is_empty() => Some(Advertisement {
-                        station,
-                        aliases: netrom
-                            .advertise
-                            .iter()
-                            .enumerate()
-                            .map(|(at, a)| advertisement(a, at))
-                            .collect::<Result<_, _>>()?,
-                    }),
-                    _ => None,
-                };
-                Ok(Listened {
-                    kind: Kind::Netrom,
-                    address: address.map_or(Address::Any, Address::Station),
-                    ports: Ports::Every,
-                    advertise,
-                    paclen: None,
-                    holds: address.map(Held::Netrom).into_iter().collect(),
-                })
-            }
-            Some(v1::listen_request::Protocol::Rose(rose)) => {
-                if self.rose.is_none() {
-                    return Err(not_offered("this node does no ROSE"));
-                }
-                let address = rose
-                    .address
-                    .as_ref()
-                    .map(|a| wire::x121(Some(a), "rose.address"))
-                    .transpose()?;
-                Ok(Listened {
-                    kind: Kind::Rose,
-                    address: address.map_or(Address::Any, Address::X121),
-                    ports: Ports::Every,
-                    advertise: None,
-                    paclen: None,
-                    holds: address.map(Held::Rose).into_iter().collect(),
-                })
-            }
+            Some(v1::listen_request::Protocol::Ax25(ax25)) => self.listened_ax25(ax25),
+            Some(v1::listen_request::Protocol::Netrom(netrom)) => self.listened_netrom(netrom),
+            Some(v1::listen_request::Protocol::Rose(rose)) => self.listened_rose(rose),
             None => Err(wire::malformed("protocol", "not set")),
         }
+    }
+
+    fn ports_of(&self, ports: Ports) -> Vec<port::Id> {
+        match ports {
+            Ports::Every => self.switch.port_list().iter().map(|p| p.id).collect(),
+            Ports::Only(set) => set.into_iter().collect(),
+        }
+    }
+
+    fn listened_ax25(&self, ax25: &v1::ax25::Listen) -> Result<Listened, Status> {
+        let address =
+            ax25.address.as_ref().map(|a| wire::station(Some(a), "ax25.address")).transpose()?;
+        let ports = ax25
+            .ports
+            .iter()
+            .enumerate()
+            .map(|(at, p)| self.port_named(p, &format!("ax25.ports[{at}]")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let ports = Ports::named(ports);
+        let holds = address
+            .map(|address| {
+                self.ports_of(ports.clone())
+                    .into_iter()
+                    .map(|port| Held::Ax25 { port, address })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Listened {
+            kind: Kind::Ax25,
+            address: address.map_or(Address::Any, Address::Station),
+            ports,
+            advertise: None,
+            paclen: wire::paclen(ax25.options.as_ref())?,
+            holds,
+        })
+    }
+
+    fn listened_netrom(&self, netrom: &v1::netrom::Listen) -> Result<Listened, Status> {
+        if self.router.is_none() {
+            return Err(not_offered("this node does no NET/ROM"));
+        }
+        let address = netrom
+            .address
+            .as_ref()
+            .map(|a| wire::station(Some(a), "netrom.address"))
+            .transpose()?;
+        let advertise = match address {
+            Some(station) if !netrom.advertise.is_empty() => Some(Advertisement {
+                station,
+                aliases: netrom
+                    .advertise
+                    .iter()
+                    .enumerate()
+                    .map(|(at, a)| advertisement(a, at))
+                    .collect::<Result<_, _>>()?,
+            }),
+            _ => None,
+        };
+        Ok(Listened {
+            kind: Kind::Netrom,
+            address: address.map_or(Address::Any, Address::Station),
+            ports: Ports::Every,
+            advertise,
+            paclen: None,
+            holds: address.map(Held::Netrom).into_iter().collect(),
+        })
+    }
+
+    fn listened_rose(&self, rose: &v1::rose::Listen) -> Result<Listened, Status> {
+        if self.rose.is_none() {
+            return Err(not_offered("this node does no ROSE"));
+        }
+        let address =
+            rose.address.as_ref().map(|a| wire::x121(Some(a), "rose.address")).transpose()?;
+        Ok(Listened {
+            kind: Kind::Rose,
+            address: address.map_or(Address::Any, Address::X121),
+            ports: Ports::Every,
+            advertise: None,
+            paclen: None,
+            holds: address.map(Held::Rose).into_iter().collect(),
+        })
     }
 
     async fn take_calls(
@@ -528,25 +550,11 @@ impl Packet for Service {
         let owner = self.client(on).await?;
         let request = request.into_inner();
         let listened = self.listened(&request)?;
-        let backlog = request
-            .backlog
-            .map(|n| {
-                usize::try_from(n)
-                    .ok()
-                    .filter(|n| (1..=MAX_BACKLOG).contains(n))
-                    .and_then(NonZeroUsize::new)
-                    .ok_or_else(|| wire::malformed("backlog", "not 1 to 1024"))
-            })
-            .transpose()?
-            .unwrap_or(DEFAULT_BACKLOG);
+        let backlog = backlog(request.backlog)?;
         let hold =
             request.hold.as_ref().map_or(default_hold(listened.kind), from_duration).min(MAX_HOLD);
         if listened.advertise.as_ref().is_some_and(|a| self.lock_advertised().taken_by_another(a)) {
-            return Err(status(
-                tonic::Code::AlreadyExists,
-                v1::ErrorReason::AliasInUse,
-                "another callsign advertises that alias",
-            ));
+            return Err(alias_in_use());
         }
         self.live().holds.hold(owner, listened.holds.clone())?;
         let (number, descriptor) =
@@ -880,52 +888,12 @@ impl Station for Service {
             listeners: live
                 .listeners
                 .iter()
-                .map(|(number, l)| v1::ListenerStatus {
-                    number: first_number(*number),
-                    mine: mine(l.owner),
-                    protocol: l.request.protocol.clone().map(|p| match p {
-                        v1::listen_request::Protocol::Ax25(a) => {
-                            v1::listener_status::Protocol::Ax25(a)
-                        }
-                        v1::listen_request::Protocol::Netrom(n) => {
-                            v1::listener_status::Protocol::Netrom(n)
-                        }
-                        v1::listen_request::Protocol::Rose(r) => {
-                            v1::listener_status::Protocol::Rose(r)
-                        }
-                    }),
-                    backlog: u32::try_from(l.backlog.get()).unwrap_or(u32::MAX),
-                    held: u32::try_from(l.calls.waiting()).unwrap_or(u32::MAX),
-                })
+                .map(|(n, l)| listener_status(*n, l, mine(l.owner)))
                 .collect(),
             circuits: live
                 .circuits
                 .iter()
-                .map(|(number, (c, _))| {
-                    let snapshot = c.snapshot();
-                    v1::CircuitStatus {
-                        number: number.0,
-                        mine: mine(c.owner),
-                        inbound: c.inbound,
-                        attached: snapshot.attached,
-                        state: snapshot.state.wire().into(),
-                        opened: Some(prost_types::Timestamp {
-                            seconds: c.opened.as_second(),
-                            nanos: c.opened.subsec_nanosecond(),
-                        }),
-                        protocol: snapshot.established.protocol.map(|p| match p {
-                            v1::established::Protocol::Ax25(a) => {
-                                v1::circuit_status::Protocol::Ax25(a)
-                            }
-                            v1::established::Protocol::Netrom(n) => {
-                                v1::circuit_status::Protocol::Netrom(n)
-                            }
-                            v1::established::Protocol::Rose(r) => {
-                                v1::circuit_status::Protocol::Rose(r)
-                            }
-                        }),
-                    }
-                })
+                .map(|(n, (c, _))| circuit_status(*n, c, mine(c.owner)))
                 .collect(),
             binds: live
                 .binds
@@ -934,14 +902,7 @@ impl Station for Service {
                     number: number.0,
                     mine: mine(b.owner),
                     port: self.port_name(b.port),
-                    protocol: Some(match b.address {
-                        BoundAddress::Ax25(id) => v1::bind_status::Protocol::Ax25(wire::ax25(id)),
-                        BoundAddress::Arngll(h) => {
-                            v1::bind_status::Protocol::Arngll(v1::arngll::Address {
-                                address: h.to_callsign(),
-                            })
-                        }
-                    }),
+                    protocol: Some(bound_status(b.address)),
                 })
                 .collect(),
         }))
@@ -950,3 +911,46 @@ impl Station for Service {
 
 mod datagrams;
 mod watch;
+
+fn listener_status(number: Number, l: &Listening, mine: bool) -> v1::ListenerStatus {
+    v1::ListenerStatus {
+        number: first_number(number),
+        mine,
+        protocol: l.request.protocol.clone().map(|p| match p {
+            v1::listen_request::Protocol::Ax25(a) => v1::listener_status::Protocol::Ax25(a),
+            v1::listen_request::Protocol::Netrom(n) => v1::listener_status::Protocol::Netrom(n),
+            v1::listen_request::Protocol::Rose(r) => v1::listener_status::Protocol::Rose(r),
+        }),
+        backlog: u32::try_from(l.backlog.get()).unwrap_or(u32::MAX),
+        held: u32::try_from(l.calls.waiting()).unwrap_or(u32::MAX),
+    }
+}
+
+fn circuit_status(number: Number, c: &circuit::Handle, mine: bool) -> v1::CircuitStatus {
+    let snapshot = c.snapshot();
+    v1::CircuitStatus {
+        number: number.0,
+        mine,
+        inbound: c.inbound,
+        attached: snapshot.attached,
+        state: snapshot.state.wire().into(),
+        opened: Some(prost_types::Timestamp {
+            seconds: c.opened.as_second(),
+            nanos: c.opened.subsec_nanosecond(),
+        }),
+        protocol: snapshot.established.protocol.map(|p| match p {
+            v1::established::Protocol::Ax25(a) => v1::circuit_status::Protocol::Ax25(a),
+            v1::established::Protocol::Netrom(n) => v1::circuit_status::Protocol::Netrom(n),
+            v1::established::Protocol::Rose(r) => v1::circuit_status::Protocol::Rose(r),
+        }),
+    }
+}
+
+fn bound_status(address: BoundAddress) -> v1::bind_status::Protocol {
+    match address {
+        BoundAddress::Ax25(id) => v1::bind_status::Protocol::Ax25(wire::ax25(id)),
+        BoundAddress::Arngll(h) => {
+            v1::bind_status::Protocol::Arngll(v1::arngll::Address { address: h.to_callsign() })
+        }
+    }
+}
