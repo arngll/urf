@@ -9,6 +9,7 @@ use tokio::sync::{broadcast, mpsc};
 use super::*;
 use crate::circuit::{Circuit, Received};
 use crate::packet::double::{Double, serve};
+use crate::transport::{Endpoint, Port};
 use crate::transport::{Answered, Info, Router};
 
 struct Recorder(mpsc::UnboundedSender<(Info, Circuit)>);
@@ -94,7 +95,7 @@ async fn a_refused_call_fails_saying_busy() {
     let endpoint =
         Endpoint::Ax25 { port: Some(vhf()), dst: id("W1AW"), via: Vec::new(), src: id("N7LEM") };
     let refused = engine.connect(endpoint).await.err();
-    assert_eq!(refused, Some(EngineError::Failed("busy".to_owned())));
+    assert_eq!(refused, Some(ProtocolError::Failed("busy".to_owned())));
 }
 
 #[tokio::test]
@@ -124,4 +125,51 @@ async fn a_ui_frame_goes_out_through_a_bind() {
     let sent =
         engine.send_ui(&vhf(), id("N7LEM"), id("ID"), &[], Bytes::from_static(b"N7LEM")).await;
     assert_eq!(sent, Ok(()));
+}
+
+#[tokio::test]
+async fn a_station_with_no_packetd_places_no_call_and_offers_no_port() {
+    let protocol = Protocol::none();
+    let endpoint = Endpoint::Netrom { dst: id("W1AW"), user: id("N7LEM") };
+    assert_eq!(protocol.connect(endpoint).await.err(), Some(ProtocolError::NotConfigured));
+    let sent = protocol.send_ui(&vhf(), id("N7LEM"), id("ID"), &[], Bytes::new()).await;
+    assert_eq!(sent, Err(ProtocolError::NotConfigured));
+    assert_eq!(protocol.routes().await.err(), Some(ProtocolError::NotConfigured));
+    assert_eq!(protocol.status().await.err(), Some(ProtocolError::NotConfigured));
+    assert!(protocol.ports().is_empty());
+}
+
+fn two_meters() -> BTreeMap<port::Num, Port> {
+    let num = port::Num::new(1).unwrap();
+    BTreeMap::from([(num, Port { num, name: port::Name::parse("2m").unwrap() })])
+}
+
+#[tokio::test]
+async fn a_double_answers_from_a_circuit_pair_and_records_what_it_sends() {
+    let (calls, mut dialled) = mpsc::channel(1);
+    let (ui, mut sent) = mpsc::unbounded_channel();
+    let protocol = Protocol::double(Scripted {
+        ports: two_meters(),
+        ui: Some(ui),
+        ..Scripted::answering(calls)
+    });
+    assert_eq!(protocol.ports(), two_meters());
+    let endpoint = Endpoint::Netrom { dst: id("W1AW"), user: id("N7LEM") };
+    let mut placed = protocol.connect(endpoint.clone()).await.unwrap();
+    let (asked, mut far) = dialled.recv().await.unwrap();
+    assert_eq!(asked, endpoint);
+    far.sender().send(Bytes::from_static(b"hi")).await.unwrap();
+    assert_eq!(placed.circuit.recv().await, Ok(Received::Data(Bytes::from_static(b"hi"))));
+    let port = port::Name::parse("2m").unwrap();
+    protocol.send_ui(&port, id("N7LEM"), id("ID"), &[], Bytes::from_static(b"N7LEM")).await.unwrap();
+    assert_eq!(
+        sent.recv().await,
+        Some(SentUi {
+            port,
+            src: id("N7LEM"),
+            dst: id("ID"),
+            path: Vec::new(),
+            payload: Bytes::from_static(b"N7LEM")
+        })
+    );
 }
