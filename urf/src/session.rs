@@ -250,7 +250,7 @@ impl Destinations {
     /// station ID is not among them: no service claims it, and
     /// [`service_for`](Self::service_for) answers the node for
     /// anything unclaimed.
-    pub(crate) fn ids(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
+    pub fn ids(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
         self.ports.iter()
     }
 }

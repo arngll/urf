@@ -51,6 +51,7 @@ struct Arrival {
 
 pub(crate) struct Router {
     destinations: Destinations,
+    transmit: urf::config::services::ServicesConfig,
     auth: urf::auth::AuthService,
     mheard: urf::store::mheard::Handle,
     manager: Manager,
@@ -85,8 +86,9 @@ impl Router {
         mheard: urf::store::mheard::Handle,
         manager: Manager,
         ubbnode: PathBuf,
+        transmit: urf::config::services::ServicesConfig,
     ) -> Self {
-        Self { destinations, auth, mheard, manager, ubbnode }
+        Self { destinations, transmit, auth, mheard, manager, ubbnode }
     }
 
     fn ubbnode(&self, mode: &str, more: &[&str]) -> Program {
@@ -172,8 +174,10 @@ impl Router {
                 return;
             }
         };
+        let may_transmit =
+            authenticated || self.transmit.transmit_at(&offer.local).allows(&offer.local);
         let arrival = Arrival {
-            caller: Caller { id: offer.user, protocol, authenticated },
+            caller: Caller { id: offer.user, protocol, authenticated, may_transmit },
             origin,
             called: Address::Socket(offer.local),
             service: Some(offer.service),
@@ -194,7 +198,7 @@ impl transport::Router for Router {
             self.heard(id, info.port.clone());
         }
         let arrival = Arrival {
-            caller: Caller { id, protocol, authenticated: info.authenticated },
+            caller: Caller { id, protocol, authenticated: info.authenticated, may_transmit: true },
             origin: Origin::Radio,
             called: info.local,
             service: info.service,

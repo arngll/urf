@@ -16,6 +16,7 @@ use urf::config::services::Attach;
 use urf::station::Protocol;
 use urf::types::station;
 
+pub(crate) mod call;
 mod discipline;
 mod relay;
 mod socket;
@@ -35,12 +36,14 @@ pub(crate) struct Caller {
     pub(crate) id: station::Id,
     pub(crate) protocol: Protocol,
     pub(crate) authenticated: bool,
+    pub(crate) may_transmit: bool,
 }
 
 #[derive(Clone)]
 pub(crate) struct Manager {
     config: PathBuf,
     table: Table,
+    calls: call::Calls,
     grace: Duration,
 }
 
@@ -67,8 +70,8 @@ fn stdio(fd: &OwnedFd) -> std::io::Result<Stdio> {
 }
 
 impl Manager {
-    pub(crate) fn new(config: PathBuf, table: Table, grace: Duration) -> Self {
-        Self { config, table, grace }
+    pub(crate) fn new(config: PathBuf, table: Table, calls: call::Calls, grace: Duration) -> Self {
+        Self { config, table, calls, grace }
     }
 
     fn command(&self, program: &Program, caller: &Caller) -> Command {
@@ -150,7 +153,12 @@ impl Manager {
         };
         match station.set_nonblocking(true).and_then(|()| UnixStream::from_std(station)) {
             Ok(station) => {
-                socket::serve(station, bridged.discipline, self.table.clone(), ended.clone());
+                let services = socket::Services {
+                    discipline: bridged.discipline,
+                    table: self.table.clone(),
+                    call: call::Call { calls: self.calls.clone(), caller },
+                };
+                socket::serve(station, services, ended.clone());
             }
             Err(e) => log::warn!("{}: no station socket for pid {pid}: {e}", program.service),
         }

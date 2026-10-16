@@ -8,6 +8,7 @@ mod session;
 mod table;
 mod telnet;
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,8 +44,7 @@ fn ubbnode() -> anyhow::Result<PathBuf> {
 fn packetd(
     sc: &urf::config::Config,
     destinations: &urf::session::Destinations,
-    router: Arc<router::Router>,
-) -> Option<urf::packet::Protocol> {
+) -> Option<Arc<urf::packet::Protocol>> {
     let tnc = sc.tnc.as_ref()?;
     let listeners = urf::packet::Listeners::new(
         &sc.station.id,
@@ -52,9 +52,18 @@ fn packetd(
         destinations,
     );
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
-    let attached = urf::packet::Protocol::attach(&tnc.address, listeners, monitor);
-    attached.listen(router);
-    Some(attached)
+    Some(Arc::new(urf::packet::Protocol::attach(&tnc.address, listeners, monitor)))
+}
+
+fn own_callsigns(
+    sc: &urf::config::Config,
+    destinations: &urf::session::Destinations,
+) -> BTreeSet<urf::types::station::Id> {
+    let mut own: BTreeSet<_> = destinations.ids().map(|(id, _)| *id).collect();
+    own.insert(sc.station.id);
+    own.extend(sc.node_ax25_callsign().copied());
+    own.extend(sc.netrom.as_ref().map(|netrom| netrom.id));
+    own
 }
 
 #[tokio::main]
@@ -90,19 +99,24 @@ async fn main() -> anyhow::Result<()> {
         .map_or(urf::store::mheard::KEEP, |heard| heard.keep);
     let mheard = urf::store::mheard::Handle::open(&urf::store::db_path(sc, "mheard.db")?, keep)?;
     let destinations = urf::session::Destinations::from_config(sc)?;
-    let manager = session::Manager::new(config_path, table::Table::spawn(), GRACE);
+    let packetd = packetd(sc, &destinations);
+    let calls = session::call::Calls::new(packetd.clone(), own_callsigns(sc, &destinations));
+    let manager = session::Manager::new(config_path, table::Table::spawn(), calls, GRACE);
     let router = Arc::new(router::Router::new(
         destinations.clone(),
         auth.clone(),
         mheard,
         manager,
         ubbnode()?,
+        sc.services.clone().unwrap_or_default(),
     ));
 
     let cancel = tokio_util::sync::CancellationToken::new();
     let offers = internet::start(&internet::listens(sc), &auth, &cancel)?;
     tokio::spawn(router::serve_offers(router.clone(), offers));
-    let _packetd = packetd(sc, &destinations, router);
+    if let Some(packetd) = &packetd {
+        packetd.listen(router);
+    }
 
     log::info!("stationd daemon up: {my_id} — {}", engine_state(sc));
     signals.received().await;

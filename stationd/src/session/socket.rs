@@ -86,15 +86,18 @@ impl v1::sessions_server::Sessions for Sessions {
     }
 }
 
-pub(super) fn serve(
-    socket: UnixStream,
-    discipline: Option<Discipline>,
-    table: Table,
-    ended: CancellationToken,
-) {
+pub(super) struct Services {
+    pub(super) discipline: Option<Discipline>,
+    pub(super) table: Table,
+    pub(super) call: super::call::Call,
+}
+
+pub(super) fn serve(socket: UnixStream, services: Services, ended: CancellationToken) {
+    let Services { discipline, table, call } = services;
     let server = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Tty { discipline }))
-        .add_service(v1::sessions_server::SessionsServer::new(Sessions { table }));
+        .add_service(v1::sessions_server::SessionsServer::new(Sessions { table }))
+        .add_service(v1::call_server::CallServer::new(call));
     tokio::spawn(async move {
         let incoming = tokio_stream::StreamExt::chain(
             tokio_stream::once(Ok::<_, std::io::Error>(socket)),
