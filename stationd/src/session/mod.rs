@@ -18,6 +18,7 @@ use urf::types::station;
 
 pub(crate) mod call;
 mod discipline;
+mod forward;
 mod relay;
 mod socket;
 
@@ -45,6 +46,7 @@ pub(crate) struct Manager {
     table: Table,
     calls: call::Calls,
     bus: crate::bus::Bus,
+    forward: Option<urf::mail::forward::Handle>,
     grace: Duration,
 }
 
@@ -76,9 +78,10 @@ impl Manager {
         table: Table,
         calls: call::Calls,
         bus: crate::bus::Bus,
+        forward: Option<urf::mail::forward::Handle>,
         grace: Duration,
     ) -> Self {
-        Self { config, table, calls, bus, grace }
+        Self { config, table, calls, bus, forward, grace }
     }
 
     fn command(&self, program: &Program, caller: &Caller) -> Command {
@@ -165,6 +168,7 @@ impl Manager {
                     table: self.table.clone(),
                     call: call::Call { calls: self.calls.clone(), caller },
                     bus: socket::Bus { bus: self.bus.clone(), caller: caller.id },
+                    forward: self.forward.clone().map(|handle| forward::Forward { handle }),
                 };
                 socket::serve(station, services, ended.clone());
             }

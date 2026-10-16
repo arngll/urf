@@ -6,6 +6,7 @@
 //! task.  The task itself lives in the apps crate (`apps::forward::task`)
 //! where it can directly spawn outgoing forward sessions.
 
+pub mod abtp;
 pub mod session;
 
 use std::sync::Arc;

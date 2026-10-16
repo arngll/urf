@@ -23,7 +23,6 @@ use tokio_util::sync::CancellationToken;
 
 use ubbnode::http;
 use ubbnode::services::chat;
-use ubbnode::services::mail_timer;
 use urf::auth;
 use urf::config::Command;
 use urf::config::Invocation;
@@ -55,19 +54,7 @@ async fn main() -> anyhow::Result<()> {
 
     let cancel = CancellationToken::new();
     let wiring = wire(&sc, &cancel)?;
-    let mut server_handles = start_servers(&sc, &wiring).await?;
-
-    if let Some(isp) = &sc.isp {
-        server_handles.push(ubbnode::isp::gateway::start_isp_gateway(
-            isp.clone(),
-            wiring.stores.messages.clone(),
-            Some(wiring.forward.clone()),
-            cancel.clone(),
-        ));
-        log::info!("ISP gateway started");
-    }
-
-    start_mail_timer(&sc, &wiring, &cancel);
+    let server_handles = start_servers(&sc, &wiring).await?;
 
     let station_label = &wiring.station_label;
     match &sc.tnc {
@@ -93,17 +80,6 @@ async fn shut_down(
     }
 
     log::info!("Shutdown complete.");
-}
-
-fn start_mail_timer(sc: &urf::config::Config, wiring: &Wiring, cancel: &CancellationToken) {
-    // Mail maintenance timer.
-    if sc.mail().is_some() {
-        tokio::spawn(mail_timer::run_mail_timer(
-            wiring.stores.wp.clone(),
-            urf::types::time::Clock::system(),
-            cancel.child_token(),
-        ));
-    }
 }
 
 enum Preflight {
@@ -214,11 +190,6 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
     // Monitor log ring buffer + subscriber task.
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor_tx, cancel.child_token());
-    ubbnode::services::mheard::spawn_mheard_updater(
-        &monitor_tx,
-        mheard.clone(),
-        cancel.child_token(),
-    );
 
     let identity = urf::identity::Local::new(identities);
     let auth = auth::AuthService::new(auth::Config::from(sc.as_ref()), identity);
@@ -231,9 +202,8 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
     }
 
     let stores = urf::store::Stores { messages, profiles, wp, hadr, mheard };
-    let Engines { chat, convers, forward } = spawn_engines(sc, &my_id, &packet, &stores, cancel);
+    let Engines { chat, convers, forward } = spawn_engines(sc, &my_id, &packet, cancel);
     let aprs = connect_aprs(sc);
-    spawn_beacons(sc, &packet, &my_id, &stores, cancel);
 
     // The shared session wiring: the Maker (machinery modes) and the
     // application mode registry — every server that runs sessions
@@ -342,7 +312,6 @@ fn spawn_engines(
     sc: &urf::config::Config,
     my_id: &station::Id,
     packet: &Arc<urf::packet::Protocol>,
-    stores: &urf::store::Stores,
     cancel: &CancellationToken,
 ) -> Engines {
     // Chat engine task.
@@ -356,27 +325,7 @@ fn spawn_engines(
         ubbnode::services::convers::spawn(convers, my_id, packet, cancel.child_token())
     });
 
-    // Forward engine task — spawned before the Maker so its handle is
-    // available to SMTP, NNTP, the ISP gateway, and session modes.
-    let forward_engine = ubbnode::mail::ForwardEngine::from_station_config(sc, *my_id);
-    let hk_config = ubbnode::mail::HousekeepingConfig::from_station_config(sc);
-    let maint_interval = sc.mail().and_then(|m| m.maint.as_ref()).map(|maint| maint.interval);
-    let forward = ubbnode::forward::task::spawn_forward_task(
-        ubbnode::forward::task::Setup {
-            clock: urf::types::time::Clock::system(),
-            engine: forward_engine,
-            housekeeping: hk_config.unwrap_or_default(),
-            stores: stores.clone(),
-            autofwd: sc.mail().map(|mail| mail.autofwd.clone()).unwrap_or_default(),
-            maint_interval,
-            packet: packet.clone(),
-            my_id: *my_id,
-            wp_enabled: sc.mail().is_some_and(|mail| mail.wp_enabled),
-            wp_broadcast_to: sc.mail().map(|mail| mail.wp_broadcast_to.clone()).unwrap_or_default(),
-            rng: rand::make_rng(),
-        },
-        cancel.child_token(),
-    );
+    let forward = urf::mail::forward::Handle::new(tokio::sync::mpsc::channel(1).0);
     Engines { chat, convers, forward }
 }
 
@@ -393,36 +342,6 @@ fn connect_aprs(sc: &urf::config::Config) -> Option<ubbnode::aprs::client::Clien
             }
         }
     })
-}
-
-fn spawn_beacons(
-    sc: &urf::config::Config,
-    packet: &Arc<urf::packet::Protocol>,
-    my_id: &station::Id,
-    stores: &urf::store::Stores,
-    cancel: &CancellationToken,
-) {
-    let trimming =
-        sc.services.as_ref().and_then(|svc| svc.heard.as_ref()).cloned().unwrap_or_default();
-    ubbnode::services::heard::spawn(&trimming, stores.mheard.clone(), cancel.child_token());
-
-    if let Some(beacons) = sc.services.as_ref().map(|svc| svc.beacons.as_slice())
-        && !beacons.is_empty()
-    {
-        let running =
-            ubbnode::services::beacon::spawn(beacons, packet, my_id, &cancel.child_token());
-        log::info!("{running} beacon(s) running");
-    }
-    if let Some(beacon) = sc.mail().and_then(|mail| mail.beacon.as_ref()) {
-        ubbnode::mail::ui_beacon::spawn(
-            beacon,
-            packet.clone(),
-            *my_id,
-            stores.messages.clone(),
-            cancel.child_token(),
-        );
-        log::info!("mail beacons every {}", urf::types::duration::friendly(beacon.every));
-    }
 }
 
 fn presented(
@@ -570,15 +489,6 @@ async fn start_servers(
         .await?;
     }
 
-    // UPnP port mappings: add, then re-add at half-lease so the
-    // gateway never expires them, and release them on shutdown.
-    if svc.upnp.is_some() {
-        server_handles.push(tokio::spawn(ubbnode::upnp::run(
-            svc.clone(),
-            w.my_id,
-            w.cancel.child_token(),
-        )));
-    }
     Ok(server_handles)
 }
 

@@ -63,6 +63,7 @@ fn ubbnode_boots_serves_and_shuts_down_cleanly() {
 }
 
 #[test]
+#[ignore = "urf-5l8.9: the relay and its forwarding move to stationd"]
 fn ubbnode_exits_on_sigterm_with_a_relay_session_holding_half_a_body() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(

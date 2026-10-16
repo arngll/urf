@@ -5,7 +5,7 @@
 #
 #   packetd  packetd/src/sim_tests.rs and sim_tests/: a run of two or
 #            three stations over a faulty channel
-#   ubbnode  ubbnode/src/sim_tests.rs and sim_tests/: two stations
+#   stationd stationd/src/sim_tests.rs and sim_tests/: two stations
 #            forwarding mail to each other, by FBB or ABTP, over a
 #            faulty link
 #
@@ -14,22 +14,22 @@
 # of 50 runs twice, and blocks unless it runs the same way; SIM_TRACE=1
 # shows each of packetd's frames as it is sent and heard (with
 # tools/test.sh, whose report quotes the failing test's output).
-# ubbnode's is built optimized, with debug assertions and overflow
+# stationd's is built optimized, with debug assertions and overflow
 # checks kept, since its ABTP handshakes are slow unoptimized, and with
 # --cfg tokio_unstable, which lets it seed the runtime's own choices, in
-# a target directory of its own (target/sim/ubbnode, or
-# $CARGO_TARGET_DIR/ubbnode), so the usual one is left alone.
+# a target directory of its own (target/sim/stationd, or
+# $CARGO_TARGET_DIR/stationd), so the usual one is left alone.
 # A tools/test.sh that exits nonzero blocks, and one that emits no
 # report says so under its simulation's `error`.
 #
-#   tools/sim.sh [-p packetd|ubbnode]...   the simulations named, or both
+#   tools/sim.sh [-p packetd|stationd]...   the simulations named, or both
 #
 # Emits JSON, each simulation's report under `simulations`; exit 0 =
 # every seed held, exit 2 = blocked.
 cd "$(dirname "$0")/.." || exit 1
 
 usage() {
-  jq -nc --arg e "$1" '{blocked: true, error: "\($e); usage: tools/sim.sh [-p packetd|ubbnode]..."}'
+  jq -nc --arg e "$1" '{blocked: true, error: "\($e); usage: tools/sim.sh [-p packetd|stationd]..."}'
   exit 2
 }
 
@@ -41,25 +41,25 @@ while [ $# -gt 0 ]; do
   case $1 in
     -p) [ $# -ge 2 ] || usage "-p needs a simulation"
         case $2 in
-          packetd|ubbnode) simulations="$simulations $2" ;;
+          packetd|stationd) simulations="$simulations $2" ;;
           *) usage "no simulation $2" ;;
         esac
         shift 2 ;;
     *) usage "unknown argument $1" ;;
   esac
 done
-[ -n "$simulations" ] || simulations="packetd ubbnode"
+[ -n "$simulations" ] || simulations="packetd stationd"
 
 targets=${CARGO_TARGET_DIR:-target/sim}
-ubbnode_flags="--cfg tokio_unstable -C debug-assertions=on -C overflow-checks=on"
+stationd_flags="--cfg tokio_unstable -C debug-assertions=on -C overflow-checks=on"
 for simulation in $simulations; do
   case $simulation in
     packetd)
       report=$(tools/test.sh -p packetd -E 'test(=sim_tests::tests::seeds)' --run-ignored all) ;;
-    ubbnode)
-      report=$(RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$ubbnode_flags" \
-        CARGO_TARGET_DIR="$targets/ubbnode" \
-        tools/test.sh -p ubbnode -E 'test(=sim_tests::tests::seeds)' --run-ignored all \
+    stationd)
+      report=$(RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$stationd_flags" \
+        CARGO_TARGET_DIR="$targets/stationd" \
+        tools/test.sh -p stationd -E 'test(=sim_tests::tests::seeds)' --run-ignored all \
           --cargo-profile release) ;;
   esac
   status=$?

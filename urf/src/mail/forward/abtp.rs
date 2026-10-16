@@ -6,34 +6,37 @@ use bytes::{Bytes, BytesMut};
 use tokio::time::Duration;
 use tokio_util::codec::Decoder;
 
-use urf::circuit::Circuit;
-use urf::circuit::Delimited;
-use urf::circuit::Received;
-use urf::mail::abtp::Outbound;
-use urf::mail::abtp::outbound::Step;
-use urf::mail::forward::session::{Ledger, Link};
-use urf::mail::protocol::abtp::framing;
-use urf::mail::protocol::abtp::handshake;
-use urf::mail::protocol::abtp::handshake::Caller;
-use urf::mail::session::TxEntry;
-use urf::transport::Endpoint;
-use urf::types::abtp::Key;
-use urf::types::station;
+use crate::circuit::Circuit;
+use crate::circuit::Delimited;
+use crate::circuit::Received;
+use crate::mail::abtp::Inbound;
+use crate::mail::abtp::Outbound;
+use crate::mail::abtp::inbound;
+use crate::mail::abtp::outbound::Step;
+use crate::mail::forward::Rejection;
+use crate::mail::forward::session::{Ledger, Link};
+use crate::mail::protocol::abtp::framing;
+use crate::mail::protocol::abtp::handshake;
+use crate::mail::protocol::abtp::handshake::Caller;
+use crate::mail::session::TxEntry;
+use crate::transport::Endpoint;
+use crate::types::abtp::Key;
+use crate::types::station;
 
-pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(300);
+pub const ANSWER_WAIT: Duration = Duration::from_secs(300);
 
-pub(crate) const RETRANSMIT_WAIT: Duration = Duration::from_secs(60);
+pub const RETRANSMIT_WAIT: Duration = Duration::from_secs(60);
 
-pub(crate) struct Call {
+pub struct Call {
     pub remote: station::Id,
     pub endpoint: Endpoint,
     pub caller: Caller,
     pub tx_queue: Vec<TxEntry>,
 }
 
-pub(crate) async fn run_abtp_session(
-    packet: Arc<urf::packet::Protocol>,
-    fwd: urf::mail::forward::Handle,
+pub async fn run_abtp_session(
+    packet: Arc<crate::packet::Protocol>,
+    fwd: crate::mail::forward::Handle,
     call: Call,
 ) {
     let Call { remote, endpoint, caller, tx_queue } = call;
@@ -63,7 +66,7 @@ pub(crate) async fn run_abtp_session(
 }
 
 async fn session(
-    fwd: &urf::mail::forward::Handle,
+    fwd: &crate::mail::forward::Handle,
     remote: &station::Id,
     caller: Caller,
     tx_queue: Vec<TxEntry>,
@@ -85,7 +88,7 @@ async fn identify(caller: Caller, frames: &mut Frames, l4: &mut Circuit) -> Resu
 }
 
 async fn exchange(
-    fwd: &urf::mail::forward::Handle,
+    fwd: &crate::mail::forward::Handle,
     remote: &station::Id,
     mut outbound: Outbound,
     frames: &mut Frames,
@@ -127,7 +130,7 @@ async fn send(l4: &Circuit, frame: Vec<u8>) -> Result<(), Error> {
 }
 
 async fn perform(
-    fwd: &urf::mail::forward::Handle,
+    fwd: &crate::mail::forward::Handle,
     remote: &station::Id,
     l4: &Circuit,
     steps: Vec<Step>,
@@ -151,6 +154,142 @@ async fn perform(
 }
 
 #[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("the caller's {0} did not come: {1}")]
+    Missing(&'static str, Gone),
+    #[error(transparent)]
+    Handshake(#[from] handshake::Error),
+    #[error("the hello names {named}, the caller is {caller}")]
+    WrongCaller { named: station::Id, caller: station::Id },
+    #[error(transparent)]
+    Identity(#[from] crate::identity::Error),
+    #[error("{0} has no password here")]
+    NoPassword(station::Id),
+    #[error(transparent)]
+    Link(#[from] crate::circuit::Error),
+}
+
+pub struct Answering<'a> {
+    pub forward: &'a crate::mail::forward::Handle,
+    pub identity: &'a crate::identity::Local,
+    pub remote: station::Id,
+    pub idle: Duration,
+}
+
+pub async fn answer(answering: &Answering<'_>, link: &mut impl Link) {
+    let remote = answering.remote;
+    let mut frames = Frames::default();
+    let key = match identify_caller(answering, link, &mut frames).await {
+        Ok(key) => key,
+        Err(reason) => {
+            log::warn!("ABTP {remote}: {reason}");
+            let _ = link.send(framed(&handshake::refusal(&reason.to_string()))).await;
+            return;
+        }
+    };
+    log::info!("ABTP {remote}: authenticated");
+    let mut inbound = Inbound::new(&key);
+    loop {
+        let frame = match frames.next(link, answering.idle).await {
+            Ok(frame) => frame,
+            Err(Gone::HungUp) => return,
+            Err(gone) => {
+                log::warn!("ABTP {remote}: {gone}");
+                return;
+            }
+        };
+        let steps = match inbound.on_frame(&frame) {
+            Ok(steps) => steps,
+            Err(e) => {
+                log::warn!("ABTP {remote}: {e}");
+                return;
+            }
+        };
+        for step in steps {
+            let out = match step {
+                inbound::Step::Send(frame) => vec![frame],
+                inbound::Step::Store { envelope, body } => {
+                    let outcome = store(answering, &envelope, body).await;
+                    match inbound.stored(outcome) {
+                        Ok(frames) => frames,
+                        Err(e) => {
+                            log::warn!("ABTP {remote}: {e}");
+                            return;
+                        }
+                    }
+                }
+            };
+            for frame in out {
+                if link.send(framed(&frame)).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+async fn identify_caller(
+    answering: &Answering<'_>,
+    link: &mut impl Link,
+    frames: &mut Frames,
+) -> Result<Key, Refusal> {
+    let remote = &answering.remote;
+    let frame =
+        frames.next(link, answering.idle).await.map_err(|gone| Refusal::Missing("hello", gone))?;
+    let hello = handshake::hello(&frame)?;
+    if hello.id() != remote {
+        return Err(Refusal::WrongCaller { named: *hello.id(), caller: *remote });
+    }
+    let challenge = answering
+        .identity
+        .srp_challenge(remote.operator())?
+        .ok_or_else(|| Refusal::NoPassword(*remote))?;
+    let frame = hello.challenge(&challenge.salt, &challenge.b_pub);
+    link.send(framed(&frame)).await?;
+    let frame =
+        frames.next(link, answering.idle).await.map_err(|gone| Refusal::Missing("proof", gone))?;
+    let (a_pub, m1) = handshake::proof(&frame)?;
+    let proven = answering
+        .identity
+        .srp_prove(challenge.token, &a_pub, &m1)
+        .ok_or(handshake::Error::BadProof)?;
+    let confirmation = handshake::confirmation(&proven.server_proof);
+    link.send(framed(&confirmation)).await?;
+    Ok(handshake::key(&proven.session_key)?)
+}
+
+async fn store(
+    answering: &Answering<'_>,
+    envelope: &crate::mail::abtp::Envelope,
+    body: Vec<u8>,
+) -> Result<(), crate::mail::forward::Error> {
+    let remote = answering.remote;
+    let bid = envelope.bid.as_ref().map_or_else(String::new, ToString::to_string);
+    match answering.forward.receive_message(envelope.delivery(body.into())).await {
+        Ok(msg_id) => {
+            log::info!(
+                "ABTP {remote}: stored message #{msg_id} from {} to {} (bid={bid})",
+                envelope.from,
+                envelope.to
+            );
+            Ok(())
+        }
+        Err(crate::mail::forward::Error::Rejected(Rejection::DuplicateBid(_))) => {
+            log::info!("ABTP {remote}: already have bid={bid}");
+            Ok(())
+        }
+        Err(e) => {
+            log::warn!("ABTP {remote}: store rejected bid={bid}: {e}");
+            Err(e)
+        }
+    }
+}
+
+fn framed(frame: &[u8]) -> Bytes {
+    Bytes::from(framing::encode(frame))
+}
+
+#[derive(Debug, thiserror::Error)]
 enum Error {
     #[error("the handshake failed: {0}")]
     Handshake(handshake::Error),
@@ -161,15 +300,15 @@ enum Error {
     #[error(transparent)]
     Gone(Gone),
     #[error(transparent)]
-    Outbound(#[from] urf::mail::abtp::Error),
+    Outbound(#[from] crate::mail::abtp::Error),
     #[error(transparent)]
-    Transport(#[from] urf::circuit::Error),
+    Transport(#[from] crate::circuit::Error),
     #[error(transparent)]
-    Forward(#[from] urf::mail::forward::Error),
+    Forward(#[from] crate::mail::forward::Error),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum Gone {
+pub enum Gone {
     #[error("no answer in {}s", .0.as_secs())]
     Silent(Duration),
     #[error("link reset {0}")]
@@ -182,7 +321,7 @@ pub(crate) enum Gone {
     Malformed(String),
 }
 
-pub(crate) struct Frames {
+pub struct Frames {
     decoder: Delimited<framing::DecodeError>,
     buf: BytesMut,
 }
@@ -194,11 +333,7 @@ impl Default for Frames {
 }
 
 impl Frames {
-    pub(crate) async fn next(
-        &mut self,
-        link: &mut impl Link,
-        wait: Duration,
-    ) -> Result<Vec<u8>, Gone> {
+    pub async fn next(&mut self, link: &mut impl Link, wait: Duration) -> Result<Vec<u8>, Gone> {
         loop {
             if let Some(frame) =
                 self.decoder.decode(&mut self.buf).map_err(|e| Gone::Malformed(e.to_string()))?
@@ -211,7 +346,7 @@ impl Frames {
         }
     }
 
-    fn take(&mut self, received: Result<Received, urf::circuit::Error>) -> Result<(), Gone> {
+    fn take(&mut self, received: Result<Received, crate::circuit::Error>) -> Result<(), Gone> {
         match received {
             Ok(Received::Data(data)) => self.buf.extend_from_slice(&data),
             Ok(Received::Reset(reset)) => return Err(Gone::Reset(reset.to_string())),
@@ -228,14 +363,14 @@ mod tests {
     use super::*;
     use tokio::sync::mpsc;
 
-    use urf::circuit::pair;
-    use urf::mail::abtp::Inbound;
-    use urf::mail::abtp::inbound;
-    use urf::mail::fbb::proposal;
-    use urf::mail::fbb::proposal::Kind;
-    use urf::mail::protocol::abtp::handshake;
-    use urf::types::crypto::srp;
-    use urf::types::message;
+    use crate::circuit::pair;
+    use crate::mail::abtp::Inbound;
+    use crate::mail::abtp::inbound;
+    use crate::mail::fbb::proposal;
+    use crate::mail::fbb::proposal::Kind;
+    use crate::mail::protocol::abtp::handshake;
+    use crate::types::crypto::srp;
+    use crate::types::message;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()
@@ -252,8 +387,8 @@ mod tests {
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: "VK2DOT".into(),
-                at_bbs: urf::types::message::At::new("VK2DOT"),
-                bid: urf::types::message::Bid::new(&format!("{n}_N7LEM")).unwrap(),
+                at_bbs: crate::types::message::At::new("VK2DOT"),
+                bid: crate::types::message::Bid::new(&format!("{n}_N7LEM")).unwrap(),
                 size: body.len(),
             },
             msg_id: message::Id(n),
@@ -264,13 +399,13 @@ mod tests {
     }
 
     fn recording_forward()
-    -> (urf::mail::forward::Handle, tokio::task::JoinHandle<Vec<(message::Id, String)>>) {
+    -> (crate::mail::forward::Handle, tokio::task::JoinHandle<Vec<(message::Id, String)>>) {
         let (tx, mut rx) = mpsc::channel(4);
         let confirmed = tokio::spawn(async move {
             let mut got = Vec::new();
             while let Some(cmd) = rx.recv().await {
                 match cmd {
-                    urf::mail::forward::Command::ConfirmSent { msg_id, remote } => {
+                    crate::mail::forward::Command::ConfirmSent { msg_id, remote } => {
                         got.push((msg_id, remote.to_string()));
                     }
                     other => panic!("unexpected {other:?}"),
@@ -278,7 +413,7 @@ mod tests {
             }
             got
         });
-        (urf::mail::forward::Handle::new(tx), confirmed)
+        (crate::mail::forward::Handle::new(tx), confirmed)
     }
 
     async fn answer(far: &Circuit, frame: Vec<u8>) {

@@ -381,8 +381,6 @@ async fn station(
     let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
         urf::store::open_stores(&config).unwrap_or_else(|e| panic!("stores: {e}"));
     let identity = identity(air, peer, forwarding, n).await;
-    let auth =
-        urf::auth::AuthService::new(urf::auth::Config::from(config.as_ref()), identity.clone());
     let clock = Clock::fixed(Timestamp::constant(1_700_000_000, 0));
     let line = Arc::new(Line {
         air: air.clone(),
@@ -410,16 +408,8 @@ async fn station(
         },
         cancel.child_token(),
     );
-    let machinery = machinery(&config, clock, packet, &stores, &forward, identity, &auth);
-    let router: Arc<dyn Router> = Arc::new(crate::router::ServiceRouter::new(
-        urf::session::Destinations::from_config(&config)
-            .unwrap_or_else(|e| panic!("destinations: {e}")),
-        machinery,
-        auth,
-        stores.messages.clone(),
-        stores.mheard,
-        None,
-    ));
+    let router: Arc<dyn Router> =
+        Arc::new(Answerer { me, abtp: abtp_id(&me), forward: forward.clone(), identity });
     (Station { id: me, messages: stores.messages, forward, line, router }, cancel)
 }
 
@@ -460,55 +450,82 @@ async fn identity(
     identity
 }
 
-fn machinery(
-    config: &Arc<urf::config::Config>,
-    clock: Clock,
-    packet: Arc<urf::packet::Protocol>,
-    stores: &urf::store::Stores,
-    forward: &urf::mail::forward::Handle,
+const IDLE: Duration = Duration::from_secs(900);
+const SID_WAIT: Duration = Duration::from_secs(120);
+
+struct Answerer {
+    me: station::Id,
+    abtp: station::Id,
+    forward: urf::mail::forward::Handle,
     identity: urf::identity::Local,
-    auth: &urf::auth::AuthService,
-) -> crate::session::mode::Machinery {
-    let me = config.station.id;
-    let sessions = urf::sessions::Sessions::new();
-    let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
-    let view = crate::session::mode::StationView {
-        my_id: me,
-        my_alias: None,
-        config: config.clone(),
-        monitor_log: urf::monitor::MonitorLog::new(16),
-        started_at: Timestamp::constant(1_700_000_000, 0),
-    };
-    let engine = crate::session::mode::EngineHandles {
-        packet,
-        sessions: sessions.clone(),
-        monitor_tx,
-        capture: urf::monitor::Capture::default(),
-    };
-    let services = crate::services::ServiceHandles {
-        forward: Some(forward.clone()),
-        bbs_config: urf::mail::BbsConfig::from_station_config(config),
-        ..crate::services::ServiceHandles::default()
-    };
-    let maker = crate::session::mode::Maker::with_mail(
-        view.clone(),
-        engine.clone(),
-        crate::session::mode::MailHandles {
-            clock: clock.clone(),
-            messages: stores.messages.clone(),
-            profiles: stores.profiles.clone(),
-            forward: forward.clone(),
-            identity,
-        },
-    );
-    let app_modes = Arc::new(crate::wiring::app_modes(&view, &engine, stores, &services, auth));
-    crate::session::mode::Machinery {
-        clock,
-        maker,
-        app_modes,
-        sessions,
-        node_id: me,
-        max_data_wait: config.station.max_data_wait,
+}
+
+impl Answerer {
+    async fn bbs(&self, caller: station::Id, mut circuit: Circuit) {
+        let Ok(Some(offer)) = self.forward.offer(&caller).await else {
+            circuit.disconnect();
+            return;
+        };
+        let greeting =
+            format!("{}\rWelcome to the BBS, {caller}.\r{} BBS>\r", offer.sid.line(), self.me);
+        if circuit.send(Bytes::from(greeting)).await.is_err() {
+            return;
+        }
+        let Some(theirs) = their_sid(&mut circuit).await else {
+            circuit.disconnect();
+            return;
+        };
+        let answered = urf::mail::forward::session::answer(
+            &self.forward,
+            &caller,
+            &mut circuit,
+            &offer.sid,
+            &theirs,
+            Some(IDLE),
+        )
+        .await;
+        if let Err(e) = answered {
+            log::info!("BBS {caller}: forwarding session failed: {e}");
+        }
+    }
+}
+
+async fn their_sid(circuit: &mut Circuit) -> Option<urf::mail::fbb::sid::SidFlags> {
+    let mut heard = Vec::new();
+    loop {
+        while let Some(line) = urf::mail::fbb::take_line(&mut heard) {
+            if let Some(sid) = urf::mail::fbb::sid::parse_sid(line.trim()) {
+                return Some(sid);
+            }
+        }
+        match tokio::time::timeout(SID_WAIT, circuit.recv()).await {
+            Ok(Ok(Received::Data(data))) => heard.extend_from_slice(&data),
+            Ok(Ok(Received::Terminal(_))) => {}
+            _ => return None,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Router for Answerer {
+    async fn route(&self, info: Info, mut circuit: Circuit) -> Answered {
+        let Some(caller) = info.user else {
+            circuit.disconnect();
+            return Answered::Refused;
+        };
+        if info.local == Address::Station(self.abtp) {
+            let answering = urf::mail::forward::abtp::Answering {
+                forward: &self.forward,
+                identity: &self.identity,
+                remote: caller,
+                idle: IDLE,
+            };
+            urf::mail::forward::abtp::answer(&answering, &mut circuit).await;
+            circuit.disconnect();
+        } else {
+            self.bbs(caller, circuit).await;
+        }
+        Answered::Transfer
     }
 }
 

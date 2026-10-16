@@ -13,8 +13,7 @@
 //!   own types, its SQLite stores, the ABTP and DIDADIT protocols, and
 //!   the command definitions and reader the command language and the
 //!   chat engine share.
-//! - [`mail`], [`forward`], [`chat`], [`convers`] — the mail engine and
-//!   FBB/ABTP forwarding, and the chat and CONVERS engines.
+//! - [`chat`], [`convers`] — the chat and CONVERS engines.
 //! - [`session`], [`command`], [`radio`], [`router`] — the session
 //!   modes, the command language they read, the bridge from a circuit
 //!   to a TTY, and routing an arriving circuit to its service.
@@ -34,8 +33,6 @@ pub(crate) mod definitions;
 // The engines: mail and its forwarding, chat and CONVERS.
 pub mod chat;
 pub mod convers;
-pub mod forward;
-pub mod mail;
 
 // Sessions: the modes, the command language they read, the bridge from a circuit to a TTY, and routing arrivals to a service.
 pub mod command;
@@ -54,14 +51,12 @@ pub mod finger;
 pub mod ftp;
 pub mod http;
 pub mod imap;
-pub mod isp;
 pub mod nntp;
 pub mod pop3;
 pub mod relay;
 pub(crate) mod rhp;
 pub mod smtp;
 pub(crate) mod ssh;
-pub mod upnp;
 
 // The registry of application modes the servers share.
 pub mod wiring;
@@ -71,7 +66,5 @@ mod sync;
 #[cfg(feature = "fuzz")]
 pub mod fuzz;
 
-#[cfg(test)]
-mod sim_tests;
 #[cfg(test)]
 pub(crate) mod test_helpers;

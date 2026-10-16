@@ -445,10 +445,15 @@ impl ForwardTask {
                 &self.my_id,
                 abtp.password.as_str(),
             );
-            let session = tokio::spawn(super::run_abtp_session(
+            let session = tokio::spawn(urf::mail::forward::abtp::run_abtp_session(
                 self.packet.clone(),
                 self.handle.clone(),
-                super::abtp::Call { remote: *remote, endpoint: called, caller, tx_queue },
+                urf::mail::forward::abtp::Call {
+                    remote: *remote,
+                    endpoint: called,
+                    caller,
+                    tx_queue,
+                },
             ));
             self.sessions.insert(*remote, session);
             return true;
@@ -705,9 +710,8 @@ mod tests {
         hadr: urf::store::hadr::Handle,
         cancel: CancellationToken,
     ) -> urf::mail::forward::Handle {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
-        let packet = ts.packet.clone();
-        let my_id = ts.my_id;
+        let packet = std::sync::Arc::new(urf::test_util::Double::offering().protocol());
+        let my_id = urf::test_util::test_call();
         spawn_forward_task(
             Setup {
                 clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
@@ -718,7 +722,11 @@ mod tests {
                     profiles,
                     wp,
                     hadr,
-                    mheard: crate::test_helpers::make_mheard(),
+                    mheard: urf::store::mheard::Handle::open(
+                        std::path::Path::new(":memory:"),
+                        urf::store::mheard::KEEP,
+                    )
+                    .expect("open test mheard"),
                 },
                 autofwd: AutofwdConfig::default(),
                 maint_interval: None,

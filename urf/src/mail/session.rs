@@ -88,7 +88,7 @@ pub enum Error {
 }
 
 /// An outgoing message queued for forwarding.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TxEntry {
     pub proposal: proposal::Message,
     pub msg_id: message::Id,

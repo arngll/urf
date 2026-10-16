@@ -135,15 +135,17 @@ pub(super) struct Services {
     pub(super) table: Table,
     pub(super) call: super::call::Call,
     pub(super) bus: Bus,
+    pub(super) forward: Option<super::forward::Forward>,
 }
 
 pub(super) fn serve(socket: UnixStream, services: Services, ended: CancellationToken) {
-    let Services { discipline, table, call, bus } = services;
+    let Services { discipline, table, call, bus, forward } = services;
     let server = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Tty { discipline }))
         .add_service(v1::sessions_server::SessionsServer::new(Sessions { table }))
         .add_service(v1::call_server::CallServer::new(call))
-        .add_service(v1::bus_server::BusServer::new(bus));
+        .add_service(v1::bus_server::BusServer::new(bus))
+        .add_optional_service(forward.map(v1::forward_server::ForwardServer::new));
     tokio::spawn(async move {
         let incoming = tokio_stream::StreamExt::chain(
             tokio_stream::once(Ok::<_, std::io::Error>(socket)),

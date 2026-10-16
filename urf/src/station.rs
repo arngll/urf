@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 pub mod bus;
+pub mod forward;
 pub mod sessions;
 pub mod tty;
 

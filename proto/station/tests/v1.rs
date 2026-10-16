@@ -233,7 +233,40 @@ fn every_forward_request_and_reply_round_trips() {
     round_trip(&v1::PartnersRequest {});
     round_trip(&v1::PartnersReply { partners: vec![v1::Partner { remote: remote(), queued: 3 }] });
     round_trip(&v1::PartnerReply { partner: Some(v1::Partner { remote: remote(), queued: 0 }) });
-    round_trip(&v1::TxQueueReply { messages: vec![1, 2, 3] });
+    round_trip(&v1::TxQueueReply {
+        entries: vec![v1::TxEntry {
+            proposal: Some(v1::ProposedMessage {
+                format: v1::Format::Ascii.into(),
+                r#type: v1::MessageType::Traffic.into(),
+                from: "KZ2X".into(),
+                to: "NTSNY".into(),
+                at: "NTSNY".into(),
+                bid: "4_KZ2X".into(),
+                size: 10,
+            }),
+            message: 4,
+            body: b"0123456789".to_vec(),
+            created: Some(prost_types::Timestamp { seconds: 1_760_000_000, nanos: 0 }),
+            subject: "QTC".into(),
+        }],
+    });
+    round_trip(&v1::ConfirmSentRequest { message: 4, remote: remote() });
+    round_trip(&v1::ConfirmSentReply {});
+    round_trip(&v1::QueueForRequest { remote: remote(), messages: vec![4, 5] });
+    round_trip(&v1::QueueForReply {
+        outcome: Some(v1::queue_for_reply::Outcome::Queued(v1::QueuedList {
+            messages: vec![
+                v1::Queued { message: 4, found: true },
+                v1::Queued { message: 5, found: false },
+            ],
+        })),
+    });
+    round_trip(&v1::QueueForReply {
+        outcome: Some(v1::queue_for_reply::Outcome::NotAPartner(v1::NotAPartner {})),
+    });
+    round_trip(&v1::RerouteRequest {});
+    round_trip(&v1::RerouteReply { routed: 3 });
+    round_trip(&v1::IsPartnerReply { partner: true });
     round_trip(&v1::OfferReply {
         offer: Some(v1::Offer {
             sid: Some(v1::SidFlags {

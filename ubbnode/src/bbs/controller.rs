@@ -807,41 +807,155 @@ pub(crate) mod tests_support {
 
     pub(crate) fn forward_for(
         messages: &message_store::Handle,
-        profiles: &profile::Handle,
-        wp: &urf::store::wp::Handle,
-        hadr: &urf::store::hadr::Handle,
+        _profiles: &profile::Handle,
+        _wp: &urf::store::wp::Handle,
+        _hadr: &urf::store::hadr::Handle,
     ) -> urf::mail::forward::Handle {
-        let remote = urf::config::ForwardRemoteConfig {
+        let (commands, received) = tokio::sync::mpsc::channel(16);
+        tokio::spawn(scheduling(messages.clone(), received));
+        urf::mail::forward::Handle::new(commands)
+    }
+
+    fn w1aw() -> urf::types::station::Id {
+        urf::types::station::Id::try_from("W1AW").unwrap()
+    }
+
+    fn partner() -> urf::config::ForwardRemoteConfig {
+        urf::config::ForwardRemoteConfig {
             to_calls: vec!["W1AW".into()],
-            ..urf::config::ForwardRemoteConfig::new(
-                urf::types::station::Id::try_from("W1AW").unwrap(),
-            )
+            ..urf::config::ForwardRemoteConfig::new(w1aw())
+        }
+    }
+
+    fn queued_for(
+        messages: &message_store::Handle,
+        ids: &[urf::types::message::Id],
+    ) -> urf::mail::forward::Queuing {
+        use urf::mail::forward::Queued;
+        let now = jiff::Timestamp::constant(1_700_000_000, 0);
+        let queued = ids
+            .iter()
+            .map(|&id| match messages.get_header(id) {
+                Ok(Some(header)) if !header.killed => {
+                    let _ = messages.enqueue_for_remotes(id, vec![w1aw()], now);
+                    Queued::Queued(id)
+                }
+                _ => Queued::NotFound(id),
+            })
+            .collect();
+        urf::mail::forward::Queuing::Queued(queued)
+    }
+
+    fn received(
+        messages: &message_store::Handle,
+        delivery: urf::mail::Delivery,
+    ) -> Result<urf::types::message::Id, urf::mail::forward::Rejection> {
+        let urf::mail::Delivery { msg_type, from, dst, bid, subject, body, attachments } = delivery;
+        let new = urf::types::message::New {
+            msg_type,
+            from,
+            dst,
+            bid,
+            subject,
+            created: jiff::Timestamp::constant(1_700_000_000, 0),
+            attachments: attachments.iter().map(urf::mail::Attachment::descriptor).collect(),
+            held: false,
         };
-        crate::forward::task::spawn_forward_task(
-            crate::forward::task::Setup {
-                clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-                engine: crate::mail::ForwardEngine::new(
-                    vec![remote],
-                    urf::types::station::Id::try_from("N7LEM").unwrap(),
-                ),
-                housekeeping: crate::mail::HousekeepingConfig::default(),
-                stores: urf::store::Stores {
-                    messages: messages.clone(),
-                    profiles: profiles.clone(),
-                    wp: wp.clone(),
-                    hadr: hadr.clone(),
-                    mheard: crate::test_helpers::make_mheard(),
-                },
-                autofwd: urf::config::AutofwdConfig::default(),
-                maint_interval: None,
-                packet: std::sync::Arc::new(urf::packet::Protocol::none()),
-                my_id: urf::types::station::Id::try_from("N7LEM").unwrap(),
-                wp_enabled: false,
-                wp_broadcast_to: Vec::new(),
-                rng: rand::SeedableRng::seed_from_u64(0),
-            },
-            tokio_util::sync::CancellationToken::new(),
-        )
+        let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
+        Ok(messages.create_message_with_attachments(new, &String::from_utf8_lossy(&body), &data)?)
+    }
+
+    fn routed(messages: &message_store::Handle) -> usize {
+        let unrouted = messages.unrouted().unwrap_or_default();
+        for id in &unrouted {
+            let to_w1aw = messages
+                .get_header(*id)
+                .ok()
+                .flatten()
+                .is_some_and(|header| header.dst.columns().to.eq_ignore_ascii_case("W1AW"));
+            let remotes = if to_w1aw { vec![w1aw()] } else { Vec::new() };
+            let _ = messages.enqueue_and_mark_routed(
+                *id,
+                remotes,
+                jiff::Timestamp::constant(1_700_000_000, 0),
+            );
+        }
+        unrouted.len()
+    }
+
+    async fn scheduling(
+        messages: message_store::Handle,
+        mut received_commands: tokio::sync::mpsc::Receiver<urf::mail::forward::Command>,
+    ) {
+        use urf::mail::fbb::proposal::Disposition;
+        use urf::mail::forward::Command;
+        while let Some(command) = received_commands.recv().await {
+            match command {
+                Command::ReceiveMessage { delivery, reply } => {
+                    let _ = reply.send(received(&messages, delivery));
+                }
+                Command::Dispositions { proposals, reply } => {
+                    let decided = proposals
+                        .iter()
+                        .map(|proposal| match messages.has_bid(proposal.bid()) {
+                            Ok(true) => Disposition::Reject,
+                            _ => Disposition::Accept,
+                        })
+                        .collect();
+                    let _ = reply.send(decided);
+                }
+                Command::RoutePending { reply } => {
+                    let _ = reply.send(routed(&messages));
+                }
+                Command::Reroute { reply } => {
+                    let _ = reply.send(Ok(routed(&messages)));
+                }
+                Command::IsPartner { remote, reply } => {
+                    let _ = reply.send(remote == w1aw());
+                }
+                Command::TxQueue { reply, .. } => {
+                    let _ = reply.send(Ok(Vec::new()));
+                }
+                Command::Partner { remote, reply } => {
+                    let partner = (remote == w1aw()).then(|| urf::mail::forward::Partner {
+                        config: std::sync::Arc::new(partner()),
+                        queued: messages.pending_for_remote(&remote).map_or(0, |p| p.len()),
+                    });
+                    let _ = reply.send(Ok(partner));
+                }
+                Command::Partners { reply } => {
+                    let _ = reply.send(Ok(Vec::new()));
+                }
+                Command::Offer { remote, reply } => {
+                    let offer = (remote == w1aw())
+                        .then(|| urf::mail::fbb::sid::Offer::to(Some(&partner())));
+                    let _ = reply.send(offer);
+                }
+                Command::ForwardNow { remote, reply } => {
+                    let called = if remote == w1aw() {
+                        urf::mail::forward::Called::Started
+                    } else {
+                        urf::mail::forward::Called::NotAPartner
+                    };
+                    let _ = reply.send(called);
+                }
+                Command::QueueFor { remote, msg_ids, reply } => {
+                    let queuing = if remote == w1aw() {
+                        queued_for(&messages, &msg_ids)
+                    } else {
+                        urf::mail::forward::Queuing::NotAPartner
+                    };
+                    let _ = reply.send(Ok(queuing));
+                }
+                Command::RunHousekeeping { reply } => {
+                    let _ = reply.send(urf::mail::forward::HousekeepingResult::default());
+                }
+                Command::SessionEnded { reply, .. } => {
+                    let _ = reply.send(());
+                }
+                Command::ConfirmSent { .. } | Command::Reached { .. } => {}
+            }
+        }
     }
 }
 

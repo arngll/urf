@@ -306,6 +306,10 @@ service Forward {
   rpc Partner(PartnerRequest) returns (PartnerReply);
   rpc TxQueue(PartnerRequest) returns (TxQueueReply);
   rpc Offer(PartnerRequest) returns (OfferReply);
+  rpc ConfirmSent(ConfirmSentRequest) returns (ConfirmSentReply);
+  rpc QueueFor(QueueForRequest) returns (QueueForReply);
+  rpc Reroute(RerouteRequest) returns (RerouteReply);
+  rpc IsPartner(PartnerRequest) returns (IsPartnerReply);
 }
 
 enum MessageType {
@@ -460,8 +464,56 @@ message PartnerReply {
   optional Partner partner = 1;
 }
 
+message TxEntry {
+  ProposedMessage proposal = 1;
+  uint32 message = 2;
+  bytes body = 3;
+  google.protobuf.Timestamp created = 4;
+  string subject = 5;
+}
+
 message TxQueueReply {
-  repeated uint32 messages = 1;
+  repeated TxEntry entries = 1;
+}
+
+message ConfirmSentRequest {
+  uint32 message = 1;
+  Address remote = 2;
+}
+
+message ConfirmSentReply {}
+
+message QueueForRequest {
+  Address remote = 1;
+  repeated uint32 messages = 2;
+}
+
+message Queued {
+  uint32 message = 1;
+  bool found = 2;
+}
+
+message QueuedList {
+  repeated Queued messages = 1;
+}
+
+message NotAPartner {}
+
+message QueueForReply {
+  oneof outcome {
+    NotAPartner not_a_partner = 1;
+    QueuedList queued = 2;
+  }
+}
+
+message RerouteRequest {}
+
+message RerouteReply {
+  uint64 routed = 1;
+}
+
+message IsPartnerReply {
+  bool partner = 1;
 }
 
 message SidFlags {

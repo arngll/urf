@@ -6,11 +6,18 @@ mod backlog;
 mod bus;
 mod chat;
 mod convers;
+mod forward;
 mod internet;
+mod isp;
+mod mail;
 mod router;
+mod services;
 mod session;
+#[cfg(test)]
+mod sim_tests;
 mod table;
 mod telnet;
+mod upnp;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -50,6 +57,7 @@ fn ubbnode() -> anyhow::Result<PathBuf> {
 fn packetd(
     sc: &urf::config::Config,
     destinations: &urf::session::Destinations,
+    monitor: &tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
 ) -> Option<Arc<urf::packet::Protocol>> {
     let tnc = sc.tnc.as_ref()?;
     let listeners = urf::packet::Listeners::new(
@@ -57,9 +65,13 @@ fn packetd(
         sc.netrom.as_ref().map(|netrom| &netrom.id),
         destinations,
     );
-    let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
     let identity = urf::packet::Identity::of(sc);
-    Some(Arc::new(urf::packet::Protocol::attach(&tnc.address, listeners, identity, monitor)))
+    Some(Arc::new(urf::packet::Protocol::attach(
+        &tnc.address,
+        listeners,
+        identity,
+        monitor.clone(),
+    )))
 }
 
 fn own_callsigns(
@@ -115,23 +127,32 @@ async fn main() -> anyhow::Result<()> {
         urf::auth::Config::from(sc),
         urf::identity::Local::new(identities),
     );
-    let keep = sc
-        .services
-        .as_ref()
-        .and_then(|services| services.heard.as_ref())
-        .map_or(urf::store::mheard::KEEP, |heard| heard.keep);
-    let mheard = urf::store::mheard::Handle::open(&urf::store::db_path(sc, "mheard.db")?, keep)?;
+    let stores = urf::store::open_stores(sc)?;
     let destinations = urf::session::Destinations::from_config(sc)?;
-    let packetd = packetd(sc, &destinations);
-    let calls = session::call::Calls::new(packetd.clone(), own_callsigns(sc, &destinations));
+    let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
+    let packetd = packetd(sc, &destinations, &monitor);
     let cancel = tokio_util::sync::CancellationToken::new();
+    let station = services::Station {
+        config: sc,
+        packet: packetd.clone().unwrap_or_else(|| Arc::new(urf::packet::Protocol::none())),
+        stores: &stores,
+        monitor: &monitor,
+    };
+    let (forward, running) = services::start(&station, &cancel);
+    let calls = session::call::Calls::new(packetd.clone(), own_callsigns(sc, &destinations));
     let bus = bus::Bus::spawn(urf::types::time::Clock::system(), BUS);
-    let manager =
-        session::Manager::new(config_path, table::Table::spawn(), calls, bus.clone(), GRACE);
+    let manager = session::Manager::new(
+        config_path,
+        table::Table::spawn(),
+        calls,
+        bus.clone(),
+        Some(forward),
+        GRACE,
+    );
     let router = Arc::new(router::Router::new(
         destinations.clone(),
         auth.clone(),
-        mheard,
+        stores.mheard.clone(),
         manager,
         ubbnode()?,
         sc.services.clone().unwrap_or_default(),
@@ -148,6 +169,9 @@ async fn main() -> anyhow::Result<()> {
     signals.received().await;
     log::info!("Shutdown signal received");
     cancel.cancel();
+    for task in running {
+        let _ = task.await;
+    }
 
     log::info!("Shutdown complete.");
     Ok(())

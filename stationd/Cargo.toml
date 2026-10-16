@@ -24,18 +24,33 @@ jiff = { workspace = true }
 async-trait = { workspace = true }
 rustix = { workspace = true }
 urf.workspace = true
+winnow = "1"
+smtp-proto = "0.2"
+igd-next = { version = "0.18", features = ["aio_tokio"] }
+rustls = "0.23"
+webpki-roots = "1"
+rustls-pki-types = { version = "1", features = ["std"] }
+crc32fast = "1"
+base64 = "0.23"
+tokio-rustls = "0.26"
+mail-parser = "0.11.9"
+mail-builder = "1.0.0"
 
 anyhow = { workspace = true }
 async-channel = "2"
 
 
 [dev-dependencies]
+proptest = { workspace = true }
+rusqlite = { workspace = true }
 urf = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 testkit = { workspace = true }
 escargot = "0.5.15"
 packet-api = { workspace = true }
-proptest = "1"
 
 
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tokio_unstable)"] }
