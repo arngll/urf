@@ -39,8 +39,14 @@ async fn attached(double: Double) -> Protocol {
     }]);
     let (ports, handle) = (Arc::new(Ports::default()), watch::channel(None));
     let (router, waiting) = watch::channel(None);
-    let attaching =
-        Attaching { channel, listeners, monitor, ports: ports.clone(), registered: handle.0 };
+    let attaching = Attaching {
+        channel,
+        listeners,
+        identity: None,
+        monitor,
+        ports: ports.clone(),
+        registered: handle.0,
+    };
     tokio::spawn(attaching.run(waiting));
     let detached = CancellationToken::new();
     Protocol(Inner::Attached(Attached {

@@ -324,7 +324,7 @@ fn attach_packetd(
                 destinations,
             );
             let attached =
-                urf::packet::Protocol::attach(&tnc.address, listeners, monitor_tx.clone());
+                urf::packet::Protocol::attach(&tnc.address, listeners, None, monitor_tx.clone());
             log::info!("packetd: {}", tnc.address);
             Arc::new(attached)
         }

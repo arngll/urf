@@ -1203,6 +1203,117 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
 }
 
 // ---------------------------------------------------------------------------
+// The station's identity and routes, for packetd
+// ---------------------------------------------------------------------------
+
+fn positional<'a>(node: &'a KdlNode, key: &str) -> Result<&'a str, ConfigError> {
+    node.entries()
+        .iter()
+        .find(|e| e.name().is_none())
+        .and_then(|e| e.value().as_string())
+        .ok_or_else(|| ConfigError::Missing(key.to_owned()))
+}
+
+fn named_string<'a>(node: &'a KdlNode, key: &str, name: &str) -> Result<&'a str, ConfigError> {
+    node.get(name)
+        .and_then(KdlValue::as_string)
+        .ok_or_else(|| ConfigError::Missing(format!("{key} {name}")))
+}
+
+fn port_named(key: &str, text: &str) -> Result<crate::types::port::Name, ConfigError> {
+    crate::types::port::Name::parse(text).map_err(|e| invalid(key, text, e.to_string()))
+}
+
+fn parse_netrom_station(doc: &KdlDocument) -> Result<config::NetromStation, ConfigError> {
+    let id = kdl_station_id(doc, "id")?.ok_or_else(|| ConfigError::Missing("netrom id".into()))?;
+    let routes =
+        nodes_named(doc, "route").map(parse_netrom_route).collect::<Result<Vec<_>, _>>()?;
+    Ok(config::NetromStation { id, routes })
+}
+
+fn parse_netrom_route(node: &KdlNode) -> Result<config::NetromRoute, ConfigError> {
+    const KEY: &str = "netrom route";
+    let neighbour = station_id_of(KEY, positional(node, KEY)?)?;
+    let port = port_named(KEY, named_string(node, KEY, "port")?)?;
+    let quality =
+        node.get("quality").ok_or_else(|| ConfigError::Missing(format!("{KEY} quality")))?;
+    let quality = quality
+        .as_integer()
+        .and_then(|q| u8::try_from(q).ok())
+        .ok_or_else(|| invalid(KEY, quality, "a quality is 0 to 255"))?;
+    let inp3 = match node.get("inp3") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| invalid(KEY, v, "inp3 is #true or #false"))?,
+    };
+    Ok(config::NetromRoute { neighbour, port, quality, inp3 })
+}
+
+fn x121(key: &str, text: &str) -> Result<crate::types::rose::Address, ConfigError> {
+    crate::types::rose::Address::parse(text).map_err(|e| invalid(key, text, e.to_string()))
+}
+
+fn parse_rose_station(doc: &KdlDocument) -> Result<config::RoseStation, ConfigError> {
+    let callsign = kdl_station_id(doc, "callsign")?
+        .ok_or_else(|| ConfigError::Missing("rose callsign".into()))?;
+    let addresses = nodes_named(doc, "address")
+        .map(|node| x121("rose address", positional(node, "rose address")?))
+        .collect::<Result<Vec<_>, _>>()?;
+    let routes = nodes_named(doc, "route").map(parse_rose_route).collect::<Result<Vec<_>, _>>()?;
+    Ok(config::RoseStation { callsign, addresses, routes })
+}
+
+fn parse_rose_route(node: &KdlNode) -> Result<config::RoseRoute, ConfigError> {
+    const KEY: &str = "rose route";
+    let digits = positional(node, KEY)?;
+    let length = u8::try_from(digits.len())
+        .ok()
+        .filter(|n| (1..=10).contains(n) && digits.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| invalid(KEY, digits, "a prefix is 1 to 10 digits"))?;
+    let prefix = x121(KEY, &format!("{digits:0<10}"))?;
+    let digits = match node.get("mask") {
+        None => config::RoseDigits::new(length),
+        Some(mask) => {
+            mask.as_integer().and_then(|m| u8::try_from(m).ok()).and_then(config::RoseDigits::new)
+        }
+    }
+    .ok_or_else(|| {
+        invalid(
+            KEY,
+            node.get("mask").map_or(String::new(), ToString::to_string),
+            "a mask is 0 to 10 digits",
+        )
+    })?;
+    let neighbour = station_id_of(KEY, named_string(node, KEY, "via")?)?;
+    let port = port_named(KEY, named_string(node, KEY, "port")?)?;
+    Ok(config::RoseRoute { prefix, digits, neighbour, port })
+}
+
+fn parse_arngll(doc: &KdlDocument) -> Result<crate::types::arngll::Address, ConfigError> {
+    let text =
+        kdl_str(doc, "address")?.ok_or_else(|| ConfigError::Missing("arngll address".into()))?;
+    crate::types::arngll::Address::parse(&text)
+        .map_err(|e| invalid("arngll address", &text, e.to_string()))
+}
+
+fn parse_port_identity(node: &KdlNode) -> Result<config::PortIdentity, ConfigError> {
+    let name = port_named("port", positional(node, "port")?)?;
+    let key = format!("port {name}");
+    let mut port = config::PortIdentity { name, callsign: None, digipeat: Vec::new() };
+    let Some(doc) = node.children() else { return Ok(port) };
+    port.callsign = kdl_station_id(doc, "callsign")?;
+    for digipeat in nodes_named(doc, "digipeat") {
+        for entry in digipeat.entries() {
+            let text = entry
+                .value()
+                .as_string()
+                .ok_or_else(|| invalid(&key, entry.value(), "a digipeat address is a callsign"))?;
+            port.digipeat.push(station_id_of(&format!("{key} digipeat"), text)?);
+        }
+    }
+    Ok(port)
+}
+
+// ---------------------------------------------------------------------------
 // Top-level crate::config::Config parser
 // ---------------------------------------------------------------------------
 
@@ -1217,13 +1328,10 @@ pub(crate) fn parse_station_config(
     let (tls, services) = tls_and_services(doc)?;
     let mut cfg = crate::config::Config {
         station,
-        netrom: kdl_children(doc, "netrom")
-            .map(|d| {
-                kdl_station_id(d, "id")?
-                    .map(|id| config::NetromStation { id })
-                    .ok_or_else(|| ConfigError::Missing("netrom id".into()))
-            })
-            .transpose()?,
+        netrom: kdl_children(doc, "netrom").map(parse_netrom_station).transpose()?,
+        rose: kdl_children(doc, "rose").map(parse_rose_station).transpose()?,
+        arngll: kdl_children(doc, "arngll").map(parse_arngll).transpose()?,
+        ports: nodes_named(doc, "port").map(parse_port_identity).collect::<Result<_, _>>()?,
         tls,
         services,
         telemetry: kdl_children(doc, "telemetry")

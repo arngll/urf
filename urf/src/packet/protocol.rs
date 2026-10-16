@@ -53,9 +53,10 @@ impl Protocol {
     pub fn attach(
         address: &config::tnc::Address,
         listeners: Listeners,
+        identity: Option<packet::Identity>,
         monitor: broadcast::Sender<MonitorFrame>,
     ) -> Self {
-        Self(Inner::Attached(Attached::attach(address, listeners, monitor)))
+        Self(Inner::Attached(Attached::attach(address, listeners, identity, monitor)))
     }
 
     #[cfg(any(test, feature = "test-util"))]
@@ -348,6 +349,7 @@ impl Attached {
     fn attach(
         address: &config::tnc::Address,
         listeners: Listeners,
+        identity: Option<packet::Identity>,
         monitor: broadcast::Sender<MonitorFrame>,
     ) -> Self {
         let channel = dial(address);
@@ -355,7 +357,8 @@ impl Attached {
         let (router, waiting) = watch::channel(None);
         let (registered, handle) = watch::channel(None);
         let detached = CancellationToken::new();
-        let attaching = Attaching { channel, listeners, monitor, ports: ports.clone(), registered };
+        let attaching =
+            Attaching { channel, listeners, identity, monitor, ports: ports.clone(), registered };
         let run = detached.clone();
         tokio::spawn(async move { run.run_until_cancelled(attaching.run(waiting)).await });
         Self { handle, ports, binds: Mutex::default(), router, _detached: detached.drop_guard() }
@@ -432,6 +435,7 @@ impl Ports {
 struct Attaching {
     channel: tonic::transport::Channel,
     listeners: Listeners,
+    identity: Option<packet::Identity>,
     monitor: broadcast::Sender<MonitorFrame>,
     ports: Arc<Ports>,
     registered: watch::Sender<Option<packet::Handle>>,
@@ -440,6 +444,7 @@ struct Attaching {
 impl Attaching {
     async fn run(self, router: watch::Receiver<Option<Arc<dyn transport::Router>>>) {
         let handle = self.register().await;
+        self.configure(&handle).await;
         self.offer(&handle).await;
         let _ = self.registered.send(Some(handle.clone()));
         tokio::spawn(monitor(handle.clone(), self.monitor.clone()));
@@ -450,6 +455,7 @@ impl Attaching {
         }
         let mut restarts = handle.instance();
         while restarts.changed().await.is_ok() {
+            self.configure(&handle).await;
             self.offer(&handle).await;
         }
         tasks.join_all().await;
@@ -465,6 +471,16 @@ impl Attaching {
                     tokio::time::sleep(backoff.wait()).await;
                 }
             }
+        }
+    }
+
+    async fn configure(&self, handle: &packet::Handle) {
+        let Some(identity) = &self.identity else { return };
+        match identity.apply(handle).await {
+            Ok(applied) => {
+                log::info!("packetd configured: generation {}", applied.generation);
+            }
+            Err(why) => log::warn!("packetd will not take the station's identity: {why}"),
         }
     }
 

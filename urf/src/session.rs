@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn the_node_service_answers_at_its_addresses_and_its_alias_is_the_nodes() {
         let mut config = configured();
-        config.netrom = Some(config::NetromStation { id: id("N7LEM-3") });
+        config.netrom = Some(config::NetromStation { id: id("N7LEM-3"), routes: Vec::new() });
         config.services.as_mut().unwrap().node = Some(NodeService {
             address: vec![
                 Address::Ax25 { id: id("N7LEM-2"), ports: crate::config::services::Ports::Every },

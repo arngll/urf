@@ -118,7 +118,33 @@ static PASSWORD_HASH: Section = Section {
     keys: &[key("memory_kib", Type::Value), key("passes", Type::Value), key("lanes", Type::Value)],
 };
 
-static NETROM_STATION: Section = Section { keys: &[key("id", Type::Value)] };
+static NETROM_STATION: Section = Section {
+    keys: &[
+        key("id", Type::Value),
+        with(
+            "route",
+            Type::Values,
+            Args { positional: Positional::Exactly(1), properties: &["port", "quality", "inp3"] },
+        ),
+    ],
+};
+
+static ROSE_STATION: Section = Section {
+    keys: &[
+        key("callsign", Type::Value),
+        key("address", Type::Values),
+        with(
+            "route",
+            Type::Values,
+            Args { positional: Positional::Exactly(1), properties: &["via", "port", "mask"] },
+        ),
+    ],
+};
+
+static ARNGLL_STATION: Section = Section { keys: &[key("address", Type::Value)] };
+
+static PORT_IDENTITY: Section =
+    Section { keys: &[key("callsign", Type::Value), with("digipeat", Type::Value, some_values())] };
 
 static SESSIONS: Section = Section { keys: &[key("address", Type::Addresses(&SESSIONS_ADDRESS))] };
 
@@ -404,6 +430,9 @@ pub(crate) static STATION: Section = Section {
         owned(key("daemon", Type::Block(&DAEMON)), Owner::Node),
         key("services", Type::Block(&SERVICES)),
         key("netrom", Type::Block(&NETROM_STATION)),
+        key("rose", Type::Block(&ROSE_STATION)),
+        key("arngll", Type::Block(&ARNGLL_STATION)),
+        with("port", Type::Blocks(&PORT_IDENTITY), values(1)),
         owned(key("tls", Type::Block(&TLS_FILES)), Owner::Node),
         key("telemetry", Type::Block(&TELEMETRY)),
         owned(key("isp", Type::Block(&ISP)), Owner::Node),

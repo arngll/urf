@@ -34,5 +34,6 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 testkit = { workspace = true }
 escargot = "0.5.15"
+packet-api = { workspace = true }
 
 

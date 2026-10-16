@@ -5784,6 +5784,7 @@ dependencies = [
  "jiff",
  "log",
  "nectar",
+ "packet",
  "rand 0.10.3",
  "russh",
  "rustix",

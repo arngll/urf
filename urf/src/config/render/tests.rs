@@ -741,6 +741,40 @@ fn presenting(offered: Option<&ServicesConfig>) -> Option<cfg::Tls> {
         .then_some(cfg::Tls::SelfSigned)
 }
 
+type Identity = (
+    Option<cfg::NetromStation>,
+    Option<cfg::RoseStation>,
+    Option<crate::types::arngll::Address>,
+    Vec<cfg::PortIdentity>,
+);
+
+fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
+    "[0-9]{10}".prop_map(|digits| crate::types::rose::Address::parse(&digits).unwrap())
+}
+
+fn identity() -> BoxedStrategy<Identity> {
+    let netrom_route = (id(), port_name(), any::<u8>(), any::<bool>()).prop_map(
+        |(neighbour, port, quality, inp3)| cfg::NetromRoute { neighbour, port, quality, inp3 },
+    );
+    let netrom =
+        (id(), vec(netrom_route, 0..3)).prop_map(|(id, routes)| cfg::NetromStation { id, routes });
+    let rose_route = ("[0-9]{1,10}", 0u8..=10, id(), port_name()).prop_map(
+        |(prefix, digits, neighbour, port)| cfg::RoseRoute {
+            prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
+            digits: cfg::RoseDigits::new(digits).unwrap(),
+            neighbour,
+            port,
+        },
+    );
+    let rose = (id(), vec(x121(), 0..3), vec(rose_route, 0..3))
+        .prop_map(|(callsign, addresses, routes)| cfg::RoseStation { callsign, addresses, routes });
+    let arngll =
+        "[A-Z][A-Z0-9]{0,5}".prop_map(|text| crate::types::arngll::Address::parse(&text).unwrap());
+    let port = (port_name(), option::of(id()), vec(id(), 0..3))
+        .prop_map(|(name, callsign, digipeat)| cfg::PortIdentity { name, callsign, digipeat });
+    (option::of(netrom), option::of(rose), option::of(arngll), vec(port, 0..3)).boxed()
+}
+
 fn station_config() -> BoxedStrategy<crate::config::Config> {
     let tls = prop_oneof![
         (path(), path()).prop_map(|(cert, key)| cfg::Tls::Pem { cert, key }),
@@ -759,7 +793,7 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
     );
     (
         station_stanza(),
-        option::of(id().prop_map(|id| cfg::NetromStation { id })),
+        identity(),
         option::of(tls),
         option::of(daemon_address().prop_map(|address| cfg::TncConfig { address })),
         option::of(sessions.prop_map(|address| cfg::SessionsConfig { address })),
@@ -770,11 +804,15 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
         option::of(isp()),
     )
         .prop_map(
-            |(station, netrom, tls, tnc, sessions, daemon, services, telemetry, storage, isp)| {
+            |(station, identity, tls, tnc, sessions, daemon, services, telemetry, storage, isp)| {
                 let tls = tls.or(presenting(services.as_ref()));
+                let (netrom, rose, arngll, ports) = identity;
                 crate::config::Config {
                     station,
                     netrom,
+                    rose,
+                    arngll,
+                    ports,
                     tls,
                     tnc,
                     sessions,

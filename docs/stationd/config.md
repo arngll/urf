@@ -188,6 +188,41 @@ NET/ROM (usrv-6so.227).
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
+| `netrom.route` | neighbour, `port=`, `quality=`, `inp3=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbour locked at that quality (0 to 255), measured by INP3 when `inp3` is `#true`. |
+
+stationd gives packetd the station's identity and static routes with
+`Configure` and the `Route*` operations (packet-api.md 6.11, 6.13),
+at boot and again after packetd restarts, when the configuration
+names any of `netrom`, `rose`, `arngll` or `port`: the NET/ROM node
+is `netrom.id` and the node service's `address netrom` alias, and the
+static routes become exactly the ones named here.  A configuration
+that names none of them leaves packetd's identity to `packetctl`.
+
+## `rose` (stationd)
+
+The ROSE node, in `packetctl`'s grammar.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `rose.callsign` | station ID | required in the block | The ROSE layer 2 callsign. |
+| `rose.address` | X.121 address, repeats | none | The node's ten-digit addresses: `address "3100555123"`. |
+| `rose.route` | prefix, `via=`, `port=`, `mask=`, repeats | none | A static ROSE route: `route "3100" via="VK2DOT" port="vhf" mask=4`, the prefix 1 to 10 digits, the mask 0 to 10 significant digits and by default the prefix's length. |
+
+## `arngll` (stationd)
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `arngll.address` | HAM-64 address | required in the block | The station's ARNGLL address. |
+
+## `port` (stationd)
+
+`port "vhf" { … }`, one block for each port whose identity the
+station names.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `port.callsign` | station ID | the NET/ROM node callsign, else the ROSE callsign | The port's callsign. |
+| `port.digipeat` | station IDs | none | The addresses the port repeats for: `digipeat "N7LEM-7" "RELAY"`. |
 
 ## `tls` (ubbnode)
 

@@ -13,7 +13,10 @@ use crate::types::ha;
 
 pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     let mut nodes = vec![station_stanza(cfg)];
-    nodes.extend(cfg.netrom.as_ref().map(|n| block("netrom", vec![value("id", n.id.to_string())])));
+    nodes.extend(cfg.netrom.as_ref().map(netrom));
+    nodes.extend(cfg.rose.as_ref().map(rose));
+    nodes.extend(cfg.arngll.map(|a| block("arngll", vec![value("address", a.to_string())])));
+    nodes.extend(cfg.ports.iter().map(port_identity));
     nodes.extend(cfg.tls.as_ref().map(tls));
     nodes.extend(cfg.tnc.as_ref().map(|t| block("tnc", vec![daemon_address(&t.address)])));
     nodes.extend(
@@ -24,6 +27,57 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     nodes.push(telemetry(&cfg.telemetry));
     nodes.extend(cfg.isp.as_ref().map(isp));
     document(nodes)
+}
+
+fn netrom(netrom: &config::NetromStation) -> KdlNode {
+    let mut c = vec![value("id", netrom.id.to_string())];
+    c.extend(netrom.routes.iter().map(|r| {
+        let mut route = node(
+            "route",
+            [
+                entry(r.neighbour.to_string()),
+                prop("port", r.port.as_str()),
+                prop("quality", KdlValue::Integer(i128::from(r.quality))),
+            ],
+        );
+        if r.inp3 {
+            route.push(prop("inp3", true));
+        }
+        route
+    }));
+    block("netrom", c)
+}
+
+fn rose_prefix(prefix: &crate::types::rose::Address) -> String {
+    let digits = prefix.digits();
+    let kept = digits.trim_end_matches('0');
+    if kept.is_empty() { "0".to_owned() } else { kept.to_owned() }
+}
+
+fn rose(rose: &config::RoseStation) -> KdlNode {
+    let mut c = vec![value("callsign", rose.callsign.to_string())];
+    c.extend(rose.addresses.iter().map(|a| value("address", a.digits())));
+    c.extend(rose.routes.iter().map(|r| {
+        node(
+            "route",
+            [
+                entry(rose_prefix(&r.prefix)),
+                prop("via", r.neighbour.to_string()),
+                prop("port", r.port.as_str()),
+                prop("mask", KdlValue::Integer(i128::from(r.digits.get()))),
+            ],
+        )
+    }));
+    block("rose", c)
+}
+
+fn port_identity(port: &config::PortIdentity) -> KdlNode {
+    let mut c: Vec<KdlNode> =
+        port.callsign.iter().map(|id| value("callsign", id.to_string())).collect();
+    if !port.digipeat.is_empty() {
+        c.push(node("digipeat", port.digipeat.iter().map(|id| entry(id.to_string()))));
+    }
+    with_children(node("port", [entry(port.name.as_str())]), c)
 }
 
 pub(crate) fn ttylinkd_config(cfg: &ttylinkd::Config) -> String {

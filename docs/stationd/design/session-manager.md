@@ -225,7 +225,16 @@ partners, timers and when each was last reached).
 stationd is the station.  It reads the station configuration and:
 
 1. **Configures packetd** at boot and on reload, with
-   `Station.Configure` and `Route*` as they stand.
+   `Station.Configure` and `Route*` as they stand.  The identity is the
+   station configuration's: the NET/ROM node is `netrom.id` with the
+   node service's `address netrom` alias, and the `rose`, `arngll`
+   and `port` blocks name the rest, in `packetctl`'s grammar; the
+   `netrom` and `rose` blocks' `route` lines are the static routes,
+   which become exactly packetd's locked ones.  stationd applies them
+   once its attachment registers and again whenever it registers anew
+   after packetd restarts.  A configuration that names none of
+   `netrom`, `rose`, `arngll` or `port` leaves packetd's identity to
+   `packetctl`.
 2. **Listens on both protocol stacks.**  On packetd, with packet.v1
    `Listen`, `Calls` and `Accept` (`urf::packet`), for every address
    a service names: callsigns per port, NET/ROM callsigns with their

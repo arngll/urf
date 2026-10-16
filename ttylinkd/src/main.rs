@@ -94,6 +94,7 @@ async fn answer(config: Arc<Config>) -> anyhow::Result<impl Future<Output = anyh
     let packet = urf::packet::Protocol::attach(
         &config.daemon,
         Listeners::at(&config.talk.addresses),
+        None,
         monitor,
     );
     packet.listen(Arc::new(Talk { config: Arc::clone(&config), operators: operators.clone() }));

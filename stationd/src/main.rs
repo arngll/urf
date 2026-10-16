@@ -52,7 +52,8 @@ fn packetd(
         destinations,
     );
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
-    Some(Arc::new(urf::packet::Protocol::attach(&tnc.address, listeners, monitor)))
+    let identity = urf::packet::Identity::of(sc);
+    Some(Arc::new(urf::packet::Protocol::attach(&tnc.address, listeners, identity, monitor)))
 }
 
 fn own_callsigns(

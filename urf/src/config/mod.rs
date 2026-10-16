@@ -483,6 +483,50 @@ impl ForwardRemoteConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetromStation {
     pub id: station::Id,
+    pub routes: Vec<NetromRoute>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetromRoute {
+    pub neighbour: station::Id,
+    pub port: port::Name,
+    pub quality: u8,
+    pub inp3: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoseStation {
+    pub callsign: station::Id,
+    pub addresses: Vec<crate::types::rose::Address>,
+    pub routes: Vec<RoseRoute>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoseDigits(u8);
+
+impl RoseDigits {
+    pub const fn new(digits: u8) -> Option<Self> {
+        if digits <= 10 { Some(Self(digits)) } else { None }
+    }
+
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoseRoute {
+    pub prefix: crate::types::rose::Address,
+    pub digits: RoseDigits,
+    pub neighbour: station::Id,
+    pub port: port::Name,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortIdentity {
+    pub name: port::Name,
+    pub callsign: Option<station::Id>,
+    pub digipeat: Vec<station::Id>,
 }
 
 /// Station identity: callsigns, aliases, and unique identifiers.
@@ -1010,6 +1054,9 @@ pub struct Config {
     /// The station: its callsigns, texts and locator.
     pub station: StationConfig,
     pub netrom: Option<NetromStation>,
+    pub rose: Option<RoseStation>,
+    pub arngll: Option<crate::types::arngll::Address>,
+    pub ports: Vec<PortIdentity>,
     pub tls: Option<Tls>,
     /// Where packetd is (`None` = unattached).
     pub tnc: Option<TncConfig>,
@@ -1036,6 +1083,9 @@ impl Config {
         Self {
             station,
             netrom: None,
+            rose: None,
+            arngll: None,
+            ports: Vec::new(),
             tls: None,
             tnc: None,
             sessions: None,

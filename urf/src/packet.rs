@@ -3,6 +3,8 @@
 mod bind;
 mod circuit;
 mod ends;
+#[cfg(feature = "full")]
+mod identity;
 mod listener;
 mod monitor;
 #[cfg(feature = "full")]
@@ -21,6 +23,8 @@ use tonic_types::StatusExt;
 pub use bind::{Bind, Received, Sender, Ui};
 pub use circuit::{Circuit, Event, Writer};
 pub use ends::{Caller, Closed, Connect, ConnectFailed, Ends, Established, Listen, Local};
+#[cfg(feature = "full")]
+pub use identity::Identity;
 pub use listener::{Held, Listener};
 pub use monitor::{Monitor, Observed};
 #[cfg(all(feature = "full", any(test, feature = "test-util")))]
