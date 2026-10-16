@@ -33,9 +33,78 @@ fn observed(service: &Service, f: &crate::monitor::Frame, pids: &[u8]) -> Option
         direction: if f.transmitted { v1::Direction::Transmitted } else { v1::Direction::Received }
             .into(),
         raw: f.raw.to_vec(),
+        layer3: f.parsed.as_ref().and_then(layer3),
         frame: Some(frame),
-        layer3: None,
     })
+}
+
+fn nodes(parsed: &protocol::ax25::Frame, info: &[u8]) -> Option<v1::netrom::Packet> {
+    let nodes = protocol::netrom::routing::Nodes::parse(info).ok()?;
+    Some(v1::netrom::Packet {
+        origin: Some(wire::ax25(*parsed.src_id())),
+        destination: Some(wire::ax25(*parsed.dst_id())),
+        ttl: 0,
+        body: Some(v1::netrom::packet::Body::Nodes(v1::netrom::Nodes {
+            sender: Some(v1::netrom::Alias::from(nodes.alias)),
+            entries: nodes
+                .entries
+                .iter()
+                .map(|e| v1::netrom::NodesEntry {
+                    node: Some(wire::ax25(e.destination)),
+                    alias: Some(v1::netrom::Alias::from(e.alias)),
+                    neighbour: Some(wire::ax25(e.best_neighbor)),
+                    quality: e.quality.map_or(0, |q| u32::from(q.get())),
+                })
+                .collect(),
+        })),
+    })
+}
+
+fn opcode(opcode: protocol::netrom::header::Opcode) -> v1::netrom::transport::Opcode {
+    use protocol::netrom::header::Opcode as O;
+    use v1::netrom::transport::Opcode as V;
+    match opcode {
+        O::ConnectRequest => V::ConnectRequest,
+        O::ConnectAck => V::ConnectAck,
+        O::DisconnectRequest => V::DisconnectRequest,
+        O::DisconnectAck => V::DisconnectAck,
+        O::Information => V::Info,
+        O::InformationAck => V::InfoAck,
+        O::Datagram | O::Reset => V::Unspecified,
+    }
+}
+
+fn circuit(info: &[u8]) -> Option<v1::netrom::Packet> {
+    let frame = protocol::netrom::frame::Frame::parse(info).ok()?;
+    let body = match frame.transport() {
+        Ok((header, info)) => v1::netrom::packet::Body::Transport(v1::netrom::Transport {
+            circuit_index: u32::from(header.circuit_index()),
+            circuit_id: u32::from(header.circuit_id()),
+            tx_sequence: u32::from(header.tx_seq()),
+            rx_sequence: u32::from(header.rx_seq()),
+            opcode: opcode(header.opcode()).into(),
+            choke: header.choke(),
+            nak: header.nak(),
+            more: header.more_follows(),
+            info: info.to_vec(),
+        }),
+        Err(_) => v1::netrom::packet::Body::Other(frame.info().to_vec()),
+    };
+    Some(v1::netrom::Packet {
+        origin: Some(wire::ax25(frame.network.origin().id())),
+        destination: Some(wire::ax25(frame.network.destination().id())),
+        ttl: u32::from(frame.network.ttl()),
+        body: Some(body),
+    })
+}
+
+fn layer3(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
+    if parsed.pid()? != Pid::NetRom {
+        return None;
+    }
+    let info = parsed.info();
+    let packet = if info.first() == Some(&0xFF) { nodes(parsed, info) } else { circuit(info) }?;
+    Some(v1::observed::Layer3::Netrom(packet))
 }
 
 impl Service {

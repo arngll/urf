@@ -1368,9 +1368,14 @@ async fn the_monitor_decodes_a_nodes_broadcast() {
         .into_inner();
     let mut body = vec![0xFF];
     body.extend_from_slice(b"LEMHUB");
-    let nodes = protocol::ax25::Frame::ui(id("NODES"), id("N7LEM"), &[], Pid::NetRom, &body).encode();
+    let nodes =
+        protocol::ax25::Frame::ui(id("NODES"), id("N7LEM"), &[], Pid::NetRom, &body).encode();
     engine.switch.route_frame(VHF, &nodes);
-    let event = tokio::time::timeout(Duration::from_secs(5), watching.next()).await.unwrap().unwrap().unwrap();
+    let event = tokio::time::timeout(Duration::from_secs(5), watching.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     let Some(v1::monitor_event::Event::Observed(observed)) = event.event else {
         panic!("expected Observed");
     };

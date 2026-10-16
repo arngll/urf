@@ -2708,8 +2708,7 @@ each to be closed later:
   link is up.
 - **The station identity is still packetd's configuration** (step 6):
   `Configure` and `Configuration` answer `UNIMPLEMENTED`.
-- **The monitor** fills `Observed.raw`, `port`, `at`, `direction` and
-  `ax25`, but not `layer3`.
+- **The monitor** decodes NET/ROM in `Observed.layer3`, but not ROSE.
 - **`SetOptions`** answers `UNIMPLEMENTED`.
 
 1. **Approve this document.**
