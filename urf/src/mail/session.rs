@@ -180,14 +180,26 @@ impl Transfer {
 
 /// Phase 1: waiting for the remote's SID banner.
 ///
-/// Created by [`AwaitingSid::new_outgoing`].  The caller should call
-/// [`on_connected`](Self::on_connected) to obtain the initial SID send
-/// action, then wrap in [`LinePhase`] and feed lines.
+/// Created by [`AwaitingSid::new_outgoing`]; wrap in [`LinePhase`] and
+/// feed lines.
 #[derive(Debug)]
 pub struct AwaitingSid {
     our_sid: SidFlags,
     forwarding: Forwarding,
     tx_queue: Queue,
+}
+
+#[derive(Debug)]
+pub struct AwaitingPrompt {
+    our_sid: SidFlags,
+    agreed: Agreed,
+    tx_queue: Queue,
+}
+
+#[derive(Debug)]
+enum Agreed {
+    Transfer(Transfer),
+    Mbl { ctrl_z: bool },
 }
 
 /// Phase 2a: our proposals have been sent, waiting for the remote's FS
@@ -304,6 +316,7 @@ pub struct ReceivingDidadit {
 #[derive(Debug)]
 pub enum LinePhase {
     AwaitingSid(AwaitingSid),
+    AwaitingPrompt(AwaitingPrompt),
     AwaitingFs(AwaitingFs),
     ReceivingProposals(ReceivingProposals),
     SendingMbl(SendingMbl),
@@ -401,44 +414,48 @@ impl AwaitingSid {
         }
     }
 
-    /// Generate the initial SID send action.
-    ///
-    /// Called once after the L4 connection is established, before
-    /// entering the line-processing loop.
-    pub fn on_connected(&self) -> Vec<FwdAction> {
-        let sid_str = self.our_sid.line();
-        vec![FwdAction::Send(format!("{sid_str}\r").into_bytes())]
-    }
-
     fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
         if let Some(flags) = sid::parse_sid(line) {
             // Negotiate DIDADIT — both sides must advertise.
             // DIDADIT and B2 are mutually exclusive; DIDADIT wins.
-            let transfer = if flags.didadit && self.our_sid.didadit {
-                Transfer::Didadit
+            let agreed = if flags.didadit && self.our_sid.didadit {
+                Agreed::Transfer(Transfer::Didadit)
             } else if let Some(bodies) = self.our_sid.bodies(flags) {
-                Transfer::Blocks(bodies)
+                Agreed::Transfer(Transfer::Blocks(bodies))
             } else if let Forwarding::Mbl { ctrl_z } = self.forwarding {
-                return (
-                    Vec::new(),
-                    Transition::Line(LinePhase::SendingMbl(SendingMbl {
-                        ctrl_z,
-                        tx_queue: self.tx_queue.entries.into(),
-                        sent: None,
-                    })),
-                );
+                Agreed::Mbl { ctrl_z }
             } else {
                 return (
                     vec![FwdAction::Error(Error::NoCompressedForwarding)],
                     Transition::Done(End::Disconnect),
                 );
             };
-
-            our_turn(transfer, self.tx_queue)
+            let awaiting =
+                AwaitingPrompt { our_sid: self.our_sid, agreed, tx_queue: self.tx_queue };
+            (Vec::new(), Transition::Line(LinePhase::AwaitingPrompt(awaiting)))
         } else {
             // Not a SID — a prompt, an empty line, or anything else; keep waiting for SID.
             (Vec::new(), Transition::Line(LinePhase::AwaitingSid(self)))
         }
+    }
+}
+
+impl AwaitingPrompt {
+    fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
+        if !line.trim_end().ends_with('>') {
+            return (Vec::new(), Transition::Line(LinePhase::AwaitingPrompt(self)));
+        }
+        let mut actions = vec![FwdAction::Send(format!("{}\r", self.our_sid.line()).into_bytes())];
+        let (mut turn, next) = match self.agreed {
+            Agreed::Transfer(transfer) => our_turn(transfer, self.tx_queue),
+            Agreed::Mbl { ctrl_z } => {
+                let sending =
+                    SendingMbl { ctrl_z, tx_queue: self.tx_queue.entries.into(), sent: None };
+                sending.process_line(line)
+            }
+        };
+        actions.append(&mut turn);
+        (actions, next)
     }
 }
 
@@ -872,6 +889,7 @@ impl LinePhase {
     pub fn process_line(self, line: &str) -> (Vec<FwdAction>, Transition) {
         match self {
             Self::AwaitingSid(s) => s.process_line(line),
+            Self::AwaitingPrompt(s) => s.process_line(line),
             Self::AwaitingFs(s) => s.process_line(line),
             Self::ReceivingProposals(s) => s.process_line(line),
             Self::SendingMbl(s) => s.process_line(line),

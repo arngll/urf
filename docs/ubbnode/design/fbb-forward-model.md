@@ -59,10 +59,10 @@ one record, since a partial body is never stored.
 
 ## Actions
 
-- `Call(b)`: `b` calls with something queued. Both sides send a SID
-  (the caller on connecting, the callee in its greeting).
-- `ReadSid(b)`: the caller takes the first turn; the callee waits for
-  proposals.
+- `Call(b)`: `b` calls with something queued. The callee sends its
+  SID in its greeting; the caller says nothing yet.
+- `ReadSid(b)`: the caller sends its SID and takes the first turn;
+  the callee waits for proposals.
 - A turn (`TakeTurn`): propose the next batch of up to `Batch` from
   `pending`, or say `FF` with nothing left.
 - `ReadProps(b)`: the proposals are the receipt for `b`'s `sent`. `b`
@@ -151,7 +151,7 @@ ABTP.
 | Model | ubbnode |
 |---|---|
 | `Call` | `apps::forward::task` spawning `run_forward_session`; the callee in `apps::relay` (the SID and `>` greeting) or the BBS's `Next::FbbRelay` into `apps::forward::session::answer` |
-| `ReadSid` | `AwaitingSid::process_line`; `LinePhase::answering` |
+| `ReadSid` | `AwaitingSid::process_line` and `AwaitingPrompt::process_line`; `LinePhase::answering` |
 | `TakeTurn` | `mail::session::our_turn`, `propose`, `Queue::next_batch` |
 | `ReadProps` | `ReceivingProposals::process_line` and `confirmed`, `Transition::Decide` in `run_phases`, `ForwardEngine::dispositions`, `Deciding::decide` |
 | `ReadFs` | `AwaitingFs::process_line`, `partners_turn` |

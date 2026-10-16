@@ -140,13 +140,13 @@ Call(b) ==
     /\ link' = "Up"
     /\ phase' = [c \in BBS |-> IF c = b THEN "AwaitingSid" ELSE "AnsweringSid"]
     /\ pending' = queue
-    /\ chan' = [c \in BBS |-> <<Sid>>]
+    /\ chan' = [c \in BBS |-> IF c = b THEN <<>> ELSE <<Sid>>]
     /\ UNCHANGED <<store, batch, sent, expect, fqSeen, counters, talkedAfterFq>>
 
 ReadSid(b) ==
     /\ Heard(b, "SID")
     /\ \/ /\ phase[b] = "AwaitingSid"
-          /\ TakeTurn(b, <<>>)
+          /\ TakeTurn(b, <<Sid>>)
        \/ /\ phase[b] = "AnsweringSid"
           /\ phase' = [phase EXCEPT ![b] = "ReceivingProposals"]
           /\ Emit(b, <<>>)

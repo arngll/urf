@@ -190,16 +190,7 @@ pub async fn run_forward_session(
     }
 
     // Create and start the forward session state machine.
-    let session = AwaitingSid::new_outgoing(&partner, tx_queue);
-    let actions = session.on_connected();
-    if let Err(e) = dispatch_fwd_actions(&fwd, actions, &remote, l4, &mut ledger).await {
-        log::warn!("Forward[{remote}]: dispatch error: {e}");
-        l4.disconnect();
-        ledger.close(&fwd, &remote, false).await;
-        return;
-    }
-
-    let phase = LinePhase::AwaitingSid(session);
+    let phase = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(&partner, tx_queue));
     let (end, complete) = match run_phases(&fwd, phase, &remote, l4, &mut ledger, idle).await {
         Ok(end) => (end, true),
         Err(e) => {
@@ -677,7 +668,7 @@ mod tests {
         let partner = tokio::spawn(async move {
             partner
                 .send(Bytes::from_static(
-                    b"[FBB-7.0.10-FHB$]\rFB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r",
+                    b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\rFB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r",
                 ))
                 .await
                 .unwrap();
@@ -887,7 +878,7 @@ mod tests {
         let (fwd, recorded) = recording_forward();
         let remote = station::Id::parse("VK2DOT").unwrap();
         let partner = tokio::spawn(async move {
-            partner.send(Bytes::from_static(b"[FBB-7.0.10-FHB$]\r")).await.unwrap();
+            partner.send(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\r")).await.unwrap();
             let mut got = Vec::new();
             while !got.windows(2).any(|w| w == b"F>") || !got.ends_with(b"\r") {
                 match partner.recv().await {
@@ -1044,7 +1035,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_forward_ends_on_a_reset_a_loss_or_a_close_and_passes_a_terminal_setting_over() {
-        let sid = || Ok(Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\r")));
+        let sid = || Ok(Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\r")));
         let terminal = || Ok(Received::Terminal(crate::circuit::Terminal::Binary(false)));
         let ended = [
             Ok(Received::Reset(reset())),
@@ -1055,7 +1046,10 @@ mod tests {
         for end in ended {
             let (end, sent) = phased(vec![terminal(), sid(), end, sid()], false, None).await;
             assert_eq!(end, End::Disconnect);
-            assert_eq!(String::from_utf8(sent).unwrap(), "FF\r");
+            assert_eq!(
+                String::from_utf8(sent).unwrap(),
+                format!("[ubb-{}-FHBD$]\rFF\r", env!("CARGO_PKG_VERSION"))
+            );
         }
     }
 

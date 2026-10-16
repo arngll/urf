@@ -203,14 +203,9 @@ fn exchange(
     let mut to_answerer = Vec::new();
     let mut caller =
         Peer::new(Phase::Line(LinePhase::AwaitingSid(calling)), decisions('B', incoming));
-    let opening = match &caller.phase {
-        Phase::Line(LinePhase::AwaitingSid(s)) => s.on_connected(),
-        _ => unreachable!(),
-    };
-    caller.take(opening, &mut to_answerer);
-    caller.inbox.extend(format!("{}\r", answer_sid.line()).into_bytes());
-    let mut sid_line = to_answerer.clone();
-    let theirs = sid::parse_sid(&crate::mail::fbb::take_line(&mut sid_line).unwrap()).unwrap();
+    caller.inbox.extend(format!("{}\rVK2DOT BBS>\r", answer_sid.line()).into_bytes());
+    caller.hear(usize::MAX, &mut to_answerer);
+    let theirs = sid::parse_sid(&crate::mail::fbb::take_line(&mut to_answerer).unwrap()).unwrap();
     let answering = LinePhase::answering(
         answer_sid,
         theirs,
@@ -221,6 +216,7 @@ fn exchange(
         Phase::Line(answering.expect("both offer compressed bodies")),
         decisions('A', outgoing),
     );
+    answerer.inbox = to_answerer;
     let mut rounds = 0;
     while rounds < 20_000 {
         rounds += 1;

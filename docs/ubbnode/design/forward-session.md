@@ -100,8 +100,8 @@ For each ready partner:
 2. `connector.connect(endpoint)` → `Established { circuit, .. }`
 3. Run the connect script, if any, on the circuit
 4. `AwaitingSid::new_outgoing(&partner, tx_queue)`
-5. `on_connected()` — the state machine emits our SID
-6. Enter the event loop
+5. Enter the event loop; our SID waits for the partner's SID and
+   prompt
 
 ## TX Queue
 
@@ -153,8 +153,15 @@ between two BBSes in TLA+.
 
 ### Phases
 
-- `AwaitingSid` — our SID went out with `on_connected`; the partner's
-  SID line ends the phase and our first batch goes out.
+- `AwaitingSid` — the caller says nothing until the partner's SID
+  line, which ends the phase.  Lines before it are the partner's
+  greeting.
+- `AwaitingPrompt` — the partner's SID has said how bodies go; the
+  line it ends with `>`, its prompt, draws our SID and our first
+  turn, as LinBPQ's caller (`ProcessBBSConnectScript`, BBSUtilities.c)
+  and JNOS2's (`ISPROMPT`, forward.c) answer it.  A SID sent on
+  connecting reaches a BBS before its greeting, and LinBPQ
+  6.0.25.39 faults on it in `ProcessLine` (BBSUtilities.c).
 - `AwaitingFs` — waiting for the partner's `FS` line for a batch.  A
   batch ends at five proposals (LinBPQ `FBBHeaders[5]`) or with the
   message whose body takes the batch past the partner's
@@ -238,7 +245,6 @@ the caller's SID.  LinBPQ's `SIDResponseTimer` does the same from
 
 ```rust
 AwaitingSid::new_outgoing(partner: &ForwardRemoteConfig, tx_queue: Vec<TxEntry>) -> AwaitingSid
-AwaitingSid::on_connected(&self) -> Vec<FwdAction>
 LinePhase::process_line(self, line: &str) -> (Vec<FwdAction>, Transition)
 BinaryPhase::process_data(self, buf: &mut Vec<u8>) -> (Vec<FwdAction>, Transition)
 Deciding::proposals(&self) -> &[Proposal]
