@@ -159,12 +159,12 @@ pub fn service_address(node: &KdlNode, key: &str) -> Result<String, Invalid> {
 mod tests {
     use super::*;
 
-    fn address(text: &str) -> Result<String, Invalid> {
+    fn address(text: &str) -> Result<crate::dial::Address, Invalid> {
         let doc: KdlDocument = text.parse().expect("KDL");
         service_address(doc.get("address").expect("an address node"), "daemon.address")
     }
 
-    fn refused(value: &str) -> Result<String, Invalid> {
+    fn refused(value: &str) -> Result<crate::dial::Address, Invalid> {
         Err(Invalid {
             key: "daemon.address".into(),
             value: value.into(),
@@ -176,11 +176,31 @@ mod tests {
     fn a_service_is_reached_by_a_socket_or_a_url() {
         assert_eq!(
             address(r#"address unix "/run/packetd.sock""#),
-            Ok("unix:/run/packetd.sock".into())
+            Ok(crate::dial::Address::Unix("/run/packetd.sock".into()))
         );
         assert_eq!(
-            address(r#"address url "http://127.0.0.1:60052""#),
+            address(r#"address url "http://127.0.0.1:60052""#).map(|a| a.to_string()),
             Ok("http://127.0.0.1:60052".into())
+        );
+    }
+
+    #[test]
+    fn a_url_that_is_not_an_endpoint_is_refused_and_says_why() {
+        assert_eq!(
+            address(r#"address url "ftp://127.0.0.1:60052""#),
+            Err(Invalid {
+                key: "daemon.address".into(),
+                value: "ftp://127.0.0.1:60052".into(),
+                reason: "ftp: expected http://host:port or https://host:port".into(),
+            })
+        );
+        assert_eq!(
+            address(r#"address url "127.0.0.1:60052""#),
+            Err(Invalid {
+                key: "daemon.address".into(),
+                value: "127.0.0.1:60052".into(),
+                reason: "expected http://host:port or unix:/path".into(),
+            })
         );
     }
 

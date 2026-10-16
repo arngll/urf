@@ -41,7 +41,7 @@ fn a_locked_route_the_configuration_does_not_name_is_stale() {
 }
 
 const KZ2X: &str = r#"
-packetd "unix:/run/packetd.sock"
+packetd { address unix "/run/packetd.sock" }
 netrom {
     callsign "KZ2X-1"
     alias "KZ2X"
@@ -67,7 +67,7 @@ fn x121(dnic: &str, number: &str) -> v1::rose::Address {
 #[test]
 fn a_packetctl_file_is_where_packetd_is_and_the_identity_and_routes_it_names() {
     let file = File::parse(KZ2X).unwrap();
-    assert_eq!(file.packetd.as_deref(), Some("unix:/run/packetd.sock"));
+    assert_eq!(file.packetd, Some(crate::dial::Address::Unix("/run/packetd.sock".into())));
     assert_eq!(
         file.identity.configure(),
         &v1::ConfigureRequest {

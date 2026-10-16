@@ -14,7 +14,7 @@ fn check_says_what_apply_sends() {
     assert_eq!(
         check(
             r#"
-packetd "unix:/run/packetd.sock"
+packetd { address unix "/run/packetd.sock" }
 netrom {
     callsign "KZ2X-1"
     alias "KZ2X"
