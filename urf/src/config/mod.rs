@@ -1409,15 +1409,11 @@ mod tests {
     #[test]
     fn an_invocation_is_a_command_and_a_path_in_either_order() {
         let parse = |a: &[&str]| {
-            Invocation::parse(
-                a.iter().map(ToString::to_string),
-                "stationd.kdl",
-                schema::Owner::Either,
-            )
-            .map(|i| (i.command, i.config_path))
-            .map_err(|e| e.to_string())
+            Invocation::parse(a.iter().map(ToString::to_string), "station.kdl")
+                    .map(|i| (i.command, i.config_path))
+                .map_err(|e| e.to_string())
         };
-        assert_eq!(parse(&[]), Ok((Command::Run, "stationd.kdl".to_owned())));
+        assert_eq!(parse(&[]), Ok((Command::Run, "station.kdl".to_owned())));
         assert_eq!(parse(&["site.kdl"]), Ok((Command::Run, "site.kdl".to_owned())));
         assert_eq!(parse(&["--check", "site.kdl"]), Ok((Command::Check, "site.kdl".to_owned())));
         assert_eq!(parse(&["site.kdl", "--check"]), Ok((Command::Check, "site.kdl".to_owned())));
@@ -1425,7 +1421,7 @@ mod tests {
             parse(&["--add-sysop", "n7lem"]),
             Ok((
                 Command::AddSysop(station::Callsign::of("N7LEM").unwrap()),
-                "stationd.kdl".to_owned()
+                "station.kdl".to_owned()
             ))
         );
         assert_eq!(

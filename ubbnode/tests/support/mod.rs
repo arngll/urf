@@ -35,7 +35,7 @@ pub fn scratch_dir() -> tempfile::TempDir {
 }
 
 pub fn write_config(dir: &Path, contents: &str) -> PathBuf {
-    write_file(dir, "ubbnode.kdl", contents)
+    write_file(dir, "station.kdl", contents)
 }
 
 pub fn spawn_ubbnode(config: &Path) -> ChildGuard {

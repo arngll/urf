@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn every_example_in_the_reference_is_accepted() {
         let examples = tagged(REFERENCE);
-        assert_eq!(examples.len(), 6);
+        assert_eq!(examples.len(), 5);
         for (tag, example) in examples {
             let accepted = if tag == "ttylinkd" {
                 parse_kdl_ttylinkd_config(&example).map(|_| ())

@@ -214,6 +214,14 @@ fn config_nothing_reads_is_not_accepted() {
         ("simple #true", "line 1: unknown key \"simple\" at the top level"),
         ("buffers 500", "line 1: unknown key \"buffers\" at the top level"),
         (
+            "sessions { address unix \"/run/s\" }",
+            "line 1: unknown key \"sessions\" at the top level",
+        ),
+        (
+            "daemon { address unix \"/run/s\" }",
+            "line 1: unknown key \"daemon\" at the top level",
+        ),
+        (
             "embedded_configs { a \"1\" }",
             "line 1: unknown key \"embedded_configs\" at the top level",
         ),

@@ -28,9 +28,6 @@ fn check_says_what_ubbnode_would_run_and_exits() {
 station {
     id "N7LEM"
 }
-daemon {
-    address unix "/run/stationd/sessions.sock"
-}
 services {
     telnet {
         address tcp "127.0.0.1" 8010
@@ -43,7 +40,7 @@ services {
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\ntnc: not attached\ndaemon: unix:/run/stationd/sessions.sock\ntelnet: 127.0.0.1:8010\n"
+        "station: N7LEM\ntnc: not attached\ntelnet: 127.0.0.1:8010\n"
     );
 }
 
@@ -66,7 +63,7 @@ fn check_reports_the_work_factor_passwords_are_hashed_at() {
 #[test]
 fn the_reference_config_passes_check() {
     let dir = tempfile::tempdir().unwrap();
-    let examples = urf::config::reference::examples("ubbnode");
+    let examples = urf::config::reference::examples("station");
     assert_eq!(examples.len(), 1);
     let config = write_config(dir.path(), &examples[0]);
 
@@ -77,7 +74,6 @@ fn the_reference_config_passes_check() {
         [
             "station: N7LEM",
             "tnc: http://127.0.0.1:9100",
-            "daemon: unix:/run/stationd/sessions.sock",
             "tls: self-signed certificate",
             "node: answers at LEM (quality 200)",
             "telnet: 127.0.0.1:8010",
@@ -105,7 +101,7 @@ fn the_reference_config_passes_check() {
 fn kz2x_passes_check() {
     let dir = tempfile::tempdir().unwrap();
     let config =
-        write_config(dir.path(), include_str!("../../docs/stationd/stations/kz2x/ubbnode.kdl"));
+        write_config(dir.path(), include_str!("../../docs/stationd/stations/kz2x/station.kdl"));
 
     let output = spawn_ubbnode_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
@@ -114,7 +110,6 @@ fn kz2x_passes_check() {
         [
             "station: KZ2X",
             "tnc: unix:/run/packetd/sessions.sock",
-            "daemon: unix:/run/stationd/sessions.sock",
             "tls: self-signed certificate",
             "node: answers at KZNODE (quality 200)",
             "telnet: [::]:23, [::]:992 (tls)",
@@ -138,7 +133,7 @@ fn check_says_what_kz2x_would_run() {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_ubbnode"))
         .args([
             "--check",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/stationd/stations/kz2x/ubbnode.kdl"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/stationd/stations/kz2x/station.kdl"),
         ])
         .output()
         .unwrap();
@@ -148,7 +143,6 @@ fn check_says_what_kz2x_would_run() {
             Some(0),
             "station: KZ2X\n\
              tnc: unix:/run/packetd/sessions.sock\n\
-             daemon: unix:/run/stationd/sessions.sock\n\
              tls: self-signed certificate\n\
              node: answers at KZNODE (quality 200)\n\
              telnet: [::]:23, [::]:992 (tls)\n\
