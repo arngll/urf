@@ -390,7 +390,12 @@ impl Service {
             let awaiting = transmit.sent();
             tokio::select! {
                 biased;
-                Ok(()) = awaited => return Ok((true, awaiting.acknowledged().get())),
+                Ok(()) = awaited => {
+                    let tries = awaiting.acknowledged();
+                    info!(port = %port, from = %from.to_callsign(), tries = tries.get(),
+                        "ARNGLL: acknowledged");
+                    return Ok((true, tries.get()));
+                }
                 () = self.ack_timer.elapse(awaiting.ack_timeout()) => {}
             }
             self.switch.acks().forget(port, ack);
