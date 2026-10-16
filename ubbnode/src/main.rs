@@ -2,7 +2,7 @@
 
 //! Entry point for ubbnode, the node/BBS/mail application.
 //!
-//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
+//! Design: [session-daemon](/docs/stationd/design/session-daemon.md)
 //!
 //! Sets up tracing, parses the KDL configuration,
 //! opens the stores, wires the session subsystems, and starts every
@@ -123,8 +123,8 @@ fn preflight(invocation: &Invocation, sc: &urf::config::Config) -> anyhow::Resul
     });
     if answers_on_tcp && sc.daemon.is_none() {
         anyhow::bail!(
-            "'{}' configures telnet, SSH or a spawn port on TCP, which sessiond serves; \
-             name sessiond in a daemon section",
+            "'{}' configures telnet, SSH or a spawn port on TCP, which stationd serves; \
+             name stationd in a daemon section",
             invocation.config_path
         );
     }
@@ -291,7 +291,7 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
     ));
     packet.listen(router.clone());
     let _daemon = sc.daemon.as_ref().map(|daemon| {
-        log::info!("Session daemon: {}", daemon.address);
+        log::info!("Station daemon: {}", daemon.address);
         urf::terminal::Handle::spawn(&daemon.address, urf::terminal::listens(sc), router.clone())
     });
 

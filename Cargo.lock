@@ -5413,35 +5413,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sessiond"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-channel",
- "bytes",
- "futures-util",
- "hex",
- "hmac",
- "log",
- "loom",
- "nectar",
- "rand 0.10.3",
- "russh",
- "rustix",
- "sha2 0.11.1",
- "tempfile",
- "terminal",
- "testkit",
- "thiserror 2.0.21",
- "tokio",
- "tokio-stream",
- "tokio-util",
- "tonic",
- "tonic-types",
- "urf",
-]
-
-[[package]]
 name = "sha1"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5787,6 +5758,35 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
+
+[[package]]
+name = "stationd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "bytes",
+ "futures-util",
+ "hex",
+ "hmac",
+ "log",
+ "loom",
+ "nectar",
+ "rand 0.10.3",
+ "russh",
+ "rustix",
+ "sha2 0.11.1",
+ "tempfile",
+ "terminal",
+ "testkit",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-stream",
+ "tokio-util",
+ "tonic",
+ "tonic-types",
+ "urf",
+]
 
 [[package]]
 name = "strength_reduce"

@@ -8,9 +8,9 @@ sends and acknowledges messages.  It serves what it has heard to
 for the node's APRS pages and commands; `ubbnode::aprs::Client` is
 ubbnode's side of it.
 
-It speaks the `usession` protocol directly; it needs nothing of sessiond.
+It speaks the `usession` protocol directly; it needs nothing of stationd.
 The engine (`src/engine.rs` and the modules around it) is sans-IO and
-is the one that lived in sessiond.
+is the one that lived in stationd.
 
 ## Running
 

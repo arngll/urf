@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Prometheus metrics endpoint for the sessiond station.
+//! Prometheus metrics endpoint for the stationd station.
 //!
 //! Exposes a `/metrics` handler that snapshots live session-server
 //! state at scrape time and encodes the registry in the OpenMetrics

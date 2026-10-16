@@ -12,7 +12,7 @@
 //!
 //! The [`services`] submodule contains address and service types for the
 //! unified service hierarchy.
-//! Design: [services-config](/docs/sessiond/design/services-config.md)
+//! Design: [services-config](/docs/stationd/design/services-config.md)
 
 mod kdl_parse;
 pub mod reference;
@@ -1019,7 +1019,7 @@ pub struct Config {
     ///
     /// `None` means the configuration named no services; the binary
     /// decides what that means (ubbnode applies
-    /// [`ServicesConfig::station_defaults`](services::ServicesConfig::station_defaults); the sessiond
+    /// [`ServicesConfig::station_defaults`](services::ServicesConfig::station_defaults); the stationd
     /// daemon rejects configured services).
     pub services: Option<services::ServicesConfig>,
     /// OpenTelemetry and logging.
@@ -1350,13 +1350,13 @@ mod tests {
         let parse = |a: &[&str]| {
             Invocation::parse(
                 a.iter().map(ToString::to_string),
-                "sessiond.kdl",
+                "stationd.kdl",
                 schema::Owner::Either,
             )
             .map(|i| (i.command, i.config_path))
             .map_err(|e| e.to_string())
         };
-        assert_eq!(parse(&[]), Ok((Command::Run, "sessiond.kdl".to_owned())));
+        assert_eq!(parse(&[]), Ok((Command::Run, "stationd.kdl".to_owned())));
         assert_eq!(parse(&["site.kdl"]), Ok((Command::Run, "site.kdl".to_owned())));
         assert_eq!(parse(&["--check", "site.kdl"]), Ok((Command::Check, "site.kdl".to_owned())));
         assert_eq!(parse(&["site.kdl", "--check"]), Ok((Command::Check, "site.kdl".to_owned())));
@@ -1364,7 +1364,7 @@ mod tests {
             parse(&["--add-sysop", "n7lem"]),
             Ok((
                 Command::AddSysop(station::Callsign::of("N7LEM").unwrap()),
-                "sessiond.kdl".to_owned()
+                "stationd.kdl".to_owned()
             ))
         );
         assert_eq!(

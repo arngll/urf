@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [terminal-interface](/docs/sessiond/design/terminal-interface.md)
+//! Design: [terminal-interface](/docs/stationd/design/terminal-interface.md)
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

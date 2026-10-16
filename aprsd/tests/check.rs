@@ -9,7 +9,7 @@ fn check(config: &str) -> Output {
 #[test]
 fn check_says_what_kz2x_would_run_and_exits() {
     let output =
-        check(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/sessiond/stations/kz2x/aprsd.kdl"));
+        check(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/stationd/stations/kz2x/aprsd.kdl"));
     assert_eq!(
         (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
         (

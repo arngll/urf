@@ -2,7 +2,7 @@
 
 //! The configuration schema, and the audit that holds a file to it.
 //!
-//! Design: [config-schema](/docs/sessiond/design/config-schema.md)
+//! Design: [config-schema](/docs/stationd/design/config-schema.md)
 //!
 //! Every section of the configuration file declares the keys it
 //! accepts and what each one takes — a value, a block, repeated
@@ -422,7 +422,7 @@ pub(crate) fn misplaced(source: &str, root: &KdlDocument, here: Owner) -> Vec<St
             let elsewhere = match (here, key.owner) {
                 (Owner::Either, _) | (_, Owner::Either) => None,
                 (Owner::Daemon, Owner::Daemon) | (Owner::Node, Owner::Node) => None,
-                (_, Owner::Daemon) => Some("the sessiond daemon's config (sessiond.kdl)"),
+                (_, Owner::Daemon) => Some("the stationd daemon's config (stationd.kdl)"),
                 (_, Owner::Node) => Some("ubbnode's config (ubbnode.kdl)"),
             };
             if let Some(elsewhere) = elsewhere {

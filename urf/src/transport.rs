@@ -2,7 +2,7 @@
 
 //! Control-plane seam to packetd.
 //!
-//! Design: [extraction](/docs/sessiond/design/extraction.md)
+//! Design: [extraction](/docs/stationd/design/extraction.md)
 //!
 //! The session server never touches a frame.  Everything below the
 //! session layer — AX.25 links, NET/ROM circuits, digipeating,

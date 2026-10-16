@@ -15,7 +15,7 @@ members = [
   "packetd/testkit",
   "aprsd",
   "kissemud",
-  "sessiond",
+  "stationd",
   "timberwolf",
   "timberwolf/modem",
   "timberwolf/l2",

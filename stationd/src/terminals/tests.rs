@@ -41,7 +41,7 @@ impl Drop for Serving {
 impl Serving {
     async fn start(auth: AuthService) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("sessiond.sock");
+        let socket = dir.path().join("stationd.sock");
         let cancel = CancellationToken::new();
         serve(Service::new(auth), &urf::listen::Listen::Unix(socket.clone()), cancel.clone())
             .await
@@ -119,12 +119,12 @@ async fn attaching(
     client: &mut Client,
     session: Option<v1::Session>,
 ) -> Result<Attached, tonic::Status> {
-    let (to_sessiond, requests) = mpsc::channel(8);
-    to_sessiond.send(up(attach_up::Message::Attach(v1::Attach { session }))).await.unwrap();
+    let (to_stationd, requests) = mpsc::channel(8);
+    to_stationd.send(up(attach_up::Message::Attach(v1::Attach { session }))).await.unwrap();
     let mut events = client.attach(ReceiverStream::new(requests)).await?.into_inner();
     let first = events.message().await?.and_then(|e| e.event);
     assert_eq!(first, Some(session_event::Event::Attached(v1::Attached {})));
-    Ok(Attached { up: to_sessiond, events })
+    Ok(Attached { up: to_stationd, events })
 }
 
 async fn attach(client: &mut Client, offered: &Offered) -> Attached {
@@ -521,8 +521,8 @@ async fn a_session_is_attached_once() {
 async fn an_attachment_that_names_no_session_first_is_refused() {
     let serving = Serving::start(auth_with(&[]).await).await;
     let mut client = serving.client().await;
-    let (to_sessiond, requests) = mpsc::channel(1);
-    to_sessiond.send(up(attach_up::Message::Data(b"hi".to_vec()))).await.unwrap();
+    let (to_stationd, requests) = mpsc::channel(1);
+    to_stationd.send(up(attach_up::Message::Data(b"hi".to_vec()))).await.unwrap();
     let refused = match client.attach(ReceiverStream::new(requests)).await {
         Ok(reply) => reply.into_inner().message().await.expect_err("refused"),
         Err(status) => status,
@@ -828,7 +828,7 @@ fn a_session_closes_as_its_caller_or_its_client_ended_it() {
 #[tokio::test]
 async fn a_server_stopped_lets_go_of_its_socket() {
     let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("run").join("sessiond.sock");
+    let socket = dir.path().join("run").join("stationd.sock");
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
     std::fs::write(&socket, b"stale").unwrap();
     let cancel = CancellationToken::new();

@@ -46,22 +46,22 @@ pub fn spawn_ubbnode_with(flags: &[&str], config: &Path) -> ChildGuard {
     spawn_binary(Path::new(env!("CARGO_BIN_EXE_ubbnode")), flags, config)
 }
 
-pub fn spawn_sessiond(config: &Path) -> ChildGuard {
-    spawn_binary(sessiond(), &[], config)
+pub fn spawn_stationd(config: &Path) -> ChildGuard {
+    spawn_binary(stationd(), &[], config)
 }
 
-pub fn sessiond() -> &'static Path {
-    static SESSIOND: OnceLock<PathBuf> = OnceLock::new();
-    SESSIOND.get_or_init(|| {
+pub fn stationd() -> &'static Path {
+    static STATIOND: OnceLock<PathBuf> = OnceLock::new();
+    STATIOND.get_or_init(|| {
         let profile =
             Path::new(env!("CARGO_BIN_EXE_ubbnode")).parent().expect("a profile directory");
         escargot::CargoBuild::new()
-            .package("sessiond")
-            .bin("sessiond")
+            .package("stationd")
+            .bin("stationd")
             .current_release()
             .target_dir(profile.parent().expect("a target directory"))
             .run()
-            .expect("sessiond builds")
+            .expect("stationd builds")
             .path()
             .to_owned()
     })
@@ -158,19 +158,19 @@ pub struct Daemon {
 
 impl Daemon {
     pub fn start(dir: &Path) -> Self {
-        let home = dir.join("sessiond");
+        let home = dir.join("stationd");
         std::fs::create_dir_all(&home).unwrap();
-        let socket = dir.join("sessiond.sock");
+        let socket = dir.join("stationd.sock");
         let config = write_file(
             &home,
-            "sessiond.kdl",
+            "stationd.kdl",
             &format!(
                 "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
                 dir.join("data").display(),
                 socket.display()
             ),
         );
-        Self { child: spawn_sessiond(&config), socket }
+        Self { child: spawn_stationd(&config), socket }
     }
 
     pub fn section(&self) -> String {

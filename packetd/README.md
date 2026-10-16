@@ -18,7 +18,7 @@ kernel AX.25 stack, Direwolf and others, and records what remains.
 |-------|------------|
 | `protocol/` | The protocols as pure state machines: frames, windows, timers, digipeating.  No I/O.  Property-tested and modeled in TLA+ (`docs/formal/`). |
 | `packetd` (`src/`) | The daemon: ports, links, the switch, the router, the session interface.  One OS thread per port and per link; one tokio runtime for the modem client and the gRPC server. |
-| `testkit/` | Stands a packetd, a modem and a caller up for live tests, here and in sessiond. |
+| `testkit/` | Stands a packetd, a modem and a caller up for live tests, here and in stationd. |
 
 Binaries:
 
@@ -103,7 +103,7 @@ before changing what they govern.
   FlexNet, INP3, XNet and ROSE papers.
 
 The session interface is the `usession` protocol, defined in its own
-repository beside this one; [sessiond](../sessiond) is the session daemon that
+repository beside this one; [stationd](../stationd) is the station daemon that
 speaks it to applications.
 
 ## License

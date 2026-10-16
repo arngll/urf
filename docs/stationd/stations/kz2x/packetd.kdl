@@ -2,7 +2,7 @@
 //
 // packetd owns the links: AX.25 on each port, NET/ROM and INP3 between
 // nodes, ROSE where an X.121 number is called, and the session
-// interface sessiond, ubbnode and aprsd reach it over.  It knows nothing
+// interface stationd, ubbnode and aprsd reach it over.  It knows nothing
 // about axpad, ttylinkd or APRS; axpad and ttylinkd are ubbnode's, and
 // they arrive here as circuits addressed to the callsigns ubbnode
 // listens for, and APRS is aprsd's.

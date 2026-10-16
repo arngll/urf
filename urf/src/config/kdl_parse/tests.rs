@@ -139,7 +139,7 @@ fn ssh_host_key_parses() {
 services {
     ssh {
         address tcp "127.0.0.1" 8022
-        host_key "/etc/sessiond/ssh_host_key"
+        host_key "/etc/stationd/ssh_host_key"
     }
 }
 station { id "N7LEM" }
@@ -148,7 +148,7 @@ station { id "N7LEM" }
     .unwrap();
     let cfg = parse_station_config(&doc).unwrap();
     let ssh = cfg.services.unwrap().ssh.unwrap();
-    assert_eq!(ssh.host_key.as_deref(), Some(std::path::Path::new("/etc/sessiond/ssh_host_key")));
+    assert_eq!(ssh.host_key.as_deref(), Some(std::path::Path::new("/etc/stationd/ssh_host_key")));
 }
 
 #[test]
@@ -888,7 +888,7 @@ station {
 telemetry {
     otlp_endpoint "http://localhost:4317"
     service_name "n7lem-node"
-    log_filter "sessiond=debug,tower=warn"
+    log_filter "stationd=debug,tower=warn"
 }
 services {
     telnet {
@@ -922,7 +922,7 @@ services {
     assert_eq!(chat.welcome, "Welcome to chat!");
     assert_eq!(sc.telemetry.otlp_endpoint.as_deref(), Some("http://localhost:4317"));
     assert_eq!(sc.telemetry.service_name.as_deref(), Some("n7lem-node"));
-    assert_eq!(sc.telemetry.log_filter, "sessiond=debug,tower=warn");
+    assert_eq!(sc.telemetry.log_filter, "stationd=debug,tower=warn");
     assert_eq!(sc.storage.sqlite_data_dir, std::path::Path::new("./data/db"));
     let mail = sc.mail().expect("mail should be Some");
     assert_eq!(mail.lifetimes.personal, 60);
@@ -932,7 +932,7 @@ services {
 
 // ── Strict parsing regressions ───────────────────────────────
 //
-// Design: [config-schema](/docs/sessiond/design/config-schema.md).  Each
+// Design: [config-schema](/docs/stationd/design/config-schema.md).  Each
 // config below reads a key the parser reaches only on some
 // paths, or by looking in more than one place; the schema must
 // accept every one, and the parser must read what it accepts.
@@ -944,7 +944,7 @@ use crate::config::parse_kdl_station_config;
 /// Parse through the auditing entry point.
 fn parse(kdl: &str) -> Result<crate::config::Config, crate::config::ConfigError> {
     let stationed;
-    let kdl = if kdl.contains("station") {
+    let kdl = if kdl.replace("stationd", "").contains("station") {
         kdl
     } else {
         stationed = format!("{kdl}\nstation {{ id \"N7LEM\" }}");
@@ -960,16 +960,16 @@ fn accept(kdl: &str) -> crate::config::Config {
 
 #[test]
 fn ssh_host_key_without_a_binding_is_accepted() {
-    accept("services { ssh { host_key \"/etc/sessiond/hk\" } }");
+    accept("services { ssh { host_key \"/etc/stationd/hk\" } }");
 }
 
 #[test]
 fn the_daemon_section_names_the_session_daemon_that_serves_telnet_and_ssh() {
-    let cfg = accept("daemon { address unix \"/run/sessiond/sessions.sock\" }");
+    let cfg = accept("daemon { address unix \"/run/stationd/sessions.sock\" }");
     assert_eq!(
         cfg.daemon,
         Some(config::DaemonConfig {
-            address: config::tnc::Address::Unix("/run/sessiond/sessions.sock".into()),
+            address: config::tnc::Address::Unix("/run/stationd/sessions.sock".into()),
         })
     );
     assert_eq!(accept("station { id \"N7LEM\" }").daemon, None);
@@ -1005,12 +1005,12 @@ fn a_spawn_service_may_answer_on_a_tcp_port() {
 }
 
 #[test]
-fn the_sessions_section_says_where_sessiond_serves_the_session_interface() {
-    let cfg = accept("sessions { address unix \"/run/sessiond/sessions.sock\" }");
+fn the_sessions_section_says_where_stationd_serves_the_session_interface() {
+    let cfg = accept("sessions { address unix \"/run/stationd/sessions.sock\" }");
     assert_eq!(
         cfg.sessions,
         Some(config::SessionsConfig {
-            address: crate::listen::Listen::Unix("/run/sessiond/sessions.sock".into()),
+            address: crate::listen::Listen::Unix("/run/stationd/sessions.sock".into()),
         })
     );
     let cfg = accept("sessions { address tcp \"127.0.0.1\" 50053 }");

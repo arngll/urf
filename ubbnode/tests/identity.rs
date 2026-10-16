@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [authentication](/docs/sessiond/design/authentication.md).
+//! Design: [authentication](/docs/stationd/design/authentication.md).
 
 use std::time::Duration;
 

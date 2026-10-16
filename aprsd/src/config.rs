@@ -115,7 +115,7 @@ mod tests {
     #[test]
     fn kz2x_is_a_configuration() {
         let daemon =
-            Daemon::parse(include_str!("../../docs/sessiond/stations/kz2x/aprsd.kdl")).unwrap();
+            Daemon::parse(include_str!("../../docs/stationd/stations/kz2x/aprsd.kdl")).unwrap();
         assert_eq!(daemon.engine, "unix:/run/packetd/sessions.sock");
         assert_eq!(daemon.serve, std::net::SocketAddr::from(([127, 0, 0, 1], 60053)));
         let aprs = daemon.aprs;

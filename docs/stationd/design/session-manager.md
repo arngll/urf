@@ -3,17 +3,17 @@
 DRAFT for owner review, 2026-10-16.  Governs the restoration of the
 per-session design: stationd spawns a program for each session, and
 ubbnode is that program.  Supersedes the parts of
-[session-daemon.md](../../sessiond/design/session-daemon.md) and
-[terminal-interface.md](../../sessiond/design/terminal-interface.md)
+[session-daemon.md](../../stationd/design/session-daemon.md) and
+[terminal-interface.md](../../stationd/design/terminal-interface.md)
 that make ubbnode a long-running daemon.  Paths below are as the tree
-is today: `sessiond/` is the crate being renamed `stationd`.
+is today: `stationd/` is the crate renamed from `sessiond`.
 
 ## 1. Problem
 
 The design was that the session daemon manages sessions and spawns a
 program for each one.  The node/BBS program is one such program, run
 once per session; it listens for nothing.  What was built instead is
-a long-running ubbnode that listens on packetd and on sessiond, holds
+a long-running ubbnode that listens on packetd and on stationd, holds
 every session in one process, and serves every Internet protocol
 itself.  The owner ruled (2026-10-16) that this is wrong and that the
 system returns to the original direction, with these decisions:
@@ -157,7 +157,7 @@ The code today:
   database race.
 
 And the proof that multi-process SQLite works here is already in the
-tree: `identity.db` is opened by sessiond (`sessiond/src/main.rs`)
+tree: `identity.db` is opened by stationd (`stationd/src/main.rs`)
 and by ubbnode (`ubbnode/src/main.rs`) at the same time, by the
 owner's ruling of 2026-09-16.
 
@@ -492,8 +492,8 @@ are unaffected.  Open question 2.
 
 | Piece | Becomes |
 |---|---|
-| `proto/terminal`, `urf::terminal`, `sessiond/src/terminals/` (the `terminal.v1` server and descriptors) | deleted; stationd's telnet and SSH sessions go to its own router |
-| `sessiond/src/telnet/`, `sessiond/src/terminals/{telnet,ssh}.rs` (the protocols and login) | kept in stationd |
+| `proto/terminal`, `urf::terminal`, `stationd/src/terminals/` (the `terminal.v1` server and descriptors) | deleted; stationd's telnet and SSH sessions go to its own router |
+| `stationd/src/telnet/`, `stationd/src/terminals/{telnet,ssh}.rs` (the protocols and login) | kept in stationd |
 | `ubbnode/src/router.rs` | its rules move to stationd's router; the file is deleted |
 | `ubbnode/src/radio/` | deleted; stationd bridges a circuit to its `urf::tty` |
 | `urf::tty` | runs in stationd only, one per `tty` session, controlled by `Tty`; ubbnode's `Session` reads its standard input instead |
@@ -523,7 +523,7 @@ Each task is one bead; the criterion is what is true when it closes.
    counts and values and that no call returned `SQLITE_BUSY`.
 2. **Shared code moves to `urf`.**  The stores, their record types,
    mail routing, filters and delivery, and the FBB, B1/B2, ABTP and
-   DIDADIT protocols.  Criterion: ubbnode and sessiond build against
+   DIDADIT protocols.  Criterion: ubbnode and stationd build against
    them in `urf`; their tests pass there.
 3. **`proto/station`.**  `station.v1` with `Tty`, `Chat`, `Convers`,
    `Forward` and `Sessions`, and a client handle in `urf` over an

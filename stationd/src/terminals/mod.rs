@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [terminal-interface](/docs/sessiond/design/terminal-interface.md),
-//! [session-daemon](/docs/sessiond/design/session-daemon.md)
+//! Design: [terminal-interface](/docs/stationd/design/terminal-interface.md),
+//! [session-daemon](/docs/stationd/design/session-daemon.md)
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -36,7 +36,7 @@ mod ssh;
 mod status;
 mod telnet;
 
-#[cfg(all(test, sessiond_loom))]
+#[cfg(all(test, stationd_loom))]
 mod loom_models;
 
 #[cfg(test)]

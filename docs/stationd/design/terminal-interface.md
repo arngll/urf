@@ -1,6 +1,6 @@
 # The Terminal Interface
 
-The gRPC interface between sessiond, which answers telnet and SSH
+The gRPC interface between stationd, which answers telnet and SSH
 callers, and the programs that serve them.  It is
 `proto/terminal/proto/terminal/v1/terminal.proto`, package
 `terminal.v1`, and this document governs it; the two change
@@ -9,7 +9,7 @@ and section 11 step 15 call for it (urf-e5u.21).
 
 ## Problem
 
-Until now sessiond served `service Packet`, the radio protocols'
+Until now stationd served `service Packet`, the radio protocols'
 interface, for telnet and SSH: a `TelnetListen` or `SshListen` in
 place of an AX.25 address, circuits whose `Established` carried
 terminal flags (`authenticated`, `local_echo`) and whose stream
@@ -17,13 +17,13 @@ carried `binary`, and every radio RPC answered `Unimplemented`
 (packet-api.md 2.1, 3.1).  The owner ruled (2026-10-13) that telnet
 and SSH leave the published packet API for an interface of their own
 between urf's programs.  The owner ruled (2026-10-16) that nothing
-needs to stay compatible: sessiond stops serving `service Packet` in
+needs to stay compatible: stationd stops serving `service Packet` in
 the same change that moves its client, with no old path beside the
 new one.
 
 ## Who serves and who uses it
 
-- **sessiond serves it.**  It binds the TCP addresses it is asked
+- **stationd serves it.**  It binds the TCP addresses it is asked
   for, speaks telnet or SSH there, logs each caller in against
   `identity.db`, and offers the caller as a session.
 - **ubbnode uses it**, through `urf::terminal::Handle`.  The handle
@@ -31,7 +31,7 @@ new one.
   and a `urf::circuit::Circuit`, the same session-facing types a radio
   circuit arrives as (packet-api.md 10.9).
 - **ttylinkd does not use it.**  It is a client of packetd only, and
-  answers no TCP address through sessiond; its router reads the same
+  answers no TCP address through stationd; its router reads the same
   `Info` and so needs nothing new if it ever does.
 
 It is not published.  It has one server and the clients are urf's,
@@ -42,7 +42,7 @@ so it carries only what those programs use today.
 As in packet.v1 (5.1), the interface is server-side objects named by
 opaque descriptors:
 
-- a **listener**: a TCP address sessiond serves telnet or SSH on for
+- a **listener**: a TCP address stationd serves telnet or SSH on for
   a client;
 - a **session**: one logged-in caller: a telnet connection, an SSH
   shell channel, or an SSH connection's SFTP subsystem.
@@ -53,10 +53,10 @@ stream and carried on a stream of their own.
 What it leaves out of packet.v1, and why:
 
 - **No `Register`, no grace period.**  The connection is the client.
-  When a connection is lost, sessiond closes its listeners and hangs
+  When a connection is lost, stationd closes its listeners and hangs
   up its sessions, as packet.v1 does with a grace of 0 (5.3).  A
-  caller's TCP connection cannot outlive sessiond, so nothing would
-  be resumed across a sessiond restart, and a client restart has no
+  caller's TCP connection cannot outlive stationd, so nothing would
+  be resumed across a stationd restart, and a client restart has no
   callers worth keeping.
 - **No hold, accept or refuse.**  A caller has connected and logged
   in before it is offered; there is no protocol answer to withhold.
@@ -64,16 +64,16 @@ What it leaves out of packet.v1, and why:
   attachment.  Its end without a `Disconnect` hangs the caller up.
 - **No instance.**  Descriptors are keyed by a secret chosen at each
   start, so one from another instance is unknown (D2 below).
-- **No status, ports or monitor.**  No client asks sessiond for them.
+- **No status, ports or monitor.**  No client asks stationd for them.
 
 ## Rules
 
-**The server** is sessiond.  **A client** is a gRPC connection to it.
+**The server** is stationd.  **A client** is a gRPC connection to it.
 
 ### Types and descriptors
 
 **T1. Socket address.**  `SocketAddress` is an IP address of 4 or 16
-bytes and a port of 0 to 65535.  Port 0 in a `Listen` lets sessiond
+bytes and a port of 0 to 65535.  Port 0 in a `Listen` lets stationd
 choose; `ListenReply.bound` says what it chose.
 
 **T2. Callsign.**  1 to 6 characters from `A`-`Z` and `0`-`9`, upper
@@ -81,7 +81,7 @@ case.  A telnet caller types a callsign at the login prompt and an
 SSH caller gives one as its user name; both fold to upper case, and
 neither may give an SSID.
 
-**T3. Enums.**  Every enum's zero is `*_UNSPECIFIED`, which sessiond
+**T3. Enums.**  Every enum's zero is `*_UNSPECIFIED`, which stationd
 never sends.  A client that reads zero or a value it does not know
 treats the field as not known to it.
 
@@ -94,19 +94,19 @@ parsed types on both sides.
 bytes, and a listener's descriptor never names a session.
 
 **D2. Unforgeable.**  A descriptor is an object number and a MAC over
-the object's kind and number, keyed by a secret sessiond chooses at
-each start.  A descriptor sessiond did not issue in this run, or one
+the object's kind and number, keyed by a secret stationd chooses at
+each start.  A descriptor stationd did not issue in this run, or one
 issued to another connection, is `NOT_FOUND` (`UNKNOWN_DESCRIPTOR`);
 the two are not told apart.
 
 **D3. Never reused.**  Listener and session numbers each count up
-from 1 for the life of the server.  The numbers appear in sessiond's
+from 1 for the life of the server.  The numbers appear in stationd's
 logs and in the client's session table; a number names nothing in a
 request.
 
 ### Errors
 
-**E1.**  A gRPC status reports misuse or a request sessiond cannot
+**E1.**  A gRPC status reports misuse or a request stationd cannot
 carry out.  Its `google.rpc.ErrorInfo` has domain `terminal.v1` and,
 as reason, a `terminal.v1.ErrorReason` value's name without the
 `ERROR_REASON_` prefix:
@@ -126,11 +126,11 @@ status.  Events carry no free text.
 
 **A1. Listen.**  `Listen` names telnet or SSH and a socket address,
 and the server binds it at once.  Telnet may ask for TLS, with PEM
-files on sessiond's host or a self-signed certificate, and for SRP-6a
-logins.  SSH may name a host key file, which sessiond generates when
+files on stationd's host or a self-signed certificate, and for SRP-6a
+logins.  SSH may name a host key file, which stationd generates when
 it is missing; unset keeps a key for the listener's life only.  The
 reply carries the listener's descriptor, its number, the address
-bound and the backlog granted.  `service` is a name for sessiond's
+bound and the backlog granted.  `service` is a name for stationd's
 logs and nothing else.
 
 **A2. Backlog.**  A caller who has logged in waits in the listener's
@@ -139,7 +139,7 @@ request names 1 to 1024.  A caller arriving at a full backlog is told
 "The station is busy; try again later." and hung up.
 
 **A3. Calls.**  `Calls(listener)` delivers each waiting caller once,
-as `Offered`.  sessiond takes a caller from the backlog only when the
+as `Offered`.  stationd takes a caller from the backlog only when the
 stream has room for it, so no caller is taken and then lost.  A new
 `Calls` on the same listener ends the old one `ABORTED` (`REPLACED`).
 Ending a `Calls` stream does not close the listener; its callers
@@ -163,7 +163,7 @@ already offered.  It succeeds on a listener already closed.
 ### Sessions
 
 **S1. Attach.**  `Attach` is a bidirectional call whose first
-message names an offered session.  sessiond answers `Attached`, and
+message names an offered session.  stationd answers `Attached`, and
 then the session's events.  A first message of another kind is
 `FAILED_PRECONDITION` (`NOT_ATTACHED_FIRST`); a session attached
 before, or ended, is `NOT_WAITING`.
@@ -177,7 +177,7 @@ telnet session's `local_echo` when the caller's terminal takes up or
 gives up its own echo, and `Closed`, the last event, after which the
 stream ends `OK`.
 
-**S4. Disconnect.**  sessiond writes to the caller everything sent
+**S4. Disconnect.**  stationd writes to the caller everything sent
 before the `Disconnect` and hangs up; the attachment ends with
 `Closed{DISCONNECTED}`.
 
@@ -188,15 +188,15 @@ before the `Disconnect` and hangs up; the attachment ends with
 
 **S6. An attachment that ends without `Disconnect`** — cancelled, or
 with its connection — hangs the caller up.  A stream that ends
-without `Closed` means sessiond has gone.
+without `Closed` means stationd has gone.
 
-**S7. Owner gone.**  When a connection is lost, sessiond closes its
+**S7. Owner gone.**  When a connection is lost, stationd closes its
 listeners (A5) and hangs up every session offered to it, attached or
 not.
 
 ### Flow control and liveness
 
-**F1.**  Each session is its own stream.  sessiond reads a session's
+**F1.**  Each session is its own stream.  stationd reads a session's
 attachment only as fast as the caller's connection takes it, and
 reads the caller's connection only as fast as the attachment takes
 it, beyond a fixed queue of 32 messages each way.  Both ends receive
@@ -208,7 +208,7 @@ into an HTTP/2 stream window of 16 KiB.
 
 ### Restarts
 
-**R1. sessiond restarts.**  Its callers' connections end with it.
+**R1. stationd restarts.**  Its callers' connections end with it.
 The client's calls fail `UNAVAILABLE`; it connects again, retrying
 from 100 ms, doubling to 30 s, and asks for every listener again.
 
@@ -251,7 +251,7 @@ message SocketAddress {           // T1
 
 // ---- Listeners ------------------------------------------------------
 
-message Pem {                     // files on sessiond's host
+message Pem {                     // files on stationd's host
   string cert = 1;
   string key = 2;
 }
@@ -282,7 +282,7 @@ message ListenRequest {
     SshListen ssh = 2;
   }
   optional uint32 backlog = 3;    // 1-1024; unset: 16 (A2)
-  string service = 4;             // for sessiond's logs only
+  string service = 4;             // for stationd's logs only
 }
 
 message ListenReply {
@@ -388,7 +388,7 @@ inside it; what it takes and gives are urf's parsed types.
 
 ## Testing
 
-- sessiond's tests drive the service over a Unix socket: a telnet
+- stationd's tests drive the service over a Unix socket: a telnet
   and an SSH caller logged in are offered with their callsigns and
   flags; data, `binary` and `local_echo` reach the other side;
   `Disconnect`, a caller's hang-up and a reset end the session as
@@ -399,7 +399,7 @@ inside it; what it takes and gives are urf's parsed types.
 - urf's tests pin the conversions: socket addresses, listen
   requests both ways, offers to `Info`, and session events to what a
   `Circuit` reads.
-- ubbnode's `tests/terminal.rs` runs sessiond and ubbnode as
+- ubbnode's `tests/terminal.rs` runs stationd and ubbnode as
   processes: telnet and SSH logins reach the node prompt, `B` ends
-  the session with the connection closed, and after sessiond is
+  the session with the connection closed, and after stationd is
   killed and started again a telnet login reaches the prompt again.

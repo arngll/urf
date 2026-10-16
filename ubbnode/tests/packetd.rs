@@ -2,7 +2,7 @@
 
 //! Each protocol through a live packetd reaches ubbnode.
 //!
-//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md).
+//! Design: [session-daemon](/docs/stationd/design/session-daemon.md).
 //!
 //! Two or three packetd instances share `ether` channels — a modem with
 //! no radio in it — or a pair of `axinetd` modems peered over UDP, and
@@ -201,7 +201,7 @@ impl Stations {
     fn ubbnode_over(&mut self, engine: &str) -> u16 {
         let [telnet_port] = free_ports::<1>();
         let data_dir = self.dir.path().join("data");
-        let daemon = self.sessiond("N7LEM", &data_dir);
+        let daemon = self.stationd("N7LEM", &data_dir);
         let config = write_file(
             self.dir.path(),
             "ubbnode.kdl",
@@ -212,21 +212,21 @@ impl Stations {
         telnet_port
     }
 
-    fn sessiond(&mut self, callsign: &str, data_dir: &Path) -> PathBuf {
+    fn stationd(&mut self, callsign: &str, data_dir: &Path) -> PathBuf {
         let name = callsign.to_lowercase();
-        let socket = self.dir.path().join(format!("sessiond-{name}.sock"));
+        let socket = self.dir.path().join(format!("stationd-{name}.sock"));
         let config = write_file(
             self.dir.path(),
-            &format!("sessiond-{name}.kdl"),
+            &format!("stationd-{name}.kdl"),
             &format!(
                 "station {{\n    id \"{callsign}\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
                 data_dir.display(),
                 socket.display()
             ),
         );
-        let log = self.dir.path().join(format!("sessiond-{name}.log"));
-        self.children.push(spawn(support::sessiond(), &[config.to_str().unwrap()], &log));
-        wait_for_socket(&format!("sessiond {callsign}"), &socket, Duration::from_secs(10));
+        let log = self.dir.path().join(format!("stationd-{name}.log"));
+        self.children.push(spawn(support::stationd(), &[config.to_str().unwrap()], &log));
+        wait_for_socket(&format!("stationd {callsign}"), &socket, Duration::from_secs(10));
         socket
     }
 
@@ -242,7 +242,7 @@ impl Stations {
         let [telnet_port] = free_ports::<1>();
         let name = callsign.to_lowercase();
         let data_dir = self.dir.path().join(format!("{name}-data"));
-        let daemon = self.sessiond(callsign, &data_dir);
+        let daemon = self.stationd(callsign, &data_dir);
         let config = write_file(
             self.dir.path(),
             &format!("ubbnode-{name}.kdl"),

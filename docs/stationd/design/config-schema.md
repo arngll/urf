@@ -13,7 +13,7 @@ everything else: a config with `node_idd` (typo'd key) and
 against the current binaries.  There is also no reference an
 operator can write a config against; the only complete enumeration
 of sections and keys is the parser source.  Both gaps got worse
-with the sessiond.kdl/ubbnode.kdl split: the foreign-section rejection
+with the stationd.kdl/ubbnode.kdl split: the foreign-section rejection
 catches known sections in the wrong file, but a misspelled or
 misplaced unknown key vanishes silently in either.
 
@@ -42,10 +42,10 @@ is an error, not a warning, consistent with the phase-2
 foreign-section rejection.  The nearest-match suggestion comes from
 the recorded known-key set for that section.
 
-**2. A reference document: `docs/sessiond/config.md`.**
+**2. A reference document: `docs/stationd/config.md`.**
 
 One page, kept in the repository: every section and key, with type,
-default, which binary consumes it (sessiond, ubbnode, or both), and the
+default, which binary consumes it (stationd, ubbnode, or both), and the
 presence-means-enabled rule stated once.  Hand-written prose,
 drift-guarded by tests:
 
@@ -64,7 +64,7 @@ recommendation.
 
 **3. `--check` on both binaries.**
 
-`sessiond --check sessiond.kdl` / `ubbnode --check ubbnode.kdl` parses the
+`stationd --check stationd.kdl` / `ubbnode --check ubbnode.kdl` parses the
 file, applies strict parsing and the binary's foreign-section
 rejection, prints what would run (or the errors), and exits without
 booting.  For migration after the split and for CI.
@@ -82,7 +82,7 @@ the reference document is the source to transcribe.
 1. Strict parsing (the safety property; smallest diff surface:
    helper signatures plus the wrapper).
 2. `--check` (thin once strict parsing exists).
-3. `docs/sessiond/config.md` with its drift tests.
+3. `docs/stationd/config.md` with its drift tests.
 
 Dead config the strict parser will expose — sections and keys that
 parse into fields nothing reads — gets its own audit task: each is
@@ -139,7 +139,7 @@ silently discarded — it now starts SMTP.
 **Drift.**  A key the parser reads but the schema omits is rejected;
 the parser's own tests, which set real keys and assert the values
 that come back, are what catch it.  A key the schema accepts but no
-code reads is dead config, which usrv-1ny.4 audits.  `docs/sessiond/config.md`
+code reads is dead config, which usrv-1ny.4 audits.  `docs/stationd/config.md`
 (usrv-1ny.3) is hand-written and checked against the schema, below.
 
 Out of scope then and landed since: values (usrv-1ny.5, below).
@@ -190,7 +190,7 @@ NET/ROM, a chat link without a remote is refused rather than dropped.
 The parse functions that returned plain values return `Result`, and
 the setter macros propagate with `?`.
 
-**`--check` (usrv-1ny.2).**  `sessiond --check sessiond.kdl` and
+**`--check` (usrv-1ny.2).**  `stationd --check stationd.kdl` and
 `ubbnode --check ubbnode.kdl` read the file, run the schema audit and the
 value parsing, apply the binary's own foreign-section rejection, and
 then either print one line per thing that would run (the identity,
@@ -203,7 +203,7 @@ it does when booting.  `config::summary::summary` renders the lines
 from the finalized `station::Config`, so what `--check` prints is what
 the binary would read, not a second reading of the file.
 
-**The reference (usrv-1ny.3).**  `docs/sessiond/config.md` is hand-written:
+**The reference (usrv-1ny.3).**  `docs/stationd/config.md` is hand-written:
 every section and key with its type, default and meaning, the binary
 that reads each section, the presence-means-enabled rule stated once
 with its two exceptions (`isp` and `upnp` also need `enabled #true`),
@@ -215,7 +215,7 @@ every accepted key as such a path, and the reference must name each
 one (accepted ⊆ documented); every path the reference names must be
 in that inventory (documented ⊆ accepted); and every fenced `kdl`
 example must pass the schema audit and the value parsing, the two
-tagged `kdl sessiond` and `kdl ubbnode` by running the binary itself with
+tagged `kdl stationd` and `kdl ubbnode` by running the binary itself with
 `--check` and comparing what it says would run.  The document is not
 generated, as the 2026-09-03 note above supposed: the drift tests
 give the same no-rot guarantee and the prose stays prose.
@@ -265,7 +265,7 @@ and aprsd refuses a `digipeat` block.
 
 ## Which binary reads a key (2026-09-21, usrv-6so.92)
 
-Each key declares who reads it: both binaries, the sessiond daemon, or
+Each key declares who reads it: both binaries, the stationd daemon, or
 ubbnode.  A binary loading its config asks the schema for the keys it
 does not read and refuses the file naming each with its line and the
 config it belongs in, in place of the hand-kept lists the two mains
@@ -279,7 +279,7 @@ their parsers, which stop at the first error, so `--check` named one
 error a run and a key no parser read was ignored.  Each now declares
 its sections in its own `config/schema.rs` and runs the same audit
 before its parser, so `--check` names every key the schema refuses at
-once, as sessiond, ubbnode and ttylinkd do; the first value the parser
+once, as stationd, ubbnode and ttylinkd do; the first value the parser
 refuses is still the only one named.
 
 The audit and the types a schema is written in moved from

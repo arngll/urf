@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md),
-//! [authentication](/docs/sessiond/design/authentication.md)
+//! Design: [session-daemon](/docs/stationd/design/session-daemon.md),
+//! [authentication](/docs/stationd/design/authentication.md)
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -298,13 +298,13 @@ mod tests {
         ubbnode.set_password(&password_hash(), &who("N7LEM"), "s3cret").await.unwrap();
         ubbnode.grant(&who("N7LEM"), Role::Sysop).unwrap();
 
-        let sessiond = Local::new(store.clone());
+        let stationd = Local::new(store.clone());
         assert_eq!(
-            sessiond.verify(&who("N7LEM"), "s3cret").await.unwrap(),
+            stationd.verify(&who("N7LEM"), "s3cret").await.unwrap(),
             Verified::Authenticated { sysop: true }
         );
-        assert_eq!(sessiond.verify(&who("N7LEM"), "wrong").await.unwrap(), Verified::Failed);
-        assert!(sessiond.srp_challenge(&who("N7LEM")).unwrap().is_some());
+        assert_eq!(stationd.verify(&who("N7LEM"), "wrong").await.unwrap(), Verified::Failed);
+        assert!(stationd.srp_challenge(&who("N7LEM")).unwrap().is_some());
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-# sessiond and ubbnode
+# stationd and ubbnode
 
 A packet radio station in two daemons over one library, descended from
 `ubpq-rs` and from G8BPQ's LinBPQ.  Both speak to
@@ -7,7 +7,7 @@ A packet radio station in two daemons over one library, descended from
 
 | Binary | What it is |
 |--------|------------|
-| `sessiond` | The session daemon: it serves the session interface to applications, listens for telnet and SSH callers, logs them in against the identity database, and hands each caller on as a circuit, the way packetd hands on a radio caller. |
+| `stationd` | The station daemon: it serves the session interface to applications, listens for telnet and SSH callers, logs them in against the identity database, and hands each caller on as a circuit, the way packetd hands on a radio caller. |
 | `ubbnode` | The node: the command interface, the BBS and its mail forwarding (FBB and ABTP), chat, the web pages, and the internet mail servers. |
 | `ttylinkd` | Keyboard to keyboard: an operator's terminal answering calls to the talk address. |
 
@@ -34,12 +34,12 @@ are the live ones, and only `tools/interop.sh` runs them.
 
 ## Configuration
 
-`sessiond` reads `sessiond.kdl` and `ubbnode` reads `ubbnode.kdl`, or the path
+`stationd` reads `stationd.kdl` and `ubbnode` reads `ubbnode.kdl`, or the path
 given on the command line; both use one schema, and each binary
 refuses the sections it does not run.  `ttylinkd` reads a file of
-its own.  `docs/sessiond/config.md` is the reference, key by key, and is held
-to the schema by the tests; `docs/sessiond/stations/` holds worked
-configurations.  `sessiond --check` and `ubbnode --check` read a file,
+its own.  `docs/stationd/config.md` is the reference, key by key, and is held
+to the schema by the tests; `docs/stationd/stations/` holds worked
+configurations.  `stationd --check` and `ubbnode --check` read a file,
 report every error, and otherwise print what would run; `ttylinkd`,
 `packetd`, `aprsd`, `kissemud` and `timberwolf` take `--check` as well.
 
@@ -48,28 +48,28 @@ report every error, and otherwise print what would run; `ttylinkd`,
 The design documents say why the code is the way it is; read them
 before changing what they govern.
 
-* `docs/sessiond/design/session-daemon.md`: the split into a session daemon
+* `docs/stationd/design/session-daemon.md`: the split into a session daemon
   and an application, and the interface between them.
-* `docs/sessiond/design/session-wiring.md`, `terminal-interface.md` and
+* `docs/stationd/design/session-wiring.md`, `terminal-interface.md` and
   `docs/packetd/design/packet-api.md`: how a circuit reaches a session,
   and how a session reaches the engine.
-* `docs/ubbnode/design/session-modes.md`, `docs/sessiond/design/tty.md`,
+* `docs/ubbnode/design/session-modes.md`, `docs/stationd/design/tty.md`,
   `docs/ubbnode/design/command-definitions.md` and
   `composable-commands.md`: what a session is, its terminal, and
   its command language.
 * `docs/ubbnode/design/bbs-mvc.md`, `mail-routing.md`, `mail-filters.md`,
   `forward-session.md`, `abtp-wiring.md` and `white-pages.md`: the
   BBS and its mail.
-* `docs/sessiond/design/authentication.md`: identities, roles and the ways in.
-* `docs/sessiond/design/services-config.md`, `config-schema.md` and
+* `docs/stationd/design/authentication.md`: identities, roles and the ways in.
+* `docs/stationd/design/services-config.md`, `config-schema.md` and
   `config-isomorphism.md`: the configuration model.
-* `docs/sessiond/design/keyboard-to-keyboard.md`: ttylinkd.
-* `docs/sessiond/design/service-daemons.md`: why APRS and the TNC emulator
+* `docs/stationd/design/keyboard-to-keyboard.md`: ttylinkd.
+* `docs/stationd/design/service-daemons.md`: why APRS and the TNC emulator
   live beside this repository, and MQTT monitoring in packetd.
-* `docs/sessiond/design/monitor.md`, `docs/ubbnode/design/convers.md`,
+* `docs/stationd/design/monitor.md`, `docs/ubbnode/design/convers.md`,
   `chat-link-tasks.md`, `http-terminal.md`: the monitor, convers, chat
   and the web terminal.
-* `docs/sessiond/design/scope.md`, `extraction.md`, `salvage-audit.md`,
+* `docs/stationd/design/scope.md`, `extraction.md`, `salvage-audit.md`,
   `onair-audit.md`: what is in scope, and where the code came from.
 
 ## License

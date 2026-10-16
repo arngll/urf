@@ -176,7 +176,7 @@ async fn run(client: Client, listens: Vec<Listen>, router: Arc<dyn Router>) {
     let mut backoff = Backoff::doubling(FIRST_RETRY, LONGEST_RETRY);
     loop {
         let status = attach(client.clone(), &listens, &router, &mut backoff).await;
-        log::warn!("sessiond is out of reach: {}", status.message());
+        log::warn!("stationd is out of reach: {}", status.message());
         tokio::time::sleep(backoff.wait()).await;
     }
 }
@@ -196,15 +196,15 @@ async fn attach(
                 let reply = reply.into_inner();
                 let Some(listener) = reply.listener else {
                     close(&mut client, held).await;
-                    return tonic::Status::internal("sessiond named no listener");
+                    return tonic::Status::internal("stationd named no listener");
                 };
-                log::info!("sessiond listens for {listen} (listener {})", reply.number);
+                log::info!("stationd listens for {listen} (listener {})", reply.number);
                 held.push(listener.clone());
                 let service = listen.service().clone();
                 calls.spawn(session::answer(client.clone(), listener, service, router.clone()));
             }
             Err(status) if status.code() == tonic::Code::InvalidArgument => {
-                log::warn!("sessiond will not listen for {listen}: {}", status.message());
+                log::warn!("stationd will not listen for {listen}: {}", status.message());
             }
             Err(status) => {
                 close(&mut client, held).await;

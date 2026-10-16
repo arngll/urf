@@ -156,7 +156,7 @@ continue to pass unchanged.
 
 ## Update: session-daemon phase 1 (2026-09-02)
 
-The session-daemon split ([session-daemon](../../sessiond/design/session-daemon.md),
+The session-daemon split ([session-daemon](../../stationd/design/session-daemon.md),
 usrv-h6i phase 1) cut this decomposition along the daemon/application
 boundary:
 

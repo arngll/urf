@@ -34,7 +34,7 @@ From the bottom:
    | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, `Connector` | `sessiond::core::transport` |
    | `urf::session`, `urf::sessions` | Routing a circuit to a session, and the table of live sessions | `sessiond::core::{session, sessions}` |
    | `urf::engine` | The gRPC attachment to a packet engine | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32) |
-   | `urf::terminal` | The client of sessiond's terminal interface ([terminal-interface](../sessiond/design/terminal-interface.md)): the telnet and SSH listeners the services ask for, and the handle that offers their sessions to a router | `urf::engine`'s terminal listeners (urf-e5u.21) |
+   | `urf::terminal` | The client of stationd's terminal interface ([terminal-interface](../stationd/design/terminal-interface.md)): the telnet and SSH listeners the services ask for, and the handle that offers their sessions to a router | `urf::engine`'s terminal listeners (urf-e5u.21) |
    | `urf::monitor` | Decoding and keeping monitored frames | `sessiond::core::monitor`, less the MHEARD updater |
    | `urf::tty` | The terminal line discipline | `sessiond::apps::tty` |
    | `urf::identity`, `urf::auth` | Who a caller is, and logging them in | `sessiond::identity`, `sessiond::apps::auth` |
@@ -55,7 +55,7 @@ From the bottom:
 
 2. **Programs**, each depending on `urf` and `urf-protocol` and never
    on another program:
-   - **`sessiond`** — the session daemon, a binary: it terminates
+   - **`stationd`** — the station daemon, a binary: it terminates
      telnet and SSH and offers their sessions on the terminal
      interface, `proto/terminal` (`terminals`, `telnet`).
    - **`ubbnode`** — the node, BBS, mail and chat application and
@@ -67,7 +67,7 @@ From the bottom:
      servers, and `services`.
    - **`ttylinkd`**, **`aprsd`**, **`kissemud`** — unchanged in
      shape; `ttylinkd` and `aprsd` take what they shared with
-     sessiond from `urf`.
+     stationd from `urf`.
 
 Within `urf` and within each program, a module depends only on
 modules at or below its own level.  No module imports a program.
@@ -88,7 +88,7 @@ modules in this order):
    `monitor`, `tty` — circuits and the session interface's terms,
    routing a circuit to a session, monitored frames and the terminal.
 6. `engine`, `terminal` — the attachments to a packet engine and to
-   sessiond's terminals.
+   stationd's terminals.
 
 `test_util` is above them all, for tests.
 
@@ -409,7 +409,7 @@ Steps 10 to 34 are done (2026-10-14).
 | `mail::wp::logic` | `ubbnode::store::wp::logic` |
 | `mail`, `chat`, `convers` (the rest) | `ubbnode::…` |
 | `apps::{tty, auth, serve, tls}` | `urf::…` |
-| `apps::{terminals, telnet}` | `sessiond` (a program) |
+| `apps::{terminals, telnet}` | `stationd` (a program) |
 | `apps` (`StoreHandles`, `ServiceHandles`, `app_modes`) | `ubbnode::store::StoreHandles`, `ubbnode::services::ServiceHandles`, `ubbnode::wiring` |
 | `apps::session_router` | `ubbnode::router` |
 | `apps::{webmail, webconfig, mail_admin}` | `ubbnode::http::…` |

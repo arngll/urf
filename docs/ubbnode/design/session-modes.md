@@ -482,7 +482,7 @@ through the `mock_io` adapter that already exists.
 
 ## Update: application factories behind AppModes (2026-09-02)
 
-Session-daemon phase 1 ([session-daemon](../../sessiond/design/session-daemon.md),
+Session-daemon phase 1 ([session-daemon](../../stationd/design/session-daemon.md),
 usrv-h6i) split mode construction in two.  `ModeMaker` (implemented
 as `Maker`) retains only the machinery modes — gateway, L2 connect,
 FBB stub, spawn, ABTP — and holds only daemon-side state

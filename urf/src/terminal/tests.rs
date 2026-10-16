@@ -187,7 +187,7 @@ fn closed(reason: v1::closed::Reason) -> Option<Received> {
 }
 
 #[test]
-fn what_sessiond_says_on_a_session_is_read_as_a_circuit_reads_it() {
+fn what_stationd_says_on_a_session_is_read_as_a_circuit_reads_it() {
     use v1::session_event::Event;
     assert_eq!(
         wire::received(event(Event::Data(b"hi".to_vec()))),
@@ -211,7 +211,7 @@ fn a_session_closes_as_the_caller_or_the_client_ended_it() {
 }
 
 #[test]
-fn a_session_that_ends_without_a_close_is_sessiond_failing() {
+fn a_session_that_ends_without_a_close_is_stationd_failing() {
     assert_eq!(
         wire::received(None),
         Some(Received::Closed(Close {
@@ -223,7 +223,7 @@ fn a_session_that_ends_without_a_close_is_sessiond_failing() {
         closed(v1::closed::Reason::Unspecified),
         Some(Received::Closed(Close {
             reason: Reason::DaemonFailure,
-            detail: "sessiond named close reason 0, which is not one".to_owned(),
+            detail: "stationd named close reason 0, which is not one".to_owned(),
         }))
     );
 }
@@ -265,14 +265,14 @@ fn station_config() -> crate::config::Config {
         telnet: Some(TelnetConfig {
             tcp: Bindings::new(vec![
                 binding("127.0.0.1:8010", None),
-                binding("[::]:8443", Some(("/etc/sessiond/cert.pem", "/etc/sessiond/key.pem"))),
+                binding("[::]:8443", Some(("/etc/stationd/cert.pem", "/etc/stationd/key.pem"))),
             ])
             .unwrap(),
             transmit: crate::config::Transmit::default(),
         }),
         ssh: Some(SshConfig {
             tcp: Bindings::new(vec![binding("127.0.0.1:8022", None)]).unwrap(),
-            host_key: Some("/etc/sessiond/ssh_host_key".into()),
+            host_key: Some("/etc/stationd/ssh_host_key".into()),
             transmit: crate::config::Transmit::default(),
         }),
         spawn: vec![spawned_wx()],
@@ -286,9 +286,9 @@ fn telnet_on(service: &str, address: &str, tls: Option<Tls>, srp: bool) -> Liste
 }
 
 #[test]
-fn ubbnode_listens_on_sessiond_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
+fn ubbnode_listens_on_stationd_for_its_telnet_and_ssh_bindings_and_its_spawn_ports() {
     let files =
-        Tls::Files { cert: "/etc/sessiond/cert.pem".into(), key: "/etc/sessiond/key.pem".into() };
+        Tls::Files { cert: "/etc/stationd/cert.pem".into(), key: "/etc/stationd/key.pem".into() };
     assert_eq!(
         super::listens(&station_config()),
         vec![
@@ -298,7 +298,7 @@ fn ubbnode_listens_on_sessiond_for_its_telnet_and_ssh_bindings_and_its_spawn_por
             Listen::Ssh {
                 service: Name::parse("ssh").unwrap(),
                 address: at("127.0.0.1:8022"),
-                host_key: Some("/etc/sessiond/ssh_host_key".into()),
+                host_key: Some("/etc/stationd/ssh_host_key".into()),
             },
         ]
     );

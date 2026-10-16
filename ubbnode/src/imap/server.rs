@@ -2,7 +2,7 @@
 
 //! IMAP4rev1 TCP server — async wiring for the `imap-next` state machine.
 //!
-//! Design: [services-config](/docs/sessiond/design/services-config.md)
+//! Design: [services-config](/docs/stationd/design/services-config.md)
 
 use std::num::NonZeroU32;
 

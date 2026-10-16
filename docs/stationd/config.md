@@ -1,8 +1,8 @@
 # Configuration reference
-`sessiond` reads `sessiond.kdl` and `ubbnode` reads `ubbnode.kdl`, or the path
+`stationd` reads `stationd.kdl` and `ubbnode` reads `ubbnode.kdl`, or the path
 given on the command line.  Both files use the same schema; each
 binary refuses the sections it does not run.  `ttylinkd` reads its
-own file, described last.  `sessiond --check` and
+own file, described last.  `stationd --check` and
 `ubbnode --check` read a file, report every error in it, and otherwise
 print what would run; so does `ttylinkd --check`.  `packetd`, `aprsd`,
 `kissemud` and `timberwolf` take `--check` too: each reads its file,
@@ -15,12 +15,12 @@ present in the file; leaving the section out turns it off.
 
 ## A daemon's config
 
-```kdl sessiond
+```kdl stationd
 station {
     id "N7LEM"
 }
 sessions {
-    address unix "/run/sessiond/sessions.sock"
+    address unix "/run/stationd/sessions.sock"
 }
 tnc {
     address url "http://127.0.0.1:9100"
@@ -44,7 +44,7 @@ netrom {
     id "N7LEM-3"
 }
 daemon {
-    address unix "/run/sessiond/sessions.sock"
+    address unix "/run/stationd/sessions.sock"
 }
 tnc {
     address url "http://127.0.0.1:9100"
@@ -141,7 +141,7 @@ services {
 }
 ```
 
-A section's table says which binary reads it: sessiond, ubbnode, or both.
+A section's table says which binary reads it: stationd, ubbnode, or both.
 Each binary refuses a section the other one reads.
 
 ## `station` (both)
@@ -204,9 +204,9 @@ this says.
 
 ## `daemon` (ubbnode, ttylinkd)
 
-Present, ubbnode listens on the session daemon, sessiond, for what it
+Present, ubbnode listens on the station daemon, stationd, for what it
 answers over TCP: each `services.telnet` binding, each
-`services.ssh` binding, and each spawn service's `address tcp`.  sessiond
+`services.ssh` binding, and each spawn service's `address tcp`.  stationd
 binds those addresses, speaks telnet and SSH there, logs callers in
 against `identity.db`, and hands each logged-in caller to ubbnode as a
 circuit, the way packetd hands it a radio caller.  ubbnode refuses a
@@ -214,7 +214,7 @@ telnet or SSH binding, or a spawn port on TCP, without it.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `daemon.address` | `unix "/path"` or `url "http://host:port"` | required | sessiond's session interface: its `sessions.address`.  For a ttylinkd, the session interface it answers calls through: packetd's `sessions.address`, or sessiond's. |
+| `daemon.address` | `unix "/path"` or `url "http://host:port"` | required | stationd's session interface: its `sessions.address`.  For a ttylinkd, the session interface it answers calls through: packetd's `sessions.address`, or stationd's. |
 
 ## `talk` (ttylinkd)
 
@@ -240,16 +240,16 @@ advertises the first `ax25` address, so the block names one.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `telemetry.otlp_endpoint` | string | none | An OpenTelemetry collector to export to. |
-| `telemetry.service_name` | string | the binary's name (`sessiond` or `ubbnode`) | The service name reported to the collector. |
+| `telemetry.service_name` | string | the binary's name (`stationd` or `ubbnode`) | The service name reported to the collector. |
 | `telemetry.log_filter` | string | `"info"` | The log filter, in `tracing` directive syntax. |
 
-## `sessions` (sessiond)
+## `sessions` (stationd)
 
-Where sessiond serves the session interface for the terminal protocols,
+Where stationd serves the session interface for the terminal protocols,
 telnet and SSH, which it speaks for the application the way packetd
 speaks the radio protocols.  ubbnode names this address in its
 `daemon` section and listens there for its telnet and SSH bindings.
-sessiond authenticates those callers against `identity.db` under
+stationd authenticates those callers against `identity.db` under
 `station.storage`, the same file ubbnode opens.
 
 | Key | Type | Default | Meaning |
@@ -265,8 +265,8 @@ read the same way when `services` does not also have it.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `services.node` | block | The node's command interface: where it answers besides the station ID. |
-| `services.telnet` | block | Telnet bindings, which sessiond serves for ubbnode (see `daemon`); the listener keys below. |
-| `services.ssh` | block | SSH bindings, which sessiond serves for ubbnode (see `daemon`). |
+| `services.telnet` | block | Telnet bindings, which stationd serves for ubbnode (see `daemon`); the listener keys below. |
+| `services.ssh` | block | SSH bindings, which stationd serves for ubbnode (see `daemon`). |
 | `services.http` | block | The web interface. |
 | `services.finger` | block | A finger listener; the listener keys. |
 | `services.finger.address` | `tcp "host" port`, repeats | As `services.telnet.address`.  Every service that only listens takes it. |
@@ -305,7 +305,7 @@ Every listening service takes these.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.ssh.address` | `tcp "host" port`, repeats | none | As `services.telnet.address`. |
-| `services.ssh.host_key` | path | `ssh_host_key` under `station.storage` | The host key sessiond presents; generated when the file does not exist. |
+| `services.ssh.host_key` | path | `ssh_host_key` under `station.storage` | The host key stationd presents; generated when the file does not exist. |
 | `services.ssh.transmit` | `"anyone"`, `"local"` or `"proved"` | `"local"` | As `services.telnet.transmit`.  An SSH caller authenticates in the handshake either way, so this bears only on a listener reached without one. |
 
 ### `services.http`
@@ -344,7 +344,7 @@ lines may repeat.
 | `address ax25 "N7LEM-1"` | Answer AX.25 calls to this station ID. |
 | `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as packetd names them, as LinBPQ's PERMITTEDAPPLS keeps a service off a port; a call on another port is not answered at all. |
 | `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
-| `address tcp "host" port` | Answer telnet here, through sessiond (see `daemon`); a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
+| `address tcp "host" port` | Answer telnet here, through stationd (see `daemon`); a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 
 ### `services.bbs`
 

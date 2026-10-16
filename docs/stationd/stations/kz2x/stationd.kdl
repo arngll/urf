@@ -1,23 +1,23 @@
-// KZ2X — the session daemon.
+// KZ2X — the station daemon.
 //
-// sessiond answers telnet and SSH, logs each caller in against
+// stationd answers telnet and SSH, logs each caller in against
 // identity.db, and hands them to ubbnode as a circuit, the same way
 // packetd hands it a caller off the air.
 //
 // The listeners are not named here.  ubbnode declares the services it
-// offers, telnet and SSH among them, and sessiond binds those addresses
+// offers, telnet and SSH among them, and stationd binds those addresses
 // on its behalf when it attaches; a service named in both places
-// would be a service with two owners.  What is left is what sessiond
+// would be a service with two owners.  What is left is what stationd
 // needs to be itself: who it is, where it listens for ubbnode, and
 // where the engine is.
 
 station {
     id "KZ2X"
-    storage "/var/lib/sessiond"
+    storage "/var/lib/stationd"
 }
 
 sessions {
-    address unix "/run/sessiond/sessions.sock"
+    address unix "/run/stationd/sessions.sock"
 }
 
 tnc {

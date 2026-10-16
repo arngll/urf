@@ -27,7 +27,7 @@ pub(super) async fn answer(
     loop {
         match offers.message().await {
             Ok(Some(offered)) => arrived(&client, offered, &service, &router).await,
-            Ok(None) => return tonic::Status::unavailable("sessiond ended the calls"),
+            Ok(None) => return tonic::Status::unavailable("stationd ended the calls"),
             Err(status) => return status,
         }
     }
@@ -64,11 +64,11 @@ async fn attach(
     let mut events = client.attach(requests(first, rx, closed.clone())).await?.into_inner();
     match events.message().await? {
         Some(v1::SessionEvent { event: Some(v1::session_event::Event::Attached(_)) }) => {}
-        _ => return Err(tonic::Status::internal("sessiond did not answer Attached first")),
+        _ => return Err(tonic::Status::internal("stationd did not answer Attached first")),
     }
-    let (relayed, from_sessiond) = mpsc::channel(1);
+    let (relayed, from_stationd) = mpsc::channel(1);
     tokio::spawn(relay(events, relayed));
-    Ok(Circuit::new(Sender::new(tx, closed.clone()), Box::new(Events { from_sessiond, closed })))
+    Ok(Circuit::new(Sender::new(tx, closed.clone()), Box::new(Events { from_stationd, closed })))
 }
 
 enum Phase {
@@ -131,7 +131,7 @@ async fn relay(
 }
 
 struct Events {
-    from_sessiond: mpsc::Receiver<Option<Result<v1::SessionEvent, tonic::Status>>>,
+    from_stationd: mpsc::Receiver<Option<Result<v1::SessionEvent, tonic::Status>>>,
     closed: CancellationToken,
 }
 
@@ -141,7 +141,7 @@ impl Reader for Events {
         loop {
             let next = tokio::select! {
                 () = self.closed.cancelled() => return Err(Error::Disconnected),
-                next = self.from_sessiond.recv() => next.flatten(),
+                next = self.from_stationd.recv() => next.flatten(),
             };
             if let Some(received) = wire::received(next) {
                 return Ok(received);

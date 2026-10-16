@@ -13,7 +13,7 @@
 //!
 //! LinBPQ is not in this repository and is not built here.  LINBPQ_BIN
 //! names the directory holding a built `linbpq`; without it these
-//! tests do nothing, the way sessiond's live tests treat PACKETD_BIN.
+//! tests do nothing, the way stationd's live tests treat PACKETD_BIN.
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 

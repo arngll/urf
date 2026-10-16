@@ -2,7 +2,7 @@
 
 //! Transport-agnostic TTY abstraction.
 //!
-//! Design: [tty](/docs/sessiond/design/tty.md)
+//! Design: [tty](/docs/stationd/design/tty.md)
 //!
 //! The TTY is a tokio task that sits between a network transport
 //! and an application session, playing the role of a Unix TTY device

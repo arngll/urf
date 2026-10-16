@@ -274,7 +274,7 @@ keyboard-to-keyboard answers there, and an operator calling one
 knows to try it without being told.
 
 The reference configuration already reserves it.
-`docs/sessiond/stations/kz2x/ubbnode.kdl` spawns `ttylinkd` at `KZ2X-4` and
+`docs/stationd/stations/kz2x/ubbnode.kdl` spawns `ttylinkd` at `KZ2X-4` and
 says why in a comment: the BSD ntalk chat request, one conversation
 per call, "not the node's chat, which is a room several callers
 share".  That station runs no `services.chat` at all, and the
@@ -291,7 +291,7 @@ surface, and the reference already does.
 
 ## Configuration
 
-Its own file, as sessiond and ubbnode have their own, naming the session
+Its own file, as stationd and ubbnode have their own, naming the session
 interface it is a client of and the addresses it answers at:
 
 ```kdl

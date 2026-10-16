@@ -277,7 +277,7 @@ pub(crate) type AppModeFactory = Box<dyn Fn(&State) -> AppModeFuture + Send + Sy
 
 /// Registry of application mode factories, keyed by [`Kind`].
 ///
-/// Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
+/// Design: [session-daemon](/docs/stationd/design/session-daemon.md)
 ///
 /// The binary assembles the registry at startup and hands it to each
 /// [`Session`](super::Session); the machinery consults it for

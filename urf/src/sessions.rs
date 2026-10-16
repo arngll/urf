@@ -77,7 +77,7 @@ pub enum Doing {
 /// loop, so it lands while the session sits in a read waiting for the
 /// operator's next line.  That is what the TTY's split is for: the
 /// write half is cloneable while the read half is uniquely owned
-/// ([tty](/docs/sessiond/design/tty.md)).
+/// ([tty](/docs/stationd/design/tty.md)).
 ///
 /// Declared here, where the session registry is, and implemented by
 /// the TTY, so the registry can hold one without knowing what a

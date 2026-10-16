@@ -4,11 +4,11 @@
 //! StationCommands: PORTS renders packetd's port set,
 //! empty while no backend is attached; the MHEARD family reads the
 //! heard-stations store; NODES, ROUTES and LINKS read the engine.
-//! The routing tables and the live circuits are the engine's: sessiond
+//! The routing tables and the live circuits are the engine's: stationd
 //! reads them and writes nothing back, so the sysop's ROUTES SET,
 //! LOCK and CLEAR have no home here.
 //!
-//! Design: [session-wiring](/docs/sessiond/design/session-wiring.md),
+//! Design: [session-wiring](/docs/stationd/design/session-wiring.md),
 //! [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use crate::definitions::Binding;

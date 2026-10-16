@@ -54,7 +54,7 @@ pub struct Args {
     pub properties: &'static [&'static str],
 }
 
-/// Which binary reads a key: both, the sessiond daemon, or ubbnode.
+/// Which binary reads a key: both, the stationd daemon, or ubbnode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
     Either,

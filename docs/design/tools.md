@@ -4,7 +4,7 @@
 
 The workspace's tools came from three repositories, each with its
 own `tools/`: ukza's (now the top-level `tools/`), usrv's
-(`sessiond/tools/`) and timberwolf's (`timberwolf/tools/`).  The
+(`stationd/tools/`) and timberwolf's (`timberwolf/tools/`).  The
 three grew the same gates separately: each has a `check.sh`,
 `test.sh`, `lint.sh`, `coverage.sh`, `metrics.sh`, `tla.sh` and
 `verify-build.sh`, written to its own layout and holding its own

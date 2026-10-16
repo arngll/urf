@@ -1,5 +1,5 @@
 # The workspace's nextest configuration; nextest reads only this one,
-# at the workspace root.  The union of what packetd, sessiond and
+# at the workspace root.  The union of what packetd, stationd and
 # timberwolf each configured in their own repositories.
 
 [profile.default]
@@ -7,7 +7,7 @@
 # failure; tools/test-test.sh specifies it.
 fail-fast = false
 # A hung test is terminated and named rather than holding the run
-# forever (sessiond); tools/test-test.sh specifies it.
+# forever (stationd); tools/test-test.sh specifies it.
 slow-timeout = { period = "60s", terminate-after = 60 }
 
 # How many of packetd's tests that stand stations up -- a real LinBPQ,

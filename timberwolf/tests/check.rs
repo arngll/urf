@@ -13,7 +13,7 @@ fn check(config: &str) -> Output {
 fn check_says_what_kz2x_would_run_without_opening_a_device() {
     let output = check(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../docs/sessiond/stations/kz2x/timberwolf.kdl"
+        "/../docs/stationd/stations/kz2x/timberwolf.kdl"
     ));
     assert_eq!(
         (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),

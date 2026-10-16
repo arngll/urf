@@ -3,7 +3,7 @@
 //! BBS session mode.
 //!
 //! Design: [session-modes](/docs/ubbnode/design/session-modes.md),
-//! [session-daemon](/docs/sessiond/design/session-daemon.md)
+//! [session-daemon](/docs/stationd/design/session-daemon.md)
 //!
 //! The BBS's [`TextUi`] under a [`LineMode`] is the mode for BBS
 //! sessions.

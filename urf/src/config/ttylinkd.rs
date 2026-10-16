@@ -2,7 +2,7 @@
 
 //! What a ttylinkd is told.
 //!
-//! Design: [keyboard-to-keyboard](/docs/sessiond/design/keyboard-to-keyboard.md)
+//! Design: [keyboard-to-keyboard](/docs/stationd/design/keyboard-to-keyboard.md)
 
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;

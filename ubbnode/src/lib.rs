@@ -4,7 +4,7 @@
 //! in front of its stores.
 //!
 //! It runs on [`urf`], which holds what every urf program shares, and
-//! takes its circuits from a packet engine and from the session daemon
+//! takes its circuits from a packet engine and from the station daemon
 //! over the session interface.  Layering:
 //! [the crate layering](/docs/design/layering.md).  Its modules form no
 //! cycle; from the bottom:

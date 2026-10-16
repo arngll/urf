@@ -218,10 +218,10 @@ impl Network {
         children.push(packetd.child);
 
         let data_dir = dir.path().join("data");
-        let daemon = dir.path().join("sessiond.sock");
-        let sessiond_config = write_file(
+        let daemon = dir.path().join("stationd.sock");
+        let stationd_config = write_file(
             dir.path(),
-            "sessiond.kdl",
+            "stationd.kdl",
             &format!(
                 "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
                 data_dir.display(),
@@ -229,11 +229,11 @@ impl Network {
             ),
         );
         children.push(spawn(
-            support::sessiond(),
-            &[sessiond_config.to_str().unwrap()],
-            &dir.path().join("sessiond.log"),
+            support::stationd(),
+            &[stationd_config.to_str().unwrap()],
+            &dir.path().join("stationd.log"),
         ));
-        wait_for_socket("sessiond", &daemon, Duration::from_secs(10));
+        wait_for_socket("stationd", &daemon, Duration::from_secs(10));
 
         let config = write_file(
             dir.path(),

@@ -67,7 +67,7 @@ admin's user form, `--add-sysop` — at the factor `station.password_hash`
 names, or Argon2's own default (19456 KiB, 2 passes, 1 lane) when it
 names none.  The factor is written into the hash, so checking a
 password costs what hashing it did, in whichever program checks it;
-sessiond and ttylinkd only check, and name no factor.  Tests hash at the
+stationd and ttylinkd only check, and name no factor.  Tests hash at the
 least factor Argon2 allows (8 KiB, 1 pass, 1 lane), so a test waits on
 the event it names and not on seconds of hashing that a loaded machine
 stretches past its deadline (usrv-6so.189.23).
@@ -116,7 +116,7 @@ with a seeded RNG and tokio's paused clock where a test needs them.
 One answer: `is_sysop(call)` is whether the callsign holds the
 `sysop` role.  Every transport asks the same question:
 
-- **Telnet and SSH, in sessiond:** a telnet caller gives a callsign, and
+- **Telnet and SSH, in stationd:** a telnet caller gives a callsign, and
   a callsign that is sysop or has credentials must give a password
   or an SRP-6a proof; an SSH caller authenticates by password or a
   registered public key.  The logged-in callsign reaches ubbnode as a

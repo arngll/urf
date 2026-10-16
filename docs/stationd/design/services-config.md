@@ -62,8 +62,8 @@ station {
     storage "/var/lib/ubbnode"
 }
 daemon {
-    // sessiond serves telnet, SSH and a spawn port on TCP.
-    address unix "/run/sessiond/sessions.sock"
+    // stationd serves telnet, SSH and a spawn port on TCP.
+    address unix "/run/stationd/sessions.sock"
 }
 tnc {
     // packetd is the protocol engine: the radio side.

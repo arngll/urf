@@ -2,7 +2,7 @@
 # interop.sh — the live tests: build the workspace's binaries, build or
 # find LinBPQ and JNOS2, then run every `#[ignore]`d test that stands
 # them up -- packetd against LinBPQ and JNOS2, and the workspace's
-# daemons (sessiond, ubbnode, ttylinkd, kissemud, aprsd) against a
+# daemons (stationd, ubbnode, ttylinkd, kissemud, aprsd) against a
 # live packetd.
 #
 #   tools/interop.sh [-p CRATE]...

@@ -2152,7 +2152,7 @@ fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
 #[test]
 fn kz2x_is_a_configuration() {
     let config =
-        Config::parse(include_str!("../../../docs/sessiond/stations/kz2x/packetd.kdl")).unwrap();
+        Config::parse(include_str!("../../../docs/stationd/stations/kz2x/packetd.kdl")).unwrap();
     assert_eq!(config.node.callsign.to_string(), "KZ2X");
     assert_eq!(config.modems.keys().collect::<Vec<_>>(), ["tcp", "tw", "udp0", "udp1"]);
     assert_eq!(

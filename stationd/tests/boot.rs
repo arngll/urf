@@ -2,9 +2,9 @@
 
 //! Two-process boot test, daemon half.
 //!
-//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md).
+//! Design: [session-daemon](/docs/stationd/design/session-daemon.md).
 //!
-//! The sessiond binary is the session daemon: it boots from a config
+//! The stationd binary is the station daemon: it boots from a config
 //! containing only daemon sections, and it rejects application
 //! sections — those belong in ubbnode.kdl.  The application half of
 //! the boot test lives in the ubbnode package.
@@ -16,21 +16,21 @@ use std::time::Duration;
 use testkit::{ChildGuard, write_file};
 
 fn write_config(dir: &Path, contents: &str) -> std::path::PathBuf {
-    write_file(dir, "sessiond.kdl", contents)
+    write_file(dir, "stationd.kdl", contents)
 }
 
-fn spawn_sessiond(config: &Path) -> ChildGuard {
-    spawn_sessiond_with(&[], config)
+fn spawn_stationd(config: &Path) -> ChildGuard {
+    spawn_stationd_with(&[], config)
 }
 
-fn spawn_sessiond_with(flags: &[&str], config: &Path) -> ChildGuard {
+fn spawn_stationd_with(flags: &[&str], config: &Path) -> ChildGuard {
     let mut args: Vec<&str> = flags.to_vec();
     let path = config.to_str().expect("a path in UTF-8");
     args.push(path);
     testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_sessiond")),
+        Path::new(env!("CARGO_BIN_EXE_stationd")),
         &args,
-        &config.with_file_name("sessiond.log"),
+        &config.with_file_name("stationd.log"),
         &[],
     )
 }
@@ -49,8 +49,8 @@ station {
 "#,
     );
 
-    let mut child = spawn_sessiond(&config);
-    child.says("sessiond daemon up", Duration::from_secs(10));
+    let mut child = spawn_stationd(&config);
+    child.says("stationd daemon up", Duration::from_secs(10));
     assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
     child.sigterm();
@@ -66,11 +66,11 @@ station {
 #[test]
 fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
     let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("sessiond.kdl");
+    let config = dir.path().join("stationd.kdl");
     rustix::fs::mkfifoat(rustix::fs::CWD, &config, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)
         .unwrap();
 
-    let child = spawn_sessiond(&config);
+    let child = spawn_stationd(&config);
     let fifo = testkit::wait::tried(Duration::from_secs(10), || {
         rustix::fs::open(
             &config,
@@ -78,13 +78,13 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
             rustix::fs::Mode::empty(),
         )
     })
-    .expect("sessiond opens its config");
+    .expect("stationd opens its config");
 
     child.sigterm();
     let _ = std::fs::File::from(fifo).write_all(
         format!(
             "station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
-            dir.path().join("sessiond.sock").display()
+            dir.path().join("stationd.sock").display()
         )
         .as_bytes(),
     );
@@ -92,7 +92,7 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
     let stdout = testkit::process::plain(&String::from_utf8_lossy(&output.stdout));
     let said: Vec<&str> = stdout
         .lines()
-        .filter_map(|line| line.split_once(" log: ")?.1.split_once(" log.target=\"sessiond\""))
+        .filter_map(|line| line.split_once(" log: ")?.1.split_once(" log.target=\"stationd\""))
         .map(|(message, _)| message)
         .collect();
     assert_eq!(
@@ -100,7 +100,7 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
         (
             Some(0),
             &[
-                "sessiond daemon up: N7LEM — packetd not attached",
+                "stationd daemon up: N7LEM — packetd not attached",
                 "Shutdown signal received",
                 "Shutdown complete."
             ][..]
@@ -133,8 +133,8 @@ tnc {{
         ),
     );
 
-    let mut child = spawn_sessiond(&config);
-    child.says("sessiond daemon up: N7LEM — engine at http://127.0.0.1:", Duration::from_secs(10));
+    let mut child = spawn_stationd(&config);
+    child.says("stationd daemon up: N7LEM — engine at http://127.0.0.1:", Duration::from_secs(10));
     assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
     child.sigterm();
@@ -166,7 +166,7 @@ services {
 "#,
     );
 
-    let child = spawn_sessiond(&config);
+    let child = spawn_stationd(&config);
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(!output.status.success(), "daemon must reject application sections");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -193,7 +193,7 @@ services {
 "#,
     );
 
-    let child = spawn_sessiond(&config);
+    let child = spawn_stationd(&config);
     let output = child.wait_exit(Duration::from_secs(5));
     assert!(!output.status.success(), "daemon must reject spawn services");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -218,7 +218,7 @@ sessions {
 "#,
     );
 
-    let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_stationd_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
@@ -231,7 +231,7 @@ fn check_reports_a_bad_config_and_fails() {
     let dir = tempfile::tempdir().unwrap();
     let config = write_config(dir.path(), "station {\n    locater \"FN20xx\"\n}\n");
 
-    let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_stationd_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -241,7 +241,7 @@ fn check_reports_a_bad_config_and_fails() {
 
     let config =
         write_config(dir.path(), "station {\n    id \"N7LEM\"\n}\nservices {\n    bbs { }\n}\n");
-    let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_stationd_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -253,22 +253,22 @@ fn check_reports_a_bad_config_and_fails() {
 #[test]
 fn the_reference_config_passes_check() {
     let dir = tempfile::tempdir().unwrap();
-    let examples = urf::config::reference::examples("sessiond");
+    let examples = urf::config::reference::examples("stationd");
     assert_eq!(examples.len(), 1);
     let config = write_config(dir.path(), &examples[0]);
 
-    let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_stationd_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\ntnc: http://127.0.0.1:9100\nsessions: unix /run/sessiond/sessions.sock\n"
+        "station: N7LEM\ntnc: http://127.0.0.1:9100\nsessions: unix /run/stationd/sessions.sock\n"
     );
 }
 
 #[test]
 fn the_daemon_serves_telnet_sessions_on_its_socket() {
     let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("sessiond.sock");
+    let socket = dir.path().join("stationd.sock");
     let config = write_config(
         dir.path(),
         &format!(
@@ -284,8 +284,8 @@ sessions {{
             socket.display()
         ),
     );
-    let child = spawn_sessiond(&config);
-    child.says("sessiond daemon up", Duration::from_secs(10));
+    let child = spawn_stationd(&config);
+    child.says("stationd daemon up", Duration::from_secs(10));
     assert!(socket.exists(), "the daemon serves the session interface on {}", socket.display());
 
     let telnet = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
@@ -347,22 +347,22 @@ sessions {{
 fn kz2x_passes_check() {
     let dir = tempfile::tempdir().unwrap();
     let config =
-        write_config(dir.path(), include_str!("../../docs/sessiond/stations/kz2x/sessiond.kdl"));
+        write_config(dir.path(), include_str!("../../docs/stationd/stations/kz2x/stationd.kdl"));
 
-    let output = spawn_sessiond_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
+    let output = spawn_stationd_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "station: KZ2X\ntnc: unix:/run/packetd/sessions.sock\nsessions: unix /run/sessiond/sessions.sock\n"
+        "station: KZ2X\ntnc: unix:/run/packetd/sessions.sock\nsessions: unix /run/stationd/sessions.sock\n"
     );
 }
 
 #[test]
 fn check_says_what_kz2x_would_run() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_sessiond"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_stationd"))
         .args([
             "--check",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/sessiond/stations/kz2x/sessiond.kdl"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/stationd/stations/kz2x/stationd.kdl"),
         ])
         .output()
         .unwrap();
@@ -370,7 +370,7 @@ fn check_says_what_kz2x_would_run() {
         (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
         (
             Some(0),
-            "station: KZ2X\ntnc: unix:/run/packetd/sessions.sock\nsessions: unix /run/sessiond/sessions.sock\n"
+            "station: KZ2X\ntnc: unix:/run/packetd/sessions.sock\nsessions: unix /run/stationd/sessions.sock\n"
         ),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)

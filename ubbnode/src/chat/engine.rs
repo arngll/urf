@@ -2455,7 +2455,7 @@ mod tests {
     }
 
     #[test]
-    fn rtl_on_a_link_sessiond_dialed_is_not_answered() {
+    fn rtl_on_a_link_stationd_dialed_is_not_answered() {
         let mut engine = Engine::new(test_config_with_link());
         let (tx, mut rx) = mpsc::channel(16);
         engine.link_connected(LinkId(0), tx.clone());

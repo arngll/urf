@@ -1,5 +1,5 @@
 [package]
-name = "sessiond"
+name = "stationd"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -27,7 +27,7 @@ urf.workspace = true
 anyhow = { workspace = true }
 async-channel = "2"
 
-[target.'cfg(sessiond_loom)'.dependencies]
+[target.'cfg(stationd_loom)'.dependencies]
 loom = "0.7.2"
 
 [dev-dependencies]
@@ -38,4 +38,4 @@ tokio = { workspace = true, features = ["test-util"] }
 testkit = { workspace = true }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(sessiond_loom)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(stationd_loom)"] }

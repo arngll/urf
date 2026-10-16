@@ -77,8 +77,8 @@ RPCs:
 Two programs serve it:
 
 - packetd serves the radio protocols (`packetd/src/sessions.rs:1135`).
-- sessiond serves telnet and SSH listeners only
-  (`sessiond/src/terminals/mod.rs:369`).  Its other RPCs answer
+- stationd serves telnet and SSH listeners only
+  (`stationd/src/terminals/mod.rs:369`).  Its other RPCs answer
   `Unimplemented`, and `Ports` answers an empty list.
 
 ### 2.2 Clients and what each relies on
@@ -86,13 +86,13 @@ Two programs serve it:
 | Client | RPCs | What it relies on |
 |---|---|---|
 | urf attachment (`urf/src/engine/mod.rs`, `circuit.rs`), used by ubbnode and ttylinkd | Ports, Listen, Accept, Dial, Hangup, SendMsg, RecvMsg, Monitor (frames only), Routes, Status | packetd's first message on a circuit is `Established` or `Failed`.  A circuit ends with `Close`; bare EOF means packetd failed (`circuit.rs:222-225`).  Status is a 30 s heartbeat (`mod.rs:805-810`).  It keeps 4 Accepts outstanding per listener (`mod.rs:88`).  It reconnects with backoff from 100 ms to 30 s (`mod.rs:568-589`) and re-Listens on every attachment. |
-| ubbnode (`ubbnode/src/main.rs:296-354`) | Through the attachment: two of them, one to packetd and one to sessiond | Dial for node CONNECT, chat and CONVERS links, relay, forwarding, ABTP and RHP.  SendMsg for beacons.  Routes for NODES and ROUTES.  Status for LINKS and the web pages.  Monitor for the monitor and MHEARD.  Ports, cached, for PORTS. |
+| ubbnode (`ubbnode/src/main.rs:296-354`) | Through the attachment: two of them, one to packetd and one to stationd | Dial for node CONNECT, chat and CONVERS links, relay, forwarding, ABTP and RHP.  SendMsg for beacons.  Routes for NODES and ROUTES.  Status for LINKS and the web pages.  Monitor for the monitor and MHEARD.  Ports, cached, for PORTS. |
 | RHP (`ubbnode/src/rhp/handler.rs`) | Dial, through `Connector` | Opens AX.25 calls for WhatsPac.  `connect().await` runs inside the WebSocket loop (`handler.rs:155`), so one slow call stalls every other handle on that socket. |
 | ttylinkd (`ttylinkd/src/main.rs:78-82`) | Listen, Accept, Hangup, and the attachment's Monitor, RecvMsg and Status | Inbound AX.25 talk sessions. |
 | aprsd (`aprsd/src/main.rs:34-53`, `task.rs`) | Ports once, RecvMsg (AX.25 UI on its ports, PID 0xF0), SendMsg | Receives every UI frame on a port whatever its destination (APRS destinations are APxxxx).  Transmits UI with PID 0xF0. |
 | kissemud (`kissemud/src/engine.rs`, `server.rs`) | Dial, SendMsg, Monitor (frames, one port) | It registers no listener: no remote station may connect to it (usrv-6so.240).  BUSY and REFUSED become the TNC's `*** BUSY`. |
 | `packetd/src/bin/call.rs` | Dial, SendMsg, RecvMsg | Interactive test client.  Half-closes its request stream to hang up. |
-| packetd and sessiond tests | All | `packetd/tests/support/mod.rs:24-215`. |
+| packetd and stationd tests | All | `packetd/tests/support/mod.rs:24-215`. |
 
 No client asks Monitor for `heard`; only packetd's tests do
 (`packetd/src/sessions/tests.rs:3493`).  MHEARD is derived from
@@ -112,8 +112,8 @@ frames.  No client sets `paclen` or `report_outstanding` on a Take.
   - The client drops the response: the link ends when the session
     channel finds no reader.
 
-  sessiond's server treats a failed request stream as graceful
-  (`sessiond/src/terminals/mod.rs:312-328`).  The two servers of one
+  stationd's server treats a failed request stream as graceful
+  (`stationd/src/terminals/mod.rs:312-328`).  The two servers of one
   interface disagree.
 - **No half-close or abort is defined.**  "Disconnect" means drain
   then DISC.  There is no way to say "discard what is queued and go
@@ -126,7 +126,7 @@ frames.  No client sets `paclen` or `report_outstanding` on a Take.
   disconnect.
 - **Listener lifetime is a number, not an object.**
   - `Hangup` by id is not idempotent: a second call answers
-    `NotFound` (`sessions.rs:1189-1202`; sessiond
+    `NotFound` (`sessions.rs:1189-1202`; stationd
     `terminals/mod.rs:388-399`).
   - Pending Accepts hold clones of the backlog receiver, so a caller
     already queued can still be taken after Hangup.  The code says
@@ -184,7 +184,7 @@ frames.  No client sets `paclen` or `report_outstanding` on a Take.
     (`session.rs:57`), behind a 16 KiB HTTP/2 stream window
     (`sessions.rs:75,1862-1866`).
 - **It is not the API's.**  The window is a server setting, not a
-  rule of the interface.  sessiond sets none
+  rule of the interface.  stationd sets none
   (`terminals/mod.rs:577-578`), and clients that dial with
   `urf::dial::dial` (kissemud, aprsd, `call`) take hyper's default.
 - **Monitor and RecvMsg drop silently.**  Subscribers are
@@ -1188,7 +1188,7 @@ configured node callsign and ROSE L2 callsign.
 
 ### 6.12 The circuit, checked
 
-[circuit_lifecycle.tla](/docs/sessiond/formal/circuit_lifecycle.tla)
+[circuit_lifecycle.tla](/docs/stationd/formal/circuit_lifecycle.tla)
 specifies one circuit of this interface, from a `Connect` or a held
 call to `CLOSED`, across the client, the implementation and the far
 station (owner, 2026-10-15: revised in place from the old
@@ -2676,7 +2676,7 @@ the published packet API.  It is a crate `proto/terminal`, beside
 `proto/modem`, `proto/weather` and `proto/aprs`, and like them it
 holds the generated code alone (layering.md, step 11).
 
-- sessiond serves it.
+- stationd serves it.
 - ubbnode consumes it, as would any other program that answers
   terminal sessions.
 - It is not part of the `urf` library, which serves nothing.  The
@@ -2688,7 +2688,7 @@ holds the generated code alone (layering.md, step 11).
 This narrows the 2026-09-17 ruling that the interface has two
 servers: there are now two interfaces, each with one server.
 
-The interface is [terminal-interface.md](../../sessiond/design/terminal-interface.md).
+The interface is [terminal-interface.md](../../stationd/design/terminal-interface.md).
 
 ## 11. Migration
 
@@ -2777,10 +2777,10 @@ each to be closed later:
 14. **The urf handle** (`urf::packet`, section 9): resume,
     re-attach, re-listen, rebind and resubscribe, with
     `Option<Handle>` in place of `Connector`.
-15. **The terminal interface.**  sessiond's telnet and SSH move
+15. **The terminal interface.**  stationd's telnet and SSH move
     from the packet API to `proto/terminal` (10.9), with its own
     design note,
-    [terminal-interface.md](../../sessiond/design/terminal-interface.md).  The urf handle offers its sessions to ubbnode's
+    [terminal-interface.md](../../stationd/design/terminal-interface.md).  The urf handle offers its sessions to ubbnode's
     router as in 10.9.
 16. **Clients move to the handle, one bead each:**
     - aprsd;
@@ -2808,7 +2808,7 @@ each to be closed later:
 | Socket model | Server-side objects named by opaque descriptors; live until disconnected or reaped (5.1). |
 | Reconnect | Descriptors survive for a grace period, configurable and 30 s by default; loss in the gap is reported exactly, with no replay (5.3). |
 | Package naming | Per-protocol packages: `packet.v1.ax25.Address`. |
-| Telnet and SSH | Leave the published API for `proto/terminal`, an interface between our programs that sessiond serves (10.9). |
+| Telnet and SSH | Leave the published API for `proto/terminal`, an interface between our programs that stationd serves (10.9). |
 | INP3 | A NET/ROM routing method; one NET/ROM listener per callsign (8.2). |
 | AX.25 socket types | STREAM and SEQPACKET both in v1. |
 | Screening | Always on; held until accepted or refused (6.7). |

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
+//! Design: [session-daemon](/docs/stationd/design/session-daemon.md)
 
 mod sync;
 mod telnet;
@@ -44,7 +44,7 @@ async fn serve_sessions(
 async fn main() -> anyhow::Result<()> {
     // Parse config before telemetry so config-file settings take effect.
     // Errors go to stderr via anyhow — no logger needed yet.
-    let invocation = Invocation::parse(std::env::args().skip(1), "sessiond.kdl", Owner::Daemon)?;
+    let invocation = Invocation::parse(std::env::args().skip(1), "stationd.kdl", Owner::Daemon)?;
 
     let signals = match invocation.command {
         Command::Run => {
@@ -56,11 +56,11 @@ async fn main() -> anyhow::Result<()> {
     let sc = invocation.load()?;
     let sc: &urf::config::Config = &sc;
 
-    let _telemetry = urf::telemetry::init("sessiond", &sc.telemetry)?;
+    let _telemetry = urf::telemetry::init("stationd", &sc.telemetry)?;
 
     let my_id = sc.station.id;
 
-    log::info!("sessiond daemon starting");
+    log::info!("stationd daemon starting");
     log::info!("Station: {my_id}");
 
     let cancel = tokio_util::sync::CancellationToken::new();
@@ -70,7 +70,7 @@ async fn main() -> anyhow::Result<()> {
 
     // ── Main loop: shutdown coordination only ───────────────────────
 
-    log::info!("sessiond daemon up: {my_id} — {}", engine_state(sc));
+    log::info!("stationd daemon up: {my_id} — {}", engine_state(sc));
     signals.received().await;
     log::info!("Shutdown signal received");
     cancel.cancel();

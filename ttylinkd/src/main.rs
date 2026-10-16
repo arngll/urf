@@ -2,7 +2,7 @@
 
 //! ttylinkd — the station answering a call from a person.
 //!
-//! Design: [keyboard-to-keyboard](/docs/sessiond/design/keyboard-to-keyboard.md)
+//! Design: [keyboard-to-keyboard](/docs/stationd/design/keyboard-to-keyboard.md)
 //!
 //! A client of the session interface, as ubbnode is.  It registers the
 //! talk addresses, takes the circuits that arrive on them, and puts

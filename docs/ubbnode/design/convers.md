@@ -4,7 +4,7 @@
 
 The station's conference is `services.chat`: a room, linked to other
 BPQ nodes by LinBPQ's CHATLINK.  That works and stays
-([keyboard-to-keyboard](../../sessiond/design/keyboard-to-keyboard.md) settles that talk is
+([keyboard-to-keyboard](../../stationd/design/keyboard-to-keyboard.md) settles that talk is
 a separate thing again).
 
 What is missing is the other conference network.  CONVERS, of the NOS
@@ -96,7 +96,7 @@ resisting, and the two stay separate all the way down.
 Both conferences are reached by command from the node prompt, and
 `ChatConfig` already allows an empty address list for exactly that,
 so neither needs an SSID of its own.  That is what lets talk have
-`-4` back ([keyboard-to-keyboard](../../sessiond/design/keyboard-to-keyboard.md)).
+`-4` back ([keyboard-to-keyboard](../../stationd/design/keyboard-to-keyboard.md)).
 
 A CONVERS host link is a circuit to another host, which is an address
 in configuration like any other.

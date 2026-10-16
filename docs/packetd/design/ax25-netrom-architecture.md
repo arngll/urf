@@ -3277,7 +3277,7 @@ What the tests share -- the child that dies with the test and
 keeps what it said, the ports nothing else holds, the log
 directory, a telnet client, and the ether, packetd and `call`
 fixtures a station test stands up -- is the `testkit` crate in
-this workspace, which sessiond's live tests use by path as well, so
+this workspace, which stationd's live tests use by path as well, so
 the two stations' tests ask their processes questions the same
 way (ukza-1nl.64).
 `negotiate.rs` reads what two stations settle on off the wire
@@ -3316,7 +3316,7 @@ nothing above the link layer could be in service on that station ID
 and the client should hear so at once rather than wait for calls that
 cannot come; a client registering several listeners keeps the rest,
 which is what ubbnode does.  A listen that is taken is offered the links
-already up with nobody serving them.  sessiond's interop tests run packetd
+already up with nobody serving them.  stationd's interop tests run packetd
 the same way.  A third, `axinetd`, is a modem whose radio is the
 Internet: each channel is one UDP peer, and a frame goes to it as
 LinBPQ and ax25ipd send one, its bytes then a CRC-16/X.25 trailer,
@@ -3344,7 +3344,7 @@ runs every ignored test in the workspace.  `verify-build.sh` reports
 the rest under `not_run`, so a clean report names what it does not
 cover.  It did not always: the tests skipped themselves and reported
 that they had passed, and one sat broken in the suite for some time
-because nothing ran it (usrv-861).  sessiond's live tests, which treat
+because nothing ran it (usrv-861).  stationd's live tests, which treat
 `PACKETD_BIN` the same way, have a `tools/interop.sh` of their own.
 The test generates LinBPQ's `bpq32.cfg` and drives its
 node over its telnet port, which is how an operator would.  It has found, so far: that a caller which waits

@@ -20,7 +20,7 @@ which transport they sit on.  The links and circuits themselves,
 their windows, timers and digipeating, live in the protocol engine
 (packetd) behind `packet.v1`
 ([packet-api.md](../../packetd/design/packet-api.md)); telnet and SSH
-live in sessiond behind `terminal.v1`
+live in stationd behind `terminal.v1`
 ([terminal-interface.md](terminal-interface.md)).  Nothing here sees
 a frame.
 
@@ -74,7 +74,7 @@ a conversation ended from the other side is `Received::Closed`'s
   the only queue: a `Sender` holds at most `circuit::QUEUE` chunks
   ahead of it, so backpressure is the engine's RNR or choke, not a
   buffer of ours.
-- **The terminals.**  sessiond serves telnet and SSH on
+- **The terminals.**  stationd serves telnet and SSH on
   `terminal.v1` ([terminal-interface.md](terminal-interface.md)),
   and ubbnode takes each session through `urf::terminal::Handle` as
   any other circuit.

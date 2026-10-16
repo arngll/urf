@@ -230,7 +230,7 @@ fn closed(closed: &v1::Closed) -> Received {
             detail: String::new(),
         }),
         Ok(v1::closed::Reason::Unspecified) | Err(_) => {
-            failed(format!("sessiond named close reason {}, which is not one", closed.reason))
+            failed(format!("stationd named close reason {}, which is not one", closed.reason))
         }
     }
 }
@@ -246,7 +246,7 @@ pub(super) fn received(next: Option<Result<v1::SessionEvent, tonic::Status>>) ->
         }
         Some(Ok(v1::SessionEvent { event: Some(Event::Closed(close)) })) => Some(closed(&close)),
         Some(Ok(v1::SessionEvent { event: Some(Event::Attached(_)) })) => {
-            Some(failed("sessiond attached the session twice"))
+            Some(failed("stationd attached the session twice"))
         }
         Some(Ok(v1::SessionEvent { event: None })) => None,
         Some(Err(status)) => Some(failed(status.message())),

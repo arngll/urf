@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn kz2x_is_a_configuration() {
         let config =
-            DaemonConfig::parse(include_str!("../../docs/sessiond/stations/kz2x/timberwolf.kdl"))
+            DaemonConfig::parse(include_str!("../../docs/stationd/stations/kz2x/timberwolf.kdl"))
                 .unwrap();
         assert_eq!(
             config.channels.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),

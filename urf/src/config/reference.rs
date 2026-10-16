@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-pub(crate) const REFERENCE: &str = include_str!("../../../docs/sessiond/config.md");
+pub(crate) const REFERENCE: &str = include_str!("../../../docs/stationd/config.md");
 
 /// The fenced `kdl` examples in the reference, those whose fence is
-/// tagged `tag` (`kdl sessiond`), or every one of them for an empty tag.
+/// tagged `tag` (`kdl stationd`), or every one of them for an empty tag.
 pub fn examples(tag: &str) -> Vec<String> {
     fenced(REFERENCE, tag)
 }
@@ -130,8 +130,8 @@ mod tests {
     fn every_whole_config_in_a_design_document_is_accepted() {
         let mut checked = 0;
         for entry in
-            std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/sessiond/design"))
-                .expect("docs/sessiond/design")
+            std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/stationd/design"))
+                .expect("docs/stationd/design")
         {
             let path = entry.expect("a design document").path();
             if path.extension().is_none_or(|e| e != "md") {

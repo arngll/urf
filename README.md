@@ -13,10 +13,10 @@ applications.
 * timberwolf: software modem
 * axinetd: pseudo-modem implementing AXUDP and AXTCP
 * packetd: the protocol implementation daemon
-* sessiond: the session and "terminal" management daemon
-* applications: using IPC endpoints provided by sessiond
+* stationd: the session and "terminal" management daemon
+* applications: using IPC endpoints provided by stationd
 
-Timberwolf, packetd, and sessiond communicate via gRPC, which
+Timberwolf, packetd, and stationd communicate via gRPC, which
 provides reliable, sequenced remote procedure calls with
 well-typed arguments and return values.
 
@@ -42,7 +42,7 @@ The workspace's crates, from the bottom:
 
 * `proto/modem`, `proto/packet`, `proto/terminal`, `proto/aprs`:
   the gRPC interfaces to a modem, to the packet protocol layer, to
-  sessiond's telnet and SSH sessions, and to the APRS daemon.
+  stationd's telnet and SSH sessions, and to the APRS daemon.
 * `urf`: what every urf program shares: the domain types, the
   station configuration, circuits, the session interface, the
   attachment to a packet engine, the monitor, the terminal line
@@ -53,7 +53,7 @@ The workspace's crates, from the bottom:
   and GPU crates beneath it.
 * `packetd`: the packet protocol layer, over its sans-IO protocol
   crate `packetd/protocol`.
-* `sessiond`: the session daemon: telnet and SSH, offered as
+* `stationd`: the station daemon: telnet and SSH, offered as
   sessions on the terminal interface (`proto/terminal`).
 * `ubbnode`: the node, BBS, mail and chat application and the
   servers in front of its stores.
@@ -133,7 +133,7 @@ The session manager also implements the TELNET and SSH protocols
 for Internet or IP over RF connectivity, supporting both IPv4
 and IPv6.
 
-These are implemented in `sessiond`, and not in `packetd`,
+These are implemented in `stationd`, and not in `packetd`,
 because they are logically session-oriented, and not
 lower-level.  To use a rough analogy to Unix-style TCP/IP
 implementations, the protocols in `packetd`, would be
@@ -142,7 +142,7 @@ whereas telnetd and sshd are userspace applications that are
 consumers of the sockets API.
 
 An astute reader may observe that while this is true for network
-protocols, the terminal layer implemented in `sessiond` is
+protocols, the terminal layer implemented in `stationd` is
 analogous to the kernel TTY driver in Unix-style systems, so why
 the seeming inconsistency?
 

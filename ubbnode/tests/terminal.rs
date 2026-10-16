@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [session-daemon](/docs/sessiond/design/session-daemon.md).
+//! Design: [session-daemon](/docs/stationd/design/session-daemon.md).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -114,9 +114,9 @@ fn hung_up(stream: &mut std::net::TcpStream) -> Result<(), String> {
 }
 
 #[test]
-fn telnet_and_ssh_reach_ubbnode_through_sessiond() {
-    let (station, sessiond, ubbnode) = station();
-    against(vec![sessiond, ubbnode], || {
+fn telnet_and_ssh_reach_ubbnode_through_stationd() {
+    let (station, stationd, ubbnode) = station();
+    against(vec![stationd, ubbnode], || {
         let mut user = login(station.telnet, "K1ABC")?;
         say(&mut user, "v");
         expect(&mut user, "unode", Duration::from_secs(5))?;
@@ -190,7 +190,7 @@ services {{
 }
 
 #[test]
-fn ubbnode_answers_telnet_again_once_sessiond_restarts() {
+fn ubbnode_answers_telnet_again_once_stationd_restarts() {
     let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());
     let ubbnode = write_config(
@@ -216,7 +216,7 @@ services {{
     };
     daemon.child.sigterm();
     let stopped = daemon.child.wait_exit(Duration::from_secs(10));
-    assert!(stopped.status.success(), "sessiond stopped: {:?}", stopped.status);
+    assert!(stopped.status.success(), "stationd stopped: {:?}", stopped.status);
     let again = Daemon::start(dir.path());
     let second = again.child.bound("telnet", Duration::from_secs(20)).port();
     against(vec![again.child, ubbnode], || {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [authentication](/docs/sessiond/design/authentication.md)
+//! Design: [authentication](/docs/stationd/design/authentication.md)
 
 pub mod local;
 pub mod store;

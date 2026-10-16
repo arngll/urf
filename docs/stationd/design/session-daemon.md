@@ -3,7 +3,7 @@
 > **Status (2026-10):** the split this document planned is done, and
 > the crate layout it describes is superseded by
 > [the crate layering](../../design/layering.md): the session daemon
-> is `sessiond`, a program with no library; what noded ran is the
+> is `stationd`, a program with no library; what noded ran is the
 > `ubbnode` crate; and what both share, the TTY included, is in
 > `urf`.  The table there maps this document's paths to where the
 > code now is.
@@ -285,7 +285,7 @@ Every phase lands gate-green with the station fully functional.
    holds the listening attachment to ukza and the daemon's attachment
    only dials out (`Listeners::none()`): two attachments listening
    would answer the same callers twice.  The TNC emulators are
-   utncemud's ([service-daemons](/docs/sessiond/design/service-daemons.md)),
+   utncemud's ([service-daemons](/docs/stationd/design/service-daemons.md)),
    each with an attachment of its own that listens at its MYCALL.
    Phase 4 as ruled leaves this so: radio circuits reach noded from
    ukza, terminal circuits reach it from usrv.

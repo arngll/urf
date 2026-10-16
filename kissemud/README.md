@@ -7,7 +7,7 @@ session interface: `C W1AW` at the TNC is an AX.25 call from the
 TNC's `MYCALL`.  It answers no call: a station calling `MYCALL` is
 not connected to the TNC.
 
-It speaks the `usession` protocol directly; it needs nothing of sessiond.
+It speaks the `usession` protocol directly; it needs nothing of stationd.
 
 ## Running
 

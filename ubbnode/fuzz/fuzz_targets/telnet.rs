@@ -3,7 +3,7 @@
 #![no_main]
 #![allow(dead_code)]
 
-#[path = "../../../sessiond/src/telnet/codec.rs"]
+#[path = "../../../stationd/src/telnet/codec.rs"]
 mod codec;
 
 use bytes::BytesMut;
