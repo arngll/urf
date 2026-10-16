@@ -49,6 +49,10 @@ impl Advertised {
         })
     }
 
+    pub(crate) fn everything(&self) -> Vec<Change> {
+        self.held.iter().flat_map(|(_, advertisement)| advertisement.changes()).collect()
+    }
+
     pub(crate) fn hold(
         &mut self,
         listener: listener::Id,

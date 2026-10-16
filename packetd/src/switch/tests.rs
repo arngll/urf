@@ -14,15 +14,21 @@ use urf_protocol::ax25::Modulus;
 
 impl Handle {
     /// Create a new switch handle with the default link limit.
-    ///
-    /// Builds the identity-to-port map from all ports' local IDs and
-    /// digipeat aliases.
     pub(crate) fn new(
         ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
         node: station::Id,
         mgmt: Sender<Command>,
     ) -> Self {
-        Self::with_max_links(ports, node, mgmt, DEFAULT_MAX_LINKS)
+        for mac in ports.values() {
+            if mac.local_id().is_none() {
+                mac.answer(port::Answers {
+                    callsign: Some(node),
+                    digipeat: mac.digipeat_ids(),
+                    hamaddr: HamAddr::try_from_callsign(&node.to_string()).ok(),
+                });
+            }
+        }
+        Self::with_max_links(ports, mgmt, DEFAULT_MAX_LINKS)
     }
 
     pub(crate) fn route_frame(&self, port_id: port::Id, raw: &[u8]) {
@@ -141,7 +147,7 @@ const UHF: port::Id = port::Id::num(2);
 fn test_mac(name: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
     Arc::new(
         port::Mac::for_tests(name, test_id("NJ7P"), tx)
-            .with_hamaddrs(vec![HamAddr::try_from_callsign("NJ7P").unwrap()]),
+            .with_hamaddrs(&[HamAddr::try_from_callsign("NJ7P").unwrap()]),
     )
 }
 
@@ -233,7 +239,7 @@ fn handle_mac_lookup() {
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
     let mac = handle.mac(VHF).expect("vhf mac should exist");
     assert_eq!(mac.name(), "vhf");
-    assert_eq!(mac.local_id(), test_id("NJ7P"));
+    assert_eq!(mac.local_id(), Some(test_id("NJ7P")));
 
     assert!(handle.mac(UHF).is_none());
 }
@@ -441,7 +447,7 @@ fn dispatch_rejects_at_max_links() {
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     ports.insert(VHF, test_mac("vhf", port_tx));
-    let handle = Handle::with_max_links(Arc::new(ports), test_id("NJ7P"), mgmt_tx, 1);
+    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
     let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(test_id("NJ7P")),
@@ -478,7 +484,7 @@ fn dispatch_max_links_zero_rejects_all() {
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     ports.insert(VHF, test_mac("vhf", port_tx));
-    let handle = Handle::with_max_links(Arc::new(ports), test_id("NJ7P"), mgmt_tx, 0);
+    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 0);
 
     let sabm = Frame::command_u(
         test_id("NJ7P"),
@@ -662,7 +668,7 @@ fn test_mac_digipeating_to(
 ) -> Arc<port::Mac> {
     Arc::new(
         port::Mac::for_tests(name, test_id(local), tx)
-            .with_hamaddrs(vec![HamAddr::try_from_callsign(local).unwrap()])
+            .with_hamaddrs(&[HamAddr::try_from_callsign(local).unwrap()])
             .with_digipeat(aliases.iter().map(|a| test_id(a)).collect(), digipeat_to),
     )
 }
@@ -691,7 +697,7 @@ fn test_handle_speaking_v20_to(
     overrides.insert(test_id(peer), protocol::ax25::Version::V20);
     let mac = Arc::new(
         port::Mac::for_tests("vhf", test_id(local), port_tx)
-            .with_hamaddrs(vec![HamAddr::try_from_callsign(local).unwrap()])
+            .with_hamaddrs(&[HamAddr::try_from_callsign(local).unwrap()])
             .with_peer_versions(overrides),
     );
     let mut ports = BTreeMap::new();
@@ -1334,7 +1340,7 @@ fn a_call_with_no_room_for_a_link_is_refused_as_such() {
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     ports.insert(VHF, test_mac("vhf", port_tx));
-    let handle = Handle::with_max_links(Arc::new(ports), test_id("NJ7P"), mgmt_tx, 1);
+    let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
     let local = handle.identity(test_id("NJ7P"), None).unwrap();
 
     let _first =
@@ -1861,7 +1867,7 @@ fn rose_switch(
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mac = port::Mac::for_tests("vhf", test_id("NJ7P"), port_tx)
-        .with_hamaddrs(vec![HamAddr::try_from_callsign("NJ7P").unwrap()])
+        .with_hamaddrs(&[HamAddr::try_from_callsign("NJ7P").unwrap()])
         .with_digipeating(setting);
     let (users_tx, users_rx) = crossbeam_channel::bounded(4);
     let handle =
@@ -2451,4 +2457,63 @@ fn check_n_n_paths(
             assert_eq!(sent_by(&digi), again, "{case}: a second copy");
         }
     }
+}
+
+#[test]
+fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases() {
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let (port_tx, port_rx) = crossbeam_channel::unbounded();
+    let config = crate::config::PortConfig {
+        digipeat_to: None,
+        digipeat: crate::config::Digipeat::On,
+        digipeat_n_n: Vec::new(),
+        digipeat_preempt: None,
+        name: "vhf".into(),
+        number: VHF,
+        modem: "tw".into(),
+        channel: "2m".into(),
+        medium: crate::config::Medium::Radio {
+            modulation: crate::config::Modulation::Afsk1200,
+            framing: crate::config::Framing::Hdlc,
+        },
+        ax25: crate::config::Ax25Params::default(),
+        netrom: crate::config::PortNetrom::default(),
+        arngll: crate::config::PortArngll::default(),
+    };
+    let mac = Arc::new(port::Mac::from_config(&config, BTreeMap::new(), port_tx).unwrap());
+    let handle = Handle::with_max_links(Arc::new(BTreeMap::from([(VHF, mac)])), mgmt_tx, 4);
+    let raw = Frame::command_u(
+        test_id("VK3XX"),
+        test_id("N7LEM"),
+        Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
+        urf_protocol::ax25::Poll::NoPoll,
+    )
+    .with_digipeaters(&[test_id("RELAY")])
+    .encode();
+    handle.route_frame(VHF, &raw);
+    assert!(port_rx.try_recv().is_err(), "unconfigured, it repeats nothing");
+    let identity = crate::identity::Identity {
+        ports: BTreeMap::from([(
+            VHF,
+            crate::identity::PortIdentity { callsign: None, digipeat: vec![test_id("RELAY")] },
+        )]),
+        ..crate::identity::Identity::default()
+    };
+    handle.answer_on(VHF, identity.answers_on(VHF));
+    handle.route_frame(VHF, &raw);
+    assert!(port_rx.try_recv().is_err(), "an alias with no callsign repeats nothing");
+    let identity = crate::identity::Identity {
+        ports: BTreeMap::from([(
+            VHF,
+            crate::identity::PortIdentity {
+                callsign: Some(test_id("N7LEM-1")),
+                digipeat: vec![test_id("RELAY")],
+            },
+        )]),
+        ..crate::identity::Identity::default()
+    };
+    handle.answer_on(VHF, identity.answers_on(VHF));
+    handle.route_frame(VHF, &raw);
+    let repeated = Frame::parse(&port_rx.try_recv().expect("repeated")).unwrap();
+    assert!(repeated.path_complete());
 }

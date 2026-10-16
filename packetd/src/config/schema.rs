@@ -12,15 +12,8 @@ const fn named(properties: &'static [&'static str]) -> Args {
     Args { positional: Positional::Exactly(1), properties }
 }
 
-static NODE: Section = Section {
-    keys: &[
-        key("callsign", Type::Value),
-        key("hamaddr", Type::Value),
-        key("alias", Type::Value),
-        key("telemetry", Type::Value),
-        key("max-links", Type::Value),
-    ],
-};
+static NODE: Section =
+    Section { keys: &[key("telemetry", Type::Value), key("max-links", Type::Value)] };
 
 static SESSIONS_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 
@@ -63,8 +56,6 @@ static PORT: Section = Section {
     keys: &[
         key("modem", Type::Value),
         key("channel", Type::Value),
-        key("callsign", Type::Value),
-        key("hamaddr", Type::Value),
         key("rate", Type::Value),
         with("modulation", Type::Value, some_values()),
         with("framing", Type::Value, some_values()),
@@ -79,7 +70,6 @@ static PORT: Section = Section {
         key("frame-lifetime", Type::Value),
         key("compression", Type::Value),
         key("dama-slave", Type::Value),
-        with("digipeat-aliases", Type::Value, ANY_VALUES),
         key("digipeat-to", Type::Value),
         key("digipeat", Type::Value),
         with("digipeat-trace", Type::Values, named(&["hops"])),
@@ -105,7 +95,6 @@ static INP3: Section = Section {
 
 static NETROM: Section = Section {
     keys: &[
-        key("callsign", Type::Value),
         key("quality", Type::Value),
         key("broadcast-interval", Type::Value),
         key("ttl", Type::Value),
@@ -116,15 +105,12 @@ static NETROM: Section = Section {
         key("paclen", Type::Value),
         key("n2", Type::Value),
         key("ack-delay", Type::Value),
-        with("route", Type::Values, named(&["port", "quality", "inp3"])),
         with("inp3", Type::ValueOrBlock(&INP3), values(0)),
     ],
 };
 
 static ROSE: Section = Section {
     keys: &[
-        key("address", Type::Value),
-        with("route", Type::Values, named(&["via", "port", "mask"])),
         key("t1", Type::Value),
         key("t2", Type::Value),
         key("t3", Type::Value),
@@ -133,7 +119,6 @@ static ROSE: Section = Section {
         key("window", Type::Value),
         key("max-calls", Type::Value),
         key("out-of-order", Type::Value),
-        with("coverage", Type::Value, ANY_VALUES),
         key("user-port", Type::Value),
     ],
 };

@@ -195,8 +195,8 @@ impl Handle {
             .collect())
     }
 
-    pub async fn routes(&self) -> Result<v1::RoutesReply, Error> {
-        Ok(self.station().routes(v1::RoutesRequest {}).await?.into_inner())
+    pub async fn routes(&self) -> Result<v1::RouteStatReply, Error> {
+        Ok(self.station().route_stat(v1::RouteStatRequest {}).await?.into_inner())
     }
 
     pub async fn objects(&self) -> Result<v1::ObjectsReply, Error> {

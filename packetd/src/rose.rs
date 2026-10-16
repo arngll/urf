@@ -85,6 +85,7 @@ pub(crate) struct Handle {
 
 pub(crate) enum Command {
     Connect { dst: Address, user: station::Id, called: station::Id, session: Attachment },
+    Routes(Routes<Via<port::Id>>),
     Shutdown,
 }
 
@@ -115,6 +116,10 @@ impl Handle {
     /// Clear every call and stop.
     pub(crate) fn shutdown(&self) {
         let _ = self.commands.send(Command::Shutdown);
+    }
+
+    pub(crate) fn route(&self, routes: Routes<Via<port::Id>>) {
+        let _ = self.commands.send(Command::Routes(routes));
     }
 }
 
@@ -513,6 +518,7 @@ impl Rose {
             Picked::Command(Command::Connect { dst, user, called, session }) => {
                 self.connect(dst, user, called, session);
             }
+            Picked::Command(Command::Routes(routes)) => self.routes = routes,
             Picked::Session(key, Ok(Request::Data { data, .. })) => {
                 self.drive(key, |c| c.send(data, false));
             }

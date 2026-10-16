@@ -63,6 +63,7 @@ use urf_protocol::ax25::Pid;
 
 use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
+use crate::identity::StaticRoute;
 use crate::listener::Incoming;
 use crate::neighbor::Links;
 use crate::port;
@@ -188,7 +189,14 @@ pub(crate) enum Command {
     Routes {
         reply: tokio::sync::oneshot::Sender<Snapshot>,
     },
+    Route(RouteCommand),
     Shutdown,
+}
+
+pub(crate) enum RouteCommand {
+    Lock(StaticRoute),
+    Unlock(Via<port::Id>),
+    Forget { node: station::Id, reply: tokio::sync::oneshot::Sender<bool> },
 }
 
 /// The table, as `Routes` reports it.
@@ -224,6 +232,7 @@ pub(crate) struct Neighbor {
     pub(crate) port: port::Id,
     pub(crate) quality: Quality,
     pub(crate) locked: bool,
+    pub(crate) inp3: bool,
 }
 
 impl Handle {
@@ -268,6 +277,22 @@ impl Handle {
         answer.await.map_err(|_| NoRouter)
     }
 
+    pub(crate) fn lock(&self, route: StaticRoute) {
+        let _ = self.commands.send(Command::Route(RouteCommand::Lock(route)));
+    }
+
+    pub(crate) fn unlock(&self, via: Via<port::Id>) {
+        let _ = self.commands.send(Command::Route(RouteCommand::Unlock(via)));
+    }
+
+    pub(crate) async fn forget(&self, node: station::Id) -> Result<bool, NoRouter> {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.commands
+            .send(Command::Route(RouteCommand::Forget { node, reply }))
+            .map_err(|_| NoRouter)?;
+        answer.await.map_err(|_| NoRouter)
+    }
+
     /// Close every circuit and stop.
     pub(crate) fn shutdown(&self) {
         let _ = self.commands.send(Command::Shutdown);
@@ -286,6 +311,7 @@ pub(crate) struct Setup {
     /// application that advertises one of its own replaces it.
     pub(crate) alias: Alias,
     pub(crate) config: NetromConfig,
+    pub(crate) routes: Vec<StaticRoute>,
     /// Each port's NET/ROM policy.
     pub(crate) ports: BTreeMap<port::Id, PortNetrom>,
     /// Where links send NET/ROM.
@@ -425,8 +451,8 @@ impl Router {
             }),
         });
         let mut inp3_neighbors = BTreeSet::new();
-        for route in &config.routes {
-            let via = Via { id: route.neighbor, port: route.port };
+        for route in &setup.routes {
+            let via = route.via();
             table.lock(via, route.quality);
             if route.inp3 && config.inp3.is_some() {
                 inp3_neighbors.insert(via);
@@ -988,7 +1014,31 @@ impl Router {
             Command::Routes { reply } => {
                 let _ = reply.send(self.snapshot());
             }
+            Command::Route(command) => self.on_route(command),
             Command::Shutdown => unreachable!("handled by the loop"),
+        }
+    }
+
+    fn on_route(&mut self, command: RouteCommand) {
+        match command {
+            RouteCommand::Lock(route) => {
+                let via = route.via();
+                self.table.lock(via, route.quality);
+                if route.inp3 && self.inp3.is_some() {
+                    if self.inp3_neighbors.insert(via) {
+                        self.activate(via);
+                    }
+                } else {
+                    self.inp3_neighbors.remove(&via);
+                }
+            }
+            RouteCommand::Unlock(via) => {
+                self.table.unlock(via);
+                self.inp3_neighbors.remove(&via);
+            }
+            RouteCommand::Forget { node, reply } => {
+                let _ = reply.send(self.table.forget(node));
+            }
         }
     }
 
@@ -1029,6 +1079,7 @@ impl Router {
                     port: n.via.port,
                     quality: n.quality,
                     locked: n.locked,
+                    inp3: self.inp3_neighbors.contains(&n.via),
                 })
                 .collect(),
         }
@@ -1322,7 +1373,7 @@ impl Router {
         let ports: Vec<port::Id> =
             self.ports.iter().filter(|(_, p)| p.enabled).map(|(id, _)| *id).collect();
         for port in ports {
-            let Some(src) = self.switch.mac(port).map(|mac| mac.local_id()) else {
+            let Some(src) = self.switch.mac(port).and_then(|mac| mac.local_id()) else {
                 continue;
             };
             for body in self.table.nodes_for(port, self.broadcast_paclen(port)) {

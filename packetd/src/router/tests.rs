@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::identity::StaticRoute;
 
 impl Router {
     /// What is ready now, without waiting.
@@ -38,14 +39,14 @@ fn test_router() -> (Router, port::Id, port::Id, crossbeam_channel::Receiver<Byt
 fn test_router_holding(
     max_destinations: u16,
 ) -> (Router, port::Id, port::Id, crossbeam_channel::Receiver<Bytes>) {
-    test_router_with(|config| {
+    test_router_with(|config, _| {
         config.max_destinations =
             std::num::NonZeroU16::new(max_destinations).expect("room for one");
     })
 }
 
 fn test_router_with(
-    configure: impl FnOnce(&mut NetromConfig),
+    configure: impl FnOnce(&mut NetromConfig, &mut Vec<StaticRoute>),
 ) -> (Router, port::Id, port::Id, crossbeam_channel::Receiver<Bytes>) {
     let small = port::Id::new(1).expect("a port");
     let large = port::Id::new(2).expect("a port");
@@ -61,8 +62,16 @@ fn test_router_with(
     );
     let (_commands, commands_rx) = crossbeam_channel::unbounded();
     let (_nodes, nodes_rx) = tokio::sync::mpsc::channel(1);
+    let mut routes: Vec<StaticRoute> = ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
+        .into_iter()
+        .map(|call| StaticRoute {
+            neighbor: station::Id::try_from(call).expect("a station"),
+            port: small,
+            quality: Quality::new(200).expect("a quality"),
+            inp3: false,
+        })
+        .collect();
     let mut config = NetromConfig {
-        callsign: None,
         quality: Quality::new(192).expect("a quality"),
         broadcast_interval: Duration::from_secs(300),
         ttl: 7,
@@ -73,23 +82,15 @@ fn test_router_with(
         paclen: std::num::NonZeroU16::new(236).unwrap(),
         n2: 5,
         ack_delay: Duration::from_millis(1000),
-        routes: ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
-            .into_iter()
-            .map(|call| crate::config::StaticRoute {
-                neighbor: station::Id::try_from(call).expect("a station"),
-                port: small,
-                quality: Quality::new(200).expect("a quality"),
-                inp3: false,
-            })
-            .collect(),
         inp3: None,
     };
-    configure(&mut config);
+    configure(&mut config, &mut routes);
     let setup = Setup {
         switch,
         node: station::Id::try_from("NJ7P-1").expect("a station"),
         alias: Alias::BLANK,
         config,
+        routes,
         ports: BTreeMap::from([(small, PortNetrom::default()), (large, PortNetrom::default())]),
         tap: crossbeam_channel::never(),
     };
@@ -619,9 +620,9 @@ fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let large = port::Id::new(2).expect("a port");
     let via = Via { id: call("VK2EEE"), port: large };
-    let (mut router, _small, _large, _frames) = test_router_with(|config| {
+    let (mut router, _small, _large, _frames) = test_router_with(|config, routes| {
         config.inp3 = Some(Inp3Config::default());
-        config.routes.push(crate::config::StaticRoute {
+        routes.push(StaticRoute {
             neighbor: via.id,
             port: large,
             quality: Quality::new(200).expect("a quality"),
@@ -687,7 +688,6 @@ fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
         node: call(node),
         alias: Alias::BLANK,
         config: NetromConfig {
-            callsign: None,
             quality: Quality::new(200).expect("a quality"),
             broadcast_interval: Duration::from_secs(3600),
             ttl: 7,
@@ -698,14 +698,14 @@ fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
             paclen: std::num::NonZeroU16::new(236).unwrap(),
             n2: 5,
             ack_delay: Duration::from_millis(1000),
-            routes: vec![crate::config::StaticRoute {
-                neighbor: call(neighbor),
-                port,
-                quality: Quality::new(200).expect("a quality"),
-                inp3: true,
-            }],
             inp3: Some(Inp3Config::default()),
         },
+        routes: vec![StaticRoute {
+            neighbor: call(neighbor),
+            port,
+            quality: Quality::new(200).expect("a quality"),
+            inp3: true,
+        }],
         ports: BTreeMap::from([(port, PortNetrom::default())]),
         tap: crossbeam_channel::never(),
     };

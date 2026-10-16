@@ -26,6 +26,7 @@ mod config;
 mod datagram;
 mod deadlines;
 mod dupe;
+mod identity;
 mod link_thread;
 mod listener;
 mod loopback;
@@ -43,6 +44,7 @@ mod served;
 mod session;
 #[cfg(test)]
 mod sim_tests;
+mod stack;
 mod subscribers;
 mod switch;
 mod sync;
@@ -180,8 +182,7 @@ fn main() -> anyhow::Result<()> {
 
     let modem_specs = modem_adapter::specs(&config);
     let mut modem = modem_adapter::start(runtime.handle(), &modem_specs);
-    let node_id = urf::types::station::Id::from(config.node.callsign);
-    let ports = ports_of(&config, &mut modem, node_id)?;
+    let ports = ports_of(&config, &mut modem)?;
 
     // Management channel for switch commands (NewLink, LinkDown).
     // Bounded to prevent unbounded memory growth under load.
@@ -192,10 +193,8 @@ fn main() -> anyhow::Result<()> {
     let (netrom_tap_tx, netrom_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_tap_tx, rose_tap_rx) = crossbeam_channel::bounded(1024);
     let (rose_users_tx, rose_users_rx) = crossbeam_channel::bounded(16);
-    let switch =
-        switch_over(&config, &ports, node_id, mgmt_tx, netrom_tap_tx, rose_tap_tx, rose_users_tx);
-    let router = router_of(&config, &switch, node_id, netrom_tap_rx)?;
-    let rose = rose_of(&config, &switch, node_id, rose_tap_rx, rose_users_rx)?;
+    let switch = switch_over(&config, &ports, mgmt_tx, netrom_tap_tx, rose_tap_tx, rose_users_tx);
+    let stack = Arc::new(stack_of(&config, &switch, netrom_tap_rx, rose_tap_rx, rose_users_rx));
 
     // Serve the session interface.  Started before the ports, so a
     // daemon that is already waiting can register its listeners before
@@ -205,15 +204,14 @@ fn main() -> anyhow::Result<()> {
         runtime.handle(),
         &config.sessions,
         switch.clone(),
-        router.as_ref().map(|(handle, _)| handle.clone()),
-        rose.as_ref().map(|(handle, _)| handle.clone()),
+        Arc::clone(&stack),
         health_service,
     )
     .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", config.sessions))?;
     tracing::info!("sessions is listening on {sessions_at}");
     watch_modems(runtime.handle(), &modem, &modem_specs, &switch, &health);
     if let Some(mqtt) = config.mqtt.clone() {
-        mqtt::start(runtime.handle(), mqtt, switch.clone(), node_id);
+        mqtt::start(runtime.handle(), mqtt, switch.clone(), Arc::clone(&stack));
     }
 
     // Spawn the switch management thread.
@@ -224,7 +222,7 @@ fn main() -> anyhow::Result<()> {
     let threads = spawn_ports(ports, &switch, &shutdown)?;
     info!("all port threads started, waiting for shutdown");
 
-    let had_panic = wind_down(threads, router, rose, switch, mgmt_thread);
+    let had_panic = wind_down(threads, &stack, switch, mgmt_thread);
 
     // The links are down, so nothing is left blocked on one of them;
     // the runtime has only the modem client and the session server to
@@ -256,7 +254,6 @@ struct PortSetup<'a> {
 fn ports_of<'a>(
     config: &'a config::Config,
     modem: &mut modem_adapter::ModemHandle,
-    node_id: urf::types::station::Id,
 ) -> anyhow::Result<Vec<PortSetup<'a>>> {
     let mut ports = Vec::new();
     for (name, handle) in modem.ports.drain() {
@@ -265,14 +262,8 @@ fn ports_of<'a>(
             .get(&name)
             .ok_or_else(|| anyhow::anyhow!("modem port {name} is not configured"))?;
         let (tx, rx) = crossbeam_channel::bounded(128);
-        let mac = port::Mac::from_config(
-            port_config,
-            node_id,
-            config.node.hamaddr,
-            config.peers.clone(),
-            tx,
-        )
-        .map_err(|e| anyhow::anyhow!("port {name}: {e}"))?;
+        let mac = port::Mac::from_config(port_config, config.peers.clone(), tx)
+            .map_err(|e| anyhow::anyhow!("port {name}: {e}"))?;
         ports.push(PortSetup {
             name,
             config: port_config,
@@ -291,7 +282,6 @@ fn ports_of<'a>(
 fn switch_over(
     config: &config::Config,
     ports: &[PortSetup<'_>],
-    node_id: urf::types::station::Id,
     mgmt_tx: crossbeam_channel::Sender<switch::Command>,
     netrom_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
     rose_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
@@ -299,66 +289,33 @@ fn switch_over(
 ) -> switch::Handle {
     let switch_ports: BTreeMap<port::Id, Arc<port::Mac>> =
         ports.iter().map(|p| (p.id, Arc::clone(&p.mac))).collect();
-    switch::Handle::with_max_links(Arc::new(switch_ports), node_id, mgmt_tx, config.node.max_links)
+    switch::Handle::with_max_links(Arc::new(switch_ports), mgmt_tx, config.node.max_links)
         .with_taps(switch::Taps {
             netrom: config.netrom.as_ref().map(|_| netrom_tap_tx),
             rose: config.rose.as_ref().map(|_| rose_tap_tx),
         })
         .with_rose_users(config.rose.as_ref().map(|_| rose_users_tx))
-        .with_rose_neighbors(config.rose.iter().flat_map(|rose| {
-            rose.routes.iter().map(|route| protocol::netrom::routing::Via {
-                id: route.neighbor,
-                port: route.port,
-            })
-        }))
 }
 
-type Layer<H> = Option<(H, std::thread::JoinHandle<()>)>;
-
-fn router_of(
+fn stack_of(
     config: &config::Config,
     switch: &switch::Handle,
-    node_id: urf::types::station::Id,
-    tap: crossbeam_channel::Receiver<switch::Tapped>,
-) -> anyhow::Result<Layer<router::Handle>> {
-    let Some(netrom) = &config.netrom else {
-        return Ok(None);
-    };
-    let ports = config.ports.values().map(|p| (p.number, p.netrom.clone())).collect();
-    Ok(Some(router::start(router::Setup {
-        switch: switch.clone(),
-        node: netrom.callsign.unwrap_or(node_id),
-        alias: config.node.alias,
-        config: netrom.clone(),
-        ports,
-        tap,
-    })?))
-}
-
-fn rose_of(
-    config: &config::Config,
-    switch: &switch::Handle,
-    node_id: urf::types::station::Id,
-    tap: crossbeam_channel::Receiver<switch::Tapped>,
-    users: crossbeam_channel::Receiver<switch::UserLink>,
-) -> anyhow::Result<Layer<rose::Handle>> {
-    let Some(rose_config) = &config.rose else {
-        return Ok(None);
-    };
-    Ok(Some(rose::start(rose::Setup {
-        switch: switch.clone(),
-        address: rose_config.address,
-        node: node_id,
-        routes: rose_config.routes(),
-        params: rose_config.params,
-        max_calls: rose_config.max_calls,
-        out_of_order: rose_config.out_of_order,
+    netrom_tap: crossbeam_channel::Receiver<switch::Tapped>,
+    rose_tap: crossbeam_channel::Receiver<switch::Tapped>,
+    rose_users: crossbeam_channel::Receiver<switch::UserLink>,
+) -> stack::Stack {
+    let netrom = config.netrom.clone().map(|netrom| stack::Netrom {
+        config: netrom,
+        ports: config.ports.values().map(|p| (p.number, p.netrom.clone())).collect(),
+        tap: netrom_tap,
+    });
+    let rose = config.rose.clone().map(|rose| stack::Rose {
+        config: rose,
+        tap: rose_tap,
+        users: rose_users,
         random: rose::random_byte,
-        coverage: rose_config.coverage.clone(),
-        user_port: rose_config.user_port,
-        users,
-        tap,
-    })?))
+    });
+    stack::Stack::new(switch.clone(), netrom, rose)
 }
 
 /// A thread per port.  Each thread takes ownership of its PortHandle
@@ -386,8 +343,7 @@ fn spawn_ports(
 /// panicked.
 fn wind_down(
     threads: Vec<std::thread::JoinHandle<()>>,
-    router: Layer<router::Handle>,
-    rose: Layer<rose::Handle>,
+    stack: &stack::Stack,
     switch: switch::Handle,
     mgmt_thread: std::thread::JoinHandle<()>,
 ) -> bool {
@@ -400,18 +356,11 @@ fn wind_down(
 
     // The router lets its circuits and neighbor links go before the
     // switch takes the links down.
-    if let Some((handle, thread)) = router {
-        handle.shutdown();
-        had_panic |= !joined("router", thread);
-    }
+    // ROSE lets its calls and neighbor links go the same way.
+    had_panic |= stack.shutdown();
 
     // Tell the management thread to shut down, then drop our switch
     // handle so the management channel closes after all link threads exit.
-    // ROSE lets its calls and neighbor links go the same way.
-    if let Some((handle, thread)) = rose {
-        handle.shutdown();
-        had_panic |= !joined("rose", thread);
-    }
     switch.shutdown();
     drop(switch);
     had_panic |= !joined("management", mgmt_thread);

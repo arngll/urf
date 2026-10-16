@@ -1113,11 +1113,14 @@ for comes from one of three operations:
 |---|---|---|
 | `Listen` | An address to answer calls to (6.7). | As long as the listener. |
 | `Bind` | An address to send from and receive for, on a port (6.8). | As long as the bind. |
-| `Configure` | The station's identity for its own protocol work: the NET/ROM node callsign, alias and quality, the ROSE L2 callsign and X.121 addresses, the ARNGLL station address, and each port's callsign and digipeat addresses. | Until replaced, or until the implementation restarts. |
+| `Configure` | The station's identity for its own protocol work: the NET/ROM node callsign and alias, the ROSE L2 callsign and X.121 addresses, the ARNGLL station address, and each port's callsign and digipeat addresses. | Until replaced, or until the implementation restarts. |
 | `RouteAdd` | A static route: a NET/ROM neighbour, locked at a quality and probed by INP3 if asked, or a ROSE route to a neighbour for an address prefix (6.13). | Until removed, or until the implementation restarts. |
 
 Until `Configure` is called, the implementation runs no NET/ROM or
-ROSE, sends no NODES broadcast and repeats nothing.  Parameters that
+ROSE, sends no NODES broadcast and repeats nothing.  A NET/ROM or
+ROSE `Connect` before the identity names that node fails
+`FAILED_PRECONDITION` (`NOT_CONFIGURED`); a `Listen` is taken, and
+its advertisements reach NET/ROM when it starts.  Parameters that
 name no address (ports, modems, timers, broadcast intervals, link
 limits) are the implementation's own configuration, as a kernel's
 protocol stack takes its interfaces' addresses and routes from
@@ -1401,6 +1404,7 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (E1)
   ERROR_REASON_REPLACED = 15;
   ERROR_REASON_CONFIGURATION_CHANGED = 16;
   ERROR_REASON_ROUTE_NOT_FOUND = 17;
+  ERROR_REASON_NOT_CONFIGURED = 18;
 }
 
 // ---- Clients --------------------------------------------------------
@@ -2208,7 +2212,6 @@ message Advertisement {
 message Node {
   packet.v1.ax25.Address callsign = 1;  // its links, origin and NODES
   optional Alias alias = 2;             // NODEALIAS; unset advertises none for itself
-  uint32 quality = 3;                   // 1-255: what NODES says of this node
 }
 
 // A static route: a neighbour locked on a port (6.13, RT1).
@@ -2671,9 +2674,9 @@ The operator types `C 2 W1AW VIA K1ABC`.
 
 ### 10.2 ubbnode: answering NET/ROM, and a restart
 
-At start, ubbnode sends `Configure` with the station's NET/ROM node
-(callsign, alias, locked neighbours), its ROSE node and its
-digipeat addresses, from the station configuration.  packetd begins
+At start, the station's `packetctl apply` sends `Configure` with its
+NET/ROM node (callsign and alias), its ROSE node and its digipeat
+addresses, and adds its static routes (6.14).  packetd begins
 NODES broadcasts.  Then, for the node service (`address { netrom "LEMHUB"
 quality=200 }`), ubbnode calls `packet.listen(Netrom { address:
 node_call, advertise: [LEMHUB/200] })`.  packetd holds the
@@ -2856,7 +2859,7 @@ each to be closed later:
    `Register`, `Unregister`, `Close`, `Info` and `Objects`.  No
    protocol yet.
 6. **packetd's identity by `Configure`, its routes by `Route*`**
-   (6.11, 6.13, 6.14).  The node callsign, alias and quality, the
+   (6.11, 6.13, 6.14).  The node callsign and alias, the
    HAM-64 address, port callsigns, digipeat aliases, the ROSE L2
    callsign and X.121 addresses, and the static NET/ROM and ROSE
    routes leave packetd's KDL configuration, with no fallback.

@@ -77,14 +77,19 @@ impl std::fmt::Display for Id {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Answers {
+    pub(crate) callsign: Option<station::Id>,
+    pub(crate) digipeat: Vec<station::Id>,
+    pub(crate) hamaddr: Option<HamAddr>,
+}
+
 /// A port as the session interface reports it: its number, the
-/// operator's name for it, the callsign it answers on, and the modem
-/// and channel it is on.
+/// operator's name for it, and the modem and channel it is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Description {
     pub(crate) id: Id,
     pub(crate) name: Name,
-    pub(crate) station: station::Id,
     pub(crate) modem: crate::config::ModemName,
     pub(crate) channel: crate::config::ChannelName,
 }
@@ -174,12 +179,7 @@ pub(crate) struct Mac {
     modem: crate::config::ModemName,
     /// The channel of that modem.
     channel: crate::config::ChannelName,
-    /// Our AX.25 station ID on this port.
-    local_id: station::Id,
-    /// Our ARNGLL addresses.
-    hamaddrs: Vec<HamAddr>,
-    /// Digipeat aliases for this port.
-    digipeat_ids: Vec<station::Id>,
+    answers: crate::sync::RwLock<Answers>,
     /// The port a frame this one digipeats leaves by, when the
     /// operator said it is another.
     digipeat_to: Option<Id>,
@@ -217,16 +217,10 @@ pub(crate) struct Mac {
 impl Mac {
     /// Construct a Mac from port configuration.
     ///
-    /// Derives identity and link parameters from `config`.  The port
-    /// callsign overrides `node_id` when present, and the port's
-    /// hamaddr `node_hamaddr`.
-    ///
     /// Fails when the port is secured and its frame counter cannot be
     /// read or reserved.
     pub(crate) fn from_config(
         config: &PortConfig,
-        node_id: station::Id,
-        node_hamaddr: HamAddr,
         peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> std::io::Result<Self> {
@@ -234,9 +228,7 @@ impl Mac {
             name: config.name.clone(),
             modem: config.modem.clone(),
             channel: config.channel.clone(),
-            local_id: config.callsign.unwrap_or(node_id),
-            hamaddrs: vec![config.hamaddr.unwrap_or(node_hamaddr)],
-            digipeat_ids: config.digipeat_aliases.clone(),
+            answers: crate::sync::RwLock::new(Answers::default()),
             digipeat_to: config.digipeat_to,
             digipeat: config.digipeat,
             digipeat_n_n: config.digipeat_n_n.clone(),
@@ -317,8 +309,16 @@ impl Mac {
     }
 
     /// The port's first HAM-64 address, the one its beacons are from.
-    pub(crate) fn hamaddr(&self) -> HamAddr {
-        self.hamaddrs[0]
+    pub(crate) fn hamaddr(&self) -> Option<HamAddr> {
+        self.answering().hamaddr
+    }
+
+    fn answering(&self) -> Answers {
+        self.answers.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    pub(crate) fn answer(&self, answers: Answers) {
+        *self.answers.write().unwrap_or_else(std::sync::PoisonError::into_inner) = answers;
     }
 
     /// Transmit raw bytes on this port.
@@ -348,25 +348,29 @@ impl Mac {
         Description {
             id,
             name: self.name.clone(),
-            station: self.local_id,
             modem: self.modem.clone(),
             channel: self.channel.clone(),
         }
     }
 
     /// Our AX.25 station ID on this port.
-    pub(crate) fn local_id(&self) -> station::Id {
-        self.local_id
+    pub(crate) fn local_id(&self) -> Option<station::Id> {
+        self.answering().callsign
     }
 
     /// Our ARNGLL addresses.
-    pub(crate) fn hamaddrs(&self) -> &[HamAddr] {
-        &self.hamaddrs
+    pub(crate) fn hamaddrs(&self) -> Vec<HamAddr> {
+        self.answering().hamaddr.into_iter().collect()
     }
 
     /// Digipeat aliases for this port.
-    pub(crate) fn digipeat_ids(&self) -> &[station::Id] {
-        &self.digipeat_ids
+    pub(crate) fn digipeat_ids(&self) -> Vec<station::Id> {
+        self.answering().digipeat
+    }
+
+    pub(crate) fn answers_as(&self, id: station::Id) -> bool {
+        let answers = self.answering();
+        answers.callsign == Some(id) || answers.digipeat.contains(&id)
     }
 
     /// The port a frame this one digipeats leaves by, when the
@@ -392,8 +396,13 @@ impl Mac {
         heard: &protocol::ax25::Ui,
         now: Instant,
     ) -> bool {
+        let Some(local_id) = self.local_id() else {
+            return false;
+        };
         let mut passed = frame.clone();
-        if !self.preempts(&mut passed) && !passed.digipeat_n_n(&self.digipeat_n_n, self.local_id) {
+        if !self.preempts(&mut passed, local_id)
+            && !passed.digipeat_n_n(&self.digipeat_n_n, local_id)
+        {
             return false;
         }
         let key = crate::dupe::Key {
@@ -408,11 +417,11 @@ impl Mac {
         true
     }
 
-    fn preempts(&self, frame: &mut protocol::ax25::Addressed) -> bool {
+    fn preempts(&self, frame: &mut protocol::ax25::Addressed, local_id: station::Id) -> bool {
         self.digipeat_preempt.is_some_and(|how| {
             let ours: Vec<station::Id> =
-                std::iter::once(self.local_id).chain(self.digipeat_ids.iter().copied()).collect();
-            frame.preempt(&ours, self.local_id, how)
+                std::iter::once(local_id).chain(self.digipeat_ids()).collect();
+            frame.preempt(&ours, local_id, how)
         })
     }
 
@@ -630,7 +639,8 @@ impl Port {
                 }
                 default(idle) => {}
             }
-            if let Some((beacon, says)) = self.mac.beacons().due(Instant::now(), self.mac.hamaddr())
+            if let Some((beacon, says)) =
+                self.mac.hamaddr().and_then(|from| self.mac.beacons().due(Instant::now(), from))
             {
                 match self.mac.arngll_frame(&beacon, &says) {
                     Ok(frame) => self.switch.transmit_on_port(self.port_id, frame),

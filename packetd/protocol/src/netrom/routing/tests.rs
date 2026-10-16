@@ -1593,3 +1593,31 @@ fn a_parse_error_is_its_own_inner_error() {
         Ok(NodesError::Alias)
     );
 }
+
+#[test]
+fn an_unlocked_route_goes_and_its_neighbour_ages_like_any_other() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    t.lock(from, q(220));
+    assert!(t.unlock(from));
+    assert!(!t.unlock(from), "unlocked already");
+    assert_eq!(t.find("VK2RZA"), None);
+    let n = t.neighbors().next().unwrap();
+    assert!(!n.locked);
+    t.link_lost(from);
+    assert_eq!(t.neighbors().next().unwrap().quality, q(220).derated());
+}
+
+#[test]
+fn a_learned_destination_forgotten_goes_and_a_locked_one_stays() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    t.heard_nodes(from, port_at(200), &nodes(vec![entry("W1AW", "W1AW", 150)]));
+    assert!(t.find("W1AW").is_some());
+    assert!(t.forget(id("W1AW")));
+    assert_eq!(t.find("W1AW"), None);
+    assert!(!t.forget(id("W1AW")));
+    t.lock(via("N0X", 1), q(50));
+    assert!(!t.forget(id("N0X")));
+    assert!(t.find("N0X").is_some());
+}

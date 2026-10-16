@@ -1669,7 +1669,8 @@ frames only, and only when the port repeats UI frames (`digipeat`
 - **Flood:** the hop's `N` goes down by one, and at zero it is marked
   repeated.
 
-An exact alias or callsign match (`digipeat-aliases`, above) is
+An exact alias or callsign match (the port's digipeat aliases, in the
+identity) is
 tried first.  A UI frame the port has repeated by an n-N alias, among the last 256
 it repeated so, is not repeated again for 30 seconds: one with the same source, destination
 and information field heard again in that time is a copy coming back
@@ -1683,7 +1684,7 @@ reception and as Dire Wolf leaves it by default (urf-9bm). A port's
 `digipeat-preempt` (`"mark"` or `"drop"`, unset by default) instead
 repeats such a frame as APRS 1.2's preemptive digipeating says
 (aprs.org/aprs12/preemptive-digipeating.txt): when a UI frame the port
-would pass names the port's callsign or one of its `digipeat-aliases`
+would pass names the port's callsign or one of its digipeat aliases
 at or after its next unrepeated hop, that hop becomes the port's
 callsign, marked repeated, and the unrepeated hops before it are
 marked repeated (`mark`) or every hop before it is dropped (`drop`).
@@ -2485,8 +2486,7 @@ determines what was received.
 
 ```kdl
 node {
-    callsign "VK3XX"        // primary AX.25 callsign (also NET/ROM)
-    hamaddr "VK3XX"          // ARNGLL identity (ARNCE-encoded)
+    max-links 1024          // optional: the AX.25 links held at once
 }
 
 sessions {
@@ -2505,7 +2505,6 @@ port "vhf" {
     number 1                // the operator's; unique, 1-65535
     modem "tw"
     channel "2m"
-    callsign "VK3XX-1"      // optional: override node callsign for this port
     modulation "AFSK1200"
     framing "HDLC" "FX25" "IL2P"  // multiple supported; first is default
     // AX.25 parameters (used when AX.25 frames are received)
@@ -2515,14 +2514,12 @@ port "vhf" {
     n2 10
     max-frame-size 256
     window-size 7
-    digipeat-aliases "RELAY" "WIDE1-1"
     digipeat "on"           // every frame; "ui-only" as LinBPQ's DIGIFLAG -1, or "off"
     digipeat-trace "WIDE" hops=2   // n-N aliases repeated with our call inserted
     digipeat-flood "TEMP" hops=2   // n-N aliases repeated without it
     digipeat-preempt "mark"        // optional: APRS 1.2 preemption, "mark" or "drop"
     dama-slave #false       // a DAMA master coordinates this channel
     compression #false      // offer LinBPQ's compression when negotiating
-    hamaddr "VK3XX-1"        // optional: the port's own HAM-64 address
     arngll {
         ack-timeout 3000     // ms to wait for a MAC-level acknowledgment
         retries 3            // sends again while none comes
@@ -2544,7 +2541,6 @@ port "uhf" {
     number 2
     modem "tw"
     channel "70cm"
-    callsign "VK3XX-2"
     modulation "G3RUH9600"
     framing "HDLC"
 }
@@ -2569,14 +2565,19 @@ netrom {
 
 ```
 
-Both AX.25 callsign and ARNGLL hamaddr default from the `node`
-block.  Ports may override either (e.g., to use different SSIDs per
-band), but sharing the same callsign across all ports is valid and
-common.  A port with its own hamaddr answers on it: its frames are
-delivered and acknowledged, and its beacons are from it.
+The file names no callsign, alias, HAM-64 or X.121 address and no
+route: those are the station's identity and static routes, which a
+client sets with `Configure` and the `Route*` RPCs
+([packet-api.md](packet-api.md) 6.11, 6.13), and `packetctl` applies
+them from a file of its own (6.14).  A port answers as the callsign
+the identity gives it, or the NET/ROM node's, or the ROSE L2
+callsign's; its digipeat aliases are the identity's for it; and its
+ARNGLL frames, acknowledgments and beacons are from the identity's
+ARNGLL address.  A port with no callsign repeats nothing and sends
+no NODES and no beacon.
 
-Callsigns, hamaddrs, port numbers and modulation/framing are
-validated as the config is parsed.
+Port numbers and modulation/framing are validated as the config is
+parsed.
 
 A port's frames go over a medium (`config::Medium`): a radio, which
 names the modulation and framing it transmits with (it hears every
@@ -2792,7 +2793,7 @@ heard on such a port teach the table at the port's quality, its own
 or the node's, normalized where the port says so.
 
 **INP3.**  With an `inp3` block the node does INP3 with the
-configured neighbors marked `inp3=#true`.  Each has its interlink
+static routes whose `inp3` is set.  Each has its interlink
 measured once its link is up: an RTT request (`inp3::RttMessage`, an
 Information frame on circuit 0/0 to L3RTT with TTL 2, the 236-byte
 text LinBPQ sends) every `rtt-interval`, and `rtt-retries` more,
@@ -2876,24 +2877,24 @@ goes only in a full RIF and the news it missed has been forgotten
 (ukza-831.110).
 A pure router therefore runs something at its callsign, as a session
 daemon's node does.  A station whose node answers at a callsign other
-than the station's sets the `netrom` block's `callsign` to it and
-names its NET/ROM ports the same, so that the station's own callsign
-is never the one advertised.  The `netrom`
-block: an optional `callsign`, the station ID the node's circuits and
-broadcasts name and that a circuit to it is dialled at, the node's own
-when unset, as ROSE has it; a far end decides what an arriving AX.25
-link is for by the callsign that sent it, and LinBPQ takes a link from
-a station it knows as a node to be an inter-node link and expects
-NET/ROM on it, so a node that is also to be reachable as a plain
-station keeps the two apart.  A `callsign` no port answers on is
-refused at start: it goes out in the NODES broadcasts, and a
-neighbor reaches the node by placing a link to the callsign it was
-advertised at, so the alternative is telling the whole network to
-reach us where nothing would take a link.  Then `quality`, `broadcast-interval`, `ttl`, `min-quality`,
+than the station's configures that callsign as the NET/ROM node's
+and gives its NET/ROM ports the same, so that the station's own
+callsign is never the one advertised.  The node's callsign and alias
+are the identity's `netrom.Node` (packet-api.md 6.11): the station ID
+the node's circuits and broadcasts name and that a circuit to it is
+dialled at.  A far end decides what an arriving AX.25 link is for by
+the callsign that sent it, and LinBPQ takes a link from a station it
+knows as a node to be an inter-node link and expects NET/ROM on it, so
+a node that is also to be reachable as a plain station keeps the two
+apart.  A node callsign no port answers as is refused by `Configure`:
+it goes out in the NODES broadcasts, and a neighbor reaches the node
+by placing a link to the callsign it was advertised at, so the
+alternative is telling the whole network to reach us where nothing
+would take a link.  The `netrom` block holds `quality`, `broadcast-interval`, `ttl`, `min-quality`,
 `max-destinations`, `obsolescence-init`, `window-size` (1 to 127),
-optional `paclen` (236), `n2` (5), `ack-delay` (1000 ms), and `route
-"CALL" port=N quality=Q inp3=#true` children for configured
-neighbors, which are locked.  Its `inp3` block: `max-hops` (4),
+optional `paclen` (236), `n2` (5) and `ack-delay` (1000 ms).  Its
+configured neighbors, locked, are static routes (`RouteAdd`,
+packet-api.md 6.13).  Its `inp3` block: `max-hops` (4),
 `max-rtt` (90 s), `rtt-interval` (240 s), `rtt-timeout` (60 s),
 `rtt-retries` (2), `negative-delay` (10 s), `positive-delay` (300 s)
 and `rif-interval` (3600 s), the seconds as LinBPQ counts them.
@@ -2992,17 +2993,13 @@ cause means (above), T1 and T3 running out `Timeout`.
 `call --protocol rose <x121>` places one,
 `--to-call` naming the callsign called there.
 
-**Config.**  The `rose` block: `address`, the node's X.121 address;
-`route "<prefix>" via="CALL" port=N` lines, the mask being the
-prefix's digits unless `mask=` says; and the call's timers in seconds,
+**Config.**  The `rose` block holds the call's timers in seconds,
 `t1`, `t2`, `t3`, `hold-back`, `idle` (0 for none) and `window` (1 to
 7), Linux's defaults when unset; `max-calls`, the calls a neighbor's
 link holds (1 to 4095, 4095 when unset); and `out-of-order`, how long
 a neighbor that cannot be reached is passed over, 60 to 600 seconds
 and 120 when unset, Linux's `link_fail_timeout` bounds and default;
-`coverage`, the X.121 addresses this switch takes as its own besides
-`address`, each whole (W2VY's COVERAGE, whose exchanges are six-digit
-national numbers); and `user-port`, the port a call for this switch
+and `user-port`, the port a call for this switch
 that no listener takes is put through to its user on (W2VY's
 USERPORT), none when unset, when such a call is refused as before.
 
@@ -3129,15 +3126,16 @@ for it.
 
 ```kdl
 rose {
-    address "2080931214"
-    route "2080" via="VK2RZA" port=1
-    route "3020123456" mask=6 via="VK3ABC" port=2
     max-calls 50            // calls per neighbor, 1 to 4095; Linux held 50
     out-of-order 120        // seconds a neighbor that cannot be reached is passed over
-    coverage "2080931215" "2080931216"  // addresses taken as this switch's own
     user-port "vhf"         // where calls no listener takes reach their users
 }
 ```
+
+The node's X.121 address, the addresses it covers besides (W2VY's
+COVERAGE, whose exchanges are six-digit national numbers) and its L2
+callsign are the identity's `rose.Node`; its static routes, prefix,
+digits, neighbour and port, are `RouteAdd`'s (packet-api.md 6.13).
 
 ### Data Flow
 

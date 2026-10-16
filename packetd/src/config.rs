@@ -12,13 +12,9 @@ use std::time::Duration;
 use protocol::ax25::state::Mod8Window;
 use protocol::netrom::transport::Window;
 use protocol::rose::neighbor::MaxCalls;
-use protocol::rose::route::Mask;
 use urf::types::arngll::HamAddr;
-use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
-use urf::types::rose::Address;
 use urf::types::station;
-use urf::types::station::Callsign;
 
 use crate::port;
 
@@ -188,12 +184,6 @@ impl Default for Ax25Params {
 /// Node identity configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NodeConfig {
-    pub(crate) callsign: Callsign,
-    pub(crate) hamaddr: HamAddr,
-    /// The name this node is known by on the air, as LinBPQ's
-    /// NODEALIAS is.  Blank when it names none, in which case only an
-    /// application that advertises one gives the node a name.
-    pub(crate) alias: Alias,
     /// Enable OpenTelemetry metrics export.  Default false.
     pub(crate) telemetry: bool,
     /// Maximum number of concurrent AX.25 links.  Default 1024.
@@ -284,13 +274,9 @@ pub(crate) struct PortConfig {
     pub(crate) modem: ModemName,
     /// The channel of that modem.
     pub(crate) channel: ChannelName,
-    pub(crate) callsign: Option<station::Id>,
-    /// The port's own HAM-64 address; the node's when unset.
-    pub(crate) hamaddr: Option<HamAddr>,
     /// What the port's frames go over.
     pub(crate) medium: Medium,
     pub(crate) ax25: Ax25Params,
-    pub(crate) digipeat_aliases: Vec<station::Id>,
     /// The port a frame this port digipeats leaves by, when that is
     /// not this one: BPQ's cross-port digipeating, where a station
     /// repeats between two radios rather than back out the one it
@@ -384,18 +370,6 @@ impl Default for PortNetrom {
     }
 }
 
-/// A configured neighbor: `route "CALL" port=N quality=Q` in the
-/// `netrom` block.  Locked: never aged out, derated, or replaced.
-/// With `inp3=#true`, an INP3 neighbor: its link is placed at start
-/// and measured.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StaticRoute {
-    pub(crate) neighbor: station::Id,
-    pub(crate) port: port::Id,
-    pub(crate) quality: Quality,
-    pub(crate) inp3: bool,
-}
-
 /// How the node does INP3: the `inp3` block in the `netrom` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Inp3Config {
@@ -439,14 +413,6 @@ const DEFAULT_PACLEN: NonZeroU16 = NonZeroU16::new(236).unwrap();
 /// NET/ROM layer-3 parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NetromConfig {
-    /// The station ID this node's circuits and broadcasts name, and
-    /// that a circuit to it is dialled at; the node's callsign when
-    /// unset, as ROSE has it.  A far end decides what an arriving
-    /// AX.25 link is for by the callsign that sent it -- LinBPQ takes
-    /// a link from a station it knows as a node to be an inter-node
-    /// link and expects NET/ROM on it -- so a node that is also to be
-    /// reachable as a plain station wants the two kept apart.
-    pub(crate) callsign: Option<station::Id>,
     /// What a neighbor first heard is worth, on a port that does not
     /// say otherwise.
     pub(crate) quality: Quality,
@@ -465,8 +431,6 @@ pub(crate) struct NetromConfig {
     /// How long a circuit's acknowledgment waits for a frame to ride
     /// on.  Default 1000 ms.
     pub(crate) ack_delay: Duration,
-    /// Configured neighbors.
-    pub(crate) routes: Vec<StaticRoute>,
     /// INP3, where the node does it.
     pub(crate) inp3: Option<Inp3Config>,
 }
@@ -474,48 +438,15 @@ pub(crate) struct NetromConfig {
 /// How the node does ROSE: the `rose` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoseConfig {
-    /// This node's X.121 address.
-    pub(crate) address: Address,
-    /// The static routes, in the order given.
-    pub(crate) routes: Vec<RoseRoute>,
     /// The call's timers and window.
     pub(crate) params: protocol::rose::state::Params,
     /// How many calls a neighbor link holds at once.
     pub(crate) max_calls: MaxCalls,
     /// How long a neighbor that cannot be reached is passed over.
     pub(crate) out_of_order: Duration,
-    /// The addresses this switch takes as its own besides `address`.
-    pub(crate) coverage: Vec<Address>,
     /// The port calls for this switch that no listener takes are put
     /// through to its users on, if any.
     pub(crate) user_port: Option<port::Id>,
-}
-
-/// A static ROSE route: addresses whose first `mask` digits are the
-/// prefix's are reached through `neighbor` on `port`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RoseRoute {
-    pub(crate) prefix: Address,
-    pub(crate) mask: Mask,
-    pub(crate) neighbor: station::Id,
-    pub(crate) port: port::Id,
-}
-
-impl RoseConfig {
-    /// The route table the routes make, longest mask first.
-    pub(crate) fn routes(
-        &self,
-    ) -> protocol::rose::route::Routes<protocol::netrom::routing::Via<port::Id>> {
-        let mut routes = protocol::rose::route::Routes::default();
-        for route in &self.routes {
-            routes.add(
-                route.prefix,
-                route.mask,
-                protocol::netrom::routing::Via { id: route.neighbor, port: route.port },
-            );
-        }
-        routes
-    }
 }
 
 /// Top-level daemon configuration.
@@ -836,36 +767,10 @@ impl Config {
         let modems = parse_modems(doc)?;
         let ports = parse_ports(doc)?;
         check_ports_on_modems(&modems, &ports)?;
-        let netrom = parse_netrom(doc, &ports)?;
+        let netrom = parse_netrom(doc)?;
         let mqtt = parse_mqtt(doc)?;
         let rose = parse_rose(doc, &ports)?;
         let peers = parse_peers(doc)?;
-
-        // The NET/ROM node's callsign must be one a port answers on:
-        // it goes out in the NODES broadcasts, and a neighbor reaches
-        // the node by placing an AX.25 link to the callsign it was
-        // advertised at, so one no port answers on would be advertised
-        // to the whole network and take no link.
-        let answered: Vec<station::Id> = ports
-            .values()
-            .flat_map(|p| {
-                std::iter::once(p.callsign.unwrap_or(station::Id::from(node.callsign)))
-                    .chain(p.digipeat_aliases.iter().copied())
-            })
-            .collect();
-        if let Some(id) = netrom.as_ref().and_then(|n| n.callsign)
-            && !answered.contains(&id)
-        {
-            return Err(ConfigError::InvalidValue {
-                node: "netrom".into(),
-                field: "callsign",
-                value: id.to_string(),
-                reason: format!(
-                    "no port answers on it; the ports answer on {}",
-                    answered.iter().map(station::Id::to_string).collect::<Vec<_>>().join(", ")
-                ),
-            });
-        }
 
         Ok(Config { node, sessions, modems, ports, netrom, rose, mqtt, peers })
     }
@@ -877,35 +782,10 @@ impl Config {
 }
 
 fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
-    let node = require_node(doc, "node")?;
-    let children = children(node, "node")?;
-
-    let callsign_str = require_str_arg(children, "node", "callsign")?;
-    let callsign = Callsign::try_from(callsign_str).map_err(|e| ConfigError::InvalidValue {
-        node: "node".into(),
-        field: "callsign",
-        value: callsign_str.to_owned(),
-        reason: e.to_string(),
-    })?;
-
-    let hamaddr_str = require_str_arg(children, "node", "hamaddr")?;
-    let hamaddr =
-        HamAddr::try_from_callsign(hamaddr_str).map_err(|e| ConfigError::InvalidValue {
-            node: "node".into(),
-            field: "hamaddr",
-            value: hamaddr_str.to_owned(),
-            reason: e.to_string(),
-        })?;
-
-    let alias = match opt_str_arg(children, "alias") {
-        Some(text) => Alias::new(text).ok_or_else(|| ConfigError::InvalidValue {
-            node: "node".into(),
-            field: "alias",
-            value: text.to_owned(),
-            reason: "an alias is one to six characters".into(),
-        })?,
-        None => Alias::BLANK,
+    let Some(node) = doc.get("node") else {
+        return Ok(NodeConfig { telemetry: false, max_links: crate::switch::DEFAULT_MAX_LINKS });
     };
+    let children = children(node, "node")?;
 
     let telemetry = opt_bool(children, "node", "telemetry")?.unwrap_or(false);
 
@@ -914,7 +794,7 @@ fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
         None => crate::switch::DEFAULT_MAX_LINKS,
     };
 
-    Ok(NodeConfig { callsign, hamaddr, alias, telemetry, max_links })
+    Ok(NodeConfig { telemetry, max_links })
 }
 
 /// The one `address` node of `children`, whose first argument names
@@ -1200,32 +1080,9 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
     let modem = require_str_arg(children, &port_label, "modem")?.to_owned();
     let channel = require_str_arg(children, &port_label, "channel")?.to_owned();
 
-    let callsign = match opt_str_arg(children, "callsign") {
-        Some(s) => {
-            let id = station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
-                node: port_label.clone(),
-                field: "callsign",
-                value: s.to_owned(),
-                reason: e.to_string(),
-            })?;
-            Some(id)
-        }
-        None => None,
-    };
-    let hamaddr = match opt_str_arg(children, "hamaddr") {
-        Some(s) => Some(HamAddr::try_from_callsign(s).map_err(|e| ConfigError::InvalidValue {
-            node: port_label.clone(),
-            field: "hamaddr",
-            value: s.to_owned(),
-            reason: e.to_string(),
-        })?),
-        None => None,
-    };
-
     let medium = parse_medium(children, &port_label)?;
     let ax25 = parse_ax25_params(children, &port_label)?;
 
-    let digipeat_aliases = parse_digipeat_aliases(children, &port_label)?;
     let digipeat_to = parse_digipeat_to(children, &port_label)?;
 
     let digipeat = opt_enum(children, &port_label, "digipeat")?.unwrap_or_default();
@@ -1239,11 +1096,8 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Confi
         number,
         modem: modem.into(),
         channel: channel.into(),
-        callsign,
-        hamaddr,
         medium,
         ax25,
-        digipeat_aliases,
         digipeat_to,
         digipeat,
         digipeat_n_n,
@@ -1576,37 +1430,6 @@ fn n_n_alias<'a>(
     Ok((name, alias))
 }
 
-fn parse_digipeat_aliases(
-    doc: &kdl::KdlDocument,
-    parent: &str,
-) -> Result<Vec<station::Id>, ConfigError> {
-    let Some(node) = doc.get("digipeat-aliases") else {
-        return Ok(Vec::new());
-    };
-
-    let mut aliases = Vec::new();
-    for entry in node.entries() {
-        // Only positional arguments.
-        if entry.name().is_some() {
-            continue;
-        }
-        let s = entry.value().as_string().ok_or_else(|| ConfigError::WrongType {
-            node: parent.to_owned(),
-            field: "digipeat-aliases",
-            expected: "string arguments",
-        })?;
-        let id = station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
-            node: parent.to_owned(),
-            field: "digipeat-aliases",
-            value: s.to_owned(),
-            reason: e.to_string(),
-        })?;
-        aliases.push(id);
-    }
-
-    Ok(aliases)
-}
-
 /// Parse the optional `peers {}` block, which names the AX.25 version
 /// a station is taken to speak.
 ///
@@ -1661,21 +1484,6 @@ fn parse_peers(
     Ok(peers)
 }
 
-/// The port a route names, by name.  A route naming a port the file
-/// does not define is a configuration error: it would be a route to
-/// nowhere.
-fn named_port(
-    node: &kdl::KdlNode,
-    label: &str,
-    ports: &BTreeMap<port::Name, PortConfig>,
-) -> Result<port::Id, ConfigError> {
-    let name = node
-        .get("port")
-        .and_then(|v| v.as_string())
-        .ok_or_else(|| ConfigError::MissingField { node: label.to_owned(), field: "port" })?;
-    port_named(name, label, "port", ports)
-}
-
 /// The port called `name`, which `field` in node `label` names.
 fn port_named(
     name: &str,
@@ -1692,28 +1500,6 @@ fn port_named(
             reason: format!("no such port; the ports are {}", known.join(", ")),
         }
     })
-}
-
-/// The addresses a ROSE switch covers besides its own, `coverage`'s
-/// arguments, each a whole X.121 address.
-fn parse_coverage(children: &kdl::KdlDocument) -> Result<Vec<Address>, ConfigError> {
-    let Some(node) = children.get("coverage") else {
-        return Ok(vec![]);
-    };
-    node.entries()
-        .iter()
-        .filter(|entry| entry.name().is_none())
-        .map(|entry| {
-            let written = entry.value().to_string();
-            let digits = entry.value().as_string().unwrap_or(&written);
-            Address::parse_str(digits).map_err(|e| ConfigError::InvalidValue {
-                node: "rose".into(),
-                field: "coverage",
-                value: digits.to_owned(),
-                reason: e.to_string(),
-            })
-        })
-        .collect()
 }
 
 /// The port a ROSE switch puts calls through to its users on,
@@ -1740,25 +1526,11 @@ fn parse_rose(
         return Ok(None);
     };
     let children = children(node, "rose")?;
-    let address_str = require_str_arg(children, "rose", "address")?;
-    let address = Address::parse_str(address_str).map_err(|e| ConfigError::InvalidValue {
-        node: "rose".into(),
-        field: "address",
-        value: address_str.to_owned(),
-        reason: e.to_string(),
-    })?;
-    let routes = children
-        .nodes()
-        .iter()
-        .filter(|n| n.name().value() == "route")
-        .map(|route| parse_rose_route(route, ports))
-        .collect::<Result<Vec<_>, _>>()?;
     let params = parse_rose_params(children)?;
     let out_of_order = parse_out_of_order(children)?;
     let max_calls = parse_max_calls(children)?;
-    let coverage = parse_coverage(children)?;
     let user_port = parse_user_port(children, ports)?;
-    Ok(Some(RoseConfig { address, routes, params, max_calls, out_of_order, coverage, user_port }))
+    Ok(Some(RoseConfig { params, max_calls, out_of_order, user_port }))
 }
 
 /// How many calls a ROSE neighbor link holds at once: one to the LCI
@@ -1793,52 +1565,6 @@ fn parse_out_of_order(children: &kdl::KdlDocument) -> Result<Duration, ConfigErr
     })
 }
 
-/// A `route` under `rose`: the prefix of the addresses it reaches, as
-/// many digits of it as the mask says count, through a neighbor on a
-/// port.
-fn parse_rose_route(
-    route: &kdl::KdlNode,
-    ports: &BTreeMap<port::Name, PortConfig>,
-) -> Result<RoseRoute, ConfigError> {
-    let prefix_str = first_str(route, "rose route", "prefix (first argument)")?;
-    let parsed = u8::try_from(prefix_str.len())
-        .ok()
-        .and_then(Mask::new)
-        .filter(|mask| mask.digits() > 0)
-        .zip(Address::parse_str(&format!("{prefix_str:0<10}")).ok());
-    let Some((digits, prefix)) = parsed else {
-        return Err(ConfigError::InvalidValue {
-            node: "rose route".into(),
-            field: "prefix",
-            value: prefix_str.to_owned(),
-            reason: "1 to 10 digits".into(),
-        });
-    };
-    let mask = match route.get("mask").and_then(kdl::KdlValue::as_integer) {
-        Some(m) => {
-            Mask::new(to_u8(m, "rose route", "mask")?).ok_or_else(|| ConfigError::InvalidValue {
-                node: "rose route".into(),
-                field: "mask",
-                value: m.to_string(),
-                reason: "0 to 10 digits".into(),
-            })?
-        }
-        None => digits,
-    };
-    let via = route
-        .get("via")
-        .and_then(|v| v.as_string())
-        .ok_or(ConfigError::MissingField { node: "rose route".into(), field: "via" })?;
-    let neighbor = station::Id::try_from(via).map_err(|e| ConfigError::InvalidValue {
-        node: "rose route".into(),
-        field: "via",
-        value: via.to_owned(),
-        reason: e.to_string(),
-    })?;
-    let port = named_port(route, "rose route", ports)?;
-    Ok(RoseRoute { prefix, mask, neighbor, port })
-}
-
 /// The ROSE timers and window: the defaults, with whatever the
 /// operator set.
 fn parse_rose_params(
@@ -1871,25 +1597,13 @@ fn parse_rose_params(
     Ok(params)
 }
 
-fn parse_netrom(
-    doc: &kdl::KdlDocument,
-    ports: &BTreeMap<port::Name, PortConfig>,
-) -> Result<Option<NetromConfig>, ConfigError> {
+fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigError> {
     let Some(node) = doc.get("netrom") else {
         return Ok(None);
     };
 
     let children = children(node, "netrom")?;
 
-    let callsign = match opt_str_arg(children, "callsign") {
-        Some(s) => Some(station::Id::try_from(s).map_err(|e| ConfigError::InvalidValue {
-            node: "netrom".into(),
-            field: "callsign",
-            value: s.to_owned(),
-            reason: e.to_string(),
-        })?),
-        None => None,
-    };
     let quality_val = require_int(children, "netrom", "quality")?;
     let quality = to_quality(quality_val, "netrom", "quality")?;
 
@@ -1928,17 +1642,9 @@ fn parse_netrom(
     let ack_delay = opt_duration(children, "netrom", "ack-delay", Bare::Milliseconds)?
         .unwrap_or(Duration::from_millis(1000));
 
-    let routes = children
-        .nodes()
-        .iter()
-        .filter(|n| n.name().value() == "route")
-        .map(|route| parse_netrom_route(route, ports))
-        .collect::<Result<Vec<_>, _>>()?;
-
     let inp3 = children.get("inp3").map(parse_inp3).transpose()?;
 
     Ok(Some(NetromConfig {
-        callsign,
         quality,
         broadcast_interval,
         ttl,
@@ -1949,41 +1655,8 @@ fn parse_netrom(
         paclen,
         n2,
         ack_delay,
-        routes,
         inp3,
     }))
-}
-
-/// A `route` under `netrom`: a neighbor, the port it is on, the
-/// quality the operator gives the link, and whether it speaks INP3.
-fn parse_netrom_route(
-    route: &kdl::KdlNode,
-    ports: &BTreeMap<port::Name, PortConfig>,
-) -> Result<StaticRoute, ConfigError> {
-    let call = first_str(route, "netrom route", "callsign (first argument)")?;
-    let neighbor = station::Id::try_from(call).map_err(|e| ConfigError::InvalidValue {
-        node: "netrom route".into(),
-        field: "callsign",
-        value: call.to_owned(),
-        reason: e.to_string(),
-    })?;
-    let label = format!("netrom route \"{call}\"");
-    let port = named_port(route, &label, ports)?;
-    let quality_val = route
-        .get("quality")
-        .and_then(kdl::KdlValue::as_integer)
-        .ok_or_else(|| ConfigError::MissingField { node: label.clone(), field: "quality" })?;
-    let quality = to_quality(quality_val, &label, "quality")?;
-    let inp3 = match route.get("inp3") {
-        Some(v) => v.as_bool().ok_or_else(|| ConfigError::InvalidValue {
-            node: label.clone(),
-            field: "inp3",
-            value: v.to_string(),
-            reason: "expected #true or #false".into(),
-        })?,
-        None => false,
-    };
-    Ok(StaticRoute { neighbor, port, quality, inp3 })
 }
 
 /// The `inp3` block under `netrom`: the defaults, with whatever the

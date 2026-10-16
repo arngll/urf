@@ -57,29 +57,8 @@ fn every_modulation_says_its_baud_rate_and_how_it_is_spelled() {
     }
 }
 
-#[test]
-fn a_node_names_the_alias_it_is_known_by_and_has_none_unless_it_does() {
-    let config = Config::parse(MINIMAL_CONFIG).expect("the minimal config parses");
-    assert_eq!(config.node.alias, Alias::BLANK, "a node that names no alias advertises none");
-
-    let named = MINIMAL_CONFIG
-        .replace("    hamaddr \"VK3XX\"", "    hamaddr \"VK3XX\"\n    alias \"RELAY\"");
-    let config = Config::parse(&named).expect("an alias parses");
-    assert_eq!(config.node.alias, Alias::new("RELAY").unwrap());
-}
-
-#[test]
-fn an_alias_of_seven_characters_is_refused() {
-    let named = MINIMAL_CONFIG
-        .replace("    hamaddr \"VK3XX\"", "    hamaddr \"VK3XX\"\n    alias \"TOOLONG\"");
-    let err = Config::parse(&named).expect_err("seven characters is too many");
-    assert!(err.to_string().contains("alias"), "{err}");
-}
-
 const MINIMAL_CONFIG: &str = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -99,8 +78,6 @@ port "vhf" {
 
 const FULL_CONFIG: &str = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -113,7 +90,6 @@ modem "tw" {
 port "vhf" {
     modem "tw"
     channel "2m"
-    callsign "VK3XX-1"
     modulation "AFSK1200"
     framing "HDLC"
     t1 3000
@@ -122,7 +98,6 @@ port "vhf" {
     n2 10
     max-frame-size 256
     window-size 7
-    digipeat-aliases "RELAY" "WIDE1-1"
     netrom {
         quality 192
         normalize #true
@@ -140,8 +115,6 @@ port "vhf" {
 port "uhf" {
     modem "tw"
     channel "70cm"
-    callsign "VK3XX-2"
-    hamaddr "VK3XX-2"
     modulation "G3RUH9600"
     framing "HDLC"
 }
@@ -154,8 +127,6 @@ netrom {
     max-destinations 200
     obsolescence-init 6
     window-size 4
-    route "VK2RZA" port="vhf" quality=200
-    route "VK3ABC" port="uhf" quality=150 inp3=#true
     inp3 {
         max-hops 3
         rtt-interval 30
@@ -163,9 +134,6 @@ netrom {
 }
 
 rose {
-    address "2080931214"
-    route "2080" via="VK2RZA" port="vhf"
-    route "3020123456" mask=6 via="VK3ABC" port="uhf"
     t1 30
     idle 600
     window 4
@@ -180,8 +148,6 @@ fn on_modems(ports: &str) -> String {
     format!(
         r#"
 node {{
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }}
 sessions {{
     address tcp "127.0.0.1" 50052
@@ -233,8 +199,6 @@ fn a_config_without_a_modem_is_refused() {
     let err = Config::parse(
         r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -305,8 +269,6 @@ fn a_modem_named_twice_is_refused() {
     let err = Config::parse(&format!(
         r#"
 node {{
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }}
 sessions {{
     address tcp "127.0.0.1" 50052
@@ -332,8 +294,6 @@ fn a_modem_address_is_a_uri() {
     let err = Config::parse(&format!(
         r#"
 node {{
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }}
 sessions {{
     address tcp "127.0.0.1" 50052
@@ -356,8 +316,6 @@ fn the_mqtt_stanza_names_the_broker_and_its_credentials() {
     let config = Config::parse(&format!(
         r#"
 node {{
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }}
 sessions {{
     address tcp "127.0.0.1" 50052
@@ -390,8 +348,6 @@ fn a_broker_is_reached_over_tcp() {
     let err = unaudited(&format!(
         r#"
 node {{
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }}
 sessions {{
     address tcp "127.0.0.1" 50052
@@ -418,8 +374,6 @@ fn with_addresses(sessions: &str, modem: &str) -> String {
     format!(
         r#"
 node {{
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }}
 sessions {{
     {sessions}
@@ -523,8 +477,6 @@ port \"vhf-il2p\" {{
 fn parse_minimal_config() {
     let cfg = Config::parse(MINIMAL_CONFIG).unwrap();
 
-    assert_eq!(cfg.node.callsign, Callsign::try_from("VK3XX").unwrap());
-    assert_eq!(cfg.node.hamaddr, HamAddr::try_from_callsign("VK3XX").unwrap());
     let vhf = cfg.ports.get("vhf").unwrap();
     assert_eq!(vhf.netrom, PortNetrom::default());
 
@@ -532,10 +484,8 @@ fn parse_minimal_config() {
     let vhf = &cfg.ports["vhf"];
     assert_eq!(vhf.name, "vhf");
     assert_eq!(vhf.channel, "2m");
-    assert_eq!(vhf.callsign, None);
     assert_eq!(defaults(vhf), (Modulation::Afsk1200, Framing::Hdlc));
     assert_eq!(vhf.ax25, Ax25Params::default());
-    assert!(vhf.digipeat_aliases.is_empty());
 
     assert!(cfg.netrom.is_none());
 }
@@ -543,32 +493,8 @@ fn parse_minimal_config() {
 // --- Full config ---
 
 #[test]
-fn a_rose_route_mask_past_the_ten_digits_of_an_address_is_refused() {
-    let with = |mask: &str| {
-        format!(
-            "{MINIMAL_CONFIG}rose {{\n    address \"2080931214\"\n    route \"2080000000\" mask={mask} via=\"VK2RZA\" port=\"vhf\"\n}}\n"
-        )
-    };
-    let routes =
-        |cfg: Config| cfg.rose.unwrap().routes.into_iter().map(|r| r.mask).collect::<Vec<_>>();
-    assert_eq!(routes(Config::parse(&with("10")).unwrap()), vec![Mask::new(10).unwrap()]);
-    assert_eq!(
-        routes(Config::parse(&with("0")).unwrap()),
-        vec![Mask::new(0).unwrap()],
-        "a route on no digits takes everything"
-    );
-    assert_eq!(
-        Config::parse(&with("11")).unwrap_err().to_string(),
-        "invalid value \"11\" for 'mask' in node 'rose route': 0 to 10 digits",
-        "not clamped to ten"
-    );
-}
-
-#[test]
 fn the_rose_channel_limit_is_one_to_the_lci_fields_top() {
-    let with = |limit: &str| {
-        format!("{MINIMAL_CONFIG}rose {{\n    address \"2080931214\"\n    max-calls {limit}\n}}\n")
-    };
+    let with = |limit: &str| format!("{MINIMAL_CONFIG}rose {{\n    max-calls {limit}\n}}\n");
     assert_eq!(
         Config::parse(&with("0")).unwrap_err().to_string(),
         "value 0 for 'max-calls' in node 'rose' out of range (1..=4095)"
@@ -583,8 +509,7 @@ fn the_rose_channel_limit_is_one_to_the_lci_fields_top() {
 
 #[test]
 fn a_rose_neighbor_is_out_of_order_for_one_to_ten_minutes() {
-    let rose =
-        |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n    address \"2080931214\"\n{lines}}}\n");
+    let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
     let period = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().out_of_order;
     let refused = |lines: &str| Config::parse(&rose(lines)).unwrap_err().to_string();
     assert_eq!(period(""), Duration::from_secs(120), "Linux's ftimer");
@@ -603,7 +528,6 @@ fn a_rose_neighbor_is_out_of_order_for_one_to_ten_minutes() {
 fn assert_full_vhf(vhf: &PortConfig) {
     assert_eq!(vhf.name, "vhf");
     assert_eq!(vhf.channel, "2m");
-    assert_eq!(vhf.callsign, Some(station::Id::try_from("VK3XX-1").unwrap()));
     assert_eq!(defaults(vhf), (Modulation::Afsk1200, Framing::Hdlc));
     assert_eq!(vhf.ax25.link.t1, Duration::from_millis(3000));
     assert_eq!(vhf.ax25.link.t2, Duration::from_millis(1000));
@@ -611,24 +535,17 @@ fn assert_full_vhf(vhf: &PortConfig) {
     assert_eq!(vhf.ax25.link.n2.get(), 10);
     assert_eq!(vhf.ax25.link.max_info_len.get(), 256);
     assert_eq!(vhf.ax25.link.window_size.get(), 7);
-    assert_eq!(
-        vhf.digipeat_aliases,
-        vec![station::Id::try_from("RELAY").unwrap(), station::Id::try_from("WIDE1-1").unwrap(),]
-    );
 }
 
 fn assert_full_uhf(uhf: &PortConfig) {
     assert_eq!(uhf.name, "uhf");
     assert_eq!(uhf.channel, "70cm");
-    assert_eq!(uhf.callsign, Some(station::Id::try_from("VK3XX-2").unwrap()));
     assert_eq!(defaults(uhf), (Modulation::G3ruh9600, Framing::Hdlc));
     // UHF port uses defaults for AX.25 params.
     assert_eq!(uhf.ax25, Ax25Params::default());
-    assert!(uhf.digipeat_aliases.is_empty());
 }
 
 fn assert_full_netrom(netrom: &NetromConfig) {
-    assert_eq!(netrom.callsign, None, "the node's own, unless said");
     assert_eq!(netrom.quality, Quality::new(200).unwrap());
     assert_eq!(netrom.broadcast_interval, Duration::from_secs(3600));
     assert_eq!(netrom.ttl, 7);
@@ -639,23 +556,6 @@ fn assert_full_netrom(netrom: &NetromConfig) {
     assert_eq!(netrom.paclen.get(), 236);
     assert_eq!(netrom.n2, 5);
     assert_eq!(netrom.ack_delay, Duration::from_millis(1000));
-    assert_eq!(
-        netrom.routes,
-        vec![
-            StaticRoute {
-                neighbor: station::Id::try_from("VK2RZA").unwrap(),
-                port: port::Id::num(1),
-                quality: Quality::new(200).unwrap(),
-                inp3: false,
-            },
-            StaticRoute {
-                neighbor: station::Id::try_from("VK3ABC").unwrap(),
-                port: port::Id::num(2),
-                quality: Quality::new(150).unwrap(),
-                inp3: true,
-            },
-        ]
-    );
     assert_eq!(
         netrom.inp3,
         Some(Inp3Config {
@@ -687,29 +587,9 @@ fn assert_full_port_policies(vhf: &PortConfig, uhf: &PortConfig) {
         }
     );
     assert_eq!(uhf.arngll, PortArngll::default());
-    assert_eq!(vhf.hamaddr, None);
-    assert_eq!(uhf.hamaddr, Some(HamAddr::try_from_callsign("VK3XX-2").unwrap()));
 }
 
 fn assert_full_rose(rose: &RoseConfig) {
-    assert_eq!(rose.address, Address::parse_str("2080931214").unwrap());
-    assert_eq!(
-        rose.routes,
-        vec![
-            RoseRoute {
-                prefix: Address::parse_str("2080000000").unwrap(),
-                mask: Mask::new(4).unwrap(),
-                neighbor: station::Id::try_from("VK2RZA").unwrap(),
-                port: port::Id::num(1),
-            },
-            RoseRoute {
-                prefix: Address::parse_str("3020123456").unwrap(),
-                mask: Mask::new(6).unwrap(),
-                neighbor: station::Id::try_from("VK3ABC").unwrap(),
-                port: port::Id::num(2),
-            },
-        ]
-    );
     assert_eq!(
         rose.params,
         protocol::rose::state::Params {
@@ -724,10 +604,6 @@ fn assert_full_rose(rose: &RoseConfig) {
 #[test]
 fn parse_full_config() {
     let cfg = Config::parse(FULL_CONFIG).unwrap();
-
-    // Node identity.
-    assert_eq!(cfg.node.callsign, Callsign::try_from("VK3XX").unwrap());
-    assert_eq!(cfg.node.hamaddr, HamAddr::try_from_callsign("VK3XX").unwrap());
 
     // Ports.
     assert_eq!(cfg.ports.len(), 2);
@@ -748,40 +624,12 @@ fn parse_full_config() {
 
 // --- Error: missing node callsign ---
 
-#[test]
-fn error_missing_node_callsign() {
-    let input = r#"
-node {
-    hamaddr "VK3XX"
-}
-sessions {
-    address tcp "127.0.0.1" 50052
-}
-
-modem "tw" {
-    address url "http://127.0.0.1:50051"
-}
-
-port "vhf" {
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}
-"#;
-    let err = Config::parse(input).unwrap_err();
-    let msg = err.to_string();
-    assert!(msg.contains("callsign"), "error should mention callsign: {msg}");
-}
-
 // --- Error: unknown modulation ---
 
 #[test]
 fn error_unknown_modulation() {
     let input = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -807,33 +655,6 @@ port "vhf" {
 }
 
 // --- Error: invalid callsign ---
-
-#[test]
-fn error_invalid_callsign() {
-    let input = r#"
-node {
-    callsign "toolongcallsign"
-    hamaddr "VK3XX"
-}
-sessions {
-    address tcp "127.0.0.1" 50052
-}
-
-modem "tw" {
-    address url "http://127.0.0.1:50051"
-}
-
-port "vhf" {
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}
-"#;
-    let err = Config::parse(input).unwrap_err();
-    let msg = err.to_string();
-    assert!(msg.contains("callsign"), "error should mention callsign: {msg}");
-}
 
 // --- Default AX.25 params ---
 
@@ -916,8 +737,6 @@ port "vhf" {
 fn a_port_is_numbered_by_where_it_stands() {
     let config = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -950,8 +769,6 @@ port "vhf" {
 fn ports_are_numbered_in_the_order_they_are_written() {
     let config = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -984,8 +801,6 @@ port "uhf" {
 fn error_duplicate_port_name() {
     let input = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -1023,8 +838,6 @@ port "vhf" {
 fn a_port_transmits_with_one_framing_and_a_second_is_refused() {
     let input = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -1051,8 +864,6 @@ port "vhf" {
 fn a_port_transmits_with_one_modulation_and_a_second_is_refused() {
     let input = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -1092,8 +903,6 @@ fn config_with_ax25(overrides: &str) -> String {
     format!(
         r#"
 node {{
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }}
 sessions {{
     address tcp "127.0.0.1" 50052
@@ -1136,100 +945,6 @@ fn error_window_size_exceeds_mod8() {
 fn error_n2_zero() {
     let err = Config::parse(&config_with_ax25("n2 0")).unwrap_err();
     assert_eq!(err.to_string(), "value 0 for 'n2' in node 'port \"vhf\"' out of range (1..=255)");
-}
-
-#[test]
-fn the_netrom_node_may_answer_on_a_callsign_of_its_own() {
-    // A far end decides what an arriving link is for by the
-    // callsign that sent it, so a node that is also to be reached
-    // as a plain station keeps the two apart.  The callsign must
-    // be one a port answers on, here the second port's own.
-    let input = r#"
-node {
-    callsign "N7LEM"
-    hamaddr "N7LEM"
-}
-sessions {
-    address tcp "127.0.0.1" 50052
-}
-
-modem "tw" {
-    address url "http://127.0.0.1:50051"
-}
-
-port "vhf" {
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}
-
-port "uhf" {
-    callsign "N7LEM-7"
-    modem "tw"
-    channel "70cm"
-    modulation "AFSK1200"
-    framing "HDLC"
-}
-
-netrom {
-    callsign "N7LEM-7"
-    quality 200
-    broadcast-interval 3600
-    ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
-}
-"#;
-    let cfg = Config::parse(input).unwrap();
-    assert_eq!(
-        cfg.netrom.as_ref().unwrap().callsign,
-        Some(station::Id::try_from("N7LEM-7").unwrap())
-    );
-}
-
-#[test]
-fn a_netrom_callsign_no_port_answers_on_is_refused() {
-    // Advertised to the network and unreachable is worse than
-    // refused at start.
-    let input = r#"
-node {
-    callsign "N7LEM"
-    hamaddr "N7LEM"
-}
-sessions {
-    address tcp "127.0.0.1" 50052
-}
-
-modem "tw" {
-    address url "http://127.0.0.1:50051"
-}
-
-port "vhf" {
-    modem "tw"
-    channel "2m"
-    modulation "AFSK1200"
-    framing "HDLC"
-}
-
-netrom {
-    callsign "VK2DOT-3"
-    quality 200
-    broadcast-interval 3600
-    ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
-}
-"#;
-    let err = Config::parse(input).expect_err("no port answers on VK2DOT-3");
-    let said = err.to_string();
-    assert!(said.contains("VK2DOT-3"), "{said}");
-    assert!(said.contains("no port answers on it"), "{said}");
-    assert!(said.contains("N7LEM"), "it says what they do answer on: {said}");
 }
 
 #[test]
@@ -1337,8 +1052,6 @@ fn port_with(body: &str) -> String {
     format!(
         r#"
 node {{
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }}
 sessions {{
     address tcp "127.0.0.1" 50052
@@ -1447,8 +1160,6 @@ fn telemetry_defaults_off() {
 fn telemetry_enabled() {
     let input = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
     telemetry #true
 }
 sessions {
@@ -1482,8 +1193,6 @@ fn max_links_defaults_to_1024() {
 fn max_links_explicit() {
     let input = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
     max-links 256
 }
 sessions {
@@ -1517,8 +1226,6 @@ fn peers_default_empty() {
 fn peers_parsed() {
     let input = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -1556,8 +1263,6 @@ peers {
 fn zero_ports_rejected() {
     let input = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -1574,8 +1279,6 @@ modem "tw" {
 fn peers_invalid_mode() {
     let input = r#"
 node {
-    callsign "VK3XX"
-    hamaddr "VK3XX"
 }
 sessions {
     address tcp "127.0.0.1" 50052
@@ -1679,43 +1382,6 @@ fn a_modem_on_a_unix_socket_is_written_as_a_unix_address() {
 }
 
 #[test]
-fn the_rose_routes_make_a_route_table_longest_mask_first() {
-    let cfg = Config::parse(FULL_CONFIG).unwrap();
-    let routes = cfg.rose.unwrap().routes();
-    assert_eq!(
-        routes.iter().cloned().collect::<Vec<_>>(),
-        vec![
-            protocol::rose::route::Route {
-                prefix: Address::parse_str("3020123456").unwrap(),
-                mask: Mask::new(6).unwrap(),
-                neighbors: vec![protocol::netrom::routing::Via {
-                    id: station::Id::try_from("VK3ABC").unwrap(),
-                    port: port::Id::num(2),
-                }],
-            },
-            protocol::rose::route::Route {
-                prefix: Address::parse_str("2080000000").unwrap(),
-                mask: Mask::new(4).unwrap(),
-                neighbors: vec![protocol::netrom::routing::Via {
-                    id: station::Id::try_from("VK2RZA").unwrap(),
-                    port: port::Id::num(1),
-                }],
-            },
-        ]
-    );
-}
-
-#[test]
-fn a_node_with_a_bad_hamaddr_is_refused() {
-    let with = |line: &str| refusal(&MINIMAL_CONFIG.replace("    hamaddr \"VK3XX\"", line));
-    assert_eq!(
-        with("    hamaddr \"VK3XX-1-TOOLONG\""),
-        "invalid value \"VK3XX-1-TOOLONG\" for 'hamaddr' in node 'node': callsign exceeds 12 ARNCE characters"
-    );
-    assert_eq!(with("    hamaddr 5"), "field 'hamaddr' in node 'node' must be a string");
-}
-
-#[test]
 fn a_stanza_without_its_block_or_its_name_is_refused() {
     assert_eq!(
         unaudited(
@@ -1749,15 +1415,7 @@ fn an_address_without_its_host_or_port_is_refused() {
 }
 
 #[test]
-fn a_port_with_a_bad_callsign_hamaddr_or_modulation_is_refused() {
-    assert_eq!(
-        refusal(&config_with_ax25("callsign \"TOOLONG7\"")),
-        "invalid value \"TOOLONG7\" for 'callsign' in node 'port \"vhf\"': callsign base too long (max 6 characters): TOOLONG7"
-    );
-    assert_eq!(
-        refusal(&config_with_ax25("hamaddr \"VK3XX-1-TOOLONG\"")),
-        "invalid value \"VK3XX-1-TOOLONG\" for 'hamaddr' in node 'port \"vhf\"': callsign exceeds 12 ARNCE characters"
-    );
+fn a_port_with_a_bad_modulation_or_timer_is_refused() {
     assert_eq!(
         refusal(&MINIMAL_CONFIG.replace("modulation \"AFSK1200\"", "modulation 1200")),
         "field 'modulation' in node 'port \"vhf\"' must be a string"
@@ -1870,23 +1528,6 @@ fn a_port_sets_its_xid_retries() {
 }
 
 #[test]
-fn digipeat_aliases_are_positional_callsigns() {
-    let cfg = Config::from_kdl(
-        &config_with_ax25("digipeat-aliases \"RELAY\" note=\"x\"").parse().unwrap(),
-    )
-    .unwrap();
-    assert_eq!(cfg.ports["vhf"].digipeat_aliases, vec![station::Id::try_from("RELAY").unwrap()]);
-    assert_eq!(
-        refusal(&config_with_ax25("digipeat-aliases 5")),
-        "field 'digipeat-aliases' in node 'port \"vhf\"' must be string arguments"
-    );
-    assert_eq!(
-        refusal(&config_with_ax25("digipeat-aliases \"TOOLONG7\"")),
-        "invalid value \"TOOLONG7\" for 'digipeat-aliases' in node 'port \"vhf\"': callsign base too long (max 6 characters): TOOLONG7"
-    );
-}
-
-#[test]
 fn a_ports_netrom_and_arngll_blocks_may_be_empty_or_turn_netrom_off() {
     let cfg = Config::parse(&config_with_ax25("netrom\n    arngll")).unwrap();
     assert_eq!(cfg.ports["vhf"].netrom, PortNetrom::default());
@@ -1945,49 +1586,9 @@ fn a_peers_block_may_be_empty_and_names_good_callsigns() {
 }
 
 #[test]
-fn a_rose_stanza_with_a_bad_address_prefix_neighbor_port_or_window_is_refused() {
+fn a_rose_stanza_with_a_bad_window_is_refused() {
     let rose = |body: &str| refusal(&format!("{MINIMAL_CONFIG}rose {{\n    {body}\n}}\n"));
-    let route = |route: &str| rose(&format!("address \"2080931214\"\n    {route}"));
-    assert_eq!(
-        rose("address \"208093121\""),
-        "invalid value \"208093121\" for 'address' in node 'rose': ROSE address must be 10 digits, got 9"
-    );
-    assert_eq!(
-        route("route \"20X0\" via=\"VK2RZA\" port=\"vhf\""),
-        "invalid value \"20X0\" for 'prefix' in node 'rose route': 1 to 10 digits"
-    );
-    assert_eq!(
-        route("route \"20-8\" via=\"VK2RZA\" port=\"vhf\""),
-        "invalid value \"20-8\" for 'prefix' in node 'rose route': 1 to 10 digits"
-    );
-    assert_eq!(
-        route("route \"2080-931214\" via=\"VK2RZA\" port=\"vhf\""),
-        "invalid value \"2080-931214\" for 'prefix' in node 'rose route': 1 to 10 digits"
-    );
-    assert_eq!(
-        route("route \"\" via=\"VK2RZA\" port=\"vhf\""),
-        "invalid value \"\" for 'prefix' in node 'rose route': 1 to 10 digits"
-    );
-    assert_eq!(
-        route("route \"20809312140\" via=\"VK2RZA\" port=\"vhf\""),
-        "invalid value \"20809312140\" for 'prefix' in node 'rose route': 1 to 10 digits"
-    );
-    assert_eq!(
-        route("route \"2080\" via=\"TOOLONG7\" port=\"vhf\""),
-        "invalid value \"TOOLONG7\" for 'via' in node 'rose route': callsign base too long (max 6 characters): TOOLONG7"
-    );
-    assert_eq!(
-        route("route \"2080\" via=\"VK2RZA\""),
-        "missing required field 'port' in node 'rose route'"
-    );
-    assert_eq!(
-        route("route \"2080\" via=\"VK2RZA\" port=\"hf\""),
-        "invalid value \"hf\" for 'port' in node 'rose route': no such port; the ports are \"vhf\""
-    );
-    assert_eq!(
-        rose("address \"2080931214\"\n    window 8"),
-        "value 8 for 'window' in node 'rose' out of range (1..=7)"
-    );
+    assert_eq!(rose("window 8"), "value 8 for 'window' in node 'rose' out of range (1..=7)");
 }
 
 #[test]
@@ -2000,12 +1601,8 @@ fn the_netrom_stanza_sets_its_paclen_and_n2() {
 }
 
 #[test]
-fn a_netrom_stanza_with_a_bad_callsign_or_quality_is_refused() {
+fn a_netrom_stanza_with_a_bad_quality_is_refused() {
     let with = |from: &str, to: &str| refusal(&FULL_CONFIG.replace(from, to));
-    assert_eq!(
-        with("    ttl 7\n", "    ttl 7\n    callsign \"TOOLONG7\"\n"),
-        "invalid value \"TOOLONG7\" for 'callsign' in node 'netrom': callsign base too long (max 6 characters): TOOLONG7"
-    );
     assert_eq!(with("    quality 200\n", ""), "missing required field 'quality' in node 'netrom'");
     assert_eq!(
         with("    quality 200\n", "    quality \"high\"\n"),
@@ -2020,25 +1617,6 @@ fn a_netrom_stanza_with_a_bad_callsign_or_quality_is_refused() {
             &FULL_CONFIG.replace("    broadcast-interval 3600\n", "    broadcast-interval\n")
         ),
         "field 'broadcast-interval' in node 'netrom' must be an integer, or a duration with units such as \"10m\""
-    );
-}
-
-#[test]
-fn a_netrom_route_with_a_bad_callsign_quality_or_inp3_is_refused() {
-    let with = |route: &str| {
-        refusal(&FULL_CONFIG.replace("    route \"VK2RZA\" port=\"vhf\" quality=200\n", route))
-    };
-    assert_eq!(
-        with("    route \"TOOLONG7\" port=\"vhf\" quality=200\n"),
-        "invalid value \"TOOLONG7\" for 'callsign' in node 'netrom route': callsign base too long (max 6 characters): TOOLONG7"
-    );
-    assert_eq!(
-        with("    route \"VK2RZA\" port=\"vhf\"\n"),
-        "missing required field 'quality' in node 'netrom route \"VK2RZA\"'"
-    );
-    assert_eq!(
-        with("    route \"VK2RZA\" port=\"vhf\" quality=200 inp3=1\n"),
-        "invalid value \"1\" for 'inp3' in node 'netrom route \"VK2RZA\"': expected #true or #false"
     );
 }
 
@@ -2115,31 +1693,11 @@ mod properties {
     }
 }
 
-/// The addresses a ROSE switch covers besides its own, which it takes
-/// as its own (W2VY, "The ROSE X.25 Packet Switch", COVERAGE), each a
-/// whole X.121 address; none when unset.
-#[test]
-fn a_rose_switch_covers_the_addresses_it_lists() {
-    let rose =
-        |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n    address \"2080931214\"\n{lines}}}\n");
-    let coverage = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().coverage;
-    assert_eq!(coverage(""), vec![]);
-    assert_eq!(
-        coverage("    coverage \"2080931215\" \"2080931216\"\n"),
-        vec![Address::parse_str("2080931215").unwrap(), Address::parse_str("2080931216").unwrap()]
-    );
-    assert_eq!(
-        Config::parse(&rose("    coverage \"931215\"\n")).unwrap_err().to_string(),
-        "invalid value \"931215\" for 'coverage' in node 'rose': ROSE address must be 10 digits, got 6"
-    );
-}
-
 /// The port a ROSE switch puts calls through to its users on (W2VY,
 /// USERPORT), named as the ports are; none when unset.
 #[test]
 fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
-    let rose =
-        |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n    address \"2080931214\"\n{lines}}}\n");
+    let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
     let user_port = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_port;
     assert_eq!(user_port(""), None);
     assert_eq!(user_port("    user-port \"vhf\"\n"), Some(port::Id::num(1)));
@@ -2153,7 +1711,6 @@ fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
 fn kz2x_is_a_configuration() {
     let config =
         Config::parse(include_str!("../../../docs/stationd/stations/kz2x/packetd.kdl")).unwrap();
-    assert_eq!(config.node.callsign.to_string(), "KZ2X");
     assert_eq!(config.modems.keys().collect::<Vec<_>>(), ["tcp", "tw", "udp0", "udp1"]);
     assert_eq!(
         config.ports.keys().map(ToString::to_string).collect::<Vec<_>>(),
@@ -2190,26 +1747,55 @@ port "{name}" {{
 fn the_schema_refuses_a_file_before_the_parser_reads_it() {
     let mismatch = |problem: &str| format!("configuration does not match the schema:\n  {problem}");
     assert_eq!(
-        refusal(&config_with_ax25("digipeat-aliases \"RELAY\" note=\"x\"")),
-        mismatch("line 19: \"digipeat-aliases\" in port takes no properties, got \"note\"")
+        refusal(&config_with_ax25("dama-slave #true note=\"x\"")),
+        mismatch("line 17: \"dama-slave\" in port takes no properties, got \"note\"")
     );
     assert_eq!(
         refusal(
             &MINIMAL_CONFIG
                 .replace("sessions {\n    address tcp \"127.0.0.1\" 50052\n}", "sessions")
         ),
-        mismatch("line 6: \"sessions\" at the top level takes a block")
+        mismatch("line 4: \"sessions\" at the top level takes a block")
     );
     assert_eq!(
         refusal(&MINIMAL_CONFIG.replace("port \"vhf\" {", "port {")),
-        mismatch("line 14: \"port\" at the top level takes 1 value, got 0")
+        mismatch("line 12: \"port\" at the top level takes 1 value, got 0")
     );
     assert_eq!(
         refusal(&format!("{MINIMAL_CONFIG}mqtt {{\n    address unix \"/run/mqtt.sock\"\n}}\n")),
-        mismatch("line 21: unknown address kind \"unix\" in mqtt; a mqtt address is tcp")
+        mismatch("line 19: unknown address kind \"unix\" in mqtt; a mqtt address is tcp")
     );
     assert_eq!(
         refusal(&config_with_ax25("digipeat-trace hops=2")),
-        mismatch("line 19: \"digipeat-trace\" in port takes 1 value, got 0")
+        mismatch("line 17: \"digipeat-trace\" in port takes 1 value, got 0")
     );
+}
+
+#[test]
+fn an_identity_or_a_route_in_the_file_is_refused() {
+    let unknown = |line: u32, key: &str, block: &str| {
+        format!(
+            "configuration does not match the schema:\n  line {line}: unknown key \"{key}\" in {block}"
+        )
+    };
+    let node =
+        |lines: &str| refusal(&MINIMAL_CONFIG.replace("node {\n", &format!("node {{\n{lines}")));
+    let rose = |line: &str| refusal(&format!("{MINIMAL_CONFIG}rose {{\n    {line}\n}}\n"));
+    let netrom = |line: &str| {
+        refusal(&FULL_CONFIG.replace("    ttl 7\n", &format!("    ttl 7\n    {line}\n")))
+    };
+    assert_eq!(node("    callsign \"VK3XX\"\n"), unknown(3, "callsign", "node"));
+    assert_eq!(node("    hamaddr \"VK3XX\"\n"), unknown(3, "hamaddr", "node"));
+    assert_eq!(node("    alias \"RELAY\"\n"), unknown(3, "alias", "node"));
+    assert_eq!(refusal(&config_with_ax25("callsign \"VK3XX-1\"")), unknown(17, "callsign", "port"));
+    assert_eq!(refusal(&config_with_ax25("hamaddr \"VK3XX-1\"")), unknown(17, "hamaddr", "port"));
+    assert_eq!(
+        refusal(&config_with_ax25("digipeat-aliases \"RELAY\"")),
+        unknown(17, "digipeat-aliases", "port") + " (did you mean \"digipeat\"?)"
+    );
+    assert_eq!(rose("address \"2080931214\""), unknown(19, "address", "rose"));
+    assert_eq!(rose("route \"2080\" via=\"VK2RZA\" port=\"vhf\""), unknown(19, "route", "rose"));
+    assert_eq!(rose("coverage \"2080931215\""), unknown(19, "coverage", "rose"));
+    assert_eq!(netrom("callsign \"VK3XX-1\""), unknown(48, "callsign", "netrom"));
+    assert_eq!(netrom("route \"VK2RZA\" port=\"vhf\" quality=200"), unknown(48, "route", "netrom"));
 }

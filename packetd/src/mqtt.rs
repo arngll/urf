@@ -76,14 +76,19 @@ pub(crate) fn start(
     runtime: &tokio::runtime::Handle,
     config: MqttConfig,
     switch: switch::Handle,
-    node: station::Id,
+    stack: std::sync::Arc<crate::stack::Stack>,
 ) {
-    runtime.spawn(publish_monitor(config, switch, node));
+    runtime.spawn(publish_monitor(config, switch, stack));
 }
 
-async fn publish_monitor(config: MqttConfig, switch: switch::Handle, node: station::Id) {
+async fn publish_monitor(
+    config: MqttConfig,
+    switch: switch::Handle,
+    stack: std::sync::Arc<crate::stack::Stack>,
+) {
     let started_at = Instant::now();
-    let mut options = MqttOptions::new(format!("packetd-{node}"), &config.host, config.port);
+    let id = format!("packetd-{}", std::process::id());
+    let mut options = MqttOptions::new(id, &config.host, config.port);
     options.set_keep_alive(KEEP_ALIVE);
     if !config.user.is_empty() {
         options.set_credentials(&config.user, &config.password);
@@ -103,7 +108,9 @@ async fn publish_monitor(config: MqttConfig, switch: switch::Handle, node: stati
             event = connection.poll() => match event {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
                     info!(host = %config.host, port = config.port, "MQTT: connected to the broker");
-                    publish_beacon(&client, node, started_at.elapsed());
+                    if let Some(node) = stack.node() {
+                        publish_beacon(&client, node, started_at.elapsed());
+                    }
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -112,7 +119,11 @@ async fn publish_monitor(config: MqttConfig, switch: switch::Handle, node: stati
                 }
             },
             event = frames.recv() => match event {
-                Some(monitor::Event::Frame(frame)) => publish_frame(&client, &switch, node, &frame),
+                Some(monitor::Event::Frame(frame)) => {
+                    if let Some(node) = stack.node() {
+                        publish_frame(&client, &switch, node, &frame);
+                    }
+                }
                 Some(monitor::Event::Heard(_)) => {}
                 None => {
                     info!("MQTT: the monitor is closed");
@@ -120,7 +131,11 @@ async fn publish_monitor(config: MqttConfig, switch: switch::Handle, node: stati
                     break;
                 }
             },
-            _ = beacon.tick() => publish_beacon(&client, node, started_at.elapsed()),
+            _ = beacon.tick() => {
+                if let Some(node) = stack.node() {
+                    publish_beacon(&client, node, started_at.elapsed());
+                }
+            }
         }
     }
 }

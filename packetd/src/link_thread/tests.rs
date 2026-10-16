@@ -137,7 +137,7 @@ impl LinkThread {
 fn test_mac(tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
     Arc::new(
         port::Mac::for_tests("vhf", test_id("NJ7P"), tx)
-            .with_hamaddrs(vec![HamAddr::try_from_callsign("NJ7P").unwrap()]),
+            .with_hamaddrs(&[HamAddr::try_from_callsign("NJ7P").unwrap()]),
     )
 }
 

@@ -9,13 +9,11 @@ impl Config {
         let mut ports: Vec<&PortConfig> = self.ports.values().collect();
         ports.sort_by_key(|p| p.number);
         out.extend(ports.into_iter().map(port));
-        if let Some(netrom) = &self.netrom {
-            let callsign =
-                netrom.callsign.map_or_else(|| self.node.callsign.to_string(), |id| id.to_string());
-            out.push(format!("netrom: {callsign}, routes {}", netrom.routes.len()));
+        if self.netrom.is_some() {
+            out.push("netrom".to_owned());
         }
-        if let Some(rose) = &self.rose {
-            out.push(format!("rose: {}, routes {}", rose.address, rose.routes.len()));
+        if self.rose.is_some() {
+            out.push("rose".to_owned());
         }
         if let Some(mqtt) = &self.mqtt {
             out.push(format!("mqtt: {}:{}", mqtt.host, mqtt.port));
@@ -25,12 +23,7 @@ impl Config {
 }
 
 fn node(node: &NodeConfig) -> String {
-    let hamaddr = node.hamaddr.to_callsign();
-    if node.alias.is_blank() {
-        format!("node: {}, hamaddr {hamaddr}", node.callsign)
-    } else {
-        format!("node: {}, alias {}, hamaddr {hamaddr}", node.callsign, node.alias)
-    }
+    format!("node: max-links {}", node.max_links)
 }
 
 fn listen(address: &urf::listen::Listen) -> String {

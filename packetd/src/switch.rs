@@ -531,14 +531,6 @@ struct Shared {
     links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>,
     /// Port Mac objects.  Frozen at startup -- no `RwLock` needed.
     ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
-    /// All station identities → owning port.  Built at construction,
-    /// used by route_ax25 for multi-port digipeat and delivery.
-    id_to_port: Arc<BTreeMap<station::Id, port::Id>>,
-    /// All station IDs across all ports (digipeat check list).
-    all_ids: Arc<Vec<station::Id>>,
-    /// The station this engine is, which is what the loopback answers
-    /// as and what `PORTS` shows against it.
-    node: station::Id,
     /// Maximum number of concurrent link entries.
     max_links: usize,
     /// Who answers an incoming call.  A call to a callsign nobody
@@ -564,25 +556,13 @@ impl Handle {
     /// Create a new switch handle with an explicit link limit.
     pub(crate) fn with_max_links(
         ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
-        node: station::Id,
         mgmt: Sender<Command>,
         max_links: usize,
     ) -> Self {
-        let mut id_map = BTreeMap::new();
-        for (&pid, mac) in ports.iter() {
-            id_map.insert(mac.local_id(), pid);
-            for &alias in mac.digipeat_ids() {
-                id_map.insert(alias, pid);
-            }
-        }
-        let all_ids: Vec<station::Id> = id_map.keys().copied().collect();
         Self {
             shared: Arc::new(Shared {
                 links: Arc::new(RwLock::new(BTreeMap::new())),
                 ports,
-                id_to_port: Arc::new(id_map),
-                all_ids: Arc::new(all_ids),
-                node,
                 max_links,
                 listeners: Listeners::new(),
                 taps: Taps::default(),
@@ -632,18 +612,9 @@ impl Handle {
         self
     }
 
-    /// The ROSE neighbors the routes name, fixed at startup.
-    pub(crate) fn with_rose_neighbors(
-        self,
-        neighbors: impl IntoIterator<Item = Via<port::Id>>,
-    ) -> Self {
-        self.shared
-            .neighbors
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .rose
-            .extend(neighbors);
-        self
+    pub(crate) fn rose_neighbors_are(&self, neighbors: BTreeSet<Via<port::Id>>) {
+        self.shared.neighbors.write().unwrap_or_else(std::sync::PoisonError::into_inner).rose =
+            neighbors;
     }
 
     /// The NET/ROM neighbors the router knows now, as it learns and
@@ -779,7 +750,6 @@ impl Handle {
             .chain(std::iter::once(port::Description {
                 id: port::LOCAL,
                 name: port::Name::from(port::LOCAL_NAME),
-                station: self.shared.node,
                 modem: "".into(),
                 channel: "".into(),
             }))
@@ -795,11 +765,7 @@ impl Handle {
     /// frozen at startup and listeners come and go, so the registry
     /// is asked rather than copied into each port.
     pub(crate) fn answers_to(&self, port: port::Id, id: station::Id) -> bool {
-        let named = self
-            .shared
-            .ports
-            .get(&port)
-            .is_some_and(|mac| mac.local_id() == id || mac.digipeat_ids().contains(&id));
+        let named = self.shared.ports.get(&port).is_some_and(|mac| mac.answers_as(id));
         named || self.shared.listeners.answers(id, port)
     }
 
@@ -818,8 +784,7 @@ impl Handle {
             // as; anything else the station is called, whatever the
             // protocol, is a listener.
             Address::Station(id) => {
-                self.shared.id_to_port.contains_key(&id)
-                    || self.shared.listeners.answers_at(dialled)
+                self.port_answering(id).is_some() || self.shared.listeners.answers_at(dialled)
             }
             Address::X121(_) => self.shared.listeners.answers_at(dialled),
             // Answering whatever is dialled is not being called it.
@@ -831,7 +796,7 @@ impl Handle {
     /// neighbor from: the port's own station, which is what a
     /// neighbor knows this node by on that port.
     pub(crate) fn identity_on(&self, port: port::Id) -> Option<Identity> {
-        let id = self.mac(port)?.local_id();
+        let id = self.mac(port)?.local_id()?;
         self.identity(id, Some(port))
     }
 
@@ -847,7 +812,7 @@ impl Handle {
                 }
                 n
             }
-            None => self.shared.id_to_port.get(&id).copied()?,
+            None => self.port_answering(id)?,
         };
         Some(Identity { id, port })
     }
@@ -942,7 +907,7 @@ impl Handle {
         let mut link = None;
         let dst_port = if self.answers_to(port_id, *frame.dst_id()) {
             Some(port_id)
-        } else if let Some(&owner) = self.shared.id_to_port.get(frame.dst_id()) {
+        } else if let Some(owner) = self.port_answering(*frame.dst_id()) {
             Some(owner)
         } else {
             link = self.lookup_link(&key);
@@ -998,16 +963,16 @@ impl Handle {
         frame: &mut protocol::ax25::Addressed,
         ui: bool,
     ) -> Option<station::Id> {
-        let ours: &[station::Id] = if self.shared.ports[&hearing].digipeat().repeats(ui) {
-            &self.shared.all_ids
+        let ours: Vec<station::Id> = if self.shared.ports[&hearing].digipeat().repeats(ui) {
+            self.all_ids()
         } else {
-            &[]
+            Vec::new()
         };
         std::iter::from_fn(|| {
             if self.user_access(frame).is_some() {
                 return None;
             }
-            frame.digipeat(ours)
+            frame.digipeat(&ours)
         })
         .last()
     }
@@ -1021,7 +986,7 @@ impl Handle {
         self.shared.rose_users.as_ref()?;
         let hops: Vec<(station::Id, bool)> = frame.path().hops().collect();
         let next = hops.iter().position(|(_, repeated)| !repeated)?;
-        let ours = self.shared.all_ids.contains(&hops[next].0);
+        let ours = self.port_answering(hops[next].0).is_some();
         let address = hops.get(next + 1).is_some_and(|(field, _)| is_address_field(field));
         (ours && address).then_some(next)
     }
@@ -1053,7 +1018,7 @@ impl Handle {
         let hops = frame.digipeaters();
         let ours_from = hops[..at]
             .iter()
-            .rposition(|hop| !self.shared.all_ids.contains(hop))
+            .rposition(|hop| self.port_answering(*hop).is_none())
             .map_or(0, |last| last + 1);
         let (users_side, ours_on) = hops.split_at(ours_from);
         let route = Route::along(
@@ -1113,7 +1078,30 @@ impl Handle {
     /// radios wants; else the port answering to `hop`, the station
     /// that transmits it, which may be another.
     fn repeats_to(&self, hearing: port::Id, hop: station::Id) -> port::Id {
-        self.shared.ports[&hearing].digipeat_to().unwrap_or(self.shared.id_to_port[&hop])
+        self.shared.ports[&hearing]
+            .digipeat_to()
+            .or_else(|| self.port_answering(hop))
+            .unwrap_or(hearing)
+    }
+
+    pub(crate) fn radio_ports(&self) -> Vec<port::Id> {
+        self.shared.ports.keys().copied().collect()
+    }
+
+    fn port_answering(&self, id: station::Id) -> Option<port::Id> {
+        self.shared.ports.iter().find(|(_, mac)| mac.answers_as(id)).map(|(&port, _)| port)
+    }
+
+    fn all_ids(&self) -> Vec<station::Id> {
+        self.shared
+            .ports
+            .values()
+            .flat_map(|mac| mac.local_id().into_iter().chain(mac.digipeat_ids()))
+            .collect()
+    }
+
+    pub(crate) fn answer_on(&self, port: port::Id, answers: port::Answers) -> bool {
+        self.shared.ports.get(&port).map(|mac| mac.answer(answers)).is_some()
     }
 
     /// Hand a UI frame heard on `port_id` to the datagram subscribers.
@@ -1148,12 +1136,15 @@ impl Handle {
         mac: &port::Mac,
         peer: urf::types::arngll::HamAddr,
     ) {
+        let Some(us) = mac.hamaddr() else {
+            return;
+        };
         let Some(nonce) = mac.ask_for_beacon(peer, Instant::now()) else {
             return;
         };
         let asking =
             protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: Some(nonce) }.encode();
-        let info = protocol::arngll::FrameInfo::data(peer, mac.hamaddr(), None)
+        let info = protocol::arngll::FrameInfo::data(peer, us, None)
             .as_type(protocol::arngll::FrameType::MacCommand);
         match mac.arngll_frame(&info, &asking) {
             Ok(frame) => {
@@ -1243,13 +1234,13 @@ impl Handle {
         use protocol::arngll::beacon::MacCommand;
         match MacCommand::parse(payload) {
             Ok(MacCommand::BeaconRequest { nonce }) => {
+                let Some(us) = mac.hamaddr() else {
+                    return;
+                };
                 let backoff = if ours {
                     Duration::ZERO
                 } else {
-                    crate::beacon::backoff(
-                        protocol::arngll::relay::acknowledgment(raw),
-                        mac.hamaddr(),
-                    )
+                    crate::beacon::backoff(protocol::arngll::relay::acknowledgment(raw), us)
                 };
                 tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(),
                     backoff_ms = backoff.as_millis(), "ARNGLL: beacon asked for");
@@ -1276,7 +1267,7 @@ impl Handle {
         raw: &[u8],
         ours: bool,
     ) {
-        let relayed = protocol::arngll::relay::relay(info, mac.hamaddrs()).and_then(|relayed| {
+        let relayed = protocol::arngll::relay::relay(info, &mac.hamaddrs()).and_then(|relayed| {
             mac.arngll_frame(&relayed, payload)
                 .inspect_err(|refused| {
                     tracing::debug!(port = %mac.name(), to = %relayed.dst().to_callsign(), %refused, "ARNGLL: not relayed");
@@ -1407,7 +1398,7 @@ impl Handle {
         // on a link admitted for the network layer, with nobody to
         // take a session, disconnects it then.
         let dialled = key.1;
-        let network = self.shared.taps.any() && dialled == mac.local_id();
+        let network = self.shared.taps.any() && Some(dialled) == mac.local_id();
         let text = self.shared.listeners.answers(dialled, port_id);
         if !network && !text {
             tracing::debug!(

@@ -2,6 +2,7 @@
 
 mod advertised;
 mod circuit;
+mod configuring;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -187,8 +188,7 @@ struct Live {
 
 pub(crate) struct Inner {
     switch: switch::Handle,
-    router: Option<router::Handle>,
-    rose: Option<rose::Handle>,
+    stack: Arc<crate::stack::Stack>,
     objects: objects::Handle,
     ack_timer: Box<dyn Timer>,
     hold_timer: Arc<dyn Timer>,
@@ -211,18 +211,13 @@ impl std::ops::Deref for Service {
 }
 
 impl Service {
-    pub(crate) fn new(
-        switch: switch::Handle,
-        router: Option<router::Handle>,
-        rose: Option<rose::Handle>,
-    ) -> Self {
-        Self::with_timers(switch, router, rose, crate::acks::Tokio, crate::acks::Tokio)
+    pub(crate) fn new(switch: switch::Handle, stack: Arc<crate::stack::Stack>) -> Self {
+        Self::with_timers(switch, stack, crate::acks::Tokio, crate::acks::Tokio)
     }
 
     pub(crate) fn with_timers(
         switch: switch::Handle,
-        router: Option<router::Handle>,
-        rose: Option<rose::Handle>,
+        stack: Arc<crate::stack::Stack>,
         ack_timer: impl Timer + 'static,
         timer: impl Timer + 'static,
     ) -> Self {
@@ -237,8 +232,7 @@ impl Service {
         let service = Self {
             inner: Arc::new(Inner {
                 switch,
-                router,
-                rose,
+                stack,
                 objects,
                 ack_timer: Box::new(ack_timer),
                 hold_timer: timer,
@@ -341,11 +335,16 @@ impl Service {
     }
 
     fn tell(&self, changes: Vec<Change>) {
-        if let Some(router) = &self.router {
+        if let Some(router) = self.stack.router() {
             for change in changes {
-                change.tell(router);
+                change.tell(&router);
             }
         }
+    }
+
+    fn tell_everything(&self) {
+        let changes = self.lock_advertised().everything();
+        self.tell(changes);
     }
 
     async fn client(&self, on: Connection) -> Result<Number, Status> {
@@ -377,8 +376,8 @@ impl Service {
 
     fn offered(&self) -> (bool, bool, bool) {
         (
-            self.router.is_some(),
-            self.rose.is_some(),
+            self.stack.offers_netrom(),
+            self.stack.offers_rose(),
             self.switch.port_list().iter().any(|port| port.id != port::LOCAL),
         )
     }
@@ -514,15 +513,14 @@ pub(crate) fn serve(
     runtime: &tokio::runtime::Handle,
     listen: &urf::listen::Listen,
     switch: switch::Handle,
-    router: Option<router::Handle>,
-    rose: Option<rose::Handle>,
+    stack: Arc<crate::stack::Stack>,
     health: tonic_health::pb::health_server::HealthServer<
         impl tonic_health::pb::health_server::Health,
     >,
 ) -> std::io::Result<urf::listen::Listen> {
     let service = {
         let _runtime = runtime.enter();
-        Service::new(switch, router, rose)
+        Service::new(switch, stack)
     };
     let server = server(service.clone()).add_service(health);
     let bound = runtime.block_on(urf::listen::bind(listen))?;

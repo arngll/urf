@@ -122,7 +122,7 @@ fn neighbor(n: &v1::netrom::Neighbour) -> Option<routing::Neighbor> {
     })
 }
 
-pub(super) fn tables(reply: &v1::RoutesReply) -> routing::Tables {
+pub(super) fn tables(reply: &v1::RouteStatReply) -> routing::Tables {
     routing::Tables {
         destinations: reply.destinations.iter().filter_map(destination).collect(),
         neighbors: reply.neighbours.iter().filter_map(neighbor).collect(),

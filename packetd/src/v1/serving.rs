@@ -10,6 +10,10 @@ fn not_offered(what: &str) -> Status {
     status(tonic::Code::Unimplemented, v1::ErrorReason::ProtocolNotOffered, what)
 }
 
+fn not_configured(what: &str) -> Status {
+    status(tonic::Code::FailedPrecondition, v1::ErrorReason::NotConfigured, what)
+}
+
 fn first_number(number: Number) -> u64 {
     number.0
 }
@@ -21,6 +25,20 @@ struct Placing {
     paclen: Option<NonZeroU16>,
     outstanding: bool,
     holds: Vec<Held>,
+}
+
+fn stack_refused(why: crate::stack::Refused) -> Status {
+    match why {
+        crate::stack::Refused::Changed { generation } => status(
+            tonic::Code::Aborted,
+            v1::ErrorReason::ConfigurationChanged,
+            &format!("the identity in force is generation {generation}"),
+        ),
+        crate::stack::Refused::NotOffered(what) => not_offered(what),
+        crate::stack::Refused::NotAnswered(id) => {
+            wire::malformed("netrom.callsign", &format!("no port answers as {id}"))
+        }
+    }
 }
 
 fn backlog(asked: Option<u32>) -> Result<NonZeroUsize, Status> {
@@ -103,8 +121,11 @@ impl Service {
     }
 
     async fn place_netrom(&self, netrom: &v1::netrom::Connect) -> Result<Placing, Status> {
+        if !self.stack.offers_netrom() {
+            return Err(not_offered("this node does no NET/ROM"));
+        }
         let router =
-            self.router.as_ref().ok_or_else(|| not_offered("this node does no NET/ROM"))?;
+            self.stack.router().ok_or_else(|| not_configured("no NET/ROM node is configured"))?;
         let dst = wire::station(netrom.destination.as_ref(), "netrom.destination")?;
         let user = wire::station(netrom.user.as_ref(), "netrom.user")?;
         let established = v1::established::Protocol::Netrom(v1::netrom::Established {
@@ -132,7 +153,11 @@ impl Service {
     }
 
     fn place_rose(&self, call: &v1::rose::Connect) -> Result<Placing, Status> {
-        let thread = self.rose.as_ref().ok_or_else(|| not_offered("this node does no ROSE"))?;
+        if !self.stack.offers_rose() {
+            return Err(not_offered("this node does no ROSE"));
+        }
+        let thread =
+            self.stack.rose().ok_or_else(|| not_configured("no ROSE node is configured"))?;
         let dst = wire::x121(call.destination.as_ref(), "rose.destination")?;
         let user = wire::station(call.user.as_ref(), "rose.user")?;
         let called = call
@@ -184,6 +209,27 @@ impl Service {
         Ok(v1::ConnectReply { circuit: Some(v1::Circuit { descriptor }), number: number.0 })
     }
 
+    fn configured_reply(&self) -> Response<v1::ConfigureReply> {
+        let (generation, identity) = self.stack.configuration();
+        reply(v1::ConfigureReply {
+            generation,
+            identity: Some(configuring::request(&identity, |p| self.port_name(p))),
+        })
+    }
+
+    async fn forget_destination(
+        &self,
+        node: urf::types::station::Id,
+    ) -> Result<bool, crate::stack::Refused> {
+        if !self.stack.offers_netrom() {
+            return Err(crate::stack::Refused::NotOffered("this node does no NET/ROM"));
+        }
+        match self.stack.router() {
+            Some(router) => Ok(router.forget(node).await.unwrap_or(false)),
+            None => Ok(false),
+        }
+    }
+
     fn listened(&self, request: &v1::ListenRequest) -> Result<Listened, Status> {
         match &request.protocol {
             Some(v1::listen_request::Protocol::Ax25(ax25)) => self.listened_ax25(ax25),
@@ -229,7 +275,7 @@ impl Service {
     }
 
     fn listened_netrom(&self, netrom: &v1::netrom::Listen) -> Result<Listened, Status> {
-        if self.router.is_none() {
+        if !self.stack.offers_netrom() {
             return Err(not_offered("this node does no NET/ROM"));
         }
         let address = netrom
@@ -260,7 +306,7 @@ impl Service {
     }
 
     fn listened_rose(&self, rose: &v1::rose::Listen) -> Result<Listened, Status> {
-        if self.rose.is_none() {
+        if !self.stack.offers_rose() {
             return Err(not_offered("this node does no ROSE"));
         }
         let address =
@@ -781,16 +827,75 @@ impl Packet for Service {
 impl Station for Service {
     async fn configure(
         &self,
-        _: Request<v1::ConfigureRequest>,
+        request: Request<v1::ConfigureRequest>,
     ) -> Result<Response<v1::ConfigureReply>, Status> {
-        Err(Status::unimplemented("packetd takes its identity from its configuration file"))
+        let request = request.into_inner();
+        let identity = configuring::identity(&request, |name, field| self.port_named(name, field))?;
+        let stack = Arc::clone(&self.stack);
+        let expected = request.expected_generation;
+        let outcome = tokio::task::spawn_blocking(move || stack.configure(expected, identity))
+            .await
+            .map_err(|_| refused(Refused::Stopping))?
+            .map_err(stack_refused)?;
+        if outcome.netrom_restarted {
+            self.tell_everything();
+        }
+        info!(?outcome, "configured");
+        Ok(self.configured_reply())
     }
 
     async fn configuration(
         &self,
         _: Request<v1::ConfigurationRequest>,
     ) -> Result<Response<v1::ConfigureReply>, Status> {
-        Err(Status::unimplemented("packetd takes its identity from its configuration file"))
+        Ok(self.configured_reply())
+    }
+
+    async fn route_add(
+        &self,
+        request: Request<v1::RouteAddRequest>,
+    ) -> Result<Response<v1::RouteAddReply>, Status> {
+        let port_named = |name: &str, field: &str| self.port_named(name, field);
+        match request.into_inner().protocol {
+            Some(v1::route_add_request::Protocol::Netrom(route)) => {
+                self.stack.add_netrom(configuring::netrom_route(&route, port_named)?)
+            }
+            Some(v1::route_add_request::Protocol::Rose(route)) => {
+                self.stack.add_rose(configuring::rose_route(&route, port_named)?)
+            }
+            None => return Err(wire::malformed("protocol", "not set")),
+        }
+        .map_err(stack_refused)?;
+        Ok(reply(v1::RouteAddReply {}))
+    }
+
+    async fn route_remove(
+        &self,
+        request: Request<v1::RouteRemoveRequest>,
+    ) -> Result<Response<v1::RouteRemoveReply>, Status> {
+        let port_named = |name: &str, field: &str| self.port_named(name, field);
+        let removed = match request.into_inner().protocol {
+            Some(v1::route_remove_request::Protocol::Netrom(route)) => {
+                self.stack.remove_netrom(configuring::netrom_via(&route, port_named)?)
+            }
+            Some(v1::route_remove_request::Protocol::Rose(route)) => {
+                self.stack.remove_rose(&configuring::rose_route(&route, port_named)?)
+            }
+            Some(v1::route_remove_request::Protocol::Forget(forget)) => {
+                let node = wire::station(forget.node.as_ref(), "forget.node")?;
+                self.forget_destination(node).await
+            }
+            None => return Err(wire::malformed("protocol", "not set")),
+        }
+        .map_err(stack_refused)?;
+        if !removed {
+            return Err(status(
+                tonic::Code::NotFound,
+                v1::ErrorReason::RouteNotFound,
+                "there is no such route",
+            ));
+        }
+        Ok(reply(v1::RouteRemoveReply {}))
     }
 
     async fn info(&self, _: Request<v1::InfoRequest>) -> Result<Response<v1::InfoReply>, Status> {
@@ -821,15 +926,18 @@ impl Station for Service {
         }))
     }
 
-    async fn routes(
+    async fn route_stat(
         &self,
-        _: Request<v1::RoutesRequest>,
-    ) -> Result<Response<v1::RoutesReply>, Status> {
-        let Some(router) = &self.router else {
-            return Err(not_offered("this node does no NET/ROM"));
+        _: Request<v1::RouteStatRequest>,
+    ) -> Result<Response<v1::RouteStatReply>, Status> {
+        let table = match self.stack.router() {
+            Some(router) => {
+                router.routes().await.map_err(|router::NoRouter| refused(Refused::Stopping))?
+            }
+            None => router::Snapshot::default(),
         };
-        let table = router.routes().await.map_err(|router::NoRouter| refused(Refused::Stopping))?;
-        Ok(reply(v1::RoutesReply {
+        Ok(reply(v1::RouteStatReply {
+            rose: configuring::rose_routes(self.stack.routes().rose(), |p| self.port_name(p)),
             destinations: table
                 .destinations
                 .into_iter()
@@ -864,6 +972,7 @@ impl Station for Service {
                     port: self.port_name(n.port),
                     quality: u32::from(n.quality.get()),
                     locked: n.locked,
+                    inp3: n.inp3,
                 })
                 .collect(),
         }))

@@ -321,11 +321,25 @@ impl Station for Double {
         }))
     }
 
-    async fn routes(
+    async fn route_add(
         &self,
-        _: Request<v1::RoutesRequest>,
-    ) -> Result<Response<v1::RoutesReply>, Status> {
-        Ok(Response::new(v1::RoutesReply::default()))
+        _: Request<v1::RouteAddRequest>,
+    ) -> Result<Response<v1::RouteAddReply>, Status> {
+        Ok(Response::new(v1::RouteAddReply {}))
+    }
+
+    async fn route_remove(
+        &self,
+        _: Request<v1::RouteRemoveRequest>,
+    ) -> Result<Response<v1::RouteRemoveReply>, Status> {
+        Ok(Response::new(v1::RouteRemoveReply {}))
+    }
+
+    async fn route_stat(
+        &self,
+        _: Request<v1::RouteStatRequest>,
+    ) -> Result<Response<v1::RouteStatReply>, Status> {
+        Ok(Response::new(v1::RouteStatReply::default()))
     }
 
     async fn objects(

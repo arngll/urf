@@ -147,8 +147,6 @@ fn transmit_request_fields() {
 
 const TWO_MODEMS: &str = r#"
 node {
-callsign "VK3XX"
-hamaddr "VK3XX"
 }
 sessions {
 address tcp "127.0.0.1" 50052

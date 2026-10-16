@@ -75,6 +75,7 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (E1)
   ERROR_REASON_REPLACED = 15;
   ERROR_REASON_CONFIGURATION_CHANGED = 16;
   ERROR_REASON_ROUTE_NOT_FOUND = 17;
+  ERROR_REASON_NOT_CONFIGURED = 18;
 }
 
 // ---- Clients --------------------------------------------------------

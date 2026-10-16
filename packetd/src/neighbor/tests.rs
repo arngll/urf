@@ -21,7 +21,7 @@ fn switch_with_room_for(
     let (port_tx, _) = crossbeam_channel::unbounded();
     let mac = Arc::new(port::Mac::for_tests("vhf", us(), port_tx));
     let ports = BTreeMap::from([(via().port, mac)]);
-    let switch = switch::Handle::with_max_links(Arc::new(ports), us(), mgmt_tx, max_links);
+    let switch = switch::Handle::with_max_links(Arc::new(ports), mgmt_tx, max_links);
     (switch, mgmt_rx)
 }
 

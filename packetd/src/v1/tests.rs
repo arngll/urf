@@ -53,14 +53,11 @@ struct Engine {
     graces: Started,
 }
 
-fn timed(
-    switch: switch::Handle,
-    router: Option<crate::router::Handle>,
-    rose: Option<crate::rose::Handle>,
-) -> (Service, Started, Started) {
+fn timed(switch: switch::Handle, stack: crate::stack::Stack) -> (Service, Started, Started) {
     let (started, timers) = tokio::sync::mpsc::unbounded_channel();
     let (grace, graces) = tokio::sync::mpsc::unbounded_channel();
-    (Service::with_timers(switch, router, rose, Manual(started), Manual(grace)), timers, graces)
+    let service = Service::with_timers(switch, Arc::new(stack), Manual(started), Manual(grace));
+    (service, timers, graces)
 }
 
 async fn served(service: Service) -> String {
@@ -88,7 +85,7 @@ fn test_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Ma
 
 fn bare_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> port::Mac {
     port::Mac::for_tests("vhf", id(call), tx)
-        .with_hamaddrs(vec![HamAddr::try_from_callsign(call).unwrap()])
+        .with_hamaddrs(&[HamAddr::try_from_callsign(call).unwrap()])
         .with_digipeat(vec![id("RELAY")], None)
 }
 
@@ -104,7 +101,8 @@ async fn engine_with_mac(
     let mgmt = switch.clone();
     std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
 
-    let (service, timers, graces) = timed(switch.clone(), None, None);
+    let (service, timers, graces) =
+        timed(switch.clone(), crate::stack::Stack::new(switch.clone(), None, None));
     let address = served(service).await;
 
     Engine { switch, wire, address, timers, graces }
@@ -119,8 +117,17 @@ async fn netrom_engine(call: &str) -> Engine {
 /// The same, with configured neighbors and INP3 as given.
 async fn netrom_engine_with(
     call: &str,
-    routes: Vec<crate::config::StaticRoute>,
+    routes: Vec<crate::identity::StaticRoute>,
     inp3: Option<crate::config::Inp3Config>,
+) -> Engine {
+    netrom_engine_as(call, routes, inp3, true).await
+}
+
+async fn netrom_engine_as(
+    call: &str,
+    routes: Vec<crate::identity::StaticRoute>,
+    inp3: Option<crate::config::Inp3Config>,
+    configured: bool,
 ) -> Engine {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (wire_tx, wire) = crossbeam_channel::unbounded();
@@ -139,12 +146,8 @@ async fn netrom_engine_with(
     );
     let mgmt = switch.clone();
     std::thread::spawn(move || switch::run_management(&mgmt_rx, mgmt));
-    let (router, _thread) = crate::router::start(crate::router::Setup {
-        switch: switch.clone(),
-        node: id(call),
-        alias: urf::types::netrom::Alias::BLANK,
+    let netrom = crate::stack::Netrom {
         config: crate::config::NetromConfig {
-            callsign: None,
             quality: Quality::new(200).unwrap(),
             broadcast_interval: Duration::from_secs(1),
             ttl: 7,
@@ -155,15 +158,22 @@ async fn netrom_engine_with(
             paclen: std::num::NonZeroU16::new(236).unwrap(),
             n2: 3,
             ack_delay: Duration::from_millis(200),
-            routes,
             inp3,
         },
         ports: [(VHF, crate::config::PortNetrom::default())].into_iter().collect(),
         tap: tap_rx,
-    })
-    .unwrap();
-
-    let (service, timers, graces) = timed(switch.clone(), Some(router), None);
+    };
+    let stack = crate::stack::Stack::new(switch.clone(), Some(netrom), None);
+    for route in routes {
+        stack.add_netrom(route).unwrap();
+    }
+    let node =
+        crate::identity::NetromNode { callsign: id(call), alias: urf::types::netrom::Alias::BLANK };
+    let identity = crate::identity::Identity { netrom: Some(node), ..Default::default() };
+    if configured {
+        stack.configure(None, identity).unwrap();
+    }
+    let (service, timers, graces) = timed(switch.clone(), stack);
     let address = served(service).await;
 
     Engine { switch, wire, address, timers, graces }
@@ -830,7 +840,7 @@ async fn a_netrom_circuit_between_two_nodes_is_placed_held_accepted_and_spoken_o
         .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     loop {
-        let routes = on_b.station.routes(v1::RoutesRequest {}).await.unwrap().into_inner();
+        let routes = on_b.station.route_stat(v1::RouteStatRequest {}).await.unwrap().into_inner();
         if routes.destinations.iter().any(|d| d.node == Some(address("N7LEM"))) {
             break;
         }
@@ -1524,7 +1534,7 @@ async fn a_netrom_call_is_held_unconfirmed_until_refused() {
         .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
     loop {
-        let routes = on_b.station.routes(v1::RoutesRequest {}).await.unwrap().into_inner();
+        let routes = on_b.station.route_stat(v1::RouteStatRequest {}).await.unwrap().into_inner();
         if routes.destinations.iter().any(|d| d.node == Some(address("N7LEM"))) {
             break;
         }
@@ -1579,4 +1589,142 @@ fn a_placed_rose_circuit_names_the_address_called_and_this_node_with_its_user() 
             lci: 0,
         })
     );
+}
+
+fn node_named(call: &str, alias: &str) -> v1::ConfigureRequest {
+    v1::ConfigureRequest {
+        netrom: Some(v1::netrom::Node {
+            callsign: Some(address(call)),
+            alias: Some(v1::netrom::Alias { alias: alias.to_owned() }),
+        }),
+        ports: vec![v1::PortIdentity {
+            port: "vhf".to_owned(),
+            digipeat: vec![address("RELAY")],
+            callsign: Some(address(call)),
+        }],
+        ..v1::ConfigureRequest::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_identity_configured_is_the_one_in_force_at_its_generation() {
+    let a = netrom_engine_as("N7LEM", vec![], None, false).await;
+    let mut client = registered(&a.address).await;
+    let none =
+        client.station.configuration(v1::ConfigurationRequest {}).await.unwrap().into_inner();
+    assert_eq!((none.generation, none.identity), (0, Some(v1::ConfigureRequest::default())));
+    let configured = client.station.configure(node_named("N7LEM", "LEMHUB")).await.unwrap();
+    assert_eq!(configured.into_inner().generation, 1);
+    let again = client.station.configure(node_named("N7LEM", "LEMHUB")).await.unwrap();
+    assert_eq!(again.into_inner().generation, 1, "the same identity again changes nothing");
+    let read =
+        client.station.configuration(v1::ConfigurationRequest {}).await.unwrap().into_inner();
+    assert_eq!((read.generation, read.identity), (1, Some(node_named("N7LEM", "LEMHUB"))));
+    let stale =
+        v1::ConfigureRequest { expected_generation: Some(0), ..node_named("N7LEM", "OTHER") };
+    let refused = client.station.configure(stale).await.unwrap_err();
+    assert_eq!(reason(&refused), (tonic::Code::Aborted, "CONFIGURATION_CHANGED".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_netrom_call_before_the_node_is_configured_is_refused_as_such() {
+    let a = netrom_engine_as("N7LEM", vec![], None, false).await;
+    let mut client = registered(&a.address).await;
+    let refused = client
+        .packet
+        .connect(v1::ConnectRequest {
+            r#type: v1::SocketType::Seqpacket.into(),
+            protocol: Some(v1::connect_request::Protocol::Netrom(v1::netrom::Connect {
+                destination: Some(address("VK2DOT")),
+                user: Some(address("N7LEM-5")),
+                options: None,
+            })),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(reason(&refused), (tonic::Code::FailedPrecondition, "NOT_CONFIGURED".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_static_netrom_route_is_a_locked_neighbour_until_removed() {
+    let a = netrom_engine("N7LEM").await;
+    let mut client = registered(&a.address).await;
+    let route = v1::netrom::Route {
+        neighbour: Some(address("VK2DOT")),
+        port: "vhf".to_owned(),
+        quality: 192,
+        inp3: false,
+    };
+    client
+        .station
+        .route_add(v1::RouteAddRequest {
+            protocol: Some(v1::route_add_request::Protocol::Netrom(route.clone())),
+        })
+        .await
+        .unwrap();
+    let stat = client.station.route_stat(v1::RouteStatRequest {}).await.unwrap().into_inner();
+    assert_eq!(
+        stat.neighbours,
+        vec![v1::netrom::Neighbour {
+            node: Some(address("VK2DOT")),
+            port: "vhf".to_owned(),
+            quality: 192,
+            locked: true,
+            inp3: false,
+        }]
+    );
+    let remove = || v1::RouteRemoveRequest {
+        protocol: Some(v1::route_remove_request::Protocol::Netrom(route.clone())),
+    };
+    client.station.route_remove(remove()).await.unwrap();
+    let stat = client.station.route_stat(v1::RouteStatRequest {}).await.unwrap().into_inner();
+    assert_eq!(stat.neighbours.iter().filter(|n| n.locked).count(), 0);
+    let missing = client.station.route_remove(remove()).await.unwrap_err();
+    assert_eq!(reason(&missing), (tonic::Code::NotFound, "ROUTE_NOT_FOUND".to_owned()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_static_route_added_before_the_node_is_configured_is_in_force_once_it_is() {
+    let a = netrom_engine_as("N7LEM", vec![], None, false).await;
+    let mut client = registered(&a.address).await;
+    client
+        .station
+        .route_add(v1::RouteAddRequest {
+            protocol: Some(v1::route_add_request::Protocol::Netrom(v1::netrom::Route {
+                neighbour: Some(address("VK2DOT")),
+                port: "vhf".to_owned(),
+                quality: 150,
+                inp3: false,
+            })),
+        })
+        .await
+        .unwrap();
+    client.station.configure(node_named("N7LEM", "LEMHUB")).await.unwrap();
+    let stat = client.station.route_stat(v1::RouteStatRequest {}).await.unwrap().into_inner();
+    assert_eq!(
+        stat.neighbours.iter().map(|n| (n.node.clone(), n.quality, n.locked)).collect::<Vec<_>>(),
+        vec![(Some(address("VK2DOT")), 150, true)]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_route_for_a_protocol_the_node_does_not_run_is_refused() {
+    let a = engine().await;
+    let mut client = registered(&a.address).await;
+    let refused = client
+        .station
+        .route_add(v1::RouteAddRequest {
+            protocol: Some(v1::route_add_request::Protocol::Rose(v1::rose::Route {
+                prefix: Some(v1::rose::Address {
+                    dnic: "2080".to_owned(),
+                    number: "000000".to_owned(),
+                }),
+                digits: 4,
+                neighbour: Some(address("VK2RZA")),
+                port: "vhf".to_owned(),
+            })),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(reason(&refused), (tonic::Code::Unimplemented, "PROTOCOL_NOT_OFFERED".to_owned()));
 }

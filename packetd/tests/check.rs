@@ -14,7 +14,7 @@ fn check_says_what_kz2x_would_run_and_exits() {
         (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
         (
             Some(0),
-            "node: KZ2X, hamaddr KZ2X\n\
+            "node: max-links 1024\n\
              sessions: unix /run/packetd/sessions.sock\n\
              modem tcp: http://127.0.0.1:10095/\n\
              modem tw: unix:/run/timberwolf/modem.sock\n\
@@ -25,8 +25,8 @@ fn check_says_what_kz2x_would_run_and_exits() {
              port 3 udp0: modem udp0 channel peers, AFSK1200 HDLC\n\
              port 4 udp1: modem udp1 channel loopback, AFSK1200 HDLC\n\
              port 5 kw1u: modem tcp channel kw1u, AFSK1200 HDLC\n\
-             netrom: KZ2X, routes 5\n\
-             rose: 2403110100, routes 1\n"
+             netrom\n\
+             rose\n"
         ),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
@@ -45,7 +45,12 @@ fn check_names_what_it_refuses_and_fails() {
             String::from_utf8_lossy(&output.stdout).as_ref(),
             String::from_utf8_lossy(&output.stderr).as_ref()
         ),
-        (Some(1), "", "Error: missing required field 'hamaddr' in node 'node'\n")
+        (
+            Some(1),
+            "",
+            "Error: configuration does not match the schema:\n  \
+             line 2: unknown key \"callsign\" in node\n"
+        )
     );
 }
 
@@ -55,7 +60,7 @@ fn check_names_every_key_its_schema_refuses() {
     let config = dir.path().join("packetd.kdl");
     std::fs::write(
         &config,
-        "node {\n    callsign \"KZ2X\"\n    hamaddr \"KZ2X\"\n    telemtry #true\n}\n\
+        "node {\n    telemtry #true\n}\n\
          sessions {\n    address unix \"/run/packetd/sessions.sock\"\n}\n\
          modem \"tw\" {\n    address unix \"/run/timberwolf/modem.sock\"\n}\n\
          port \"vhf0\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    \
@@ -73,8 +78,8 @@ fn check_names_every_key_its_schema_refuses() {
             Some(1),
             "",
             "Error: configuration does not match the schema:\n  \
-             line 4: unknown key \"telemtry\" in node (did you mean \"telemetry\"?)\n  \
-             line 17: unknown key \"quality\" in port\n"
+             line 2: unknown key \"telemtry\" in node (did you mean \"telemetry\"?)\n  \
+             line 15: unknown key \"quality\" in port\n"
         )
     );
 }

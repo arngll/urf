@@ -755,6 +755,29 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         destination.offer(Route { via, quality, obsolescence: u8::MAX, locked: true });
     }
 
+    pub fn unlock(&mut self, via: Via<P>) -> bool {
+        let Some(neighbor) = self.neighbors.get_mut(&via).filter(|n| n.locked) else {
+            return false;
+        };
+        neighbor.locked = false;
+        for d in self.destinations.values_mut() {
+            d.routes.retain(|r| !(r.locked && r.via == via));
+            if d.id == via.id {
+                d.locked = false;
+            }
+        }
+        self.destinations.retain(|_, d| d.is_kept());
+        true
+    }
+
+    pub fn forget(&mut self, destination: station::Id) -> bool {
+        if self.destinations.get(&destination).is_none_or(|d| d.locked) {
+            return false;
+        }
+        self.destinations.remove(&destination);
+        true
+    }
+
     /// A frame from `node` came in through `via`, so that is a way
     /// to it: a neighbor at the port's quality if not one already,
     /// and a route to the node through it, as LinBPQ's CHECKL3TABLES

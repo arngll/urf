@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: ISC
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::thread::JoinHandle;
+
+use protocol::netrom::routing::Via;
+use urf::types::station;
+
+use crate::config::{NetromConfig, PortNetrom, RoseConfig};
+use crate::identity::{Applied, Configured, Identity, RoseRoute, Routes, StaticRoute};
+use crate::port;
+use crate::rose;
+use crate::router;
+use crate::switch;
+use crate::sync::Mutex;
+
+pub(crate) struct Netrom {
+    pub(crate) config: NetromConfig,
+    pub(crate) ports: BTreeMap<port::Id, PortNetrom>,
+    pub(crate) tap: crossbeam_channel::Receiver<switch::Tapped>,
+}
+
+pub(crate) struct Rose {
+    pub(crate) config: RoseConfig,
+    pub(crate) tap: crossbeam_channel::Receiver<switch::Tapped>,
+    pub(crate) users: crossbeam_channel::Receiver<switch::UserLink>,
+    pub(crate) random: fn() -> u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    Changed { generation: u64 },
+    NotOffered(&'static str),
+    NotAnswered(station::Id),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Outcome {
+    pub(crate) applied: Applied,
+    pub(crate) netrom_restarted: bool,
+}
+
+pub(crate) struct Stack(Mutex<Inner>);
+
+type Running<H> = Option<(H, JoinHandle<()>)>;
+
+struct Inner {
+    switch: switch::Handle,
+    netrom: Option<(Netrom, Running<router::Handle>)>,
+    rose: Option<(Rose, Running<rose::Handle>)>,
+    configured: Configured,
+    routes: Routes,
+}
+
+impl Stack {
+    pub(crate) fn new(switch: switch::Handle, netrom: Option<Netrom>, rose: Option<Rose>) -> Self {
+        Self(Mutex::new(Inner {
+            switch,
+            netrom: netrom.map(|n| (n, None)),
+            rose: rose.map(|r| (r, None)),
+            configured: Configured::default(),
+            routes: Routes::default(),
+        }))
+    }
+
+    fn inner(&self) -> crate::sync::MutexGuard<'_, Inner> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn offers_netrom(&self) -> bool {
+        self.inner().netrom.is_some()
+    }
+
+    pub(crate) fn offers_rose(&self) -> bool {
+        self.inner().rose.is_some()
+    }
+
+    pub(crate) fn router(&self) -> Option<router::Handle> {
+        self.inner().netrom.as_ref()?.1.as_ref().map(|(handle, _)| handle.clone())
+    }
+
+    pub(crate) fn rose(&self) -> Option<rose::Handle> {
+        self.inner().rose.as_ref()?.1.as_ref().map(|(handle, _)| handle.clone())
+    }
+
+    pub(crate) fn node(&self) -> Option<station::Id> {
+        let inner = self.inner();
+        let identity = inner.configured.identity();
+        identity
+            .netrom
+            .as_ref()
+            .map(|n| n.callsign)
+            .or_else(|| identity.rose.as_ref().map(|r| r.callsign))
+            .or_else(|| {
+                inner.switch.radio_ports().into_iter().find_map(|p| identity.answers_on(p).callsign)
+            })
+    }
+
+    pub(crate) fn configuration(&self) -> (u64, Identity) {
+        let inner = self.inner();
+        (inner.configured.generation(), inner.configured.identity().clone())
+    }
+
+    pub(crate) fn configure(
+        &self,
+        expected: Option<u64>,
+        identity: Identity,
+    ) -> Result<Outcome, Refused> {
+        let mut inner = self.inner();
+        inner.admits(&identity)?;
+        let old = inner.configured.identity().clone();
+        let applied = inner
+            .configured
+            .configure(expected, identity)
+            .map_err(|changed| Refused::Changed { generation: changed.generation })?;
+        if let Applied::Unchanged(_) = applied {
+            return Ok(Outcome { applied, netrom_restarted: false });
+        }
+        let new = inner.configured.identity().clone();
+        for port in inner.switch.radio_ports() {
+            inner.switch.answer_on(port, new.answers_on(port));
+        }
+        let netrom_restarted = old.netrom != new.netrom;
+        if netrom_restarted {
+            inner.restart_netrom();
+        }
+        if old.rose != new.rose {
+            inner.restart_rose();
+        }
+        Ok(Outcome { applied, netrom_restarted })
+    }
+
+    pub(crate) fn add_netrom(&self, route: StaticRoute) -> Result<(), Refused> {
+        let mut inner = self.inner();
+        let Some((_, running)) = &inner.netrom else {
+            return Err(Refused::NotOffered("this node does no NET/ROM"));
+        };
+        if let Some((handle, _)) = running {
+            handle.lock(route.clone());
+        }
+        inner.routes.add_netrom(route);
+        Ok(())
+    }
+
+    pub(crate) fn remove_netrom(&self, via: Via<port::Id>) -> Result<bool, Refused> {
+        let mut inner = self.inner();
+        let Some((_, running)) = &inner.netrom else {
+            return Err(Refused::NotOffered("this node does no NET/ROM"));
+        };
+        let router = running.as_ref().map(|(handle, _)| handle.clone());
+        let removed = inner.routes.remove_netrom(via);
+        if removed && let Some(router) = router {
+            router.unlock(via);
+        }
+        Ok(removed)
+    }
+
+    pub(crate) fn add_rose(&self, route: RoseRoute) -> Result<(), Refused> {
+        let mut inner = self.inner();
+        if inner.rose.is_none() {
+            return Err(Refused::NotOffered("this node does no ROSE"));
+        }
+        inner.routes.add_rose(route);
+        inner.rose_routes_changed();
+        Ok(())
+    }
+
+    pub(crate) fn remove_rose(&self, route: &RoseRoute) -> Result<bool, Refused> {
+        let mut inner = self.inner();
+        if inner.rose.is_none() {
+            return Err(Refused::NotOffered("this node does no ROSE"));
+        }
+        let removed = inner.routes.remove_rose(route);
+        if removed {
+            inner.rose_routes_changed();
+        }
+        Ok(removed)
+    }
+
+    pub(crate) fn routes(&self) -> Routes {
+        self.inner().routes.clone()
+    }
+
+    pub(crate) fn shutdown(&self) -> bool {
+        let mut inner = self.inner();
+        let mut panicked = false;
+        if let Some((_, running)) = &mut inner.netrom {
+            panicked |= stop(running.take(), "router", router::Handle::shutdown);
+        }
+        if let Some((_, running)) = &mut inner.rose {
+            panicked |= stop(running.take(), "rose", rose::Handle::shutdown);
+        }
+        panicked
+    }
+}
+
+fn stop<H>(running: Running<H>, what: &str, shutdown: fn(&H)) -> bool {
+    let Some((handle, thread)) = running else {
+        return false;
+    };
+    shutdown(&handle);
+    !crate::joined(what, thread)
+}
+
+impl Inner {
+    fn admits(&self, identity: &Identity) -> Result<(), Refused> {
+        if identity.netrom.is_some() && self.netrom.is_none() {
+            return Err(Refused::NotOffered("this node does no NET/ROM"));
+        }
+        if identity.rose.is_some() && self.rose.is_none() {
+            return Err(Refused::NotOffered("this node does no ROSE"));
+        }
+        let Some(node) = &identity.netrom else {
+            return Ok(());
+        };
+        let ports = self.switch.radio_ports();
+        let answered = ports.iter().any(|&port| {
+            let answers = identity.answers_on(port);
+            answers.callsign == Some(node.callsign) || answers.digipeat.contains(&node.callsign)
+        });
+        if ports.is_empty() || answered { Ok(()) } else { Err(Refused::NotAnswered(node.callsign)) }
+    }
+
+    fn restart_netrom(&mut self) {
+        let node = self.configured.identity().netrom.clone();
+        let routes = self.routes.netrom().to_vec();
+        let switch = self.switch.clone();
+        let Some((netrom, running)) = &mut self.netrom else {
+            return;
+        };
+        stop(running.take(), "router", router::Handle::shutdown);
+        let Some(node) = node else {
+            return;
+        };
+        let setup = router::Setup {
+            switch,
+            node: node.callsign,
+            alias: node.alias,
+            config: netrom.config.clone(),
+            routes,
+            ports: netrom.ports.clone(),
+            tap: netrom.tap.clone(),
+        };
+        match router::start(setup) {
+            Ok(started) => *running = Some(started),
+            Err(e) => tracing::error!(error = %e, "NET/ROM: the router did not start"),
+        }
+    }
+
+    fn restart_rose(&mut self) {
+        let node = self.configured.identity().rose.clone();
+        let routes = self.routes.rose_table();
+        let neighbors: BTreeSet<Via<port::Id>> =
+            self.routes.rose().iter().map(RoseRoute::via).collect();
+        let switch = self.switch.clone();
+        let Some((rose, running)) = &mut self.rose else {
+            return;
+        };
+        stop(running.take(), "rose", rose::Handle::shutdown);
+        let Some(node) = node else {
+            switch.rose_neighbors_are(BTreeSet::new());
+            return;
+        };
+        switch.rose_neighbors_are(neighbors);
+        let setup = rose::Setup {
+            switch,
+            address: node.address,
+            node: node.callsign,
+            routes,
+            params: rose.config.params,
+            max_calls: rose.config.max_calls,
+            out_of_order: rose.config.out_of_order,
+            random: rose.random,
+            coverage: node.coverage,
+            user_port: rose.config.user_port,
+            users: rose.users.clone(),
+            tap: rose.tap.clone(),
+        };
+        match rose::start(setup) {
+            Ok(started) => *running = Some(started),
+            Err(e) => tracing::error!(error = %e, "ROSE: the switch did not start"),
+        }
+    }
+
+    fn rose_routes_changed(&mut self) {
+        let neighbors: BTreeSet<Via<port::Id>> =
+            self.routes.rose().iter().map(RoseRoute::via).collect();
+        let table = self.routes.rose_table();
+        let Some((_, Some((handle, _)))) = &self.rose else {
+            return;
+        };
+        handle.route(table);
+        self.switch.rose_neighbors_are(neighbors);
+    }
+}

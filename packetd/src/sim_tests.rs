@@ -30,7 +30,8 @@ use urf::types::arngll::HamAddr;
 use urf::types::station;
 use urf_protocol::ax25::{Modulus, Pid};
 
-use crate::config::{NetromConfig, PortNetrom, StaticRoute};
+use crate::config::{NetromConfig, PortNetrom};
+use crate::identity::StaticRoute;
 use crate::link_thread::{LinkThread, Woke};
 use crate::listener::{Address, Answer, Calls, Incoming, Kind, Ports};
 use crate::rose::{self, Rose};
@@ -150,7 +151,7 @@ impl Station {
         let id = station::Id::try_from(call).expect("a callsign");
         let (wire_tx, wire) = crossbeam_channel::unbounded();
         let mut mac = port::Mac::for_tests("vhf", id, wire_tx)
-            .with_hamaddrs(vec![HamAddr::try_from_callsign(call).expect("a callsign")]);
+            .with_hamaddrs(&[HamAddr::try_from_callsign(call).expect("a callsign")]);
         let held = air.delay + air.jitter;
         if !held.is_zero() {
             mac = mac.with_frame_lifetime(held);
@@ -163,8 +164,8 @@ impl Station {
                 .with_taps(Taps {
                     netrom: (plan.protocol == Protocol::Netrom).then_some(tap_tx.clone()),
                     rose: rose.then_some(tap_tx),
-                })
-                .with_rose_neighbors(rose_neighbors(plan.protocol, call));
+                });
+        switch.rose_neighbors_are(rose_neighbors(plan.protocol, call).into_iter().collect());
         let layer = Layer::new(plan.protocol, &switch, call, tap, now);
         let (kind, at) = plan.protocol.listener(call);
         let (_listener, calls) = switch.listeners().register(
@@ -476,7 +477,6 @@ fn netrom_setup(
         node,
         alias: urf::types::netrom::Alias::BLANK,
         config: NetromConfig {
-            callsign: None,
             quality: quality(192),
             broadcast_interval: Duration::from_secs(600),
             ttl: 7,
@@ -487,14 +487,14 @@ fn netrom_setup(
             paclen: std::num::NonZeroU16::new(236).expect("a paclen"),
             n2: 5,
             ack_delay: Duration::from_secs(1),
-            routes: vec![StaticRoute {
-                neighbor: station::Id::try_from(neighbor).expect("a callsign"),
-                port: PORT,
-                quality: quality(200),
-                inp3: false,
-            }],
             inp3: None,
         },
+        routes: vec![StaticRoute {
+            neighbor: station::Id::try_from(neighbor).expect("a callsign"),
+            port: PORT,
+            quality: quality(200),
+            inp3: false,
+        }],
         ports: BTreeMap::from([(PORT, PortNetrom::default())]),
         tap,
     }
