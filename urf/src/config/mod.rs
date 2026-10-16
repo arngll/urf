@@ -309,7 +309,7 @@ pub enum Forwarding {
 /// partner's callsign, not in the code that dials (usrv-bdz).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ForwardVia {
-    /// A NET/ROM circuit, routed by the engine.  What a partner with no
+    /// A NET/ROM circuit, routed by packetd.  What a partner with no
     /// address of its own is assumed to be.
     #[default]
     Netrom,
@@ -516,18 +516,18 @@ impl StationConfig {
 }
 
 // ---------------------------------------------------------------------------
-// The protocol engine
+// packetd
 // ---------------------------------------------------------------------------
 
-/// Where the protocol engine serves the session interface.
+/// Where packetd serves the session interface.
 ///
-/// Naming it attaches the station to the engine, so calls reach the
+/// Naming it attaches the station to packetd, so calls reach the
 /// air and callers reach the station's services.  Naming none leaves
 /// the station unattached: the local services still work, and radio
 /// calls are refused honestly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TncConfig {
-    /// The gRPC endpoint the engine listens on, `http://host:port`.
+    /// The gRPC endpoint packetd listens on, `http://host:port`.
     pub address: tnc::Address,
 }
 
@@ -1011,7 +1011,7 @@ pub struct Config {
     pub station: StationConfig,
     pub netrom: Option<NetromStation>,
     pub tls: Option<Tls>,
-    /// Where the protocol engine is (`None` = unattached).
+    /// Where packetd is (`None` = unattached).
     pub tnc: Option<TncConfig>,
     pub sessions: Option<SessionsConfig>,
     pub daemon: Option<DaemonConfig>,

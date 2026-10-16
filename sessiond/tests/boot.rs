@@ -100,7 +100,7 @@ fn daemon_stops_gracefully_when_signaled_while_it_reads_its_config() {
         (
             Some(0),
             &[
-                "sessiond daemon up: N7LEM — protocol engine not attached",
+                "sessiond daemon up: N7LEM — packetd not attached",
                 "Shutdown signal received",
                 "Shutdown complete."
             ][..]

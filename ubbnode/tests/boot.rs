@@ -265,7 +265,7 @@ fn ubbnode_stops_gracefully_when_signaled_after_it_binds() {
         (
             Some(0),
             &[
-                "ubbnode up: N7LEM — protocol engine not attached",
+                "ubbnode up: N7LEM — packetd not attached",
                 "Shutdown signal received",
                 "Shutdown complete."
             ][..]

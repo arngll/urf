@@ -187,7 +187,7 @@ mod tests {
             ..urf::sessions::SessionRecord::new(
                 station::Id::parse("KZ2X").unwrap(),
                 station::Id::parse("N7LEM").unwrap(),
-                urf::sessions::Origin::Engine(urf::transport::Protocol::Netrom),
+                urf::sessions::Origin::Circuit(urf::transport::Protocol::Netrom),
                 std::time::Instant::now(),
             )
         };

@@ -405,7 +405,7 @@ impl Task {
                 self.pending.push_back(event(v1::circuit_event::Event::Loss(loss(why))));
             }
             Some(Received::Closed(why)) => self.ended(why),
-            None => self.ended(session::Closed::EngineShutdown),
+            None => self.ended(session::Closed::DaemonShutdown),
         }
     }
 
@@ -544,7 +544,7 @@ fn ended_locally(why: session::Closed) -> Option<v1::local::Reason> {
     use v1::local::Reason;
     match why {
         session::Closed::LinkFailure => Some(Reason::PortDown),
-        session::Closed::EngineShutdown => Some(Reason::Stopping),
+        session::Closed::DaemonShutdown => Some(Reason::Stopping),
         session::Closed::NoRoute => Some(Reason::NoRoute),
         session::Closed::AlreadyLinked | session::Closed::InternodeLink => {
             Some(Reason::AlreadyLinked)

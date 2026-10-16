@@ -10,7 +10,7 @@ fn id(s: &str) -> station::Id {
 fn a_caller_off_the_air_calls_on_as_themselves_with_the_ssid_flipped() {
     use urf::transport::Protocol;
     assert_eq!(
-        calling_as(Some(Origin::Engine(Protocol::Ax25)), &id("W1AW-1"), &id("KZ2X"), None),
+        calling_as(Some(Origin::Circuit(Protocol::Ax25)), &id("W1AW-1"), &id("KZ2X"), None),
         id("W1AW-14")
     );
 }
@@ -296,7 +296,7 @@ async fn a_session_is_told_something_by_key_while_it_waits_in_a_read() {
         let key = sessions.insert(SessionRecord::new(
             id,
             id,
-            Origin::Engine(Protocol::Ax25),
+            Origin::Circuit(Protocol::Ax25),
             std::time::Instant::now(),
         ));
         sessions.tell_through(key, std::sync::Arc::new(io.tty().writer()));
@@ -339,7 +339,7 @@ async fn a_session_with_no_terminal_is_not_told_anything() {
     let key = sessions.insert(SessionRecord::new(
         id,
         id,
-        Origin::Engine(Protocol::Ax25),
+        Origin::Circuit(Protocol::Ax25),
         std::time::Instant::now(),
     ));
 
@@ -382,7 +382,7 @@ async fn run_nodes_command() {
     let () = session.run().await;
     assert_eq!(
         io.take_output().await,
-        ["N7LEM > ", "No nodes \u{2014} protocol engine not attached\n", "N7LEM > "]
+        ["N7LEM > ", "No nodes \u{2014} packetd not attached\n", "N7LEM > "]
     );
 }
 
@@ -393,7 +393,7 @@ async fn run_ports_command() {
     let () = session.run().await;
     assert_eq!(
         io.take_output().await,
-        ["N7LEM > ", "No ports \u{2014} protocol engine not attached\n", "N7LEM > "]
+        ["N7LEM > ", "No ports \u{2014} packetd not attached\n", "N7LEM > "]
     );
 }
 
@@ -438,9 +438,9 @@ async fn run_multiple_commands() {
         io.take_output().await,
         [
             "N7LEM > ",
-            "No ports \u{2014} protocol engine not attached\n",
+            "No ports \u{2014} packetd not attached\n",
             "N7LEM > ",
-            "No nodes \u{2014} protocol engine not attached\n",
+            "No nodes \u{2014} packetd not attached\n",
             "N7LEM > ",
             "73 de unode\n"
         ]
@@ -640,7 +640,7 @@ async fn maint_requires_sysop_auth() {
 
 // ── Gateway survival tests ──────────────────────────────────
 
-/// Session survives a gateway connect the engine refuses.
+/// Session survives a gateway connect packetd refuses.
 ///
 /// The user types `C G8BPQ` → the unattached engine refuses it before
 /// the user's `/B` arrives, so the node reads `/B` as a command →
@@ -657,7 +657,7 @@ async fn session_survives_gateway_abort() {
         [
             "N7LEM > ",
             "Connecting to G8BPQ...\n",
-            "No protocol engine attached\n",
+            "No packetd attached\n",
             "N7LEM > ",
             "*** Unknown command: /B\n",
             "N7LEM > ",
@@ -684,9 +684,9 @@ async fn session_survives_gateway_abort_then_commands() {
         [
             "N7LEM > ",
             "Connecting to G8BPQ...\n",
-            "No protocol engine attached\n",
+            "No packetd attached\n",
             "N7LEM > ",
-            "No ports \u{2014} protocol engine not attached\n",
+            "No ports \u{2014} packetd not attached\n",
             "N7LEM > ",
             "73 de unode\n"
         ],

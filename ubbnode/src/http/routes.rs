@@ -578,7 +578,7 @@ mod tests {
     #[tokio::test]
     async fn engine_pages_are_absent() {
         // Ports/nodes/routes/links render engine state; the pages
-        // return with the protocol engine's gRPC surface.
+        // return with packetd's gRPC surface.
         for path in ["/ports", "/nodes", "/routes", "/links"] {
             let (status, _body) = get(path).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{path} should be absent");

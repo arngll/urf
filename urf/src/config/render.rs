@@ -15,11 +15,11 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     let mut nodes = vec![station_stanza(cfg)];
     nodes.extend(cfg.netrom.as_ref().map(|n| block("netrom", vec![value("id", n.id.to_string())])));
     nodes.extend(cfg.tls.as_ref().map(tls));
-    nodes.extend(cfg.tnc.as_ref().map(|t| block("tnc", vec![engine_address(&t.address)])));
+    nodes.extend(cfg.tnc.as_ref().map(|t| block("tnc", vec![daemon_address(&t.address)])));
     nodes.extend(
         cfg.sessions.as_ref().map(|s| block("sessions", vec![sessions_address(&s.address)])),
     );
-    nodes.extend(cfg.daemon.as_ref().map(|d| block("daemon", vec![engine_address(&d.address)])));
+    nodes.extend(cfg.daemon.as_ref().map(|d| block("daemon", vec![daemon_address(&d.address)])));
     nodes.extend(cfg.services.as_ref().map(services));
     nodes.push(telemetry(&cfg.telemetry));
     nodes.extend(cfg.isp.as_ref().map(isp));
@@ -37,7 +37,7 @@ pub(crate) fn ttylinkd_config(cfg: &ttylinkd::Config) -> String {
     children.push(value("busy", talk.busy.as_str()));
     children.push(value("away", talk.away.as_str()));
     children.push(value("offer", talk.offer.as_str()));
-    document(vec![block("daemon", vec![engine_address(&cfg.daemon)]), block("talk", children)])
+    document(vec![block("daemon", vec![daemon_address(&cfg.daemon)]), block("talk", children)])
 }
 
 fn document(nodes: Vec<KdlNode>) -> String {
@@ -178,7 +178,7 @@ fn tls(tls: &config::Tls) -> KdlNode {
     block("tls", children)
 }
 
-fn engine_address(address: &tnc::Address) -> KdlNode {
+fn daemon_address(address: &tnc::Address) -> KdlNode {
     let (kind, text) = match address {
         tnc::Address::Tcp { .. } => ("url", address.to_string()),
         tnc::Address::Unix(p) => ("unix", path(p)),
@@ -414,7 +414,7 @@ fn heard(heard: &config::services::HeardConfig) -> KdlNode {
 }
 
 fn aprs(aprs: &config::AprsConfig) -> KdlNode {
-    let mut c = vec![engine_address(&aprs.address)];
+    let mut c = vec![daemon_address(&aprs.address)];
     c.extend(aprs.icon_file.as_deref().map(|f| value("icon_file", f)));
     block("aprs", c)
 }

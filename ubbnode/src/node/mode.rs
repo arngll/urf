@@ -40,7 +40,7 @@ use crate::command::stack::{CommandParser, CommandStack};
 /// Node is the mandatory baseline mode; the factory always succeeds.
 /// The parser stack is assembled per session.  Engine-backed command
 /// families (IP, AGW, AXIP) return with the
-/// protocol engine — their parsers are simply not on the stack until
+/// packetd — their parsers are simply not on the stack until
 /// a backend is attached.  Config-gated parsers (mail, chat, convers, APRS)
 /// are added only when their subsystem is configured.
 pub(crate) fn factory(

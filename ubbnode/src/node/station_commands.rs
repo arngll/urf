@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 //! The station's tables, `definitions/station.kdl` bound to
-//! StationCommands: PORTS renders the protocol engine's port set,
+//! StationCommands: PORTS renders packetd's port set,
 //! empty while no backend is attached; the MHEARD family reads the
 //! heard-stations store; NODES, ROUTES and LINKS read the engine.
 //! The routing tables and the live circuits are the engine's: sessiond
@@ -92,7 +92,7 @@ const SIGNATURES: &[Signature] = &[
 /// on why there are none.
 fn ports_listing(ports: &std::collections::BTreeMap<port::Num, urf::transport::Port>) -> String {
     if ports.is_empty() {
-        return "No ports — protocol engine not attached\n".to_string();
+        return "No ports — packetd not attached\n".to_string();
     }
     let mut out = String::from("Ports:\n");
     for p in ports.values() {
@@ -104,7 +104,7 @@ fn ports_listing(ports: &std::collections::BTreeMap<port::Num, urf::transport::P
 fn absent(what: &str, why: &ProtocolError) -> String {
     match why {
         ProtocolError::NotConfigured => {
-            format!("No {what} \u{2014} protocol engine not attached\n")
+            format!("No {what} \u{2014} packetd not attached\n")
         }
         ProtocolError::Failed(reason) => format!("No {what}: {reason}\n"),
     }
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(ports_listing(&ports), "Ports:\n  1 vhf0\n  2 vhf1\n  3 udp0\n");
         assert_eq!(
             ports_listing(&std::collections::BTreeMap::new()),
-            "No ports — protocol engine not attached\n"
+            "No ports — packetd not attached\n"
         );
     }
 
@@ -417,7 +417,7 @@ mod tests {
         let unattached: Arc<urf::packet::Protocol> = Arc::new(urf::packet::Protocol::none());
         assert_eq!(
             ask(unattached.clone(), "ports").await,
-            said("No ports — protocol engine not attached\n")
+            said("No ports — packetd not attached\n")
         );
         for line in ["mh", "mhu", "mhv", "mhlv"] {
             assert_eq!(ask(unattached.clone(), line).await, said("MHeard: (none)\n"));
@@ -577,15 +577,15 @@ mod tests {
         let unattached: Arc<urf::packet::Protocol> = Arc::new(urf::packet::Protocol::none());
         assert_eq!(
             ask(unattached.clone(), "NODES").await,
-            said("No nodes \u{2014} protocol engine not attached\n")
+            said("No nodes \u{2014} packetd not attached\n")
         );
         assert_eq!(
             ask(unattached.clone(), "ROUTES").await,
-            said("No routes \u{2014} protocol engine not attached\n")
+            said("No routes \u{2014} packetd not attached\n")
         );
         assert_eq!(
             ask(unattached, "LINKS").await,
-            said("No links \u{2014} protocol engine not attached\n")
+            said("No links \u{2014} packetd not attached\n")
         );
     }
 }

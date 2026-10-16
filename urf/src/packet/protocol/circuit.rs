@@ -72,8 +72,8 @@ fn close(why: packet::Closed) -> Close {
         packet::Closed::Reset
         | packet::Closed::FrameReject
         | packet::Closed::Local(packet::Local::PortDown) => Reason::LinkFailure,
-        packet::Closed::Local(packet::Local::Stopping) => Reason::EngineShutdown,
-        packet::Closed::Local(_) | packet::Closed::Unknown => Reason::EngineFailure,
+        packet::Closed::Local(packet::Local::Stopping) => Reason::DaemonShutdown,
+        packet::Closed::Local(_) | packet::Closed::Unknown => Reason::DaemonFailure,
     };
     let detail = match reason {
         Reason::Normal | Reason::Timeout => String::new(),
@@ -93,7 +93,7 @@ impl Reader for Stream {
         tokio::select! {
             () = self.closed.cancelled(), if self.read.is_empty() => Err(Error::Disconnected),
             next = self.read.recv() => Ok(next.unwrap_or(Received::Closed(Close {
-                reason: Reason::EngineFailure,
+                reason: Reason::DaemonFailure,
                 detail: "the circuit's reader ended".to_owned(),
             }))),
         }

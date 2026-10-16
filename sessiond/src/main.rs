@@ -15,7 +15,7 @@ use urf::config::{Command, Invocation};
 fn engine_state(sc: &urf::config::Config) -> String {
     match &sc.tnc {
         Some(engine) => format!("engine at {}", engine.address),
-        None => "protocol engine not attached".to_owned(),
+        None => "packetd not attached".to_owned(),
     }
 }
 

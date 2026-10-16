@@ -112,8 +112,8 @@ pub(crate) enum Closed {
     Timeout,
     /// The link failed underneath us.
     LinkFailure,
-    /// The engine is shutting down and took the link with it.
-    EngineShutdown,
+    /// packetd is shutting down and took the link with it.
+    DaemonShutdown,
     /// No way to the node: a circuit that could not be placed.
     NoRoute,
     /// NET/ROM or ROSE is on the link to that station.  LinBPQ keeps

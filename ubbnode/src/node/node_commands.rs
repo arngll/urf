@@ -158,7 +158,7 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
 /// addresses or by the node's own.
 ///
 /// A call placed to one of them is a call to ourselves, and belongs on
-/// the engine's loopback rather than on the air or in the router.
+/// packetd's loopback rather than on the air or in the router.
 fn answers_here(handles: &NodeHandles, dst: &station::Id) -> bool {
     urf::session::Destinations::from_config(&handles.config)
         .is_ok_and(|answering| answering.answers_at(dst))
@@ -218,10 +218,10 @@ impl NodeCommands {
                 let endpoint = match target {
                     // An address this station answers at is reached
                     // here, whatever protocol would otherwise route
-                    // it: naming no port leaves the engine to serve
+                    // it: naming no port leaves packetd to serve
                     // it over the loopback, which is what a call to
                     // ourselves is.  A NET/ROM circuit would not do —
-                    // the engine offers one only to a NET/ROM
+                    // packetd offers one only to a NET/ROM
                     // listener, and most of what a station answers
                     // for listens on AX.25.
                     Target::Netrom { dst } if answers_here(handles, &dst) => Endpoint::Ax25 {
@@ -508,13 +508,14 @@ mod tests {
         assert_eq!(
             say(&mut stack, &mut state, "stats").await,
             vec![Response::Output(
-                "Uptime: 1h 1m 1s\nSessions: 0\nProtocol engine: attached: 1 listener(s), 0 circuit(s)\n".into()
+                "Uptime: 1h 1m 1s\nSessions: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n"
+                    .into()
             )]
         );
         assert_eq!(
             say(&mut stack, &mut state, "dump").await,
             vec![Response::Output(
-                "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\nMonitorLog: 0\nMHeard: 0\nProtocol engine: attached: 1 listener(s), 0 circuit(s)\n\n--- Active Sessions ---\n".into()
+                "=== Node State Dump ===\nCall: N7LEM\nSessions: 0\nMonitorLog: 0\nMHeard: 0\npacketd: attached: 1 listener(s), 0 circuit(s)\n\n--- Active Sessions ---\n".into()
             )]
         );
     }
@@ -533,9 +534,7 @@ mod tests {
         );
         assert_eq!(
             say(&mut stack, &mut state, "stats").await,
-            vec![Response::Output(
-                "Uptime: 1h 1m 1s\nSessions: 0\nProtocol engine: not attached\n".into()
-            )]
+            vec![Response::Output("Uptime: 1h 1m 1s\nSessions: 0\npacketd: not attached\n".into())]
         );
         for line in ["users", "info", "dump", "linked"] {
             let responses = say(&mut stack, &mut state, line).await;
@@ -624,7 +623,7 @@ mod tests {
     /// loopback, not out.
     ///
     /// It used to be a NET/ROM circuit like any other bare callsign,
-    /// which the engine refused as "no route": a station's own
+    /// which packetd refused as "no route": a station's own
     /// addresses are not in the routing table, and a NET/ROM circuit
     /// is offered only to a NET/ROM listener anyway.
     #[tokio::test]
@@ -682,7 +681,7 @@ mod tests {
         let Endpoint::Ax25 { port, dst, via, .. } = endpoint else {
             panic!("a call to one of our own addresses is AX.25, got {endpoint:?}");
         };
-        assert_eq!(*port, None, "no port: the engine serves it over the loopback");
+        assert_eq!(*port, None, "no port: packetd serves it over the loopback");
         assert_eq!(*dst, id("N7LEM-4"));
         assert!(via.is_empty());
 
@@ -727,14 +726,14 @@ mod tests {
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
 
         for (origin, user, src) in [
-            (Origin::Engine(Protocol::Telnet), "KZ2X", "KZ2X"),
-            (Origin::Engine(Protocol::Ssh), "KZ2X-3", "KZ2X-3"),
+            (Origin::Circuit(Protocol::Telnet), "KZ2X", "KZ2X"),
+            (Origin::Circuit(Protocol::Ssh), "KZ2X-3", "KZ2X-3"),
             (Origin::Terminal, "KZ2X", "KZ2X"),
-            (Origin::Engine(Protocol::Ax25), "KZ2X", "KZ2X-15"),
-            (Origin::Engine(Protocol::Netrom), "KZ2X-1", "KZ2X-14"),
-            (Origin::Engine(Protocol::Inp3), "KZ2X-15", "KZ2X"),
-            (Origin::Engine(Protocol::Rose), "KZ2X-7", "KZ2X-8"),
-            (Origin::Engine(Protocol::Telnet), "N7LEM", "N7LEM-5"),
+            (Origin::Circuit(Protocol::Ax25), "KZ2X", "KZ2X-15"),
+            (Origin::Circuit(Protocol::Netrom), "KZ2X-1", "KZ2X-14"),
+            (Origin::Circuit(Protocol::Inp3), "KZ2X-15", "KZ2X"),
+            (Origin::Circuit(Protocol::Rose), "KZ2X-7", "KZ2X-8"),
+            (Origin::Circuit(Protocol::Telnet), "N7LEM", "N7LEM-5"),
         ] {
             let record =
                 SessionRecord::new(id(user), id("N7LEM"), origin, std::time::Instant::now());

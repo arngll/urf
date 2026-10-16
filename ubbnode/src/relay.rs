@@ -265,7 +265,7 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
     let established = match packet.connect(endpoint).await {
         Ok(established) => established,
         Err(ProtocolError::NotConfigured) => {
-            framed.get_mut().write_all(b"No protocol engine attached\r\n").await?;
+            framed.get_mut().write_all(b"No packetd attached\r\n").await?;
             return Ok(());
         }
         Err(ProtocolError::Failed(reason)) => {

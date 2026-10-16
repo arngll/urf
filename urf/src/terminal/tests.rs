@@ -215,14 +215,14 @@ fn a_session_that_ends_without_a_close_is_sessiond_failing() {
     assert_eq!(
         wire::received(None),
         Some(Received::Closed(Close {
-            reason: Reason::EngineFailure,
+            reason: Reason::DaemonFailure,
             detail: "the session ended without a close".to_owned(),
         }))
     );
     assert_eq!(
         closed(v1::closed::Reason::Unspecified),
         Some(Received::Closed(Close {
-            reason: Reason::EngineFailure,
+            reason: Reason::DaemonFailure,
             detail: "sessiond named close reason 0, which is not one".to_owned(),
         }))
     );

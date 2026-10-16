@@ -921,7 +921,7 @@ fn a_link_taken_down_at_shutdown_tells_its_session_why() {
 
     // The switch clears the link table at shutdown: the frame
     // channel closes, the link sends DISC and ends, and the
-    // session is told the engine is shutting down.
+    // session is told packetd is shutting down.
     drop(frame_tx);
     lt.run();
     assert_eq!(
@@ -931,7 +931,7 @@ fn a_link_taken_down_at_shutdown_tells_its_session_why() {
             poll_final: PollFinal::Poll(Poll::Poll),
         }]
     );
-    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::EngineShutdown)));
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::DaemonShutdown)));
     assert_eq!(session.try_recv(), None);
 }
 

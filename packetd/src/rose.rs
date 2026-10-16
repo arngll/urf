@@ -1543,7 +1543,7 @@ impl Rose {
     fn shutdown(&mut self) {
         self.closings.close_all();
         for (key, served) in std::mem::take(&mut self.calls) {
-            served.session.send_closed(session::Closed::EngineShutdown);
+            served.session.send_closed(session::Closed::DaemonShutdown);
             self.send_on(key.0, clear(key.1, Cause::DteOriginated));
         }
         for (key, transit) in std::mem::take(&mut self.transits) {

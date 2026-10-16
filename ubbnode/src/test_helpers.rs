@@ -34,7 +34,7 @@ pub(crate) struct TestStation {
     pub monitor_log: MonitorLog,
     /// Timestamp when the station was started.
     pub started_at: Timestamp,
-    /// Control-plane seam to the (absent) protocol engine.
+    /// Control-plane seam to the (absent) packetd.
     pub packet: Arc<urf::packet::Protocol>,
     /// Session registry.
     pub sessions: Sessions,

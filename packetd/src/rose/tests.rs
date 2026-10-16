@@ -343,7 +343,7 @@ fn a_session_that_goes_clears_its_call_and_the_confirmation_ends_it() {
 }
 
 /// Shutdown clears a call that is up with VK2DOT and tells its
-/// session the engine is shutting down.
+/// session packetd is shutting down.
 #[test]
 fn shutdown_clears_a_call_and_tells_its_session() {
     let (neighbored, session) = Neighbored::call_taken();
@@ -362,7 +362,7 @@ fn shutdown_clears_a_call_and_tells_its_session() {
     assert_eq!(reader.try_recv(), Ok(Some(crate::session::Received::Connected)));
     assert_eq!(
         reader.try_recv(),
-        Ok(Some(crate::session::Received::Closed(crate::session::Closed::EngineShutdown)))
+        Ok(Some(crate::session::Received::Closed(crate::session::Closed::DaemonShutdown)))
     );
 }
 

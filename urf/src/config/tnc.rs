@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! Where the protocol engine is.
+//! Where packetd is.
 //!
-//! The engine serves the session interface on a gRPC endpoint, and
+//! packetd serves the session interface on a gRPC endpoint, and
 //! the operator writes it as a URI, `http://host:port`, or as a Unix
 //! domain socket, `unix:/path`.  [`Address`] is the parsed form: a
 //! URI names a scheme and a host, so attaching cannot fail on it.
@@ -23,7 +23,7 @@ pub enum Error {
     Incomplete,
 }
 
-/// Where the engine serves the session interface: a URL to dial over
+/// Where packetd serves the session interface: a URL to dial over
 /// TCP, or a Unix domain socket on this host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Address {
@@ -94,7 +94,7 @@ mod tests {
         );
         let Address::Tcp { scheme, authority } = &address else { panic!("{address:?}") };
         assert_eq!(Address::tcp_uri(scheme, authority).to_string(), "http://127.0.0.1:50052/");
-        assert_eq!(Address::parse("http://engine:1/").unwrap().to_string(), "http://engine:1");
+        assert_eq!(Address::parse("http://packetd:1/").unwrap().to_string(), "http://packetd:1");
     }
 
     #[test]
@@ -155,8 +155,8 @@ mod tests {
     #[test]
     fn an_address_is_read_from_its_text() {
         assert_eq!(
-            Address::try_from("http://engine:1/".to_string()).unwrap().to_string(),
-            "http://engine:1"
+            Address::try_from("http://packetd:1/".to_string()).unwrap().to_string(),
+            "http://packetd:1"
         );
     }
 }

@@ -40,9 +40,9 @@ fn a_station_with_no_link_source_leaves_it_unset() {
     assert!(cfg.services.is_none_or(|svc| svc.node.is_none()));
 }
 
-/// Naming the engine is what attaches the station to it.
+/// Naming packetd is what attaches the station to it.
 #[test]
-fn the_tnc_section_says_where_the_protocol_engine_is() {
+fn the_tnc_section_says_where_packetd_is() {
     let doc: KdlDocument =
         "tnc {\n    address url \"http://127.0.0.1:9100\"\n}\nstation { id \"N7LEM\" }\n"
             .parse()
@@ -69,16 +69,16 @@ fn a_tnc_address_that_is_not_an_endpoint_is_a_configuration_error() {
     );
 }
 
-/// A station that names no engine is unattached, which is a
+/// A station that names no packetd is unattached, which is a
 /// working station rather than an error.
 #[test]
-fn a_config_with_no_engine_section_is_unattached() {
+fn a_config_with_no_tnc_section_is_unattached() {
     let doc: KdlDocument = "station {\n    id \"N7LEM\"\n}\n".parse().unwrap();
     assert_eq!(parse_station_config(&doc).unwrap().tnc, None);
 }
 
-/// An engine section that names no address is the operator asking
-/// for an engine without saying where it is.
+/// packetd section that names no address is the operator asking
+/// for packetd without saying where it is.
 #[test]
 fn a_tnc_section_without_an_address_is_rejected() {
     let doc: KdlDocument = "tnc {\n    \n}\nstation { id \"N7LEM\" }\n".parse().unwrap();

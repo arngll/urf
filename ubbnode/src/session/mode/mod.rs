@@ -19,7 +19,7 @@
 //!
 //! Mode transitions are infallible: if no factory is registered for a
 //! kind, or the factory returns `None` (e.g., a chat login rejected
-//! by the engine), [`Cache::get_or_create`] produces an [`ErrorStub`]
+//! by packetd), [`Cache::get_or_create`] produces an [`ErrorStub`]
 //! that emits an error message and returns a context-appropriate
 //! fallback.
 
@@ -271,7 +271,7 @@ pub(crate) type AppModeFuture = Pin<Box<dyn Future<Output = Result<Box<dyn Mode>
 ///
 /// Receives the per-connection [`State`] and returns the constructed
 /// mode, or `Err` when the application declines (e.g. a chat login
-/// rejected by the engine).  Construction may be async (channel
+/// rejected by packetd).  Construction may be async (channel
 /// setup, engine login).
 pub(crate) type AppModeFactory = Box<dyn Fn(&State) -> AppModeFuture + Send + Sync>;
 
@@ -352,10 +352,10 @@ impl StationView {
     }
 }
 
-/// Handles to the protocol engine and shared session state.
+/// Handles to packetd and shared session state.
 #[derive(Clone)]
 pub struct EngineHandles {
-    /// Control-plane seam to the protocol engine.
+    /// Control-plane seam to packetd.
     pub packet: Arc<urf::packet::Protocol>,
     /// Session registry (writer; derive views with
     /// [`Sessions::view`]).
@@ -372,7 +372,7 @@ pub struct EngineHandles {
 /// Design: [maker-decomposition](/docs/ubbnode/design/maker-decomposition.md)
 ///
 /// Holds the daemon-side sub-structs only: station identity and the
-/// protocol-engine handles.  Application modes are
+/// packetd handles.  Application modes are
 /// constructed through [`AppModes`], never the `Maker`.  Factory
 /// methods construct mode controllers and spawn bridge tasks as
 /// needed.  `Clone` is cheap (all fields are `Arc`-wrapped or
@@ -447,7 +447,7 @@ impl Maker {
 
     /// Construct a Gateway mode for an outbound connect.
     ///
-    /// Asks the protocol engine to place the call, records it on the
+    /// Asks packetd to place the call, records it on the
     /// caller's session, and spawns a bridge task between the adapter and
     /// the mode's event/command channels.  Returns an [`ErrorStub`]
     /// if the call fails.
@@ -488,7 +488,7 @@ impl Maker {
         let established = match answered {
             Ok(established) => established,
             Err(ProtocolError::NotConfigured) => {
-                return Box::new(ErrorStub::new("No protocol engine attached\n".into()));
+                return Box::new(ErrorStub::new("No packetd attached\n".into()));
             }
             Err(ProtocolError::Failed(reason)) => {
                 return Box::new(ErrorStub::new(format!("Connect failed: {reason}\n")));
@@ -694,7 +694,7 @@ mod tests {
             ..SessionRecord::new(
                 id("KZ2X"),
                 id("N7LEM"),
-                Origin::Engine(urf::transport::Protocol::Telnet),
+                Origin::Circuit(urf::transport::Protocol::Telnet),
                 std::time::Instant::now(),
             )
         };

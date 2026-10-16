@@ -464,7 +464,7 @@ telemetryy {
 }
 
 #[test]
-fn the_protocol_engine_is_configured_as_the_tnc() {
+fn packetd_is_configured_as_the_tnc() {
     assert_eq!(
         report("engine { address \"http://127.0.0.1:9100\" }"),
         refusal("line 1: unknown key \"engine\" at the top level"),

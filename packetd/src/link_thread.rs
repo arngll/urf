@@ -1331,9 +1331,9 @@ impl LinkThread {
             );
             self.handle_event(Event::DisconnectRequest);
         }
-        // The engine is taking the link with it, and the session, if
+        // packetd is taking the link with it, and the session, if
         // one is still attached, hears why.
-        self.close_session(session::Closed::EngineShutdown);
+        self.close_session(session::Closed::DaemonShutdown);
     }
 
     /// Kill timer: disconnect if no user data for `kill_timeout`.

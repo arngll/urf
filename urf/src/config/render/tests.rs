@@ -91,7 +91,7 @@ fn addresses() -> impl Strategy<Value = Vec<Address>> {
     vec(address(), 0..2)
 }
 
-fn engine() -> impl Strategy<Value = tnc::Address> {
+fn daemon_address() -> impl Strategy<Value = tnc::Address> {
     let host = prop_oneof![
         any::<std::net::Ipv4Addr>().prop_map(|ip| ip.to_string()),
         "[a-z][a-z0-9-]{0,10}(\\.[a-z][a-z0-9-]{0,10}){0,2}",
@@ -600,7 +600,7 @@ fn radio_services() -> impl Strategy<Value = RadioServices> {
             (1usize.., spanned()).prop_map(|(keep, every)| services::HeardConfig { keep, every }),
         ),
         option::of(
-            (engine(), option::of(text()))
+            (daemon_address(), option::of(text()))
                 .prop_map(|(address, icon_file)| cfg::AprsConfig { address, icon_file }),
         ),
         option::of(Just(cfg::UpnpConfig {})),
@@ -755,9 +755,9 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
         station_stanza(),
         option::of(id().prop_map(|id| cfg::NetromStation { id })),
         option::of(tls),
-        option::of(engine().prop_map(|address| cfg::TncConfig { address })),
+        option::of(daemon_address().prop_map(|address| cfg::TncConfig { address })),
         option::of(sessions.prop_map(|address| cfg::SessionsConfig { address })),
-        option::of(engine().prop_map(|address| cfg::DaemonConfig { address })),
+        option::of(daemon_address().prop_map(|address| cfg::DaemonConfig { address })),
         option::of(services()),
         telemetry,
         path(),
@@ -797,7 +797,7 @@ fn ttylinkd_config() -> BoxedStrategy<ttylinkd::Config> {
             ttylinkd::Operator { address, callsigns, identity }
         });
     (
-        engine(),
+        daemon_address(),
         answering,
         operator,
         (1usize..).prop_map(|n| NonZeroUsize::new(n).unwrap()),

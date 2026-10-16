@@ -46,7 +46,7 @@ impl From<crate::circuit::Received> for SessionEvent {
 pub enum Origin {
     /// Local terminal (telnet, SSH, WebSocket).
     Terminal,
-    Engine(Protocol),
+    Circuit(Protocol),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, strum::Display)]
@@ -98,7 +98,7 @@ impl std::fmt::Debug for dyn Tell {
 ///
 /// Every active session has one entry, keyed by [`SessionKey`].
 /// Transport internals (windows, circuits, timers) live in the
-/// protocol engine; this record holds only what the session
+/// packetd; this record holds only what the session
 /// server itself knows.
 #[derive(Debug, Clone)]
 pub struct SessionRecord {
@@ -111,7 +111,7 @@ pub struct SessionRecord {
     pub my_id: Id,
     /// How the session reached us.
     pub origin: Origin,
-    /// Remote address (engine-side sessions).
+    /// Remote address (packetd-side sessions).
     pub remote: Option<Address>,
     /// When the session was established.
     pub connect_time: std::time::Instant,
@@ -138,10 +138,10 @@ impl SessionRecord {
         }
     }
 
-    /// Create a record for an incoming engine link session.
+    /// Create a record for an incoming packetd link session.
     #[cfg(any(test, feature = "test-util"))]
     pub fn link(user: Id, my_id: Id, connect_time: std::time::Instant) -> Self {
-        Self::new(user, my_id, Origin::Engine(Protocol::Ax25), connect_time)
+        Self::new(user, my_id, Origin::Circuit(Protocol::Ax25), connect_time)
     }
 
     /// Create a record for an incoming network circuit session.
@@ -149,7 +149,7 @@ impl SessionRecord {
     pub fn circuit(user: Id, my_id: Id, remote: Address, protocol: Protocol) -> Self {
         Self {
             remote: Some(remote),
-            ..Self::new(user, my_id, Origin::Engine(protocol), std::time::Instant::now())
+            ..Self::new(user, my_id, Origin::Circuit(protocol), std::time::Instant::now())
         }
     }
 }
@@ -345,7 +345,7 @@ mod tests {
         let record = link();
         assert_eq!(record.user.to_string(), "VK2DOT");
         assert_eq!(record.my_id.to_string(), "W1AW");
-        assert_eq!(record.origin, Origin::Engine(Protocol::Ax25));
+        assert_eq!(record.origin, Origin::Circuit(Protocol::Ax25));
         assert!(record.remote.is_none());
     }
 
@@ -367,7 +367,7 @@ mod tests {
         assert!(!view.is_empty());
         assert_eq!(view.len(), 1);
         assert_eq!(view.record(key).unwrap().user.to_string(), "VK2DOT");
-        assert_eq!(view.origin(key), Some(Origin::Engine(Protocol::Ax25)));
+        assert_eq!(view.origin(key), Some(Origin::Circuit(Protocol::Ax25)));
         assert_eq!(view.snapshot().len(), 1);
         assert_eq!(view.snapshot()[0].key, key);
 

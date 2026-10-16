@@ -1334,11 +1334,11 @@ impl Router {
         }
     }
 
-    /// Every circuit told the engine is going, every link let go.
+    /// Every circuit told packetd is going, every link let go.
     fn shutdown(&mut self) {
         self.closings.close_all();
         for (_, served) in std::mem::take(&mut self.served) {
-            served.send_closed(session::Closed::EngineShutdown);
+            served.send_closed(session::Closed::DaemonShutdown);
         }
         let ids: Vec<CircuitId> = self.circuits.iter().map(Circuit::local).collect();
         for id in ids {

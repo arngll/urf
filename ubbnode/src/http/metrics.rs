@@ -5,7 +5,7 @@
 //! Exposes a `/metrics` handler that snapshots live session-server
 //! state at scrape time and encodes the registry in the OpenMetrics
 //! text format.  Engine-side metrics (ports, links, routing) return
-//! with the protocol engine's gRPC surface — they are absent here,
+//! with packetd's gRPC surface — they are absent here,
 //! never fabricated.
 
 use std::sync::Arc;

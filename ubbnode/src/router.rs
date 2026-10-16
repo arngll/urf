@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Router for incoming engine sessions.
+//! Router for incoming packetd sessions.
 //!
 //! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
 //!
@@ -74,10 +74,10 @@ impl ServiceRouter {
     }
 }
 
-/// The callsign a session runs for: the operator the engine names
+/// The callsign a session runs for: the operator packetd names
 /// behind the circuit, else the caller's station.
 ///
-/// An X.121 number is no callsign, so a ROSE caller the engine names
+/// An X.121 number is no callsign, so a ROSE caller packetd names
 /// no operator for is declined rather than given a session under a
 /// name that is not theirs.
 fn caller(info: &Info) -> Option<station::Id> {
@@ -151,7 +151,7 @@ impl Router for ServiceRouter {
             ..SessionRecord::new(
                 user,
                 my_id,
-                Origin::Engine(info.protocol),
+                Origin::Circuit(info.protocol),
                 std::time::Instant::now(),
             )
         };
@@ -209,7 +209,7 @@ fn mode_for(
                 dst: *dst,
                 via: via.clone(),
                 src: crate::session::calling_as(
-                    Some(Origin::Engine(protocol)),
+                    Some(Origin::Circuit(protocol)),
                     user,
                     &station.my_id,
                     station.config.node_ax25_callsign(),
@@ -339,7 +339,7 @@ mod tests {
         assert_eq!(snapshot.len(), 1);
         assert_eq!(snapshot[0].record.user, station::Id::parse("VK2DOT-7").unwrap());
         assert_eq!(snapshot[0].record.my_id, ts.my_id);
-        assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Rose));
+        assert_eq!(snapshot[0].record.origin, Origin::Circuit(Protocol::Rose));
         assert_eq!(snapshot[0].record.remote, Some(remote));
     }
 
@@ -371,7 +371,7 @@ mod tests {
 
         assert_eq!(ts.sessions.view().len(), 1);
         let snapshot = ts.sessions.view().snapshot();
-        assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Ax25));
+        assert_eq!(snapshot[0].record.origin, Origin::Circuit(Protocol::Ax25));
         assert_eq!(snapshot[0].record.user.to_string(), "VK2DOT");
         assert_eq!(snapshot[0].record.circuit, Some(CircuitId(7)));
         assert_eq!(snapshot[0].record.port, None);
@@ -386,7 +386,7 @@ mod tests {
         router.route(incoming(Protocol::Netrom), near).await;
 
         let snapshot = ts.sessions.view().snapshot();
-        assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Netrom));
+        assert_eq!(snapshot[0].record.origin, Origin::Circuit(Protocol::Netrom));
         assert_eq!(
             snapshot[0].record.remote,
             Some(Address::Station(station::Id::parse("VK2DOT").unwrap()))
@@ -682,7 +682,7 @@ mod terminal_tests {
 
         let snapshot = ts.sessions.view().snapshot();
         assert_eq!(snapshot[0].record.user, station::Id::parse("K1ABC").unwrap());
-        assert_eq!(snapshot[0].record.origin, Origin::Engine(Protocol::Telnet));
+        assert_eq!(snapshot[0].record.origin, Origin::Circuit(Protocol::Telnet));
         assert_eq!(
             snapshot[0].record.remote,
             Some(Address::Socket("192.0.2.7:40522".parse().unwrap()))

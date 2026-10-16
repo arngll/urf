@@ -169,7 +169,7 @@ mod tests {
         let record = SessionRecord::new(
             id("N7LEM"),
             id("VK2DOT-3"),
-            Origin::Engine(Protocol::Ax25),
+            Origin::Circuit(Protocol::Ax25),
             std::time::Instant::now(),
         );
         let key = ts.sessions.insert(record);

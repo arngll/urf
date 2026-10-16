@@ -69,7 +69,7 @@ pub(crate) fn build_user_entries(sessions: &SessionsView) -> Vec<crate::command:
 pub(crate) fn arrival(session: &SessionRecord) -> String {
     let how = match session.origin {
         Origin::Terminal => "HTTP terminal".to_owned(),
-        Origin::Engine(protocol) => {
+        Origin::Circuit(protocol) => {
             let port =
                 session.port.as_ref().map(|port| format!(" port {port}")).unwrap_or_default();
             let remote = match &session.remote {
@@ -306,7 +306,7 @@ mod tests {
                 ..SessionRecord::new(
                     id("KZ2X"),
                     id("N7LEM"),
-                    Origin::Engine(Protocol::Telnet),
+                    Origin::Circuit(Protocol::Telnet),
                     std::time::Instant::now(),
                 )
             });
@@ -322,7 +322,7 @@ mod tests {
                 ..SessionRecord::new(
                     id("N7LEM"),
                     id("VK2DOT"),
-                    Origin::Engine(Protocol::Ax25),
+                    Origin::Circuit(Protocol::Ax25),
                     std::time::Instant::now(),
                 )
             });

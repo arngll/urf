@@ -5,7 +5,7 @@
 //! Design: [session-wiring](/docs/sessiond/design/session-wiring.md)
 //!
 //! A [`Circuit`] is given by the transport (an in-memory pair, the
-//! engine's gRPC stream).  The session owns it and calls `send`/`recv`
+//! packetd's gRPC stream).  The session owns it and calls `send`/`recv`
 //! on it.
 //!
 //! - `recv().await` — blocks until data, a reset, a loss or a close arrives
@@ -118,10 +118,10 @@ pub enum Reason {
     Timeout,
     #[strum(serialize = "link failure")]
     LinkFailure,
-    #[strum(serialize = "engine shutdown")]
-    EngineShutdown,
-    #[strum(serialize = "engine failure")]
-    EngineFailure,
+    #[strum(serialize = "daemon shutdown")]
+    DaemonShutdown,
+    #[strum(serialize = "daemon failure")]
+    DaemonFailure,
 }
 
 fn reason_and_detail(
@@ -579,19 +579,19 @@ mod channel_adapter_tests {
     }
 
     #[test]
-    fn a_close_reads_as_its_reason_and_what_the_engine_added() {
+    fn a_close_reads_as_its_reason_and_what_packetd_added() {
         let bare = Close { reason: Reason::LinkFailure, detail: String::new() };
         assert_eq!(bare.to_string(), "link failure");
         let told = Close { reason: Reason::Timeout, detail: "T1 retries exhausted".to_owned() };
         assert_eq!(told.to_string(), "timeout: T1 retries exhausted");
         assert_eq!(Close::normal().to_string(), "by remote");
         assert_eq!(Reason::RemoteBusy.to_string(), "remote busy");
-        assert_eq!(Reason::EngineShutdown.to_string(), "engine shutdown");
-        assert_eq!(Reason::EngineFailure.to_string(), "engine failure");
+        assert_eq!(Reason::DaemonShutdown.to_string(), "daemon shutdown");
+        assert_eq!(Reason::DaemonFailure.to_string(), "daemon failure");
     }
 
     #[test]
-    fn a_reset_reads_as_who_started_the_link_over_and_what_the_engine_added() {
+    fn a_reset_reads_as_who_started_the_link_over_and_what_packetd_added() {
         let bare = Reset { reason: ResetReason::Remote, detail: String::new() };
         assert_eq!(bare.to_string(), "by remote");
         let told = Reset { reason: ResetReason::Remote, detail: "SABM while up".to_owned() };

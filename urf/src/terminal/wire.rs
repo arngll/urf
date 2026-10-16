@@ -217,7 +217,7 @@ pub(super) fn info(offered: &v1::Offered, service: &Name) -> Result<Info, Malfor
 fn failed(detail: impl ToString) -> Received {
     let detail = detail.to_string();
     log::warn!("a terminal session failed: {detail}");
-    Received::Closed(circuit::Close { reason: circuit::Reason::EngineFailure, detail })
+    Received::Closed(circuit::Close { reason: circuit::Reason::DaemonFailure, detail })
 }
 
 fn closed(closed: &v1::Closed) -> Received {

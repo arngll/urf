@@ -3,8 +3,8 @@
 //! Validated port numbers.
 //!
 //! Defines [`Num`], a validated port number in the range 1..=65535.
-//! In the session server a port number identifies a protocol-engine
-//! channel for display and configuration; the engine itself owns
+//! In the session server a port number identifies a packetd
+//! channel for display and configuration; packetd itself owns
 //! port semantics.
 
 use serde::{Deserialize, Serialize};
@@ -92,7 +92,7 @@ impl fmt::Display for Name {
 /// A validated port number in the range 1..=65535.
 ///
 /// Port numbers identify physical or virtual radio ports in the node.
-/// Zero is not a valid port number, and the engine numbers ports up to 65535
+/// Zero is not a valid port number, and packetd numbers ports up to 65535
 /// ports.
 ///
 /// # Examples

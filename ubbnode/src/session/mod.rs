@@ -47,11 +47,11 @@ pub(crate) fn calling_as(
 ) -> station::Id {
     use urf::transport::Protocol;
     let over_the_air = match arrived {
-        Some(Origin::Engine(
+        Some(Origin::Circuit(
             Protocol::Ax25 | Protocol::Netrom | Protocol::Inp3 | Protocol::Rose,
         )) => true,
         Some(
-            Origin::Engine(Protocol::Telnet | Protocol::Ssh | Protocol::Sftp) | Origin::Terminal,
+            Origin::Circuit(Protocol::Telnet | Protocol::Ssh | Protocol::Sftp) | Origin::Terminal,
         )
         | None => false,
     };
@@ -365,7 +365,7 @@ impl State {
             env.push((
                 "PROTOCOL",
                 match record.origin {
-                    Origin::Engine(protocol) => protocol.word().to_owned(),
+                    Origin::Circuit(protocol) => protocol.word().to_owned(),
                     Origin::Terminal => "TERMINAL".to_owned(),
                 },
             ));

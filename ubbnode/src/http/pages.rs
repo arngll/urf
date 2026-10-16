@@ -42,7 +42,7 @@ pub(crate) fn page_index(
         p { (crate::commands::SOFTWARE) }
         table {
             tr { td { "Sessions" } td { (session_count) } }
-            tr { td { "Protocol engine" } td { (engine) } }
+            tr { td { "packetd" } td { (engine) } }
         }
     };
     layout::page("Home", id, &body)
@@ -137,7 +137,7 @@ pub(crate) fn page_stats(
             tr { td { "Version" } td { (crate::commands::SOFTWARE) } }
             tr { td { "Uptime" } td { (uptime) } }
             tr { td { "Sessions" } td { (session_count) } }
-            tr { td { "Protocol engine" } td { (engine_summary(engine)) } }
+            tr { td { "packetd" } td { (engine_summary(engine)) } }
         }
     };
     layout::page("Stats", id, &body)
@@ -485,7 +485,7 @@ mod tests {
         );
         let entry = SessionDisplayEntry { key: SessionKey::default(), record };
         let body = page_streams(&test_call(), &[entry]).into_string();
-        assert!(body.contains("<td>W1AW</td><td>VK2RZA</td><td>Engine(Netrom)</td>"), "{body}");
+        assert!(body.contains("<td>W1AW</td><td>VK2RZA</td><td>Circuit(Netrom)</td>"), "{body}");
     }
 
     #[test]
@@ -596,7 +596,7 @@ mod tests {
         assert!(body.contains("<tr><td>Sessions</td><td>6</td></tr>"), "{body}");
         assert!(
             body.contains(
-                "<tr><td>Protocol engine</td><td>attached: 0 listener(s), 0 circuit(s)</td></tr>"
+                "<tr><td>packetd</td><td>attached: 0 listener(s), 0 circuit(s)</td></tr>"
             ),
             "{body}"
         );

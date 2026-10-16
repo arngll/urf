@@ -1228,7 +1228,7 @@ pub(crate) fn parse_station_config(
         cfg.sessions = Some(config::SessionsConfig { address });
     }
     // A section that names no address is a configuration error rather
-    // than an unattached station: the operator asked for an engine
+    // than an unattached station: the operator asked for packetd
     // and did not say where it is.
     if let Some(d) = kdl_children(doc, "tnc") {
         cfg.tnc = Some(config::TncConfig { address: session_interface(d, "tnc")? });

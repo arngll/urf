@@ -72,7 +72,7 @@ async fn main() -> anyhow::Result<()> {
     let station_label = &wiring.station_label;
     match &sc.tnc {
         Some(engine) => log::info!("ubbnode up: {station_label} — engine at {}", engine.address),
-        None => log::info!("ubbnode up: {station_label} — protocol engine not attached"),
+        None => log::info!("ubbnode up: {station_label} — packetd not attached"),
     }
 
     shut_down(signals, &cancel, server_handles).await;

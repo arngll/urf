@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-//! Routing for incoming engine sessions.
+//! Routing for incoming packetd sessions.
 //!
 //! Design: [session-daemon](/docs/sessiond/design/session-daemon.md)
 //!
-//! When the protocol engine delivers an incoming session (a network
+//! When packetd delivers an incoming session (a network
 //! circuit or a direct link), the [`Router`](crate::transport::Router) selects the service that
 //! handles it, by the destination station ID the remote called — the
 //! ax25d model.  [`Destinations`] is that table, read from the
@@ -194,7 +194,7 @@ impl Destinations {
     /// address or by the node's.
     ///
     /// A call placed to one of these is a call to ourselves, and goes
-    /// to the engine's loopback rather than out over the air.
+    /// to packetd's loopback rather than out over the air.
     pub fn answers_at(&self, id: &station::Id) -> bool {
         self.by_id.contains_key(id)
     }
@@ -236,7 +236,7 @@ impl Destinations {
     /// The NET/ROM aliases this station advertises: each with the
     /// station ID it reaches and the quality to advertise it at.
     ///
-    /// The protocol engine broadcasts these; nothing else reads them.
+    /// packetd broadcasts these; nothing else reads them.
     pub fn advertised(
         &self,
     ) -> impl Iterator<Item = (&station::Id, &netrom::Alias, netrom::routing::Quality)> {
@@ -245,7 +245,7 @@ impl Destinations {
 
     /// The station IDs a service claims.
     ///
-    /// The engine is told to listen on each of them, since a caller
+    /// packetd is told to listen on each of them, since a caller
     /// reaching one is a session this station runs.  The node's own
     /// station ID is not among them: no service claims it, and
     /// [`service_for`](Self::service_for) answers the node for

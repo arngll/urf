@@ -95,7 +95,7 @@ async fn the_monitor_and_the_ports_are_read_as_named() {
 }
 
 #[tokio::test]
-async fn a_client_the_engine_does_not_know_registers_again_and_carries_on() {
+async fn a_client_packetd_does_not_know_registers_again_and_carries_on() {
     let double = Double { forget_next_call: Mutex::new(true), ..Double::default() };
     let handle = Handle::register(serve(double).await).await.unwrap();
     let generation = handle.generation();
@@ -105,7 +105,7 @@ async fn a_client_the_engine_does_not_know_registers_again_and_carries_on() {
 }
 
 #[tokio::test]
-async fn a_client_of_a_restarted_engine_registers_anew() {
+async fn a_client_of_a_restarted_packetd_registers_anew() {
     let double =
         Double { forget_next_call: Mutex::new(true), stale: Mutex::new(true), ..Double::default() };
     let handle = Handle::register(serve(double).await).await.unwrap();

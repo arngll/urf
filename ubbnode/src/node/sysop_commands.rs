@@ -10,7 +10,7 @@
 //! Has only the commands that act on session-server state: monitor
 //! capture, mail housekeeping, forwarding statistics, and connect
 //! text.  Engine administration (ports, routes, links, TNC
-//! parameters) returns with the protocol engine's gRPC surface;
+//! parameters) returns with packetd's gRPC surface;
 //! the old tree's success-printing stubs for those commands were left
 //! behind deliberately.
 
@@ -237,7 +237,7 @@ mod tests {
         let key = sessions.insert(SessionRecord::new(
             who,
             who,
-            Origin::Engine(Protocol::Ax25),
+            Origin::Circuit(Protocol::Ax25),
             std::time::Instant::now(),
         ));
         let mut io = MockIo::new();

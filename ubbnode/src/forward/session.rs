@@ -118,7 +118,7 @@ const BBS_IDLE_TIME: Duration = Duration::from_secs(900);
 
 /// Run an outgoing forward session to a remote.
 ///
-/// Connects to `endpoint` through the protocol engine, optionally runs
+/// Connects to `endpoint` through packetd, optionally runs
 /// a connect script for multi-hop routing, then exchanges FBB protocol
 /// and disconnects.  Store mutations go through the `ForwardHandle`.
 pub(crate) async fn run_forward_session(
@@ -140,7 +140,7 @@ pub(crate) async fn run_forward_session(
         partner.connect_script.len(),
     );
 
-    // Open the connection through the protocol engine.
+    // Open the connection through packetd.
     let mut circuit = match packet.connect(endpoint).await {
         Ok(established) => {
             log::info!("Forward[{remote}]: connected to {dst}");
