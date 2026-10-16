@@ -182,6 +182,36 @@ fn our_sid() -> FwdAction {
 }
 
 #[test]
+fn a_caller_says_its_sid_and_takes_its_turn_at_the_prompt_after_the_partners_sid() {
+    let entry = || make_tx_entry(message::Id(1), "VK2DOT", "BID123", b"Hello world");
+    let session = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(&partner(), vec![entry()]));
+    let (actions, next) = step_line(session, "[FBB-7.0.10-FHB$]");
+    assert_eq!(actions, vec![]);
+    let (actions, next) = step_line(expect_line(next), "Hello K1ABC.");
+    assert_eq!(actions, vec![]);
+    let (actions, next) = step_line(expect_line(next), "de W1AW>");
+    assert_eq!(actions, vec![our_sid(), proposed(&[entry()])]);
+    assert!(matches!(next, Transition::Line(LinePhase::AwaitingFs(_))));
+}
+
+#[test]
+fn a_caller_with_nothing_to_send_says_its_sid_and_ff_at_the_prompt() {
+    let session = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(&partner(), vec![]));
+    let (_, next) = step_line(session, "[FBB-7.0.10-FHB$]");
+    let (actions, next) = step_line(expect_line(next), "de W1AW>");
+    assert_eq!(actions, vec![our_sid(), FwdAction::Send(b"FF\r".to_vec())]);
+    assert!(matches!(next, Transition::Line(LinePhase::ReceivingProposals(_))));
+}
+
+#[test]
+fn a_prompt_before_the_partners_sid_draws_nothing() {
+    let session = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(&partner(), vec![]));
+    let (actions, next) = step_line(session, "de W1AW>");
+    assert_eq!(actions, vec![]);
+    assert!(matches!(next, Transition::Line(LinePhase::AwaitingSid(_))));
+}
+
+#[test]
 fn on_connected_sends_sid() {
     let session = AwaitingSid::new_outgoing(&partner(), vec![]);
     assert_eq!(session.on_connected(), vec![our_sid()]);
