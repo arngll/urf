@@ -2693,8 +2693,11 @@ working, so nothing serves both interfaces: the old `service Packet`,
 its messages and every conversion to them are gone, packetd serves
 `packet.v1` alone, and every client moved to it at once.  Steps 1 to
 5 landed as planned; steps 7 to 13 landed together as the cutover of
-packetd, and 14 and 16 with the clients; 17 folded into the cutover.
-The steps are kept below as the record of what the plan was.
+packetd, and 14 and 16 with the clients; 18 landed after them.  Of
+17, the old service is gone, but ubbnode still reaches `urf::packet`
+through `urf::engine`'s `Connector` trait and `Attached`, until the
+owner chooses what replaces them for its test doubles.  The steps are
+kept below as the record of what the plan was.
 
 packetd serves `packet.v1` with these differences from sections 6 to 8,
 each to be closed later:
@@ -2705,6 +2708,8 @@ each to be closed later:
   once the link is up.
 - **The station identity is still packetd's configuration** (step 6):
   `Configure` and `Configuration` answer `UNIMPLEMENTED`.
+- **A ROSE reset** is reported with cause and diagnostic 0, not the
+  RESET REQUEST's own.
 - **The monitor** decodes a ROSE REJECT as `TYPE_UNSPECIFIED`:
   `rose.Packet.Type` names no REJECT.
 - **`SetOptions`**, and options on an attachment, change only an
