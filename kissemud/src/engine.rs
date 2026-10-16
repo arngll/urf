@@ -69,7 +69,7 @@ pub(crate) enum Error {
 
 pub(crate) type Client = urf::packet::Handle;
 
-pub(crate) async fn dial(address: &str) -> Result<Client, Error> {
+pub(crate) async fn dial(address: &urf::dial::Address) -> Result<Client, Error> {
     let channel = urf::dial::dial(address).await.map_err(|e| Error::Refused(e.to_string()))?;
     urf::packet::Handle::register(channel).await.map_err(|e| Error::Refused(e.to_string()))
 }

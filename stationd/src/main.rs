@@ -110,16 +110,8 @@ fn components(
 
 fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
     let aprs = sc.aprs()?;
-    match urf::aprs::client::Client::connect(&aprs.address.to_string()) {
-        Ok(client) => {
-            log::info!("APRS daemon: {}", aprs.address);
-            Some(client)
-        }
-        Err(e) => {
-            log::error!("APRS daemon at {} is unreachable: {e}", aprs.address);
-            None
-        }
-    }
+    log::info!("APRS daemon: {}", aprs.address);
+    Some(urf::aprs::client::Client::connect(&aprs.address))
 }
 
 #[tokio::main]

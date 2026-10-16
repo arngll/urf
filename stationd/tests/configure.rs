@@ -118,7 +118,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let channel = urf::dial::dial(&n7lem.sessions.url()).await.unwrap();
+        let channel = urf::dial::dial(&n7lem.sessions.url().parse().unwrap()).await.unwrap();
         let handle = urf::packet::Handle::register(channel).await.unwrap();
         configured(&handle, &wanted, || stationd.output_so_far()).await;
         let deadline = Instant::now() + WITHIN;

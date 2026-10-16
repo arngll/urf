@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use urf::kdl::schema::{
-    Args, Kind, Positional, Section, Type, key, kind, some_values, values, with,
+    Args, Kind, Positional, SERVICE_ADDRESS, Section, Type, key, kind, some_values, values, with,
 };
 
 use super::ConfigError;
@@ -19,9 +19,7 @@ static SESSIONS_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
 
 static SESSIONS: Section = Section { keys: &[key("address", Type::Addresses(&SESSIONS_ADDRESS))] };
 
-static MODEM_ADDRESS: [Kind; 2] = [kind("unix", 1), kind("url", 1)];
-
-static MODEM: Section = Section { keys: &[key("address", Type::Addresses(&MODEM_ADDRESS))] };
+static MODEM: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
 
 static PORT_NETROM: Section = Section {
     keys: &[

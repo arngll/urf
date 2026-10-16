@@ -27,13 +27,16 @@ here, and `arngll` takes the address as its value.
 | `packetctl route forget NODE` | Forgets a learned NET/ROM destination. |
 
 packetd is reached at `--packetd`, else at the file's `packetd`
-address, else at `http://127.0.0.1:50052`.  An address is a URL or
-`unix:` and a socket path.
+address, else at `http://127.0.0.1:50052`.  `--packetd` is a URL or
+`unix:` and a socket path; the file's is `address url "URL"` or
+`address unix "PATH"`, as every other service address is written.
 
 ## The file
 
 ```kdl
-packetd "unix:/run/packetd/sessions.sock"
+packetd {
+    address unix "/run/packetd/sessions.sock"
+}
 
 netrom {
     callsign "KZ2X"
@@ -57,7 +60,7 @@ port "vhf1" {
 
 | Statement | Means |
 |---|---|
-| `packetd ADDRESS` | Where packetd serves `packet.v1`. |
+| `packetd { address unix\|url ... }` | Where packetd serves `packet.v1`. |
 | `netrom { callsign; alias }` | The NET/ROM node: the callsign its links, circuits and NODES are from, and the alias NODES gives it.  Without this block packetd runs no NET/ROM. |
 | `netrom { route NEIGHBOUR port= quality= inp3= }` | A static NET/ROM route: the neighbour locked on the port at the quality, 0 to 255, and placed and measured by INP3 with `inp3=#true`. |
 | `rose { callsign; address ... }` | The ROSE node: its L2 callsign and every X.121 address it answers for, one `address` each.  Without this block packetd runs no ROSE. |

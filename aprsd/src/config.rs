@@ -116,7 +116,7 @@ mod tests {
     fn kz2x_is_a_configuration() {
         let daemon =
             Daemon::parse(include_str!("../../docs/stationd/stations/kz2x/aprsd.kdl")).unwrap();
-        assert_eq!(daemon.engine, "unix:/run/packetd/sessions.sock");
+        assert_eq!(daemon.packetd, urf::dial::Address::Unix("/run/packetd/sessions.sock".into()));
         assert_eq!(daemon.serve, std::net::SocketAddr::from(([127, 0, 0, 1], 60053)));
         let aprs = daemon.aprs;
         assert_eq!((aprs.id.as_str(), aprs.ports), ("KZ2X-5", vec!["vhf1".to_owned()]));
@@ -296,14 +296,14 @@ mod tests {
             aprs(r#"weather { address url "http://127.0.0.1:50071"; interval "10m" }"#)
                 .map(|a| a.weather),
             Ok(Some(AprsWeather {
-                address: "http://127.0.0.1:50071".into(),
+                address: "http://127.0.0.1:50071".parse().unwrap(),
                 interval: std::time::Duration::from_secs(600),
             }))
         );
         assert_eq!(
             aprs(r#"weather { address unix "/run/weather.sock" }"#).map(|a| a.weather),
             Ok(Some(AprsWeather {
-                address: "unix:/run/weather.sock".into(),
+                address: urf::dial::Address::Unix("/run/weather.sock".into()),
                 interval: std::time::Duration::from_secs(1800),
             }))
         );
@@ -472,7 +472,7 @@ pub struct AprsGps {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AprsWeather {
-    pub address: String,
+    pub address: urf::dial::Address,
     pub interval: std::time::Duration,
 }
 
@@ -564,8 +564,8 @@ impl std::fmt::Display for Passcode {
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Daemon {
-    /// The engine's session interface, as `unix:/path` or a URL.
-    pub engine: String,
+    /// packetd's session interface, as `unix:/path` or a URL.
+    pub packetd: urf::dial::Address,
     /// Where ubbnode reaches this daemon.
     pub serve: std::net::SocketAddr,
     pub aprs: AprsConfig,
@@ -649,10 +649,12 @@ fn peer(block: &kdl::KdlDocument, label: &str) -> Result<(String, u16), ConfigEr
     Ok((host.to_owned(), port))
 }
 
-fn service_address(block: &kdl::KdlDocument, label: &str) -> Result<String, ConfigError> {
+fn service_address(
+    block: &kdl::KdlDocument,
+    label: &str,
+) -> Result<urf::dial::Address, ConfigError> {
     let key = format!("{label}.address");
-    let address = node(block, "address").ok_or_else(|| ConfigError::Missing(key.clone()))?;
-    Ok(urf::kdl::service_address(address, &key)?)
+    urf::kdl::service_address_in(block, &key)?.ok_or(ConfigError::Missing(key))
 }
 
 fn gps(block: &kdl::KdlDocument) -> Result<Option<AprsGps>, ConfigError> {
@@ -892,7 +894,7 @@ impl Daemon {
         let daemon = node(&doc, "daemon")
             .and_then(|n| n.children())
             .ok_or_else(|| ConfigError::Missing("daemon".into()))?;
-        let engine = service_address(daemon, "daemon")?;
+        let packetd = service_address(daemon, "daemon")?;
         let serve = node(&doc, "serve")
             .and_then(|n| n.children())
             .ok_or_else(|| ConfigError::Missing("serve".into()))?;
@@ -903,7 +905,7 @@ impl Daemon {
             .and_then(|n| n.children())
             .ok_or_else(|| ConfigError::Missing("aprs".into()))?;
         Ok(Self {
-            engine,
+            packetd,
             serve: std::net::SocketAddr::new(ip, port),
             aprs: AprsConfig::parse(aprs)?,
         })

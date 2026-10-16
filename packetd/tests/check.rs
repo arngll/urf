@@ -16,10 +16,10 @@ fn check_says_what_kz2x_would_run_and_exits() {
             Some(0),
             "node: max-links 1024\n\
              sessions: unix /run/packetd/sessions.sock\n\
-             modem tcp: http://127.0.0.1:10095/\n\
+             modem tcp: http://127.0.0.1:10095\n\
              modem tw: unix:/run/timberwolf/modem.sock\n\
-             modem udp0: http://127.0.0.1:10093/\n\
-             modem udp1: http://127.0.0.1:10094/\n\
+             modem udp0: http://127.0.0.1:10093\n\
+             modem udp1: http://127.0.0.1:10094\n\
              port 1 vhf0: modem tw channel 2m, AFSK1200 HDLC\n\
              port 2 vhf1: modem tw channel aprs, AFSK1200 HDLC\n\
              port 3 udp0: modem udp0 channel peers, AFSK1200 HDLC\n\

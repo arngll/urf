@@ -468,10 +468,10 @@ impl Station for Double {
     }
 }
 
-pub async fn serve_at(double: Double) -> String {
+pub async fn serve_at(double: Double) -> crate::dial::Address {
     let double = Arc::new(double);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
+    let address = listener.local_addr().unwrap().into();
     let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
     tokio::spawn(
         tonic::transport::Server::builder()
@@ -483,5 +483,5 @@ pub async fn serve_at(double: Double) -> String {
 }
 
 pub async fn serve(double: Double) -> Channel {
-    tonic::transport::Endpoint::from_shared(serve_at(double).await).unwrap().connect_lazy()
+    crate::dial::dial_lazy(&serve_at(double).await)
 }

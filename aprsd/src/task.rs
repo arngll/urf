@@ -247,7 +247,7 @@ mod tests {
                 .add_service(weather_api::weather_server::WeatherServer::new(Conditions(now)))
                 .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
         );
-        let channel = urf::dial::dial_lazy(&format!("http://{at}")).unwrap();
+        let channel = urf::dial::dial_lazy(&at.into());
         let (mailbox, mut commands) = tokio::sync::mpsc::channel(1);
         super::ask_weather(WeatherClient::new(channel), aprsd::engine::WeatherFor::Query, mailbox)
             .await;
@@ -280,9 +280,7 @@ mod tests {
                 .add_service(crate::serve::Service::server(Handle::new(tx, None)))
                 .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
         );
-        let mut client = aprs_api::aprs_client::AprsClient::new(
-            urf::dial::dial_lazy(&format!("http://{at}")).unwrap(),
-        );
+        let mut client = aprs_api::aprs_client::AprsClient::new(urf::dial::dial_lazy(&at.into()));
         let killed = client.kill_object(aprs_api::KillObjectRequest { name: "LEMFEST".into() });
         assert_eq!(killed.await.unwrap().into_inner(), aprs_api::KillObjectReply { killed: true });
         let killed = client.kill_object(aprs_api::KillObjectRequest { name: "NOSUCH".into() });

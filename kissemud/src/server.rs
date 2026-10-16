@@ -35,7 +35,10 @@ const QUEUE: usize = 64;
 ///
 /// Returns `Ok(())` after spawning the background task, or `Err` if the PTY
 /// could not be opened.
-pub(crate) fn start_tnc_emulator(config: &Port, engine: &str) -> Result<(), std::io::Error> {
+pub(crate) fn start_tnc_emulator(
+    config: &Port,
+    packetd: &urf::dial::Address,
+) -> Result<(), std::io::Error> {
     if !config.enabled {
         return Ok(());
     }
@@ -52,9 +55,9 @@ pub(crate) fn start_tnc_emulator(config: &Port, engine: &str) -> Result<(), std:
     );
 
     let config = config.clone();
-    let engine = engine.to_owned();
+    let packetd = packetd.clone();
     tokio::spawn(async move {
-        if let Err(e) = tnc_emu_loop(master, config, engine).await {
+        if let Err(e) = tnc_emu_loop(master, config, packetd).await {
             error!("TNC emulator exited: {e}");
         }
     });
@@ -74,10 +77,10 @@ enum Error {
 async fn tnc_emu_loop(
     master: nix::pty::PtyMaster,
     config: Port,
-    engine: String,
+    packetd: urf::dial::Address,
 ) -> Result<(), Error> {
     let pty = AsyncFd::with_interest(master, Interest::READABLE | Interest::WRITABLE)?;
-    let client = engine::dial(&engine).await?;
+    let client = engine::dial(&packetd).await?;
     let (hearing, mut heard) = mpsc::channel(QUEUE);
     let (placing, mut placed) = mpsc::channel(4);
     let mut emulator = Emulator {

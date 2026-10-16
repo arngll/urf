@@ -78,7 +78,7 @@ async fn serve() -> Client {
             .add_service(AprsServer::new(Daemon))
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
     );
-    Client::connect(&format!("http://{at}")).unwrap()
+    Client::connect(&at.into())
 }
 
 #[tokio::test]
@@ -105,7 +105,7 @@ async fn a_daemon_that_is_not_there_is_gone() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
     drop(listener);
-    let client = Client::connect(&format!("http://{at}")).unwrap();
+    let client = Client::connect(&at.into());
     assert_eq!(client.stations().await, Err(Gone));
     assert_eq!(client.station("W1AW-9").await, Err(Gone));
     assert_eq!(client.messages_pending().await, Err(Gone));

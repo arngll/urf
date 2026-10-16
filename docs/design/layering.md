@@ -81,7 +81,8 @@ modules in this order):
 1. `types` — the domain's types, which import nothing else of urf.
 2. `kdl`, `listen`, `dial`, `packet`, `retry`, `telemetry`,
    `shutdown`, `sync` — the plumbing, and the packet.v1 client, whose
-   identity blocks the station configuration reads.
+   identity blocks the station configuration reads; `kdl` reads a
+   `dial::Address`.
 3. `config` — the station configuration's types and its KDL parser:
    a station's sessions address is a `listen::Listen`, its telemetry
    a `telemetry::TelemetryConfig`.
@@ -301,9 +302,13 @@ and the steps above left pieces behind.  Each is a step here:
     `urf::kdl::service_address` reads `unix "/path"` or
     `url "http://host:port"` as the text `urf::dial` dials, for aprsd
     and kissemud, whose copies go; kissemud takes the `kdl` feature.
-    urf's own station configuration keeps reading the same grammar
-    into `config::tnc::Address`, which takes `unix ""` and reads any
-    kind but `unix` as a URL, behavior its round-trip properties hold.
+    Since urf-6ku.11 it reads them into one typed `urf::dial::Address`
+    (`http`, `https` or `unix:`, refusing an empty path and any other
+    scheme), and `urf::dial::dial` takes that type: the station
+    configuration, packetd's modems, aprsd, kissemud, packetctl's file
+    (`packetd { address ... }`) and the `--sessions` and `--packetd`
+    flags all read it.  `config::tnc::Address` and packetd's
+    `ModemAddress` are gone.
 
 24. **A station off the wire is shown through `Id`** (urf-knn.11):
     packetd's `call` and aprsd read each `packet_api::Station` of a

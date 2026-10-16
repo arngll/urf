@@ -20,7 +20,7 @@ telemetry = [
     "dep:tracing-subscriber",
 ]
 shutdown = ["dep:tokio"]
-dial = ["dep:tokio", "dep:tonic", "dep:tower", "dep:hyper-util"]
+dial = ["dep:tokio", "dep:tonic", "dep:tower", "dep:hyper-util", "dep:http"]
 listen = ["dep:tokio", "dep:tonic", "dep:tokio-stream"]
 packet-api = [
     "dep:packet-api",

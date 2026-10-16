@@ -21,7 +21,6 @@ mod render;
 pub mod schema;
 pub mod services;
 pub mod summary;
-pub mod tnc;
 pub mod ttylink;
 
 use std::path::PathBuf;
@@ -507,7 +506,7 @@ impl StationConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TncConfig {
     /// The gRPC endpoint packetd listens on, `http://host:port`.
-    pub address: tnc::Address,
+    pub address: crate::dial::Address,
 }
 
 // ---------------------------------------------------------------------------
@@ -621,7 +620,7 @@ impl Default for StorageConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AprsConfig {
-    pub address: tnc::Address,
+    pub address: crate::dial::Address,
     /// Filesystem path to an APRS symbol icon sheet (PNG).
     pub icon_file: Option<String>,
 }

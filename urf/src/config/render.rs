@@ -7,7 +7,7 @@ use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlValue};
 use crate::config::services::{Address, Bindings, GatewayCall, Ports, ServicesConfig, TcpBinding};
 use crate::config::{
     self, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, IspConfig,
-    LifetimeOverride, MailConfig, Security, Transmit, tnc, ttylink,
+    LifetimeOverride, MailConfig, Security, Transmit, ttylink,
 };
 use crate::packet::identity;
 use crate::types::ha;
@@ -228,10 +228,10 @@ fn tls(tls: &config::Tls) -> KdlNode {
     block("tls", children)
 }
 
-fn daemon_address(address: &tnc::Address) -> KdlNode {
+fn daemon_address(address: &crate::dial::Address) -> KdlNode {
     let (kind, text) = match address {
-        tnc::Address::Tcp { .. } => ("url", address.to_string()),
-        tnc::Address::Unix(p) => ("unix", path(p)),
+        crate::dial::Address::Tcp { .. } => ("url", address.to_string()),
+        crate::dial::Address::Unix(p) => ("unix", path(p)),
     };
     node("address", [entry(kind), entry(text)])
 }

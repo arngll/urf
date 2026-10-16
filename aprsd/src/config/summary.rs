@@ -7,7 +7,7 @@ use super::{AprsConfig, Daemon};
 impl Daemon {
     pub fn summary(&self) -> Vec<String> {
         let mut out = vec![
-            format!("engine: {}", self.engine),
+            format!("packetd: {}", self.packetd),
             format!("serve: tcp {}", self.serve),
             station(&self.aprs),
         ];

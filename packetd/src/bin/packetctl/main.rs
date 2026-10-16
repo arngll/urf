@@ -9,7 +9,8 @@ use urf::packet;
 use urf::packet::identity::File;
 use urf::types::{port, rose, station};
 
-const PACKETD: &str = "http://127.0.0.1:50052";
+const PACKETD: std::net::SocketAddr =
+    std::net::SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 50052);
 
 #[derive(Parser)]
 #[command(name = "packetctl", about = "Set packetd's station identity and static routes")]
@@ -18,7 +19,7 @@ struct Args {
     config: std::path::PathBuf,
 
     #[arg(long)]
-    packetd: Option<String>,
+    packetd: Option<urf::dial::Address>,
 
     #[arg(long)]
     check: bool,
@@ -116,8 +117,9 @@ fn read(path: &std::path::Path) -> anyhow::Result<File> {
     File::parse(&text).with_context(|| format!("{}", path.display()))
 }
 
-async fn attach(url: &str) -> anyhow::Result<packet::Handle> {
-    let channel = urf::dial::dial(url).await.with_context(|| format!("packetd at {url}"))?;
+async fn attach(packetd: &urf::dial::Address) -> anyhow::Result<packet::Handle> {
+    let channel =
+        urf::dial::dial(packetd).await.with_context(|| format!("packetd at {packetd}"))?;
     Ok(packet::Handle::register(channel).await?)
 }
 
@@ -161,11 +163,11 @@ async fn change(handle: &packet::Handle, change: Change) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn url(args: &Args, file: Option<&File>) -> String {
+fn packetd(args: &Args, file: Option<&File>) -> urf::dial::Address {
     args.packetd
         .clone()
         .or_else(|| file.and_then(|f| f.packetd.clone()))
-        .unwrap_or_else(|| PACKETD.to_owned())
+        .unwrap_or_else(|| PACKETD.into())
 }
 
 async fn run(mut args: Args) -> anyhow::Result<()> {
@@ -177,13 +179,13 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
     }
     if let Command::Apply = command {
         let file = read(&args.config)?;
-        let handle = attach(&url(&args, Some(&file))).await?;
+        let handle = attach(&packetd(&args, Some(&file))).await?;
         let done = apply(&handle, &file).await;
         let _ = handle.unregister().await;
         return done;
     }
     let file = args.config.exists().then(|| read(&args.config)).transpose()?;
-    let handle = attach(&url(&args, file.as_ref())).await?;
+    let handle = attach(&packetd(&args, file.as_ref())).await?;
     let done = match command {
         Command::Identity => match handle.configuration().await.context("Configuration") {
             Ok(reply) => {

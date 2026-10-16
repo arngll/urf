@@ -409,7 +409,7 @@ fn stationd_refuses_a_packetd_address_that_is_not_an_endpoint() {
     assert!(!output.status.success(), "stationd must refuse an unusable packetd address");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("address url: 'not an endpoint' (not a gRPC endpoint"),
+        stderr.contains("tnc.address: 'not an endpoint' (invalid uri character)"),
         "the error names what the operator wrote: {stderr}"
     );
 }

@@ -1124,7 +1124,7 @@ mod tests {
                 rx_only,
                 position,
                 weather: Some(crate::config::AprsWeather {
-                    address: "http://127.0.0.1:50071".into(),
+                    address: "http://127.0.0.1:50071".parse().unwrap(),
                     interval: Duration::from_secs(600),
                 }),
                 ..crate::config::AprsConfig::default()

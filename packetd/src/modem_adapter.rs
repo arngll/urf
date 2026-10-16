@@ -92,7 +92,7 @@ pub(crate) struct PortSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModemSpec {
     pub(crate) name: crate::config::ModemName,
-    pub(crate) address: crate::config::ModemAddress,
+    pub(crate) address: urf::dial::Address,
     pub(crate) ports: Vec<PortSpec>,
 }
 
@@ -172,17 +172,9 @@ pub(crate) fn start(runtime: &tokio::runtime::Handle, modems: &[ModemSpec]) -> M
 
 /// A client for the modem at `address`.
 fn dial(
-    address: &crate::config::ModemAddress,
+    address: &urf::dial::Address,
 ) -> modem_api::modem_client::ModemClient<tonic::transport::Channel> {
-    let channel = match address {
-        crate::config::ModemAddress::Tcp(uri) => {
-            tonic::transport::Endpoint::from(uri.clone()).connect_lazy()
-        }
-        crate::config::ModemAddress::Unix(path) => {
-            urf::dial::unix_lazy(urf::dial::unix_endpoint(), path.clone())
-        }
-    };
-    modem_api::modem_client::ModemClient::new(channel)
+    modem_api::modem_client::ModemClient::new(urf::dial::dial_lazy(address))
 }
 
 /// Connect to one modem and start its bridges: a receive loop for

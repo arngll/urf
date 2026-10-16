@@ -85,8 +85,9 @@ fn send_position(bins: &Bins, sessions: &str) {
 fn record(serve: u16, id: &str) -> Option<aprs_api::StationRecord> {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
-        let mut client =
-            AprsClient::new(urf::dial::dial_lazy(&format!("http://127.0.0.1:{serve}")).unwrap());
+        let mut client = AprsClient::new(urf::dial::dial_lazy(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], serve)).into(),
+        ));
         let stations =
             client.stations(aprs_api::StationsRequest {}).await.unwrap().into_inner().stations;
         stations.into_iter().find(|s| s.id == id)

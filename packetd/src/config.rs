@@ -5,7 +5,6 @@
 //! to enums.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
@@ -48,6 +47,14 @@ pub(crate) enum ConfigError {
     /// An integer field value is out of range.
     #[error("value {value} for '{field}' in node '{node}' out of range ({range})")]
     OutOfRange { node: String, field: &'static str, value: i128, range: &'static str },
+    #[error("invalid value \"{}\" for '{}': {}", .0.value, .0.key, .0.reason)]
+    Invalid(urf::kdl::Invalid),
+}
+
+impl From<urf::kdl::Invalid> for ConfigError {
+    fn from(invalid: urf::kdl::Invalid) -> Self {
+        Self::Invalid(invalid)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -190,33 +197,6 @@ pub(crate) struct NodeConfig {
     pub(crate) max_links: usize,
 }
 
-/// Where a modem is: a URL to dial over TCP, or a Unix domain socket.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ModemAddress {
-    Tcp(tonic::transport::Uri),
-    Unix(std::path::PathBuf),
-}
-
-impl ModemAddress {
-    /// `address url "http://host:port"`: a modem reached over TCP.
-    fn url(text: &str) -> Result<Self, String> {
-        let uri = text.parse::<tonic::transport::Uri>().map_err(|e| e.to_string())?;
-        match uri.scheme_str() {
-            Some("http" | "https") => Ok(Self::Tcp(uri)),
-            _ => Err("expected http://host:port or https://host:port".into()),
-        }
-    }
-}
-
-impl fmt::Display for ModemAddress {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Tcp(uri) => uri.fmt(f),
-            Self::Unix(path) => write!(f, "unix:{}", path.display()),
-        }
-    }
-}
-
 crate::port::shared_name!(
     ModemName,
     "A modem's name, as the operator gave it: what a port names to say which modem it is on."
@@ -237,7 +217,7 @@ impl ChannelName {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ModemConfig {
     pub(crate) name: ModemName,
-    pub(crate) address: ModemAddress,
+    pub(crate) address: urf::dial::Address,
 }
 
 /// What a port's frames go over.
@@ -920,28 +900,7 @@ fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>,
         let label = format!("modem \"{name}\"");
         let children = children(node, &label)?;
         let address = address_node(children, &label, "a modem is at one address")?;
-        let address = match address_kind(address) {
-            "unix" => {
-                ModemAddress::Unix(address_value(address, &label, "address unix", "a path")?.into())
-            }
-            "url" => {
-                let url = address_value(address, &label, "address url", "a URL")?;
-                ModemAddress::url(url).map_err(|reason| ConfigError::InvalidValue {
-                    node: label.clone(),
-                    field: "address url",
-                    value: url.to_owned(),
-                    reason,
-                })?
-            }
-            other => {
-                return Err(ConfigError::InvalidValue {
-                    node: label.clone(),
-                    field: "address",
-                    value: other.to_owned(),
-                    reason: "expected unix or url".into(),
-                });
-            }
-        };
+        let address = urf::kdl::service_address(address, &format!("{label}.address"))?;
         if modems.contains_key(&name) {
             return Err(ConfigError::InvalidValue {
                 node: "modem".into(),

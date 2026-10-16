@@ -53,7 +53,7 @@ impl Protocol {
     }
 
     pub fn attach(
-        address: &config::tnc::Address,
+        address: &crate::dial::Address,
         listeners: Listeners,
         identity: Option<packet::Identity>,
         monitor: broadcast::Sender<MonitorFrame>,
@@ -290,23 +290,15 @@ pub fn identity(config: &config::Config) -> Option<packet::Identity> {
     })
 }
 
-pub fn dial(address: &config::tnc::Address) -> tonic::transport::Channel {
-    match address {
-        config::tnc::Address::Tcp { scheme, authority } => {
-            tonic::transport::Endpoint::from(config::tnc::Address::tcp_uri(scheme, authority))
-                .connect_timeout(CONNECT_TIMEOUT)
-                .initial_stream_window_size(WINDOW)
-                .http2_keep_alive_interval(KEEPALIVE)
-                .connect_lazy()
-        }
-        config::tnc::Address::Unix(path) => crate::dial::unix_lazy(
-            crate::dial::unix_endpoint()
-                .connect_timeout(CONNECT_TIMEOUT)
-                .initial_stream_window_size(WINDOW)
-                .http2_keep_alive_interval(KEEPALIVE),
-            path.clone(),
-        ),
-    }
+pub fn dial(address: &crate::dial::Address) -> tonic::transport::Channel {
+    crate::dial::connect_lazy(
+        address,
+        address
+            .endpoint()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .initial_stream_window_size(WINDOW)
+            .http2_keep_alive_interval(KEEPALIVE),
+    )
 }
 
 type Binds = Mutex<BTreeMap<(port::Name, station::Id), packet::Bind>>;
@@ -321,7 +313,7 @@ struct Attached {
 
 impl Attached {
     fn attach(
-        address: &config::tnc::Address,
+        address: &crate::dial::Address,
         listeners: Listeners,
         identity: Option<packet::Identity>,
         monitor: broadcast::Sender<MonitorFrame>,

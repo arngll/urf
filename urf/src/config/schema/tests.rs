@@ -310,7 +310,7 @@ tnc {
         ),
         (
             "tnc { address tcp \"127.0.0.1\" 50052 }",
-            "line 1: unknown address kind \"tcp\" in tnc; a tnc address is url or unix",
+            "line 1: unknown address kind \"tcp\" in tnc; a tnc address is unix or url",
         ),
     ];
     assert_eq!(cases.map(|(kdl, _)| report(kdl)), cases.map(|(_, problem)| refusal(problem)));

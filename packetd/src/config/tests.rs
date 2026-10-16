@@ -186,7 +186,7 @@ port \"axip\" {{
     .unwrap();
     assert_eq!(
         cfg.modems.values().map(|m| (&*m.name, m.address.to_string())).collect::<Vec<_>>(),
-        [("tw", "http://127.0.0.1:50051/".to_owned()), ("udp", "http://[::1]:50061/".to_owned()),]
+        [("tw", "http://127.0.0.1:50051".to_owned()), ("udp", "http://[::1]:50061".to_owned()),]
     );
     assert_eq!(
         cfg.ports.values().map(|p| (&*p.name, &*p.modem, &*p.channel)).collect::<Vec<_>>(),
@@ -307,7 +307,7 @@ modem "tw" {{
     .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "invalid value \"127.0.0.1 50051\" for 'address url' in node 'modem \"tw\"': invalid uri character"
+        "invalid value \"127.0.0.1 50051\" for 'modem \"tw\".address': invalid uri character"
     );
 }
 
@@ -404,14 +404,17 @@ fn an_address_names_its_kind() {
     assert_eq!(cfg.sessions, urf::listen::Listen::Tcp("[::1]:60052".parse().unwrap()));
     assert_eq!(
         cfg.modems["tw"].address,
-        ModemAddress::Tcp("http://127.0.0.1:50051".parse().unwrap())
+        "http://127.0.0.1:50051".parse::<urf::dial::Address>().unwrap()
     );
     let cfg = addressed(
         "address unix \"/run/packetd/sessions.sock\"",
         "address unix \"/run/timberwolf/modem.sock\"",
     );
     assert_eq!(cfg.sessions, urf::listen::Listen::Unix("/run/packetd/sessions.sock".into()));
-    assert_eq!(cfg.modems["tw"].address, ModemAddress::Unix("/run/timberwolf/modem.sock".into()));
+    assert_eq!(
+        cfg.modems["tw"].address,
+        urf::dial::Address::Unix("/run/timberwolf/modem.sock".into())
+    );
 
     assert_eq!(address_error("", MODEM_URL), "missing required field 'address' in node 'sessions'");
     assert_eq!(
@@ -428,11 +431,11 @@ fn an_address_names_its_kind() {
     );
     assert_eq!(
         unaudited_address(SESSIONS_TCP, "address \"unix:/run/timberwolf/modem.sock\""),
-        "invalid value \"unix:/run/timberwolf/modem.sock\" for 'address' in node 'modem \"tw\"': expected unix or url"
+        "invalid value \"unix:/run/timberwolf/modem.sock\" for 'modem \"tw\".address': expected unix \"/path\" or url \"http://host:port\""
     );
     assert_eq!(
         address_error(SESSIONS_TCP, "address url \"127.0.0.1:50051\""),
-        "invalid value \"127.0.0.1:50051\" for 'address url' in node 'modem \"tw\"': expected http://host:port or https://host:port"
+        "invalid value \"127.0.0.1:50051\" for 'modem \"tw\".address': expected http://host:port or unix:/path"
     );
     assert_eq!(
         address_error("address tcp \"engine\" 60052", MODEM_URL),
@@ -1371,14 +1374,6 @@ fn refusal(text: &str) -> String {
 
 fn unaudited(text: &str) -> String {
     Config::from_kdl(&text.parse().unwrap()).unwrap_err().to_string()
-}
-
-#[test]
-fn a_modem_on_a_unix_socket_is_written_as_a_unix_address() {
-    assert_eq!(
-        ModemAddress::Unix("/run/timberwolf/modem.sock".into()).to_string(),
-        "unix:/run/timberwolf/modem.sock"
-    );
 }
 
 #[test]

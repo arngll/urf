@@ -27,8 +27,8 @@ fn readable(record: pb::StationRecord) -> Option<Station> {
 impl Client {
     /// A client of the daemon at `address`: `unix:/path`, or the URL
     /// of its TCP listener.  The connection is made on the first call.
-    pub fn connect(address: &str) -> Result<Self, tonic::transport::Error> {
-        Ok(Self { inner: AprsClient::new(crate::dial::dial_lazy(address)?) })
+    pub fn connect(address: &crate::dial::Address) -> Self {
+        Self { inner: AprsClient::new(crate::dial::dial_lazy(address)) }
     }
 
     /// Every station heard, the most recently heard first.

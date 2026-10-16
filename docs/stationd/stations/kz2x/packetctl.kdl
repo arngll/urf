@@ -1,4 +1,6 @@
-packetd "unix:/run/packetd/sessions.sock"
+packetd {
+    address unix "/run/packetd/sessions.sock"
+}
 
 netrom {
     callsign "KZ2X"

@@ -27,8 +27,8 @@ use crate::config::ConfigError;
 #[cfg(test)]
 use crate::kdl::schema::block;
 use crate::kdl::schema::{
-    Args, Elsewhere, Key, Kind, Positional, Section, Type, audit_noting, key, kind, some_values,
-    values, with,
+    Args, Elsewhere, Key, Kind, Positional, SERVICE_ADDRESS, Section, Type, audit_noting, key,
+    kind, some_values, values, with,
 };
 use crate::packet::identity::parse as identity;
 
@@ -68,8 +68,6 @@ static RADIO_ADDRESS: [Kind; 3] = [
     Kind { name: "netrom", values: 1, properties: &["quality"], block: None },
     Kind { name: "tcp", values: 2, properties: &[], block: Some(&TCP_BLOCK) },
 ];
-
-static TNC_ADDRESS: [Kind; 2] = [kind("url", 1), kind("unix", 1)];
 
 /// The keys every listening service accepts.
 const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
@@ -123,7 +121,7 @@ static NETROM_STATION: Section =
 
 static ARNGLL_STATION: Section = Section { keys: &[key("address", Type::Value)] };
 
-static TNC: Section = Section { keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
+static TNC: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
 
 static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 
@@ -190,7 +188,7 @@ static RELAY: Section = Section {
 static UPNP: Section = Section { keys: &[] };
 
 static APRS: Section = Section {
-    keys: &[key("address", Type::Addresses(&TNC_ADDRESS)), key("icon_file", Type::Value)],
+    keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS)), key("icon_file", Type::Value)],
 };
 
 static LIFETIME: Section = Section { keys: &[key("call", Type::Value), key("days", Type::Value)] };

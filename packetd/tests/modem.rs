@@ -42,7 +42,7 @@ fn ether_again(bins: &Bins, dir: &Path, at: &Address) -> Ether {
 }
 
 async fn health(sessions: &str) -> ServingStatus {
-    let channel = dial::dial(sessions).await.unwrap();
+    let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
     let mut client = HealthClient::new(channel);
     let response =
         client.check(HealthCheckRequest { service: String::new() }).await.unwrap().into_inner();

@@ -189,12 +189,12 @@ fn a_modem_spec_groups_the_ports_on_each_modem() {
         [
             (
                 "tw",
-                "http://127.0.0.1:50051/".to_owned(),
+                "http://127.0.0.1:50051".to_owned(),
                 vec![("uhf".to_owned(), "70cm".to_owned()), ("vhf".to_owned(), "2m".to_owned())]
             ),
             (
                 "udp",
-                "http://[::1]:50061/".to_owned(),
+                "http://[::1]:50061".to_owned(),
                 vec![("axip".to_owned(), "vk2rza".to_owned())]
             ),
         ]

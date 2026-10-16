@@ -98,19 +98,12 @@ fn uplink(aprs: &AprsConfig) -> Option<Uplink> {
 
 fn weather_client(
     weather: Option<&AprsWeather>,
-) -> anyhow::Result<Option<WeatherClient<tonic::transport::Channel>>> {
-    weather
-        .map(|weather| {
-            let channel = urf::dial::dial_lazy(&weather.address)
-                .with_context(|| format!("reaching the weather server at {}", weather.address))?;
-            Ok(WeatherClient::new(channel))
-        })
-        .transpose()
+) -> Option<WeatherClient<tonic::transport::Channel>> {
+    weather.map(|weather| WeatherClient::new(urf::dial::dial_lazy(&weather.address)))
 }
 
 async fn run(mut config: Daemon) -> anyhow::Result<()> {
-    let channel = urf::dial::dial_lazy(&config.engine)
-        .with_context(|| format!("reaching the engine at {}", config.engine))?;
+    let channel = urf::dial::dial_lazy(&config.packetd);
     let (packet, offered) =
         registered(channel, urf::retry::Backoff::doubling(FIRST_RETRY, LONGEST_RETRY)).await;
     forget_killed(&mut config.aprs)?;
@@ -119,12 +112,12 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
         "APRS as {} on ports {:?} through {}",
         config.aprs.id,
         engine.config().ports,
-        config.engine
+        config.packetd
     );
 
     let cancel = CancellationToken::new();
     let uplink = uplink(&config.aprs);
-    let weather = weather_client(config.aprs.weather.as_ref())?;
+    let weather = weather_client(config.aprs.weather.as_ref());
     let handle = task::spawn(
         engine,
         packet,

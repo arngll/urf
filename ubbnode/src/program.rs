@@ -134,10 +134,7 @@ fn packetd(
 }
 
 fn connect_aprs(config: &urf::config::Config) -> Option<urf::aprs::client::Client> {
-    let aprs = config.aprs()?;
-    urf::aprs::client::Client::connect(&aprs.address.to_string())
-        .map_err(|e| log::warn!("aprsd at {} is unreachable: {e}", aprs.address))
-        .ok()
+    config.aprs().map(|aprs| urf::aprs::client::Client::connect(&aprs.address))
 }
 
 pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {

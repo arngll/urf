@@ -3,7 +3,9 @@
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::{File, FileError, Identity, NetromRoute, Port, Refused, Rose, RoseDigits, RoseRoute};
-use crate::kdl::schema::{Args, Key, Positional, Section, Type, key, some_values, values, with};
+use crate::kdl::schema::{
+    Args, Key, Positional, SERVICE_ADDRESS, Section, Type, key, some_values, values, with,
+};
 use crate::kdl::{kdl_children, kdl_str, nodes_named};
 use crate::types::netrom::Alias;
 use crate::types::{arngll, port, rose, station};
@@ -32,9 +34,11 @@ pub(crate) static PORT: Section =
 static NETROM_NODE: Section =
     Section { keys: &[key("callsign", Type::Value), key("alias", Type::Value), NETROM_ROUTE] };
 
+static PACKETD: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
+
 static FILE: Section = Section {
     keys: &[
-        key("packetd", Type::Value),
+        key("packetd", Type::Block(&PACKETD)),
         key("netrom", Type::Block(&NETROM_NODE)),
         key("rose", Type::Block(&ROSE)),
         key("arngll", Type::Value),
@@ -66,8 +70,13 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
         arngll.transpose()?,
         &ports,
     );
-    let packetd = kdl_str(&doc, "packetd").map_err(Refused::from)?;
+    let packetd = kdl_children(&doc, "packetd").map(packetd).transpose()?;
     Ok(File { packetd, identity })
+}
+
+fn packetd(doc: &KdlDocument) -> Result<crate::dial::Address, Refused> {
+    const ADDRESS: &str = "packetd.address";
+    crate::kdl::service_address_in(doc, ADDRESS)?.ok_or_else(|| Refused::Missing(ADDRESS.into()))
 }
 
 fn netrom_node(doc: &KdlDocument) -> Result<Netrom, Refused> {

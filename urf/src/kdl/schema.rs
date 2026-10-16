@@ -42,6 +42,8 @@ pub const fn kind(name: &'static str, values: usize) -> Kind {
     Kind { name, values, properties: &[], block: None }
 }
 
+pub static SERVICE_ADDRESS: [Kind; 2] = [kind("unix", 1), kind("url", 1)];
+
 #[derive(Debug, Clone, Copy)]
 pub enum Positional {
     Exactly(usize),

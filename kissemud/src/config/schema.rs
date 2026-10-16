@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use urf::kdl::schema::{Kind, Section, Type, key, kind};
+use urf::kdl::schema::{SERVICE_ADDRESS, Section, Type, key};
 
 use super::Error;
 
-static DAEMON_ADDRESS: [Kind; 2] = [kind("unix", 1), kind("url", 1)];
-
-static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&DAEMON_ADDRESS))] };
+static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
 
 static TNC_EMU_PORT: Section = Section {
     keys: &[

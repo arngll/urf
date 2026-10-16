@@ -7,7 +7,7 @@ use urf::types::station;
 use super::*;
 use crate::config::Streams;
 
-async fn serve() -> (String, mpsc::UnboundedReceiver<&'static str>) {
+async fn serve() -> (urf::dial::Address, mpsc::UnboundedReceiver<&'static str>) {
     let (called, overheard) = mpsc::unbounded_channel();
     let double = urf::packet::double::Double {
         monitor_refused: true,

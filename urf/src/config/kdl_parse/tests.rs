@@ -51,7 +51,7 @@ fn the_tnc_section_says_where_packetd_is() {
     assert_eq!(
         cfg.tnc,
         Some(config::TncConfig {
-            address: config::tnc::Address::parse("http://127.0.0.1:9100").unwrap()
+            address: "http://127.0.0.1:9100".parse::<crate::dial::Address>().unwrap()
         })
     );
     assert_eq!(value_error("tnc { }"), "missing tnc.address");
@@ -65,7 +65,7 @@ fn a_tnc_address_that_is_not_an_endpoint_is_a_configuration_error() {
             .unwrap();
     assert_eq!(
         parse_station_config(&doc).unwrap_err().to_string(),
-        "invalid value for address url: 'not an endpoint' (not a gRPC endpoint: invalid uri character)"
+        "invalid value for tnc.address: 'not an endpoint' (invalid uri character)"
     );
 }
 
@@ -302,7 +302,7 @@ fn the_aprs_service_is_where_the_daemon_serves_the_node() {
     assert_eq!(
         cfg.aprs(),
         Some(&config::AprsConfig {
-            address: config::tnc::Address::parse("http://127.0.0.1:60053").unwrap(),
+            address: "http://127.0.0.1:60053".parse::<crate::dial::Address>().unwrap(),
             icon_file: Some("/srv/aprs/symbols.png".into()),
         })
     );
@@ -372,7 +372,7 @@ services {
     );
     assert_eq!(
         cfg.tnc.unwrap().address,
-        config::tnc::Address::Unix("/run/packetd/sessions.sock".into())
+        crate::dial::Address::Unix("/run/packetd/sessions.sock".into())
     );
     let svc = cfg.services.unwrap();
     let telnet = svc.telnet.unwrap();
@@ -404,7 +404,7 @@ services {
     );
     assert_eq!(
         value_error("tnc { address url \"not an endpoint\" }"),
-        "address url = \"not an endpoint\": not a gRPC endpoint: invalid uri character"
+        "tnc.address = \"not an endpoint\": invalid uri character"
     );
     assert_eq!(
         value_error("services { telnet { address tcp \"not a host\" 1 } }"),

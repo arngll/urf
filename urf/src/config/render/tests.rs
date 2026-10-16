@@ -16,7 +16,7 @@ use crate::config::services::{
 };
 use crate::config::{
     self as cfg, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, MailConfig,
-    Security, TimeBand, Transmit, tnc, ttylink,
+    Security, TimeBand, Transmit, ttylink,
 };
 use crate::packet::identity;
 use crate::types::{abtp, ha, message, netrom, port, station};
@@ -92,17 +92,18 @@ fn addresses() -> impl Strategy<Value = Vec<Address>> {
     vec(address(), 0..2)
 }
 
-fn daemon_address() -> impl Strategy<Value = tnc::Address> {
+fn daemon_address() -> impl Strategy<Value = crate::dial::Address> {
     let host = prop_oneof![
         any::<std::net::Ipv4Addr>().prop_map(|ip| ip.to_string()),
         "[a-z][a-z0-9-]{0,10}(\\.[a-z][a-z0-9-]{0,10}){0,2}",
     ];
     prop_oneof![
         (prop_oneof![Just("http"), Just("https")], host, any::<u16>()).prop_map(
-            |(scheme, host, port)| tnc::Address::parse(&format!("{scheme}://{host}:{port}"))
+            |(scheme, host, port)| format!("{scheme}://{host}:{port}")
+                .parse::<crate::dial::Address>()
                 .unwrap()
         ),
-        path().prop_map(tnc::Address::Unix),
+        "(?s).{1,12}".prop_map(|text| crate::dial::Address::Unix(PathBuf::from(text))),
     ]
 }
 

@@ -640,18 +640,9 @@ fn parse_command_node(
 fn session_interface(
     doc: &KdlDocument,
     section: &str,
-) -> Result<config::tnc::Address, ConfigError> {
-    let (kind, node) =
-        addresses(doc).next().ok_or_else(|| ConfigError::Missing(format!("{section}.address")))?;
-    let value = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
-    match kind {
-        "unix" => Ok(config::tnc::Address::Unix(value.into())),
-        _ => config::tnc::Address::parse(value).map_err(|e| ConfigError::InvalidValue {
-            key: "address url".to_string(),
-            value: value.to_string(),
-            reason: format!("not a gRPC endpoint: {e}"),
-        }),
-    }
+) -> Result<crate::dial::Address, ConfigError> {
+    let key = format!("{section}.address");
+    crate::kdl::service_address_in(doc, &key)?.ok_or(ConfigError::Missing(key))
 }
 
 fn parse_ttylink(doc: &KdlDocument) -> Result<config::ttylink::TtyLink, ConfigError> {

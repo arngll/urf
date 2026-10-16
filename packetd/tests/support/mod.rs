@@ -31,7 +31,7 @@ pub struct Client {
 
 /// A client of the session interface at `sessions`.
 pub async fn client_at(sessions: &str) -> Client {
-    let channel = dial::dial(sessions).await.unwrap();
+    let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
     let mut packet = PacketClient::new(channel.clone());
     packet.register(v1::RegisterRequest { resume: None }).await.expect("registered");
     Client { packet, station: StationClient::new(channel) }

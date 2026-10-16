@@ -2822,7 +2822,7 @@ The bind's `Datagram` filter is any destination, PID 0xF0.
 ### 10.8 `call`
 
 ```
-call --packetd unix:/run/packetd.sock ax25 W1AW --via K1ABC --port vhf
+call --sessions unix:/run/packetd.sock ax25 W1AW --via K1ABC --port vhf
 ```
 
 `call` registers, connects, prints `Established.effective`, and

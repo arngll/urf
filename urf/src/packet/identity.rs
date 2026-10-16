@@ -79,7 +79,7 @@ pub enum FileError {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct File {
-    pub packetd: Option<String>,
+    pub packetd: Option<crate::dial::Address>,
     pub identity: Identity,
 }
 

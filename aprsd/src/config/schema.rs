@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: ISC
 
 use urf::kdl::schema::{
-    Args, Elsewhere, Kind, Positional, Section, Type, key, kind, some_values, values, with,
+    Args, Elsewhere, Kind, Positional, SERVICE_ADDRESS, Section, Type, key, kind, some_values,
+    values, with,
 };
 
 use super::ConfigError;
-
-static ENGINE_ADDRESS: [Kind; 2] = [kind("unix", 1), kind("url", 1)];
 
 static PEER_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 
 const ANY_VALUES: Args = Args { positional: Positional::AtLeast(0), properties: &[] };
 
-static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&ENGINE_ADDRESS))] };
+static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
 
 static SERVE: Section = Section { keys: &[key("address", Type::Addresses(&PEER_ADDRESS))] };
 
@@ -45,7 +44,7 @@ static OBJECT: Section = Section {
 };
 
 static WEATHER: Section = Section {
-    keys: &[key("address", Type::Addresses(&ENGINE_ADDRESS)), key("interval", Type::Value)],
+    keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS)), key("interval", Type::Value)],
 };
 
 static GPS: Section = Section {

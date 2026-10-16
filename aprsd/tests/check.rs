@@ -14,7 +14,7 @@ fn check_says_what_kz2x_would_run_and_exits() {
         (output.status.code(), String::from_utf8_lossy(&output.stdout).as_ref()),
         (
             Some(0),
-            "engine: unix:/run/packetd/sessions.sock\n\
+            "packetd: unix:/run/packetd/sessions.sock\n\
              serve: tcp 127.0.0.1:60053\n\
              aprs: KZ2X-5 on vhf1\n\
              beacon: every 10m\n\

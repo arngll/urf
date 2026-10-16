@@ -1,13 +1,98 @@
 // SPDX-License-Identifier: ISC
 
 //! Dialling a tonic service: `http://host:port`, or `unix:/path` for
-//! a socket on this host.
+//! a socket on this host.  [`Address`] is the parsed form: a URI names
+//! a scheme and a host, so attaching cannot fail on it.
 
+use std::fmt;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use hyper_util::rt::TokioIo;
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint, Error, Uri};
+
+#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
+pub enum Malformed {
+    #[error("{0}")]
+    Uri(String),
+    #[error("expected http://host:port or unix:/path")]
+    Incomplete,
+    #[error("{0}: expected http://host:port or https://host:port")]
+    Scheme(String),
+}
+
+/// Where a service is: a URL to dial over TCP, or a Unix domain socket
+/// on this host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Address {
+    Tcp { scheme: http::uri::Scheme, authority: http::uri::Authority },
+    Unix(PathBuf),
+}
+
+impl Address {
+    /// The URI a TCP address is dialed at: its scheme and authority,
+    /// at the root.
+    fn tcp_uri(scheme: &http::uri::Scheme, authority: &http::uri::Authority) -> Uri {
+        Uri::builder()
+            .scheme(scheme.clone())
+            .authority(authority.clone())
+            .path_and_query("/")
+            .build()
+            .expect("a scheme, an authority and the root path are a URI")
+    }
+
+    pub fn endpoint(&self) -> Endpoint {
+        match self {
+            Self::Tcp { scheme, authority } => Endpoint::from(Self::tcp_uri(scheme, authority)),
+            // The URI names nothing the packet uses; HTTP/2 wants an
+            // authority all the same.
+            Self::Unix(_) => Endpoint::from_static("http://unix.socket"),
+        }
+    }
+}
+
+impl FromStr for Address {
+    type Err = Malformed;
+
+    fn from_str(s: &str) -> Result<Self, Malformed> {
+        let s = s.trim();
+        if let Some(path) = s.strip_prefix("unix:") {
+            if path.is_empty() {
+                return Err(Malformed::Incomplete);
+            }
+            return Ok(Self::Unix(path.into()));
+        }
+        let uri: Uri =
+            s.parse().map_err(|e: http::uri::InvalidUri| Malformed::Uri(e.to_string()))?;
+        let parts = uri.into_parts();
+        let (Some(scheme), Some(authority)) = (parts.scheme, parts.authority) else {
+            return Err(Malformed::Incomplete);
+        };
+        if scheme != http::uri::Scheme::HTTP && scheme != http::uri::Scheme::HTTPS {
+            return Err(Malformed::Scheme(scheme.to_string()));
+        }
+        Ok(Self::Tcp { scheme, authority })
+    }
+}
+
+impl From<std::net::SocketAddr> for Address {
+    fn from(at: std::net::SocketAddr) -> Self {
+        Self::Tcp {
+            scheme: http::uri::Scheme::HTTP,
+            authority: at.to_string().parse().expect("a socket address is an authority"),
+        }
+    }
+}
+
+impl fmt::Display for Address {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tcp { scheme, authority } => write!(f, "{scheme}://{authority}"),
+            Self::Unix(path) => write!(f, "unix:{}", path.display()),
+        }
+    }
+}
 
 fn packet(
     path: PathBuf,
@@ -21,34 +106,24 @@ fn packet(
     })
 }
 
-pub fn unix_endpoint() -> Endpoint {
-    // The URI names nothing the packet uses; HTTP/2 wants an
-    // authority all the same.
-    Endpoint::from_static("http://unix.socket")
-}
-
-/// A channel over the Unix socket at `path`.
-pub async fn unix(path: PathBuf) -> Result<Channel, Error> {
-    unix_endpoint().connect_with_connector(packet(path)).await
-}
-
-pub fn unix_lazy(endpoint: Endpoint, path: PathBuf) -> Channel {
-    endpoint.connect_with_connector_lazy(packet(path))
-}
-
-/// A channel to the service at `target`.
-pub async fn dial(target: &str) -> Result<Channel, Error> {
-    match target.strip_prefix("unix:") {
-        Some(path) => unix(PathBuf::from(path)).await,
-        None => Endpoint::from_shared(target.to_owned())?.connect().await,
+/// A channel to the service at `address`.
+pub async fn dial(address: &Address) -> Result<Channel, Error> {
+    let endpoint = address.endpoint();
+    match address {
+        Address::Tcp { .. } => endpoint.connect().await,
+        Address::Unix(path) => endpoint.connect_with_connector(packet(path.clone())).await,
     }
 }
 
-pub fn dial_lazy(target: &str) -> Result<Channel, Error> {
-    Ok(match target.strip_prefix("unix:") {
-        Some(path) => unix_lazy(unix_endpoint(), PathBuf::from(path)),
-        None => Endpoint::from_shared(target.to_owned())?.connect_lazy(),
-    })
+pub fn dial_lazy(address: &Address) -> Channel {
+    connect_lazy(address, address.endpoint())
+}
+
+pub fn connect_lazy(address: &Address, endpoint: Endpoint) -> Channel {
+    match address {
+        Address::Tcp { .. } => endpoint.connect_lazy(),
+        Address::Unix(path) => endpoint.connect_with_connector_lazy(packet(path.clone())),
+    }
 }
 
 #[cfg(test)]
