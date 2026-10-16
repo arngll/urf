@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 use super::*;
@@ -16,18 +15,11 @@ const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_760_000_000, 0);
 async fn a_bus_stream_speaks_as_its_sessions_caller() {
     let limits = Limits { limit: 64, cap: 1024, period: Duration::from_secs(60) };
     let bus = crate::bus::Bus::spawn(Clock::fixed(NOW), limits);
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
-    ours.set_nonblocking(true).unwrap();
     let service = Bus { bus: bus.clone(), caller: station::Id::parse("KZ2X").unwrap() };
-    let server = tokio::spawn(
-        tonic::transport::Server::builder()
-            .add_service(v1::bus_server::BusServer::new(service))
-            .serve_with_incoming(tokio_stream::StreamExt::chain(
-                tokio_stream::once(Ok::<_, std::io::Error>(UnixStream::from_std(ours).unwrap())),
-                tokio_stream::pending(),
-            )),
-    );
-    let socket = urf::station::Socket::over(OwnedFd::from(theirs)).await.unwrap();
+    let socket = urf::test_util::station_socket(
+        tonic::transport::Server::builder().add_service(v1::bus_server::BusServer::new(service)),
+    )
+    .await;
     let (speaker, mut listener) = socket.bus().attach().await.unwrap();
     let general = Topic::Chat(Room::default());
     let attributes = Attributes { name: "W1AW".into(), ..Attributes::default() };
@@ -58,8 +50,6 @@ async fn a_bus_stream_speaks_as_its_sessions_caller() {
             }
         )
     );
-
-    server.abort();
 }
 
 #[tokio::test]

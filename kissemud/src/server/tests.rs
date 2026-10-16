@@ -1,144 +1,20 @@
 // SPDX-License-Identifier: ISC
 
 use std::io::Read;
-use std::pin::Pin;
-use std::sync::Arc;
 
-use packet_api::v1;
-use packet_api::v1::packet_server::{Packet, PacketServer};
-use tokio_stream::Stream;
-use tonic::{Request, Response, Status, Streaming};
 use urf::types::station;
 
 use super::*;
 use crate::config::Streams;
 
-#[derive(Debug, PartialEq, Eq)]
-enum Heard {
-    Listened,
-    Monitored,
-}
-
-struct Double {
-    heard: mpsc::UnboundedSender<Heard>,
-}
-
-type Replies<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
-
-fn no<T>(what: &str) -> Result<T, Status> {
-    Err(Status::unimplemented(what.to_owned()))
-}
-
-#[tonic::async_trait]
-impl Packet for Double {
-    type AttachStream = Replies<v1::CircuitEvent>;
-    type CallsStream = Replies<v1::CallsEvent>;
-    type DatagramStream = Replies<v1::DatagramEvent>;
-    type MonitorStream = Replies<v1::MonitorEvent>;
-
-    async fn register(
-        &self,
-        _: Request<v1::RegisterRequest>,
-    ) -> Result<Response<v1::RegisterReply>, Status> {
-        Ok(Response::new(v1::RegisterReply::default()))
-    }
-    async fn unregister(
-        &self,
-        _: Request<v1::UnregisterRequest>,
-    ) -> Result<Response<v1::UnregisterReply>, Status> {
-        no("unregister")
-    }
-    async fn connect(
-        &self,
-        _: Request<v1::ConnectRequest>,
-    ) -> Result<Response<v1::ConnectReply>, Status> {
-        no("connect")
-    }
-    async fn attach(
-        &self,
-        _: Request<Streaming<v1::AttachUp>>,
-    ) -> Result<Response<Self::AttachStream>, Status> {
-        no("attach")
-    }
-    async fn set_options(
-        &self,
-        _: Request<v1::SetOptionsRequest>,
-    ) -> Result<Response<v1::SetOptionsReply>, Status> {
-        no("set_options")
-    }
-    async fn disconnect(
-        &self,
-        _: Request<v1::DisconnectRequest>,
-    ) -> Result<Response<v1::DisconnectReply>, Status> {
-        no("disconnect")
-    }
-    async fn abort(
-        &self,
-        _: Request<v1::AbortRequest>,
-    ) -> Result<Response<v1::AbortReply>, Status> {
-        no("abort")
-    }
-    async fn listen(
-        &self,
-        _: Request<v1::ListenRequest>,
-    ) -> Result<Response<v1::ListenReply>, Status> {
-        let _ = self.heard.send(Heard::Listened);
-        no("listen")
-    }
-    async fn calls(
-        &self,
-        _: Request<v1::CallsRequest>,
-    ) -> Result<Response<Self::CallsStream>, Status> {
-        no("calls")
-    }
-    async fn accept(
-        &self,
-        _: Request<v1::AcceptRequest>,
-    ) -> Result<Response<v1::AcceptReply>, Status> {
-        no("accept")
-    }
-    async fn refuse(
-        &self,
-        _: Request<v1::RefuseRequest>,
-    ) -> Result<Response<v1::RefuseReply>, Status> {
-        no("refuse")
-    }
-    async fn bind(&self, _: Request<v1::BindRequest>) -> Result<Response<v1::BindReply>, Status> {
-        no("bind")
-    }
-    async fn datagram(
-        &self,
-        _: Request<Streaming<v1::DatagramUp>>,
-    ) -> Result<Response<Self::DatagramStream>, Status> {
-        no("datagram")
-    }
-    async fn close(
-        &self,
-        _: Request<v1::CloseRequest>,
-    ) -> Result<Response<v1::CloseReply>, Status> {
-        no("close")
-    }
-    async fn monitor(
-        &self,
-        _: Request<v1::MonitorRequest>,
-    ) -> Result<Response<Self::MonitorStream>, Status> {
-        let _ = self.heard.send(Heard::Monitored);
-        no("monitor")
-    }
-}
-
-async fn serve() -> (String, mpsc::UnboundedReceiver<Heard>) {
-    let (heard, overheard) = mpsc::unbounded_channel();
-    let double = Double { heard };
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
-    tokio::spawn(
-        tonic::transport::Server::builder()
-            .add_service(PacketServer::from_arc(Arc::new(double)))
-            .serve_with_incoming(incoming),
-    );
-    (address, overheard)
+async fn serve() -> (String, mpsc::UnboundedReceiver<&'static str>) {
+    let (called, overheard) = mpsc::unbounded_channel();
+    let double = urf::packet::double::Double {
+        monitor_refused: true,
+        called: Some(called),
+        ..Default::default()
+    };
+    (urf::packet::double::serve_at(double).await, overheard)
 }
 
 async fn read_until(terminal: std::fs::File, needle: &'static str) -> (std::fs::File, String) {
@@ -181,10 +57,10 @@ async fn the_tnc_asks_the_engine_for_no_listener_at_its_callsign_or_at_a_new_myc
     let (_terminal, seen) = read_until(terminal, "monitor\r\ncmd: ").await;
 
     assert_eq!(seen, "ECHO OFFcmd: cmd: *** MONITOR FAILED: the engine refused: monitor\r\ncmd: ");
-    let mut heard = Vec::new();
+    let mut called = Vec::new();
     while let Ok(what) = overheard.try_recv() {
-        heard.push(what);
+        called.push(what);
     }
-    assert_eq!(heard, [Heard::Monitored]);
+    assert_eq!(called, ["register", "monitor"]);
     emulating.abort();
 }

@@ -531,7 +531,7 @@ mod tests {
     #[tokio::test]
     async fn smtp_stores_the_bid_at_the_connection_time() {
         let (ts, _cancel) = urf::test_util::spawn_station();
-        let forward = urf::test_util::forward_for(&ts.messages);
+        let forward = urf::test_util::forward_for(&ts.stores.messages);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream),
@@ -555,7 +555,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(flow, ControlFlow::Continue(()));
-        let headers = ts.messages.all_headers().unwrap();
+        let headers = ts.stores.messages.all_headers().unwrap();
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].bid.as_str(), "N7LEM_SMTP_1700000000500_0");
     }

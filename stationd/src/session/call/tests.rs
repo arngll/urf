@@ -40,18 +40,10 @@ fn w1aw() -> v1::CallUp {
 async fn first(packetd: Packetd, caller: Caller) -> Result<v1::CallDown, tonic::Status> {
     let own = BTreeSet::from([id("N7LEM"), id("N7LEM-1")]);
     let call = Call { calls: Calls::new(Some(Arc::new(packetd)), own), caller };
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
-    ours.set_nonblocking(true).unwrap();
-    let ours = tokio::net::UnixStream::from_std(ours).unwrap();
-    tokio::spawn(
-        tonic::transport::Server::builder()
-            .add_service(v1::call_server::CallServer::new(call))
-            .serve_with_incoming(tokio_stream::StreamExt::chain(
-                tokio_stream::once(Ok::<_, std::io::Error>(ours)),
-                tokio_stream::pending(),
-            )),
-    );
-    let socket = urf::station::Socket::over(theirs.into()).await.unwrap();
+    let socket = urf::test_util::station_socket(
+        tonic::transport::Server::builder().add_service(v1::call_server::CallServer::new(call)),
+    )
+    .await;
     let mut client = v1::call_client::CallClient::new(socket.channel());
     let (up, rx) = mpsc::channel(4);
     up.send(w1aw()).await.unwrap();
@@ -133,18 +125,10 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
         calls: Calls::new(Some(Arc::new(packetd)), BTreeSet::new()),
         caller: caller("KZ2X-7", Protocol::NetRom, true),
     };
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
-    ours.set_nonblocking(true).unwrap();
-    let ours = tokio::net::UnixStream::from_std(ours).unwrap();
-    tokio::spawn(
-        tonic::transport::Server::builder()
-            .add_service(v1::call_server::CallServer::new(call))
-            .serve_with_incoming(tokio_stream::StreamExt::chain(
-                tokio_stream::once(Ok::<_, std::io::Error>(ours)),
-                tokio_stream::pending(),
-            )),
-    );
-    let socket = urf::station::Socket::over(theirs.into()).await.unwrap();
+    let socket = urf::test_util::station_socket(
+        tonic::transport::Server::builder().add_service(v1::call_server::CallServer::new(call)),
+    )
+    .await;
     let endpoint = Endpoint::Netrom { dst: id("VK2DOT"), user: id("KZ2X-7") };
     let packetd = Packetd::none().calling_through(socket.calls());
     let mut established = packetd.connect(endpoint).await.unwrap();

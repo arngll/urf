@@ -201,7 +201,6 @@ pub struct TestStation {
     pub my_id: crate::types::station::Id,
     pub config: std::sync::Arc<crate::config::Config>,
     pub stores: crate::store::Stores,
-    pub messages: crate::store::message::Handle,
     pub identity: crate::identity::Local,
     pub auth: crate::auth::AuthService,
 }
@@ -215,18 +214,11 @@ pub fn spawn_station_with_config(
 ) -> (TestStation, tokio_util::sync::CancellationToken) {
     let config = std::sync::Arc::new(config);
     let stores = crate::store::open_stores(&config).expect("open test stores");
-    let messages = stores.messages.clone();
     let identity = crate::identity::Local::new(crate::identity::store::Handle::in_memory());
     let auth =
         crate::auth::AuthService::new(crate::auth::Config::from(config.as_ref()), identity.clone());
-    let station = TestStation {
-        my_id: config.station.id,
-        config: config.clone(),
-        stores,
-        messages,
-        identity,
-        auth,
-    };
+    let station =
+        TestStation { my_id: config.station.id, config: config.clone(), stores, identity, auth };
     (station, tokio_util::sync::CancellationToken::new())
 }
 
@@ -322,17 +314,30 @@ pub async fn fake_bus() -> (crate::station::bus::Bus, FakeBus) {
     let (heard, heard_rx) = tokio::sync::mpsc::unbounded_channel();
     let (tell, told) = tokio::sync::mpsc::unbounded_channel();
     let service = Attachable { heard, told: std::sync::Mutex::new(Some(told)) };
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
-    ours.set_nonblocking(true).expect("a nonblocking socket");
-    let ours = tokio::net::UnixStream::from_std(ours).expect("a tokio socket");
-    tokio::spawn(
+    let socket = station_socket(
         tonic::transport::Server::builder()
-            .add_service(station_api::v1::bus_server::BusServer::new(service))
-            .serve_with_incoming(tokio_stream::StreamExt::chain(
-                tokio_stream::once(Ok::<_, std::io::Error>(ours)),
-                tokio_stream::pending(),
-            )),
-    );
-    let socket = crate::station::Socket::over(theirs.into()).await.expect("the station socket");
+            .add_service(station_api::v1::bus_server::BusServer::new(service)),
+    )
+    .await;
     (socket.bus(), FakeBus { heard: heard_rx, tell })
+}
+
+pub async fn serve_station(
+    router: tonic::transport::server::Router,
+    socket: std::os::unix::net::UnixStream,
+) {
+    socket.set_nonblocking(true).expect("a nonblocking socket");
+    let socket = tokio::net::UnixStream::from_std(socket).expect("a tokio socket");
+    let _ = router
+        .serve_with_incoming(tokio_stream::StreamExt::chain(
+            tokio_stream::once(Ok::<_, std::io::Error>(socket)),
+            tokio_stream::pending(),
+        ))
+        .await;
+}
+
+pub async fn station_socket(router: tonic::transport::server::Router) -> crate::station::Socket {
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+    tokio::spawn(serve_station(router, ours));
+    crate::station::Socket::over(theirs.into()).await.expect("the station socket")
 }

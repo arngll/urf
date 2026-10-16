@@ -14,12 +14,12 @@ urf-protocol = { workspace = true }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
-tonic.workspace = true
 tracing = "0.1"
 urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl"] }
 packet-api = { workspace = true }
 
 [dev-dependencies]
 nix = { version = "0.31", features = ["poll", "term"] }
+urf = { path = "../urf", features = ["test-util"] }
 tempfile.workspace = true
 testkit = { path = "../packetd/testkit" }

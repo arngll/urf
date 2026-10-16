@@ -54,17 +54,11 @@ impl v1::tty_server::Tty for Discipline {
 fn serve(station: std::os::unix::net::UnixStream) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(async move {
-            station.set_nonblocking(true).unwrap();
-            let station = tokio::net::UnixStream::from_std(station).unwrap();
-            let _ = tonic::transport::Server::builder()
-                .add_service(v1::tty_server::TtyServer::new(Discipline))
-                .serve_with_incoming(tokio_stream::StreamExt::chain(
-                    tokio_stream::once(Ok::<_, std::io::Error>(station)),
-                    tokio_stream::pending(),
-                ))
-                .await;
-        });
+        runtime.block_on(urf::test_util::serve_station(
+            tonic::transport::Server::builder()
+                .add_service(v1::tty_server::TtyServer::new(Discipline)),
+            station,
+        ));
     })
 }
 

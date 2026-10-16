@@ -88,20 +88,10 @@ async fn a_session_reaches_the_schedule_through_its_station_socket() {
     let (commands, received) = mpsc::channel(4);
     let (log, mut logged) = mpsc::unbounded_channel();
     tokio::spawn(schedule(received, log));
-    let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
-    ours.set_nonblocking(true).unwrap();
-    let ours = tokio::net::UnixStream::from_std(ours).unwrap();
-    let server = tokio::spawn(
-        tonic::transport::Server::builder()
-            .add_service(v1::forward_server::ForwardServer::new(Forward {
-                handle: Handle::new(commands),
-            }))
-            .serve_with_incoming(tokio_stream::StreamExt::chain(
-                tokio_stream::once(Ok::<_, std::io::Error>(ours)),
-                tokio_stream::pending(),
-            )),
-    );
-    let socket = urf::station::Socket::over(theirs.into()).await.unwrap();
+    let socket = urf::test_util::station_socket(tonic::transport::Server::builder().add_service(
+        v1::forward_server::ForwardServer::new(Forward { handle: Handle::new(commands) }),
+    ))
+    .await;
     let config = Arc::new(urf::test_util::test_config());
     let forward = urf::station::forward::spawn(socket.channel(), config);
 
@@ -127,7 +117,6 @@ async fn a_session_reaches_the_schedule_through_its_station_socket() {
         .session_ended(&id("VK2DOT"), vec![message::At::new("WW").unwrap()], outcome)
         .await
         .unwrap();
-    server.abort();
     let mut heard = Vec::new();
     while let Ok(line) = logged.try_recv() {
         heard.push(line);

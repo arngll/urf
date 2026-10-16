@@ -253,8 +253,8 @@ impl Handle {
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-pub(crate) mod double;
+#[cfg(any(test, feature = "test-util"))]
+pub mod double;
 
 #[cfg(test)]
 mod handle_tests;

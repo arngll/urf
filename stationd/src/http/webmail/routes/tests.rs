@@ -29,6 +29,7 @@ fn webmail_station(caller: &str, sysop: bool) -> (urf::test_util::TestStation, R
         header
     };
     let personal = ts
+        .stores
         .messages
         .create_message_with_attachments(
             header(message::Type::Personal, "W1AW", "For W1AW only"),
@@ -38,6 +39,7 @@ fn webmail_station(caller: &str, sysop: bool) -> (urf::test_util::TestStation, R
         .unwrap();
     assert_eq!(personal, message::Id(1));
     let bulletin = ts
+        .stores
         .messages
         .create_message_with_attachments(
             header(message::Type::Bulletin, "ALL", "For everyone"),
@@ -55,13 +57,13 @@ fn webmail_station(caller: &str, sysop: bool) -> (urf::test_util::TestStation, R
         clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
         node_id: urf::test_util::test_call(),
         data_dir: std::path::PathBuf::new(),
-        messages: ts.messages.clone(),
+        messages: ts.stores.messages.clone(),
         profiles: ts.stores.profiles.clone(),
         wp: ts.stores.wp.clone(),
         auth,
         bbs: Some((
             urf::mail::bbs::tests_support::forward_for(
-                &ts.messages,
+                &ts.stores.messages,
                 &ts.stores.profiles,
                 &ts.stores.wp,
                 &ts.stores.hadr,
@@ -99,7 +101,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             node_id: urf::test_util::test_call(),
             data_dir: std::path::PathBuf::new(),
-            messages: ts.messages.clone(),
+            messages: ts.stores.messages.clone(),
             profiles: ts.stores.profiles.clone(),
             wp: ts.stores.wp.clone(),
             auth: ts.auth.clone(),
@@ -188,7 +190,7 @@ async fn a_user_may_not_delete_a_bulletin_they_did_not_send() {
     let (status, body) = request(&webmail, "POST", "/delete/2", &cookie).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Not authorized to delete this message"), "{body}");
-    assert!(!ts.messages.get_header(message::Id(2)).unwrap().unwrap().killed);
+    assert!(!ts.stores.messages.get_header(message::Id(2)).unwrap().unwrap().killed);
 }
 
 #[tokio::test]
@@ -197,7 +199,7 @@ async fn reading_a_bulletin_does_not_mark_it_read() {
     let (status, body) = request(&webmail, "GET", "/read/2", &cookie).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("the public body"), "{body}");
-    assert_eq!(ts.messages.get_header(message::Id(2)).unwrap().unwrap().read_at, None);
+    assert_eq!(ts.stores.messages.get_header(message::Id(2)).unwrap().unwrap().read_at, None);
 }
 
 /// Build a raw multipart/form-data body from a list of parts.
@@ -477,5 +479,5 @@ async fn webmail_refuses_an_email_address_without_an_isp_gateway() {
         page.contains("<p class=\"error\">Internet mail is not configured on this BBS</p>"),
         "{page}"
     );
-    assert_eq!(ts.messages.message_count().unwrap(), 2, "nothing is stored");
+    assert_eq!(ts.stores.messages.message_count().unwrap(), 2, "nothing is stored");
 }

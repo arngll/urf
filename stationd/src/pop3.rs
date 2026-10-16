@@ -637,7 +637,7 @@ mod tests {
             "Test",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        let id = station.messages.create_message(header, "hello").unwrap();
+        let id = station.stores.messages.create_message(header, "hello").unwrap();
         (station, id)
     }
 
@@ -646,7 +646,8 @@ mod tests {
         let (station, id) = a_station_with_one_message_for_k1abc();
         station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = handle_pop3_connection(near, &station.auth, &station.my_id, &station.messages);
+        let server =
+            handle_pop3_connection(near, &station.auth, &station.my_id, &station.stores.messages);
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\nQUIT\r\n").await.unwrap();
             let mut heard = Vec::new();
@@ -663,7 +664,7 @@ mod tests {
              +OK Message 1 deleted\r\n\
              +OK Goodbye\r\n"
         );
-        assert!(station.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(station.stores.messages.get_header(id).unwrap().unwrap().killed);
     }
 
     #[tokio::test]
@@ -671,7 +672,8 @@ mod tests {
         let (station, id) = a_station_with_one_message_for_k1abc();
         station.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let (near, mut far) = tokio::io::duplex(4096);
-        let server = handle_pop3_connection(near, &station.auth, &station.my_id, &station.messages);
+        let server =
+            handle_pop3_connection(near, &station.auth, &station.my_id, &station.stores.messages);
         let client = async move {
             far.write_all(b"USER K1ABC\r\nPASS hunter2\r\nDELE 1\r\n").await.unwrap();
             let mut heard = Vec::new();
@@ -682,7 +684,7 @@ mod tests {
         };
         let (served, ()) = tokio::join!(server, client);
         served.unwrap();
-        assert!(!station.messages.get_header(id).unwrap().unwrap().killed);
+        assert!(!station.stores.messages.get_header(id).unwrap().unwrap().killed);
     }
     #[test]
     fn a_user_that_is_not_a_callsign_is_refused_before_the_password() {

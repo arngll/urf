@@ -46,16 +46,26 @@ fn refused(code: tonic::Code, reason: &str) -> Status {
 }
 
 #[derive(Default)]
-pub(crate) struct Double {
-    pub(crate) registrations: AtomicU64,
-    pub(crate) outcome: Option<v1::circuit_event::Event>,
-    pub(crate) forget_next_call: Mutex<bool>,
-    pub(crate) stale: Mutex<bool>,
-    pub(crate) station: Mutex<Configured>,
+pub struct Double {
+    pub registrations: AtomicU64,
+    pub outcome: Option<v1::circuit_event::Event>,
+    pub forget_next_call: Mutex<bool>,
+    pub stale: Mutex<bool>,
+    pub station: Mutex<Configured>,
+    pub monitor_refused: bool,
+    pub called: Option<mpsc::UnboundedSender<&'static str>>,
+}
+
+impl Double {
+    fn called(&self, what: &'static str) {
+        if let Some(called) = &self.called {
+            let _ = called.send(what);
+        }
+    }
 }
 
 #[derive(Default)]
-pub(crate) struct Configured {
+pub struct Configured {
     generation: u64,
     identity: Option<v1::ConfigureRequest>,
     netrom: Vec<v1::netrom::Route>,
@@ -76,6 +86,7 @@ impl Packet for Double {
         &self,
         request: Request<v1::RegisterRequest>,
     ) -> Result<Response<v1::RegisterReply>, Status> {
+        self.called("register");
         if request.into_inner().resume.is_some() && *self.stale.lock().unwrap() {
             *self.stale.lock().unwrap() = false;
             return Err(refused(tonic::Code::FailedPrecondition, "STALE_INSTANCE"));
@@ -92,6 +103,7 @@ impl Packet for Double {
         &self,
         _: Request<v1::UnregisterRequest>,
     ) -> Result<Response<v1::UnregisterReply>, Status> {
+        self.called("unregister");
         Ok(Response::new(v1::UnregisterReply {}))
     }
 
@@ -99,6 +111,7 @@ impl Packet for Double {
         &self,
         _: Request<v1::ConnectRequest>,
     ) -> Result<Response<v1::ConnectReply>, Status> {
+        self.called("connect");
         let mut forget = self.forget_next_call.lock().unwrap();
         if *forget {
             *forget = false;
@@ -114,6 +127,7 @@ impl Packet for Double {
         &self,
         request: Request<Streaming<v1::AttachUp>>,
     ) -> Result<Response<Self::AttachStream>, Status> {
+        self.called("attach");
         let mut up = request.into_inner();
         let (tx, rx) = mpsc::channel(8);
         let outcome = self.outcome.clone();
@@ -157,6 +171,7 @@ impl Packet for Double {
         &self,
         _: Request<v1::SetOptionsRequest>,
     ) -> Result<Response<v1::SetOptionsReply>, Status> {
+        self.called("set_options");
         Err(Status::unimplemented(""))
     }
 
@@ -164,6 +179,7 @@ impl Packet for Double {
         &self,
         _: Request<v1::DisconnectRequest>,
     ) -> Result<Response<v1::DisconnectReply>, Status> {
+        self.called("disconnect");
         Ok(Response::new(v1::DisconnectReply { found: None }))
     }
 
@@ -171,6 +187,7 @@ impl Packet for Double {
         &self,
         _: Request<v1::AbortRequest>,
     ) -> Result<Response<v1::AbortReply>, Status> {
+        self.called("abort");
         Ok(Response::new(v1::AbortReply { found: None }))
     }
 
@@ -178,6 +195,7 @@ impl Packet for Double {
         &self,
         _: Request<v1::ListenRequest>,
     ) -> Result<Response<v1::ListenReply>, Status> {
+        self.called("listen");
         Ok(Response::new(v1::ListenReply {
             listener: Some(v1::Listener { descriptor: vec![3] }),
             ..Default::default()
@@ -188,6 +206,7 @@ impl Packet for Double {
         &self,
         _: Request<v1::CallsRequest>,
     ) -> Result<Response<Self::CallsStream>, Status> {
+        self.called("calls");
         let held = v1::Held {
             circuit: Some(v1::Circuit { descriptor: vec![4] }),
             number: 9,
@@ -212,6 +231,7 @@ impl Packet for Double {
         &self,
         _: Request<v1::AcceptRequest>,
     ) -> Result<Response<v1::AcceptReply>, Status> {
+        self.called("accept");
         Ok(Response::new(v1::AcceptReply { established: Some(established()) }))
     }
 
@@ -219,10 +239,12 @@ impl Packet for Double {
         &self,
         _: Request<v1::RefuseRequest>,
     ) -> Result<Response<v1::RefuseReply>, Status> {
+        self.called("refuse");
         Ok(Response::new(v1::RefuseReply {}))
     }
 
     async fn bind(&self, _: Request<v1::BindRequest>) -> Result<Response<v1::BindReply>, Status> {
+        self.called("bind");
         Ok(Response::new(v1::BindReply { bind: Some(v1::Bind { descriptor: vec![5] }), number: 1 }))
     }
 
@@ -230,6 +252,7 @@ impl Packet for Double {
         &self,
         request: Request<Streaming<v1::DatagramUp>>,
     ) -> Result<Response<Self::DatagramStream>, Status> {
+        self.called("datagram");
         let mut up = request.into_inner();
         let (tx, rx) = mpsc::channel(8);
         tokio::spawn(async move {
@@ -272,6 +295,7 @@ impl Packet for Double {
         &self,
         _: Request<v1::CloseRequest>,
     ) -> Result<Response<v1::CloseReply>, Status> {
+        self.called("close");
         Ok(Response::new(v1::CloseReply { found: None }))
     }
 
@@ -279,6 +303,10 @@ impl Packet for Double {
         &self,
         _: Request<v1::MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
+        self.called("monitor");
+        if self.monitor_refused {
+            return Err(Status::unimplemented("monitor"));
+        }
         let seen = v1::Observed {
             port: "vhf".into(),
             at: None,
@@ -398,7 +426,7 @@ impl Station for Double {
     }
 }
 
-pub(crate) async fn serve(double: Double) -> Channel {
+pub async fn serve_at(double: Double) -> String {
     let double = Arc::new(double);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
@@ -409,5 +437,9 @@ pub(crate) async fn serve(double: Double) -> Channel {
             .add_service(StationServer::from_arc(double))
             .serve_with_incoming(incoming),
     );
-    tonic::transport::Endpoint::from_shared(address).unwrap().connect_lazy()
+    address
+}
+
+pub async fn serve(double: Double) -> Channel {
+    tonic::transport::Endpoint::from_shared(serve_at(double).await).unwrap().connect_lazy()
 }

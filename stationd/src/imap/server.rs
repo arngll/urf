@@ -688,7 +688,7 @@ mod tests {
             session: Session::new(),
             auth: &ts.auth,
             node_id: &ts.my_id,
-            messages: &ts.messages,
+            messages: &ts.stores.messages,
         };
         conn.session.authenticate(urf::test_util::who("W1AW"));
         conn.select("A1".try_into().unwrap(), &Mailbox::Inbox);
@@ -723,11 +723,11 @@ mod tests {
             "Clock",
             jiff::Timestamp::constant(1_700_000_000, 0),
         );
-        ts.messages.create_message(new, "text").unwrap()
+        ts.stores.messages.create_message(new, "text").unwrap()
     }
 
     fn read_at(ts: &urf::test_util::TestStation, id: message::Id) -> Option<jiff::Timestamp> {
-        ts.messages.get_header(id).unwrap().unwrap().read_at
+        ts.stores.messages.get_header(id).unwrap().unwrap().read_at
     }
 
     #[tokio::test]
@@ -761,7 +761,7 @@ mod tests {
     async fn store_add_seen_keeps_the_first_read_time() {
         let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_message(&ts);
-        ts.messages.mark_read(id, EARLIER).unwrap();
+        ts.stores.messages.mark_read(id, EARLIER).unwrap();
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Add, &[Flag::Seen]);
         assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Seen)]);
@@ -773,7 +773,7 @@ mod tests {
     async fn store_remove_seen_marks_unread() {
         let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_message(&ts);
-        ts.messages.mark_read(id, EARLIER).unwrap();
+        ts.stores.messages.mark_read(id, EARLIER).unwrap();
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Remove, &[Flag::Seen]);
         assert_eq!(selected_flags(&conn), vec![]);
@@ -785,7 +785,7 @@ mod tests {
     async fn store_replace_without_seen_marks_unread() {
         let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_message(&ts);
-        ts.messages.mark_read(id, EARLIER).unwrap();
+        ts.stores.messages.mark_read(id, EARLIER).unwrap();
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Replace, &[Flag::Deleted]);
         assert_eq!(selected_flags(&conn), vec![FlagFetch::Flag(Flag::Deleted)]);
