@@ -15,7 +15,6 @@ mod services;
 mod session;
 #[cfg(test)]
 mod sim_tests;
-mod table;
 mod telnet;
 mod upnp;
 
@@ -128,6 +127,7 @@ async fn main() -> anyhow::Result<()> {
         urf::identity::Local::new(identities),
     );
     let stores = urf::store::open_stores(sc)?;
+    let table = stationd::table::Table::spawn();
     let destinations = urf::session::Destinations::from_config(sc)?;
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
     let packetd = packetd(sc, &destinations, &monitor);
@@ -143,16 +143,16 @@ async fn main() -> anyhow::Result<()> {
     let bus = bus::Bus::spawn(urf::types::time::Clock::system(), BUS);
     let manager = session::Manager::new(
         config_path,
-        table::Table::spawn(),
+        table.clone(),
         calls,
         bus.clone(),
-        Some(forward),
+        Some(forward.clone()),
         GRACE,
     );
     let router = Arc::new(router::Router::new(
         destinations.clone(),
         auth.clone(),
-        stores.mheard.clone(),
+        stores.clone(),
         manager,
         ubbnode()?,
         sc.services.clone().unwrap_or_default(),
@@ -164,6 +164,19 @@ async fn main() -> anyhow::Result<()> {
     if let Some(packetd) = &packetd {
         packetd.listen(router);
     }
+    let servers = stationd::servers::Servers {
+        my_id,
+        auth: auth.clone(),
+        stores,
+        table,
+        packetd: packetd.unwrap_or_else(|| Arc::new(urf::packet::Protocol::none())),
+        forward: Some(forward),
+        tls: urf::tls::resolve(sc.tls.as_ref(), &my_id.to_string())
+            .map_err(|e| anyhow::anyhow!("TLS configuration error: {e}"))?,
+        gateway: sc.isp.is_some(),
+        cancel: cancel.clone(),
+    };
+    let _servers = servers.start(&sc.services.clone().unwrap_or_default()).await?;
 
     log::info!("stationd daemon up: {my_id} — {}", engine_state(sc));
     signals.received().await;

@@ -314,12 +314,7 @@ mod tests {
     #[tokio::test]
     async fn nntp_stores_the_bid_at_the_connection_time() {
         let (ts, _cancel) = crate::test_helpers::spawn_station();
-        let forward = crate::bbs::controller::tests_support::forward_for(
-            &ts.messages,
-            &ts.profiles,
-            &ts.wp,
-            &ts.hadr,
-        );
+        let forward = crate::test_helpers::forward_for(&ts.messages);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(

@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: ISC
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use testkit::{ChildGuard, free_ports, wait_for_port, write_file};
+
+const WITHIN: Duration = Duration::from_secs(20);
+
+struct Ports {
+    smtp: u16,
+    pop3: u16,
+    imap: u16,
+    nntp: u16,
+    ftp: u16,
+    finger: u16,
+    relay: u16,
+    ssh: u16,
+}
+
+fn config(data: &Path, ports: &Ports) -> String {
+    format!(
+        r#"station {{
+    id "N7LEM"
+    storage "{data}"
+}}
+services {{
+    ssh {{ address tcp "127.0.0.1" {ssh} }}
+    finger {{ address tcp "127.0.0.1" {finger} }}
+    relay {{ address tcp "127.0.0.1" {relay} }}
+    bbs {{
+        smtp {{ address tcp "127.0.0.1" {smtp} }}
+        pop3 {{ address tcp "127.0.0.1" {pop3} }}
+        imap {{ address tcp "127.0.0.1" {imap} }}
+        nntp {{ address tcp "127.0.0.1" {nntp} }}
+        ftp {{ address tcp "127.0.0.1" {ftp} }}
+    }}
+}}
+"#,
+        data = data.display(),
+        ssh = ports.ssh,
+        finger = ports.finger,
+        relay = ports.relay,
+        smtp = ports.smtp,
+        pop3 = ports.pop3,
+        imap = ports.imap,
+        nntp = ports.nntp,
+        ftp = ports.ftp,
+    )
+}
+
+fn sysop(data: &Path) {
+    std::fs::create_dir_all(data).unwrap();
+    let store = urf::identity::store::Handle::open(&data.join("identity.db")).unwrap();
+    urf::identity::add_sysop(
+        &store,
+        &mut rand::rng(),
+        &urf::test_util::password_hash(),
+        &urf::test_util::who("N7LEM"),
+        "s3cret",
+    )
+    .unwrap();
+}
+
+fn stationd(dir: &Path) -> (ChildGuard, Ports) {
+    let [smtp, pop3, imap, nntp, ftp, finger, relay, ssh] = free_ports::<8>();
+    let ports = Ports { smtp, pop3, imap, nntp, ftp, finger, relay, ssh };
+    let data = dir.join("data");
+    sysop(&data);
+    let config = write_file(dir, "stationd.kdl", &config(&data, &ports));
+    let child = testkit::process::spawn_with(
+        Path::new(env!("CARGO_BIN_EXE_stationd")),
+        &[config.to_str().unwrap()],
+        &dir.join("stationd.log"),
+        &[],
+    );
+    child.says("stationd daemon up", WITHIN);
+    for port in [smtp, pop3, imap, nntp, ftp, finger, relay, ssh] {
+        wait_for_port("stationd", port, WITHIN);
+    }
+    (child, ports)
+}
+
+fn heard(port: u16, say: &[u8], until: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(say).unwrap();
+    stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+    let deadline = Instant::now() + WITHIN;
+    let mut heard = Vec::new();
+    let mut chunk = [0; 512];
+    while !String::from_utf8_lossy(&heard).contains(until) {
+        assert!(Instant::now() < deadline, "no {until:?} in {:?}", String::from_utf8_lossy(&heard));
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => heard.extend_from_slice(&chunk[..n]),
+            Err(_) => {}
+        }
+    }
+    String::from_utf8_lossy(&heard).into_owned()
+}
+
+struct Trusting;
+
+impl russh::client::Handler for Trusting {
+    type Error = russh::Error;
+
+    async fn check_server_key(
+        &mut self,
+        _key: &russh::keys::PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        Ok(true)
+    }
+}
+
+async fn sftp_listing(port: u16) -> Vec<String> {
+    let config = Arc::new(russh::client::Config::default());
+    let mut caller = russh::client::connect(config, ("127.0.0.1", port), Trusting).await.unwrap();
+    assert!(caller.authenticate_password("N7LEM", "s3cret").await.unwrap().success());
+    let channel = caller.channel_open_session().await.unwrap();
+    channel.request_subsystem(true, "sftp").await.unwrap();
+    let sftp = russh_sftp::client::SftpSession::new(channel.into_stream()).await.unwrap();
+    let mut names: Vec<String> =
+        sftp.read_dir("/").await.unwrap().map(|entry| entry.file_name()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn stationd_answers_each_internet_protocol_it_is_configured_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_stationd, ports) = stationd(dir.path());
+
+    assert_eq!(heard(ports.smtp, b"", "\r\n"), "220 N7LEM ubb SMTP Service Ready\r\n");
+    assert_eq!(heard(ports.pop3, b"", "\r\n"), "+OK N7LEM ubb POP3 server ready\r\n");
+    assert_eq!(
+        heard(ports.nntp, b"", "\r\n"),
+        "200 N7LEM ubbnode NNTP Service Ready (posting ok)\r\n"
+    );
+    assert_eq!(heard(ports.imap, b"", "\r\n"), "* OK N7LEM IMAP4rev1 ready\r\n");
+    assert_eq!(heard(ports.ftp, b"", "\r\n"), "220 ubb BBS FTP server ready\r\n");
+    assert_eq!(
+        heard(ports.finger, b"\r\n", "(none)\r\n"),
+        "Online users at N7LEM:\r\n  (none)\r\n"
+    );
+    assert_eq!(heard(ports.relay, b"W1AW\r\n", "\r\n"), "Password :\r\n");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    assert_eq!(runtime.block_on(sftp_listing(ports.ssh)), ["bulletins", "personal"]);
+}

@@ -4,7 +4,7 @@
 //!
 //! Design: [session-daemon](/docs/stationd/design/session-daemon.md).
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -224,6 +224,128 @@ fn check_says_what_kz2x_would_run() {
             "station: KZ2X\ntnc: unix:/run/packetd/sessions.sock\nsessions: unix /run/stationd/sessions.sock\n"
         ),
         "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn in_memory(services: &str) -> String {
+    format!(
+        "station {{\n    id \"N7LEM\"\n    storage \":memory:\"\n}}\nservices {{\n{services}}}\n"
+    )
+}
+
+fn exited_cleanly(child: ChildGuard) {
+    child.sigterm();
+    let output = child.wait_exit(Duration::from_secs(10));
+    assert!(
+        output.status.success(),
+        "stationd exit status: {:?}; stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn stationd_serves_smtp_and_shuts_down_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        &in_memory(
+            "    bbs {\n        smtp {\n            address tcp \"127.0.0.1\" 0\n        }\n    }\n",
+        ),
+    );
+    let child = spawn_stationd(&config);
+    let smtp_port = child.bound("SMTP", Duration::from_secs(10)).port();
+    let mut smtp = testkit::wait::connect(smtp_port, Duration::from_secs(5));
+    smtp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut greeting = [0; 64];
+    let n = smtp.read(&mut greeting).unwrap();
+    assert_eq!(&greeting[..n], b"220 N7LEM ubb SMTP Service Ready\r\n");
+    exited_cleanly(child);
+}
+
+fn heard_until(stream: &mut std::net::TcpStream, needle: &str) {
+    let mut heard = Vec::new();
+    let mut buf = [0u8; 256];
+    while !String::from_utf8_lossy(&heard).contains(needle) {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => {
+                panic!("never heard {needle:?}; heard {:?}", String::from_utf8_lossy(&heard))
+            }
+            Ok(n) => heard.extend_from_slice(&buf[..n]),
+        }
+    }
+}
+
+#[test]
+fn stationd_exits_on_sigterm_with_a_relay_session_holding_half_a_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        &in_memory("    relay {\n        address tcp \"127.0.0.1\" 0\n    }\n    bbs {\n    }\n"),
+    );
+    let child = spawn_stationd(&config);
+    let relay_port = child.bound("Relay server", Duration::from_secs(10)).port();
+
+    let mut relay = testkit::wait::connect(relay_port, Duration::from_secs(10));
+    relay.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    relay.write_all(b"VK2DOT\r\nsecret\r\n").unwrap();
+    heard_until(&mut relay, ">\r\n");
+    relay.write_all(b"[FBB-7.0.10-FHB$]\r\nFB P VK2DOT NOAM N7LEM BID456 4 0\rF> 21\r").unwrap();
+    heard_until(&mut relay, "FS +\r");
+    relay.write_all(&[0x01, 0x10, b'F', b'i', b'f', b't', b'h', 0x00]).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    exited_cleanly(child);
+}
+
+#[test]
+fn stationd_stops_gracefully_when_signaled_while_it_reads_a_certificate() {
+    let dir = tempfile::tempdir().unwrap();
+    let cert = dir.path().join("cert.pem");
+    rustix::fs::mkfifoat(rustix::fs::CWD, &cert, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)
+        .unwrap();
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let key = write_file(dir.path(), "key.pem", &certified.signing_key.serialize_pem());
+    let config = write_config(
+        dir.path(),
+        &in_memory(&format!(
+            "    bbs {{\n        smtp {{\n            address tcp \"127.0.0.1\" 0 {{\n                tls {{\n                    cert \"{}\"\n                    key \"{}\"\n                }}\n            }}\n        }}\n    }}\n",
+            cert.display(),
+            key.display()
+        )),
+    );
+
+    let child = spawn_stationd(&config);
+    let fifo = testkit::wait::tried(Duration::from_secs(10), || {
+        rustix::fs::open(
+            &cert,
+            rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::NONBLOCK,
+            rustix::fs::Mode::empty(),
+        )
+    })
+    .expect("stationd opens the SMTP certificate");
+
+    child.sigterm();
+    let _ = std::fs::File::from(fifo).write_all(certified.cert.pem().as_bytes());
+    let output = child.wait_exit(Duration::from_secs(10));
+    let stdout = testkit::process::plain(&String::from_utf8_lossy(&output.stdout));
+    let said: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.split_once(" log: ")?.1.split_once(" log.target=\"stationd\""))
+        .map(|(message, _)| message)
+        .collect();
+    assert_eq!(
+        (output.status.code(), &said[said.len().saturating_sub(3)..]),
+        (
+            Some(0),
+            &[
+                "stationd daemon up: N7LEM — packetd not attached",
+                "Shutdown signal received",
+                "Shutdown complete."
+            ][..]
+        ),
+        "status: {:?}; stderr: {}",
+        output.status,
         String::from_utf8_lossy(&output.stderr)
     );
 }

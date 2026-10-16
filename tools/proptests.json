@@ -495,7 +495,7 @@
   "ubbnode/src/session/mod.rs::Loopback": {
     "not_a_codec": "write hands bytes to the other end of a test loopback; it parses nothing"
   },
-  "ubbnode/src/ssh/sftp.rs::SftpSession": {
+  "stationd/src/sftp.rs::SftpSession": {
     "not_a_codec": "read and write are SFTP file operations the russh-sftp server decodes"
   },
   "urf/src/circuit.rs::Delimited<E>": {

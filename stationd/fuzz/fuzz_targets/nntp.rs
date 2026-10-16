@@ -4,4 +4,4 @@
 
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|data: &[u8]| ubbnode::fuzz::pop3(data));
+fuzz_target!(|data: &[u8]| stationd::fuzz::nntp(data));

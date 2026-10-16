@@ -6,7 +6,7 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use super::discipline::Discipline;
-use crate::table::Table;
+use stationd::table::Table;
 use urf::station::tty::{self as wire, Written};
 use urf::tty::Change;
 

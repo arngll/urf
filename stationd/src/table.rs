@@ -9,12 +9,12 @@ use urf::station::Protocol;
 use urf::station::sessions::Session;
 use urf::types::station;
 
-pub(crate) struct Entry {
-    pub(crate) caller: station::Id,
-    pub(crate) protocol: Protocol,
-    pub(crate) service: String,
-    pub(crate) pid: u32,
-    pub(crate) since: Timestamp,
+pub struct Entry {
+    pub caller: station::Id,
+    pub protocol: Protocol,
+    pub service: String,
+    pub pid: u32,
+    pub since: Timestamp,
 }
 
 enum Command {
@@ -24,11 +24,11 @@ enum Command {
 }
 
 #[derive(Clone)]
-pub(crate) struct Table {
+pub struct Table {
     commands: mpsc::UnboundedSender<Command>,
 }
 
-pub(crate) struct Seat {
+pub struct Seat {
     table: Table,
     number: u64,
 }
@@ -40,20 +40,20 @@ impl Drop for Seat {
 }
 
 impl Table {
-    pub(crate) fn spawn() -> Self {
+    pub fn spawn() -> Self {
         let (commands, received) = mpsc::unbounded_channel();
         tokio::spawn(keep(received));
         Self { commands }
     }
 
-    pub(crate) async fn enter(&self, entry: Entry) -> Option<Seat> {
+    pub async fn enter(&self, entry: Entry) -> Option<Seat> {
         let (reply, number) = oneshot::channel();
         self.commands.send(Command::Enter(entry, reply)).ok()?;
         let number = number.await.ok()?;
         Some(Seat { table: self.clone(), number })
     }
 
-    pub(crate) async fn list(&self) -> Vec<Session> {
+    pub async fn list(&self) -> Vec<Session> {
         let (reply, sessions) = oneshot::channel();
         if self.commands.send(Command::List(reply)).is_err() {
             return Vec::new();

@@ -10,7 +10,7 @@ use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
-use crate::table::{Entry, Table};
+use stationd::table::{Entry, Table};
 use urf::circuit::Circuit;
 use urf::config::services::Attach;
 use urf::station::Protocol;

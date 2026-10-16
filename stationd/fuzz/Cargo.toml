@@ -1,0 +1,43 @@
+[package]
+name = "stationd-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+stationd = { path = "..", features = ["fuzz"] }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "imap"
+path = "fuzz_targets/imap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "nntp"
+path = "fuzz_targets/nntp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pop3"
+path = "fuzz_targets/pop3.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "smtp"
+path = "fuzz_targets/smtp.rs"
+test = false
+doc = false
+bench = false

@@ -5,7 +5,23 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+fuzz = []
+
 [dependencies]
+imap-next = { version = "0.3", features = ["stream"] }
+winnow = "1"
+russh-sftp = "3.0"
+chrono = { version = "0.4", default-features = false }
+unftp-core = "0.1"
+libunftp = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+smtp-proto = "0.2"
+mail-parser = "0.11.9"
+base64 = "0.23"
+tokio-rustls = "0.26"
+rustls = "0.23"
+strum = { version = "0.28", features = ["derive"] }
+wildmatch = "2.6.1"
 bytes = { workspace = true }
 futures-util = "0.3"
 hex = "0.4"
@@ -24,16 +40,10 @@ jiff = { workspace = true }
 async-trait = { workspace = true }
 rustix = { workspace = true }
 urf.workspace = true
-winnow = "1"
-smtp-proto = "0.2"
 igd-next = { version = "0.18", features = ["aio_tokio"] }
-rustls = "0.23"
 webpki-roots = "1"
 rustls-pki-types = { version = "1", features = ["std"] }
 crc32fast = "1"
-base64 = "0.23"
-tokio-rustls = "0.26"
-mail-parser = "0.11.9"
 mail-builder = "1.0.0"
 
 anyhow = { workspace = true }
@@ -43,6 +53,7 @@ async-channel = "2"
 [dev-dependencies]
 proptest = { workspace = true }
 rusqlite = { workspace = true }
+rcgen = "0.14"
 urf = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

@@ -36,7 +36,7 @@ enum OpenHandle {
 }
 
 /// SFTP session handler backed by the BBS message store.
-pub(crate) struct SftpSession {
+pub struct SftpSession {
     messages: message::Handle,
     node_id: station::Id,
     /// Authenticated user's callsign.
@@ -49,7 +49,7 @@ pub(crate) struct SftpSession {
 
 impl SftpSession {
     /// Create a new SFTP session for the given authenticated user.
-    pub(crate) fn new(
+    pub fn new(
         messages: message::Handle,
         node_id: station::Id,
         operator: station::Callsign,
@@ -175,7 +175,7 @@ impl SftpSession {
     }
 }
 
-pub(crate) async fn serve(sftp: SftpSession, circuit: urf::circuit::Circuit) {
+pub async fn serve(sftp: SftpSession, circuit: urf::circuit::Circuit) {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
     urf::circuit::pump(circuit, ours);
     russh_sftp::server::run(theirs, sftp).await;

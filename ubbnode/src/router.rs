@@ -31,7 +31,6 @@ pub struct ServiceRouter {
     destinations: Destinations,
     machinery: Machinery,
     auth: urf::auth::AuthService,
-    messages: urf::store::message::Handle,
     mheard: urf::store::mheard::Handle,
     chat: Option<crate::services::chat::Handle>,
 }
@@ -42,11 +41,10 @@ impl ServiceRouter {
         destinations: Destinations,
         machinery: Machinery,
         auth: urf::auth::AuthService,
-        messages: urf::store::message::Handle,
         mheard: urf::store::mheard::Handle,
         chat: Option<crate::services::chat::Handle>,
     ) -> Self {
-        Self { destinations, machinery, auth, messages, mheard, chat }
+        Self { destinations, machinery, auth, mheard, chat }
     }
 
     async fn answer_chat_link(
@@ -128,16 +126,6 @@ impl Router for ServiceRouter {
             circuit.disconnect();
             return Answered::Refused;
         }
-        if info.protocol == Protocol::Sftp {
-            let sftp = crate::ssh::sftp::SftpSession::new(
-                self.messages.clone(),
-                self.machinery.node_id,
-                *user.operator(),
-            );
-            tokio::spawn(crate::ssh::sftp::serve(sftp, circuit));
-            return Answered::Transfer;
-        }
-
         let service = self.destinations.service_for(&info.local, info.service.as_ref());
         let Some(circuit) = self.answer_chat_link(&service, &user, circuit).await else {
             return Answered::Transfer;
@@ -263,7 +251,6 @@ mod tests {
                 max_data_wait: std::time::Duration::ZERO,
             },
             ts.auth.clone(),
-            ts.messages.clone(),
             ts.mheard.clone(),
             chat,
         )
@@ -647,7 +634,6 @@ mod terminal_tests {
                 max_data_wait: std::time::Duration::ZERO,
             },
             ts.auth.clone(),
-            ts.messages.clone(),
             ts.mheard.clone(),
             None,
         )
@@ -825,19 +811,6 @@ mod terminal_tests {
             String::from_utf8_lossy(&heard_until(&mut far, b"hello\r\nhello\r\n").await),
             "hello\r\nhello\r\n"
         );
-    }
-
-    #[tokio::test]
-    async fn an_sftp_circuit_is_answered_by_the_mailbox_sftp_server() {
-        let (ts, _cancel) = spawn_station();
-        let (near, mut far) = pair(16);
-        router(&ts, Destinations::default(), ts.app_modes())
-            .route(terminal(Protocol::Sftp, "K1ABC", "127.0.0.1:8022"), near)
-            .await;
-        far.send(bytes::Bytes::from_static(&[0, 0, 0, 5, 1, 0, 0, 0, 3])).await.unwrap();
-        let reply = heard_until(&mut far, &[2, 0, 0, 0, 3]).await;
-        assert_eq!(&reply[4..9], &[2, 0, 0, 0, 3], "SSH_FXP_VERSION 3: {reply:?}");
-        assert_eq!(ts.sessions.view().len(), 0, "an SFTP circuit is not a node session");
     }
 
     #[test]

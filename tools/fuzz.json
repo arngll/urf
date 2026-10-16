@@ -31,12 +31,14 @@
     "didadit": {"runs": 360000, "seconds": 2400, "max_len": 4096},
     "fbb_proposal": {"runs": 1000000, "seconds": 2400, "max_len": 512},
     "fbb_transfer": {"runs": 1000000, "seconds": 900, "max_len": 4096},
-    "imap": {"runs": 1000000, "seconds": 3900, "max_len": 512},
     "lzhuf": {"runs": 90000, "seconds": 2400, "max_len": 4096},
     "monitor": {"runs": 1000000, "seconds": 2400, "max_len": 512},
+    "telnet": {"runs": 1000000, "seconds": 4900, "max_len": 512}
+  },
+  "stationd": {
+    "imap": {"runs": 1000000, "seconds": 3900, "max_len": 512},
     "nntp": {"runs": 1000000, "seconds": 3600, "max_len": 512},
     "pop3": {"runs": 1000000, "seconds": 2700, "max_len": 512},
-    "smtp": {"runs": 1000000, "seconds": 2400, "max_len": 512},
-    "telnet": {"runs": 1000000, "seconds": 4900, "max_len": 512}
+    "smtp": {"runs": 1000000, "seconds": 2400, "max_len": 512}
   }
 }

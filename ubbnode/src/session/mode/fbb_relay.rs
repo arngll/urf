@@ -13,7 +13,7 @@
 //! [`answer`](urf::mail::forward::session::answer) drives over a
 //! [`Link`]; this module is the bridge from a session's [`Tty`] to it.
 //!
-//! The same protocol over TCP is [`relay`](crate::relay), which
+//! The same protocol over TCP is stationd's `relay`, which
 //! authenticates a caller first.  A session already knows who called.
 
 use crate::session::State;

@@ -76,7 +76,7 @@ pub(crate) struct Router {
     conferences: Conferences,
     transmit: urf::config::services::ServicesConfig,
     auth: urf::auth::AuthService,
-    mheard: urf::store::mheard::Handle,
+    stores: urf::store::Stores,
     manager: Manager,
     ubbnode: PathBuf,
 }
@@ -106,13 +106,13 @@ impl Router {
     pub(crate) fn new(
         destinations: Destinations,
         auth: urf::auth::AuthService,
-        mheard: urf::store::mheard::Handle,
+        stores: urf::store::Stores,
         manager: Manager,
         ubbnode: PathBuf,
         transmit: urf::config::services::ServicesConfig,
         conferences: Conferences,
     ) -> Self {
-        Self { destinations, conferences, transmit, auth, mheard, manager, ubbnode }
+        Self { destinations, conferences, transmit, auth, stores, manager, ubbnode }
     }
 
     fn ubbnode(&self, mode: &str, more: &[&str]) -> Program {
@@ -153,7 +153,7 @@ impl Router {
             frequency: None,
             locator: None,
         };
-        if let Err(e) = self.mheard.update(&heard) {
+        if let Err(e) = self.stores.mheard.update(&heard) {
             log::warn!("heard-stations store: {e}");
         }
     }
@@ -202,8 +202,13 @@ impl Router {
             }
             Login::Ssh(Channel::Shell) => (Protocol::Ssh, Origin::Ssh, true),
             Login::Ssh(Channel::Sftp) => {
-                log::info!("SFTP from {}: not served", offer.remote);
-                offer.circuit.disconnect();
+                log::info!("SFTP from {} as {}", offer.remote, offer.user);
+                let sftp = stationd::sftp::SftpSession::new(
+                    self.stores.messages.clone(),
+                    *self.auth.node_id(),
+                    *offer.user.operator(),
+                );
+                tokio::spawn(stationd::sftp::serve(sftp, offer.circuit));
                 return;
             }
         };

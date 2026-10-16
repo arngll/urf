@@ -114,7 +114,6 @@ fn preflight(invocation: &Invocation, sc: &urf::config::Config) -> anyhow::Resul
 }
 
 struct Wiring {
-    my_id: station::Id,
     station_label: String,
     station: ubbnode::session::mode::StationView,
     engine: ubbnode::session::mode::EngineHandles,
@@ -123,21 +122,8 @@ struct Wiring {
     maker: ubbnode::session::mode::Maker,
     app_modes: Arc<ubbnode::session::mode::AppModes>,
     auth: auth::AuthService,
-    forward: urf::mail::forward::Handle,
-    sessions: urf::sessions::Sessions,
-    packet: Arc<urf::packet::Protocol>,
     tls_state: Option<tls::TlsState>,
     cancel: CancellationToken,
-}
-
-impl Wiring {
-    fn binding(
-        &self,
-        addr: std::net::SocketAddr,
-        tls: Option<tls::TlsState>,
-    ) -> urf::serve::Binding {
-        urf::serve::Binding { addr, cancel: self.cancel.clone(), tls }
-    }
 }
 
 fn open_stores(
@@ -254,14 +240,12 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
             max_data_wait: sc.station.max_data_wait,
         },
         auth.clone(),
-        stores.messages.clone(),
         stores.mheard.clone(),
         services.chat.clone(),
     ));
     packet.listen(router.clone());
 
     Ok(Wiring {
-        my_id,
         station_label,
         station,
         engine,
@@ -270,9 +254,6 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
         maker,
         app_modes,
         auth,
-        forward,
-        sessions,
-        packet,
         tls_state,
         cancel: cancel.clone(),
     })
@@ -375,7 +356,6 @@ async fn start_servers(
     let tls_for =
         |binding: &urf::config::services::TcpBinding| presented(binding, w.tls_state.as_ref());
 
-    let mail = svc.bbs.as_ref();
     if let Some(cfg) = &svc.http {
         serve("HTTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
             http::start_http_server(
@@ -398,97 +378,6 @@ async fn start_servers(
         })
         .await?;
     }
-    if let Some(cfg) = mail.and_then(|m| m.listeners.smtp.as_ref()) {
-        serve("SMTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
-            ubbnode::smtp::start_smtp_server(
-                w.binding(addr, tls),
-                w.auth.clone(),
-                w.my_id,
-                Some(w.forward.clone()),
-                sc.isp.is_some(),
-            )
-        })
-        .await?;
-    }
-    if let Some(cfg) = mail.and_then(|m| m.listeners.pop3.as_ref()) {
-        serve("POP3", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
-            ubbnode::pop3::start_pop3_server(
-                w.binding(addr, tls),
-                w.auth.clone(),
-                w.my_id,
-                w.stores.messages.clone(),
-            )
-        })
-        .await?;
-    }
-    if let Some(cfg) = mail.and_then(|m| m.listeners.nntp.as_ref()) {
-        serve("NNTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
-            ubbnode::nntp::server::start_nntp_server(
-                w.binding(addr, tls),
-                w.auth.clone(),
-                w.my_id,
-                w.stores.messages.clone(),
-                Some(w.forward.clone()),
-            )
-        })
-        .await?;
-    }
-    if let Some(cfg) = mail.and_then(|m| m.listeners.imap.as_ref()) {
-        serve("IMAP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
-            ubbnode::imap::server::start_imap_server(
-                w.binding(addr, tls),
-                w.auth.clone(),
-                w.my_id,
-                w.stores.messages.clone(),
-            )
-        })
-        .await?;
-    }
-    if let Some(cfg) = mail.and_then(|m| m.listeners.ftp.as_ref()) {
-        serve("FTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, _tls| {
-            ubbnode::ftp::start_ftp_server(
-                addr,
-                cfg.passive_ports,
-                w.auth.clone(),
-                w.my_id,
-                w.stores.messages.clone(),
-                w.cancel.clone(),
-            )
-        })
-        .await?;
-    }
-    if let Some(cfg) = &svc.finger {
-        serve("Finger", &cfg.tcp, &tls_for, &mut server_handles, |addr, _tls| {
-            ubbnode::finger::start_finger_server(
-                addr,
-                ubbnode::finger::FingerState {
-                    node_id: w.my_id,
-                    sessions: w.sessions.view(),
-                    profiles: w.stores.profiles.clone(),
-                },
-                w.cancel.clone(),
-            )
-        })
-        .await?;
-    }
-    if let Some(cfg) = &svc.relay {
-        serve("Relay", &cfg.tcp, &tls_for, &mut server_handles, |addr, _tls| {
-            ubbnode::relay::start_relay_server(
-                addr,
-                cfg.fallback_to_relay,
-                if cfg.authenticate {
-                    ubbnode::relay::Login::Checked(w.auth.clone())
-                } else {
-                    ubbnode::relay::Login::Open
-                },
-                w.packet.clone(),
-                Some(w.forward.clone()),
-                w.cancel.clone(),
-            )
-        })
-        .await?;
-    }
-
     Ok(server_handles)
 }
 

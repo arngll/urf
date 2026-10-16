@@ -47,16 +47,8 @@ pub(crate) mod node;
 pub mod services;
 
 // The servers in front of the stores.
-pub mod finger;
-pub mod ftp;
 pub mod http;
-pub mod imap;
-pub mod nntp;
-pub mod pop3;
-pub mod relay;
 pub(crate) mod rhp;
-pub mod smtp;
-pub(crate) mod ssh;
 
 // The registry of application modes the servers share.
 pub mod wiring;

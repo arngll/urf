@@ -26,7 +26,6 @@ use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
-use urf::sessions::SessionsView;
 use urf::types::station;
 use urf::types::user;
 
@@ -120,7 +119,7 @@ pub(crate) fn format_users_response(node_id: &station::Id, users: &[OnlineUser])
 #[derive(Clone)]
 pub struct FingerState {
     pub node_id: station::Id,
-    pub sessions: SessionsView,
+    pub table: crate::table::Table,
     pub profiles: urf::store::profile::Handle,
 }
 
@@ -173,17 +172,16 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
 
     let response = match query {
         Query::ListUsers => {
-            let users_data = crate::commands::query_users(&state.sessions);
-
-            let users: Vec<OnlineUser> = users_data
-                .sessions
+            let users: Vec<OnlineUser> = state
+                .table
+                .list()
+                .await
                 .into_iter()
-                .map(|entry| {
-                    let desc = match entry.placed {
-                        Some(placed) => format!("{} <--> {placed}", entry.local),
-                        None => entry.local,
-                    };
-                    OnlineUser { description: desc }
+                .map(|session| OnlineUser {
+                    description: format!(
+                        "{} {} {}",
+                        session.caller, session.protocol, session.service
+                    ),
                 })
                 .collect();
 
@@ -199,10 +197,11 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             };
             let online = state
-                .sessions
-                .snapshot()
+                .table
+                .list()
+                .await
                 .iter()
-                .any(|e| e.record.user.callsign() == operator.as_str());
+                .any(|session| session.caller.callsign() == operator.as_str());
             format_user_response(&state.node_id, profile.as_ref().map(|p| (p, online)))
         }
     };
