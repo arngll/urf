@@ -2687,11 +2687,30 @@ The interface is [terminal-interface.md](../../sessiond/design/terminal-interfac
 
 ## 11. Migration
 
-Each step is one bead-sized task under urf-e5u.  Each is test-first,
-and each leaves the workspace building with its tests passing.  The
-old service stays until step 17, and packetd serves both
-meanwhile.  urf-e5u.1 to .6 fix today's defects on the old API in
-the meantime.
+The owner replaced the staged plan below with a cutover (2026-10-16:
+"Get rid of the old API now.  Just delete it.  Then fix everything to
+build and work with the new API").  There were no users to keep
+working, so nothing serves both interfaces: the old `service Packet`,
+its messages and every conversion to them are gone, packetd serves
+`packet.v1` alone, and every client moved to it at once.  Steps 1 to
+5 landed as planned; steps 7 to 13 landed together as the cutover of
+packetd, and 14 and 16 with the clients; 17 folded into the cutover.
+The steps are kept below as the record of what the plan was.
+
+packetd serves `packet.v1` with these differences from sections 6 to 8,
+each to be closed later:
+
+- **Held calls are already answered at layer 2.**  packetd offers an
+  AX.25 call once the link is up, as it did before, so the far end has
+  had its UA when the call is held (A2), and a refusal or a hold
+  timeout disconnects rather than answering DM.  NET/ROM and ROSE
+  calls are confirmed when they are offered, as before.
+- **The station identity is still packetd's configuration** (step 6):
+  `Configure` and `Configuration` answer `UNIMPLEMENTED`.
+- **The monitor** fills `Observed.raw`, `port`, `at`, `direction` and
+  `ax25`, but not `layer3`, and never reports `Dropped`.
+- **Raw frames** (B3) and **`SetOptions`** answer `UNIMPLEMENTED`;
+  `Calls` does not offer held calls again on a new stream (A7).
 
 1. **Approve this document.**
 2. **Add the v1 protos** under `proto/packet/proto/packet/v1/`:
