@@ -32,7 +32,7 @@ use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::config::{NetromConfig, PortNetrom, StaticRoute};
 use crate::link_thread::{LinkThread, Woke};
-use crate::listener::{self, Address, Answer, Calls, Incoming, Kind, Ports};
+use crate::listener::{Address, Answer, Calls, Incoming, Kind, Ports};
 use crate::rose::{self, Rose};
 use crate::router::{self, Router};
 use crate::served::Picked;
