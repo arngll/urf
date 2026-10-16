@@ -7,13 +7,11 @@
 use proptest::prelude::*;
 
 use super::{Code, Decided, Fit, SoftSymbol};
+use crate::psk::viterbi::TAIL;
 
 /// The Viterbi stream's traceback: the symbols it holds before it
 /// decides the first bit.
 const TRACEBACK: usize = 35;
-
-/// The zeros that drive the convolutional encoder back to state 0.
-const TAIL: usize = 6;
 
 /// The bits a marked LDPC stream codeword carries.
 const LDPC_BLOCK: usize = 256;

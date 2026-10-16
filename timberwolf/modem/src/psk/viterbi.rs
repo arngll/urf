@@ -221,41 +221,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encoder_deterministic() {
-        let mut enc = ConvEncoder::new();
-        let bits = [true, false, true, true, false, true, false, false];
-        let encoded = enc.encode(&bits);
-        assert_eq!(encoded.len(), 8);
-
-        // Same input should give same output.
-        let mut enc2 = ConvEncoder::new();
-        let encoded2 = enc2.encode(&bits);
-        assert_eq!(encoded, encoded2);
+    fn the_tail_returns_the_encoder_to_the_start_state() {
+        let a = [true, true, false, true, true, true];
+        let b = [false, true, true, false];
+        let terminated: Vec<bool> = a.iter().chain(&[false; TAIL]).chain(&b).copied().collect();
+        assert_eq!(encode(&terminated), [encode(&a), encode(&b)].concat());
     }
 
     #[test]
-    fn encoder_flush_returns_to_zero() {
-        let mut enc = ConvEncoder::new();
-        enc.encode(&[true, true, true, true]);
-        let _tail = enc.flush();
-        // After flush, state should be 0.
-        let (g1, g2) = enc.encode_bit(false);
-        // All zeros in state + zero input = zero output.
-        assert!(!g1);
-        assert!(!g2);
+    fn a_one_bit_from_the_start_state_is_sent_as_two_ones() {
+        assert_eq!(encode(&[true])[0], (true, true));
+        assert_eq!(encode(&[true]).len(), 1 + TAIL);
+    }
+
+    #[test]
+    fn one_step_from_the_start_state_reaches_states_0_and_32() {
+        let trellis = Trellis::new();
+        let mut start = [f32::NEG_INFINITY; NUM_STATES];
+        start[0] = 0.0;
+        let mut survivors = [u8::MAX; NUM_STATES];
+        let metrics = trellis.step(1.0, 1.0, &start, &mut survivors);
+        let mut expected = [f32::NEG_INFINITY; NUM_STATES];
+        expected[0] = 2.0;
+        expected[32] = -2.0;
+        assert_eq!(metrics, expected);
+        assert_eq!(survivors[0], 0);
+        assert_eq!(survivors[32], 0);
+        assert_eq!(best_state(&metrics), 0);
+        assert_eq!(best_state(&[f32::NEG_INFINITY; NUM_STATES]), 0);
     }
 
     #[test]
     fn decode_clean_matches_input() {
-        let mut enc = ConvEncoder::new();
         let data: Vec<bool> = vec![
             true, false, true, true, false, false, true, false, true, true, false, true, false,
             true, true, false,
         ];
-
-        // Encode + flush.
-        let mut encoded = enc.encode(&data);
-        encoded.extend(enc.flush());
+        let encoded = encode(&data);
 
         // Convert to perfect LLRs (hard decision, large magnitude).
         let llrs: Vec<(f32, f32)> = encoded
@@ -282,11 +284,8 @@ mod tests {
 
     #[test]
     fn decode_with_errors() {
-        let mut enc = ConvEncoder::new();
         let data: Vec<bool> = (0..32).map(|i| i % 3 == 0).collect();
-
-        let mut encoded = enc.encode(&data);
-        encoded.extend(enc.flush());
+        let encoded = encode(&data);
 
         // Add some soft errors (reduce confidence on some bits).
         let mut llrs: Vec<(f32, f32)> = encoded
@@ -314,11 +313,8 @@ mod tests {
 
     #[test]
     fn decode_soft_input_better_than_hard() {
-        let mut enc = ConvEncoder::new();
         let data: Vec<bool> = (0..64).map(|i| (i * 7 + 3) % 5 < 2).collect();
-
-        let mut encoded = enc.encode(&data);
-        encoded.extend(enc.flush());
+        let encoded = encode(&data);
 
         // Soft LLRs with varying confidence.
         let llrs: Vec<(f32, f32)> = encoded

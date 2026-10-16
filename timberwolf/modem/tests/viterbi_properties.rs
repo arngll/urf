@@ -6,10 +6,7 @@
 //! however wrong, without panicking.
 
 use proptest::prelude::*;
-use twmodem::psk::viterbi::{ConvEncoder, ViterbiDecoder};
-
-/// The zeros that drive the encoder back to state 0: K - 1.
-const TAIL: usize = 6;
+use twmodem::psk::viterbi::{TAIL, ViterbiDecoder, encode};
 
 /// A channel bit's LLR at `confidence`: positive for 0, negative for 1.
 fn llr(bit: bool, confidence: f32) -> f32 {
@@ -18,10 +15,7 @@ fn llr(bit: bool, confidence: f32) -> f32 {
 
 /// `bits` encoded and flushed, as LLR pairs at `confidence`.
 fn channel(bits: &[bool], confidence: f32) -> Vec<(f32, f32)> {
-    let mut encoder = ConvEncoder::new();
-    let mut pairs = encoder.encode(bits);
-    pairs.extend(encoder.flush());
-    pairs.into_iter().map(|(a, b)| (llr(a, confidence), llr(b, confidence))).collect()
+    encode(bits).into_iter().map(|(a, b)| (llr(a, confidence), llr(b, confidence))).collect()
 }
 
 fn bits() -> impl Strategy<Value = Vec<bool>> {
