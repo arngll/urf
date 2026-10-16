@@ -482,7 +482,6 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
     // A Maker with mail, so a partner's SID reaches the
     // forwarding protocol rather than a refusal.
     let maker = mode::Maker::with_mail(
-        ts.station_view(),
         ts.engine_handles(),
         mode::MailHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),

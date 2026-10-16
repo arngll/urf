@@ -91,6 +91,9 @@ pub enum TelemetryError {
 
     #[error("failed to create OTLP exporter: {0}")]
     Exporter(#[from] opentelemetry_otlp::ExporterBuildError),
+
+    #[error("cannot open the log: {0}")]
+    Log(#[from] std::io::Error),
 }
 
 /// Choose the tracing filter directives: `RUST_LOG` wins when it
@@ -121,19 +124,40 @@ fn choose_filter(rust_log: Option<&str>, config_filter: &str) -> (String, Vec<St
 /// - `OTEL_EXPORTER_OTLP_ENDPOINT` overrides `config.otlp_endpoint`
 /// - `OTEL_SERVICE_NAME` overrides `config.service_name`
 pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, TelemetryError> {
+    init_writing(
+        binary,
+        config,
+        tracing_subscriber::fmt::writer::BoxMakeWriter::new(std::io::stdout),
+    )
+}
+
+pub fn init_appending(
+    binary: &str,
+    config: &TelemetryConfig,
+    log: &std::path::Path,
+) -> Result<TelemetryGuard, TelemetryError> {
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
+    let writer = tracing_subscriber::fmt::writer::BoxMakeWriter::new(std::sync::Mutex::new(file));
+    init_writing(binary, config, writer)
+}
+
+fn init_writing(
+    binary: &str,
+    config: &TelemetryConfig,
+    writer: tracing_subscriber::fmt::writer::BoxMakeWriter,
+) -> Result<TelemetryGuard, TelemetryError> {
     // Best-effort: if a global logger is already set, the bridge is
     // unavailable but tracing itself still works fine.
     let _ = tracing_log::LogTracer::init();
 
     let (directives, warnings) =
         choose_filter(std::env::var("RUST_LOG").ok().as_deref(), &config.log_filter);
-    for warning in &warnings {
-        // The subscriber is not installed yet — stderr is all we have.
-        eprintln!("telemetry: {warning}");
-    }
     let filter = EnvFilter::new(directives);
 
-    let fmt_layer = tracing_subscriber::fmt::layer().with_target(true).with_thread_ids(false);
+    let fmt_layer = tracing_subscriber::fmt::layer()
+        .with_target(true)
+        .with_thread_ids(false)
+        .with_writer(writer);
 
     // Env var overrides config file for OTLP endpoint.
     let otlp_endpoint =
@@ -193,6 +217,9 @@ pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, Te
                 .with(otel_log_layer),
         )?;
 
+        for warning in &warnings {
+            log::warn!("telemetry: {warning}");
+        }
         log::info!("OpenTelemetry export enabled to {endpoint}");
 
         Ok(TelemetryGuard {
@@ -203,6 +230,9 @@ pub fn init(binary: &str, config: &TelemetryConfig) -> Result<TelemetryGuard, Te
         tracing::subscriber::set_global_default(
             tracing_subscriber::registry().with(filter).with(fmt_layer),
         )?;
+        for warning in &warnings {
+            log::warn!("telemetry: {warning}");
+        }
 
         Ok(TelemetryGuard { tracer_provider: None, logger_provider: None })
     }

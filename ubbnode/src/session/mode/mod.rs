@@ -10,7 +10,7 @@
 //!
 //! Resumable modes (Node, BBS, Chat) are cached by [`Cache`] across
 //! transitions — re-entering a mode resumes the existing object with
-//! all state intact.  Ephemeral modes (Gateway, FBB, Spawn) are
+//! all state intact.  Ephemeral modes (Gateway, FBB) are
 //! created fresh each time.
 //!
 //! Resumable modes are application-owned: the binary assembles an
@@ -29,7 +29,6 @@ pub(crate) mod convers;
 pub(crate) mod didadit;
 mod fbb_relay;
 pub(crate) mod gateway;
-mod spawn;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -41,7 +40,6 @@ use urf::monitor::MonitorFrame;
 
 use jiff::Timestamp;
 use tokio::sync::broadcast;
-use urf::config;
 use urf::mail::fbb::sid::SidFlags;
 use urf::monitor::MonitorLog;
 use urf::packet::ProtocolError;
@@ -121,8 +119,6 @@ pub(crate) enum Next {
         ours: SidFlags,
         theirs: SidFlags,
     },
-    /// Spawn an external command as a child process with piped stdio.
-    Spawn(Arc<config::services::SpawnServiceConfig>),
     /// Authenticated Block Transfer Protocol session.
     Abtp,
     Didadit(didadit::Transfer),
@@ -145,7 +141,6 @@ impl From<&Next> for urf::sessions::Doing {
             Next::Didadit(_) => Self::Didadit,
             Next::FbbRelay { .. } => Self::Relay,
             Next::Call(_) => Self::Calling,
-            Next::Spawn(command) => Self::Spawn(command.name.clone()),
         }
     }
 }
@@ -183,11 +178,7 @@ impl Next {
             Self::Chat => Some(Kind::Chat),
             Self::Convers => Some(Kind::Convers),
             Self::ConversAddress => Some(Kind::ConversAddress),
-            Self::Call(_)
-            | Self::FbbRelay { .. }
-            | Self::Spawn(_)
-            | Self::Abtp
-            | Self::Didadit(_) => None,
+            Self::Call(_) | Self::FbbRelay { .. } | Self::Abtp | Self::Didadit(_) => None,
         }
     }
 }
@@ -342,6 +333,7 @@ pub struct EngineHandles {
     /// Monitor frame broadcast.
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
     pub capture: urf::monitor::Capture,
+    pub station: Option<urf::station::sessions::Sessions>,
 }
 
 // ── Maker ────────────────────────────────────────────────────
@@ -359,7 +351,6 @@ pub struct EngineHandles {
 /// Modes never hold or see the `Maker`.
 #[derive(Clone)]
 pub struct Maker {
-    station: StationView,
     engine: EngineHandles,
     /// The store and the forward task, where mail is configured.
     ///
@@ -408,20 +399,15 @@ async fn wait_for_interrupt(tty: &mut Tty, typed: &mut Vec<u8>) {
 }
 
 impl Maker {
-    /// The station this makes modes for.
-    pub(crate) fn station(&self) -> &StationView {
-        &self.station
-    }
-
     /// Create a `Maker` from daemon-side sub-structs.
     #[cfg(test)]
-    pub(crate) fn new(station: StationView, engine: EngineHandles) -> Self {
-        Self { station, engine, mail: None }
+    pub(crate) fn new(engine: EngineHandles) -> Self {
+        Self { engine, mail: None }
     }
 
     /// The same, for a station that handles mail.
-    pub fn with_mail(station: StationView, engine: EngineHandles, mail: MailHandles) -> Self {
-        Self { station, engine, mail: Some(mail) }
+    pub fn with_mail(engine: EngineHandles, mail: MailHandles) -> Self {
+        Self { engine, mail: Some(mail) }
     }
 
     /// Construct a Gateway mode for an outbound connect.
@@ -495,14 +481,6 @@ impl Maker {
             Some(mail) => Box::new(fbb_relay::FbbRelayMode::new(mail.clone(), ours, theirs)),
             None => Box::new(ErrorStub::new("Mail is not configured here.\n".into())),
         }
-    }
-
-    /// Construct a Spawn mode for an external command.
-    pub(crate) fn spawn(
-        &self,
-        service: &Arc<config::services::SpawnServiceConfig>,
-    ) -> Box<dyn Mode> {
-        Box::new(spawn::SpawnMode::new(service.clone()))
     }
 
     pub(crate) fn didadit(&self, transfer: didadit::Transfer, state: &State) -> Box<dyn Mode> {
@@ -592,7 +570,6 @@ impl Cache {
             Next::FbbRelay { ours, theirs } => {
                 return self.ephemeral(maker.fbb_relay(*ours, *theirs));
             }
-            Next::Spawn(cmd) => return self.ephemeral(maker.spawn(cmd)),
             Next::Abtp => return self.ephemeral(maker.abtp(state).await),
             Next::Didadit(transfer) => {
                 return self.ephemeral(maker.didadit(transfer.clone(), state));
@@ -633,9 +610,6 @@ mod tests {
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
     use crate::test_helpers::spawn_station;
-    use urf::config::services::Name;
-    use urf::config::services::Program;
-    use urf::config::services::SpawnServiceConfig;
     use urf::sessions::Origin;
     use urf::sessions::SessionRecord;
 
@@ -757,17 +731,6 @@ mod tests {
             said(Next::Call(Endpoint::Netrom { dst: id("N7LEM"), user: id("VK2DOT") })),
             "call"
         );
-        assert_eq!(
-            said(Next::Spawn(Arc::new(SpawnServiceConfig {
-                attach: urf::config::services::Attach::Tty,
-                name: Name::parse("TIP").unwrap(),
-                program: Program::parse("/opt/local/sbin/axpad").unwrap(),
-                args: Vec::new(),
-                address: Vec::new()
-            }))),
-            "TIP",
-            "a spawn is known by the name its service was given, not by its program"
-        );
     }
 
     #[test]
@@ -778,17 +741,6 @@ mod tests {
         );
         assert_eq!(
             Next::FbbRelay { ours: SidFlags::default(), theirs: SidFlags::default() }.kind(),
-            None
-        );
-        assert_eq!(
-            Next::Spawn(Arc::new(SpawnServiceConfig {
-                attach: urf::config::services::Attach::Tty,
-                name: Name::parse("TEST").unwrap(),
-                program: Program::parse("/bin/echo").unwrap(),
-                args: vec!["hello".into()],
-                address: Vec::new()
-            }))
-            .kind(),
             None
         );
         assert_eq!(Next::Abtp.kind(), None);
@@ -942,33 +894,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn spawn_runs_command_via_cache() {
-        let mut cache = Cache::new();
-        let (maker, modes) = make_station();
-        let mut io = MockIo::new();
-        let mut state = test_state();
-
-        let cmd = Arc::new(SpawnServiceConfig {
-            attach: urf::config::services::Attach::Tty,
-            name: Name::parse("TEST").unwrap(),
-            program: Program::parse("/bin/sh").unwrap(),
-            args: vec!["-c".into(), "echo hello".into()],
-            address: Vec::new(),
-        });
-        let mode = cache
-            .get_or_create(&Next::Spawn(cmd), &maker, &modes, &state, MockIo::new().tty())
-            .await;
-        let result = mode.run(io.tty(), &mut state).await;
-
-        assert_eq!(result, Some(Leave::Back));
-        let output = io.take_output().await;
-        assert_eq!(output, vec!["hello\n"]);
-        // Spawn is ephemeral — not in the cached map.
-        assert!(cache.cached.is_empty());
-        assert!(cache.ephemeral.is_some());
-    }
-
-    #[tokio::test]
     async fn an_error_stub_is_not_cached() {
         let mut cache = Cache::new();
         let (maker, modes) = make_station();
@@ -1029,7 +954,6 @@ mod tests {
             asked
         });
         let maker = Maker::with_mail(
-            ts.station_view(),
             ts.engine_handles(),
             MailHandles {
                 clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),

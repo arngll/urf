@@ -95,6 +95,7 @@ pub(crate) enum Command {
         link_id: LinkId,
         outbound: mpsc::Sender<Outbound>,
     },
+    #[cfg_attr(not(test), allow(dead_code))]
     HeardOf {
         node: station::Id,
         reply: oneshot::Sender<bool>,
@@ -172,6 +173,7 @@ pub struct LinkInfo {
 #[derive(Debug, Clone)]
 pub struct Handle {
     cmd_tx: mpsc::Sender<Command>,
+    #[cfg_attr(not(test), allow(dead_code))]
     links: Arc<HashMap<station::Id, mpsc::Sender<Circuit>>>,
 }
 
@@ -192,6 +194,7 @@ impl Handle {
         reply_rx.await.map_err(|_| ChatError::Gone)?.map_err(ChatError::Refused)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn answer(
         &self,
         caller: &station::Id,

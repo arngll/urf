@@ -349,3 +349,47 @@ fn stationd_stops_gracefully_when_signaled_while_it_reads_a_certificate() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn stationd_refuses_two_services_at_one_callsign() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        r#"
+station {
+    id "N7LEM"
+    storage ":memory:"
+}
+services {
+    bbs {
+        address ax25 "N7LEM-1"
+    }
+    chat {
+        address ax25 "N7LEM-1"
+    }
+}
+"#,
+    );
+    let output = spawn_stationd(&config).wait_exit(Duration::from_secs(5));
+    assert!(!output.status.success(), "stationd must refuse a callsign two services claim");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "Error: the BBS and chat are both configured at N7LEM-1\n"
+    );
+}
+
+#[test]
+fn stationd_refuses_a_packetd_address_that_is_not_an_endpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = write_config(
+        dir.path(),
+        "station {\n    id \"N7LEM\"\n}\ntnc {\n    address url \"not an endpoint\"\n}\n",
+    );
+    let output = spawn_stationd(&config).wait_exit(Duration::from_secs(10));
+    assert!(!output.status.success(), "stationd must refuse an unusable packetd address");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("address url: 'not an endpoint' (not a gRPC endpoint"),
+        "the error names what the operator wrote: {stderr}"
+    );
+}

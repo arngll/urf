@@ -46,27 +46,6 @@ pub fn spawn_ubbnode_with(flags: &[&str], config: &Path) -> ChildGuard {
     spawn_binary(Path::new(env!("CARGO_BIN_EXE_ubbnode")), flags, config)
 }
 
-pub fn spawn_stationd(config: &Path) -> ChildGuard {
-    spawn_binary(stationd(), &[], config)
-}
-
-pub fn stationd() -> &'static Path {
-    static STATIOND: OnceLock<PathBuf> = OnceLock::new();
-    STATIOND.get_or_init(|| {
-        let profile =
-            Path::new(env!("CARGO_BIN_EXE_ubbnode")).parent().expect("a profile directory");
-        escargot::CargoBuild::new()
-            .package("stationd")
-            .bin("stationd")
-            .current_release()
-            .target_dir(profile.parent().expect("a target directory"))
-            .run()
-            .expect("stationd builds")
-            .path()
-            .to_owned()
-    })
-}
-
 fn spawn_binary(binary: &Path, flags: &[&str], config: &Path) -> ChildGuard {
     let mut args: Vec<&str> = flags.to_vec();
     let path = config.to_str().expect("a path in UTF-8");
@@ -149,33 +128,6 @@ pub fn login(port: u16, call: &str) -> Result<TcpStream, String> {
     say(&mut telnet, call);
     expect(&mut telnet, "N7LEM > ", Duration::from_secs(5))?;
     Ok(telnet)
-}
-
-pub struct Daemon {
-    pub child: ChildGuard,
-    pub socket: PathBuf,
-}
-
-impl Daemon {
-    pub fn start(dir: &Path) -> Self {
-        let home = dir.join("stationd");
-        std::fs::create_dir_all(&home).unwrap();
-        let socket = dir.join("stationd.sock");
-        let config = write_file(
-            &home,
-            "stationd.kdl",
-            &format!(
-                "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\nsessions {{\n    address unix \"{}\"\n}}\n",
-                dir.join("data").display(),
-                socket.display()
-            ),
-        );
-        Self { child: spawn_stationd(&config), socket }
-    }
-
-    pub fn section(&self) -> String {
-        format!("daemon {{\n    address unix \"{}\"\n}}\n", self.socket.display())
-    }
 }
 
 /// Put a sysop in the identity database the way an operator does

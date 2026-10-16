@@ -70,7 +70,7 @@ where
     }
 
     async fn write(&mut self, data: &[u8]) {
-        if self.output.write_all(data).await.is_ok() {
+        if self.output.write_all(data).await.is_ok() && self.output.flush().await.is_ok() {
             self.written += u64::try_from(data.len()).unwrap_or(u64::MAX);
         }
     }

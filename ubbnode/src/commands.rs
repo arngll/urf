@@ -160,6 +160,22 @@ pub(crate) fn cmd_stats(
 }
 
 /// Query active user session data.
+pub(crate) fn station_users(
+    listed: &[urf::station::sessions::Session],
+    now: jiff::Timestamp,
+) -> crate::command::UsersData {
+    let sessions = listed
+        .iter()
+        .map(|session| crate::command::UserEntry {
+            local: format!("{} ({})", session.caller, session.protocol),
+            placed: None,
+            doing: Some(session.service.clone()),
+            on_for: now.duration_since(session.since).unsigned_abs(),
+        })
+        .collect();
+    crate::command::UsersData { sessions }
+}
+
 pub(crate) fn query_users(sessions: &SessionsView) -> crate::command::UsersData {
     crate::command::UsersData { sessions: build_user_entries(sessions) }
 }

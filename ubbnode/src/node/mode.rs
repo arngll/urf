@@ -101,6 +101,7 @@ impl Wired {
                 started_at: self.station.started_at,
                 sessions: self.engine.sessions.view(),
                 mheard: self.mheard.clone(),
+                station: self.engine.station.clone(),
             },
         );
         let station_tables = DefinitionsParser::<StationCommands>::new(

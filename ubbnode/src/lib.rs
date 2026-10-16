@@ -14,9 +14,8 @@
 //!   the command definitions and reader the command language and the
 //!   chat engine share.
 //! - [`chat`], [`convers`] — the chat and CONVERS engines.
-//! - [`session`], [`command`], [`radio`], [`router`] — the session
-//!   modes, the command language they read, the bridge from a circuit
-//!   to a TTY, and routing an arriving circuit to its service.
+//! - [`session`], [`command`] — the session
+//!   modes and the command language they read.
 //! - [`node`], [`bbs`] — the applications, and [`services`], the
 //!   tasks that run alongside them.
 //! - [`wiring`] — the registry of application modes the servers
@@ -34,8 +33,6 @@ pub mod convers;
 // Sessions: the modes, the command language they read, the bridge from a circuit to a TTY, and routing arrivals to a service.
 pub mod command;
 pub(crate) mod commands;
-pub(crate) mod radio;
-pub mod router;
 pub mod session;
 
 // The applications, and the services that run alongside them.
@@ -44,6 +41,7 @@ pub(crate) mod node;
 pub mod services;
 
 // The registry of application modes the servers share.
+pub mod program;
 pub mod wiring;
 
 mod sync;

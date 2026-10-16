@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use testkit::{ChildGuard, free_ports, wait_for_port, write_file};
 
+mod support;
+
 const WITHIN: Duration = Duration::from_secs(20);
 
 struct Ports {
@@ -167,8 +169,8 @@ fn stationd_answers_each_internet_protocol_it_is_configured_for() {
 }
 
 #[test]
-#[ignore = "urf-5l8.10: the web terminal runs ubbnode per session"]
 fn the_web_terminal_reaches_the_node_prompt_in_a_process_of_its_own() {
+    support::ubbnode();
     use futures_util::StreamExt;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let dir = tempfile::tempdir().unwrap();

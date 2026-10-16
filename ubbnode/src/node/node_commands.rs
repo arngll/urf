@@ -56,6 +56,7 @@ pub(crate) struct NodeHandles {
     pub started_at: Timestamp,
     pub sessions: SessionsView,
     pub mheard: urf::store::mheard::Handle,
+    pub station: Option<urf::station::sessions::Sessions>,
 }
 
 /// What the session does, one variant per operation its definitions bind.
@@ -255,7 +256,13 @@ impl NodeCommands {
             Self::Date => {
                 Ok(Evaluated::text(format!("{}\n", commands::cmd_date(handles.clock.now()))))
             }
-            Self::Users => shown(&commands::query_users(&handles.sessions)),
+            Self::Users => match handles.station.clone() {
+                Some(mut station) => match station.list().await {
+                    Ok(listed) => shown(&commands::station_users(&listed, jiff::Timestamp::now())),
+                    Err(e) => Ok(Evaluated::text(format!("*** USERS: {e}\n"))),
+                },
+                None => shown(&commands::query_users(&handles.sessions)),
+            },
             Self::Info => shown(&commands::cmd_info(
                 &handles.my_id,
                 handles.my_alias.as_ref(),
@@ -366,6 +373,7 @@ mod tests {
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: ts.sessions.view(),
             mheard: crate::test_helpers::make_mheard(),
+            station: None,
         }
     }
 
@@ -655,6 +663,7 @@ mod tests {
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: ts.sessions.view(),
             mheard: crate::test_helpers::make_mheard(),
+            station: None,
         };
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
@@ -720,6 +729,7 @@ mod tests {
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: ts.sessions.view(),
             mheard: crate::test_helpers::make_mheard(),
+            station: None,
         };
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);

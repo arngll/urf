@@ -172,10 +172,6 @@ pub(crate) enum Proven {
 }
 
 impl Proven {
-    pub(crate) fn authenticated(self) -> bool {
-        matches!(self, Self::Callsign | Self::Sysop)
-    }
-
     pub(crate) fn sysop(self) -> bool {
         self == Self::Sysop
     }
@@ -350,37 +346,6 @@ impl State {
         if let Some(registered) = &self.registered {
             registered.sessions.doing(registered.key, doing);
         }
-    }
-
-    pub(crate) fn environment(&self) -> Vec<(&'static str, String)> {
-        let roles: &str = if self.proven.sysop() { urf::identity::Role::Sysop.into() } else { "" };
-        let mut env = vec![
-            ("CALLSIGN", self.id.to_string()),
-            ("NODE", self.node_id.to_string()),
-            ("AUTHENTICATED", self.proven.authenticated().to_string()),
-            ("ROLES", roles.to_owned()),
-        ];
-        if let Some(paclen) = self.paclen.get() {
-            env.push(("PACLEN", paclen.to_string()));
-        }
-        if let Some(registered) = &self.registered
-            && let Some(record) = registered.sessions.view().record(registered.key)
-        {
-            env.push((
-                "PROTOCOL",
-                match record.origin {
-                    Origin::Circuit(protocol) => protocol.word().to_owned(),
-                    Origin::Terminal => "TERMINAL".to_owned(),
-                },
-            ));
-            if let Some(remote) = &record.remote {
-                env.push(("REMOTE", remote.to_string()));
-            }
-            if let Some(port) = &record.port {
-                env.push(("PORT", port.to_string()));
-            }
-        }
-        env
     }
 
     /// Generate the command prompt string.

@@ -50,6 +50,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: sessions_view.clone(),
             mheard: mheard.clone(),
+            station: None,
         },
     );
     let station = DefinitionsParser::<StationCommands>::new(
@@ -741,8 +742,9 @@ async fn proving_a_callsign_authenticates_the_session() {
     let (mut ui, auth) = make_ui_with_auth();
     auth.set_password(&password_hash(), &who("N7LEM"), "hunter2").await.unwrap();
     let mut state = test_state();
-    assert!(
-        !state.proven.authenticated(),
+    assert_eq!(
+        state.proven,
+        crate::session::Proven::Nothing,
         "a caller who has proved nothing is nobody in particular"
     );
 
@@ -751,8 +753,11 @@ async fn proving_a_callsign_authenticates_the_session() {
     let said = said(&answered(&mut ui, &answer, &mut state).await);
 
     assert!(said.starts_with("SRP OK "), "{said:?}");
-    assert!(state.proven.authenticated(), "an SRP proof proves the callsign");
-    assert!(!state.proven.sysop(), "proving who you are grants nothing on its own");
+    assert_eq!(
+        state.proven,
+        crate::session::Proven::Callsign,
+        "an SRP proof proves the callsign and grants nothing on its own"
+    );
 }
 
 #[tokio::test]
@@ -764,5 +769,5 @@ async fn a_failed_proof_authenticates_nothing() {
     let challenge = said(&ui.process_line("PASSWORD", &mut state).await);
     let answer = prove(&challenge, "N7LEM", "hunter3");
     assert_eq!(said(&answered(&mut ui, &answer, &mut state).await), "SRP FAIL\n");
-    assert!(!state.proven.authenticated());
+    assert_eq!(state.proven, crate::session::Proven::Nothing);
 }

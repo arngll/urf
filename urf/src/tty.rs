@@ -843,7 +843,6 @@ impl Tty {
 
     /// A clone of the write half, which reaches this session while
     /// it is blocked reading.
-    #[cfg(any(test, feature = "test-util"))]
     pub fn writer(&self) -> TtyWriter {
         self.writer.clone()
     }

@@ -1,305 +1,12 @@
 // SPDX-License-Identifier: ISC
 
-//! Entry point for ubbnode, the node/BBS/mail application.
-//!
-//! Design: [session-daemon](/docs/stationd/design/session-daemon.md)
-//!
-//! Sets up tracing, parses the KDL configuration,
-//! opens the stores, wires the session subsystems, and starts every
-//! configured server.  All subsystem logic lives in its owning task —
-//! main.rs is pure construction and wiring.
-//!
-//! The station attaches to packetd when the operator
-//! names one — [`Protocol`](urf::packet::Protocol) speaks
-//! `packet.v1` to it — and boots with
-//! [`Protocol::none`](urf::packet::Protocol::none) when they do
-//! not, so telnet, SSH, HTTP, mail exchange, and chat are fully
-//! functional either way while radio connects are refused honestly.
-
-use std::sync::Arc;
-
 use anyhow::Context as _;
-use tokio_util::sync::CancellationToken;
 
-use ubbnode::services::chat;
-use urf::auth;
 use urf::config::Command;
 use urf::config::Invocation;
 use urf::config::schema::Owner;
 use urf::config::summary::summary;
 use urf::identity;
-use urf::tls;
-use urf::types::station;
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // Parse config before telemetry so config-file settings take effect.
-    // Errors go to stderr via anyhow — no logger needed yet.
-    let invocation = Invocation::parse(std::env::args().skip(1), "ubbnode.kdl", Owner::Node)?;
-    let sc: Arc<urf::config::Config> = Arc::from(invocation.load()?);
-
-    if let Command::AddSysop(operator) = &invocation.command {
-        return add_sysop(&sc, operator);
-    }
-    if matches!(preflight(&invocation, &sc)?, Preflight::Done) {
-        return Ok(());
-    }
-
-    let signals =
-        urf::shutdown::Signals::register().context("Failed to install signal handlers")?;
-
-    let _telemetry = urf::telemetry::init("ubbnode", &sc.telemetry)?;
-    log::info!("ubbnode starting");
-
-    let cancel = CancellationToken::new();
-    let wiring = wire(&sc, &cancel)?;
-
-    let station_label = &wiring.station_label;
-    match &sc.tnc {
-        Some(engine) => log::info!("ubbnode up: {station_label} — engine at {}", engine.address),
-        None => log::info!("ubbnode up: {station_label} — packetd not attached"),
-    }
-
-    shut_down(signals, &cancel, Vec::new()).await;
-    Ok(())
-}
-
-async fn shut_down(
-    signals: urf::shutdown::Signals,
-    cancel: &CancellationToken,
-    server_handles: Vec<tokio::task::JoinHandle<()>>,
-) {
-    signals.received().await;
-    log::info!("Shutdown signal received");
-
-    cancel.cancel();
-    for handle in server_handles {
-        let _ = handle.await;
-    }
-
-    log::info!("Shutdown complete.");
-}
-
-enum Preflight {
-    Run,
-    Done,
-}
-
-fn preflight(invocation: &Invocation, sc: &urf::config::Config) -> anyhow::Result<Preflight> {
-    let answers_on_tcp = sc.services.as_ref().is_some_and(|svc| {
-        svc.telnet.is_some()
-            || svc.ssh.is_some()
-            || svc
-                .spawn
-                .iter()
-                .flat_map(|s| s.address.iter())
-                .any(|a| matches!(a, urf::config::services::Address::Tcp(_)))
-    });
-    if answers_on_tcp && sc.daemon.is_none() {
-        anyhow::bail!(
-            "'{}' configures telnet, SSH or a spawn port on TCP, which stationd serves; \
-             name stationd in a daemon section",
-            invocation.config_path
-        );
-    }
-    if invocation.command == Command::Check {
-        for line in summary(sc) {
-            println!("{line}");
-        }
-        return Ok(Preflight::Done);
-    }
-    Ok(Preflight::Run)
-}
-
-struct Wiring {
-    station_label: String,
-}
-
-fn open_stores(
-    sc: &urf::config::Config,
-) -> anyhow::Result<(urf::store::Stores, identity::store::Handle)> {
-    let identity_db = urf::store::db_path(sc, "identity.db")?;
-    let (stores, identities) = std::thread::scope(|scope| {
-        let identities = scope.spawn(|| identity::store::Handle::open(&identity_db));
-        let stores = urf::store::open_stores(sc);
-        (stores, urf::store::opened(identities))
-    });
-    Ok((stores?, identities?))
-}
-
-fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Result<Wiring> {
-    let my_id = sc.station.id;
-    let my_alias = sc.node_alias().cloned();
-    let node_id_str = my_id.to_string();
-    let station_label = urf::types::netrom::label(&my_id, my_alias.as_ref());
-    log::info!("Station: {station_label}");
-
-    // Which service answers at which callsign.  A conflict here is a
-    // configuration error: the station cannot know who was called.
-    // Read before the engine is attached, because it is what says
-    // where the station answers.
-    let destinations =
-        urf::session::Destinations::from_config(sc).map_err(|e| anyhow::anyhow!("{e}"))?;
-    for (reaching, alias, quality) in destinations.advertised() {
-        log::info!("Advertising {alias} as reaching {reaching} at quality {quality}");
-    }
-
-    let (stores, identities) = open_stores(sc)?;
-    let urf::store::Stores { profiles, wp, hadr, mheard, messages } = stores;
-    if let Err(e) = urf::store::profile::seed_station(
-        &profiles,
-        my_id.operator(),
-        my_alias.as_ref(),
-        &sc.station.locator,
-        jiff::Timestamp::now(),
-    ) {
-        log::warn!("recording our own station: {e}");
-    }
-    let sessions = urf::sessions::Sessions::new();
-
-    // Monitor broadcast channel — created here, cloned to all consumers.
-    let (monitor_tx, _) = tokio::sync::broadcast::channel(urf::monitor::MONITOR_BROADCAST_CAPACITY);
-
-    let packet = attach_packetd(sc, &my_id, &destinations, &monitor_tx);
-
-    // Monitor log ring buffer + subscriber task.
-    let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
-    urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor_tx, cancel.child_token());
-
-    let identity = urf::identity::Local::new(identities);
-    let auth = auth::AuthService::new(auth::Config::from(sc.as_ref()), identity);
-
-    // Resolve TLS configuration.
-    let tls_state = tls::resolve(sc.tls.as_ref(), &node_id_str)
-        .map_err(|e| anyhow::anyhow!("TLS configuration error: {e}"))?;
-    if tls_state.is_some() {
-        log::info!("TLS certificate ready for the bindings that say tls");
-    }
-
-    let stores = urf::store::Stores { messages, profiles, wp, hadr, mheard };
-    let Engines { chat, convers, forward } = spawn_engines(sc, &my_id, &packet, cancel);
-    let aprs = connect_aprs(sc);
-
-    // The shared session wiring: the Maker (machinery modes) and the
-    // application mode registry — every server that runs sessions
-    // shares them.
-    let station = ubbnode::session::mode::StationView {
-        my_id,
-        my_alias,
-        config: Arc::clone(sc),
-        monitor_log,
-        started_at: jiff::Timestamp::now(),
-    };
-    let engine = ubbnode::session::mode::EngineHandles {
-        packet: packet.clone(),
-        sessions: sessions.clone(),
-        monitor_tx: monitor_tx.clone(),
-        capture: urf::monitor::Capture::default(),
-    };
-    let services = ubbnode::services::ServiceHandles {
-        forward: Some(forward.clone()),
-        chat,
-        convers,
-        aprs,
-        bbs_config: urf::mail::BbsConfig::from_station_config(sc),
-    };
-    let maker = ubbnode::session::mode::Maker::with_mail(
-        station.clone(),
-        engine.clone(),
-        ubbnode::session::mode::MailHandles {
-            clock: urf::types::time::Clock::system(),
-            messages: stores.messages.clone(),
-            profiles: stores.profiles.clone(),
-            forward: forward.clone(),
-            identity: auth.identity().clone(),
-        },
-    );
-    let app_modes: Arc<ubbnode::session::mode::AppModes> =
-        Arc::new(ubbnode::wiring::app_modes(&station, &engine, &stores, &services, &auth));
-
-    // The router that hands each incoming session to its service.
-    let router: Arc<dyn urf::transport::Router> = Arc::new(ubbnode::router::ServiceRouter::new(
-        destinations,
-        ubbnode::session::mode::Machinery {
-            clock: urf::types::time::Clock::system(),
-            maker: maker.clone(),
-            app_modes: app_modes.clone(),
-            sessions: sessions.clone(),
-            node_id: my_id,
-            max_data_wait: sc.station.max_data_wait,
-        },
-        auth.clone(),
-        stores.mheard.clone(),
-        services.chat.clone(),
-    ));
-    packet.listen(router.clone());
-
-    Ok(Wiring { station_label })
-}
-
-// The packetd interface: attached where the operator says
-// packetd is, and honestly unattached when they name none.
-fn attach_packetd(
-    sc: &urf::config::Config,
-    my_id: &station::Id,
-    destinations: &urf::session::Destinations,
-    monitor_tx: &tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
-) -> Arc<urf::packet::Protocol> {
-    match &sc.tnc {
-        Some(tnc) => {
-            let listeners = urf::packet::Listeners::new(
-                my_id,
-                sc.netrom.as_ref().map(|netrom| &netrom.id),
-                destinations,
-            );
-            let attached =
-                urf::packet::Protocol::attach(&tnc.address, listeners, None, monitor_tx.clone());
-            log::info!("packetd: {}", tnc.address);
-            Arc::new(attached)
-        }
-        None => Arc::new(urf::packet::Protocol::none()),
-    }
-}
-
-struct Engines {
-    chat: Option<chat::Handle>,
-    convers: Option<ubbnode::services::convers::Handle>,
-    forward: urf::mail::forward::Handle,
-}
-
-fn spawn_engines(
-    sc: &urf::config::Config,
-    my_id: &station::Id,
-    packet: &Arc<urf::packet::Protocol>,
-    cancel: &CancellationToken,
-) -> Engines {
-    // Chat engine task.
-    let chat_config = ubbnode::chat::Config::from_station_config(sc, my_id);
-    let chat = chat_config
-        .enabled
-        .then(|| chat::spawn_chat_task(chat_config, packet.clone(), cancel.child_token()));
-
-    // The CONVERS conference, and the links to other hosts it keeps up.
-    let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|convers| {
-        ubbnode::services::convers::spawn(convers, my_id, packet, cancel.child_token())
-    });
-
-    let forward = urf::mail::forward::Handle::new(tokio::sync::mpsc::channel(1).0);
-    Engines { chat, convers, forward }
-}
-
-fn connect_aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
-    sc.aprs().and_then(|aprs| match urf::aprs::client::Client::connect(&aprs.address.to_string()) {
-        Ok(client) => {
-            log::info!("APRS daemon: {}", aprs.address);
-            Some(client)
-        }
-        Err(e) => {
-            log::error!("APRS daemon at {} is unreachable: {e}", aprs.address);
-            None
-        }
-    })
-}
 
 fn add_sysop(
     sc: &urf::config::Config,
@@ -325,4 +32,31 @@ fn ask_password(prompt: &str) -> anyhow::Result<String> {
         return Ok(line.trim_end_matches(['\r', '\n']).to_string());
     }
     Ok(rpassword::prompt_password(prompt)?)
+}
+
+fn administer(args: Vec<String>) -> anyhow::Result<()> {
+    let invocation = Invocation::parse(args, "stationd.kdl", Owner::Either)?;
+    let sc = invocation.load()?;
+    match &invocation.command {
+        Command::AddSysop(operator) => add_sysop(&sc, operator),
+        Command::Check => {
+            for line in summary(&sc) {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        Command::Run => anyhow::bail!("ubbnode runs one session, as stationd starts it"),
+    }
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg.starts_with('-')) {
+        return administer(args);
+    }
+    let mode = ubbnode::program::Mode::parse(&args)?;
+    let caller = ubbnode::program::Caller::from_environment()
+        .context("ubbnode runs one session, as stationd starts it")?;
+    ubbnode::program::run(mode, caller).await
 }
