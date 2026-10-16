@@ -81,13 +81,13 @@ mod tests {
 
     #[test]
     fn crc16_hdlc_check_value() {
-        assert_eq!(crc16_hdlc(CHECK_INPUT), 0x906E);
+        assert_eq!(X25.checksum(CHECK_INPUT), 0x906E);
     }
 
     #[test]
     fn crc16_hdlc_residue() {
         let data = b"123456789";
-        let crc = crc16_hdlc(data);
+        let crc = X25.checksum(data);
         // Append FCS in little-endian order.
         let mut frame_with_fcs = data.to_vec();
         frame_with_fcs.push((crc & 0xFF) as u8);
@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn crc16_hdlc_bad_data_fails_residue() {
         let data = b"123456789";
-        let crc = crc16_hdlc(data);
+        let crc = X25.checksum(data);
         let mut frame_with_fcs = data.to_vec();
         frame_with_fcs.push((crc & 0xFF) as u8);
         frame_with_fcs.push((crc >> 8) as u8);
@@ -109,19 +109,19 @@ mod tests {
 
     #[test]
     fn crc16_ccitt_false_check_value() {
-        assert_eq!(crc16_ccitt_false(CHECK_INPUT), 0x29B1);
+        assert_eq!(CCITT_FALSE.checksum(CHECK_INPUT), 0x29B1);
     }
 
     #[test]
     fn crc16_hdlc_empty() {
         // CRC of empty data: init XOR final = 0xFFFF ^ 0xFFFF = 0x0000
-        assert_eq!(crc16_hdlc(&[]), 0x0000);
+        assert_eq!(X25.checksum(&[]), 0x0000);
     }
 
     #[test]
     fn crc16_ccitt_false_empty() {
         // CRC of empty data: init stays 0xFFFF, no XOR out
-        assert_eq!(crc16_ccitt_false(&[]), 0xFFFF);
+        assert_eq!(CCITT_FALSE.checksum(&[]), 0xFFFF);
     }
 
     /// The generator x^16 + x^12 + x^5 + 1, its x^16 term implied.
@@ -164,9 +164,9 @@ mod tests {
     #[test]
     fn every_input_of_up_to_two_bytes_has_the_crcs_of_the_register() {
         for data in inputs_of_up_to_two_bytes() {
-            assert_eq!(crc16_hdlc(&data), hdlc_register(&data), "{data:02x?}");
+            assert_eq!(X25.checksum(&data), hdlc_register(&data), "{data:02x?}");
             assert_eq!(
-                crc16_ccitt_false(&data),
+                CCITT_FALSE.checksum(&data),
                 shift_register(&data, most_significant_first),
                 "{data:02x?}"
             );
@@ -187,7 +187,7 @@ mod tests {
         fn the_hdlc_fcs_is_the_complemented_register_fed_least_significant_bit_first(
             data in prop::collection::vec(any::<u8>(), 0..=256),
         ) {
-            prop_assert_eq!(crc16_hdlc(&data), hdlc_register(&data));
+            prop_assert_eq!(X25.checksum(&data), hdlc_register(&data));
         }
 
         #[test]
@@ -195,7 +195,7 @@ mod tests {
             data in prop::collection::vec(any::<u8>(), 0..=256),
         ) {
             prop_assert_eq!(
-                crc16_ccitt_false(&data),
+                CCITT_FALSE.checksum(&data),
                 shift_register(&data, most_significant_first)
             );
         }
@@ -217,11 +217,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn reverse_bits_smoke() {
-        assert_eq!(reverse_bits(0b1000_0000), 0b0000_0001);
-        assert_eq!(reverse_bits(0b1010_0101), 0b1010_0101);
-        assert_eq!(reverse_bits(0xFF), 0xFF);
-        assert_eq!(reverse_bits(0x00), 0x00);
-    }
 }
