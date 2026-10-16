@@ -31,6 +31,7 @@ pub(crate) mod convers;
 pub(crate) mod didadit;
 mod fbb_relay;
 pub(crate) mod gateway;
+mod relay;
 
 use std::collections::HashMap;
 use std::future::Future;

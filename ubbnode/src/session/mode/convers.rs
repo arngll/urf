@@ -9,10 +9,11 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use urf::convers::protocol::{Channel, User};
-use urf::station::bus::{Attributes, Event, Kind, Listener, Member, Node, Speaker, Topic, Up};
+use urf::station::bus::{Attributes, Down, Event, Kind, Member, Node, Topic, Up};
 use urf::tty::Tty;
 use urf::types::station;
 
+use super::relay::{self, Attached, Relay, Then};
 use super::{Leave, Mode};
 use crate::session::State;
 use async_trait::async_trait;
@@ -62,20 +63,8 @@ impl Conference {
     }
 }
 
-enum Then {
-    Show(Option<String>),
-    Leave(Option<Leave>),
-}
-
-enum Gone {
-    Behind,
-    Ended,
-}
-
 pub(crate) struct ConversMode {
-    speaker: Speaker,
-    listener: Listener,
-    caller: station::Id,
+    attached: Attached,
     conference: Conference,
     channel: Channel,
     attributes: Attributes,
@@ -90,7 +79,6 @@ impl ConversMode {
         conference: Conference,
         entry: Entry,
     ) -> Result<Self, urf::station::Error> {
-        let (speaker, listener) = bus.attach().await?;
         let channel = Channel::default();
         let (name, greeting) = match entry {
             Entry::Node => (
@@ -104,11 +92,10 @@ impl ConversMode {
         };
         let attributes = Attributes { name, ..Attributes::default() };
         let join = Up::Join { topic: Topic::Convers(channel), attributes: attributes.clone() };
-        speaker.send(&join).await?;
+        let attached = Attached::attach(&mut bus, caller, "CONVERS").await?;
+        attached.send(&join).await?;
         Ok(Self {
-            speaker,
-            listener,
-            caller,
+            attached,
             conference,
             channel,
             attributes,
@@ -129,19 +116,9 @@ impl ConversMode {
         }
     }
 
-    fn mine(&self, member: &Member) -> bool {
-        member.node == Node::Here && member.callsign.eq_ignore_ascii_case(&self.caller.to_string())
-    }
-
     fn answers_to_me(&self, who: &str) -> bool {
-        who.eq_ignore_ascii_case(&self.caller.to_string())
+        who.eq_ignore_ascii_case(&self.attached.caller().to_string())
             || (!self.attributes.name.is_empty() && who.eq_ignore_ascii_case(&self.attributes.name))
-    }
-
-    async fn say(&self, up: Up) {
-        if let Err(e) = self.speaker.send(&up).await {
-            log::info!("CONVERS {}: {e}", self.caller);
-        }
     }
 
     async fn move_to(&mut self, which: Option<&str>) -> String {
@@ -155,67 +132,12 @@ impl ConversMode {
         if to == self.channel {
             return format!("*** Already on channel {to}.\n");
         }
-        self.say(Up::Leave { topic: self.topic() }).await;
+        self.attached.say(Up::Leave { topic: self.topic() }).await;
         self.channel = to;
-        self.say(Up::Join { topic: self.topic(), attributes: self.attributes.clone() }).await;
+        self.attached
+            .say(Up::Join { topic: self.topic(), attributes: self.attributes.clone() })
+            .await;
         format!("*** Now on channel {to}.\n")
-    }
-
-    async fn typed(&mut self, line: &str) -> Then {
-        let command = urf::convers::protocol::user(line);
-        let named = !self.attributes.name.is_empty();
-        if !named && !matches!(command, User::Name(_) | User::Help | User::Bye) {
-            return Then::Show(Some("*** Tell me who you are first: /name <yours>.\n".to_owned()));
-        }
-        let shown = match command {
-            User::Said(text) if text.is_empty() => return Then::Show(None),
-            User::Said(text) => {
-                self.say(Up::Say { topic: self.topic(), kind: Kind::Line, text, to: None }).await;
-                return Then::Show(None);
-            }
-            User::Name(name) if name.trim().is_empty() => "*** /name <yours>.\n".to_owned(),
-            User::Name(name) => {
-                let name = name.trim().to_owned();
-                self.attributes.name.clone_from(&name);
-                self.say(Up::Rename { name: name.clone() }).await;
-                format!("*** You are {name} on channel {}.\n", self.channel)
-            }
-            User::Help => HELP.to_owned(),
-            User::Bye => return Then::Leave(Some(Leave::Back)),
-            User::Who => {
-                self.asked_who = true;
-                self.say(Up::Members { topic: self.topic() }).await;
-                return Then::Show(None);
-            }
-            User::Version => {
-                format!("*** {} running convers {REVISION}.\n", self.conference.host)
-            }
-            User::Channel(which) => self.move_to(which.as_deref()).await,
-            User::Personal(text) => {
-                self.attributes.personal = text;
-                let attributes = self.attributes.clone();
-                self.say(Up::Update { topic: self.topic(), attributes }).await;
-                "*** Noted.\n".to_owned()
-            }
-            User::Message { who, text } => {
-                let say = Up::Say {
-                    topic: self.topic(),
-                    kind: Kind::Line,
-                    text: text.clone(),
-                    to: Some(who.clone()),
-                };
-                self.say(say).await;
-                format!("*** To {who}: {text}\n")
-            }
-            User::Invite { who, channel } => {
-                let channel = channel.unwrap_or(self.channel);
-                let invite = Up::Invite { to: who.clone(), topic: Topic::Convers(channel) };
-                self.say(invite).await;
-                format!("*** Invited {who} to channel {channel}.\n")
-            }
-            User::Unknown(word) => format!("*** {word} is no command here.  /? for help.\n"),
-        };
-        Then::Show(Some(shown))
     }
 
     fn host_of(&self, member: &Member) -> String {
@@ -242,13 +164,81 @@ impl ConversMode {
 
     fn said(&self, from: &Member, text: &str, to: Option<&str>) -> Option<String> {
         match to {
-            Some(_) if self.mine(from) => None,
+            Some(_) if self.attached.mine(from) => None,
             Some(_) => Some(format!("*{}* {text}\n", Self::named(from))),
             None => Some(format!("<{}> {text}\n", Self::named(from))),
         }
     }
+}
 
-    fn heard(&mut self, event: &Event) -> Option<String> {
+impl Relay for ConversMode {
+    const BEHIND: &'static str = BEHIND;
+
+    fn attached(&mut self) -> &mut Attached {
+        &mut self.attached
+    }
+
+    async fn typed(&mut self, line: &str) -> Then {
+        let command = urf::convers::protocol::user(line);
+        let named = !self.attributes.name.is_empty();
+        if !named && !matches!(command, User::Name(_) | User::Help | User::Bye) {
+            return Then::Show(Some("*** Tell me who you are first: /name <yours>.\n".to_owned()));
+        }
+        let shown = match command {
+            User::Said(text) if text.is_empty() => return Then::Show(None),
+            User::Said(text) => {
+                self.attached
+                    .say(Up::Say { topic: self.topic(), kind: Kind::Line, text, to: None })
+                    .await;
+                return Then::Show(None);
+            }
+            User::Name(name) if name.trim().is_empty() => "*** /name <yours>.\n".to_owned(),
+            User::Name(name) => {
+                let name = name.trim().to_owned();
+                self.attributes.name.clone_from(&name);
+                self.attached.say(Up::Rename { name: name.clone() }).await;
+                format!("*** You are {name} on channel {}.\n", self.channel)
+            }
+            User::Help => HELP.to_owned(),
+            User::Bye => return Then::Leave(Some(Leave::Back)),
+            User::Who => {
+                self.asked_who = true;
+                self.attached.say(Up::Members { topic: self.topic() }).await;
+                return Then::Show(None);
+            }
+            User::Version => {
+                format!("*** {} running convers {REVISION}.\n", self.conference.host)
+            }
+            User::Channel(which) => self.move_to(which.as_deref()).await,
+            User::Personal(text) => {
+                self.attributes.personal = text;
+                let attributes = self.attributes.clone();
+                self.attached.say(Up::Update { topic: self.topic(), attributes }).await;
+                "*** Noted.\n".to_owned()
+            }
+            User::Message { who, text } => {
+                let say = Up::Say {
+                    topic: self.topic(),
+                    kind: Kind::Line,
+                    text: text.clone(),
+                    to: Some(who.clone()),
+                };
+                self.attached.say(say).await;
+                format!("*** To {who}: {text}\n")
+            }
+            User::Invite { who, channel } => {
+                let channel = channel.unwrap_or(self.channel);
+                let invite = Up::Invite { to: who.clone(), topic: Topic::Convers(channel) };
+                self.attached.say(invite).await;
+                format!("*** Invited {who} to channel {channel}.\n")
+            }
+            User::Unknown(word) => format!("*** {word} is no command here.  /? for help.\n"),
+        };
+        Then::Show(Some(shown))
+    }
+
+    fn heard(&mut self, down: &Down) -> Option<String> {
+        let event = &down.event;
         if let Event::Invited { from, to, topic } = event {
             let Topic::Convers(channel) = topic else { return None };
             return self
@@ -263,13 +253,13 @@ impl ConversMode {
             Event::Joined { members, .. } => {
                 std::mem::take(&mut self.asked_who).then(|| self.who(members))
             }
-            Event::Arrived { member, .. } if !self.mine(member) => {
+            Event::Arrived { member, .. } if !self.attached.mine(member) => {
                 Some(format!("*** {} has joined channel {channel}.\n", Self::named(member)))
             }
-            Event::Departed { member, .. } if !self.mine(member) => {
+            Event::Departed { member, .. } if !self.attached.mine(member) => {
                 Some(format!("*** {} has left channel {channel}.\n", Self::named(member)))
             }
-            Event::Changed { member, .. } if !self.mine(member) => {
+            Event::Changed { member, .. } if !self.attached.mine(member) => {
                 Some(format!("*** {} is now {}.\n", member.callsign, Self::named(member)))
             }
             Event::Said { from, text, to, .. } => self.said(from, text, to.as_deref()),
@@ -283,61 +273,17 @@ impl ConversMode {
             | Event::Invited { .. } => None,
         }
     }
-
-    async fn heard_from_bus(&mut self) -> Result<Option<String>, Gone> {
-        match self.listener.next().await {
-            Ok(Some(down)) => Ok(self.heard(&down.event)),
-            Ok(None) => Err(Gone::Ended),
-            Err(e) if e.fell_behind() => Err(Gone::Behind),
-            Err(_) => Err(Gone::Ended),
-        }
-    }
-
-    async fn relay(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        if let Some(greeting) = self.greeting.take()
-            && tty.send(&greeting).await.is_err()
-        {
-            return None;
-        }
-        loop {
-            let idle_deadline = state.idle_deadline();
-            let shown = tokio::select! {
-                line = tty.read_line() => {
-                    let Ok(line) = line else { return None };
-                    state.touch();
-                    let line = String::from_utf8_lossy(&line).into_owned();
-                    match self.typed(&line).await {
-                        Then::Show(shown) => shown,
-                        Then::Leave(leave) => return leave,
-                    }
-                }
-                heard = self.heard_from_bus() => match heard {
-                    Ok(shown) => shown,
-                    Err(Gone::Behind) => {
-                        let _ = tty.send(BEHIND).await;
-                        return Some(Leave::Back);
-                    }
-                    Err(Gone::Ended) => return Some(Leave::Back),
-                },
-                () = tokio::time::sleep_until(idle_deadline) => {
-                    tty.timed_out().await;
-                    state.touch();
-                    return Some(Leave::Back);
-                }
-            };
-            if let Some(text) = shown
-                && tty.send(&text).await.is_err()
-            {
-                return None;
-            }
-        }
-    }
 }
 
 #[async_trait]
 impl Mode for ConversMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        self.relay(tty, state).await
+        if let Some(greeting) = self.greeting.take()
+            && tty.send(&greeting).await.is_err()
+        {
+            return None;
+        }
+        relay::relay(self, tty, state).await
     }
 
     fn suspend(&mut self, _tty: &mut Tty) {}
