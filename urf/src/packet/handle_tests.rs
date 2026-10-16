@@ -114,3 +114,9 @@ async fn a_client_of_a_restarted_engine_registers_anew() {
     assert!(changed.has_changed().unwrap());
     assert_eq!(*changed.borrow_and_update(), 1);
 }
+
+#[tokio::test]
+async fn a_client_unregisters() {
+    let handle = Handle::register(serve(Double::default()).await).await.unwrap();
+    assert!(handle.unregister().await.is_ok());
+}

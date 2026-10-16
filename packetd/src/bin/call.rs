@@ -313,16 +313,16 @@ async fn send_msg(
     bind: v1::BindRequest,
     message: v1::datagram_send::Message,
     arngll: bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<i32> {
     let port = bind.port.clone();
-    let failed = |status: tonic::Status| -> ! {
+    let failed = |status: tonic::Status| {
         eprintln!("not sent: {}: {}", status.code(), status.message());
-        std::process::exit(1);
+        Ok(1)
     };
     let (up, mut events) = match opened(client, bind, None).await {
         Ok(opened) => opened,
         Err(e) => match e.downcast::<tonic::Status>() {
-            Ok(status) => failed(status),
+            Ok(status) => return failed(status),
             Err(e) => return Err(e),
         },
     };
@@ -343,11 +343,11 @@ async fn send_msg(
                     }
                     _ => eprintln!("sent to {station_name} on port {port}"),
                 }
-                return Ok(());
+                return Ok(0);
             }
             Ok(Some(_)) => {}
             Ok(None) => anyhow::bail!("the node ended the stream before saying it was sent"),
-            Err(status) => failed(status),
+            Err(status) => return failed(status),
         }
     }
 }
@@ -411,16 +411,21 @@ async fn main() -> anyhow::Result<()> {
     let channel = dial::dial(&sessions_at).await?;
     let handle = packet::Handle::register(channel.clone()).await?;
     let mut client = v1::packet_client::PacketClient::new(channel);
-    match command {
+    let outcome = match command {
         Command::Msg { station, bind, send, arngll } => {
             send_msg(&mut client, &station, bind, send, arngll).await
         }
         Command::Recv { bind, filter, seconds } => {
-            recv_msg(&mut client, bind, filter, seconds).await
+            recv_msg(&mut client, bind, filter, seconds).await.map(|()| 0)
         }
         Command::Call { station_name, to, send, seconds } => {
             call(&handle, &station_name, to, send, seconds).await
         }
+    };
+    let _ = handle.unregister().await;
+    match outcome? {
+        0 => Ok(()),
+        code => std::process::exit(code),
     }
 }
 
@@ -445,7 +450,7 @@ async fn call(
     to: packet::Connect,
     send: Option<String>,
     seconds: u64,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<i32> {
     let mut circuit = handle.connect(to).await?;
     match circuit.established().await {
         Ok(established) => eprintln!(
@@ -456,7 +461,7 @@ async fn call(
         ),
         Err(failed) => {
             eprintln!("call failed: {failed:?}");
-            std::process::exit(1);
+            return Ok(1);
         }
     }
     if let Some(line) = send {
@@ -464,7 +469,7 @@ async fn call(
         data.push(b'\r');
         let _ = circuit.send(data.into()).await;
     }
-    deliver(circuit, seconds).await
+    deliver(circuit, seconds).await.map(|()| 0)
 }
 
 async fn deliver(mut circuit: packet::Circuit, seconds: u64) -> anyhow::Result<()> {

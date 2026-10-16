@@ -146,6 +146,12 @@ impl Handle {
         }
     }
 
+    pub async fn unregister(&self) -> Result<(), Error> {
+        let client = self.inner.registration.lock().await.client.clone();
+        self.packet().unregister(v1::UnregisterRequest { client: Some(client) }).await?;
+        Ok(())
+    }
+
     pub async fn connect(&self, to: Connect) -> Result<Circuit, Error> {
         let request = v1::ConnectRequest::from(&to);
         let reply = self
