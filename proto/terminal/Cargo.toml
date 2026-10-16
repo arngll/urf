@@ -1,0 +1,17 @@
+[package]
+name = "terminal"
+version = "0.1.0"
+edition = "2024"
+license = "ISC"
+description = "urf terminal gRPC API"
+
+[package.metadata.cargo-machete]
+ignored = ["prost", "tonic-prost"]
+
+[dependencies]
+tonic.workspace = true
+prost.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+tonic-prost-build.workspace = true

@@ -8,6 +8,7 @@ members = [
   "proto/aprs",
   "proto/modem",
   "proto/packet",
+  "proto/terminal",
   "proto/weather",
   "packetd",
   "packetd/protocol",
@@ -105,6 +106,7 @@ srp = "0.6"
 strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3"
+terminal-api = { path = "proto/terminal", package = "terminal" }
 testkit = { path = "packetd/testkit" }
 thiserror = "2"
 tokio-rustls = "0.26"
