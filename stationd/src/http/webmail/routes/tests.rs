@@ -59,7 +59,6 @@ fn webmail_station(caller: &str, sysop: bool) -> (urf::test_util::TestStation, R
         data_dir: std::path::PathBuf::new(),
         messages: ts.stores.messages.clone(),
         profiles: ts.stores.profiles.clone(),
-        wp: ts.stores.wp.clone(),
         auth,
         bbs: Some((
             urf::mail::bbs::tests_support::forward_for(
@@ -103,7 +102,6 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
             data_dir: std::path::PathBuf::new(),
             messages: ts.stores.messages.clone(),
             profiles: ts.stores.profiles.clone(),
-            wp: ts.stores.wp.clone(),
             auth: ts.auth.clone(),
             bbs: None,
             sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),

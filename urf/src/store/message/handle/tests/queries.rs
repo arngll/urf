@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: ISC
+
+use super::*;
+use crate::store::message::{Category, Scope};
+use crate::test_util::who;
+use message::Selection;
+
+const NOW: Timestamp = Timestamp::constant(1_700_000_000, 0);
+
+fn days_ago(days: i64) -> Timestamp {
+    NOW - SignedDuration::from_hours(24 * days)
+}
+
+fn new(
+    msg_type: message::Type,
+    from: &str,
+    dst: message::Destination,
+    created: Timestamp,
+) -> message::New {
+    message::New { msg_type, from: from.into(), dst, created, ..Default::default() }
+}
+
+fn dst(to: &str, at: &str) -> message::Destination {
+    crate::test_util::station(to, at)
+}
+
+fn email(address: &str) -> message::Destination {
+    message::Destination::Email(address.parse().unwrap())
+}
+
+fn ids(headers: &[message::Header]) -> Vec<u32> {
+    headers.iter().map(|h| h.id.0).collect()
+}
+
+fn scope(sysop: bool, killed: bool) -> Scope {
+    Scope { operator: who("N7LEM"), sysop, last_listed: message::Id(3), now: NOW, killed }
+}
+
+fn boxed(which: Selection) -> Box<Selection> {
+    Box::new(which)
+}
+
+fn mailbox() -> Handle {
+    use message::Type::{Bulletin, Personal, Traffic};
+    let store = test_store();
+    let at_an_address = message::Destination::Station {
+        to: "N7LEM".into(),
+        at: message::At::new("OPERATOR@EXAMPLE.NET"),
+    };
+    for message in [
+        new(Personal, "W1AW", dst("N7LEM", ""), days_ago(40)),
+        new(Personal, "N7LEM", dst("VK2DOT", ""), days_ago(10)),
+        new(Personal, "W1AW", dst("VK2DOT", ""), days_ago(1)),
+        new(Bulletin, "W1AW", dst("WX", "ALLUS"), days_ago(35)),
+        new(Personal, "W1AW", dst("N7LEM", "GB7XYZ"), NOW),
+        new(Personal, "W1AW", at_an_address, NOW),
+        new(Traffic, "W1AW", dst("N7LEM", ""), NOW),
+    ] {
+        store.create_message(message, "").unwrap();
+    }
+    store.mark_read(message::Id(2), NOW).unwrap();
+    store.kill_message(message::Id(7)).unwrap();
+    store
+}
+
+#[test]
+fn a_selection_is_answered_by_the_store_of_the_messages_the_reader_may_see() {
+    let store = mailbox();
+    let picked = |which: Selection| ids(&store.select(&which, &scope(false, false)).unwrap());
+    let since = |days| Selection::Since(days_ago(days).to_zoned(jiff::tz::TimeZone::UTC).date());
+
+    assert_eq!(picked(Selection::All), [1, 2, 4, 5]);
+    assert_eq!(picked(Selection::Mine), [1, 5]);
+    assert_eq!(
+        picked(Selection::And(boxed(Selection::Mine), boxed(Selection::OlderThan(30)))),
+        [1]
+    );
+    assert_eq!(picked(Selection::New), [4, 5]);
+    assert_eq!(picked(Selection::Bulletins(Some("wx".into()))), [4]);
+    assert_eq!(picked(Selection::Bulletins(None)), [4]);
+    assert_eq!(picked(Selection::At(message::At::new("gb7xyz").unwrap())), [5]);
+    assert_eq!(picked(Selection::From("n7lem".into())), [2]);
+    assert_eq!(picked(Selection::To("vk2dot".into())), [2]);
+    assert_eq!(picked(Selection::Kind(message::Type::Personal)), [1, 2, 5]);
+    assert_eq!(picked(Selection::Status(message::Status::Read)), [2]);
+    assert_eq!(picked(Selection::Status(message::Status::New)), [1, 4, 5]);
+    assert_eq!(picked(Selection::Ids([5, 3, 1, 9].map(message::Id).to_vec())), [1, 5]);
+    assert_eq!(picked(Selection::Ids(Vec::new())), Vec::<u32>::new());
+    assert_eq!(
+        picked(Selection::Listed(
+            store
+                .select(&Selection::Ids(vec![message::Id(4), message::Id(2)]), &scope(true, false))
+                .unwrap()
+        )),
+        [2, 4]
+    );
+    assert_eq!(picked(since(10)), [2, 5]);
+    assert_eq!(picked(Selection::Reversed(boxed(Selection::All))), [5, 4, 2, 1]);
+    assert_eq!(picked(Selection::Last(2, boxed(Selection::All))), [4, 5]);
+    assert_eq!(
+        picked(Selection::Last(2, boxed(Selection::Reversed(boxed(Selection::All))))),
+        [2, 1]
+    );
+    assert_eq!(
+        picked(Selection::And(
+            boxed(Selection::Reversed(boxed(Selection::All))),
+            boxed(Selection::Not(boxed(Selection::Mine)))
+        )),
+        [4, 2]
+    );
+    assert_eq!(
+        picked(Selection::Or(
+            boxed(Selection::Last(1, boxed(Selection::Mine))),
+            boxed(Selection::From("N7LEM".into()))
+        )),
+        [2, 5]
+    );
+    assert_eq!(picked(Selection::Not(boxed(Selection::Kind(message::Type::Personal)))), [4]);
+    assert_eq!(picked(Selection::Last(0, boxed(Selection::All))), Vec::<u32>::new());
+}
+
+#[test]
+fn the_sysop_sees_every_message_and_one_at_an_address_is_an_email() {
+    let store = mailbox();
+    let picked = |which: Selection| ids(&store.select(&which, &scope(true, false)).unwrap());
+    assert_eq!(picked(Selection::All), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(picked(Selection::To("N7LEM".into())), [1, 5]);
+    assert_eq!(picked(Selection::Mine), [1, 5]);
+    assert_eq!(
+        picked(Selection::At(message::At::new("OPERATOR@EXAMPLE.NET").unwrap())),
+        Vec::<u32>::new()
+    );
+    assert_eq!(
+        store.get_header(message::Id(6)).unwrap().unwrap().dst,
+        email("OPERATOR@EXAMPLE.NET"),
+        "the store reads the message as it selects it"
+    );
+}
+
+#[test]
+fn a_killed_scope_selects_among_the_killed_messages_only() {
+    let store = mailbox();
+    let picked = |which: Selection| ids(&store.select(&which, &scope(false, true)).unwrap());
+    assert_eq!(picked(Selection::All), [7]);
+    assert_eq!(picked(Selection::Status(message::Status::Killed)), [7]);
+    assert_eq!(picked(Selection::Kind(message::Type::Traffic)), [7]);
+    assert_eq!(picked(Selection::Kind(message::Type::Personal)), Vec::<u32>::new());
+}
+
+#[test]
+fn a_message_is_in_the_one_status_it_shows() {
+    let store = test_store();
+    for _ in 0..6 {
+        store
+            .create_message(new(message::Type::Traffic, "W1AW", dst("N7LEM", ""), NOW), "")
+            .unwrap();
+    }
+    let partner = station::Id::try_from("W1AW").unwrap();
+    for id in [2, 3, 4, 5] {
+        store.mark_read(message::Id(id), NOW).unwrap();
+    }
+    for id in [3, 4] {
+        store.enqueue_for_remotes(message::Id(id), vec![partner], NOW).unwrap();
+        store.confirm_sent(message::Id(id), &partner, NOW).unwrap();
+    }
+    store.mark_delivered(message::Id(4)).unwrap();
+    store.mark_delivered(message::Id(5)).unwrap();
+    store.hold_message(message::Id(5)).unwrap();
+    store.kill_message(message::Id(6)).unwrap();
+
+    let picked = |status, killed| {
+        ids(&store.select(&Selection::Status(status), &scope(false, killed)).unwrap())
+    };
+    assert_eq!(picked(message::Status::New, false), [1]);
+    assert_eq!(picked(message::Status::Read, false), [2]);
+    assert_eq!(picked(message::Status::Forwarded, false), [3]);
+    assert_eq!(picked(message::Status::Delivered, false), [4]);
+    assert_eq!(picked(message::Status::Held, false), [5]);
+    assert_eq!(picked(message::Status::Killed, true), [6]);
+}
+
+#[test]
+fn older_is_strictly_before_the_cutoff_and_since_is_from_midnight() {
+    let store = test_store();
+    let midnight = jiff::civil::date(2023, 11, 14).to_zoned(jiff::tz::TimeZone::UTC).unwrap();
+    let nanosecond = SignedDuration::from_nanos(1);
+    for created in [
+        days_ago(30),
+        days_ago(30) - nanosecond,
+        midnight.timestamp(),
+        midnight.timestamp() - nanosecond,
+    ] {
+        store
+            .create_message(new(message::Type::Bulletin, "W1AW", dst("WX", ""), created), "")
+            .unwrap();
+    }
+    let picked = |which: Selection| ids(&store.select(&which, &scope(false, false)).unwrap());
+    assert_eq!(picked(Selection::OlderThan(30)), [2]);
+    assert_eq!(picked(Selection::Since(midnight.date())), [3]);
+    assert_eq!(picked(Selection::OlderThan(u32::MAX)), Vec::<u32>::new());
+}
+
+#[test]
+fn a_category_is_a_live_bulletin_addressee_with_its_count_and_its_lowest_and_highest_number() {
+    use message::Type::{Bulletin, Personal};
+    let store = test_store();
+    for message in [
+        new(Bulletin, "W1AW", dst("WX", ""), NOW),
+        new(Bulletin, "W1AW", dst("ALL", "WW"), NOW),
+        new(Bulletin, "W1AW", dst("WX", "ALLUS"), NOW),
+        new(Bulletin, "W1AW", email("news@example.com"), NOW),
+        new(Bulletin, "W1AW", dst("DX", ""), NOW),
+        new(Personal, "W1AW", dst("N7LEM", ""), NOW),
+    ] {
+        store.create_message(message, "").unwrap();
+    }
+    store.kill_message(message::Id(5)).unwrap();
+
+    assert_eq!(
+        store.categories().unwrap(),
+        [
+            Category { name: "ALL".into(), count: 1, low: message::Id(2), high: message::Id(2) },
+            Category { name: "WX".into(), count: 2, low: message::Id(1), high: message::Id(3) },
+        ]
+    );
+}
+
+#[test]
+fn the_bulletins_created_since_a_moment_are_the_live_ones_to_a_category() {
+    use message::Type::{Bulletin, Personal};
+    let store = test_store();
+    for message in [
+        new(Bulletin, "W1AW", dst("WX", ""), days_ago(2)),
+        new(Bulletin, "W1AW", dst("WX", ""), NOW),
+        new(Bulletin, "W1AW", dst("DX", ""), NOW),
+        new(Personal, "W1AW", dst("N7LEM", ""), NOW),
+        new(Bulletin, "W1AW", email("news@example.com"), NOW),
+        new(Bulletin, "W1AW", dst("DX", ""), days_ago(1)),
+    ] {
+        store.create_message(message, "").unwrap();
+    }
+    store.kill_message(message::Id(3)).unwrap();
+    assert_eq!(ids(&store.bulletins_created_since(days_ago(1)).unwrap()), [2, 6]);
+}
+
+#[test]
+fn a_search_finds_the_text_in_any_case_in_the_sender_addressee_bid_or_subject_newest_first() {
+    let store = test_store();
+    let subjected = |mut new: message::New, subject: &str| {
+        new.subject = subject.to_owned();
+        new
+    };
+    let mut bulletin = subjected(new(message::Type::Bulletin, "W1AW", dst("WX", ""), NOW), "storm");
+    bulletin.bid = message::Bid::new("WX1_W1AW");
+    for message in [
+        subjected(new(message::Type::Personal, "W1AW", dst("N7LEM", ""), NOW), "Field Day"),
+        subjected(
+            new(message::Type::Personal, "SMTP:john@example.com", dst("VK2DOT", ""), NOW),
+            "hello",
+        ),
+        bulletin,
+        subjected(new(message::Type::Personal, "W1AW", email("Op@Example.net"), NOW), "x"),
+    ] {
+        store.create_message(message, "").unwrap();
+    }
+    store.kill_message(message::Id(1)).unwrap();
+
+    let found = |text: &str, skip, take| {
+        let found = store.search(text, skip, take).unwrap();
+        (found.total, ids(&found.headers))
+    };
+    assert_eq!(found("", 0, 50), (4, vec![4, 3, 2, 1]));
+    assert_eq!(found("field", 0, 50), (1, vec![1]));
+    assert_eq!(found("smtp:JOHN", 0, 50), (1, vec![2]));
+    assert_eq!(found("wx1_", 0, 50), (1, vec![3]));
+    assert_eq!(found("smtp:op@", 0, 50), (1, vec![4]));
+    assert_eq!(found("vk2", 0, 50), (1, vec![2]));
+    assert_eq!(found("w1aw", 0, 50), (3, vec![4, 3, 1]));
+    assert_eq!(found("", 1, 2), (4, vec![3, 2]));
+    assert_eq!(found("", 9, 2), (4, vec![]));
+    assert_eq!(found("%", 0, 50), (0, vec![]));
+}
+
+#[test]
+fn what_awaits_email_is_unforwarded_live_mail_to_an_address_or_to_the_relay() {
+    let store = test_store();
+    for dst in [
+        email("op@example.net"),
+        dst("N7LEM", "GB7XYZ"),
+        dst("N7LEM", ""),
+        email("op@example.net"),
+        email("op@example.net"),
+        email("op@example.net"),
+    ] {
+        store.create_message(new(message::Type::Personal, "W1AW", dst, NOW), "").unwrap();
+    }
+    let partner = station::Id::try_from("W1AW").unwrap();
+    store.kill_message(message::Id(4)).unwrap();
+    store.hold_message(message::Id(5)).unwrap();
+    store.enqueue_for_remotes(message::Id(6), vec![partner], NOW).unwrap();
+    store.confirm_sent(message::Id(6), &partner, NOW).unwrap();
+
+    let awaiting = |relay: Option<&str>| -> Vec<message::Id> {
+        store.unforwarded_email(relay.and_then(message::At::new).as_ref()).unwrap()
+    };
+    assert_eq!(awaiting(None), [message::Id(1)]);
+    assert_eq!(awaiting(Some("gb7xyz")), [message::Id(1), message::Id(2)]);
+    assert_eq!(awaiting(Some("W1AW")), [message::Id(1)]);
+}

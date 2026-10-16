@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::store::message::Scope;
 use message::Selection;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
@@ -129,37 +130,121 @@ fn any_selection() -> impl Strategy<Value = Selection> {
     })
 }
 
-fn admits(bbs: &Bbs, which: &Selection, h: &message::Header) -> bool {
-    let now = tests_support::NOW;
-    match which {
-        Selection::All => true,
-        Selection::New => h.id > bbs.last_listed,
-        Selection::Mine => h.dst.names(bbs.operator.as_str()),
-        Selection::Ids(ids) => ids.contains(&h.id),
-        Selection::Listed(listed) => listed.iter().any(|l| l.id == h.id),
-        Selection::From(call) => h.from.is(call),
-        Selection::To(call) => h.dst.names(call),
-        Selection::At(bbs) => matches!(
-            &h.dst,
-            message::Destination::Station { at: Some(at), .. } if at.is_named(bbs)
-        ),
-        Selection::Kind(kind) => h.msg_type == *kind,
-        Selection::Status(status) => h.status() == *status,
-        Selection::Bulletins(category) => {
-            h.msg_type == message::Type::Bulletin
-                && category.as_ref().is_none_or(|c| h.dst.names(c))
+fn scope(killed: bool) -> Scope {
+    Scope {
+        operator: station::Callsign::of("N7LEM").unwrap(),
+        sysop: false,
+        last_listed: message::Id(9),
+        now: tests_support::NOW,
+        killed,
+    }
+}
+
+fn stored(all: &[message::Header]) -> message_store::Handle {
+    let messages = message_store::Handle::open(
+        std::path::Path::new(":memory:"),
+        &crate::test_util::test_call(),
+    )
+    .unwrap();
+    let partner = station::Id::try_from("W1AW").unwrap();
+    for h in all {
+        let new = message::New {
+            msg_type: h.msg_type,
+            from: h.from.clone(),
+            dst: h.dst.clone(),
+            created: h.created,
+            ..Default::default()
+        };
+        let id = messages.create_message(new, "").unwrap();
+        assert_eq!(id, h.id);
+        if let Some(read_at) = h.read_at {
+            messages.mark_read(id, read_at).unwrap();
         }
-        Selection::OlderThan(days) => {
-            h.created < now - jiff::SignedDuration::from_hours(24 * i64::from(*days))
+        if let Some(forwarded_at) = h.forwarded_at {
+            messages.enqueue_for_remotes(id, vec![partner], forwarded_at).unwrap();
+            messages.confirm_sent(id, &partner, forwarded_at).unwrap();
         }
-        Selection::Since(date) => {
-            h.created >= date.to_zoned(jiff::tz::TimeZone::UTC).unwrap().timestamp()
+        if h.delivered {
+            messages.mark_delivered(id).unwrap();
         }
-        Selection::And(a, b) => admits(bbs, a, h) && admits(bbs, b, h),
-        Selection::Or(a, b) => admits(bbs, a, h) || admits(bbs, b, h),
-        Selection::Not(a) => !admits(bbs, a, h),
-        Selection::Reversed(a) => admits(bbs, a, h),
-        Selection::Last(..) => unreachable!("a last-of selection is not a filter"),
+        if h.held {
+            messages.hold_message(id).unwrap();
+        }
+        if h.killed {
+            messages.kill_message(id).unwrap();
+        }
+    }
+    messages
+}
+
+struct Case {
+    scope: Scope,
+    messages: message_store::Handle,
+    all: Vec<message::Header>,
+}
+
+impl Case {
+    fn new(all: Vec<message::Header>, killed: bool) -> Self {
+        Self { scope: scope(killed), messages: stored(&all), all }
+    }
+
+    fn picked(&self, which: &Selection) -> Vec<message::Id> {
+        self.messages.select(which, &self.scope).unwrap().into_iter().map(|h| h.id).collect()
+    }
+
+    fn universe(&self) -> Vec<message::Id> {
+        self.all.iter().filter(|h| self.shown(h)).map(|h| h.id).collect()
+    }
+
+    fn shown(&self, h: &message::Header) -> bool {
+        h.killed == self.scope.killed && h.readable_by(&self.scope.operator, self.scope.sysop)
+    }
+
+    fn admits(&self, which: &Selection, h: &message::Header) -> bool {
+        let now = self.scope.now;
+        match which {
+            Selection::All => true,
+            Selection::New => h.id > self.scope.last_listed,
+            Selection::Mine => h.dst.names(self.scope.operator.as_str()),
+            Selection::Ids(ids) => ids.contains(&h.id),
+            Selection::Listed(listed) => listed.iter().any(|l| l.id == h.id),
+            Selection::From(call) => h.from.is(call),
+            Selection::To(call) => h.dst.names(call),
+            Selection::At(bbs) => matches!(
+                &h.dst,
+                message::Destination::Station { at: Some(at), .. } if at.is_named(bbs)
+            ),
+            Selection::Kind(kind) => h.msg_type == *kind,
+            Selection::Status(status) => h.status() == *status,
+            Selection::Bulletins(category) => {
+                h.msg_type == message::Type::Bulletin
+                    && category.as_ref().is_none_or(|c| h.dst.names(c))
+            }
+            Selection::OlderThan(days) => {
+                h.created < now - jiff::SignedDuration::from_hours(24 * i64::from(*days))
+            }
+            Selection::Since(date) => {
+                h.created >= date.to_zoned(jiff::tz::TimeZone::UTC).unwrap().timestamp()
+            }
+            Selection::And(a, b) => self.admits(a, h) && self.admits(b, h),
+            Selection::Or(a, b) => self.admits(a, h) || self.admits(b, h),
+            Selection::Not(a) => !self.admits(a, h),
+            Selection::Reversed(a) => self.admits(a, h),
+            Selection::Last(..) => unreachable!("a last-of selection is not a filter"),
+        }
+    }
+
+    fn naive(&self, which: &Selection) -> Vec<message::Id> {
+        let mut ids: Vec<message::Id> = self
+            .all
+            .iter()
+            .filter(|h| self.shown(h) && self.admits(which, h))
+            .map(|h| h.id)
+            .collect();
+        if reversed(which) {
+            ids.reverse();
+        }
+        ids
     }
 }
 
@@ -169,19 +254,6 @@ fn reversed(which: &Selection) -> bool {
         Selection::And(a, _) => reversed(a),
         _ => false,
     }
-}
-
-fn naive(bbs: &Bbs, which: &Selection, all: &[message::Header]) -> Vec<message::Id> {
-    let mut ids: Vec<message::Id> =
-        all.iter().filter(|h| admits(bbs, which, h)).map(|h| h.id).collect();
-    if reversed(which) {
-        ids.reverse();
-    }
-    ids
-}
-
-fn picked(bbs: &Bbs, which: &Selection, all: &[message::Header]) -> Vec<message::Id> {
-    bbs.pick(which, all).into_iter().map(|h| h.id).collect()
 }
 
 fn sorted(mut ids: Vec<message::Id>) -> Vec<message::Id> {
@@ -209,89 +281,278 @@ fn runner() -> TestRunner {
     TestRunner::new(Config::with_cases(1024))
 }
 
-fn listed_bbs() -> Bbs {
-    let (mut bbs, _) = test_bbs("N7LEM");
-    bbs.last_listed = message::Id(9);
-    bbs
-}
-
-#[tokio::test]
-async fn a_selection_picks_what_a_naive_filter_over_each_header_admits() {
-    let bbs = listed_bbs();
+#[test]
+fn a_selection_picks_what_a_naive_filter_over_each_header_admits() {
     runner()
-        .run(&(boolean(), headers()), |(which, all)| {
-            prop_assert_eq!(picked(&bbs, &which, &all), naive(&bbs, &which, &all), "{}", which);
+        .run(&(boolean(), headers(), any::<bool>()), |(which, all, killed)| {
+            let case = Case::new(all, killed);
+            prop_assert_eq!(case.picked(&which), case.naive(&which), "{}", which);
             Ok(())
         })
         .unwrap();
 }
 
-#[tokio::test]
-async fn and_is_intersection_in_the_order_of_its_first_selection() {
-    let bbs = listed_bbs();
+#[test]
+fn and_is_intersection_in_the_order_of_its_first_selection() {
     runner()
-        .run(&(any_selection(), any_selection(), headers()), |(a, b, all)| {
-            let of_b = picked(&bbs, &b, &all);
-            let expected: Vec<message::Id> =
-                picked(&bbs, &a, &all).into_iter().filter(|id| of_b.contains(id)).collect();
-            prop_assert_eq!(picked(&bbs, &and(&a, &b), &all), expected);
-            prop_assert_eq!(
-                sorted(picked(&bbs, &and(&a, &b), &all)),
-                sorted(picked(&bbs, &and(&b, &a), &all))
-            );
-            prop_assert_eq!(picked(&bbs, &and(&a, &Selection::All), &all), picked(&bbs, &a, &all));
-            prop_assert_eq!(picked(&bbs, &and(&a, &not(&a)), &all), Vec::<message::Id>::new());
-            Ok(())
-        })
+        .run(
+            &(any_selection(), any_selection(), headers(), any::<bool>()),
+            |(a, b, all, killed)| {
+                let case = Case::new(all, killed);
+                let of_b = case.picked(&b);
+                let expected: Vec<message::Id> =
+                    case.picked(&a).into_iter().filter(|id| of_b.contains(id)).collect();
+                prop_assert_eq!(case.picked(&and(&a, &b)), expected);
+                prop_assert_eq!(
+                    sorted(case.picked(&and(&a, &b))),
+                    sorted(case.picked(&and(&b, &a)))
+                );
+                prop_assert_eq!(case.picked(&and(&a, &Selection::All)), case.picked(&a));
+                prop_assert_eq!(case.picked(&and(&a, &not(&a))), Vec::<message::Id>::new());
+                Ok(())
+            },
+        )
         .unwrap();
 }
 
-#[tokio::test]
-async fn or_is_union_in_id_order_and_commutes() {
-    let bbs = listed_bbs();
+#[test]
+fn or_is_union_in_id_order_and_commutes() {
     runner()
-        .run(&(any_selection(), any_selection(), headers()), |(a, b, all)| {
-            let (of_a, of_b) = (picked(&bbs, &a, &all), picked(&bbs, &b, &all));
-            let expected: Vec<message::Id> = all
-                .iter()
-                .map(|h| h.id)
-                .filter(|id| of_a.contains(id) || of_b.contains(id))
-                .collect();
-            prop_assert_eq!(picked(&bbs, &or(&a, &b), &all), expected);
-            prop_assert_eq!(picked(&bbs, &or(&a, &b), &all), picked(&bbs, &or(&b, &a), &all));
-            prop_assert_eq!(
-                picked(&bbs, &or(&a, &not(&a)), &all),
-                all.iter().map(|h| h.id).collect::<Vec<_>>()
-            );
-            prop_assert_eq!(
-                picked(&bbs, &not(&and(&a, &b)), &all),
-                picked(&bbs, &or(&not(&a), &not(&b)), &all)
-            );
-            prop_assert_eq!(
-                picked(&bbs, &not(&or(&a, &b)), &all),
-                sorted(picked(&bbs, &and(&not(&a), &not(&b)), &all))
-            );
-            Ok(())
-        })
+        .run(
+            &(any_selection(), any_selection(), headers(), any::<bool>()),
+            |(a, b, all, killed)| {
+                let case = Case::new(all, killed);
+                let (of_a, of_b) = (case.picked(&a), case.picked(&b));
+                let expected: Vec<message::Id> = case
+                    .all
+                    .iter()
+                    .map(|h| h.id)
+                    .filter(|id| of_a.contains(id) || of_b.contains(id))
+                    .collect();
+                prop_assert_eq!(case.picked(&or(&a, &b)), expected);
+                prop_assert_eq!(case.picked(&or(&a, &b)), case.picked(&or(&b, &a)));
+                prop_assert_eq!(case.picked(&or(&a, &not(&a))), case.universe());
+                prop_assert_eq!(
+                    case.picked(&not(&and(&a, &b))),
+                    case.picked(&or(&not(&a), &not(&b)))
+                );
+                prop_assert_eq!(
+                    case.picked(&not(&or(&a, &b))),
+                    sorted(case.picked(&and(&not(&a), &not(&b))))
+                );
+                Ok(())
+            },
+        )
         .unwrap();
 }
 
-#[tokio::test]
-async fn reversing_twice_and_negating_twice_change_nothing_but_order() {
-    let bbs = listed_bbs();
+#[test]
+fn reversing_twice_and_negating_twice_change_nothing_but_order() {
     runner()
-        .run(&(any_selection(), 0usize..8, headers()), |(a, n, all)| {
-            let of_a = picked(&bbs, &a, &all);
+        .run(&(any_selection(), 0usize..8, headers(), any::<bool>()), |(a, n, all, killed)| {
+            let case = Case::new(all, killed);
+            let of_a = case.picked(&a);
             let mut backwards = of_a.clone();
             backwards.reverse();
-            prop_assert_eq!(picked(&bbs, &reverse(&a), &all), backwards);
-            prop_assert_eq!(picked(&bbs, &reverse(&reverse(&a)), &all), of_a.clone());
-            prop_assert_eq!(picked(&bbs, &not(&not(&a)), &all), sorted(of_a.clone()));
+            prop_assert_eq!(case.picked(&reverse(&a)), backwards);
+            prop_assert_eq!(case.picked(&reverse(&reverse(&a))), of_a.clone());
+            prop_assert_eq!(case.picked(&not(&not(&a))), sorted(of_a.clone()));
             let last = Selection::Last(n, Box::new(a.clone()));
-            prop_assert_eq!(
-                picked(&bbs, &last, &all),
-                of_a[of_a.len().saturating_sub(n)..].to_vec()
-            );
+            prop_assert_eq!(case.picked(&last), of_a[of_a.len().saturating_sub(n)..].to_vec());
+            Ok(())
+        })
+        .unwrap();
+}
+
+const ODD_CALLS: &[&str] = &["N7LEM", "W1AW", "WX", "A@B", "SMTP:X@Y", "SMTP:nobody", "", "@B"];
+const ODD_BBSS: &[&str] = &["GB7XYZ", "X@Y", "W1AW"];
+const OPERATORS: &[&str] = &["N7LEM", "W1AW", "VK2DOT"];
+
+fn odd_header() -> impl Strategy<Value = message::New> {
+    let station =
+        (prop::sample::select(ODD_CALLS), prop::option::of(prop::sample::select(ODD_BBSS)))
+            .prop_map(|(to, at)| crate::test_util::station(to, at.unwrap_or("")));
+    let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
+    let from = prop_oneof![
+        prop::sample::select(ODD_CALLS).prop_map(message::Originator::from),
+        Just(message::Originator::from("SMTP:john@example.com")),
+    ];
+    let moment = (-90i64..90).prop_map(|days| {
+        tests_support::NOW + jiff::SignedDuration::from_hours(24 * days)
+            - jiff::SignedDuration::from_mins(1)
+    });
+    (
+        prop::sample::select(vec![
+            message::Type::Personal,
+            message::Type::Bulletin,
+            message::Type::Traffic,
+        ]),
+        from,
+        prop_oneof![4 => station, 1 => email],
+        moment,
+    )
+        .prop_map(|(msg_type, from, dst, created)| message::New {
+            msg_type,
+            from,
+            dst,
+            created,
+            ..Default::default()
+        })
+}
+
+#[derive(Debug, Clone)]
+struct Flags {
+    read: bool,
+    forwarded: bool,
+    delivered: bool,
+    held: bool,
+    killed: bool,
+}
+
+fn flags() -> impl Strategy<Value = Flags> {
+    any::<[bool; 5]>().prop_map(|[read, forwarded, delivered, held, killed]| Flags {
+        read,
+        forwarded,
+        delivered,
+        held,
+        killed,
+    })
+}
+
+fn odd_leaf() -> impl Strategy<Value = Selection> {
+    prop_oneof![
+        3 => leaf(),
+        1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::From(c.into())),
+        1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::To(c.into())),
+        1 => prop::sample::select(ODD_BBSS).prop_map(|b| Selection::At(message::At::new(b).unwrap())),
+        1 => prop::sample::select(ODD_CALLS).prop_map(|c| Selection::Bulletins(Some(c.into()))),
+    ]
+}
+
+fn odd_selection() -> impl Strategy<Value = Selection> {
+    odd_leaf().prop_recursive(4, 24, 2, |inner| {
+        prop_oneof![
+            (inner.clone(), inner.clone())
+                .prop_map(|(a, b)| Selection::And(Box::new(a), Box::new(b))),
+            (inner.clone(), inner.clone())
+                .prop_map(|(a, b)| Selection::Or(Box::new(a), Box::new(b))),
+            inner.clone().prop_map(|a| Selection::Not(Box::new(a))),
+            inner.clone().prop_map(|a| Selection::Reversed(Box::new(a))),
+            (0usize..8, inner).prop_map(|(n, a)| Selection::Last(n, Box::new(a))),
+        ]
+    })
+}
+
+struct Reader {
+    operator: station::Callsign,
+    sysop: bool,
+    last_listed: message::Id,
+}
+
+fn reference(reader: &Reader, which: &Selection, stored: &[message::Header]) -> Vec<message::Id> {
+    let shown: Vec<message::Header> = stored
+        .iter()
+        .filter(|h| h.killed == which.killed() && h.readable_by(&reader.operator, reader.sysop))
+        .cloned()
+        .collect();
+    evaluate(reader, which, &shown).into_iter().map(|h| h.id).collect()
+}
+
+fn evaluate(reader: &Reader, which: &Selection, all: &[message::Header]) -> Vec<message::Header> {
+    let keep = |f: &dyn Fn(&message::Header) -> bool| -> Vec<message::Header> {
+        all.iter().filter(|h| f(h)).cloned().collect()
+    };
+    let ids = |of: &Selection| -> Vec<message::Id> {
+        evaluate(reader, of, all).into_iter().map(|h| h.id).collect()
+    };
+    let now = tests_support::NOW;
+    match which {
+        Selection::All => all.to_vec(),
+        Selection::New => keep(&|h| h.id > reader.last_listed),
+        Selection::Mine => keep(&|h| h.dst.names(reader.operator.as_str())),
+        Selection::Ids(ids) => keep(&|h| ids.contains(&h.id)),
+        Selection::From(call) => keep(&|h| h.from.is(call)),
+        Selection::To(call) => keep(&|h| h.dst.names(call)),
+        Selection::At(bbs) => keep(
+            &|h| matches!(&h.dst, message::Destination::Station { at: Some(at), .. } if at.is_named(bbs)),
+        ),
+        Selection::Kind(kind) => keep(&|h| h.msg_type == *kind),
+        Selection::Status(status) => keep(&|h| h.status() == *status),
+        Selection::Bulletins(category) => keep(&|h| {
+            h.msg_type == message::Type::Bulletin
+                && category.as_ref().is_none_or(|category| h.dst.names(category))
+        }),
+        Selection::OlderThan(days) => {
+            let before = now - jiff::SignedDuration::from_hours(24 * i64::from(*days));
+            keep(&|h| h.created < before)
+        }
+        Selection::Since(date) => {
+            let from = date.to_zoned(jiff::tz::TimeZone::UTC).unwrap().timestamp();
+            keep(&|h| h.created >= from)
+        }
+        Selection::Last(n, of) => {
+            let mut picked = evaluate(reader, of, all);
+            picked.drain(..picked.len().saturating_sub(*n));
+            picked
+        }
+        Selection::And(a, b) => {
+            let b = ids(b);
+            evaluate(reader, a, all).into_iter().filter(|h| b.contains(&h.id)).collect()
+        }
+        Selection::Or(a, b) => {
+            let (a, b) = (ids(a), ids(b));
+            keep(&|h| a.contains(&h.id) || b.contains(&h.id))
+        }
+        Selection::Not(a) => {
+            let a = ids(a);
+            keep(&|h| !a.contains(&h.id))
+        }
+        Selection::Reversed(of) => {
+            let mut picked = evaluate(reader, of, all);
+            picked.reverse();
+            picked
+        }
+        Selection::Listed(headers) => keep(&|h| headers.iter().any(|l| l.id == h.id)),
+    }
+}
+
+#[tokio::test]
+async fn the_bbs_selects_in_the_store_what_a_reference_evaluator_picks_from_the_headers_it_reads() {
+    let messages = (prop::collection::vec((odd_header(), flags()), 0..24), 0u32..26);
+    let reader = (prop::sample::select(OPERATORS), any::<bool>());
+    runner()
+        .run(&(odd_selection(), messages, reader), |(which, (written, listed), (call, sysop))| {
+            let mut t = tests_support::bbs(call, sysop, tests_support::bbs_config());
+            t.bbs.last_listed = message::Id(listed);
+            let partner = station::Id::try_from("W1AW").unwrap();
+            for (new, flags) in written {
+                let id = t.messages.create_message(new, "").unwrap();
+                if flags.read {
+                    t.messages.mark_read(id, tests_support::NOW).unwrap();
+                }
+                if flags.forwarded {
+                    t.messages.enqueue_for_remotes(id, vec![partner], tests_support::NOW).unwrap();
+                    t.messages.confirm_sent(id, &partner, tests_support::NOW).unwrap();
+                }
+                if flags.delivered {
+                    t.messages.mark_delivered(id).unwrap();
+                }
+                if flags.held {
+                    t.messages.hold_message(id).unwrap();
+                }
+                if flags.killed {
+                    t.messages.kill_message(id).unwrap();
+                }
+            }
+            let reader = Reader {
+                operator: station::Callsign::of(call).unwrap(),
+                sysop,
+                last_listed: message::Id(listed),
+            };
+            let expected = reference(&reader, &which, &t.messages.all_headers().unwrap());
+            let selected: Vec<message::Id> =
+                t.bbs.select(&which).unwrap().into_iter().map(|h| h.id).collect();
+            prop_assert_eq!(selected, expected, "{}", which);
             Ok(())
         })
         .unwrap();

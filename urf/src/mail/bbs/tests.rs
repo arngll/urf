@@ -9,7 +9,7 @@ fn test_stores() -> (message_store::Handle, profile::Handle, crate::store::wp::H
     let messages =
         message_store::Handle::open(Path::new(":memory:"), &crate::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = crate::store::wp::Handle::open(Path::new(":memory:")).unwrap();
+    let wp = profiles.white_pages();
     (messages, profiles, wp)
 }
 
@@ -81,7 +81,6 @@ async fn new_is_what_came_after_the_last_listing_even_in_a_later_session() {
     let mail = || Mail {
         messages: messages.clone(),
         profiles: profiles.clone(),
-        wp: wp.clone(),
         forward: tests_support::forward_for(&messages, &profiles, &wp, &hadr),
         config: test_config(),
         clock: Clock::fixed(tests_support::NOW),
@@ -597,7 +596,6 @@ async fn the_home_bbs_a_user_sets_is_kept_while_the_white_pages_are_not_broadcas
         Mail {
             messages: messages.clone(),
             profiles: profiles.clone(),
-            wp: wp.clone(),
             forward: tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr()),
             config: test_config(),
             clock: Clock::fixed(tests_support::NOW),
@@ -648,7 +646,14 @@ async fn the_bbs_names_each_bulletin_category_and_how_much_is_in_it() {
 
     assert_eq!(
         bbs.categories().unwrap(),
-        vec![("ALL".to_owned(), 2), ("NOAM".to_owned(), 1), ("SALE".to_owned(), 1)],
+        [("ALL", 2, 1, 2), ("NOAM", 1, 4, 4), ("SALE", 1, 3, 3)].map(|(name, count, low, high)| {
+            message_store::Category {
+                name: name.into(),
+                count,
+                low: message::Id(low),
+                high: message::Id(high),
+            }
+        }),
         "categories come in order, personal mail is not one of them"
     );
 }
@@ -791,7 +796,6 @@ async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
         Mail {
             messages,
             profiles,
-            wp,
             forward,
             config: test_config(),
             clock: Clock::fixed(tests_support::NOW),
@@ -799,7 +803,7 @@ async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
     )
     .unwrap();
 
-    let calls = |found: Vec<Known>| -> Vec<String> {
+    let calls = |found: Vec<user::Known>| -> Vec<String> {
         found.into_iter().map(|k| k.call.to_string()).collect()
     };
     assert_eq!(
@@ -848,7 +852,6 @@ async fn the_directory_answers_from_profiles_before_the_white_pages() {
         Mail {
             messages,
             profiles,
-            wp,
             forward,
             config: test_config(),
             clock: Clock::fixed(tests_support::NOW),
@@ -862,7 +865,7 @@ async fn the_directory_answers_from_profiles_before_the_white_pages() {
     assert_eq!(found.len(), 1, "the station said so itself: {found:?}");
     assert_eq!(found[0].call.as_str(), "K1ABC");
     assert_eq!(found[0].name, "Dan");
-    assert_eq!(found[0].source, Source::Profile);
+    assert_eq!(found[0].source, user::Source::Profile);
 }
 
 #[tokio::test]

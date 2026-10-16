@@ -81,27 +81,6 @@ mod tests {
         assert_eq!(category(&header(message::Type::Personal, false)), None);
         assert_eq!(category(&header(message::Type::Traffic, false)), None);
     }
-    fn make_bulletin(id: message::Id, category: &str) -> message::Header {
-        urf::test_util::header(
-            id.0,
-            message::Type::Bulletin,
-            "N7LEM",
-            category,
-            "Test",
-            jiff::Timestamp::UNIX_EPOCH,
-        )
-    }
-
-    fn make_personal(id: message::Id) -> message::Header {
-        urf::test_util::header(
-            id.0,
-            message::Type::Personal,
-            "N7LEM",
-            "VK2DOT",
-            "Test",
-            jiff::Timestamp::UNIX_EPOCH,
-        )
-    }
 
     #[test]
     fn category_to_group_mapping() {
@@ -124,6 +103,10 @@ mod tests {
         assert_eq!(group_to_category("wx"), None);
     }
 
+    fn category_of(name: &str, low: u32, high: u32) -> Category {
+        Category { name: name.into(), count: 1, low: message::Id(low), high: message::Id(high) }
+    }
+
     #[test]
     fn list_from_empty() {
         let groups = list_active_groups(&[]);
@@ -132,12 +115,7 @@ mod tests {
 
     #[test]
     fn list_single_category() {
-        let headers = vec![
-            make_bulletin(message::Id(1), "WX"),
-            make_bulletin(message::Id(3), "WX"),
-            make_bulletin(message::Id(5), "WX"),
-        ];
-        let groups = list_active_groups(&headers);
+        let groups = list_active_groups(&[category_of("WX", 1, 5)]);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].name, "bbs.wx");
         assert_eq!(groups[0].low, message::Id(1));
@@ -146,34 +124,14 @@ mod tests {
 
     #[test]
     fn list_multiple_categories() {
-        let headers = vec![
-            make_bulletin(message::Id(1), "WX"),
-            make_bulletin(message::Id(2), "DX"),
-            make_bulletin(message::Id(3), "WX"),
-            make_bulletin(message::Id(4), "EMCOMM"),
-        ];
-        let groups = list_active_groups(&headers);
-        assert_eq!(groups.len(), 3);
-        // Should be sorted alphabetically
-        assert_eq!(groups[0].name, "bbs.dx");
-        assert_eq!(groups[1].name, "bbs.emcomm");
-        assert_eq!(groups[2].name, "bbs.wx");
-    }
-
-    #[test]
-    fn killed_excluded() {
-        let mut hdr = make_bulletin(message::Id(1), "WX");
-        hdr.killed = true;
-        let headers = vec![hdr, make_bulletin(message::Id(2), "WX")];
-        let groups = list_active_groups(&headers);
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].low, message::Id(2));
-    }
-
-    #[test]
-    fn personal_excluded() {
-        let headers = vec![make_personal(message::Id(1)), make_bulletin(message::Id(2), "WX")];
-        let groups = list_active_groups(&headers);
-        assert_eq!(groups.len(), 1);
+        let groups = list_active_groups(&[
+            category_of("A_", 6, 6),
+            category_of("AB", 7, 7),
+            category_of("DX", 2, 2),
+            category_of("EMCOMM", 4, 4),
+            category_of("WX", 1, 3),
+        ]);
+        let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["bbs.a_", "bbs.ab", "bbs.dx", "bbs.emcomm", "bbs.wx"]);
     }
 }

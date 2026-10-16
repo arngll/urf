@@ -5,7 +5,6 @@ use std::path::Path;
 use urf::mail::BbsConfig;
 use urf::store::message as message_store;
 use urf::store::profile;
-use urf::store::wp;
 use urf::types::message;
 use urf::types::station;
 
@@ -532,7 +531,7 @@ async fn reading_someone_elses_message_is_refused_in_words() {
     let messages =
         message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
+    let wp = profiles.white_pages();
     let hdr = message::New {
         msg_type: message::Type::Personal,
         from: "W1AW".into(),
@@ -548,7 +547,6 @@ async fn reading_someone_elses_message_is_refused_in_words() {
         urf::mail::bbs::Mail {
             messages: messages.clone(),
             profiles: profiles.clone(),
-            wp: wp.clone(),
             forward: urf::mail::bbs::tests_support::forward_for(
                 &messages,
                 &profiles,
@@ -649,14 +647,13 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
     let messages =
         message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
+    let wp = profiles.white_pages();
     let bbs = Bbs::new(
         who("N7LEM"),
         false,
         urf::mail::bbs::Mail {
             messages: messages.clone(),
             profiles: profiles.clone(),
-            wp: wp.clone(),
             forward: urf::mail::bbs::tests_support::forward_for(
                 &messages,
                 &profiles,
@@ -679,14 +676,13 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
     let messages =
         message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = wp::Handle::open(Path::new(":memory:")).unwrap();
+    let wp = profiles.white_pages();
     let bbs = Bbs::new(
         who("N7LEM"),
         false,
         urf::mail::bbs::Mail {
             messages: messages.clone(),
             profiles: profiles.clone(),
-            wp: wp.clone(),
             forward: urf::mail::bbs::tests_support::forward_for(
                 &messages,
                 &profiles,

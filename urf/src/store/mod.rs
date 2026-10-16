@@ -209,14 +209,14 @@ mod opening_tests {
             .filter(|name| name.ends_with(".db"))
             .collect();
         made.sort();
-        assert_eq!(made, ["hadr.db", "messages.db", "mheard.db", "profiles_node.db", "wp.db"]);
+        assert_eq!(made, ["hadr.db", "messages.db", "mheard.db", "profiles_node.db"]);
         assert_eq!(stores.messages.message_count().unwrap(), 0);
     }
 
     #[test]
     fn a_store_that_cannot_be_opened_fails_the_opening() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("wp.db")).unwrap();
+        std::fs::create_dir(dir.path().join("profiles_node.db")).unwrap();
         assert!(super::open_stores(&in_directory(dir.path())).is_err());
     }
 }

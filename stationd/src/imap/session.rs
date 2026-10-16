@@ -531,6 +531,26 @@ mod tests {
     }
 
     #[test]
+    fn a_category_with_only_killed_bulletins_is_no_mailbox() {
+        let store = urf::store::message::Handle::open(
+            std::path::Path::new(":memory:"),
+            &urf::test_util::test_call(),
+        )
+        .unwrap();
+        for category in ["WX", "OLD"] {
+            let mut hdr = test_message("W1AW", category, "Bulletin");
+            hdr.msg_type = message::Type::Bulletin;
+            store.create_message(hdr, "text").unwrap();
+        }
+        store.kill_message(message::Id(2)).unwrap();
+
+        assert_eq!(
+            list_mailboxes(&store).unwrap(),
+            [Mailbox::Inbox, Mailbox::Bulletins("WX".into())]
+        );
+    }
+
+    #[test]
     fn list_mailboxes_empty_store() {
         let store = urf::store::message::Handle::open(
             std::path::Path::new(":memory:"),

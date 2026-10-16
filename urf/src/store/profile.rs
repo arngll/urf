@@ -421,4 +421,63 @@ mod tests {
         let store = open_memory();
         assert!(store.lookup_homebbs(&who("NOBODY")).unwrap().is_none());
     }
+
+    #[test]
+    fn a_station_is_known_by_its_profile_and_else_by_the_white_pages() {
+        let store = open_memory();
+        let wp = store.white_pages();
+        let profile = |call: &str, name: &str, homebbs: &str| {
+            let mut profile = user::Profile::new(&who(call), now());
+            profile.name = name.to_owned();
+            profile.homebbs = message::At::new(homebbs);
+            profile.zip = "06111".to_owned();
+            store.put(profile).unwrap();
+        };
+        let heard = |call: &str, name: &str, homebbs: &str| {
+            let info = crate::types::wp::UpdateInfo {
+                name: Some(name.to_owned()),
+                homebbs: message::At::new(homebbs),
+                qth: Some("Newington".to_owned()),
+                zip: Some("06111".to_owned()),
+            };
+            wp.update(&who(call), crate::types::wp::Type::User, &info, now()).unwrap();
+        };
+        profile("K1ABC", "Ann", "W1AW.CT.USA.NOAM");
+        profile("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC");
+        heard("K1ABC", "Not Ann", "W1AW.CT.USA.NOAM");
+        heard("N7LEM", "Hiram Percy", "W1AW.CT.USA.NOAM");
+        heard("W1XYZ", "Xavier", "W1AW");
+        heard("VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC");
+
+        let known = |call: &str, name: &str, homebbs: &str, qth: &str, source| user::Known {
+            call: who(call),
+            name: name.to_owned(),
+            homebbs: message::At::new(homebbs),
+            qth: qth.to_owned(),
+            zip: "06111".to_owned(),
+            source,
+        };
+        assert_eq!(
+            store.known_by(&Query::HomeBbs(message::At::new("w1aw").unwrap())).unwrap(),
+            [
+                known("K1ABC", "Ann", "W1AW.CT.USA.NOAM", "", user::Source::Profile),
+                known(
+                    "N7LEM",
+                    "Hiram Percy",
+                    "W1AW.CT.USA.NOAM",
+                    "Newington",
+                    user::Source::WhitePages
+                ),
+                known("W1XYZ", "Xavier", "W1AW", "Newington", user::Source::WhitePages),
+            ]
+        );
+        assert_eq!(
+            store.known_by(&Query::Area("OC".into())).unwrap(),
+            [
+                known("N7LEM", "Hiram", "VK2RZA.NSW.AUS.OC", "", user::Source::Profile),
+                known("VK2DOT", "Dot", "VK2RZA.NSW.AUS.OC", "Newington", user::Source::WhitePages),
+            ]
+        );
+        assert_eq!(store.known_by(&Query::Zip("99999".into())).unwrap(), []);
+    }
 }
