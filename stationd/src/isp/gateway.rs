@@ -294,24 +294,14 @@ fn enqueue_isp_messages(
     isp_id: &station::Id,
     now: jiff::Timestamp,
 ) {
-    let mut to_enqueue = Vec::new();
-
-    let headers = match messages.all_headers() {
-        Ok(v) => v,
+    let relay = config.remote_email.as_deref().and_then(message::At::new);
+    let to_enqueue = match messages.unforwarded_email(relay.as_ref()) {
+        Ok(ids) => ids,
         Err(e) => {
             log::error!("ISP store error: {e}");
             return;
         }
     };
-    for header in headers {
-        if header.forwarded_at.is_some() || header.killed || header.held {
-            continue;
-        }
-        let dst = resolve_outbound_email(&header.dst, config.remote_email.as_deref());
-        if dst.is_some() {
-            to_enqueue.push(header.id);
-        }
-    }
 
     for msg_id in to_enqueue {
         if let Err(e) = messages.enqueue_for_remotes(msg_id, vec![*isp_id], now) {

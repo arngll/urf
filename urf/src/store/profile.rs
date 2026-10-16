@@ -35,7 +35,12 @@ impl Handle {
     /// Open a profile store backed by SQLite at `path`.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::PROFILE_SCHEMA, "profile-store")?;
+        db.write(|tx| tx.execute_batch(schema::WP_SCHEMA))?;
         Ok(Self { db })
+    }
+
+    pub fn white_pages(&self) -> crate::store::wp::Handle {
+        crate::store::wp::Handle::on(self.db.clone())
     }
 }
 
@@ -102,9 +107,9 @@ impl Handle {
         self.get(operator).map(|profile| profile.and_then(|profile| profile.homebbs))
     }
 
-    pub fn matching(&self, query: &Query) -> Result<Vec<user::Profile>, StoreError> {
+    pub fn known_by(&self, query: &Query) -> Result<Vec<user::Known>, StoreError> {
         let query = query.clone();
-        self.db.read(move |conn| do_matching(conn, &query))
+        self.db.read(move |conn| do_known_by(conn, &query))
     }
 }
 
@@ -189,12 +194,37 @@ fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), Store
     Ok(())
 }
 
-fn do_matching(conn: &Connection, query: &Query) -> Result<Vec<user::Profile>, StoreError> {
-    let (clause, value) = query.clause("homebbs", "zip");
-    let sql = format!("SELECT * FROM profiles WHERE {clause} ORDER BY call ASC");
+fn do_known_by(conn: &Connection, query: &Query) -> Result<Vec<user::Known>, StoreError> {
+    let (profiled, value) = query.clause("homebbs", "zip");
+    let (heard, _) = query.clause("first_homebbs", "first_zip");
+    let sql = format!(
+        "SELECT call, name, homebbs, qth, zip, 0 FROM profiles WHERE {profiled} \
+         UNION ALL \
+         SELECT callsign, name, first_homebbs, first_qth, first_zip, 1 FROM wp_records \
+         WHERE {heard} AND callsign NOT IN (SELECT call FROM profiles WHERE {profiled}) \
+         ORDER BY 1"
+    );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![value], row_to_profile)?;
+    let rows = stmt.query_map(params![value], row_to_known)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Known> {
+    let call: String = row.get(0)?;
+    let call = station::Callsign::new(&call)
+        .map_err(|e| crate::store::error::corrupt(format!("callsign {call:?}: {e}")))?;
+    Ok(user::Known {
+        call,
+        name: row.get(1)?,
+        homebbs: message::At::new(&row.get::<_, String>(2)?),
+        qth: row.get(3)?,
+        zip: row.get(4)?,
+        source: if row.get::<_, bool>(5)? {
+            user::Source::WhitePages
+        } else {
+            user::Source::Profile
+        },
+    })
 }
 
 fn do_all_profiles(conn: &Connection) -> Result<Vec<user::Profile>, StoreError> {

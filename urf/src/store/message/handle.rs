@@ -13,11 +13,14 @@ use crate::store::param_usize;
 use std::path::Path;
 
 use jiff::{SignedDuration, Timestamp};
+use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::store::actor::DbActor;
 use crate::store::error::StoreError;
 use crate::store::error::corrupt;
+use crate::store::message::Scope;
+use crate::store::message::selection::{self, EMAIL_DST};
 use crate::store::schema::MESSAGE_SCHEMA;
 use crate::types::message;
 use crate::types::station;
@@ -406,6 +409,44 @@ impl Handle {
         self.db.read(do_all_headers)
     }
 
+    pub fn select(
+        &self,
+        which: &message::Selection,
+        scope: &Scope,
+    ) -> Result<Vec<message::Header>, StoreError> {
+        let query = selection::select(which, scope);
+        self.db.read(move |conn| headers(conn, &query.sql, query.params))
+    }
+
+    pub fn categories(&self) -> Result<Vec<Category>, StoreError> {
+        self.db.read(do_categories)
+    }
+
+    pub fn bulletins_created_since(
+        &self,
+        since: Timestamp,
+    ) -> Result<Vec<message::Header>, StoreError> {
+        let sql = format!(
+            "SELECT * FROM message_headers WHERE msg_type = 'B' AND killed = 0 \
+             AND NOT {EMAIL_DST} AND created >= ? ORDER BY id ASC"
+        );
+        let since = Value::Text(crate::store::db_timestamp(since));
+        self.db.read(move |conn| headers(conn, &sql, vec![since]))
+    }
+
+    pub fn search(&self, text: &str, skip: usize, take: usize) -> Result<Found, StoreError> {
+        let text = text.to_ascii_uppercase();
+        self.db.read(move |conn| do_search(conn, &text, skip, take))
+    }
+
+    pub fn unforwarded_email(
+        &self,
+        relay: Option<&message::At>,
+    ) -> Result<Vec<message::Id>, StoreError> {
+        let relay = relay.map_or(Value::Null, |at| Value::Text(at.to_string()));
+        self.db.read(move |conn| do_unforwarded_email(conn, relay))
+    }
+
     /// Return the next message ID that will be assigned.
     pub fn next_id(&self) -> Result<message::Id, StoreError> {
         self.db.read(do_next_id)
@@ -579,7 +620,7 @@ fn do_create_message(
             bid.as_str(),
             new.subject,
             param_usize(body.len()),
-            new.created.to_string(),
+            crate::store::db_timestamp(new.created),
             new.held,
         ],
     )?;
@@ -914,6 +955,85 @@ fn do_all_headers(conn: &Connection) -> Result<Vec<message::Header>, StoreError>
 
     let rows = stmt.query_map([], row_to_header)?;
 
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Category {
+    pub name: message::Recipient,
+    pub count: usize,
+    pub low: message::Id,
+    pub high: message::Id,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub total: usize,
+    pub headers: Vec<message::Header>,
+}
+
+fn headers(
+    conn: &Connection,
+    sql: &str,
+    params: Vec<Value>,
+) -> Result<Vec<message::Header>, StoreError> {
+    let mut stmt = conn.prepare(sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(params), row_to_header)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn do_categories(conn: &Connection) -> Result<Vec<Category>, StoreError> {
+    let sql = format!(
+        "SELECT to_call, COUNT(*), MIN(id), MAX(id) FROM message_headers \
+         WHERE msg_type = 'B' AND killed = 0 AND NOT {EMAIL_DST} \
+         GROUP BY to_call ORDER BY to_call"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |row| {
+        Ok(Category {
+            name: message::Recipient::from(row.get::<_, String>(0)?),
+            count: column_usize(row.get(1)?)?,
+            low: message::Id(row.get(2)?),
+            high: message::Id(row.get(3)?),
+        })
+    })?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn do_search(conn: &Connection, text: &str, skip: usize, take: usize) -> Result<Found, StoreError> {
+    let matching = format!(
+        "FROM message_headers WHERE ?1 = '' \
+         OR instr(upper(from_call), ?1) > 0 \
+         OR instr(upper(CASE WHEN {EMAIL_DST} THEN 'SMTP:' || at_bbs ELSE to_call END), ?1) > 0 \
+         OR instr(upper(bid), ?1) > 0 \
+         OR instr(upper(subject), ?1) > 0"
+    );
+    let tx = conn.unchecked_transaction()?;
+    let total = tx.query_row(&format!("SELECT COUNT(*) {matching}"), params![text], |row| {
+        row.get::<_, i64>(0).and_then(column_usize)
+    })?;
+    let page = format!("SELECT * {matching} ORDER BY id DESC LIMIT ?2 OFFSET ?3");
+    let headers = headers(
+        &tx,
+        &page,
+        vec![
+            Value::Text(text.to_owned()),
+            Value::from(param_usize(take)),
+            Value::from(param_usize(skip)),
+        ],
+    )?;
+    tx.commit()?;
+    Ok(Found { total, headers })
+}
+
+fn do_unforwarded_email(conn: &Connection, relay: Value) -> Result<Vec<message::Id>, StoreError> {
+    let sql = format!(
+        "SELECT id FROM message_headers \
+         WHERE forwarded_at IS NULL AND killed = 0 AND held = 0 \
+         AND ({EMAIL_DST} OR at_bbs = ? COLLATE NOCASE) ORDER BY id ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([relay], |row| Ok(message::Id(row.get(0)?)))?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 

@@ -78,7 +78,6 @@ struct WebMailState {
     data_dir: std::path::PathBuf,
     messages: urf::store::message::Handle,
     profiles: urf::store::profile::Handle,
-    wp: urf::store::wp::Handle,
     auth: urf::auth::AuthService,
     bbs: Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)>,
     sessions: Arc<Mutex<SessionStore>>,
@@ -94,7 +93,6 @@ impl WebMailState {
             urf::mail::bbs::Mail {
                 messages: self.messages.clone(),
                 profiles: self.profiles.clone(),
-                wp: self.wp.clone(),
                 forward: forward.clone(),
                 config: config.clone(),
                 clock: self.clock.clone(),
@@ -122,7 +120,6 @@ pub(crate) fn router(http_state: crate::http::HttpState) -> Router {
         data_dir: http_state.station.config.storage.data_dir.clone(),
         messages: http_state.stores.messages,
         profiles: http_state.stores.profiles,
-        wp: http_state.stores.wp,
         auth: http_state.auth,
         bbs,
         secure: http_state.secure,

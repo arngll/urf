@@ -97,3 +97,11 @@ what we stand by, else what we last heard; and a broadcast is
 does: each address `services.bbs.wp_broadcast_to` names gets a bulletin
 titled `WP Update` from this station saying what changed in the last
 five days, and the changed flags are cleared once it is written.
+
+The White Pages records live in the profile database, `wp_records`
+beside `profiles`, behind the one actor: `profile::Handle::white_pages`
+is the White Pages handle on it.  So the `I` lookups by home BBS, area
+or ZIP (`Bbs::known_by`) are one query, a `UNION ALL` of the matching
+profiles and the matching records of stations no matching profile
+names, in callsign order: what a station said of itself comes before
+what was heard of it.

@@ -17,7 +17,6 @@ use crate::types::station;
 use crate::types::wp;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use crate::store::Query;
 use crate::store::error::StoreError;
 use crate::store::error::corrupt;
 
@@ -35,6 +34,10 @@ impl Handle {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let db = DbActor::open(path, schema::WP_SCHEMA, "wp-store")?;
         Ok(Self { db })
+    }
+
+    pub(in crate::store) fn on(db: DbActor) -> Self {
+        Self { db }
     }
 }
 
@@ -81,11 +84,6 @@ impl Handle {
                 do_lookup(conn, &call)?.and_then(|record| logic::resolve_homebbs(&record).cloned()),
             )
         })
-    }
-
-    pub fn matching(&self, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
-        let query = query.clone();
-        self.db.read(move |conn| do_matching(conn, &query))
     }
 
     /// Return the total number of stored records.
@@ -159,14 +157,6 @@ fn do_lookup(conn: &Connection, call: &station::Callsign) -> rusqlite::Result<Op
         row_to_record,
     )
     .optional()
-}
-
-fn do_matching(conn: &Connection, query: &Query) -> Result<Vec<wp::Record>, StoreError> {
-    let (clause, value) = query.clause("first_homebbs", "first_zip");
-    let sql = format!("SELECT * FROM wp_records WHERE {clause} ORDER BY callsign ASC");
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![value], row_to_record)?;
-    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 fn do_all_records(conn: &Connection) -> Result<Vec<wp::Record>, StoreError> {

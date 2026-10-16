@@ -527,8 +527,8 @@ impl BbsCommands {
                     return Ok(Evaluated::text("No bulletins.\n".to_owned()));
                 }
                 let mut out = String::new();
-                for (category, count) in categories {
-                    let _ = writeln!(out, "{category:<10} {count:>5}");
+                for category in categories {
+                    let _ = writeln!(out, "{:<10} {:>5}", category.name, category.count);
                 }
                 Ok(Evaluated::text(out))
             }

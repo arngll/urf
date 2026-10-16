@@ -275,7 +275,12 @@ the only source.
 
 A `msglist` is a `Selection`, a query the message store answers when
 a command needs the messages, so `[and [mine] [older 30]]` composes
-and stays true as the store changes between commands.  Its literal
+and stays true as the store changes between commands.  The store
+compiles it, with who is asking and whether the killed or the live
+messages are meant, into one SQL statement whose values are all
+bound parameters: `and`, `or` and `not` are the WHERE clause's own,
+`reverse` turns the order, and `last n` is a subquery with a LIMIT.
+Its literal
 is numbers and ranges, `1`, `1-5`, `1,3,7-9`, and an `int` in a
 `msglist` place is the one-message list.  The selection commands are
 worth one: `all`, `new` (since the last listing), `mine`, `last n

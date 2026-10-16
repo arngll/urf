@@ -40,7 +40,6 @@ pub enum SendError {
 pub struct Mail {
     pub messages: message_store::Handle,
     pub profiles: profile::Handle,
-    pub wp: crate::store::wp::Handle,
     pub forward: crate::mail::forward::Handle,
     pub config: BbsConfig,
     pub clock: Clock,
@@ -94,8 +93,9 @@ impl Bbs {
         is_sysop: bool,
         mail: Mail,
     ) -> Result<Self, StoreError> {
-        let Mail { messages, profiles, wp, forward, config, clock } = mail;
+        let Mail { messages, profiles, forward, config, clock } = mail;
         let last_listed = profiles.get_or_create(&operator, clock.now())?.last_listed;
+        let wp = profiles.white_pages();
         Ok(Self {
             operator,
             is_sysop,
@@ -213,87 +213,18 @@ impl Bbs {
         self.is_sysop
     }
 
-    /// List all message headers (non-killed), optionally limited.
-    ///
-    /// Updates `last_listed` to the highest ID returned.
-    fn shown(&self, header: &message::Header, killed: bool) -> bool {
-        header.killed == killed && header.readable_by(&self.operator, self.is_sysop)
-    }
-
     /// The messages `which` selects, of those the user may see, in
     /// id order.  The store is asked now, so a query stays true as
     /// the store changes between commands.
     pub fn select(&self, which: &message::Selection) -> Result<Vec<message::Header>, StoreError> {
-        let all: Vec<message::Header> = self
-            .messages
-            .all_headers()?
-            .into_iter()
-            .filter(|h| self.shown(h, which.killed()))
-            .collect();
-        Ok(self.pick(which, &all))
-    }
-
-    fn pick(&self, which: &message::Selection, all: &[message::Header]) -> Vec<message::Header> {
-        use message::Selection;
-        let keep = |f: &dyn Fn(&message::Header) -> bool| -> Vec<message::Header> {
-            all.iter().filter(|h| f(h)).cloned().collect()
+        let scope = message_store::Scope {
+            operator: self.operator,
+            sysop: self.is_sysop,
+            last_listed: self.last_listed,
+            now: self.clock.now(),
+            killed: which.killed(),
         };
-        let now = self.clock.now();
-        match which {
-            Selection::All => all.to_vec(),
-            Selection::New => keep(&|h| h.id > self.last_listed),
-            Selection::Mine => keep(&|h| h.dst.names(self.operator.as_str())),
-            Selection::Ids(ids) => keep(&|h| ids.contains(&h.id)),
-            Selection::From(call) => keep(&|h| h.from.is(call)),
-            Selection::To(call) => keep(&|h| h.dst.names(call)),
-            Selection::At(bbs) => keep(
-                &|h| matches!(&h.dst, message::Destination::Station { at: Some(at), .. } if at.is_named(bbs)),
-            ),
-            Selection::Kind(kind) => keep(&|h| h.msg_type == *kind),
-            Selection::Status(status) => keep(&|h| h.status() == *status),
-            Selection::Bulletins(category) => keep(&|h| {
-                h.msg_type == message::Type::Bulletin
-                    && category.as_ref().is_none_or(|category| h.dst.names(category))
-            }),
-            Selection::OlderThan(days) => {
-                let before = now - jiff::SignedDuration::from_hours(24 * i64::from(*days));
-                keep(&|h| h.created < before)
-            }
-            Selection::Since(date) => {
-                let from = date.to_zoned(jiff::tz::TimeZone::UTC).map(|z| z.timestamp());
-                keep(&|h| from.as_ref().is_ok_and(|from| h.created >= *from))
-            }
-            Selection::Last(n, of) => {
-                let mut picked = self.pick(of, all);
-                if picked.len() > *n {
-                    picked.drain(..picked.len() - *n);
-                }
-                picked
-            }
-            Selection::And(a, b) => {
-                let b: Vec<message::Id> = self.pick(b, all).into_iter().map(|h| h.id).collect();
-                self.pick(a, all).into_iter().filter(|h| b.contains(&h.id)).collect()
-            }
-            Selection::Or(a, b) => {
-                let mut ids: Vec<message::Id> =
-                    self.pick(a, all).into_iter().map(|h| h.id).collect();
-                ids.extend(self.pick(b, all).into_iter().map(|h| h.id));
-                keep(&|h| ids.contains(&h.id))
-            }
-            Selection::Not(a) => {
-                let a: Vec<message::Id> = self.pick(a, all).into_iter().map(|h| h.id).collect();
-                keep(&|h| !a.contains(&h.id))
-            }
-            Selection::Reversed(of) => {
-                let mut picked = self.pick(of, all);
-                picked.reverse();
-                picked
-            }
-            Selection::Listed(headers) => {
-                let ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
-                keep(&|h| ids.contains(&h.id))
-            }
-        }
+        self.messages.select(which, &scope)
     }
 
     /// A listing was shown: NEW is what comes after its last message,
@@ -415,37 +346,21 @@ impl Bbs {
         self.messages.message_count()
     }
 
-    pub fn known(&self, operator: &station::Callsign) -> Result<Option<Known>, StoreError> {
+    pub fn known(&self, operator: &station::Callsign) -> Result<Option<user::Known>, StoreError> {
         if let Some(profile) = self.profiles.get(operator)?
             && !profile.is_blank()
         {
-            return Ok(Some(Known::from(profile)));
+            return Ok(Some(user::Known::from(profile)));
         }
-        Ok(self.wp.lookup(operator)?.map(Known::from))
+        Ok(self.wp.lookup(operator)?.map(user::Known::from))
     }
 
-    pub fn known_by(&self, query: &crate::store::Query) -> Result<Vec<Known>, StoreError> {
-        let mut found = std::collections::BTreeMap::new();
-        for profile in self.profiles.matching(query)? {
-            found.insert(profile.call, Known::from(profile));
-        }
-        for record in self.wp.matching(query)? {
-            found.entry(record.callsign).or_insert_with(|| Known::from(record));
-        }
-        Ok(found.into_values().collect())
+    pub fn known_by(&self, query: &crate::store::Query) -> Result<Vec<user::Known>, StoreError> {
+        self.profiles.known_by(query)
     }
 
-    pub fn categories(&self) -> Result<Vec<(String, usize)>, StoreError> {
-        let mut counts: std::collections::BTreeMap<String, usize> =
-            std::collections::BTreeMap::new();
-        for category in self
-            .select(&message::Selection::Bulletins(None))?
-            .iter()
-            .filter_map(message::Header::category)
-        {
-            *counts.entry(category.to_ascii_uppercase()).or_default() += 1;
-        }
-        Ok(counts.into_iter().collect())
+    pub fn categories(&self) -> Result<Vec<message_store::Category>, StoreError> {
+        self.messages.categories()
     }
 
     /// Create a new message and offer it to the forward partners it is
@@ -572,48 +487,6 @@ impl Bbs {
     fn wp_update(&self, info: &wp::UpdateInfo, now: Timestamp) {
         if let Err(e) = self.wp.update(&self.operator, wp::Type::User, info, now) {
             log::warn!("WP update for {}: {e}", self.operator);
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Known {
-    pub call: station::Callsign,
-    pub name: String,
-    pub homebbs: Option<message::At>,
-    pub qth: String,
-    pub zip: String,
-    pub source: Source,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-    Profile,
-    WhitePages,
-}
-
-impl From<user::Profile> for Known {
-    fn from(profile: user::Profile) -> Self {
-        Self {
-            call: profile.call,
-            name: profile.name,
-            homebbs: profile.homebbs,
-            qth: profile.qth,
-            zip: profile.zip,
-            source: Source::Profile,
-        }
-    }
-}
-
-impl From<wp::Record> for Known {
-    fn from(record: wp::Record) -> Self {
-        Self {
-            call: record.callsign,
-            name: record.name,
-            homebbs: record.first_homebbs,
-            qth: record.first_qth,
-            zip: record.first_zip,
-            source: Source::WhitePages,
         }
     }
 }
@@ -762,7 +635,7 @@ pub mod tests_support {
         let memory = std::path::Path::new(":memory:");
         let messages = message_store::Handle::open(memory, &crate::test_util::test_call()).unwrap();
         let profiles = profile::Handle::open(memory).unwrap();
-        let wp = crate::store::wp::Handle::open(memory).unwrap();
+        let wp = profiles.white_pages();
         let hadr = hadr();
         let identity: crate::identity::Local =
             crate::identity::Local::new(crate::identity::store::Handle::in_memory());
@@ -773,7 +646,6 @@ pub mod tests_support {
             Mail {
                 messages: messages.clone(),
                 profiles: profiles.clone(),
-                wp: wp.clone(),
                 forward,
                 config,
                 clock: Clock::fixed(NOW),

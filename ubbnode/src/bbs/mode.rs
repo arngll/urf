@@ -40,7 +40,6 @@ pub(crate) fn factory(
     let mail = Mail {
         messages: stores.messages.clone(),
         profiles: stores.profiles.clone(),
-        wp: stores.wp.clone(),
         forward,
         config,
         clock: urf::types::time::Clock::system(),

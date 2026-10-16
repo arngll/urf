@@ -135,25 +135,18 @@ async fn handle_msg_list(
 ) -> Page {
     let page_num = params.page.max(1);
     let filter = params.filter;
-    let all = state.stores.messages.all_headers()?;
     let page_size = 50usize;
-    let wanted = filter.to_uppercase();
-    let filtered: Vec<_> = all
-        .iter()
-        .rev()
-        .filter(|h| {
-            wanted.is_empty()
-                || h.from.to_string().to_uppercase().contains(&wanted)
-                || h.dst.to_string().to_uppercase().contains(&wanted)
-                || h.bid.to_uppercase().contains(&wanted)
-                || h.subject.to_uppercase().contains(&wanted)
-        })
-        .collect();
-    let total = filtered.len();
-    let skip = (page_num - 1) * page_size;
-    let entries: Vec<&message::Header> =
-        filtered.iter().copied().skip(skip).take(page_size).collect();
-    Ok(pages::page_msg_list(state.station.bbs_id(), &entries, total, page_num, page_size, &filter))
+    let skip = (page_num - 1).saturating_mul(page_size);
+    let found = state.stores.messages.search(&filter, skip, page_size)?;
+    let entries: Vec<&message::Header> = found.headers.iter().collect();
+    Ok(pages::page_msg_list(
+        state.station.bbs_id(),
+        &entries,
+        found.total,
+        page_num,
+        page_size,
+        &filter,
+    ))
 }
 
 fn header(state: &HttpState, msg_id: message::Id) -> Result<message::Header, Error> {

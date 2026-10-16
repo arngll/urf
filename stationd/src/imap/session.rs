@@ -222,10 +222,14 @@ pub(crate) fn load_mailbox(
 pub(crate) fn list_mailboxes(
     messages: &urf::store::message::Handle,
 ) -> Result<Vec<Mailbox>, StoreError> {
-    let headers = messages.all_headers()?;
-    let categories = crate::ftp::bulletin_categories(&headers);
+    let categories = messages.categories()?;
     Ok(std::iter::once(Mailbox::Inbox)
-        .chain(categories.into_iter().map(Mailbox::Bulletins))
+        .chain(
+            categories
+                .into_iter()
+                .filter(|category| !category.name.is_empty())
+                .map(|category| Mailbox::Bulletins(category.name.to_string())),
+        )
         .collect())
 }
 

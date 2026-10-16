@@ -92,7 +92,7 @@ pub(crate) fn format_profile(p: &user::Profile) -> String {
     )
 }
 
-pub(crate) fn format_known(found: &[urf::mail::bbs::Known]) -> String {
+pub(crate) fn format_known(found: &[urf::types::user::Known]) -> String {
     let said = |s: &str| if s.is_empty() { "-".to_owned() } else { s.to_owned() };
     let mut out =
         String::from("Callsign   Name             Home BBS         QTH              Zip\n");

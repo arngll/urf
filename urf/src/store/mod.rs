@@ -77,7 +77,6 @@ pub struct Stores {
 pub fn open_stores(config: &crate::config::Config) -> Result<Stores, StoreError> {
     let paths = Paths {
         profiles: db_path(config, "profiles_node.db")?,
-        wp: db_path(config, "wp.db")?,
         hadr: db_path(config, "hadr.db")?,
         mheard: db_path(config, "mheard.db")?,
         messages: db_path(config, "messages.db")?,
@@ -92,7 +91,6 @@ pub fn open_stores(config: &crate::config::Config) -> Result<Stores, StoreError>
 
 struct Paths {
     profiles: std::path::PathBuf,
-    wp: std::path::PathBuf,
     hadr: std::path::PathBuf,
     mheard: std::path::PathBuf,
     messages: std::path::PathBuf,
@@ -105,13 +103,13 @@ fn open_each<'scope, 'env>(
     id: &station::Id,
 ) -> Result<Stores, StoreError> {
     let profiles = scope.spawn(move || profile::Handle::open(&paths.profiles));
-    let wp = scope.spawn(move || wp::Handle::open(&paths.wp));
     let hadr = scope.spawn(move || hadr::Handle::open(&paths.hadr));
     let mheard = scope.spawn(move || mheard::Handle::open(&paths.mheard, keep));
     let messages = message::Handle::open(&paths.messages, id);
+    let profiles = opened(profiles)?;
     Ok(Stores {
-        profiles: opened(profiles)?,
-        wp: opened(wp)?,
+        wp: profiles.white_pages(),
+        profiles,
         hadr: opened(hadr)?,
         mheard: opened(mheard)?,
         messages: messages?,
@@ -144,6 +142,10 @@ pub(crate) fn parse_db_timestamp(s: &str) -> rusqlite::Result<Timestamp> {
                 format!("malformed timestamp in database: {s:?}").into(),
             )
         })
+}
+
+pub(crate) fn db_timestamp(at: Timestamp) -> String {
+    jiff::fmt::temporal::DateTimePrinter::new().precision(Some(9)).timestamp_to_string(&at)
 }
 
 pub(crate) fn column_usize(n: i64) -> rusqlite::Result<usize> {

@@ -8,5 +8,7 @@
 /// The most messages any listing hands a protocol at once.
 pub const LIST_LIMIT: usize = 10_000;
 pub mod handle;
+mod selection;
 
-pub use handle::Handle;
+pub use handle::{Category, Found, Handle};
+pub use selection::Scope;

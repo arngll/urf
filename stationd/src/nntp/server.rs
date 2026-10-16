@@ -248,23 +248,23 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     async fn list_active(&mut self) -> Result<(), Error> {
-        let all = self.messages.all_headers();
-        let Some(headers) = self.loaded(all).await? else { return Ok(()) };
+        let categories = self.messages.categories();
+        let Some(categories) = self.loaded(categories).await? else { return Ok(()) };
         self.line("215 List of newsgroups follows").await?;
-        for g in groups::list_active_groups(&headers) {
+        for g in groups::list_active_groups(&categories) {
             self.line(&format!("{} {} {} y", g.name, g.high, g.low)).await?;
         }
         Ok(self.dot().await?)
     }
 
     async fn new_news(&mut self, wildmat: &str, since: jiff::Timestamp) -> Result<(), Error> {
-        let all = self.messages.all_headers();
-        let Some(headers) = self.loaded(all).await? else { return Ok(()) };
+        let created = self.messages.bulletins_created_since(since);
+        let Some(headers) = self.loaded(created).await? else { return Ok(()) };
         self.line("230 List of new articles follows").await?;
         for hdr in headers {
             let Some(category) = groups::category(&hdr) else { continue };
             let group = groups::category_to_group(category);
-            if hdr.created >= since && wildmat_matches(wildmat, &group) {
+            if wildmat_matches(wildmat, &group) {
                 self.line(&crate::rfc822::message_id(hdr.id, self.node_id)).await?;
             }
         }

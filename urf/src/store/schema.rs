@@ -67,6 +67,11 @@ CREATE INDEX IF NOT EXISTS idx_headers_killed ON message_headers(killed);
 CREATE INDEX IF NOT EXISTS idx_headers_bid    ON message_headers(bid);
 CREATE INDEX IF NOT EXISTS idx_headers_type   ON message_headers(msg_type);
 CREATE INDEX IF NOT EXISTS idx_send_queue_msg ON send_queue(msg_id);
+CREATE INDEX IF NOT EXISTS idx_headers_to_nocase   ON message_headers(to_call COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_headers_from_nocase ON message_headers(from_call COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_headers_at_nocase   ON message_headers(at_bbs COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_headers_created     ON message_headers(created);
+CREATE INDEX IF NOT EXISTS idx_headers_category    ON message_headers(msg_type, killed, to_call);
 ";
 
 pub const PROFILE_SCHEMA: &str = "

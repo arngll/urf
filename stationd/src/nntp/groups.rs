@@ -5,6 +5,7 @@
 //! Maps BBS bulletin categories (e.g. "WX") to NNTP newsgroup names
 //! (e.g. "bbs.wx") and vice versa.
 
+use urf::store::message::Category;
 use urf::types::message;
 
 /// Information about an active newsgroup.
@@ -37,31 +38,16 @@ pub(crate) fn group_to_category(group: &str) -> Option<message::Recipient> {
     group.strip_prefix("bbs.").filter(|category| !category.is_empty()).map(message::Recipient::from)
 }
 
-/// List active groups from message headers.
-///
-/// Scans all non-killed bulletin headers and collects unique categories
-/// with article counts and ID ranges.
-pub(crate) fn list_active_groups(headers: &[message::Header]) -> Vec<GroupInfo> {
-    use std::collections::HashMap;
-
-    let mut groups: HashMap<String, (message::Id, message::Id)> = HashMap::new();
-
-    for (hdr, category) in headers.iter().filter_map(|hdr| Some((hdr, category(hdr)?))) {
-        let category = category.to_string();
-        let entry = groups.entry(category).or_insert((hdr.id, hdr.id));
-        if hdr.id < entry.0 {
-            entry.0 = hdr.id;
-        }
-        if hdr.id > entry.1 {
-            entry.1 = hdr.id;
-        }
-    }
-
-    let mut result: Vec<GroupInfo> = groups
-        .into_iter()
-        .map(|(category, (low, high))| GroupInfo { name: category_to_group(&category), low, high })
+/// List active groups from the bulletin categories.
+pub(crate) fn list_active_groups(categories: &[Category]) -> Vec<GroupInfo> {
+    let mut result: Vec<GroupInfo> = categories
+        .iter()
+        .map(|category| GroupInfo {
+            name: category_to_group(&category.name),
+            low: category.low,
+            high: category.high,
+        })
         .collect();
-
     result.sort_by(|a, b| a.name.cmp(&b.name));
     result
 }

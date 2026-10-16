@@ -66,6 +66,48 @@ impl Profile {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    pub call: station::Callsign,
+    pub name: String,
+    pub homebbs: Option<message::At>,
+    pub qth: String,
+    pub zip: String,
+    pub source: Source,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Profile,
+    WhitePages,
+}
+
+impl From<Profile> for Known {
+    fn from(profile: Profile) -> Self {
+        Self {
+            call: profile.call,
+            name: profile.name,
+            homebbs: profile.homebbs,
+            qth: profile.qth,
+            zip: profile.zip,
+            source: Source::Profile,
+        }
+    }
+}
+
+impl From<crate::types::wp::Record> for Known {
+    fn from(record: crate::types::wp::Record) -> Self {
+        Self {
+            call: record.callsign,
+            name: record.name,
+            homebbs: record.first_homebbs,
+            qth: record.first_qth,
+            zip: record.first_zip,
+            source: Source::WhitePages,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
