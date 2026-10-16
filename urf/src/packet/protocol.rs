@@ -36,7 +36,7 @@ pub enum ProtocolError {
     Failed(String),
 }
 
-pub struct Protocol(Inner);
+pub struct Protocol(Inner, Option<crate::station::call::Calls>);
 
 enum Inner {
     NotConfigured,
@@ -47,7 +47,7 @@ enum Inner {
 
 impl Protocol {
     pub fn none() -> Self {
-        Self(Inner::NotConfigured)
+        Self(Inner::NotConfigured, None)
     }
 
     pub fn attach(
@@ -56,18 +56,29 @@ impl Protocol {
         identity: Option<packet::Identity>,
         monitor: broadcast::Sender<MonitorFrame>,
     ) -> Self {
-        Self(Inner::Attached(Attached::attach(address, listeners, identity, monitor)))
+        Self(Inner::Attached(Attached::attach(address, listeners, identity, monitor)), None)
     }
 
     #[cfg(any(test, feature = "test-util"))]
     pub fn double(scripted: Scripted) -> Self {
-        Self(Inner::Scripted(scripted))
+        Self(Inner::Scripted(scripted), None)
+    }
+
+    pub fn calling_through(self, calls: crate::station::call::Calls) -> Self {
+        Self(self.0, Some(calls))
     }
 
     pub async fn connect(
         &self,
         endpoint: Endpoint,
     ) -> Result<transport::Established, ProtocolError> {
+        if let Some(calls) = &self.1 {
+            return calls
+                .connect(endpoint)
+                .await
+                .map(|placed| placed.established)
+                .map_err(|e| ProtocolError::Failed(e.to_string()));
+        }
         match &self.0 {
             Inner::NotConfigured => {
                 log::debug!("call to {endpoint} refused: no packetd configured");

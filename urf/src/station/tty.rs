@@ -4,7 +4,7 @@ use station_api::v1;
 use tonic::transport::Channel;
 
 use super::Error;
-use crate::tty::{Charset, EchoPolicy, LineEnding, Mode};
+use crate::tty::{Change, Charset, EchoPolicy, LineEnding, Mode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Written(pub u64);
@@ -151,5 +151,24 @@ impl Tty {
     pub async fn drain(&mut self, after: Written) -> Result<(), Error> {
         self.client.drain(v1::DrainRequest { output: after.0 }).await?;
         Ok(())
+    }
+}
+
+impl crate::tty::remote::Control for Tty {
+    async fn apply(&mut self, change: Change, written: u64) -> Result<(), crate::tty::Error> {
+        let after = Written(written);
+        let applied = match change {
+            Change::Mode(to) => self.set_mode(to, after).await,
+            Change::Echo(to) => self.set_echo(to, after).await,
+            Change::Charset(to) => self.set_charset(to, after).await,
+        };
+        applied.map(|_| ()).map_err(|e| {
+            log::warn!("the line discipline did not take {change:?}: {e}");
+            crate::tty::Error::Disconnected
+        })
+    }
+
+    async fn drain(&mut self, written: u64) -> Result<(), crate::tty::Error> {
+        Tty::drain(self, Written(written)).await.map_err(|_| crate::tty::Error::Disconnected)
     }
 }

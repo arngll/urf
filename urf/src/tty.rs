@@ -18,6 +18,8 @@
 //! There is no separate line editor struct — line editing is the
 //! TTY's cooked-mode behavior, implemented directly in the task.
 
+pub mod remote;
+
 use std::borrow::Cow;
 
 use bytes::{Buf, Bytes, BytesMut};

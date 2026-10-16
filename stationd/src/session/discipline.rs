@@ -76,7 +76,10 @@ impl NetworkHandle for Network {
 
     async fn flush(&mut self) {}
 
-    async fn set_mode(&mut self, _: Mode) {}
+    async fn set_mode(&mut self, mode: Mode) {
+        let binary = circuit::Terminal::Binary(mode == Mode::Raw);
+        let _ = self.sender.set_terminal(binary).await;
+    }
 }
 
 pub(super) struct Bridged {

@@ -111,3 +111,42 @@ async fn a_caller_logged_in_as_the_station_or_unproved_is_refused() {
         assert_eq!(placed, None);
     }
 }
+
+#[tokio::test]
+async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() {
+    let (calls, mut placed) = mpsc::channel(1);
+    let packetd = Packetd::double(Scripted::answering(calls));
+    let call = Call {
+        calls: Calls::new(Some(Arc::new(packetd)), BTreeSet::new()),
+        caller: caller("KZ2X-7", Protocol::NetRom, true),
+    };
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    ours.set_nonblocking(true).unwrap();
+    let ours = tokio::net::UnixStream::from_std(ours).unwrap();
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(v1::call_server::CallServer::new(call))
+            .serve_with_incoming(tokio_stream::StreamExt::chain(
+                tokio_stream::once(Ok::<_, std::io::Error>(ours)),
+                tokio_stream::pending(),
+            )),
+    );
+    let socket = urf::station::Socket::over(theirs.into()).await.unwrap();
+    let endpoint = Endpoint::Netrom { dst: id("VK2DOT"), user: id("KZ2X-7") };
+    let packetd = Packetd::none().calling_through(socket.calls());
+    let mut established = packetd.connect(endpoint).await.unwrap();
+    let (reached, mut far) = placed.recv().await.unwrap();
+    assert_eq!(reached, Endpoint::Netrom { dst: id("VK2DOT"), user: id("KZ2X-8") });
+    established.circuit.send(bytes::Bytes::from_static(b"hello\r")).await.unwrap();
+    assert_eq!(
+        far.recv().await,
+        Ok(urf::circuit::Received::Data(bytes::Bytes::from_static(b"hello\r")))
+    );
+    far.send(bytes::Bytes::from_static(b"VK2DOT> ")).await.unwrap();
+    assert_eq!(
+        established.circuit.recv().await,
+        Ok(urf::circuit::Received::Data(bytes::Bytes::from_static(b"VK2DOT> ")))
+    );
+    far.disconnect();
+    assert!(matches!(established.circuit.recv().await, Ok(urf::circuit::Received::Closed(_))));
+}
