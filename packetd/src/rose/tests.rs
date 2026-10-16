@@ -240,6 +240,18 @@ impl Neighbored {
     /// VK2DOT calls NJ7P-3 at [`HERE`] on channel 1 and the call is
     /// taken: the session it was given to.
     fn call_taken() -> (Self, crate::session::Session) {
+        let (neighbored, held) = Self::call_held();
+        let session = held.answer().blocking_recv().expect("answered").expect("accepted");
+        assert_eq!(
+            neighbored.vk2dot.next_heard(),
+            Packet { lci: lci(1), body: PacketBody::CallAccepted }
+        );
+        (neighbored, session)
+    }
+
+    /// VK2DOT calls NJ7P-3 at [`HERE`] on channel 1 and the call is
+    /// offered held, unanswered.
+    fn call_held() -> (Self, super::Held) {
         let (setup, switch, tap) = setup_at(HERE);
         let (_listener, calls) = switch.listeners().register(
             crate::listener::Kind::Rose,
@@ -268,14 +280,20 @@ impl Neighbored {
             src: address(THERE),
             facilities: bytes::Bytes::from(facilities.encode()),
         });
-        assert_eq!(
-            neighbored.vk2dot.next_heard(),
-            Packet { lci: lci(1), body: PacketBody::CallAccepted }
-        );
-        let Some(crate::listener::Incoming::Rose { session, .. }) = calls.try_take() else {
-            panic!("the call was offered to the listener before it was accepted");
+        let deadline = std::time::Instant::now() + HEARD_WITHIN;
+        let held = loop {
+            if let Some(crate::listener::Incoming::Rose {
+                session: crate::listener::Answer::Held(crate::listener::Held::Rose(held)),
+                ..
+            }) = calls.try_take()
+            {
+                break held;
+            }
+            assert!(std::time::Instant::now() < deadline, "the call was not offered held");
+            std::thread::yield_now();
         };
-        (neighbored, session)
+        assert_eq!(neighbored.vk2dot.heard(), vec![], "nothing answers a held call");
+        (neighbored, held)
     }
 
     /// `body` on channel 1 off VK2DOT's link.
@@ -1399,4 +1417,17 @@ impl super::Rose {
     pub(crate) fn pairings(&self) -> usize {
         self.transits.len() + self.held.len()
     }
+}
+
+/// A held call refused is cleared, the number busy, and nothing was
+/// accepted first.
+#[test]
+fn a_held_call_refused_is_cleared_number_busy() {
+    let (neighbored, held) = Neighbored::call_held();
+    drop(held);
+    assert_eq!(
+        neighbored.vk2dot.next_heard(),
+        Packet { lci: lci(1), body: clear_request(Cause::NumberBusy) }
+    );
+    neighbored.stop();
 }
