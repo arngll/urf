@@ -8,7 +8,6 @@
 //! exits cleanly on SIGTERM; it rejects daemon sections.  The daemon
 //! half of the boot test lives in the stationd package.
 
-use std::io::{Read, Write};
 use std::time::Duration;
 
 mod support;
@@ -76,9 +75,6 @@ fn ubbnode_accepts_a_spawn_service() {
         &format!(
             r#"
 {}services {{
-    http {{
-        address tcp "127.0.0.1" 0
-    }}
     spawn "WX" {{
         command "/bin/cat"
         address ax25 "N7LEM-3"
@@ -90,9 +86,7 @@ fn ubbnode_accepts_a_spawn_service() {
     );
 
     let child = spawn_ubbnode(&config);
-    // Reaching the HTTP listener proves the config was accepted
-    // and the station is up.
-    http_answers(child.bound("HTTP", Duration::from_secs(10)).port());
+    child.says("ubbnode up", Duration::from_secs(10));
 
     child.sigterm();
     let output = child.wait_exit(Duration::from_secs(10));
@@ -148,9 +142,6 @@ fn ubbnode_boots_with_an_engine_that_is_not_answering() {
     address url "http://127.0.0.1:{engine_port}"
 }}
 services {{
-    http {{
-        address tcp "127.0.0.1" 0
-    }}
 }}
 "#,
             station_in_memory()
@@ -158,7 +149,7 @@ services {{
     );
 
     let child = spawn_ubbnode(&config);
-    http_answers(child.bound("HTTP", Duration::from_secs(10)).port());
+    child.says("ubbnode up", Duration::from_secs(10));
 
     child.sigterm();
     let output = child.wait_exit(Duration::from_secs(10));
@@ -294,15 +285,6 @@ fn the_reference_config_passes_check() {
         ]
         .join("\n")
     );
-}
-
-fn http_answers(port: u16) {
-    let mut http = connect(port, Duration::from_secs(10));
-    http.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
-    let mut response = String::new();
-    http.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    http.read_to_string(&mut response).expect("read HTTP response");
-    assert!(response.starts_with("HTTP/1.1 200"), "expected 200, got: {response:.120}");
 }
 
 #[test]

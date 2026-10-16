@@ -7,6 +7,7 @@
 //! The BBS interactive UI lives in `crate::bbs`.
 
 pub mod abtp;
+pub mod bbs;
 pub mod bbs_config;
 pub mod delivery;
 pub mod fbb;

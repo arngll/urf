@@ -11,11 +11,8 @@ fn webmail_as(caller: &str, sysop: bool) -> (Router, String) {
     (router, cookie)
 }
 
-fn webmail_station(
-    caller: &str,
-    sysop: bool,
-) -> (crate::test_helpers::TestStation, Router, String) {
-    let (ts, _cancel) = crate::test_helpers::spawn_station();
+fn webmail_station(caller: &str, sysop: bool) -> (urf::test_util::TestStation, Router, String) {
+    let (ts, _cancel) = urf::test_util::spawn_station();
     let header = |msg_type, to: &str, subject: &str| {
         let mut header = urf::test_util::new_message(
             msg_type,
@@ -59,17 +56,17 @@ fn webmail_station(
         node_id: urf::test_util::test_call(),
         data_dir: std::path::PathBuf::new(),
         messages: ts.messages.clone(),
-        profiles: ts.profiles.clone(),
-        wp: ts.wp.clone(),
+        profiles: ts.stores.profiles.clone(),
+        wp: ts.stores.wp.clone(),
         auth,
         bbs: Some((
-            crate::bbs::controller::tests_support::forward_for(
+            urf::mail::bbs::tests_support::forward_for(
                 &ts.messages,
-                &ts.profiles,
-                &ts.wp,
-                &ts.hadr,
+                &ts.stores.profiles,
+                &ts.stores.wp,
+                &ts.stores.hadr,
             ),
-            crate::bbs::controller::tests_support::bbs_config(),
+            urf::mail::bbs::tests_support::bbs_config(),
         )),
         sessions,
         secure: false,
@@ -96,15 +93,15 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
         (false, "; HttpOnly; SameSite=Strict; Path=/webmail"),
         (true, "; HttpOnly; SameSite=Strict; Secure; Path=/webmail"),
     ] {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         ts.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let router = routes(WebMailState {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             node_id: urf::test_util::test_call(),
             data_dir: std::path::PathBuf::new(),
             messages: ts.messages.clone(),
-            profiles: ts.profiles.clone(),
-            wp: ts.wp.clone(),
+            profiles: ts.stores.profiles.clone(),
+            wp: ts.stores.wp.clone(),
             auth: ts.auth.clone(),
             bbs: None,
             sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
@@ -118,7 +115,7 @@ async fn a_login_sets_a_session_cookie_that_is_secure_only_over_tls() {
             .unwrap();
         let response = router.oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
-        let profile = ts.profiles.get(&who("K1ABC")).unwrap().unwrap();
+        let profile = ts.stores.profiles.get(&who("K1ABC")).unwrap().unwrap();
         assert_eq!(profile.last_connected, Some(jiff::Timestamp::constant(1_700_000_000, 0)));
         let cookie = response.headers().get("set-cookie").unwrap().to_str().unwrap();
         let (key, attributes) = cookie.split_once(';').unwrap();

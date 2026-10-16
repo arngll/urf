@@ -3,7 +3,7 @@
 mod engine;
 mod roster;
 mod task;
-mod types;
+pub(crate) mod types;
 
 pub(crate) use engine::Config;
 pub(crate) use task::{Handle, spawn};

@@ -455,7 +455,7 @@ mod tests {
     #[tokio::test]
     async fn a_relay_that_checks_passwords_refuses_a_wrong_one_and_admits_the_right_one() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let (ts, _stations) = crate::test_helpers::spawn_station();
+        let (ts, _stations) = urf::test_util::spawn_station();
         ts.identity.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();

@@ -10,11 +10,22 @@ use std::time::Instant;
 use rand::RngExt;
 use rand::rngs::StdRng;
 
-use crate::session::Proven;
 use urf::types::station;
 
 /// Session expiry timeout: 30 minutes.
 const SESSION_TIMEOUT_SECS: u64 = 30 * 60;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Proven {
+    Callsign,
+    Sysop,
+}
+
+impl Proven {
+    pub(crate) fn sysop(self) -> bool {
+        self == Self::Sysop
+    }
+}
 
 /// An authenticated WebMail session.
 #[derive(Debug)]

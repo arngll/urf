@@ -7,14 +7,17 @@ mod bus;
 mod chat;
 mod convers;
 mod forward;
+mod http;
 mod internet;
 mod isp;
 mod mail;
+mod rhp;
 mod router;
 mod services;
 mod session;
 #[cfg(test)]
 mod sim_tests;
+mod sync;
 mod telnet;
 mod upnp;
 
@@ -33,6 +36,7 @@ const GRACE: Duration = Duration::from_secs(5);
 const BUS: backlog::Limits =
     backlog::Limits { limit: 64, cap: 1024, period: Duration::from_secs(60) };
 const MONITOR: usize = 64;
+const TERMINALS: usize = 4;
 
 fn engine_state(sc: &urf::config::Config) -> String {
     match &sc.tnc {
@@ -100,6 +104,20 @@ fn conferences(
     router::Conferences { chat, convers }
 }
 
+fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
+    let aprs = sc.aprs()?;
+    match urf::aprs::client::Client::connect(&aprs.address.to_string()) {
+        Ok(client) => {
+            log::info!("APRS daemon: {}", aprs.address);
+            Some(client)
+        }
+        Err(e) => {
+            log::error!("APRS daemon at {} is unreachable: {e}", aprs.address);
+            None
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let invocation = Invocation::parse(std::env::args().skip(1), "stationd.kdl", Owner::Either)?;
@@ -130,6 +148,7 @@ async fn main() -> anyhow::Result<()> {
     let table = stationd::table::Table::spawn();
     let destinations = urf::session::Destinations::from_config(sc)?;
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
+    let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
     let packetd = packetd(sc, &destinations, &monitor);
     let cancel = tokio_util::sync::CancellationToken::new();
     let station = services::Station {
@@ -149,6 +168,8 @@ async fn main() -> anyhow::Result<()> {
         Some(forward.clone()),
         GRACE,
     );
+    let conferences = conferences(sc, packetd.clone(), &bus, &cancel);
+    let chat = conferences.chat.clone();
     let router = Arc::new(router::Router::new(
         destinations.clone(),
         auth.clone(),
@@ -156,9 +177,12 @@ async fn main() -> anyhow::Result<()> {
         manager,
         ubbnode()?,
         sc.services.clone().unwrap_or_default(),
-        conferences(sc, packetd.clone(), &bus, &cancel),
+        conferences,
     ));
 
+    urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor, cancel.child_token());
+    let (terminals, arrivals) = async_channel::bounded(TERMINALS);
+    tokio::spawn(router::serve_web(router.clone(), arrivals));
     let offers = internet::start(&internet::listens(sc), &auth, &cancel)?;
     tokio::spawn(router::serve_offers(router.clone(), offers));
     if let Some(packetd) = &packetd {
@@ -176,8 +200,34 @@ async fn main() -> anyhow::Result<()> {
         gateway: sc.isp.is_some(),
         cancel: cancel.clone(),
     };
-    let _servers = servers.start(&sc.services.clone().unwrap_or_default()).await?;
+    let offered = sc.services.clone().unwrap_or_default();
+    let mut served = servers.start(&offered).await?;
+    if let Some(cfg) = &offered.http {
+        let state = http::HttpState {
+            clock: urf::types::time::Clock::system(),
+            station: http::Station {
+                my_id,
+                my_alias: sc.node_alias().copied(),
+                config: Arc::new(sc.clone()),
+                monitor_log,
+                started_at: jiff::Timestamp::now(),
+            },
+            packetd: servers.packetd.clone(),
+            table: servers.table.clone(),
+            stores: servers.stores.clone(),
+            aprs: aprs(sc),
+            bbs: urf::mail::BbsConfig::from_station_config(sc),
+            chat,
+            bus: Some(bus.clone()),
+            forward: servers.forward.clone(),
+            terminals,
+            auth: auth.clone(),
+            secure: false,
+        };
+        served.extend(http::start(state, &cfg.tcp, &servers).await?);
+    }
 
+    drop(served);
     log::info!("stationd daemon up: {my_id} — {}", engine_state(sc));
     signals.received().await;
     log::info!("Shutdown signal received");

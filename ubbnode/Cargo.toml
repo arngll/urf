@@ -9,7 +9,6 @@ rust-version.workspace = true
 fuzz = []
 
 [dependencies]
-aprs-api = { workspace = true }
 anyhow = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
@@ -18,36 +17,17 @@ tokio = { workspace = true }
 tokio-util = { workspace = true }
 rpassword = "7.5.4"
 async-trait = { workspace = true }
-axum = { version = "0.8", features = ["ws", "multipart"] }
-base64 = "0.23"
-bitflags = "2"
 bytes = { workspace = true }
-futures-util = "0.3"
 hex = "0.4"
-http = "1"
 kdl = "6"
-maud = { version = "0.27", features = ["axum"] }
-form_urlencoded = "1"
-percent-encoding = "2"
 md-5 = "0.11"
-num_enum = "0.7"
-prometheus-client = "0.25"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 srp = "0.6"
 strum = { version = "0.28", features = ["derive"] }
 thiserror = "2"
-tokio-rustls = "0.26"
-tokio-stream = { version = "0.1", features = ["net"] }
-tonic = { workspace = true }
-tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.7", features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
 urf.workspace = true
 unicode-width = "0.2"
 winnow = "1"
 lru = "0.18"
-maidenhead = "0.2"
-axum-extra = { version = "0.12.6", features = ["cookie"] }
 
 [target.'cfg(ubbnode_loom)'.dependencies]
 loom = "0.7.2"

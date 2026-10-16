@@ -299,7 +299,6 @@ impl Engine {
             node: node_id,
             topic: Topic::default(),
             prefs: Preferences::default(),
-            time_connected: Instant::now(),
             via: Via::Local(user_id),
         };
 
@@ -905,7 +904,6 @@ impl Engine {
                 node: msg.node,
                 topic: Topic::default(),
                 prefs: Preferences::default(),
-                time_connected: Instant::now(),
                 via: Via::Link(origin_link),
             },
         );
@@ -2151,7 +2149,6 @@ mod tests {
                 node: station::Id::parse("VK2DOT").unwrap(),
                 topic: Topic::default(),
                 prefs: Preferences::default(),
-                time_connected: Instant::now(),
                 via: Via::Link(LinkId(0)),
             },
         );

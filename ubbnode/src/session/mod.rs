@@ -16,7 +16,7 @@
 //!   connected mode lifecycle. Telnet and radio transports provide
 //!   a [`Tty`] and delegate all mode logic to `Session::run()`.
 //!
-//! Sessions created with [`State::open`] register in the node's session
+//! Sessions created with `State::open` register in the node's session
 //! table (visible in `USERS` output) and are deregistered when dropped.
 
 pub mod mode;
@@ -29,8 +29,6 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use urf::sessions::Origin;
-
-use urf::sessions::SessionRecord;
 
 use urf::sessions::Sessions;
 use urf::types::keys::SessionKey;
@@ -318,6 +316,7 @@ impl State {
         }
     }
 
+    #[cfg(test)]
     /// Create a session and register it in the session registry.
     ///
     /// The session appears in `USERS` output as `{id} (HTTP terminal)`.
@@ -327,7 +326,12 @@ impl State {
         node_id: station::Id,
         sessions: &Sessions,
     ) -> Self {
-        let record = SessionRecord::new(id, node_id, Origin::Terminal, std::time::Instant::now());
+        let record = urf::sessions::SessionRecord::new(
+            id,
+            node_id,
+            Origin::Terminal,
+            std::time::Instant::now(),
+        );
         let session_key = sessions.insert(record);
         log::info!("Session opened: {id}");
         Self::from_key(id, proven, node_id, session_key, sessions)

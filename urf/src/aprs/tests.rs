@@ -4,7 +4,7 @@ use aprs_api::aprs_server::{Aprs, AprsServer};
 use tonic::{Request, Response, Status};
 
 use super::client::{Client, Gone};
-use urf::types::aprs::Station;
+use crate::types::aprs::Station;
 
 fn record() -> aprs_api::StationRecord {
     aprs_api::StationRecord { id: "W1AW-9".into(), ..Default::default() }

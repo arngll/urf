@@ -57,10 +57,17 @@
       "ubbnode_loom"
     ],
     "models": [
-      "ubbnode http::webmail::routes::loom_models::a_session_logged_out_while_a_request_checks_it_stays_out",
-      "ubbnode http::webmail::routes::loom_models::two_logins_at_once_get_sessions_of_their_own",
       "ubbnode session::loom_models::a_write_is_cut_at_one_paclen_however_paclen_changes_during_it",
       "ubbnode session::loom_models::two_paclens_set_at_once_leave_one_of_them"
+    ]
+  },
+  "stationd": {
+    "cfg": [
+      "stationd_loom"
+    ],
+    "models": [
+      "stationd::bin/stationd http::webmail::routes::loom_models::a_session_logged_out_while_a_request_checks_it_stays_out",
+      "stationd::bin/stationd http::webmail::routes::loom_models::two_logins_at_once_get_sessions_of_their_own"
     ]
   }
 }

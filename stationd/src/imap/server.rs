@@ -681,7 +681,7 @@ mod tests {
     const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 500_000_000);
     const EARLIER: jiff::Timestamp = jiff::Timestamp::constant(1_600_000_000, 0);
 
-    fn connection(ts: &crate::test_helpers::TestStation) -> Connection<'_> {
+    fn connection(ts: &urf::test_util::TestStation) -> Connection<'_> {
         let mut conn = Connection {
             clock: urf::types::time::Clock::fixed(NOW),
             server: Server::new(Options::default(), Greeting::ok(None, "ready").unwrap()),
@@ -715,7 +715,7 @@ mod tests {
         selected_flags(conn)
     }
 
-    fn create_message(ts: &crate::test_helpers::TestStation) -> message::Id {
+    fn create_message(ts: &urf::test_util::TestStation) -> message::Id {
         let new = urf::test_util::new_message(
             message::Type::Personal,
             "N7LEM",
@@ -726,13 +726,13 @@ mod tests {
         ts.messages.create_message(new, "text").unwrap()
     }
 
-    fn read_at(ts: &crate::test_helpers::TestStation, id: message::Id) -> Option<jiff::Timestamp> {
+    fn read_at(ts: &urf::test_util::TestStation, id: message::Id) -> Option<jiff::Timestamp> {
         ts.messages.get_header(id).unwrap().unwrap().read_at
     }
 
     #[tokio::test]
     async fn imap_records_read_at_the_connection_time() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_message(&ts);
         let mut conn = connection(&ts);
         conn.store(
@@ -748,7 +748,7 @@ mod tests {
 
     #[tokio::test]
     async fn store_add_seen_reports_seen() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_message(&ts);
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Add, &[Flag::Seen]);
@@ -759,7 +759,7 @@ mod tests {
 
     #[tokio::test]
     async fn store_add_seen_keeps_the_first_read_time() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_message(&ts);
         ts.messages.mark_read(id, EARLIER).unwrap();
         let mut conn = connection(&ts);
@@ -771,7 +771,7 @@ mod tests {
 
     #[tokio::test]
     async fn store_remove_seen_marks_unread() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_message(&ts);
         ts.messages.mark_read(id, EARLIER).unwrap();
         let mut conn = connection(&ts);
@@ -783,7 +783,7 @@ mod tests {
 
     #[tokio::test]
     async fn store_replace_without_seen_marks_unread() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_message(&ts);
         ts.messages.mark_read(id, EARLIER).unwrap();
         let mut conn = connection(&ts);
@@ -795,7 +795,7 @@ mod tests {
 
     #[tokio::test]
     async fn store_replace_with_seen_marks_read() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let id = create_message(&ts);
         let mut conn = connection(&ts);
         store_first(&mut conn, StoreType::Replace, &[Flag::Seen]);

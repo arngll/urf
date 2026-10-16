@@ -21,24 +21,24 @@ use rand::rngs::StdRng;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use crate::bbs::controller::Attached;
+use urf::mail::bbs::Attached;
 
-use crate::bbs::controller::Bbs;
+use urf::mail::bbs::Bbs;
 
-use crate::bbs::controller::KillResult;
+use urf::mail::bbs::KillResult;
 
-use crate::bbs::controller::Outgoing;
+use urf::mail::bbs::Outgoing;
 
-use crate::bbs::controller::Read;
+use urf::mail::bbs::Read;
 
-use crate::bbs::controller::SendResult;
+use urf::mail::bbs::SendResult;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
 
 use super::pages;
 use super::session::SessionStore;
-use crate::session::Proven;
+use crate::http::webmail::session::Proven;
 use crate::sync::Mutex;
 
 /// Check whether the request was made by htmx (partial content expected).
@@ -91,7 +91,7 @@ impl WebMailState {
         Ok(Some(Bbs::new(
             *operator,
             sysop,
-            crate::bbs::controller::Mail {
+            urf::mail::bbs::Mail {
                 messages: self.messages.clone(),
                 profiles: self.profiles.clone(),
                 wp: self.wp.clone(),
@@ -115,6 +115,7 @@ const PAGE_SIZE: usize = 35;
 /// Returns a `Router` with all WebMail routes. The caller should mount this
 /// at the appropriate path prefix.
 pub(crate) fn router(http_state: crate::http::HttpState) -> Router {
+    let bbs = http_state.bbs();
     routes(WebMailState {
         clock: http_state.clock,
         node_id: http_state.station.my_id,
@@ -123,7 +124,7 @@ pub(crate) fn router(http_state: crate::http::HttpState) -> Router {
         profiles: http_state.stores.profiles,
         wp: http_state.stores.wp,
         auth: http_state.auth,
-        bbs: http_state.services.bbs(),
+        bbs,
         secure: http_state.secure,
         sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
     })
@@ -635,7 +636,7 @@ async fn handle_reply(
     let reply_to =
         if header.from.is(&caller) { header.dst.to_string() } else { header.from.to_string() };
 
-    let subject = crate::bbs::format::prefixed(&header.subject, "Re:");
+    let subject = urf::mail::bbs::prefixed(&header.subject, "Re:");
 
     Ok(pages::page_compose(
         call,
@@ -668,7 +669,7 @@ async fn handle_forward(
         header.from, content.body,
     );
 
-    let subject = crate::bbs::format::prefixed(&header.subject, "FW:");
+    let subject = urf::mail::bbs::prefixed(&header.subject, "FW:");
 
     Ok(pages::page_compose(call, "", &subject, &fwd_body, None, header.msg_type, ""))
 }
@@ -786,7 +787,7 @@ async fn require_session(
     next.run(request).await
 }
 
-#[cfg(all(test, ubbnode_loom))]
+#[cfg(all(test, stationd_loom))]
 mod loom_models;
 
 #[cfg(test)]

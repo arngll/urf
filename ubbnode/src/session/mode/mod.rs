@@ -319,7 +319,7 @@ impl AppModes {
 
 /// Read-only view of station identity and infrastructure.
 ///
-/// Shared by [`Maker`] and [`HttpState`](crate::http::HttpState).
+/// Shared by [`Maker`] and stationd's `HttpState`.
 /// Constructed at startup; all fields are cheap to clone
 /// (`Arc`-wrapped or small).
 #[derive(Clone)]
@@ -329,27 +329,6 @@ pub struct StationView {
     pub config: Arc<urf::config::Config>,
     pub monitor_log: MonitorLog,
     pub started_at: Timestamp,
-}
-
-impl StationView {
-    /// The callsign the BBS answers to, for page headings.
-    ///
-    /// A BBS with no callsign of its own is reached through the node, so
-    /// the node's callsign names it.
-    pub(crate) fn bbs_id(&self) -> &station::Id {
-        use urf::config::services::Address;
-        self.config
-            .services
-            .as_ref()
-            .and_then(|s| s.bbs.as_ref())
-            .and_then(|mail| {
-                mail.address.iter().find_map(|a| match a {
-                    Address::Ax25 { id, .. } => Some(id),
-                    _ => None,
-                })
-            })
-            .unwrap_or(&self.my_id)
-    }
 }
 
 /// Handles to packetd and shared session state.

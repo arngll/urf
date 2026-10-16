@@ -9,13 +9,12 @@
 use jiff::Timestamp;
 use maud::{Markup, PreEscaped, html};
 
-use crate::chat::types::HistoryRecord;
 use urf::chat::message::Topic;
 use urf::events::Direction;
 use urf::monitor::DecodedFrame;
 use urf::packet::ProtocolError;
-use urf::sessions::SessionDisplayEntry;
-use urf::sessions::SessionRecord;
+use urf::station::bus::{Down, Event};
+use urf::station::sessions::Session;
 use urf::transport::Status;
 use urf::types::aprs::Station;
 use urf::types::message;
@@ -38,8 +37,8 @@ pub(crate) fn page_index(
 ) -> Markup {
     let engine = engine_summary(engine);
     let body = html! {
-        h1 { (crate::command::format::station_label(id, alias)) }
-        p { (crate::commands::SOFTWARE) }
+        h1 { (urf::types::netrom::label(id, alias)) }
+        p { (super::SOFTWARE) }
         table {
             tr { td { "Sessions" } td { (session_count) } }
             tr { td { "packetd" } td { (engine) } }
@@ -49,44 +48,29 @@ pub(crate) fn page_index(
 }
 
 fn engine_summary(engine: Result<&Status, &ProtocolError>) -> String {
-    crate::command::EngineState::from(engine).to_string()
+    urf::packet::Attachment::from(engine).to_string()
 }
 
-pub(crate) fn page_users(call: &station::Id, sessions: &[SessionDisplayEntry]) -> Markup {
+pub(crate) fn page_users(call: &station::Id, sessions: &[Session]) -> Markup {
     let body = html! {
         h2 { "Sessions: " (sessions.len()) }
         table {
-            tr { th { "Left" } th { "Circuit" } th { "Port" } th {} th { "Right" } }
+            tr { th { "Caller" } th { "Protocol" } th { "Service" } th { "Process" } }
             @if sessions.is_empty() {
-                tr { td colspan="5" { "(none)" } }
+                tr { td colspan="4" { "(none)" } }
             } @else {
-                @for entry in sessions {
-                    @let session = &entry.record;
+                @for session in sessions {
                     tr {
-                        td { (crate::commands::arrival(session)) }
-                        td { (engine_circuit(session)) }
-                        td { (engine_port(session)) }
-                        @if let Some(placed) = &session.placed {
-                            td { "<-->" }
-                            td { (crate::commands::call_placed(placed)) }
-                        } @else {
-                            td {}
-                            td {}
-                        }
+                        td { (session.caller) }
+                        td { (session.protocol) }
+                        td { (session.service) }
+                        td { (session.pid) }
                     }
                 }
             }
         }
     };
     layout::page("Users", call, &body)
-}
-
-fn engine_circuit(session: &SessionRecord) -> String {
-    session.circuit.map(|c| c.to_string()).unwrap_or_default()
-}
-
-fn engine_port(session: &SessionRecord) -> &str {
-    session.port.as_deref().unwrap_or_default()
 }
 
 pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timestamp) -> Markup {
@@ -98,7 +82,7 @@ pub(crate) fn page_mheard(call: &station::Id, all: &[mheard::Entry], now: Timest
                 tr { td colspan="8" { "(none)" } }
             } @else {
                 @for entry in all {
-                    @let age = crate::command::format::format_elapsed(now.duration_since(entry.last_heard));
+                    @let age = urf::types::duration::elapsed(now.duration_since(entry.last_heard));
                     @let via = if entry.digis.is_empty() {
                         "direct".into()
                     } else {
@@ -133,8 +117,8 @@ pub(crate) fn page_stats(
     let body = html! {
         h2 { "Statistics" }
         table {
-            tr { td { "Station" } td { (crate::command::format::station_label(id, alias)) } }
-            tr { td { "Version" } td { (crate::commands::SOFTWARE) } }
+            tr { td { "Station" } td { (urf::types::netrom::label(id, alias)) } }
+            tr { td { "Version" } td { (super::SOFTWARE) } }
             tr { td { "Uptime" } td { (uptime) } }
             tr { td { "Sessions" } td { (session_count) } }
             tr { td { "packetd" } td { (engine_summary(engine)) } }
@@ -143,29 +127,22 @@ pub(crate) fn page_stats(
     layout::page("Stats", id, &body)
 }
 
-pub(crate) fn page_streams(call: &station::Id, sessions: &[SessionDisplayEntry]) -> Markup {
+pub(crate) fn page_streams(call: &station::Id, sessions: &[Session], now: Timestamp) -> Markup {
     let body = html! {
         h2 { "Streams (" (sessions.len()) ")" }
         table {
             tr {
-                th { "Call" } th { "Target" } th { "Type" } th { "Uptime" }
+                th { "Call" } th { "Service" } th { "Type" } th { "Uptime" }
             }
             @if sessions.is_empty() {
                 tr { td colspan="4" { "(none)" } }
             } @else {
-                @for entry in sessions {
-                    @let sess = &entry.record;
-                    @let target_str = match &sess.remote {
-                        Some(remote) => format!("{remote}"),
-                        None => "(idle)".into(),
-                    };
-                    @let uptime = crate::command::format::format_elapsed(
-                        jiff::SignedDuration::try_from(sess.connect_time.elapsed()).unwrap_or_default(),
-                    );
+                @for session in sessions {
+                    @let uptime = urf::types::duration::elapsed(now.duration_since(session.since));
                     tr {
-                        td { (sess.user) }
-                        td { (target_str) }
-                        td { (format!("{:?}", sess.origin)) }
+                        td { (session.caller) }
+                        td { (session.service) }
+                        td { (session.protocol) }
                         td { (uptime) }
                     }
                 }
@@ -333,10 +310,15 @@ pub(crate) fn page_chat_topics(node_id: &station::Id, topics: Option<&[(Topic, u
     layout::page("Chat", node_id, &body)
 }
 
+fn said(down: &Down) -> Option<String> {
+    let Event::Said { from, text, .. } = &down.event else { return None };
+    Some(format!("{} {}: {text}", urf::types::time::utc(down.at, "%H:%M"), from.callsign))
+}
+
 pub(crate) fn page_chat_messages(
     node_id: &station::Id,
     topic: &Topic,
-    messages: Option<&[HistoryRecord]>,
+    messages: Option<&[Down]>,
 ) -> Markup {
     let body = html! {
         h2 { "Chat " (PreEscaped("&mdash;")) " " (topic) }
@@ -348,17 +330,15 @@ pub(crate) fn page_chat_messages(
                 @if messages.is_empty() {
                     tr { td { "(no messages)" } }
                 } @else {
-                    // Messages are in reverse order (most recent first), display oldest first.
-                    @for msg in messages.iter().rev() {
-                        tr { td { (msg.formatted) } }
+                    @for line in messages.iter().filter_map(said) {
+                        tr { td { (line) } }
                     }
                 }
             }
             h3 { "Send Message" }
             form method="post" action="/chat/send" {
                 input type="hidden" name="topic" value=(topic.as_str()) {}
-                label { "Call: " input type="text" name="callsign" size="10" {} }
-                label { " Message: " input type="text" name="text" size="50" {} }
+                label { "Message: " input type="text" name="text" size="50" {} }
                 input type="submit" value="Send" {}
             }
             p { a href="/chat/" { "Back to Topics" } }
@@ -466,26 +446,28 @@ mod tests {
 
     #[test]
     fn streams_page_empty() {
-        let body = page_streams(&test_call(), &[]).into_string();
+        let body =
+            page_streams(&test_call(), &[], Timestamp::constant(1_700_000_000, 0)).into_string();
         assert!(body.contains("Streams (0)"));
         assert!(body.contains("(none)"));
     }
 
     #[test]
-    fn a_stream_row_names_the_caller_the_far_end_and_how_it_arrived() {
-        use urf::sessions::SessionDisplayEntry;
-        use urf::sessions::SessionRecord;
-        use urf::types::keys::SessionKey;
-
-        let record = SessionRecord::circuit(
-            Id::parse("W1AW").unwrap(),
-            Id::parse("N7LEM").unwrap(),
-            urf::transport::Address::Station(Id::parse("VK2RZA").unwrap()),
-            urf::transport::Protocol::Netrom,
+    fn a_stream_row_names_the_caller_the_service_how_it_arrived_and_how_long_ago() {
+        let session = Session {
+            number: 3,
+            caller: Id::parse("W1AW").unwrap(),
+            protocol: urf::station::Protocol::NetRom,
+            service: "bbs".into(),
+            pid: 77,
+            since: Timestamp::constant(1_700_000_000, 0),
+        };
+        let body = page_streams(&test_call(), &[session], Timestamp::constant(1_700_003_725, 0))
+            .into_string();
+        assert!(
+            body.contains("<td>W1AW</td><td>bbs</td><td>NET/ROM</td><td>01:02:05</td>"),
+            "{body}"
         );
-        let entry = SessionDisplayEntry { key: SessionKey::default(), record };
-        let body = page_streams(&test_call(), &[entry]).into_string();
-        assert!(body.contains("<td>W1AW</td><td>VK2RZA</td><td>Circuit(Netrom)</td>"), "{body}");
     }
 
     #[test]
@@ -537,7 +519,8 @@ mod tests {
         let body = page_chat_messages(&test_call(), &Topic::default(), Some(&[])).into_string();
         assert!(body.contains("Send Message"));
         assert!(body.contains("/chat/send"));
-        assert!(body.contains("callsign"));
+        assert!(body.contains("name=\"text\""), "{body}");
+        assert!(!body.contains("callsign"), "the sender is who logged in: {body}");
     }
 
     #[test]
@@ -576,7 +559,7 @@ mod tests {
         assert!(body.contains(">7<"), "sessions count");
         assert!(body.contains("Sessions"), "Sessions label");
         assert!(body.contains("not attached"), "engine absence is stated");
-        assert!(body.contains("<p>ubbnode 0.1.0</p>"), "{body}");
+        assert!(body.contains("<p>stationd 0.1.0</p>"), "{body}");
         assert!(!body.contains("usrv"), "{body}");
     }
 
@@ -591,7 +574,7 @@ mod tests {
         )
         .into_string();
         assert!(body.contains("<tr><td>Station</td><td>N7LEM (TEST)</td></tr>"), "{body}");
-        assert!(body.contains("<tr><td>Version</td><td>ubbnode 0.1.0</td></tr>"), "{body}");
+        assert!(body.contains("<tr><td>Version</td><td>stationd 0.1.0</td></tr>"), "{body}");
         assert!(body.contains("<tr><td>Uptime</td><td>1h</td></tr>"), "{body}");
         assert!(body.contains("<tr><td>Sessions</td><td>6</td></tr>"), "{body}");
         assert!(
@@ -603,22 +586,6 @@ mod tests {
     }
 
     #[test]
-    fn a_link_with_no_far_end_is_idle() {
-        use urf::sessions::SessionDisplayEntry;
-        use urf::sessions::SessionRecord;
-        use urf::types::keys::SessionKey;
-
-        let record = SessionRecord::link(
-            Id::parse("K6BP").unwrap(),
-            Id::parse("N7LEM").unwrap(),
-            std::time::Instant::now(),
-        );
-        let entry = SessionDisplayEntry { key: SessionKey::default(), record };
-        let body = page_streams(&test_call(), &[entry]).into_string();
-        assert!(body.contains("<td>K6BP</td><td>(idle)</td>"), "{body}");
-    }
-
-    #[test]
     fn mheard_empty() {
         let body =
             page_mheard(&test_call(), &[], Timestamp::constant(1_700_000_000, 0)).into_string();
@@ -627,7 +594,11 @@ mod tests {
 
     #[test]
     fn an_mheard_row_counts_the_frames_and_says_how_long_ago_and_via_whom() {
-        let mheard = crate::test_helpers::make_mheard();
+        let mheard = urf::store::mheard::Handle::open(
+            std::path::Path::new(":memory:"),
+            urf::store::mheard::KEEP,
+        )
+        .unwrap();
         let direct = heard("W1AW", "vhf1", vec![]);
         mheard.update(&direct).unwrap();
         mheard.update(&direct).unwrap();
@@ -733,15 +704,28 @@ mod tests {
 
     #[test]
     fn chat_messages_are_shown_oldest_first() {
-        let record = |formatted: &str| HistoryRecord {
-            time: tokio::time::Instant::now(),
-            topic: Topic::new("DX"),
-            formatted: formatted.into(),
+        let said = |minute: i64, text: &str| Down {
+            at: Timestamp::constant(1_700_000_000 + minute * 60, 0),
+            origin: urf::station::bus::Node::Here,
+            sequence: 1,
+            event: Event::Said {
+                topic: urf::station::bus::Topic::Chat(Topic::new("DX")),
+                from: urf::station::bus::Member {
+                    callsign: "N7LEM".into(),
+                    node: urf::station::bus::Node::Here,
+                    attributes: urf::station::bus::Attributes::default(),
+                },
+                kind: urf::station::bus::Kind::Line,
+                text: text.into(),
+                to: None,
+            },
         };
-        let msgs = [record("N7LEM: second"), record("N7LEM: first")];
+        let msgs = [said(0, "first"), said(1, "second")];
         let body = page_chat_messages(&test_call(), &Topic::new("DX"), Some(&msgs)).into_string();
         assert!(
-            body.contains("<tr><td>N7LEM: first</td></tr><tr><td>N7LEM: second</td></tr>"),
+            body.contains(
+                "<tr><td>22:13 N7LEM: first</td></tr><tr><td>22:14 N7LEM: second</td></tr>"
+            ),
             "{body}"
         );
         assert!(body.contains("Chat &mdash; DX"), "topic in header");
@@ -749,36 +733,19 @@ mod tests {
     }
 
     #[test]
-    fn users_page_a_link_with_no_placed_call() {
-        use urf::sessions::SessionDisplayEntry;
-        use urf::sessions::SessionRecord;
-        use urf::types::keys::SessionKey;
-
-        let rec = SessionRecord::link(
-            Id::parse("W1AW").unwrap(),
-            Id::parse("N7LEM").unwrap(),
-            std::time::Instant::now(),
+    fn the_users_page_lists_each_session_by_caller_protocol_service_and_process() {
+        let session = Session {
+            number: 1,
+            caller: Id::parse("VK2DOT-7").unwrap(),
+            protocol: urf::station::Protocol::Rose,
+            service: "node".into(),
+            pid: 4242,
+            since: Timestamp::constant(1_700_000_000, 0),
+        };
+        let body = page_users(&test_call(), &[session]).into_string();
+        assert!(
+            body.contains("<tr><td>VK2DOT-7</td><td>ROSE</td><td>node</td><td>4242</td></tr>"),
+            "{body}"
         );
-
-        let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record: rec }];
-        let body = page_users(&test_call(), &entries).into_string();
-        assert!(body.contains("W1AW (AX.25)"), "L2 uplink format");
-    }
-
-    #[test]
-    fn users_page_names_a_rose_far_end_by_number() {
-        use urf::sessions::SessionDisplayEntry;
-        use urf::sessions::SessionRecord;
-        use urf::types::keys::SessionKey;
-
-        let record = SessionRecord::circuit(
-            Id::parse("VK2DOT").unwrap(),
-            Id::parse("N7LEM").unwrap(),
-            urf::transport::Address::X121(urf::types::rose::Address::parse("2080110001").unwrap()),
-            urf::transport::Protocol::Rose,
-        );
-        let entries = vec![SessionDisplayEntry { key: SessionKey::default(), record }];
-        let body = page_users(&test_call(), &entries).into_string();
-        assert!(body.contains("VK2DOT (ROSE 2080110001)"), "{body}");
     }
 }

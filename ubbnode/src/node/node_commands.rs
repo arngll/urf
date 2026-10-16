@@ -13,7 +13,6 @@ use std::num::NonZeroU16;
 use std::sync::LazyLock;
 
 use super::connect::Target;
-use crate::command::EngineState;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
 use crate::command::eval::Evaluated;
@@ -265,7 +264,7 @@ impl NodeCommands {
             )),
             Self::Stats => {
                 let up = handles.clock.now().duration_since(handles.started_at);
-                let engine = EngineState::from(handles.packet.status().await.as_ref());
+                let engine = urf::packet::Attachment::from(handles.packet.status().await.as_ref());
                 shown(&commands::cmd_stats(
                     up.max(jiff::SignedDuration::ZERO),
                     &handles.sessions,
@@ -278,7 +277,7 @@ impl NodeCommands {
                 &handles.monitor_log,
                 &handles.sessions,
                 &handles.mheard,
-                EngineState::from(handles.packet.status().await.as_ref()),
+                urf::packet::Attachment::from(handles.packet.status().await.as_ref()),
             )),
             Self::Linked => shown(&commands::cmd_linked(&handles.sessions)),
         }

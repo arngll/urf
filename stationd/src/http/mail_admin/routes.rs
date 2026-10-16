@@ -96,7 +96,7 @@ async fn handle_index(_auth: SysopAuth, State(state): State<HttpState>) -> Page 
 }
 
 async fn partners(state: &HttpState) -> Result<Vec<(station::Id, Partner)>, Error> {
-    let mut partners = match &state.services.forward {
+    let mut partners = match &state.forward {
         Some(fwd) => fwd.partners().await?,
         None => Vec::new(),
     };
@@ -377,7 +377,7 @@ async fn handle_fwd_detail(
     State(state): State<HttpState>,
     Path(remote): Path<station::Id>,
 ) -> Page {
-    let partner = match &state.services.forward {
+    let partner = match &state.forward {
         Some(fwd) => fwd.partner(&remote).await?,
         None => None,
     };

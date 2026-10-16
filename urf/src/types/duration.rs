@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: ISC
 
 /// Format a `std::time::Duration` as a friendly human-readable string (e.g. `1d`, `2h 30m`).
+pub fn elapsed(td: jiff::SignedDuration) -> String {
+    let secs = td.as_secs().max(0);
+    format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
+}
+
 pub fn friendly(d: std::time::Duration) -> String {
     let dur = jiff::SignedDuration::try_from(d).unwrap_or(jiff::SignedDuration::ZERO);
     jiff::Span::try_from(dur)

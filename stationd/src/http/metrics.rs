@@ -32,10 +32,10 @@ impl Metrics {
         let mut registry = Registry::default();
 
         let uptime = Gauge::default();
-        registry.register("ubbnode_uptime_seconds", "Station uptime in seconds", uptime.clone());
+        registry.register("stationd_uptime_seconds", "Station uptime in seconds", uptime.clone());
 
         let sessions = Gauge::default();
-        registry.register("ubbnode_sessions", "Number of active sessions", sessions.clone());
+        registry.register("stationd_sessions", "Number of active sessions", sessions.clone());
 
         Self { registry, uptime, sessions }
     }
@@ -64,7 +64,7 @@ pub(crate) async fn handle_metrics(
     State(state): State<super::HttpState>,
     Extension(metrics): Extension<Arc<Metrics>>,
 ) -> impl IntoResponse {
-    metrics.record(state.uptime(state.clock.now()), state.engine.sessions.view().len());
+    metrics.record(state.uptime(state.clock.now()), state.table.list().await.len());
 
     let body = metrics.encode();
 
@@ -88,12 +88,12 @@ mod tests {
         metrics.record(Duration::from_millis(90_500), 3);
         assert_eq!(
             metrics.encode(),
-            "# HELP ubbnode_uptime_seconds Station uptime in seconds.\n\
-             # TYPE ubbnode_uptime_seconds gauge\n\
-             ubbnode_uptime_seconds 90.5\n\
-             # HELP ubbnode_sessions Number of active sessions.\n\
-             # TYPE ubbnode_sessions gauge\n\
-             ubbnode_sessions 3\n\
+            "# HELP stationd_uptime_seconds Station uptime in seconds.\n\
+             # TYPE stationd_uptime_seconds gauge\n\
+             stationd_uptime_seconds 90.5\n\
+             # HELP stationd_sessions Number of active sessions.\n\
+             # TYPE stationd_sessions gauge\n\
+             stationd_sessions 3\n\
              # EOF\n"
         );
     }

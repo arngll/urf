@@ -10,8 +10,8 @@ use maud::{Markup, html};
 use urf::types::station;
 
 use super::pages;
-use crate::aprs::geo;
-use crate::aprs::symbol::symbol_name;
+use urf::aprs::geo;
+use urf::aprs::symbol::symbol_name;
 use urf::types::aprs::Station;
 use urf::types::aprs::Symbol;
 use urf::types::geo::Position;

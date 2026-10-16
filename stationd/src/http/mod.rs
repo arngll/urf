@@ -12,7 +12,7 @@ pub(crate) mod editor;
 pub(crate) mod layout;
 pub(crate) mod logviewer;
 pub(crate) mod mail_admin;
-pub mod metrics;
+pub(crate) mod metrics;
 pub(crate) mod pages;
 pub(crate) mod routes;
 pub(crate) mod style;
@@ -30,42 +30,72 @@ use tokio::time::Duration;
 use tokio_rustls::server::TlsStream;
 use tokio_util::sync::CancellationToken;
 
-use crate::session;
 use urf::tls;
 use urf::tls::TlsState;
+use urf::types::station;
 
-/// Decomposed HTTP application state.
-///
-/// Design: [maker-decomposition](/docs/ubbnode/design/maker-decomposition.md)
-///
-/// Holds the domain-grouped sub-structs, the machinery
-/// [`Maker`](session::mode::Maker) and application mode registry
-/// (both for the terminal WebSocket), and auth.
+pub(crate) const SOFTWARE: &str = concat!("stationd ", env!("CARGO_PKG_VERSION"));
+
 #[derive(Clone)]
-pub struct HttpState {
-    pub clock: urf::types::time::Clock,
-    /// Station identity and infrastructure.
-    pub station: session::mode::StationView,
-    /// Engine seam and shared session state.
-    pub engine: session::mode::EngineHandles,
-    /// Data store handles.
-    pub stores: urf::store::Stores,
-    /// Optional service handles.
-    pub services: crate::services::ServiceHandles,
-    pub secure: bool,
-    /// Machinery mode factory (terminal WebSocket).
-    pub maker: session::mode::Maker,
-    /// Application mode registry (terminal WebSocket).
-    pub app_modes: Arc<session::mode::AppModes>,
-    /// Authentication service for webmail login.
-    pub auth: urf::auth::AuthService,
+pub(crate) struct Station {
+    pub(crate) my_id: station::Id,
+    pub(crate) my_alias: Option<urf::types::netrom::Alias>,
+    pub(crate) config: Arc<urf::config::Config>,
+    pub(crate) monitor_log: urf::monitor::MonitorLog,
+    pub(crate) started_at: jiff::Timestamp,
+}
+
+impl Station {
+    pub(crate) fn bbs_id(&self) -> &station::Id {
+        self.config.bbs_id()
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct HttpState {
+    pub(crate) clock: urf::types::time::Clock,
+    pub(crate) station: Station,
+    pub(crate) packetd: Arc<urf::packet::Protocol>,
+    pub(crate) table: stationd::table::Table,
+    pub(crate) stores: urf::store::Stores,
+    pub(crate) aprs: Option<urf::aprs::client::Client>,
+    pub(crate) bbs: Option<urf::mail::BbsConfig>,
+    pub(crate) chat: Option<crate::chat::Handle>,
+    pub(crate) bus: Option<crate::bus::Bus>,
+    pub(crate) forward: Option<urf::mail::forward::Handle>,
+    pub(crate) terminals: async_channel::Sender<terminal::Arrival>,
+    pub(crate) auth: urf::auth::AuthService,
+    pub(crate) secure: bool,
 }
 
 impl HttpState {
-    /// Station uptime at wall-clock time `now`.
     pub(crate) fn uptime(&self, now: jiff::Timestamp) -> Duration {
         Duration::try_from(now.duration_since(self.station.started_at)).unwrap_or_default()
     }
+
+    pub(crate) fn bbs(&self) -> Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)> {
+        self.forward.clone().zip(self.bbs.clone())
+    }
+}
+
+pub(crate) async fn start(
+    state: HttpState,
+    bindings: &urf::config::services::Bindings,
+    servers: &stationd::servers::Servers,
+) -> Result<Vec<JoinHandle<()>>, stationd::servers::Error> {
+    let mut handles = Vec::new();
+    let metrics = Arc::new(metrics::Metrics::new());
+    for binding in bindings.iter() {
+        let tls = servers.presented(binding)?;
+        let state = HttpState { secure: tls.is_some(), ..state.clone() };
+        match start_http_server(binding.addr, state, metrics.clone(), servers.cancel.clone(), tls)
+            .await
+        {
+            Ok(handle) => handles.push(handle),
+            Err(e) => log::error!("HTTP server on {} failed to start: {e}", binding.addr),
+        }
+    }
+    Ok(handles)
 }
 
 /// Start the HTTP server as a background tokio task.
@@ -74,7 +104,7 @@ impl HttpState {
 /// When TLS is configured, connections are wrapped in TLS transparently
 /// via `TlsListener`. Returns the server [`JoinHandle`] that completes
 /// on cancellation.
-pub async fn start_http_server(
+pub(crate) async fn start_http_server(
     addr: SocketAddr,
     state: HttpState,
     metrics: Arc<metrics::Metrics>,

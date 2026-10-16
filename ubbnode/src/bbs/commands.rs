@@ -11,7 +11,6 @@
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
-use super::controller::{Bbs, DeliverResult, HomeFrom, Placed, Read, Taken, UnkillResult};
 use super::format;
 use crate::command::eval::Commands;
 use crate::command::eval::Control;
@@ -28,6 +27,7 @@ use crate::session::State;
 use crate::session::mode::Next;
 use crate::session::mode::didadit::Transfer;
 use async_trait::async_trait;
+use urf::mail::bbs::{Bbs, DeliverResult, HomeFrom, Placed, Read, Taken, UnkillResult};
 use urf::types::message;
 use urf::types::message::Selection;
 use urf::types::station;

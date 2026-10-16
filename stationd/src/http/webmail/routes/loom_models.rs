@@ -9,8 +9,8 @@ use rand::rngs::StdRng;
 use urf::types::station;
 
 use super::{SESSION_COOKIE, check_session};
+use crate::http::webmail::session::Proven;
 use crate::http::webmail::session::SessionStore;
-use crate::session::Proven;
 use crate::sync::Mutex;
 
 fn who(call: &str) -> station::Callsign {

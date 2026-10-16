@@ -15,12 +15,13 @@
 //! [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 pub(crate) mod commands;
-pub(crate) mod controller;
 pub(crate) mod format;
 pub(crate) mod mode;
 pub(crate) mod sysop;
 
-pub(crate) use controller::{Bbs, Composition, Holding, KillResult, Outgoing, Read, SendResult};
+pub(crate) use urf::mail::bbs::{
+    Bbs, Composition, Holding, KillResult, Outgoing, Read, SendResult,
+};
 
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, MutexGuard};

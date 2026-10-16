@@ -10,7 +10,7 @@ const BBSS: &[&str] = &["GB7XYZ", "W1AW", "VK2DOT"];
 
 fn header() -> impl Strategy<Value = message::Header> {
     let station = (prop::sample::select(CALLS), prop::option::of(prop::sample::select(BBSS)))
-        .prop_map(|(to, at)| urf::test_util::station(to, at.unwrap_or("")));
+        .prop_map(|(to, at)| crate::test_util::station(to, at.unwrap_or("")));
     let email = Just(message::Destination::Email("user@example.com".parse().unwrap()));
     let moment = (-90i64..90).prop_map(|days| {
         tests_support::NOW + jiff::SignedDuration::from_hours(24 * days)
@@ -37,7 +37,7 @@ fn header() -> impl Strategy<Value = message::Header> {
                 killed: flags.0,
                 held: flags.1,
                 delivered: flags.2,
-                ..urf::test_util::header(0, msg_type, from, "", "", created)
+                ..crate::test_util::header(0, msg_type, from, "", "", created)
             }
         })
 }
@@ -89,7 +89,7 @@ fn leaf() -> impl Strategy<Value = Selection> {
         )),
         ids().prop_map(|ids| Selection::Listed(
             ids.into_iter()
-                .map(|id| urf::test_util::header(
+                .map(|id| crate::test_util::header(
                     id.0,
                     message::Type::Personal,
                     "",

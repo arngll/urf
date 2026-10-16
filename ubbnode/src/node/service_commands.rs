@@ -378,7 +378,7 @@ impl Commands for AprsSysopCommands {
 
 #[derive(Clone)]
 pub(crate) struct AprsHandles {
-    pub aprs: crate::aprs::client::Client,
+    pub aprs: urf::aprs::client::Client,
     pub position: Option<urf::types::geo::Position>,
 }
 
@@ -401,7 +401,7 @@ async fn status(handles: &AprsHandles) -> command::AprsData {
                 pos: st.pos.map(|p| (p.lat, p.lon)),
                 range: position
                     .zip(st.pos)
-                    .map(|(here, there)| crate::aprs::geo::range(&here, &there)),
+                    .map(|(here, there)| urf::aprs::geo::range(&here, &there)),
                 packet_count: st.packet_count,
                 last_port: urf::types::port::Name::parse(&st.last_port).ok(),
             })

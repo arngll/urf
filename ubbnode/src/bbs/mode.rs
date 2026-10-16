@@ -20,8 +20,8 @@ use crate::session::mode::Mode;
 use urf::mail::BbsConfig;
 use urf::store::Stores;
 
-use super::controller::Mail;
 use super::{Bbs, Caller, TextUi};
+use urf::mail::bbs::Mail;
 
 // ── Factory ─────────────────────────────────────────────────────────
 
@@ -100,7 +100,7 @@ mod tests {
     }
 
     fn make_text_ui() -> TextUi {
-        let t = crate::bbs::controller::tests_support::bbs("N7LEM", false, make_bbs_config());
+        let t = urf::mail::bbs::tests_support::bbs("N7LEM", false, make_bbs_config());
         TextUi::new(t.bbs, t.identity, Caller::User)
     }
 
@@ -114,7 +114,7 @@ mod tests {
     async fn factory_creates_mode_when_configured() {
         let (ts, _cancel) = crate::test_helpers::spawn_station();
         let stores = ts.store_handles();
-        let forward = crate::bbs::controller::tests_support::forward_for(
+        let forward = urf::mail::bbs::tests_support::forward_for(
             &stores.messages,
             &stores.profiles,
             &stores.wp,
@@ -137,7 +137,7 @@ mod tests {
     async fn the_prompt_ends_its_line_for_a_forwarding_partner_and_no_one_else() {
         let (ts, _cancel) = crate::test_helpers::spawn_station();
         let stores = ts.store_handles();
-        let forward = crate::bbs::controller::tests_support::forward_for(
+        let forward = urf::mail::bbs::tests_support::forward_for(
             &stores.messages,
             &stores.profiles,
             &stores.wp,

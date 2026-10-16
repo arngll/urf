@@ -28,12 +28,12 @@ fn make_identity() -> urf::identity::Local {
 }
 
 fn make_text_ui() -> TextUi {
-    let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
+    let t = urf::mail::bbs::tests_support::bbs("N7LEM", false, make_bbs_config());
     TextUi::new(t.bbs, t.identity, Caller::User)
 }
 
 fn make_sysop_ui() -> TextUi {
-    let t = controller::tests_support::bbs("N7LEM", true, make_bbs_config());
+    let t = urf::mail::bbs::tests_support::bbs("N7LEM", true, make_bbs_config());
     TextUi::new(t.bbs, t.identity, Caller::User)
 }
 
@@ -223,7 +223,11 @@ async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
     assert_eq!(left_to_compose(&mut ui).kind, message::Type::Bulletin);
 }
 
-fn placed_by_the_white_pages(t: &controller::tests_support::TestBbs, call: &str, homebbs: &str) {
+fn placed_by_the_white_pages(
+    t: &urf::mail::bbs::tests_support::TestBbs,
+    call: &str,
+    homebbs: &str,
+) {
     t.wp.update(
         &who(call),
         urf::types::wp::Type::User,
@@ -235,7 +239,7 @@ fn placed_by_the_white_pages(t: &controller::tests_support::TestBbs, call: &str,
 
 #[tokio::test]
 async fn send_to_a_station_the_white_pages_place_takes_their_home_bbs() {
-    let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
+    let t = urf::mail::bbs::tests_support::bbs("N7LEM", false, make_bbs_config());
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
     let mut ui = TextUi::new(t.bbs, t.identity, Caller::User);
     assert_eq!(say(&mut ui, "SP VK2DOT").await, said("Address @VK2AAA added from WP\n"));
@@ -258,7 +262,7 @@ async fn send_to_a_user_here_takes_the_home_bbs_they_gave() {
 
 #[tokio::test]
 async fn a_reply_takes_the_home_bbs_the_white_pages_give_the_sender() {
-    let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
+    let t = urf::mail::bbs::tests_support::bbs("N7LEM", false, make_bbs_config());
     placed_by_the_white_pages(&t, "VK2DOT", "VK2AAA");
     t.messages
         .create_message(
@@ -357,7 +361,7 @@ async fn a_listing_lines_its_columns_up_under_the_header() {
 #[tokio::test]
 async fn date_is_today_or_so_many_days_from_it_and_a_selection_takes_it() {
     let mut ui = make_text_ui();
-    let today = controller::tests_support::NOW.to_zoned(jiff::tz::TimeZone::UTC).date();
+    let today = urf::mail::bbs::tests_support::NOW.to_zoned(jiff::tz::TimeZone::UTC).date();
     use jiff::ToSpan;
     let shown = |date: jiff::civil::Date| said(&format!("{}\n", date.strftime("%Y%m%d")));
     assert_eq!(say(&mut ui, "date").await, shown(today));
@@ -506,7 +510,7 @@ async fn a_station_this_node_knows_nothing_of_is_said_to_be_unknown() {
 
 #[tokio::test]
 async fn a_password_is_the_rest_of_the_line_as_typed() {
-    let t = controller::tests_support::bbs("N7LEM", false, make_bbs_config());
+    let t = urf::mail::bbs::tests_support::bbs("N7LEM", false, make_bbs_config());
     let identity = t.identity;
     let mut ui = TextUi::new(t.bbs, identity.clone(), Caller::User);
 
@@ -541,18 +545,18 @@ async fn reading_someone_elses_message_is_refused_in_words() {
     let bbs = Bbs::new(
         who("N7LEM"),
         false,
-        controller::Mail {
+        urf::mail::bbs::Mail {
             messages: messages.clone(),
             profiles: profiles.clone(),
             wp: wp.clone(),
-            forward: controller::tests_support::forward_for(
+            forward: urf::mail::bbs::tests_support::forward_for(
                 &messages,
                 &profiles,
                 &wp,
-                &controller::tests_support::hadr(),
+                &urf::mail::bbs::tests_support::hadr(),
             ),
             config: make_bbs_config(),
-            clock: urf::types::time::Clock::fixed(controller::tests_support::NOW),
+            clock: urf::types::time::Clock::fixed(urf::mail::bbs::tests_support::NOW),
         },
     )
     .unwrap();
@@ -649,18 +653,18 @@ async fn the_prompt_is_a_line_ending_in_the_angle_bracket_linbpq_waits_for_for_a
     let bbs = Bbs::new(
         who("N7LEM"),
         false,
-        controller::Mail {
+        urf::mail::bbs::Mail {
             messages: messages.clone(),
             profiles: profiles.clone(),
             wp: wp.clone(),
-            forward: controller::tests_support::forward_for(
+            forward: urf::mail::bbs::tests_support::forward_for(
                 &messages,
                 &profiles,
                 &wp,
-                &controller::tests_support::hadr(),
+                &urf::mail::bbs::tests_support::hadr(),
             ),
             config: make_bbs_config(),
-            clock: urf::types::time::Clock::fixed(controller::tests_support::NOW),
+            clock: urf::types::time::Clock::fixed(urf::mail::bbs::tests_support::NOW),
         },
     )
     .unwrap();
@@ -679,18 +683,18 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
     let bbs = Bbs::new(
         who("N7LEM"),
         false,
-        controller::Mail {
+        urf::mail::bbs::Mail {
             messages: messages.clone(),
             profiles: profiles.clone(),
             wp: wp.clone(),
-            forward: controller::tests_support::forward_for(
+            forward: urf::mail::bbs::tests_support::forward_for(
                 &messages,
                 &profiles,
                 &wp,
-                &controller::tests_support::hadr(),
+                &urf::mail::bbs::tests_support::hadr(),
             ),
             config: make_bbs_config(),
-            clock: urf::types::time::Clock::fixed(controller::tests_support::NOW),
+            clock: urf::types::time::Clock::fixed(urf::mail::bbs::tests_support::NOW),
         },
     )
     .unwrap();
@@ -744,7 +748,7 @@ async fn send_to_user_at_domain_is_a_station_at_a_bbs() {
 
 #[tokio::test]
 async fn send_to_an_email_address_composes_one_when_the_isp_gateway_runs() {
-    let t = controller::tests_support::bbs(
+    let t = urf::mail::bbs::tests_support::bbs(
         "N7LEM",
         false,
         BbsConfig { isp_gateway: true, ..make_bbs_config() },

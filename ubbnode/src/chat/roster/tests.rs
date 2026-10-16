@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 
 use proptest::prelude::*;
-use tokio::time::Instant;
 use urf::types::station;
 
 use super::*;
@@ -23,7 +22,6 @@ fn user(call: &str, node: &str, topic: &str, via: Via) -> User {
         node: id(node),
         topic: Topic::new(topic),
         prefs: Preferences::default(),
-        time_connected: Instant::now(),
         via,
     }
 }

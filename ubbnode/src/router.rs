@@ -754,7 +754,7 @@ mod terminal_tests {
         ts.auth.grant(&who("K1ABC"), urf::identity::Role::Sysop).unwrap();
         let stores = ts.store_handles();
         let services = crate::services::ServiceHandles {
-            forward: Some(crate::bbs::controller::tests_support::forward_for(
+            forward: Some(urf::mail::bbs::tests_support::forward_for(
                 &stores.messages,
                 &stores.profiles,
                 &stores.wp,

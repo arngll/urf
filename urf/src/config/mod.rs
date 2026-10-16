@@ -1102,6 +1102,17 @@ impl Config {
         self.services.as_ref()?.bbs.as_ref()
     }
 
+    pub fn bbs_id(&self) -> &station::Id {
+        self.mail()
+            .and_then(|mail| {
+                mail.address.iter().find_map(|a| match a {
+                    services::Address::Ax25 { id, .. } => Some(id),
+                    _ => None,
+                })
+            })
+            .unwrap_or(&self.station.id)
+    }
+
     /// The APRS service, when the station runs one.
     pub fn aprs(&self) -> Option<&AprsConfig> {
         self.services.as_ref()?.aprs.as_ref()

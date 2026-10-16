@@ -38,7 +38,7 @@ use rand::RngExt;
 use tokio::sync::{mpsc, oneshot};
 
 use super::engine::{Config, Engine};
-use super::types::LinkId;
+use super::types::{Life, LinkId, User};
 use crate::backlog::{self, Limits, Overrun};
 use crate::bus::{Bus, Component, Heard, Published};
 use urf::chat::message::Topic as Room;
@@ -84,6 +84,10 @@ enum Command {
     LinkDisconnected { link_id: LinkId },
     LinkConnectFailed { link_id: LinkId },
     LinkData { link_id: LinkId, msg: LinkMessage },
+    Users { reply: oneshot::Sender<Vec<User>> },
+    Links { reply: oneshot::Sender<Vec<(station::Id, Life)>> },
+    Topics { reply: oneshot::Sender<Vec<(Room, usize)>> },
+    History { room: Room, limit: usize, reply: oneshot::Sender<Vec<Down>> },
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +112,28 @@ impl Handle {
         let _ = circuit.send(Bytes::from(refusal)).await;
         circuit.disconnect();
         Ok(())
+    }
+
+    async fn ask<T>(&self, command: impl FnOnce(oneshot::Sender<T>) -> Command) -> Option<T> {
+        let (reply, answer) = oneshot::channel();
+        self.cmd_tx.send(command(reply)).await.ok()?;
+        answer.await.ok()
+    }
+
+    pub(crate) async fn users(&self) -> Vec<User> {
+        self.ask(|reply| Command::Users { reply }).await.unwrap_or_default()
+    }
+
+    pub(crate) async fn links(&self) -> Vec<(station::Id, Life)> {
+        self.ask(|reply| Command::Links { reply }).await.unwrap_or_default()
+    }
+
+    pub(crate) async fn topics(&self) -> Vec<(Room, usize)> {
+        self.ask(|reply| Command::Topics { reply }).await.unwrap_or_default()
+    }
+
+    pub(crate) async fn history(&self, room: Room, limit: usize) -> Vec<Down> {
+        self.ask(|reply| Command::History { room, limit, reply }).await.unwrap_or_default()
     }
 
     async fn heard_of(&self, node: &station::Id) -> bool {
@@ -281,6 +307,21 @@ impl Chat {
             Command::LinkDisconnected { link_id } => engine.link_disconnected(link_id),
             Command::LinkConnectFailed { link_id } => engine.link_connect_failed(link_id),
             Command::LinkData { link_id, msg } => engine.link_message_received(link_id, msg),
+            Command::Users { reply } => {
+                let _ = reply.send(engine.users());
+            }
+            Command::Links { reply } => {
+                let _ = reply.send(engine.link_states());
+            }
+            Command::Topics { reply } => {
+                let _ = reply.send(engine.topics());
+            }
+            Command::History { room, limit, reply } => {
+                let lines = self.history.get(&room).map_or_else(Vec::new, |lines| {
+                    lines.iter().rev().take(limit).rev().cloned().collect()
+                });
+                let _ = reply.send(lines);
+            }
         }
     }
 }

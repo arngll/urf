@@ -12,8 +12,6 @@ use crate::command::DumpData;
 
 use crate::command::DumpSessionEntry;
 
-use crate::command::EngineState;
-
 use crate::command::FwdStatData;
 
 use crate::command::InfoData;
@@ -156,7 +154,7 @@ pub(crate) fn cmd_wp(wp: &urf::store::wp::Handle, call: Option<&station::Callsig
 pub(crate) fn cmd_stats(
     uptime: SignedDuration,
     sessions: &SessionsView,
-    engine: EngineState,
+    engine: urf::packet::Attachment,
 ) -> StatsData {
     StatsData { system: SystemStats { uptime, sessions: sessions.len() }, engine }
 }
@@ -173,7 +171,7 @@ pub(crate) fn cmd_dump(
     monitor_log: &urf::monitor::MonitorLog,
     sessions: &SessionsView,
     mheard: &mheard_store::Handle,
-    engine: EngineState,
+    engine: urf::packet::Attachment,
 ) -> DumpData {
     let snap = sessions.snapshot();
     let session_entries = snap
@@ -191,8 +189,6 @@ pub(crate) fn cmd_dump(
         engine,
     }
 }
-
-pub(crate) const SOFTWARE: &str = concat!("ubbnode ", env!("CARGO_PKG_VERSION"));
 
 pub(crate) fn cmd_version(name: &str) -> String {
     format!("{name} {}\n", env!("CARGO_PKG_VERSION"))

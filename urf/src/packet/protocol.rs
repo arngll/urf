@@ -581,3 +581,35 @@ mod loom_models;
 
 #[cfg(test)]
 mod tests;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attachment {
+    Attached { listeners: usize, circuits: usize },
+    NotAttached,
+    OutOfReach(String),
+}
+
+impl From<Result<&transport::Status, &ProtocolError>> for Attachment {
+    fn from(status: Result<&transport::Status, &ProtocolError>) -> Self {
+        match status {
+            Ok(status) => Self::Attached {
+                listeners: status.listeners.len(),
+                circuits: status.circuits.len(),
+            },
+            Err(ProtocolError::NotConfigured) => Self::NotAttached,
+            Err(ProtocolError::Failed(reason)) => Self::OutOfReach(reason.clone()),
+        }
+    }
+}
+
+impl std::fmt::Display for Attachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Attached { listeners, circuits } => {
+                write!(f, "attached: {listeners} listener(s), {circuits} circuit(s)")
+            }
+            Self::NotAttached => f.write_str("not attached"),
+            Self::OutOfReach(reason) => write!(f, "out of reach: {reason}"),
+        }
+    }
+}

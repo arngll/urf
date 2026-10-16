@@ -80,7 +80,7 @@ struct Wired {
     wp: urf::store::wp::Handle,
     hadr: urf::store::hadr::Handle,
     forward: Option<urf::mail::forward::Handle>,
-    aprs: Option<crate::aprs::client::Client>,
+    aprs: Option<urf::aprs::client::Client>,
     mail_configured: bool,
     chat_configured: bool,
     convers_configured: bool,
@@ -359,8 +359,8 @@ mod tests {
     async fn the_node_offers_the_bbs_only_when_the_bbs_can_run() {
         let (ts, _cancel) = spawn_station();
         let stores = ts.store_handles();
-        let config = crate::bbs::controller::tests_support::bbs_config();
-        let forward = crate::bbs::controller::tests_support::forward_for(
+        let config = urf::mail::bbs::tests_support::bbs_config();
+        let forward = urf::mail::bbs::tests_support::forward_for(
             &stores.messages,
             &stores.profiles,
             &stores.wp,

@@ -71,15 +71,40 @@ where
     ) -> Result<Self, Self::Rejection> {
         let node_id = *state.node_id();
         let Some((user, password)) = extract_basic_auth(&parts.headers) else {
-            return Err(unauthorized_response("ubbnode config", &node_id));
+            return Err(unauthorized_response("stationd config", &node_id));
         };
         let named = if user.is_empty() { node_id.to_string() } else { user };
         let Ok(operator) = urf::types::station::Callsign::new(&named) else {
-            return Err(unauthorized_response("ubbnode config", &node_id));
+            return Err(unauthorized_response("stationd config", &node_id));
         };
         match state.auth().verify_password(&operator, &password).await {
             Verified::Authenticated { sysop: true } => Ok(Self { node_id, operator }),
-            _ => Err(unauthorized_response("ubbnode config", &node_id)),
+            _ => Err(unauthorized_response("stationd config", &node_id)),
+        }
+    }
+}
+
+pub(crate) struct UserAuth {
+    pub operator: urf::types::station::Callsign,
+}
+
+impl<S> FromRequestParts<S> for UserAuth
+where
+    S: HasAuthContext + Clone + Send + Sync + 'static,
+{
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let node_id = *state.node_id();
+        let refused = || unauthorized_response("stationd", &node_id);
+        let (user, password) = extract_basic_auth(&parts.headers).ok_or_else(refused)?;
+        let operator = urf::types::station::Callsign::new(&user).map_err(|_| refused())?;
+        match state.auth().verify_password(&operator, &password).await {
+            Verified::Authenticated { .. } => Ok(Self { operator }),
+            _ => Err(refused()),
         }
     }
 }

@@ -46,6 +46,8 @@ pub mod telemetry;
 pub mod config;
 
 #[cfg(feature = "full")]
+pub mod aprs;
+#[cfg(feature = "full")]
 pub mod auth;
 #[cfg(feature = "full")]
 pub mod chat;

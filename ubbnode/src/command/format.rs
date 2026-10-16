@@ -69,12 +69,6 @@ pub(crate) trait ResponseFormat {
 
 // ── Helpers ───────────────────────────────────────────────────────────
 
-/// Format a non-negative duration as `HH:MM:SS`.  Negative durations display as `00:00:00`.
-pub(crate) fn format_elapsed(td: jiff::SignedDuration) -> String {
-    let secs = td.as_secs().max(0);
-    format!("{:02}:{:02}:{:02}", secs / 3600, (secs % 3600) / 60, secs % 60)
-}
-
 /// Format a digipeater path as `" via A,B,C"`, or an empty string if the
 /// path is empty.
 pub(crate) fn format_via(via: &[impl std::fmt::Display]) -> String {
@@ -93,19 +87,9 @@ fn format_uptime(td: jiff::SignedDuration) -> String {
 
 // ── Trait implementations ─────────────────────────────────────────────
 
-pub fn station_label(
-    id: &urf::types::station::Id,
-    alias: Option<&urf::types::netrom::Alias>,
-) -> String {
-    match alias {
-        Some(alias) => format!("{id} ({alias})"),
-        None => id.to_string(),
-    }
-}
-
 impl ResponseFormat for command::InfoData {
     fn format(&self) -> String {
-        let mut out = station_label(&self.node_id, self.alias.as_ref());
+        let mut out = urf::types::netrom::label(&self.node_id, self.alias.as_ref());
         out.push('\n');
         if !self.info_msg.is_empty() {
             out.push_str(&self.info_msg);
@@ -120,8 +104,9 @@ impl ResponseFormat for command::UsersData {
     fn format(&self) -> String {
         let mut out = format!("Sessions: {}\n", self.sessions.len());
         for entry in &self.sessions {
-            let on_for =
-                format_elapsed(jiff::SignedDuration::try_from(entry.on_for).unwrap_or_default());
+            let on_for = urf::types::duration::elapsed(
+                jiff::SignedDuration::try_from(entry.on_for).unwrap_or_default(),
+            );
             let doing = entry.doing.clone().unwrap_or_default();
             match &entry.placed {
                 Some(placed) => {
@@ -161,7 +146,7 @@ impl ResponseFormat for command::MheardDisplay {
         }
         let mut out = String::from("MHeard:\n");
         for e in &self.entries {
-            let elapsed = format_elapsed(self.now.duration_since(e.last_heard));
+            let elapsed = urf::types::duration::elapsed(self.now.duration_since(e.last_heard));
             let via = if e.digis.is_empty() { String::new() } else { format_via(&e.digis) };
             let mut line = format!(
                 "  {:<10} {:<4} Port={} {} Pkts={}{}",
@@ -295,7 +280,11 @@ impl ResponseFormat for command::AprsData {
 impl ResponseFormat for command::DumpData {
     fn format(&self) -> String {
         let mut out = String::from("=== Node State Dump ===\n");
-        let _ = writeln!(out, "Call: {}", station_label(&self.node_id, self.alias.as_ref()));
+        let _ = writeln!(
+            out,
+            "Call: {}",
+            urf::types::netrom::label(&self.node_id, self.alias.as_ref())
+        );
         let _ = writeln!(out, "Sessions: {}", self.session_count);
         let _ = writeln!(out, "MonitorLog: {}", self.monitor_log);
         let _ = writeln!(out, "MHeard: {}", self.mheard_count);
@@ -359,7 +348,7 @@ impl ResponseFormat for command::LinksData {
             let user = c.user.as_ref().map(|u| format!(" U={u}")).unwrap_or_default();
             let port = c.port.as_ref().map(|p| format!(" P={p}")).unwrap_or_default();
             let way = if c.inbound { "IN" } else { "OUT" };
-            let age = format_elapsed(self.now.duration_since(c.opened));
+            let age = urf::types::duration::elapsed(self.now.duration_since(c.opened));
             let _ = writeln!(
                 out,
                 "{} {} {} {}{user}{port} {way} {age}",
@@ -464,7 +453,7 @@ mod tests {
                 command::AprsStation {
                     id: id("W1AW"),
                     pos: Some((41.71, -72.73)),
-                    range: Some(crate::aprs::geo::Range { km: 12.34, bearing: 245.6 }),
+                    range: Some(urf::aprs::geo::Range { km: 12.34, bearing: 245.6 }),
                     packet_count: 42,
                     last_port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
                 },
@@ -598,22 +587,31 @@ mod tests {
 
     #[test]
     fn elapsed_zero() {
-        assert_eq!(format_elapsed(jiff::SignedDuration::ZERO), "00:00:00");
+        assert_eq!(urf::types::duration::elapsed(jiff::SignedDuration::ZERO), "00:00:00");
     }
 
     #[test]
     fn elapsed_sub_hour() {
-        assert_eq!(format_elapsed(jiff::SignedDuration::from_secs(3661)), "01:01:01");
+        assert_eq!(
+            urf::types::duration::elapsed(jiff::SignedDuration::from_secs(3661)),
+            "01:01:01"
+        );
     }
 
     #[test]
     fn elapsed_over_24h() {
-        assert_eq!(format_elapsed(jiff::SignedDuration::from_secs(90061)), "25:01:01");
+        assert_eq!(
+            urf::types::duration::elapsed(jiff::SignedDuration::from_secs(90061)),
+            "25:01:01"
+        );
     }
 
     #[test]
     fn elapsed_negative_clamps() {
-        assert_eq!(format_elapsed(jiff::SignedDuration::from_secs(-100)), "00:00:00");
+        assert_eq!(
+            urf::types::duration::elapsed(jiff::SignedDuration::from_secs(-100)),
+            "00:00:00"
+        );
     }
 
     // ── MheardExtDisplay ────────────────────────────────────────────

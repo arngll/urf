@@ -130,6 +130,22 @@ impl Engine {
         self.config.node_id
     }
 
+    pub(crate) fn users(&self) -> Vec<User> {
+        self.users.values().cloned().collect()
+    }
+
+    pub(crate) fn link_states(&self) -> Vec<(station::Id, Life)> {
+        self.links.iter().map(|link| (self.config.links[link.config_index].id, link.life)).collect()
+    }
+
+    pub(crate) fn topics(&self) -> Vec<(Room, usize)> {
+        let mut topics: BTreeMap<Room, usize> = BTreeMap::new();
+        for user in self.users.values() {
+            *topics.entry(user.topic.clone()).or_default() += 1;
+        }
+        topics.into_iter().collect()
+    }
+
     /// Every link the task must run: its id and the node it reaches.
     pub(crate) fn links(&self) -> impl Iterator<Item = (LinkId, &station::Id)> {
         self.links.iter().map(|link| (link.id, &self.config.links[link.config_index].id))

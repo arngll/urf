@@ -13,6 +13,3 @@ pub mod table;
 
 #[cfg(feature = "fuzz")]
 pub mod fuzz;
-
-#[cfg(test)]
-pub(crate) mod test_helpers;

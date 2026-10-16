@@ -6,15 +6,11 @@
 //! checked against the node's sysop password.  Configuration is
 //! edited through the raw KDL editor — the pseudo-editable forms
 //! the old tree rendered (which discarded input and printed "saved") were
-//! deliberately left behind.  Chat status/disconnect is the one
+//! deliberately left behind.  Chat status is the one
 //! live admin page.
-
-use tokio::time::Instant;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
 use axum::routing::get;
 
 use maud::Markup;
@@ -31,7 +27,7 @@ use crate::http::editor;
 pub(crate) fn router(state: HttpState) -> Router {
     Router::new()
         .route("/", get(handle_config_index))
-        .route("/chat/status", get(handle_chat_status).post(handle_chat_disconnect))
+        .route("/chat/status", get(handle_chat_status))
         .route("/editor", get(editor::handle_editor_get).post(editor::handle_editor_post))
         .with_state(state)
 }
@@ -46,30 +42,9 @@ async fn handle_config_index(_auth: SysopAuth, State(state): State<HttpState>) -
 /// Chat status page.
 async fn handle_chat_status(_auth: SysopAuth, State(state): State<HttpState>) -> Markup {
     let call = &state.station.my_id;
-    let Some(ref chat) = state.services.chat else {
-        return pages::page_chat_status(call, &[], &[], 0, Instant::now());
+    let Some(ref chat) = state.chat else {
+        return pages::page_chat_status(call, &[], &[]);
     };
 
-    let users = chat.query_users().await;
-    let links = chat.query_links().await;
-    let local_count = chat.query_local_user_count().await;
-    pages::page_chat_status(call, &users, &links, local_count, Instant::now())
-}
-
-#[derive(serde::Deserialize)]
-struct DisconnectForm {
-    user_id: u32,
-}
-
-/// Disconnect a chat user stream.
-async fn handle_chat_disconnect(
-    _auth: SysopAuth,
-    State(state): State<HttpState>,
-    axum::Form(form): axum::Form<DisconnectForm>,
-) -> Result<impl IntoResponse, StatusCode> {
-    if let Some(ref chat) = state.services.chat {
-        chat.user_logout(crate::chat::UserId(form.user_id)).await;
-    }
-
-    Ok(axum::response::Redirect::to("/config/chat/status").into_response())
+    pages::page_chat_status(call, &chat.users().await, &chat.links().await)
 }

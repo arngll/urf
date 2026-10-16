@@ -19,15 +19,12 @@
 //!   to a TTY, and routing an arriving circuit to its service.
 //! - [`node`], [`bbs`] — the applications, and [`services`], the
 //!   tasks that run alongside them.
-//! - [`http`] and the protocol servers — the web UI, SMTP, POP3, IMAP,
-//!   NNTP, FTP, finger, the PAT relay, RHP and SFTP.
 //! - [`wiring`] — the registry of application modes the servers
 //!   share.
 
 #![allow(rustdoc::private_intra_doc_links)]
 
 // The node's own types, its stores, and the ABTP and DIDADIT protocols.
-pub mod aprs;
 pub(crate) mod definitions;
 
 // The engines: mail and its forwarding, chat and CONVERS.
@@ -45,10 +42,6 @@ pub mod session;
 pub(crate) mod bbs;
 pub(crate) mod node;
 pub mod services;
-
-// The servers in front of the stores.
-pub mod http;
-pub(crate) mod rhp;
 
 // The registry of application modes the servers share.
 pub mod wiring;

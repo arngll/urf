@@ -320,7 +320,7 @@
   "timberwolf/src/tx_thread.rs::TxEncoder": {
     "not_a_codec": "modulates framed bits to audio samples; the modem's decode and channel gates hold what it sends, and framing.rs::encode its bits"
   },
-  "ubbnode/src/bbs/controller.rs::Bbs": {
+  "urf/src/mail/bbs.rs::Bbs": {
     "not_a_codec": "read fetches a message from the store; it parses no bytes"
   },
   "urf/src/chat/message.rs::Message": {
@@ -350,10 +350,10 @@
     "decode_only": "parse reads a value a caller typed; values are not written back as text",
     "never_panics": "ubbnode definitions::properties::any_text_is_a_value_or_is_refused"
   },
-  "ubbnode/src/http/metrics.rs::Metrics": {
+  "stationd/src/http/metrics.rs::Metrics": {
     "not_a_codec": "encode writes the Prometheus exposition for a scraper; nothing here reads it"
   },
-  "ubbnode/src/http/ws_io.rs::WsNetworkHandle": {
+  "stationd/src/http/ws_io.rs::WsNetworkHandle": {
     "not_a_codec": "write sends bytes on a WebSocket; it parses nothing"
   },
   "ubbnode/src/isp/pop3_client.rs::ReceivedEmail": {
@@ -484,13 +484,13 @@
   "ubbnode/src/radio/io.rs::RadioNetworkHandle": {
     "not_a_codec": "write sends bytes on a radio circuit; it parses nothing"
   },
-  "ubbnode/src/rhp/types.rs::ErrCode": {
-    "round_trip": "ubbnode rhp::types::tests::properties::response_round_trip",
-    "never_panics": "ubbnode rhp::types::tests::properties::response_arbitrary_input"
+  "stationd/src/rhp/types.rs::ErrCode": {
+    "round_trip": "stationd::bin/stationd rhp::types::tests::properties::response_round_trip",
+    "never_panics": "stationd::bin/stationd rhp::types::tests::properties::response_arbitrary_input"
   },
-  "ubbnode/src/rhp/types.rs::StatusFlags": {
-    "round_trip": "ubbnode rhp::types::tests::properties::response_round_trip",
-    "never_panics": "ubbnode rhp::types::tests::properties::response_arbitrary_input"
+  "stationd/src/rhp/types.rs::StatusFlags": {
+    "round_trip": "stationd::bin/stationd rhp::types::tests::properties::response_round_trip",
+    "never_panics": "stationd::bin/stationd rhp::types::tests::properties::response_arbitrary_input"
   },
   "ubbnode/src/session/mod.rs::Loopback": {
     "not_a_codec": "write hands bytes to the other end of a test loopback; it parses nothing"

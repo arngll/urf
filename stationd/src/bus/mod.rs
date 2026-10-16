@@ -115,6 +115,24 @@ impl Bus {
     }
 }
 
+pub(crate) async fn post(
+    bus: &Bus,
+    caller: station::Id,
+    room: urf::chat::message::Topic,
+    text: String,
+) {
+    let Some((speaker, _heard)) = bus.attach(caller).await else { return };
+    let topic = Topic::Chat(room);
+    speaker.say(Up::Join { topic: topic.clone(), attributes: Attributes::default() });
+    speaker.say(Up::Say {
+        topic: topic.clone(),
+        kind: urf::station::bus::Kind::Line,
+        text,
+        to: None,
+    });
+    speaker.say(Up::Leave { topic });
+}
+
 struct Seat {
     caller: station::Id,
     queue: backlog::Writer<Down>,

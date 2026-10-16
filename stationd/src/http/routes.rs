@@ -25,6 +25,7 @@ use urf::types::message;
 
 use super::HttpState;
 use super::aprs_pages;
+use super::auth::UserAuth;
 use super::logviewer;
 use super::metrics;
 use super::pages;
@@ -80,8 +81,8 @@ pub(crate) fn build_router(state: HttpState, prom_metrics: Arc<metrics::Metrics>
 }
 
 async fn handle_index(State(state): State<HttpState>) -> Markup {
-    let session_count = state.engine.sessions.view().len();
-    let engine = state.engine.packet.status().await;
+    let session_count = state.table.list().await.len();
+    let engine = state.packetd.status().await;
     pages::page_index(
         &state.station.my_id,
         state.station.my_alias.as_ref(),
@@ -91,7 +92,7 @@ async fn handle_index(State(state): State<HttpState>) -> Markup {
 }
 
 async fn handle_users(State(state): State<HttpState>) -> Markup {
-    let sessions = state.engine.sessions.view().snapshot();
+    let sessions = state.table.list().await;
     let call = &state.station.my_id;
     pages::page_users(call, &sessions)
 }
@@ -106,9 +107,9 @@ async fn handle_mheard(State(state): State<HttpState>) -> Result<Markup, StatusC
 }
 
 async fn handle_stats(State(state): State<HttpState>) -> Markup {
-    let session_count = state.engine.sessions.view().len();
+    let session_count = state.table.list().await.len();
     let uptime = state.uptime(state.clock.now());
-    let engine = state.engine.packet.status().await;
+    let engine = state.packetd.status().await;
     pages::page_stats(
         &state.station.my_id,
         state.station.my_alias.as_ref(),
@@ -150,7 +151,7 @@ async fn handle_profiles(State(state): State<HttpState>) -> Result<Markup, Statu
 
 async fn handle_aprs(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
     let call = &state.station.my_id;
-    let Some(ref aprs) = state.services.aprs else {
+    let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));
     };
 
@@ -179,11 +180,11 @@ async fn handle_monitor(State(state): State<HttpState>) -> Markup {
 /// GET /chat/ -- topic list page.
 async fn handle_chat_topics(State(state): State<HttpState>) -> Markup {
     let call = &state.station.my_id;
-    let Some(ref chat) = state.services.chat else {
+    let Some(ref chat) = state.chat else {
         return pages::page_chat_topics(call, None);
     };
 
-    let topics = chat.query_topics().await;
+    let topics = chat.topics().await;
     pages::page_chat_topics(call, Some(&topics))
 }
 
@@ -202,59 +203,49 @@ async fn handle_chat_messages(
     let call = &state.station.my_id;
     let topic = Topic::new(params.topic);
 
-    let Some(ref chat) = state.services.chat else {
+    let Some(ref chat) = state.chat else {
         return pages::page_chat_messages(call, &topic, None);
     };
 
-    let messages = chat.query_history(Some(topic.clone()), 50).await;
+    let messages = chat.history(topic.clone(), 50).await;
     pages::page_chat_messages(call, &topic, Some(&messages))
 }
 
-/// Form data for sending a chat message.
 #[derive(Deserialize)]
 struct ChatSendForm {
     #[serde(default)]
     topic: String,
     #[serde(default)]
     text: String,
-    #[serde(default)]
-    callsign: String,
 }
 
-/// POST /chat/send -- send a message in a topic.
 async fn handle_chat_send(
+    auth: UserAuth,
     State(state): State<HttpState>,
     axum::Form(form): axum::Form<ChatSendForm>,
-) -> Result<axum::response::Response, StatusCode> {
-    let callsign = form.callsign.trim();
-    let text = form.text.trim().to_string();
-    let topic = form.topic.clone();
-
-    if !callsign.is_empty() && !text.is_empty() {
-        let id = urf::types::station::Id::parse(callsign).map_err(|_| StatusCode::BAD_REQUEST)?;
-        if let Some(ref chat) = state.services.chat
-            && let Err(crate::services::chat::ChatError::Refused(why)) =
-                chat.post(id, &topic, text).await
-        {
-            return Ok((StatusCode::CONFLICT, why).into_response());
-        }
+) -> axum::response::Response {
+    let text = form.text.trim().to_owned();
+    let room = Topic::new(form.topic.clone());
+    if !text.is_empty()
+        && let Some(bus) = &state.bus
+    {
+        crate::bus::post(bus, urf::types::station::Id::from(auth.operator), room, text).await;
     }
-
-    // Redirect back to the messages page
-    Ok(axum::response::Redirect::to(&format!("/chat/messages?topic={topic}")).into_response())
+    let back = super::link("/chat/messages", &[("topic", &form.topic)]);
+    axum::response::Redirect::to(&back).into_response()
 }
 
 async fn handle_streams(State(state): State<HttpState>) -> Markup {
-    let sessions = state.engine.sessions.view().snapshot();
+    let sessions = state.table.list().await;
     let call = &state.station.my_id;
-    pages::page_streams(call, &sessions)
+    pages::page_streams(call, &sessions, state.clock.now())
 }
 
 /// APRS data text export.
 ///
 /// Returns one line per station: call lat lon course speed altitude comment.
 async fn handle_aprsdata_txt(State(state): State<HttpState>) -> Result<Response, StatusCode> {
-    let Some(ref aprs) = state.services.aprs else {
+    let Some(ref aprs) = state.aprs else {
         return Ok(Response::builder()
             .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
             .body(axum::body::Body::from(""))
@@ -273,7 +264,7 @@ async fn handle_aprsdata_txt(State(state): State<HttpState>) -> Result<Response,
 
 /// AIS data text export.
 async fn handle_aisdata_txt(State(state): State<HttpState>) -> Result<Response, StatusCode> {
-    let Some(ref aprs) = state.services.aprs else {
+    let Some(ref aprs) = state.aprs else {
         return Ok(Response::builder()
             .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
             .body(axum::body::Body::from(""))
@@ -302,7 +293,7 @@ async fn handle_signon() -> impl IntoResponse {
 
 async fn handle_rhp_ws(ws: WebSocketUpgrade, State(state): State<HttpState>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| {
-        let packet = state.engine.packet.clone();
+        let packet = state.packetd.clone();
         let node_id = state.station.my_id;
         crate::rhp::handler::handle_rhp_connection(socket, packet, node_id)
     })
@@ -313,7 +304,7 @@ async fn handle_aprs_station(
     Path(station_call): Path<String>,
 ) -> Result<Markup, StatusCode> {
     let call = &state.station.my_id;
-    let Some(ref aprs) = state.services.aprs else {
+    let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));
     };
 
@@ -346,7 +337,7 @@ async fn handle_aprs_stations(
     Query(params): Query<StationsQuery>,
 ) -> Result<Markup, StatusCode> {
     let call = &state.station.my_id;
-    let Some(ref aprs) = state.services.aprs else {
+    let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));
     };
 
@@ -356,7 +347,7 @@ async fn handle_aprs_stations(
     let here = state.station.config.station.position;
     let in_grid = |st: &&Station| match (&filter, st.pos) {
         (Some(grid), Some(pos)) => {
-            crate::aprs::geo::to_maidenhead(pos.lat, pos.lon).is_some_and(|g| g.starts_with(grid))
+            urf::aprs::geo::to_maidenhead(pos.lat, pos.lon).is_some_and(|g| g.starts_with(grid))
         }
         (Some(_), None) => false,
         (None, _) => true,
@@ -370,7 +361,7 @@ async fn handle_aprs_track(
     Path(station_call): Path<String>,
 ) -> Result<Markup, StatusCode> {
     let call = &state.station.my_id;
-    let Some(ref aprs) = state.services.aprs else {
+    let Some(ref aprs) = state.aprs else {
         return Ok(aprs_not_enabled(call));
     };
 
@@ -434,17 +425,16 @@ async fn handle_api_info(
 async fn handle_api_users(
     State(state): State<HttpState>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let sessions = state.engine.sessions.view().snapshot();
-    let users: Vec<serde_json::Value> = sessions
+    let users: Vec<serde_json::Value> = state
+        .table
+        .list()
+        .await
         .iter()
-        .map(|entry| {
-            let peer = match &entry.record.remote {
-                Some(remote) => format!("{remote}"),
-                None => String::new(),
-            };
+        .map(|session| {
             serde_json::json!({
-                "call": entry.record.user.to_string(),
-                "peer": peer,
+                "call": session.caller.to_string(),
+                "protocol": session.protocol.to_string(),
+                "service": session.service,
             })
         })
         .collect();
@@ -497,35 +487,43 @@ mod tests {
     /// The `CancellationToken` is held for the duration of the request so
     /// that background tasks (node handler, mock netrom) remain alive.
     async fn get(path: &str) -> (StatusCode, String) {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let (status, body, _) = get_from(&app_for(&ts), path).await;
         (status, body)
     }
 
-    fn app_for(ts: &crate::test_helpers::TestStation) -> Router {
+    fn app_for(ts: &urf::test_util::TestStation) -> Router {
         let metrics = std::sync::Arc::new(super::metrics::Metrics::new());
         build_router(state_for(ts), metrics)
     }
 
-    fn state_for(ts: &crate::test_helpers::TestStation) -> HttpState {
-        let auth_svc = ts.auth.clone();
-        let services = crate::services::ServiceHandles::default();
+    fn state_for(ts: &urf::test_util::TestStation) -> HttpState {
         HttpState {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            station: ts.station_view(),
-            engine: ts.engine_handles(),
-            stores: ts.store_handles(),
-            services,
-            maker: ts.maker(),
-            app_modes: ts.app_modes(),
-            auth: auth_svc,
+            station: super::super::Station {
+                my_id: ts.my_id,
+                my_alias: None,
+                config: ts.config.clone(),
+                monitor_log: urf::monitor::MonitorLog::new(16),
+                started_at: jiff::Timestamp::now(),
+            },
+            packetd: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
+            table: stationd::table::Table::spawn(),
+            stores: ts.stores.clone(),
+            aprs: None,
+            bbs: None,
+            chat: None,
+            bus: None,
+            forward: None,
+            terminals: async_channel::bounded(1).0,
+            auth: ts.auth.clone(),
             secure: false,
         }
     }
 
     #[tokio::test]
     async fn uptime_is_elapsed_time_at_the_http_clock() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let mut state = state_for(&ts);
         state.station.started_at = jiff::Timestamp::constant(1_699_999_940, 0);
         assert_eq!(state.uptime(state.clock.now()), std::time::Duration::from_secs(60));
@@ -535,7 +533,7 @@ mod tests {
 
     #[tokio::test]
     async fn mail_admin_creates_a_profile_at_the_http_time() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let operator = urf::test_util::who("N7LEM");
         ts.identity.set_password(&password_hash(), &operator, "secret").await.unwrap();
         ts.auth.grant(&operator, urf::identity::Role::Sysop).unwrap();
@@ -550,7 +548,7 @@ mod tests {
             .unwrap();
         assert_eq!(app_for(&ts).oneshot(req).await.unwrap().status(), StatusCode::OK);
         assert_eq!(
-            ts.profiles.get(&urf::test_util::who("W1AW")).unwrap().unwrap().created,
+            ts.stores.profiles.get(&urf::test_util::who("W1AW")).unwrap().unwrap().created,
             jiff::Timestamp::constant(1_700_000_000, 0)
         );
     }
@@ -625,7 +623,7 @@ mod tests {
         std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
         let mut config = urf::test_util::test_config();
         config.storage.data_dir = dir.path().to_path_buf();
-        let (ts, _cancel) = crate::test_helpers::spawn_station_with_config(config);
+        let (ts, _cancel) = urf::test_util::spawn_station_with_config(config);
         let app = app_for(&ts);
 
         assert_eq!(
@@ -641,7 +639,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_reports_uptime_at_the_http_clock_in_seconds() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let mut state = state_for(&ts);
         state.station.started_at = jiff::Timestamp::constant(1_699_999_939, 750_000_000);
         let app = build_router(state, std::sync::Arc::new(super::metrics::Metrics::new()));
@@ -649,12 +647,12 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             body,
-            "# HELP ubbnode_uptime_seconds Station uptime in seconds.\n\
-             # TYPE ubbnode_uptime_seconds gauge\n\
-             ubbnode_uptime_seconds 60.25\n\
-             # HELP ubbnode_sessions Number of active sessions.\n\
-             # TYPE ubbnode_sessions gauge\n\
-             ubbnode_sessions 0\n\
+            "# HELP stationd_uptime_seconds Station uptime in seconds.\n\
+             # TYPE stationd_uptime_seconds gauge\n\
+             stationd_uptime_seconds 60.25\n\
+             # HELP stationd_sessions Number of active sessions.\n\
+             # TYPE stationd_sessions gauge\n\
+             stationd_sessions 0\n\
              # EOF\n"
         );
     }

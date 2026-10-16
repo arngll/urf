@@ -9,6 +9,17 @@ rust-version.workspace = true
 fuzz = []
 
 [dependencies]
+axum = { version = "0.8", features = ["ws", "multipart"] }
+maud = { version = "0.27", features = ["axum"] }
+tower-http = { version = "0.7", features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
+tower = { version = "0.5", features = ["util"] }
+percent-encoding = "2"
+prometheus-client = "0.25"
+axum-extra = { version = "0.12.6", features = ["cookie"] }
+num_enum = "0.7"
+form_urlencoded = "1"
+bitflags = "2"
+http = "1"
 imap-next = { version = "0.3", features = ["stream"] }
 winnow = "1"
 russh-sftp = "3.0"
@@ -20,6 +31,8 @@ mail-parser = "0.11.9"
 base64 = "0.23"
 tokio-rustls = "0.26"
 rustls = "0.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 strum = { version = "0.28", features = ["derive"] }
 wildmatch = "2.6.1"
 bytes = { workspace = true }
@@ -50,6 +63,9 @@ anyhow = { workspace = true }
 async-channel = "2"
 
 
+[target.'cfg(stationd_loom)'.dependencies]
+loom = "0.7.2"
+
 [dev-dependencies]
 proptest = { workspace = true }
 rusqlite = { workspace = true }
@@ -57,6 +73,9 @@ rcgen = "0.14"
 urf = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+http-body-util = "0.1"
+tokio-tungstenite = "0.29"
+futures-util = "0.3"
 testkit = { workspace = true }
 escargot = "0.5.15"
 packet-api = { workspace = true }
@@ -64,4 +83,4 @@ packet-api = { workspace = true }
 
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(tokio_unstable)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(stationd_loom)", "cfg(tokio_unstable)"] }

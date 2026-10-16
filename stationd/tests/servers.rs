@@ -19,6 +19,7 @@ struct Ports {
     finger: u16,
     relay: u16,
     ssh: u16,
+    http: u16,
 }
 
 fn config(data: &Path, ports: &Ports) -> String {
@@ -29,6 +30,7 @@ fn config(data: &Path, ports: &Ports) -> String {
 }}
 services {{
     ssh {{ address tcp "127.0.0.1" {ssh} }}
+    http {{ address tcp "127.0.0.1" {http} }}
     finger {{ address tcp "127.0.0.1" {finger} }}
     relay {{ address tcp "127.0.0.1" {relay} }}
     bbs {{
@@ -42,6 +44,7 @@ services {{
 "#,
         data = data.display(),
         ssh = ports.ssh,
+        http = ports.http,
         finger = ports.finger,
         relay = ports.relay,
         smtp = ports.smtp,
@@ -66,8 +69,8 @@ fn sysop(data: &Path) {
 }
 
 fn stationd(dir: &Path) -> (ChildGuard, Ports) {
-    let [smtp, pop3, imap, nntp, ftp, finger, relay, ssh] = free_ports::<8>();
-    let ports = Ports { smtp, pop3, imap, nntp, ftp, finger, relay, ssh };
+    let [smtp, pop3, imap, nntp, ftp, finger, relay, ssh, http] = free_ports::<9>();
+    let ports = Ports { smtp, pop3, imap, nntp, ftp, finger, relay, ssh, http };
     let data = dir.join("data");
     sysop(&data);
     let config = write_file(dir, "stationd.kdl", &config(&data, &ports));
@@ -78,7 +81,7 @@ fn stationd(dir: &Path) -> (ChildGuard, Ports) {
         &[],
     );
     child.says("stationd daemon up", WITHIN);
-    for port in [smtp, pop3, imap, nntp, ftp, finger, relay, ssh] {
+    for port in [smtp, pop3, imap, nntp, ftp, finger, relay, ssh, http] {
         wait_for_port("stationd", port, WITHIN);
     }
     (child, ports)
@@ -148,4 +151,42 @@ fn stationd_answers_each_internet_protocol_it_is_configured_for() {
     assert_eq!(heard(ports.relay, b"W1AW\r\n", "\r\n"), "Password :\r\n");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     assert_eq!(runtime.block_on(sftp_listing(ports.ssh)), ["bulletins", "personal"]);
+    let page = heard(
+        ports.http,
+        b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "</html>",
+    );
+    assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
+    assert!(
+        page.contains(
+            "<h1>N7LEM</h1><p>stationd 0.1.0</p><table><tr><td>Sessions</td><td>0</td></tr>\
+             <tr><td>packetd</td><td>not attached</td></tr></table>"
+        ),
+        "{page}"
+    );
+}
+
+#[test]
+#[ignore = "urf-5l8.10: the web terminal runs ubbnode per session"]
+fn the_web_terminal_reaches_the_node_prompt_in_a_process_of_its_own() {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let dir = tempfile::tempdir().unwrap();
+    let (_stationd, ports) = stationd(dir.path());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let heard = runtime.block_on(async {
+        let mut request =
+            format!("ws://127.0.0.1:{}/terminal/ws", ports.http).into_client_request().unwrap();
+        request.headers_mut().insert("authorization", "Basic TjdMRU06czNjcmV0".parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let mut heard = String::new();
+        while !heard.contains("N7LEM > ") {
+            match tokio::time::timeout(WITHIN, socket.next()).await {
+                Ok(Some(Ok(message))) => heard.push_str(&message.into_text().unwrap()),
+                other => panic!("no prompt: {other:?} after {heard:?}"),
+            }
+        }
+        heard
+    });
+    assert!(heard.ends_with("N7LEM > "), "{heard}");
 }

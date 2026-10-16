@@ -147,7 +147,7 @@ pub(crate) struct AprsStation {
     pub id: station::Id,
     /// Position (latitude, longitude), if known.
     pub pos: Option<(f64, f64)>,
-    pub range: Option<crate::aprs::geo::Range>,
+    pub range: Option<urf::aprs::geo::Range>,
     /// Number of packets received.
     pub packet_count: u32,
     /// Port the station was last heard on.
@@ -159,7 +159,7 @@ pub(crate) struct AprsStation {
 pub(crate) struct StatsData {
     /// System-level statistics.
     pub system: SystemStats,
-    pub engine: EngineState,
+    pub engine: urf::packet::Attachment,
 }
 
 /// System-wide statistics.
@@ -169,39 +169,6 @@ pub(crate) struct SystemStats {
     pub uptime: jiff::SignedDuration,
     /// Number of active sessions.
     pub sessions: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum EngineState {
-    Attached { listeners: usize, circuits: usize },
-    NotAttached,
-    OutOfReach(String),
-}
-
-impl From<Result<&urf::transport::Status, &urf::packet::ProtocolError>> for EngineState {
-    fn from(status: Result<&urf::transport::Status, &urf::packet::ProtocolError>) -> Self {
-        use urf::packet::ProtocolError;
-        match status {
-            Ok(status) => Self::Attached {
-                listeners: status.listeners.len(),
-                circuits: status.circuits.len(),
-            },
-            Err(ProtocolError::NotConfigured) => Self::NotAttached,
-            Err(ProtocolError::Failed(reason)) => Self::OutOfReach(reason.clone()),
-        }
-    }
-}
-
-impl std::fmt::Display for EngineState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Attached { listeners, circuits } => {
-                write!(f, "attached: {listeners} listener(s), {circuits} circuit(s)")
-            }
-            Self::NotAttached => f.write_str("not attached"),
-            Self::OutOfReach(reason) => write!(f, "out of reach: {reason}"),
-        }
-    }
 }
 
 /// Node state diagnostic dump (for the `DUMP` command).
@@ -219,7 +186,7 @@ pub(crate) struct DumpData {
     pub mheard_count: usize,
     /// Active session summaries.
     pub sessions: Vec<DumpSessionEntry>,
-    pub engine: EngineState,
+    pub engine: urf::packet::Attachment,
 }
 
 /// A session summary in a diagnostic dump.

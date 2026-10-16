@@ -7,7 +7,7 @@
 
 pub(crate) mod engine;
 pub(crate) mod roster;
-pub(crate) mod types;
+pub mod types;
 
 pub use engine::Config;
 pub(crate) use engine::Engine;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::sessions::SessionRecord;
 
 fn id(s: &str) -> station::Id {
     station::Id::parse(s).unwrap()
@@ -462,7 +463,7 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
     let stores = ts.store_handles();
     let services = crate::services::ServiceHandles {
-        forward: Some(crate::bbs::controller::tests_support::forward_for(
+        forward: Some(urf::mail::bbs::tests_support::forward_for(
             &stores.messages,
             &stores.profiles,
             &stores.wp,

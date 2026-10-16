@@ -7,9 +7,8 @@
 //! Replaces the frameset-based polling terminal with a WebSocket
 //! transport that plugs into the existing session infrastructure.
 //! The sysop's browser opens a WebSocket connection; the server
-//! spawns a TTY task with a [`WsNetworkHandle`](super::ws_io::WsNetworkHandle)
-//! and a [`ws_bridge`](super::ws_io::ws_bridge), then runs a
-//! [`Session`](crate::session::Session) — identical to telnet.
+//! bridges it with a [`ws_bridge`](super::ws_io::ws_bridge) and runs a
+//! session — identical to telnet.
 //!
 //! All node commands, mode transitions (BBS, Chat, Gateway), and
 //! session lifecycle work through the standard session/mode
@@ -26,10 +25,10 @@ use urf::types::station;
 
 use super::HttpState;
 use super::auth::SysopAuth;
-use crate::session;
-use urf::tty;
 
 /// Build the WebSocket terminal sub-router.
+const CIRCUIT_QUEUE: usize = 32;
+
 pub(crate) fn router(state: HttpState) -> Router {
     Router::new()
         .route("/", get(handle_terminal_page))
@@ -58,52 +57,26 @@ async fn handle_terminal_ws(
 ///
 /// Follows the same flow as `handle_telnet_connection`:
 /// authenticate → register → wrap IO → session loop → deregister.
+pub(crate) struct Arrival {
+    pub(crate) operator: station::Callsign,
+    pub(crate) circuit: urf::circuit::Circuit,
+}
+
 async fn run_terminal_session(
     socket: axum::extract::ws::WebSocket,
     state: HttpState,
     operator: station::Callsign,
 ) {
     log::info!("WS terminal: session opened by {operator}");
-
-    // The sysop is already authenticated by SysopAuth before upgrade.
-    let sysop_id = station::Id::from(operator);
-
-    let sessions = state.engine.sessions.clone();
-    let node_id = state.station.my_id;
-
-    // Register in the session registry (visible in USERS).
-    let sess_state = session::State::open(sysop_id, session::Proven::Sysop, node_id, &sessions);
-
-    // Spawn TTY task with WebSocket network handle.
-    let (write_tx, write_rx) = tokio::sync::mpsc::channel(64);
-    let network = super::ws_io::WsNetworkHandle::new(write_tx);
-    let echo = Some(tty::EchoPolicy::Line);
-    let tty_config = tty::Config {
-        echo,
-        line_ending: tty::LineEnding::Lf,
-        mode: tty::Mode::Cooked,
-        charset: tty::Charset::Ascii,
-    };
-    let (reader, writer, feed_tx) = tty::spawn(tty_config, network);
-    tokio::spawn(super::ws_io::ws_bridge(socket, feed_tx, write_rx));
-    let io = tty::Tty::new(reader, writer);
-
-    let maker = state.maker.clone();
-    let app_modes = state.app_modes.clone();
-    let initial = session::mode::Next::Node;
-    let mut sess = session::Session::new(io, sess_state, maker, app_modes, initial);
-
-    // Run the mode-switching loop until disconnect.
-    let () = sess.run().await;
-
+    let (ours, theirs) = urf::circuit::pair(CIRCUIT_QUEUE);
+    if state.terminals.send(Arrival { operator, circuit: theirs }).await.is_err() {
+        log::warn!("WS terminal: no session manager to run it");
+        return;
+    }
+    super::ws_io::ws_bridge(socket, ours).await;
     log::info!("WS terminal: session closed");
 }
 
-// ---------------------------------------------------------------------------
-// Client HTML
-// ---------------------------------------------------------------------------
-
-/// CSS for the WebSocket terminal page.
 const TERMINAL_CSS: &str = "\
 * { margin: 0; padding: 0; box-sizing: border-box; }\
 html, body { height: 100%; background: #000; color: #0f0; font-family: monospace; font-size: 14px; }\

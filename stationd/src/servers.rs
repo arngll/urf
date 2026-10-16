@@ -32,7 +32,7 @@ pub struct Servers {
 }
 
 impl Servers {
-    fn presented(&self, binding: &TcpBinding) -> Result<Option<TlsState>, Error> {
+    pub fn presented(&self, binding: &TcpBinding) -> Result<Option<TlsState>, Error> {
         match &binding.tls {
             None => Ok(None),
             Some(Tls::Own(own)) => urf::tls::load_from_pem(&own.cert, &own.key)

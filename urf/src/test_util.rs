@@ -196,3 +196,74 @@ pub fn ports_named(
         })
         .collect()
 }
+
+pub struct TestStation {
+    pub my_id: crate::types::station::Id,
+    pub config: std::sync::Arc<crate::config::Config>,
+    pub stores: crate::store::Stores,
+    pub messages: crate::store::message::Handle,
+    pub identity: crate::identity::Local,
+    pub auth: crate::auth::AuthService,
+}
+
+pub fn spawn_station() -> (TestStation, tokio_util::sync::CancellationToken) {
+    spawn_station_with_config(crate::test_util::test_config())
+}
+
+pub fn spawn_station_with_config(
+    config: crate::config::Config,
+) -> (TestStation, tokio_util::sync::CancellationToken) {
+    let config = std::sync::Arc::new(config);
+    let stores = crate::store::open_stores(&config).expect("open test stores");
+    let messages = stores.messages.clone();
+    let identity = crate::identity::Local::new(crate::identity::store::Handle::in_memory());
+    let auth =
+        crate::auth::AuthService::new(crate::auth::Config::from(config.as_ref()), identity.clone());
+    let station = TestStation {
+        my_id: config.station.id,
+        config: config.clone(),
+        stores,
+        messages,
+        identity,
+        auth,
+    };
+    (station, tokio_util::sync::CancellationToken::new())
+}
+
+fn stored(
+    messages: &crate::store::message::Handle,
+    delivery: crate::mail::Delivery,
+) -> Result<crate::types::message::Id, crate::mail::forward::Rejection> {
+    let new = crate::types::message::New {
+        msg_type: delivery.msg_type,
+        from: delivery.from,
+        dst: delivery.dst,
+        bid: delivery.bid,
+        subject: delivery.subject,
+        created: jiff::Timestamp::now(),
+        attachments: delivery.attachments.iter().map(crate::mail::Attachment::descriptor).collect(),
+        held: false,
+    };
+    let data: Vec<Vec<u8>> = delivery.attachments.iter().map(|a| a.data.to_vec()).collect();
+    let body = String::from_utf8_lossy(&delivery.body).into_owned();
+    Ok(messages.create_message_with_attachments(new, &body, &data)?)
+}
+
+pub fn forward_for(messages: &crate::store::message::Handle) -> crate::mail::forward::Handle {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let messages = messages.clone();
+    tokio::spawn(async move {
+        while let Some(command) = rx.recv().await {
+            match command {
+                crate::mail::forward::Command::ReceiveMessage { delivery, reply } => {
+                    let _ = reply.send(stored(&messages, delivery));
+                }
+                crate::mail::forward::Command::RoutePending { reply } => {
+                    let _ = reply.send(0);
+                }
+                _ => {}
+            }
+        }
+    });
+    crate::mail::forward::Handle::new(tx)
+}

@@ -11,7 +11,7 @@ pub struct ServiceHandles {
     pub forward: Option<urf::mail::forward::Handle>,
     pub chat: Option<chat::Handle>,
     pub convers: Option<convers::Handle>,
-    pub aprs: Option<crate::aprs::client::Client>,
+    pub aprs: Option<urf::aprs::client::Client>,
     pub bbs_config: Option<urf::mail::BbsConfig>,
 }
 

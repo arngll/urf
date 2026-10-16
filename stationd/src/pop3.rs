@@ -628,8 +628,8 @@ mod tests {
         let mut session = connected();
         assert_eq!(session.process_line("STAT"), reply("-ERR Unknown command"));
     }
-    fn a_station_with_one_message_for_k1abc() -> (crate::test_helpers::TestStation, message::Id) {
-        let (station, _cancel) = crate::test_helpers::spawn_station();
+    fn a_station_with_one_message_for_k1abc() -> (urf::test_util::TestStation, message::Id) {
+        let (station, _cancel) = urf::test_util::spawn_station();
         let header = urf::test_util::new_message(
             message::Type::Personal,
             "N7LEM",

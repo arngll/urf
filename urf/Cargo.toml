@@ -82,6 +82,7 @@ full = [
     "dep:tracing-opentelemetry",
     "dep:tracing-subscriber",
     "dep:unicode-width",
+    "dep:maidenhead",
     "dep:station-api",
     "dep:prost-types",
     "dep:md-5",
@@ -149,6 +150,7 @@ tracing-opentelemetry = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 unicode-width = { workspace = true, optional = true }
 winnow.workspace = true
+maidenhead = { version = "0.2", optional = true }
 station-api = { workspace = true, optional = true }
 md-5 = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }

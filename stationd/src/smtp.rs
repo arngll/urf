@@ -512,7 +512,7 @@ mod tests {
     #[tokio::test]
     async fn quit_is_answered_and_the_connection_closed() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = urf::test_util::spawn_station();
         let (server, mut client) = tokio::io::duplex(4096);
         let node_id = station::Id::parse("N7LEM").unwrap();
         let served = tokio::spawn(async move {
@@ -530,8 +530,8 @@ mod tests {
 
     #[tokio::test]
     async fn smtp_stores_the_bid_at_the_connection_time() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
-        let forward = crate::test_helpers::forward_for(&ts.messages);
+        let (ts, _cancel) = urf::test_util::spawn_station();
+        let forward = urf::test_util::forward_for(&ts.messages);
         let (stream, _peer) = tokio::io::duplex(4096);
         let mut conn = Connection {
             lines: Lines::new(stream),

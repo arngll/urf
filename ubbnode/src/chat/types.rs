@@ -15,15 +15,15 @@ use urf::chat::message::Topic;
 
 /// Unique identifier for a local chat user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct UserId(pub u32);
+pub struct UserId(pub u32);
 
 /// Unique identifier for a chat link to a remote node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct LinkId(pub u32);
+pub struct LinkId(pub u32);
 
 /// A user connected to the chat system (local or remote).
 #[derive(Debug, Clone)]
-pub(crate) struct User {
+pub struct User {
     /// Station ID.
     pub id: station::Id,
     /// Friendly name.
@@ -37,7 +37,6 @@ pub(crate) struct User {
     /// User preference flags.
     pub prefs: Preferences,
     /// When the user connected.
-    pub time_connected: Instant,
     pub via: Via,
 }
 
@@ -51,13 +50,13 @@ impl User {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Via {
+pub enum Via {
     Local(UserId),
     Link(LinkId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Preferences {
+pub struct Preferences {
     pub echo: bool,
     pub bells: bool,
     pub names: bool,
@@ -72,7 +71,7 @@ impl Default for Preferences {
 
 /// A remote chat node known to this system.
 #[derive(Debug, Clone)]
-pub(crate) struct Node {
+pub struct Node {
     /// Node station ID.
     pub id: station::Id,
     /// Node alias.
@@ -112,19 +111,19 @@ impl Node {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Idle;
+pub struct Idle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Connecting;
+pub struct Connecting;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Greeting;
+pub struct Greeting;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Linked;
+pub struct Linked;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Answering;
+pub struct Answering;
 
 impl Idle {
     pub(crate) fn connect(self) -> Connecting {
@@ -177,7 +176,7 @@ impl Linked {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Life {
+pub enum Life {
     Idle(Idle),
     Connecting(Connecting),
     Greeting(Greeting),
@@ -260,7 +259,7 @@ impl Life {
 }
 
 #[derive(Debug)]
-pub(crate) struct Link {
+pub struct Link {
     pub id: LinkId,
     pub config_index: usize,
     pub life: Life,
@@ -269,7 +268,7 @@ pub(crate) struct Link {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Told {
+pub struct Told {
     pub nodes: BTreeMap<station::Id, Option<netrom::Alias>>,
     pub users: BTreeMap<(station::Id, station::Id), Joined>,
 }
@@ -294,7 +293,7 @@ impl Told {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Change {
+pub enum Change {
     Link(station::Id, Option<netrom::Alias>),
     Unlink(station::Id),
     Join((station::Id, station::Id), Joined),
@@ -302,7 +301,7 @@ pub(crate) enum Change {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Joined {
+pub struct Joined {
     pub name: String,
     pub qth: String,
     pub topic: Topic,
@@ -316,7 +315,7 @@ impl From<&User> for Joined {
 
 /// A historical chat message for replay.
 #[derive(Debug, Clone)]
-pub(crate) struct HistoryRecord {
+pub struct HistoryRecord {
     /// When this message was recorded.
     pub time: Instant,
     /// The topic this message was in.

@@ -21,7 +21,6 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use tokio_util::sync::CancellationToken;
 
-use ubbnode::http;
 use ubbnode::services::chat;
 use urf::auth;
 use urf::config::Command;
@@ -54,7 +53,6 @@ async fn main() -> anyhow::Result<()> {
 
     let cancel = CancellationToken::new();
     let wiring = wire(&sc, &cancel)?;
-    let server_handles = start_servers(&sc, &wiring).await?;
 
     let station_label = &wiring.station_label;
     match &sc.tnc {
@@ -62,7 +60,7 @@ async fn main() -> anyhow::Result<()> {
         None => log::info!("ubbnode up: {station_label} — packetd not attached"),
     }
 
-    shut_down(signals, &cancel, server_handles).await;
+    shut_down(signals, &cancel, Vec::new()).await;
     Ok(())
 }
 
@@ -115,15 +113,6 @@ fn preflight(invocation: &Invocation, sc: &urf::config::Config) -> anyhow::Resul
 
 struct Wiring {
     station_label: String,
-    station: ubbnode::session::mode::StationView,
-    engine: ubbnode::session::mode::EngineHandles,
-    stores: urf::store::Stores,
-    services: ubbnode::services::ServiceHandles,
-    maker: ubbnode::session::mode::Maker,
-    app_modes: Arc<ubbnode::session::mode::AppModes>,
-    auth: auth::AuthService,
-    tls_state: Option<tls::TlsState>,
-    cancel: CancellationToken,
 }
 
 fn open_stores(
@@ -142,7 +131,7 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
     let my_id = sc.station.id;
     let my_alias = sc.node_alias().cloned();
     let node_id_str = my_id.to_string();
-    let station_label = ubbnode::command::format::station_label(&my_id, my_alias.as_ref());
+    let station_label = urf::types::netrom::label(&my_id, my_alias.as_ref());
     log::info!("Station: {station_label}");
 
     // Which service answers at which callsign.  A conflict here is a
@@ -245,18 +234,7 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
     ));
     packet.listen(router.clone());
 
-    Ok(Wiring {
-        station_label,
-        station,
-        engine,
-        stores,
-        services,
-        maker,
-        app_modes,
-        auth,
-        tls_state,
-        cancel: cancel.clone(),
-    })
+    Ok(Wiring { station_label })
 }
 
 // The packetd interface: attached where the operator says
@@ -310,99 +288,17 @@ fn spawn_engines(
     Engines { chat, convers, forward }
 }
 
-fn connect_aprs(sc: &urf::config::Config) -> Option<ubbnode::aprs::client::Client> {
-    sc.aprs().and_then(|aprs| {
-        match ubbnode::aprs::client::Client::connect(&aprs.address.to_string()) {
-            Ok(client) => {
-                log::info!("APRS daemon: {}", aprs.address);
-                Some(client)
-            }
-            Err(e) => {
-                log::error!("APRS daemon at {} is unreachable: {e}", aprs.address);
-                None
-            }
+fn connect_aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
+    sc.aprs().and_then(|aprs| match urf::aprs::client::Client::connect(&aprs.address.to_string()) {
+        Ok(client) => {
+            log::info!("APRS daemon: {}", aprs.address);
+            Some(client)
+        }
+        Err(e) => {
+            log::error!("APRS daemon at {} is unreachable: {e}", aprs.address);
+            None
         }
     })
-}
-
-fn presented(
-    binding: &urf::config::services::TcpBinding,
-    station: Option<&tls::TlsState>,
-) -> anyhow::Result<Option<tls::TlsState>> {
-    match &binding.tls {
-        None => Ok(None),
-        Some(urf::config::services::Tls::Own(own)) => {
-            Ok(Some(tls::load_from_pem(&own.cert, &own.key).map_err(|e| {
-                anyhow::anyhow!("TLS configuration error on {}: {e}", binding.addr)
-            })?))
-        }
-        Some(urf::config::services::Tls::Station) => station.cloned().map(Some).ok_or_else(|| {
-            anyhow::anyhow!("{}: tls asks for the station's certificate", binding.addr)
-        }),
-    }
-}
-
-async fn start_servers(
-    sc: &urf::config::Config,
-    w: &Wiring,
-) -> anyhow::Result<Vec<tokio::task::JoinHandle<()>>> {
-    let mut server_handles: Vec<tokio::task::JoinHandle<()>> = Vec::new();
-
-    // A config that names no services gets the station defaults
-    // (telnet, SSH, HTTP).
-    let svc =
-        sc.services.clone().unwrap_or_else(urf::config::services::ServicesConfig::station_defaults);
-
-    let tls_for =
-        |binding: &urf::config::services::TcpBinding| presented(binding, w.tls_state.as_ref());
-
-    if let Some(cfg) = &svc.http {
-        serve("HTTP", &cfg.tcp, &tls_for, &mut server_handles, |addr, tls| {
-            http::start_http_server(
-                addr,
-                http::HttpState {
-                    clock: urf::types::time::Clock::system(),
-                    station: w.station.clone(),
-                    engine: w.engine.clone(),
-                    stores: w.stores.clone(),
-                    services: w.services.clone(),
-                    maker: w.maker.clone(),
-                    app_modes: w.app_modes.clone(),
-                    auth: w.auth.clone(),
-                    secure: tls.is_some(),
-                },
-                std::sync::Arc::new(http::metrics::Metrics::new()),
-                w.cancel.clone(),
-                tls,
-            )
-        })
-        .await?;
-    }
-    Ok(server_handles)
-}
-
-async fn serve<F, Fut>(
-    name: &str,
-    bindings: &urf::config::services::Bindings,
-    tls_for: &dyn Fn(&urf::config::services::TcpBinding) -> anyhow::Result<Option<tls::TlsState>>,
-    handles: &mut Vec<tokio::task::JoinHandle<()>>,
-    start: F,
-) -> anyhow::Result<()>
-where
-    F: Fn(std::net::SocketAddr, Option<tls::TlsState>) -> Fut,
-    Fut: std::future::Future<Output = Result<tokio::task::JoinHandle<()>, std::io::Error>>,
-{
-    for binding in bindings.iter() {
-        let addr = binding.addr;
-        match start(addr, tls_for(binding)?).await {
-            Ok(handle) => {
-                log::info!("{name} server on {addr} started");
-                handles.push(handle);
-            }
-            Err(e) => log::error!("{name} server on {addr} failed to start: {e}"),
-        }
-    }
-    Ok(())
 }
 
 fn add_sysop(

@@ -20,6 +20,7 @@ enum Origin {
     Radio,
     Telnet { local_echo: bool },
     Ssh,
+    Web,
 }
 
 impl Origin {
@@ -30,6 +31,7 @@ impl Origin {
             Self::Telnet { local_echo: false } | Self::Ssh => {
                 (Some(EchoPolicy::Character), LineEnding::CrLf)
             }
+            Self::Web => (Some(EchoPolicy::Character), LineEnding::Lf),
         };
         urf::tty::Config { echo, line_ending, mode: Mode::Cooked, charset: Charset::Ascii }
     }
@@ -38,6 +40,7 @@ impl Origin {
         match self {
             Self::Radio => b"\r",
             Self::Telnet { .. } | Self::Ssh => b"\r\n",
+            Self::Web => b"\n",
         }
     }
 }
@@ -186,13 +189,27 @@ impl Router {
                     None => return Answered::Transfer,
                 }
             }
-            Origin::Telnet { .. } | Origin::Ssh => circuit,
+            Origin::Telnet { .. } | Origin::Ssh | Origin::Web => circuit,
         };
         let program = self.program(&service);
         let manager = self.manager.clone();
         let terminal = arrival.origin.terminal();
         tokio::spawn(async move { manager.run(program, arrival.caller, terminal, circuit).await });
         Answered::Transfer
+    }
+
+    pub(crate) async fn web(&self, arrival: crate::http::terminal::Arrival) {
+        let caller = Caller {
+            id: station::Id::from(arrival.operator),
+            protocol: Protocol::Http,
+            authenticated: true,
+            may_transmit: true,
+        };
+        let program = self.ubbnode("node", &[]);
+        let manager = self.manager.clone();
+        let terminal = Origin::Web.terminal();
+        let circuit = arrival.circuit;
+        tokio::spawn(async move { manager.run(program, caller, terminal, circuit).await });
     }
 
     pub(crate) async fn offered(&self, offer: Offer) {
@@ -242,6 +259,15 @@ impl transport::Router for Router {
             service: info.service,
         };
         self.answer(arrival, circuit).await
+    }
+}
+
+pub(crate) async fn serve_web(
+    router: Arc<Router>,
+    arrivals: async_channel::Receiver<crate::http::terminal::Arrival>,
+) {
+    while let Ok(arrival) = arrivals.recv().await {
+        router.web(arrival).await;
     }
 }
 

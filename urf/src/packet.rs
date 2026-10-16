@@ -27,10 +27,10 @@ pub use ends::{Caller, Closed, Connect, ConnectFailed, Ends, Established, Listen
 pub use identity::Identity;
 pub use listener::{Held, Listener};
 pub use monitor::{Monitor, Observed};
+#[cfg(feature = "full")]
+pub use protocol::{Attachment, Listeners, Protocol, ProtocolError, dial};
 #[cfg(all(feature = "full", any(test, feature = "test-util")))]
 pub use protocol::{Dial, Scripted, SentUi};
-#[cfg(feature = "full")]
-pub use protocol::{Listeners, Protocol, ProtocolError, dial};
 pub use wire::{ClientPid, Malformed};
 
 use crate::types::{port, station};

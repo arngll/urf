@@ -216,7 +216,6 @@ impl Life {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Idle(_) => "Idle",
