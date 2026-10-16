@@ -152,7 +152,6 @@ struct Wiring {
     packet: Arc<urf::packet::Protocol>,
     tls_state: Option<tls::TlsState>,
     cancel: CancellationToken,
-    _daemon: Option<urf::terminal::Handle>,
 }
 
 impl Wiring {
@@ -290,10 +289,6 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
         services.chat.clone(),
     ));
     packet.listen(router.clone());
-    let _daemon = sc.daemon.as_ref().map(|daemon| {
-        log::info!("Station daemon: {}", daemon.address);
-        urf::terminal::Handle::spawn(&daemon.address, urf::terminal::listens(sc), router.clone())
-    });
 
     Ok(Wiring {
         my_id,
@@ -310,7 +305,6 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
         packet,
         tls_state,
         cancel: cancel.clone(),
-        _daemon,
     })
 }
 

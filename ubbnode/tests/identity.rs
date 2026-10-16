@@ -31,6 +31,7 @@ services {{
 }
 
 #[test]
+#[ignore = "urf-5l8.10: telnet reaches ubbnode once stationd spawns it per session"]
 fn the_sysop_and_a_user_authenticate_against_the_identity_database() {
     let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());

@@ -143,6 +143,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_echo_returns_output() {
         let cmd = Arc::new(SpawnServiceConfig {
+            attach: urf::config::services::Attach::Tty,
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "echo hello".into()],
@@ -162,6 +163,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_echoes_the_callsign_env() {
         let cmd = Arc::new(SpawnServiceConfig {
+            attach: urf::config::services::Attach::Tty,
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "echo $CALLSIGN".into()],
@@ -202,6 +204,7 @@ mod tests {
 
         let script = "echo \"$CALLSIGN|$NODE|$PROTOCOL|$REMOTE|$PORT|$ROLES|$AUTHENTICATED\"";
         let mut mode = SpawnMode::new(Arc::new(SpawnServiceConfig {
+            attach: urf::config::services::Attach::Tty,
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), script.into()],
@@ -217,6 +220,7 @@ mod tests {
     async fn a_session_with_no_row_says_only_what_it_knows() {
         let script = "echo \"$CALLSIGN|$NODE|[$PROTOCOL][$REMOTE][$PORT]|[$ROLES]|$AUTHENTICATED\"";
         let mut mode = SpawnMode::new(Arc::new(SpawnServiceConfig {
+            attach: urf::config::services::Attach::Tty,
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), script.into()],
@@ -232,6 +236,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_bad_command_returns_error() {
         let cmd = Arc::new(SpawnServiceConfig {
+            attach: urf::config::services::Attach::Tty,
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/nonexistent/program").unwrap(),
             args: vec![],
@@ -251,6 +256,7 @@ mod tests {
     #[tokio::test]
     async fn spawn_nonzero_exit_reports_status() {
         let cmd = Arc::new(SpawnServiceConfig {
+            attach: urf::config::services::Attach::Tty,
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "exit 42".into()],
@@ -271,6 +277,7 @@ mod tests {
     async fn spawn_reads_input_line() {
         // Shell script that reads a line and echoes it back.
         let cmd = Arc::new(SpawnServiceConfig {
+            attach: urf::config::services::Attach::Tty,
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "read LINE && echo \"GOT: $LINE\"".into()],
@@ -290,6 +297,7 @@ mod tests {
     #[tokio::test]
     async fn the_caller_going_away_ends_a_child_that_would_not() {
         let cmd = Arc::new(SpawnServiceConfig {
+            attach: urf::config::services::Attach::Tty,
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "sleep 300".into()],

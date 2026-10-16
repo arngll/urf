@@ -1258,3 +1258,35 @@ async fn bytes_unread_while_a_raw_read_waits_are_what_it_returns() {
     assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Raw(Bytes::from_static(b"first"))));
     assert_eq!(read_within(&mut reader, 4096).await, Ok(Read::Raw(Bytes::from_static(b"second"))));
 }
+
+#[tokio::test]
+async fn a_change_answers_what_was_read_before_it_and_a_held_line_goes_raw() {
+    let (net, writes, _mode) = MockNetwork::new();
+    let (mut reader, writer, feed_tx) = spawn(
+        Config {
+            echo: Some(EchoPolicy::Character),
+            line_ending: LineEnding::CrLf,
+            mode: Mode::Cooked,
+            charset: Charset::Ascii,
+        },
+        net,
+    );
+    feed_tx.send(Bytes::from_static(b"hi\rab")).await.unwrap();
+    assert_eq!(reader.read(4096).await, Ok(Read::Line(Bytes::from_static(b"hi"))));
+    assert_eq!(writer.apply(Change::Mode(Mode::Raw)).await, Ok(3));
+    assert_eq!(reader.read(4096).await, Ok(Read::Raw(Bytes::from_static(b"ab"))));
+    feed_tx.send(Bytes::from_static(b"x\x15y\r")).await.unwrap();
+    assert_eq!(reader.read(4096).await, Ok(Read::Raw(Bytes::from_static(b"x\x15y\r"))));
+    assert_eq!(writer.apply(Change::Echo(None)).await, Ok(9));
+    assert_eq!(
+        writer.settings().await,
+        Ok(Settings {
+            mode: Mode::Raw,
+            echo: None,
+            line_ending: LineEnding::CrLf,
+            charset: Charset::Ascii,
+            read: 9,
+        })
+    );
+    assert_eq!(all_writes(&writes), b"hi\r\n");
+}

@@ -531,6 +531,7 @@ services {
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `services.spawn.command` | program and arguments | required | `command "/usr/local/bin/wx" "--raw"`. |
+| `services.spawn.attach` | `"tty"`, `"socket"` or `"pty"` | `"tty"` | How stationd attaches the program to the session: `tty` is a socket pair under stationd's line discipline, which the program controls through `Tty` on its station socket; `socket` is a socket pair with no discipline; `pty` is a fresh pseudo-terminal, `signals=#false` clearing `ISIG` (session-manager.md 4.1.1). |
 | `services.spawn.address` | an address kind, repeats | none | Where the command answers; the address kinds. |
 
 ### `services.gateway`

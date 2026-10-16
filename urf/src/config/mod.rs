@@ -635,7 +635,7 @@ pub struct StorageConfig {
 impl StorageConfig {
     /// Whether the station keeps its databases in memory, which
     /// `sqlite_data_dir ":memory:"` asks for.
-    pub(crate) fn in_memory(&self) -> bool {
+    pub fn in_memory(&self) -> bool {
         self.sqlite_data_dir == std::path::Path::new(":memory:")
     }
 }

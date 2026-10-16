@@ -320,6 +320,7 @@ mod tests {
                 name: Name::parse("WX").unwrap(),
                 program: Program::parse("/usr/local/bin/wx").unwrap(),
                 args: Vec::new(),
+                attach: crate::config::services::Attach::Tty,
                 address: vec![Address::Ax25 {
                     id: id("N7LEM-3"),
                     ports: crate::config::services::Ports::Every,

@@ -45,6 +45,7 @@ services {{
 /// message in FB framing, and sends its body; the user it is for
 /// then lists and reads it over telnet.
 #[test]
+#[ignore = "urf-5l8.10: telnet reaches ubbnode once stationd spawns it per session"]
 fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
     let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());
@@ -110,6 +111,7 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
 /// message to another user, list it, and leave; the other user
 /// reads it.
 #[test]
+#[ignore = "urf-5l8.10: telnet reaches ubbnode once stationd spawns it per session"]
 fn a_user_runs_the_node_and_bbs_commands_over_telnet() {
     let dir = scratch_dir();
     let daemon = Daemon::start(dir.path());

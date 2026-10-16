@@ -364,6 +364,11 @@ static GATEWAY: Section = Section {
 static SPAWN: Section = Section {
     keys: &[
         with("command", Type::Value, Args { positional: Positional::AtLeast(1), properties: &[] }),
+        with(
+            "attach",
+            Type::Value,
+            Args { positional: Positional::Exactly(1), properties: &["signals"] },
+        ),
         key("address", Type::Addresses(&RADIO_ADDRESS)),
     ],
 };

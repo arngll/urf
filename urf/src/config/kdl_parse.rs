@@ -543,11 +543,36 @@ fn parse_spawn_service(
     let program = config::services::Program::parse(program)
         .map_err(|e| invalid(&format!("command in spawn \"{name}\""), "", e.to_string()))?;
     Ok(config::services::SpawnServiceConfig {
+        attach: parse_attach(&name, doc)?,
         name,
         program,
         args,
         address: parse_address_block(doc)?,
     })
+}
+
+fn parse_attach(
+    name: &config::services::Name,
+    doc: &KdlDocument,
+) -> Result<config::services::Attach, ConfigError> {
+    use config::services::Attach;
+    let Some(node) = kdl_node(doc, "attach") else { return Ok(Attach::default()) };
+    let key = format!("spawn \"{name}\" attach");
+    let kind =
+        node.entries().iter().find(|e| e.name().is_none()).and_then(|e| e.value().as_string());
+    let signals = node
+        .get("signals")
+        .map(|v| v.as_bool().ok_or_else(|| invalid(&key, v, "signals is #true or #false")))
+        .transpose()?;
+    match (kind, signals) {
+        (Some("tty"), None) => Ok(Attach::Tty),
+        (Some("socket"), None) => Ok(Attach::Socket),
+        (Some("pty"), signals) => Ok(Attach::Pty { signals: signals.unwrap_or(true) }),
+        (Some(kind @ ("tty" | "socket")), Some(_)) => {
+            Err(invalid(&key, kind, "only a pty takes signals="))
+        }
+        (kind, _) => Err(invalid(&key, kind.unwrap_or(""), "is tty, socket or pty")),
+    }
 }
 
 fn parse_gateway_service(

@@ -80,8 +80,5 @@ pub mod tty;
 #[cfg(feature = "full")]
 pub mod station;
 
-#[cfg(feature = "full")]
-pub mod terminal;
-
 #[cfg(all(feature = "full", any(test, feature = "test-util")))]
 pub mod test_util;

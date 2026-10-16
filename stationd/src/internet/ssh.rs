@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [terminal-interface](/docs/stationd/design/terminal-interface.md)
-
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -21,7 +19,7 @@ use urf::serve;
 use urf::types::station;
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum HostKeyError {
+pub(crate) enum HostKeyError {
     #[error(transparent)]
     Key(#[from] russh::keys::Error),
     #[error(transparent)]
@@ -55,12 +53,18 @@ fn generated_at(path: &std::path::Path) -> Result<russh::keys::PrivateKey, HostK
     Ok(key)
 }
 
+#[derive(Clone)]
+pub(super) struct Listener {
+    pub(super) service: urf::config::services::Name,
+    pub(super) local: SocketAddr,
+    pub(super) auth: AuthService,
+    pub(super) offers: async_channel::Sender<Offer>,
+}
+
 pub(super) fn run(
-    listener: TcpListener,
-    local: SocketAddr,
+    bound: TcpListener,
+    listener: Listener,
     key: russh::keys::PrivateKey,
-    auth: AuthService,
-    offers: async_channel::Sender<Offer>,
     stop: CancellationToken,
 ) {
     let config = Arc::new(russh::server::Config {
@@ -69,12 +73,11 @@ pub(super) fn run(
         keys: vec![key],
         ..Default::default()
     });
-    serve::connections(listener, format!("SSH on {local}"), stop, None, move |stream, remote| {
+    let named = format!("SSH on {}", listener.local);
+    serve::connections(bound, named, stop, None, move |stream, remote| {
         let caller = Caller {
-            auth: auth.clone(),
-            offers: offers.clone(),
+            listener: listener.clone(),
             remote,
-            local,
             user: None,
             channels: HashMap::new(),
             circuits: HashMap::new(),
@@ -85,10 +88,8 @@ pub(super) fn run(
 }
 
 struct Caller {
-    auth: AuthService,
-    offers: async_channel::Sender<Offer>,
+    listener: Listener,
     remote: SocketAddr,
-    local: SocketAddr,
     user: Option<station::Id>,
     channels: HashMap<ChannelId, Channel<Msg>>,
     circuits: HashMap<ChannelId, Sender>,
@@ -108,7 +109,7 @@ impl Drop for Caller {
 impl Caller {
     fn accepted(&mut self, operator: station::Callsign) -> Auth {
         let id = station::Id::from(operator);
-        log::info!("SSH from {} on {}: logged in as {id}", self.remote, self.local);
+        log::info!("SSH from {} on {}: logged in as {id}", self.remote, self.listener.local);
         self.user = Some(id);
         Auth::Accept
     }
@@ -117,8 +118,15 @@ impl Caller {
         let user = self.user?;
         let (ours, theirs) = pair(CIRCUIT_QUEUE);
         let login = Login::Ssh(channel);
-        let offer = Offer { login, remote: self.remote, local: self.local, user, circuit: theirs };
-        match self.offers.try_send(offer) {
+        let offer = Offer {
+            login,
+            service: self.listener.service.clone(),
+            remote: self.remote,
+            local: self.listener.local,
+            user,
+            circuit: theirs,
+        };
+        match self.listener.offers.try_send(offer) {
             Ok(()) => Some(ours),
             Err(e) => {
                 log::info!("SSH from {}: {} not offered: {e}", self.remote, login.named());
@@ -135,11 +143,11 @@ impl russh::server::Handler for Caller {
         let Ok(operator) = urf::types::station::Callsign::new(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
-        if self.auth.flags(&operator).contains(urf::identity::Flags::KEY_ONLY) {
+        if self.listener.auth.flags(&operator).contains(urf::identity::Flags::KEY_ONLY) {
             log::info!("SSH from {}: {user} is key only", self.remote);
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         }
-        match self.auth.verify_password(&operator, password).await {
+        match self.listener.auth.verify_password(&operator, password).await {
             Verified::Authenticated { .. } => Ok(self.accepted(operator)),
             Verified::Failed | Verified::Disabled => {
                 log::info!("SSH from {}: password refused for {user}", self.remote);
@@ -156,7 +164,7 @@ impl russh::server::Handler for Caller {
         let Ok(operator) = urf::types::station::Callsign::new(user) else {
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         };
-        let registered = self.auth.ssh_keys(&operator);
+        let registered = self.listener.auth.ssh_keys(&operator);
         let known = registered
             .lines()
             .map(str::trim)

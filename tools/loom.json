@@ -62,15 +62,5 @@
       "ubbnode session::loom_models::a_write_is_cut_at_one_paclen_however_paclen_changes_during_it",
       "ubbnode session::loom_models::two_paclens_set_at_once_leave_one_of_them"
     ]
-  },
-  "stationd": {
-    "cfg": [
-      "stationd_loom"
-    ],
-    "models": [
-      "stationd::bin/stationd terminals::loom_models::a_lost_connection_takes_its_own_listeners_and_no_others",
-      "stationd::bin/stationd terminals::loom_models::a_session_attached_while_another_is_offered_leaves_the_new_one_waiting",
-      "stationd::bin/stationd terminals::loom_models::two_sessions_offered_at_once_are_numbered_apart"
-    ]
   }
 }

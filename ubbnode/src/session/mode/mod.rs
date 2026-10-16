@@ -780,6 +780,7 @@ mod tests {
         );
         assert_eq!(
             said(Next::Spawn(Arc::new(SpawnServiceConfig {
+                attach: urf::config::services::Attach::Tty,
                 name: Name::parse("TIP").unwrap(),
                 program: Program::parse("/opt/local/sbin/axpad").unwrap(),
                 args: Vec::new(),
@@ -802,6 +803,7 @@ mod tests {
         );
         assert_eq!(
             Next::Spawn(Arc::new(SpawnServiceConfig {
+                attach: urf::config::services::Attach::Tty,
                 name: Name::parse("TEST").unwrap(),
                 program: Program::parse("/bin/echo").unwrap(),
                 args: vec!["hello".into()],
@@ -968,6 +970,7 @@ mod tests {
         let mut state = test_state();
 
         let cmd = Arc::new(SpawnServiceConfig {
+            attach: urf::config::services::Attach::Tty,
             name: Name::parse("TEST").unwrap(),
             program: Program::parse("/bin/sh").unwrap(),
             args: vec!["-c".into(), "echo hello".into()],

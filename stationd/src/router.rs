@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: ISC
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use bytes::Bytes;
+
+use crate::internet::{Channel, Login, Offer};
+use crate::session::{Caller, Manager, Program};
+use urf::circuit::Circuit;
+use urf::session::{Destinations, Service};
+use urf::station::Protocol;
+use urf::transport::{self, Address, Answered, Info};
+use urf::tty::{Charset, EchoPolicy, LineEnding, Mode};
+use urf::types::{mheard, station};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Radio,
+    Telnet { local_echo: bool },
+    Ssh,
+}
+
+impl Origin {
+    fn terminal(self) -> urf::tty::Config {
+        let (echo, line_ending) = match self {
+            Self::Radio => (None, LineEnding::Cr),
+            Self::Telnet { local_echo: true } => (None, LineEnding::CrLf),
+            Self::Telnet { local_echo: false } | Self::Ssh => {
+                (Some(EchoPolicy::Character), LineEnding::CrLf)
+            }
+        };
+        urf::tty::Config { echo, line_ending, mode: Mode::Cooked, charset: Charset::Ascii }
+    }
+
+    fn line_ending(self) -> &'static [u8] {
+        match self {
+            Self::Radio => b"\r",
+            Self::Telnet { .. } | Self::Ssh => b"\r\n",
+        }
+    }
+}
+
+struct Arrival {
+    caller: Caller,
+    origin: Origin,
+    called: Address,
+    service: Option<urf::config::services::Name>,
+}
+
+pub(crate) struct Router {
+    destinations: Destinations,
+    auth: urf::auth::AuthService,
+    mheard: urf::store::mheard::Handle,
+    manager: Manager,
+    ubbnode: PathBuf,
+}
+
+fn protocol(protocol: transport::Protocol) -> Option<Protocol> {
+    match protocol {
+        transport::Protocol::Ax25 => Some(Protocol::Ax25),
+        transport::Protocol::Netrom | transport::Protocol::Inp3 => Some(Protocol::NetRom),
+        transport::Protocol::Rose => Some(Protocol::Rose),
+        transport::Protocol::Telnet => Some(Protocol::Telnet),
+        transport::Protocol::Ssh => Some(Protocol::Ssh),
+        transport::Protocol::Sftp => None,
+    }
+}
+
+fn caller_of(info: &Info) -> Option<station::Id> {
+    if let Some(user) = &info.user {
+        return Some(*user);
+    }
+    match &info.remote {
+        Address::Station(id) => Some(*id),
+        Address::X121(_) | Address::Socket(_) => None,
+    }
+}
+
+impl Router {
+    pub(crate) fn new(
+        destinations: Destinations,
+        auth: urf::auth::AuthService,
+        mheard: urf::store::mheard::Handle,
+        manager: Manager,
+        ubbnode: PathBuf,
+    ) -> Self {
+        Self { destinations, auth, mheard, manager, ubbnode }
+    }
+
+    fn ubbnode(&self, mode: &str, more: &[&str]) -> Program {
+        let mut args: Vec<OsString> = vec![mode.into()];
+        args.extend(more.iter().map(OsString::from));
+        Program {
+            path: self.ubbnode.clone(),
+            args,
+            attach: urf::config::services::Attach::Tty,
+            service: mode.to_owned(),
+        }
+    }
+
+    fn program(&self, service: &Service) -> Program {
+        match service {
+            Service::Node => self.ubbnode("node", &[]),
+            Service::Bbs => self.ubbnode("bbs", &[]),
+            Service::Chat => self.ubbnode("chat", &[]),
+            Service::Convers => self.ubbnode("convers", &[]),
+            Service::Abtp => self.ubbnode("abtp", &[]),
+            Service::Gateway(gateway) => self.ubbnode("gateway", &[gateway.name.as_str()]),
+            Service::Spawn(spawn) => Program {
+                path: spawn.program.as_path().to_path_buf(),
+                args: spawn.args.clone(),
+                attach: spawn.attach,
+                service: spawn.name.to_string(),
+            },
+        }
+    }
+
+    fn heard(&self, caller: station::Id, port: Option<urf::types::port::Name>) {
+        let heard = mheard::Heard {
+            id: caller,
+            port,
+            mode: mheard::Mode::Connected,
+            timestamp: jiff::Timestamp::now(),
+            digis: Vec::new(),
+            frequency: None,
+            locator: None,
+        };
+        if let Err(e) = self.mheard.update(&heard) {
+            log::warn!("heard-stations store: {e}");
+        }
+    }
+
+    async fn barred(&self, arrival: &Arrival, circuit: &Circuit) -> bool {
+        if !self.auth.is_disabled(arrival.caller.id.operator()) {
+            return false;
+        }
+        log::info!(
+            "{} called {}: refused, the station is barred",
+            arrival.caller.id,
+            arrival.called
+        );
+        let mut line = format!("{} is not allowed here.", arrival.caller.id).into_bytes();
+        line.extend_from_slice(arrival.origin.line_ending());
+        let _ = circuit.send(Bytes::from(line)).await;
+        circuit.disconnect();
+        true
+    }
+
+    async fn answer(&self, arrival: Arrival, circuit: Circuit) -> Answered {
+        if self.barred(&arrival, &circuit).await {
+            return Answered::Refused;
+        }
+        let service = self.destinations.service_for(&arrival.called, arrival.service.as_ref());
+        let program = self.program(&service);
+        let manager = self.manager.clone();
+        let terminal = arrival.origin.terminal();
+        tokio::spawn(async move { manager.run(program, arrival.caller, terminal, circuit).await });
+        Answered::Transfer
+    }
+
+    pub(crate) async fn offered(&self, offer: Offer) {
+        let (protocol, origin, authenticated) = match offer.login {
+            Login::Telnet { authenticated, local_echo } => {
+                (Protocol::Telnet, Origin::Telnet { local_echo }, authenticated)
+            }
+            Login::Ssh(Channel::Shell) => (Protocol::Ssh, Origin::Ssh, true),
+            Login::Ssh(Channel::Sftp) => {
+                log::info!("SFTP from {}: not served", offer.remote);
+                offer.circuit.disconnect();
+                return;
+            }
+        };
+        let arrival = Arrival {
+            caller: Caller { id: offer.user, protocol, authenticated },
+            origin,
+            called: Address::Socket(offer.local),
+            service: Some(offer.service),
+        };
+        self.answer(arrival, offer.circuit).await;
+    }
+}
+
+#[async_trait::async_trait]
+impl transport::Router for Router {
+    async fn route(&self, info: Info, circuit: Circuit) -> Answered {
+        let (Some(id), Some(protocol)) = (caller_of(&info), protocol(info.protocol)) else {
+            log::warn!("{} called {}: no callsign to run a session for", info.remote, info.local);
+            circuit.disconnect();
+            return Answered::Refused;
+        };
+        if matches!(protocol, Protocol::NetRom | Protocol::Rose) {
+            self.heard(id, info.port.clone());
+        }
+        let arrival = Arrival {
+            caller: Caller { id, protocol, authenticated: info.authenticated },
+            origin: Origin::Radio,
+            called: info.local,
+            service: info.service,
+        };
+        self.answer(arrival, circuit).await
+    }
+}
+
+pub(crate) async fn serve_offers(router: Arc<Router>, offers: async_channel::Receiver<Offer>) {
+    while let Ok(offer) = offers.recv().await {
+        router.offered(offer).await;
+    }
+}

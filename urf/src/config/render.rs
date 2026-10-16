@@ -355,9 +355,18 @@ fn relay(relay: &config::RelayConfig) -> KdlNode {
 fn spawn(spawn: &config::services::SpawnServiceConfig) -> KdlNode {
     let mut command = vec![entry(path(spawn.program.as_path()))];
     command.extend(spawn.args.iter().map(|a| entry(a.to_str().expect("an argument is text"))));
-    let mut c = vec![node("command", command)];
+    let mut c = vec![node("command", command), attach(spawn.attach)];
     c.extend(addresses(&spawn.address));
     with_children(node("spawn", [entry(spawn.name.as_str())]), c)
+}
+
+fn attach(attach: config::services::Attach) -> KdlNode {
+    use config::services::Attach;
+    match attach {
+        Attach::Tty => node("attach", [entry("tty")]),
+        Attach::Socket => node("attach", [entry("socket")]),
+        Attach::Pty { signals } => node("attach", [entry("pty"), prop("signals", signals)]),
+    }
 }
 
 fn gateway(gateway: &config::services::GatewayServiceConfig) -> KdlNode {

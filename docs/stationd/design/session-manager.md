@@ -336,6 +336,20 @@ writes its "go binary" line and sets raw therefore knows that its
 prompt went out cooked and that the first byte of the transfer is
 read raw.
 
+**What the child reads.**  In cooked mode each line reaches the
+child's standard input ended by one LF, as `ICRNL` would deliver it,
+and the input offset counts that byte; in raw mode it reads the bytes
+as they came.  What the child writes is converted to the origin's
+line ending in cooked mode and passes untouched in raw.
+
+**Which program.**  The node, BBS, chat, CONVERS and ABTP services
+keep their own blocks in the station configuration, and stationd
+runs ubbnode for them, found beside stationd's own program, as
+`ubbnode node`, `ubbnode bbs`, `ubbnode chat`, `ubbnode convers` or
+`ubbnode abtp`, attached `tty`; a gateway is `ubbnode gateway NAME`.
+A `spawn` block names any other program.  stationd reads the whole
+station configuration.
+
 **Lifetime.**  `Tty` exists from the spawn to the end of the session.
 On a `socket` or `pty` session every `Tty` call is
 `FAILED_PRECONDITION`.  When the session ends, stationd closes the

@@ -635,6 +635,7 @@ mod tests {
         // attached daemon has.
         config.services.get_or_insert_with(Default::default).spawn =
             vec![urf::config::services::SpawnServiceConfig {
+                attach: urf::config::services::Attach::Tty,
                 name: urf::config::services::Name::parse("TTYLINK").unwrap(),
                 program: urf::config::services::Program::parse("/nonexistent").unwrap(),
                 args: Vec::new(),

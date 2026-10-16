@@ -62,7 +62,6 @@ full = [
     "dep:opentelemetry-otlp",
     "dep:opentelemetry_sdk",
     "dep:packet-api",
-    "dep:terminal-api",
     "dep:rand",
     "dep:rcgen",
     "dep:rusqlite",
@@ -138,7 +137,6 @@ srp = { workspace = true, optional = true }
 strsim = { workspace = true, optional = true }
 strum.workspace = true
 thiserror.workspace = true
-terminal-api = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tokio-rustls = { workspace = true, optional = true }
 tokio-stream = { workspace = true, optional = true }

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-//! Design: [terminal-interface](/docs/stationd/design/terminal-interface.md)
-
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
@@ -28,30 +26,29 @@ const PASSWORD_PROMPT: &[u8] = b"password: ";
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(60);
 
+#[derive(Clone)]
+pub(super) struct Listener {
+    pub(super) service: urf::config::services::Name,
+    pub(super) local: SocketAddr,
+    pub(super) srp: bool,
+    pub(super) auth: AuthService,
+    pub(super) offers: async_channel::Sender<Offer>,
+}
+
 pub(super) fn run(
-    listener: TcpListener,
-    local: SocketAddr,
+    bound: TcpListener,
+    listener: Listener,
     tls: Option<TlsState>,
-    srp: bool,
-    auth: AuthService,
-    offers: async_channel::Sender<Offer>,
     stop: CancellationToken,
 ) {
-    serve::connections(listener, format!("telnet on {local}"), stop, tls, move |stream, remote| {
-        let auth = auth.clone();
-        let offers = offers.clone();
-        async move { caller(stream, remote, local, srp, &auth, &offers).await }
+    let named = format!("telnet on {}", listener.local);
+    serve::connections(bound, named, stop, tls, move |stream, remote| {
+        let listener = listener.clone();
+        async move { caller(stream, remote, &listener).await }
     });
 }
 
-async fn caller<S>(
-    stream: S,
-    remote: SocketAddr,
-    local: SocketAddr,
-    srp: bool,
-    auth: &AuthService,
-    offers: &async_channel::Sender<Offer>,
-) -> Result<(), codec::Error>
+async fn caller<S>(stream: S, remote: SocketAddr, listener: &Listener) -> Result<(), codec::Error>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -59,8 +56,9 @@ where
     let mut telnet = TelnetStream::new(Watched { io: stream, broke: broke.clone() });
     telnet.negotiate().await?;
     telnet.write_raw(LOGIN_PROMPT).await?;
+    let local = listener.local;
     let (user, authenticated) = if let Ok(user) =
-        tokio::time::timeout(LOGIN_TIMEOUT, login(&mut telnet, auth, srp)).await
+        tokio::time::timeout(LOGIN_TIMEOUT, login(&mut telnet, &listener.auth, listener.srp)).await
     {
         user?
     } else {
@@ -71,12 +69,13 @@ where
     let (ours, theirs) = pair(CIRCUIT_QUEUE);
     let offer = Offer {
         login: Login::Telnet { authenticated, local_echo: !telnet.echo },
+        service: listener.service.clone(),
         remote,
         local,
         user,
         circuit: theirs,
     };
-    match offers.try_send(offer) {
+    match listener.offers.try_send(offer) {
         Ok(()) => {}
         Err(async_channel::TrySendError::Full(_)) => {
             telnet.write_raw(b"The station is busy; try again later.\r\n").await?;

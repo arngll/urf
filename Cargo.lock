@@ -5776,26 +5776,25 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "async-trait",
  "bytes",
+ "escargot",
  "futures-util",
  "hex",
- "hmac",
+ "jiff",
  "log",
- "loom",
  "nectar",
  "rand 0.10.3",
  "russh",
  "rustix",
- "sha2 0.11.1",
+ "station",
  "tempfile",
- "terminal",
  "testkit",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
  "tokio-util",
  "tonic",
- "tonic-types",
  "urf",
 ]
 
@@ -5943,16 +5942,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
-]
-
-[[package]]
-name = "terminal"
-version = "0.1.0"
-dependencies = [
- "prost",
- "tonic",
- "tonic-prost",
- "tonic-prost-build",
 ]
 
 [[package]]
@@ -6622,7 +6611,6 @@ dependencies = [
  "rcgen",
  "rpassword",
  "rusqlite",
- "russh",
  "russh-sftp",
  "rustix",
  "rustls",
@@ -6793,7 +6781,6 @@ dependencies = [
  "strsim 0.11.1",
  "strum",
  "tempfile",
- "terminal",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",

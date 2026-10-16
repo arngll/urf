@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: ISC
+
+use bytes::Bytes;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use urf::circuit::{self, Circuit, Received};
+use urf::station::tty::{Delivered, Terminal, Written};
+use urf::tty::{self, Change, EchoPolicy, Mode, NetworkHandle, Read, TtyReader, TtyWriter};
+
+const CHUNK: usize = 4096;
+const REQUESTS: usize = 4;
+
+#[derive(Debug, thiserror::Error)]
+#[error("the session has ended")]
+pub(super) struct Ended;
+
+impl From<Ended> for tonic::Status {
+    fn from(ended: Ended) -> Self {
+        Self::unavailable(ended.to_string())
+    }
+}
+
+enum Request {
+    Terminal(oneshot::Sender<Terminal>),
+    Apply { change: Change, after: Written, reply: oneshot::Sender<Delivered> },
+    Drain { after: Written, reply: oneshot::Sender<()> },
+}
+
+impl Request {
+    fn after(&self) -> Written {
+        match self {
+            Self::Terminal(_) => Written(0),
+            Self::Apply { after, .. } | Self::Drain { after, .. } => *after,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Discipline {
+    requests: mpsc::Sender<Request>,
+}
+
+impl Discipline {
+    async fn ask<T>(
+        &self,
+        request: impl FnOnce(oneshot::Sender<T>) -> Request,
+    ) -> Result<T, Ended> {
+        let (reply, answer) = oneshot::channel();
+        self.requests.send(request(reply)).await.map_err(|_| Ended)?;
+        answer.await.map_err(|_| Ended)
+    }
+
+    pub(super) async fn terminal(&self) -> Result<Terminal, Ended> {
+        self.ask(Request::Terminal).await
+    }
+
+    pub(super) async fn apply(&self, change: Change, after: Written) -> Result<Delivered, Ended> {
+        self.ask(|reply| Request::Apply { change, after, reply }).await
+    }
+
+    pub(super) async fn drain(&self, after: Written) -> Result<(), Ended> {
+        self.ask(|reply| Request::Drain { after, reply }).await
+    }
+}
+
+struct Network {
+    sender: circuit::Sender,
+}
+
+impl NetworkHandle for Network {
+    async fn write(&mut self, data: &[u8]) {
+        let _ = self.sender.send(Bytes::copy_from_slice(data)).await;
+    }
+
+    async fn flush(&mut self) {}
+
+    async fn set_mode(&mut self, _: Mode) {}
+}
+
+pub(super) struct Bridged {
+    pub(super) discipline: Discipline,
+    pub(super) hung_up: CancellationToken,
+    pub(super) done: tokio::task::JoinHandle<()>,
+}
+
+pub(super) fn start<C>(circuit: Circuit, child: C, config: tty::Config) -> Bridged
+where
+    C: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let line_ending = config.line_ending;
+    let (sender, reader) = circuit.split();
+    let (tty_reader, writer, feed) = tty::spawn(config, Network { sender: sender.clone() });
+    let (from_child, to_child) = tokio::io::split(child);
+    let hung_up = CancellationToken::new();
+    tokio::spawn(heard(reader, feed, writer.clone(), hung_up.clone()));
+    tokio::spawn(typed(tty_reader, to_child));
+    let (requests, asked) = mpsc::channel(REQUESTS);
+    let output = Output { writer, line_ending, written: Written(0), asked: Some(asked) };
+    let done = tokio::spawn(async move {
+        output.run(from_child).await;
+        sender.disconnect();
+    });
+    Bridged { discipline: Discipline { requests }, hung_up, done }
+}
+
+async fn heard(
+    mut reader: Box<dyn circuit::Reader>,
+    feed: mpsc::Sender<Bytes>,
+    writer: TtyWriter,
+    hung_up: CancellationToken,
+) {
+    loop {
+        match reader.recv().await {
+            Ok(Received::Data(data)) => {
+                if feed.send(data).await.is_err() {
+                    break;
+                }
+            }
+            Ok(Received::Terminal(circuit::Terminal::LocalEcho(local))) => {
+                let echo = (!local).then_some(EchoPolicy::Character);
+                let _ = writer.set_echo(echo).await;
+            }
+            Ok(Received::Terminal(_) | Received::Reset(_) | Received::Lost(_)) => {}
+            Ok(Received::Closed(_)) | Err(_) => break,
+        }
+    }
+    hung_up.cancel();
+}
+
+async fn typed(mut reader: TtyReader, mut to_child: impl AsyncWrite + Unpin) {
+    while let Ok(read) = reader.read(CHUNK).await {
+        let written = match read {
+            Read::Line(line) => to_child.write_all(&[&line[..], b"\n"].concat()).await,
+            Read::Raw(bytes) => to_child.write_all(&bytes).await,
+        };
+        if written.is_err() {
+            break;
+        }
+    }
+    let _ = to_child.shutdown().await;
+}
+
+struct Output {
+    writer: TtyWriter,
+    line_ending: tty::LineEnding,
+    written: Written,
+    asked: Option<mpsc::Receiver<Request>>,
+}
+
+impl Output {
+    async fn run(mut self, mut from_child: impl AsyncRead + Unpin) {
+        let mut waiting: Option<Request> = None;
+        let mut chunk = vec![0; CHUNK];
+        loop {
+            if let Some(request) = waiting.take_if(|request| request.after() <= self.written) {
+                self.answer(request).await;
+                continue;
+            }
+            let room = waiting.as_ref().map_or(CHUNK, |request| {
+                usize::try_from(request.after().0 - self.written.0).unwrap_or(CHUNK).min(CHUNK)
+            });
+            tokio::select! {
+                biased;
+                asked = next(&mut self.asked), if waiting.is_none() && self.asked.is_some() => {
+                    match asked {
+                        Some(request) => waiting = Some(request),
+                        None => self.asked = None,
+                    }
+                }
+                read = from_child.read(&mut chunk[..room]) => {
+                    let Ok(n @ 1..) = read else { break };
+                    self.written.0 += u64::try_from(n).unwrap_or(u64::MAX);
+                    if self.writer.write_text(Bytes::copy_from_slice(&chunk[..n])).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = self.writer.flush().await;
+    }
+
+    async fn answer(&mut self, request: Request) {
+        match request {
+            Request::Terminal(reply) => {
+                if let Ok(settings) = self.writer.settings().await {
+                    let _ = reply.send(Terminal {
+                        mode: settings.mode,
+                        echo: settings.echo,
+                        line_ending: self.line_ending,
+                        charset: settings.charset,
+                        delivered: Delivered(settings.read),
+                        written: self.written,
+                    });
+                }
+            }
+            Request::Apply { change, reply, .. } => {
+                if let Ok(read) = self.writer.apply(change).await {
+                    let _ = reply.send(Delivered(read));
+                }
+            }
+            Request::Drain { reply, .. } => {
+                if self.writer.flush().await.is_ok() {
+                    let _ = reply.send(());
+                }
+            }
+        }
+    }
+}
+
+async fn next(asked: &mut Option<mpsc::Receiver<Request>>) -> Option<Request> {
+    match asked {
+        Some(asked) => asked.recv().await,
+        None => std::future::pending().await,
+    }
+}

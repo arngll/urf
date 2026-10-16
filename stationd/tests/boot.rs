@@ -3,11 +3,6 @@
 //! Two-process boot test, daemon half.
 //!
 //! Design: [session-daemon](/docs/stationd/design/session-daemon.md).
-//!
-//! The stationd binary is the station daemon: it boots from a config
-//! containing only daemon sections, and it rejects application
-//! sections — those belong in ubbnode.kdl.  The application half of
-//! the boot test lives in the ubbnode package.
 
 use std::io::Write;
 use std::path::Path;
@@ -134,7 +129,7 @@ tnc {{
     );
 
     let mut child = spawn_stationd(&config);
-    child.says("stationd daemon up: N7LEM — engine at http://127.0.0.1:", Duration::from_secs(10));
+    child.says("stationd daemon up: N7LEM — packetd at http://127.0.0.1:", Duration::from_secs(10));
     assert!(child.try_wait().is_none(), "daemon exited after reporting up");
 
     child.sigterm();
@@ -144,62 +139,6 @@ tnc {{
         "daemon exit status: {:?}; stderr: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-/// The daemon rejects a config with application sections, naming
-/// them.
-#[test]
-fn daemon_rejects_application_config() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = write_config(
-        dir.path(),
-        r#"
-station {
-    id "N7LEM"
-}
-services {
-    telnet {
-        address tcp "127.0.0.1" 0
-    }
-}
-"#,
-    );
-
-    let child = spawn_stationd(&config);
-    let output = child.wait_exit(Duration::from_secs(5));
-    assert!(!output.status.success(), "daemon must reject application sections");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("telnet in services belongs in ubbnode's config (ubbnode.kdl)"),
-        "error names the offending section, got: {stderr}"
-    );
-}
-
-#[test]
-fn daemon_rejects_spawn_config() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = write_config(
-        dir.path(),
-        r#"
-station {
-    id "N7LEM"
-}
-services {
-    spawn "ECHO" {
-        command "/bin/true"
-    }
-}
-"#,
-    );
-
-    let child = spawn_stationd(&config);
-    let output = child.wait_exit(Duration::from_secs(5));
-    assert!(!output.status.success(), "daemon must reject spawn services");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("spawn in services belongs in ubbnode's config (ubbnode.kdl)"),
-        "error names spawn services, got: {stderr}"
     );
 }
 
@@ -238,16 +177,6 @@ fn check_reports_a_bad_config_and_fails() {
         stderr.contains(r#"unknown key "locater" in station (did you mean "locator"?)"#),
         "{stderr}"
     );
-
-    let config =
-        write_config(dir.path(), "station {\n    id \"N7LEM\"\n}\nservices {\n    bbs { }\n}\n");
-    let output = spawn_stationd_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("line 5: bbs in services belongs in ubbnode's config (ubbnode.kdl)"),
-        "{stderr}"
-    );
 }
 
 #[test]
@@ -263,84 +192,6 @@ fn the_reference_config_passes_check() {
         String::from_utf8_lossy(&output.stdout),
         "station: N7LEM\ntnc: http://127.0.0.1:9100\nsessions: unix /run/stationd/sessions.sock\n"
     );
-}
-
-#[test]
-fn the_daemon_serves_telnet_sessions_on_its_socket() {
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("stationd.sock");
-    let config = write_config(
-        dir.path(),
-        &format!(
-            r#"
-station {{
-    id "N7LEM"
-    storage ":memory:"
-}}
-sessions {{
-    address unix "{}"
-}}
-"#,
-            socket.display()
-        ),
-    );
-    let child = spawn_stationd(&config);
-    child.says("stationd daemon up", Duration::from_secs(10));
-    assert!(socket.exists(), "the daemon serves the session interface on {}", socket.display());
-
-    let telnet = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
-        use terminal_api::v1;
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let channel = urf::dial::unix(socket.clone()).await.unwrap();
-        let mut client = v1::terminal_client::TerminalClient::new(channel);
-        let listener = client
-            .listen(v1::ListenRequest {
-                protocol: Some(v1::listen_request::Protocol::Telnet(v1::TelnetListen {
-                    address: Some(urf::terminal::wire::socket_address(telnet)),
-                    tls: None,
-                    srp: false,
-                })),
-                backlog: None,
-                service: "telnet".to_owned(),
-            })
-            .await
-            .unwrap()
-            .into_inner()
-            .listener;
-        let mut calls = client.calls(v1::CallsRequest { listener }).await.unwrap().into_inner();
-
-        let mut caller = tokio::net::TcpStream::connect(telnet).await.unwrap();
-        let mut heard = Vec::new();
-        let mut chunk = [0u8; 256];
-        while !String::from_utf8_lossy(&heard).contains("user: ") {
-            let n = caller.read(&mut chunk).await.unwrap();
-            assert!(n > 0, "hung up before the login prompt");
-            heard.extend_from_slice(&chunk[..n]);
-        }
-        caller.write_all(b"W1AW\r\n").await.unwrap();
-
-        let offered = tokio::time::timeout(Duration::from_secs(5), calls.message())
-            .await
-            .expect("an offer")
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            (offered.user.as_str(), offered.protocol),
-            (
-                "W1AW",
-                Some(v1::offered::Protocol::Telnet(v1::TelnetCaller {
-                    authenticated: false,
-                    local_echo: false
-                }))
-            )
-        );
-    });
-
-    child.sigterm();
-    let output = child.wait_exit(Duration::from_secs(5));
-    assert!(output.status.success(), "daemon exit status: {:?}", output.status);
 }
 
 #[test]

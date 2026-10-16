@@ -37,7 +37,7 @@ const FEED_CHANNEL_CAP: usize = 64;
 
 /// Result of a TTY read operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Read {
+pub enum Read {
     /// Complete line extracted in cooked mode (without terminator).
     Line(Bytes),
     /// Raw bytes returned in raw mode.
@@ -129,6 +129,34 @@ enum Cmd {
     SetMode(Mode),
     SetEcho(Option<EchoPolicy>),
     Flush(oneshot::Sender<()>),
+    Apply(Change, oneshot::Sender<u64>),
+    Settings(oneshot::Sender<Settings>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Mode(Mode),
+    Echo(Option<EchoPolicy>),
+    Charset(Charset),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    pub mode: Mode,
+    pub echo: Option<EchoPolicy>,
+    pub line_ending: LineEnding,
+    pub charset: Charset,
+    pub read: u64,
+}
+
+impl Read {
+    fn counted(&self) -> u64 {
+        let length = match self {
+            Self::Line(line) => line.len() + 1,
+            Self::Raw(bytes) => bytes.len(),
+        };
+        u64::try_from(length).unwrap_or(u64::MAX)
+    }
 }
 
 impl TtyReader {
@@ -139,7 +167,7 @@ impl TtyReader {
     ///
     /// In raw mode: pends until at least one byte is available;
     /// returns `Read::Raw` with up to `max_size` bytes.
-    pub(crate) async fn read(&mut self, max_size: usize) -> Result<Read, Error> {
+    pub async fn read(&mut self, max_size: usize) -> Result<Read, Error> {
         let pending = match &mut self.pending {
             Some(pending) => pending,
             None => {
@@ -201,6 +229,18 @@ impl TtyWriter {
     pub async fn flush(&self) -> Result<(), Error> {
         let (reply, done) = oneshot::channel();
         self.cmd_tx.send(Cmd::Flush(reply)).await.map_err(|_| Error::Disconnected)?;
+        done.await.map_err(|_| Error::Disconnected)
+    }
+
+    pub async fn apply(&self, change: Change) -> Result<u64, Error> {
+        let (reply, done) = oneshot::channel();
+        self.cmd_tx.send(Cmd::Apply(change, reply)).await.map_err(|_| Error::Disconnected)?;
+        done.await.map_err(|_| Error::Disconnected)
+    }
+
+    pub async fn settings(&self) -> Result<Settings, Error> {
+        let (reply, done) = oneshot::channel();
+        self.cmd_tx.send(Cmd::Settings(reply)).await.map_err(|_| Error::Disconnected)?;
         done.await.map_err(|_| Error::Disconnected)
     }
 }
@@ -294,6 +334,7 @@ async fn run(
         echo: config.echo,
         line_ending: config.line_ending,
         charset: config.charset,
+        read: 0,
     };
 
     let mut reading = true;
@@ -313,6 +354,9 @@ async fn run(
                 };
                 let result =
                     do_read(&mut state, &mut network, &mut feed_rx, &mut cmd_rx, max_size).await;
+                if let Ok(read) = &result {
+                    state.read += read.counted();
+                }
                 let _ = reply.send(result);
             }
         }
@@ -348,6 +392,7 @@ struct TtyState {
     echo: Option<EchoPolicy>,
     line_ending: LineEnding,
     charset: Charset,
+    read: u64,
 }
 
 /// Dispatch a read based on current mode.
@@ -673,14 +718,7 @@ async fn handle_inline_cmd(
             state.input = input;
             InlineResult::Continue
         }
-        Cmd::SetMode(m) => {
-            // A mode switch discards nothing: input waits for the
-            // next read, which takes it in the new mode.
-            let was = state.mode;
-            state.mode = m;
-            network.set_mode(m).await;
-            if m == was { InlineResult::Continue } else { InlineResult::ModeChanged }
-        }
+        Cmd::SetMode(m) => set_mode(state, network, m).await,
         Cmd::SetEcho(e) => {
             state.echo = e;
             InlineResult::Continue
@@ -690,7 +728,40 @@ async fn handle_inline_cmd(
             let _ = done.send(());
             InlineResult::Continue
         }
+        Cmd::Apply(change, done) => {
+            let _ = done.send(state.read);
+            match change {
+                Change::Mode(m) => set_mode(state, network, m).await,
+                Change::Echo(e) => {
+                    state.echo = e;
+                    InlineResult::Continue
+                }
+                Change::Charset(c) => {
+                    state.charset = c;
+                    InlineResult::Continue
+                }
+            }
+        }
+        Cmd::Settings(done) => {
+            let _ = done.send(Settings {
+                mode: state.mode,
+                echo: state.echo,
+                line_ending: state.line_ending,
+                charset: state.charset,
+                read: state.read,
+            });
+            InlineResult::Continue
+        }
     }
+}
+
+async fn set_mode(state: &mut TtyState, network: &mut impl NetworkHandle, m: Mode) -> InlineResult {
+    // A mode switch discards nothing: input waits for the
+    // next read, which takes it in the new mode.
+    let was = state.mode;
+    state.mode = m;
+    network.set_mode(m).await;
+    if m == was { InlineResult::Continue } else { InlineResult::ModeChanged }
 }
 
 // ── Output conversion ────────────────────────────────────────────

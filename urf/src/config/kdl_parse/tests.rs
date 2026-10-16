@@ -1769,3 +1769,33 @@ fn the_oldest_r_line_date_taken_is_max_age_days_thirty_unless_said() {
     assert_eq!(lifetimes("services { bbs { max_age_days 10 } }"), 10);
     assert_eq!(lifetimes("services { bbs { } }"), 30);
 }
+
+#[test]
+fn a_spawn_service_names_how_its_program_is_attached() {
+    use config::services::Attach;
+    let attached = |text: &str| {
+        accept(&format!(r#"services {{ spawn "TIP" {{ command "/usr/local/bin/tip"; {text} }} }}"#))
+            .services
+            .unwrap()
+            .spawn[0]
+            .attach
+    };
+    assert_eq!(attached(r#"attach "tty""#), Attach::Tty);
+    assert_eq!(attached(r#"attach "socket""#), Attach::Socket);
+    assert_eq!(attached(r#"attach "pty""#), Attach::Pty { signals: true });
+    assert_eq!(attached(r#"attach "pty" signals=#false"#), Attach::Pty { signals: false });
+    assert_eq!(attached(""), Attach::Tty);
+    let err =
+        parse(r#"services { spawn "TIP" { command "/bin/tip"; attach "serial" } }"#).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "invalid value for spawn \"TIP\" attach: 'serial' (is tty, socket or pty)"
+    );
+    let err =
+        parse(r#"services { spawn "TIP" { command "/bin/tip"; attach "tty" signals=#true } }"#)
+            .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "invalid value for spawn \"TIP\" attach: 'tty' (only a pty takes signals=)"
+    );
+}

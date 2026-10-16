@@ -2,9 +2,15 @@
 
 //! Design: [session-daemon](/docs/stationd/design/session-daemon.md)
 
-mod sync;
+mod internet;
+mod router;
+mod session;
+mod table;
 mod telnet;
-mod terminals;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context as _;
 
@@ -12,9 +18,12 @@ use urf::config::schema::Owner;
 use urf::config::summary::summary;
 use urf::config::{Command, Invocation};
 
+const GRACE: Duration = Duration::from_secs(5);
+const MONITOR: usize = 64;
+
 fn engine_state(sc: &urf::config::Config) -> String {
     match &sc.tnc {
-        Some(engine) => format!("engine at {}", engine.address),
+        Some(engine) => format!("packetd at {}", engine.address),
         None => "packetd not attached".to_owned(),
     }
 }
@@ -26,25 +35,31 @@ fn check(invocation: &Invocation) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn serve_sessions(
+fn ubbnode() -> anyhow::Result<PathBuf> {
+    let me = std::env::current_exe().context("cannot find stationd's own program")?;
+    Ok(me.with_file_name("ubbnode"))
+}
+
+fn packetd(
     sc: &urf::config::Config,
-    sessions: &urf::config::SessionsConfig,
-    stop: tokio_util::sync::CancellationToken,
-) -> anyhow::Result<()> {
-    let identities = urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
-    let identity = urf::identity::Local::new(identities);
-    let auth = urf::auth::AuthService::new(urf::auth::Config::from(sc), identity);
-    terminals::serve(terminals::Service::new(auth), &sessions.address, stop)
-        .await
-        .map_err(|e| anyhow::anyhow!("cannot serve sessions on {}: {e}", sessions.address))?;
-    Ok(())
+    destinations: &urf::session::Destinations,
+    router: Arc<router::Router>,
+) -> Option<urf::packet::Protocol> {
+    let tnc = sc.tnc.as_ref()?;
+    let listeners = urf::packet::Listeners::new(
+        &sc.station.id,
+        sc.netrom.as_ref().map(|netrom| &netrom.id),
+        destinations,
+    );
+    let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
+    let attached = urf::packet::Protocol::attach(&tnc.address, listeners, monitor);
+    attached.listen(router);
+    Some(attached)
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // Parse config before telemetry so config-file settings take effect.
-    // Errors go to stderr via anyhow — no logger needed yet.
-    let invocation = Invocation::parse(std::env::args().skip(1), "stationd.kdl", Owner::Daemon)?;
+    let invocation = Invocation::parse(std::env::args().skip(1), "stationd.kdl", Owner::Either)?;
 
     let signals = match invocation.command {
         Command::Run => {
@@ -55,20 +70,39 @@ async fn main() -> anyhow::Result<()> {
     };
     let sc = invocation.load()?;
     let sc: &urf::config::Config = &sc;
+    let config_path = std::path::absolute(&invocation.config_path)?;
 
     let _telemetry = urf::telemetry::init("stationd", &sc.telemetry)?;
 
     let my_id = sc.station.id;
-
     log::info!("stationd daemon starting");
     log::info!("Station: {my_id}");
 
-    let cancel = tokio_util::sync::CancellationToken::new();
-    if let Some(sessions) = &sc.sessions {
-        serve_sessions(sc, sessions, cancel.child_token()).await?;
-    }
+    let identities = urf::identity::store::Handle::open(&urf::store::db_path(sc, "identity.db")?)?;
+    let auth = urf::auth::AuthService::new(
+        urf::auth::Config::from(sc),
+        urf::identity::Local::new(identities),
+    );
+    let keep = sc
+        .services
+        .as_ref()
+        .and_then(|services| services.heard.as_ref())
+        .map_or(urf::store::mheard::KEEP, |heard| heard.keep);
+    let mheard = urf::store::mheard::Handle::open(&urf::store::db_path(sc, "mheard.db")?, keep)?;
+    let destinations = urf::session::Destinations::from_config(sc)?;
+    let manager = session::Manager::new(config_path, table::Table::spawn(), GRACE);
+    let router = Arc::new(router::Router::new(
+        destinations.clone(),
+        auth.clone(),
+        mheard,
+        manager,
+        ubbnode()?,
+    ));
 
-    // ── Main loop: shutdown coordination only ───────────────────────
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let offers = internet::start(&internet::listens(sc), &auth, &cancel)?;
+    tokio::spawn(router::serve_offers(router.clone(), offers));
+    let _packetd = packetd(sc, &destinations, router);
 
     log::info!("stationd daemon up: {my_id} — {}", engine_state(sc));
     signals.received().await;

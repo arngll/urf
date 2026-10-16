@@ -803,6 +803,7 @@ mod terminal_tests {
         let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).spawn =
             vec![urf::config::services::SpawnServiceConfig {
+                attach: urf::config::services::Attach::Tty,
                 name: urf::config::services::Name::parse("ECHO").unwrap(),
                 program: urf::config::services::Program::parse("/bin/cat").unwrap(),
                 args: Vec::new(),

@@ -525,11 +525,17 @@ fn service_name() -> impl Strategy<Value = services::Name> {
 }
 
 fn spawn() -> BoxedStrategy<services::SpawnServiceConfig> {
-    (service_name(), "(?s).{1,12}", texts(), addresses())
-        .prop_map(|(name, program, args, address)| services::SpawnServiceConfig {
+    let attach = prop_oneof![
+        Just(services::Attach::Tty),
+        Just(services::Attach::Socket),
+        any::<bool>().prop_map(|signals| services::Attach::Pty { signals }),
+    ];
+    (service_name(), "(?s).{1,12}", texts(), attach, addresses())
+        .prop_map(|(name, program, args, attach, address)| services::SpawnServiceConfig {
             name,
             program: services::Program::parse(program).unwrap(),
             args: args.into_iter().map(Into::into).collect(),
+            attach,
             address,
         })
         .boxed()

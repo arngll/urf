@@ -133,7 +133,10 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
         tonic::transport::Server::builder()
             .add_service(v1::sessions_server::SessionsServer::new(Table))
             .add_service(v1::tty_server::TtyServer::new(Discipline))
-            .serve_with_incoming(tokio_stream::iter([Ok::<_, std::io::Error>(ours)])),
+            .serve_with_incoming(tokio_stream::StreamExt::chain(
+                tokio_stream::once(Ok::<_, std::io::Error>(ours)),
+                tokio_stream::pending(),
+            )),
     );
     let output = child.await.unwrap().unwrap();
     server.abort();

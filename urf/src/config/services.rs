@@ -233,11 +233,11 @@ impl Name {
     }
 
     /// A name the code itself gives a service.
-    pub(crate) fn given(text: &'static str) -> Self {
+    pub fn given(text: &'static str) -> Self {
         Self::parse(text).expect("a name the code gives is not empty")
     }
 
-    pub(crate) fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }
@@ -279,8 +279,19 @@ pub struct SpawnServiceConfig {
     pub program: Program,
     /// Arguments (not including argv\[0\]).
     pub args: Vec<OsString>,
+    pub attach: Attach,
     /// Where this service is reachable.
     pub address: Vec<Address>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Attach {
+    #[default]
+    Tty,
+    Socket,
+    Pty {
+        signals: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -488,6 +499,7 @@ mod tests {
                 name: Name::parse("TIP").unwrap(),
                 program: Program::parse("/usr/local/bin/tip").unwrap(),
                 args: Vec::new(),
+                attach: Attach::Tty,
                 address: Vec::new(),
             }],
         };
