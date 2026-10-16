@@ -3,7 +3,7 @@
 //! What the modem binaries have in common: how much a channel holds
 //! for a listener that is behind, how a listener hears every channel
 //! at once, the answers a modem gives, and the `name=value` arguments
-//! on their command lines.  ether and axudp include this by path, as
+//! on their command lines.  ether and axinetd include this by path, as
 //! they do `listen.rs`, having no crate of their own to share it
 //! through.
 

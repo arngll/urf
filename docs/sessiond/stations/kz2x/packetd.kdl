@@ -43,7 +43,7 @@ modem "udp1" {
 // ordering and retransmission to TCP instead of to AX.25 over a
 // lossy path.  This end connects, as LinBPQ's TCP-Master does:
 //
-//     axudp --listen 127.0.0.1:10095 --tcp-connect kw1u=<host>:<port>
+//     axinetd --listen 127.0.0.1:10095 --tcp-connect kw1u=<host>:<port>
 //
 // The host and port are KW1U's to give; fill them in before running.
 modem "tcp" {

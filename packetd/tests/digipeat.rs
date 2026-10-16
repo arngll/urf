@@ -39,14 +39,14 @@ fn end_station(modem: u16, callsign: &str, channel: &str) -> Station {
     Station::new(callsign, &modem_at(modem)).port("p1", channel)
 }
 
-/// The modem `axudp` serves on `port`.
+/// The modem `axinetd` serves on `port`.
 fn modem_at(port: u16) -> Address {
     Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
 }
 
-/// One `axudp` for a station: `bind` is its UDP address, and each
+/// One `axinetd` for a station: `bind` is its UDP address, and each
 /// channel names a neighbor to reach on it.
-fn axudp(
+fn axinetd(
     dir: &Path,
     name: &str,
     modem: u16,
@@ -65,11 +65,11 @@ fn axudp(
     }
     let borrowed: std::vec::Vec<&str> = args.iter().map(String::as_str).collect();
     let child = spawn(
-        Path::new(env!("CARGO_BIN_EXE_axudp")),
+        Path::new(env!("CARGO_BIN_EXE_axinetd")),
         &borrowed,
-        &dir.join(format!("axudp-{name}.log")),
+        &dir.join(format!("axinetd-{name}.log")),
     );
-    wait_for_port("axudp", modem, Duration::from_secs(10));
+    wait_for_port("axinetd", modem, Duration::from_secs(10));
     child
 }
 
@@ -81,9 +81,9 @@ fn a_call_packetd_digipeats_between_two_packetd_reaches_the_far_end() {
     // The station in the middle has a channel per neighbor, and each
     // of its ports repeats to the other.
     let _radios = [
-        axudp(&dir, "a", a_modem, a_udp, &[("2m", d_udp)]),
-        axudp(&dir, "digi", d_modem, d_udp, &[("2m", a_udp), ("70cm", b_udp)]),
-        axudp(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]),
+        axinetd(&dir, "a", a_modem, a_udp, &[("2m", d_udp)]),
+        axinetd(&dir, "digi", d_modem, d_udp, &[("2m", a_udp), ("70cm", b_udp)]),
+        axinetd(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]),
     ];
     let a = Packetd::start(&bins, &dir, "a", &end_station(a_modem, "N7LEM", "2m"));
     let _digi = Packetd::start(
@@ -183,7 +183,7 @@ struct Relay {
 fn relay(bins: &Bins, dir: &Path, call: &str, alias: &str, ends: (u16, u16)) -> Relay {
     let [udp, modem] = free_ports::<2>();
     let children = std::vec![
-        axudp(dir, "digi", modem, udp, &[("2m", ends.0), ("70cm", ends.1)]),
+        axinetd(dir, "digi", modem, udp, &[("2m", ends.0), ("70cm", ends.1)]),
         Packetd::start(bins, dir, "digi", &relay_station(modem, call, alias, ["2m", "70cm"]),)
             .child,
     ];
@@ -257,7 +257,7 @@ fn a_call_from_packetd_through_packetd_reaches_linbpq() {
     let d_udp = middle.udp;
     let mut children = middle.children;
 
-    children.push(axudp(&dir, "a", a_modem, a_udp, &[("2m", d_udp)]));
+    children.push(axinetd(&dir, "a", a_modem, a_udp, &[("2m", d_udp)]));
     let a = Packetd::start(&bins, &dir, "a", &end_station(a_modem, "N7LEM", "2m"));
     let a_sessions = a.sessions.url();
     children.push(a.child);
@@ -330,7 +330,7 @@ fn a_call_from_linbpq_through_packetd_reaches_packetd() {
         telnet,
         &[("RELAY", d_udp), ("VK3XX", d_udp), ("VK2DOT", d_udp)],
     ));
-    children.push(axudp(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]));
+    children.push(axinetd(&dir, "b", b_modem, b_udp, &[("70cm", d_udp)]));
     let b = Packetd::start(&bins, &dir, "b", &end_station(b_modem, "VK2DOT", "70cm"));
     let b_sessions = b.sessions.url();
     children.push(b.child);

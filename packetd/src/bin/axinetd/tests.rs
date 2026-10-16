@@ -87,7 +87,7 @@ async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
     assert_eq!((early.accepted, early.error.as_str()), (false, "the TCP peer is not connected"));
 
     let master = over_tcp(Side::Connect(stream_at)).await;
-    let connected = |axudp: &Axudp| match &axudp.channels["link"].peer {
+    let connected = |axinetd: &Axinetd| match &axinetd.channels["link"].peer {
         Peer::Tcp { connected, .. } => connected.load(Ordering::SeqCst),
         Peer::Udp(_) => false,
     };
@@ -110,9 +110,11 @@ async fn a_frame_crosses_two_axudp_peered_over_tcp_each_way() {
     assert_eq!(heard.payload, b"and back".to_vec());
 }
 
-async fn over_tcp(side: Side) -> Arc<Axudp> {
+async fn over_tcp(side: Side) -> Arc<Axinetd> {
     let unused: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    Axudp::start(unused, &[("link".into(), Reach::Tcp(side, Framing::Trailer))], 500).await.unwrap()
+    Axinetd::start(unused, &[("link".into(), Reach::Tcp(side, Framing::Trailer))], 500)
+        .await
+        .unwrap()
 }
 
 fn on_link(payload: &[u8]) -> modem::TransmitRequest {
@@ -124,15 +126,15 @@ fn on_link(payload: &[u8]) -> modem::TransmitRequest {
     }
 }
 
-async fn transmitted(axudp: &Axudp, payload: &[u8]) -> modem::TransmitResponse {
-    axudp.transmit(Request::new(on_link(payload))).await.unwrap().into_inner()
+async fn transmitted(axinetd: &Axinetd, payload: &[u8]) -> modem::TransmitResponse {
+    axinetd.transmit(Request::new(on_link(payload))).await.unwrap().into_inner()
 }
 
-async fn hearing(axudp: &Axudp) -> <Axudp as Modem>::ReceiveFramesStream {
-    axudp.receive_frames(Request::new(modem::ReceiveRequest {})).await.unwrap().into_inner()
+async fn hearing(axinetd: &Axinetd) -> <Axinetd as Modem>::ReceiveFramesStream {
+    axinetd.receive_frames(Request::new(modem::ReceiveRequest {})).await.unwrap().into_inner()
 }
 
-async fn next(stream: &mut <Axudp as Modem>::ReceiveFramesStream) -> modem::Frame {
+async fn next(stream: &mut <Axinetd as Modem>::ReceiveFramesStream) -> modem::Frame {
     tokio::time::timeout(Duration::from_secs(5), stream.next())
         .await
         .expect("a frame is heard")
@@ -150,8 +152,8 @@ async fn a_frame_transmitted_to_a_peer_is_received_there_as_it_was() {
     let probe_b = UdpSocket::bind(a_udp).await.unwrap();
     let addr_b = probe_b.local_addr().unwrap();
     drop(probe_b);
-    let a = Axudp::start(addr_a, &[("link".into(), Reach::Udp(addr_b))], 500).await.unwrap();
-    let b = Axudp::start(addr_b, &[("link".into(), Reach::Udp(addr_a))], 500).await.unwrap();
+    let a = Axinetd::start(addr_a, &[("link".into(), Reach::Udp(addr_b))], 500).await.unwrap();
+    let b = Axinetd::start(addr_b, &[("link".into(), Reach::Udp(addr_a))], 500).await.unwrap();
 
     let mut heard_at_b = hearing(&b).await;
     let sent = transmitted(&a, b"an AX.25 or ARNGLL frame").await;

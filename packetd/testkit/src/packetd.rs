@@ -56,7 +56,7 @@ impl Bins {
         self.dir.join("call")
     }
 
-    /// Another binary built beside them, `axudp` say.
+    /// Another binary built beside them, `axinetd` say.
     pub fn bin(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }

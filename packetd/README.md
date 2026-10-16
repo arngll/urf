@@ -25,7 +25,7 @@ Binaries:
 * `packetd <config.kdl>`: the node.
 * `ether`: a modem with no radio in it, for tests: channels with
   loss and delay decided by a seed.
-* `axudp`: a frame transport over UDP or TCP, shaped like a modem,
+* `axinetd`: a frame transport over UDP or TCP, shaped like a modem,
   for reaching other software on a network.
 * `call`: places a call, sends a datagram or prints what the node
   hears, through a node's session interface.

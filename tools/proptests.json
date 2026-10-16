@@ -127,9 +127,9 @@
   "packetd/src/beacon.rs::Beacons": {
     "not_a_codec": "frame builds the UI frames a beacon sends; it reads no bytes"
   },
-  "packetd/src/bin/axudp.rs::Delimited": {
-    "round_trip": "packetd::bin/axudp tests::properties::frames_on_the_stream_decode_in_order",
-    "never_panics": "packetd::bin/axudp tests::properties::any_stream_decodes_or_is_skipped"
+  "packetd/src/bin/axinetd.rs::Delimited": {
+    "round_trip": "packetd::bin/axinetd tests::properties::frames_on_the_stream_decode_in_order",
+    "never_panics": "packetd::bin/axinetd tests::properties::any_stream_decodes_or_is_skipped"
   },
   "packetd/src/config.rs::Config": {
     "decode_only": "the configuration is read, never written back",

@@ -86,7 +86,7 @@ packetd/
 │   ├── metrics.rs         # OpenTelemetry OTLP counters
 │   └── bin/
 │       ├── ether.rs       # A modem with no radio in it (tests, interop)
-│       ├── axudp.rs       # A frame transport over UDP, shaped like a modem
+│       ├── axinetd.rs       # A frame transport over UDP, shaped like a modem
 │       └── call.rs        # Place a call through a node's session interface
 ├── proto/
 │   └── modem.proto        # Copied from timberwolf
@@ -2500,7 +2500,7 @@ modem "tw" {
 }
 
 modem "udp" {
-    address url "http://192.0.2.7:50061"   // an axudp on another host, whose channels are peers
+    address url "http://192.0.2.7:50061"   // an axinetd on another host, whose channels are peers
 }
 
 port "vhf" {
@@ -2591,7 +2591,7 @@ gives both a rate and a modulation is refused (ukza-mho.4).
 
 **Modems and ports (ukza-65v).**  A modem is a gRPC service that
 speaks `modem.proto` at an address: a timberwolf driving one or more
-radios, an axudp whose channels are UDP peers, an ether in a test.
+radios, an axinetd whose channels are UDP peers, an ether in a test.
 The `modem` table names each one; a port names its modem and the
 channel on it.  The two are decoupled on purpose: a station's frames
 come from more than one source, and one modem drives more than one
@@ -2615,7 +2615,7 @@ modem on this host, which is where one usually is -- a socket has no
 port to allocate and is protected by the filesystem, not by trusting
 loopback -- or `http://host:port` (`https://` with TLS) for one
 elsewhere; a bare `host:port` is refused rather than guessed at.
-`ether` and `axudp` take `--listen` as a path or a `host:port` the
+`ether` and `axinetd` take `--listen` as a path or a `host:port` the
 same way timberwolf does.
 
 A port's `modulation` and `framing` say how it transmits a frame it
@@ -2625,7 +2625,7 @@ another goes out the way that one came in: the port remembers, per
 station heard on it, the modulation and framing of the last frame
 from that station, and a frame addressed to that station is
 transmitted the same way.  A modem that does not say how it heard a
-frame (`MODULATION_UNKNOWN`, as axudp and ether report) leaves the
+frame (`MODULATION_UNKNOWN`, as axinetd and ether report) leaves the
 port's own choice in force.
 
 `Ports` still reports a port's number, name and callsign; the modem
@@ -3320,7 +3320,7 @@ and the client should hear so at once rather than wait for calls that
 cannot come; a client registering several listeners keeps the rest,
 which is what ubbnode does.  A listen that is taken is offered the links
 already up with nobody serving them.  sessiond's interop tests run packetd
-the same way.  A third, `axudp`, is a modem whose radio is the
+the same way.  A third, `axinetd`, is a modem whose radio is the
 Internet: each channel is one UDP peer, and a frame goes to it as
 LinBPQ and ax25ipd send one, its bytes then a CRC-16/X.25 trailer,
 low byte first, checked and stripped on receipt so packetd sees what
@@ -3339,7 +3339,7 @@ trailer, and a KISS command or a frame for another port is dropped
 
 That shared wire form is what lets `tests/linbpq.rs` put packetd
 against LinBPQ itself, the switch these protocols came from: packetd's
-`axudp` talks to LinBPQ's BPQAXIP port over loopback, so what is
+`axinetd` talks to LinBPQ's BPQAXIP port over loopback, so what is
 under test is the protocol rather than the medium.  LinBPQ is not
 built here, so these tests are `#[ignore]`d and `tools/interop.sh`
 is what runs them: it builds LinBPQ, points `LINBPQ_BIN` at it, and
@@ -3389,7 +3389,7 @@ no terminal, where the default wants one for curses.
 JNOS2's network interfaces, `winrpr`'s KISS over TCP among them,
 reach only its own TCP/IP stack, which needs a tun device to reach
 the host's.  So it attaches a pseudo-terminal as a KISS TNC, and
-testkit's `SerialLine` joins the master to `axudp`'s `--kiss-listen`
+testkit's `SerialLine` joins the master to `axinetd`'s `--kiss-listen`
 channel, a KISS TNC's TCP port.  It is driven through its mailbox, as
 from the air: a call to it, and its `C` command, which places a call
 from its gateway.  Two more traps: it overruns a 128-octet buffer

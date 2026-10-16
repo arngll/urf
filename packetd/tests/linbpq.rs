@@ -2,7 +2,7 @@
 
 //! Interop against LinBPQ, the switch these protocols came from.
 //!
-//! packetd's `axudp` and LinBPQ's BPQAXIP port already agree on a wire
+//! packetd's `axinetd` and LinBPQ's BPQAXIP port already agree on a wire
 //! form: the frame's bytes and a CRC-16/X.25 trailer, in a UDP
 //! datagram.  So the two speak AX.25 to each other over loopback, and
 //! what these tests put under test is the protocol rather than the
@@ -40,7 +40,7 @@ fn packetd_station(modem: u16, callsign: &str, netrom: Option<&str>) -> Station 
 }
 
 /// Both stations, wired to each other by UDP: LinBPQ, packetd, and the
-/// `axudp` that is packetd's radio.
+/// `axinetd` that is packetd's radio.
 struct Pair {
     dir: support::LogDir,
     sessions: String,
@@ -113,7 +113,7 @@ fn pair_over(
     }
 
     children.push(spawn(
-        &bins.bin("axudp"),
+        &bins.bin("axinetd"),
         &[
             "--listen",
             &format!("127.0.0.1:{modem}"),
@@ -122,9 +122,9 @@ fn pair_over(
             "--peer",
             &format!("2m=127.0.0.1:{packetd_sends_to}"),
         ],
-        &dir.join("axudp.log"),
+        &dir.join("axinetd.log"),
     ));
-    wait_for_port("axudp", modem, Duration::from_secs(10));
+    wait_for_port("axinetd", modem, Duration::from_secs(10));
 
     let packetd =
         Packetd::start(&bins, &dir, "packetd", &packetd_station(modem, packetd_call, netrom));
@@ -788,7 +788,7 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
         [("N7LEM", a_udp, a_modem, "a"), ("VK2DOT", b_udp, b_modem, "b")]
     {
         children.push(spawn(
-            &bins.bin("axudp"),
+            &bins.bin("axinetd"),
             &[
                 "--listen",
                 &format!("127.0.0.1:{modem}"),
@@ -797,9 +797,9 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
                 "--peer",
                 &format!("2m=127.0.0.1:{bpq_udp}"),
             ],
-            &dir.join(format!("axudp-{name}.log")),
+            &dir.join(format!("axinetd-{name}.log")),
         ));
-        wait_for_port("axudp", modem, Duration::from_secs(10));
+        wait_for_port("axinetd", modem, Duration::from_secs(10));
         let netrom = if name == "b" { netrom_answerer } else { None };
         let packetd = Packetd::start(
             &bins,

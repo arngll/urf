@@ -196,7 +196,7 @@ impl Network {
         wait_for_port("linbpq", linbpq_telnet, Duration::from_secs(20));
 
         children.push(spawn(
-            &bins.bin("axudp"),
+            &bins.bin("axinetd"),
             &[
                 "--listen",
                 &format!("127.0.0.1:{modem}"),
@@ -205,9 +205,9 @@ impl Network {
                 "--peer",
                 &format!("2m=127.0.0.1:{bpq_udp}"),
             ],
-            &dir.path().join("axudp.log"),
+            &dir.path().join("axinetd.log"),
         ));
-        wait_for_port("axudp", modem, Duration::from_secs(10));
+        wait_for_port("axinetd", modem, Duration::from_secs(10));
 
         let modem = Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem)));
         let station = Station::new("N7LEM", &modem).port("udp", "2m").block(PACKETD_NETROM);

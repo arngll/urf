@@ -6,7 +6,7 @@
 //! JNOS2's network interfaces reach only its own TCP/IP stack, so on a
 //! host without a tun device a serial port is its one way out: it
 //! attaches a pseudo-terminal as a KISS TNC, whose master
-//! [`SerialLine`] joins to `axudp`'s KISS channel over TCP, and packetd
+//! [`SerialLine`] joins to `axinetd`'s KISS channel over TCP, and packetd
 //! is on the other side of that.  JNOS2 is driven through its mailbox,
 //! which answers a call and whose `C` command places one, as an
 //! operator on the air would drive it; it has no console here.
@@ -130,16 +130,16 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
     for call in callsigns {
         let [kiss, modem] = free_ports::<2>();
         children.push(spawn(
-            &bins.bin("axudp"),
+            &bins.bin("axinetd"),
             &[
                 "--listen",
                 &format!("127.0.0.1:{modem}"),
                 "--kiss-listen",
                 &format!("link=127.0.0.1:{kiss}"),
             ],
-            &dir.join(format!("axudp-{call}.log")),
+            &dir.join(format!("axinetd-{call}.log")),
         ));
-        wait_for_port("axudp", modem, Duration::from_secs(10));
+        wait_for_port("axinetd", modem, Duration::from_secs(10));
         lines.push(SerialLine::to_port(kiss, Duration::from_secs(10)));
         modems.push(modem);
     }

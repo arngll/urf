@@ -328,7 +328,7 @@ pub fn linbpq_bin() -> PathBuf {
 /// LinBPQ with one AXIP port to packetd and a telnet port to drive it.
 ///
 /// Every global here is one LinBPQ refuses to start without.  The
-/// AXIP port maps packetd's callsign to the UDP address its `axudp`
+/// AXIP port maps packetd's callsign to the UDP address its `axinetd`
 /// listens on, which is how LinBPQ answers it.  `B` on that entry
 /// and `BROADCAST NODES` are what send its NODES broadcasts there:
 /// a broadcast has no station to resolve to an address, so AXIP

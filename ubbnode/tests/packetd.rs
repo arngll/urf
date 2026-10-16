@@ -5,7 +5,7 @@
 //! Design: [session-daemon](/docs/sessiond/design/session-daemon.md).
 //!
 //! Two or three packetd instances share `ether` channels — a modem with
-//! no radio in it — or a pair of `axudp` modems peered over UDP, and
+//! no radio in it — or a pair of `axinetd` modems peered over UDP, and
 //! ubbnode attaches to one of them.  A call placed from another with
 //! packetd's `call` over AX.25, NET/ROM (to the node, and to a service by
 //! its alias), INP3 (from two hops away) and ROSE must reach ubbnode,
@@ -647,11 +647,11 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
     let mut stations = Stations::new(bin);
     let [a_modem, b_modem, a_udp, b_udp] = free_ports::<4>();
     for (modem, udp, peer, name) in
-        [(a_modem, a_udp, b_udp, "axudp-a"), (b_modem, b_udp, a_udp, "axudp-b")]
+        [(a_modem, a_udp, b_udp, "axinetd-a"), (b_modem, b_udp, a_udp, "axinetd-b")]
     {
         let log = stations.dir.path().join(format!("{name}.log"));
         stations.children.push(spawn(
-            &stations.bin.bin("axudp"),
+            &stations.bin.bin("axinetd"),
             &[
                 "--listen",
                 &format!("127.0.0.1:{modem}"),

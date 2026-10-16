@@ -325,7 +325,7 @@ in over telnet and over SSH, runs a node command, and reaches a spawn
 port's program; the user-flow harness (`noded/tests/interop.rs`,
 usrv-9lw) and the identity scenario run through usrv too.  Phase 5 reuses the
 interop harness against a live ukza: `noded/tests/ukza.rs` puts two
-or three ukza instances on `ether` channels, or two on `axudp`
+or three ukza instances on `ether` channels, or two on `axinetd`
 modems peered over UDP, attaches noded to one, and places a call
 from another with ukza's `call`, asserting the node prompt and a
 refused command: over AX.25, over NET/ROM to the node and to the

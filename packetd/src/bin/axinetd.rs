@@ -227,7 +227,7 @@ fn frame_in(datagram: &[u8]) -> Option<&[u8]> {
 }
 
 #[derive(Parser)]
-#[command(name = "axudp", about = "A frame transport over UDP or TCP, shaped like a modem")]
+#[command(name = "axinetd", about = "A frame transport over UDP or TCP, shaped like a modem")]
 struct Args {
     /// Address to serve the modem interface on.
     #[arg(long, default_value = "127.0.0.1:50051")]
@@ -353,7 +353,7 @@ fn heard(channel: &str, frame: &[u8]) -> modem::Frame {
     }
 }
 
-struct Axudp {
+struct Axinetd {
     /// Bound when any channel's peer is reached by UDP.
     socket: Option<Arc<UdpSocket>>,
     channels: BTreeMap<String, Channel>,
@@ -375,7 +375,7 @@ impl Connecting {
     }
 }
 
-impl Axudp {
+impl Axinetd {
     /// Bind what the channels need and start receiving from every peer.
     async fn start(
         bind: SocketAddr,
@@ -503,7 +503,7 @@ async fn stream(
 }
 
 #[tonic::async_trait]
-impl Modem for Axudp {
+impl Modem for Axinetd {
     type ReceiveFramesStream = Pin<Box<dyn Stream<Item = Result<modem::Frame, Status>> + Send>>;
 
     async fn receive_frames(
@@ -613,13 +613,13 @@ impl Modem for Axudp {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let _telemetry = urf::telemetry::init("axudp", &urf::telemetry::TelemetryConfig::default())?;
+    let _telemetry = urf::telemetry::init("axinetd", &urf::telemetry::TelemetryConfig::default())?;
     let args = Args::parse();
     let channels = args.channels();
     if channels.is_empty() {
         anyhow::bail!("a channel is needed: --peer, --tcp-connect, --tcp-listen or --kiss-listen");
     }
-    let axudp = Axudp::start(args.bind, &channels, args.mtu).await?;
+    let axinetd = Axinetd::start(args.bind, &channels, args.mtu).await?;
     tracing::info!(
         listen = %args.listen,
         bind = %args.bind,
@@ -627,12 +627,12 @@ async fn main() -> anyhow::Result<()> {
         mtu = args.mtu,
         "moving frames"
     );
-    if let Some(receiving_on) = axudp.receiving_on().transpose()? {
-        tracing::info!("axudp is receiving on {receiving_on}");
+    if let Some(receiving_on) = axinetd.receiving_on().transpose()? {
+        tracing::info!("axinetd is receiving on {receiving_on}");
     }
-    modems::serve("axudp", &args.listen, ModemServer::from_arc(axudp)).await
+    modems::serve("axinetd", &args.listen, ModemServer::from_arc(axinetd)).await
 }
 
 #[cfg(test)]
-#[path = "axudp/tests.rs"]
+#[path = "axinetd/tests.rs"]
 mod tests;
