@@ -43,7 +43,9 @@ service Station {
   rpc Configuration (ConfigurationRequest) returns (ConfigureReply);
   rpc Info    (InfoRequest)    returns (InfoReply);
   rpc Ports   (PortsRequest)   returns (PortsReply);
-  rpc Routes  (RoutesRequest)  returns (RoutesReply);
+  rpc RouteAdd    (RouteAddRequest)    returns (RouteAddReply);     // 6.13
+  rpc RouteRemove (RouteRemoveRequest) returns (RouteRemoveReply);
+  rpc RouteStat   (RouteStatRequest)   returns (RouteStatReply);
   rpc Objects (ObjectsRequest) returns (ObjectsReply);
 }
 
@@ -72,6 +74,7 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (E1)
   ERROR_REASON_STOPPING = 14;
   ERROR_REASON_REPLACED = 15;
   ERROR_REASON_CONFIGURATION_CHANGED = 16;
+  ERROR_REASON_ROUTE_NOT_FOUND = 17;
 }
 
 // ---- Clients --------------------------------------------------------
@@ -498,6 +501,7 @@ message ConfigureRequest {
 message PortIdentity {
   string port = 1;                           // T8
   repeated ax25.Address digipeat = 2;        // addresses repeated for (S4)
+  optional ax25.Address callsign = 3;        // unset: the node's (6.11)
 }
 
 message ConfigurationRequest {}
@@ -530,11 +534,32 @@ message PortsReply {
   repeated Port ports = 1;        // in the implementation's configured order
 }
 
-message RoutesRequest {}
+// Static routes and the tables (6.13).
+message RouteAddRequest {
+  oneof protocol {
+    netrom.Route netrom = 1;
+    rose.Route rose = 2;
+  }
+}
 
-message RoutesReply {
+message RouteAddReply {}
+
+message RouteRemoveRequest {
+  oneof protocol {
+    netrom.Route netrom = 1;    // by neighbour and port (RT1)
+    netrom.Forget forget = 2;   // a learned destination (RT3)
+    rose.Route rose = 3;        // by prefix, digits, neighbour and port
+  }
+}
+
+message RouteRemoveReply {}
+
+message RouteStatRequest {}
+
+message RouteStatReply {
   repeated netrom.Destination destinations = 1;
   repeated netrom.Neighbour neighbours = 2;
+  repeated rose.Route rose = 3;
 }
 
 message ObjectsRequest {}

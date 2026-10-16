@@ -1113,12 +1113,27 @@ for comes from one of three operations:
 |---|---|---|
 | `Listen` | An address to answer calls to (6.7). | As long as the listener. |
 | `Bind` | An address to send from and receive for, on a port (6.8). | As long as the bind. |
-| `Configure` | The station's identity for its own protocol work: the NET/ROM node, the ROSE L2 callsign and X.121 addresses, the ARNGLL station address, per-port digipeat addresses, and locked neighbours. | Until replaced, or until the implementation restarts. |
+| `Configure` | The station's identity for its own protocol work: the NET/ROM node callsign, alias and quality, the ROSE L2 callsign and X.121 addresses, the ARNGLL station address, and each port's callsign and digipeat addresses. | Until replaced, or until the implementation restarts. |
+| `RouteAdd` | A static route: a NET/ROM neighbour, locked at a quality and probed by INP3 if asked, or a ROSE route to a neighbour for an address prefix (6.13). | Until removed, or until the implementation restarts. |
 
 Until `Configure` is called, the implementation runs no NET/ROM or
 ROSE, sends no NODES broadcast and repeats nothing.  Parameters that
-name no address (timers, broadcast intervals, link limits) are the
-implementation's own configuration.
+name no address (ports, modems, timers, broadcast intervals, link
+limits) are the implementation's own configuration, as a kernel's
+protocol stack takes its interfaces' addresses and routes from
+`ifconfig` and `route` (owner, 2026-10-16).  Its configuration file
+holds no callsign, alias, X.121 address, HAM-64 address or route.
+
+A port's callsign, when `Configure` names none for it, is the
+NET/ROM node callsign, or else the ROSE L2 callsign.  A port with
+no callsign sends no NODES and repeats nothing, since a repeater
+puts its own callsign in the path.
+
+A change to the NET/ROM part of the identity starts NET/ROM afresh:
+its circuits end `Local(STOPPING)` and its learned routes are
+forgotten, and the static routes stay.  A change to the ROSE part
+does the same for ROSE.  A change to a port's part takes effect
+from the next frame.
 
 **I1. Configure is declarative.**  `Configure` takes the whole
 identity and replaces the one in force.  Sending the same identity
@@ -1136,7 +1151,7 @@ order:
 
 - **S1. A layer 3 link.**  The destination is the configured NET/ROM
   node callsign or ROSE L2 callsign, and the caller is a neighbour:
-  locked by `Configure`, or learned from NODES or INP3.  The
+  a static route's (6.13), or learned from NODES or INP3.  The
   implementation answers UA itself, without holding the call.  The
   link is its own, for layer 3, as Linux's listen list makes such a
   link the kernel's.
@@ -1247,6 +1262,65 @@ names:
 | `abort_rewrites_cause` | `Abort` on a `CLOSED` circuit sets its cause | CauseKept |
 | `unreaped` | reaping a client leaves its circuits | OwnerGoneEnds |
 
+### 6.13 Routes
+
+Static routes are the station's, as the identity is (I2): no client
+owns them, they are not reaped, and they last until removed or until
+the implementation restarts.  The program that sets the identity
+sets them, from its own configuration.
+
+**RT1. A static route is named by what it routes over.**
+- A NET/ROM route is a neighbour on a port.  It locks the neighbour
+  at its quality, as LinBPQ's ROUTES and JNOS2's `netrom route add`
+  do, and with `inp3` the implementation places a link to the
+  neighbour at once and measures it by INP3.
+- A ROSE route is an address prefix, a count of significant digits
+  and a neighbour on a port.  The routes for one prefix are tried in
+  the order they were added, as W2VY's switch tries its
+  alternatives.
+
+**RT2. `RouteAdd` is idempotent.**  Adding a route that is there
+already changes its quality or its INP3 flag, and nothing else.
+
+**RT3. `RouteRemove` removes a static route, or forgets a learned
+NET/ROM destination.**  A route that is not there fails `NOT_FOUND`
+(`ROUTE_NOT_FOUND`).  A forgotten destination is learned again from
+the next NODES or RIF that names it.
+
+**RT4. `RouteStat` reads the tables.**  The NET/ROM destinations,
+learned or static, the neighbours, with which are locked, and the
+ROSE routes.
+
+**RT5. Routes survive a change of identity.**  A static NET/ROM
+route added before NET/ROM runs takes effect when `Configure` names
+the node.  A route over a port the implementation does not have
+fails `INVALID_ARGUMENT`, and one for a protocol it does not run
+(no `netrom` or `rose` section in its own configuration) fails
+`FAILED_PRECONDITION` (`PROTOCOL_NOT_OFFERED`).
+
+### 6.14 A station with no node
+
+A pure digipeater, a NET/ROM or ROSE switch, or an ARNGLL relay
+needs no program but packetd: no session daemon and no application.
+`packetctl` is that program's other half.  It reads the station's
+identity and static routes from a KDL file of its own, applies them
+with `Configure` and the `Route*` RPCs, and exits:
+
+- `packetctl apply` sends `Configure` with the whole identity and
+  makes the static routes the file's: it adds those it lists and
+  removes the static routes it does not.
+- `packetctl --check` reads the file and prints what it would apply.
+- `packetctl identity` prints the identity in force (`Configuration`).
+- `packetctl routes` prints the tables (`RouteStat`).
+- `packetctl route add` and `packetctl route remove` change one
+  route.
+
+A station's start-up runs packetd, then `packetctl apply`.  On a
+full node the station daemon applies the same identity and routes
+from the station configuration, by the same `urf::packet`
+operations, so the station has one source of its identity;
+until it does, the full node runs `packetctl apply` too.
+
 ## 7. The service
 
 ```proto
@@ -1295,7 +1369,9 @@ service Station {
   rpc Configuration (ConfigurationRequest) returns (ConfigureReply);
   rpc Info    (InfoRequest)    returns (InfoReply);
   rpc Ports   (PortsRequest)   returns (PortsReply);
-  rpc Routes  (RoutesRequest)  returns (RoutesReply);
+  rpc RouteAdd    (RouteAddRequest)    returns (RouteAddReply);     // 6.13
+  rpc RouteRemove (RouteRemoveRequest) returns (RouteRemoveReply);
+  rpc RouteStat   (RouteStatRequest)   returns (RouteStatReply);
   rpc Objects (ObjectsRequest) returns (ObjectsReply);
 }
 
@@ -1324,6 +1400,7 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (E1)
   ERROR_REASON_STOPPING = 14;
   ERROR_REASON_REPLACED = 15;
   ERROR_REASON_CONFIGURATION_CHANGED = 16;
+  ERROR_REASON_ROUTE_NOT_FOUND = 17;
 }
 
 // ---- Clients --------------------------------------------------------
@@ -1750,6 +1827,7 @@ message ConfigureRequest {
 message PortIdentity {
   string port = 1;                           // T8
   repeated ax25.Address digipeat = 2;        // addresses repeated for (S4)
+  optional ax25.Address callsign = 3;        // unset: the node's (6.11)
 }
 
 message ConfigurationRequest {}
@@ -1782,11 +1860,32 @@ message PortsReply {
   repeated Port ports = 1;        // in the implementation's configured order
 }
 
-message RoutesRequest {}
+// Static routes and the tables (6.13).
+message RouteAddRequest {
+  oneof protocol {
+    netrom.Route netrom = 1;
+    rose.Route rose = 2;
+  }
+}
 
-message RoutesReply {
+message RouteAddReply {}
+
+message RouteRemoveRequest {
+  oneof protocol {
+    netrom.Route netrom = 1;    // by neighbour and port (RT1)
+    netrom.Forget forget = 2;   // a learned destination (RT3)
+    rose.Route rose = 3;        // by prefix, digits, neighbour and port
+  }
+}
+
+message RouteRemoveReply {}
+
+message RouteStatRequest {}
+
+message RouteStatReply {
   repeated netrom.Destination destinations = 1;
   repeated netrom.Neighbour neighbours = 2;
+  repeated rose.Route rose = 3;
 }
 
 message ObjectsRequest {}
@@ -2109,13 +2208,20 @@ message Advertisement {
 message Node {
   packet.v1.ax25.Address callsign = 1;  // its links, origin and NODES
   optional Alias alias = 2;             // NODEALIAS; unset advertises none for itself
-  repeated LockedNeighbour neighbours = 3;
+  uint32 quality = 3;                   // 1-255: what NODES says of this node
 }
 
-message LockedNeighbour {
-  packet.v1.ax25.Address node = 1;
+// A static route: a neighbour locked on a port (6.13, RT1).
+message Route {
+  packet.v1.ax25.Address neighbour = 1;
   string port = 2;
-  uint32 quality = 3;   // 0-255
+  uint32 quality = 3;   // 0-255; RouteRemove ignores it
+  bool inp3 = 4;        // place a link and measure it by INP3
+}
+
+// A learned destination to forget (RT3).
+message Forget {
+  packet.v1.ax25.Address node = 1;
 }
 
 message Options {
@@ -2217,6 +2323,7 @@ message Neighbour {
   string port = 2;
   uint32 quality = 3;
   bool locked = 4;
+  bool inp3 = 5;
 }
 
 // ---- Monitor ----
@@ -2284,6 +2391,14 @@ message Address {
 message Node {
   packet.v1.ax25.Address callsign = 1;  // its L2 links (SIOCRSSL2CALL in Linux)
   repeated Address addresses = 2;       // the X.121 addresses it answers for
+}
+
+// A static route: calls for the prefix go to the neighbour (6.13, RT1).
+message Route {
+  Address prefix = 1;
+  uint32 digits = 2;    // 0-10: how many of the prefix's digits match
+  packet.v1.ax25.Address neighbour = 3;
+  string port = 4;
 }
 
 // The calling or called station: the X.121 address and the callsign,
@@ -2710,8 +2825,6 @@ each to be closed later:
   ROSE call is cleared NUMBER BUSY whatever `Refuse` names.  A text
   frame on a link admitted for the network layer is still offered
   once the link is up.
-- **The station identity is still packetd's configuration** (step 6):
-  `Configure` and `Configuration` answer `UNIMPLEMENTED`.
 - **A ROSE reset** is reported with cause and diagnostic 0, not the
   RESET REQUEST's own.
 - **The monitor** decodes a ROSE REJECT as `TYPE_UNSPECIFIED`:
@@ -2742,17 +2855,20 @@ each to be closed later:
    the address-in-use table (6.9) and reaping (6.5), with
    `Register`, `Unregister`, `Close`, `Info` and `Objects`.  No
    protocol yet.
-6. **packetd's identity by `Configure`** (6.11).  The node callsign,
-   alias and HAM-64 address, port callsigns, `netrom.callsign` and
-   digipeat aliases leave packetd's KDL configuration
-   (`packetd/src/config.rs:197-209,295-310,459-468`).  Timers and
-   intervals stay.  This step also covers:
-   - `Configure` and `Configuration`;
+6. **packetd's identity by `Configure`, its routes by `Route*`**
+   (6.11, 6.13, 6.14).  The node callsign, alias and quality, the
+   HAM-64 address, port callsigns, digipeat aliases, the ROSE L2
+   callsign and X.121 addresses, and the static NET/ROM and ROSE
+   routes leave packetd's KDL configuration, with no fallback.
+   Ports, modems, timers and limits stay.  This step also covers:
+   - `Configure`, `Configuration`, `RouteAdd`, `RouteRemove` and
+     `RouteStat`, which replaces `Routes`;
    - dispatch by S1 to S4, including ignoring calls that are not
      ours;
    - PID dispatch and shared links (I4 to I7);
-   - ubbnode sending `Configure` at start, from the station
-     configuration.
+   - `packetctl`, a pure-digipeater example station and its live
+     test, and the testkit applying each station's identity and
+     routes with `packetctl`.
 7. **packetd serves `Monitor`**, with decoded `ax25::Frame`,
    `netrom::Packet` and `rose::Packet`, `heard`, and `Dropped`.
    Frame decoding moves out of `urf::monitor` into packetd.

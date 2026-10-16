@@ -16,6 +16,14 @@ message Node {
   repeated Address addresses = 2;       // the X.121 addresses it answers for
 }
 
+// A static route: calls for the prefix go to the neighbour (6.13, RT1).
+message Route {
+  Address prefix = 1;
+  uint32 digits = 2;    // 0-10: how many of the prefix's digits match
+  packet.v1.ax25.Address neighbour = 3;
+  string port = 4;
+}
+
 // The calling or called station: the X.121 address and the callsign,
 // as a ROSE CALL REQUEST's facilities carry them.
 message Station {

@@ -25,13 +25,20 @@ message Advertisement {
 message Node {
   packet.v1.ax25.Address callsign = 1;  // its links, origin and NODES
   optional Alias alias = 2;             // NODEALIAS; unset advertises none for itself
-  repeated LockedNeighbour neighbours = 3;
+  uint32 quality = 3;                   // 1-255: what NODES says of this node
 }
 
-message LockedNeighbour {
-  packet.v1.ax25.Address node = 1;
+// A static route: a neighbour locked on a port (6.13, RT1).
+message Route {
+  packet.v1.ax25.Address neighbour = 1;
   string port = 2;
-  uint32 quality = 3;   // 0-255
+  uint32 quality = 3;   // 0-255; RouteRemove ignores it
+  bool inp3 = 4;        // place a link and measure it by INP3
+}
+
+// A learned destination to forget (RT3).
+message Forget {
+  packet.v1.ax25.Address node = 1;
 }
 
 message Options {
@@ -133,6 +140,7 @@ message Neighbour {
   string port = 2;
   uint32 quality = 3;
   bool locked = 4;
+  bool inp3 = 5;
 }
 
 // ---- Monitor ----
