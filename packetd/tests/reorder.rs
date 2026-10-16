@@ -193,7 +193,12 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
     let on_ether = |callsign: &str| {
         Station::new(callsign, &ether.at).port_with("vhf", "2m", PORT_TIMERS).block(&netrom_block())
     };
-    let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
+    let a = Packetd::start(
+        &bins,
+        &dir,
+        "a",
+        &on_ether("N7LEM").netrom_route(r#"route "VK2DOT" port="vhf" quality=200"#),
+    );
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
     let a_sessions = a.sessions.url();
     let b_sessions = b.sessions.url();

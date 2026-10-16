@@ -331,6 +331,18 @@ fn address(call: &str) -> v1::ax25::Address {
     v1::ax25::Address::from(id(call))
 }
 
+async fn until_learned(client: &mut Client, learned: impl Fn(&v1::RouteStatReply) -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let routes = client.station.route_stat(v1::RouteStatRequest {}).await.unwrap().into_inner();
+        if learned(&routes) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "never learned {routes:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 type Up = tokio::sync::mpsc::Sender<v1::AttachUp>;
 
 async fn attach(
@@ -838,15 +850,14 @@ async fn a_netrom_circuit_between_two_nodes_is_placed_held_accepted_and_spoken_o
         .into_inner()
         .listener
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    loop {
-        let routes = on_b.station.route_stat(v1::RouteStatRequest {}).await.unwrap().into_inner();
-        if routes.destinations.iter().any(|d| d.node == Some(address("N7LEM"))) {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "B never learned N7LEM");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    until_learned(&mut on_b, |routes| {
+        routes.destinations.iter().any(|d| d.node == Some(address("N7LEM")))
+    })
+    .await;
+    until_learned(&mut on_a, |routes| {
+        routes.neighbours.iter().any(|n| n.node == Some(address("VK2DOT")))
+    })
+    .await;
     let connected = on_b
         .packet
         .connect(v1::ConnectRequest {
@@ -1532,15 +1543,14 @@ async fn a_netrom_call_is_held_unconfirmed_until_refused() {
         .into_inner()
         .listener
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    loop {
-        let routes = on_b.station.route_stat(v1::RouteStatRequest {}).await.unwrap().into_inner();
-        if routes.destinations.iter().any(|d| d.node == Some(address("N7LEM"))) {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "B never learned N7LEM");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    until_learned(&mut on_b, |routes| {
+        routes.destinations.iter().any(|d| d.node == Some(address("N7LEM")))
+    })
+    .await;
+    until_learned(&mut on_a, |routes| {
+        routes.neighbours.iter().any(|n| n.node == Some(address("VK2DOT")))
+    })
+    .await;
     let connected = on_b
         .packet
         .connect(v1::ConnectRequest {

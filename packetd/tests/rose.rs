@@ -494,9 +494,9 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
 #[test]
 fn a_call_that_loops_back_to_a_transit_node_is_refused() {
     let three = Three::start(
-        "    route \"2080000009\" via=\"VK2DOT\" port=\"vhf\"",
-        "    route \"2080000009\" via=\"VK3XX\" port=\"vhf\"",
-        "    route \"2080000009\" via=\"N7LEM\" port=\"vhf\"",
+        "    route \"2080000009\" via=\"VK2DOT\" port=\"vhf\"\n    route \"2080000003\" via=\"VK3XX\" port=\"vhf\"",
+        "    route \"2080000009\" via=\"VK3XX\" port=\"vhf\"\n    route \"2080000001\" via=\"N7LEM\" port=\"vhf\"",
+        "    route \"2080000009\" via=\"N7LEM\" port=\"vhf\"\n    route \"2080000002\" via=\"VK2DOT\" port=\"vhf\"",
     );
     let (stdout, stderr) = three.call_from_a("2080000009", "10");
     assert!(

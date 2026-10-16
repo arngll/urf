@@ -337,12 +337,15 @@ pub(crate) struct UserLink {
 
 /// What admits a link a peer opened to a station ID something here
 /// serves: the network layer, when it runs on the ID dialled and the
-/// caller is a neighbor this node knows or no text service listens
-/// there; else the text service, which is offered the link as soon as
-/// it is up.  LinBPQ likewise sends its connect text to any caller
-/// but a node it knows.
-fn admission(network: bool, text: bool, neighbor: bool) -> Admitted {
-    if network && (neighbor || !text) { Admitted::NetworkLayer } else { Admitted::TextService }
+/// caller is a neighbor this node knows; else the text service, which
+/// is offered the link as soon as it is up.  LinBPQ likewise sends its
+/// connect text to any caller but a node it knows.
+fn admission(network: bool, text: bool, neighbor: bool) -> Option<Admitted> {
+    if network && neighbor {
+        Some(Admitted::NetworkLayer)
+    } else {
+        text.then_some(Admitted::TextService)
+    }
 }
 
 /// The stations a node knows as neighbors, each on its port: ROSE's,
@@ -1434,15 +1437,15 @@ impl Handle {
         let dialled = key.1;
         let network = self.shared.taps.any() && Some(dialled) == mac.local_id();
         let text = self.shared.listeners.answers(dialled, port_id);
-        if !network && !text {
+        let neighbor = self.is_neighbor(&Via { id: key.0, port: port_id });
+        let admitted = admission(network, text, neighbor);
+        if admitted.is_none() {
             tracing::debug!(
                 port = %mac.name(), remote = %key.0, local = %dialled,
                 "no listener — refusing"
             );
-            return None;
         }
-        let neighbor = self.is_neighbor(&Via { id: key.0, port: port_id });
-        Some(admission(network, text, neighbor))
+        admitted
     }
 
     /// Open the link an admitted request asks for: a table entry, the
