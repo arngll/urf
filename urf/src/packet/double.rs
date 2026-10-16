@@ -48,8 +48,7 @@ fn refused(code: tonic::Code, reason: &str) -> Status {
 #[derive(Default)]
 pub(crate) struct Double {
     pub(crate) registrations: AtomicU64,
-    pub(crate) refuse_connect: bool,
-    pub(crate) malformed_established: bool,
+    pub(crate) outcome: Option<v1::circuit_event::Event>,
     pub(crate) forget_next_call: Mutex<bool>,
     pub(crate) stale: Mutex<bool>,
     pub(crate) station: Mutex<Configured>,
@@ -117,8 +116,7 @@ impl Packet for Double {
     ) -> Result<Response<Self::AttachStream>, Status> {
         let mut up = request.into_inner();
         let (tx, rx) = mpsc::channel(8);
-        let refuse = self.refuse_connect;
-        let malformed = self.malformed_established;
+        let outcome = self.outcome.clone();
         tokio::spawn(async move {
             let _first = up.next().await;
             let _ = tx
@@ -128,20 +126,12 @@ impl Packet for Double {
                     accepted: 0,
                 })))
                 .await;
-            if refuse {
-                let failed = v1::ConnectFailed {
-                    cause: Some(v1::connect_failed::Cause::Ax25(v1::ax25::ConnectFailed {
-                        reason: v1::ax25::connect_failed::Reason::Refused.into(),
-                    })),
-                };
-                let _ = tx.send(event(v1::circuit_event::Event::ConnectFailed(failed))).await;
+            if let Some(outcome) = outcome {
+                let _ = tx.send(event(outcome)).await;
+                tx.closed().await;
                 return;
             }
-            let mut up_now = established();
-            if malformed {
-                up_now.protocol = None;
-            }
-            let _ = tx.send(event(v1::circuit_event::Event::Established(up_now))).await;
+            let _ = tx.send(event(v1::circuit_event::Event::Established(established()))).await;
             while let Some(Ok(message)) = up.next().await {
                 match message.message {
                     Some(v1::attach_up::Message::Data(data)) => {

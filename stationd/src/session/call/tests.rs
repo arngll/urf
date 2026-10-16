@@ -9,7 +9,10 @@ use tonic::Code;
 
 use super::{Call, Calls};
 use crate::session::Caller;
-use urf::packet::{Protocol as Packetd, Scripted};
+use urf::packet::{
+    Closed, ConnectFailed, Dial, Local, NotEstablished, Protocol as Packetd, ProtocolError,
+    Scripted, failed,
+};
 use urf::station::Protocol;
 use urf::transport::Endpoint;
 use urf::types::station;
@@ -34,9 +37,7 @@ fn w1aw() -> v1::CallUp {
     }
 }
 
-async fn place(caller: Caller) -> (Result<v1::CallDown, tonic::Status>, Option<Endpoint>) {
-    let (calls, mut placed) = mpsc::channel(1);
-    let packetd = Packetd::double(Scripted::answering(calls));
+async fn first(packetd: Packetd, caller: Caller) -> Result<v1::CallDown, tonic::Status> {
     let own = BTreeSet::from([id("N7LEM"), id("N7LEM-1")]);
     let call = Call { calls: Calls::new(Some(Arc::new(packetd)), own), caller };
     let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
@@ -54,16 +55,28 @@ async fn place(caller: Caller) -> (Result<v1::CallDown, tonic::Status>, Option<E
     let mut client = v1::call_client::CallClient::new(socket.channel());
     let (up, rx) = mpsc::channel(4);
     up.send(w1aw()).await.unwrap();
-    let answered = match client.connect(tokio_stream::wrappers::ReceiverStream::new(rx)).await {
+    match client.connect(tokio_stream::wrappers::ReceiverStream::new(rx)).await {
         Ok(response) => {
             let mut down = response.into_inner();
             down.message().await.map(|first| first.expect("a first message"))
         }
         Err(status) => Err(status),
-    };
+    }
+}
+
+async fn place(caller: Caller) -> (Result<v1::CallDown, tonic::Status>, Option<Endpoint>) {
+    let (calls, mut placed) = mpsc::channel(1);
+    let answered = first(Packetd::double(Scripted::answering(calls)), caller).await;
     let endpoint = placed.try_recv().ok().map(|(endpoint, _)| endpoint);
-    drop(up);
     (answered, endpoint)
+}
+
+fn unestablished(why: NotEstablished) -> Packetd {
+    let dial: Dial = Box::new(move |_| {
+        let why = why.clone();
+        Box::pin(async move { Err(ProtocolError::NotEstablished(why)) })
+    });
+    Packetd::double(Scripted { dial: Some(dial), ..Scripted::default() })
 }
 
 fn connected(source: &str) -> v1::CallDown {
@@ -149,4 +162,28 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
     );
     far.disconnect();
     assert!(matches!(established.circuit.recv().await, Ok(urf::circuit::Received::Closed(_))));
+}
+
+#[tokio::test]
+async fn a_call_packetd_does_not_establish_ends_with_the_reason_station_v1_has_for_it() {
+    use v1::ended::Reason;
+    let cases = [
+        (NotEstablished::Failed(ConnectFailed::Ax25(failed::Ax25::Refused)), Reason::Busy),
+        (NotEstablished::Failed(ConnectFailed::Netrom(failed::Netrom::Refused)), Reason::Busy),
+        (NotEstablished::Failed(ConnectFailed::Ax25(failed::Ax25::TimedOut)), Reason::NoAnswer),
+        (NotEstablished::Failed(ConnectFailed::Netrom(failed::Netrom::TimedOut)), Reason::NoAnswer),
+        (NotEstablished::Failed(ConnectFailed::Local(Local::NoRoute)), Reason::NoRoute),
+        (NotEstablished::Failed(ConnectFailed::Ax25(failed::Ax25::FrameReject)), Reason::Failed),
+        (NotEstablished::Closed(Closed::Disconnected), Reason::Failed),
+    ];
+    for (why, reason) in cases {
+        let answered = first(unestablished(why.clone()), caller("KZ2X-7", Protocol::Ax25, true));
+        assert_eq!(
+            answered.await.unwrap(),
+            v1::CallDown {
+                message: Some(v1::call_down::Message::Ended(v1::Ended { reason: reason.into() })),
+            },
+            "{why}"
+        );
+    }
 }

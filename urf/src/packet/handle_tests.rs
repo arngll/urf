@@ -6,6 +6,7 @@ use bytes::Bytes;
 
 use super::double::{Double, serve};
 use super::*;
+use packet_api::v1;
 
 fn vhf() -> port::Name {
     port::Name::parse("vhf").unwrap()
@@ -38,12 +39,100 @@ async fn a_call_placed_comes_up_moves_data_and_closes_when_disconnected() {
     assert_eq!(circuit.disconnect().await, Closed::Shutdown);
 }
 
-#[tokio::test]
-async fn a_call_refused_says_so() {
-    let double = Double { refuse_connect: true, ..Double::default() };
+async fn outcome(answer: v1::circuit_event::Event) -> Result<Established, NotEstablished> {
+    let double = Double { outcome: Some(answer), ..Double::default() };
     let handle = Handle::register(serve(double).await).await.unwrap();
     let mut circuit = handle.connect(call()).await.unwrap();
-    assert_eq!(circuit.established().await, Err(ConnectFailed::Refused));
+    tokio::time::timeout(std::time::Duration::from_secs(5), circuit.established())
+        .await
+        .expect("the outcome, not a wait")
+}
+
+fn connect_failed(cause: Option<v1::connect_failed::Cause>) -> v1::circuit_event::Event {
+    v1::circuit_event::Event::ConnectFailed(v1::ConnectFailed { cause })
+}
+
+fn ax25_failed(reason: i32) -> Option<v1::connect_failed::Cause> {
+    Some(v1::connect_failed::Cause::Ax25(v1::ax25::ConnectFailed { reason }))
+}
+
+fn netrom_failed(reason: i32) -> Option<v1::connect_failed::Cause> {
+    Some(v1::connect_failed::Cause::Netrom(v1::netrom::ConnectFailed { reason }))
+}
+
+#[tokio::test]
+async fn a_call_refused_says_so() {
+    assert_eq!(
+        outcome(connect_failed(ax25_failed(1))).await,
+        Err(NotEstablished::Failed(ConnectFailed::Ax25(failed::Ax25::Refused)))
+    );
+}
+
+#[tokio::test]
+async fn a_call_that_failed_names_packet_v1s_reason() {
+    let cases = [
+        (ax25_failed(2), ConnectFailed::Ax25(failed::Ax25::TimedOut), "timed out"),
+        (ax25_failed(3), ConnectFailed::Ax25(failed::Ax25::FrameReject), "frame rejected"),
+        (netrom_failed(1), ConnectFailed::Netrom(failed::Netrom::Refused), "busy"),
+        (netrom_failed(2), ConnectFailed::Netrom(failed::Netrom::TimedOut), "timed out"),
+        (
+            Some(v1::connect_failed::Cause::Rose(v1::rose::Cleared {
+                cause: 9,
+                diagnostic: 0,
+                local: false,
+            })),
+            ConnectFailed::Cleared { cause: 9, diagnostic: 0 },
+            "cleared, cause 9 diagnostic 0",
+        ),
+        (
+            Some(v1::connect_failed::Cause::Local(v1::Local {
+                reason: v1::local::Reason::NoRoute.into(),
+            })),
+            ConnectFailed::Local(Local::NoRoute),
+            "no route",
+        ),
+    ];
+    for (cause, failed, said) in cases {
+        let outcome = outcome(connect_failed(cause)).await.unwrap_err();
+        assert_eq!((&outcome, outcome.to_string()), (&NotEstablished::Failed(failed), said.into()));
+    }
+}
+
+#[tokio::test]
+async fn a_call_closed_before_it_was_established_names_the_close() {
+    let closed = v1::Closed {
+        cause: Some(v1::closed::Cause::Ax25(v1::ax25::Closed {
+            reason: v1::ax25::closed::Reason::Disconnected.into(),
+        })),
+    };
+    let outcome = outcome(v1::circuit_event::Event::Closed(closed)).await.unwrap_err();
+    assert_eq!(
+        (&outcome, outcome.to_string()),
+        (
+            &NotEstablished::Closed(Closed::Disconnected),
+            "closed before it was established: disconnected".into()
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_connect_failed_urf_cannot_read_says_what_does_not_parse() {
+    let cases = [
+        (connect_failed(None), "packetd's answer does not parse: cause: is absent"),
+        (
+            connect_failed(ax25_failed(0)),
+            "packetd's answer does not parse: reason: 0 is not an AX.25 connect failure",
+        ),
+        (
+            connect_failed(netrom_failed(7)),
+            "packetd's answer does not parse: reason: 7 is not a NET/ROM connect failure",
+        ),
+    ];
+    for (answer, said) in cases {
+        let outcome = outcome(answer).await.unwrap_err();
+        assert!(matches!(outcome, NotEstablished::Malformed(_)), "{outcome:?}");
+        assert_eq!(outcome.to_string(), said);
+    }
 }
 
 #[tokio::test]
@@ -123,13 +212,15 @@ async fn a_client_unregisters() {
 
 #[tokio::test]
 async fn a_call_established_with_ends_urf_cannot_read_fails_rather_than_waits() {
-    let double = Double { malformed_established: true, ..Double::default() };
-    let handle = Handle::register(serve(double).await).await.unwrap();
-    let mut circuit = handle.connect(call()).await.unwrap();
-    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), circuit.established())
-        .await
-        .expect("the outcome, not a wait");
-    assert_eq!(outcome, Err(ConnectFailed::Malformed));
+    let malformed = v1::Established { number: 7, protocol: None };
+    let outcome = outcome(v1::circuit_event::Event::Established(malformed)).await.unwrap_err();
+    assert_eq!(
+        (&outcome, outcome.to_string()),
+        (
+            &NotEstablished::Malformed(Malformed::absent("protocol")),
+            "packetd's answer does not parse: protocol: is absent".into()
+        )
+    );
 }
 
 fn ax25(call: &str) -> packet_api::v1::ax25::Address {

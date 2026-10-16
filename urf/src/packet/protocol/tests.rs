@@ -102,12 +102,28 @@ async fn a_call_placed_is_named_by_what_packetd_said_and_moves_data() {
 
 #[tokio::test]
 async fn a_refused_call_fails_saying_busy() {
-    let protocol = attached(Double { refuse_connect: true, ..Double::default() }).await;
+    let refused = packet_api::v1::ConnectFailed {
+        cause: Some(packet_api::v1::connect_failed::Cause::Ax25(
+            packet_api::v1::ax25::ConnectFailed {
+                reason: packet_api::v1::ax25::connect_failed::Reason::Refused.into(),
+            },
+        )),
+    };
+    let outcome = Some(packet_api::v1::circuit_event::Event::ConnectFailed(refused));
+    let protocol = attached(Double { outcome, ..Double::default() }).await;
     ready(&protocol).await;
     let endpoint =
         Endpoint::Ax25 { port: Some(vhf()), dst: id("W1AW"), via: Vec::new(), src: id("N7LEM") };
-    let refused = protocol.connect(endpoint).await.err();
-    assert_eq!(refused, Some(ProtocolError::Failed("busy".to_owned())));
+    let refused = protocol.connect(endpoint).await.unwrap_err();
+    assert_eq!(
+        (&refused, refused.to_string()),
+        (
+            &ProtocolError::NotEstablished(packet::NotEstablished::Failed(
+                packet::ConnectFailed::Ax25(packet::failed::Ax25::Refused)
+            )),
+            "busy".to_owned()
+        )
+    );
 }
 
 #[tokio::test]
