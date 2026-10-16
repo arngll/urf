@@ -841,10 +841,11 @@ fn a_digipeated_v22_frame_goes_out_byte_for_byte_with_only_the_h_bit_set() {
 }
 
 #[test]
-fn a_node_that_does_netrom_answers_a_sabm_to_its_own_callsign_with_no_listener() {
+fn a_node_that_does_netrom_answers_a_sabm_to_its_own_callsign_from_a_neighbor_with_no_listener() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
     let (tap, _router) = crossbeam_channel::bounded(1);
     let handle = handle.with_taps(Taps { netrom: Some(tap), rose: None });
+    handle.netrom_neighbors_are(BTreeSet::from([Via { id: test_id("N7LEM"), port: VHF }]));
     let sabm = |dialled: &str| {
         Frame::command_u(
             test_id(dialled),
@@ -869,6 +870,56 @@ fn a_node_that_does_netrom_answers_a_sabm_to_its_own_callsign_with_no_listener()
         Frame::parse(&raw).unwrap().control(),
         ControlField::U { kind: UnnumberedKind::Dm, .. }
     ));
+}
+
+#[test]
+fn a_sabm_to_the_node_from_a_station_that_is_no_neighbor_with_no_listener_is_refused() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (netrom, _router) = crossbeam_channel::bounded(1);
+    let (rose, _rose) = crossbeam_channel::bounded(1);
+    let handle = handle.with_taps(Taps { netrom: Some(netrom), rose: Some(rose) });
+    handle.netrom_neighbors_are(BTreeSet::from([Via { id: test_id("N7LEM"), port: VHF }]));
+    handle.rose_neighbors_are(BTreeSet::from([Via { id: test_id("KZ2X"), port: VHF }]));
+
+    let sabm = Frame::command_u(
+        test_id("NJ7P"),
+        test_id("W1AW"),
+        protocol::ax25::Unnumbered::Sabm,
+        urf_protocol::ax25::Poll::Poll,
+    );
+    handle.route_frame(VHF, &sabm.encode());
+
+    let raw = port_rx.try_recv().expect("a DM refusing the call");
+    assert_eq!(
+        Frame::parse(&raw).expect("valid AX.25 frame"),
+        Frame::response_u(test_id("W1AW"), test_id("NJ7P"), Unnumbered::Dm, Final::Final)
+    );
+    assert_eq!(handle.link_count(), 0);
+    assert!(mgmt_rx.try_recv().is_err());
+}
+
+#[test]
+fn a_sabm_to_the_node_from_a_rose_neighbor_is_the_network_layers() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (rose, _rose) = crossbeam_channel::bounded(1);
+    let handle = handle.with_taps(Taps { netrom: None, rose: Some(rose) });
+    handle.rose_neighbors_are(BTreeSet::from([Via { id: test_id("KZ2X"), port: VHF }]));
+
+    let sabm = Frame::command_u(
+        test_id("NJ7P"),
+        test_id("KZ2X"),
+        protocol::ax25::Unnumbered::Sabm,
+        urf_protocol::ax25::Poll::Poll,
+    );
+    handle.route_frame(VHF, &sabm.encode());
+
+    assert!(port_rx.try_recv().is_err());
+    match mgmt_rx.try_recv().expect("a NewLink") {
+        Command::NewLink(Born { origin: Origin::Inbound { admitted, .. }, .. }) => {
+            assert_eq!(admitted, Admitted::NetworkLayer);
+        }
+        other => panic!("expected an inbound NewLink, got {other:?}"),
+    }
 }
 
 #[test]
