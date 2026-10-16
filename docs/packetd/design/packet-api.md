@@ -2700,12 +2700,10 @@ The steps are kept below as the record of what the plan was.
 packetd serves `packet.v1` with these differences from sections 6 to 8,
 each to be closed later:
 
-- **ROSE calls are not held** (A2): AX.25 and NET/ROM calls wait for
-  `Accept` before their UA or CONNECT ACK, and a refusal or the hold
-  running out answers DM or a choked CONNECT ACK, but a ROSE call is
-  still confirmed when it is offered, so its refusal clears it.  A text frame
-  on a link admitted for the network layer is still offered once the
-  link is up.
+- **A refusal's cause is packetd's own** (A5): a refused or expired
+  ROSE call is cleared NUMBER BUSY whatever `Refuse` names.  A text
+  frame on a link admitted for the network layer is still offered
+  once the link is up.
 - **The station identity is still packetd's configuration** (step 6):
   `Configure` and `Configuration` answer `UNIMPLEMENTED`.
 - **The monitor** decodes a ROSE REJECT as `TYPE_UNSPECIFIED`:

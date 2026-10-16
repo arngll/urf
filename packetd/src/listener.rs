@@ -61,6 +61,7 @@ pub(crate) enum Answer {
 pub(crate) enum Held {
     Ax25(Box<crate::switch::Held>),
     Netrom(crate::router::Held),
+    Rose(crate::rose::Held),
 }
 
 impl Held {
@@ -68,6 +69,16 @@ impl Held {
         match self {
             Self::Ax25(held) => held.accept(),
             Self::Netrom(held) => held.accept().await,
+            Self::Rose(held) => held.accept().await,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn answer(self) -> Option<tokio::sync::oneshot::Receiver<Option<Session>>> {
+        match self {
+            Self::Ax25(_) => None,
+            Self::Netrom(held) => Some(held.answer()),
+            Self::Rose(held) => Some(held.answer()),
         }
     }
 }
@@ -122,7 +133,7 @@ pub(crate) enum Incoming {
         /// The operator calling, from the facilities.
         user: station::Id,
         /// The session's end of the call.
-        session: Session,
+        session: Answer,
     },
 }
 
@@ -198,7 +209,7 @@ impl Incoming {
                 remote: Address::X121(calling),
                 local: Address::X121(called),
                 user: Some(user),
-                session: Answer::Up(session),
+                session,
             },
         }
     }

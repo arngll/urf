@@ -907,23 +907,23 @@ impl Run {
             }
         } else {
             match self.stations[self.stations.len() - 1].calls.try_take() {
-                Some(Incoming::Link { session, .. } | Incoming::Rose { session, .. }) => session,
-                Some(Incoming::Circuit { session: Answer::Up(session), .. }) => session,
-                Some(Incoming::Circuit {
-                    session: Answer::Held(listener::Held::Netrom(held)),
-                    ..
-                }) => {
-                    self.answering = Some(held.answer());
-                    return true;
+                Some(
+                    Incoming::Link { session, .. }
+                    | Incoming::Circuit { session: Answer::Up(session), .. }
+                    | Incoming::Rose { session: Answer::Up(session), .. },
+                ) => session,
+                Some(
+                    Incoming::Circuit { session: Answer::Held(held), .. }
+                    | Incoming::Rose { session: Answer::Held(held), .. },
+                ) => {
+                    self.answering = held.answer();
+                    return self.answering.is_some();
                 }
                 Some(Incoming::Held { held, .. }) => match held.accept() {
                     Some(session) => session,
                     None => return false,
                 },
-                Some(Incoming::Circuit {
-                    session: Answer::Held(listener::Held::Ax25(_)), ..
-                })
-                | None => return false,
+                None => return false,
             }
         };
         self.answering = None;

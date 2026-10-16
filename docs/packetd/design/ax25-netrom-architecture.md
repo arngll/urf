@@ -4174,7 +4174,9 @@ the hold dropped with DM.  A SABM again while it is held is the same
 call.  A NET/ROM call is held the same way: the router keeps the
 circuit awaiting accept and offers it, and `Accept` sends the CONNECT
 ACK, a refusal or the hold running out the choked one
-(`router::Held`).  A ROSE call is confirmed as it is offered.
+(`router::Held`), and so is a ROSE call, its CALL ACCEPTED
+going on `Accept` and a refusal clearing it NUMBER BUSY
+(`rose::Held`).
 Each address a listener or bind names is held for its client
 (`Holds`), so a second client asking for it is refused as in use.
 

@@ -193,6 +193,39 @@ struct Placing {
 
 pub(crate) type CallKey = (Via<port::Id>, Lci);
 
+enum Answered {
+    Accept(CallKey, u64, tokio::sync::oneshot::Sender<Option<session::Session>>),
+    Refuse(CallKey, u64),
+}
+
+pub(crate) struct Held {
+    answers: crossbeam_channel::Sender<Answered>,
+    key: CallKey,
+    serial: u64,
+    answered: bool,
+}
+
+impl Held {
+    pub(crate) async fn accept(self) -> Option<session::Session> {
+        self.answer().await.ok().flatten()
+    }
+
+    pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<session::Session>> {
+        self.answered = true;
+        let (reply, session) = tokio::sync::oneshot::channel();
+        let _ = self.answers.send(Answered::Accept(self.key, self.serial, reply));
+        session
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if !self.answered {
+            let _ = self.answers.send(Answered::Refuse(self.key, self.serial));
+        }
+    }
+}
+
 /// A call switched through this node: the other side of the pairing,
 /// and what the CALL REQUEST said, which a call looping back would
 /// say again.
@@ -325,6 +358,9 @@ pub(crate) struct Rose {
     users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Users' links spliced to their calls, until both sides end.
     splices: Vec<Splice>,
+    holding: BTreeMap<CallKey, (u64, session::Session)>,
+    serial: u64,
+    answers: (crossbeam_channel::Sender<Answered>, crossbeam_channel::Receiver<Answered>),
     commands: crossbeam_channel::Receiver<Command>,
     links: Links<Neighbor>,
     calls: BTreeMap<CallKey, Served>,
@@ -362,6 +398,9 @@ impl Rose {
             user_port: setup.user_port,
             users: setup.users,
             splices: Vec::new(),
+            holding: BTreeMap::new(),
+            serial: 0,
+            answers: crossbeam_channel::unbounded(),
             commands,
             links: Links::new(Owner::Rose),
             calls: BTreeMap::new(),
@@ -401,6 +440,39 @@ impl Rose {
         self.take_users();
         self.deliver_pending();
         self.pump_splices();
+        self.poll_answers();
+    }
+
+    fn poll_answers(&mut self) {
+        while let Ok(answered) = self.answers.1.try_recv() {
+            match answered {
+                Answered::Accept(key, serial, reply) => {
+                    let _ = reply.send(self.accept_held(key, serial));
+                }
+                Answered::Refuse(key, serial) => {
+                    if self.holding.get(&key).is_some_and(|(held, _)| *held == serial) {
+                        self.holding.remove(&key);
+                        self.drive(key, |c| c.clear(Cause::NumberBusy, 0));
+                    }
+                }
+            }
+        }
+    }
+
+    fn accept_held(&mut self, key: CallKey, serial: u64) -> Option<session::Session> {
+        if self.holding.get(&key).is_none_or(|(held, _)| *held != serial) {
+            return None;
+        }
+        let (_, session) = self.holding.remove(&key)?;
+        let deferred = self.calls.get(&key).is_some_and(|s| {
+            s.call.state() == protocol::rose::state::State::DeferredCallAcceptance
+        });
+        if !deferred {
+            return None;
+        }
+        self.drive(key, Call::accept);
+        self.tell(key, Received::Connected);
+        Some(session)
     }
 
     /// What is waited on: the tap, the commands, and every served
@@ -820,18 +892,22 @@ impl Rose {
             return;
         }
         let (attachment, session) = session::attach();
+        self.serial += 1;
+        let held =
+            Held { answers: self.answers.0.clone(), key, serial: self.serial, answered: false };
         let offered = self.switch.listeners().offer(Incoming::Rose {
             port: via.port,
             called: facilities.called.address,
             calling: facilities.calling.address,
             user: facilities.calling.call,
-            session,
+            session: crate::listener::Answer::Held(crate::listener::Held::Rose(held)),
         });
         if offered.is_ok() {
             info!(neighbor = %via.id, %lci, calling = %facilities.calling.address.hyphenated(),
                 user = %facilities.calling.call, called_call = %facilities.called.call,
-                "ROSE: call taken");
-            self.take_call(key, facilities, attachment, false);
+                "ROSE: call held");
+            self.holding.insert(key, (self.serial, session));
+            self.take_call(key, facilities, attachment, true);
         } else {
             self.nobody_listens(key, facilities);
         }
@@ -1219,7 +1295,7 @@ impl Rose {
                 called: here,
                 calling: here,
                 user,
-                session,
+                session: crate::listener::Answer::Up(session),
             }
         });
     }
