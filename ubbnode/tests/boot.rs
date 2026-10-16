@@ -9,16 +9,7 @@ use std::time::Duration;
 
 mod support;
 use support::*;
-/// ubbnode rejects a config with daemon sections.
-/// ubbnode accepts a spawn service: a caller reaching its callsign
-/// runs the program.
-/// Two services cannot answer at one callsign.
-/// A station whose engine is not there still serves everything that
-/// does not need it, and still shuts down cleanly.  The attachment
-/// keeps trying in the background rather than taking the station
-/// down with it.
-/// An engine address that is not an endpoint stops the station at
-/// startup, naming what the operator wrote.
+
 #[test]
 fn check_says_what_ubbnode_would_run_and_exits() {
     let dir = tempfile::tempdir().unwrap();
