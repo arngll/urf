@@ -465,7 +465,7 @@ impl Router {
             timers.set(Timer::Inp3(Inp3Timer::Positive), now + inp3.positive_delay);
             timers.set(Timer::Inp3(Inp3Timer::Refresh), now + inp3.rif_interval);
         }
-        Self {
+        let mut router = Self {
             switch: setup.switch,
             node: setup.node,
             ttl: config.ttl,
@@ -499,7 +499,9 @@ impl Router {
             owed_everything: BTreeSet::new(),
             now,
             closings: served::Closings::default(),
-        }
+        };
+        router.tell_switch_neighbors();
+        router
     }
 
     /// A port's policy, for a port that does NET/ROM.

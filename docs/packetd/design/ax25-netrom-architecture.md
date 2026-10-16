@@ -3955,7 +3955,8 @@ forwards them to the modem.
       network layer's, and anyone else's the text service's.  The
       switch knows the neighbors ROSE's routes name, from startup,
       and those the router's table holds, which the router tells it
-      whenever they change (`netrom_neighbors_are`).
+      as it is built, before its thread starts, and whenever they
+      change (`netrom_neighbors_are`).
 
       A link a text service admitted is offered to it as soon as it
       is up: a connection is what `Accept` takes, and what is made of
