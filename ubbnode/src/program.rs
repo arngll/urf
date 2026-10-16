@@ -197,7 +197,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         capture: urf::monitor::Capture::default(),
         station: Some(socket.sessions()),
     };
-    let services = crate::services::ServiceHandles {
+    let services = crate::wiring::ServiceHandles {
         forward: Some(forward.clone()),
         aprs: connect_aprs(&config),
         bbs_config: urf::mail::BbsConfig::from_station_config(&config),

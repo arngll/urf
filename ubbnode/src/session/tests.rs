@@ -462,7 +462,7 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
     let (ts, _cancel) = spawn_station_with_config(config);
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
     let stores = ts.store_handles();
-    let services = crate::services::ServiceHandles {
+    let services = crate::wiring::ServiceHandles {
         forward: Some(urf::mail::bbs::tests_support::forward_for(
             &stores.messages,
             &stores.profiles,
@@ -710,7 +710,7 @@ async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
             }
         }
     });
-    let services = crate::services::ServiceHandles { bus: Some(bus), ..Default::default() };
+    let services = crate::wiring::ServiceHandles { bus: Some(bus), ..Default::default() };
     let modes = std::sync::Arc::new(crate::wiring::app_modes(
         &ts.station_view(),
         &ts.engine_handles(),

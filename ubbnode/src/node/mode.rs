@@ -14,12 +14,12 @@
 //! [`AppModes`](crate::session::mode::AppModes) registry.
 
 use crate::command::line::LineMode;
-use crate::services::ServiceHandles;
 use crate::session::mode::AppModeFactory;
 use crate::session::mode::AppModeFuture;
 use crate::session::mode::EngineHandles;
 use crate::session::mode::Mode;
 use crate::session::mode::StationView;
+use crate::wiring::ServiceHandles;
 use urf::store::Stores;
 
 use super::node_commands::{NodeCommands, NodeHandles};

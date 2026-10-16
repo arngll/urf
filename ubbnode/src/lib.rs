@@ -15,8 +15,7 @@
 //!   chat engine share.
 //! - [`session`], [`command`] — the session
 //!   modes and the command language they read.
-//! - [`node`], [`bbs`] — the applications, and [`services`], the
-//!   tasks that run alongside them.
+//! - [`node`], [`bbs`] — the applications.
 //! - [`wiring`] — the registry of application modes the servers
 //!   share.
 
@@ -33,7 +32,6 @@ pub mod session;
 // The applications, and the services that run alongside them.
 pub(crate) mod bbs;
 pub(crate) mod node;
-pub mod services;
 
 // The registry of application modes the servers share.
 pub mod program;

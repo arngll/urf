@@ -142,7 +142,7 @@ impl TestStation {
     /// registry with no optional services configured — Node only,
     /// with no forward/chat/APRS handles and no BBS.
     pub(crate) fn app_modes(&self) -> Arc<crate::session::mode::AppModes> {
-        let services = crate::services::ServiceHandles::default();
+        let services = crate::wiring::ServiceHandles::default();
         Arc::new(crate::wiring::app_modes(
             &self.station_view(),
             &self.engine_handles(),
