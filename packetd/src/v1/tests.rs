@@ -46,7 +46,9 @@ async fn served() -> Served {
         urf::listen::bind(&urf::listen::Listen::Tcp("127.0.0.1:0".parse().unwrap())).await.unwrap();
     let address = format!("http://{}", bound.at().unwrap());
     let server = crate::sessions::server(service.clone());
-    tokio::spawn(async move { urf::listen::serve(service.incoming(bound.incoming()), server).await });
+    tokio::spawn(
+        async move { urf::listen::serve(service.incoming(bound.incoming()), server).await },
+    );
     Served { address, graces }
 }
 
@@ -153,8 +155,9 @@ async fn a_client_resumes_on_a_new_connection_within_its_grace() {
     drop(first);
     let (grace, _fire) = served.graces.recv().await.unwrap();
     assert_eq!(grace, Duration::from_secs(30));
-    let resumed =
-        register(&mut PacketClient::new(channel(&served).await), reply.client.clone()).await.unwrap();
+    let resumed = register(&mut PacketClient::new(channel(&served).await), reply.client.clone())
+        .await
+        .unwrap();
     assert!(resumed.resumed);
     assert_eq!(resumed.client, reply.client);
 }
@@ -173,7 +176,11 @@ async fn a_client_whose_grace_ends_is_reaped() {
             Err(status) => {
                 assert_eq!(
                     reason(&status),
-                    (tonic::Code::NotFound, "packet.v1".to_owned(), "UNKNOWN_DESCRIPTOR".to_owned())
+                    (
+                        tonic::Code::NotFound,
+                        "packet.v1".to_owned(),
+                        "UNKNOWN_DESCRIPTOR".to_owned()
+                    )
                 );
                 return;
             }

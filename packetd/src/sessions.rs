@@ -134,7 +134,7 @@ struct Live {
 /// when the connection ends, whichever end ended it.  That drop is
 /// the engine's word that the client is gone: everything the
 /// connection owned goes with it.
-struct Accepted<IO> {
+pub(crate) struct Accepted<IO> {
     io: IO,
     connection: Connection,
     service: Service,
@@ -202,7 +202,7 @@ impl<IO: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Accepted<IO> {
 
 impl Service {
     /// The connections accepted from `listener`, each knowing itself.
-    fn incoming<IO, S>(
+    pub(crate) fn incoming<IO, S>(
         &self,
         listener: S,
     ) -> impl Stream<Item = std::io::Result<Accepted<IO>>> + Send + 'static
@@ -248,6 +248,7 @@ pub(crate) struct Inner {
     next_circuit: AtomicU64,
     /// What measures how long an ARNGLL send awaits its acknowledgment.
     ack_timer: Box<dyn crate::acks::Timer>,
+    objects: crate::objects::Handle,
 }
 
 struct ListenerEntry {
@@ -258,6 +259,8 @@ struct ListenerEntry {
 /// How many calls a listener holds when the client does not say, or
 /// says none.
 const DEFAULT_BACKLOG: NonZeroUsize = NonZeroUsize::new(8).unwrap();
+
+const GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Service {
     pub(crate) fn new(
@@ -275,6 +278,22 @@ impl Service {
         rose: Option<rose::Handle>,
         ack_timer: impl crate::acks::Timer + 'static,
     ) -> Self {
+        Self::with_timers(switch, router, rose, ack_timer, crate::acks::Tokio)
+    }
+
+    pub(crate) fn with_timers(
+        switch: switch::Handle,
+        router: Option<router::Handle>,
+        rose: Option<rose::Handle>,
+        ack_timer: impl crate::acks::Timer + 'static,
+        grace_timer: impl crate::acks::Timer + 'static,
+    ) -> Self {
+        let objects = crate::objects::start(
+            crate::objects::Instance::random().unwrap_or(crate::objects::Instance([0; 16])),
+            crate::objects::Key::random().unwrap_or(crate::objects::Key([0; 64])),
+            GRACE,
+            Arc::new(grace_timer),
+        );
         Self {
             inner: Arc::new(Inner {
                 switch,
@@ -285,7 +304,18 @@ impl Service {
                 advertised: std::sync::Mutex::new(Advertised::default()),
                 next_circuit: AtomicU64::new(1),
                 ack_timer: Box::new(ack_timer),
+                objects,
             }),
+        }
+    }
+}
+
+impl Service {
+    fn offered(&self) -> crate::v1::Offered {
+        crate::v1::Offered {
+            netrom: self.router.is_some(),
+            rose: self.rose.is_some(),
+            arngll: self.switch.port_list().iter().any(|port| port.id != port::LOCAL),
         }
     }
 }
@@ -359,6 +389,7 @@ impl Inner {
 
     /// A client's connection has ended: what it owned goes with it.
     fn connection_lost(&self, connection: Connection) {
+        self.objects.connection_lost(connection);
         let gone: Vec<ListenerEntry> = {
             let mut table = self.lock_listeners();
             let keys: Vec<_> =
@@ -1778,10 +1809,13 @@ fn outbound_data(
 /// daemon serves: the stream window is [`WINDOW`], not hyper's
 /// default.  Its connections come from [`Service::incoming`], which
 /// is what gives each request its [`Connection`].
-fn server(service: Service) -> tonic::transport::server::Router {
+pub(crate) fn server(service: Service) -> tonic::transport::server::Router {
+    let v1 = crate::v1::Service::new(service.objects.clone(), service.offered());
     tonic::transport::Server::builder()
         .initial_stream_window_size(WINDOW)
         .add_service(packet_api::packet_server::PacketServer::new(service))
+        .add_service(packet_api::v1::packet_server::PacketServer::new(v1.clone()))
+        .add_service(packet_api::v1::station_server::StationServer::new(v1))
 }
 
 /// Serve the session interface on `addr` until the runtime stops,
@@ -1800,7 +1834,10 @@ pub(crate) fn serve(
         impl tonic_health::pb::health_server::Health,
     >,
 ) -> std::io::Result<urf::listen::Listen> {
-    let service = Service::new(switch, router, rose);
+    let service = {
+        let _runtime = runtime.enter();
+        Service::new(switch, router, rose)
+    };
     let server = server(service.clone()).add_service(health);
     let bound = runtime.block_on(urf::listen::bind(listen))?;
     let at = bound.at()?;

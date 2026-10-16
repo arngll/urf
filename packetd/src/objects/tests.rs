@@ -63,8 +63,14 @@ fn a_descriptor_not_issued_here_is_unknown_and_one_of_another_instance_is_stale(
     let client = registered(&mut table, on(1));
     let mut other = Table::new(Instance([8; 16]), Key([1; 64]));
     let theirs = registered(&mut other, on(1));
-    assert_eq!(table.register(on(2), Some(&tampered(client.clone(), 48))), Err(Refused::UnknownDescriptor));
-    assert_eq!(table.register(on(2), Some(&tampered(client.clone(), 20))), Err(Refused::UnknownDescriptor));
+    assert_eq!(
+        table.register(on(2), Some(&tampered(client.clone(), 48))),
+        Err(Refused::UnknownDescriptor)
+    );
+    assert_eq!(
+        table.register(on(2), Some(&tampered(client.clone(), 20))),
+        Err(Refused::UnknownDescriptor)
+    );
     assert_eq!(table.register(on(2), Some(&client[..48])), Err(Refused::UnknownDescriptor));
     assert_eq!(table.register(on(2), Some(&theirs)), Err(Refused::StaleInstance));
 }
