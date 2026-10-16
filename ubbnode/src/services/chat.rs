@@ -303,7 +303,7 @@ pub(crate) enum ChatError {
 /// Spawn the chat task.
 ///
 /// The task owns all link connection logic — it calls
-/// [`Protocol::connect`] directly when the engine requests a link
+/// [`Protocol::connect`](urf::packet::Protocol::connect) directly when the engine requests a link
 /// connection.
 /// No external event loop is needed.
 pub fn spawn_chat_task(
