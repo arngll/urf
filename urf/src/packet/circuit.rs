@@ -130,22 +130,28 @@ impl Circuit {
 
     pub async fn established(&mut self) -> Result<Established, ConnectFailed> {
         loop {
-            if let Some(established) = &self.established {
-                return Ok(established.clone());
-            }
-            if let Some(failed) = self.failed {
-                return Err(failed);
-            }
-            if let Some(closed) = self.closed {
-                return Err(match closed {
-                    Closed::Local(local) => ConnectFailed::Local(local),
-                    _ => ConnectFailed::Unknown,
-                });
+            if let Some(outcome) = self.outcome() {
+                return outcome;
             }
             if let Some(event) = self.next().await {
                 self.unexpected(event);
             }
         }
+    }
+
+    fn outcome(&self) -> Option<Result<Established, ConnectFailed>> {
+        if let Some(established) = &self.established {
+            return Some(Ok(established.clone()));
+        }
+        if let Some(failed) = self.failed {
+            return Some(Err(failed));
+        }
+        self.closed.map(|closed| {
+            Err(match closed {
+                Closed::Local(local) => ConnectFailed::Local(local),
+                _ => ConnectFailed::Unknown,
+            })
+        })
     }
 
     fn unexpected(&mut self, event: Event) {

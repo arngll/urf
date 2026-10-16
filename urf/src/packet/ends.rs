@@ -178,14 +178,28 @@ impl TryFrom<&v1::Established> for Established {
                 let local = netrom.local.as_ref().ok_or_else(|| Malformed::absent("local"))?;
                 Ends::Netrom { node, user, local: id(local.node.as_ref())? }
             }
-            Protocol::Rose(rose) => {
-                let (remote, user) = x121(rose.remote.as_ref())?;
-                let (local, called) = x121(rose.local.as_ref())?;
-                Ends::Rose { remote, user, local, called }
-            }
+            Protocol::Rose(rose) => rose_ends(rose.remote.as_ref(), rose.local.as_ref())?,
         };
         Ok(Self { number: e.number, ends })
     }
+}
+
+fn ax25_caller(ax25: &v1::ax25::Caller) -> Result<Ends, Malformed> {
+    Ok(Ends::Ax25 {
+        remote: id(ax25.remote.as_ref())?,
+        local: id(ax25.local.as_ref())?,
+        via: ids(&ax25.via)?,
+        port: port_of(&ax25.port)?,
+    })
+}
+
+fn rose_ends(
+    remote: Option<&v1::rose::Station>,
+    local: Option<&v1::rose::Station>,
+) -> Result<Ends, Malformed> {
+    let (remote, user) = x121(remote)?;
+    let (local, called) = x121(local)?;
+    Ok(Ends::Rose { remote, user, local, called })
 }
 
 impl TryFrom<&v1::Caller> for Ends {
@@ -194,21 +208,12 @@ impl TryFrom<&v1::Caller> for Ends {
     fn try_from(caller: &v1::Caller) -> Result<Self, Malformed> {
         use v1::caller::Protocol;
         match caller.protocol.as_ref().ok_or_else(|| Malformed::absent("protocol"))? {
-            Protocol::Ax25(ax25) => Ok(Self::Ax25 {
-                remote: id(ax25.remote.as_ref())?,
-                local: id(ax25.local.as_ref())?,
-                via: ids(&ax25.via)?,
-                port: port_of(&ax25.port)?,
-            }),
+            Protocol::Ax25(ax25) => ax25_caller(ax25),
             Protocol::Netrom(netrom) => {
                 let (node, user) = netrom_remote(netrom.remote.as_ref())?;
                 Ok(Self::Netrom { node, user, local: id(netrom.local.as_ref())? })
             }
-            Protocol::Rose(rose) => {
-                let (remote, user) = x121(rose.remote.as_ref())?;
-                let (local, called) = x121(rose.local.as_ref())?;
-                Ok(Self::Rose { remote, user, local, called })
-            }
+            Protocol::Rose(rose) => rose_ends(rose.remote.as_ref(), rose.local.as_ref()),
         }
     }
 }
@@ -247,26 +252,29 @@ pub enum Local {
     Unknown,
 }
 
+const LOCALS: [(v1::local::Reason, Local); 14] = [
+    (v1::local::Reason::NoRoute, Local::NoRoute),
+    (v1::local::Reason::NoSuchPort, Local::NoSuchPort),
+    (v1::local::Reason::NoRoom, Local::NoRoom),
+    (v1::local::Reason::AlreadyLinked, Local::AlreadyLinked),
+    (v1::local::Reason::Aborted, Local::Aborted),
+    (v1::local::Reason::Idle, Local::Idle),
+    (v1::local::Reason::OwnerGone, Local::OwnerGone),
+    (v1::local::Reason::PortDown, Local::PortDown),
+    (v1::local::Reason::Stopping, Local::Stopping),
+    (v1::local::Reason::HoldExpired, Local::HoldExpired),
+    (v1::local::Reason::RefusedByUs, Local::RefusedByUs),
+    (v1::local::Reason::ListenerClosed, Local::ListenerClosed),
+    (v1::local::Reason::Detached, Local::Detached),
+    (v1::local::Reason::Restarted, Local::Restarted),
+];
+
 impl From<i32> for Local {
     fn from(reason: i32) -> Self {
-        use v1::local::Reason;
-        match Reason::try_from(reason) {
-            Ok(Reason::NoRoute) => Self::NoRoute,
-            Ok(Reason::NoSuchPort) => Self::NoSuchPort,
-            Ok(Reason::NoRoom) => Self::NoRoom,
-            Ok(Reason::AlreadyLinked) => Self::AlreadyLinked,
-            Ok(Reason::Aborted) => Self::Aborted,
-            Ok(Reason::Idle) => Self::Idle,
-            Ok(Reason::OwnerGone) => Self::OwnerGone,
-            Ok(Reason::PortDown) => Self::PortDown,
-            Ok(Reason::Stopping) => Self::Stopping,
-            Ok(Reason::HoldExpired) => Self::HoldExpired,
-            Ok(Reason::RefusedByUs) => Self::RefusedByUs,
-            Ok(Reason::ListenerClosed) => Self::ListenerClosed,
-            Ok(Reason::Detached) => Self::Detached,
-            Ok(Reason::Restarted) => Self::Restarted,
-            Ok(Reason::Unspecified) | Err(_) => Self::Unknown,
-        }
+        LOCALS
+            .iter()
+            .find(|(wire, _)| *wire as i32 == reason)
+            .map_or(Self::Unknown, |(_, local)| *local)
     }
 }
 
@@ -352,32 +360,36 @@ impl std::fmt::Display for Closed {
     }
 }
 
+fn ax25_closed(reason: i32) -> Closed {
+    use v1::ax25::closed::Reason;
+    match Reason::try_from(reason) {
+        Ok(Reason::Disconnected) => Closed::Disconnected,
+        Ok(Reason::Reset) => Closed::Reset,
+        Ok(Reason::TimedOut) => Closed::TimedOut,
+        Ok(Reason::FrameReject) => Closed::FrameReject,
+        Ok(Reason::Shutdown | Reason::ShutdownUnacknowledged) => Closed::Shutdown,
+        _ => Closed::Unknown,
+    }
+}
+
+fn netrom_closed(reason: i32) -> Closed {
+    use v1::netrom::closed::Reason;
+    match Reason::try_from(reason) {
+        Ok(Reason::Disconnected) => Closed::Disconnected,
+        Ok(Reason::TimedOut) => Closed::TimedOut,
+        Ok(Reason::Reset) => Closed::Reset,
+        Ok(Reason::Shutdown | Reason::ShutdownUnacknowledged) => Closed::Shutdown,
+        _ => Closed::Unknown,
+    }
+}
+
 impl From<&v1::Closed> for Closed {
     fn from(closed: &v1::Closed) -> Self {
         use v1::closed::Cause;
         match &closed.cause {
             Some(Cause::Local(local)) => Self::Local(Local::from(local.reason)),
-            Some(Cause::Ax25(ax25)) => {
-                use v1::ax25::closed::Reason;
-                match Reason::try_from(ax25.reason) {
-                    Ok(Reason::Disconnected) => Self::Disconnected,
-                    Ok(Reason::Reset) => Self::Reset,
-                    Ok(Reason::TimedOut) => Self::TimedOut,
-                    Ok(Reason::FrameReject) => Self::FrameReject,
-                    Ok(Reason::Shutdown | Reason::ShutdownUnacknowledged) => Self::Shutdown,
-                    _ => Self::Unknown,
-                }
-            }
-            Some(Cause::Netrom(netrom)) => {
-                use v1::netrom::closed::Reason;
-                match Reason::try_from(netrom.reason) {
-                    Ok(Reason::Disconnected) => Self::Disconnected,
-                    Ok(Reason::TimedOut) => Self::TimedOut,
-                    Ok(Reason::Reset) => Self::Reset,
-                    Ok(Reason::Shutdown | Reason::ShutdownUnacknowledged) => Self::Shutdown,
-                    _ => Self::Unknown,
-                }
-            }
+            Some(Cause::Ax25(ax25)) => ax25_closed(ax25.reason),
+            Some(Cause::Netrom(netrom)) => netrom_closed(netrom.reason),
             Some(Cause::Rose(rose)) => {
                 Self::Cleared { cause: rose.cause, diagnostic: rose.diagnostic, local: rose.local }
             }

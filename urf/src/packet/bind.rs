@@ -196,26 +196,33 @@ impl Binding {
             }
             *lock(&self.up) = None;
             lock(&self.pending).clear();
-            loop {
-                tokio::time::sleep(WAIT).await;
-                if self.received.is_closed() {
-                    return;
-                }
-                if self.handle.generation() != generation {
-                    match self.bind().await {
-                        Ok(again) => {
-                            bind = again;
-                            generation = self.handle.generation();
-                        }
-                        Err(_) => continue,
-                    }
-                }
-                if let Ok(again) = self.open(bind.clone()).await {
-                    events = again;
-                    break;
-                }
-                let _ = self.handle.reregister().await;
+            let Some(again) = self.reopen(bind, generation).await else {
+                return;
+            };
+            (bind, events, generation) = again;
+        }
+    }
+
+    async fn reopen(
+        &self,
+        mut bind: v1::Bind,
+        mut generation: u64,
+    ) -> Option<(v1::Bind, tonic::Streaming<v1::DatagramEvent>, u64)> {
+        loop {
+            tokio::time::sleep(WAIT).await;
+            if self.received.is_closed() {
+                return None;
             }
+            if self.handle.generation() != generation {
+                let Ok(again) = self.bind().await else {
+                    continue;
+                };
+                (bind, generation) = (again, self.handle.generation());
+            }
+            if let Ok(events) = self.open(bind.clone()).await {
+                return Some((bind, events, generation));
+            }
+            let _ = self.handle.reregister().await;
         }
     }
 

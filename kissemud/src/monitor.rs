@@ -57,6 +57,29 @@ fn poll_final(set: bool, command: bool) -> PollFinal {
     }
 }
 
+const SUPERVISORY: [(wire::supervisory::Kind, SupervisoryKind); 4] = [
+    (wire::supervisory::Kind::Rr, SupervisoryKind::Rr),
+    (wire::supervisory::Kind::Rnr, SupervisoryKind::Rnr),
+    (wire::supervisory::Kind::Rej, SupervisoryKind::Rej),
+    (wire::supervisory::Kind::Srej, SupervisoryKind::Srej),
+];
+
+const UNNUMBERED: [(wire::unnumbered::Kind, UnnumberedKind); 9] = [
+    (wire::unnumbered::Kind::Sabm, UnnumberedKind::Sabm),
+    (wire::unnumbered::Kind::Sabme, UnnumberedKind::Sabme),
+    (wire::unnumbered::Kind::Disc, UnnumberedKind::Disc),
+    (wire::unnumbered::Kind::Dm, UnnumberedKind::Dm),
+    (wire::unnumbered::Kind::Ua, UnnumberedKind::Ua),
+    (wire::unnumbered::Kind::Frmr, UnnumberedKind::Frmr),
+    (wire::unnumbered::Kind::Ui, UnnumberedKind::Ui),
+    (wire::unnumbered::Kind::Xid, UnnumberedKind::Xid),
+    (wire::unnumbered::Kind::Test, UnnumberedKind::Test),
+];
+
+fn kind_of<W: Copy + Into<i32>, K: Copy>(table: &[(W, K)], wire: i32) -> Result<K, Unread> {
+    table.iter().find(|(w, _)| (*w).into() == wire).map(|(_, k)| *k).ok_or(Unread::NoKind)
+}
+
 fn control_of(frame: &wire::Frame) -> Result<ControlField, Unread> {
     use wire::control::Kind;
     let modulus = modulus_of(frame.modulus);
@@ -68,29 +91,12 @@ fn control_of(frame: &wire::Frame) -> Result<ControlField, Unread> {
             poll: if i.poll { Poll::Poll } else { Poll::NoPoll },
         },
         Kind::S(s) => ControlField::S {
-            kind: match wire::supervisory::Kind::try_from(s.kind) {
-                Ok(wire::supervisory::Kind::Rr) => SupervisoryKind::Rr,
-                Ok(wire::supervisory::Kind::Rnr) => SupervisoryKind::Rnr,
-                Ok(wire::supervisory::Kind::Rej) => SupervisoryKind::Rej,
-                Ok(wire::supervisory::Kind::Srej) => SupervisoryKind::Srej,
-                _ => return Err(Unread::NoKind),
-            },
+            kind: kind_of(&SUPERVISORY, s.kind)?,
             nr: seq(s.nr, modulus)?,
             poll_final: poll_final(s.poll_final, frame.command),
         },
         Kind::U(u) => ControlField::U {
-            kind: match wire::unnumbered::Kind::try_from(u.kind) {
-                Ok(wire::unnumbered::Kind::Sabm) => UnnumberedKind::Sabm,
-                Ok(wire::unnumbered::Kind::Sabme) => UnnumberedKind::Sabme,
-                Ok(wire::unnumbered::Kind::Disc) => UnnumberedKind::Disc,
-                Ok(wire::unnumbered::Kind::Dm) => UnnumberedKind::Dm,
-                Ok(wire::unnumbered::Kind::Ua) => UnnumberedKind::Ua,
-                Ok(wire::unnumbered::Kind::Frmr) => UnnumberedKind::Frmr,
-                Ok(wire::unnumbered::Kind::Ui) => UnnumberedKind::Ui,
-                Ok(wire::unnumbered::Kind::Xid) => UnnumberedKind::Xid,
-                Ok(wire::unnumbered::Kind::Test) => UnnumberedKind::Test,
-                _ => return Err(Unread::NoKind),
-            },
+            kind: kind_of(&UNNUMBERED, u.kind)?,
             poll_final: poll_final(u.poll_final, frame.command),
         },
     })
