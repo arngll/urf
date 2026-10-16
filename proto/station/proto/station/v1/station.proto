@@ -186,7 +186,6 @@ message Down {
     Changed changed = 8;
     Invited invited = 9;
     TopicSet topic_set = 10;
-    Missed missed = 11;
   }
 }
 
@@ -230,10 +229,6 @@ message TopicSet {
   string text = 3;
 }
 
-message Missed {
-  Topic topic = 1;
-  uint64 count = 2;
-}
 
 service Call {
   rpc Connect(stream CallUp) returns (stream CallDown);

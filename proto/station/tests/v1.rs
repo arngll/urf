@@ -105,7 +105,6 @@ fn every_message_down_the_bus_carries_its_time_origin_and_sequence() {
             by: Some(member()),
             text: "ragchew".into(),
         }),
-        M::Missed(v1::Missed { topic: Some(room("hf")), count: 3 }),
     ] {
         round_trip(&v1::Down {
             at: Some(prost_types::Timestamp { seconds: 1_760_000_000, nanos: 5 }),

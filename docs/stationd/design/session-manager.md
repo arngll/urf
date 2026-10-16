@@ -563,6 +563,27 @@ their original `at`, `origin` and `sequence`.
 topic spaces and no bridge: a chat member and a CONVERS member never
 see each other.
 
+**As built** (urf-5l8.7).  `Arrived` goes to every member of the
+topic but the joiner, who has `Joined` instead; `Joined`, whether
+for a join or in answer to `Members`, carries the sequence of the
+topic's latest message.  `Departed` goes to the members who remain.
+A private `Said` goes to every member of the conference whose
+callsign or name is `to`, and to the speaker.  `Rename` changes the
+member's name on every CONVERS channel it is on.  A reader's limit
+is 64 messages, its hard cap 1024, and the period 60 seconds, for
+the bus's readers and the components' links alike; these are
+stationd's constants, not yet the station configuration's.  Each
+component keeps the last 1440 lines of each room or channel.  A
+component takes a member's `Leave` followed at once by its `Join` as
+one move on its links (BPQ's topic frame, CONVERS's channel change).
+On the links, a `Notice` is not relayed and an action goes as a
+line.  A caller at the chat or CONVERS address whose callsign is one
+of that component's configured links is a link, handed to the
+component; anyone else gets `ubbnode chat` or `ubbnode convers`.  A
+member at another CONVERS host goes on the bus under its conference
+name; a member here who gives no name is known to the other hosts
+by its callsign in lower case.
+
 ### 4.5 Outgoing calls
 
 Decided (owner, 2026-10-16): a program run for a user never connects

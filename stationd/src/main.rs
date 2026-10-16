@@ -2,6 +2,10 @@
 
 //! Design: [session-daemon](/docs/stationd/design/session-daemon.md)
 
+mod backlog;
+mod bus;
+mod chat;
+mod convers;
 mod internet;
 mod router;
 mod session;
@@ -20,6 +24,8 @@ use urf::config::summary::summary;
 use urf::config::{Command, Invocation};
 
 const GRACE: Duration = Duration::from_secs(5);
+const BUS: backlog::Limits =
+    backlog::Limits { limit: 64, cap: 1024, period: Duration::from_secs(60) };
 const MONITOR: usize = 64;
 
 fn engine_state(sc: &urf::config::Config) -> String {
@@ -67,6 +73,22 @@ fn own_callsigns(
     own
 }
 
+fn conferences(
+    sc: &urf::config::Config,
+    packetd: Option<Arc<urf::packet::Protocol>>,
+    bus: &bus::Bus,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> router::Conferences {
+    let clock = urf::types::time::Clock::system();
+    let chat = chat::Config::from_station_config(sc).map(|config| {
+        chat::spawn(config, packetd.clone(), bus, clock.clone(), cancel.child_token())
+    });
+    let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|config| {
+        convers::spawn(config, &sc.station.id, packetd, bus, clock, cancel.child_token())
+    });
+    router::Conferences { chat, convers }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let invocation = Invocation::parse(std::env::args().skip(1), "stationd.kdl", Owner::Either)?;
@@ -102,7 +124,10 @@ async fn main() -> anyhow::Result<()> {
     let destinations = urf::session::Destinations::from_config(sc)?;
     let packetd = packetd(sc, &destinations);
     let calls = session::call::Calls::new(packetd.clone(), own_callsigns(sc, &destinations));
-    let manager = session::Manager::new(config_path, table::Table::spawn(), calls, GRACE);
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let bus = bus::Bus::spawn(urf::types::time::Clock::system(), BUS);
+    let manager =
+        session::Manager::new(config_path, table::Table::spawn(), calls, bus.clone(), GRACE);
     let router = Arc::new(router::Router::new(
         destinations.clone(),
         auth.clone(),
@@ -110,9 +135,9 @@ async fn main() -> anyhow::Result<()> {
         manager,
         ubbnode()?,
         sc.services.clone().unwrap_or_default(),
+        conferences(sc, packetd.clone(), &bus, &cancel),
     ));
 
-    let cancel = tokio_util::sync::CancellationToken::new();
     let offers = internet::start(&internet::listens(sc), &auth, &cancel)?;
     tokio::spawn(router::serve_offers(router.clone(), offers));
     if let Some(packetd) = &packetd {

@@ -12,6 +12,7 @@ hex = "0.4"
 log = { workspace = true }
 nectar = "0.4"
 rand = { workspace = true }
+lru = "0.18"
 russh = { workspace = true }
 thiserror = "2"
 tokio = { workspace = true }
@@ -35,5 +36,6 @@ tokio = { workspace = true, features = ["test-util"] }
 testkit = { workspace = true }
 escargot = "0.5.15"
 packet-api = { workspace = true }
+proptest = "1"
 
 

@@ -49,8 +49,31 @@ struct Arrival {
     service: Option<urf::config::services::Name>,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct Conferences {
+    pub(crate) chat: Option<crate::chat::Handle>,
+    pub(crate) convers: Option<crate::convers::Handle>,
+}
+
+impl Conferences {
+    async fn linked(
+        &self,
+        service: &Service,
+        caller: &station::Id,
+        circuit: Circuit,
+    ) -> Option<Circuit> {
+        let answered = match (service, &self.chat, &self.convers) {
+            (Service::Chat, Some(chat), _) => chat.answer(caller, circuit).await,
+            (Service::Convers, _, Some(convers)) => convers.answer(caller, circuit).await,
+            _ => Err(circuit),
+        };
+        answered.err()
+    }
+}
+
 pub(crate) struct Router {
     destinations: Destinations,
+    conferences: Conferences,
     transmit: urf::config::services::ServicesConfig,
     auth: urf::auth::AuthService,
     mheard: urf::store::mheard::Handle,
@@ -87,8 +110,9 @@ impl Router {
         manager: Manager,
         ubbnode: PathBuf,
         transmit: urf::config::services::ServicesConfig,
+        conferences: Conferences,
     ) -> Self {
-        Self { destinations, transmit, auth, mheard, manager, ubbnode }
+        Self { destinations, conferences, transmit, auth, mheard, manager, ubbnode }
     }
 
     fn ubbnode(&self, mode: &str, more: &[&str]) -> Program {
@@ -155,6 +179,15 @@ impl Router {
             return Answered::Refused;
         }
         let service = self.destinations.service_for(&arrival.called, arrival.service.as_ref());
+        let circuit = match arrival.origin {
+            Origin::Radio => {
+                match self.conferences.linked(&service, &arrival.caller.id, circuit).await {
+                    Some(circuit) => circuit,
+                    None => return Answered::Transfer,
+                }
+            }
+            Origin::Telnet { .. } | Origin::Ssh => circuit,
+        };
         let program = self.program(&service);
         let manager = self.manager.clone();
         let terminal = arrival.origin.terminal();

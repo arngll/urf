@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+pub mod bus;
 pub mod sessions;
 pub mod tty;
 
@@ -111,6 +112,10 @@ impl Socket {
 
     pub fn tty(&self) -> tty::Tty {
         tty::Tty::new(self.channel.clone())
+    }
+
+    pub fn bus(&self) -> bus::Bus {
+        bus::Bus::new(self.channel.clone())
     }
 
     pub fn sessions(&self) -> sessions::Sessions {

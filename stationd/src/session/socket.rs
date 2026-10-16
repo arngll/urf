@@ -86,18 +86,64 @@ impl v1::sessions_server::Sessions for Sessions {
     }
 }
 
+pub(super) struct Bus {
+    pub(super) bus: crate::bus::Bus,
+    pub(super) caller: urf::types::station::Id,
+}
+
+type Heard = std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<v1::Down, Status>> + Send>>;
+
+async fn said(mut up: tonic::Streaming<v1::Up>, speaker: crate::bus::Speaker) {
+    while let Ok(Some(up)) = up.message().await {
+        match urf::station::bus::Up::try_from(up) {
+            Ok(up) => speaker.say(up),
+            Err(e) => log::info!("a bus message refused: {e}"),
+        }
+    }
+}
+
+fn heard(receiver: crate::bus::Receiver) -> Heard {
+    Box::pin(futures_util::stream::unfold(receiver, |mut receiver| async move {
+        let next = match receiver.recv().await? {
+            Ok(down) => Ok(v1::Down::from(&down)),
+            Err(overrun) => Err(Status::resource_exhausted(overrun.to_string())),
+        };
+        Some((next, receiver))
+    }))
+}
+
+#[tonic::async_trait]
+impl v1::bus_server::Bus for Bus {
+    type AttachStream = Heard;
+
+    async fn attach(
+        &self,
+        request: Request<tonic::Streaming<v1::Up>>,
+    ) -> Result<Response<Heard>, Status> {
+        let (speaker, receiver) = self
+            .bus
+            .attach(self.caller)
+            .await
+            .ok_or_else(|| Status::unavailable("the bus is gone"))?;
+        tokio::spawn(said(request.into_inner(), speaker));
+        Ok(Response::new(heard(receiver)))
+    }
+}
+
 pub(super) struct Services {
     pub(super) discipline: Option<Discipline>,
     pub(super) table: Table,
     pub(super) call: super::call::Call,
+    pub(super) bus: Bus,
 }
 
 pub(super) fn serve(socket: UnixStream, services: Services, ended: CancellationToken) {
-    let Services { discipline, table, call } = services;
+    let Services { discipline, table, call, bus } = services;
     let server = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Tty { discipline }))
         .add_service(v1::sessions_server::SessionsServer::new(Sessions { table }))
-        .add_service(v1::call_server::CallServer::new(call));
+        .add_service(v1::call_server::CallServer::new(call))
+        .add_service(v1::bus_server::BusServer::new(bus));
     tokio::spawn(async move {
         let incoming = tokio_stream::StreamExt::chain(
             tokio_stream::once(Ok::<_, std::io::Error>(socket)),
@@ -109,3 +155,6 @@ pub(super) fn serve(socket: UnixStream, services: Services, ended: CancellationT
         }
     });
 }
+
+#[cfg(test)]
+mod tests;

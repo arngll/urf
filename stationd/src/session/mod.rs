@@ -44,6 +44,7 @@ pub(crate) struct Manager {
     config: PathBuf,
     table: Table,
     calls: call::Calls,
+    bus: crate::bus::Bus,
     grace: Duration,
 }
 
@@ -70,8 +71,14 @@ fn stdio(fd: &OwnedFd) -> std::io::Result<Stdio> {
 }
 
 impl Manager {
-    pub(crate) fn new(config: PathBuf, table: Table, calls: call::Calls, grace: Duration) -> Self {
-        Self { config, table, calls, grace }
+    pub(crate) fn new(
+        config: PathBuf,
+        table: Table,
+        calls: call::Calls,
+        bus: crate::bus::Bus,
+        grace: Duration,
+    ) -> Self {
+        Self { config, table, calls, bus, grace }
     }
 
     fn command(&self, program: &Program, caller: &Caller) -> Command {
@@ -157,6 +164,7 @@ impl Manager {
                     discipline: bridged.discipline,
                     table: self.table.clone(),
                     call: call::Call { calls: self.calls.clone(), caller },
+                    bus: socket::Bus { bus: self.bus.clone(), caller: caller.id },
                 };
                 socket::serve(station, services, ended.clone());
             }
