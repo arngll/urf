@@ -1,0 +1,27 @@
+packetd "unix:/run/packetd/sessions.sock"
+
+netrom {
+    callsign "KZ2X"
+
+    // The neighbors over AXUDP.  A configured route is locked: it
+    // survives an interval with nothing heard, which a learned one
+    // does not.  inp3=#true on the ones that speak it, which adds a
+    // measured round trip and a hop count to what NET/ROM's quality
+    // alone would say.
+    route "KA5D-7" port="udp0" quality=200 inp3=#true
+    route "HB1BBS" port="udp0" quality=200
+    route "KY2D" port="udp0" quality=200
+    route "N3HYM" port="udp0" quality=200
+    route "KW1U" port="kw1u" quality=200 inp3=#true
+}
+
+// ROSE, where a caller gives an X.121 number rather than a callsign.
+// 2403 is the DNIC; the rest is the station's own number.  A
+// route sends everything beginning with a prefix to one neighbor.
+rose {
+    callsign "KZ2X"
+    address "2403110100"
+    route "2403110" via="KA5D-7" port="udp0"
+}
+
+arngll "KZ2X"

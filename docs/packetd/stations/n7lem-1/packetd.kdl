@@ -1,0 +1,16 @@
+sessions {
+    address unix "/run/packetd/sessions.sock"
+}
+
+modem "tw" {
+    address unix "/run/timberwolf/modem.sock"
+}
+
+port "2m" {
+    modem "tw"
+    channel "2m"
+    modulation "AFSK1200"
+    framing "HDLC"
+    digipeat "ui-only"
+    digipeat-trace "WIDE" hops=2
+}

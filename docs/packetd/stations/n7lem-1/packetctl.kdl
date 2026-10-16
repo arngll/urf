@@ -1,0 +1,6 @@
+packetd "unix:/run/packetd/sessions.sock"
+
+port "2m" {
+    callsign "N7LEM-1"
+    digipeat "RELAY" "WIDE1-1"
+}
