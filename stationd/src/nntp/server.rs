@@ -5,7 +5,7 @@
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::task::JoinHandle;
 
-use urf::mail::wire;
+use crate::wire;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
@@ -184,7 +184,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             ArticleParts::Head => 221,
             ArticleParts::Body => 222,
         };
-        let msg_id_str = urf::mail::rfc822::message_id(id, self.node_id);
+        let msg_id_str = crate::rfc822::message_id(id, self.node_id);
         self.line(&format!("{status_code} {article_num} {msg_id_str} article")).await?;
         if !matches!(parts, ArticleParts::Body) {
             self.lines.stream().write_all(hdrs.as_bytes()).await?;
@@ -265,7 +265,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             let Some(category) = groups::category(&hdr) else { continue };
             let group = groups::category_to_group(category);
             if hdr.created >= since && wildmat_matches(wildmat, &group) {
-                self.line(&urf::mail::rfc822::message_id(hdr.id, self.node_id)).await?;
+                self.line(&crate::rfc822::message_id(hdr.id, self.node_id)).await?;
             }
         }
         Ok(self.dot().await?)

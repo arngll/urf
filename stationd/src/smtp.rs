@@ -177,8 +177,8 @@ impl Session {
         let Some(login) = &self.authenticated_call else {
             return vec![Response::Reply("530 Authentication required".into())];
         };
-        if urf::mail::rfc822::operator(address).as_ref() != Ok(login) {
-            let call = urf::mail::rfc822::local_part(address).to_ascii_uppercase();
+        if crate::rfc822::operator(address).as_ref() != Ok(login) {
+            let call = crate::rfc822::local_part(address).to_ascii_uppercase();
             return vec![Response::Reply(format!("553 {call} is not your callsign"))];
         }
         self.state = State::MailFrom(*login);
@@ -279,12 +279,12 @@ impl Session {
     ) -> Vec<Response> {
         if line.trim() == "." {
             // End of data — extract the message
-            let urf::mail::rfc822::Content { subject, body, attachments } =
-                urf::mail::rfc822::Content::parse(&lines.join("\r\n"));
+            let crate::rfc822::Content { subject, body, attachments } =
+                crate::rfc822::Content::parse(&lines.join("\r\n"));
             vec![Response::StoreMessage { from, to, subject, body, attachments }]
         } else {
             // Accumulate line
-            lines.push(urf::mail::wire::unstuffed(line).to_owned());
+            lines.push(crate::wire::unstuffed(line).to_owned());
             self.state = State::Data { from, to, lines };
             Vec::new()
         }

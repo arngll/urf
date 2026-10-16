@@ -39,7 +39,7 @@ alone.
 ## Writing
 
 A line is written each time a message is forwarded, at every hop, in
-one place: `ForwardEngine::build_tx_queue`, where a stored message
+one place: `Forwarding::build_tx_queue`, where a stored message
 becomes the body a session sends.  Every way of forwarding starts
 there, so every way writes the line: FBB with B0 or B1 bodies, B2 (the
 line leads the `EM` container's body and `Body:` counts it, as in

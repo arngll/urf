@@ -393,9 +393,9 @@
   "urf/src/mail/fbb/transfer.rs::encode": {
     "covered_by": "urf/src/mail/fbb/transfer.rs::decode"
   },
-  "urf/src/mail/rfc822.rs::Content": {
+  "stationd/src/rfc822.rs::Content": {
     "decode_only": "parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder",
-    "never_panics": "urf mail::rfc822::tests::properties::any_text_is_content"
+    "never_panics": "stationd rfc822::tests::properties::any_text_is_content"
   },
   "ubbnode/src/node/connect.rs::Target": {
     "decode_only": "parse reads what a user types after CONNECT; nothing writes a target back",

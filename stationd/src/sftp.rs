@@ -295,7 +295,7 @@ impl russh_sftp::server::Handler for SftpSession {
         };
         let hdr = self.header_at(filed)?;
         let body = self.messages.read_body(hdr.id).map_err(|_| StatusCode::Failure)?;
-        let rendered = urf::mail::rfc822::render(&hdr, &body, &self.node_id);
+        let rendered = crate::rfc822::render(&hdr, &body, &self.node_id);
 
         let handle_str = self.alloc_handle();
         self.handles.insert(handle_str.clone(), OpenHandle::File { data: rendered.into_bytes() });

@@ -9,9 +9,9 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::{one_of, take_till, take_while};
 
-use crate::types::ha::Address;
-use crate::types::message;
-use crate::types::station;
+use urf::types::ha::Address;
+use urf::types::message;
+use urf::types::station;
 
 const SOFTWARE: &str = concat!("ubb", env!("CARGO_PKG_VERSION"));
 
@@ -45,7 +45,7 @@ impl Hop {
 }
 
 pub fn stamp(body: &[u8], at: Timestamp, number: message::Id, bbs: &Bbs) -> Vec<u8> {
-    let when = crate::types::time::utc(at, "%y%m%d/%H%MZ");
+    let when = urf::types::time::utc(at, "%y%m%d/%H%MZ");
     let mut stamped = format!("R:{when} {number}@{} {SOFTWARE}\r\n", bbs.0).into_bytes();
     if !body.starts_with(b"R:") {
         stamped.extend_from_slice(b"\r\n");

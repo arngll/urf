@@ -1,7 +1,7 @@
 #!/bin/sh
 # fuzz.sh — the fuzz gate.  It runs every target of every fuzz crate
 # in the workspace once (a crate here is the directory holding a
-# cargo-fuzz fuzz/: packetd, timberwolf and ubbnode), for the executions and
+# cargo-fuzz fuzz/: packetd, stationd, timberwolf and urf), for the executions and
 # within the seconds tools/fuzz.json gives it under its crate, from a
 # fixed seed and a scratch copy of its corpus in CRATE/fuzz/corpus/, so
 # the corpus checked in never changes under a run.

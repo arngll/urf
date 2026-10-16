@@ -132,7 +132,7 @@ fn broadcast_line(record: &wp::Record) -> String {
     )
 }
 
-pub(crate) fn create_broadcast<'a>(
+pub fn create_broadcast<'a>(
     records: impl Iterator<Item = &'a wp::Record>,
     max_age: SignedDuration,
     now: Timestamp,

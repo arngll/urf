@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! Forward engine — scheduling, TX queue building, and remote management.
+//! Forwarding — scheduling, TX queue building, and remote management.
 //!
 //! Coordinates with the message store (passed by reference, not owned) to
 //! build transmit queues and process received messages. The send queue
@@ -22,6 +22,8 @@ use urf::mail::fbb::proposal::Kind;
 
 use crate::mail::housekeeping;
 use crate::mail::housekeeping::HousekeepingConfig;
+use crate::mail::r_line;
+use crate::mail::routing;
 use urf::config::FilterResult;
 use urf::config::ForwardRemoteConfig;
 use urf::config::MailFilterConfig;
@@ -30,8 +32,6 @@ use urf::mail::Delivery;
 use urf::mail::fbb::proposal::Proposal;
 use urf::mail::filters;
 use urf::mail::forward::{HousekeepingResult, Partner, Rejection};
-use urf::mail::r_line;
-use urf::mail::routing;
 use urf::mail::session::TxEntry;
 use urf::mail::sysop::Hold;
 use urf::store::StoreError;
@@ -48,8 +48,8 @@ struct Scheduled {
     reached: Option<Timestamp>,
 }
 
-/// The forwarding engine — manages scheduling and remote configuration.
-pub struct ForwardEngine {
+/// Forwarding — manages scheduling and remote configuration.
+pub struct Forwarding {
     local: station::Id,
     bbs: r_line::Bbs,
     horizon: r_line::Horizon,
@@ -61,7 +61,7 @@ pub struct ForwardEngine {
     sysop: urf::mail::sysop::Address,
 }
 
-impl ForwardEngine {
+impl Forwarding {
     pub(crate) fn new(partners: Vec<ForwardRemoteConfig>, local: station::Id) -> Self {
         Self::with_routing(partners, local, routing::Settings::default())
     }

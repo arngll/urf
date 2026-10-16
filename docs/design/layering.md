@@ -35,7 +35,7 @@ From the bottom:
    | `urf::session`, `urf::sessions` | Routing a circuit to a session, and the table of live sessions | `sessiond::core::{session, sessions}` |
    | `urf::packet` | The gRPC attachment to packetd: listeners, circuits, calls, the monitor, and the identity and routes stationd configures | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32); `urf::engine` renamed |
    | `urf::station` | The client of the station socket a program stationd spawns inherits on descriptor 3 ([session-manager](../stationd/design/session-manager.md) 4.4): `Tty`, `Bus`, `Call`, `Forward` and `Sessions` | urf-5l8.3 |
-   | `urf::mail`, `urf::chat`, `urf::convers`, `urf::aprs` | Mail routing, filters, delivery, forwarding and the BBS, with the FBB, B1/B2, ABTP and DIDADIT protocols; the chat and CONVERS wire formats; the APRS client | ubbnode (urf-5l8.2, urf-5l8.9) |
+   | `urf::mail`, `urf::chat`, `urf::convers`, `urf::aprs` | What stationd and ubbnode both use of mail: filters, delivery, the BBS and the forward task's handle, with the FBB, B1/B2, ABTP and DIDADIT protocols and the sessions that answer them; the chat and CONVERS wire formats; the APRS client | ubbnode (urf-5l8.2, urf-5l8.9); routing, R: lines, RFC 822, White Pages, connect scripts and the outbound forward sessions went to stationd (urf-6ku.1) |
    | `urf::monitor` | Decoding and keeping monitored frames | `sessiond::core::monitor`, less the MHEARD updater |
    | `urf::tty` | The terminal line discipline | `sessiond::apps::tty` |
    | `urf::identity`, `urf::auth` | Who a caller is, and logging them in | `sessiond::identity`, `sessiond::apps::auth` |
@@ -397,7 +397,10 @@ says.  `proto/terminal`, `urf::terminal` and ttylinkd were deleted;
 the stores, mail, forwarding's drivers, the chat and CONVERS wire
 formats and the APRS client moved from ubbnode to `urf`; the servers,
 forwarding's schedule and the station's services moved from ubbnode
-to stationd.  The table below is the layout of 2026-10-06; its
+to stationd.  What only stationd used of `urf::mail` then moved to
+stationd as well (urf-6ku.1): mail routing, R: lines, RFC 822, dot
+stuffing, White Pages, connect scripts and the outbound FBB and
+ABTP sessions.  The table below is the layout of 2026-10-06; its
 `ubbnode::` rows name where those modules were before this.
 
 ## Where things went

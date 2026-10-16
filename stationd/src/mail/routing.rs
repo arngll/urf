@@ -4,13 +4,13 @@
 //!
 //! Design: [mail-routing](/docs/ubbnode/design/mail-routing.md)
 
-use crate::config::AtCall;
-use crate::config::ForwardRemoteConfig;
-use crate::store::profile;
-use crate::store::wp;
-use crate::types::ha::Address;
-use crate::types::message;
-use crate::types::station;
+use urf::config::AtCall;
+use urf::config::ForwardRemoteConfig;
+use urf::store::profile;
+use urf::store::wp;
+use urf::types::ha::Address;
+use urf::types::message;
+use urf::types::station;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -293,16 +293,16 @@ impl Routes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::who;
-    use crate::types::message;
-    use crate::types::station;
     use jiff::Timestamp;
+    use urf::test_util::who;
+    use urf::types::message;
+    use urf::types::station;
 
     fn make_header(msg_type: message::Type, from: &str, to: &str, at: &str) -> message::Header {
         message::Header {
-            dst: crate::test_util::station(to, at),
+            dst: urf::test_util::station(to, at),
             body_length: 10,
-            ..crate::test_util::header(1, msg_type, from, to, "Test", Timestamp::UNIX_EPOCH)
+            ..urf::test_util::header(1, msg_type, from, to, "Test", Timestamp::UNIX_EPOCH)
         }
     }
 
@@ -380,14 +380,14 @@ mod tests {
 
     // --- WP routing fallback tests ---
 
-    fn make_wp_store(dir: &tempfile::TempDir) -> crate::store::wp::Handle {
-        crate::store::wp::Handle::open(&dir.path().join("wp.db")).unwrap()
+    fn make_wp_store(dir: &tempfile::TempDir) -> urf::store::wp::Handle {
+        urf::store::wp::Handle::open(&dir.path().join("wp.db")).unwrap()
     }
 
     #[test]
     fn wp_lookup_fills_empty_at() {
-        use crate::types::wp;
         use tempfile::TempDir;
+        use urf::types::wp;
 
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir);
@@ -414,8 +414,8 @@ mod tests {
 
     #[test]
     fn wp_lookup_not_used_when_at_present() {
-        use crate::types::wp;
         use tempfile::TempDir;
+        use urf::types::wp;
 
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir);
@@ -456,8 +456,8 @@ mod tests {
 
     #[test]
     fn wp_lookup_with_ha_patterns() {
-        use crate::types::wp;
         use tempfile::TempDir;
+        use urf::types::wp;
 
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir);
@@ -481,8 +481,8 @@ mod tests {
 
     #[test]
     fn wp_lookup_traffic_routes_like_personal() {
-        use crate::types::wp;
         use tempfile::TempDir;
+        use urf::types::wp;
 
         let dir = TempDir::new().unwrap();
         let wp = make_wp_store(&dir);
@@ -516,8 +516,8 @@ mod tests {
 
     // --- Profile HomeBBS routing tests ---
 
-    fn make_profile_store(dir: &tempfile::TempDir) -> crate::store::profile::Handle {
-        crate::store::profile::Handle::open(&dir.path().join("profiles.db")).unwrap()
+    fn make_profile_store(dir: &tempfile::TempDir) -> urf::store::profile::Handle {
+        urf::store::profile::Handle::open(&dir.path().join("profiles.db")).unwrap()
     }
 
     #[test]
@@ -546,8 +546,8 @@ mod tests {
 
     #[test]
     fn profile_homebbs_takes_priority_over_wp() {
-        use crate::types::wp;
         use tempfile::TempDir;
+        use urf::types::wp;
 
         let dir = TempDir::new().unwrap();
 
@@ -584,8 +584,8 @@ mod tests {
 
     #[test]
     fn profile_homebbs_falls_back_to_wp() {
-        use crate::types::wp;
         use tempfile::TempDir;
+        use urf::types::wp;
 
         let dir = TempDir::new().unwrap();
 

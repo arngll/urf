@@ -58,18 +58,18 @@ fn ts(secs: i64) -> Timestamp {
 #[test]
 fn timer_countdown() {
     let partners = vec![make_partner("W1AW", 120), make_partner("VK2DOT", 60)];
-    let mut engine = ForwardEngine::new(partners, id("TEST"));
+    let mut forwarding = Forwarding::new(partners, id("TEST"));
 
     // After 30s, nothing fires
-    let ready = engine.timer_tick(Duration::from_secs(30), ts(0));
+    let ready = forwarding.timer_tick(Duration::from_secs(30), ts(0));
     assert!(ready.is_empty());
 
     // After another 30s (total 60s), VK2DOT fires
-    let ready = engine.timer_tick(Duration::from_secs(30), ts(0));
+    let ready = forwarding.timer_tick(Duration::from_secs(30), ts(0));
     assert_eq!(ready, vec![id("VK2DOT")]);
 
     // After another 60s (total 120s), both fire (VK2DOT again, W1AW first time)
-    let ready = engine.timer_tick(Duration::from_secs(60), ts(0));
+    let ready = forwarding.timer_tick(Duration::from_secs(60), ts(0));
     assert_eq!(ready, vec![id("W1AW"), id("VK2DOT")]);
 }
 
@@ -77,25 +77,34 @@ fn timer_countdown() {
 fn a_partner_is_called_only_inside_its_time_bands() {
     let mut partner = make_partner("W1AW", 60);
     partner.fwd_times = vec![TimeBand::parse("0800-1000").unwrap()];
-    let mut engine = ForwardEngine::new(vec![partner], id("TEST"));
+    let mut forwarding = Forwarding::new(vec![partner], id("TEST"));
     let at = |hhmm: &str| format!("2026-09-17T{hhmm}:00Z").parse::<Timestamp>().unwrap();
 
-    assert_eq!(engine.timer_tick(Duration::from_secs(60), at("07:59")), Vec::<station::Id>::new());
-    assert_eq!(engine.timer_tick(Duration::from_secs(60), at("08:00")), vec![id("W1AW")]);
-    assert_eq!(engine.timer_tick(Duration::from_secs(60), at("10:00")), vec![id("W1AW")]);
-    assert_eq!(engine.timer_tick(Duration::from_secs(60), at("10:01")), Vec::<station::Id>::new());
+    assert_eq!(
+        forwarding.timer_tick(Duration::from_secs(60), at("07:59")),
+        Vec::<station::Id>::new()
+    );
+    assert_eq!(forwarding.timer_tick(Duration::from_secs(60), at("08:00")), vec![id("W1AW")]);
+    assert_eq!(forwarding.timer_tick(Duration::from_secs(60), at("10:00")), vec![id("W1AW")]);
+    assert_eq!(
+        forwarding.timer_tick(Duration::from_secs(60), at("10:01")),
+        Vec::<station::Id>::new()
+    );
 }
 
 #[test]
 fn a_time_band_may_pass_midnight() {
     let mut partner = make_partner("W1AW", 60);
     partner.fwd_times = vec![TimeBand::parse("2200-0200").unwrap()];
-    let mut engine = ForwardEngine::new(vec![partner], id("TEST"));
+    let mut forwarding = Forwarding::new(vec![partner], id("TEST"));
     let at = |hhmm: &str| format!("2026-09-17T{hhmm}:00Z").parse::<Timestamp>().unwrap();
 
-    assert_eq!(engine.timer_tick(Duration::from_secs(60), at("23:00")), vec![id("W1AW")]);
-    assert_eq!(engine.timer_tick(Duration::from_secs(60), at("01:30")), vec![id("W1AW")]);
-    assert_eq!(engine.timer_tick(Duration::from_secs(60), at("12:00")), Vec::<station::Id>::new());
+    assert_eq!(forwarding.timer_tick(Duration::from_secs(60), at("23:00")), vec![id("W1AW")]);
+    assert_eq!(forwarding.timer_tick(Duration::from_secs(60), at("01:30")), vec![id("W1AW")]);
+    assert_eq!(
+        forwarding.timer_tick(Duration::from_secs(60), at("12:00")),
+        Vec::<station::Id>::new()
+    );
 }
 
 #[test]
@@ -103,19 +112,19 @@ fn a_reverse_partner_is_due_a_call_once_rev_fwd_interval_has_passed_since_one_re
     let mut partner = make_partner("W1AW", 60);
     partner.reverse_flag = true;
     partner.rev_fwd_interval = Some(Duration::from_secs(3600));
-    let mut engine = ForwardEngine::new(vec![partner], id("TEST"));
+    let mut forwarding = Forwarding::new(vec![partner], id("TEST"));
     let w1aw = id("W1AW");
 
-    assert!(engine.reverse_due(&w1aw, ts(1000)), "never reached");
-    engine.reached(&w1aw, ts(1000));
-    assert!(!engine.reverse_due(&w1aw, ts(4599)));
-    assert!(engine.reverse_due(&w1aw, ts(4600)));
+    assert!(forwarding.reverse_due(&w1aw, ts(1000)), "never reached");
+    forwarding.reached(&w1aw, ts(1000));
+    assert!(!forwarding.reverse_due(&w1aw, ts(4599)));
+    assert!(forwarding.reverse_due(&w1aw, ts(4600)));
 }
 
 #[test]
 fn a_partner_without_reverse_flag_is_never_due_a_reverse_call() {
-    let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], id("TEST"));
-    assert!(!engine.reverse_due(&id("W1AW"), ts(1000)));
+    let forwarding = Forwarding::new(vec![make_partner("W1AW", 60)], id("TEST"));
+    assert!(!forwarding.reverse_due(&id("W1AW"), ts(1000)));
 }
 
 #[test]
@@ -129,13 +138,13 @@ fn route_new_message_sets_needed() {
     p1.ha_patterns = vec!["WW".into()];
 
     let partners = vec![p0, p1];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let forwarding = Forwarding::new(partners, id("TEST"));
 
     // Create a message in the store so it has a real ID
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);
     assert_eq!(store.pending_for_remote(&id("VK2DOT")).unwrap(), vec![msg_id]);
@@ -151,18 +160,18 @@ fn a_disabled_partner_is_neither_called_nor_routed_to_but_still_answered() {
         reverse_flag: true,
         ..make_partner("W1AW", 60)
     };
-    let mut engine = ForwardEngine::new(vec![partner], id("TEST"));
+    let mut forwarding = Forwarding::new(vec![partner], id("TEST"));
 
-    assert_eq!(engine.timer_tick(Duration::from_secs(60), ts(0)), Vec::<station::Id>::new());
-    assert!(!engine.reverse_due(&id("W1AW"), ts(1000)));
+    assert_eq!(forwarding.timer_tick(Duration::from_secs(60), ts(0)), Vec::<station::Id>::new());
+    assert!(!forwarding.reverse_due(&id("W1AW"), ts(1000)));
     let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap();
     let queued =
-        engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+        forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
     assert_eq!(queued, Vec::<station::Id>::new());
     assert!(
-        engine.remote_config(&id("W1AW")).is_some(),
+        forwarding.remote_config(&id("W1AW")).is_some(),
         "a call from the partner is still answered"
     );
 }
@@ -172,15 +181,15 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let dir = TempDir::new().unwrap();
     let partners =
         vec![ForwardRemoteConfig { to_calls: vec!["VK2DOT".into()], ..make_partner("W1AW", 60) }];
-    let engine = ForwardEngine::new(partners, id("KZ2X"));
+    let forwarding = Forwarding::new(partners, id("KZ2X"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
-    let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
+    let queue = forwarding.build_tx_queue(&id("W1AW"), &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(
         urf::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
@@ -196,15 +205,15 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_s
     let dir = TempDir::new().unwrap();
     let partners =
         vec![ForwardRemoteConfig { to_calls: vec!["VK2DOT".into()], ..make_partner("W1AW-1", 60) }];
-    let engine = ForwardEngine::new(partners, id("KZ2X"));
+    let forwarding = Forwarding::new(partners, id("KZ2X"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
-    let queue = engine.build_tx_queue(&id("W1AW-1"), &store).unwrap();
+    let queue = forwarding.build_tx_queue(&id("W1AW-1"), &store).unwrap();
     assert_eq!(
         urf::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
             queue[0].proposal.clone()
@@ -217,7 +226,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_s
 fn build_tx_queue_reads_bodies() {
     let dir = TempDir::new().unwrap();
     let partners = vec![make_partner("W1AW", 60)];
-    let engine = ForwardEngine::new(partners, id("KZ2X"));
+    let forwarding = Forwarding::new(partners, id("KZ2X"));
 
     // Create a message in the store
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
@@ -226,11 +235,11 @@ fn build_tx_queue_reads_bodies() {
 
     // Route it
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     // Build TX queue
     let w1aw = id("W1AW");
-    let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
+    let queue = forwarding.build_tx_queue(&w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].msg_id, msg_id);
     assert_eq!(String::from_utf8(queue[0].body.clone()).unwrap(), r_lined("wx data"));
@@ -240,7 +249,7 @@ fn build_tx_queue_reads_bodies() {
 #[test]
 fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::with_routing(
+    let forwarding = Forwarding::with_routing(
         vec![make_partner("W1AW", 60)],
         id("AB8PA"),
         routing::Settings {
@@ -254,7 +263,7 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
     let msg_id = store.create_message(hdr, "Hello\n").unwrap();
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
-    let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
+    let queue = forwarding.build_tx_queue(&id("W1AW"), &store).unwrap();
     let body =
         format!("R:260926/1432Z 1@AB8PA.MI.USA.NA ubb{}\r\n\r\nHello\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(String::from_utf8(queue[0].body.clone()).unwrap(), body);
@@ -264,15 +273,15 @@ fn a_forwarded_body_starts_with_this_bbss_r_line_and_its_size_counts_it() {
 #[test]
 fn build_tx_queue_reports_a_message_whose_body_is_gone() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], id("KZ2X"));
+    let forwarding = Forwarding::new(vec![make_partner("W1AW", 60)], id("KZ2X"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
     store.drop_body_for_tests(msg_id).unwrap();
     assert!(matches!(
-        engine.build_tx_queue(&id("W1AW"), &store),
+        forwarding.build_tx_queue(&id("W1AW"), &store),
         Err(StoreError::NotFound(id)) if id == msg_id
     ));
 }
@@ -281,20 +290,20 @@ fn build_tx_queue_reports_a_message_whose_body_is_gone() {
 fn build_tx_queue_skips_killed() {
     let dir = TempDir::new().unwrap();
     let partners = vec![make_partner("W1AW", 60)];
-    let engine = ForwardEngine::new(partners, id("KZ2X"));
+    let forwarding = Forwarding::new(partners, id("KZ2X"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     // Kill the message
     store.kill_message(msg_id).unwrap();
 
     let w1aw = id("W1AW");
-    let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
+    let queue = forwarding.build_tx_queue(&w1aw, &store).unwrap();
     assert!(queue.is_empty());
 }
 
@@ -302,14 +311,14 @@ fn build_tx_queue_skips_killed() {
 fn confirm_sent_clears_pending() {
     let dir = TempDir::new().unwrap();
     let partners = vec![make_partner("W1AW", 60)];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let forwarding = Forwarding::new(partners, id("TEST"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     let hdr = make_message("WX", "WW", message::Type::Bulletin);
     let msg_id = store.create_message(hdr, "wx data").unwrap();
 
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     let w1aw = id("W1AW");
     assert!(!store.pending_for_remote(&w1aw).unwrap().is_empty());
@@ -320,9 +329,9 @@ fn confirm_sent_clears_pending() {
 
 fn received_at_ab8pa(body: &[u8]) -> (message::Header, Option<(message::Header, String)>) {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![], id("AB8PA"));
+    let forwarding = Forwarding::new(vec![], id("AB8PA"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("AB8PA")).unwrap();
-    let id = engine
+    let id = forwarding
         .receive_message(
             delivery(
                 message::Type::Personal,
@@ -412,10 +421,10 @@ fn the_oldest_r_line_date_taken_is_the_shorter_of_the_bid_lifetime_and_max_age()
     let dir = TempDir::new().unwrap();
     let mut config = urf::test_util::test_config_with_bbs();
     config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap().lifetimes.max_age = 10;
-    let engine = ForwardEngine::from_station_config(&config, id("AB8PA"));
+    let forwarding = Forwarding::from_station_config(&config, id("AB8PA"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("AB8PA")).unwrap();
     let received = |r_line: &str, bid: &str| {
-        let id = engine
+        let id = forwarding
             .receive_message(
                 delivery(
                     message::Type::Personal,
@@ -442,10 +451,10 @@ fn a_forwarded_message_the_mail_filters_hold_is_held() {
     let mut config = urf::test_util::test_config_with_bbs();
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
-    let engine = ForwardEngine::from_station_config(&config, id("N7LEM"));
+    let forwarding = Forwarding::from_station_config(&config, id("N7LEM"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
-    let id = engine
+    let id = forwarding
         .receive_message(
             delivery(
                 message::Type::Personal,
@@ -471,10 +480,10 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
     let mail = config.services.as_mut().and_then(|s| s.bbs.as_mut()).unwrap();
     mail.filters.bad_words = vec!["spam".into()];
     mail.sys_messages_to_sysop = true;
-    let engine = ForwardEngine::from_station_config(&config, id("N7LEM"));
+    let forwarding = Forwarding::from_station_config(&config, id("N7LEM"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
-    let id = engine
+    let id = forwarding
         .receive_message(
             delivery(
                 message::Type::Personal,
@@ -505,10 +514,10 @@ fn a_forwarded_message_held_is_noticed_to_the_station_callsign_when_configured()
 fn receive_message_creates_in_store() {
     let dir = TempDir::new().unwrap();
     let partners = vec![make_partner("W1AW", 60)];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let forwarding = Forwarding::new(partners, id("TEST"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let id = engine
+    let id = forwarding
         .receive_message(
             delivery(
                 message::Type::Personal,
@@ -534,9 +543,9 @@ fn receive_message_creates_in_store() {
 #[test]
 fn a_known_bid_is_declined_and_the_rest_accepted() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![], id("TEST"));
+    let forwarding = Forwarding::new(vec![], id("TEST"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    engine
+    forwarding
         .receive_message(
             delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "KNOWN", "Weather", b"data"),
             &store,
@@ -555,7 +564,7 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
         })
     };
 
-    let decided = engine.dispositions(&[proposal("KNOWN"), proposal("NEW")], &store);
+    let decided = forwarding.dispositions(&[proposal("KNOWN"), proposal("NEW")], &store);
 
     assert_eq!(decided, vec![Disposition::Reject, Disposition::Accept]);
 }
@@ -563,7 +572,7 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
 #[test]
 fn a_message_entered_here_and_proposed_back_is_declined() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![], id("KZ2X"));
+    let forwarding = Forwarding::new(vec![], id("KZ2X"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     store.create_message(make_message("VK2DOT", "", message::Type::Personal), "a").unwrap();
     let back = Proposal::Message(proposal::Message {
@@ -576,13 +585,13 @@ fn a_message_entered_here_and_proposed_back_is_declined() {
         size: 4,
     });
 
-    assert_eq!(engine.dispositions(&[back], &store), vec![Disposition::Reject]);
+    assert_eq!(forwarding.dispositions(&[back], &store), vec![Disposition::Reject]);
 }
 
 #[test]
 fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![], id("TEST"));
+    let forwarding = Forwarding::new(vec![], id("TEST"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     store.forget_bids_for_tests().unwrap();
     let proposal = |bid: &str| {
@@ -597,17 +606,17 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
         })
     };
 
-    assert_eq!(engine.dispositions(&[proposal("UNCHECKED")], &store), vec![Disposition::Defer]);
+    assert_eq!(forwarding.dispositions(&[proposal("UNCHECKED")], &store), vec![Disposition::Defer]);
 }
 
 #[test]
 fn receive_message_bid_dedup() {
     let dir = TempDir::new().unwrap();
     let partners = vec![make_partner("W1AW", 60)];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let forwarding = Forwarding::new(partners, id("TEST"));
 
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    engine
+    forwarding
         .receive_message(
             delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather", b"data"),
             &store,
@@ -616,7 +625,7 @@ fn receive_message_bid_dedup() {
         .unwrap();
 
     // Second message with same BID should fail
-    let result = engine.receive_message(
+    let result = forwarding.receive_message(
         delivery(message::Type::Bulletin, "VK2DOT", "WX", "WW", "BID123", "Weather2", b"data2"),
         &store,
         ts(100_000),
@@ -633,13 +642,13 @@ fn routing_names_the_partners_a_message_was_queued_for() {
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     let mut partner = make_partner("W1AW", 60);
     partner.to_calls = vec!["N7LEM".into()];
-    let engine = ForwardEngine::new(vec![partner, make_partner("VK2DOT", 60)], id("TEST"));
+    let forwarding = Forwarding::new(vec![partner, make_partner("VK2DOT", 60)], id("TEST"));
     let hdr = make_message("N7LEM", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "body").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
     let queued: Vec<station::Id> =
-        engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+        forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
 
     assert_eq!(queued, vec![id("W1AW")]);
     assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);
@@ -647,8 +656,8 @@ fn routing_names_the_partners_a_message_was_queued_for() {
 
 #[test]
 fn no_remotes_returns_empty() {
-    let engine = ForwardEngine::new(vec![], id("TEST"));
-    assert_eq!(engine.remote_count(), 0);
+    let forwarding = Forwarding::new(vec![], id("TEST"));
+    assert_eq!(forwarding.remote_count(), 0);
 }
 
 #[test]
@@ -656,15 +665,15 @@ fn the_partners_are_listed_in_order_with_what_waits_for_them() {
     let dir = TempDir::new().unwrap();
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     let partners = vec![make_partner("W1AW", 60), make_partner("VK2DOT", 120)];
-    let engine = ForwardEngine::new(partners, id("TEST"));
-    let listed: Vec<(station::Id, usize)> = engine
+    let forwarding = Forwarding::new(partners, id("TEST"));
+    let listed: Vec<(station::Id, usize)> = forwarding
         .partners(&store)
         .unwrap()
         .into_iter()
         .map(|(id, partner)| (id, partner.queued))
         .collect();
     assert_eq!(listed, [(id("W1AW"), 0), (id("VK2DOT"), 0)]);
-    assert_eq!(engine.partner(&store, &id("K1ABC")).unwrap(), None);
+    assert_eq!(forwarding.partner(&store, &id("K1ABC")).unwrap(), None);
 }
 
 #[test]
@@ -678,7 +687,7 @@ fn route_new_message_with_wp_fallback() {
     p0.at_calls = vec!["RELAY".parse().unwrap()];
 
     let partners = vec![p0];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let forwarding = Forwarding::new(partners, id("TEST"));
 
     // Create WP store with mapping
     let wp = urf::store::wp::Handle::open(&dir.path().join("wp.db")).unwrap();
@@ -695,7 +704,7 @@ fn route_new_message_with_wp_fallback() {
     let msg_id = store.create_message(hdr, "test").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
-    engine.route_new_message_with_profiles(&msg, Some(&wp), None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, Some(&wp), None, None, &store, ts(0)).unwrap();
     assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![msg_id]);
 }
 
@@ -708,14 +717,14 @@ fn route_new_message_without_wp_no_match() {
     p0.at_calls = vec!["RELAY".parse().unwrap()];
 
     let partners = vec![p0];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let forwarding = Forwarding::new(partners, id("TEST"));
 
     // Create a message in the store so it has a real ID
     let hdr = make_message("VK2DOT", "", message::Type::Personal);
     let msg_id = store.create_message(hdr, "test").unwrap();
     let msg = store.get_header(msg_id).unwrap().unwrap().clone();
 
-    engine.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
+    forwarding.route_new_message_with_profiles(&msg, None, None, None, &store, ts(0)).unwrap();
     assert_eq!(store.pending_for_remote(&id("W1AW")).unwrap(), vec![]);
 }
 
@@ -723,7 +732,7 @@ fn route_new_message_without_wp_no_match() {
 fn run_housekeeping_expires_old_messages() {
     let dir = TempDir::new().unwrap();
     let partners = vec![make_partner("W1AW", 60)];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let forwarding = Forwarding::new(partners, id("TEST"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
     // Create an old personal message
@@ -743,7 +752,7 @@ fn run_housekeeping_expires_old_messages() {
     };
     let now = ts(100_000);
 
-    let result = engine.run_housekeeping(&store, &config, now);
+    let result = forwarding.run_housekeeping(&store, &config, now);
     assert_eq!(result.expired, 1);
     assert_eq!(result.purged, 1);
     // Send queue entries are cleaned by purge_killed in the store
@@ -754,7 +763,7 @@ fn run_housekeeping_expires_old_messages() {
 fn packet_logs_past_their_days_are_pruned_and_the_rest_kept() {
     let dir = TempDir::new().unwrap();
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
-    let engine = ForwardEngine::new(vec![], id("TEST"));
+    let forwarding = Forwarding::new(vec![], id("TEST"));
     let now = ts(20 * 86_400);
     let logs = dir.path().join("logs");
     std::fs::create_dir(&logs).unwrap();
@@ -775,7 +784,7 @@ fn packet_logs_past_their_days_are_pruned_and_the_rest_kept() {
         ..HousekeepingConfig::default()
     };
 
-    let result = engine.run_housekeeping(&store, &config, now);
+    let result = forwarding.run_housekeeping(&store, &config, now);
 
     assert_eq!(result.old_logs_deleted, 1);
     let mut left: Vec<String> = std::fs::read_dir(&logs)
@@ -789,7 +798,7 @@ fn packet_logs_past_their_days_are_pruned_and_the_rest_kept() {
 #[test]
 fn expired_personal_messages_nobody_read_are_reported_undelivered() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![make_partner("W1AW", 60)], id("TEST"));
+    let forwarding = Forwarding::new(vec![make_partner("W1AW", 60)], id("TEST"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
     hdr.created = ts(1000);
@@ -799,7 +808,7 @@ fn expired_personal_messages_nobody_read_are_reported_undelivered() {
     let config =
         HousekeepingConfig { personal: SignedDuration::from_secs(500), ..Default::default() };
 
-    let result = engine.run_housekeeping(&store, &config, ts(100_000));
+    let result = forwarding.run_housekeeping(&store, &config, ts(100_000));
 
     assert_eq!(
         (result.expired, result.purged, result.non_delivery_reports),
@@ -813,7 +822,7 @@ fn expired_personal_messages_nobody_read_are_reported_undelivered() {
 #[test]
 fn run_housekeeping_keeps_young() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![], id("TEST"));
+    let forwarding = Forwarding::new(vec![], id("TEST"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
     let mut hdr = make_message("VK2DOT", "NOAM", message::Type::Personal);
@@ -827,7 +836,7 @@ fn run_housekeeping_keeps_young() {
         bid: SignedDuration::from_hours(24 * 60),
         ..Default::default()
     };
-    let result = engine.run_housekeeping(&store, &config, ts(100_000));
+    let result = forwarding.run_housekeeping(&store, &config, ts(100_000));
     assert_eq!(result.expired, 0);
     assert_eq!(result.purged, 0);
 }
@@ -835,7 +844,7 @@ fn run_housekeeping_keeps_young() {
 #[test]
 fn run_housekeeping_expires_bids() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![], id("TEST"));
+    let forwarding = Forwarding::new(vec![], id("TEST"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
     // Manually insert old BIDs
@@ -851,7 +860,7 @@ fn run_housekeeping_expires_bids() {
     };
 
     assert_eq!(
-        engine.run_housekeeping(&store, &config, ts(100_000)),
+        forwarding.run_housekeeping(&store, &config, ts(100_000)),
         HousekeepingResult {
             expired: 1,
             purged: 1,
@@ -865,11 +874,11 @@ fn run_housekeeping_expires_bids() {
 #[test]
 fn run_housekeeping_empty_store() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![], id("TEST"));
+    let forwarding = Forwarding::new(vec![], id("TEST"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
     let config = HousekeepingConfig::default();
-    let result = engine.run_housekeeping(&store, &config, ts(100_000));
+    let result = forwarding.run_housekeeping(&store, &config, ts(100_000));
     assert_eq!(result.expired, 0);
     assert_eq!(result.purged, 0);
     assert_eq!(result.bids_removed, 0);
@@ -878,7 +887,7 @@ fn run_housekeeping_empty_store() {
 #[test]
 fn run_housekeeping_mixed_types() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(vec![], id("TEST"));
+    let forwarding = Forwarding::new(vec![], id("TEST"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
     // Old bulletin (should expire)
@@ -903,7 +912,7 @@ fn run_housekeeping_mixed_types() {
         bid: SignedDuration::from_hours(24 * 60),
         ..Default::default()
     };
-    let result = engine.run_housekeeping(&store, &config, ts(100_000));
+    let result = forwarding.run_housekeeping(&store, &config, ts(100_000));
     assert_eq!(result.expired, 2); // bulletin + traffic
     assert_eq!(result.purged, 2);
     let left = store.all_headers().unwrap();
@@ -916,7 +925,7 @@ fn run_housekeeping_mixed_types() {
 
 #[test]
 fn auto_generate_bid() {
-    let engine = ForwardEngine::new(vec![], id("KZ2X"));
+    let forwarding = Forwarding::new(vec![], id("KZ2X"));
     let dir = TempDir::new().unwrap();
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
     let hdr = urf::test_util::new_message(
@@ -932,7 +941,7 @@ fn auto_generate_bid() {
     store.enqueue_for_remotes(msg_id, vec![id("W1AW")], ts(0)).unwrap();
 
     let w1aw = id("W1AW");
-    let queue = engine.build_tx_queue(&w1aw, &store).unwrap();
+    let queue = forwarding.build_tx_queue(&w1aw, &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(
         proposal::encode_proposal_line(&Proposal::Message(queue[0].proposal.clone())),
@@ -945,20 +954,20 @@ fn auto_generate_bid() {
 #[test]
 fn remote_config_access() {
     let partners = vec![make_partner("W1AW", 60)];
-    let engine = ForwardEngine::new(partners, id("TEST"));
+    let forwarding = Forwarding::new(partners, id("TEST"));
 
     let w1aw = id("W1AW");
-    let cfg = engine.remote_config(&w1aw).unwrap();
+    let cfg = forwarding.remote_config(&w1aw).unwrap();
     assert_eq!(cfg.id, w1aw);
-    assert!(engine.remote_config(&id("NOBODY")).is_none());
+    assert!(forwarding.remote_config(&id("NOBODY")).is_none());
 }
 
 #[test]
 fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
     let dir = TempDir::new().unwrap();
     let store = message_store::Handle::open(&dir.path().join("mail.db"), &id("KZ2X")).unwrap();
-    let mut engine = ForwardEngine::new(Vec::new(), id("N7LEM"));
-    engine.filters = MailFilterConfig {
+    let mut forwarding = Forwarding::new(Vec::new(), id("N7LEM"));
+    forwarding.filters = MailFilterConfig {
         rej_from: vec!["W1AW".into()],
         fbb_filters: vec![urf::config::FbbFilterConfig {
             action: FilterResult::Reject,
@@ -982,7 +991,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
     };
 
     assert_eq!(
-        engine.dispositions(
+        forwarding.dispositions(
             &[
                 proposed(message::Type::Bulletin, "K1ABC", 6000),
                 proposed(message::Type::Bulletin, "K1ABC", 100),
@@ -999,7 +1008,7 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
 #[test]
 fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to() {
     let dir = TempDir::new().unwrap();
-    let engine = ForwardEngine::new(Vec::new(), id("N7LEM"));
+    let forwarding = Forwarding::new(Vec::new(), id("N7LEM"));
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
 
     let mut unread = make_message("VK2DOT", "NOAM", message::Type::Personal);
@@ -1015,10 +1024,10 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
         bid: SignedDuration::from_hours(24 * 60),
         ..Default::default()
     };
-    let result = engine.run_housekeeping(&store, &config, ts(100_000 + 29 * 3600));
+    let result = forwarding.run_housekeeping(&store, &config, ts(100_000 + 29 * 3600));
     assert_eq!((result.expired, result.non_delivery_reports), (0, 0));
 
-    let result = engine.run_housekeeping(&store, &config, ts(100_000 + 31 * 3600));
+    let result = forwarding.run_housekeeping(&store, &config, ts(100_000 + 31 * 3600));
     assert_eq!((result.expired, result.non_delivery_reports), (1, 1));
     let all = store.all_headers().unwrap();
     let ndr =
@@ -1043,10 +1052,10 @@ fn a_housekeeping_run_reports_to_the_sysop_and_to_whoever_was_not_delivered_to()
          Traffic Report:\n  Personal: 2\n  Bulletins: 0\n  Traffic: 0\n  Held: 0\n  Killed: 0\n  Total: 2\n"
     );
 
-    let result = engine.run_housekeeping(&store, &config, ts(100_000 + 32 * 3600));
+    let result = forwarding.run_housekeeping(&store, &config, ts(100_000 + 32 * 3600));
     assert_eq!((result.expired, result.non_delivery_reports), (0, 0));
 
-    let result = engine.run_housekeeping(&store, &config, ts(100_000 + 200 * 3600));
+    let result = forwarding.run_housekeeping(&store, &config, ts(100_000 + 200 * 3600));
     assert_eq!(
         (result.expired, result.non_delivery_reports),
         (4, 0),

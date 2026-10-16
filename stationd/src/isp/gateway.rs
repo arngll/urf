@@ -238,7 +238,7 @@ async fn deliver_inbound(
 ) {
     let routing = parse_email_routing(&email.to, gmail_mode);
 
-    let from_call = message::Sender::from(urf::mail::rfc822::local_part(&email.from));
+    let from_call = message::Sender::from(stationd::rfc822::local_part(&email.from));
 
     // Generate a BID from the email's message-id or subject hash
     let bid = isp_bid(email);
@@ -528,7 +528,7 @@ pub(crate) struct EmailRouting {
 /// - `nts/` prefix → NTS traffic
 /// - Default → personal
 pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
-    let local = urf::mail::rfc822::local_part(to);
+    let local = stationd::rfc822::local_part(to);
     let routed = |dst: &str, msg_type| {
         let (to, at) = message::parse_to_at(dst);
         EmailRouting { to, at, msg_type }

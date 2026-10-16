@@ -42,7 +42,7 @@ impl Type {
     }
 
     /// Parse from a single character.
-    pub(crate) fn from_char(c: char) -> Option<Self> {
+    pub fn from_char(c: char) -> Option<Self> {
         match c.to_ascii_uppercase() {
             'G' => Some(Self::Guessed),
             'I' => Some(Self::Inferred),

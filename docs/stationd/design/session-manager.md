@@ -213,9 +213,9 @@ All paths are under `ubbnode/src/`.
 | `types/` (`user.rs`, `wp.rs`, `mheard.rs`, `fwd_history.rs`) | store record types | b |
 | `chat/` (`engine.rs`, `message.rs`, `protocol.rs`, `roster.rs`, `types.rs`), `services/chat.rs` | the chat room, its users, and links to other nodes | b (room) and c (links) |
 | `convers/` (`engine.rs`, `protocol.rs`, `types.rs`), `services/convers.rs` | the CONVERS conference and its host links | b (conference) and c (links) |
-| `mail/` (`engine.rs`, `routing.rs`, `r_line.rs`, `filters.rs`, `delivery.rs`, `rfc822.rs`, `wire.rs`, `file.rs`, `bbs_config.rs`, `sysop.rs`, `wp/`) | mail routing, filters, R: lines, delivery | b (used by sessions and by services) |
+| `mail/` (`filters.rs`, `delivery.rs`, `file.rs`, `bbs_config.rs`, `sysop.rs`) | mail filters, delivery, notices to the sysop | b (used by sessions and by services) |
 | `mail/fbb/`, `mail/session.rs`, `mail/abtp.rs`, `protocol/abtp/`, `protocol/didadit/` | FBB/B1/B2, ABTP and DIDADIT protocols, sans-IO | b (used by sessions and by services) |
-| `forward/` (`task.rs`, `service.rs`, `session.rs`, `abtp.rs`), `mail/script/`, `mail/housekeeping.rs` | the forwarding schedule, outbound forward sessions, connect scripts, expiry | c |
+| `forward/` (`task.rs`, `service.rs`, `session.rs`, `abtp.rs`), `mail/` (`engine.rs`, `routing.rs`, `r_line.rs`, `rfc822.rs`, `wire.rs`, `wp/`, `script/`, `housekeeping.rs`) | the forwarding schedule, mail routing, R: lines, RFC 822 mail, White Pages, outbound forward sessions, connect scripts, expiry | c |
 | `services/beacon.rs`, `mail/ui_beacon.rs` | UI beacons, FBB mail beacons | c |
 | `services/mheard.rs`, `services/heard.rs` | MHEARD from packetd's monitor; trimming | c |
 | `services/mail_timer.rs` | White Pages housekeeping | c |
@@ -232,7 +232,7 @@ All paths are under `ubbnode/src/`.
 In-memory state ubbnode shares across sessions today, beyond the
 stores: `urf::sessions::Sessions` (USERS, finger, the web pages), the
 monitor ring and broadcast (`urf::monitor`), the chat room, the
-CONVERS conference, and the forwarding schedule (`ForwardEngine`'s
+CONVERS conference, and the forwarding schedule (`Forwarding`'s
 partners, timers and when each was last reached).
 
 ## 4. Target architecture
@@ -448,11 +448,15 @@ Code placement (decided, owner, 2026-10-16): what both stationd and
 ubbnode use is in `urf`, since programs never depend on programs
 ([layering](../../design/layering.md)).  That is the stores and their
 record types (`urf::store::{message, profile, wp, hadr, mheard}`);
-mail routing, filters and delivery, and the FBB, B1/B2, ABTP and
-DIDADIT protocols (`urf::mail`); and the chat and CONVERS wire
-formats the bus messages carry.  The components, the forwarding
-schedule and every server move to stationd; the node, the BBS, the
-command language and the session modes stay in ubbnode.
+mail filters and delivery, the FBB, B1/B2, ABTP and DIDADIT
+protocols and the sessions that answer them (`urf::mail`); and the
+chat and CONVERS wire formats the bus messages carry.  What only
+stationd uses moves to stationd: the components, the forwarding
+schedule (`stationd::mail::forwarding`), mail routing, R: lines,
+RFC 822 mail, White Pages, connect scripts, the outbound forward
+sessions (`stationd::forward::{session, abtp}`) and every server.
+The node, the BBS, the command language and the session modes stay
+in ubbnode.
 
 ### 4.4 The station socket
 

@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use crate::mail::script::types::MsgTypeFilter;
 
-use crate::config::TimeBand;
 use crate::mail::script::types::ScriptCommand;
+use urf::config::TimeBand;
 use winnow::ascii::{Caseless, dec_uint, space1};
 use winnow::combinator::{eof, opt, preceded};
 use winnow::error::{ContextError, ErrMode};
@@ -55,7 +55,7 @@ fn command(input: &mut &str) -> ModalResult<ScriptCommand> {
             .map(|flags: &str| ScriptCommand::MsgType(MsgTypeFilter::from_letters(flags)))
             .parse_next(input),
         "INTERLOCK" => {
-            preceded(space1, dec_uint::<_, u16, _>.try_map(crate::types::port::Num::try_from))
+            preceded(space1, dec_uint::<_, u16, _>.try_map(urf::types::port::Num::try_from))
                 .map(|port| ScriptCommand::Interlock { port })
                 .parse_next(input)
         }
@@ -137,7 +137,7 @@ mod tests {
         let cmds = parse_script(&["INTERLOCK 2".into()]);
         assert_eq!(
             cmds,
-            vec![ScriptCommand::Interlock { port: crate::types::port::Num::new(2).unwrap() }]
+            vec![ScriptCommand::Interlock { port: urf::types::port::Num::new(2).unwrap() }]
         );
         assert_eq!(
             parse_script(&["INTERLOCK 0".into()]),

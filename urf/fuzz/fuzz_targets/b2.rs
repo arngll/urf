@@ -4,4 +4,4 @@
 
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|data: &[u8]| ubbnode::fuzz::fbb_proposal(data));
+fuzz_target!(|data: &[u8]| urf::fuzz::b2(data));

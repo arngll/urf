@@ -4163,6 +4163,7 @@ dependencies = [
  "mail-builder",
  "mail-parser",
  "maud",
+ "mime_guess",
  "nectar",
  "num_enum",
  "percent-encoding",
@@ -4197,8 +4198,15 @@ dependencies = [
 name = "stationd-fuzz"
 version = "0.0.0"
 dependencies = [
+ "bytes",
+ "futures-util",
  "libfuzzer-sys",
+ "nectar",
  "stationd",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "urf",
 ]
 
 [[package]]
@@ -4881,10 +4889,7 @@ dependencies = [
  "log",
  "loom",
  "maidenhead",
- "mail-builder",
- "mail-parser",
  "md-5 0.11.0",
- "mime_guess",
  "num_enum",
  "opentelemetry",
  "opentelemetry-appender-tracing",

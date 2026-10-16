@@ -153,9 +153,9 @@ ABTP.
 | `Call` | `apps::forward::task` spawning `run_forward_session`; the callee in `apps::relay` (the SID and `>` greeting) or the BBS's `Next::FbbRelay` into `apps::forward::session::answer` |
 | `ReadSid` | `AwaitingSid::process_line` and `AwaitingPrompt::process_line`; `LinePhase::answering` |
 | `TakeTurn` | `mail::session::our_turn`, `propose`, `Queue::next_batch` |
-| `ReadProps` | `ReceivingProposals::process_line` and `confirmed`, `Transition::Decide` in `run_phases`, `ForwardEngine::dispositions`, `Deciding::decide` |
+| `ReadProps` | `ReceivingProposals::process_line` and `confirmed`, `Transition::Decide` in `run_phases`, `Forwarding::dispositions`, `Deciding::decide` |
 | `ReadFs` | `AwaitingFs::process_line`, `partners_turn` |
-| `ReadBody` | `ReceivingBlocks::process_data`, `FwdAction::StoreMessage` in `dispatch_fwd_actions` and `store`, which ends the session on a failed store, `ForwardEngine::receive_message` |
+| `ReadBody` | `ReceivingBlocks::process_data`, `FwdAction::StoreMessage` in `dispatch_fwd_actions` and `store`, which ends the session on a failed store, `Forwarding::receive_message` |
 | `ReadFf`, `ReadFq` | `ReceivingProposals::process_line` |
 | `Drain`, `HangUp`, `HangupTimeout` | `hang_up` and `HANGUP_WAIT` |
 | `LinkLost`, `ReadDisc` | `run_phases` on `Received::Reset`, `Lost` and `Closed` |

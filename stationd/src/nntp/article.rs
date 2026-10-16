@@ -2,7 +2,7 @@
 
 //! NNTP article formatting — converts BBS messages to RFC 3977 articles.
 
-use urf::mail::rfc822;
+use crate::rfc822;
 use urf::types::message;
 use urf::types::station;
 

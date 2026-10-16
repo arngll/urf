@@ -4,4 +4,4 @@
 
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|data: &[u8]| ubbnode::fuzz::lzhuf(data));
+fuzz_target!(|data: &[u8]| urf::fuzz::lzhuf(data));

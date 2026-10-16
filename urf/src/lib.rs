@@ -84,3 +84,6 @@ pub mod station;
 
 #[cfg(all(feature = "full", any(test, feature = "test-util")))]
 pub mod test_util;
+
+#[cfg(feature = "fuzz")]
+pub mod fuzz;

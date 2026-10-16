@@ -2,7 +2,7 @@
 
 //! Housekeeping — age-based message expiry, purge, BID cleanup.
 //!
-//! Pure logic: no I/O. The caller (ForwardEngine or tick loop) owns the
+//! Pure logic: no I/O. The caller (Forwarding or tick loop) owns the
 //! message store and passes it in.
 
 use std::collections::HashSet;

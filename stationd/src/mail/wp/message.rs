@@ -13,11 +13,11 @@ use winnow::combinator::{opt, preceded};
 use winnow::prelude::*;
 use winnow::token::{rest, take_while};
 
-use crate::types::wp;
+use urf::types::wp;
 
-use crate::types::message;
+use urf::types::message;
 
-use crate::types::station;
+use urf::types::station;
 
 /// A single entry parsed from a WP update message.
 #[derive(Debug, Clone, PartialEq)]
@@ -182,7 +182,7 @@ On 260215 VK2DOT/I @ VK2RZ zip 2000 Dave Sydney
         rec.changed = true;
         rec.last_modified = parse_date_yymmdd("260101");
 
-        let body = crate::store::wp::logic::create_broadcast(
+        let body = urf::store::wp::logic::create_broadcast(
             std::iter::once(&rec),
             jiff::SignedDuration::MAX,
             rec.last_modified.unwrap(),

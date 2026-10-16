@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: ISC
 
-//! Forward engine task — owns the ForwardEngine and runs its timer loop.
+//! Forward task — owns the Forwarding and runs its timer loop.
 //!
 //! The forward task is a long-lived service that:
-//! - Periodically ticks the forward engine timer, initiating outgoing
+//! - Periodically ticks the forward timer, initiating outgoing
 //!   forward sessions when remotes are ready.
 //! - Receives forwarded messages from remote stations (via
 //!   [`urf::mail::forward::Command::ReceiveMessage`]).
@@ -26,8 +26,9 @@ use urf::mail::forward::FORWARD_CMD_CAPACITY;
 
 use urf::mail::forward::Queued;
 
-use crate::mail::ForwardEngine;
+use crate::mail::Forwarding;
 use crate::mail::HousekeepingConfig;
+use crate::mail::r_line;
 use urf::config;
 use urf::config::AutofwdConfig;
 use urf::config::ForwardVia;
@@ -36,7 +37,6 @@ use urf::mail::fbb::sid::Offer;
 use urf::mail::forward::HousekeepingResult;
 use urf::mail::forward::Queuing;
 use urf::mail::forward::Rejection;
-use urf::mail::r_line;
 use urf::store::StoreError;
 use urf::store::hadr;
 use urf::store::message as message_store;
@@ -50,7 +50,7 @@ use urf::types::time::Clock;
 
 pub struct Setup {
     pub clock: Clock,
-    pub engine: ForwardEngine,
+    pub forwarding: Forwarding,
     pub housekeeping: HousekeepingConfig,
     pub stores: urf::store::Stores,
     pub autofwd: AutofwdConfig,
@@ -62,9 +62,9 @@ pub struct Setup {
     pub rng: rand::rngs::StdRng,
 }
 
-/// Spawn the forward engine task.  Returns a handle for sending commands.
+/// Spawn the forward task.  Returns a handle for sending commands.
 ///
-/// The task owns the `ForwardEngine`, runs a 60-second timer tick
+/// The task owns the `Forwarding`, runs a 60-second timer tick
 /// internally, and processes commands from the handle.  Forward
 /// sessions are spawned as sub-tasks when remotes become ready.
 /// Housekeeping (message expiry, BID cleanup) runs periodically at
@@ -73,7 +73,7 @@ pub struct Setup {
 pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> urf::mail::forward::Handle {
     let Setup {
         clock,
-        engine,
+        forwarding,
         housekeeping: hk_config,
         stores,
         autofwd,
@@ -89,7 +89,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> urf::mail:
     let handle = urf::mail::forward::Handle::new(tx);
     let task = ForwardTask {
         clock,
-        engine,
+        forwarding,
         hk_config,
         messages,
         profiles,
@@ -110,7 +110,7 @@ pub fn spawn_forward_task(setup: Setup, cancel: CancellationToken) -> urf::mail:
 
 struct ForwardTask {
     clock: Clock,
-    engine: ForwardEngine,
+    forwarding: Forwarding,
     hk_config: HousekeepingConfig,
     messages: message_store::Handle,
     profiles: profile::Handle,
@@ -132,7 +132,7 @@ struct Learned<'a> {
     now: Timestamp,
 }
 
-impl urf::mail::routing::History for Learned<'_> {
+impl crate::mail::routing::History for Learned<'_> {
     fn best_partner(&self, dst: &str, among: &[station::Id]) -> Option<station::Id> {
         match self.hadr.select_partner(dst, self.now, self.reselect) {
             Ok(chosen) => chosen.filter(|partner| among.contains(partner)),
@@ -180,8 +180,8 @@ impl ForwardTask {
                 }
                 _ = tick.tick() => {
                     self.route_pending();
-                    if self.engine.remote_count() > 0 {
-                        for remote in self.engine.timer_tick(Duration::from_secs(60), self.clock.now()) {
+                    if self.forwarding.remote_count() > 0 {
+                        for remote in self.forwarding.timer_tick(Duration::from_secs(60), self.clock.now()) {
                             self.spawn_session(&remote, false);
                         }
                     }
@@ -192,7 +192,7 @@ impl ForwardTask {
     }
 
     fn housekeep(&mut self, now: Timestamp) -> HousekeepingResult {
-        let result = self.engine.run_housekeeping(&self.messages, &self.hk_config, now);
+        let result = self.forwarding.run_housekeeping(&self.messages, &self.hk_config, now);
         if let Err(e) = self.hadr.discard_stale(now, hadr::STALE_AFTER) {
             log::error!("Housekeeping: discarding stale forwarding history: {e}");
         }
@@ -232,7 +232,7 @@ impl ForwardTask {
     }
 
     fn partner(&self, remote: station::Id) -> station::Id {
-        self.engine.partner_id(&remote).cloned().unwrap_or(remote)
+        self.forwarding.partner_id(&remote).cloned().unwrap_or(remote)
     }
 
     /// Process a single forward command.
@@ -242,7 +242,7 @@ impl ForwardTask {
                 let _ = reply.send(self.receive(delivery));
             }
             urf::mail::forward::Command::Dispositions { proposals, reply } => {
-                let _ = reply.send(self.engine.dispositions(&proposals, &self.messages));
+                let _ = reply.send(self.forwarding.dispositions(&proposals, &self.messages));
             }
             urf::mail::forward::Command::RoutePending { reply } => {
                 let _ = reply.send(self.route_pending());
@@ -257,20 +257,20 @@ impl ForwardTask {
                 let _ = reply.send(self.housekeep(self.clock.now()));
             }
             urf::mail::forward::Command::Partners { reply } => {
-                let _ = reply.send(self.engine.partners(&self.messages));
+                let _ = reply.send(self.forwarding.partners(&self.messages));
             }
             urf::mail::forward::Command::Partner { remote, reply } => {
                 let remote = self.partner(remote);
-                let _ = reply.send(self.engine.partner(&self.messages, &remote));
+                let _ = reply.send(self.forwarding.partner(&self.messages, &remote));
             }
             urf::mail::forward::Command::TxQueue { remote, reply } => {
                 let remote = self.partner(remote);
-                let queue = self.engine.build_tx_queue(&remote, &self.messages);
+                let queue = self.forwarding.build_tx_queue(&remote, &self.messages);
                 let _ = reply.send(queue);
             }
             urf::mail::forward::Command::Reached { remote } => {
                 let remote = self.partner(remote);
-                self.engine.reached(&remote, self.clock.now());
+                self.forwarding.reached(&remote, self.clock.now());
             }
             urf::mail::forward::Command::SessionEnded { remote, destinations, outcome, reply } => {
                 let remote = self.partner(remote);
@@ -278,8 +278,9 @@ impl ForwardTask {
             }
             urf::mail::forward::Command::Offer { remote, reply } => {
                 let remote = self.partner(remote);
-                let _ = reply
-                    .send(self.engine.remote_config(&remote).map(|c| Offer::to(Some(c.as_ref()))));
+                let _ = reply.send(
+                    self.forwarding.remote_config(&remote).map(|c| Offer::to(Some(c.as_ref()))),
+                );
             }
             urf::mail::forward::Command::ForwardNow { remote, reply } => {
                 let _ = reply.send(self.forward_now(remote));
@@ -292,7 +293,7 @@ impl ForwardTask {
             }
             urf::mail::forward::Command::IsPartner { remote, reply } => {
                 let remote = self.partner(remote);
-                let _ = reply.send(self.engine.remote_config(&remote).is_some());
+                let _ = reply.send(self.forwarding.remote_config(&remote).is_some());
             }
         }
     }
@@ -301,7 +302,7 @@ impl ForwardTask {
         let (from, dst, body) =
             (delivery.from.clone(), delivery.dst.clone(), delivery.body.clone());
         let now = self.clock.now();
-        let result = self.engine.receive_message(delivery, &self.messages, now);
+        let result = self.forwarding.receive_message(delivery, &self.messages, now);
         if let Ok(msg_id) = &result {
             self.learn(&from, &dst, &body, now);
             self.route(*msg_id);
@@ -321,7 +322,7 @@ impl ForwardTask {
         else {
             return;
         };
-        update_wp_from_message(&self.wp, from, body, self.engine.horizon(), now);
+        update_wp_from_message(&self.wp, from, body, self.forwarding.horizon(), now);
         if self.wp_enabled && to.is("WP") {
             take_wp_updates(&self.wp, body, now);
         }
@@ -367,7 +368,7 @@ impl ForwardTask {
     /// Spawn an outgoing forward session for a ready remote.
     fn forward_now(&mut self, remote: station::Id) -> Called {
         let remote = self.partner(remote);
-        if self.engine.remote_config(&remote).is_none() {
+        if self.forwarding.remote_config(&remote).is_none() {
             return Called::NotAPartner;
         }
         if self.forwarding_to(&remote) {
@@ -382,7 +383,7 @@ impl ForwardTask {
         msg_ids: &[message::Id],
     ) -> Result<Queuing, StoreError> {
         let remote = self.partner(remote);
-        if self.engine.remote_config(&remote).is_none() {
+        if self.forwarding.remote_config(&remote).is_none() {
             return Ok(Queuing::NotAPartner);
         }
         let mut queued = Vec::new();
@@ -414,14 +415,14 @@ impl ForwardTask {
         }
         // Verify the remote is still configured, and take how it is
         // reached from the same place its callsign comes from.
-        let Some(config) = self.engine.remote_config(remote).cloned() else {
+        let Some(config) = self.forwarding.remote_config(remote).cloned() else {
             log::warn!("Forward: unknown remote {remote}");
             return false;
         };
         let mut dst = *remote;
 
         // Build the TX queue for this remote.
-        let tx_queue = match self.engine.build_tx_queue(remote, &self.messages) {
+        let tx_queue = match self.forwarding.build_tx_queue(remote, &self.messages) {
             Ok(q) => q,
             Err(e) => {
                 log::error!("Forward[{remote}]: store error building TX queue: {e}");
@@ -430,7 +431,7 @@ impl ForwardTask {
         };
         if !forced
             && tx_queue.is_empty()
-            && (config.abtp.is_some() || !self.engine.reverse_due(remote, self.clock.now()))
+            && (config.abtp.is_some() || !self.forwarding.reverse_due(remote, self.clock.now()))
         {
             log::debug!("Forward[{remote}]: no messages for {dst}, skipping");
             return false;
@@ -445,15 +446,10 @@ impl ForwardTask {
                 &self.my_id,
                 abtp.password.as_str(),
             );
-            let session = tokio::spawn(urf::mail::forward::abtp::run_abtp_session(
+            let session = tokio::spawn(crate::forward::abtp::run_abtp_session(
                 self.packet.clone(),
                 self.handle.clone(),
-                urf::mail::forward::abtp::Call {
-                    remote: *remote,
-                    endpoint: called,
-                    caller,
-                    tx_queue,
-                },
+                crate::forward::abtp::Call { remote: *remote, endpoint: called, caller, tx_queue },
             ));
             self.sessions.insert(*remote, session);
             return true;
@@ -461,8 +457,8 @@ impl ForwardTask {
 
         // Get connect script.
         if !config.connect_script.is_empty() {
-            let commands = urf::mail::script::parse_script(&config.connect_script);
-            let script = urf::mail::script::Script::new(commands);
+            let commands = crate::mail::script::parse_script(&config.connect_script);
+            let script = crate::mail::script::Script::new(commands);
             if let Some(first_call) = script.first_connect_call() {
                 match station::Id::parse(first_call) {
                     Ok(id) => {
@@ -487,7 +483,7 @@ impl ForwardTask {
         );
 
         let called = endpoint(&config.via, dst, &self.my_id);
-        let session = tokio::spawn(urf::mail::forward::session::run_forward_session(
+        let session = tokio::spawn(crate::forward::session::run_forward_session(
             self.packet.clone(),
             self.handle.clone(),
             *remote,
@@ -500,7 +496,7 @@ impl ForwardTask {
         true
     }
 
-    /// Route everything the engine has not yet considered.
+    /// Route everything the forwarding has not yet considered.
     ///
     /// The doorbell and the timer both end here, so a message reaches its
     /// partners whether the thing that stored it thought to ring or not.
@@ -534,9 +530,9 @@ impl ForwardTask {
         };
         let now = self.clock.now();
         let history = Learned { hadr: &self.hadr, reselect: self.autofwd.reselect_interval, now };
-        let history: Option<&dyn urf::mail::routing::History> =
+        let history: Option<&dyn crate::mail::routing::History> =
             self.autofwd.enabled.then_some(&history);
-        let queued = match self.engine.route_new_message_with_profiles(
+        let queued = match self.forwarding.route_new_message_with_profiles(
             &hdr,
             Some(&self.wp),
             Some(&self.profiles),
@@ -551,7 +547,7 @@ impl ForwardTask {
             }
         };
         for remote in queued {
-            if self.engine.remote_config(&remote).is_some_and(|cfg| cfg.send_new) {
+            if self.forwarding.remote_config(&remote).is_some_and(|cfg| cfg.send_new) {
                 self.spawn_session(&remote, false);
             }
         }
@@ -613,7 +609,7 @@ fn update_home_bbs(
 
 fn take_wp_updates(wp: &wp::Handle, body: &[u8], now: Timestamp) {
     let body_str = String::from_utf8_lossy(body);
-    for entry in &urf::mail::wp::message::parse_wp_message(&body_str) {
+    for entry in &crate::mail::wp::message::parse_wp_message(&body_str) {
         if let Err(e) = wp.update(
             &entry.callsign,
             entry.wp_type,
@@ -662,7 +658,7 @@ mod tests {
         let handle = spawn_forward_task(
             Setup {
                 clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
-                engine: crate::mail::ForwardEngine::new(
+                forwarding: crate::mail::Forwarding::new(
                     vec![],
                     station::Id::parse("N7LEM").unwrap(),
                 ),
@@ -702,7 +698,7 @@ mod tests {
     }
     /// Spawn a forward task for tests.
     fn spawn_test_fwd(
-        engine: crate::mail::ForwardEngine,
+        forwarding: crate::mail::Forwarding,
         hk_config: crate::mail::HousekeepingConfig,
         messages: urf::store::message::Handle,
         profiles: urf::store::profile::Handle,
@@ -715,7 +711,7 @@ mod tests {
         spawn_forward_task(
             Setup {
                 clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
-                engine,
+                forwarding,
                 housekeeping: hk_config,
                 stores: urf::store::Stores {
                     messages,
@@ -748,7 +744,7 @@ mod tests {
 
         let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(
+        let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig {
                 allow_b2: true,
                 ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
@@ -757,7 +753,7 @@ mod tests {
         );
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
-            engine,
+            forwarding,
             HousekeepingConfig::default(),
             messages,
             profiles,
@@ -794,13 +790,13 @@ mod tests {
         );
         let queued = messages.create_message(header, "body").unwrap();
         messages.enqueue_for_remotes(queued, vec![w1aw_bbs], Timestamp::UNIX_EPOCH).unwrap();
-        let engine = crate::mail::ForwardEngine::new(
+        let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig::new(w1aw_bbs)],
             station::Id::parse("N7LEM").unwrap(),
         );
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
-            engine,
+            forwarding,
             HousekeepingConfig::default(),
             messages,
             profiles,
@@ -826,14 +822,14 @@ mod tests {
     ) -> (urf::mail::forward::Handle, Calls, CancellationToken) {
         let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
-        let engine =
-            crate::mail::ForwardEngine::new(vec![partner], station::Id::parse("N7LEM").unwrap());
+        let forwarding =
+            crate::mail::Forwarding::new(vec![partner], station::Id::parse("N7LEM").unwrap());
         let (calls_tx, calls) = tokio::sync::mpsc::channel(4);
         let cancel = CancellationToken::new();
         let forward = spawn_forward_task(
             Setup {
                 clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
-                engine,
+                forwarding,
                 housekeeping: HousekeepingConfig::default(),
                 stores: urf::store::Stores { messages, profiles, wp, hadr, mheard },
                 autofwd: AutofwdConfig::default(),
@@ -894,7 +890,7 @@ mod tests {
         let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
         let w1aw = station::Id::parse("W1AW").unwrap();
-        let engine = crate::mail::ForwardEngine::new(
+        let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig { fwd_interval: None, ..ForwardRemoteConfig::new(w1aw) }],
             station::Id::parse("N7LEM").unwrap(),
         );
@@ -912,7 +908,7 @@ mod tests {
             .unwrap();
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
-            engine,
+            forwarding,
             HousekeepingConfig::default(),
             messages.clone(),
             profiles,
@@ -941,7 +937,7 @@ mod tests {
             urf::store::open_stores(&test_config()).expect("open test stores");
         let w1aw = station::Id::parse("W1AW").unwrap();
         let old = station::Id::parse("N0OLD").unwrap();
-        let engine = crate::mail::ForwardEngine::new(
+        let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig {
                 fwd_interval: None,
                 to_calls: vec!["VK2DOT".into()],
@@ -966,7 +962,7 @@ mod tests {
             .unwrap();
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
-            engine,
+            forwarding,
             HousekeepingConfig::default(),
             messages.clone(),
             profiles,
@@ -1020,10 +1016,10 @@ mod tests {
     async fn fwd_receive_message_via_forward_handle() {
         let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(vec![], station::Id::parse("N7LEM").unwrap());
+        let forwarding = crate::mail::Forwarding::new(vec![], station::Id::parse("N7LEM").unwrap());
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
-            engine,
+            forwarding,
             HousekeepingConfig::default(),
             messages.clone(),
             profiles,
@@ -1052,10 +1048,10 @@ mod tests {
     async fn a_sender_is_seen_while_the_white_pages_are_not_broadcast() {
         let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(vec![], station::Id::parse("N7LEM").unwrap());
+        let forwarding = crate::mail::Forwarding::new(vec![], station::Id::parse("N7LEM").unwrap());
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
-            engine,
+            forwarding,
             HousekeepingConfig::default(),
             messages,
             profiles,
@@ -1088,10 +1084,10 @@ mod tests {
     async fn a_white_pages_update_is_not_taken_while_the_white_pages_are_not_broadcast() {
         let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(vec![], station::Id::parse("N7LEM").unwrap());
+        let forwarding = crate::mail::Forwarding::new(vec![], station::Id::parse("N7LEM").unwrap());
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
-            engine,
+            forwarding,
             HousekeepingConfig::default(),
             messages,
             profiles,
@@ -1123,7 +1119,7 @@ mod tests {
 
         let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(
+        let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig {
                 at_calls: vec![AtCall::Named(message::At::new("AB8PA").unwrap())],
                 ..ForwardRemoteConfig::new(station::Id::parse("AB8PA-1").unwrap())
@@ -1132,7 +1128,7 @@ mod tests {
         );
         let cancel = CancellationToken::new();
         let forward = spawn_test_fwd(
-            engine,
+            forwarding,
             HousekeepingConfig::default(),
             messages.clone(),
             profiles,
@@ -1253,7 +1249,7 @@ mod tests {
 
         let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(
+        let forwarding = crate::mail::Forwarding::new(
             vec![ForwardRemoteConfig {
                 fwd_interval: Some(Duration::from_secs(60)),
                 ..ForwardRemoteConfig::new(station::Id::parse("W1AW").unwrap())
@@ -1262,7 +1258,7 @@ mod tests {
         );
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
-            engine,
+            forwarding,
             HousekeepingConfig::default(),
             messages.clone(),
             profiles,
@@ -1297,10 +1293,10 @@ mod tests {
     async fn fwd_receive_duplicate_bid_rejected() {
         let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(vec![], station::Id::parse("N7LEM").unwrap());
+        let forwarding = crate::mail::Forwarding::new(vec![], station::Id::parse("N7LEM").unwrap());
         let cancel = CancellationToken::new();
         let fwd_handle = spawn_test_fwd(
-            engine,
+            forwarding,
             HousekeepingConfig::default(),
             messages,
             profiles,
@@ -1340,11 +1336,11 @@ mod tests {
     async fn forward_handle_run_housekeeping() {
         let urf::store::Stores { profiles, wp, hadr, mheard: _, messages } =
             urf::store::open_stores(&test_config()).expect("open test stores");
-        let engine = crate::mail::ForwardEngine::new(vec![], station::Id::parse("N7LEM").unwrap());
+        let forwarding = crate::mail::Forwarding::new(vec![], station::Id::parse("N7LEM").unwrap());
         let hk_config = crate::mail::HousekeepingConfig::default();
         let cancel = CancellationToken::new();
         let handle =
-            spawn_test_fwd(engine, hk_config, messages, profiles, wp, hadr, cancel.clone());
+            spawn_test_fwd(forwarding, hk_config, messages, profiles, wp, hadr, cancel.clone());
 
         let result = handle.run_housekeeping().await.unwrap();
         assert_eq!(
@@ -1377,7 +1373,7 @@ mod tests {
         let handle = spawn_forward_task(
             Setup {
                 clock: Clock::fixed(Timestamp::constant(1_700_000_000, 0)),
-                engine: crate::mail::ForwardEngine::new(
+                forwarding: crate::mail::Forwarding::new(
                     vec![],
                     station::Id::parse("N7LEM").unwrap(),
                 ),

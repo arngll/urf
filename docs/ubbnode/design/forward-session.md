@@ -10,14 +10,15 @@ urf-5l8.8); a BBS session in a spawned ubbnode that receives
 forwarding reaches it through station.v1 `Forward`. The architecture
 separates concerns into four layers:
 
-1. **ForwardEngine** (`stationd/src/mail/engine.rs`) — timer
+1. **Forwarding** (`stationd/src/mail/forwarding.rs`) — timer
    scheduling, partner configuration, TX queue building
 2. **Forward task** (`stationd/src/forward/task.rs`) — long-lived
    service spawning individual sessions
 3. **State machine** (`urf::mail::session`) — pure protocol logic, no
    I/O
-4. **Session runner** (`urf::mail::forward::session`) — async I/O
-   wrapper driving the state machine
+4. **Session runner** (`urf::mail::forward::session`, and
+   `stationd::forward::session` for the outgoing call and its connect
+   script) — async I/O wrapper driving the state machine
 
 ## File Locations
 
@@ -25,8 +26,9 @@ separates concerns into four layers:
 |------------------|-------------------------------------------|
 | Task             | `stationd/src/forward/task.rs`            |
 | Session runner   | `urf/src/mail/forward/session.rs`         |
+| Outgoing call and connect script | `stationd/src/forward/session.rs` |
 | Command types and handle | `urf/src/mail/forward.rs`         |
-| Engine           | `stationd/src/mail/engine.rs`             |
+| Forwarding       | `stationd/src/mail/forwarding.rs`         |
 | State machine    | `urf/src/mail/session.rs`                 |
 | Receive over a session | `ubbnode/src/session/mode/fbb_relay.rs`, through `urf::station::forward` |
 | Receive over TCP | `stationd/src/relay.rs`                   |
@@ -128,7 +130,7 @@ standard Handle pattern:
 
 - `dispositions(proposals)` — decide a partner's proposals: a BID the
   store knows is declined, one it cannot check is deferred
-  (`ForwardEngine::dispositions`)
+  (`Forwarding::dispositions`)
 - `receive_message(delivery)` — store an inbound message
 - `route_pending()` — route what has not been considered
 - `confirm_sent(msg_id, remote)` — mark an outgoing message delivered
@@ -400,7 +402,7 @@ caller only sends.
 ## ABTP
 
 A partner whose block has `abtp` is called by
-`apps::forward::abtp::run_abtp_session` from the same timer and the
+`stationd::forward::abtp::run_abtp_session` from the same timer and the
 same TX queue; the sans-IO sequencer is `mail::abtp::Outbound` over
 `protocol::abtp::AbtpSession`, and the runner follows the same event
 loop pattern.  See [abtp-wiring.md](abtp-wiring.md).

@@ -8,6 +8,7 @@ use std::num::NonZeroU32;
 
 use tokio::task::JoinHandle;
 
+use crate::rfc822;
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::command::CommandBody;
 use imap_next::imap_types::core::{IString, Literal, NString, QuotedChar, Vec1};
@@ -22,7 +23,6 @@ use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
 use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
 use imap_next::server::{Event, Options, Server};
 use imap_next::stream::Stream;
-use urf::mail::rfc822;
 use urf::types::message;
 use urf::types::station;
 

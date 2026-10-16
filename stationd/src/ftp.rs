@@ -427,7 +427,7 @@ impl StorageBackend<User> for Storage {
             .read_body(hdr.id)
             .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
 
-        let rendered = urf::mail::rfc822::render(&hdr, &body, &self.node_id);
+        let rendered = crate::rfc822::render(&hdr, &body, &self.node_id);
         let bytes = rendered.into_bytes();
         let start = usize::try_from(start_pos).unwrap_or(usize::MAX);
         let slice = if start < bytes.len() { &bytes[start..] } else { &[] };

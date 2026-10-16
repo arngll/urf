@@ -27,7 +27,7 @@ fn forward(station: &Station<'_>, cancel: &CancellationToken) -> urf::mail::forw
     crate::forward::task::spawn_forward_task(
         crate::forward::task::Setup {
             clock: urf::types::time::Clock::system(),
-            engine: crate::mail::ForwardEngine::from_station_config(sc, my_id),
+            forwarding: crate::mail::Forwarding::from_station_config(sc, my_id),
             housekeeping: crate::mail::HousekeepingConfig::from_station_config(sc)
                 .unwrap_or_default(),
             stores: station.stores.clone(),

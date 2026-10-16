@@ -4,8 +4,8 @@
 
 use std::time::Duration;
 
-use crate::config::TimeBand;
-use crate::types::message;
+use urf::config::TimeBand;
+use urf::types::message;
 
 /// A parsed connect script command.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +27,7 @@ pub enum ScriptCommand {
     /// Use text-mode forwarding instead of FBB binary.
     TextForwarding,
     /// Interlock: only connect if the specified port is free.
-    Interlock { port: crate::types::port::Num },
+    Interlock { port: urf::types::port::Num },
     /// Set idle timeout for this session.
     IdleTime { idle: Duration },
     /// Remote system needs LF line endings.

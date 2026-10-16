@@ -52,7 +52,7 @@ before the mode runs.
 
 ### Outbound: ABTP Forward Task
 
-The forward task spawns `apps::forward::abtp::run_abtp_session`
+The forward task spawns `stationd::forward::abtp::run_abtp_session`
 instead of the FBB runner when the partner's block has `abtp`,
 dialling `abtp.id` or the partner's own callsign the way `via`
 says.  A partner with `send_new` gets a session the moment a message

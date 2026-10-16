@@ -15,14 +15,8 @@ pub mod file;
 pub mod filters;
 pub mod forward;
 pub mod protocol;
-pub mod r_line;
-pub mod rfc822;
-pub mod routing;
-pub mod script;
 pub mod session;
 pub mod sysop;
-pub mod wire;
-pub mod wp;
 
 pub use bbs_config::BbsConfig;
 pub use delivery::Attachment;

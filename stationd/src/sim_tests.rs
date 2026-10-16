@@ -395,7 +395,7 @@ async fn station(
     let forward = crate::forward::task::spawn_forward_task(
         crate::forward::task::Setup {
             clock: clock.clone(),
-            engine: crate::mail::ForwardEngine::from_station_config(&config, me),
+            forwarding: crate::mail::Forwarding::from_station_config(&config, me),
             housekeeping: crate::mail::HousekeepingConfig::default(),
             stores: stores.clone(),
             autofwd: urf::config::AutofwdConfig::default(),

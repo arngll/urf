@@ -12,8 +12,8 @@ use winnow::error::ContextError;
 use winnow::prelude::*;
 use winnow::token::take_while;
 
-use crate::types::message;
-use crate::types::station;
+use urf::types::message;
+use urf::types::station;
 
 pub(crate) fn address(call: &str, node_id: &station::Id) -> String {
     format!("{}@{}", call.to_ascii_lowercase(), node_id.to_string().to_ascii_lowercase())
@@ -31,7 +31,7 @@ pub fn local_part(addr: &str) -> &str {
 pub struct Content {
     pub subject: String,
     pub body: String,
-    pub attachments: Vec<crate::mail::Attachment>,
+    pub attachments: Vec<urf::mail::Attachment>,
 }
 
 impl Content {
@@ -64,7 +64,7 @@ impl Content {
                         Some((kind, sub)) => format!("{kind}/{sub}"),
                         None => mime_guess::from_path(&name).first_or_octet_stream().to_string(),
                     };
-                    Some(crate::mail::Attachment::new(name, content_type, part.contents().to_vec()))
+                    Some(urf::mail::Attachment::new(name, content_type, part.contents().to_vec()))
                 })
                 .collect(),
         }
@@ -164,7 +164,7 @@ mod tests {
     }
 
     fn header() -> message::Header {
-        let mut header = crate::test_util::header(
+        let mut header = urf::test_util::header(
             42,
             message::Type::Personal,
             "VK2DOT",

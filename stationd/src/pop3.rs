@@ -409,7 +409,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 return stream.write_all(b"-ERR [SYS/TEMP] Server error\r\n").await;
             }
         };
-        let headers = urf::mail::rfc822::headers(&header, self.node_id);
+        let headers = crate::rfc822::headers(&header, self.node_id);
         let full = format!("{headers}\r\n{body}");
         let text: String = match top {
             None => {
@@ -422,7 +422,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 format!("{headers}\r\n{}", body.join("\r\n"))
             }
         };
-        urf::mail::wire::write_dot_stuffed(stream, &text).await
+        crate::wire::write_dot_stuffed(stream, &text).await
     }
 
     fn update(&self) {

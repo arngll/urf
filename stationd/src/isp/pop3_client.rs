@@ -45,8 +45,8 @@ pub(crate) struct ReceivedEmail {
 impl ReceivedEmail {
     fn parse(raw: &str) -> Self {
         let Some(message) = MessageParser::default().parse(raw) else {
-            let urf::mail::rfc822::Content { subject, body, attachments } =
-                urf::mail::rfc822::Content::unparsed(raw);
+            let stationd::rfc822::Content { subject, body, attachments } =
+                stationd::rfc822::Content::unparsed(raw);
             return Self { from: String::new(), to: String::new(), subject, body, attachments };
         };
         let address = |address: Option<&Address>| {
@@ -56,8 +56,8 @@ impl ReceivedEmail {
                 .unwrap_or_default()
                 .to_string()
         };
-        let urf::mail::rfc822::Content { subject, body, attachments } =
-            urf::mail::rfc822::Content::of(&message);
+        let stationd::rfc822::Content { subject, body, attachments } =
+            stationd::rfc822::Content::of(&message);
         Self {
             from: address(message.from()),
             to: address(message.to()),
@@ -209,7 +209,7 @@ impl Client {
             return actions;
         }
 
-        self.body_lines.push(urf::mail::wire::unstuffed(line).to_owned());
+        self.body_lines.push(stationd::wire::unstuffed(line).to_owned());
         Vec::new()
     }
 
