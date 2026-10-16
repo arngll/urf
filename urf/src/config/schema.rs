@@ -30,6 +30,7 @@ use crate::kdl::schema::{
     Args, Elsewhere, Key, Kind, Positional, Section, Type, audit_noting, key, kind, some_values,
     values, with,
 };
+use crate::packet::identity::parse as identity;
 
 // ── Leaf sections ────────────────────────────────────────────────
 
@@ -117,33 +118,10 @@ static PASSWORD_HASH: Section = Section {
     keys: &[key("memory_kib", Type::Value), key("passes", Type::Value), key("lanes", Type::Value)],
 };
 
-static NETROM_STATION: Section = Section {
-    keys: &[
-        key("id", Type::Value),
-        with(
-            "route",
-            Type::Values,
-            Args { positional: Positional::Exactly(1), properties: &["port", "quality", "inp3"] },
-        ),
-    ],
-};
-
-static ROSE_STATION: Section = Section {
-    keys: &[
-        key("callsign", Type::Value),
-        key("address", Type::Values),
-        with(
-            "route",
-            Type::Values,
-            Args { positional: Positional::Exactly(1), properties: &["via", "port", "mask"] },
-        ),
-    ],
-};
+static NETROM_STATION: Section =
+    Section { keys: &[key("id", Type::Value), identity::NETROM_ROUTE] };
 
 static ARNGLL_STATION: Section = Section { keys: &[key("address", Type::Value)] };
-
-static PORT_IDENTITY: Section =
-    Section { keys: &[key("callsign", Type::Value), with("digipeat", Type::Value, some_values())] };
 
 static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
 
@@ -425,9 +403,9 @@ pub(crate) static STATION: Section = Section {
         key("tnc", Type::Block(&TNC)),
         key("services", Type::Block(&SERVICES)),
         key("netrom", Type::Block(&NETROM_STATION)),
-        key("rose", Type::Block(&ROSE_STATION)),
+        key("rose", Type::Block(&identity::ROSE)),
         key("arngll", Type::Block(&ARNGLL_STATION)),
-        with("port", Type::Blocks(&PORT_IDENTITY), values(1)),
+        with("port", Type::Blocks(&identity::PORT), values(1)),
         key("tls", Type::Block(&TLS_FILES)),
         key("telemetry", Type::Block(&TELEMETRY)),
         key("isp", Type::Block(&ISP)),

@@ -3,8 +3,8 @@
 mod bind;
 mod circuit;
 mod ends;
-#[cfg(feature = "full")]
-mod identity;
+#[cfg(feature = "kdl")]
+pub mod identity;
 mod listener;
 mod monitor;
 #[cfg(feature = "full")]
@@ -26,7 +26,7 @@ pub use ends::{
     Caller, Closed, Connect, ConnectFailed, Ends, Established, Listen, Local, NotEstablished,
     failed,
 };
-#[cfg(feature = "full")]
+#[cfg(feature = "kdl")]
 pub use identity::Identity;
 pub use listener::{Held, Listener};
 pub use monitor::{Monitor, Observed};

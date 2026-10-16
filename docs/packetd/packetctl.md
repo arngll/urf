@@ -6,6 +6,12 @@ KDL file of its own, `/etc/urf/packetctl.kdl` unless `--config`
 names another.  packetd's own configuration holds no callsign, alias,
 address or route.
 
+`urf::packet::identity` reads the file and applies it (`File`,
+`Identity`).  Its `rose`, `port` and `route` statements are the
+station configuration's (`docs/stationd/config.md`), read by the same
+parser; the `netrom` block names the node's `callsign` and `alias`
+here, and `arngll` takes the address as its value.
+
 ## Commands
 
 | Command | Does |

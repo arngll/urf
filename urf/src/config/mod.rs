@@ -27,6 +27,7 @@ pub mod ttylinkd;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::packet::identity;
 pub(crate) use crate::types::geo::Position;
 use crate::types::message;
 use crate::types::{port, station};
@@ -45,6 +46,15 @@ pub enum ConfigError {
     InvalidValue { key: String, value: String, reason: String },
     #[error(transparent)]
     Schema(#[from] crate::kdl::schema::Mismatches),
+}
+
+impl From<identity::Refused> for ConfigError {
+    fn from(refused: identity::Refused) -> Self {
+        match refused {
+            identity::Refused::Missing(key) => Self::Missing(key),
+            identity::Refused::Invalid(invalid) => invalid.into(),
+        }
+    }
 }
 
 impl From<crate::kdl::Invalid> for ConfigError {
@@ -459,50 +469,7 @@ impl ForwardRemoteConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetromStation {
     pub id: station::Id,
-    pub routes: Vec<NetromRoute>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NetromRoute {
-    pub neighbour: station::Id,
-    pub port: port::Name,
-    pub quality: u8,
-    pub inp3: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoseStation {
-    pub callsign: station::Id,
-    pub addresses: Vec<crate::types::rose::Address>,
-    pub routes: Vec<RoseRoute>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RoseDigits(u8);
-
-impl RoseDigits {
-    pub const fn new(digits: u8) -> Option<Self> {
-        if digits <= 10 { Some(Self(digits)) } else { None }
-    }
-
-    pub const fn get(self) -> u8 {
-        self.0
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoseRoute {
-    pub prefix: crate::types::rose::Address,
-    pub digits: RoseDigits,
-    pub neighbour: station::Id,
-    pub port: port::Name,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PortIdentity {
-    pub name: port::Name,
-    pub callsign: Option<station::Id>,
-    pub digipeat: Vec<station::Id>,
+    pub routes: Vec<identity::NetromRoute>,
 }
 
 /// Station identity: callsigns, aliases, and unique identifiers.
@@ -1020,9 +987,9 @@ pub struct Config {
     /// The station: its callsigns, texts and locator.
     pub station: StationConfig,
     pub netrom: Option<NetromStation>,
-    pub rose: Option<RoseStation>,
+    pub rose: Option<identity::Rose>,
     pub arngll: Option<crate::types::arngll::Address>,
-    pub ports: Vec<PortIdentity>,
+    pub ports: Vec<identity::Port>,
     pub tls: Option<Tls>,
     /// Where packetd is (`None` = unattached).
     pub tnc: Option<TncConfig>,

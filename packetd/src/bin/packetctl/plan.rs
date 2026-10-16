@@ -4,29 +4,6 @@ use std::fmt::Write;
 
 use packet_api::v1;
 use v1::route_add_request::Protocol as Add;
-use v1::route_remove_request::Protocol as Remove;
-
-pub(crate) fn stale(tables: &v1::RouteStatReply, wanted: &[Add]) -> Vec<Remove> {
-    let wanted_netrom = |n: &v1::netrom::Neighbour| {
-        wanted
-            .iter()
-            .any(|w| matches!(w, Add::Netrom(r) if r.neighbour == n.node && r.port == n.port))
-    };
-    let netrom = tables.neighbours.iter().filter(|n| n.locked && !wanted_netrom(n)).map(|n| {
-        Remove::Netrom(v1::netrom::Route {
-            neighbour: n.node.clone(),
-            port: n.port.clone(),
-            quality: n.quality,
-            inp3: n.inp3,
-        })
-    });
-    let rose = tables
-        .rose
-        .iter()
-        .filter(|r| !wanted.iter().any(|w| matches!(w, Add::Rose(want) if want == *r)))
-        .map(|r| Remove::Rose(r.clone()));
-    netrom.chain(rose).collect()
-}
 
 pub(crate) fn call(address: Option<&v1::ax25::Address>) -> String {
     match address {

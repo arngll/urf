@@ -9,6 +9,7 @@ use crate::config::{
     self, AtCall, FilterResult, ForwardRemoteConfig, ForwardVia, Forwarding, IspConfig,
     LifetimeOverride, MailConfig, Security, Transmit, tnc, ttylinkd,
 };
+use crate::packet::identity;
 use crate::types::ha;
 
 pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
@@ -50,7 +51,7 @@ fn rose_prefix(prefix: &crate::types::rose::Address) -> String {
     if kept.is_empty() { "0".to_owned() } else { kept.to_owned() }
 }
 
-fn rose(rose: &config::RoseStation) -> KdlNode {
+fn rose(rose: &identity::Rose) -> KdlNode {
     let mut c = vec![value("callsign", rose.callsign.to_string())];
     c.extend(rose.addresses.iter().map(|a| value("address", a.digits())));
     c.extend(rose.routes.iter().map(|r| {
@@ -67,7 +68,7 @@ fn rose(rose: &config::RoseStation) -> KdlNode {
     block("rose", c)
 }
 
-fn port_identity(port: &config::PortIdentity) -> KdlNode {
+fn port_identity(port: &identity::Port) -> KdlNode {
     let mut c: Vec<KdlNode> =
         port.callsign.iter().map(|id| value("callsign", id.to_string())).collect();
     if !port.digipeat.is_empty() {

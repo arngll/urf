@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: ISC
 
-mod file;
 mod plan;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use packet_api::v1;
 use urf::packet;
+use urf::packet::identity::File;
 use urf::types::{port, rose, station};
 
 const PACKETD: &str = "http://127.0.0.1:50052";
@@ -111,9 +111,9 @@ fn rose_route(
     })
 }
 
-fn read(path: &std::path::Path) -> anyhow::Result<file::File> {
+fn read(path: &std::path::Path) -> anyhow::Result<File> {
     let text = std::fs::read_to_string(path).with_context(|| format!("{}", path.display()))?;
-    file::File::parse(&text).with_context(|| format!("{}", path.display()))
+    File::parse(&text).with_context(|| format!("{}", path.display()))
 }
 
 async fn attach(url: &str) -> anyhow::Result<packet::Handle> {
@@ -121,22 +121,8 @@ async fn attach(url: &str) -> anyhow::Result<packet::Handle> {
     Ok(packet::Handle::register(channel).await?)
 }
 
-async fn apply(handle: &packet::Handle, file: &file::File) -> anyhow::Result<()> {
-    let applied = handle.configure(file.identity()).await.context("Configure")?;
-    let wanted = file.routes();
-    let tables = handle.route_stat().await.context("RouteStat")?;
-    for stale in plan::stale(&tables, &wanted) {
-        handle
-            .route_remove(v1::RouteRemoveRequest { protocol: Some(stale) })
-            .await
-            .context("RouteRemove")?;
-    }
-    for route in wanted {
-        handle
-            .route_add(v1::RouteAddRequest { protocol: Some(route) })
-            .await
-            .context("RouteAdd")?;
-    }
+async fn apply(handle: &packet::Handle, file: &File) -> anyhow::Result<()> {
+    let applied = file.identity.apply(handle).await.context("apply")?;
     println!("generation {}", applied.generation);
     Ok(())
 }
@@ -175,7 +161,7 @@ async fn change(handle: &packet::Handle, change: Change) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn url(args: &Args, file: Option<&file::File>) -> String {
+fn url(args: &Args, file: Option<&File>) -> String {
     args.packetd
         .clone()
         .or_else(|| file.and_then(|f| f.packetd.clone()))
@@ -186,7 +172,7 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
     let command = args.command.take().unwrap_or(Command::Apply);
     if args.check {
         let file = read(&args.config)?;
-        print!("{}", plan::describe(&file.identity(), &file.routes()));
+        print!("{}", plan::describe(file.identity.configure(), file.identity.routes()));
         return Ok(());
     }
     if let Command::Apply = command {
