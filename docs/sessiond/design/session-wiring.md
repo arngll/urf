@@ -18,9 +18,11 @@ SSH connection: each is a transport, and each presents the same
 `transport::Circuit` to the session layer.  Sessions don't know
 which transport they sit on.  The links and circuits themselves,
 their windows, timers and digipeating, live in the protocol engine
-(packetd) behind the gRPC session interface
-([session-interface.md](session-interface.md)); nothing here sees a
-frame.
+(packetd) behind `packet.v1`
+([packet-api.md](../../packetd/design/packet-api.md)); telnet and SSH
+live in sessiond behind `terminal.v1`
+([terminal-interface.md](terminal-interface.md)).  Nothing here sees
+a frame.
 
 ### transport::Circuit
 
@@ -56,27 +58,26 @@ The session owns its `transport::Circuit` and calls:
 
 `transport::Error` is only `Disconnected`: this side hung up.  Why
 a conversation ended from the other side is `Received::Closed`'s
-`Close { reason, detail }`, per
-[session-interface.md](session-interface.md).
+`Close { reason, detail }`, from the circuit's `Closed` in
+[packet-api.md](../../packetd/design/packet-api.md).
 
 ### Where circuits come from
 
-- **The engine.**  `core::engine` opens one gRPC stream per circuit:
-  `connect` for a call the station places, `accept` for one a
-  listener answers.  The stream's request side is the channel the
-  `Sender` writes to, drained by `circuit::requests`, which ends the
-  stream with `Disconnect` when the token is cancelled or the sender
-  dropped; its response side is the `Reader`
-  (`engine::circuit::Stream`), which turns the engine's `Data`,
-  `Reset` and `Close` messages into `Received`.  The engine's
-  per-circuit window is the only queue: a `Sender` holds at most
-  `circuit::QUEUE` chunks ahead of it, so backpressure is the
-  engine's RNR or choke, not a buffer of ours.
-- **The terminals.**  sessiond's own telnet and SSH listeners
-  (`apps::terminals`) make an in-memory `transport::pair` per
-  logged-in caller and offer one end to whoever accepts the listener
-  over the same session interface; ubbnode takes it as any other
-  circuit.
+- **The engine.**  `urf::engine` takes each circuit from
+  `urf::packet`: `connect` for a call the station places, a
+  listener's `accept` for one it answers.  `engine::circuit::adapt`
+  makes it a `transport::Circuit`: a task writes what the `Sender`
+  sends to the circuit's `Writer`, and ends with `Disconnect` once
+  the token is cancelled or the sender dropped, after what was sent
+  before; another reads the circuit's events into `Received`
+  (`engine::circuit::Stream`).  The circuit's attachment window is
+  the only queue: a `Sender` holds at most `circuit::QUEUE` chunks
+  ahead of it, so backpressure is the engine's RNR or choke, not a
+  buffer of ours.
+- **The terminals.**  sessiond serves telnet and SSH on
+  `terminal.v1` ([terminal-interface.md](terminal-interface.md)),
+  and ubbnode takes each session through `urf::terminal::Handle` as
+  any other circuit.
 - **Tests** use `transport::pair` directly, or a `Reader` that
   scripts what a session hears.
 
@@ -101,14 +102,88 @@ interface has no CTEXT.
 
 ### Disconnect
 
-- **Remote disconnect:** the engine sends `Close` on the stream; the
-  session's `recv()` returns `Received::Closed` with the reason.
+- **Remote disconnect:** the circuit closes; the session's `recv()`
+  returns `Received::Closed` with the reason.
 - **User BYE:** the session calls `circuit.disconnect()`; the token
-  fires, the request stream ends with `Disconnect`, and the engine
-  takes the link down.
-- **Engine gone:** the stream ends without a `Close`; `recv()`
-  returns `Received::Closed` with `EngineFailure`.
+  fires, the writer sends `Disconnect`, and the engine takes the link
+  down.
+- **Engine gone:** the circuit ends without a cause the engine gave;
+  `recv()` returns `Received::Closed` with `EngineFailure`.
 
 All paths converge: the session sees the end through `recv()`, and
-what it had written before hanging up is delivered first
-(session-interface.md).
+what it had written before hanging up is delivered first (packet-api.md,
+orderly disconnect).
+
+## Calls in and out
+
+What urf does with the circuits the engine gives it, written down from
+building it, so the next reader does not rediscover them:
+
+* **A caller is the operator the engine names, else the address.**
+  `urf::transport::Info` names each end as `packet.v1` does — a
+  station or an X.121 number — and the operator behind the circuit
+  where the caller's `user` reports one; the station listens for
+  whatever is dialled over ROSE, since no service addresses an X.121
+  number.  A NET/ROM or ROSE caller gets a session as that operator,
+  with the node or the X.121 number as the session's remote.  A ROSE
+  caller the engine
+  names no operator for is an X.121 number and nothing else, so the
+  router declines the circuit rather than run a session under a name
+  that is not theirs.
+* **A link the node places names who placed it.**  `CONNECT` places
+  an AX.25 link from the callsign of the user who typed it, as LinBPQ
+  does (`Cmd.c`, `CMDC00`), so the far end hears and lists the
+  operator rather than the node.  A user who arrived over the air
+  calls with the SSID flipped, 15 less the SSID, so the same
+  callsign and SSID are not on the air twice; a telnet, SSH or web
+  terminal user calls as the callsign they logged in as.  A user
+  whose callsign is the station's calls as `station.ax25_callsign`,
+  the station's own when unset, the sibling of
+  `station.netrom_callsign`, which is the callsign NET/ROM circuits
+  are addressed to.  The far end decides what an arriving link is for
+  by the callsign that sent it: LinBPQ takes a link from a station it
+  knows as a node, from a NODES broadcast, to be an inter-node link
+  and expects NET/ROM on it, so a node whose only callsign is its
+  NET/ROM one cannot reach LinBPQ's node prompt over AX.25 at all.
+  The engine places a call from any callsign another client does not
+  hold (packet-api.md 6.9) and delivers the answers to the link it
+  holds.
+* **The node's own alias is an endpoint the node service names.**  A
+  NET/ROM listener advertises the aliases the services configure,
+  each with its configured quality; the node's command interface is
+  a service like the others, `services { node { address { netrom
+  "LEMHUB" quality=200 } } }`, and its alias reaches the callsign
+  NET/ROM circuits are addressed to.  packetd has no node alias of its
+  own: an alias advertised for its own callsign is the one in the
+  header of every NODES broadcast it sends (Dan, 2026-09-15: KZPAD is
+  the name of a NET/ROM endpoint, not the node alias).  The prompt and
+  INFO show the same alias.  A service's alias is a different matter: a
+  NET/ROM connect request names a callsign, not an alias, so an
+  alias advertised as reaching the node's own callsign arrives as a
+  circuit to that callsign and the engine cannot report the alias as
+  what was called.  LinBPQ pairs each application alias with the
+  application's own callsign, and so does urf: a service's aliases
+  are advertised as reaching the service's own callsign, by a NET/ROM
+  listener on that callsign, and a service that advertises an alias
+  without answering on a callsign is a configuration error
+  ([services-config.md](services-config.md)).
+
+* **A port is its name; its number is the node's.**  urf numbers the
+  ports by the order `Ports` reports them in, which is the order the
+  engine's configuration names them, and shows those numbers to
+  operators as a node's PORTS command always has.  Within urf,
+  `port::Name` identifies an engine port and `port::Num` is its
+  position in the offered list, starting at one.  Names are opaque
+  and case-sensitive; conversion does not trim or normalize them.
+  Configuration, gRPC replies and stored records convert names at
+  their boundaries.  Sessions, routing, monitoring and beacons retain
+  the type until a wire, storage or display boundary needs text.
+* **An X.121 address is dialled as the bare number.**  At the node
+  prompt it is `C 2043651001`, or with the callsign called there,
+  `C 2043651001 VK2DOT-9`, beside `C <callsign>` and
+  `C <port> <callsign> [VIA ...]`.  A port is 1-65535 and an address
+  is ten digits, so the two never collide: a run of ten digits is the
+  address, a shorter run is a port, and a longer run is neither, so an
+  address typed with a digit too many is reported as such rather than
+  read as a port with leading zeros.  The lexer keeps the digits as
+  typed, so no marker before the address is needed.

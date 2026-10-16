@@ -17,7 +17,7 @@
 //! until an `Accept` takes it, and an `Accept` that is given up on
 //! takes nothing: the call stays for the next.
 //!
-//! Design: sessiond's `docs/sessiond/design/session-interface.md`, and
+//! Design: `docs/packetd/design/packet-api.md`, and
 //! [ax25-netrom-architecture](/docs/packetd/design/ax25-netrom-architecture.md).
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -8,7 +8,7 @@
 //! reads them and writes nothing back, so the sysop's ROUTES SET,
 //! LOCK and CLEAR have no home here.
 //!
-//! Design: [session-interface](/docs/sessiond/design/session-interface.md),
+//! Design: [session-wiring](/docs/sessiond/design/session-wiring.md),
 //! [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use crate::definitions::Binding;

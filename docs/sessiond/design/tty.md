@@ -126,7 +126,7 @@ handler-side echo suppression).  Telnet and SSH end in the session
 daemon and the TTY runs in the node, so the radio handle, which
 writes to the node's circuit, says the change on the circuit
 (`Terminal::Binary`) in order with the data around it; the
-[session interface](session-interface.md#data) carries it to the
+[terminal interface](terminal-interface.md#sessions) carries it to the
 transport.
 
 ### Mode transitions

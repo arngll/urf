@@ -122,7 +122,7 @@ One answer: `is_sysop(call)` is whether the callsign holds the
   registered public key.  The logged-in callsign reaches ubbnode as a
   circuit's user, and whether it was checked reaches it as the
   circuit's `authenticated` (see
-  [session-interface.md](session-interface.md)); ubbnode makes the
+  [terminal-interface.md](terminal-interface.md)); ubbnode makes the
   session sysop when the caller proved the callsign and it holds the
   role.  A callsign the identity database does not know is admitted
   under the name it typed and proved nothing, so it gets nothing.

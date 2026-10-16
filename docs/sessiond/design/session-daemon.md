@@ -241,7 +241,7 @@ Every phase lands gate-green with the station fully functional.
    as messages to noded (or whatever is spawned by configuration, if
    it's a spawn port).  Same way ax.25, netrom, etc, all talk to
    noded."  So usrv serves the session interface
-   ([session-interface.md](session-interface.md)) for telnet and
+   (then the session interface, since retired) for telnet and
    SSH the way ukza serves it for the radio protocols, and noded is
    a client of both:
    * noded names what it answers, as it names callsigns to ukza:
@@ -280,7 +280,7 @@ Every phase lands gate-green with the station fully functional.
    session router (`core::session::Router`) — destination routing
    for real.  DONE 2026-09-06, ahead of phases 3 and 4:
    `core::engine::Attached` is the client (see
-   [session-interface.md](session-interface.md)), and `Unattached`
+   [packet-api.md](/docs/packetd/design/packet-api.md)), and `Unattached`
    stays as what a station with no engine configured runs on.  noded
    holds the listening attachment to ukza and the daemon's attachment
    only dials out (`Listeners::none()`): two attachments listening

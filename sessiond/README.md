@@ -50,8 +50,9 @@ before changing what they govern.
 
 * `docs/sessiond/design/session-daemon.md`: the split into a session daemon
   and an application, and the interface between them.
-* `docs/sessiond/design/session-interface.md` and `session-wiring.md`: how a
-  circuit reaches a session, and how a session reaches the engine.
+* `docs/sessiond/design/session-wiring.md`, `terminal-interface.md` and
+  `docs/packetd/design/packet-api.md`: how a circuit reaches a session,
+  and how a session reaches the engine.
 * `docs/ubbnode/design/session-modes.md`, `docs/sessiond/design/tty.md`,
   `docs/ubbnode/design/command-definitions.md` and
   `composable-commands.md`: what a session is, its terminal, and

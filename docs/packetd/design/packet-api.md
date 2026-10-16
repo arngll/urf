@@ -3,10 +3,9 @@
 Approved by the owner (urf-e5u, 2026-10-13; the decisions are in
 12.1).  A sockets-like gRPC
 interface to a packet radio protocol implementation: AX.25, NET/ROM, ROSE
-and ARNGLL.  It replaces `service Packet` in
-`proto/packet/proto/packet.proto`, whose rules are in
-[session-interface.md](../../sessiond/design/session-interface.md).
-This document governs the new proto, and the two change together.
+and ARNGLL.  It replaced `service Packet` v0 and its rules, the
+session interface, which are deleted (steps 17 and 18).  This
+document governs the proto, and the two change together.
 
 The interface is meant to be published: another group writing a
 node, a BBS, an APRS client or a TNC emulator should be able to
@@ -150,7 +149,7 @@ frames.  No client sets `paclen` or `report_outstanding` on a Take.
     restart.
   - Neither kissemud nor aprsd reconnects at all.
 - **packetd restarts are invisible.**  Circuit ids restart at 1
-  (session-interface.md, IdsNeverConfused).  The only liveness
+  (the session interface's IdsNeverConfused).  The only liveness
   check is urf's 30 s Status poll.
 
 ### 3.2 Errors
@@ -505,7 +504,7 @@ Rejected:
   implementation's object, live until it is disconnected or reaped.
 - **Option C, one multiplexed stream per client.**  This is the
   AGWPE and RHP shape.  It reimplements HTTP/2's per-stream flow
-  control as in-band credits.  session-interface.md rejected it for
+  control as in-band credits.  The session interface rejected it for
   head-of-line blocking between unrelated circuits.
 
 ### 5.2 What the descriptor model must keep
@@ -535,7 +534,7 @@ the design is the same either way.
 
 **Grace 0: descriptors do not survive.**
 - Every object ends when its client's connection does, as
-  session-interface.md has it today ("No circuit resumption").
+  the session interface had it ("No circuit resumption").
 - Pro: the far end is never held in RNR by a client that is gone.
 - Pro: there is no question of what was delivered across the gap.
 - Con: a brief connection loss between a client and the implementation
@@ -2811,7 +2810,7 @@ each to be closed later:
 | Station callsigns | The implementation knows none of its own; each comes from `Listen`, `Bind` or `Configure` (6.11). |
 | Monitor `heard` | Kept. |
 | Closing a listener | Never drops a live connection (A6, from urf-e5u.2). |
-| session-interface.md | Retired when the migration is done (step 18). |
+| session-interface.md | Retired when the migration is done (step 18); retired 2026-10-16. |
 | Terminology | "The implementation" is any server of `packet.v1`; "packetd" is ours (6). |
 | Station identity | Approved as proposed: `Listen`, `Bind` and a declarative, station-owned `Configure`; dispatch S1 to S4; PID dispatch and shared links (6.11). |
 | Port description | `modem` and `channel` leave the published API; a port is its name alone.  Showing them is for urf's own programs, outside this API. |
