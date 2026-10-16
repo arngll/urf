@@ -1420,3 +1420,46 @@ async fn a_live_circuit_takes_a_new_paclen() {
     assert_eq!(wait_for(&engine.wire, information).info().as_ref(), b"ABCD");
     assert_eq!(wait_for(&engine.wire, information).info().as_ref(), b"EFGH");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_monitor_decodes_a_rose_clear_request() {
+    use protocol::rose::packet::{Cause, Lci, Packet, PacketBody};
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let mut watching = client
+        .packet
+        .monitor(v1::MonitorRequest { heard: false, frames: true, ports: Vec::new(), filter: None })
+        .await
+        .unwrap()
+        .into_inner();
+    let clear = Packet {
+        lci: Lci::try_from(5).unwrap(),
+        body: PacketBody::ClearRequest {
+            cause: Cause::NumberBusy,
+            diagnostic: 0x42,
+            facilities: Bytes::new(),
+        },
+    };
+    let frame =
+        protocol::ax25::Frame::ui(id("NJ7P"), id("W1AW"), &[], Pid::X25Plp, &clear.encode()).encode();
+    engine.switch.route_frame(VHF, &frame);
+    let event = tokio::time::timeout(Duration::from_secs(5), watching.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let Some(v1::monitor_event::Event::Observed(observed)) = event.event else {
+        panic!("expected Observed");
+    };
+    assert_eq!(
+        observed.layer3,
+        Some(v1::observed::Layer3::Rose(v1::rose::Packet {
+            lci: 5,
+            r#type: v1::rose::packet::Type::ClearRequest.into(),
+            calling: None,
+            called: None,
+            cleared: Some(v1::rose::Cleared { cause: 1, diagnostic: 0x42, local: false }),
+            data: Vec::new(),
+        }))
+    );
+}
