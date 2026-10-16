@@ -116,12 +116,11 @@ fn call_request(
     src: urf::types::rose::Address,
     facilities: &[u8],
 ) -> (Option<v1::rose::Station>, Option<v1::rose::Station>) {
-    match protocol::rose::facility::Facilities::parse(facilities) {
-        Ok((facilities, _)) => (Some(party(&facilities.calling)), Some(party(&facilities.called))),
-        Err(_) => {
-            let bare = |a| v1::rose::Station { address: Some(wire::rose(a)), callsign: None };
-            (Some(bare(src)), Some(bare(dest)))
-        }
+    if let Ok((facilities, _)) = protocol::rose::facility::Facilities::parse(facilities) {
+        (Some(party(&facilities.calling)), Some(party(&facilities.called)))
+    } else {
+        let bare = |a| v1::rose::Station { address: Some(wire::rose(a)), callsign: None };
+        (Some(bare(src)), Some(bare(dest)))
     }
 }
 
