@@ -42,13 +42,13 @@ use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
-use crate::mail::fbb::sid;
-use crate::mail::fbb::sid::Offer;
 use crate::node::Response;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
 use commands::{BbsCommands, BbsContext};
+use urf::mail::fbb::sid;
+use urf::mail::fbb::sid::Offer;
 
 /// Maximum total body size for user-composed messages (1 MiB).
 pub(crate) const MAX_BODY_BYTES: usize = 1024 * 1024;

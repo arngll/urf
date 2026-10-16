@@ -8,9 +8,9 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use crate::mail::sysop;
 use jiff::{SignedDuration, Timestamp};
 use urf::config::LifetimeOverride;
+use urf::mail::sysop;
 use urf::types::message;
 
 /// Configuration for housekeeping lifetimes.

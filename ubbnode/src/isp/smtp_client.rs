@@ -8,9 +8,9 @@
 use jiff::Timestamp;
 use mail_builder::MessageBuilder;
 
-use crate::mail::Attachment;
 use urf::config::Security;
 use urf::config::SmtpAccount;
+use urf::mail::Attachment;
 
 /// SMTP client states.
 #[derive(Debug, Clone, PartialEq)]
@@ -195,7 +195,7 @@ impl Client {
                 message.attachment(att.content_type.as_str(), att.name.as_str(), att.data.as_ref());
         }
         let body = message.write_to_string().expect("mail-builder writes UTF-8");
-        crate::mail::wire::dot_stuffed(&body)
+        urf::mail::wire::dot_stuffed(&body)
     }
 }
 

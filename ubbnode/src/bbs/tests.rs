@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use crate::mail::BbsConfig;
-use crate::store::message as message_store;
-use crate::store::profile;
-use crate::store::wp;
+use urf::mail::BbsConfig;
+use urf::store::message as message_store;
+use urf::store::profile;
+use urf::store::wp;
 use urf::types::message;
 use urf::types::station;
 
@@ -226,8 +226,8 @@ async fn the_send_abbreviations_choose_the_kind_and_the_route_follows_at() {
 fn placed_by_the_white_pages(t: &controller::tests_support::TestBbs, call: &str, homebbs: &str) {
     t.wp.update(
         &who(call),
-        crate::types::wp::Type::User,
-        &crate::types::wp::UpdateInfo { homebbs: message::At::new(homebbs), ..Default::default() },
+        urf::types::wp::Type::User,
+        &urf::types::wp::UpdateInfo { homebbs: message::At::new(homebbs), ..Default::default() },
         jiff::Timestamp::UNIX_EPOCH,
     )
     .unwrap();
@@ -694,7 +694,7 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
         },
     )
     .unwrap();
-    let offer = crate::mail::fbb::sid::parse_sid("[ubb-0.1.0-FHB12$]").unwrap();
+    let offer = urf::mail::fbb::sid::parse_sid("[ubb-0.1.0-FHB12$]").unwrap();
     let welcome = TextUi::new(
         bbs,
         make_identity(),
@@ -710,17 +710,17 @@ async fn a_forwarding_partners_welcome_opens_with_the_sid_it_is_offered() {
 
 #[tokio::test]
 async fn the_sid_a_forward_session_announces_is_one_we_recognize() {
-    let actions = crate::mail::session::AwaitingSid::new_outgoing(
+    let actions = urf::mail::session::AwaitingSid::new_outgoing(
         &urf::config::ForwardRemoteConfig::new(urf::types::station::Id::parse("W1AW").unwrap()),
         Vec::new(),
     )
     .on_connected();
-    let crate::mail::session::FwdAction::Send(bytes) = &actions[0] else {
+    let urf::mail::session::FwdAction::Send(bytes) = &actions[0] else {
         panic!("the first thing a forward session does is announce itself: {actions:?}");
     };
     let sid = String::from_utf8_lossy(bytes);
     assert!(
-        crate::mail::fbb::sid::parse_sid(sid.trim()).is_some(),
+        urf::mail::fbb::sid::parse_sid(sid.trim()).is_some(),
         "a peer would not know this for a SID: {sid:?}"
     );
 }

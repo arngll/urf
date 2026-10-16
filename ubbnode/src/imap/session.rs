@@ -196,16 +196,16 @@ impl Session {
 
 /// Load messages for a mailbox from the store.
 pub(crate) fn load_mailbox(
-    messages: &crate::store::message::Handle,
+    messages: &urf::store::message::Handle,
     operator: &station::Callsign,
     mailbox: &Mailbox,
 ) -> Result<Vec<MailboxMessage>, StoreError> {
     let headers = match mailbox {
         Mailbox::Inbox => {
-            messages.list_for_user(operator, message::Id(0), crate::store::message::LIST_LIMIT)?
+            messages.list_for_user(operator, message::Id(0), urf::store::message::LIST_LIMIT)?
         }
         Mailbox::Bulletins(category) => {
-            messages.list_bulletins(category, message::Id(0), crate::store::message::LIST_LIMIT)?
+            messages.list_bulletins(category, message::Id(0), urf::store::message::LIST_LIMIT)?
         }
     };
 
@@ -220,7 +220,7 @@ pub(crate) fn load_mailbox(
 
 /// List available mailboxes (INBOX + bulletin categories).
 pub(crate) fn list_mailboxes(
-    messages: &crate::store::message::Handle,
+    messages: &urf::store::message::Handle,
 ) -> Result<Vec<Mailbox>, StoreError> {
     let headers = messages.all_headers()?;
     let categories = crate::ftp::bulletin_categories(&headers);
@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn load_inbox_returns_personal_messages() {
-        let store = crate::store::message::Handle::open(
+        let store = urf::store::message::Handle::open(
             std::path::Path::new(":memory:"),
             &urf::test_util::test_call(),
         )
@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn load_mailbox_bulletin_category() {
-        let store = crate::store::message::Handle::open(
+        let store = urf::store::message::Handle::open(
             std::path::Path::new(":memory:"),
             &urf::test_util::test_call(),
         )
@@ -509,7 +509,7 @@ mod tests {
 
     #[test]
     fn list_mailboxes_includes_inbox_and_categories() {
-        let store = crate::store::message::Handle::open(
+        let store = urf::store::message::Handle::open(
             std::path::Path::new(":memory:"),
             &urf::test_util::test_call(),
         )
@@ -532,7 +532,7 @@ mod tests {
 
     #[test]
     fn list_mailboxes_empty_store() {
-        let store = crate::store::message::Handle::open(
+        let store = urf::store::message::Handle::open(
             std::path::Path::new(":memory:"),
             &urf::test_util::test_call(),
         )

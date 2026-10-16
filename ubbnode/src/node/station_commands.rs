@@ -48,7 +48,7 @@ pub(crate) struct StationHandles {
     pub clock: urf::types::time::Clock,
     pub timezone: jiff::tz::TimeZone,
     pub packet: Arc<urf::packet::Protocol>,
-    pub mheard: crate::store::mheard::Handle,
+    pub mheard: urf::store::mheard::Handle,
 }
 
 /// Whose clock a heard list shows.
@@ -456,10 +456,10 @@ mod tests {
         let mheard = crate::test_helpers::make_mheard();
         for (call, port) in [("N7LEM", "vhf0"), ("W1AW", "udp0")] {
             mheard
-                .update(&crate::types::mheard::Heard {
+                .update(&urf::types::mheard::Heard {
                     id: id(call),
                     port: Some(port::Name::parse(port).unwrap()),
-                    mode: crate::types::mheard::Mode::Packet,
+                    mode: urf::types::mheard::Mode::Packet,
                     timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
                     digis: vec![],
                     frequency: None,
@@ -488,10 +488,10 @@ mod tests {
     async fn heard_lists_use_the_supplied_clock_and_timezone() {
         let mheard = crate::test_helpers::make_mheard();
         mheard
-            .update(&crate::types::mheard::Heard {
+            .update(&urf::types::mheard::Heard {
                 id: id("N7LEM"),
                 port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
-                mode: crate::types::mheard::Mode::Packet,
+                mode: urf::types::mheard::Mode::Packet,
                 timestamp: jiff::Timestamp::constant(1_700_000_000, 0),
                 digis: vec![],
                 frequency: None,

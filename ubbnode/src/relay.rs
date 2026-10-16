@@ -30,9 +30,9 @@ use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use crate::forward::service::ForwardHandle;
-use crate::mail::fbb::sid;
-use crate::mail::fbb::sid::Offer;
-use crate::mail::session::End;
+use urf::mail::fbb::sid;
+use urf::mail::fbb::sid::Offer;
+use urf::mail::session::End;
 use urf::types::port;
 use urf::types::station;
 
@@ -390,9 +390,9 @@ mod tests {
     use urf::test_util::who;
 
     use crate::forward::service::ForwardCommand;
-    use crate::mail::fbb::proposal::Disposition;
-    use crate::mail::fbb::transfer;
     use tokio::net::TcpStream;
+    use urf::mail::fbb::proposal::Disposition;
+    use urf::mail::fbb::transfer;
     use urf::types::message;
 
     fn answering_forward(offered: Option<&'static str>) -> ForwardHandle {
@@ -578,9 +578,9 @@ mod tests {
     #[tokio::test]
     async fn a_b1_partners_compressed_body_is_stored_as_it_was_written() {
         use crate::forward::service::ForwardCommand;
-        use crate::mail::fbb::lzhuf;
-        use crate::mail::fbb::proposal::Disposition;
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use urf::mail::fbb::lzhuf;
+        use urf::mail::fbb::proposal::Disposition;
         let (tx, mut rx) = tokio::sync::mpsc::channel(4);
         let recorder = tokio::spawn(async move {
             let mut bodies = Vec::new();

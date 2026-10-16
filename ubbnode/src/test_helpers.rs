@@ -13,8 +13,8 @@ use urf::test_util::test_config;
 use urf::types::station;
 
 /// Create an in-memory MHeard store handle for tests.
-pub(crate) fn make_mheard() -> crate::store::mheard::Handle {
-    crate::store::mheard::Handle::open(std::path::Path::new(":memory:"), crate::store::mheard::KEEP)
+pub(crate) fn make_mheard() -> urf::store::mheard::Handle {
+    urf::store::mheard::Handle::open(std::path::Path::new(":memory:"), urf::store::mheard::KEEP)
         .expect("open test mheard")
 }
 
@@ -38,11 +38,11 @@ pub(crate) struct TestStation {
     pub packet: Arc<urf::packet::Protocol>,
     /// Session registry.
     pub sessions: Sessions,
-    pub profiles: crate::store::profile::Handle,
-    pub wp: crate::store::wp::Handle,
-    pub hadr: crate::store::hadr::Handle,
-    pub mheard: crate::store::mheard::Handle,
-    pub messages: crate::store::message::Handle,
+    pub profiles: urf::store::profile::Handle,
+    pub wp: urf::store::wp::Handle,
+    pub hadr: urf::store::hadr::Handle,
+    pub mheard: urf::store::mheard::Handle,
+    pub messages: urf::store::message::Handle,
     pub identity: urf::identity::Local,
     pub auth: urf::auth::AuthService,
     pub monitor_tx: tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
@@ -62,8 +62,8 @@ pub(crate) fn spawn_station_with_config(
     config: urf::config::Config,
 ) -> (TestStation, CancellationToken) {
     let config = Arc::new(config);
-    let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
-        crate::store::open_stores(&config).expect("open test stores");
+    let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
+        urf::store::open_stores(&config).expect("open test stores");
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
     let identity: urf::identity::Local =
         urf::identity::Local::new(urf::identity::store::Handle::in_memory());
@@ -119,10 +119,10 @@ impl TestStation {
         }
     }
 
-    /// Build [`StoreHandles`](crate::store::StoreHandles) from this
+    /// Build [`Stores`](urf::store::Stores) from this
     /// test station.
-    pub(crate) fn store_handles(&self) -> crate::store::StoreHandles {
-        crate::store::StoreHandles {
+    pub(crate) fn store_handles(&self) -> urf::store::Stores {
+        urf::store::Stores {
             messages: self.messages.clone(),
             profiles: self.profiles.clone(),
             wp: self.wp.clone(),

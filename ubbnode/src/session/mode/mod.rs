@@ -39,10 +39,10 @@ use std::sync::Arc;
 
 use urf::monitor::MonitorFrame;
 
-use crate::mail::fbb::sid::SidFlags;
 use jiff::Timestamp;
 use tokio::sync::broadcast;
 use urf::config;
+use urf::mail::fbb::sid::SidFlags;
 use urf::monitor::MonitorLog;
 use urf::packet::ProtocolError;
 use urf::sessions::Placed;
@@ -404,8 +404,8 @@ pub struct Machinery {
 #[derive(Clone)]
 pub struct MailHandles {
     pub clock: urf::types::time::Clock,
-    pub messages: crate::store::message::Handle,
-    pub profiles: crate::store::profile::Handle,
+    pub messages: urf::store::message::Handle,
+    pub profiles: urf::store::profile::Handle,
     pub forward: crate::forward::service::ForwardHandle,
     pub identity: urf::identity::Local,
 }

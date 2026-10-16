@@ -15,8 +15,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
-use crate::store::message as message_store;
 use urf::config::MailBeaconConfig;
+use urf::store::message as message_store;
 use urf::types::message;
 use urf::types::station;
 

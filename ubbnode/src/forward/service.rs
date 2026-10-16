@@ -8,16 +8,16 @@
 
 use tokio::sync::{mpsc, oneshot};
 
-use crate::mail::Delivery;
 use crate::mail::HousekeepingResult;
 use crate::mail::Rejection;
 use crate::mail::engine::Partner;
-use crate::mail::fbb::proposal::Disposition;
-use crate::mail::fbb::proposal::Proposal;
-use crate::mail::fbb::sid::Offer;
-use crate::mail::session::TxEntry;
-use crate::types::fwd_history::Outcome;
+use urf::mail::Delivery;
+use urf::mail::fbb::proposal::Disposition;
+use urf::mail::fbb::proposal::Proposal;
+use urf::mail::fbb::sid::Offer;
+use urf::mail::session::TxEntry;
 use urf::store::StoreError;
+use urf::types::fwd_history::Outcome;
 use urf::types::message;
 use urf::types::station;
 

@@ -39,14 +39,14 @@ pub(crate) struct ReceivedEmail {
     pub to: String,
     pub subject: String,
     pub body: String,
-    pub attachments: Vec<crate::mail::Attachment>,
+    pub attachments: Vec<urf::mail::Attachment>,
 }
 
 impl ReceivedEmail {
     fn parse(raw: &str) -> Self {
         let Some(message) = MessageParser::default().parse(raw) else {
-            let crate::mail::rfc822::Content { subject, body, attachments } =
-                crate::mail::rfc822::Content::unparsed(raw);
+            let urf::mail::rfc822::Content { subject, body, attachments } =
+                urf::mail::rfc822::Content::unparsed(raw);
             return Self { from: String::new(), to: String::new(), subject, body, attachments };
         };
         let address = |address: Option<&Address>| {
@@ -56,8 +56,8 @@ impl ReceivedEmail {
                 .unwrap_or_default()
                 .to_string()
         };
-        let crate::mail::rfc822::Content { subject, body, attachments } =
-            crate::mail::rfc822::Content::of(&message);
+        let urf::mail::rfc822::Content { subject, body, attachments } =
+            urf::mail::rfc822::Content::of(&message);
         Self {
             from: address(message.from()),
             to: address(message.to()),
@@ -209,7 +209,7 @@ impl Client {
             return actions;
         }
 
-        self.body_lines.push(crate::mail::wire::unstuffed(line).to_owned());
+        self.body_lines.push(urf::mail::wire::unstuffed(line).to_owned());
         Vec::new()
     }
 
@@ -434,7 +434,7 @@ mod tests {
                     to: String::new(),
                     subject: "MIME test".into(),
                     body: "text body".into(),
-                    attachments: vec![crate::mail::Attachment::octet_stream(
+                    attachments: vec![urf::mail::Attachment::octet_stream(
                         "file.bin".into(),
                         vec![1, 2, 3]
                     )],

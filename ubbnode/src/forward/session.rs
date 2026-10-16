@@ -16,23 +16,11 @@ use std::sync::Arc;
 use crate::forward::service::ForwardError;
 
 use crate::forward::service::ForwardHandle;
-use crate::mail::Delivery;
 use crate::mail::Rejection;
-use crate::mail::fbb::HANGUP_WAIT;
-use crate::mail::fbb::sid::SidFlags;
-use crate::mail::fbb::take_line;
 use crate::mail::script::Script;
 use crate::mail::script::ScriptFlags;
 use crate::mail::script::executor::Running;
 use crate::mail::script::parse_script;
-use crate::mail::session::AwaitingSid;
-use crate::mail::session::BinaryPhase;
-use crate::mail::session::End;
-use crate::mail::session::FwdAction;
-use crate::mail::session::LinePhase;
-use crate::mail::session::Transition;
-use crate::mail::session::TxEntry;
-use crate::types::fwd_history::Outcome;
 use urf::circuit;
 use urf::circuit::Circuit;
 use urf::circuit::Loss;
@@ -40,7 +28,19 @@ use urf::circuit::Received;
 use urf::circuit::Reset;
 use urf::config::ForwardRemoteConfig;
 use urf::config::Forwarding;
+use urf::mail::Delivery;
+use urf::mail::fbb::HANGUP_WAIT;
+use urf::mail::fbb::sid::SidFlags;
+use urf::mail::fbb::take_line;
+use urf::mail::session::AwaitingSid;
+use urf::mail::session::BinaryPhase;
+use urf::mail::session::End;
+use urf::mail::session::FwdAction;
+use urf::mail::session::LinePhase;
+use urf::mail::session::Transition;
+use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
+use urf::types::fwd_history::Outcome;
 use urf::types::message;
 use urf::types::station;
 
@@ -51,7 +51,7 @@ pub(crate) enum Error {
     #[error(transparent)]
     Forward(#[from] ForwardError),
     #[error("protocol error: {0}")]
-    Session(#[from] crate::mail::session::Error),
+    Session(#[from] urf::mail::session::Error),
     #[error("script: {0}")]
     Script(String),
     #[error("link reset {0} during script")]
@@ -522,12 +522,12 @@ mod tests {
     use tokio::sync::mpsc;
 
     use crate::forward::service::ForwardCommand;
-    use crate::mail::fbb::lzhuf;
-    use crate::mail::fbb::proposal::Disposition;
-    use crate::mail::fbb::sid;
-    use crate::mail::fbb::transfer;
     use urf::circuit::Close;
     use urf::circuit::pair;
+    use urf::mail::fbb::lzhuf;
+    use urf::mail::fbb::proposal::Disposition;
+    use urf::mail::fbb::sid;
+    use urf::mail::fbb::transfer;
     use urf::store::StoreError;
     use urf::types::message;
 
@@ -865,8 +865,8 @@ mod tests {
 
     fn queued(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
         TxEntry {
-            proposal: crate::mail::fbb::proposal::Message {
-                format: crate::mail::fbb::proposal::Kind::Binary,
+            proposal: urf::mail::fbb::proposal::Message {
+                format: urf::mail::fbb::proposal::Kind::Binary,
                 msg_type: message::Type::Personal,
                 from: "N7LEM".into(),
                 to: to.into(),

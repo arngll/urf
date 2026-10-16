@@ -15,6 +15,8 @@ pub mod duration;
 #[cfg(feature = "full")]
 pub mod email;
 #[cfg(feature = "full")]
+pub mod fwd_history;
+#[cfg(feature = "full")]
 pub mod geo;
 #[cfg(feature = "full")]
 pub mod ha;
@@ -22,9 +24,15 @@ pub mod ha;
 pub mod keys;
 #[cfg(feature = "full")]
 pub mod message;
+#[cfg(feature = "full")]
+pub mod mheard;
 pub mod netrom;
 pub mod port;
 pub mod rose;
 pub mod station;
 #[cfg(feature = "full")]
 pub mod time;
+#[cfg(feature = "full")]
+pub mod user;
+#[cfg(feature = "full")]
+pub mod wp;

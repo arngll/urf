@@ -6,7 +6,7 @@
 //! and returns a `Markup` value rendered by maud's compile-time templates
 //! with automatic escaping.
 
-use crate::types::wp;
+use urf::types::wp;
 
 use std::time::Duration;
 use urf::types::station;

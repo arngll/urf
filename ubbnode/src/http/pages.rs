@@ -9,11 +9,8 @@
 use jiff::Timestamp;
 use maud::{Markup, PreEscaped, html};
 
-use crate::chat::message::Topic;
 use crate::chat::types::HistoryRecord;
-use crate::types::mheard;
-use crate::types::user;
-use crate::types::wp;
+use urf::chat::message::Topic;
 use urf::events::Direction;
 use urf::monitor::DecodedFrame;
 use urf::packet::ProtocolError;
@@ -22,7 +19,10 @@ use urf::sessions::SessionRecord;
 use urf::transport::Status;
 use urf::types::aprs::Station;
 use urf::types::message;
+use urf::types::mheard;
 use urf::types::station;
+use urf::types::user;
+use urf::types::wp;
 
 use super::layout;
 
@@ -426,11 +426,11 @@ mod tests {
         }
     }
 
-    fn heard(id: &str, port: &str, digis: Vec<Id>) -> crate::types::mheard::Heard {
-        crate::types::mheard::Heard {
+    fn heard(id: &str, port: &str, digis: Vec<Id>) -> urf::types::mheard::Heard {
+        urf::types::mheard::Heard {
             id: Id::parse(id).unwrap(),
             port: Some(urf::types::port::Name::parse(port).unwrap()),
-            mode: crate::types::mheard::Mode::Packet,
+            mode: urf::types::mheard::Mode::Packet,
             timestamp: Timestamp::constant(1_700_000_000, 0),
             digis,
             frequency: None,

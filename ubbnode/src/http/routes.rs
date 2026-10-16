@@ -19,7 +19,7 @@ use tower_http::trace::TraceLayer;
 
 use serde::{Deserialize, Serialize};
 
-use crate::chat::message::Topic;
+use urf::chat::message::Topic;
 use urf::types::aprs::Station;
 use urf::types::message;
 

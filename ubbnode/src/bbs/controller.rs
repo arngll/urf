@@ -10,19 +10,19 @@
 
 use crate::forward::service::ForwardError;
 use crate::forward::service::ForwardHandle;
-use crate::mail::BbsConfig;
-use crate::mail::filters;
-use crate::mail::filters::Filter as _;
-use crate::store::message as message_store;
-use crate::store::profile;
-use crate::types::user;
-use crate::types::wp;
 use jiff::Timestamp;
 use urf::config::FilterResult;
+use urf::mail::BbsConfig;
+use urf::mail::filters;
+use urf::mail::filters::Filter as _;
 use urf::store::StoreError;
+use urf::store::message as message_store;
+use urf::store::profile;
 use urf::types::message;
 use urf::types::station;
 use urf::types::time::Clock;
+use urf::types::user;
+use urf::types::wp;
 
 /// Why a send did not happen.
 ///
@@ -42,7 +42,7 @@ pub(crate) enum SendError {
 pub(crate) struct Mail {
     pub messages: message_store::Handle,
     pub profiles: profile::Handle,
-    pub wp: crate::store::wp::Handle,
+    pub wp: urf::store::wp::Handle,
     pub forward: ForwardHandle,
     pub config: BbsConfig,
     pub clock: Clock,
@@ -71,7 +71,7 @@ pub(crate) struct Bbs {
     /// Profile store handle (cloned, channel-based).
     profiles: profile::Handle,
     /// White Pages store handle (for profile cross-updates).
-    wp: crate::store::wp::Handle,
+    wp: urf::store::wp::Handle,
     clock: Clock,
     /// The forward task, which is how a message gets created.
     ///
@@ -432,7 +432,7 @@ impl Bbs {
         Ok(self.wp.lookup(operator)?.map(Known::from))
     }
 
-    pub(crate) fn known_by(&self, query: &crate::store::Query) -> Result<Vec<Known>, StoreError> {
+    pub(crate) fn known_by(&self, query: &urf::store::Query) -> Result<Vec<Known>, StoreError> {
         let mut found = std::collections::BTreeMap::new();
         for profile in self.profiles.matching(query)? {
             found.insert(profile.call, Known::from(profile));
@@ -493,7 +493,7 @@ impl Bbs {
             bid,
             subject,
             created: now,
-            attachments: attachments.iter().map(crate::mail::Attachment::descriptor).collect(),
+            attachments: attachments.iter().map(urf::mail::Attachment::descriptor).collect(),
             held,
         };
 
@@ -505,7 +505,7 @@ impl Bbs {
         };
         if held {
             let (notice, text) =
-                self.config.sysop.held(id, &header, crate::mail::sysop::Hold::Filter, now);
+                self.config.sysop.held(id, &header, urf::mail::sysop::Hold::Filter, now);
             self.messages.create_message(notice, &text)?;
             Ok(SendResult::Held(id))
         } else {
@@ -682,7 +682,7 @@ pub(crate) struct Outgoing {
     pub bid: Option<message::Bid>,
     pub subject: String,
     pub body: String,
-    pub attachments: Vec<crate::mail::Attachment>,
+    pub attachments: Vec<urf::mail::Attachment>,
 }
 
 impl Outgoing {
@@ -758,7 +758,7 @@ pub(crate) mod tests_support {
     pub(crate) struct TestBbs {
         pub(crate) bbs: Bbs,
         pub(crate) messages: message_store::Handle,
-        pub(crate) wp: crate::store::wp::Handle,
+        pub(crate) wp: urf::store::wp::Handle,
         pub(crate) identity: urf::identity::Local,
     }
 
@@ -766,7 +766,7 @@ pub(crate) mod tests_support {
         let memory = std::path::Path::new(":memory:");
         let messages = message_store::Handle::open(memory, &urf::test_util::test_call()).unwrap();
         let profiles = profile::Handle::open(memory).unwrap();
-        let wp = crate::store::wp::Handle::open(memory).unwrap();
+        let wp = urf::store::wp::Handle::open(memory).unwrap();
         let hadr = hadr();
         let identity: urf::identity::Local =
             urf::identity::Local::new(urf::identity::store::Handle::in_memory());
@@ -797,21 +797,21 @@ pub(crate) mod tests_support {
             otp_keyphrase: None,
             filters: urf::config::MailFilterConfig::default(),
             session_timeout: std::time::Duration::from_secs(300),
-            sysop: crate::mail::sysop::Address::default(),
+            sysop: urf::mail::sysop::Address::default(),
             password_hash: password_hash(),
             isp_gateway: false,
         }
     }
 
-    pub(crate) fn hadr() -> crate::store::hadr::Handle {
-        crate::store::hadr::Handle::open(std::path::Path::new(":memory:")).unwrap()
+    pub(crate) fn hadr() -> urf::store::hadr::Handle {
+        urf::store::hadr::Handle::open(std::path::Path::new(":memory:")).unwrap()
     }
 
     pub(crate) fn forward_for(
         messages: &message_store::Handle,
         profiles: &profile::Handle,
-        wp: &crate::store::wp::Handle,
-        hadr: &crate::store::hadr::Handle,
+        wp: &urf::store::wp::Handle,
+        hadr: &urf::store::hadr::Handle,
     ) -> ForwardHandle {
         let remote = urf::config::ForwardRemoteConfig {
             to_calls: vec!["W1AW".into()],
@@ -827,7 +827,7 @@ pub(crate) mod tests_support {
                     urf::types::station::Id::try_from("N7LEM").unwrap(),
                 ),
                 housekeeping: crate::mail::HousekeepingConfig::default(),
-                stores: crate::store::StoreHandles {
+                stores: urf::store::Stores {
                     messages: messages.clone(),
                     profiles: profiles.clone(),
                     wp: wp.clone(),

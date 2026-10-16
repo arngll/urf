@@ -49,7 +49,7 @@ pub struct HttpState {
     /// Engine seam and shared session state.
     pub engine: session::mode::EngineHandles,
     /// Data store handles.
-    pub stores: crate::store::StoreHandles,
+    pub stores: urf::store::Stores,
     /// Optional service handles.
     pub services: crate::services::ServiceHandles,
     pub secure: bool,

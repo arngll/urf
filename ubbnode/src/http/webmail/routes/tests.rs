@@ -304,7 +304,7 @@ async fn test_parse(parts: &[(&str, Option<&str>, &[u8])]) -> Result<ComposeFiel
                 let parts: Vec<&str> = val.splitn(3, '|').collect();
                 if parts.len() == 3 {
                     let size: usize = parts[2].parse().unwrap_or(0);
-                    fields.attachments.push(crate::mail::Attachment::new(
+                    fields.attachments.push(urf::mail::Attachment::new(
                         parts[0].to_string(),
                         parts[1].to_string(),
                         vec![0u8; size],

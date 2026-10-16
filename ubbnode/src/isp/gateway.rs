@@ -45,7 +45,7 @@ use super::smtp_client::{
 /// is triggered.
 pub fn start_isp_gateway(
     config: IspConfig,
-    messages: crate::store::message::Handle,
+    messages: urf::store::message::Handle,
     forward: Option<ForwardHandle>,
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
@@ -235,7 +235,7 @@ async fn poll_pop3(pop3: &Pop3Account, tls: &TlsConnector) -> Result<Vec<Receive
 async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail, gmail_mode: bool) {
     let routing = parse_email_routing(&email.to, gmail_mode);
 
-    let from_call = message::Sender::from(crate::mail::rfc822::local_part(&email.from));
+    let from_call = message::Sender::from(urf::mail::rfc822::local_part(&email.from));
 
     // Generate a BID from the email's message-id or subject hash
     let bid = isp_bid(email);
@@ -256,7 +256,7 @@ async fn deliver_inbound(forward: Option<&ForwardHandle>, email: &ReceivedEmail,
         return;
     };
 
-    let delivery = crate::mail::Delivery {
+    let delivery = urf::mail::Delivery {
         msg_type: routing.msg_type,
         from: message::Originator::Station(from_call),
         dst: message::Destination::Station { to: routing.to, at: routing.at },
@@ -286,7 +286,7 @@ fn isp_remote_id() -> station::Id {
 /// This runs once per poll cycle to discover new messages that need SMTP
 /// delivery. Messages already in the queue are skipped (INSERT OR IGNORE).
 fn enqueue_isp_messages(
-    messages: &crate::store::message::Handle,
+    messages: &urf::store::message::Handle,
     config: &IspConfig,
     isp_id: &station::Id,
     now: jiff::Timestamp,
@@ -322,7 +322,7 @@ fn enqueue_isp_messages(
 /// Reads from the send queue for the ISP remote, then builds `IspOutbound`
 /// structs with headers, bodies, and attachments for each pending message.
 fn collect_queued_outbound(
-    messages: &crate::store::message::Handle,
+    messages: &urf::store::message::Handle,
     config: &IspConfig,
     isp_id: &station::Id,
 ) -> Vec<IspOutbound> {
@@ -354,7 +354,7 @@ fn collect_queued_outbound(
                 }
             };
 
-            let attachments: Vec<crate::mail::Attachment> = header
+            let attachments: Vec<urf::mail::Attachment> = header
                 .attachments
                 .iter()
                 .enumerate()
@@ -362,7 +362,7 @@ fn collect_queued_outbound(
                     messages
                         .read_attachment(header.id, i)
                         .map(|data| {
-                            crate::mail::Attachment::new(
+                            urf::mail::Attachment::new(
                                 att.name.clone(),
                                 att.content_type.clone(),
                                 data,
@@ -525,7 +525,7 @@ pub(crate) struct EmailRouting {
 /// - `nts/` prefix → NTS traffic
 /// - Default → personal
 pub(crate) fn parse_email_routing(to: &str, gmail_mode: bool) -> EmailRouting {
-    let local = crate::mail::rfc822::local_part(to);
+    let local = urf::mail::rfc822::local_part(to);
     let routed = |dst: &str, msg_type| {
         let (to, at) = message::parse_to_at(dst);
         EmailRouting { to, at, msg_type }
@@ -561,7 +561,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("messages.db");
         let messages =
-            crate::store::message::Handle::open(&path, &urf::test_util::test_call()).unwrap();
+            urf::store::message::Handle::open(&path, &urf::test_util::test_call()).unwrap();
         let mut header = urf::test_util::new_message(
             message::Type::Personal,
             "W1AW",

@@ -9,12 +9,10 @@
     "timberwolf/modem/src/**"
   ],
   "ubbnode": [
-    "ubbnode/src/mail/**",
-    "ubbnode/src/protocol/**",
-    "ubbnode/src/store/**",
-    "ubbnode/src/types/**"
+    "ubbnode/src/mail/**"
   ],
   "urf": [
+    "urf/src/mail/**",
     "urf/src/store/**",
     "urf/src/types/**"
   ]

@@ -20,7 +20,7 @@ use crate::session::mode::AppModeFuture;
 use crate::session::mode::EngineHandles;
 use crate::session::mode::Mode;
 use crate::session::mode::StationView;
-use crate::store::StoreHandles;
+use urf::store::Stores;
 
 use super::node_commands::{NodeCommands, NodeHandles};
 use super::service_commands::{
@@ -46,7 +46,7 @@ use crate::command::stack::{CommandParser, CommandStack};
 pub(crate) fn factory(
     station: &StationView,
     engine: &EngineHandles,
-    stores: &StoreHandles,
+    stores: &Stores,
     services: &ServiceHandles,
     auth: &urf::auth::AuthService,
 ) -> AppModeFactory {
@@ -76,9 +76,9 @@ pub(crate) fn factory(
 struct Wired {
     station: StationView,
     engine: EngineHandles,
-    mheard: crate::store::mheard::Handle,
-    wp: crate::store::wp::Handle,
-    hadr: crate::store::hadr::Handle,
+    mheard: urf::store::mheard::Handle,
+    wp: urf::store::wp::Handle,
+    hadr: urf::store::hadr::Handle,
     forward: Option<crate::forward::service::ForwardHandle>,
     aprs: Option<crate::aprs::client::Client>,
     mail_configured: bool,

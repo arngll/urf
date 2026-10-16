@@ -45,7 +45,7 @@ impl ConversMode {
             tokio::select! {
                 line = tty.read_line() => {
                     let Ok(line) = line else { return None };
-                    self.host |= crate::convers::protocol::marked(&line);
+                    self.host |= urf::convers::protocol::marked(&line);
                     state.touch();
                     if self.typed_tx.send(line.to_vec()).await.is_err() {
                         return Some(Leave::Back);

@@ -49,7 +49,7 @@ use urf::sessions::SessionRecord;
 use urf::sessions::SessionsView;
 use urf::transport::Address;
 
-use crate::store::mheard as mheard_store;
+use urf::store::mheard as mheard_store;
 
 /// Build structured user entries for the `USERS` command.
 pub(crate) fn build_user_entries(sessions: &SessionsView) -> Vec<crate::command::UserEntry> {
@@ -103,7 +103,7 @@ pub(crate) fn cmd_info(
 }
 
 /// Convert a store [`mheard::Entry`] into a command [`MheardEntry`].
-fn store_to_mheard_entry(entry: crate::types::mheard::Entry) -> MheardEntry {
+fn store_to_mheard_entry(entry: urf::types::mheard::Entry) -> MheardEntry {
     MheardEntry {
         id: entry.id,
         port: entry.port,
@@ -127,7 +127,7 @@ pub(crate) fn cmd_mheard_ext(
     entries.unwrap_or_default().into_iter().map(store_to_mheard_entry).collect()
 }
 
-pub(crate) fn cmd_wp(wp: &crate::store::wp::Handle, call: Option<&station::Callsign>) -> WpResult {
+pub(crate) fn cmd_wp(wp: &urf::store::wp::Handle, call: Option<&station::Callsign>) -> WpResult {
     let Some(call) = call else {
         let record_count = wp.record_count().unwrap_or_else(|e| {
             log::error!("WP record_count error: {e}");
@@ -273,7 +273,7 @@ pub(crate) fn cmd_ctext(cfg: &urf::config::Config) -> NodeCtext {
 /// FWDSTAT command — returns HADR forwarding statistics.
 pub(crate) fn cmd_fwdstat(
     cfg: &urf::config::Config,
-    hadr: &crate::store::hadr::Handle,
+    hadr: &urf::store::hadr::Handle,
 ) -> FwdStatData {
     let mut destinations = hadr.destinations().unwrap_or_else(|e| {
         log::error!("HADR destinations error: {e}");
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn the_white_pages_answer_while_they_are_not_broadcast() {
-        let wp = crate::store::wp::Handle::open(std::path::Path::new(":memory:")).unwrap();
+        let wp = urf::store::wp::Handle::open(std::path::Path::new(":memory:")).unwrap();
         assert_eq!(cmd_wp(&wp, None), WpResult::Summary { record_count: 0 });
     }
 

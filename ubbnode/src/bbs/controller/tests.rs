@@ -5,11 +5,11 @@ use std::path::Path;
 
 mod selection_laws;
 
-fn test_stores() -> (message_store::Handle, profile::Handle, crate::store::wp::Handle) {
+fn test_stores() -> (message_store::Handle, profile::Handle, urf::store::wp::Handle) {
     let messages =
         message_store::Handle::open(Path::new(":memory:"), &urf::test_util::test_call()).unwrap();
     let profiles = profile::Handle::open(Path::new(":memory:")).unwrap();
-    let wp = crate::store::wp::Handle::open(Path::new(":memory:")).unwrap();
+    let wp = urf::store::wp::Handle::open(Path::new(":memory:")).unwrap();
     (messages, profiles, wp)
 }
 
@@ -765,13 +765,13 @@ async fn a_copy_goes_to_another_station_word_for_word() {
 
 #[tokio::test]
 async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
-    use crate::store::Query;
+    use urf::store::Query;
     let (messages, profiles, wp) = test_stores();
     let known = |call: &str, homebbs: &str, zip: &str| {
         wp.update(
             &station::Callsign::new(call).unwrap(),
-            crate::types::wp::Type::User,
-            &crate::types::wp::UpdateInfo {
+            urf::types::wp::Type::User,
+            &urf::types::wp::UpdateInfo {
                 homebbs: message::At::new(homebbs),
                 zip: Some(zip.into()),
                 ..Default::default()
@@ -839,7 +839,7 @@ async fn the_directory_answers_by_callsign_by_home_bbs_and_by_area() {
 
 #[tokio::test]
 async fn the_directory_answers_from_profiles_before_the_white_pages() {
-    use crate::store::Query;
+    use urf::store::Query;
     let (messages, profiles, wp) = test_stores();
     let forward = tests_support::forward_for(&messages, &profiles, &wp, &tests_support::hadr());
     let bbs = Bbs::new(

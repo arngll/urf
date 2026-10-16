@@ -11,7 +11,7 @@ use urf::types::netrom;
 
 use urf::types::station;
 
-use crate::chat::message::Topic;
+use urf::chat::message::Topic;
 
 /// Unique identifier for a local chat user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

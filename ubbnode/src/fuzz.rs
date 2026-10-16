@@ -9,15 +9,15 @@ use urf::types::abtp::Key;
 use urf::types::station;
 
 use crate::imap::server::{expand_fetch_items, sequence_set_to_ranges};
-use crate::mail::fbb::bodies::Bodies;
-use crate::mail::fbb::lzhuf::{self, Framing};
-use crate::mail::fbb::{b2, proposal, sid, transfer};
-use crate::protocol::abtp::frame::{self, Frame};
-use crate::protocol::abtp::session::{AbtpSession, Transfer};
-use crate::protocol::abtp::{self, handshake};
-use crate::protocol::didadit::block::{self, Block, BlockType};
-use crate::protocol::didadit::framing;
-use crate::protocol::didadit::session::DidaditSession;
+use urf::mail::fbb::bodies::Bodies;
+use urf::mail::fbb::lzhuf::{self, Framing};
+use urf::mail::fbb::{b2, proposal, sid, transfer};
+use urf::mail::protocol::abtp::frame::{self, Frame};
+use urf::mail::protocol::abtp::session::{AbtpSession, Transfer};
+use urf::mail::protocol::abtp::{self, handshake};
+use urf::mail::protocol::didadit::block::{self, Block, BlockType};
+use urf::mail::protocol::didadit::framing;
+use urf::mail::protocol::didadit::session::DidaditSession;
 
 const LIMIT: usize = 1 << 20;
 

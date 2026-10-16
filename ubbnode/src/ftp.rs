@@ -31,8 +31,8 @@ use unftp_core::auth::{
 };
 use unftp_core::storage::{self, Fileinfo, Metadata, Permissions, StorageBackend};
 
-use crate::mail;
-use crate::store::message;
+use urf::mail;
+use urf::store::message;
 
 use urf::types::station;
 
@@ -428,7 +428,7 @@ impl StorageBackend<User> for Storage {
             .read_body(hdr.id)
             .map_err(|e| storage::Error::new(storage::ErrorKind::LocalError, e))?;
 
-        let rendered = crate::mail::rfc822::render(&hdr, &body, &self.node_id);
+        let rendered = urf::mail::rfc822::render(&hdr, &body, &self.node_id);
         let bytes = rendered.into_bytes();
         let start = usize::try_from(start_pos).unwrap_or(usize::MAX);
         let slice = if start < bytes.len() { &bytes[start..] } else { &[] };

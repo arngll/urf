@@ -37,10 +37,10 @@ use bytes::Bytes;
 use rand::RngExt;
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use crate::chat::message::Topic;
 use crate::chat::{
     Config, Ending, Engine, HistoryRecord, Life, LinkId, LinkMessage, Outbound, User, UserId,
 };
+use urf::chat::message::Topic;
 use urf::retry::Backoff;
 use urf::types::station;
 
@@ -1188,7 +1188,7 @@ mod tests {
     /// Helper: create a test LinkMessage.
     fn test_frame(text: &str) -> LinkMessage {
         let id = |text: &str| station::Id::parse(text).unwrap();
-        LinkMessage::Frame(crate::chat::protocol::frame_data(&id("W1AW"), &id("VK2DOT"), text))
+        LinkMessage::Frame(urf::chat::protocol::frame_data(&id("W1AW"), &id("VK2DOT"), text))
     }
 
     fn test_link_msg(text: &str) -> Outbound {

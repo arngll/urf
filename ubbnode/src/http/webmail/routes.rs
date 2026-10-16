@@ -76,11 +76,11 @@ struct WebMailState {
     clock: urf::types::time::Clock,
     node_id: station::Id,
     data_dir: std::path::PathBuf,
-    messages: crate::store::message::Handle,
-    profiles: crate::store::profile::Handle,
-    wp: crate::store::wp::Handle,
+    messages: urf::store::message::Handle,
+    profiles: urf::store::profile::Handle,
+    wp: urf::store::wp::Handle,
     auth: urf::auth::AuthService,
-    bbs: Option<(crate::forward::service::ForwardHandle, crate::mail::BbsConfig)>,
+    bbs: Option<(crate::forward::service::ForwardHandle, urf::mail::BbsConfig)>,
     sessions: Arc<Mutex<SessionStore>>,
     secure: bool,
 }
@@ -434,7 +434,7 @@ struct ComposeFields {
     body: String,
     msg_type: Option<message::Type>,
     bid: String,
-    attachments: Vec<crate::mail::Attachment>,
+    attachments: Vec<urf::mail::Attachment>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -530,11 +530,7 @@ async fn parse_compose_multipart(mut multipart: Multipart) -> Result<ComposeFiel
                     return Err(ComposeError::AttachmentsTooLarge);
                 }
 
-                fields.attachments.push(crate::mail::Attachment::new(
-                    file_name,
-                    content_type,
-                    data,
-                ));
+                fields.attachments.push(urf::mail::Attachment::new(file_name, content_type, data));
             }
             _ => {
                 // Drain unknown fields to advance the multipart stream.

@@ -11,7 +11,7 @@ use urf::events::Direction;
 
 pub fn spawn_mheard_updater(
     monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
-    mheard: crate::store::mheard::Handle,
+    mheard: urf::store::mheard::Handle,
     cancel: tokio_util::sync::CancellationToken,
 ) {
     urf::monitor::subscribe(
@@ -22,7 +22,7 @@ pub fn spawn_mheard_updater(
     );
 }
 
-struct ToHeard(crate::store::mheard::Handle, Decoder);
+struct ToHeard(urf::store::mheard::Handle, Decoder);
 
 impl urf::monitor::Sink for ToHeard {
     async fn take(&mut self, frame: MonitorFrame) -> urf::monitor::Flow {
@@ -35,16 +35,16 @@ impl urf::monitor::Sink for ToHeard {
     }
 }
 
-fn heard(decoder: &mut Decoder, frame: &MonitorFrame) -> Option<crate::types::mheard::Heard> {
+fn heard(decoder: &mut Decoder, frame: &MonitorFrame) -> Option<urf::types::mheard::Heard> {
     if frame.direction != Direction::Rx {
         return None;
     }
     let decoded = decoder.decode(frame)?;
     let digis = decoded.digis.iter().map(|hop| hop.id).collect();
-    Some(crate::types::mheard::Heard {
+    Some(urf::types::mheard::Heard {
         id: decoded.src,
         port: Some(frame.port.clone()),
-        mode: crate::types::mheard::Mode::Packet,
+        mode: urf::types::mheard::Mode::Packet,
         timestamp: frame.timestamp,
         digis,
         frequency: None,

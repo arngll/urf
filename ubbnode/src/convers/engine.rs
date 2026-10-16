@@ -12,8 +12,8 @@ use std::fmt::Write as _;
 
 use urf::types::time::Clock;
 
-use super::protocol::{Change, Channel, Host, Name, User};
 use super::types::{DEFAULT, Id, Member, Say};
+use urf::convers::protocol::{Change, Channel, Host, Name, User};
 
 /// What this station knows a linked host by.
 ///
@@ -134,7 +134,7 @@ impl Conference {
     /// sends one is a host from then on, wherever it stood before: no
     /// terminal sends those two bytes, so nothing else can claim it.
     pub(crate) fn arrived_on(&mut self, id: Id, line: &[u8]) -> Vec<Say> {
-        match super::protocol::host(line) {
+        match urf::convers::protocol::host(line) {
             Some(message) => {
                 self.local.remove(&id);
                 // A host before it has greeted us is a host with no
@@ -228,7 +228,7 @@ impl Conference {
 
     /// What a caller typed.
     pub(crate) fn typed(&mut self, id: Id, line: &str) -> Vec<Say> {
-        let command = super::protocol::user(line);
+        let command = urf::convers::protocol::user(line);
         let named_yet = self.local.get(&id).is_some_and(|m| !m.name.is_empty());
 
         // The conference asks who you are before it lets you speak.

@@ -9,7 +9,6 @@ use std::num::NonZeroU32;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-use crate::mail::rfc822;
 use imap_next::imap_types::IntoStatic;
 use imap_next::imap_types::command::CommandBody;
 use imap_next::imap_types::core::{IString, Literal, NString, QuotedChar, Vec1};
@@ -24,6 +23,7 @@ use imap_next::imap_types::sequence::{SeqOrUid, Sequence, SequenceSet};
 use imap_next::imap_types::status::{StatusDataItem, StatusDataItemName};
 use imap_next::server::{Event, Options, Server};
 use imap_next::stream::Stream;
+use urf::mail::rfc822;
 use urf::types::message;
 use urf::types::station;
 
@@ -37,7 +37,7 @@ pub async fn start_imap_server(
     binding: serve::Binding,
     auth: auth::AuthService,
     node_id: station::Id,
-    messages: crate::store::message::Handle,
+    messages: urf::store::message::Handle,
 ) -> Result<JoinHandle<()>, std::io::Error> {
     let serve::Binding { addr, cancel, tls } = binding;
     let listener = TcpListener::bind(addr).await?;
@@ -74,7 +74,7 @@ async fn run_imap_session(
     mut stream: Stream,
     auth: &auth::AuthService,
     node_id: &station::Id,
-    messages: &crate::store::message::Handle,
+    messages: &urf::store::message::Handle,
 ) -> Result<(), Error> {
     let greeting = Greeting::ok(None, &format!("{node_id} IMAP4rev1 ready"))?.into_static();
     let mut conn = Connection {
@@ -151,7 +151,7 @@ struct Connection<'a> {
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
-    messages: &'a crate::store::message::Handle,
+    messages: &'a urf::store::message::Handle,
 }
 
 type Tag = imap_next::imap_types::core::Tag<'static>;

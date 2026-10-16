@@ -7,8 +7,8 @@
 
 use std::time::Duration;
 
-use crate::store::wp;
 use tokio_util::sync::CancellationToken;
+use urf::store::wp;
 use urf::types::time::Clock;
 
 /// Run the mail maintenance timer task.
@@ -34,12 +34,12 @@ fn run_mail_maintenance(wp: &wp::Handle, now: jiff::Timestamp) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::wp::logic::PROMOTE_THRESHOLD;
-    use crate::types::wp as types;
     use jiff::{SignedDuration, Timestamp};
     use std::path::Path;
+    use urf::store::wp::logic::PROMOTE_THRESHOLD;
     use urf::types::message;
     use urf::types::station;
+    use urf::types::wp as types;
 
     fn info(homebbs: &str) -> types::UpdateInfo {
         types::UpdateInfo {

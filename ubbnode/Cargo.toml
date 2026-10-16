@@ -23,18 +23,14 @@ base64 = "0.23"
 bitflags = "2"
 bytes = { workspace = true }
 chrono = { version = "0.4", default-features = false }
-cobs = "0.5"
-crc = "3"
 crc32fast = "1"
 futures-util = "0.3"
 hex = "0.4"
 http = "1"
-hmac = "0.13"
 igd-next = { version = "0.18", features = ["aio_tokio"] }
 imap-next = { version = "0.3", features = ["stream"] }
 kdl = "6"
 libunftp = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
-mime_guess = "2"
 maud = { version = "0.27", features = ["axum"] }
 form_urlencoded = "1"
 percent-encoding = "2"
@@ -49,7 +45,6 @@ rustls = "0.23"
 rustls-pki-types = { version = "1", features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11"
 smtp-proto = "0.2"
 srp = "0.6"
 strum = { version = "0.28", features = ["derive"] }
@@ -64,7 +59,6 @@ unftp-core = "0.1"
 unicode-width = "0.2"
 webpki-roots = "1"
 winnow = "1"
-retrocompressor = "1.0.1"
 wildmatch = "2.6.1"
 lru = "0.18"
 maidenhead = "0.2"

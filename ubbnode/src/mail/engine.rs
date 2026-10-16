@@ -8,36 +8,36 @@
 //! message database via `message::Handle::enqueue_and_mark_routed` and related
 //! methods.
 
-use crate::mail::filters::Filter as _;
 use std::sync::Arc;
 use std::time::Duration;
+use urf::mail::filters::Filter as _;
 
 use jiff::Timestamp;
 
-use crate::mail::fbb::proposal;
+use urf::mail::fbb::proposal;
 
-use crate::mail::fbb::proposal::Disposition;
+use urf::mail::fbb::proposal::Disposition;
 
-use crate::mail::fbb::proposal::Kind;
+use urf::mail::fbb::proposal::Kind;
 
-use crate::mail::Attachment;
-use crate::mail::Delivery;
-use crate::mail::fbb::proposal::Proposal;
-use crate::mail::filters;
 use crate::mail::housekeeping;
 use crate::mail::housekeeping::HousekeepingConfig;
 use crate::mail::housekeeping::HousekeepingResult;
-use crate::mail::r_line;
-use crate::mail::routing;
-use crate::mail::session::TxEntry;
-use crate::mail::sysop::Hold;
-use crate::store::message as message_store;
-use crate::store::profile;
-use crate::store::wp;
 use urf::config::FilterResult;
 use urf::config::ForwardRemoteConfig;
 use urf::config::MailFilterConfig;
+use urf::mail::Attachment;
+use urf::mail::Delivery;
+use urf::mail::fbb::proposal::Proposal;
+use urf::mail::filters;
+use urf::mail::r_line;
+use urf::mail::routing;
+use urf::mail::session::TxEntry;
+use urf::mail::sysop::Hold;
 use urf::store::StoreError;
+use urf::store::message as message_store;
+use urf::store::profile;
+use urf::store::wp;
 use urf::types::message;
 use urf::types::station;
 
@@ -83,7 +83,7 @@ pub struct ForwardEngine {
     routes: routing::Routes,
     /// Message filter configuration for inbound forwarded messages.
     filters: MailFilterConfig,
-    sysop: crate::mail::sysop::Address,
+    sysop: urf::mail::sysop::Address,
 }
 
 impl ForwardEngine {
@@ -117,7 +117,7 @@ impl ForwardEngine {
             partners,
             routes,
             filters: MailFilterConfig::default(),
-            sysop: crate::mail::sysop::Address::Mailbox,
+            sysop: urf::mail::sysop::Address::Mailbox,
         }
     }
 
@@ -125,7 +125,7 @@ impl ForwardEngine {
         match config.mail() {
             Some(mail) => Self {
                 filters: mail.filters.clone(),
-                sysop: crate::mail::sysop::Address::from_station_config(config),
+                sysop: urf::mail::sysop::Address::from_station_config(config),
                 horizon: r_line::Horizon::of(mail.lifetimes.bid, mail.lifetimes.max_age),
                 ..Self::with_routing(
                     mail.forward_remotes.clone(),

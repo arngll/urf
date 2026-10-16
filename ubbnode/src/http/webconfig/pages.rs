@@ -129,12 +129,12 @@ mod tests {
     use std::time::Duration;
     use urf::test_util::test_call;
 
-    use crate::chat::message::Topic;
     use crate::chat::types::Life;
     use crate::chat::types::LinkId;
     use crate::chat::types::Linked;
     use crate::chat::types::Preferences;
     use crate::chat::types::Via;
+    use urf::chat::message::Topic;
     use urf::types::station::Id;
 
     fn user(id: &str, name: &str, qth: &str, connected: Instant) -> User {

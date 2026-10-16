@@ -4,7 +4,7 @@
 //!
 //! Design: [convers](/docs/ubbnode/design/convers.md)
 
-use super::protocol::{Channel, Host, Name};
+use urf::convers::protocol::{Channel, Host, Name};
 
 /// Names one caller this host is holding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

@@ -48,7 +48,13 @@ pub mod config;
 #[cfg(feature = "full")]
 pub mod auth;
 #[cfg(feature = "full")]
+pub mod chat;
+#[cfg(feature = "full")]
+pub mod convers;
+#[cfg(feature = "full")]
 pub mod identity;
+#[cfg(feature = "full")]
+pub mod mail;
 #[cfg(feature = "full")]
 pub mod serve;
 #[cfg(feature = "full")]

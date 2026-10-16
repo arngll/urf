@@ -5,8 +5,8 @@
 //! These functions render structured data from the [`super::Bbs`] controller
 //! into text suitable for an interactive terminal session.
 
-use crate::types::user;
 use std::fmt::Write as _;
+use urf::types::user;
 
 use super::{Holding, KillResult, Read, SendResult};
 

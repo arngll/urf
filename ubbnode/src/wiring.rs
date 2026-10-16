@@ -7,9 +7,9 @@
 use crate::services::ServiceHandles;
 use crate::services::chat as chat_service;
 use crate::services::convers as convers_service;
-use crate::store::StoreHandles;
 use crate::{bbs, node, session};
 use urf::auth;
+use urf::store::Stores;
 
 use session::mode::{AppModeFactory, AppModeFuture, AppModes, EngineHandles, Kind, StationView};
 
@@ -41,7 +41,7 @@ const CONVERS_TYPED_CHANNEL_CAPACITY: usize = 32;
 pub fn app_modes(
     station: &StationView,
     engine: &EngineHandles,
-    stores: &StoreHandles,
+    stores: &Stores,
     services: &ServiceHandles,
     auth: &auth::AuthService,
 ) -> AppModes {
@@ -118,7 +118,7 @@ fn convers_mode_factory(convers: convers_service::Handle, entry: Entry) -> AppMo
 /// the chat task is gone.
 fn chat_mode_factory(
     chat: chat_service::Handle,
-    profiles: crate::store::profile::Handle,
+    profiles: urf::store::profile::Handle,
 ) -> AppModeFactory {
     use session::mode::chat::ChatMode;
     use tokio::sync::mpsc;
@@ -153,7 +153,7 @@ fn chat_mode_factory(
 }
 
 fn name_and_qth(
-    profiles: &crate::store::profile::Handle,
+    profiles: &urf::store::profile::Handle,
     id: &urf::types::station::Id,
 ) -> (String, String) {
     let profile = profiles.get(id.operator()).unwrap_or_else(|e| {
@@ -205,7 +205,7 @@ mod tests {
         assert_eq!(far.recv().await, Ok(Received::Data(bytes::Bytes::from_static(b"*RTL\r"))));
         far.send(bytes::Bytes::from_static(b"OK\r")).await.unwrap();
         let mut profile =
-            crate::types::user::Profile::new(id("W1AW").operator(), jiff::Timestamp::UNIX_EPOCH);
+            urf::types::user::Profile::new(id("W1AW").operator(), jiff::Timestamp::UNIX_EPOCH);
         profile.name = "Hiram".to_string();
         profile.qth = "Hartford".to_string();
         ts.profiles.put(profile).unwrap();

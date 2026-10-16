@@ -449,8 +449,8 @@ async fn run_multiple_commands() {
 
 // ── BBS mode tests ──────────────────────────────────────────────
 
-use crate::mail::BbsConfig;
 use crate::test_helpers::spawn_station_with_config;
+use urf::mail::BbsConfig;
 
 fn make_bbs_config() -> BbsConfig {
     BbsConfig { data_dir: std::path::PathBuf::from(":memory:"), ..Default::default() }

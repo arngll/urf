@@ -56,7 +56,7 @@ pub(crate) struct NodeHandles {
     pub monitor_log: urf::monitor::MonitorLog,
     pub started_at: Timestamp,
     pub sessions: SessionsView,
-    pub mheard: crate::store::mheard::Handle,
+    pub mheard: urf::store::mheard::Handle,
 }
 
 /// What the session does, one variant per operation its definitions bind.

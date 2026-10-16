@@ -8,15 +8,15 @@ use tokio_util::codec::Decoder;
 
 use super::session::{Ledger, Link};
 use crate::forward::service::ForwardHandle;
-use crate::mail::abtp::Outbound;
-use crate::mail::abtp::outbound::Step;
-use crate::mail::session::TxEntry;
-use crate::protocol::abtp::framing;
-use crate::protocol::abtp::handshake;
-use crate::protocol::abtp::handshake::Caller;
 use urf::circuit::Circuit;
 use urf::circuit::Delimited;
 use urf::circuit::Received;
+use urf::mail::abtp::Outbound;
+use urf::mail::abtp::outbound::Step;
+use urf::mail::protocol::abtp::framing;
+use urf::mail::protocol::abtp::handshake;
+use urf::mail::protocol::abtp::handshake::Caller;
+use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
 use urf::types::abtp::Key;
 use urf::types::station;
@@ -162,7 +162,7 @@ enum Error {
     #[error(transparent)]
     Gone(Gone),
     #[error(transparent)]
-    Outbound(#[from] crate::mail::abtp::Error),
+    Outbound(#[from] urf::mail::abtp::Error),
     #[error(transparent)]
     Transport(#[from] urf::circuit::Error),
     #[error(transparent)]
@@ -230,12 +230,12 @@ mod tests {
     use tokio::sync::mpsc;
 
     use crate::forward::service::ForwardCommand;
-    use crate::mail::abtp::Inbound;
-    use crate::mail::abtp::inbound;
-    use crate::mail::fbb::proposal;
-    use crate::mail::fbb::proposal::Kind;
-    use crate::protocol::abtp::handshake;
     use urf::circuit::pair;
+    use urf::mail::abtp::Inbound;
+    use urf::mail::abtp::inbound;
+    use urf::mail::fbb::proposal;
+    use urf::mail::fbb::proposal::Kind;
+    use urf::mail::protocol::abtp::handshake;
     use urf::types::crypto::srp;
     use urf::types::message;
 

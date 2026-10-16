@@ -21,7 +21,7 @@ use russh_sftp::protocol::{
     Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, Status, StatusCode, Version,
 };
 
-use crate::store::message;
+use urf::store::message;
 use urf::types::message::Id as MsgId;
 use urf::types::station;
 
@@ -115,7 +115,7 @@ impl SftpSession {
             ftp::VPath::Bulletins => {
                 let headers = self
                     .messages
-                    .list_all(MsgId(0), crate::store::message::LIST_LIMIT)
+                    .list_all(MsgId(0), urf::store::message::LIST_LIMIT)
                     .map_err(|_| StatusCode::Failure)?;
                 let cats = ftp::bulletin_categories(&headers);
                 let mut entries =
@@ -128,13 +128,13 @@ impl SftpSession {
             ftp::VPath::BulletinCategory(cat) => {
                 let headers = self
                     .messages
-                    .list_bulletins(cat, MsgId(0), crate::store::message::LIST_LIMIT)
+                    .list_bulletins(cat, MsgId(0), urf::store::message::LIST_LIMIT)
                     .map_err(|_| StatusCode::Failure)?;
                 let mut entries =
                     vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
                 for hdr in &headers {
                     entries.push(File::new(
-                        crate::mail::file::name(hdr),
+                        urf::mail::file::name(hdr),
                         Self::file_attrs(hdr.body_length as u64, hdr.created),
                     ));
                 }
@@ -143,13 +143,13 @@ impl SftpSession {
             ftp::VPath::Personal => {
                 let headers = self
                     .messages
-                    .list_for_user(&self.operator, MsgId(0), crate::store::message::LIST_LIMIT)
+                    .list_for_user(&self.operator, MsgId(0), urf::store::message::LIST_LIMIT)
                     .map_err(|_| StatusCode::Failure)?;
                 let mut entries =
                     vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
                 for hdr in &headers {
                     entries.push(File::new(
-                        crate::mail::file::name(hdr),
+                        urf::mail::file::name(hdr),
                         Self::file_attrs(hdr.body_length as u64, hdr.created),
                     ));
                 }
@@ -295,7 +295,7 @@ impl russh_sftp::server::Handler for SftpSession {
         };
         let hdr = self.header_at(filed)?;
         let body = self.messages.read_body(hdr.id).map_err(|_| StatusCode::Failure)?;
-        let rendered = crate::mail::rfc822::render(&hdr, &body, &self.node_id);
+        let rendered = urf::mail::rfc822::render(&hdr, &body, &self.node_id);
 
         let handle_str = self.alloc_handle();
         self.handles.insert(handle_str.clone(), OpenHandle::File { data: rendered.into_bytes() });

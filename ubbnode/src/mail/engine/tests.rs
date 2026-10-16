@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::mail::housekeeping::PacketLogs;
-use crate::store::message as message_store;
 use jiff::SignedDuration;
 use tempfile::TempDir;
 use urf::config::TimeBand;
+use urf::store::message as message_store;
 use urf::types::station;
 
 fn id(s: &str) -> station::Id {
@@ -183,7 +183,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partner() {
     let queue = engine.build_tx_queue(&id("W1AW"), &store).unwrap();
     assert_eq!(queue.len(), 1);
     assert_eq!(
-        crate::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
+        urf::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
             queue[0].proposal.clone()
         )),
         format!("FB P N7LEM W1AW VK2DOT 1_KZ2X {}", r_lined("body").len()),
@@ -206,7 +206,7 @@ fn a_message_with_no_home_bbs_is_proposed_at_the_partners_callsign_without_its_s
 
     let queue = engine.build_tx_queue(&id("W1AW-1"), &store).unwrap();
     assert_eq!(
-        crate::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
+        urf::mail::fbb::proposal::encode_proposal_line(&Proposal::Message(
             queue[0].proposal.clone()
         )),
         format!("FB P N7LEM W1AW VK2DOT 1_KZ2X {}", r_lined("body").len()),
@@ -669,7 +669,7 @@ fn the_partners_are_listed_in_order_with_what_waits_for_them() {
 
 #[test]
 fn route_new_message_with_wp_fallback() {
-    use crate::types::wp;
+    use urf::types::wp;
 
     let dir = TempDir::new().unwrap();
     let store = message_store::Handle::open(&dir.path().join("test.db"), &id("KZ2X")).unwrap();
@@ -681,7 +681,7 @@ fn route_new_message_with_wp_fallback() {
     let engine = ForwardEngine::new(partners, id("TEST"));
 
     // Create WP store with mapping
-    let wp = crate::store::wp::Handle::open(&dir.path().join("wp.db")).unwrap();
+    let wp = urf::store::wp::Handle::open(&dir.path().join("wp.db")).unwrap();
     wp.update(
         &urf::types::station::Callsign::new("VK2DOT").unwrap(),
         wp::Type::User,

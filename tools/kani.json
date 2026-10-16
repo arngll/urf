@@ -1,6 +1,6 @@
 {
-  "ubbnode": [
-    "protocol::didadit::session::proofs::a_requested_span_reaches_its_end_exactly_when_the_end_is_within_the_limit",
-    "protocol::didadit::session::proofs::a_span_of_bytes_reaches_its_end_exactly_when_the_end_is_within_the_limit"
+  "urf": [
+    "mail::protocol::didadit::session::proofs::a_requested_span_reaches_its_end_exactly_when_the_end_is_within_the_limit",
+    "mail::protocol::didadit::session::proofs::a_span_of_bytes_reaches_its_end_exactly_when_the_end_is_within_the_limit"
   ]
 }

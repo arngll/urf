@@ -3,10 +3,10 @@
 use log::{info, warn};
 
 use crate::forward::service::ForwardError;
-use crate::mail::Delivery;
-use crate::protocol::didadit::block::InfoFields;
-use crate::protocol::didadit::session::Action;
-use crate::protocol::didadit::session::DidaditSession;
+use urf::mail::Delivery;
+use urf::mail::protocol::didadit::block::InfoFields;
+use urf::mail::protocol::didadit::session::Action;
+use urf::mail::protocol::didadit::session::DidaditSession;
 use urf::store::StoreError;
 use urf::types::message;
 
@@ -188,10 +188,10 @@ impl Mode for DidaditMode {
 mod tests {
     use super::*;
     use crate::forward::service::ForwardHandle;
-    use crate::protocol::didadit::session::Action;
     use crate::session::Proven;
     use bytes::Bytes;
     use tokio::sync::mpsc;
+    use urf::mail::protocol::didadit::session::Action;
     use urf::tty;
     use urf::tty::NetworkHandle;
     use urf::types::message;

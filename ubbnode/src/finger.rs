@@ -26,9 +26,9 @@ use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
-use crate::types::user;
 use urf::sessions::SessionsView;
 use urf::types::station;
+use urf::types::user;
 
 use urf::serve;
 
@@ -121,7 +121,7 @@ pub(crate) fn format_users_response(node_id: &station::Id, users: &[OnlineUser])
 pub struct FingerState {
     pub node_id: station::Id,
     pub sessions: SessionsView,
-    pub profiles: crate::store::profile::Handle,
+    pub profiles: urf::store::profile::Handle,
 }
 
 /// Start the Finger server as a background tokio task.

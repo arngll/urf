@@ -63,7 +63,7 @@ const WP_SIGNATURES: &[Signature] = &[Signature {
 
 /// What WP runs against: the store.
 pub(crate) struct WpHandles {
-    pub wp: crate::store::wp::Handle,
+    pub wp: urf::store::wp::Handle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

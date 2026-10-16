@@ -22,12 +22,12 @@ use tokio::sync::mpsc;
 
 use lru::LruCache;
 
-use crate::chat::message::{Message, MessageBody, Topic};
-use crate::chat::protocol::{self, Ending, Frame, FrameType, LinkMessage, Outbound};
 use crate::chat::roster::Roster;
 use crate::chat::types::*;
 use crate::definitions::bind::{Bound, Reads, Signature};
 use crate::definitions::{Definitions, Diagnostic, Invocation, ValueType};
+use urf::chat::message::{Message, MessageBody, Topic};
+use urf::chat::protocol::{self, Ending, Frame, FrameType, LinkMessage, Outbound};
 use urf::config::services::Address;
 use urf::types::netrom;
 use urf::types::station;

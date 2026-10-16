@@ -17,8 +17,8 @@
 //! authenticates a caller first.  A session already knows who called.
 
 use crate::forward::session as forward;
-use crate::mail::fbb::sid::SidFlags;
 use crate::session::State;
+use urf::mail::fbb::sid::SidFlags;
 use urf::tty::Tty;
 
 use super::{Bridge, Leave, MailHandles, Mode};

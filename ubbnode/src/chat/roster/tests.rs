@@ -8,8 +8,8 @@ use tokio::time::Instant;
 use urf::types::station;
 
 use super::*;
-use crate::chat::message::Topic;
 use crate::chat::types::{LinkId, Preferences, User, UserId, Via};
+use urf::chat::message::Topic;
 
 fn id(text: &str) -> station::Id {
     station::Id::parse(text).unwrap()

@@ -4,8 +4,8 @@
 
 use tokio_util::sync::CancellationToken;
 
-use crate::store::mheard;
 use urf::config::services::HeardConfig;
+use urf::store::mheard;
 
 pub fn spawn(config: &HeardConfig, heard: mheard::Handle, cancel: CancellationToken) {
     let every = config.every;
@@ -29,7 +29,7 @@ pub fn spawn(config: &HeardConfig, heard: mheard::Handle, cancel: CancellationTo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::mheard as heard_types;
+    use urf::types::mheard as heard_types;
     use urf::types::station;
 
     fn heard_on(call: &str, at: i64) -> heard_types::Heard {

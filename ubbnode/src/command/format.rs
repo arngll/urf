@@ -563,8 +563,8 @@ mod tests {
 
     #[test]
     fn fwdstat_enabled_with_destinations() {
-        use crate::types::fwd_history::DestinationHistory;
-        use crate::types::fwd_history::PartnerStats;
+        use urf::types::fwd_history::DestinationHistory;
+        use urf::types::fwd_history::PartnerStats;
         let data = command::FwdStatData {
             enabled: true,
             destinations: vec![DestinationHistory {
@@ -624,7 +624,7 @@ mod tests {
             port: Some(urf::types::port::Name::parse(port).unwrap()),
             last_heard: "2026-03-04T14:30:00Z".parse::<jiff::Timestamp>().unwrap(),
             count: 42,
-            mode: crate::types::mheard::Mode::Packet,
+            mode: urf::types::mheard::Mode::Packet,
             digis: vec![],
             frequency: None,
             locator: None,

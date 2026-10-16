@@ -20,11 +20,11 @@ use crate::forward::abtp::Gone;
 use crate::forward::service::ForwardError;
 use crate::forward::session::Link;
 use crate::mail::Rejection;
-use crate::mail::abtp::Inbound;
-use crate::mail::abtp::inbound::Step;
-use crate::protocol::abtp::framing;
-use crate::protocol::abtp::handshake;
 use urf::circuit;
+use urf::mail::abtp::Inbound;
+use urf::mail::abtp::inbound::Step;
+use urf::mail::protocol::abtp::framing;
+use urf::mail::protocol::abtp::handshake;
 use urf::types::abtp::Key;
 use urf::types::station;
 
@@ -149,7 +149,7 @@ impl AbtpMode {
     async fn store(
         &self,
         remote: &station::Id,
-        envelope: &crate::mail::abtp::Envelope,
+        envelope: &urf::mail::abtp::Envelope,
         body: Vec<u8>,
     ) -> Result<(), ForwardError> {
         let bid = envelope.bid.as_ref().map_or_else(String::new, ToString::to_string);

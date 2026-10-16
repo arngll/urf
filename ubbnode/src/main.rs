@@ -142,7 +142,7 @@ struct Wiring {
     station_label: String,
     station: ubbnode::session::mode::StationView,
     engine: ubbnode::session::mode::EngineHandles,
-    stores: ubbnode::store::StoreHandles,
+    stores: urf::store::Stores,
     services: ubbnode::services::ServiceHandles,
     maker: ubbnode::session::mode::Maker,
     app_modes: Arc<ubbnode::session::mode::AppModes>,
@@ -167,12 +167,12 @@ impl Wiring {
 
 fn open_stores(
     sc: &urf::config::Config,
-) -> anyhow::Result<(ubbnode::store::Stores, identity::store::Handle)> {
+) -> anyhow::Result<(urf::store::Stores, identity::store::Handle)> {
     let identity_db = urf::store::db_path(sc, "identity.db")?;
     let (stores, identities) = std::thread::scope(|scope| {
         let identities = scope.spawn(|| identity::store::Handle::open(&identity_db));
-        let stores = ubbnode::store::open_stores(sc);
-        (stores, ubbnode::store::opened(identities))
+        let stores = urf::store::open_stores(sc);
+        (stores, urf::store::opened(identities))
     });
     Ok((stores?, identities?))
 }
@@ -195,8 +195,8 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
     }
 
     let (stores, identities) = open_stores(sc)?;
-    let ubbnode::store::Stores { profiles, wp, hadr, mheard, messages } = stores;
-    if let Err(e) = ubbnode::store::profile::seed_station(
+    let urf::store::Stores { profiles, wp, hadr, mheard, messages } = stores;
+    if let Err(e) = urf::store::profile::seed_station(
         &profiles,
         my_id.operator(),
         my_alias.as_ref(),
@@ -231,7 +231,7 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
         log::info!("TLS certificate ready for the bindings that say tls");
     }
 
-    let stores = ubbnode::store::StoreHandles { messages, profiles, wp, hadr, mheard };
+    let stores = urf::store::Stores { messages, profiles, wp, hadr, mheard };
     let Engines { chat, convers, forward } = spawn_engines(sc, &my_id, &packet, &stores, cancel);
     let aprs = connect_aprs(sc);
     spawn_beacons(sc, &packet, &my_id, &stores, cancel);
@@ -257,7 +257,7 @@ fn wire(sc: &Arc<urf::config::Config>, cancel: &CancellationToken) -> anyhow::Re
         chat,
         convers,
         aprs,
-        bbs_config: ubbnode::mail::BbsConfig::from_station_config(sc),
+        bbs_config: urf::mail::BbsConfig::from_station_config(sc),
     };
     let maker = ubbnode::session::mode::Maker::with_mail(
         station.clone(),
@@ -348,7 +348,7 @@ fn spawn_engines(
     sc: &urf::config::Config,
     my_id: &station::Id,
     packet: &Arc<urf::packet::Protocol>,
-    stores: &ubbnode::store::StoreHandles,
+    stores: &urf::store::Stores,
     cancel: &CancellationToken,
 ) -> Engines {
     // Chat engine task.
@@ -405,7 +405,7 @@ fn spawn_beacons(
     sc: &urf::config::Config,
     packet: &Arc<urf::packet::Protocol>,
     my_id: &station::Id,
-    stores: &ubbnode::store::StoreHandles,
+    stores: &urf::store::Stores,
     cancel: &CancellationToken,
 ) {
     let trimming =

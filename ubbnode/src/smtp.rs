@@ -41,7 +41,7 @@ pub(crate) enum Response {
         to: Vec<message::Destination>,
         subject: String,
         body: String,
-        attachments: Vec<crate::mail::Attachment>,
+        attachments: Vec<urf::mail::Attachment>,
     },
     /// Close the connection.
     Close,
@@ -177,8 +177,8 @@ impl Session {
         let Some(login) = &self.authenticated_call else {
             return vec![Response::Reply("530 Authentication required".into())];
         };
-        if crate::mail::rfc822::operator(address).as_ref() != Ok(login) {
-            let call = crate::mail::rfc822::local_part(address).to_ascii_uppercase();
+        if urf::mail::rfc822::operator(address).as_ref() != Ok(login) {
+            let call = urf::mail::rfc822::local_part(address).to_ascii_uppercase();
             return vec![Response::Reply(format!("553 {call} is not your callsign"))];
         }
         self.state = State::MailFrom(*login);
@@ -279,12 +279,12 @@ impl Session {
     ) -> Vec<Response> {
         if line.trim() == "." {
             // End of data — extract the message
-            let crate::mail::rfc822::Content { subject, body, attachments } =
-                crate::mail::rfc822::Content::parse(&lines.join("\r\n"));
+            let urf::mail::rfc822::Content { subject, body, attachments } =
+                urf::mail::rfc822::Content::parse(&lines.join("\r\n"));
             vec![Response::StoreMessage { from, to, subject, body, attachments }]
         } else {
             // Accumulate line
-            lines.push(crate::mail::wire::unstuffed(line).to_owned());
+            lines.push(urf::mail::wire::unstuffed(line).to_owned());
             self.state = State::Data { from, to, lines };
             Vec::new()
         }
@@ -453,7 +453,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                     let mut failed_recipients = Vec::new();
                     for (idx, recipient) in to.iter().enumerate() {
                         let bid = bid(self.node_id, received_at, idx);
-                        let delivery = crate::mail::Delivery {
+                        let delivery = urf::mail::Delivery {
                             msg_type: message::Type::Personal,
                             from: from.as_str().into(),
                             dst: recipient.clone(),
@@ -856,7 +856,7 @@ mod tests {
                 to: vec![urf::test_util::station("VK2DOT", "")],
                 subject: "Report".into(),
                 body: "See the file.".into(),
-                attachments: vec![crate::mail::Attachment::new(
+                attachments: vec![urf::mail::Attachment::new(
                     "wx.txt".into(),
                     "text/plain".into(),
                     b"Sunny".to_vec(),

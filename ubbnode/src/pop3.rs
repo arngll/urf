@@ -292,7 +292,7 @@ pub async fn start_pop3_server(
     binding: serve::Binding,
     auth: auth::AuthService,
     node_id: station::Id,
-    messages: crate::store::message::Handle,
+    messages: urf::store::message::Handle,
 ) -> Result<JoinHandle<()>, std::io::Error> {
     let serve::Binding { addr, cancel, tls } = binding;
     let listener = TcpListener::bind(addr).await?;
@@ -311,7 +311,7 @@ async fn handle_pop3_connection<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,
-    messages: &crate::store::message::Handle,
+    messages: &urf::store::message::Handle,
 ) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -356,7 +356,7 @@ struct Connection<'a, S> {
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
-    messages: &'a crate::store::message::Handle,
+    messages: &'a urf::store::message::Handle,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
@@ -378,7 +378,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let entries = match self.messages.list_for_user(
             &operator,
             message::Id(0),
-            crate::store::message::LIST_LIMIT,
+            urf::store::message::LIST_LIMIT,
         ) {
             Ok(headers) => headers
                 .iter()
@@ -415,7 +415,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 return stream.write_all(b"-ERR [SYS/TEMP] Server error\r\n").await;
             }
         };
-        let headers = crate::mail::rfc822::headers(&header, self.node_id);
+        let headers = urf::mail::rfc822::headers(&header, self.node_id);
         let full = format!("{headers}\r\n{body}");
         let text: String = match top {
             None => {
@@ -428,7 +428,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
                 format!("{headers}\r\n{}", body.join("\r\n"))
             }
         };
-        crate::mail::wire::write_dot_stuffed(stream, &text).await
+        urf::mail::wire::write_dot_stuffed(stream, &text).await
     }
 
     fn update(&self) {

@@ -132,7 +132,7 @@ impl Session {
             if line.trim() == "." {
                 return Self::finish_post(&operator, &lines);
             }
-            lines.push(crate::mail::wire::unstuffed(line).to_owned());
+            lines.push(urf::mail::wire::unstuffed(line).to_owned());
             self.post = Some((operator, lines));
             return Vec::new();
         }
@@ -243,7 +243,7 @@ impl Session {
         match self.article(arg) {
             Ok((article_num, msg_id)) => vec![Response::Reply(format!(
                 "223 {article_num} {} article exists",
-                crate::mail::rfc822::message_id(msg_id, &self.node_id),
+                urf::mail::rfc822::message_id(msg_id, &self.node_id),
             ))],
             Err(refused) => vec![refused],
         }
@@ -319,9 +319,9 @@ impl Session {
             .and_then(mail_parser::HeaderValue::as_text)
             .unwrap_or_default()
             .trim();
-        let crate::mail::rfc822::Content { subject, body, .. } = article.as_ref().map_or_else(
-            || crate::mail::rfc822::Content::unparsed(&raw),
-            crate::mail::rfc822::Content::of,
+        let urf::mail::rfc822::Content { subject, body, .. } = article.as_ref().map_or_else(
+            || urf::mail::rfc822::Content::unparsed(&raw),
+            urf::mail::rfc822::Content::of,
         );
 
         let category = super::groups::group_to_category(newsgroups)

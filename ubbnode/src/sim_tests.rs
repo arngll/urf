@@ -13,11 +13,11 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::forward::service::ForwardHandle;
-use crate::store::message as message_store;
 use urf::circuit::{self, Circuit, Received, Sender, Sent};
 use urf::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
 use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
 use urf::packet::ProtocolError;
+use urf::store::message as message_store;
 use urf::transport::{Address, Answered, CircuitId, Endpoint, Established, Info, Protocol, Router};
 use urf::types::message;
 use urf::types::station;
@@ -379,8 +379,8 @@ async fn station(
 ) -> (Station, CancellationToken) {
     let (me, peer) = (id(me), id(peer));
     let config = Arc::new(station_config(me, peer, forwarding));
-    let crate::store::Stores { profiles, wp, hadr, mheard, messages } =
-        crate::store::open_stores(&config).unwrap_or_else(|e| panic!("stores: {e}"));
+    let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
+        urf::store::open_stores(&config).unwrap_or_else(|e| panic!("stores: {e}"));
     let identity = identity(air, peer, forwarding, n).await;
     let auth =
         urf::auth::AuthService::new(urf::auth::Config::from(config.as_ref()), identity.clone());
@@ -394,7 +394,7 @@ async fn station(
     });
     let packet = Arc::new(line.protocol());
     let cancel = CancellationToken::new();
-    let stores = crate::store::StoreHandles { messages, profiles, wp, hadr, mheard };
+    let stores = urf::store::Stores { messages, profiles, wp, hadr, mheard };
     let forward = crate::forward::task::spawn_forward_task(
         crate::forward::task::Setup {
             clock: clock.clone(),
@@ -465,7 +465,7 @@ fn machinery(
     config: &Arc<urf::config::Config>,
     clock: Clock,
     packet: Arc<urf::packet::Protocol>,
-    stores: &crate::store::StoreHandles,
+    stores: &urf::store::Stores,
     forward: &ForwardHandle,
     identity: urf::identity::Local,
     auth: &urf::auth::AuthService,
@@ -488,7 +488,7 @@ fn machinery(
     };
     let services = crate::services::ServiceHandles {
         forward: Some(forward.clone()),
-        bbs_config: crate::mail::BbsConfig::from_station_config(config),
+        bbs_config: urf::mail::BbsConfig::from_station_config(config),
         ..crate::services::ServiceHandles::default()
     };
     let maker = crate::session::mode::Maker::with_mail(

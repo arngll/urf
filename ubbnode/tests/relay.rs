@@ -5,11 +5,11 @@
 use std::io::Write;
 use std::time::Duration;
 
-use ubbnode::mail::fbb::lzhuf;
-use ubbnode::mail::fbb::proposal;
-use ubbnode::mail::fbb::proposal::Kind;
-use ubbnode::mail::fbb::proposal::Proposal;
-use ubbnode::mail::fbb::transfer;
+use urf::mail::fbb::lzhuf;
+use urf::mail::fbb::proposal;
+use urf::mail::fbb::proposal::Kind;
+use urf::mail::fbb::proposal::Proposal;
+use urf::mail::fbb::transfer;
 use urf::types::message;
 
 mod support;

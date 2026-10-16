@@ -16,7 +16,7 @@ pub struct ServiceHandles {
     pub chat: Option<chat::Handle>,
     pub convers: Option<convers::Handle>,
     pub aprs: Option<crate::aprs::client::Client>,
-    pub bbs_config: Option<crate::mail::BbsConfig>,
+    pub bbs_config: Option<urf::mail::BbsConfig>,
 }
 
 impl ServiceHandles {
@@ -24,7 +24,7 @@ impl ServiceHandles {
     /// a BBS that cannot route what it is given would swallow mail.
     pub(crate) fn bbs(
         &self,
-    ) -> Option<(crate::forward::service::ForwardHandle, crate::mail::BbsConfig)> {
+    ) -> Option<(crate::forward::service::ForwardHandle, urf::mail::BbsConfig)> {
         self.forward.clone().zip(self.bbs_config.clone())
     }
 }

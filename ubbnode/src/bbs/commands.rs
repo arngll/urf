@@ -484,7 +484,7 @@ fn ask_operator(bbs: &Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
 }
 
 fn look_up(bbs: &Bbs, lookup: Lookup) -> Result<Evaluated, Diagnostic> {
-    use crate::store::Query;
+    use urf::store::Query;
     let by = |query: Query| bbs.known_by(&query).map_err(|e| store_error(&e));
     let (found, nobody) = match lookup {
         Lookup::Nobody => return Ok(Evaluated::text("Who?\n".to_owned())),
@@ -518,12 +518,12 @@ fn today_plus(today: jiff::civil::Date, days: i64) -> Result<Evaluated, Diagnost
 }
 
 fn download(bbs: &mut Bbs, file: &str) -> Result<Evaluated, Diagnostic> {
-    let Some(id) = crate::mail::file::id(file) else {
+    let Some(id) = urf::mail::file::id(file) else {
         return Ok(Evaluated::text("No such message.\n".to_owned()));
     };
     match bbs.read(id).map_err(|e| store_error(&e))? {
         Read::Message(content) => {
-            let name = crate::mail::file::name(&content.header);
+            let name = urf::mail::file::name(&content.header);
             Ok(Evaluated {
                 value: Some(Value::Text(format!("Sending {name} over DIDADIT.\n"))),
                 control: Control::Transition(Next::Didadit(Transfer::Download { id, name })),

@@ -31,8 +31,8 @@ pub struct ServiceRouter {
     destinations: Destinations,
     machinery: Machinery,
     auth: urf::auth::AuthService,
-    messages: crate::store::message::Handle,
-    mheard: crate::store::mheard::Handle,
+    messages: urf::store::message::Handle,
+    mheard: urf::store::mheard::Handle,
     chat: Option<crate::services::chat::Handle>,
 }
 
@@ -42,8 +42,8 @@ impl ServiceRouter {
         destinations: Destinations,
         machinery: Machinery,
         auth: urf::auth::AuthService,
-        messages: crate::store::message::Handle,
-        mheard: crate::store::mheard::Handle,
+        messages: urf::store::message::Handle,
+        mheard: urf::store::mheard::Handle,
         chat: Option<crate::services::chat::Handle>,
     ) -> Self {
         Self { destinations, machinery, auth, messages, mheard, chat }
@@ -99,10 +99,10 @@ impl Router for ServiceRouter {
             return Answered::Refused;
         };
         if matches!(info.protocol, Protocol::Netrom | Protocol::Inp3 | Protocol::Rose) {
-            let heard = crate::types::mheard::Heard {
+            let heard = urf::types::mheard::Heard {
                 id: user,
                 port: info.port.clone(),
-                mode: crate::types::mheard::Mode::Connected,
+                mode: urf::types::mheard::Mode::Connected,
                 timestamp: self.machinery.clock.now(),
                 digis: Vec::new(),
                 frequency: None,
@@ -774,7 +774,7 @@ mod terminal_tests {
                 &stores.wp,
                 &stores.hadr,
             )),
-            bbs_config: crate::mail::BbsConfig::from_station_config(&ts.config),
+            bbs_config: urf::mail::BbsConfig::from_station_config(&ts.config),
 
             ..Default::default()
         };

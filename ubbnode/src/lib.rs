@@ -9,7 +9,7 @@
 //! [the crate layering](/docs/design/layering.md).  Its modules form no
 //! cycle; from the bottom:
 //!
-//! - [`types`], [`store`], [`protocol`], [`definitions`] — the node's
+//! - [`urf::types`], [`urf::store`], [`urf::mail::protocol`], [`definitions`] — the node's
 //!   own types, its SQLite stores, the ABTP and DIDADIT protocols, and
 //!   the command definitions and reader the command language and the
 //!   chat engine share.
@@ -30,9 +30,6 @@
 // The node's own types, its stores, and the ABTP and DIDADIT protocols.
 pub mod aprs;
 pub(crate) mod definitions;
-pub mod protocol;
-pub mod store;
-pub mod types;
 
 // The engines: mail and its forwarding, chat and CONVERS.
 pub mod chat;

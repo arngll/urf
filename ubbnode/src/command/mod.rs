@@ -19,8 +19,8 @@ pub(crate) mod stack;
 
 use urf::types::netrom;
 
-use crate::types::fwd_history;
 use jiff::Timestamp;
+use urf::types::fwd_history;
 use urf::types::message;
 use urf::types::netrom::routing;
 use urf::types::port;
@@ -63,7 +63,7 @@ pub(crate) struct MheardEntry {
     /// Number of frames received from this station.
     pub count: u32,
     /// How the station was heard.
-    pub mode: crate::types::mheard::Mode,
+    pub mode: urf::types::mheard::Mode,
     /// Digipeater path (if any).
     pub digis: Vec<station::Id>,
     /// Frequency string (from rig controller), when one was reported.
@@ -116,7 +116,7 @@ pub(crate) struct WpRecord {
     /// Station identity.
     pub id: station::Id,
     /// WP record type.
-    pub wp_type: crate::types::wp::Type,
+    pub wp_type: urf::types::wp::Type,
     /// Operator name.
     pub name: String,
     /// Home BBS.

@@ -7,7 +7,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use crate::forward::service::ForwardHandle;
-use crate::mail::wire;
+use urf::mail::wire;
 use urf::store::StoreError;
 use urf::types::message;
 use urf::types::station;
@@ -26,7 +26,7 @@ pub async fn start_nntp_server(
     binding: serve::Binding,
     auth: auth::AuthService,
     node_id: station::Id,
-    messages: crate::store::message::Handle,
+    messages: urf::store::message::Handle,
     forward: Option<ForwardHandle>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
     let serve::Binding { addr, cancel, tls } = binding;
@@ -47,7 +47,7 @@ async fn handle_nntp_connection<S>(
     stream: S,
     auth: &auth::AuthService,
     node_id: &station::Id,
-    messages: &crate::store::message::Handle,
+    messages: &urf::store::message::Handle,
     forward: Option<&ForwardHandle>,
 ) -> Result<(), Error>
 where
@@ -106,7 +106,7 @@ struct Connection<'a, S> {
     session: Session,
     auth: &'a auth::AuthService,
     node_id: &'a station::Id,
-    messages: &'a crate::store::message::Handle,
+    messages: &'a urf::store::message::Handle,
     forward: Option<&'a ForwardHandle>,
 }
 
@@ -150,11 +150,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     async fn fetch_group(&mut self, category: &message::Recipient) -> Result<(), Error> {
         let group = groups::category_to_group(category);
         log::debug!("NNTP: GROUP {group}");
-        let listed = self.messages.list_bulletins(
-            category,
-            message::Id(0),
-            crate::store::message::LIST_LIMIT,
-        );
+        let listed =
+            self.messages.list_bulletins(category, message::Id(0), urf::store::message::LIST_LIMIT);
         let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
         let article_ids: Vec<message::Id> = headers.iter().map(|h| h.id).collect();
         let count = article_ids.len();
@@ -190,7 +187,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             ArticleParts::Head => 221,
             ArticleParts::Body => 222,
         };
-        let msg_id_str = crate::mail::rfc822::message_id(id, self.node_id);
+        let msg_id_str = urf::mail::rfc822::message_id(id, self.node_id);
         self.line(&format!("{status_code} {article_num} {msg_id_str} article")).await?;
         if !matches!(parts, ArticleParts::Body) {
             self.lines.stream().write_all(hdrs.as_bytes()).await?;
@@ -211,11 +208,8 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         category: &message::Recipient,
         range: std::ops::RangeInclusive<usize>,
     ) -> Result<(), Error> {
-        let listed = self.messages.list_bulletins(
-            category,
-            message::Id(0),
-            crate::store::message::LIST_LIMIT,
-        );
+        let listed =
+            self.messages.list_bulletins(category, message::Id(0), urf::store::message::LIST_LIMIT);
         let Some(headers) = self.loaded(listed).await? else { return Ok(()) };
         self.line("224 Overview information follows").await?;
         for (article_num, h) in (1usize..).zip(headers.iter()) {
@@ -237,7 +231,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         let Some(fwd) = self.forward else {
             return Ok(self.line("441 Posting failed - forwarding not configured").await?);
         };
-        let delivery = crate::mail::Delivery {
+        let delivery = urf::mail::Delivery {
             msg_type: message::Type::Bulletin,
             from: message::Originator::Station(from),
             dst: message::Destination::Station { to: category, at: None },
@@ -274,7 +268,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             let Some(category) = groups::category(&hdr) else { continue };
             let group = groups::category_to_group(category);
             if hdr.created >= since && wildmat_matches(wildmat, &group) {
-                self.line(&crate::mail::rfc822::message_id(hdr.id, self.node_id)).await?;
+                self.line(&urf::mail::rfc822::message_id(hdr.id, self.node_id)).await?;
             }
         }
         Ok(self.dot().await?)

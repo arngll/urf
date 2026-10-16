@@ -14,12 +14,12 @@
 
 use crate::command::line::LineMode;
 use crate::forward::service::ForwardHandle;
-use crate::mail::BbsConfig;
 use crate::session::mode::AppModeFactory;
 use crate::session::mode::AppModeFuture;
 use crate::session::mode::Kind;
 use crate::session::mode::Mode;
-use crate::store::StoreHandles;
+use urf::mail::BbsConfig;
+use urf::store::Stores;
 
 use super::controller::Mail;
 use super::{Bbs, Caller, TextUi};
@@ -33,7 +33,7 @@ use super::{Bbs, Caller, TextUi};
 /// is the proof.  Each session gets its own [`Bbs`] controller opened
 /// for the authenticated callsign.
 pub(crate) fn factory(
-    stores: &StoreHandles,
+    stores: &Stores,
     forward: ForwardHandle,
     config: BbsConfig,
     auth: urf::auth::AuthService,
@@ -81,12 +81,12 @@ mod tests {
     use urf::types::station;
 
     use super::*;
-    use crate::mail::fbb::sid;
     use crate::session::Proven;
     use crate::session::State;
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
     use crate::session::mode::Next;
+    use urf::mail::fbb::sid;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()

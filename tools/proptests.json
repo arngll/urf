@@ -323,24 +323,24 @@
   "ubbnode/src/bbs/controller.rs::Bbs": {
     "not_a_codec": "read fetches a message from the store; it parses no bytes"
   },
-  "ubbnode/src/chat/message.rs::Message": {
-    "round_trip": "ubbnode chat::message::tests::properties::a_message_parses_back_from_its_frame",
-    "never_panics": "ubbnode chat::message::tests::properties::any_frame_is_a_message_or_is_not"
+  "urf/src/chat/message.rs::Message": {
+    "round_trip": "urf chat::message::tests::properties::a_message_parses_back_from_its_frame",
+    "never_panics": "urf chat::message::tests::properties::any_frame_is_a_message_or_is_not"
   },
-  "ubbnode/src/chat/protocol.rs::Frame": {
-    "round_trip": "ubbnode chat::protocol::tests::properties::frame_round_trip",
-    "never_panics": "ubbnode chat::protocol::tests::properties::frame_arbitrary_input"
+  "urf/src/chat/protocol.rs::Frame": {
+    "round_trip": "urf chat::protocol::tests::properties::frame_round_trip",
+    "never_panics": "urf chat::protocol::tests::properties::frame_arbitrary_input"
   },
-  "ubbnode/src/chat/protocol.rs::LinkMessage": {
-    "round_trip": "ubbnode chat::protocol::tests::properties::link_frame_round_trip",
-    "never_panics": "ubbnode chat::protocol::tests::properties::link_arbitrary_input"
+  "urf/src/chat/protocol.rs::LinkMessage": {
+    "round_trip": "urf chat::protocol::tests::properties::link_frame_round_trip",
+    "never_panics": "urf chat::protocol::tests::properties::link_arbitrary_input"
   },
-  "ubbnode/src/convers/protocol.rs::Change": {
+  "urf/src/convers/protocol.rs::Change": {
     "not_a_codec": "read pairs two channels into a change; it reads no bytes"
   },
-  "ubbnode/src/convers/protocol.rs::Host": {
-    "round_trip": "ubbnode convers::protocol::tests::properties::host_round_trip",
-    "never_panics": "ubbnode convers::protocol::tests::properties::host_arbitrary_input"
+  "urf/src/convers/protocol.rs::Host": {
+    "round_trip": "urf convers::protocol::tests::properties::host_round_trip",
+    "never_panics": "urf convers::protocol::tests::properties::host_arbitrary_input"
   },
   "ubbnode/src/definitions/mod.rs::Definitions": {
     "decode_only": "command definitions are written by hand in KDL and nothing writes them",
@@ -360,126 +360,126 @@
     "decode_only": "parse reads mail fetched from the ISP's POP3 server, which nothing here writes back",
     "never_panics": "ubbnode isp::pop3_client::tests::properties::any_text_is_a_received_email"
   },
-  "ubbnode/src/mail/abtp.rs::Envelope": {
-    "round_trip": "ubbnode mail::abtp::tests::properties::an_envelope_and_its_body_decode_back",
-    "never_panics": "ubbnode mail::abtp::tests::properties::any_payload_is_an_envelope_or_is_refused"
+  "urf/src/mail/abtp.rs::Envelope": {
+    "round_trip": "urf mail::abtp::tests::properties::an_envelope_and_its_body_decode_back",
+    "never_panics": "urf mail::abtp::tests::properties::any_payload_is_an_envelope_or_is_refused"
   },
-  "ubbnode/src/mail/fbb/b2.rs::Em": {
-    "round_trip": "ubbnode mail::fbb::b2::tests::properties::container_round_trip",
-    "never_panics": "ubbnode mail::fbb::b2::tests::properties::arbitrary_input"
+  "urf/src/mail/fbb/b2.rs::Em": {
+    "round_trip": "urf mail::fbb::b2::tests::properties::container_round_trip",
+    "never_panics": "urf mail::fbb::b2::tests::properties::arbitrary_input"
   },
-  "ubbnode/src/mail/fbb/proposal.rs::Disposition": {
-    "round_trip": "ubbnode mail::fbb::proposal::properties::dispositions_round_trip",
-    "never_panics": "ubbnode mail::fbb::proposal::properties::dispositions_arbitrary_input"
+  "urf/src/mail/fbb/proposal.rs::Disposition": {
+    "round_trip": "urf mail::fbb::proposal::properties::dispositions_round_trip",
+    "never_panics": "urf mail::fbb::proposal::properties::dispositions_arbitrary_input"
   },
-  "ubbnode/src/mail/fbb/proposal.rs::encode_fc_proposal": {
-    "covered_by": "ubbnode/src/mail/fbb/proposal.rs::encode_proposal_line"
+  "urf/src/mail/fbb/proposal.rs::encode_fc_proposal": {
+    "covered_by": "urf/src/mail/fbb/proposal.rs::encode_proposal_line"
   },
-  "ubbnode/src/mail/fbb/proposal.rs::encode_fs_line": {
-    "covered_by": "ubbnode/src/mail/fbb/proposal.rs::Disposition"
+  "urf/src/mail/fbb/proposal.rs::encode_fs_line": {
+    "covered_by": "urf/src/mail/fbb/proposal.rs::Disposition"
   },
-  "ubbnode/src/mail/fbb/proposal.rs::encode_proposal_line": {
-    "round_trip": "ubbnode mail::fbb::proposal::properties::proposal_round_trip",
-    "never_panics": "ubbnode mail::fbb::proposal::properties::proposal_arbitrary_input"
+  "urf/src/mail/fbb/proposal.rs::encode_proposal_line": {
+    "round_trip": "urf mail::fbb::proposal::properties::proposal_round_trip",
+    "never_panics": "urf mail::fbb::proposal::properties::proposal_arbitrary_input"
   },
-  "ubbnode/src/mail/fbb/proposal.rs::encode_proposals": {
-    "round_trip": "ubbnode mail::fbb::proposal::properties::checksum_round_trip",
-    "never_panics": "ubbnode mail::fbb::proposal::properties::checksum_arbitrary_input"
+  "urf/src/mail/fbb/proposal.rs::encode_proposals": {
+    "round_trip": "urf mail::fbb::proposal::properties::checksum_round_trip",
+    "never_panics": "urf mail::fbb::proposal::properties::checksum_arbitrary_input"
   },
-  "ubbnode/src/mail/fbb/transfer.rs::decode": {
-    "round_trip": "ubbnode mail::fbb::transfer::properties::transfer_round_trip",
-    "never_panics": "ubbnode mail::fbb::transfer::properties::transfer_arbitrary_input"
+  "urf/src/mail/fbb/transfer.rs::decode": {
+    "round_trip": "urf mail::fbb::transfer::properties::transfer_round_trip",
+    "never_panics": "urf mail::fbb::transfer::properties::transfer_arbitrary_input"
   },
-  "ubbnode/src/mail/fbb/transfer.rs::encode": {
-    "covered_by": "ubbnode/src/mail/fbb/transfer.rs::decode"
+  "urf/src/mail/fbb/transfer.rs::encode": {
+    "covered_by": "urf/src/mail/fbb/transfer.rs::decode"
   },
-  "ubbnode/src/mail/rfc822.rs::Content": {
+  "urf/src/mail/rfc822.rs::Content": {
     "decode_only": "parse reads RFC 822 mail from SMTP and POP3 clients; outgoing mail is written by mail-builder",
-    "never_panics": "ubbnode mail::rfc822::tests::properties::any_text_is_content"
+    "never_panics": "urf mail::rfc822::tests::properties::any_text_is_content"
   },
   "ubbnode/src/node/connect.rs::Target": {
     "decode_only": "parse reads what a user types after CONNECT; nothing writes a target back",
     "never_panics": "ubbnode node::connect::tests::properties::any_text_is_a_target_or_is_refused"
   },
-  "ubbnode/src/protocol/abtp/frame.rs::Frame": {
-    "round_trip": "ubbnode protocol::abtp::frame::tests::properties::frame_round_trip",
-    "never_panics": "ubbnode protocol::abtp::frame::tests::properties::frame_arbitrary_input"
+  "urf/src/mail/protocol/abtp/frame.rs::Frame": {
+    "round_trip": "urf mail::protocol::abtp::frame::tests::properties::frame_round_trip",
+    "never_panics": "urf mail::protocol::abtp::frame::tests::properties::frame_arbitrary_input"
   },
-  "ubbnode/src/protocol/abtp/frame.rs::FrameHeader": {
-    "covered_by": "ubbnode/src/protocol/abtp/frame.rs::Frame"
+  "urf/src/mail/protocol/abtp/frame.rs::FrameHeader": {
+    "covered_by": "urf/src/mail/protocol/abtp/frame.rs::Frame"
   },
-  "ubbnode/src/protocol/abtp/frame.rs::Kind": {
-    "covered_by": "ubbnode/src/protocol/abtp/frame.rs::Frame"
+  "urf/src/mail/protocol/abtp/frame.rs::Kind": {
+    "covered_by": "urf/src/mail/protocol/abtp/frame.rs::Frame"
   },
-  "ubbnode/src/protocol/abtp/frame.rs::decode_retransmit_request": {
-    "round_trip": "ubbnode protocol::abtp::frame::tests::properties::retransmit_round_trip",
-    "never_panics": "ubbnode protocol::abtp::frame::tests::properties::retransmit_arbitrary_input"
+  "urf/src/mail/protocol/abtp/frame.rs::decode_retransmit_request": {
+    "round_trip": "urf mail::protocol::abtp::frame::tests::properties::retransmit_round_trip",
+    "never_panics": "urf mail::protocol::abtp::frame::tests::properties::retransmit_arbitrary_input"
   },
-  "ubbnode/src/protocol/abtp/frame.rs::encode_retransmit_request": {
-    "covered_by": "ubbnode/src/protocol/abtp/frame.rs::decode_retransmit_request"
+  "urf/src/mail/protocol/abtp/frame.rs::encode_retransmit_request": {
+    "covered_by": "urf/src/mail/protocol/abtp/frame.rs::decode_retransmit_request"
   },
-  "ubbnode/src/protocol/abtp/framing.rs::decode": {
-    "round_trip": "ubbnode protocol::abtp::framing::tests::properties::a_payload_decodes_from_before_its_delimiter_to_itself",
-    "never_panics": "ubbnode protocol::abtp::framing::tests::properties::any_bytes_decode_or_are_refused"
+  "urf/src/mail/protocol/abtp/framing.rs::decode": {
+    "round_trip": "urf mail::protocol::abtp::framing::tests::properties::a_payload_decodes_from_before_its_delimiter_to_itself",
+    "never_panics": "urf mail::protocol::abtp::framing::tests::properties::any_bytes_decode_or_are_refused"
   },
-  "ubbnode/src/protocol/abtp/framing.rs::encode": {
-    "covered_by": "ubbnode/src/protocol/abtp/framing.rs::decode"
+  "urf/src/mail/protocol/abtp/framing.rs::encode": {
+    "covered_by": "urf/src/mail/protocol/abtp/framing.rs::decode"
   },
-  "ubbnode/src/protocol/abtp/session.rs::Transfer": {
-    "round_trip": "ubbnode protocol::abtp::session::tests::properties::transfer_round_trip",
-    "never_panics": "ubbnode protocol::abtp::session::tests::properties::transfer_arbitrary_input"
+  "urf/src/mail/protocol/abtp/session.rs::Transfer": {
+    "round_trip": "urf mail::protocol::abtp::session::tests::properties::transfer_round_trip",
+    "never_panics": "urf mail::protocol::abtp::session::tests::properties::transfer_arbitrary_input"
   },
-  "ubbnode/src/protocol/didadit/block.rs::Block": {
-    "round_trip": "ubbnode protocol::didadit::block::tests::properties::block_round_trip",
-    "never_panics": "ubbnode protocol::didadit::block::tests::properties::block_arbitrary_input"
+  "urf/src/mail/protocol/didadit/block.rs::Block": {
+    "round_trip": "urf mail::protocol::didadit::block::tests::properties::block_round_trip",
+    "never_panics": "urf mail::protocol::didadit::block::tests::properties::block_arbitrary_input"
   },
-  "ubbnode/src/protocol/didadit/block.rs::decode_data": {
-    "round_trip": "ubbnode protocol::didadit::block::tests::properties::data_round_trip",
-    "never_panics": "ubbnode protocol::didadit::block::tests::properties::data_arbitrary_input"
+  "urf/src/mail/protocol/didadit/block.rs::decode_data": {
+    "round_trip": "urf mail::protocol::didadit::block::tests::properties::data_round_trip",
+    "never_panics": "urf mail::protocol::didadit::block::tests::properties::data_arbitrary_input"
   },
-  "ubbnode/src/protocol/didadit/block.rs::decode_err": {
-    "round_trip": "ubbnode protocol::didadit::block::tests::properties::err_round_trip",
-    "never_panics": "ubbnode protocol::didadit::block::tests::properties::err_arbitrary_input"
+  "urf/src/mail/protocol/didadit/block.rs::decode_err": {
+    "round_trip": "urf mail::protocol::didadit::block::tests::properties::err_round_trip",
+    "never_panics": "urf mail::protocol::didadit::block::tests::properties::err_arbitrary_input"
   },
-  "ubbnode/src/protocol/didadit/block.rs::decode_info": {
-    "round_trip": "ubbnode protocol::didadit::block::tests::properties::info_round_trip",
-    "never_panics": "ubbnode protocol::didadit::block::tests::properties::info_arbitrary_input"
+  "urf/src/mail/protocol/didadit/block.rs::decode_info": {
+    "round_trip": "urf mail::protocol::didadit::block::tests::properties::info_round_trip",
+    "never_panics": "urf mail::protocol::didadit::block::tests::properties::info_arbitrary_input"
   },
-  "ubbnode/src/protocol/didadit/block.rs::decode_req": {
-    "round_trip": "ubbnode protocol::didadit::block::tests::properties::req_round_trip",
-    "never_panics": "ubbnode protocol::didadit::block::tests::properties::req_arbitrary_input"
+  "urf/src/mail/protocol/didadit/block.rs::decode_req": {
+    "round_trip": "urf mail::protocol::didadit::block::tests::properties::req_round_trip",
+    "never_panics": "urf mail::protocol::didadit::block::tests::properties::req_arbitrary_input"
   },
-  "ubbnode/src/protocol/didadit/block.rs::decode_start": {
-    "round_trip": "ubbnode protocol::didadit::block::tests::properties::start_round_trip",
-    "never_panics": "ubbnode protocol::didadit::block::tests::properties::start_arbitrary_input"
+  "urf/src/mail/protocol/didadit/block.rs::decode_start": {
+    "round_trip": "urf mail::protocol::didadit::block::tests::properties::start_round_trip",
+    "never_panics": "urf mail::protocol::didadit::block::tests::properties::start_arbitrary_input"
   },
-  "ubbnode/src/protocol/didadit/block.rs::encode_data": {
-    "covered_by": "ubbnode/src/protocol/didadit/block.rs::decode_data"
+  "urf/src/mail/protocol/didadit/block.rs::encode_data": {
+    "covered_by": "urf/src/mail/protocol/didadit/block.rs::decode_data"
   },
-  "ubbnode/src/protocol/didadit/block.rs::encode_err": {
-    "covered_by": "ubbnode/src/protocol/didadit/block.rs::decode_err"
+  "urf/src/mail/protocol/didadit/block.rs::encode_err": {
+    "covered_by": "urf/src/mail/protocol/didadit/block.rs::decode_err"
   },
-  "ubbnode/src/protocol/didadit/block.rs::encode_fin": {
-    "covered_by": "ubbnode/src/protocol/didadit/block.rs::Block"
+  "urf/src/mail/protocol/didadit/block.rs::encode_fin": {
+    "covered_by": "urf/src/mail/protocol/didadit/block.rs::Block"
   },
-  "ubbnode/src/protocol/didadit/block.rs::encode_fin_ack": {
-    "covered_by": "ubbnode/src/protocol/didadit/block.rs::Block"
+  "urf/src/mail/protocol/didadit/block.rs::encode_fin_ack": {
+    "covered_by": "urf/src/mail/protocol/didadit/block.rs::Block"
   },
-  "ubbnode/src/protocol/didadit/block.rs::encode_info": {
-    "covered_by": "ubbnode/src/protocol/didadit/block.rs::decode_info"
+  "urf/src/mail/protocol/didadit/block.rs::encode_info": {
+    "covered_by": "urf/src/mail/protocol/didadit/block.rs::decode_info"
   },
-  "ubbnode/src/protocol/didadit/block.rs::encode_req": {
-    "covered_by": "ubbnode/src/protocol/didadit/block.rs::decode_req"
+  "urf/src/mail/protocol/didadit/block.rs::encode_req": {
+    "covered_by": "urf/src/mail/protocol/didadit/block.rs::decode_req"
   },
-  "ubbnode/src/protocol/didadit/block.rs::encode_start": {
-    "covered_by": "ubbnode/src/protocol/didadit/block.rs::decode_start"
+  "urf/src/mail/protocol/didadit/block.rs::encode_start": {
+    "covered_by": "urf/src/mail/protocol/didadit/block.rs::decode_start"
   },
-  "ubbnode/src/protocol/didadit/framing.rs::decode": {
-    "round_trip": "ubbnode protocol::didadit::framing::tests::properties::a_payload_decodes_from_between_its_fends_to_itself",
-    "never_panics": "ubbnode protocol::didadit::framing::tests::properties::any_bytes_decode_or_are_refused"
+  "urf/src/mail/protocol/didadit/framing.rs::decode": {
+    "round_trip": "urf mail::protocol::didadit::framing::tests::properties::a_payload_decodes_from_between_its_fends_to_itself",
+    "never_panics": "urf mail::protocol::didadit::framing::tests::properties::any_bytes_decode_or_are_refused"
   },
-  "ubbnode/src/protocol/didadit/framing.rs::encode": {
-    "covered_by": "ubbnode/src/protocol/didadit/framing.rs::decode"
+  "urf/src/mail/protocol/didadit/framing.rs::encode": {
+    "covered_by": "urf/src/mail/protocol/didadit/framing.rs::decode"
   },
   "ubbnode/src/radio/io.rs::RadioNetworkHandle": {
     "not_a_codec": "write sends bytes on a radio circuit; it parses nothing"

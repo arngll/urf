@@ -50,7 +50,7 @@ pub(crate) fn definitions() -> &'static Binding<SysopCommands> {
 pub(crate) struct SysopHandles {
     pub config: std::sync::Arc<urf::config::Config>,
     pub sessions: urf::sessions::SessionsView,
-    pub hadr: crate::store::hadr::Handle,
+    pub hadr: urf::store::hadr::Handle,
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
     pub forward: Option<ForwardHandle>,
     pub capture: urf::monitor::Capture,
@@ -195,7 +195,7 @@ mod tests {
     ) -> ((CommandStack, std::sync::Arc<urf::config::Config>), urf::sessions::Sessions) {
         let config = urf::test_util::test_config();
         let config = std::sync::Arc::new(config);
-        let hadr = crate::store::open_stores(&config).expect("open test stores").hadr;
+        let hadr = urf::store::open_stores(&config).expect("open test stores").hadr;
         let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
         let handles = SysopHandles {
             aprs: None,
