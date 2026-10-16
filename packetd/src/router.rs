@@ -114,6 +114,7 @@ const INP3_CALL_TRIES: NonZeroU8 = NonZeroU8::new(2).expect("two");
 #[derive(Clone)]
 pub(crate) struct Handle {
     commands: crossbeam_channel::Sender<Command>,
+    node: station::Id,
 }
 
 enum Answered {
@@ -226,6 +227,10 @@ pub(crate) struct Neighbor {
 }
 
 impl Handle {
+    pub(crate) fn node(&self) -> station::Id {
+        self.node
+    }
+
     /// Open a circuit to `node` for `user`.  The session hears
     /// `Connected`, or `Closed` with why not; the other answer says
     /// whose word the route was, or that there was none.
@@ -301,7 +306,7 @@ pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Router) {
         protocols: [crate::datagram::Protocol::Ax25Ui].into_iter().collect(),
         ports: crate::listener::Ports::Every,
     });
-    (Handle { commands }, Router::new(setup, commands_rx, nodes_rx, now))
+    (Handle { commands, node: setup.node }, Router::new(setup, commands_rx, nodes_rx, now))
 }
 
 // ---------------------------------------------------------------------------

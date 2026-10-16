@@ -108,8 +108,8 @@ impl Service {
         let dst = wire::station(netrom.destination.as_ref(), "netrom.destination")?;
         let user = wire::station(netrom.user.as_ref(), "netrom.user")?;
         let established = v1::established::Protocol::Netrom(v1::netrom::Established {
-            remote: Some(wire::netrom(dst, None)),
-            local: Some(wire::netrom(dst, Some(user))),
+            remote: Some(wire::netrom(dst, Some(dst))),
+            local: Some(wire::netrom(router.node(), Some(user))),
             window: 0,
         });
         let session = match router.connect(dst, user) {
