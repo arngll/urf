@@ -493,7 +493,10 @@ Changing chat topic or CONVERS channel is `Leave` then `Join`.  When
 a participant's stream or session ends, the bus publishes `Departed`
 for each topic it was on.  Each subscriber's queue is bounded; when
 it is full the bus drops that subscriber's oldest message and sends
-`Missed`, so a slow RF user cannot hold up a room.
+`Missed`, so a slow RF user cannot hold up a room.  The bus keeps no
+history: a joiner who asks for a chat room's past lines gets them from
+the chat component, which keeps the room's history, as `Said`
+messages to that member only.
 
 ### 4.5 Outgoing calls
 
@@ -638,7 +641,7 @@ ttylink {
 `identity.db` by password or SSH key.  `slots` is required and at
 least 1.
 
-**ttylinkd goes.**  Recommendation: stationd's operator-port
+**ttylinkd goes** (owner, 2026-10-16).  stationd's operator-port
 component does the talk handling itself rather than spawning a
 ttylinkd per call and bridging it to a slot.  The talk is a relay
 between two sessions stationd already holds, the call and the SSH
@@ -763,13 +766,15 @@ The owner's answers to this document's open questions, 2026-10-16:
    `Tty` with byte offsets (4.4, 4.1.1).
 6. **ttylink** is an SSH operator port in stationd with slots (4.8).
 
+The owner's answers to what section 7 left open, 2026-10-16:
+
+7. **ttylink talk handling** is done by stationd's operator-port
+   component, and ttylinkd is deleted (4.8).
+8. **Chat history.**  The chat component keeps the room's history and
+   answers a joiner's request for it with `Said` messages to that
+   member only; the bus keeps none (4.4.1).
+9. **`Call` through stationd** is accepted (4.5).
+
 ## 7. Still open
 
-1. **ttylinkd or stationd for the talk handling** (4.8).
-   Recommendation: stationd's operator-port component; ttylinkd is
-   deleted.
-2. **The bus's chat history.**  The chat room keeps its last 1440
-   records today, and a joiner can ask for them.  Recommendation: the
-   chat component keeps that history and answers a joiner's request
-   for it on the bus as `Said` messages to that member only, so the
-   bus itself keeps no history.
+Nothing.
