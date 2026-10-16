@@ -151,10 +151,7 @@ station {
 
     let output = spawn_stationd_with(&["--check"], &config).wait_exit(Duration::from_secs(5));
     assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "station: N7LEM\ntnc: not attached\n"
-    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "station: N7LEM\ntnc: not attached\n");
 }
 
 #[test]

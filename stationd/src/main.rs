@@ -28,7 +28,6 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 
-use urf::config::schema::Owner;
 use urf::config::summary::summary;
 use urf::config::{Command, Invocation};
 
@@ -120,7 +119,7 @@ fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let invocation = Invocation::parse(std::env::args().skip(1), "stationd.kdl", Owner::Either)?;
+    let invocation = Invocation::parse(std::env::args().skip(1), "station.kdl")?;
 
     let signals = match invocation.command {
         Command::Run => {

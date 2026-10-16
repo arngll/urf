@@ -19,10 +19,6 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     nodes.extend(cfg.ports.iter().map(port_identity));
     nodes.extend(cfg.tls.as_ref().map(tls));
     nodes.extend(cfg.tnc.as_ref().map(|t| block("tnc", vec![daemon_address(&t.address)])));
-    nodes.extend(
-        cfg.sessions.as_ref().map(|s| block("sessions", vec![sessions_address(&s.address)])),
-    );
-    nodes.extend(cfg.daemon.as_ref().map(|d| block("daemon", vec![daemon_address(&d.address)])));
     nodes.extend(cfg.services.as_ref().map(services));
     nodes.push(telemetry(&cfg.telemetry));
     nodes.extend(cfg.isp.as_ref().map(isp));
@@ -238,13 +234,6 @@ fn daemon_address(address: &tnc::Address) -> KdlNode {
         tnc::Address::Unix(p) => ("unix", path(p)),
     };
     node("address", [entry(kind), entry(text)])
-}
-
-fn sessions_address(address: &crate::listen::Listen) -> KdlNode {
-    match address {
-        crate::listen::Listen::Tcp(addr) => tcp_address(addr),
-        crate::listen::Listen::Unix(p) => node("address", [entry("unix"), entry(path(p))]),
-    }
 }
 
 fn tcp_address(addr: &std::net::SocketAddr) -> KdlNode {

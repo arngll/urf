@@ -146,7 +146,6 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     let invocation = urf::config::Invocation {
         command: urf::config::Command::Run,
         config_path: caller.config.display().to_string(),
-        reader: urf::config::schema::Owner::Either,
     };
     let config: Arc<urf::config::Config> = Arc::from(invocation.load()?);
     let _telemetry = match log_to(&config) {

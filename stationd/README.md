@@ -33,9 +33,8 @@ are the live ones, and only `tools/interop.sh` runs them.
 
 ## Configuration
 
-`stationd` reads `stationd.kdl` and `ubbnode` reads `ubbnode.kdl`, or the path
-given on the command line; both use one schema, and each binary
-refuses the sections it does not run.  `docs/stationd/config.md` is the reference, key by key, and is held
+`stationd` and `ubbnode` read one station configuration, `station.kdl`,
+or the path given on the command line.  `docs/stationd/config.md` is the reference, key by key, and is held
 to the schema by the tests; `docs/stationd/stations/` holds worked
 configurations.  `stationd --check` and `ubbnode --check` read a file,
 report every error, and otherwise print what would run; `packetd`, `aprsd`, `kissemud` and `timberwolf` take `--check` as well.

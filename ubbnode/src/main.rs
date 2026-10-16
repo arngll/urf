@@ -4,7 +4,6 @@ use anyhow::Context as _;
 
 use urf::config::Command;
 use urf::config::Invocation;
-use urf::config::schema::Owner;
 use urf::config::summary::summary;
 use urf::identity;
 
@@ -35,7 +34,7 @@ fn ask_password(prompt: &str) -> anyhow::Result<String> {
 }
 
 fn administer(args: Vec<String>) -> anyhow::Result<()> {
-    let invocation = Invocation::parse(args, "stationd.kdl", Owner::Either)?;
+    let invocation = Invocation::parse(args, "station.kdl")?;
     let sc = invocation.load()?;
     match &invocation.command {
         Command::AddSysop(operator) => add_sysop(&sc, operator),

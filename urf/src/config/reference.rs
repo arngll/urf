@@ -3,7 +3,7 @@
 pub(crate) const REFERENCE: &str = include_str!("../../../docs/stationd/config.md");
 
 /// The fenced `kdl` examples in the reference, those whose fence is
-/// tagged `tag` (`kdl stationd`), or every one of them for an empty tag.
+/// tagged `tag` (`kdl station`), or every one of them for an empty tag.
 pub fn examples(tag: &str) -> Vec<String> {
     fenced(REFERENCE, tag)
 }

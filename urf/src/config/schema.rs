@@ -24,10 +24,11 @@
 use kdl::KdlDocument;
 
 use crate::config::ConfigError;
-pub use crate::kdl::schema::Owner;
+#[cfg(test)]
+use crate::kdl::schema::block;
 use crate::kdl::schema::{
-    Args, Elsewhere, Key, Kind, Positional, Section, Type, audit_noting, block, key, kind, line_of,
-    owned, some_values, values, with,
+    Args, Elsewhere, Key, Kind, Positional, Section, Type, audit_noting, key, kind, some_values,
+    values, with,
 };
 
 // ── Leaf sections ────────────────────────────────────────────────
@@ -69,8 +70,6 @@ static RADIO_ADDRESS: [Kind; 3] = [
 
 static TNC_ADDRESS: [Kind; 2] = [kind("url", 1), kind("unix", 1)];
 
-static SESSIONS_ADDRESS: [Kind; 2] = [kind("tcp", 2), kind("unix", 1)];
-
 /// The keys every listening service accepts.
 const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
 
@@ -104,13 +103,13 @@ static FTP: Section = Section {
 static STATION_STANZA: Section = Section {
     keys: &[
         key("id", Type::Value),
-        owned(key("ctext", Type::Value), Owner::Node),
-        owned(key("info", Type::Value), Owner::Node),
-        owned(key("locator", Type::Value), Owner::Node),
+        key("ctext", Type::Value),
+        key("info", Type::Value),
+        key("locator", Type::Value),
         with("position", Type::Value, values(2)),
         key("storage", Type::Value),
-        owned(key("password_hash", Type::Block(&PASSWORD_HASH)), Owner::Node),
-        owned(key("max_data_wait", Type::Value), Owner::Node),
+        key("password_hash", Type::Block(&PASSWORD_HASH)),
+        key("max_data_wait", Type::Value),
     ],
 };
 
@@ -145,8 +144,6 @@ static ARNGLL_STATION: Section = Section { keys: &[key("address", Type::Value)] 
 
 static PORT_IDENTITY: Section =
     Section { keys: &[key("callsign", Type::Value), with("digipeat", Type::Value, some_values())] };
-
-static SESSIONS: Section = Section { keys: &[key("address", Type::Addresses(&SESSIONS_ADDRESS))] };
 
 static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&TNC_ADDRESS))] };
 
@@ -402,21 +399,21 @@ static SPAWN: Section = Section {
 /// The services a station may offer, so that one written at the top
 /// level can be reported as belonging under `services`.
 const SERVICE_KEYS: [Key; 15] = [
-    owned(key("telnet", Type::Block(&TELNET)), Owner::Node),
-    owned(key("ssh", Type::Block(&SSH)), Owner::Node),
-    owned(key("http", Type::Block(&HTTP)), Owner::Node),
-    owned(key("finger", Type::Block(&LISTENER)), Owner::Node),
-    owned(key("node", Type::Block(&NODE)), Owner::Node),
-    owned(key("beacons", Type::Block(&BEACONS)), Owner::Node),
-    owned(key("heard", Type::Block(&HEARD)), Owner::Node),
-    owned(key("chat", Type::Block(&CHAT)), Owner::Node),
-    owned(key("convers", Type::Block(&CONVERS)), Owner::Node),
-    owned(key("aprs", Type::Block(&APRS)), Owner::Node),
-    owned(key("upnp", Type::Block(&UPNP)), Owner::Node),
-    owned(key("bbs", Type::Block(&SERVICES_MAIL)), Owner::Node),
-    owned(key("relay", Type::Block(&RELAY)), Owner::Node),
-    owned(with("spawn", Type::Blocks(&SPAWN), values(1)), Owner::Node),
-    owned(with("gateway", Type::Blocks(&GATEWAY), values(1)), Owner::Node),
+    key("telnet", Type::Block(&TELNET)),
+    key("ssh", Type::Block(&SSH)),
+    key("http", Type::Block(&HTTP)),
+    key("finger", Type::Block(&LISTENER)),
+    key("node", Type::Block(&NODE)),
+    key("beacons", Type::Block(&BEACONS)),
+    key("heard", Type::Block(&HEARD)),
+    key("chat", Type::Block(&CHAT)),
+    key("convers", Type::Block(&CONVERS)),
+    key("aprs", Type::Block(&APRS)),
+    key("upnp", Type::Block(&UPNP)),
+    key("bbs", Type::Block(&SERVICES_MAIL)),
+    key("relay", Type::Block(&RELAY)),
+    with("spawn", Type::Blocks(&SPAWN), values(1)),
+    with("gateway", Type::Blocks(&GATEWAY), values(1)),
 ];
 
 static SERVICES: Section = Section { keys: &SERVICE_KEYS };
@@ -426,62 +423,16 @@ pub(crate) static STATION: Section = Section {
     keys: &[
         key("station", Type::Block(&STATION_STANZA)),
         key("tnc", Type::Block(&TNC)),
-        owned(key("sessions", Type::Block(&SESSIONS)), Owner::Daemon),
-        owned(key("daemon", Type::Block(&DAEMON)), Owner::Node),
         key("services", Type::Block(&SERVICES)),
         key("netrom", Type::Block(&NETROM_STATION)),
         key("rose", Type::Block(&ROSE_STATION)),
         key("arngll", Type::Block(&ARNGLL_STATION)),
         with("port", Type::Blocks(&PORT_IDENTITY), values(1)),
-        owned(key("tls", Type::Block(&TLS_FILES)), Owner::Node),
+        key("tls", Type::Block(&TLS_FILES)),
         key("telemetry", Type::Block(&TELEMETRY)),
-        owned(key("isp", Type::Block(&ISP)), Owner::Node),
+        key("isp", Type::Block(&ISP)),
     ],
 };
-
-/// The keys in `root` that the binary `here` does not read, each
-/// with its line and the config it belongs in.
-pub(crate) fn misplaced(source: &str, root: &KdlDocument, here: Owner) -> Vec<String> {
-    fn place(
-        source: &str,
-        doc: &KdlDocument,
-        section: &'static Section,
-        path: &mut Vec<&'static str>,
-        here: Owner,
-        found: &mut Vec<String>,
-    ) {
-        for node in doc.nodes() {
-            let name = node.name().value();
-            let Some(key) = section.key_named(name) else { continue };
-            let elsewhere = match (here, key.owner) {
-                (Owner::Either, _) | (_, Owner::Either) => None,
-                (Owner::Daemon, Owner::Daemon) | (Owner::Node, Owner::Node) => None,
-                (_, Owner::Daemon) => Some("the stationd daemon's config (stationd.kdl)"),
-                (_, Owner::Node) => Some("ubbnode's config (ubbnode.kdl)"),
-            };
-            if let Some(elsewhere) = elsewhere {
-                let place = if path.is_empty() {
-                    "at the top level".to_string()
-                } else {
-                    format!("in {}", path.join(" > "))
-                };
-                found.push(format!(
-                    "line {}: {name} {place} belongs in {elsewhere}",
-                    line_of(source, node)
-                ));
-                continue;
-            }
-            if let (Some(inner), Some(children)) = (block(key.ty), node.children()) {
-                path.push(key.name);
-                place(source, children, inner, path, here, found);
-                path.pop();
-            }
-        }
-    }
-    let mut found = Vec::new();
-    place(source, root, &STATION, &mut Vec::new(), here, &mut found);
-    found
-}
 
 /// Every key the schema accepts, as `section.path.key`, each section
 /// named by the path it is first reached on.

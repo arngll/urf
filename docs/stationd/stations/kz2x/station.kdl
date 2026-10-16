@@ -21,7 +21,7 @@ station {
     position 42.3736 -71.1097
     ctext "KZ2X Amateur Radio Computing Resource Complex, Cambridge MA.\n"
     info "KZ2X-1 Unix and public access dial-through for Amateur Radio Timesharing.  Cambridge MA USA\n"
-    storage "/var/lib/ubbnode"
+    storage "/var/lib/stationd"
 }
 
 netrom {
@@ -30,10 +30,6 @@ netrom {
 
 tls {
     auto_cert #true
-}
-
-daemon {
-    address unix "/run/stationd/sessions.sock"
 }
 
 tnc {

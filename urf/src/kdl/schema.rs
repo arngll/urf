@@ -54,20 +54,11 @@ pub struct Args {
     pub properties: &'static [&'static str],
 }
 
-/// Which binary reads a key: both, the stationd daemon, or ubbnode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Owner {
-    Either,
-    Daemon,
-    Node,
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct Key {
     pub name: &'static str,
     pub ty: Type,
     pub args: Args,
-    pub owner: Owner,
 }
 
 pub const fn key(name: &'static str, ty: Type) -> Key {
@@ -80,15 +71,11 @@ pub const fn key(name: &'static str, ty: Type) -> Key {
         | Type::Table(_) => Positional::Exactly(0),
         Type::Addresses(_) => Positional::AtLeast(1),
     };
-    Key { name, ty, args: Args { positional, properties: &[] }, owner: Owner::Either }
+    Key { name, ty, args: Args { positional, properties: &[] } }
 }
 
 pub const fn with(name: &'static str, ty: Type, args: Args) -> Key {
-    Key { name, ty, args, owner: Owner::Either }
-}
-
-pub const fn owned(key: Key, owner: Owner) -> Key {
-    Key { owner, ..key }
+    Key { name, ty, args }
 }
 
 pub const fn values(n: usize) -> Args {
@@ -115,7 +102,7 @@ impl Section {
     }
 }
 
-#[cfg(feature = "full")]
+#[cfg(all(feature = "full", test))]
 pub(crate) fn block(ty: Type) -> Option<&'static Section> {
     match ty {
         Type::ValueOrBlock(s) | Type::Block(s) | Type::Blocks(s) | Type::BlockItems(s) => Some(s),

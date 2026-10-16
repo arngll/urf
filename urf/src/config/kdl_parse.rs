@@ -1339,35 +1339,17 @@ pub(crate) fn parse_station_config(
             .transpose()?
             .unwrap_or_default(),
         isp: kdl_children(doc, "isp").map(parse_isp_config).transpose()?,
-        sessions: None,
         tnc: None,
-        daemon: None,
         storage: config::StorageConfig::default(),
     };
     if let Some(dir) = kdl_str(station_doc, "storage")? {
         cfg.storage.sqlite_data_dir = dir.into();
-    }
-    if let Some(d) = kdl_children(doc, "sessions") {
-        let (kind, node) = addresses(d)
-            .next()
-            .ok_or_else(|| ConfigError::Missing("sessions.address".to_string()))?;
-        let address = match kind {
-            "unix" => {
-                let path = node.get(1).and_then(KdlValue::as_string).unwrap_or_default();
-                crate::listen::Listen::Unix(path.into())
-            }
-            _ => crate::listen::Listen::Tcp(parse_tcp_binding_node(node)?.addr),
-        };
-        cfg.sessions = Some(config::SessionsConfig { address });
     }
     // A section that names no address is a configuration error rather
     // than an unattached station: the operator asked for packetd
     // and did not say where it is.
     if let Some(d) = kdl_children(doc, "tnc") {
         cfg.tnc = Some(config::TncConfig { address: session_interface(d, "tnc")? });
-    }
-    if let Some(d) = kdl_children(doc, "daemon") {
-        cfg.daemon = Some(config::DaemonConfig { address: session_interface(d, "daemon")? });
     }
     Ok(cfg)
 }

@@ -2,7 +2,7 @@
 
 //! KDL configuration support for the ubbnode packet node.
 //!
-//! [`parse_kdl_station_config_for`] is the primary entry point, parsing a KDL
+//! [`parse_kdl_station_config`] is the primary entry point, parsing a KDL
 //! string into a [`Config`].
 //!
 //! Configuration data types for the ubbnode node.
@@ -45,8 +45,6 @@ pub enum ConfigError {
     InvalidValue { key: String, value: String, reason: String },
     #[error(transparent)]
     Schema(#[from] crate::kdl::schema::Mismatches),
-    #[error("configuration has sections another binary reads:\n  {}", .0.join("\n  "))]
-    Misplaced(Vec<String>),
 }
 
 impl From<crate::kdl::Invalid> for ConfigError {
@@ -66,14 +64,12 @@ pub enum Command {
 pub struct Invocation {
     pub command: Command,
     pub config_path: String,
-    pub reader: schema::Owner,
 }
 
 impl Invocation {
     pub fn parse(
         args: impl IntoIterator<Item = String>,
         default_path: &str,
-        reader: schema::Owner,
     ) -> Result<Self, lexopt::Error> {
         use lexopt::prelude::*;
         let mut parser = lexopt::Parser::from_args(args);
@@ -93,44 +89,24 @@ impl Invocation {
                 other => return Err(other.unexpected()),
             }
         }
-        Ok(Self {
-            command,
-            config_path: config_path.unwrap_or_else(|| default_path.to_string()),
-            reader,
-        })
+        Ok(Self { command, config_path: config_path.unwrap_or_else(|| default_path.to_string()) })
     }
 
     pub fn load(&self) -> anyhow::Result<Box<Config>> {
         let content = std::fs::read_to_string(&self.config_path).map_err(|e| {
             anyhow::anyhow!("Failed to read config file '{}': {e}", self.config_path)
         })?;
-        Ok(parse_kdl_station_config_for(&content, self.reader)
+        Ok(parse_kdl_station_config(&content)
             .map_err(|e| anyhow::anyhow!("Failed to parse config: {e}"))?
             .finalize(std::path::Path::new(&self.config_path)))
     }
 }
 
-#[cfg(test)]
-pub(crate) fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
-    parse_kdl_station_config_for(input, schema::Owner::Either)
-}
-
-/// The same, refusing the sections `reader` does not read: every
-/// section a binary does not consume is a configuration error, not a
-/// warning, since ignoring it would leave the operator believing a
-/// service is running.
-pub fn parse_kdl_station_config_for(
-    input: &str,
-    reader: schema::Owner,
-) -> Result<ParsedConfig, ConfigError> {
+pub fn parse_kdl_station_config(input: &str) -> Result<ParsedConfig, ConfigError> {
     let doc = document(input)?;
     // The schema is the boundary: a file that does not match it is
     // rejected before anything is built from it.
     schema::validate(input, &doc)?;
-    let elsewhere = schema::misplaced(input, &doc, reader);
-    if !elsewhere.is_empty() {
-        return Err(ConfigError::Misplaced(elsewhere));
-    }
     kdl_parse::parse_station_config(&doc).map(ParsedConfig)
 }
 
@@ -157,7 +133,7 @@ pub fn parse_kdl_ttylinkd_config(
 
 /// A parsed but not yet finalized station configuration.
 ///
-/// Produced by [`parse_kdl_station_config_for`].  Call [`finalize`](Self::finalize)
+/// Produced by [`parse_kdl_station_config`].  Call [`finalize`](Self::finalize)
 /// with the config file path to inject `config_file_path` and derive
 /// `data_dir`, then get back a `Box<Config>`.
 pub struct ParsedConfig(Config);
@@ -572,16 +548,6 @@ impl StationConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TncConfig {
     /// The gRPC endpoint packetd listens on, `http://host:port`.
-    pub address: tnc::Address,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionsConfig {
-    pub address: crate::listen::Listen,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DaemonConfig {
     pub address: tnc::Address,
 }
 
@@ -1060,8 +1026,6 @@ pub struct Config {
     pub tls: Option<Tls>,
     /// Where packetd is (`None` = unattached).
     pub tnc: Option<TncConfig>,
-    pub sessions: Option<SessionsConfig>,
-    pub daemon: Option<DaemonConfig>,
     /// All services offered by this station.
     ///
     /// `None` means the configuration named no services; the binary
@@ -1088,8 +1052,6 @@ impl Config {
             ports: Vec::new(),
             tls: None,
             tnc: None,
-            sessions: None,
-            daemon: None,
             services: None,
             telemetry: crate::telemetry::TelemetryConfig::default(),
             storage: StorageConfig::default(),
@@ -1410,7 +1372,7 @@ mod tests {
     fn an_invocation_is_a_command_and_a_path_in_either_order() {
         let parse = |a: &[&str]| {
             Invocation::parse(a.iter().map(ToString::to_string), "station.kdl")
-                    .map(|i| (i.command, i.config_path))
+                .map(|i| (i.command, i.config_path))
                 .map_err(|e| e.to_string())
         };
         assert_eq!(parse(&[]), Ok((Command::Run, "station.kdl".to_owned())));

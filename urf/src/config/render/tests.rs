@@ -780,10 +780,6 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
         (path(), path()).prop_map(|(cert, key)| cfg::Tls::Pem { cert, key }),
         Just(cfg::Tls::SelfSigned),
     ];
-    let sessions = prop_oneof![
-        socket().prop_map(crate::listen::Listen::Tcp),
-        path().prop_map(crate::listen::Listen::Unix),
-    ];
     let telemetry = (option::of(text()), option::of(text()), text()).prop_map(
         |(otlp_endpoint, service_name, log_filter)| crate::telemetry::TelemetryConfig {
             otlp_endpoint,
@@ -796,37 +792,31 @@ fn station_config() -> BoxedStrategy<crate::config::Config> {
         identity(),
         option::of(tls),
         option::of(daemon_address().prop_map(|address| cfg::TncConfig { address })),
-        option::of(sessions.prop_map(|address| cfg::SessionsConfig { address })),
-        option::of(daemon_address().prop_map(|address| cfg::DaemonConfig { address })),
         option::of(services()),
         telemetry,
         path(),
         option::of(isp()),
     )
-        .prop_map(
-            |(station, identity, tls, tnc, sessions, daemon, services, telemetry, storage, isp)| {
-                let tls = tls.or(presenting(services.as_ref()));
-                let (netrom, rose, arngll, ports) = identity;
-                crate::config::Config {
-                    station,
-                    netrom,
-                    rose,
-                    arngll,
-                    ports,
-                    tls,
-                    tnc,
-                    sessions,
-                    daemon,
-                    services,
-                    telemetry,
-                    storage: cfg::StorageConfig {
-                        sqlite_data_dir: storage,
-                        ..cfg::StorageConfig::default()
-                    },
-                    isp,
-                }
-            },
-        )
+        .prop_map(|(station, identity, tls, tnc, services, telemetry, storage, isp)| {
+            let tls = tls.or(presenting(services.as_ref()));
+            let (netrom, rose, arngll, ports) = identity;
+            crate::config::Config {
+                station,
+                netrom,
+                rose,
+                arngll,
+                ports,
+                tls,
+                tnc,
+                services,
+                telemetry,
+                storage: cfg::StorageConfig {
+                    sqlite_data_dir: storage,
+                    ..cfg::StorageConfig::default()
+                },
+                isp,
+            }
+        })
         .boxed()
 }
 

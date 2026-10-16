@@ -61,10 +61,6 @@ station {
     id "N7LEM"
     storage "/var/lib/ubbnode"
 }
-daemon {
-    // stationd serves telnet, SSH and a spawn port on TCP.
-    address unix "/run/stationd/sessions.sock"
-}
 tnc {
     // packetd is the protocol engine: the radio side.
     address unix "/run/packetd/sessions.sock"

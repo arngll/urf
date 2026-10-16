@@ -64,10 +64,9 @@ recommendation.
 
 **3. `--check` on both binaries.**
 
-`stationd --check stationd.kdl` / `ubbnode --check ubbnode.kdl` parses the
-file, applies strict parsing and the binary's foreign-section
-rejection, prints what would run (or the errors), and exits without
-booting.  For migration after the split and for CI.
+`stationd --check station.kdl` / `ubbnode --check station.kdl` parses the
+file, applies strict parsing, prints what would run (or the errors),
+and exits without booting.  For migration after the split and for CI.
 
 ## What this does not do
 
@@ -190,10 +189,9 @@ NET/ROM, a chat link without a remote is refused rather than dropped.
 The parse functions that returned plain values return `Result`, and
 the setter macros propagate with `?`.
 
-**`--check` (usrv-1ny.2).**  `stationd --check stationd.kdl` and
-`ubbnode --check ubbnode.kdl` read the file, run the schema audit and the
-value parsing, apply the binary's own foreign-section rejection, and
-then either print one line per thing that would run (the identity,
+**`--check` (usrv-1ny.2).**  `stationd --check station.kdl` and
+`ubbnode --check station.kdl` read the file, run the schema audit and the
+value parsing, and then either print one line per thing that would run (the identity,
 the engine, each listener with its bindings, each service with the
 addresses it answers at, each forwarding partner with its protocol
 and route, APRS, ISP, UPnP) and exit 0, or
@@ -207,16 +205,16 @@ the binary would read, not a second reading of the file.
 every section and key with its type, default and meaning, the binary
 that reads each section, the presence-means-enabled rule stated once
 with its two exceptions (`isp` and `upnp` also need `enabled #true`),
-and one complete example config per binary.  A section several
+and one complete example station config.  A section several
 places share is described once, under the path it is first reached
 on, and every key is named as `section.key`.  Three tests hold it to
 the schema: `schema::inventory` walks the schema as data and yields
 every accepted key as such a path, and the reference must name each
 one (accepted ⊆ documented); every path the reference names must be
 in that inventory (documented ⊆ accepted); and every fenced `kdl`
-example must pass the schema audit and the value parsing, the two
-tagged `kdl stationd` and `kdl ubbnode` by running the binary itself with
-`--check` and comparing what it says would run.  The document is not
+example must pass the schema audit and the value parsing, the one
+tagged `kdl station` by running each binary with `--check` and
+comparing what it says would run.  The document is not
 generated, as the 2026-09-03 note above supposed: the drift tests
 give the same no-rot guarantee and the prose stays prose.
 
@@ -285,8 +283,9 @@ refuses is still the only one named.
 The audit and the types a schema is written in moved from
 `urf::config::schema`, which only the `full` build has, to
 `urf::kdl::schema` in the `kdl` feature, which the four daemons build
-with; `urf::config::schema` keeps the station's and ttylinkd's sections
-and the misplaced-key check.  urf-5l8.12 deleted ttylinkd; its talk is
+with; `urf::config::schema` keeps the station's and ttylinkd's sections.
+urf-5l8.16 deleted the misplaced-key check: there is one station
+configuration, which stationd and ubbnode both read.  urf-5l8.12 deleted ttylinkd; its talk is
 the station configuration's `ttylink` block.  Two additions came with the move:
 
 * `Type::Table` is a block of keys the operator names, each held to

@@ -35,12 +35,6 @@ fn station_lines(sc: &crate::config::Config) -> Vec<String> {
         Some(tnc) => format!("tnc: {}", tnc.address),
         None => "tnc: not attached".to_string(),
     });
-    if let Some(sessions) = &sc.sessions {
-        out.push(format!("sessions: {}", listen(&sessions.address)));
-    }
-    if let Some(daemon) = &sc.daemon {
-        out.push(format!("daemon: {}", daemon.address));
-    }
     match &sc.tls {
         Some(crate::config::Tls::SelfSigned) => {
             out.push("tls: self-signed certificate".to_string());
@@ -173,13 +167,6 @@ fn bindings(tcp: &[TcpBinding]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-fn listen(address: &crate::listen::Listen) -> String {
-    match address {
-        crate::listen::Listen::Tcp(addr) => format!("tcp {addr}"),
-        crate::listen::Listen::Unix(path) => format!("unix {}", path.display()),
-    }
 }
 
 fn addresses(address: &[Address]) -> String {

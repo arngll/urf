@@ -964,18 +964,6 @@ fn ssh_host_key_without_a_binding_is_accepted() {
 }
 
 #[test]
-fn the_daemon_section_names_the_session_daemon_that_serves_telnet_and_ssh() {
-    let cfg = accept("daemon { address unix \"/run/stationd/sessions.sock\" }");
-    assert_eq!(
-        cfg.daemon,
-        Some(config::DaemonConfig {
-            address: config::tnc::Address::Unix("/run/stationd/sessions.sock".into()),
-        })
-    );
-    assert_eq!(accept("station { id \"N7LEM\" }").daemon, None);
-}
-
-#[test]
 fn a_spawn_service_without_a_command_is_refused_by_name() {
     assert_eq!(
         parse("services { spawn \"WX\" { address tcp \"*\" 8023 } }").unwrap_err().to_string(),
@@ -1002,23 +990,6 @@ fn a_spawn_service_may_answer_on_a_tcp_port() {
             tls: None,
         })]
     );
-}
-
-#[test]
-fn the_sessions_section_says_where_stationd_serves_the_session_interface() {
-    let cfg = accept("sessions { address unix \"/run/stationd/sessions.sock\" }");
-    assert_eq!(
-        cfg.sessions,
-        Some(config::SessionsConfig {
-            address: crate::listen::Listen::Unix("/run/stationd/sessions.sock".into()),
-        })
-    );
-    let cfg = accept("sessions { address tcp \"127.0.0.1\" 50053 }");
-    assert_eq!(
-        cfg.sessions.map(|s| s.address),
-        Some(crate::listen::Listen::Tcp("127.0.0.1:50053".parse().unwrap()))
-    );
-    assert_eq!(accept("station { id \"N7LEM\" }").sessions, None);
 }
 
 #[test]
