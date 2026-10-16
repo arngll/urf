@@ -323,4 +323,62 @@ mod tests {
             .unwrap();
         assert_eq!(x, 111);
     }
+
+    #[test]
+    fn an_open_waits_for_another_writer_on_a_database_not_yet_in_wal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("CREATE TABLE t (x INTEGER); BEGIN IMMEDIATE;").unwrap();
+        let (opened_tx, opened_rx) = std::sync::mpsc::channel();
+        let opening = path.clone();
+        std::thread::spawn(move || {
+            let _ = opened_tx.send(DbActor::open(&opening, "", "test-wal").map(|_| ()));
+        });
+        let early = opened_rx.recv_timeout(std::time::Duration::from_millis(200));
+        assert!(matches!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout)), "{early:?}");
+        other.execute_batch("COMMIT;").unwrap();
+        let opened = opened_rx.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(matches!(opened, Ok(Ok(()))), "{opened:?}");
+        let mode: String = Connection::open(&path)
+            .unwrap()
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+    }
+
+    #[test]
+    fn connections_opening_one_new_database_together_all_open_it_in_wal() {
+        const ROUNDS: usize = 20;
+        const OPENERS: usize = 4;
+        for round in 0..ROUNDS {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("test.db");
+            let together = std::sync::Arc::new(std::sync::Barrier::new(OPENERS));
+            let openers: Vec<_> = (0..OPENERS)
+                .map(|_| {
+                    let path = path.clone();
+                    let together = together.clone();
+                    std::thread::spawn(move || {
+                        together.wait();
+                        DbActor::open(
+                            &path,
+                            "CREATE TABLE IF NOT EXISTS t (x INTEGER);",
+                            "test-new",
+                        )
+                        .map(|_| ())
+                    })
+                })
+                .collect();
+            for opener in openers {
+                let opened = opener.join().unwrap();
+                assert!(matches!(opened, Ok(())), "round {round}: {opened:?}");
+            }
+            let mode: String = Connection::open(&path)
+                .unwrap()
+                .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(mode, "wal", "round {round}");
+        }
+    }
 }
