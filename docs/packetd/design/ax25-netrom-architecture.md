@@ -91,14 +91,14 @@ packetd/
 │       └── call.rs        # Place a call through a node's session interface
 ├── proto/
 │   └── modem.proto        # Copied from timberwolf
-├── docs/formal/           # TLA+ models (ax25_connected, ax25_negotiation, ...)
+├── docs/packetd/formal/           # TLA+ models (ax25_connected, ax25_negotiation, ...)
 └── build.rs               # tonic-build for proto compilation
 ```
 
 The `packet.v1` proto is not here: it is `proto/packet`, shared with
 its clients, and [packet-api.md](packet-api.md) governs it.
 
-**What a model is for.**  The models in `docs/formal` are checked
+**What a model is for.**  The models in `docs/packetd/formal` are checked
 against the specification, not against the code.  Where a model and
 the code disagree, the specification says which one is wrong, and it
 is usually the code: a model changed to agree with the code asserts
@@ -714,7 +714,7 @@ negotiated T1 was written down and never waited (ukza-831.96.50).
 Per-link state: each data-link instance tracks its negotiated parameters
 independently.  Some peers may be v2.2, others v2.0 simultaneously.
 
-This handshake is modeled in `docs/formal/ax25_negotiation.tla`,
+This handshake is modeled in `docs/packetd/formal/ax25_negotiation.tla`,
 which the state machine must keep agreeing with; the data transfer it
 leads to is `ax25_connected.tla`, checked at both moduli
 (`ax25_connected.cfg`, `ax25_connected_mod128.cfg`).
@@ -1061,7 +1061,7 @@ and neither worked: a guard that refuses an answer to an abandoned
 request, and bounding how long the channel holds a frame.  What did work
 was not asking twice.  The configurations that measured it modeled code
 that no longer exists, and are kept in the history rather than the
-tree: `docs/formal/ax25_collision*.cfg` at commit 59c7fbac, with their
+tree: `docs/packetd/formal/ax25_collision*.cfg` at commit 59c7fbac, with their
 knobs `Fallback`, `StaleGuard`, `Confirm` and `Tolerant`.
 
 Not asking twice within a call is not the whole of it.  The model as it
@@ -1377,7 +1377,7 @@ cannot rely on this.
     within window bounds, with valid zlib data, always decompress
     successfully.
 
-**TLA+ model** (`docs/formal/ax25_connected.tla`):
+**TLA+ model** (`docs/packetd/formal/ax25_connected.tla`):
 
 The model has `decompress_buf` (a count, not data), a PID per I-frame
 (`Normal`, `CompressedMore`, `CompressedFinal`), a peer that may send
@@ -1993,7 +1993,7 @@ network layer and below the session.  Sans-IO, in the same spirit as
 `ax25::state`: `Circuit` is told the time and returns `Effects`
 (frames for the network layer, at most one change per timer, and
 indications), and the router owns the timers.  Model:
-`docs/formal/netrom_circuit.tla`, checked with TLC.
+`docs/packetd/formal/netrom_circuit.tla`, checked with TLC.
 
 - **Names.**  `CircuitId` is an index and an id; the id tells one use
   of an index from the next, and `Allocator` skips id zero, which on
@@ -2430,7 +2430,7 @@ to the session follows its cause: out of order is a link failure,
 not obtainable is no route, a busy number or a congested network
 is busy, and the rest is the far end hanging up.
 
-The pairing is modeled in `docs/formal/rose_transit.tla`, checked
+The pairing is modeled in `docs/packetd/formal/rose_transit.tla`, checked
 with TLC: neighbors that may send anything on any channel, links
 that go down and come back, and neighbors that restart, two of them
 with two channels each (`rose_transit.cfg`) and three with one each,
@@ -2453,7 +2453,7 @@ that does; and once a CLEAR REQUEST is out on a paired channel the
 pairing ends, and a held channel is freed, given that the neighbor
 answers the clear.
 
-The virtual call is modeled in `docs/formal/rose_call.tla`, checked
+The virtual call is modeled in `docs/packetd/formal/rose_call.tla`, checked
 with TLC: the window holds; a piece waits only when the window is
 full or the far end is busy; the state's timer runs exactly in the
 states that have one, and the hold-back exactly while an
@@ -3051,7 +3051,7 @@ kernel: `rose_route_frame` (`net/rose/rose_route.c`) takes only PID
 access is in userspace.  Both directions are packetd's, applications
 first, then the user port.
 
-`docs/formal/digipeat.tla` models the decision, checked with TLC: a
+`docs/packetd/formal/digipeat.tla` models the decision, checked with TLC: a
 ROSE switch takes a frame as a user's link exactly when its own hop is
 next with an address after it (`TakenExactly`), such a frame is neither
 delivered nor retransmitted, and no hop of its own is repeated toward an
@@ -3070,7 +3070,7 @@ these steps:
 | Insert the caller's DNIC as a digipeater field for a call from another DNIC | ukza-831.96.75.5 | built |
 
 The splice of the user's link to its call is modeled in
-`docs/formal/rose_splice.tla`, checked with TLC for the uplink
+`docs/packetd/formal/rose_splice.tla`, checked with TLC for the uplink
 (`rose_splice_uplink.cfg`) and the downlink (`rose_splice_downlink.cfg`):
 a held call is accepted only while the link to its user is up, where a
 splice that accepts it early (`rose_splice_accepts_early.cfg`) is found;
@@ -3548,7 +3548,7 @@ The cost is throughput: at modulo 8 with a window of four, at most
 three frames a lifetime once the window has cycled, so the lifetime
 should be the medium's and no longer, and modulo 128 is the better
 answer where both ends have it.  A port that declares none runs as before.
-`docs/formal/ax25_frame_lifetime.tla` models the channel: without the
+`docs/packetd/formal/ax25_frame_lifetime.tla` models the channel: without the
 guard TLC finds the loss, and it showed the bound must be strictly
 less than the modulus.
 

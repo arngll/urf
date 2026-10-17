@@ -134,9 +134,9 @@ and exits 2 (usrv-6so.189.63, as timberwolf-z1r.51).
 
 ## TLA+ specifications
 
-The specifications live in `docs/formal`, one `.tla` file per model and
-one or more `.cfg` files per specification. `docs/formal/manifest.json`
-names, for each configuration, its specification and what TLC must find:
+The specifications live in `docs/<project>/formal`, one `.tla` file per
+model and one or more `.cfg` files per specification. Each directory's
+`manifest.json` names, for each configuration, its specification and what TLC must find:
 `holds`, or `violates` with the invariant or property it must find
 violated. A configuration that seeds a bug is held to catching it.
 
@@ -144,7 +144,7 @@ TLC is too slow to run on every commit, so `tools/tla.sh --run
 [config.cfg ...]` runs it asynchronously, one configuration at a time,
 on the named configurations or on every one without a current result.
 It uses `TLA_WORKERS` threads (default 8) and keeps TLC's state in a
-scratch directory. It records each result in `docs/formal/results.json`
+scratch directory. It records each result in that directory's `results.json`
 with the SHA-256 of the specification and the configuration it checked.
 Long runs go detached:
 

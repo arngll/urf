@@ -3,7 +3,7 @@
 How a timberwolf channel decides when to key its transmitter: carrier
 detect, p-persistent CSMA, PTT with TXDELAY and TXTAIL, full duplex,
 and the collisions that remain.  The TLA+ specification is
-[docs/formal/channel_access.tla](../formal/channel_access.tla); this
+[docs/timberwolf/formal/channel_access.tla](../formal/channel_access.tla); this
 document is its rationale.
 
 ## Problem
@@ -191,6 +191,6 @@ over the choice, which timberwolf-z1r.46 decides.
 ## Running it
 
 `tools/tla.sh --run` runs TLC on every configuration without a current
-result and records it in `docs/formal/results.json`; `tools/tla.sh`
-checks the record against `docs/formal/manifest.json`.  Set
+result and records it in `docs/timberwolf/formal/results.json`; `tools/tla.sh`
+checks the record against `docs/timberwolf/formal/manifest.json`.  Set
 TLA_WORKERS to change TLC's thread count (default 8).
