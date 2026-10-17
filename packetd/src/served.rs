@@ -348,30 +348,32 @@ impl Reply {
     }
 }
 
-pub(crate) struct Held<K: Copy> {
-    answers: crossbeam_channel::Sender<Answered<K>>,
-    key: K,
-    serial: u64,
-    answered: bool,
-}
+type Answering = Box<dyn FnOnce(Option<Reply>) + Send>;
 
-impl<K: Copy> Held<K> {
+pub(crate) struct Held(Option<Answering>);
+
+impl Held {
+    pub(crate) fn new(answer: impl FnOnce(Option<Reply>) + Send + 'static) -> Self {
+        Self(Some(Box::new(answer)))
+    }
+
     pub(crate) async fn accept(self) -> Option<Session> {
         self.answer().await.ok().flatten()
     }
 
     pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<Session>> {
-        self.answered = true;
         let (reply, session) = tokio::sync::oneshot::channel();
-        let _ = self.answers.send(Answered::Accept(self.key, self.serial, Reply(reply)));
+        if let Some(answer) = self.0.take() {
+            answer(Some(Reply(reply)));
+        }
         session
     }
 }
 
-impl<K: Copy> Drop for Held<K> {
+impl Drop for Held {
     fn drop(&mut self) {
-        if !self.answered {
-            let _ = self.answers.send(Answered::Refuse(self.key, self.serial));
+        if let Some(answer) = self.0.take() {
+            answer(None);
         }
     }
 }
@@ -393,11 +395,17 @@ impl<K: Copy, V> Default for Holding<K, V> {
     }
 }
 
-impl<K: Copy + Ord, V> Holding<K, V> {
-    pub(crate) fn hold(&mut self, key: K, value: V) -> Held<K> {
+impl<K: Copy + Ord + Send + 'static, V> Holding<K, V> {
+    pub(crate) fn hold(&mut self, key: K, value: V) -> Held {
         self.serial += 1;
         self.held.insert(key, (self.serial, value));
-        Held { answers: self.answers.0.clone(), key, serial: self.serial, answered: false }
+        let (answers, serial) = (self.answers.0.clone(), self.serial);
+        Held::new(move |reply| {
+            let _ = answers.send(match reply {
+                Some(reply) => Answered::Accept(key, serial, reply),
+                None => Answered::Refuse(key, serial),
+            });
+        })
     }
 
     pub(crate) fn release(&mut self, key: K) -> Option<V> {
@@ -466,4 +474,17 @@ pub(crate) fn spawn<H, T: Send + 'static>(
 ) -> std::io::Result<(H, std::thread::JoinHandle<()>)> {
     let thread = std::thread::Builder::new().name(name.into()).spawn(move || run(thread))?;
     Ok((handle, thread))
+}
+
+/// Join a thread that has been told to stop, and say whether it ended
+/// on its own terms: a panic is logged here, once, and reported by
+/// the process's exit status.
+pub(crate) fn joined(what: &str, thread: std::thread::JoinHandle<()>) -> bool {
+    match thread.join() {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::error!("{what} thread panicked: {e:?}");
+            false
+        }
+    }
 }

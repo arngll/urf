@@ -30,7 +30,7 @@ impl Handle {
                 });
             }
         }
-        Self::with_max_links(ports, mgmt, DEFAULT_MAX_LINKS)
+        Self::with_max_links(ports, mgmt, crate::config::DEFAULT_MAX_LINKS)
     }
 
     pub(crate) fn route_frame(&self, port_id: port::Num, raw: &[u8]) {

@@ -6,6 +6,25 @@ use super::*;
 use urf::types::arngll::testing::ham;
 use urf::types::station::testing::id;
 
+impl PortConfig {
+    pub(crate) fn for_tests(name: &str) -> Self {
+        PortConfig {
+            digipeat_to: None,
+            digipeat: Digipeat::On,
+            digipeat_n_n: Vec::new(),
+            digipeat_preempt: None,
+            name: port::Name::parse(name).unwrap(),
+            number: port::Num::new(1).unwrap(),
+            modem: "tw".into(),
+            channel: "ch".into(),
+            medium: Medium::Radio { modulation: Modulation::Afsk1200, framing: Framing::Hdlc },
+            ax25: Ax25Params::default(),
+            netrom: PortNetrom::default(),
+            arngll: PortArngll::default(),
+        }
+    }
+}
+
 impl ArngllSecurity {
     /// Security with its counter in `counter_file`, an 8-octet MIC and
     /// no keys (for tests).
@@ -749,8 +768,8 @@ port "vhf" {
 }
 "#;
     let cfg = Config::parse(config).unwrap();
-    assert_eq!(cfg.ports["uhf"].number, port::num(1), "written first");
-    assert_eq!(cfg.ports["vhf"].number, port::num(2), "written second");
+    assert_eq!(cfg.ports["uhf"].number, port::Num::new(1).unwrap(), "written first");
+    assert_eq!(cfg.ports["vhf"].number, port::Num::new(2).unwrap(), "written second");
 }
 
 #[test]
@@ -781,8 +800,8 @@ port "uhf" {
 }
 "#;
     let cfg = Config::parse(config).unwrap();
-    assert_eq!(cfg.ports["vhf"].number, port::num(1), "the first written is port 1");
-    assert_eq!(cfg.ports["uhf"].number, port::num(2), "the second is port 2");
+    assert_eq!(cfg.ports["vhf"].number, port::Num::new(1).unwrap(), "the first written is port 1");
+    assert_eq!(cfg.ports["uhf"].number, port::Num::new(2).unwrap(), "the second is port 2");
 }
 
 #[test]
@@ -1407,7 +1426,7 @@ fn a_port_with_a_bad_modulation_or_timer_is_refused() {
 #[test]
 fn a_port_names_the_port_it_digipeats_to() {
     let cfg = Config::parse(&config_with_ax25("digipeat-to 2")).unwrap();
-    assert_eq!(cfg.ports["vhf"].digipeat_to, Some(port::num(2)));
+    assert_eq!(cfg.ports["vhf"].digipeat_to, Some(port::Num::new(2).unwrap()));
     assert_eq!(
         refusal(&config_with_ax25("digipeat-to 0")),
         "port \"vhf\" digipeat-to = \"0\": expected an integer from 1 to 65535"
@@ -1672,7 +1691,7 @@ fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
     let rose = |lines: &str| format!("{MINIMAL_CONFIG}rose {{\n{lines}}}\n");
     let user_port = |lines: &str| Config::parse(&rose(lines)).unwrap().rose.unwrap().user_port;
     assert_eq!(user_port(""), None);
-    assert_eq!(user_port("    user-port \"vhf\"\n"), Some(port::num(1)));
+    assert_eq!(user_port("    user-port \"vhf\"\n"), Some(port::Num::new(1).unwrap()));
     assert_eq!(
         Config::parse(&rose("    user-port \"uhf\"\n")).unwrap_err().to_string(),
         "rose user-port = \"uhf\": no such port; the ports are \"vhf\""

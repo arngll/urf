@@ -84,7 +84,7 @@ impl Frame {
             via: frame.path().hops().collect(),
             parsed,
             raw,
-            at_unix_ms: crate::now_unix_ms(),
+            at_unix_ms: crate::subscribers::now_unix_ms(),
             transmitted,
             modulus,
         }
@@ -112,7 +112,7 @@ impl Frame {
             via: Vec::new(),
             parsed: None,
             raw,
-            at_unix_ms: crate::now_unix_ms(),
+            at_unix_ms: crate::subscribers::now_unix_ms(),
             transmitted,
             modulus: None,
         }

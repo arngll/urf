@@ -29,6 +29,7 @@ mod mqtt;
 mod neighbor;
 mod objects;
 mod port;
+mod port_thread;
 mod rose;
 mod router;
 mod security;
@@ -61,12 +62,6 @@ struct Args {
     config: std::path::PathBuf,
     #[arg(long, help = "Check the configuration, say what would run, and exit")]
     check: bool,
-}
-
-/// The wall clock, in milliseconds since the epoch, as the session
-/// interface reports time.
-pub(crate) fn now_unix_ms() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
 }
 
 /// Follow every modem's receive stream: the daemon serves only while
@@ -112,19 +107,6 @@ fn watch_modems(
                 }
             }
         });
-    }
-}
-
-/// Join a thread that has been told to stop, and say whether it ended
-/// on its own terms: a panic is logged here, once, and reported by
-/// the process's exit status.
-fn joined(what: &str, thread: std::thread::JoinHandle<()>) -> bool {
-    match thread.join() {
-        Ok(()) => true,
-        Err(e) => {
-            tracing::error!("{what} thread panicked: {e:?}");
-            false
-        }
     }
 }
 
@@ -319,9 +301,9 @@ fn spawn_ports(
 ) -> anyhow::Result<Vec<std::thread::JoinHandle<()>>> {
     let mut threads = Vec::new();
     for PortSetup { name, config, id, mac, rx, handle } in ports {
-        let switch_port = port::SwitchPort { switch: switch.clone(), port_rx: rx };
+        let switch_port = port_thread::SwitchPort { switch: switch.clone(), port_rx: rx };
         let mut port_thread =
-            port::Port::new(id, mac, config, handle, Arc::clone(shutdown), switch_port);
+            port_thread::Port::new(id, mac, config, handle, Arc::clone(shutdown), switch_port);
         let thread = std::thread::Builder::new()
             .name(format!("port-{name}"))
             .spawn(move || port_thread.run())?;
@@ -342,7 +324,7 @@ fn wind_down(
     // Port threads exit when modem channels disconnect or shutdown signal fires.
     let mut had_panic = false;
     for t in threads {
-        had_panic |= !joined("port", t);
+        had_panic |= !served::joined("port", t);
     }
     info!("all port threads exited");
 
@@ -355,7 +337,7 @@ fn wind_down(
     // handle so the management channel closes after all link threads exit.
     switch.shutdown();
     drop(switch);
-    had_panic |= !joined("management", mgmt_thread);
+    had_panic |= !served::joined("management", mgmt_thread);
     info!("management thread exited");
     had_panic
 }

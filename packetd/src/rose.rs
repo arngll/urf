@@ -66,9 +66,6 @@ const LINK_HIGH_WATER: usize = 64;
 /// How many pieces a call holds for its window before its session's
 /// requests are left waiting.
 const CALL_QUEUE: usize = 8;
-/// How long a neighbor that cannot be reached is passed over when the
-/// operator does not say: Linux's `ROSE_DEFAULT_FAIL_TIMEOUT`.
-pub(crate) const OUT_OF_ORDER: Duration = Duration::from_secs(120);
 
 // ---------------------------------------------------------------------------
 // The handle
@@ -861,7 +858,7 @@ impl Rose {
             callsign: facilities.called.call,
             calling: facilities.calling.address,
             user: facilities.calling.call,
-            session: crate::listener::Answer::Held(crate::listener::Held::Rose(held)),
+            session: crate::listener::Answer::Held(held),
         });
         if offered.is_ok() {
             info!(neighbor = %via.id, %lci, calling = %facilities.calling.address.hyphenated(),
@@ -1260,7 +1257,7 @@ impl Rose {
     ) {
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
         let here = self.address;
-        crate::loopback::hand_over(&self.switch, attachment, dst, |session| {
+        crate::loopback::hand_over(self.switch.listeners(), attachment, dst, |session| {
             crate::listener::Incoming::Rose {
                 port: crate::port::LOCAL,
                 called: here,

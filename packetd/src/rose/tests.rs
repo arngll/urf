@@ -29,7 +29,7 @@ fn setup_at(
         routes: protocol::rose::route::Routes::default(),
         params: protocol::rose::state::Params::default(),
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
-        out_of_order: super::OUT_OF_ORDER,
+        out_of_order: crate::config::OUT_OF_ORDER,
         random: || 0xA5,
         coverage: vec![],
         user_port: None,
@@ -240,7 +240,7 @@ impl Neighbored {
 
     /// VK2DOT calls NJ7P-3 at [`HERE`] on channel 1 and the call is
     /// offered held, unanswered.
-    fn call_held() -> (Self, crate::served::Held<super::CallKey>) {
+    fn call_held() -> (Self, crate::served::Held) {
         let (setup, switch, tap) = setup_at(HERE);
         let (_listener, calls) = switch.listeners().register(
             crate::listener::Kind::Rose,
@@ -272,7 +272,7 @@ impl Neighbored {
         let deadline = std::time::Instant::now() + HEARD_WITHIN;
         let held = loop {
             if let Some(crate::listener::Incoming::Rose {
-                session: crate::listener::Answer::Held(crate::listener::Held::Rose(held)),
+                session: crate::listener::Answer::Held(held),
                 ..
             }) = calls.try_take()
             {
@@ -997,10 +997,10 @@ fn an_out_of_order_mark_is_reckoned_from_the_step_time() {
 
     assert!(rose.step(
         crate::served::Picked::Nothing,
-        marked + super::OUT_OF_ORDER - Duration::from_millis(1)
+        marked + crate::config::OUT_OF_ORDER - Duration::from_millis(1)
     ));
     assert!(rose.is_out_of_order(unlinked));
-    assert!(rose.step(crate::served::Picked::Nothing, marked + super::OUT_OF_ORDER));
+    assert!(rose.step(crate::served::Picked::Nothing, marked + crate::config::OUT_OF_ORDER));
     assert!(!rose.is_out_of_order(unlinked));
 }
 

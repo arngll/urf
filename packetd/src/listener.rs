@@ -28,8 +28,8 @@ use urf::types::rose;
 use urf::types::station;
 
 use crate::port;
+use crate::served::Held;
 use crate::session::Session;
-use crate::switch::LinkKey;
 use crate::sync::{AtomicU64, RwLock};
 
 /// Names one registered listener.
@@ -58,37 +58,12 @@ pub(crate) enum Answer {
     Held(Held),
 }
 
-pub(crate) enum Held {
-    Ax25(Box<crate::switch::Held>),
-    Netrom(crate::served::Held<protocol::netrom::transport::CircuitId>),
-    Rose(crate::served::Held<crate::rose::CallKey>),
-}
-
-impl Held {
-    pub(crate) async fn accept(self) -> Option<Session> {
-        match self {
-            Self::Ax25(held) => held.accept(),
-            Self::Netrom(held) => held.accept().await,
-            Self::Rose(held) => held.accept().await,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn answer(self) -> Option<tokio::sync::oneshot::Receiver<Option<Session>>> {
-        match self {
-            Self::Ax25(_) => None,
-            Self::Netrom(held) => Some(held.answer()),
-            Self::Rose(held) => Some(held.answer()),
-        }
-    }
-}
-
 /// A call that arrived for a listener and is waiting to be taken.
 pub(crate) enum Incoming {
     Held {
-        key: LinkKey,
+        key: (station::Id, station::Id),
         port: port::Num,
-        held: Box<crate::switch::Held>,
+        held: Held,
     },
     /// An AX.25 link a peer opened, offered when its first text frame
     /// arrived.
@@ -98,7 +73,7 @@ pub(crate) enum Incoming {
         /// the listener's own address: a wildcard listener answers
         /// whatever is called, and the session daemon resolves the
         /// service from it.
-        key: LinkKey,
+        key: (station::Id, station::Id),
         /// The port it arrived on.
         port: port::Num,
         /// The session's end of the link, already connected.
@@ -189,7 +164,7 @@ impl Incoming {
                 user: None,
                 called: None,
                 on_layer3_link: false,
-                session: Answer::Held(Held::Ax25(held)),
+                session: Answer::Held(held),
             },
             Self::Link { key, session, on_layer3_link, .. } => Taken {
                 protocol,

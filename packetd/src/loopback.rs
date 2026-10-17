@@ -25,20 +25,20 @@
 //! has stopped either way.
 
 use tracing::{debug, info};
+use urf::types::station;
 
-use crate::listener::Incoming;
+use crate::listener::{Incoming, Listeners};
 use crate::port;
 use crate::session::{self, Attachment, Closed, Received, Request};
-use crate::switch::{self, LinkKey};
 
 /// Serve a call to one of this station's own addresses.
 ///
 /// Returns the caller's end of it.  The call is offered to whoever
 /// listens for `key.1`, the address dialled; when nobody does, the
 /// session is told [`Closed::NoRoute`] and no thread is left behind.
-pub(crate) fn serve(switch: &switch::Handle, key: LinkKey) -> session::Session {
+pub(crate) fn serve(listeners: &Listeners, key: (station::Id, station::Id)) -> session::Session {
     let (ours, caller) = session::attach();
-    hand_over(switch, ours, key.1, |session| Incoming::Link {
+    hand_over(listeners, ours, key.1, |session| Incoming::Link {
         key,
         port: port::LOCAL,
         session,
@@ -55,14 +55,14 @@ pub(crate) fn serve(switch: &switch::Handle, key: LinkKey) -> session::Session {
 /// back.  Nobody listening means the caller is told
 /// [`Closed::NoRoute`] and no thread is left behind.
 pub(crate) fn hand_over(
-    switch: &switch::Handle,
+    listeners: &Listeners,
     ours: Attachment,
     dialled: impl std::fmt::Display,
     call: impl FnOnce(session::Session) -> Incoming,
 ) {
     let named = dialled.to_string();
     let (theirs, callee) = session::attach();
-    if switch.listeners().offer(call(callee)).is_err() {
+    if listeners.offer(call(callee)).is_err() {
         info!(dialled = %named, "nobody answers there");
         ours.send_closed(Closed::NoRoute);
         return;

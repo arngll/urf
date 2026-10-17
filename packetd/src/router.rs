@@ -933,7 +933,7 @@ impl Router {
                     let _ = routing.send(Ok(Routing::Netrom));
                     let me = self.node;
                     info!(%node, %user, "a circuit to ourselves, over the loopback");
-                    crate::loopback::hand_over(&self.switch, session, node, |s| {
+                    crate::loopback::hand_over(self.switch.listeners(), session, node, |s| {
                         crate::listener::Incoming::Circuit {
                             port: port::LOCAL,
                             node: me,
@@ -1130,7 +1130,7 @@ impl Router {
         by_inp3: bool,
     ) {
         let held = self.holding.hold(id, ());
-        let session = crate::listener::Answer::Held(crate::listener::Held::Netrom(held));
+        let session = crate::listener::Answer::Held(held);
         let call = Incoming::Circuit { port, node, user, dialled, by_inp3, session };
         if self.switch.listeners().offer(call).is_ok() {
             self.answered_at.insert(id, dialled);

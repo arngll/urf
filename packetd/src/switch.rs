@@ -356,7 +356,7 @@ struct Neighbors {
     netrom: BTreeSet<Via<port::Num>>,
 }
 
-pub(crate) struct Held {
+struct Held {
     switch: Handle,
     port: port::Num,
     key: LinkKey,
@@ -364,7 +364,7 @@ pub(crate) struct Held {
 }
 
 impl Held {
-    pub(crate) fn accept(mut self) -> Option<crate::session::Session> {
+    fn accept(mut self) -> Option<crate::session::Session> {
         let (frame, origin) = self.call.take()?;
         self.switch.unhold(&self.key);
         let mac = Arc::clone(self.switch.mac(self.port)?);
@@ -527,11 +527,6 @@ impl std::fmt::Debug for Command {
         }
     }
 }
-
-/// Default maximum number of concurrent links.
-///
-/// Zero is valid (digipeat-only node with no connected-mode links).
-pub(crate) const DEFAULT_MAX_LINKS: usize = 1024;
 
 /// Result of [`Handle::get_or_insert_link`].
 pub(crate) enum InsertOutcome {
@@ -883,7 +878,7 @@ impl Handle {
                     let heard = crate::monitor::Heard {
                         station: *frame.src_id(),
                         port: port_id,
-                        at_unix_ms: crate::now_unix_ms(),
+                        at_unix_ms: crate::subscribers::now_unix_ms(),
                         via: frame.path().hops().collect(),
                     };
                     self.shared.monitor.publish(
@@ -1156,7 +1151,7 @@ impl Handle {
                     pid: ui.pid(),
                 },
                 payload: ui.info().clone(),
-                at_unix_ms: crate::now_unix_ms(),
+                at_unix_ms: crate::subscribers::now_unix_ms(),
             },
             "subscriber_behind",
         );
@@ -1245,7 +1240,7 @@ impl Handle {
                         relay: info.relay(),
                     },
                     payload: Bytes::copy_from_slice(&payload),
-                    at_unix_ms: crate::now_unix_ms(),
+                    at_unix_ms: crate::subscribers::now_unix_ms(),
                 },
                 "subscriber_behind",
             );
@@ -1387,11 +1382,11 @@ impl Handle {
         let via = frame.digipeaters();
         let origin = Origin::Inbound { via, admitted: Admitted::TextService };
         self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key);
-        let held = Box::new(Held {
-            switch: self.clone(),
-            port: port_id,
-            key,
-            call: Some((frame, origin)),
+        let call = Held { switch: self.clone(), port: port_id, key, call: Some((frame, origin)) };
+        let held = crate::served::Held::new(move |reply| {
+            if let Some(reply) = reply {
+                reply.send(call.accept());
+            }
         });
         if let Err(refused) = self.shared.listeners.offer(crate::listener::Incoming::Held {
             key,
@@ -1602,7 +1597,7 @@ impl Handle {
         via: Vec<station::Id>,
     ) -> Result<session::Session, CallRefused> {
         if self.answers_at(crate::listener::Address::Station(remote)) {
-            return Ok(crate::loopback::serve(self, (local.id(), remote)));
+            return Ok(crate::loopback::serve(self.listeners(), (local.id(), remote)));
         }
         self.place(remote, local, via, Served::Session)
     }

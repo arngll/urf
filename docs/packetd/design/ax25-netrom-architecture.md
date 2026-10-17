@@ -76,7 +76,8 @@ packetd/
 │   ├── modem_adapter.rs   # Async gRPC bridge to the modem
 │   ├── switch.rs          # switch::Handle (links, identities, listeners),
 │   │                      #   run_management (link lifecycle)
-│   ├── port.rs            # Thin per-port I/O thread, port::Mac
+│   ├── port.rs            # port::Mac, the port's typed face
+│   ├── port_thread.rs     # Thin per-port I/O thread
 │   ├── link_thread.rs     # Per-link OS thread (state machine,
 │   │                      #   timers, receive window, held frame)
 │   ├── session.rs         # The link's end of a session: channels
@@ -2690,10 +2691,10 @@ by port) moves with `record_link_created`/`record_link_torn_down`,
 and `packetd.port.queue_depth` (by channel) is recorded as the demux
 hands a frame to a port's thread.
 
-#### `port`
+#### `port` and `port_thread`
 
-Per-port OS thread.  A thin I/O wrapper with no protocol knowledge.
-The port owns its `Mac` (shared with the switch via `Arc<Mac>`)
+Per-port OS thread (`port_thread`).  A thin I/O wrapper with no protocol knowledge.
+The port owns its `Mac` (`port`, shared with the switch via `Arc<Mac>`)
 and handles two channels:
 
 ```
@@ -4181,7 +4182,8 @@ circuit awaiting accept and offers it, and `Accept` sends the CONNECT
 ACK, a refusal or the hold running out the choked one, and so is a
 ROSE call, its CALL ACCEPTED going on `Accept` and a refusal clearing
 it NUMBER BUSY.  Both are a `served::Held`, handed out by the
-thread's `served::Holding`.
+thread's `served::Holding`, and so is the switch's AX.25 hold, which
+it makes with `served::Held::new` around its `switch::Held`.
 Each address a listener or bind names is held for its client
 (`Holds`), so a second client asking for it is refused as in use.
 

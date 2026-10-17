@@ -928,10 +928,8 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
             ),
         );
     }
-    let crate::listener::Incoming::Circuit {
-        session: crate::listener::Answer::Held(crate::listener::Held::Netrom(held)),
-        ..
-    } = calls.try_take().expect("offered to the application's listener")
+    let crate::listener::Incoming::Circuit { session: crate::listener::Answer::Held(held), .. } =
+        calls.try_take().expect("offered to the application's listener")
     else {
         panic!("a NET/ROM call is offered held");
     };

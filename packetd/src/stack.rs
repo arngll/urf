@@ -199,7 +199,7 @@ fn stop<H>(running: Running<H>, what: &str, shutdown: fn(&H)) -> bool {
         return false;
     };
     shutdown(&handle);
-    !crate::joined(what, thread)
+    !crate::served::joined(what, thread)
 }
 
 impl Inner {

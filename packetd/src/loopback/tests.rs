@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -22,22 +20,16 @@ fn told(reader: &mut session::Reader) -> Option<Received> {
         .expect("the loopback said nothing")
 }
 
-/// A switch with no ports at all: a loopback needs none.
-fn switchboard() -> switch::Handle {
-    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-    switch::Handle::new(Arc::new(BTreeMap::new()), id("NJ7P"), mgmt_tx)
-}
-
-/// A switch that answers at NJ7P-1, and the calls offered there.
-fn answering_at_nj7p_1() -> (switch::Handle, Calls) {
-    let switch = switchboard();
-    let (_listener, calls) = switch.listeners().register(
+/// Listeners that answer at NJ7P-1, and the calls offered there.
+fn answering_at_nj7p_1() -> (Listeners, Calls) {
+    let listeners = Listeners::new();
+    let (_listener, calls) = listeners.register(
         Kind::Ax25,
         Address::Station(id("NJ7P-1")),
         Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
-    (switch, calls)
+    (listeners, calls)
 }
 
 /// The end of the call offered to `calls`.
@@ -53,8 +45,8 @@ fn callee(calls: &Calls) -> (session::Reader, session::Writer) {
 type Ends = ((session::Reader, session::Writer), (session::Reader, session::Writer));
 
 fn connected() -> Ends {
-    let (switch, calls) = answering_at_nj7p_1();
-    let mut caller = serve(&switch, (id("NJ7P"), id("NJ7P-1"))).split();
+    let (listeners, calls) = answering_at_nj7p_1();
+    let mut caller = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
     let mut callee = callee(&calls);
     assert_eq!(told(&mut caller.0), Some(Received::Connected));
     assert_eq!(told(&mut callee.0), Some(Received::Connected));
@@ -105,10 +97,10 @@ fn an_end_that_stops_reading_ends_the_call_when_written_to() {
 
 #[test]
 fn a_caller_gone_before_the_call_is_joined_leaves_the_callee_told_nothing() {
-    let (switch, calls) = answering_at_nj7p_1();
+    let (listeners, calls) = answering_at_nj7p_1();
     let (ours, caller) = session::attach();
     drop(caller);
-    hand_over(&switch, ours, id("NJ7P-1"), |session| Incoming::Link {
+    hand_over(&listeners, ours, id("NJ7P-1"), |session| Incoming::Link {
         key: (id("NJ7P"), id("NJ7P-1")),
         port: port::LOCAL,
         session,
@@ -121,7 +113,6 @@ fn a_caller_gone_before_the_call_is_joined_leaves_the_callee_told_nothing() {
 
 #[test]
 fn a_call_nobody_answers_is_refused_rather_than_left_connected() {
-    let switch = switchboard();
-    let (mut caller, _to_callee) = serve(&switch, (id("NJ7P"), id("NJ7P-9"))).split();
+    let (mut caller, _to_callee) = serve(&Listeners::new(), (id("NJ7P"), id("NJ7P-9"))).split();
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::NoRoute)));
 }

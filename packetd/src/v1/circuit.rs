@@ -175,7 +175,7 @@ struct Task {
     shown: watch::Sender<Snapshot>,
     reader: Option<session::Reader>,
     writer: Option<session::Writer>,
-    held: Option<crate::listener::Held>,
+    held: Option<crate::served::Held>,
     paclen: Option<NonZeroU16>,
     attachment: Option<Events>,
     pending: VecDeque<v1::CircuitEvent>,

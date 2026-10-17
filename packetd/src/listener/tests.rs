@@ -12,7 +12,9 @@ impl Calls {
 
     pub(crate) fn accept_held(&self) -> Session {
         match self.try_take() {
-            Some(Incoming::Held { held, .. }) => held.accept().expect("the held call is answered"),
+            Some(Incoming::Held { held, .. }) => {
+                held.answer().try_recv().ok().flatten().expect("the held call is answered")
+            }
             _ => panic!("a held call"),
         }
     }
@@ -35,7 +37,7 @@ fn call_to(dialled: &str, port: port::Num) -> Incoming {
     Incoming::Link { key: (id("N7LEM"), id(dialled)), port, session, on_layer3_link: false }
 }
 
-fn key_of(call: &Incoming) -> LinkKey {
+fn key_of(call: &Incoming) -> (station::Id, station::Id) {
     let Incoming::Link { key, .. } = call else {
         panic!("a link");
     };

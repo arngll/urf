@@ -405,7 +405,7 @@ fn rose_setup(
         routes: table,
         params: protocol::rose::state::Params::default(),
         max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
-        out_of_order: rose::OUT_OF_ORDER,
+        out_of_order: crate::config::OUT_OF_ORDER,
         random: || 0,
         coverage: vec![],
         user_port: None,
@@ -867,13 +867,15 @@ impl Run {
                     Incoming::Circuit { session: Answer::Held(held), .. }
                     | Incoming::Rose { session: Answer::Held(held), .. },
                 ) => {
-                    self.answering = held.answer();
-                    return self.answering.is_some();
+                    self.answering = Some(held.answer());
+                    return true;
                 }
-                Some(Incoming::Held { held, .. }) => match held.accept() {
-                    Some(session) => session,
-                    None => return false,
-                },
+                Some(Incoming::Held { held, .. }) => {
+                    match held.answer().try_recv().ok().flatten() {
+                        Some(session) => session,
+                        None => return false,
+                    }
+                }
                 None => return false,
             }
         };

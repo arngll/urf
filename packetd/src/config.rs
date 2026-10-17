@@ -20,7 +20,7 @@ use urf::kdl::{
     kdl_integer, kdl_node, kdl_str, nodes_named, ranged, required, string_of,
 };
 
-use crate::port;
+use urf::types::port;
 
 mod schema;
 mod summary;
@@ -165,11 +165,75 @@ pub(crate) struct NodeConfig {
     pub(crate) max_links: usize,
 }
 
-crate::port::shared_name!(
+/// A name the operator gave something, shared by reference count so
+/// a log field or metrics label is a clone of it, not a copy of the
+/// text.
+macro_rules! shared_name {
+    ($name:ident, $doc:literal) => {
+        #[doc = $doc]
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub(crate) struct $name(std::sync::Arc<str>);
+
+        impl From<&str> for $name {
+            fn from(name: &str) -> Self {
+                Self(std::sync::Arc::from(name))
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(name: String) -> Self {
+                Self(std::sync::Arc::from(name))
+            }
+        }
+
+        impl std::ops::Deref for $name {
+            type Target = str;
+
+            fn deref(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl std::borrow::Borrow<str> for $name {
+            fn borrow(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl PartialEq<str> for $name {
+            fn eq(&self, other: &str) -> bool {
+                &*self.0 == other
+            }
+        }
+
+        impl PartialEq<&str> for $name {
+            fn eq(&self, other: &&str) -> bool {
+                &*self.0 == *other
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    };
+}
+
+/// Default maximum number of concurrent links.
+///
+/// Zero is valid (digipeat-only node with no connected-mode links).
+pub(crate) const DEFAULT_MAX_LINKS: usize = 1024;
+
+/// How long a neighbor that cannot be reached is passed over when the
+/// operator does not say: Linux's `ROSE_DEFAULT_FAIL_TIMEOUT`.
+pub(crate) const OUT_OF_ORDER: Duration = Duration::from_secs(120);
+
+shared_name!(
     ModemName,
     "A modem's name, as the operator gave it: what a port names to say which modem it is on."
 );
-crate::port::shared_name!(
+shared_name!(
     ChannelName,
     "A channel's name on its modem, as the operator and the modem both call it."
 );
@@ -507,14 +571,13 @@ impl Config {
 
 fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, Error> {
     let Some(node) = kdl_node(doc, "node") else {
-        return Ok(NodeConfig { telemetry: false, max_links: crate::switch::DEFAULT_MAX_LINKS });
+        return Ok(NodeConfig { telemetry: false, max_links: DEFAULT_MAX_LINKS });
     };
     let children = block(node, "node")?;
     let read = || -> Result<NodeConfig, Invalid> {
         Ok(NodeConfig {
             telemetry: kdl_bool(children, "telemetry")?.unwrap_or(false),
-            max_links: urf::kdl::kdl_usize(children, "max-links")?
-                .unwrap_or(crate::switch::DEFAULT_MAX_LINKS),
+            max_links: urf::kdl::kdl_usize(children, "max-links")?.unwrap_or(DEFAULT_MAX_LINKS),
         })
     };
     read().map_err(|e| e.under("node").into())
@@ -1058,7 +1121,7 @@ fn parse_max_calls(children: &kdl::KdlDocument) -> Result<MaxCalls, Invalid> {
 /// two when unset, its default.
 fn parse_out_of_order(children: &kdl::KdlDocument) -> Result<Duration, Invalid> {
     let Some(period) = kdl_duration(children, "out-of-order")? else {
-        return Ok(crate::rose::OUT_OF_ORDER);
+        return Ok(OUT_OF_ORDER);
     };
     if (60..=600).contains(&period.as_secs()) {
         return Ok(period);

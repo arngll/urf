@@ -101,6 +101,12 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     }
 }
 
+/// The wall clock, in milliseconds since the epoch, as the session
+/// interface reports time.
+pub(crate) fn now_unix_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
 #[cfg(all(test, packetd_loom))]
 mod loom_models;
 
