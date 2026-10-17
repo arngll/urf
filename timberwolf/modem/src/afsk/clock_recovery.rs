@@ -106,8 +106,8 @@ mod tests {
 
         let mut recovered_bits = Vec::new();
         for &s in &samples {
-            if let Some(bit) = clock.push_sample(s) {
-                recovered_bits.push(bit);
+            if let Some(decision) = clock.push_sample(s) {
+                recovered_bits.push(decision >= 0.0);
             }
         }
 
@@ -146,8 +146,8 @@ mod tests {
 
         let mut recovered_bits = Vec::new();
         for &s in &samples {
-            if let Some(bit) = clock.push_sample(s) {
-                recovered_bits.push(bit);
+            if let Some(decision) = clock.push_sample(s) {
+                recovered_bits.push(decision >= 0.0);
             }
         }
 
@@ -161,7 +161,17 @@ mod tests {
     }
 
     fn decisions(mut clock: ClockRecovery, samples: &[f32]) -> Vec<Option<bool>> {
-        samples.iter().map(|&s| clock.push_sample(s)).collect()
+        samples.iter().map(|&s| clock.push_sample(s).map(|decision| decision >= 0.0)).collect()
+    }
+
+    #[test]
+    fn a_loop_started_half_a_bit_in_fires_half_a_bit_early_on_the_sample_itself() {
+        let mut clock = ClockRecovery::new(4800.0, BAUD_RATE, 0.5).starting_at(0.5);
+        let fired: Vec<Option<f32>> = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+            .iter()
+            .map(|&sample| clock.push_sample(sample))
+            .collect();
+        assert_eq!(fired, [None, Some(1.0), None, None, None, Some(1.0)]);
     }
 
     #[test]
@@ -198,8 +208,8 @@ mod tests {
 
         let mut recovered_bits = Vec::new();
         for &s in &samples {
-            if let Some(bit) = clock.push_sample(s) {
-                recovered_bits.push(bit);
+            if let Some(decision) = clock.push_sample(s) {
+                recovered_bits.push(decision >= 0.0);
             }
         }
 
@@ -261,6 +271,7 @@ mod properties {
             .raised_cosine(&levels, ROLLOFF)
             .into_iter()
             .filter_map(|sample| recovery.push_sample(sample))
+            .map(|decision| decision >= 0.0)
             .collect()
     }
 

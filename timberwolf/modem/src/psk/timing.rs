@@ -78,6 +78,8 @@ fn error(previous: Iq, current: Iq) -> f32 {
 mod tests {
     use super::*;
 
+    const DETECTORS: [Detector; 2] = [Detector::Gardner, Detector::DecisionDirected];
+
     /// A loop at 30 samples a symbol fed the samples 0, 1, 2 and so on,
     /// so that each decision it interpolates is its instant.
     fn ramp(recovery: &mut Recovery) -> Vec<f32> {
@@ -86,27 +88,109 @@ mod tests {
 
     #[test]
     fn a_loop_aligned_to_an_instant_decides_there() {
-        let mut recovery = Recovery::new(30.0, 0.0, 1.0);
-        assert_eq!(recovery.shift_to(29.0), 0.0);
-        assert_eq!(recovery.shift_to(4.5), 5.5);
-        assert_eq!(recovery.shift_to(20.0), -9.0);
-        recovery.align(4.5);
-        assert_eq!(ramp(&mut recovery), [34.5, 64.5]);
+        for detector in DETECTORS {
+            let mut recovery = Recovery::new(detector, 30.0, 0.0, 1.0);
+            assert_eq!(recovery.shift_to(29.0), 0.0);
+            assert_eq!(recovery.shift_to(4.5), 5.5);
+            assert_eq!(recovery.shift_to(20.0), -9.0);
+            recovery.align(4.5);
+            assert_eq!(ramp(&mut recovery), [34.5, 64.5], "{detector:?}");
+        }
     }
 
     #[test]
     fn a_loop_aligned_to_an_instant_already_passed_decides_the_latest_sample() {
-        let mut recovery = Recovery::new(30.0, 0.0, 1.0);
-        let decide = |samples: std::ops::Range<usize>, recovery: &mut Recovery| {
-            samples
-                .filter_map(|n| recovery.push(iq(n as f32, 0.0)))
-                .map(|symbol| symbol.re)
-                .collect::<Vec<f32>>()
-        };
-        assert_eq!(decide(0..29, &mut recovery), Vec::<f32>::new());
-        assert_eq!(recovery.shift_to(15.5), -14.5);
-        recovery.align(15.5);
-        assert_eq!(decide(29..80, &mut recovery), [28.0, 44.5, 74.5]);
+        for detector in DETECTORS {
+            let mut recovery = Recovery::new(detector, 30.0, 0.0, 1.0);
+            let decide = |samples: std::ops::Range<usize>, recovery: &mut Recovery| {
+                samples
+                    .filter_map(|n| recovery.push(iq(n as f32, 0.0)))
+                    .map(|symbol| symbol.re)
+                    .collect::<Vec<f32>>()
+            };
+            assert_eq!(decide(0..29, &mut recovery), Vec::<f32>::new());
+            assert_eq!(recovery.shift_to(15.5), -14.5);
+            recovery.align(15.5);
+            assert_eq!(decide(29..80, &mut recovery), [28.0, 44.5, 74.5], "{detector:?}");
+        }
+    }
+
+    #[test]
+    fn a_loop_answers_for_its_detector() {
+        for detector in DETECTORS {
+            assert_eq!(Recovery::new(detector, 30.0, 0.0, 1.0).detector(), detector);
+        }
+    }
+
+    #[test]
+    fn exact_gardner_errors() {
+        assert_eq!(gardner(iq(1.0, 0.0), iq(-1.0, 0.0), iq(0.0, 0.0)), 0.0);
+        assert_eq!(gardner(iq(1.0, 0.0), iq(-1.0, 0.0), iq(0.5, 0.0)), 1.0);
+        assert_eq!(gardner(iq(1.0, 0.0), iq(-1.0, 0.0), iq(0.0, 0.5)), 0.0);
+        assert_eq!(gardner(iq(0.0, 1.0), iq(0.0, -1.0), iq(0.0, 0.5)), 1.0);
+        assert_eq!(gardner(iq(-1.0, 0.0), iq(1.0, 0.0), iq(0.5, 0.0)), -1.0);
+    }
+
+    /// Generate a QPSK signal at the given samples-per-symbol with RRC-like shaping.
+    fn generate_qpsk_signal(symbols: &[Iq], sps: f32, num_samples: usize) -> Vec<Iq> {
+        let mut output = vec![Iq::default(); num_samples];
+
+        // Simple rectangular pulse shaping (for testing — real system uses RRC).
+        let sps_int = sps.round() as usize;
+        for (i, &sym) in symbols.iter().enumerate() {
+            let start = i * sps_int;
+            for j in 0..sps_int {
+                if start + j < num_samples {
+                    output[start + j] = sym;
+                }
+            }
+        }
+
+        output
+    }
+
+    #[test]
+    fn recovers_symbol_timing() {
+        let sps = 8.0;
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+
+        // Known symbol sequence.
+        let symbols: Vec<Iq> = [0b00, 0b01, 0b11, 0b10, 0b00, 0b11, 0b01, 0b10]
+            .iter()
+            .cycle()
+            .take(100)
+            .map(|&sym| {
+                let i = if sym & 0b10 == 0 { s } else { -s };
+                let q = if sym & 0b01 == 0 { s } else { -s };
+                iq(i, q)
+            })
+            .collect();
+
+        let signal = generate_qpsk_signal(&symbols, sps, symbols.len() * sps as usize);
+
+        let mut ted = Recovery::new(Detector::Gardner, sps, 0.03, 1.0);
+        let mut recovered = Vec::new();
+        for &sample in &signal {
+            if let Some(sym) = ted.push(sample) {
+                recovered.push(sym);
+            }
+        }
+
+        // Should recover roughly one symbol per input symbol.
+        let expected = symbols.len();
+        assert!(
+            recovered.len() > expected / 2,
+            "too few symbols recovered: {} (expected ~{})",
+            recovered.len(),
+            expected
+        );
+
+        // Verify the TED runs and produces symbols at roughly the right rate.
+        assert!(
+            recovered.len() > 20,
+            "should produce symbols after convergence, got {}",
+            recovered.len()
+        );
     }
 
     fn open_loop_slope(mode: crate::psk::Mode, symbol_rate: f32) -> f32 {
@@ -214,7 +298,7 @@ mod properties {
                 let levels: Vec<f32> = bits.iter().map(|&bit| level(bit)).collect();
                 clock.raised_cosine(&levels, ROLLOFF)
             };
-            let mut recovery = Recovery::new(samples_per_symbol, BANDWIDTH, 1.0);
+            let mut recovery = Recovery::new(Detector::DecisionDirected, samples_per_symbol, BANDWIDTH, 1.0);
             let recovered: Vec<(bool, bool)> = shaped(&i)
                 .into_iter()
                 .zip(shaped(&q))
@@ -242,7 +326,7 @@ mod properties {
                 let levels: Vec<f32> = bits.iter().map(|&bit| gain * level(bit)).collect();
                 clock.raised_cosine(&levels, ROLLOFF)
             };
-            let mut recovery = Recovery::new(samples_per_symbol, BANDWIDTH, gain);
+            let mut recovery = Recovery::new(Detector::DecisionDirected, samples_per_symbol, BANDWIDTH, gain);
             let recovered: Vec<(bool, bool)> = shaped(&i)
                 .into_iter()
                 .zip(shaped(&q))

@@ -506,6 +506,18 @@ mod tests {
     use super::*;
     use crate::filter::{Fir, rrc};
 
+    #[test]
+    fn a_second_order_loop_at_no_bandwidth_has_no_gain() {
+        assert_eq!(loop_gains(0.0, 1.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_second_order_loop_at_unit_bandwidth_is_critically_damped_over_its_detectors_gain() {
+        let (kp, ki) = loop_gains(1.0, 2.0);
+        assert!((kp - 0.414_213_56).abs() <= 1e-6, "kp {kp}");
+        assert!((ki - 0.585_786_44).abs() <= 1e-6, "ki {ki}");
+    }
+
     /// Generate a QPSK-modulated I/Q signal with RRC pulse shaping.
     fn generate_qpsk(symbols: &[u8], symbol_rate: f32, sample_rate: f32) -> Vec<Iq> {
         let sps = (sample_rate / symbol_rate).round() as usize;
@@ -531,10 +543,7 @@ mod tests {
     #[test]
     fn gardner_times_1600_symbols_a_second_and_decisions_time_16000() {
         let detector =
-            |mode, rate| match OqpskDemodBuilder::new(rate, 48000.0).mode(mode).build().ted {
-                Timing::Gardner(_) => Detector::Gardner,
-                Timing::DecisionDirected(_) => Detector::DecisionDirected,
-            };
+            |mode, rate| OqpskDemodBuilder::new(rate, 48000.0).mode(mode).build().ted.detector();
         assert_eq!(
             [
                 detector(Mode::Qpsk, 1600.0),
