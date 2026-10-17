@@ -71,16 +71,12 @@ pub(crate) enum Role {
 pub enum Action {
     /// Send raw bytes to the remote (SLIP-encoded block or handshake text).
     Send(Vec<u8>),
-    /// Deliver received file data at the given offset.
-    DeliverData { offset: u32, data: Vec<u8> },
     /// Transfer complete — file fully received.
-    TransferComplete { filename: String, md5: Digest },
+    TransferComplete { filename: String, md5: Digest, body: Vec<u8> },
     /// Transfer complete — file fully sent and acknowledged.
     SendComplete,
     /// Transfer failed.
     Error(String),
-    /// Request file data for sending at the given offset and length.
-    NeedData { offset: u32, length: u32 },
 }
 
 // ---------------------------------------------------------------------------
@@ -89,12 +85,10 @@ pub enum Action {
 
 /// A DIDADIT file transfer session.
 ///
-/// The session is sans-IO: feed incoming bytes via [`receive_bytes`] and
-/// provide file data via [`provide_data`]. Drain actions via
-/// [`drain_actions`] and execute them externally.
+/// The session is sans-IO: feed incoming bytes via [`receive_bytes`].
+/// Drain actions via [`drain_actions`] and execute them externally.
 ///
 /// [`receive_bytes`]: DidaditSession::receive_bytes
-/// [`provide_data`]: DidaditSession::provide_data
 /// [`drain_actions`]: DidaditSession::drain_actions
 #[derive(Debug)]
 pub struct DidaditSession {
@@ -107,12 +101,12 @@ pub struct DidaditSession {
     handshake_buf: Vec<u8>,
 
     // Sender state.
+    body: Vec<u8>,
     unsent: VecDeque<(u32, u32)>,
-    asked: Option<(u32, u32)>,
     block_size: u32,
 
     // Receiver state.
-    hashed: u32,
+    received: Vec<u8>,
     md5_ctx: md5::Md5,
     held: BTreeMap<u32, Vec<u8>>,
 
@@ -125,17 +119,17 @@ impl DidaditSession {
     /// The caller should call [`on_connected`] to initiate the handshake.
     ///
     /// [`on_connected`]: DidaditSession::on_connected
-    pub fn new_sender(info: InfoFields) -> Self {
+    pub fn new_sender(info: InfoFields, body: Vec<u8>) -> Self {
         Self {
             state: State::AwaitHandshake,
             role: Role::Sender,
             info: Some(info),
             slip_buf: BytesMut::new(),
             handshake_buf: Vec::new(),
+            body,
             unsent: VecDeque::new(),
-            asked: None,
             block_size: DEFAULT_BLOCK_SIZE,
-            hashed: 0,
+            received: Vec::new(),
             md5_ctx: <md5::Md5 as md5::Digest>::new(),
             held: BTreeMap::new(),
             actions: Vec::new(),
@@ -143,8 +137,12 @@ impl DidaditSession {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_block_size(info: InfoFields, block_size: std::num::NonZeroU16) -> Self {
-        Self { block_size: block_size.get().into(), ..Self::new_sender(info) }
+    pub(crate) fn with_block_size(
+        info: InfoFields,
+        body: Vec<u8>,
+        block_size: std::num::NonZeroU16,
+    ) -> Self {
+        Self { block_size: block_size.get().into(), ..Self::new_sender(info, body) }
     }
 
     /// Create a new receiver session.
@@ -157,10 +155,10 @@ impl DidaditSession {
             info: None,
             slip_buf: BytesMut::new(),
             handshake_buf: Vec::new(),
+            body: Vec::new(),
             unsent: VecDeque::new(),
-            asked: None,
             block_size: DEFAULT_BLOCK_SIZE,
-            hashed: 0,
+            received: Vec::new(),
             md5_ctx: <md5::Md5 as md5::Digest>::new(),
             held: BTreeMap::new(),
             actions: Vec::new(),
@@ -184,25 +182,6 @@ impl DidaditSession {
             State::Complete | State::Failed => {}
             _ => self.receive_framed(data),
         }
-    }
-
-    /// Provide file data that was previously requested via [`Action::NeedData`].
-    pub fn provide_data(&mut self, offset: u32, data: &[u8]) {
-        if self.state != State::Transferring {
-            return;
-        }
-        let Some((asked, length)) = self.asked.take() else { return };
-        if (offset, u32::try_from(data.len()).ok()) != (asked, Some(length)) {
-            self.state = State::Failed;
-            self.actions.push(Action::Error(format!(
-                "{} bytes at {offset} given for the {length} asked at {asked}",
-                data.len()
-            )));
-            return;
-        }
-        let data_block = block::encode_data(offset, data);
-        self.send_block(&data_block);
-        self.send_next();
     }
 
     /// Current session state.
@@ -392,13 +371,16 @@ impl DidaditSession {
                 let fin_info =
                     self.info.as_ref().map(|i| (i.file_size, i.filename.clone(), i.file_md5));
                 if let Some((file_size, filename, expected_md5)) = fin_info {
-                    if self.hashed == file_size {
+                    if self.hashed() == file_size {
                         let md5_digest = Digest::finish(self.md5_ctx.clone());
                         if md5_digest == expected_md5 {
                             self.send_block(&block::encode_fin_ack());
                             self.state = State::Complete;
-                            self.actions
-                                .push(Action::TransferComplete { filename, md5: md5_digest });
+                            self.actions.push(Action::TransferComplete {
+                                filename,
+                                md5: md5_digest,
+                                body: std::mem::take(&mut self.received),
+                            });
                         } else {
                             self.refuse(format!(
                                 "MD5 mismatch: expected {expected_md5}, got {md5_digest}"
@@ -470,55 +452,57 @@ impl DidaditSession {
     }
 
     fn send_next(&mut self) {
-        let Some((offset, length)) = self.unsent.pop_front() else {
-            self.send_block(&block::encode_fin());
-            self.state = State::AwaitFinAck;
-            return;
-        };
-        let taken = length.min(self.block_size);
-        if taken < length {
-            self.unsent.push_front((offset + taken, length - taken));
+        while let Some((offset, length)) = self.unsent.pop_front() {
+            let taken = length.min(self.block_size);
+            if taken < length {
+                self.unsent.push_front((offset + taken, length - taken));
+            }
+            let start = usize::try_from(offset).unwrap_or(usize::MAX).min(self.body.len());
+            let end = start.saturating_add(taken as usize).min(self.body.len());
+            let data_block = block::encode_data(offset, &self.body[start..end]);
+            self.send_block(&data_block);
         }
-        self.asked = Some((offset, taken));
-        self.actions.push(Action::NeedData { offset, length: taken });
+        self.send_block(&block::encode_fin());
+        self.state = State::AwaitFinAck;
+    }
+
+    fn hashed(&self) -> u32 {
+        u32::try_from(self.received.len()).expect("the data ends within the announced size")
     }
 
     fn accept(&mut self, offset: u32, end: u32, data: Vec<u8>) {
-        if end <= self.hashed {
+        if end <= self.hashed() {
             return;
         }
-        if offset > self.hashed {
+        if offset > self.hashed() {
             let held = self.held.entry(offset).or_default();
             if data.len() > held.len() {
                 *held = data;
             }
             return;
         }
-        self.extend(&data[(self.hashed - offset) as usize..]);
-        while let Some(entry) = self.held.first_entry() {
-            if *entry.key() > self.hashed {
+        self.extend(&data[(self.hashed() - offset) as usize..]);
+        loop {
+            let hashed = self.hashed();
+            let Some(entry) = self.held.first_entry() else { break };
+            if *entry.key() > hashed {
                 break;
             }
             let (offset, data) = entry.remove_entry();
-            if let Some(fresh) = data.get((self.hashed - offset) as usize..) {
+            if let Some(fresh) = data.get((hashed - offset) as usize..) {
                 self.extend(fresh);
             }
         }
     }
 
     fn extend(&mut self, data: &[u8]) {
-        if data.is_empty() {
-            return;
-        }
         <md5::Md5 as md5::Digest>::update(&mut self.md5_ctx, data);
-        let offset = self.hashed;
-        self.hashed += u32::try_from(data.len()).expect("the data ends within the announced size");
-        self.actions.push(Action::DeliverData { offset, data: data.to_vec() });
+        self.received.extend_from_slice(data);
     }
 
     fn missing(&self, file_size: u32) -> Vec<(u32, u32)> {
         let mut gaps = Vec::new();
-        let mut at = self.hashed;
+        let mut at = self.hashed();
         for (&offset, data) in &self.held {
             if offset > at {
                 gaps.push((at, offset - at));
@@ -596,8 +580,8 @@ mod tests {
         step(sender, receiver); // Handshake init → receiver.
         step(receiver, sender); // OK → sender; sender queues INFO.
         step(sender, receiver); // INFO → receiver; receiver queues START.
-        step(receiver, sender); // START → sender; sender queues NeedData.
-        assert_eq!(sender.state(), State::Transferring);
+        step(receiver, sender); // START → sender; sender queues the blocks.
+        assert_eq!(sender.state(), State::AwaitFinAck);
         assert_eq!(receiver.state(), State::Transferring);
     }
 
@@ -605,7 +589,7 @@ mod tests {
 
     #[test]
     fn sender_sends_handshake_on_connect() {
-        let mut sender = DidaditSession::new_sender(test_info());
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
         sender.on_connected();
         let actions = sender.drain_actions();
         assert_eq!(actions.len(), 1);
@@ -660,7 +644,7 @@ mod tests {
 
     #[test]
     fn a_start_block_that_will_not_parse_is_refused_with_an_err() {
-        let mut sender = DidaditSession::new_sender(test_info());
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
         sender.on_connected();
         sender.receive_bytes(HANDSHAKE_OK);
         sender.drain_actions();
@@ -684,28 +668,23 @@ mod tests {
     #[test]
     fn full_transfer_small_file() {
         let file_data = b"0123456789";
-        let info = test_info();
-        let mut sender = DidaditSession::new_sender(info);
+        let mut sender = DidaditSession::new_sender(test_info(), file_data.to_vec());
         let mut receiver = DidaditSession::new_receiver();
 
         run_to_transferring(&mut sender, &mut receiver);
-
-        let actions = sender.drain_actions();
-        let need_data = actions.iter().find(|a| matches!(a, Action::NeedData { .. })).unwrap();
-        if let Action::NeedData { offset, length } = need_data {
-            assert_eq!(*offset, 0);
-            assert_eq!(*length, 10);
-        }
-
-        // Provide data and finish.
-        sender.provide_data(0, file_data);
-        assert_eq!(sender.state(), State::AwaitFinAck);
 
         // Relay DATA + FIN → receiver.
         step(&mut sender, &mut receiver);
         assert_eq!(receiver.state(), State::Complete);
         let rx_actions = receiver.drain_actions();
-        assert!(rx_actions.iter().any(|a| matches!(a, Action::TransferComplete { .. })));
+        assert_eq!(
+            rx_actions.last(),
+            Some(&Action::TransferComplete {
+                filename: "test.bin".into(),
+                md5: Digest::of(file_data),
+                body: file_data.to_vec(),
+            })
+        );
 
         // Manually relay the FINACK bytes to sender (they were
         // in the drained rx_actions).
@@ -720,11 +699,11 @@ mod tests {
 
     #[test]
     fn sender_abort_mid_transfer() {
-        let mut sender = DidaditSession::new_sender(test_info());
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
         let mut receiver = DidaditSession::new_receiver();
 
         run_to_transferring(&mut sender, &mut receiver);
-        sender.drain_actions(); // Discard NeedData.
+        sender.drain_actions(); // Discard the blocks.
 
         // Inject an ABORT block into receiver.
         let abort = block::Block { block_type: block::BlockType::Abort, payload: Vec::new() };
@@ -739,7 +718,7 @@ mod tests {
 
     #[test]
     fn data_beyond_the_announced_size_is_refused_not_stored() {
-        let mut sender = DidaditSession::new_sender(test_info());
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
         receiver.drain_actions();
@@ -747,7 +726,10 @@ mod tests {
         let wire = block::encode_data(4000, b"xx").encode();
         receiver.receive_bytes(&framing::encode(&wire));
         let actions = receiver.drain_actions();
-        assert!(!actions.iter().any(|a| matches!(a, Action::DeliverData { .. })), "{actions:?}");
+        assert!(
+            !actions.iter().any(|a| matches!(a, Action::TransferComplete { .. })),
+            "{actions:?}"
+        );
         assert!(
             actions.iter().any(|a| matches!(a, Action::Error(e) if e == "DATA at 4000 for 2 bytes is past the 10 bytes announced")),
             "{actions:?}"
@@ -756,21 +738,16 @@ mod tests {
 
     #[test]
     fn a_retransmit_request_past_the_announced_size_is_refused() {
-        let mut sender = DidaditSession::new_sender(test_info());
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
-        sender.drain_actions();
-        sender.provide_data(0, b"0123456789");
-        assert_eq!(sender.state(), State::AwaitFinAck);
         sender.drain_actions();
 
         let wire = block::encode_req(&[(4000, 2)]).encode();
         sender.receive_bytes(&framing::encode(&wire));
-        let actions = sender.drain_actions();
-        assert!(!actions.iter().any(|a| matches!(a, Action::NeedData { .. })), "{actions:?}");
-        assert!(
-            actions.iter().any(|a| matches!(a, Action::Error(e) if e == "REQ at 4000 for 2 bytes is past the 10 bytes announced")),
-            "{actions:?}"
+        assert_eq!(
+            sender.drain_actions(),
+            vec![Action::Error("REQ at 4000 for 2 bytes is past the 10 bytes announced".into())]
         );
     }
 
@@ -778,7 +755,7 @@ mod tests {
 
     #[test]
     fn receiver_rejects_with_err_block() {
-        let mut sender = DidaditSession::new_sender(test_info());
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
         let mut receiver = DidaditSession::new_receiver();
 
         // Handshake + sender sends INFO.
@@ -811,14 +788,11 @@ mod tests {
         let mut info = test_info();
         info.file_md5 = "0000000000000000000000000000dead".parse().unwrap();
 
-        let mut sender = DidaditSession::new_sender(info);
+        let mut sender = DidaditSession::new_sender(info, b"0123456789".to_vec());
         let mut receiver = DidaditSession::new_receiver();
 
         run_to_transferring(&mut sender, &mut receiver);
-        sender.drain_actions(); // Discard NeedData.
         receiver.drain_actions();
-
-        sender.provide_data(0, b"0123456789");
 
         step(&mut sender, &mut receiver);
         let mismatch = "MD5 mismatch: expected 0000000000000000000000000000dead, \
@@ -828,7 +802,6 @@ mod tests {
         assert_eq!(
             rx_actions,
             vec![
-                Action::DeliverData { offset: 0, data: b"0123456789".to_vec() },
                 Action::Send(framing::encode(&block::encode_err(mismatch).encode())),
                 Action::Error(mismatch.into()),
             ]
@@ -846,7 +819,7 @@ mod tests {
 
     #[test]
     fn sender_state_transitions() {
-        let mut sender = DidaditSession::new_sender(test_info());
+        let mut sender = DidaditSession::new_sender(test_info(), b"0123456789".to_vec());
         assert_eq!(sender.state(), State::AwaitHandshake);
 
         sender.on_connected();
@@ -878,7 +851,7 @@ mod tests {
             protocol_version: 1,
         };
 
-        let mut sender = DidaditSession::new_sender(info);
+        let mut sender = DidaditSession::new_sender(info, file_data.to_vec());
         let mut receiver = DidaditSession::new_receiver();
 
         // Handshake.
@@ -895,13 +868,14 @@ mod tests {
         let framed = framing::encode(&wire);
         sender.receive_bytes(&framed);
 
-        let actions = sender.drain_actions();
-        assert_eq!(sender.state(), State::Transferring);
-        let need = actions.iter().find(|a| matches!(a, Action::NeedData { .. })).unwrap();
-        if let Action::NeedData { offset, length } = need {
-            assert_eq!(*offset, 5);
-            assert_eq!(*length, 5);
-        }
+        assert_eq!(
+            sender.drain_actions(),
+            vec![
+                Action::Send(framing::encode(&block::encode_data(5, b"56789").encode())),
+                Action::Send(framing::encode(&block::encode_fin().encode())),
+            ]
+        );
+        assert_eq!(sender.state(), State::AwaitFinAck);
     }
 
     // -- Selective retransmit --
@@ -910,39 +884,67 @@ mod tests {
     fn a_lost_block_is_asked_for_again_and_only_it() {
         let file_data = b"0123456789";
         let info = InfoFields::for_body("test.bin".into(), file_data, None).unwrap();
-        let mut sender =
-            DidaditSession::with_block_size(info, std::num::NonZeroU16::new(5).unwrap());
+        let mut sender = DidaditSession::with_block_size(
+            info,
+            file_data.to_vec(),
+            std::num::NonZeroU16::new(5).unwrap(),
+        );
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
-        assert_eq!(sender.drain_actions(), vec![Action::NeedData { offset: 0, length: 5 }]);
+        let sent = sender.drain_actions();
+        assert_eq!(sent, vec![data(0, b"01234"), data(5, b"56789"), Action::Send(fin())]);
 
-        sender.provide_data(0, &file_data[..5]);
-        let lost = sender.drain_actions();
-        assert_eq!(lost[1], Action::NeedData { offset: 5, length: 5 });
-        sender.provide_data(5, &file_data[5..]);
-        step(&mut sender, &mut receiver);
-        assert_eq!(
-            receiver.drain_actions(),
-            vec![Action::Send(framing::encode(&block::encode_req(&[(0, 5)]).encode()))]
-        );
+        receiver.receive_bytes(&collect_sends(&sent[1..]));
+        assert_eq!(receiver.drain_actions(), vec![req(&[(0, 5)])]);
 
         sender.receive_bytes(&framing::encode(&block::encode_req(&[(0, 5)]).encode()));
-        assert_eq!(sender.drain_actions(), vec![Action::NeedData { offset: 0, length: 5 }]);
-        sender.provide_data(0, &file_data[..5]);
-        step(&mut sender, &mut receiver);
+        assert_eq!(sender.drain_actions(), vec![data(0, b"01234"), Action::Send(fin())]);
+        receiver.receive_bytes(&collect_sends(&[data(0, b"01234"), Action::Send(fin())]));
         assert_eq!(
             receiver.drain_actions(),
             vec![
-                Action::DeliverData { offset: 0, data: b"01234".to_vec() },
-                Action::DeliverData { offset: 5, data: b"56789".to_vec() },
                 Action::Send(framing::encode(&block::encode_fin_ack().encode())),
                 Action::TransferComplete {
                     filename: "test.bin".into(),
-                    md5: Digest::of(file_data)
+                    md5: Digest::of(file_data),
+                    body: file_data.to_vec(),
                 },
             ]
         );
         assert_eq!(receiver.state(), State::Complete);
+    }
+
+    #[test]
+    fn blocks_heard_out_of_order_and_twice_are_handed_back_as_the_file() {
+        let file_data = b"0123456789";
+        let info = InfoFields::for_body("test.bin".into(), file_data, None).unwrap();
+        let mut sender = DidaditSession::new_sender(info, file_data.to_vec());
+        let mut receiver = DidaditSession::new_receiver();
+        run_to_transferring(&mut sender, &mut receiver);
+        sender.drain_actions();
+
+        for (offset, bytes) in
+            [(3, &b"345"[..]), (0, b"012"), (0, b"012"), (6, b"6789"), (2, b"2345"), (3, b"345")]
+        {
+            receiver.receive_bytes(&collect_sends(&[data(offset, bytes)]));
+        }
+        receiver.receive_bytes(&fin());
+        assert_eq!(
+            receiver.drain_actions().last(),
+            Some(&Action::TransferComplete {
+                filename: "test.bin".into(),
+                md5: Digest::of(file_data),
+                body: file_data.to_vec(),
+            })
+        );
+    }
+
+    fn data(offset: u32, bytes: &[u8]) -> Action {
+        Action::Send(framing::encode(&block::encode_data(offset, bytes).encode()))
+    }
+
+    fn fin() -> Vec<u8> {
+        framing::encode(&block::encode_fin().encode())
     }
 
     fn corrupt(block: &Block) -> Vec<u8> {
@@ -959,40 +961,30 @@ mod tests {
     fn a_data_block_that_fails_its_crc_is_dropped_and_asked_for_when_the_fin_comes() {
         let file_data = b"0123456789";
         let info = InfoFields::for_body("test.bin".into(), file_data, None).unwrap();
-        let mut sender =
-            DidaditSession::with_block_size(info, std::num::NonZeroU16::new(5).unwrap());
+        let mut sender = DidaditSession::with_block_size(
+            info,
+            file_data.to_vec(),
+            std::num::NonZeroU16::new(5).unwrap(),
+        );
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
-        sender.drain_actions();
+        let sent = sender.drain_actions();
 
         receiver.receive_bytes(&corrupt(&block::encode_data(0, &file_data[..5])));
         assert_eq!(receiver.drain_actions(), vec![]);
         assert_eq!(receiver.state(), State::Transferring);
 
-        sender.provide_data(0, &file_data[..5]);
-        sender.drain_actions();
-        sender.provide_data(5, &file_data[5..]);
-        step(&mut sender, &mut receiver);
+        receiver.receive_bytes(&collect_sends(&sent[1..]));
         assert_eq!(receiver.drain_actions(), vec![req(&[(0, 5)])]);
     }
 
-    fn settle(
-        sender: &mut DidaditSession,
-        receiver: &mut DidaditSession,
-        file: &[u8],
-    ) -> Vec<Action> {
+    fn settle(sender: &mut DidaditSession, receiver: &mut DidaditSession) -> Vec<Action> {
         let mut heard = Vec::new();
         loop {
             let mut to_rx = Vec::new();
-            let mut provided = false;
             for action in sender.drain_actions() {
                 match action {
                     Action::Send(bytes) => to_rx.extend_from_slice(&bytes),
-                    Action::NeedData { offset, length } => {
-                        let at = offset as usize;
-                        sender.provide_data(offset, &file[at..at + length as usize]);
-                        provided = true;
-                    }
                     other => heard.push(other),
                 }
             }
@@ -1003,7 +995,7 @@ mod tests {
                     other => heard.push(other),
                 }
             }
-            if to_rx.is_empty() && to_tx.is_empty() && !provided {
+            if to_rx.is_empty() && to_tx.is_empty() {
                 return heard;
             }
             receiver.receive_bytes(&to_rx);
@@ -1015,22 +1007,23 @@ mod tests {
     fn a_data_block_that_fails_its_crc_is_sent_again_and_the_transfer_completes() {
         let file_data = b"0123456789";
         let info = InfoFields::for_body("test.bin".into(), file_data, None).unwrap();
-        let mut sender =
-            DidaditSession::with_block_size(info, std::num::NonZeroU16::new(5).unwrap());
+        let mut sender = DidaditSession::with_block_size(
+            info,
+            file_data.to_vec(),
+            std::num::NonZeroU16::new(5).unwrap(),
+        );
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
-        sender.drain_actions();
-
-        sender.provide_data(0, &file_data[..5]);
-        sender.drain_actions();
+        let sent = sender.drain_actions();
         receiver.receive_bytes(&corrupt(&block::encode_data(0, &file_data[..5])));
-        sender.provide_data(5, &file_data[5..]);
+        receiver.receive_bytes(&collect_sends(&sent[1..]));
 
-        let heard = settle(&mut sender, &mut receiver, file_data);
+        let heard = settle(&mut sender, &mut receiver);
         assert!(heard.iter().all(|a| !matches!(a, Action::Error(_))), "{heard:?}");
         assert!(heard.contains(&Action::TransferComplete {
             filename: "test.bin".into(),
-            md5: Digest::of(file_data)
+            md5: Digest::of(file_data),
+            body: file_data.to_vec(),
         }));
         assert!(heard.contains(&Action::SendComplete));
         assert_eq!((sender.state(), receiver.state()), (State::Complete, State::Complete));
@@ -1040,11 +1033,9 @@ mod tests {
     fn a_fin_that_fails_its_crc_is_answered_with_what_is_missing_and_the_sender_ends_again() {
         let file_data = b"0123456789";
         let info = InfoFields::for_body("test.bin".into(), file_data, None).unwrap();
-        let mut sender = DidaditSession::new_sender(info);
+        let mut sender = DidaditSession::new_sender(info, file_data.to_vec());
         let mut receiver = DidaditSession::new_receiver();
         run_to_transferring(&mut sender, &mut receiver);
-        sender.drain_actions();
-        sender.provide_data(0, file_data);
         let sent = sender.drain_actions();
         assert_eq!(sender.state(), State::AwaitFinAck);
         let Action::Send(data) = &sent[0] else { panic!("{sent:?}") };
@@ -1074,28 +1065,19 @@ mod tests {
             protocol_version: 1,
         };
 
-        let mut sender = DidaditSession::new_sender(info);
+        let mut sender = DidaditSession::new_sender(info, file_data.to_vec());
         let mut receiver = DidaditSession::new_receiver();
 
         run_to_transferring(&mut sender, &mut receiver);
-        sender.drain_actions(); // Discard NeedData.
-
-        sender.provide_data(0, file_data);
 
         step(&mut sender, &mut receiver);
 
         let rx_actions = receiver.drain_actions();
-        let delivered: Vec<u8> = rx_actions
-            .iter()
-            .filter_map(|a| match a {
-                Action::DeliverData { data, .. } => Some(data.clone()),
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        assert_eq!(delivered, file_data);
-
-        assert!(rx_actions.iter().any(|a| matches!(a, Action::TransferComplete { .. })));
+        let delivered = rx_actions.iter().find_map(|a| match a {
+            Action::TransferComplete { body, .. } => Some(body.clone()),
+            _ => None,
+        });
+        assert_eq!(delivered.as_deref(), Some(&file_data[..]));
 
         // Manually relay FINACK to sender.
         let finack_bytes = collect_sends(&rx_actions);

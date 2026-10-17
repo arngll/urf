@@ -75,8 +75,8 @@ pub enum Error {
     Didadit { side: &'static str, reason: String },
     #[error("DIDADIT send: the sender was given data")]
     SenderGivenData,
-    #[error("DIDADIT recv: the receiver was asked for data")]
-    ReceiverAskedForData,
+    #[error("DIDADIT recv: the receiver was told it had sent")]
+    ReceiverSent,
     #[error("binary transfer: {0}")]
     Transfer(transfer::TransferError),
     #[error("unexpected body data")]
@@ -263,7 +263,6 @@ impl Deciding {
             }
             Transfer::Didadit => BinaryPhase::ReceivingDidadit(Box::new(ReceivingDidadit {
                 didadit: DidaditSession::new_receiver(),
-                body: Vec::new(),
                 receiving,
             })),
         };
@@ -304,7 +303,6 @@ pub struct ReceivingBlocks {
 #[derive(Debug)]
 pub struct ReceivingDidadit {
     didadit: DidaditSession,
-    body: Vec<u8>,
     receiving: Receiving,
 }
 
@@ -633,17 +631,15 @@ fn sender_for(entry: &Proposed) -> Result<DidaditSession, TooLarge> {
         &entry.wire,
         u64::try_from(entry.created.as_second()).ok(),
     )?;
-    let mut session = DidaditSession::new_sender(info);
+    let mut session = DidaditSession::new_sender(info, entry.wire.clone());
     session.on_connected();
     Ok(session)
 }
 
 #[derive(Debug)]
 enum Own {
-    NeedData { offset: u32, length: u32 },
     Sent,
-    Data(Vec<u8>),
-    Received,
+    Received(Vec<u8>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -674,10 +670,8 @@ fn drive(
                     fwd.push(FwdAction::Error(Error::Didadit { side, reason: e }));
                     return Some(Leave::Failed);
                 }
-                DidaditAction::NeedData { offset, length } => Own::NeedData { offset, length },
                 DidaditAction::SendComplete => Own::Sent,
-                DidaditAction::DeliverData { data, .. } => Own::Data(data),
-                DidaditAction::TransferComplete { .. } => Own::Received,
+                DidaditAction::TransferComplete { body, .. } => Own::Received(body),
             };
             if let Some(leave) = own(action, session, fwd) {
                 return Some(leave);
@@ -723,14 +717,6 @@ impl SendingDidadit {
         let mut fwd = Vec::new();
         let Self { didadit, tx_queue, dispositions, didadit_tx_idx, sent, .. } = &mut self;
         let left = drive(didadit, "send", &mut fwd, |own, session, fwd| match own {
-            Own::NeedData { offset, length } => {
-                let body = &tx_queue[*didadit_tx_idx].wire;
-                let start = usize::try_from(offset).unwrap_or(usize::MAX).min(body.len());
-                let end = start.saturating_add(length as usize).min(body.len());
-                let chunk = &body[start..end];
-                session.provide_data(offset, chunk);
-                None
-            }
             Own::Sent => {
                 sent.push(tx_queue[*didadit_tx_idx].msg_id);
                 // Advance to next accepted message.
@@ -752,7 +738,7 @@ impl SendingDidadit {
                     None => Some(Leave::Finished),
                 }
             }
-            Own::Data(_) | Own::Received => {
+            Own::Received(_) => {
                 fwd.push(FwdAction::Error(Error::SenderGivenData));
                 Some(Leave::Failed)
             }
@@ -828,13 +814,9 @@ impl ReceivingDidadit {
     fn process_data(mut self, data: &[u8]) -> (Vec<FwdAction>, Transition) {
         self.didadit.receive_bytes(data);
         let mut fwd = Vec::new();
-        let Self { didadit, body, receiving } = &mut self;
+        let Self { didadit, receiving } = &mut self;
         let left = drive(didadit, "recv", &mut fwd, |own, session, fwd| match own {
-            Own::Data(data) => {
-                body.extend_from_slice(&data);
-                None
-            }
-            Own::Received => {
+            Own::Received(body) => {
                 if let Some(proposal) = receiving.proposals.get(receiving.index) {
                     fwd.push(match proposal {
                         Proposal::Message(prop) => FwdAction::StoreMessage(Delivery {
@@ -843,7 +825,7 @@ impl ReceivingDidadit {
                             dst: prop.dst(),
                             bid: Some(prop.bid.clone()),
                             subject: prop.bid.to_string(),
-                            body: bytes::Bytes::from(std::mem::take(body)),
+                            body: bytes::Bytes::from(body),
                             attachments: Vec::new(),
                         }),
                         Proposal::Encapsulated { bid, .. } => {
@@ -857,11 +839,10 @@ impl ReceivingDidadit {
                 }
                 // Prepare receiver for the next message.
                 *session = DidaditSession::new_receiver();
-                body.clear();
                 None
             }
-            Own::NeedData { .. } | Own::Sent => {
-                fwd.push(FwdAction::Error(Error::ReceiverAskedForData));
+            Own::Sent => {
+                fwd.push(FwdAction::Error(Error::ReceiverSent));
                 Some(Leave::Failed)
             }
         });

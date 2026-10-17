@@ -1227,7 +1227,7 @@ fn didadit_receive_small_message() {
 
     // Build the DIDADIT sender-side data.
     let info = InfoFields::for_body("DBID1".into(), body, None).unwrap();
-    let mut sender = DidaditSession::new_sender(info);
+    let mut sender = DidaditSession::new_sender(info, body.to_vec());
     sender.on_connected();
 
     let mut stored: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1248,36 +1248,28 @@ fn didadit_receive_small_message() {
         }
 
         for a in actions {
-            match a {
-                DidaditAction::Send(d) => {
-                    let bp = phase_slot.take().expect("phase consumed twice");
-                    let (fwd, outcome) = bp.process_data(&mut d.clone());
-                    for fa in &fwd {
-                        if let FwdAction::StoreMessage(delivery) = fa {
-                            stored.push((
-                                delivery.bid.as_ref().map_or_else(String::new, ToString::to_string),
-                                delivery.body.to_vec(),
-                            ));
-                        }
-                    }
-                    let reply = collect_sends(&fwd);
-                    if !reply.is_empty() {
-                        sender.receive_bytes(&reply);
-                    }
-                    match outcome {
-                        Transition::Binary(bp) => phase_slot = Some(bp),
-                        Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {
-                            done = true;
-                            break;
-                        }
+            if let DidaditAction::Send(d) = a {
+                let bp = phase_slot.take().expect("phase consumed twice");
+                let (fwd, outcome) = bp.process_data(&mut d.clone());
+                for fa in &fwd {
+                    if let FwdAction::StoreMessage(delivery) = fa {
+                        stored.push((
+                            delivery.bid.as_ref().map_or_else(String::new, ToString::to_string),
+                            delivery.body.to_vec(),
+                        ));
                     }
                 }
-                DidaditAction::NeedData { offset, length } => {
-                    let start = usize::try_from(offset).unwrap_or(usize::MAX);
-                    let end = (start + length as usize).min(body.len());
-                    sender.provide_data(offset, &body[start..end]);
+                let reply = collect_sends(&fwd);
+                if !reply.is_empty() {
+                    sender.receive_bytes(&reply);
                 }
-                _ => {}
+                match outcome {
+                    Transition::Binary(bp) => phase_slot = Some(bp),
+                    Transition::Done(_) | Transition::Line(_) | Transition::Decide(_) => {
+                        done = true;
+                        break;
+                    }
+                }
             }
         }
     }
@@ -1299,13 +1291,16 @@ fn didadit_receive_error() {
     let Transition::Binary(binary_phase) = next else { panic!("expected Binary phase") };
 
     // Send the DIDADIT handshake, then an ERR block.
-    let mut sender = DidaditSession::new_sender(InfoFields {
-        filename: "EBID".into(),
-        file_size: 10,
-        file_md5: crate::mail::didadit::block::Digest([0xDD; 16]),
-        file_date: None,
-        protocol_version: 1,
-    });
+    let mut sender = DidaditSession::new_sender(
+        InfoFields {
+            filename: "EBID".into(),
+            file_size: 10,
+            file_md5: crate::mail::didadit::block::Digest([0xDD; 16]),
+            file_date: None,
+            protocol_version: 1,
+        },
+        Vec::new(),
+    );
     sender.on_connected();
 
     let tx = sender.drain_actions();

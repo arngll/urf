@@ -28,10 +28,14 @@ fn fate() -> impl Strategy<Value = Fate> {
     ]
 }
 
-fn kind(frame: &[u8]) -> Option<BlockType> {
+fn block_of(frame: &[u8]) -> Option<block::Block> {
     let inner = frame.strip_prefix(&[0xC0])?.strip_suffix(&[0xC0])?;
     let wire = framing::decode(inner).ok()?;
-    block::Block::decode(&wire).ok().map(|b| b.block_type)
+    block::Block::decode(&wire).ok()
+}
+
+fn kind(frame: &[u8]) -> Option<BlockType> {
+    block_of(frame).map(|b| b.block_type)
 }
 
 fn corrupted(frame: &[u8]) -> Vec<u8> {
@@ -41,17 +45,25 @@ fn corrupted(frame: &[u8]) -> Vec<u8> {
     framing::encode(&wire)
 }
 
+fn data_span(frame: &[u8]) -> Option<(u32, u32)> {
+    let block = block_of(frame)?;
+    if block.block_type != BlockType::Data {
+        return None;
+    }
+    let (offset, data) = block::decode_data(&block.payload).ok()?;
+    Some((offset, u32::try_from(data.len()).ok()?))
+}
+
 #[derive(Debug, Default)]
 struct Sender {
-    asked: Vec<(u32, u32)>,
+    blocks: Vec<(u32, u32)>,
     sent: usize,
     errors: Vec<String>,
 }
 
 #[derive(Debug, Default)]
 struct Receiver {
-    delivered: Vec<(u32, Vec<u8>)>,
-    completed: Vec<(String, Digest)>,
+    completed: Vec<(String, Digest, Vec<u8>)>,
     errors: Vec<String>,
 }
 
@@ -117,7 +129,7 @@ struct Run {
 }
 
 impl Run {
-    fn round(&mut self, file: &[u8]) -> bool {
+    fn round(&mut self) -> bool {
         let mut to_rx = Vec::new();
         let mut to_tx = Vec::new();
         let from_tx = self.tx.drain_actions();
@@ -129,7 +141,7 @@ impl Run {
             self.link.release(&mut to_rx);
         }
         for action in from_tx {
-            self.sender_acted(action, file, &mut to_rx);
+            self.sender_acted(action, &mut to_rx);
         }
         for action in from_rx {
             self.receiver_acted(action, &mut to_tx);
@@ -143,14 +155,11 @@ impl Run {
         true
     }
 
-    fn sender_acted(&mut self, action: Action, file: &[u8], to_rx: &mut Vec<u8>) {
+    fn sender_acted(&mut self, action: Action, to_rx: &mut Vec<u8>) {
         match action {
-            Action::Send(frame) => self.link.carry(frame, to_rx),
-            Action::NeedData { offset, length } => {
-                self.sender.asked.push((offset, length));
-                let start = (offset as usize).min(file.len());
-                let end = start.saturating_add(length as usize).min(file.len());
-                self.tx.provide_data(offset, &file[start..end]);
+            Action::Send(frame) => {
+                self.sender.blocks.extend(data_span(&frame));
+                self.link.carry(frame, to_rx);
             }
             Action::SendComplete => self.sender.sent += 1,
             Action::Error(e) => self.sender.errors.push(e),
@@ -161,9 +170,8 @@ impl Run {
     fn receiver_acted(&mut self, action: Action, to_tx: &mut Vec<u8>) {
         match action {
             Action::Send(frame) => to_tx.extend_from_slice(&frame),
-            Action::DeliverData { offset, data } => self.receiver.delivered.push((offset, data)),
-            Action::TransferComplete { filename, md5 } => {
-                self.receiver.completed.push((filename, md5));
+            Action::TransferComplete { filename, md5, body } => {
+                self.receiver.completed.push((filename, md5, body));
             }
             Action::Error(e) => self.receiver.errors.push(e),
             other => panic!("the receiver acted as a sender: {other:?}"),
@@ -174,7 +182,7 @@ impl Run {
 fn transfer(file: Vec<u8>, block_size: NonZeroU16, fates: Vec<Fate>) -> Transfer {
     let info = InfoFields::for_body("file.bin".into(), &file, None).unwrap();
     let mut run = Run {
-        tx: DidaditSession::with_block_size(info, block_size),
+        tx: DidaditSession::with_block_size(info, file.clone(), block_size),
         rx: DidaditSession::new_receiver(),
         link: Link { fates: fates.into(), held: Vec::new() },
         sender: Sender::default(),
@@ -185,7 +193,7 @@ fn transfer(file: Vec<u8>, block_size: NonZeroU16, fates: Vec<Fate>) -> Transfer
     let mut rounds = 0;
     while rounds < 100_000 {
         rounds += 1;
-        if !run.round(&file) {
+        if !run.round() {
             break;
         }
     }
@@ -204,24 +212,14 @@ fn assert_model(t: &Transfer) {
     assert!(t.rounds < 100_000, "the transfer never settled");
     assert_eq!(t.sender.errors, Vec::<String>::new());
     assert_eq!(t.receiver.errors, Vec::<String>::new());
-    for &(offset, length) in &t.sender.asked {
-        assert!(length > 0 && length <= u32::from(t.block_size), "asked {offset}+{length}");
-        assert!(offset.checked_add(length).is_some_and(|end| end <= size), "asked {offset}");
+    for &(offset, length) in &t.sender.blocks {
+        assert!(length > 0 && length <= u32::from(t.block_size), "sent {offset}+{length}");
+        assert!(offset.checked_add(length).is_some_and(|end| end <= size), "sent {offset}");
     }
-    let mut next = 0u32;
-    let mut assembled = Vec::new();
-    for (offset, data) in &t.receiver.delivered {
-        assert_eq!(*offset, next, "data delivered out of order or twice");
-        next += u32::try_from(data.len()).unwrap();
-        assembled.extend_from_slice(data);
-    }
-    assert!(
-        assembled == t.file,
-        "assembled {} bytes of the {} sent",
-        assembled.len(),
-        t.file.len()
+    assert_eq!(
+        t.receiver.completed,
+        vec![("file.bin".to_owned(), Digest::of(&t.file), t.file.clone())]
     );
-    assert_eq!(t.receiver.completed, vec![("file.bin".to_owned(), Digest::of(&t.file))]);
     assert_eq!(t.sender.sent, 1);
     assert_eq!(t.states, (State::Complete, State::Complete));
 }
@@ -251,7 +249,7 @@ proptest! {
             .step_by(usize::from(block_size))
             .map(|offset| (offset, (size - offset).min(u32::from(block_size))))
             .collect();
-        prop_assert_eq!(&t.sender.asked, &blocks);
+        prop_assert_eq!(&t.sender.blocks, &blocks);
     }
 
     #[test]
@@ -265,7 +263,7 @@ proptest! {
     ) {
         let size = u32::try_from(file.len()).unwrap();
         let info = InfoFields::for_body("file.bin".into(), &file, None).unwrap();
-        let mut tx = DidaditSession::new_sender(info);
+        let mut tx = DidaditSession::new_sender(info, file.clone());
         let mut rx = DidaditSession::new_receiver();
         tx.on_connected();
         for _ in 0..lead {
@@ -292,15 +290,15 @@ proptest! {
         }
         let announced = lead >= 3;
         for action in rx.drain_actions() {
-            if let Action::DeliverData { offset, data } = action
+            if let Action::TransferComplete { body, .. } = action
                 && announced
             {
-                let end = u64::from(offset) + data.len() as u64;
-                prop_assert!(end <= u64::from(size));
+                prop_assert!(body.len() as u64 <= u64::from(size));
             }
         }
         for action in tx.drain_actions() {
-            if let Action::NeedData { offset, length } = action
+            if let Action::Send(frame) = action
+                && let Some((offset, length)) = data_span(&frame)
                 && announced
             {
                 prop_assert!(u64::from(offset) + u64::from(length) <= u64::from(size));

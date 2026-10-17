@@ -69,15 +69,21 @@ impl DidaditMode {
                 let body = self.mail.messages.read_body(id)?.into_bytes();
                 let info = InfoFields::for_body(name.clone(), &body, None)
                     .map_err(|e| Failed::Protocol(e.to_string()))?;
-                let mut session = DidaditSession::new_sender(info);
+                let mut session = DidaditSession::new_sender(info, body);
                 session.on_connected();
-                send(&mut session, tty, state, &body).await?;
+                let Action::SendComplete = exchange(&mut session, tty, state).await? else {
+                    return Err(Failed::Protocol("the receiver sent data".into()));
+                };
                 Ok(format!("sent {name}"))
             }
             Transfer::Upload => {
                 let mut session = DidaditSession::new_receiver();
                 session.on_connected();
-                let (filename, received) = receive(&mut session, tty, state).await?;
+                let Action::TransferComplete { filename, body: received, .. } =
+                    exchange(&mut session, tty, state).await?
+                else {
+                    return Err(Failed::Protocol("the receiver was told it had sent".into()));
+                };
                 let delivery = self.uploaded(state, filename.clone(), received);
                 let stored = self.mail.forward.receive_message(delivery).await?;
                 Ok(format!("stored {filename} as message {stored}"))
@@ -99,12 +105,11 @@ async fn heard(session: &mut DidaditSession, tty: &mut Tty, state: &State) -> Re
     Ok(())
 }
 
-async fn send(
+async fn exchange(
     session: &mut DidaditSession,
     tty: &mut Tty,
     state: &State,
-    body: &[u8],
-) -> Result<(), Failed> {
+) -> Result<Action, Failed> {
     loop {
         let actions = session.drain_actions();
         if actions.is_empty() {
@@ -114,46 +119,9 @@ async fn send(
         for action in actions {
             match action {
                 Action::Send(bytes) => tty.send_raw(&bytes).await?,
-                Action::NeedData { offset, length } => {
-                    let start = usize::try_from(offset).unwrap_or(usize::MAX).min(body.len());
-                    let end = start.saturating_add(length as usize).min(body.len());
-                    session.provide_data(offset, &body[start..end]);
-                }
-                Action::SendComplete => return Ok(()),
                 Action::Error(e) => return Err(Failed::Protocol(e)),
-                Action::DeliverData { .. } | Action::TransferComplete { .. } => {
-                    return Err(Failed::Protocol("the receiver sent data".into()));
-                }
-            }
-        }
-    }
-}
-
-async fn receive(
-    session: &mut DidaditSession,
-    tty: &mut Tty,
-    state: &State,
-) -> Result<(String, Vec<u8>), Failed> {
-    let mut received: Vec<u8> = Vec::new();
-    loop {
-        let actions = session.drain_actions();
-        if actions.is_empty() {
-            heard(session, tty, state).await?;
-            continue;
-        }
-        for action in actions {
-            match action {
-                Action::Send(bytes) => tty.send_raw(&bytes).await?,
-                Action::DeliverData { offset, data } => {
-                    let at = usize::try_from(offset).unwrap_or(usize::MAX);
-                    let end = at.saturating_add(data.len());
-                    received.resize(received.len().max(end), 0);
-                    received[at..end].copy_from_slice(&data);
-                }
-                Action::TransferComplete { filename, .. } => return Ok((filename, received)),
-                Action::Error(e) => return Err(Failed::Protocol(e)),
-                Action::NeedData { .. } | Action::SendComplete => {
-                    return Err(Failed::Protocol("the sender asked for data".into()));
+                ended @ (Action::SendComplete | Action::TransferComplete { .. }) => {
+                    return Ok(ended);
                 }
             }
         }
@@ -285,23 +253,19 @@ mod tests {
 
         let mut receiver = DidaditSession::new_receiver();
         receiver.on_connected();
-        let mut got = Vec::new();
-        let done = loop {
+        let (done, got) = loop {
             let mut finished = None;
             for action in receiver.drain_actions() {
                 match action {
                     Action::Send(bytes) => feed_tx.send(Bytes::from(bytes)).await.unwrap(),
-                    Action::DeliverData { offset, data } => {
-                        let at = usize::try_from(offset).unwrap();
-                        got.resize(got.len().max(at + data.len()), 0);
-                        got[at..at + data.len()].copy_from_slice(&data);
+                    Action::TransferComplete { filename, body, .. } => {
+                        finished = Some((filename, body));
                     }
-                    Action::TransferComplete { filename, .. } => finished = Some(filename),
                     other => panic!("the receiver was asked {other:?}"),
                 }
             }
-            if let Some(filename) = finished {
-                break filename;
+            if let Some(finished) = finished {
+                break finished;
             }
             let bytes = tokio::time::timeout(std::time::Duration::from_secs(5), wire_rx.recv())
                 .await
