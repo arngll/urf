@@ -21,8 +21,9 @@
 # workspace, not a list of binaries to keep in sync.  A list is the
 # thing that rots.  What is left out is named in $skip below, and each
 # skipped test is listed under `tests.skipped`:
-#   - packetd's simulation module: its ignored tests are its seeds and
-#     the properties it does not yet hold, and tools/sim.sh runs it;
+#   - packetd's and stationd's simulation modules: their ignored tests
+#     are their seeds and the properties they do not yet hold, and
+#     tools/sim.sh runs them;
 #   - twgpu: its ignored tests need a real GPU, not a live daemon;
 #   - twmodem's psk_clean: ignored as a known failure
 #     (timberwolf-z1r.54.4), not as a live test.
@@ -62,7 +63,7 @@ cd "$(jj root 2>/dev/null || git rev-parse --show-toplevel)" || exit 1
 unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1
 
-skip='(package(packetd) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
+skip='((package(packetd) | package(stationd)) & test(/^sim_tests::/)) | package(twgpu) | binary_id(twmodem::psk_clean)'
 needs_linbpq='binary_id(packetd::linbpq) | binary_id(packetd::digipeat) | binary_id(stationd::linbpq)'
 needs_jnos2='binary_id(packetd::jnos2) | binary_id(stationd::jnos2)'
 
