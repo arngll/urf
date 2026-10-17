@@ -110,7 +110,7 @@ mod tests {
     }
 
     fn open_loop_slope(mode: crate::psk::Mode, symbol_rate: f32) -> f32 {
-        use crate::g3ruh::rrc_filter::RrcFilter;
+        use crate::filter::{Fir, rrc};
         use crate::psk::{coding::Code, tx::Tx};
         let sps = 48000.0 / symbol_rate;
         let mut state = 0x2545_f491_u32;
@@ -125,8 +125,8 @@ mod tests {
         let mut tx = Tx::new(symbol_rate, 48000.0, 0.25, 65, Code::None).mode(mode);
         let mut sent = tx.modulate(&bits).to_vec();
         sent.extend_from_slice(tx.finish());
-        let mut rrc_i = RrcFilter::new(0.25, symbol_rate, 48000.0, 65);
-        let mut rrc_q = RrcFilter::new(0.25, symbol_rate, 48000.0, 65);
+        let mut rrc_i = Fir::new(&rrc(0.25, symbol_rate, 48000.0, 65));
+        let mut rrc_q = Fir::new(&rrc(0.25, symbol_rate, 48000.0, 65));
         let received: Vec<Iq> = sent
             .iter()
             .map(|sample| iq(rrc_i.process(sample.re), rrc_q.process(sample.im)))

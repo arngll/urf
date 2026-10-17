@@ -10,7 +10,7 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 
-use twmodem::g3ruh::rrc_filter::RrcFilter;
+use twmodem::filter::{Fir, rrc};
 use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder};
 
 const SR: f32 = 48000.0;
@@ -60,20 +60,20 @@ fn bench_rrc_filter(c: &mut Criterion) {
 
     // RRC filter at the RX-side tap count (21 taps).
     c.bench_function("g3ruh/rrc_21tap_1024", |b| {
-        let mut rrc = RrcFilter::new(0.5, BAUD, SR, 21);
+        let mut shaping = Fir::new(&rrc(0.5, BAUD, SR, 21));
         b.iter(|| {
             for &s in &samples {
-                black_box(rrc.process(s));
+                black_box(shaping.process(s));
             }
         });
     });
 
     // TX-side RRC (63 taps) for comparison.
     c.bench_function("g3ruh/rrc_63tap_1024", |b| {
-        let mut rrc = RrcFilter::new(0.5, BAUD, SR, 63);
+        let mut shaping = Fir::new(&rrc(0.5, BAUD, SR, 63));
         b.iter(|| {
             for &s in &samples {
-                black_box(rrc.process(s));
+                black_box(shaping.process(s));
             }
         });
     });

@@ -282,18 +282,18 @@ impl OqpskDemodBuilder {
         let detector = self.detector.unwrap_or(Detector::timing(sps));
 
         OqpskDemod {
-            rrc_i: RrcFilter::new(
+            rrc_i: Fir::new(&rrc(
                 self.rrc_alpha,
                 self.symbol_rate,
                 self.sample_rate,
                 self.rrc_taps,
-            ),
-            rrc_q: RrcFilter::new(
+            )),
+            rrc_q: Fir::new(&rrc(
                 self.rrc_alpha,
                 self.symbol_rate,
                 self.sample_rate,
                 self.rrc_taps,
-            ),
+            )),
             costas: CostasLoop::new(
                 self.mode.constellation(),
                 self.costas_bw.unwrap_or(self.mode.carrier_bandwidth()),
@@ -504,7 +504,7 @@ impl OqpskDemod {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::g3ruh::rrc_filter::RrcFilter;
+    use crate::filter::{Fir, rrc};
 
     /// Generate a QPSK-modulated I/Q signal with RRC pulse shaping.
     fn generate_qpsk(symbols: &[u8], symbol_rate: f32, sample_rate: f32) -> Vec<Iq> {
@@ -522,8 +522,8 @@ mod tests {
         }
 
         // RRC pulse shaping.
-        let mut rrc_i = RrcFilter::new(rrc_alpha, symbol_rate, sample_rate, 65);
-        let mut rrc_q = RrcFilter::new(rrc_alpha, symbol_rate, sample_rate, 65);
+        let mut rrc_i = Fir::new(&rrc(rrc_alpha, symbol_rate, sample_rate, 65));
+        let mut rrc_q = Fir::new(&rrc(rrc_alpha, symbol_rate, sample_rate, 65));
 
         (0..num_samples).map(|k| iq(rrc_i.process(up_i[k]), rrc_q.process(up_q[k]))).collect()
     }

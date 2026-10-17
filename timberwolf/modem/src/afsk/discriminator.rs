@@ -154,11 +154,11 @@ mod properties {
             sample_rate in sample_rate(),
             x in prop::collection::vec(-10.0f32..=10.0, 1..=2048),
         ) {
-            let mut detector = EnvelopeDetector::new(ATTACK_MS, RELEASE_MS, sample_rate);
+            let mut detector = envelope(sample_rate);
             let mut high = 0.0f32;
             for sample in x {
                 high = high.max(sample.abs());
-                let envelope = detector.process(sample);
+                let envelope = detector.push(sample);
                 prop_assert!((0.0..=high).contains(&envelope), "envelope {envelope} over {high}");
             }
         }
@@ -169,10 +169,10 @@ mod properties {
             magnitude in 1e-3f32..=10.0,
             signs in prop::collection::vec(any::<bool>(), 1..=2048),
         ) {
-            let mut detector = EnvelopeDetector::new(ATTACK_MS, RELEASE_MS, sample_rate);
+            let mut detector = envelope(sample_rate);
             let keep = 1.0 - f64::from(detector.attack);
             for (n, positive) in signs.into_iter().enumerate() {
-                let envelope = detector.process(if positive { magnitude } else { -magnitude });
+                let envelope = detector.push(if positive { magnitude } else { -magnitude });
                 let expected = f64::from(magnitude) * (1.0 - keep.powi(n as i32 + 1));
                 prop_assert!((f64::from(envelope) - expected).abs() <= RELATIVE_TOLERANCE * expected,
                     "sample {n}: {envelope} against {expected}");

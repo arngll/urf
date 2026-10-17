@@ -460,7 +460,7 @@ mod tests {
 
     use super::*;
     use crate::framing::{self, Framing};
-    use crate::g3ruh::rrc_filter::RrcFilter;
+    use crate::filter::{Fir, rrc};
     use crate::iq::iq;
     use crate::psk::Mode;
     use crate::psk::coding::Code;
@@ -504,8 +504,8 @@ mod tests {
         let mut sent = tx.modulate(bits).to_vec();
         sent.extend_from_slice(tx.finish());
         let turn = TAU * offset_hz / SAMPLE_RATE;
-        let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
+        let mut rrc_i = Fir::new(&rrc(0.25, symbol_rate, SAMPLE_RATE, 65));
+        let mut rrc_q = Fir::new(&rrc(0.25, symbol_rate, SAMPLE_RATE, 65));
         let mut preamble =
             Preamble::new(SAMPLE_RATE / symbol_rate, mode, code.qpsk_symbols_per_octet());
         std::iter::repeat_n(Iq::default(), delay)
@@ -662,8 +662,8 @@ mod tests {
         let mut tx = Tx::new(symbol_rate, SAMPLE_RATE, 0.25, 65, Code::None).mode(mode);
         let mut sent = tx.modulate(&bits).to_vec();
         sent.extend_from_slice(tx.finish());
-        let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
+        let mut rrc_i = Fir::new(&rrc(0.25, symbol_rate, SAMPLE_RATE, 65));
+        let mut rrc_q = Fir::new(&rrc(0.25, symbol_rate, SAMPLE_RATE, 65));
         let mut preamble =
             Preamble::new(SAMPLE_RATE / symbol_rate, mode, Code::None.qpsk_symbols_per_octet());
         sent.into_iter()
@@ -736,8 +736,8 @@ mod tests {
             Some((snr_db, seed)) => noisy(&sent, snr_db, seed),
             None => sent,
         };
-        let mut rrc_i = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
-        let mut rrc_q = RrcFilter::new(0.25, symbol_rate, SAMPLE_RATE, 65);
+        let mut rrc_i = Fir::new(&rrc(0.25, symbol_rate, SAMPLE_RATE, 65));
+        let mut rrc_q = Fir::new(&rrc(0.25, symbol_rate, SAMPLE_RATE, 65));
         let mut preamble = Preamble::new(sps, Mode::Oqpsk, code.qpsk_symbols_per_octet());
         let (n, burst) = received
             .into_iter()
@@ -866,8 +866,8 @@ mod tests {
             let mut sent = tx.modulate(&bits).to_vec();
             sent.extend_from_slice(tx.finish());
             let turn = TAU * keying.offset_hz / SAMPLE_RATE;
-            let mut rrc_i = RrcFilter::new(0.25, 16000.0, SAMPLE_RATE, 65);
-            let mut rrc_q = RrcFilter::new(0.25, 16000.0, SAMPLE_RATE, 65);
+            let mut rrc_i = Fir::new(&rrc(0.25, 16000.0, SAMPLE_RATE, 65));
+            let mut rrc_q = Fir::new(&rrc(0.25, 16000.0, SAMPLE_RATE, 65));
             let mut preamble =
                 Preamble::new(sps, Mode::Oqpsk, crate::psk::dsss::SPREAD_QPSK_SYMBOLS);
             let (n, burst) = std::iter::repeat_n(Iq::default(), keying.delay)

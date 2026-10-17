@@ -212,7 +212,7 @@ mod properties {
         let cutoff = 0.5 / design.factor as f64;
         let center = (length - 1) as f64 / 2.0;
         let span = (length - 1) as f64;
-        (0..length)
+        let taps: Vec<f64> = (0..length)
             .map(|i| {
                 let n = i as f64 - center;
                 let sinc =
@@ -220,9 +220,11 @@ mod properties {
                 let i = i as f64;
                 let window =
                     0.42 - 0.5 * (2.0 * PI * i / span).cos() + 0.08 * (4.0 * PI * i / span).cos();
-                design.factor as f64 * sinc * window
+                sinc * window
             })
-            .collect()
+            .collect();
+        let dc: f64 = taps.iter().sum();
+        taps.iter().map(|tap| design.factor as f64 * tap / dc).collect()
     }
 
     /// x with factor - 1 zeros after each sample.
