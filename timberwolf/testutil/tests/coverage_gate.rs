@@ -35,24 +35,15 @@ fn coverage_command_compares_snapshots_without_running_tests() {
         current["lines"] = serde_json::json!([covered, 100]);
         current["files"]["timberwolf/modem/src/a.rs"]["lines"] = serde_json::json!([covered, 100]);
         let input = serde_json::json!({"baseline": snapshot, "current": current});
-        let mut child = Command::new("sh")
-            .args([format!("{TOOLS}/coverage.sh"), "--compare".to_string()])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
-        let output = child.wait_with_output().unwrap();
+        let verdict = testutil::gate::compare(&format!("{TOOLS}/coverage.sh"), &input);
         assert_eq!(
-            output.status.code(),
+            verdict.status,
             Some(if blocked { 2 } else { 0 }),
             "{} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            verdict.report,
+            verdict.stderr
         );
-        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(report["blocked"], blocked);
+        assert_eq!(verdict.report["blocked"], blocked);
     }
 }
 

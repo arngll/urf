@@ -1,6 +1,4 @@
 use serde_json::{Value, json};
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 fn frames(hex: &[&str]) -> Value {
     json!(hex.iter().map(|hex| json!({"hex":hex,"well_formed": *hex != "ff"})).collect::<Vec<_>>())
@@ -15,20 +13,11 @@ fn input() -> Value {
 }
 
 fn compare(input: Value, status: i32, violations: Value) -> Value {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/decode.sh");
-    let mut child = Command::new("sh")
-        .args([script, "--compare"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert_eq!(output.status.code(), Some(status));
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["blocked"], status != 0);
-    assert_eq!(report["violations"], violations);
-    report
+    let verdict = testutil::gate::compare(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/decode.sh"), &input);
+    assert_eq!(verdict.status, Some(status));
+    assert_eq!(verdict.report["blocked"], status != 0);
+    assert_eq!(verdict.report["violations"], violations);
+    verdict.report
 }
 
 #[test]

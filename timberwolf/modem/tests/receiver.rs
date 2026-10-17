@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use twmodem::channel::receive::{Event, Receiver};
+use twmodem::channel::receive::{self, Event, Receiver};
 use twmodem::channel::{Modulation, Signal, Tx};
 use twmodem::framing::{self, Framing};
 use twmodem::pipeline::afsk_diversity_specs;
@@ -75,6 +75,27 @@ fn an_afsk_receiver_over_its_own_paths_decodes_what_the_transmitter_sends() {
     let decoded = decoded(&mut receiver, &burst(Modulation::Afsk1200));
     assert_eq!(unique(&decoded), BTreeSet::from([FRAME.to_vec()]));
     assert!(decoded.len() > 1, "{} paths decoded", decoded.len());
+}
+
+#[test]
+fn an_afsk_receiver_reports_each_diversity_path_s_frames_apart() {
+    let mut receiver = receive::Afsk::new(
+        &afsk_diversity_specs(SAMPLE_RATE),
+        SAMPLE_RATE,
+        &[Framing::Hdlc],
+    );
+    let Signal::Real(samples) = burst(Modulation::Afsk1200) else { unreachable!() };
+    let mut paths: Vec<Vec<Vec<u8>>> = vec![Vec::new(); 10];
+    for chunk in samples.chunks(1024) {
+        for (path, events) in receiver.paths(chunk).into_iter().enumerate() {
+            paths[path].extend(events.into_iter().filter_map(|event| match event {
+                Event::Decoded { payload, .. } => Some(payload.to_vec()),
+                Event::Rejected(_) => None,
+            }));
+        }
+    }
+    assert!(paths.iter().all(|decoded| decoded.is_empty() || *decoded == [FRAME.to_vec()]));
+    assert!(paths.iter().filter(|decoded| !decoded.is_empty()).count() > 1, "{paths:?}");
 }
 
 #[test]
