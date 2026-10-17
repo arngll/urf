@@ -3036,7 +3036,16 @@ dependencies = [
  "tracing-log",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "urf-protocol",
  "winnow 1.0.4",
+]
+
+[[package]]
+name = "urf-protocol"
+version = "0.1.0"
+dependencies = [
+ "num_enum",
+ "strum",
 ]
 
 [[package]]

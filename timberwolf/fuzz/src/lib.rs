@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-//! How the fuzz targets read the fuzzer's bytes: bits least significant
-//! first, samples as little-endian f32 with NaN and infinities among
-//! them, and the framings a channel may configure together.
+//! How the fuzz targets read the fuzzer's bytes: samples as
+//! little-endian f32 with NaN and infinities among them, and the
+//! framings a channel may configure together.
 //!
 //! Design: [Fuzz gate](/docs/timberwolf/design/fuzz-gate.md)
 

@@ -8,7 +8,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use timberwolf_fuzz::{bits, samples};
+use timberwolf_fuzz::samples;
 use twmodem::fec::ldpc::{self, LDPCCode, stream};
 use twmodem::fec::ldpc_bp::BpDecoder;
 

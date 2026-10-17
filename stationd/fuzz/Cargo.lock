@@ -4940,8 +4940,17 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "unicode-width 0.2.2",
+ "urf-protocol",
  "wildmatch",
  "winnow 1.0.4",
+]
+
+[[package]]
+name = "urf-protocol"
+version = "0.1.0"
+dependencies = [
+ "num_enum",
+ "strum",
 ]
 
 [[package]]
