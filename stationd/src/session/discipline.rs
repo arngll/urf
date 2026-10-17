@@ -230,3 +230,37 @@ async fn next(asked: &mut Option<mpsc::Receiver<Request>>) -> Option<Request> {
         None => std::future::pending().await,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stationd::table::Tell;
+    use urf::tty::{Charset, LineEnding};
+
+    #[tokio::test]
+    async fn a_session_is_told_something_with_its_own_line_ending() {
+        for (line_ending, expected) in [
+            (LineEnding::CrLf, "\r\n*** KZ2X: call from VK2DOT?\r\n"),
+            (LineEnding::Cr, "\r*** KZ2X: call from VK2DOT?\r"),
+        ] {
+            let (near, mut far) = urf::circuit::pair(16);
+            let (ours, _theirs) = tokio::net::UnixStream::pair().unwrap();
+            let config = tty::Config {
+                echo: None,
+                line_ending,
+                mode: Mode::Cooked,
+                charset: Charset::Ascii,
+            };
+            let bridged = start(near, ours, config);
+            assert!(bridged.discipline.tell("\n*** KZ2X: call from VK2DOT?\n").await);
+            let mut heard = Vec::new();
+            while heard.len() < expected.len() {
+                match far.recv().await {
+                    Ok(Received::Data(data)) => heard.extend_from_slice(&data),
+                    other => panic!("{other:?}"),
+                }
+            }
+            assert_eq!(String::from_utf8(heard).unwrap(), expected, "{line_ending:?}");
+        }
+    }
+}

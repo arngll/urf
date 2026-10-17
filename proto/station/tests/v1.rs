@@ -283,7 +283,7 @@ fn every_forward_request_and_reply_round_trips() {
 }
 
 #[test]
-fn a_session_names_its_caller_protocol_service_and_pid() {
+fn a_session_names_its_caller_protocol_service_pid_arrival_doing_and_placed_call() {
     let session = v1::Session {
         number: 1,
         caller: "KZ2X-7".into(),
@@ -291,10 +291,22 @@ fn a_session_names_its_caller_protocol_service_and_pid() {
         service: "NODE".into(),
         pid: 4242,
         since: Some(prost_types::Timestamp { seconds: 1_760_000_000, nanos: 0 }),
+        remote: "KZ2X-7".into(),
+        port: "vhf0".into(),
+        doing: "call".into(),
+        placed: Some(v1::Placed {
+            protocol: v1::Protocol::Netrom.into(),
+            called: "N7LEM".into(),
+            port: String::new(),
+        }),
     };
     round_trip(&session);
     round_trip(&v1::ListRequest {});
     round_trip(&v1::ListReply { sessions: vec![session.clone(), session] });
+    round_trip(&v1::DoingRequest { doing: "BBS".into() });
+    round_trip(&v1::DoingReply {});
+    round_trip(&v1::TellRequest { number: 3, text: "\n*** KZ2X: hello\n".into() });
+    round_trip(&v1::TellReply {});
 }
 
 #[test]

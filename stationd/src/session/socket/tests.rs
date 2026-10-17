@@ -4,12 +4,78 @@ use std::time::Duration;
 
 use super::*;
 use crate::backlog::Limits;
+use stationd::table::Entry;
+use tonic::Code;
 use urf::chat::message::Topic as Room;
 use urf::station::bus::{Attributes, Event, Kind, Member, Node, Topic, Up};
 use urf::types::station;
 use urf::types::time::Clock;
 
 const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_760_000_000, 0);
+
+struct Heard(std::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl stationd::table::Tell for Heard {
+    async fn tell(&self, text: &str) -> bool {
+        self.0.lock().unwrap().push(text.to_owned());
+        true
+    }
+}
+
+fn seated(caller: &str, tell: Option<std::sync::Arc<dyn stationd::table::Tell>>) -> Entry {
+    Entry {
+        caller: station::Id::parse(caller).unwrap(),
+        protocol: urf::station::Protocol::Telnet,
+        service: "NODE".to_owned(),
+        pid: 4242,
+        since: NOW,
+        remote: None,
+        port: None,
+        tell,
+    }
+}
+
+async fn sessions_of(table: &Table, number: u64, sysop: bool) -> urf::station::sessions::Sessions {
+    let service = Sessions { table: table.clone(), number: Some(number), sysop };
+    urf::test_util::station_socket(
+        tonic::transport::Server::builder()
+            .add_service(v1::sessions_server::SessionsServer::new(service)),
+    )
+    .await
+    .sessions()
+}
+
+#[tokio::test]
+async fn a_session_says_what_it_is_doing_and_a_sysop_tells_another_session_something() {
+    let table = Table::spawn();
+    let heard = std::sync::Arc::new(Heard(std::sync::Mutex::new(Vec::new())));
+    let sysop = table.enter(seated("KZ2X", None)).await.unwrap();
+    let user = table.enter(seated("W1AW", Some(heard.clone()))).await.unwrap();
+    let sessions = sessions_of(&table, sysop.number(), true).await;
+
+    sessions.doing("BBS").await.unwrap();
+    let listed = sessions.list().await.unwrap();
+    assert_eq!(
+        listed.iter().map(|s| (s.number, s.doing.as_deref())).collect::<Vec<_>>(),
+        [(sysop.number(), Some("BBS")), (user.number(), None)]
+    );
+
+    sessions.tell(user.number(), "\n*** KZ2X: hello\n").await.unwrap();
+    assert_eq!(heard.0.lock().unwrap().as_slice(), ["\n*** KZ2X: hello\n"]);
+    let code = |e: urf::station::Error| match e {
+        urf::station::Error::Status(status) => status.code(),
+        other => panic!("{other}"),
+    };
+    assert_eq!(
+        code(sessions.tell(sysop.number(), "hi").await.unwrap_err()),
+        Code::FailedPrecondition
+    );
+    assert_eq!(code(sessions.tell(99, "hi").await.unwrap_err()), Code::NotFound);
+
+    let users = sessions_of(&table, user.number(), false).await;
+    assert_eq!(code(users.tell(sysop.number(), "hi").await.unwrap_err()), Code::PermissionDenied);
+}
 
 #[tokio::test]
 async fn a_bus_stream_speaks_as_its_sessions_caller() {

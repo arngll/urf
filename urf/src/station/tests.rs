@@ -27,6 +27,14 @@ impl v1::sessions_server::Sessions for Table {
                 service: "NODE".into(),
                 pid: 4242,
                 since: Some(prost_types::Timestamp { seconds: 1_760_000_000, nanos: 0 }),
+                remote: String::new(),
+                port: "vhf0".into(),
+                doing: "BBS".into(),
+                placed: Some(v1::Placed {
+                    protocol: v1::Protocol::Netrom.into(),
+                    called: "N7LEM".into(),
+                    port: String::new(),
+                }),
             }],
         }))
     }
@@ -84,13 +92,16 @@ async fn as_child() {
     assert!(matches!(Socket::inherited().await, Err(super::Error::Taken)));
     for session in socket.sessions().list().await.unwrap() {
         eprintln!(
-            "{} {} {} {} {} {}",
+            "{} {} {} {} {} {} {} {} {}",
             session.number,
             session.caller,
             session.protocol,
             session.service,
             session.pid,
-            session.since
+            session.since,
+            session.port.map(|port| port.to_string()).unwrap_or_default(),
+            session.doing.unwrap_or_default(),
+            session.placed.map(|placed| placed.to_string()).unwrap_or_default(),
         );
     }
     let mut tty = socket.tty();
@@ -139,7 +150,7 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
     assert_eq!(
         printed.lines().collect::<Vec<_>>(),
         [
-            "7 KZ2X-7 AX.25 NODE 4242 2025-10-09T08:53:20Z",
+            "7 KZ2X-7 AX.25 NODE 4242 2025-10-09T08:53:20Z vhf0 BBS N7LEM (NET/ROM)",
             "Terminal { mode: Cooked, echo: Some(Character), line_ending: CrLf, charset: Ascii, \
              delivered: Delivered(3), written: Written(11) }",
             "Delivered(120)",
