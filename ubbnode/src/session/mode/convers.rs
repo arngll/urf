@@ -8,30 +8,118 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use urf::convers::protocol::{Channel, User};
+use urf::convers::protocol::Channel;
 use urf::station::bus::{Attributes, Down, Event, Kind, Member, Node, Topic, Up};
 use urf::tty::Tty;
 use urf::types::station;
 
 use super::relay::{self, Attached, Relay, Then};
 use super::{Leave, Mode};
+use crate::definitions::bind::{Bound, Reads, Signature};
+use crate::definitions::{Binding, Diagnostic, Invocation, ValueType, parsed_once};
 use crate::session::State;
 use async_trait::async_trait;
 
 const REVISION: &str = "1.0";
 
-const HELP: &str = "\
-Commands, which answer to any unique prefix:
-  /channel [n]   which channel you are on, or move to one
-  /who           who is in the conference
-  /msg <who> ... say something to one person
-  /invite <who>  ask them to your channel
-  /name <yours>  who you are
-  /personal ...  what /who shows beside your name
-  /version       what this host runs
-  /bye           leave
-Anything else goes to your channel.
-";
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ConversCommands {
+    Help,
+    Bye,
+    Channel(Option<String>),
+    Invite { who: String, channel: Option<Channel> },
+    Message { who: String, text: String },
+    Name(String),
+    Personal(String),
+    Version,
+    Who,
+}
+
+const SIGNATURES: &[Signature] = &[
+    Signature { operation: "bye", params: &[], quals: &[] },
+    Signature {
+        operation: "channel",
+        params: &[Reads::optional("which", ValueType::Word)],
+        quals: &[],
+    },
+    Signature { operation: "help", params: &[], quals: &[] },
+    Signature {
+        operation: "invite",
+        params: &[
+            Reads::required("who", ValueType::Word),
+            Reads::optional("channel", ValueType::Int),
+        ],
+        quals: &[],
+    },
+    Signature {
+        operation: "msg",
+        params: &[
+            Reads::required("who", ValueType::Word),
+            Reads::required("text", ValueType::Text),
+        ],
+        quals: &[],
+    },
+    Signature {
+        operation: "name",
+        params: &[Reads::optional("name", ValueType::Text)],
+        quals: &[],
+    },
+    Signature {
+        operation: "personal",
+        params: &[Reads::optional("text", ValueType::Text)],
+        quals: &[],
+    },
+    Signature { operation: "version", params: &[], quals: &[] },
+    Signature { operation: "who", params: &[], quals: &[] },
+];
+
+const CONVERS: &str = include_str!("definitions/convers.kdl");
+
+parsed_once! { fn definitions() -> Binding<ConversCommands> = CONVERS; }
+
+impl Bound for ConversCommands {
+    const NAME: &'static str = "ConversCommands";
+
+    fn signatures() -> &'static [Signature] {
+        SIGNATURES
+    }
+
+    fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
+        let text = |name| bound.text_opt(name).map(Option::unwrap_or_default);
+        Ok(match operation {
+            "bye" => Self::Bye,
+            "channel" => Self::Channel(bound.word_opt("which")?),
+            "help" => Self::Help,
+            "invite" => Self::Invite {
+                who: bound.word("who")?,
+                channel: bound.int_opt_as("channel")?.map(Channel),
+            },
+            "msg" => Self::Message { who: bound.word("who")?, text: bound.text("text")? },
+            "name" => Self::Name(text("name")?),
+            "personal" => Self::Personal(text("text")?),
+            "version" => Self::Version,
+            "who" => Self::Who,
+            other => return Err(Diagnostic::Unknown(other.to_owned())),
+        })
+    }
+}
+
+pub(super) fn command(typed: &str) -> Result<ConversCommands, Diagnostic> {
+    if typed.trim().is_empty() {
+        return Ok(ConversCommands::Help);
+    }
+    let bound = definitions().resolve(typed)?;
+    ConversCommands::bind(&bound.verb.bind, &bound)
+}
+
+fn help() -> String {
+    let mut out = String::from("CONVERS commands:\n");
+    for entry in definitions().help() {
+        let _ = writeln!(out, "  /{:<12} {}", entry.command, entry.description);
+    }
+    out.push_str("Anything else goes to your channel.\n");
+    out
+}
 
 pub(crate) const BEHIND: &str =
     "*** You were disconnected from the conference for falling behind.\n";
@@ -140,6 +228,67 @@ impl ConversMode {
         format!("*** Now on channel {to}.\n")
     }
 
+    async fn speak(&mut self, line: &str) -> Then {
+        if self.attributes.name.is_empty() {
+            return Then::Show(Some("*** Tell me who you are first: /name <yours>.\n".to_owned()));
+        }
+        if !line.is_empty() {
+            let text = line.to_owned();
+            self.attached
+                .say(Up::Say { topic: self.topic(), kind: Kind::Line, text, to: None })
+                .await;
+        }
+        Then::Show(None)
+    }
+
+    async fn obey(&mut self, command: ConversCommands) -> Then {
+        let shown = match command {
+            ConversCommands::Name(name) if name.trim().is_empty() => {
+                "*** /name <yours>.\n".to_owned()
+            }
+            ConversCommands::Name(name) => {
+                let name = name.trim().to_owned();
+                self.attributes.name.clone_from(&name);
+                self.attached.say(Up::Rename { name: name.clone() }).await;
+                format!("*** You are {name} on channel {}.\n", self.channel)
+            }
+            ConversCommands::Help => help(),
+            ConversCommands::Bye => return Then::Leave(Some(Leave::Back)),
+            ConversCommands::Who => {
+                self.asked_who = true;
+                self.attached.say(Up::Members { topic: self.topic() }).await;
+                return Then::Show(None);
+            }
+            ConversCommands::Version => {
+                format!("*** {} running convers {REVISION}.\n", self.conference.host)
+            }
+            ConversCommands::Channel(which) => self.move_to(which.as_deref()).await,
+            ConversCommands::Personal(text) => {
+                self.attributes.personal = text;
+                let attributes = self.attributes.clone();
+                self.attached.say(Up::Update { topic: self.topic(), attributes }).await;
+                "*** Noted.\n".to_owned()
+            }
+            ConversCommands::Message { who, text } => {
+                let say = Up::Say {
+                    topic: self.topic(),
+                    kind: Kind::Line,
+                    text: text.clone(),
+                    to: Some(who.clone()),
+                };
+                self.attached.say(say).await;
+                format!("*** To {who}: {text}\n")
+            }
+            ConversCommands::Invite { who, channel } => {
+                let channel = channel.unwrap_or(self.channel);
+                let invite = Up::Invite { to: who.clone(), topic: Topic::Convers(channel) };
+                self.attached.say(invite).await;
+                format!("*** Invited {who} to channel {channel}.\n")
+            }
+        };
+        Then::Show(Some(shown))
+    }
+
     fn host_of(&self, member: &Member) -> String {
         match &member.node {
             Node::Here => self.conference.host.clone(),
@@ -179,62 +328,24 @@ impl Relay for ConversMode {
     }
 
     async fn typed(&mut self, line: &str) -> Then {
-        let command = urf::convers::protocol::user(line);
+        let line = line.trim_end_matches(['\r', '\n']);
+        let Some(typed) = line.strip_prefix('/') else {
+            return self.speak(line).await;
+        };
+        let command = match command(typed) {
+            Ok(command) => command,
+            Err(shown) => return Then::Show(Some(format!("{shown}\n"))),
+        };
         let named = !self.attributes.name.is_empty();
-        if !named && !matches!(command, User::Name(_) | User::Help | User::Bye) {
+        if !named
+            && !matches!(
+                command,
+                ConversCommands::Name(_) | ConversCommands::Help | ConversCommands::Bye
+            )
+        {
             return Then::Show(Some("*** Tell me who you are first: /name <yours>.\n".to_owned()));
         }
-        let shown = match command {
-            User::Said(text) if text.is_empty() => return Then::Show(None),
-            User::Said(text) => {
-                self.attached
-                    .say(Up::Say { topic: self.topic(), kind: Kind::Line, text, to: None })
-                    .await;
-                return Then::Show(None);
-            }
-            User::Name(name) if name.trim().is_empty() => "*** /name <yours>.\n".to_owned(),
-            User::Name(name) => {
-                let name = name.trim().to_owned();
-                self.attributes.name.clone_from(&name);
-                self.attached.say(Up::Rename { name: name.clone() }).await;
-                format!("*** You are {name} on channel {}.\n", self.channel)
-            }
-            User::Help => HELP.to_owned(),
-            User::Bye => return Then::Leave(Some(Leave::Back)),
-            User::Who => {
-                self.asked_who = true;
-                self.attached.say(Up::Members { topic: self.topic() }).await;
-                return Then::Show(None);
-            }
-            User::Version => {
-                format!("*** {} running convers {REVISION}.\n", self.conference.host)
-            }
-            User::Channel(which) => self.move_to(which.as_deref()).await,
-            User::Personal(text) => {
-                self.attributes.personal = text;
-                let attributes = self.attributes.clone();
-                self.attached.say(Up::Update { topic: self.topic(), attributes }).await;
-                "*** Noted.\n".to_owned()
-            }
-            User::Message { who, text } => {
-                let say = Up::Say {
-                    topic: self.topic(),
-                    kind: Kind::Line,
-                    text: text.clone(),
-                    to: Some(who.clone()),
-                };
-                self.attached.say(say).await;
-                format!("*** To {who}: {text}\n")
-            }
-            User::Invite { who, channel } => {
-                let channel = channel.unwrap_or(self.channel);
-                let invite = Up::Invite { to: who.clone(), topic: Topic::Convers(channel) };
-                self.attached.say(invite).await;
-                format!("*** Invited {who} to channel {channel}.\n")
-            }
-            User::Unknown(word) => format!("*** {word} is no command here.  /? for help.\n"),
-        };
-        Then::Show(Some(shown))
+        self.obey(command).await
     }
 
     fn heard(&mut self, down: &Down) -> Option<String> {

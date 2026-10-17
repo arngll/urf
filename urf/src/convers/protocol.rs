@@ -116,65 +116,6 @@ pub enum Host {
     Pong,
 }
 
-/// What a caller typed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum User {
-    Help,
-    Bye,
-    /// `/channel` with nothing asks which; with a word, moves.
-    Channel(Option<String>),
-    Invite {
-        who: String,
-        channel: Option<Channel>,
-    },
-    /// `/msg <who> <text>`, which `/write` also spells.
-    Message {
-        who: String,
-        text: String,
-    },
-    Name(String),
-    Personal(String),
-    Version,
-    Who,
-    /// Something beginning `/` that is no command of ours.
-    Unknown(String),
-    /// Anything else, which goes to the channel.
-    Said(String),
-}
-
-/// How a command reads the rest of the line it was given.
-type Reads = fn(Option<&str>) -> User;
-
-/// The commands a user may type.  `exit` and `quit` are `bye`;
-/// `write` is `msg`.
-const COMMANDS: &[(&str, Reads)] = &[
-    ("?", |_| User::Help),
-    ("help", |_| User::Help),
-    ("bye", |_| User::Bye),
-    ("exit", |_| User::Bye),
-    ("quit", |_| User::Bye),
-    ("channel", |rest| User::Channel(rest.map(str::to_owned))),
-    ("invite", parse_invite),
-    ("msg", parse_message),
-    ("write", parse_message),
-    ("name", |rest| User::Name(rest.unwrap_or_default().to_owned())),
-    ("personal", |rest| User::Personal(rest.unwrap_or_default().to_owned())),
-    ("version", |_| User::Version),
-    ("who", |_| User::Who),
-];
-
-fn parse_invite(rest: Option<&str>) -> User {
-    let rest = rest.unwrap_or_default();
-    let (who, channel) = split_first(rest);
-    User::Invite { who: who.to_owned(), channel: channel.and_then(|c| c.trim().parse().ok()) }
-}
-
-fn parse_message(rest: Option<&str>) -> User {
-    let rest = rest.unwrap_or_default();
-    let (who, text) = split_first(rest);
-    User::Message { who: who.to_owned(), text: text.unwrap_or_default().trim_start().to_owned() }
-}
-
 fn split_first(text: &str) -> (&str, Option<&str>) {
     let mut input = text;
     preceded(
@@ -186,40 +127,6 @@ fn split_first(text: &str) -> (&str, Option<&str>) {
     )
     .parse_next(&mut input)
     .unwrap_or_else(|_| (text.trim(), None))
-}
-
-/// Read a line a caller sent.
-///
-/// A line beginning `/` is a command; anything else is what they
-/// said, and goes to their channel.
-pub fn user(line: &str) -> User {
-    let line = line.trim_end_matches(['\r', '\n']);
-    let Some(rest) = line.strip_prefix('/') else {
-        return User::Said(line.to_owned());
-    };
-    let (word, tail) = split_first(rest);
-    if word.is_empty() {
-        return User::Said(String::new());
-    }
-    let word = word.to_ascii_lowercase();
-    // `?` is itself, not a prefix of anything.
-    if word == "?" {
-        return User::Help;
-    }
-    let matched: Vec<_> =
-        COMMANDS.iter().filter(|(name, _)| *name != "?" && name.starts_with(&word)).collect();
-    // A prefix several commands share is no command, unless every one
-    // it matches means the same thing.
-    match matched.as_slice() {
-        [(_, build)] => build(tail),
-        [first, rest @ ..] => {
-            let same = rest
-                .iter()
-                .all(|(_, f)| std::ptr::fn_addr_eq(*f as fn(Option<&str>) -> User, first.1));
-            if same { (first.1)(tail) } else { User::Unknown(word) }
-        }
-        [] => User::Unknown(word),
-    }
 }
 
 fn after_mark(line: &[u8]) -> Option<&[u8]> {
@@ -393,59 +300,6 @@ mod tests {
         out.extend_from_slice(&MARK);
         out.extend_from_slice(text.as_bytes());
         out
-    }
-
-    #[test]
-    fn a_line_with_no_slash_is_what_the_caller_said() {
-        assert_eq!(user("hello there"), User::Said("hello there".to_owned()));
-        assert_eq!(user("hello\r\n"), User::Said("hello".to_owned()));
-    }
-
-    #[test]
-    fn a_command_answers_to_a_unique_prefix() {
-        assert_eq!(user("/who"), User::Who);
-        assert_eq!(user("/wh"), User::Who);
-        assert_eq!(user("/vers"), User::Version);
-        assert_eq!(user("/?"), User::Help);
-        assert_eq!(user("/help"), User::Help);
-    }
-
-    #[test]
-    fn a_prefix_two_commands_share_is_no_command() {
-        // /w is who and write, which do not mean the same thing.
-        assert_eq!(user("/w"), User::Unknown("w".to_owned()));
-    }
-
-    #[test]
-    fn a_prefix_whose_commands_all_mean_one_thing_is_that_thing() {
-        // Both exit and ... no: /e is only exit.
-        assert_eq!(user("/e"), User::Bye);
-        assert_eq!(user("/quit"), User::Bye);
-        assert_eq!(user("/bye"), User::Bye);
-    }
-
-    #[test]
-    fn channel_with_nothing_asks_and_with_a_word_moves() {
-        assert_eq!(user("/channel"), User::Channel(None));
-        assert_eq!(user("/channel 3"), User::Channel(Some("3".to_owned())));
-        assert_eq!(
-            user("/chan wx"),
-            User::Channel(Some("wx".to_owned())),
-            "a channel may be named as well as numbered"
-        );
-    }
-
-    #[test]
-    fn a_message_is_a_name_and_the_rest_of_the_line() {
-        assert_eq!(
-            user("/msg N7LEM how copy?"),
-            User::Message { who: "N7LEM".to_owned(), text: "how copy?".to_owned() }
-        );
-        assert_eq!(
-            user("/write N7LEM how copy?"),
-            User::Message { who: "N7LEM".to_owned(), text: "how copy?".to_owned() },
-            "write is msg"
-        );
     }
 
     #[test]

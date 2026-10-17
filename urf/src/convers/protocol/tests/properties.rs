@@ -79,9 +79,4 @@ proptest! {
         bytes.extend(input);
         let _ = host(&bytes);
     }
-
-    #[test]
-    fn user_arbitrary_input(input in prop::collection::vec(any::<u8>(), 0..4096)) {
-        let _ = user(&String::from_utf8_lossy(&input));
-    }
 }

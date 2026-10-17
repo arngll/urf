@@ -45,10 +45,14 @@ Names and hosts are truncated to ten characters.
 
 ### User commands
 
-A user's line beginning `/` is one of these, matched on a unique
-prefix: `?`, `bye`, `channel`, `exit`, `help`, `invite`, `links`,
-`msg`, `name`, `personal`, `quit`, `sounds`, `verbose`, `version`,
-`who`, `write`.  `exit` and `quit` are `bye`; `write` is `msg`.
+A user's line beginning `/` is one of these, a prefix taking the
+first in this order that it begins, as JNOS's `process_commands`
+does: `?`, `bye`, `channel`, `exit`, `help`, `invite`, `msg`, `name`,
+`personal`, `quit`, `version`, `who`, `write`.  So `/w` is `who` and
+`/` alone is `?`.  `exit` and `quit` are `bye`; `write` is `msg`.
+JNOS also has `links`, `sounds` and `verbose`; these are not here.
+The commands are definitions, `ubbnode/src/session/mode/definitions/convers.kdl`,
+bound to `ConversCommands` as chat's are to `ChatCommands`.
 
 `name` is the only one a caller may use before they have given one:
 the conference asks who you are before it will let you speak.

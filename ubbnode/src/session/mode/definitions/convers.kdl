@@ -1,0 +1,41 @@
+binds "ConversCommands"
+command "b*ye" category="Convers" help="Leave"
+command "c*hannel" category="Convers" help="Which channel you are on, or move to one" {
+    args {
+        param "which" type="word" min=0
+    }
+}
+command "e*xit" category="Convers" help="Leave" bind="bye"
+command "h*elp" category="Convers" help="Show this help"
+command "i*nvite" category="Convers" help="Ask them to your channel" {
+    args {
+        param "who" type="word"
+        param "channel" type="int" min=0
+    }
+}
+command "m*sg" category="Convers" help="Say something to one person" {
+    args {
+        param "who" type="word"
+        param "text" type="text"
+    }
+}
+command "n*ame" category="Convers" help="Who you are" {
+    args {
+        param "name" type="text" min=0
+    }
+}
+command "p*ersonal" category="Convers" help="What /who shows beside your name" {
+    args {
+        param "text" type="text" min=0
+    }
+}
+command "q*uit" category="Convers" help="Leave" bind="bye"
+command "v*ersion" category="Convers" help="What this host runs"
+command "w*ho" category="Convers" help="Who is in the conference"
+command "wr*ite" category="Convers" help="Say something to one person" bind="msg" {
+    args {
+        param "who" type="word"
+        param "text" type="text"
+    }
+}
+abbrev "?" "help"

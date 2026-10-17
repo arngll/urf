@@ -8,6 +8,7 @@ use urf::station::bus::{Attributes, Event, Kind, Topic, Up};
 use urf::types::station;
 
 use super::{BEHIND, Conference, ConversCommands, ConversMode, Entry, command};
+use crate::definitions::bind::Bound;
 use crate::session::Proven;
 use crate::session::State;
 use crate::session::mock_io::MockIo;
@@ -106,7 +107,10 @@ fn a_command_answers_to_any_prefix_of_its_name() {
 #[test]
 fn a_prefix_two_commands_share_is_the_first_in_jnos_order() {
     assert_eq!(command("w"), Ok(ConversCommands::Who), "who is before write");
-    assert_eq!(command("wr N7LEM hi"), Ok(ConversCommands::Message { who: "N7LEM".into(), text: "hi".into() }));
+    assert_eq!(
+        command("wr N7LEM hi"),
+        Ok(ConversCommands::Message { who: "N7LEM".into(), text: "hi".into() })
+    );
     assert_eq!(command(""), Ok(ConversCommands::Help), "the empty prefix is the first, ?");
 }
 
@@ -172,4 +176,11 @@ mod properties {
             let _ = super::command(&line);
         }
     }
+}
+
+#[test]
+fn the_definitions_are_held_to_the_command_set() {
+    let defs = crate::definitions::Definitions::parse(super::CONVERS).unwrap();
+    assert_eq!(defs.binds(), Some("ConversCommands"));
+    assert_eq!(defs.aligned_with(ConversCommands::signatures()), Ok(()));
 }
