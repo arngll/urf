@@ -18,7 +18,6 @@ mod session;
 #[cfg(test)]
 mod sim_tests;
 mod sync;
-mod telnet;
 mod ttylink;
 mod upnp;
 

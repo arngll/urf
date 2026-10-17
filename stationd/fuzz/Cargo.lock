@@ -4214,15 +4214,8 @@ dependencies = [
 name = "stationd-fuzz"
 version = "0.0.0"
 dependencies = [
- "bytes",
- "futures-util",
  "libfuzzer-sys",
- "nectar",
  "stationd",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "urf",
 ]
 
 [[package]]

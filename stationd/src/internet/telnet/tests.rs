@@ -8,7 +8,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream
 use tokio::task::JoinHandle;
 
 use super::bridge;
-use crate::telnet::codec::TelnetStream;
+use stationd::telnet::codec::TelnetStream;
 use urf::circuit::{Circuit, Close, Received, Terminal, pair};
 
 const IAC: u8 = 0xFF;

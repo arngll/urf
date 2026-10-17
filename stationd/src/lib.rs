@@ -12,6 +12,7 @@ pub mod servers;
 pub mod sftp;
 pub mod smtp;
 pub mod table;
+pub mod telnet;
 pub mod wire;
 
 #[cfg(feature = "fuzz")]

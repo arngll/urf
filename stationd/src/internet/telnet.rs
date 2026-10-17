@@ -12,7 +12,7 @@ use nectar::event::TelnetEvent;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use super::{CIRCUIT_QUEUE, Login, Offer};
-use crate::telnet::codec::{self, TelnetStream};
+use stationd::telnet::codec::{self, TelnetStream};
 use urf::auth::AuthService;
 use urf::circuit::{Circuit, Close, Reason, Received, Terminal, pair};
 use urf::serve;
