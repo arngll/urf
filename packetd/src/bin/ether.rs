@@ -1,13 +1,3 @@
-#![warn(
-    clippy::cast_lossless,
-    clippy::manual_let_else,
-    clippy::map_unwrap_or,
-    clippy::single_match_else,
-    clippy::unused_self,
-    clippy::unnecessary_wraps,
-    clippy::struct_excessive_bools,
-    clippy::needless_pass_by_value
-)]
 // SPDX-License-Identifier: ISC
 
 //! A modem with no radio in it.
@@ -61,10 +51,11 @@ pub use modem_api as modem;
 
 use listen::{Connection, Listen, connection_of};
 use packetd::fault::Impairments;
+use packetd::modems::{
+    self, CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, no_channel, refused,
+    unknown_channel,
+};
 use urf::listen;
-#[path = "../modems.rs"]
-mod modems;
-use modems::{CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, refused};
 
 use modem::modem_server::{Modem, ModemServer};
 
@@ -345,9 +336,7 @@ impl Ether {
     }
 
     fn channel(&self, name: &str) -> Result<&Channel, Status> {
-        self.channels
-            .named(name)
-            .ok_or_else(|| Status::not_found(format!("unknown channel: '{name}'")))
+        self.channels.named(name).ok_or_else(|| no_channel(name))
     }
 
     /// Put a frame on the air for `wait`, then deliver it; the
@@ -400,7 +389,7 @@ impl Modem for Ether {
         let from = connection_of(&request)?;
         let request = request.into_inner();
         let Ok(channel) = self.channel(&request.channel) else {
-            return Ok(refused(format!("unknown channel: '{}'", request.channel)));
+            return Ok(refused(unknown_channel(&request.channel)));
         };
         // The air took it either way; what it does with it is below.
         let accepted = Ok(accepted());
@@ -476,30 +465,14 @@ impl Modem for Ether {
         &self,
         _: Request<modem::ListChannelsRequest>,
     ) -> Result<Response<modem::ListChannelsResponse>, Status> {
-        Ok(Response::new(modem::ListChannelsResponse {
-            channels: self
-                .channels
-                .names()
-                .into_iter()
-                .map(|name| modem::ChannelInfo {
-                    channel: name,
-                    audio_device: "none".into(),
-                    sample_rate: 0,
-                    modulations: vec![],
-                    framing: vec![],
-                })
-                .collect(),
-        }))
+        Ok(modems::channel_list(self.channels.names(), "none"))
     }
 
     async fn get_channel_stats(
         &self,
         _: Request<modem::ChannelStatsRequest>,
     ) -> Result<Response<modem::ChannelStatsResponse>, Status> {
-        // Counting frames is a real modem's business; this one keeps
-        // no statistics rather than reporting zeros that look like a
-        // quiet channel.
-        Err(Status::unimplemented("this modem keeps no statistics"))
+        modems::no_statistics()
     }
 }
 

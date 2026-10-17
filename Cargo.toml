@@ -32,6 +32,20 @@ edition = "2024"
 rust-version = "1.95"
 license = "ISC"
 
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(packetd_loom)"] }
+
+[workspace.lints.clippy]
+return_self_not_must_use = "warn"
+cast_lossless = "warn"
+manual_let_else = "warn"
+map_unwrap_or = "warn"
+single_match_else = "warn"
+unused_self = "warn"
+unnecessary_wraps = "warn"
+struct_excessive_bools = "warn"
+needless_pass_by_value = "warn"
+
 [workspace.dependencies]
 anstream = { version = "1", default-features = false }
 anyhow = "1"

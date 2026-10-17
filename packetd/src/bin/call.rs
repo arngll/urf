@@ -1,13 +1,3 @@
-#![warn(
-    clippy::cast_lossless,
-    clippy::manual_let_else,
-    clippy::map_unwrap_or,
-    clippy::single_match_else,
-    clippy::unused_self,
-    clippy::unnecessary_wraps,
-    clippy::struct_excessive_bools,
-    clippy::needless_pass_by_value
-)]
 // SPDX-License-Identifier: ISC
 
 //! Place a call through a node's session interface.

@@ -32,7 +32,10 @@ fn the_channels_listed_are_named_with_the_device_they_are_on() {
         modulations: vec![],
         framing: vec![],
     };
-    assert_eq!(listed, modem::ListChannelsResponse { channels: vec![channel("2m"), channel("70cm")] });
+    assert_eq!(
+        listed,
+        modem::ListChannelsResponse { channels: vec![channel("2m"), channel("70cm")] }
+    );
 }
 
 #[test]

@@ -3,20 +3,17 @@
 //! What the modem binaries have in common: how much a channel holds
 //! for a listener that is behind, how a listener hears every channel
 //! at once, the answers a modem gives, and the `name=value` arguments
-//! on their command lines.  ether and axinetd include this by path, as
-//! they do `listen.rs`, having no crate of their own to share it
-//! through.
+//! on their command lines.
 
 use std::fmt::Display;
 use std::pin::Pin;
 use std::str::FromStr;
 
+use modem_api as modem;
 use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
-use tonic::Response;
-
-use super::modem;
+use tonic::{Response, Status};
 
 /// How many frames a channel holds for a listener that is behind.
 ///
@@ -67,6 +64,39 @@ pub fn carrier_event(channel: &str, up: bool) -> modem::DcdEvent {
     }
 }
 
+pub fn no_channel(name: &str) -> Status {
+    Status::not_found(unknown_channel(name))
+}
+
+pub fn unknown_channel(name: &str) -> String {
+    format!("unknown channel: '{name}'")
+}
+
+pub fn channel_list(
+    names: impl IntoIterator<Item = String>,
+    audio_device: &str,
+) -> Response<modem::ListChannelsResponse> {
+    Response::new(modem::ListChannelsResponse {
+        channels: names
+            .into_iter()
+            .map(|channel| modem::ChannelInfo {
+                channel,
+                audio_device: audio_device.to_owned(),
+                sample_rate: 0,
+                modulations: vec![],
+                framing: vec![],
+            })
+            .collect(),
+    })
+}
+
+pub fn no_statistics() -> Result<Response<modem::ChannelStatsResponse>, Status> {
+    // Counting frames is a real modem's business; this one keeps
+    // no statistics rather than reporting zeros that look like a
+    // quiet channel.
+    Err(Status::unimplemented("this modem keeps no statistics"))
+}
+
 pub async fn serve<M: modem::modem_server::Modem>(
     name: &str,
     listen: &urf::listen::Listen,
@@ -96,5 +126,4 @@ where
 }
 
 #[cfg(test)]
-#[path = "modems/tests.rs"]
 mod tests;

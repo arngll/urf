@@ -55,5 +55,5 @@ proptest.workspace = true
 [target.'cfg(packetd_loom)'.dependencies]
 loom = "0.7.2"
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(packetd_loom)"] }
+[lints]
+workspace = true

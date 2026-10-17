@@ -1,13 +1,3 @@
-#![warn(
-    clippy::cast_lossless,
-    clippy::manual_let_else,
-    clippy::map_unwrap_or,
-    clippy::single_match_else,
-    clippy::unused_self,
-    clippy::unnecessary_wraps,
-    clippy::struct_excessive_bools,
-    clippy::needless_pass_by_value
-)]
 // SPDX-License-Identifier: ISC
 
 //! A frame transport over UDP, shaped like a modem.
@@ -68,10 +58,12 @@ use tonic::{Request, Response, Status};
 pub use modem_api as modem;
 
 use listen::Listen;
+use packetd::modems::{
+    self, CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, no_channel, refused,
+    unknown_channel,
+};
 use urf::listen;
-#[path = "../modems.rs"]
-mod modems;
-use modems::{CHANNEL_DEPTH, accepted, carrier_event, every_channel, named, refused};
+use urf::retry::Backoff;
 
 use modem::modem_server::{Modem, ModemServer};
 
@@ -92,8 +84,10 @@ const TFESC: u8 = 0xDD;
 /// KISS's command byte for a data frame on TNC port 0.
 const DATA: u8 = 0x00;
 
-/// How long a TCP channel waits before connecting again.
+/// How long, at most, a TCP channel waits before connecting again.
 const RECONNECT: Duration = Duration::from_secs(5);
+
+const FIRST_RECONNECT: Duration = Duration::from_millis(100);
 
 /// `bytes` with FEND and FESC escaped as KISS escapes them.
 fn escaped(bytes: &[u8]) -> Vec<u8> {
@@ -465,15 +459,17 @@ async fn stream(
     connected: Arc<AtomicBool>,
     received: broadcast::Sender<modem::Frame>,
 ) {
+    let mut backoff = Backoff::spread(FIRST_RECONNECT, RECONNECT);
     loop {
         let stream = match connecting.next().await {
             Ok(stream) => stream,
             Err(e) => {
                 tracing::debug!(channel = %name, error = %e, "no connection yet");
-                tokio::time::sleep(RECONNECT).await;
+                tokio::time::sleep(backoff.wait()).await;
                 continue;
             }
         };
+        backoff.reset();
         while outbox.try_recv().is_ok() {}
         tracing::info!(channel = %name, "connected");
         connected.store(true, Ordering::SeqCst);
@@ -523,7 +519,7 @@ impl Modem for Axinetd {
     ) -> Result<Response<modem::TransmitResponse>, Status> {
         let request = request.into_inner();
         let Some(channel) = self.channels.get(&request.channel) else {
-            return Ok(refused(format!("unknown channel: '{}'", request.channel)));
+            return Ok(refused(unknown_channel(&request.channel)));
         };
         let framing = channel.peer.framing();
         let framed = framing.body(&request.payload);
@@ -565,7 +561,7 @@ impl Modem for Axinetd {
     ) -> Result<Response<Self::WatchDcdStream>, Status> {
         let channel = request.into_inner().channel;
         if !self.channels.contains_key(&channel) {
-            return Err(Status::not_found(format!("unknown channel: '{channel}'")));
+            return Err(no_channel(&channel));
         }
         // No carrier on the Internet: say so once and stay silent.
         let quiet = carrier_event(&channel, false);
@@ -579,7 +575,7 @@ impl Modem for Axinetd {
     ) -> Result<Response<modem::DcdEvent>, Status> {
         let channel = request.into_inner().channel;
         if !self.channels.contains_key(&channel) {
-            return Err(Status::not_found(format!("unknown channel: '{channel}'")));
+            return Err(no_channel(&channel));
         }
         Ok(Response::new(carrier_event(&channel, false)))
     }
@@ -588,26 +584,14 @@ impl Modem for Axinetd {
         &self,
         _: Request<modem::ListChannelsRequest>,
     ) -> Result<Response<modem::ListChannelsResponse>, Status> {
-        Ok(Response::new(modem::ListChannelsResponse {
-            channels: self
-                .channels
-                .keys()
-                .map(|name| modem::ChannelInfo {
-                    channel: name.clone(),
-                    audio_device: "udp".into(),
-                    sample_rate: 0,
-                    modulations: vec![],
-                    framing: vec![],
-                })
-                .collect(),
-        }))
+        Ok(modems::channel_list(self.channels.keys().cloned(), "udp"))
     }
 
     async fn get_channel_stats(
         &self,
         _: Request<modem::ChannelStatsRequest>,
     ) -> Result<Response<modem::ChannelStatsResponse>, Status> {
-        Err(Status::unimplemented("this transport keeps no statistics"))
+        modems::no_statistics()
     }
 }
 

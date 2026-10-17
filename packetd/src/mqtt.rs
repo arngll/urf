@@ -23,6 +23,7 @@ use protocol::ax25::{Addressed, Frame};
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde::Serialize;
 use tracing::{debug, info, warn};
+use urf::retry::Backoff;
 use urf::types::station;
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::{ControlField, Final, Poll, PollFinal};
@@ -35,6 +36,7 @@ use crate::switch;
 const KEEP_ALIVE: Duration = Duration::from_secs(60);
 const STATUS_INTERVAL: Duration = Duration::from_secs(30 * 60);
 const RECONNECT_DELAY: Duration = Duration::from_secs(10);
+const FIRST_RECONNECT: Duration = Duration::from_millis(100);
 const QUEUED_PUBLISHES: usize = 64;
 
 /// One monitored AX.25 frame, as the trace topic says it.
@@ -102,11 +104,13 @@ async fn publish_monitor(
         stations: BTreeSet::new(),
     });
     let mut beacon = tokio::time::interval(STATUS_INTERVAL);
+    let mut backoff = Backoff::spread(FIRST_RECONNECT, RECONNECT_DELAY);
 
     loop {
         tokio::select! {
             event = connection.poll() => match event {
                 Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                    backoff.reset();
                     info!(host = %config.host, port = config.port, "MQTT: connected to the broker");
                     if let Some(node) = stack.node() {
                         publish_beacon(&client, node, started_at.elapsed());
@@ -114,8 +118,9 @@ async fn publish_monitor(
                 }
                 Ok(_) => {}
                 Err(e) => {
-                    warn!(error = %e, "MQTT: the broker's connection is lost; trying again in 10s");
-                    tokio::time::sleep(RECONNECT_DELAY).await;
+                    let wait = backoff.wait();
+                    warn!(error = %e, ?wait, "MQTT: the broker's connection is lost; trying again");
+                    tokio::time::sleep(wait).await;
                 }
             },
             event = frames.recv() => match event {
