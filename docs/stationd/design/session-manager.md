@@ -579,7 +579,10 @@ cap, the bus ends that reader's `Bus` stream with
 so a slow RF user cannot hold up a room and no reader ever sees a
 gap.  The rule is the same for every reader, the chat and CONVERS
 components' links included.  The mode tells its caller it was
-disconnected for falling behind.
+disconnected for falling behind.  A caller who enters the mode again
+is attached anew: the mode, which keeps its room or channel, its
+attributes and its display state, opens a new `Bus` stream, joins
+again and lists who is there (urf-5l8.19).
 
 **History.**  The bus keeps none.  The chat component keeps each
 room's recent lines, those said here and those heard over its links,

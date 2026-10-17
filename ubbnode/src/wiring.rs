@@ -9,6 +9,7 @@ use urf::store::Stores;
 
 use session::mode::{
     AppModeFactory, AppModeFuture, AppModes, Handles, Kind, ServiceHandles, StationView,
+    unavailable,
 };
 
 // ── Application sub-structs ──────────────────────────────────────
@@ -56,13 +57,6 @@ pub fn app_modes(
 }
 
 use session::mode::convers::Entry;
-
-fn unavailable(kind: Kind) -> impl FnOnce(urf::station::Error) -> String {
-    move |e| {
-        log::warn!("{kind}: {e}");
-        format!("{kind} is not available.\n")
-    }
-}
 
 fn convers_mode_factory(
     bus: urf::station::bus::Bus,

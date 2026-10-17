@@ -164,6 +164,13 @@ pub(crate) enum Kind {
     ConversAddress,
 }
 
+pub(crate) fn unavailable(kind: Kind) -> impl FnOnce(urf::station::Error) -> String {
+    move |e| {
+        log::warn!("{kind}: {e}");
+        format!("{kind} is not available.\n")
+    }
+}
+
 impl Next {
     /// Return the cache key if this mode is resumable, or `None`
     /// for ephemeral modes.

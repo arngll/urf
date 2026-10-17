@@ -4,7 +4,7 @@ use urf::station::bus::{Bus, Down, Listener, Member, Node, Speaker, Up};
 use urf::tty::Tty;
 use urf::types::station;
 
-use super::Leave;
+use super::{Kind, Leave, unavailable};
 use crate::session::State;
 
 pub(super) enum Then {
@@ -18,20 +18,34 @@ pub(super) enum Gone {
 }
 
 pub(super) struct Attached {
+    bus: Bus,
+    link: Option<Link>,
+    caller: station::Id,
+    kind: Kind,
+}
+
+struct Link {
     speaker: Speaker,
     listener: Listener,
-    caller: station::Id,
-    label: &'static str,
 }
 
 impl Attached {
-    pub(super) async fn attach(
-        bus: &mut Bus,
+    pub(super) async fn join(
+        bus: Bus,
         caller: station::Id,
-        label: &'static str,
+        kind: Kind,
+        join: &Up,
     ) -> Result<Self, urf::station::Error> {
-        let (speaker, listener) = bus.attach().await?;
-        Ok(Self { speaker, listener, caller, label })
+        let mut attached = Self { bus, link: None, caller, kind };
+        attached.rejoin(join).await?;
+        Ok(attached)
+    }
+
+    async fn rejoin(&mut self, join: &Up) -> Result<(), urf::station::Error> {
+        let (speaker, listener) = self.bus.attach().await?;
+        speaker.send(join).await?;
+        self.link = Some(Link { speaker, listener });
+        Ok(())
     }
 
     pub(super) fn caller(&self) -> &station::Id {
@@ -42,23 +56,25 @@ impl Attached {
         member.node == Node::Here && member.callsign.eq_ignore_ascii_case(&self.caller.to_string())
     }
 
-    pub(super) async fn send(&self, up: &Up) -> Result<(), urf::station::Error> {
-        self.speaker.send(up).await
-    }
-
     pub(super) async fn say(&self, up: Up) {
-        if let Err(e) = self.speaker.send(&up).await {
-            log::info!("{} {}: {e}", self.label, self.caller);
+        let said = match &self.link {
+            Some(link) => link.speaker.send(&up).await,
+            None => Err(urf::station::Error::Malformed("bus stream")),
+        };
+        if let Err(e) = said {
+            log::info!("{} {}: {e}", self.kind, self.caller);
         }
     }
 
     pub(super) async fn heard(&mut self) -> Result<Down, Gone> {
-        match self.listener.next().await {
-            Ok(Some(down)) => Ok(down),
-            Ok(None) => Err(Gone::Ended),
-            Err(e) if e.fell_behind() => Err(Gone::Behind),
-            Err(_) => Err(Gone::Ended),
-        }
+        let Some(link) = &mut self.link else { return Err(Gone::Ended) };
+        let gone = match link.listener.next().await {
+            Ok(Some(down)) => return Ok(down),
+            Err(e) if e.fell_behind() => Gone::Behind,
+            Ok(None) | Err(_) => Gone::Ended,
+        };
+        self.link = None;
+        Err(gone)
     }
 }
 
@@ -66,6 +82,8 @@ pub(super) trait Relay: Send {
     const BEHIND: &'static str;
 
     fn attached(&mut self) -> &mut Attached;
+
+    fn rejoin(&mut self) -> Up;
 
     async fn typed(&mut self, line: &str) -> Then;
 
@@ -77,6 +95,19 @@ pub(super) async fn gone(tty: &mut Tty, gone: Gone, behind: &str) -> Option<Leav
         let _ = tty.send(behind).await;
     }
     Some(Leave::Back)
+}
+
+pub(super) async fn renew<M: Relay>(mode: &mut M, tty: &mut Tty) -> Result<(), Leave> {
+    if mode.attached().link.is_some() {
+        return Ok(());
+    }
+    let join = mode.rejoin();
+    let attached = mode.attached();
+    if let Err(e) = attached.rejoin(&join).await {
+        let _ = tty.send(&unavailable(attached.kind)(e)).await;
+        return Err(Leave::Back);
+    }
+    Ok(())
 }
 
 pub(super) async fn relay<M: Relay>(

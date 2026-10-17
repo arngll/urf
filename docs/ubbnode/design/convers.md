@@ -132,7 +132,8 @@ it, which is what keeps the conference itself free of IO.
 A caller leaves with `/bye`: the mode leaves the bus topic and
 returns the caller to the node prompt, and the bus tells the others
 `Departed`.  A caller whose queue stays at its limit is disconnected
-by the bus and told so.
+by the bus and told so; entering CONVERS again joins their channel
+anew under their name and shows `/who`.
 
 A link is told apart from a caller by the mark on the lines it sends,
 which is the only way in for either: a circuit is a person until it

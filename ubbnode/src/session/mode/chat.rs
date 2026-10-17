@@ -171,14 +171,13 @@ fn arrived_or_left(member: &Member, what: &str) -> String {
 
 impl ChatMode {
     pub(crate) async fn join(
-        mut bus: urf::station::bus::Bus,
+        bus: urf::station::bus::Bus,
         joining: Joining,
     ) -> Result<Self, urf::station::Error> {
-        let attached = Attached::attach(&mut bus, joining.caller, "Chat").await?;
         let room = Room::default();
         let join =
             Up::Join { topic: Topic::Chat(room.clone()), attributes: joining.attributes.clone() };
-        attached.send(&join).await?;
+        let attached = Attached::join(bus, joining.caller, super::Kind::Chat, &join).await?;
         Ok(Self {
             attached,
             room,
@@ -342,6 +341,12 @@ impl Relay for ChatMode {
         &mut self.attached
     }
 
+    fn rejoin(&mut self) -> Up {
+        self.asked = Asked::Users;
+        self.greeting = None;
+        Up::Join { topic: self.topic(), attributes: self.attributes.clone() }
+    }
+
     async fn typed(&mut self, line: &str) -> Then {
         let line = line.trim();
         if line.is_empty() {
@@ -393,6 +398,9 @@ impl Relay for ChatMode {
 #[async_trait]
 impl Mode for ChatMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
+        if let Err(left) = relay::renew(self, tty).await {
+            return Some(left);
+        }
         if let Some(left) = self.greet(tty).await {
             return Some(left);
         }

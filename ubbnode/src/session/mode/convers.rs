@@ -162,7 +162,7 @@ pub(crate) struct ConversMode {
 
 impl ConversMode {
     pub(crate) async fn join(
-        mut bus: urf::station::bus::Bus,
+        bus: urf::station::bus::Bus,
         caller: station::Id,
         conference: Conference,
         entry: Entry,
@@ -180,8 +180,7 @@ impl ConversMode {
         };
         let attributes = Attributes { name, ..Attributes::default() };
         let join = Up::Join { topic: Topic::Convers(channel), attributes: attributes.clone() };
-        let attached = Attached::attach(&mut bus, caller, "CONVERS").await?;
-        attached.send(&join).await?;
+        let attached = Attached::join(bus, caller, super::Kind::Convers, &join).await?;
         Ok(Self {
             attached,
             conference,
@@ -327,6 +326,11 @@ impl Relay for ConversMode {
         &mut self.attached
     }
 
+    fn rejoin(&mut self) -> Up {
+        self.asked_who = true;
+        Up::Join { topic: self.topic(), attributes: self.attributes.clone() }
+    }
+
     async fn typed(&mut self, line: &str) -> Then {
         let line = line.trim_end_matches(['\r', '\n']);
         let Some(typed) = line.strip_prefix('/') else {
@@ -389,6 +393,9 @@ impl Relay for ConversMode {
 #[async_trait]
 impl Mode for ConversMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
+        if let Err(left) = relay::renew(self, tty).await {
+            return Some(left);
+        }
         if let Some(greeting) = self.greeting.take()
             && tty.send(&greeting).await.is_err()
         {
