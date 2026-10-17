@@ -33,7 +33,6 @@ station-api = { workspace = true }
 tonic = { workspace = true }
 tokio-stream = { version = "0.1", features = ["net"] }
 prost-types = { workspace = true }
-escargot = "0.5.15"
 rcgen = "0.14"
 rustix = { version = "1", features = ["fs"] }
 tempfile = { workspace = true }
