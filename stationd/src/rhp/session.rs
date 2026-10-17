@@ -113,7 +113,7 @@ impl RhpConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::circuit::Close;
+    use urf::circuit::{Close, Received};
 
     fn dummy_sender() -> Sender {
         let (near, _far) = urf::circuit::pair(1);
@@ -169,28 +169,28 @@ mod tests {
     }
 
     #[test]
-    fn the_sessions_events_become_numbered_replies_and_a_disconnect_ends_it() {
+    fn what_a_session_receives_becomes_numbered_replies_and_a_close_ends_it() {
         let mut conn = RhpConnection::new();
         let h = conn.open_session(dummy_sender(), id("N7LEM"), id("W1AW"));
 
         assert_eq!(
-            conn.event(h, SessionEvent::Connected),
+            conn.connected(h),
             [RhpResponse::Status { seqno: 1, handle: h, flags: StatusFlags::CONNECTED }]
         );
         assert!(conn.get_session(h).unwrap().connected);
         assert_eq!(
-            conn.event(h, SessionEvent::Data(bytes::Bytes::from_static(b"hi\r"))),
+            conn.event(h, Received::Data(bytes::Bytes::from_static(b"hi\r"))),
             [RhpResponse::Recv { seqno: 2, handle: h, data: "hi\r".to_owned() }]
         );
         assert_eq!(
-            conn.event(h, SessionEvent::Disconnected(Close::normal())),
+            conn.event(h, Received::Closed(Close::normal())),
             [RhpResponse::Close { seqno: 3, handle: h }]
         );
         assert!(conn.get_session(h).is_none());
         assert_eq!(
-            conn.event(h, SessionEvent::Connected),
+            conn.connected(h),
             Vec::<RhpResponse>::new(),
-            "an event for a handle no longer open says nothing"
+            "a handle no longer open says nothing"
         );
     }
 }
