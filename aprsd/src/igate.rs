@@ -19,6 +19,7 @@ use crate::weather;
 use urf::types::aprs::CourseSpeed;
 use urf::types::aprs::{Hop, Path, Tnc2};
 use urf::types::geo::Position;
+use urf::types::port;
 
 /// Time limit for position follow-up gating (40 minutes).
 const GATE_TIME_LIMIT: u64 = 40 * 60;
@@ -160,12 +161,12 @@ impl Igate {
         dst: &str,
         path: &Path,
         info: &[u8],
-        port: &str,
+        port: &port::Name,
         now: u64,
     ) -> Vec<Action> {
         let mut actions = Vec::new();
 
-        if !self.hears(port) {
+        if !self.hears(port.as_ref()) {
             return actions;
         }
 
@@ -181,7 +182,7 @@ impl Igate {
         };
 
         // Update station database
-        self.stations.process_packet(source, &payload, port, now);
+        self.stations.process_packet(source, &payload, Some(port), now);
         self.loc_heard_count = self.loc_heard_count.saturating_add(1);
 
         // Handle queries addressed to us (A3)
@@ -200,7 +201,7 @@ impl Igate {
                 if let MessageAction::SendAck { addressee, msg_no } = ma {
                     let ack_info = format!(":{}:ack{}", pad_addressee(&addressee), msg_no);
                     actions.push(Action::TransmitRf {
-                        port: port.to_owned(),
+                        port: port.to_string(),
                         info: ack_info.into_bytes(),
                     });
                 }
@@ -252,7 +253,7 @@ impl Igate {
 
         // Parse and update station DB
         if let Ok(payload) = parse::parse_aprs_payload(dst.as_bytes(), info.as_bytes()) {
-            self.stations.process_packet(&source, &payload, "", now);
+            self.stations.process_packet(&source, &payload, None, now);
         }
 
         // Gate IS → RF
@@ -298,7 +299,7 @@ impl Igate {
             // Check sender not recently heard on RF
             let sender_on_rf = self.stations.iter().any(|s| {
                 s.id.eq_ignore_ascii_case(&source)
-                    && !s.last_port.is_empty()
+                    && s.last_port.is_some()
                     && now.saturating_sub(s.last_heard) < GATE_TIME_LIMIT
             });
             if sender_on_rf {
@@ -308,15 +309,17 @@ impl Igate {
             // Check addressee heard on RF
             let addr_station = self.stations.iter().find(|s| {
                 s.id.eq_ignore_ascii_case(addressee)
-                    && !s.last_port.is_empty()
+                    && s.last_port.is_some()
                     && now.saturating_sub(s.last_heard) < GATE_TIME_LIMIT
             });
 
-            if let Some(stn) = addr_station {
-                gate_port = Some(stn.last_port.clone());
+            if let Some(stn) = addr_station
+                && let Some(port) = &stn.last_port
+            {
+                gate_port = Some(port.to_string());
                 self.msg_gate_count = self.msg_gate_count.saturating_add(1);
                 // Record that we gated a message for this source
-                self.last_msg_gated.insert(source.to_uppercase(), (now, stn.last_port.clone()));
+                self.last_msg_gated.insert(source.to_uppercase(), (now, port.to_string()));
             }
         }
 
@@ -592,6 +595,10 @@ fn pad_addressee(call: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    fn port(name: &str) -> urf::types::port::Name {
+        urf::types::port::Name::parse(name).unwrap()
+    }
+
     use super::*;
     use std::time::Duration;
     use urf::types::aprs::Symbol;
@@ -617,7 +624,8 @@ mod tests {
         let config = test_config();
         let mut igate = Igate::new(config);
         let info = b"!4200.00N/07200.00W#Test";
-        let actions = igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, "vhf0", 1000);
+        let actions =
+            igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, &port("vhf0"), 1000);
         // Should at least try to gate to IS
         assert!(actions.iter().any(|a| matches!(a, Action::SendToIs { .. })));
         assert_eq!(igate.stations.count(), 1);
@@ -628,8 +636,9 @@ mod tests {
         let config = test_config();
         let mut igate = Igate::new(config);
         let info = b"!4200.00N/07200.00W#Test";
-        igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, "vhf0", 1000);
-        let actions = igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, "vhf0", 1001);
+        igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, &port("vhf0"), 1000);
+        let actions =
+            igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, &port("vhf0"), 1001);
         // Duplicate should produce no actions
         assert!(actions.is_empty());
     }
@@ -663,7 +672,7 @@ mod tests {
             "APRS",
             &Path::default(),
             b":N0CALL-5 :ack1",
-            "vhf0",
+            &port("vhf0"),
             1001,
         );
         assert!(
@@ -732,7 +741,7 @@ mod tests {
             "APRS",
             &Path::default(),
             b"!4200.00N/07200.00W#",
-            "vhf0",
+            &port("vhf0"),
             1000,
         );
         assert_eq!(igate.stations.count(), 1);
@@ -768,7 +777,7 @@ mod tests {
             "APRS",
             &Path::default(),
             b"!4200.00N/07200.00W#",
-            "vhf0",
+            &port("vhf0"),
             1000,
         );
 
@@ -799,7 +808,7 @@ mod tests {
             "APRS",
             &Path::default(),
             b"!4200.00N/07200.00W#",
-            "vhf0",
+            &port("vhf0"),
             1000,
         );
 
@@ -829,7 +838,7 @@ mod tests {
             "APRS",
             &Path::default(),
             b"!4200.00N/07200.00W#",
-            "vhf0",
+            &port("vhf0"),
             1000,
         );
 
@@ -849,7 +858,7 @@ mod tests {
             "APRS",
             &Path::default(),
             b"!4200.00N/07200.00W#",
-            "vhf0",
+            &port("vhf0"),
             1000,
         );
         igate.process_rf_frame(
@@ -857,7 +866,7 @@ mod tests {
             "APRS",
             &Path::default(),
             b"!4200.00N/07200.00W#",
-            "vhf0",
+            &port("vhf0"),
             1000,
         );
 
@@ -918,8 +927,14 @@ mod tests {
     fn test_rf_query_triggers_response() {
         let config = test_config();
         let mut igate = Igate::new(config);
-        let actions =
-            igate.process_rf_frame("W1AW", "APRS", &Path::default(), b"?APRS?", "vhf0", 1000);
+        let actions = igate.process_rf_frame(
+            "W1AW",
+            "APRS",
+            &Path::default(),
+            b"?APRS?",
+            &port("vhf0"),
+            1000,
+        );
         // Should produce a position response + IS gate
         assert!(
             actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })),
@@ -952,7 +967,7 @@ mod tests {
             "APRS",
             &Path::default(),
             b"!4200.00N/07200.00W#",
-            "vhf0",
+            &port("vhf0"),
             1000,
         );
         assert_eq!(igate.loc_heard_count, 1);
@@ -996,7 +1011,7 @@ mod tests {
                     "APRS",
                     &Path(vec![Hop { call: via.into(), repeated: false }]),
                     info,
-                    "vhf",
+                    &port("vhf"),
                     1000,
                 )
                 .into_iter()
@@ -1126,7 +1141,14 @@ mod tests {
     fn a_weather_query_asks_for_the_weather_and_none_without_a_server() {
         let mut igate = weather_station(None, false);
         assert_eq!(
-            said(igate.process_rf_frame("W1AW", "APRS", &Path::default(), b"?WX?", "vhf", T)),
+            said(igate.process_rf_frame(
+                "W1AW",
+                "APRS",
+                &Path::default(),
+                b"?WX?",
+                &port("vhf"),
+                T
+            )),
             ["AskWeather(Query)"]
         );
         let mut igate = Igate::for_service(
@@ -1139,7 +1161,14 @@ mod tests {
             &[],
         );
         assert_eq!(
-            said(igate.process_rf_frame("W1AW", "APRS", &Path::default(), b"?WX?", "vhf", T)),
+            said(igate.process_rf_frame(
+                "W1AW",
+                "APRS",
+                &Path::default(),
+                b"?WX?",
+                &port("vhf"),
+                T
+            )),
             Vec::<String>::new()
         );
         assert_eq!(said(igate.tick(T + 7200)), Vec::<String>::new());
@@ -1276,7 +1305,7 @@ mod tests {
             "APRS",
             &Path::default(),
             b"!4200.00N/07200.00W#",
-            "vhf0",
+            &port("vhf0"),
             1000,
         );
         // Gate a message from IS addressed to W1AW

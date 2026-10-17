@@ -102,7 +102,7 @@ fn hear(igate: &mut Igate, received: urf::packet::Received) -> Vec<Action> {
         &ui.destination.to_string(),
         &path,
         &ui.info,
-        port.as_ref(),
+        &port,
         when,
     )
 }

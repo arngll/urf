@@ -56,7 +56,7 @@ pub(crate) fn page_aprs_station(station: &Station, now: u64, node_id: &station::
                 },
             }
             tr { td { strong { "Packets" } } td { (station.packet_count) } }
-            tr { td { strong { "Last Port" } } td { (station.last_port) } }
+            tr { td { strong { "Last Port" } } td { (station.last_port.as_deref().unwrap_or_default()) } }
             tr { td { strong { "Last Heard" } } td { (elapsed(now, station.last_heard)) } }
             @if !station.last_comment.is_empty() {
                 tr { td { strong { "Comment" } } td { (station.last_comment) } }
@@ -191,7 +191,7 @@ mod tests {
             status: String::new(),
             last_heard: 1_000,
             packet_count: 42,
-            last_port: "vhf0".to_string(),
+            last_port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
             position_history: std::collections::VecDeque::default(),
         }
     }

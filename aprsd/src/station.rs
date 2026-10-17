@@ -8,6 +8,7 @@ use urf::types::aprs::Station;
 
 use crate::types::{Extension, Located, Object, Payload};
 use urf::types::geo::Position;
+use urf::types::port;
 
 /// Station aging timeout in seconds (12 hours).
 pub const STATION_AGE_SECS: u64 = 12 * 3600;
@@ -32,18 +33,24 @@ impl StationDb {
     /// When port is 0 (IS) and the station was previously heard on RF
     /// (last_port > 0), the RF port and timestamp are preserved so that
     /// gating decisions remain correct.
-    pub fn process_packet(&mut self, call: &str, payload: &Payload, port: &str, now: u64) {
+    pub fn process_packet(
+        &mut self,
+        call: &str,
+        payload: &Payload,
+        port: Option<&port::Name>,
+        now: u64,
+    ) {
         let station =
             self.stations.entry(call.to_string()).or_insert_with(|| Station::new(call, now));
 
         // Don't overwrite RF heard data with IS data
-        if port.is_empty() && !station.last_port.is_empty() {
+        if port.is_none() && station.last_port.is_some() {
             station.packet_count += 1;
             // Still update payload data (position, etc.) but preserve port and timestamp
         } else {
             station.last_heard = now;
             station.packet_count += 1;
-            station.last_port = port.to_owned();
+            station.last_port = port.cloned();
         }
 
         // Helper to record position in history
@@ -267,7 +274,7 @@ mod tests {
             db.process_packet(
                 "W1AW",
                 &pos_payload(41.0 + i as f64 * 0.01, -72.0),
-                "vhf0",
+                Some(&vhf0()),
                 1000 + i,
             );
         }

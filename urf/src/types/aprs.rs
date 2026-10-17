@@ -106,6 +106,8 @@ pub enum Fault {
     Course(u32),
     #[error(transparent)]
     Ambiguity(#[from] super::geo::TooAmbiguous),
+    #[error("the port heard on is no port name")]
+    Port,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,7 +211,7 @@ pub struct Station {
     pub status: String,
     pub last_heard: u64,
     pub packet_count: u32,
-    pub last_port: String,
+    pub last_port: Option<super::port::Name>,
     /// Position history: (timestamp, position) pairs, newest last.
     pub position_history: VecDeque<(u64, Position)>,
 }
@@ -226,7 +228,7 @@ impl Station {
             status: String::new(),
             last_heard: now,
             packet_count: 0,
-            last_port: String::new(),
+            last_port: None,
             position_history: VecDeque::new(),
         }
     }

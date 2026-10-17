@@ -250,7 +250,7 @@ pub(crate) fn page_aprs_overview(node_id: &station::Id, stations: &[Station]) ->
                         td { a href=(format!("/aprs/station/{}", st.id)) { (st.id) } }
                         td { (position) }
                         td { (st.packet_count) }
-                        td { (st.last_port) }
+                        td { (st.last_port.as_deref().unwrap_or_default()) }
                         td { (st.last_comment) }
                     }
                 }
@@ -401,7 +401,7 @@ mod tests {
             status: String::new(),
             last_heard: 1_700_000_000,
             packet_count: 15,
-            last_port: "udp0".to_string(),
+            last_port: Some(urf::types::port::Name::parse("udp0").unwrap()),
             position_history: std::collections::VecDeque::default(),
         }
     }

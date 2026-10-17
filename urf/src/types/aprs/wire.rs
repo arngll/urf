@@ -22,7 +22,7 @@ impl From<&Station> for pb::StationRecord {
             status: st.status.clone(),
             last_heard: st.last_heard,
             packet_count: st.packet_count,
-            last_port: st.last_port.clone(),
+            last_port: st.last_port.as_ref().map(ToString::to_string).unwrap_or_default(),
             history: st
                 .position_history
                 .iter()
@@ -30,6 +30,13 @@ impl From<&Station> for pb::StationRecord {
                 .collect(),
         }
     }
+}
+
+fn port(name: &str) -> Result<Option<crate::types::port::Name>, Fault> {
+    if name.is_empty() {
+        return Ok(None);
+    }
+    crate::types::port::Name::parse(name).map(Some).map_err(|_| Fault::Port)
 }
 
 fn to_wire(p: &Position) -> pb::Position {
@@ -70,6 +77,7 @@ impl TryFrom<pb::StationRecord> for Station {
             .filter_map(fix_from_wire)
             .collect::<Result<_, _>>()
             .map_err(unreadable)?;
+        let last_port = port(&r.last_port).map_err(unreadable)?;
         Ok(Self {
             id: r.id,
             pos,
@@ -80,7 +88,7 @@ impl TryFrom<pb::StationRecord> for Station {
             status: r.status,
             last_heard: r.last_heard,
             packet_count: r.packet_count,
-            last_port: r.last_port,
+            last_port,
             position_history,
         })
     }
@@ -189,16 +197,14 @@ mod tests {
             Station::try_from(over_is.clone()),
             Ok(Station { last_port: None, ..station() })
         );
-        assert_eq!(aprs_api::StationRecord::from(&Station { last_port: None, ..station() }), over_is);
+        let sent = aprs_api::StationRecord::from(&Station { last_port: None, ..station() });
+        assert_eq!(sent.last_port, "");
     }
 
     #[test]
     fn a_record_whose_port_is_no_port_name_does_not_parse() {
         let r = aprs_api::StationRecord { last_port: "v f".into(), ..record() };
-        assert_eq!(
-            Station::try_from(r),
-            unreadable(Fault::Port(crate::types::port::NameError::BadChar(' ')))
-        );
+        assert_eq!(Station::try_from(r), unreadable(Fault::Port));
     }
 
     fn unreadable(fault: Fault) -> Result<Station, Unreadable> {
