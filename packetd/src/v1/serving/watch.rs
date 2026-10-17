@@ -168,10 +168,36 @@ fn rose(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
     Some(v1::observed::Layer3::Rose(decoded))
 }
 
+fn ip(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
+    let header = protocol::ip::parse(parsed.info()).ok()?;
+    Some(v1::observed::Layer3::Ip(v1::Ip {
+        src: u32::from(header.src),
+        dst: u32::from(header.dst),
+        protocol: u32::from(header.protocol),
+        length: u32::from(header.length),
+        ports: header
+            .ports
+            .map(|ports| v1::Ports { src: u32::from(ports.src), dst: u32::from(ports.dst) }),
+    }))
+}
+
+fn arp(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
+    let packet = protocol::arp::parse(parsed.info()).ok()?;
+    Some(v1::observed::Layer3::Arp(v1::Arp {
+        operation: u32::from(u16::from(packet.operation)),
+        sender_hardware: Some(wire::ax25(packet.sender_hardware)),
+        sender: u32::from(packet.sender),
+        target_hardware: packet.target_hardware.map(wire::ax25),
+        target: u32::from(packet.target),
+    }))
+}
+
 fn layer3(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
     match parsed.pid()? {
         Pid::NetRom => netrom(parsed),
         Pid::X25Plp => rose(parsed),
+        Pid::ArpaInternet => ip(parsed),
+        Pid::ArpaAddress => arp(parsed),
         _ => None,
     }
 }

@@ -7,6 +7,7 @@
 pub mod abtp;
 pub mod aprs;
 pub mod arngll;
+pub mod arp;
 pub mod circuit;
 #[cfg(feature = "full")]
 pub mod crypto;
@@ -19,6 +20,7 @@ pub mod fwd_history;
 pub mod geo;
 #[cfg(feature = "full")]
 pub mod ha;
+pub mod ip;
 #[cfg(feature = "full")]
 pub mod message;
 #[cfg(feature = "full")]

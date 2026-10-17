@@ -721,7 +721,7 @@ fn an_ip_header_is_typed_with_its_addresses_its_protocol_and_its_ports() {
         ports: Some(v1::Ports { src: 23, dst: 1234 }),
     };
     assert_eq!(
-        layer3(v1::observed::Layer3::Ip(ip.clone())),
+        layer3(v1::observed::Layer3::Ip(ip)),
         Layer3::Ip(crate::types::ip::Header {
             src: std::net::Ipv4Addr::new(44, 88, 1, 1),
             dst: std::net::Ipv4Addr::new(44, 88, 2, 2),
@@ -733,14 +733,8 @@ fn an_ip_header_is_typed_with_its_addresses_its_protocol_and_its_ports() {
     let ui = v1_ui("W1AW", "QST", &[], b"");
     let seen =
         |ip: v1::Ip| Observed::try_from(&v1_seen(ui.clone(), Some(v1::observed::Layer3::Ip(ip))));
-    assert_eq!(
-        refused(seen(v1::Ip { protocol: 256, ..ip.clone() })),
-        "protocol: 256 is not 0 to 255"
-    );
-    assert_eq!(
-        refused(seen(v1::Ip { length: 65_536, ..ip.clone() })),
-        "length: 65536 is not 0 to 65535"
-    );
+    assert_eq!(refused(seen(v1::Ip { protocol: 256, ..ip })), "protocol: 256 is not 0 to 255");
+    assert_eq!(refused(seen(v1::Ip { length: 65_536, ..ip })), "length: 65536 is not 0 to 65535");
     let ports = Some(v1::Ports { src: 65_536, dst: 1 });
     assert_eq!(refused(seen(v1::Ip { ports, ..ip })), "ports: 65536 is not 0 to 65535");
 }

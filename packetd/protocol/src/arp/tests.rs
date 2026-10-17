@@ -68,10 +68,10 @@ fn address_lengths_other_than_seven_and_four_are_refused() {
 
 #[test]
 fn a_sender_that_is_no_callsign_is_refused() {
-    assert_eq!(parse(&arp(1, [0; 7], [0; 7])), Err(Error::Address(DecodeError::InvalidChar {
-        byte_index: 0,
-        raw: 0,
-    })));
+    assert_eq!(
+        parse(&arp(1, [0; 7], [0; 7])),
+        Err(Error::Address(DecodeError::InvalidChar { byte_index: 0, raw: 0 }))
+    );
 }
 
 #[test]

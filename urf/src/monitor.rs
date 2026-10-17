@@ -6,7 +6,7 @@
 use std::fmt::Write;
 
 use crate::packet::{Direction, Frame, Layer3, MonitorEvent, Observed, layer3};
-use crate::types::port;
+use crate::types::{arp, ip, port};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedFrame {
@@ -155,61 +155,36 @@ fn rose_lines(packet: &layer3::rose::Packet) -> Vec<String> {
     vec![said]
 }
 
-fn dotted(octets: [u8; 4]) -> String {
-    let [a, b, c, d] = octets;
-    format!("{a}.{b}.{c}.{d}")
-}
-
-fn ip_lines(info: &[u8]) -> Vec<String> {
-    let Some((head, _)) = info.split_first_chunk::<20>().filter(|(head, _)| head[0] >> 4 == 4)
-    else {
-        return vec![format!("IP unreadable, {} octets", info.len())];
-    };
-    let length = u16::from_be_bytes([head[2], head[3]]);
-    let protocol = match head[9] {
+fn ip_lines(header: &ip::Header) -> Vec<String> {
+    let protocol = match header.protocol {
         1 => "ICMP".to_owned(),
         6 => "TCP".to_owned(),
         17 => "UDP".to_owned(),
         other => format!("protocol {other}"),
     };
-    let src = dotted([head[12], head[13], head[14], head[15]]);
-    let dst = dotted([head[16], head[17], head[18], head[19]]);
-    let mut said = format!("IP {src}>{dst} {protocol} len {length}");
-    if matches!(head[9], 6 | 17) {
-        let header = usize::from(head[0] & 0x0F) * 4;
-        if let Some([f0, f1, t0, t1]) = info.get(header..).and_then(|rest| rest.first_chunk::<4>())
-        {
-            let from = u16::from_be_bytes([*f0, *f1]);
-            let to = u16::from_be_bytes([*t0, *t1]);
-            let _ = write!(said, " port {from}>{to}");
-        }
+    let mut said = format!("IP {}>{} {protocol} len {}", header.src, header.dst, header.length);
+    if let Some(ports) = header.ports {
+        let _ = write!(said, " port {}>{}", ports.src, ports.dst);
     }
     vec![said]
 }
 
-fn arp_lines(info: &[u8]) -> Vec<String> {
-    let Some((head, _)) = info.split_first_chunk::<30>() else {
-        return vec![format!("ARP unreadable, {} octets", info.len())];
-    };
-    let operation = match u16::from_be_bytes([head[6], head[7]]) {
-        1 => "request",
-        2 => "reply",
-        _ => "operation",
-    };
-    let sender = dotted([head[15], head[16], head[17], head[18]]);
-    let target = dotted([head[26], head[27], head[28], head[29]]);
-    vec![format!("ARP {operation} {sender}, asking for {target}")]
+fn arp_lines(packet: &arp::Packet) -> Vec<String> {
+    let arp::Packet { operation, sender_hardware, sender, target, .. } = packet;
+    vec![format!("ARP {operation} {sender} is {sender_hardware}, asking for {target}")]
 }
 
 fn said_lines(frame: &Frame, layer3: Option<&Layer3>) -> Vec<String> {
     match layer3 {
         Some(Layer3::Netrom(packet)) => return netrom_lines(packet),
         Some(Layer3::Rose(packet)) => return rose_lines(packet),
+        Some(Layer3::Ip(header)) => return ip_lines(header),
+        Some(Layer3::Arp(packet)) => return arp_lines(packet),
         None => {}
     }
     match frame.pid.map(u8::from) {
-        Some(PID_IP) => ip_lines(&frame.info),
-        Some(PID_ARP) => arp_lines(&frame.info),
+        Some(PID_IP) => vec![format!("IP unreadable, {} octets", frame.info.len())],
+        Some(PID_ARP) => vec![format!("ARP unreadable, {} octets", frame.info.len())],
         Some(PID_TEXT) | None if !frame.info.is_empty() => text_lines(&frame.info),
         Some(_) => vec![format!("{} octets", frame.info.len())],
         None => Vec::new(),

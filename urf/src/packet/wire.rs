@@ -8,7 +8,8 @@ use urf_protocol::ax25::{
 
 use super::{Decoded, Direction, Frame, Heard, Hop, Layer3, MonitorEvent, Observed, layer3};
 use crate::types::netrom::routing;
-use crate::types::{arngll, netrom, port, rose, station, time};
+use crate::types::{arngll, arp, ip, netrom, port, rose, station, time};
+use std::net::Ipv4Addr;
 use urf_protocol::netrom::Opcode;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -295,6 +296,10 @@ fn octet(field: &'static str, n: u32) -> Result<u8, Malformed> {
     u8::try_from(n).map_err(|_| Malformed::new(field, format!("{n} is not 0 to 255")))
 }
 
+fn word(field: &'static str, n: u32) -> Result<u16, Malformed> {
+    u16::try_from(n).map_err(|_| Malformed::new(field, format!("{n} is not 0 to 65535")))
+}
+
 fn port_name(name: &str) -> Result<port::Name, Malformed> {
     port::Name::parse(name).map_err(|why| Malformed::new("port", why))
 }
@@ -347,6 +352,48 @@ impl TryFrom<&v1::observed::Layer3> for Layer3 {
         Ok(match layer3 {
             v1::observed::Layer3::Netrom(packet) => Self::Netrom(packet.try_into()?),
             v1::observed::Layer3::Rose(packet) => Self::Rose(packet.try_into()?),
+            v1::observed::Layer3::Ip(header) => Self::Ip(header.try_into()?),
+            v1::observed::Layer3::Arp(packet) => Self::Arp(packet.try_into()?),
+        })
+    }
+}
+
+impl TryFrom<&v1::Ports> for ip::Ports {
+    type Error = Malformed;
+
+    fn try_from(ports: &v1::Ports) -> Result<Self, Malformed> {
+        Ok(Self { src: word("ports", ports.src)?, dst: word("ports", ports.dst)? })
+    }
+}
+
+impl TryFrom<&v1::Ip> for ip::Header {
+    type Error = Malformed;
+
+    fn try_from(header: &v1::Ip) -> Result<Self, Malformed> {
+        Ok(Self {
+            src: Ipv4Addr::from(header.src),
+            dst: Ipv4Addr::from(header.dst),
+            protocol: octet("protocol", header.protocol)?,
+            length: word("length", header.length)?,
+            ports: header.ports.as_ref().map(ip::Ports::try_from).transpose()?,
+        })
+    }
+}
+
+impl TryFrom<&v1::Arp> for arp::Packet {
+    type Error = Malformed;
+
+    fn try_from(packet: &v1::Arp) -> Result<Self, Malformed> {
+        Ok(Self {
+            operation: arp::Operation::from(word("operation", packet.operation)?),
+            sender_hardware: station(packet.sender_hardware.as_ref(), "sender_hardware")?,
+            sender: Ipv4Addr::from(packet.sender),
+            target_hardware: packet
+                .target_hardware
+                .as_ref()
+                .map(station::Id::try_from)
+                .transpose()?,
+            target: Ipv4Addr::from(packet.target),
         })
     }
 }
@@ -492,8 +539,7 @@ impl TryFrom<&v1::rose::Packet> for layer3::rose::Packet {
             })
             .transpose()?;
         Ok(Self {
-            lci: u16::try_from(packet.lci)
-                .map_err(|_| Malformed::new("lci", format!("{} is not 0 to 65535", packet.lci)))?,
+            lci: word("lci", packet.lci)?,
             kind: rose_kind(packet.r#type())?,
             calling: packet.calling.as_ref().map(TryInto::try_into).transpose()?,
             called: packet.called.as_ref().map(TryInto::try_into).transpose()?,

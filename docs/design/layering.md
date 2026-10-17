@@ -28,7 +28,7 @@ From the bottom:
 
    | Module | What it is | From |
    |---|---|---|
-   | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, BBS message words, hierarchical addresses, positions, APRS stations, clocks, what a circuit delivers (`circuit::Received`, `Close`; urf-6ku.78) | `sessiond::types` (less `keys`, `mheard`, `user`, `wp`, `fwd_history`), `mail::ha`, `aprsd::types::Position`; since step 11 `aprsd::types::{Symbol, CourseSpeed}` and `aprsd::station::Station` |
+   | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, IP and ARP over AX.25, BBS message words, hierarchical addresses, positions, APRS stations, clocks, what a circuit delivers (`circuit::Received`, `Close`; urf-6ku.78) | `sessiond::types` (less `keys`, `mheard`, `user`, `wp`, `fwd_history`), `mail::ha`, `aprsd::types::Position`; since step 11 `aprsd::types::{Symbol, CourseSpeed}` and `aprsd::station::Station` |
    | `urf::config` | The station configuration and its KDL parser | `sessiond::config`, `sessiond::types::config` |
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Reader` | `sessiond::protocol::transport`; `Received` and `Close` are `urf::types::circuit` (urf-6ku.78) |
    | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, the ports and the status types, at the plumbing level below `urf::packet` (urf-6ku.79) | `sessiond::core::transport` |
@@ -211,7 +211,7 @@ the part it uses:
 
 | Feature | Modules | For |
 |---|---|---|
-| none | `urf::types`' station identity: callsign, SSID, station ID, NET/ROM alias and quality, X.121 and ARNGLL addresses | packetd's sans-IO `protocol` crate |
+| none | `urf::types`' station identity: callsign, SSID, station ID, NET/ROM alias and quality, X.121 and ARNGLL addresses; an IPv4 header and an ARP packet over AX.25 (`ip`, `arp`), which `protocol` decodes and the monitor shows | packetd's sans-IO `protocol` crate |
 | `full` (default) | everything else | the programs |
 
 and, as the steps below need them, `telemetry` (`urf::telemetry`),

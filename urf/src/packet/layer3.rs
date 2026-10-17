@@ -4,6 +4,8 @@
 pub enum Layer3 {
     Netrom(netrom::Packet),
     Rose(rose::Packet),
+    Ip(crate::types::ip::Header),
+    Arp(crate::types::arp::Packet),
 }
 
 pub mod netrom {
