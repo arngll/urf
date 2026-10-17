@@ -162,7 +162,7 @@ arbitrates nothing.
 
 | Action | Code | Agrees? |
 |--------|------|---------|
-| Tick (DCD latch and hold) | `dcd.rs` `DcdTracker::update`, `signal_meter.rs` `process_with_dcd`, `processing.rs` reader thread | Yes; hold_samples is DcdHold |
+| Tick (DCD latch and hold) | `dcd.rs` `DcdTracker::update`, `signal_meter.rs` `process_with_dcd`, `rx_thread.rs` reader thread | Yes; hold_samples is DcdHold |
 | Defer, Key | `channel_access.rs` `contend`; `tx_thread.rs` `Transmitter::wait_for_clear_channel` senses DCD once a slot, KISS order; `persist`, `slot-time` and `full-duplex` channel config | Yes, as `channel_access.cfg`; `channel_access_ignores_dcd.cfg` shows the code before timberwolf-z1r.40 |
 | StartFrame | `tx_thread.rs` audio write loop; TXDELAY as idle octets in `modem/src/framing.rs`: HDLC and FX.25 flags, IL2P 0x55 (0x1b on uncoded and LDPC-coded coherent QPSK and O-QPSK, 0xdd on K=7-coded PSK), IEEE 802.15.4 zero octets, its preamble symbol (IEEE Std 802.15.4-2003 6.3.1.1: the preamble field "shall be composed of 32 binary zeros") | Yes, as `channel_access.cfg`; `channel_access_no_tx_delay.cfg` shows 802.15.4 before timberwolf-z1r.43 |
 | EnterTail | `tx_thread.rs` `Burst::gather`: once the channel clears, every queued frame in the first one's modulation and framing joins the keying while the burst's airtime stays within `ANTI_HOGGING_LIMIT` (MaxBurst); TXTAIL follows the last frame (`modem/src/framing.rs` `burst`).  A frame queued once the burst is modulated waits for the next keying. | Yes, as `channel_access.cfg`; `channel_access_one_frame_per_key.cfg` shows the code before timberwolf-z1r.42 |

@@ -4,7 +4,7 @@
 \* Transmit arbitration on one radio channel (timberwolf-z1r.11): carrier
 \* detect, p-persistent CSMA, PTT with TXDELAY and TXTAIL, full duplex,
 \* and the collisions that remain.  Design:
-\* docs/design/channel-access.md.
+\* docs/timberwolf/design/channel-access.md.
 \*
 \* Time passes in slots.  Every station latches its carrier detect at
 \* the slot boundary (Tick) from who was keyed at the end of the slot
