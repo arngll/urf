@@ -233,6 +233,10 @@ mod tests {
 station {
     id "N7LEM"
 }
+netrom {
+    id "N7LEM"
+    alias "LEM"
+}
 tls {
     auto_cert #true
 }
@@ -241,7 +245,6 @@ tnc {
 }
 services {
     aprs { address url "http://127.0.0.1:60053" }
-    node { address netrom "LEM" quality=200 }
     upnp {}
     telnet { address tcp "127.0.0.1" 8010; address tcp "::1" 8010 }
     ssh { address tcp "*" 8022 }
@@ -298,9 +301,9 @@ ttylink {
             got,
             [
                 "station: N7LEM",
+                "netrom: N7LEM alias LEM",
                 "tnc: http://127.0.0.1:9100",
                 "tls: self-signed certificate",
-                "node: answers at LEM (quality 200)",
                 "telnet: 127.0.0.1:8010, [::1]:8010",
                 "ssh: [::]:8022",
                 "http: [::]:8080",

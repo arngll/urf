@@ -262,7 +262,6 @@ services {
     }
     node {
         address ax25 "N7LEM-2"
-        address netrom "LEMHUB" quality=200
         address tcp "127.0.0.1" 8023
     }
 }
@@ -282,7 +281,15 @@ tnc {
         ("services { telnet { port 8010 } }", "line 1: unknown key \"port\" in services > telnet"),
         (
             "services { node { address { ax25 \"N7LEM-2\" } } }",
-            "line 1: \"address\" in services > node takes a kind: ax25, netrom or tcp",
+            "line 1: \"address\" in services > node takes a kind: ax25 or tcp",
+        ),
+        (
+            "services { node { address netrom \"LEMHUB\" quality=200 } }",
+            "line 1: unknown address kind \"netrom\" in services > node; a node address is ax25 or tcp",
+        ),
+        (
+            "netrom { id \"N7LEM-3\"; alias \"LEMHUB\"; aliass \"X\" }",
+            "line 1: unknown key \"aliass\" in netrom (did you mean \"alias\"?)",
         ),
         (
             "services { telnet { address tpc \"127.0.0.1\" 8010 } }",

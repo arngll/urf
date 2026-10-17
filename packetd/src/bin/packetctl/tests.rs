@@ -56,7 +56,7 @@ fn the_digipeater_example_is_its_port() {
 fn the_kz2x_example_is_its_node_and_routes() {
     assert_eq!(
         check(include_str!("../../../../docs/stationd/stations/kz2x/packetctl.kdl")),
-        "netrom node KZ2X\n\
+        "netrom node KZ2X alias KZNODE\n\
          rose node KZ2X at 2403-110100\n\
          arngll KZ2X\n\
          netrom route KA5D-7 port udp0 quality 200 inp3\n\

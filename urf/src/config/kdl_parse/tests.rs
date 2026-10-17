@@ -364,7 +364,6 @@ services {
     }
     node {
         address ax25 "N7LEM-2"
-        address netrom "LEMHUB" quality=200
         address tcp "127.0.0.1" 8023
     }
 }
@@ -386,15 +385,11 @@ services {
         }))
     );
     assert_eq!(
-        svc.node.unwrap().address,
-        vec![
+        svc.node.unwrap().address(),
+        [
             config::services::Address::Ax25 {
                 id: station::Id::parse("N7LEM-2").unwrap(),
                 ports: crate::config::services::Ports::Every
-            },
-            config::services::Address::Netrom {
-                alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
-                quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
             },
             config::services::Address::Tcp(config::services::TcpBinding {
                 addr: "127.0.0.1:8023".parse().unwrap(),
@@ -414,36 +409,47 @@ services {
 
 #[test]
 fn the_node_service_answers_where_its_address_block_says() {
-    let doc: KdlDocument = r#"
-station {
-    id "N7LEM"
-}
-services {
-    node {
-        address ax25 "N7LEM-2"
-        address netrom "LEMHUB" quality=200
-    }
-}
-"#
-    .parse()
-    .unwrap();
-    let cfg = parse_station_config(&doc).unwrap();
+    let cfg = parse("services {\n    node {\n        address ax25 \"N7LEM-2\"\n    }\n}\n").unwrap();
     assert_eq!(
         cfg.services.as_ref().unwrap().node,
-        Some(config::services::NodeService {
-            address: vec![
-                config::services::Address::Ax25 {
-                    id: station::Id::parse("N7LEM-2").unwrap(),
-                    ports: crate::config::services::Ports::Every
-                },
-                config::services::Address::Netrom {
-                    alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
-                    quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
-                },
-            ],
-        })
+        Some(
+            config::services::NodeService::new(vec![config::services::Address::Ax25 {
+                id: station::Id::parse("N7LEM-2").unwrap(),
+                ports: crate::config::services::Ports::Every
+            }])
+            .unwrap()
+        )
     );
+    assert_eq!(cfg.node_alias(), None);
+}
+
+#[test]
+fn the_nodes_alias_is_the_netrom_blocks() {
+    let cfg = parse("netrom {\n    id \"N7LEM-3\"\n    alias \"lemhub\"\n}\n").unwrap();
     assert_eq!(cfg.node_alias().map(ToString::to_string), Some("LEMHUB".to_string()));
+}
+
+#[test]
+fn the_node_service_names_no_alias() {
+    assert_eq!(
+        parse("services { node { address netrom \"LEMHUB\" quality=200 } }")
+            .unwrap_err()
+            .to_string(),
+        "configuration does not match the schema:\n  \
+         line 1: unknown address kind \"netrom\" in services > node; a node address is ax25 or tcp"
+    );
+    let alias = crate::types::netrom::Alias::parse("LEMHUB").unwrap();
+    assert_eq!(
+        config::services::NodeService::new(vec![config::services::Address::Netrom {
+            alias,
+            quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
+        }]),
+        Err(config::services::NodeAlias(alias))
+    );
+    assert_eq!(
+        config::services::NodeAlias(alias).to_string(),
+        "the node's alias is netrom's: netrom { alias \"LEMHUB\" }"
+    );
 }
 
 #[test]
@@ -1774,6 +1780,7 @@ fn the_station_names_its_identity_and_static_routes_for_packetd() {
         r#"
 netrom {
     id "N7LEM-3"
+    alias "LEMNOD"
     route "VK2DOT" port="vhf" quality=200 inp3=#true
     route "G8BPQ-2" port="hf" quality=0
 }
@@ -1798,8 +1805,9 @@ port "hf" {}
     let x121 = |text: &str| crate::types::rose::Address::parse(text).unwrap();
     assert_eq!(
         config.netrom,
-        Some(config::NetromStation {
+        Some(identity::Netrom {
             id: id("N7LEM-3"),
+            alias: Some(crate::types::netrom::Alias::parse("LEMNOD").unwrap()),
             routes: vec![
                 identity::NetromRoute {
                     neighbour: id("VK2DOT"),

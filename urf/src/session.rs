@@ -411,15 +411,20 @@ mod tests {
     }
 
     #[test]
-    fn the_node_service_answers_at_its_addresses_and_its_alias_is_the_nodes() {
+    fn the_node_service_answers_at_its_addresses_and_advertises_no_alias_of_its_own() {
         let mut config = configured();
-        config.netrom = Some(config::NetromStation { id: id("N7LEM-3"), routes: Vec::new() });
-        config.services.as_mut().unwrap().node = Some(NodeService {
-            address: vec![
-                Address::Ax25 { id: id("N7LEM-2"), ports: crate::config::services::Ports::Every },
-                Address::Netrom { alias: alias("LEMHUB"), quality: quality(200) },
-            ],
+        config.netrom = Some(crate::packet::identity::Netrom {
+            id: id("N7LEM-3"),
+            alias: Some(alias("LEMHUB")),
+            routes: Vec::new(),
         });
+        config.services.as_mut().unwrap().node = Some(
+            NodeService::new(vec![Address::Ax25 {
+                id: id("N7LEM-2"),
+                ports: crate::config::services::Ports::Every,
+            }])
+            .unwrap(),
+        );
         let table = Destinations::from_config(&config).unwrap();
         assert_eq!(table.service_for(&at("N7LEM-2"), None), Service::Node);
         assert_eq!(table.service_for(&at("LEMHUB"), None), Service::Node);
@@ -433,11 +438,7 @@ mod tests {
                     quality.get()
                 ))
                 .collect::<Vec<_>>(),
-            [
-                ("N7LEM-1".to_string(), "LEMBBS".to_string(), 200),
-                ("N7LEM-3".to_string(), "LEMHUB".to_string(), 200)
-            ],
-            "the node's alias reaches the station ID NET/ROM circuits are addressed to"
+            [("N7LEM-1".to_string(), "LEMBBS".to_string(), 200)]
         );
         assert_eq!(config.node_alias().map(ToString::to_string), Some("LEMHUB".to_string()));
     }

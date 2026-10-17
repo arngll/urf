@@ -175,9 +175,9 @@ fn the_reference_config_passes_check() {
         String::from_utf8_lossy(&output.stdout),
         [
             "station: N7LEM",
+            "netrom: N7LEM-3 alias LEM",
             "tnc: http://127.0.0.1:9100",
             "tls: self-signed certificate",
-            "node: answers at LEM (quality 200)",
             "telnet: 127.0.0.1:8010",
             "ssh: [::]:8022",
             "http: [::]:8080, [::]:8443 (tls)",
@@ -200,9 +200,9 @@ fn the_reference_config_passes_check() {
 }
 
 const KZ2X: &str = "station: KZ2X\n\
+                    netrom: KZ2X-3 alias KZNODE\n\
                     tnc: unix:/run/packetd/sessions.sock\n\
                     tls: self-signed certificate\n\
-                    node: answers at KZNODE (quality 200)\n\
                     telnet: [::]:23, [::]:992 (tls)\n\
                     ssh: [::]:22\n\
                     http: 127.0.0.1:8080\n\

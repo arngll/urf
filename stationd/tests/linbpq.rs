@@ -51,9 +51,6 @@ services {{
     telnet {{
         address tcp "127.0.0.1" {telnet}
     }}
-    node {{
-        address netrom "LEMNOD" quality=200
-    }}
     bbs {{
         address ax25 "N7LEM-1"
 {bbs}    }}
@@ -190,6 +187,7 @@ impl Network {
         let station = Station::new("N7LEM", &modem)
             .port("udp", "2m")
             .block(&Netrom::every(5).forgetting_after(30).kdl())
+            .netrom_alias("LEMNOD")
             .netrom_route(r#"route "W9BPQ" port="udp" quality=200"#);
         let packetd = Packetd::start(&bins, dir.path(), "packetd", &station);
         let sessions = packetd.sessions.kdl();

@@ -60,10 +60,14 @@ fn bindings() -> impl Strategy<Value = Bindings> {
     vec(binding(), 1..2).prop_map(|list| Bindings::new(list).unwrap())
 }
 
-fn radio_address() -> impl Strategy<Value = Address> {
+fn ax25_address() -> impl Strategy<Value = Address> {
     let ports = prop_oneof![Just(Ports::Every), vec(port_name(), 1..3).prop_map(Ports::Only)];
+    (station::testing::any_id(), ports).prop_map(|(id, ports)| Address::Ax25 { id, ports })
+}
+
+fn radio_address() -> impl Strategy<Value = Address> {
     prop_oneof![
-        (station::testing::any_id(), ports).prop_map(|(id, ports)| Address::Ax25 { id, ports }),
+        ax25_address(),
         (alias(), 1u8..=255).prop_map(|(alias, quality)| Address::Netrom {
             alias,
             quality: netrom::routing::Quality::new(quality).unwrap(),
@@ -594,7 +598,10 @@ type RadioServices = (
 
 fn radio_services() -> impl Strategy<Value = RadioServices> {
     (
-        option::of(addresses().prop_map(|address| services::NodeService { address })),
+        option::of(
+            vec(prop_oneof![binding().prop_map(Address::Tcp), ax25_address()], 0..2)
+                .prop_map(|address| services::NodeService::new(address).unwrap()),
+        ),
         vec(beacon(), 0..2),
         option::of(
             (1usize.., spanned()).prop_map(|(keep, every)| services::HeardConfig { keep, every }),
@@ -736,7 +743,7 @@ fn presenting(offered: Option<&ServicesConfig>) -> Option<cfg::Tls> {
 }
 
 type Identity = (
-    Option<cfg::NetromStation>,
+    Option<identity::Netrom>,
     Option<identity::Rose>,
     Option<crate::types::arngll::Address>,
     Vec<identity::Port>,
@@ -754,8 +761,8 @@ fn identity() -> BoxedStrategy<Identity> {
             quality,
             inp3,
         });
-    let netrom = (station::testing::any_id(), vec(netrom_route, 0..3))
-        .prop_map(|(id, routes)| cfg::NetromStation { id, routes });
+    let netrom = (station::testing::any_id(), option::of(alias()), vec(netrom_route, 0..3))
+        .prop_map(|(id, alias, routes)| identity::Netrom { id, alias, routes });
     let rose_route = ("[0-9]{1,10}", 0u8..=10, station::testing::any_id(), port_name()).prop_map(
         |(prefix, digits, neighbour, port)| identity::RoseRoute {
             prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),

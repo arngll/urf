@@ -406,17 +406,15 @@ fn a_caller_at_the_node_prompt_connects_out_over_ax25_and_netrom() {
     let modem = stations.ether(&["2m"]);
     let a = stations
         .packetd("N7LEM", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
-    let b = stations
-        .packetd("VK2DOT", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
+    let b = stations.packetd("VK2DOT", "2m", &modem, |s| {
+        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()).netrom_alias("DOTNOD")
+    });
     let telnet = stations.ubbnode(a);
     stations.ubbnode_as(
         "VK2DOT",
         b,
         "",
         r#"
-node {
-    address netrom "DOTNOD" quality=200
-}
 chat {
     welcome "Welcome to chat!"
     address ax25 "VK2DOT-2"

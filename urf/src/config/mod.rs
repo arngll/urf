@@ -1198,16 +1198,17 @@ mod config_tests {
         let mut sc = Config::new(StationConfig::new(id("N7LEM")));
         assert_eq!(sc.node_ax25_callsign(), None);
         sc.services = Some(ServicesConfig {
-            node: Some(NodeService {
-                address: vec![
-                    Address::Netrom {
-                        alias: crate::types::netrom::Alias::parse("LEMHUB").unwrap(),
-                        quality: crate::types::netrom::routing::Quality::new(200).unwrap(),
-                    },
+            node: Some(
+                NodeService::new(vec![
+                    Address::Tcp(services::TcpBinding {
+                        addr: "127.0.0.1:8023".parse().unwrap(),
+                        tls: None,
+                    }),
                     Address::Ax25 { id: id("N7LEM-3"), ports: Ports::Every },
                     Address::Ax25 { id: id("N7LEM-4"), ports: Ports::Every },
-                ],
-            }),
+                ])
+                .unwrap(),
+            ),
             ..ServicesConfig::default()
         });
         assert_eq!(sc.node_ax25_callsign(), Some(&id("N7LEM-3")));

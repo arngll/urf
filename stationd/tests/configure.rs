@@ -16,6 +16,7 @@ station {
 }
 netrom {
     id "N7LEM-3"
+    alias "LEMNOD"
     route "VK2DOT" port="vhf" quality=200 inp3=#false
 }
 rose {
@@ -26,9 +27,6 @@ rose {
 port "vhf" {
     callsign "N7LEM-3"
     digipeat "RELAY"
-}
-services {
-    node { address netrom "LEMNOD" quality=200 }
 }
 "#;
 
