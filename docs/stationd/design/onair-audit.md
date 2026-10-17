@@ -8,7 +8,7 @@ keyboard expects.  What was applied is marked so; the rest are
 Dan's to rule on, and each names its recommendation.
 
 The measure is `docs/design/scope.md`: parity with LinBPQ is not
-the goal, and commands that belong to the protocol engine (CQ,
+the goal, and commands that belong to packetd (CQ,
 UNPROTO, ATTACH, RADIO, NRR, PING, the TNC parameters and the sysop
 switches) are ukza's and are not audited here.
 

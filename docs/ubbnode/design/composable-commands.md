@@ -193,7 +193,7 @@ let station = DefinitionsParser::<StationCommands>::new(
 ```
 
 The sysop's set has only the commands that act on session-server
-state; engine administration returns with the protocol engine's
+state; packetd administration returns with packetd's
 gRPC surface.
 
 ### Structured help

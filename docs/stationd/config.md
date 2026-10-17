@@ -144,7 +144,7 @@ A section's table says which binary reads it: stationd, ubbnode, or both.
 
 ## `tnc` (both)
 
-Present, the binary attaches to the protocol engine, packetd, which is
+Present, the binary attaches to packetd, which is
 to the station what a TNC was; absent, it runs unattached.
 
 | Key | Type | Default | Meaning |

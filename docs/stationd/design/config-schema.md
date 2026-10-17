@@ -277,13 +277,13 @@ their parsers, which stop at the first error, so `--check` named one
 error a run and a key no parser read was ignored.  Each now declares
 its sections in its own `config/schema.rs` and runs the same audit
 before its parser, so `--check` names every key the schema refuses at
-once, as stationd, ubbnode and ttylinkd do; the first value the parser
+once, as stationd and ubbnode do; the first value the parser
 refuses is still the only one named.
 
 The audit and the types a schema is written in moved from
 `urf::config::schema`, which only the `full` build has, to
 `urf::kdl::schema` in the `kdl` feature, which the four daemons build
-with; `urf::config::schema` keeps the station's and ttylinkd's sections.
+with; `urf::config::schema` keeps the station's sections.
 urf-5l8.16 deleted the misplaced-key check: there is one station
 configuration, which stationd and ubbnode both read.  urf-5l8.12 deleted ttylinkd; its talk is
 the station configuration's `ttylink` block.  Two additions came with the move:

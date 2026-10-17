@@ -13,7 +13,7 @@ portable later on demand, never lost.
 usrv is the user-facing half of a two-process design:
 
 ```
-usrv (session server)                    ukza (protocol engine)
+usrv (session server)                    ukza (packetd)
   TTY / session modes / commands            AX.25 L2, NET/ROM, ROSE
   BBS, mail/FBB, chat, web, APRS     gRPC   digipeat, timers, windows
   stores (SQLite), auth, config    ◄─────►  modem gRPC client

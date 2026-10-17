@@ -1,10 +1,10 @@
-// KZ2X — the protocol engine.
+// KZ2X — packetd.
 //
 // packetd owns the links: AX.25 on each port, NET/ROM and INP3 between
 // nodes, ROSE where an X.121 number is called, and the session
 // interface stationd, ubbnode and aprsd reach it over.  It knows nothing
-// about axpad, ttylinkd or APRS; axpad and ttylinkd are ubbnode's, and
-// they arrive here as circuits addressed to the callsigns ubbnode
+// about axpad, ttylink or APRS; axpad and ttylink are stationd's, and
+// they arrive here as circuits addressed to the callsigns stationd
 // listens for, and APRS is aprsd's.
 //
 // A port has no callsign of its own: the station is KZ2X, and that

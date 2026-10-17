@@ -62,7 +62,7 @@ station {
     storage "/var/lib/ubbnode"
 }
 tnc {
-    // packetd is the protocol engine: the radio side.
+    // packetd is the radio side.
     address unix "/run/packetd/sessions.sock"
 }
 services {

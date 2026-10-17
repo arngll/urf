@@ -17,8 +17,7 @@ connected-mode link, a NET/ROM, INP3 or ROSE circuit, a telnet or
 SSH connection: each is a transport, and each presents the same
 `transport::Circuit` to the session layer.  Sessions don't know
 which transport they sit on.  The links and circuits themselves,
-their windows, timers and digipeating, live in the protocol engine
-(packetd) behind `packet.v1`
+their windows, timers and digipeating, live in packetd behind `packet.v1`
 ([packet-api.md](../../packetd/design/packet-api.md)); telnet and SSH
 live in stationd ([session-manager.md](session-manager.md)).  Nothing
 here sees a frame.
