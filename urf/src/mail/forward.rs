@@ -402,13 +402,8 @@ mod tests {
     }
 
     fn answering(outcome: Result<message::Id, Rejection>) -> Handle {
-        let (tx, mut rx) = mpsc::channel(1);
-        tokio::spawn(async move {
-            if let Some(Command::ReceiveMessage { reply, .. }) = rx.recv().await {
-                let _ = reply.send(outcome);
-            }
-        });
-        Handle::new(tx)
+        let mut outcome = Some(outcome);
+        crate::test_util::recording_forward(None, move |_| outcome.take().expect("asked once")).0
     }
 
     fn delivery() -> Delivery {

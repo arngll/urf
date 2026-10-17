@@ -5,9 +5,7 @@ mod properties;
 
 use super::*;
 
-fn test_key() -> Key {
-    Key::from([0xCC; 32])
-}
+use crate::test_util::abtp_key as test_key;
 
 fn make_transfer() -> Transfer {
     Transfer { filename: "test.txt".into(), total_size: 0, crc32: 0, compressed: false }
@@ -58,13 +56,9 @@ fn receive_in_order() {
     sender.begin_send(make_transfer()).unwrap();
     sender.send_data(b"data1", false).unwrap();
     sender.send_data(b"data2", true).unwrap();
-    let send_actions = sender.drain_actions();
-
     receiver.begin_receive(make_transfer()).unwrap();
-    for action in &send_actions {
-        if let Action::SendFrame(frame_data) = action {
-            receiver.receive_frame(frame_data).unwrap();
-        }
+    for frame_data in frames(sender.drain_actions()) {
+        receiver.receive_frame(&frame_data).unwrap();
     }
 
     let rx_actions = receiver.drain_actions();
@@ -232,15 +226,9 @@ fn end_to_end_with_cobs_framing() {
     // Sender produces frames.
     sender.begin_send(make_transfer()).unwrap();
     sender.send_data(b"hello ABTP", true).unwrap();
-    let send_actions = sender.drain_actions();
-
     // COBS-encode and transmit over the "wire".
-    let mut wire_bytes = Vec::new();
-    for action in &send_actions {
-        if let Action::SendFrame(frame_data) = action {
-            wire_bytes.extend_from_slice(&framing::encode(frame_data));
-        }
-    }
+    let wire_bytes: Vec<u8> =
+        frames(sender.drain_actions()).iter().flat_map(|frame| framing::encode(frame)).collect();
 
     // Receiver deframes and processes.
     receiver.begin_receive(make_transfer()).unwrap();
@@ -767,15 +755,9 @@ fn end_to_end_with_init_frame() {
     // Step 2: Sender sends data.
     sender.begin_send(transfer.clone()).unwrap();
     sender.send_data(b"mail body", true).unwrap();
-    let all_actions = sender.drain_actions();
-
     // COBS-encode everything onto the wire.
-    let mut wire = Vec::new();
-    for action in &all_actions {
-        if let Action::SendFrame(data) = action {
-            wire.extend_from_slice(&framing::encode(data));
-        }
-    }
+    let wire: Vec<u8> =
+        frames(sender.drain_actions()).iter().flat_map(|frame| framing::encode(frame)).collect();
 
     // Step 3: Receiver processes wire data.
     let mut buf = bytes::BytesMut::from(&wire[..]);

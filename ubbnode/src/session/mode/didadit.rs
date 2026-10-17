@@ -180,7 +180,6 @@ mod tests {
     #[tokio::test]
     async fn an_upload_names_its_bid_with_the_mail_clock() {
         let (ts, _cancel) = crate::test_helpers::spawn_station();
-        let (tx, _rx) = mpsc::channel(4);
         let mode = DidaditMode::new(
             MailHandles {
                 clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
@@ -189,7 +188,7 @@ mod tests {
                 )),
                 messages: ts.stores.messages.clone(),
                 profiles: ts.stores.profiles.clone(),
-                forward: urf::mail::forward::Handle::new(tx),
+                forward: urf::test_util::forward_for(&ts.stores.messages),
                 identity: ts.identity.clone(),
             },
             Transfer::Upload,
@@ -226,12 +225,11 @@ mod tests {
                 "hello over didadit",
             )
             .unwrap();
-        let (forward_tx, _forward_rx) = mpsc::channel(4);
         let mail = MailHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
             messages: ts.stores.messages.clone(),
             profiles: ts.stores.profiles.clone(),
-            forward: urf::mail::forward::Handle::new(forward_tx),
+            forward: urf::test_util::forward_for(&ts.stores.messages),
             identity: ts.identity.clone(),
         };
         let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();

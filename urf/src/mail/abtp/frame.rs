@@ -363,9 +363,7 @@ mod tests {
         assert_eq!(FrameHeader::parse(&file), Err(FrameError::InvalidTransferType(0)));
     }
 
-    fn test_key() -> Key {
-        Key::from([0xAA; 32])
-    }
+    use crate::test_util::abtp_key as test_key;
 
     fn make_frame(kind: Kind, seq: u16, payload: &[u8]) -> Frame {
         Frame {

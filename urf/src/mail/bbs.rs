@@ -696,26 +696,6 @@ pub mod tests_support {
         crate::mail::forward::Queuing::Queued(queued)
     }
 
-    fn received(
-        messages: &message_store::Handle,
-        delivery: crate::mail::Delivery,
-    ) -> Result<crate::types::message::Id, crate::mail::forward::Rejection> {
-        let crate::mail::Delivery { msg_type, from, dst, bid, subject, body, attachments } =
-            delivery;
-        let new = crate::types::message::New {
-            msg_type,
-            from,
-            dst,
-            bid,
-            subject,
-            created: jiff::Timestamp::constant(1_700_000_000, 0),
-            attachments: attachments.iter().map(crate::mail::Attachment::descriptor).collect(),
-            held: false,
-        };
-        let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
-        Ok(messages.create_message_with_attachments(new, &String::from_utf8_lossy(&body), &data)?)
-    }
-
     fn routed(messages: &message_store::Handle) -> usize {
         let unrouted = messages.unrouted().unwrap_or_default();
         for id in &unrouted {
@@ -743,7 +723,7 @@ pub mod tests_support {
         while let Some(command) = received_commands.recv().await {
             match command {
                 Command::ReceiveMessage { delivery, reply } => {
-                    let _ = reply.send(received(&messages, delivery));
+                    let _ = reply.send(crate::test_util::stored(&messages, delivery));
                 }
                 Command::Dispositions { proposals, reply } => {
                     let decided = proposals

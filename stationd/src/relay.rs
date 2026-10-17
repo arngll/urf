@@ -386,41 +386,11 @@ mod tests {
 
     use tokio::net::{TcpListener, TcpStream};
     use tokio_util::sync::CancellationToken;
-    use urf::mail::fbb::proposal::Disposition;
     use urf::mail::fbb::transfer;
     use urf::types::message;
 
     fn answering_forward(offered: Option<&'static str>) -> urf::mail::forward::Handle {
-        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
-        tokio::spawn(async move {
-            while let Some(command) = rx.recv().await {
-                match command {
-                    urf::mail::forward::Command::Offer { reply, .. } => {
-                        let _ = reply.send(offered.and_then(sid::parse_sid).map(|sid| Offer {
-                            sid,
-                            open_for: std::time::Duration::from_secs(120),
-                        }));
-                    }
-                    urf::mail::forward::Command::TxQueue { reply, .. } => {
-                        let _ = reply.send(Ok(Vec::new()));
-                    }
-                    urf::mail::forward::Command::Partner { reply, .. } => {
-                        let _ = reply.send(Ok(None));
-                    }
-                    urf::mail::forward::Command::Dispositions { proposals, reply } => {
-                        let _ = reply.send(vec![Disposition::Accept; proposals.len()]);
-                    }
-                    urf::mail::forward::Command::ReceiveMessage { reply, .. } => {
-                        let _ = reply.send(Ok(message::Id(2)));
-                    }
-                    urf::mail::forward::Command::SessionEnded { reply, .. } => {
-                        let _ = reply.send(());
-                    }
-                    other => panic!("unexpected {other:?}"),
-                }
-            }
-        });
-        urf::mail::forward::Handle::new(tx)
+        urf::test_util::recording_forward(offered, |_| Ok(message::Id(2))).0
     }
 
     #[tokio::test]
@@ -577,40 +547,8 @@ mod tests {
     async fn a_b1_partners_compressed_body_is_stored_as_it_was_written() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use urf::mail::fbb::lzhuf;
-        use urf::mail::fbb::proposal::Disposition;
-        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
-        let recorder = tokio::spawn(async move {
-            let mut bodies = Vec::new();
-            while let Some(command) = rx.recv().await {
-                match command {
-                    urf::mail::forward::Command::Offer { reply, .. } => {
-                        let _ = reply.send(sid::parse_sid("[ubb-0.1.0-FHB1$]").map(|sid| Offer {
-                            sid,
-                            open_for: std::time::Duration::from_secs(120),
-                        }));
-                    }
-                    urf::mail::forward::Command::Dispositions { reply, .. } => {
-                        let _ = reply.send(vec![Disposition::Accept]);
-                    }
-                    urf::mail::forward::Command::ReceiveMessage { delivery, reply } => {
-                        let _ = reply.send(Ok(message::Id(2)));
-                        bodies.push(delivery.body.to_vec());
-                    }
-                    urf::mail::forward::Command::TxQueue { reply, .. } => {
-                        let _ = reply.send(Ok(Vec::new()));
-                    }
-                    urf::mail::forward::Command::Partner { reply, .. } => {
-                        let _ = reply.send(Ok(None));
-                    }
-                    urf::mail::forward::Command::SessionEnded { reply, .. } => {
-                        let _ = reply.send(());
-                    }
-                    other => panic!("unexpected {other:?}"),
-                }
-            }
-            bodies
-        });
-        let forward = urf::mail::forward::Handle::new(tx);
+        let (forward, recorder) =
+            urf::test_util::recording_forward(Some("[ubb-0.1.0-FHB1$]"), |_| Ok(message::Id(2)));
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();
         let server = start_relay_server(
@@ -651,11 +589,12 @@ mod tests {
 
         cancel.cancel();
         let _ = server.await;
-        let bodies = tokio::time::timeout(std::time::Duration::from_secs(40), recorder)
+        let recorded = tokio::time::timeout(std::time::Duration::from_secs(40), recorder)
             .await
             .expect("the relay lets the forward handle go")
             .unwrap();
-        assert_eq!(bodies, vec![b"body".to_vec()]);
+        let bodies: Vec<&[u8]> = recorded.delivered.iter().map(|d| &d.body[..]).collect();
+        assert_eq!(bodies, [b"body"]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -684,20 +623,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_relay_greets_a_partner_with_the_sid_its_block_allows() {
-        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
-        tokio::spawn(async move {
-            while let Some(command) = rx.recv().await {
-                match command {
-                    urf::mail::forward::Command::Offer { reply, .. } => {
-                        let _ = reply.send(sid::parse_sid("[BPQ-6.0.24.1-FHB2$]").map(|sid| {
-                            Offer { sid, open_for: std::time::Duration::from_secs(120) }
-                        }));
-                    }
-                    other => panic!("unexpected {other:?}"),
-                }
-            }
-        });
-        let forward = urf::mail::forward::Handle::new(tx);
+        let forward = answering_forward(Some("[BPQ-6.0.24.1-FHB2$]"));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let local_addr = listener.local_addr().unwrap();
         let caller = tokio::spawn(async move {

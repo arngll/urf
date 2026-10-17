@@ -165,15 +165,12 @@ enum Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::sync::mpsc;
 
     use urf::circuit::Received;
     use urf::circuit::pair;
     use urf::mail::abtp::Inbound;
     use urf::mail::abtp::handshake;
     use urf::mail::abtp::inbound;
-    use urf::mail::fbb::proposal;
-    use urf::mail::fbb::proposal::Kind;
     use urf::types::crypto::srp;
     use urf::types::message;
 
@@ -187,40 +184,14 @@ mod tests {
 
     fn entry(n: u32, body: &[u8]) -> TxEntry {
         TxEntry {
-            proposal: proposal::Message {
-                format: Kind::Binary,
-                header: proposal::Header {
-                    msg_type: message::Type::Personal,
-                    from: "N7LEM".into(),
-                    to: "VK2DOT".into(),
-                    at_bbs: urf::types::message::At::new("VK2DOT"),
-                    bid: urf::types::message::Bid::new(&format!("{n}_N7LEM")).unwrap(),
-                },
-                size: body.len(),
-            },
-            msg_id: message::Id(n),
-            body: body.to_vec(),
-            created: jiff::Timestamp::UNIX_EPOCH,
             subject: "Hi".into(),
+            ..urf::test_util::tx_entry(n, &format!("{n}_N7LEM"), "VK2DOT", body)
         }
     }
 
     fn recording_forward()
-    -> (urf::mail::forward::Handle, tokio::task::JoinHandle<Vec<(message::Id, String)>>) {
-        let (tx, mut rx) = mpsc::channel(4);
-        let confirmed = tokio::spawn(async move {
-            let mut got = Vec::new();
-            while let Some(cmd) = rx.recv().await {
-                match cmd {
-                    urf::mail::forward::Command::ConfirmSent { msg_id, remote } => {
-                        got.push((msg_id, remote.to_string()));
-                    }
-                    other => panic!("unexpected {other:?}"),
-                }
-            }
-            got
-        });
-        (urf::mail::forward::Handle::new(tx), confirmed)
+    -> (urf::mail::forward::Handle, tokio::task::JoinHandle<urf::test_util::Recorded>) {
+        urf::test_util::recording_forward(None, |_| panic!("an outgoing session stores nothing"))
     }
 
     async fn answer(far: &Circuit, frame: Vec<u8>) {
@@ -335,8 +306,8 @@ mod tests {
 
         assert_eq!(partner.await.unwrap(), vec![b"first".to_vec(), b"second".to_vec()]);
         assert_eq!(
-            confirmed.await.unwrap(),
-            vec![(message::Id(1), "VK2DOT".to_owned()), (message::Id(2), "VK2DOT".to_owned())]
+            confirmed.await.unwrap().confirmed,
+            vec![(message::Id(1), id("VK2DOT")), (message::Id(2), id("VK2DOT"))]
         );
     }
 
@@ -361,7 +332,7 @@ mod tests {
 
         assert_eq!(err.to_string(), "the handshake failed: refused: the caller's proof is wrong");
         assert_eq!(partner.await.unwrap(), Vec::<Vec<u8>>::new());
-        assert_eq!(confirmed.await.unwrap(), vec![]);
+        assert_eq!(confirmed.await.unwrap().confirmed, vec![]);
     }
 
     #[tokio::test]
@@ -384,7 +355,7 @@ mod tests {
         drop(fwd);
 
         assert_eq!(partner.await.unwrap(), vec![b"first".to_vec()]);
-        assert_eq!(confirmed.await.unwrap(), vec![]);
+        assert_eq!(confirmed.await.unwrap().confirmed, vec![]);
     }
 
     #[tokio::test]
@@ -410,7 +381,7 @@ mod tests {
 
         assert_eq!(err.to_string(), "the handshake failed: the partner hung up");
         hangup.await.unwrap();
-        assert_eq!(confirmed.await.unwrap(), vec![]);
+        assert_eq!(confirmed.await.unwrap().confirmed, vec![]);
     }
 
     #[tokio::test]
@@ -420,16 +391,7 @@ mod tests {
         let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
         let hangup = tokio::spawn(async move {
             let mut frames = Frames::default();
-            let hello =
-                handshake::hello(&frames.next(&mut far, ANSWER_WAIT).await.unwrap()).unwrap();
-            let session = srp::ServerSession::new(&mut rand::rng(), &reg.verifier);
-            let challenge = hello.challenge(&reg.salt, session.public_ephemeral());
-            answer(&far, challenge).await;
-            let (a_pub, m1) =
-                handshake::proof(&frames.next(&mut far, ANSWER_WAIT).await.unwrap()).unwrap();
-            let verified = session.verify(&a_pub, &m1).unwrap();
-            let confirmation = handshake::confirmation(&verified.server_proof);
-            answer(&far, confirmation).await;
+            partner_handshake(&mut far, &mut frames, &reg).await.unwrap();
             let Ok(Received::Data(_)) = far.recv().await else { panic!() };
             far.disconnect();
         });
@@ -448,7 +410,7 @@ mod tests {
 
         assert_eq!(err.to_string(), "the partner hung up with 1 message(s) unanswered");
         hangup.await.unwrap();
-        assert_eq!(confirmed.await.unwrap(), vec![]);
+        assert_eq!(confirmed.await.unwrap().confirmed, vec![]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -496,7 +458,7 @@ mod tests {
 
         assert!(waited >= RETRANSMIT_WAIT && waited < ANSWER_WAIT, "waited {waited:?}");
         assert_eq!(partner.await.unwrap(), vec![b"first".to_vec()]);
-        assert_eq!(confirmed.await.unwrap(), vec![(message::Id(1), "VK2DOT".to_owned())]);
+        assert_eq!(confirmed.await.unwrap().confirmed, vec![(message::Id(1), id("VK2DOT"))]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -506,14 +468,7 @@ mod tests {
         let reg = srp::register(&mut rand::rng(), b"N7LEM", b"s3cret");
         let silent = tokio::spawn(async move {
             let mut frames = Frames::default();
-            let hello =
-                handshake::hello(&frames.next(&mut far, ANSWER_WAIT).await.unwrap()).unwrap();
-            let session = srp::ServerSession::new(&mut rand::rng(), &reg.verifier);
-            answer(&far, hello.challenge(&reg.salt, session.public_ephemeral())).await;
-            let (a_pub, m1) =
-                handshake::proof(&frames.next(&mut far, ANSWER_WAIT).await.unwrap()).unwrap();
-            let verified = session.verify(&a_pub, &m1).unwrap();
-            answer(&far, handshake::confirmation(&verified.server_proof)).await;
+            partner_handshake(&mut far, &mut frames, &reg).await.unwrap();
             let mut heard = 0;
             while frames.next(&mut far, ANSWER_WAIT * 2).await.is_ok() {
                 heard += 1;
@@ -540,7 +495,7 @@ mod tests {
         assert_eq!(waited, ANSWER_WAIT);
         let sends = (ANSWER_WAIT.as_secs() / RETRANSMIT_WAIT.as_secs()) as usize;
         assert_eq!(silent.await.unwrap(), 2 * sends);
-        assert_eq!(confirmed.await.unwrap(), vec![]);
+        assert_eq!(confirmed.await.unwrap().confirmed, vec![]);
     }
 
     #[tokio::test]

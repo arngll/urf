@@ -35,7 +35,7 @@ fn their_proposal(bid: &str, size: usize) -> Vec<String> {
 
 #[test]
 fn the_answering_side_takes_the_partners_mail_then_proposes_its_own() {
-    let entry = || make_tx_entry(message::Id(7), "VK2DOT", "OURS", b"ours");
+    let entry = || crate::test_util::tx_entry(7, "OURS", "VK2DOT", b"ours");
     let mut phase = answering(vec![entry()]);
     let mut next = None;
     for line in their_proposal("THEIRS", 4) {
@@ -70,7 +70,7 @@ fn the_answering_side_takes_the_partners_mail_then_proposes_its_own() {
 
 #[test]
 fn a_partner_with_nothing_to_propose_hears_our_proposals_or_fq() {
-    let entry = || make_tx_entry(message::Id(7), "VK2DOT", "OURS", b"ours");
+    let entry = || crate::test_util::tx_entry(7, "OURS", "VK2DOT", b"ours");
     let (actions, next) = step_line(answering(vec![entry()]), "FF");
     assert_eq!(actions, vec![proposed(&[entry()])]);
     assert!(matches!(next, Transition::Line(LinePhase::AwaitingFs(_))), "{next:?}");
@@ -89,26 +89,6 @@ fn a_caller_whose_sid_offers_no_compression_is_refused_before_it_proposes() {
     let theirs = sid::parse_sid("[OLD-1.0-FH$]").unwrap();
     let refused = LinePhase::answering(SidFlags::offered_to(None), theirs, vec![], None);
     assert_eq!(refused.unwrap_err(), Error::NoCompressedForwarding);
-}
-
-fn make_tx_entry(msg_id: message::Id, to: &str, bid: &str, body: &[u8]) -> TxEntry {
-    TxEntry {
-        proposal: proposal::Message {
-            format: Kind::Binary,
-            header: proposal::Header {
-                msg_type: message::Type::Personal,
-                from: "N7LEM".into(),
-                to: to.into(),
-                at_bbs: crate::types::message::At::new("NOAM"),
-                bid: crate::types::message::Bid::new(bid).unwrap(),
-            },
-            size: body.len(),
-        },
-        msg_id,
-        body: body.to_vec(),
-        created: Timestamp::from_second(1_700_000_000).unwrap(),
-        subject: String::new(),
-    }
 }
 
 /// Drive a `LinePhase` with a single line, returning (actions, transition).
@@ -201,7 +181,7 @@ fn our_sid() -> FwdAction {
 
 #[test]
 fn a_caller_says_its_sid_and_takes_its_turn_at_the_prompt_after_the_partners_sid() {
-    let entry = || make_tx_entry(message::Id(1), "VK2DOT", "BID123", b"Hello world");
+    let entry = || crate::test_util::tx_entry(1, "BID123", "VK2DOT", b"Hello world");
     let session = LinePhase::AwaitingSid(AwaitingSid::new_outgoing(&partner(), vec![entry()]));
     let (actions, next) = step_line(session, "[FBB-7.0.10-FHB$]");
     assert_eq!(actions, vec![]);
@@ -233,7 +213,7 @@ fn a_prompt_before_the_partners_sid_draws_nothing() {
 
 #[test]
 fn the_partners_next_line_after_the_bodies_confirms_them() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+    let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let (actions, next) = after_fs(vec![entry], "FS +");
     let body = transfer::encode(
         "BID123",
@@ -252,7 +232,7 @@ fn the_partners_next_line_after_the_bodies_confirms_them() {
 
 #[test]
 fn a_partner_asking_for_a_restart_is_sent_the_body_from_there() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+    let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let (actions, _) = after_fs(vec![entry], "FS !3");
     let wire = lzhuf::compress(b"Hello world", lzhuf::Framing::B0).unwrap();
     let body = transfer::encode("BID123", &wire, 3).unwrap();
@@ -261,7 +241,7 @@ fn a_partner_asking_for_a_restart_is_sent_the_body_from_there() {
 
 #[test]
 fn a_partner_that_quits_after_the_bodies_confirms_them_and_we_hang_up() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+    let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let (_, next) = after_fs(vec![entry], "FS +");
 
     let (actions, next) = step_line(expect_line(next), "FQ");
@@ -271,7 +251,7 @@ fn a_partner_that_quits_after_the_bodies_confirms_them_and_we_hang_up() {
 
 #[test]
 fn a_partner_that_proposes_after_the_bodies_confirms_them() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+    let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let (_, next) = after_fs(vec![entry], "FS +");
 
     let (actions, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM BID456 100");
@@ -281,7 +261,7 @@ fn a_partner_that_proposes_after_the_bodies_confirms_them() {
 
 #[test]
 fn a_refused_message_is_settled_and_not_sent() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello");
+    let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello");
     let (actions, next) = after_fs(vec![entry], "FS -");
     assert_eq!(actions, vec![FwdAction::MarkRefused { msg_id: message::Id(42) }]);
 
@@ -292,7 +272,7 @@ fn a_refused_message_is_settled_and_not_sent() {
 
 #[test]
 fn a_deferred_message_is_neither_sent_nor_settled() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello");
+    let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello");
     let (actions, next) = after_fs(vec![entry], "FS =");
     assert_eq!(actions, vec![]);
 
@@ -303,8 +283,8 @@ fn a_deferred_message_is_neither_sent_nor_settled() {
 
 #[test]
 fn only_the_accepted_message_goes_out_and_is_confirmed() {
-    let e1 = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg1");
-    let e2 = make_tx_entry(message::Id(2), "W1AW", "BID2", b"msg2");
+    let e1 = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"msg1");
+    let e2 = crate::test_util::tx_entry(2, "BID2", "W1AW", b"msg2");
     let (actions, next) = after_fs(vec![e1, e2], "FS +-");
     let body = transfer::encode("BID1", &lzhuf::compress(b"msg1", lzhuf::Framing::B0).unwrap(), 0)
         .unwrap();
@@ -399,7 +379,7 @@ fn awaiting_fs(transition: Transition) -> AwaitingFs {
 
 #[test]
 fn b2_negotiation_both_support() {
-    let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
+    let entry = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"Hello");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
 
     let (actions, next) = greeted(session, "[WL2K-4.0-B2FH$]");
@@ -415,7 +395,7 @@ fn b2_negotiation_both_support() {
 
 #[test]
 fn b2_negotiation_remote_no_b2() {
-    let entry = || make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
+    let entry = || crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"Hello");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry()]);
 
     let (actions, next) = greeted(session, "[FBB-7.0.10-FHB$]");
@@ -425,7 +405,7 @@ fn b2_negotiation_remote_no_b2() {
 
 #[test]
 fn b2_fc_proposal_has_compressed_size() {
-    let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello World test message");
+    let entry = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"Hello World test message");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
 
     let (_, next) = greeted(session, "[WL2K-4.0-B2FH$]");
@@ -443,7 +423,7 @@ fn b2_fc_proposal_has_compressed_size() {
 
 #[test]
 fn b2_fs_accept_sends_compressed_body() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID1", b"Hello B2 message");
+    let entry = crate::test_util::tx_entry(42, "BID1", "VK2DOT", b"Hello B2 message");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (_, next) = greeted(session, "[WL2K-4.0-B2FH$]");
     let af = awaiting_fs(next);
@@ -607,7 +587,7 @@ fn stored(bid: &str, subject: &str, body: &[u8]) -> FwdAction {
 
 #[test]
 fn a_b1_partner_is_sent_the_body_compressed_behind_its_crc() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+    let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (_, next) = greeted(session, "[BPQ-6.0.24.1-B1FHM$]");
     let (actions, _) = step_line(expect_line(next), "FS +");
@@ -627,7 +607,7 @@ fn a_b0_partners_compressed_body_is_stored_as_it_was_written() {
 
 #[test]
 fn a_partner_whose_sid_offers_no_compression_is_refused() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+    let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (actions, next) = greeted(session, "[OLD-1.0-FH$]");
     assert_eq!(actions, vec![FwdAction::Error(Error::NoCompressedForwarding)]);
@@ -636,7 +616,7 @@ fn a_partner_whose_sid_offers_no_compression_is_refused() {
 
 #[test]
 fn a_b2_partner_is_offered_the_message_as_lzhuf_behind_a_crc() {
-    let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello World test message");
+    let entry = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"Hello World test message");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (_, next) = greeted(session, "[WL2K-4.0-B2FH$]");
     let Transition::Line(LinePhase::AwaitingFs(offered)) = next else {
@@ -727,7 +707,7 @@ fn a_wrong_proposal_checksum_ends_the_session() {
 
 #[test]
 fn a_proposal_short_of_its_bid_ends_the_session() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID123", b"Hello world");
+    let entry = crate::test_util::tx_entry(42, "BID123", "VK2DOT", b"Hello world");
     let (_, next) = after_fs(vec![entry], "FS +");
 
     let (actions, next) = step_line(expect_line(next), "FB P VK2DOT NOAM N7LEM 100");
@@ -817,12 +797,12 @@ fn a_partial_body_stays_in_the_buffer_until_the_rest_arrives() {
 fn sized(sizes: &[usize]) -> Vec<TxEntry> {
     (1..)
         .zip(sizes)
-        .map(|(i, &n)| make_tx_entry(message::Id(i), "VK2DOT", &format!("B{i}"), &vec![b'x'; n]))
+        .map(|(i, &n)| crate::test_util::tx_entry(i, &format!("B{i}"), "VK2DOT", &vec![b'x'; n]))
         .collect()
 }
 
 fn entries(n: u32) -> Vec<TxEntry> {
-    (1..=n).map(|i| make_tx_entry(message::Id(i), "VK2DOT", &format!("B{i}"), b"body")).collect()
+    (1..=n).map(|i| crate::test_util::tx_entry(i, &format!("B{i}"), "VK2DOT", b"body")).collect()
 }
 
 /// The proposal lines and trailer for `entries`, as sent.
@@ -958,7 +938,7 @@ fn when_the_partner_quits_the_rest_waits_for_another_session() {
 
 #[test]
 fn the_transfer_title_is_the_subject() {
-    let mut entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
+    let mut entry = crate::test_util::tx_entry(5, "5_N7LEM", "VK2DOT", b"body");
     entry.subject = "Fifth try".into();
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (_, next) = greeted(session, "[FBB-7.0.10-FHB$]");
@@ -975,7 +955,7 @@ fn the_transfer_title_is_the_subject() {
 
 #[test]
 fn a_long_subject_is_cut_to_the_title_limit_on_a_character_boundary() {
-    let mut entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
+    let mut entry = crate::test_util::tx_entry(5, "5_N7LEM", "VK2DOT", b"body");
     entry.subject = "é".repeat(200);
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (_, next) = greeted(session, "[FBB-7.0.10-FHB$]");
@@ -991,7 +971,7 @@ fn a_long_subject_is_cut_to_the_title_limit_on_a_character_boundary() {
 
 #[test]
 fn a_message_without_a_subject_is_titled_by_its_bid() {
-    let entry = make_tx_entry(message::Id(5), "VK2DOT", "5_N7LEM", b"body");
+    let entry = crate::test_util::tx_entry(5, "5_N7LEM", "VK2DOT", b"body");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (_, next) = greeted(session, "[FBB-7.0.10-FHB$]");
 
@@ -1030,7 +1010,7 @@ fn b2_receive_bad_compression_returns_error() {
 #[test]
 fn b2_mixed_session_flow() {
     let entry =
-        make_tx_entry(message::Id(99), "VK2DOT", "MIX_BID", b"Mixed session test body data");
+        crate::test_util::tx_entry(99, "MIX_BID", "VK2DOT", b"Mixed session test body data");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
 
     let (sid_actions, next) = greeted(session, "[RMS Express-1.5.43.0-B2FHIM$]");
@@ -1049,7 +1029,7 @@ fn b2_mixed_session_flow() {
 
 #[test]
 fn b2_fallback_when_one_side_no_b2() {
-    let entry = make_tx_entry(message::Id(1), "VK2DOT", "FB_BID", b"Fallback body");
+    let entry = crate::test_util::tx_entry(1, "FB_BID", "VK2DOT", b"Fallback body");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
 
     let (_, next) = greeted(session, "[FBB-7.0.10-FHB$]");
@@ -1097,7 +1077,7 @@ fn collect_sends_didadit(actions: &[DidaditAction]) -> Vec<u8> {
 
 #[test]
 fn didadit_negotiation_both_support() {
-    let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
+    let entry = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"Hello");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
 
     let (_, next) = greeted(session, DIDADIT_SID);
@@ -1113,8 +1093,8 @@ fn didadit_negotiation_both_support() {
 fn a_partner_accepting_fewer_than_we_proposed_takes_its_turn_without_a_panic() {
     // FS --+ for a two-message batch passed the accepted check on
     // three dispositions and then expected one among two.
-    let e1 = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg1");
-    let e2 = make_tx_entry(message::Id(2), "W1AW", "BID2", b"msg2");
+    let e1 = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"msg1");
+    let e2 = crate::test_util::tx_entry(2, "BID2", "W1AW", b"msg2");
     let session = AwaitingSid::new_outgoing(&partner(), vec![e1, e2]);
     let (_, next) = greeted(session, DIDADIT_SID);
     let (actions, next) = step_line(expect_line(next), "FS --+");
@@ -1130,7 +1110,7 @@ fn a_partner_accepting_fewer_than_we_proposed_takes_its_turn_without_a_panic() {
 
 #[test]
 fn didadit_negotiation_remote_no_didadit() {
-    let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
+    let entry = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"Hello");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
 
     let (_, next) = greeted(session, "[FBB-7.0.10-FHB$]");
@@ -1144,7 +1124,7 @@ fn didadit_negotiation_remote_no_didadit() {
 
 #[test]
 fn didadit_overrides_b2() {
-    let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"Hello");
+    let entry = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"Hello");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
 
     let (_, next) = greeted(session, "[TestBBS-1.0-FHB2D$]");
@@ -1160,7 +1140,7 @@ fn didadit_overrides_b2() {
 
 #[test]
 fn didadit_fs_accept_starts_sender() {
-    let entry = make_tx_entry(message::Id(42), "VK2DOT", "BID1", b"Hello DIDADIT");
+    let entry = crate::test_util::tx_entry(42, "BID1", "VK2DOT", b"Hello DIDADIT");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
 
     let (_, next) = greeted(session, DIDADIT_SID);
@@ -1175,8 +1155,8 @@ fn didadit_fs_accept_starts_sender() {
 
 #[test]
 fn didadit_send_reject_skip() {
-    let e1 = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg1");
-    let e2 = make_tx_entry(message::Id(2), "W1AW", "BID2", b"msg2");
+    let e1 = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"msg1");
+    let e2 = crate::test_util::tx_entry(2, "BID2", "W1AW", b"msg2");
     let session = AwaitingSid::new_outgoing(&partner(), vec![e1, e2]);
 
     let (_, next) = greeted(session, DIDADIT_SID);
@@ -1192,7 +1172,7 @@ fn didadit_send_reject_skip() {
 
 #[test]
 fn a_didadit_partner_that_rejects_everything_gets_the_turn() {
-    let entry = make_tx_entry(message::Id(1), "VK2DOT", "BID1", b"msg");
+    let entry = crate::test_util::tx_entry(1, "BID1", "VK2DOT", b"msg");
     let session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
     let (_, next) = greeted(session, DIDADIT_SID);
 
@@ -1343,7 +1323,7 @@ fn didadit_end_to_end_send_receive() {
     let body = b"End to end DIDADIT test message";
 
     // Sender side: ForwardSession with one message to send.
-    let entry = make_tx_entry(message::Id(99), "VK2DOT", "E2E_BID", body);
+    let entry = crate::test_util::tx_entry(99, "E2E_BID", "VK2DOT", body);
     let tx_session = AwaitingSid::new_outgoing(&partner(), vec![entry]);
 
     let (_, next) = greeted(tx_session, DIDADIT_SID);
@@ -1487,7 +1467,7 @@ impl Peer {
 }
 
 fn didadit_sender(together: bool) -> (Peer, VecDeque<Vec<u8>>) {
-    let entry = make_tx_entry(message::Id(99), "VK2DOT", "E2E_BID", b"End to end DIDADIT");
+    let entry = crate::test_util::tx_entry(99, "E2E_BID", "VK2DOT", b"End to end DIDADIT");
     let (_, next) = greeted(AwaitingSid::new_outgoing(&partner(), vec![entry]), DIDADIT_SID);
     let (actions, next) = step_line(expect_line(next), "FS +");
     (Peer { side: next.into(), inbox: VecDeque::new() }, chunks(&actions, together).into())
@@ -1553,7 +1533,7 @@ fn the_receivers_turn_in_the_same_chunk_as_its_last_didadit_block_is_heard() {
 
 #[test]
 fn didadit_fallback_no_flag() {
-    let entry = make_tx_entry(message::Id(1), "VK2DOT", "STD_BID", b"Standard body");
+    let entry = crate::test_util::tx_entry(1, "STD_BID", "VK2DOT", b"Standard body");
     let (actions, next) = after_fs(vec![entry], "FS +");
     let body = transfer::encode(
         "STD_BID",
@@ -1588,8 +1568,8 @@ fn said(actions: &[FwdAction]) -> String {
 #[test]
 fn a_partner_that_offers_no_blocks_is_sent_plain_text_at_its_prompt() {
     let queue = vec![
-        make_tx_entry(message::Id(1), "K1ABC", "1_N7LEM", b"first\r"),
-        make_tx_entry(message::Id(2), "VK2DOT", "2_N7LEM", b"second\r"),
+        crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", b"first\r"),
+        crate::test_util::tx_entry(2, "2_N7LEM", "VK2DOT", b"second\r"),
     ];
     let phase = AwaitingSid::new_outgoing(&mbl_partner(false), queue);
     let (actions, next) = step_line(LinePhase::AwaitingSid(phase), "[MBL-2.0-H$]");
@@ -1612,7 +1592,7 @@ fn a_partner_that_offers_no_blocks_is_sent_plain_text_at_its_prompt() {
 
 #[test]
 fn a_partner_that_asks_for_it_ends_a_body_with_ctrl_z() {
-    let queue = vec![make_tx_entry(message::Id(1), "K1ABC", "1_N7LEM", b"only\r")];
+    let queue = vec![crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", b"only\r")];
     let phase = AwaitingSid::new_outgoing(&mbl_partner(true), queue);
     let (_, next) = step_line(LinePhase::AwaitingSid(phase), "[MBL-2.0-H$]");
     let (actions, _) = step_line(expect_line(next), "W1AW >");
@@ -1625,8 +1605,8 @@ fn a_partner_that_asks_for_it_ends_a_body_with_ctrl_z() {
 #[test]
 fn an_mbl_message_is_marked_forwarded_on_the_prompt_after_it() {
     let queue = vec![
-        make_tx_entry(message::Id(1), "K1ABC", "1_N7LEM", b"first\r"),
-        make_tx_entry(message::Id(2), "VK2DOT", "2_N7LEM", b"second\r"),
+        crate::test_util::tx_entry(1, "1_N7LEM", "K1ABC", b"first\r"),
+        crate::test_util::tx_entry(2, "2_N7LEM", "VK2DOT", b"second\r"),
     ];
     let phase = AwaitingSid::new_outgoing(&mbl_partner(false), queue);
     let (_, next) = step_line(LinePhase::AwaitingSid(phase), "[MBL-2.0-H$]");

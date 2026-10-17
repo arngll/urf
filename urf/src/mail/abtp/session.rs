@@ -159,6 +159,16 @@ pub enum Action {
     Refused(String),
 }
 
+pub fn frames(actions: Vec<Action>) -> Vec<Vec<u8>> {
+    actions
+        .into_iter()
+        .filter_map(|action| match action {
+            Action::SendFrame(frame) => Some(frame),
+            _ => None,
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // Session
 // ---------------------------------------------------------------------------

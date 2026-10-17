@@ -229,23 +229,114 @@ pub fn spawn_station_with_config(
     (station, tokio_util::sync::CancellationToken::new())
 }
 
-fn stored(
+pub const NOW: jiff::Timestamp = jiff::Timestamp::constant(1_700_000_000, 0);
+
+pub fn stored(
     messages: &crate::store::message::Handle,
     delivery: crate::mail::Delivery,
 ) -> Result<crate::types::message::Id, crate::mail::forward::Rejection> {
-    let new = crate::types::message::New {
-        msg_type: delivery.msg_type,
-        from: delivery.from,
-        dst: delivery.dst,
-        bid: delivery.bid,
-        subject: delivery.subject,
-        created: jiff::Timestamp::now(),
-        attachments: delivery.attachments.iter().map(crate::mail::Attachment::descriptor).collect(),
-        held: false,
+    let taking = crate::mail::delivery::Taking {
+        store: messages,
+        filters: &crate::config::MailFilterConfig::default(),
+        sysop: &crate::mail::sysop::Address::Mailbox,
     };
-    let data: Vec<Vec<u8>> = delivery.attachments.iter().map(|a| a.data.to_vec()).collect();
-    let body = String::from_utf8_lossy(&delivery.body).into_owned();
-    Ok(messages.create_message_with_attachments(new, &body, &data)?)
+    delivery.accept(&taking, None, NOW).map(crate::mail::delivery::Accepted::id)
+}
+
+pub fn abtp_key() -> crate::types::abtp::Key {
+    crate::types::abtp::Key::from([0xAA; 32])
+}
+
+pub fn tx_entry(msg_id: u32, bid: &str, to: &str, body: &[u8]) -> crate::mail::session::TxEntry {
+    use crate::mail::fbb::proposal;
+    use crate::types::message;
+    crate::mail::session::TxEntry {
+        proposal: proposal::Message {
+            format: proposal::Kind::Binary,
+            header: proposal::Header {
+                msg_type: message::Type::Personal,
+                from: TEST_CALL.into(),
+                to: to.into(),
+                at_bbs: message::At::new("NOAM"),
+                bid: message::Bid::new(bid).expect("a test BID is not blank"),
+            },
+            size: body.len(),
+        },
+        msg_id: message::Id(msg_id),
+        body: body.to_vec(),
+        created: NOW,
+        subject: String::new(),
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Recorded {
+    pub delivered: Vec<crate::mail::Delivery>,
+    pub confirmed: Vec<(crate::types::message::Id, station::Id)>,
+}
+
+impl Recorded {
+    pub fn bids(&self) -> Vec<String> {
+        self.delivered
+            .iter()
+            .map(|delivery| delivery.bid.as_ref().map_or_else(String::new, ToString::to_string))
+            .collect()
+    }
+}
+
+pub fn recording_forward(
+    offer: Option<&'static str>,
+    mut store: impl FnMut(
+        &crate::mail::Delivery,
+    ) -> Result<crate::types::message::Id, crate::mail::forward::Rejection>
+    + Send
+    + 'static,
+) -> (crate::mail::forward::Handle, tokio::task::JoinHandle<Recorded>) {
+    use crate::mail::fbb::proposal::Disposition;
+    use crate::mail::forward::Command;
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let recorder = tokio::spawn(async move {
+        let mut recorded = Recorded::default();
+        while let Some(command) = rx.recv().await {
+            match command {
+                Command::Offer { reply, .. } => {
+                    let _ =
+                        reply.send(offer.and_then(crate::mail::fbb::sid::parse_sid).map(|sid| {
+                            crate::mail::fbb::sid::Offer {
+                                sid,
+                                open_for: std::time::Duration::from_secs(120),
+                            }
+                        }));
+                }
+                Command::Dispositions { proposals, reply } => {
+                    let _ = reply.send(vec![Disposition::Accept; proposals.len()]);
+                }
+                Command::ReceiveMessage { delivery, reply } => {
+                    let _ = reply.send(store(&delivery));
+                    recorded.delivered.push(delivery);
+                }
+                Command::ConfirmSent { msg_id, remote } => {
+                    recorded.confirmed.push((msg_id, remote))
+                }
+                Command::TxQueue { reply, .. } => {
+                    let _ = reply.send(Ok(Vec::new()));
+                }
+                Command::Partner { reply, .. } => {
+                    let _ = reply.send(Ok(None));
+                }
+                Command::RoutePending { reply } => {
+                    let _ = reply.send(0);
+                }
+                Command::Reached { .. } => {}
+                Command::SessionEnded { reply, .. } => {
+                    let _ = reply.send(());
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        recorded
+    });
+    (crate::mail::forward::Handle::new(tx), recorder)
 }
 
 pub fn forward_for(messages: &crate::store::message::Handle) -> crate::mail::forward::Handle {

@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 
 use super::Forward;
 use urf::mail::Delivery;
-use urf::mail::fbb::proposal::{self, Disposition, Kind, Proposal};
+use urf::mail::fbb::proposal::{Disposition, Proposal};
 use urf::mail::forward::{Command, Handle, Rejection};
 use urf::mail::session::TxEntry;
 use urf::types::fwd_history::Outcome;
@@ -31,23 +31,11 @@ fn delivery(bid: &str) -> Delivery {
 }
 
 fn entry() -> TxEntry {
-    TxEntry {
-        proposal: proposal::Message {
-            format: Kind::Binary,
-            header: proposal::Header {
-                msg_type: message::Type::Bulletin,
-                from: "N7LEM".into(),
-                to: "WX".into(),
-                at_bbs: message::At::new("WW"),
-                bid: message::Bid::new("7_N7LEM").unwrap(),
-            },
-            size: 4,
-        },
-        msg_id: message::Id(7),
-        body: b"rain".to_vec(),
-        created: jiff::Timestamp::constant(1_700_000_000, 0),
-        subject: "Rain".into(),
-    }
+    let mut entry = urf::test_util::tx_entry(7, "7_N7LEM", "WX", b"rain");
+    entry.proposal.header.msg_type = message::Type::Bulletin;
+    entry.proposal.header.at_bbs = message::At::new("WW");
+    entry.subject = "Rain".into();
+    entry
 }
 
 async fn schedule(mut commands: mpsc::Receiver<Command>, log: mpsc::UnboundedSender<String>) {

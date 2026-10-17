@@ -320,15 +320,7 @@ pub mod inbound {
                 Ok(()) => self.session.acknowledge(crc32)?,
                 Err(reason) => self.session.refuse(&reason.to_string())?,
             }
-            Ok(self
-                .session
-                .drain_actions()
-                .into_iter()
-                .filter_map(|action| match action {
-                    Action::SendFrame(frame) => Some(frame),
-                    _ => None,
-                })
-                .collect())
+            Ok(session::frames(self.session.drain_actions()))
         }
     }
 }
@@ -345,30 +337,13 @@ mod tests {
     use crate::mail::abtp::frame::Kind as FrameKind;
     use crate::mail::abtp::session::State;
     use crate::mail::fbb::proposal;
-    use crate::mail::fbb::proposal::Kind;
-    use jiff::Timestamp;
 
-    fn key() -> Key {
-        Key::from([0xAA; 32])
-    }
+    use crate::test_util::abtp_key as key;
 
     fn entry(id: u32, bid: &str, body: &[u8]) -> TxEntry {
         TxEntry {
-            proposal: proposal::Message {
-                format: Kind::Binary,
-                header: proposal::Header {
-                    msg_type: message::Type::Personal,
-                    from: "N7LEM".into(),
-                    to: "VK2DOT".into(),
-                    at_bbs: crate::types::message::At::new("NOAM"),
-                    bid: crate::types::message::Bid::new(bid).unwrap(),
-                },
-                size: body.len(),
-            },
-            msg_id: message::Id(id),
-            body: body.to_vec(),
-            created: Timestamp::UNIX_EPOCH,
             subject: "Test message".into(),
+            ..crate::test_util::tx_entry(id, bid, "VK2DOT", body)
         }
     }
 
@@ -589,14 +564,7 @@ mod tests {
         sender.send_init(&transfer).unwrap();
         sender.begin_send(transfer).unwrap();
         sender.send_data(&payload, true).unwrap();
-        let frames: Vec<Vec<u8>> = sender
-            .drain_actions()
-            .into_iter()
-            .filter_map(|a| match a {
-                Action::SendFrame(f) => Some(f),
-                _ => None,
-            })
-            .collect();
+        let frames = session::frames(sender.drain_actions());
 
         let mut inbound = Inbound::new(&key());
         let (kept, back) = receive(&mut inbound, &frames, Ok(()));
@@ -625,14 +593,7 @@ mod tests {
         sender.send_init(&transfer).unwrap();
         sender.begin_send(transfer).unwrap();
         sender.send_data(b"no nul!", true).unwrap();
-        let frames: Vec<Vec<u8>> = sender
-            .drain_actions()
-            .into_iter()
-            .filter_map(|a| match a {
-                Action::SendFrame(f) => Some(f),
-                _ => None,
-            })
-            .collect();
+        let frames = session::frames(sender.drain_actions());
 
         let mut inbound = Inbound::new(&key());
         let (kept, back) = receive(&mut inbound, &frames, Ok(()));

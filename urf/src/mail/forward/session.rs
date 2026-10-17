@@ -280,55 +280,14 @@ mod tests {
     use crate::circuit::Close;
     use crate::circuit::pair;
     use crate::mail::fbb::lzhuf;
-    use crate::mail::fbb::proposal::Disposition;
     use crate::mail::fbb::sid;
     use crate::mail::fbb::transfer;
-    use crate::mail::forward::Command as ForwardCommand;
     use crate::mail::forward::Rejection;
     use crate::store::StoreError;
     use crate::types::message;
 
-    type Recorded = (Vec<String>, Vec<message::Id>);
-
-    /// A forward handle whose task accepts every proposal and records
-    /// the BIDs of the messages it is given, until the handle is dropped.
-    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<Recorded>) {
-        storing(|| Ok(message::Id(2)))
-    }
-
-    fn storing(
-        store: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
-    ) -> (ForwardHandle, tokio::task::JoinHandle<Recorded>) {
-        let (tx, mut rx) = mpsc::channel(4);
-        let stored = tokio::spawn(async move {
-            let mut bids = Vec::new();
-            let mut confirmed = Vec::new();
-            while let Some(cmd) = rx.recv().await {
-                match cmd {
-                    ForwardCommand::Dispositions { proposals, reply } => {
-                        let _ = reply.send(vec![Disposition::Accept; proposals.len()]);
-                    }
-                    ForwardCommand::ReceiveMessage { delivery, reply } => {
-                        let _ = reply.send(store());
-                        bids.push(delivery.bid.map_or_else(String::new, |bid| bid.to_string()));
-                    }
-                    ForwardCommand::ConfirmSent { msg_id, .. } => confirmed.push(msg_id),
-                    ForwardCommand::TxQueue { reply, .. } => {
-                        let _ = reply.send(Ok(Vec::new()));
-                    }
-                    ForwardCommand::Partner { reply, .. } => {
-                        let _ = reply.send(Ok(None));
-                    }
-                    ForwardCommand::Reached { .. } => {}
-                    ForwardCommand::SessionEnded { reply, .. } => {
-                        let _ = reply.send(());
-                    }
-                    other => panic!("unexpected {other:?}"),
-                }
-            }
-            (bids, confirmed)
-        });
-        (ForwardHandle::new(tx), stored)
+    fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<crate::test_util::Recorded>) {
+        crate::test_util::recording_forward(None, |_| Ok(message::Id(2)))
     }
 
     #[tokio::test(start_paused = true)]
@@ -408,7 +367,7 @@ mod tests {
 
         assert_eq!(end, End::PartnerDisconnects);
         assert_eq!(partner.await.unwrap(), b"FF\rFQ\r");
-        assert_eq!(stored.await.unwrap().0, ["BID456"]);
+        assert_eq!(stored.await.unwrap().bids(), ["BID456"]);
     }
     async fn a_body_in_two_pieces() -> Vec<String> {
         let (mut ours, mut partner) = pair(8);
@@ -441,7 +400,7 @@ mod tests {
         partner.send(Bytes::copy_from_slice(rest)).await.unwrap();
         partner.send(Bytes::from_static(b"FQ\r")).await.unwrap();
         session.await.unwrap().unwrap();
-        stored.await.unwrap().0
+        stored.await.unwrap().bids()
     }
 
     #[test]
@@ -460,7 +419,7 @@ mod tests {
         store: impl Fn() -> Result<message::Id, Rejection> + Send + 'static,
     ) -> (Vec<u8>, bool, Result<End, String>) {
         let (mut ours, mut partner) = pair(8);
-        let (fwd, _stored) = storing(store);
+        let (fwd, _stored) = crate::test_util::recording_forward(None, move |_| store());
         let remote = station::Id::parse("VK2DOT").unwrap();
         let theirs = sid::parse_sid("[FBB-7.0.10-FHB$]").unwrap();
         let session = tokio::spawn(async move {
@@ -557,23 +516,10 @@ mod tests {
     }
 
     fn queued(msg_id: u32, to: &str, at_bbs: &str, size: usize) -> TxEntry {
-        TxEntry {
-            proposal: crate::mail::fbb::proposal::Message {
-                format: crate::mail::fbb::proposal::Kind::Binary,
-                header: crate::mail::fbb::proposal::Header {
-                    msg_type: message::Type::Personal,
-                    from: "N7LEM".into(),
-                    to: to.into(),
-                    at_bbs: crate::types::message::At::new(at_bbs),
-                    bid: crate::types::message::Bid::new(&format!("{msg_id}_N7LEM")).unwrap(),
-                },
-                size,
-            },
-            msg_id: message::Id(msg_id),
-            body: Vec::new(),
-            created: jiff::Timestamp::UNIX_EPOCH,
-            subject: String::new(),
-        }
+        let mut entry = crate::test_util::tx_entry(msg_id, &format!("{msg_id}_N7LEM"), to, b"");
+        entry.proposal.header.at_bbs = crate::types::message::At::new(at_bbs);
+        entry.proposal.size = size;
+        entry
     }
 
     #[tokio::test(start_paused = true)]
@@ -611,7 +557,9 @@ mod tests {
 
         assert_eq!(end, End::PartnerDisconnects);
         assert_eq!(partner.await.unwrap(), b"FQ\r");
-        assert_eq!(recorded.await.unwrap(), (Vec::<String>::new(), vec![message::Id(42)]));
+        let recorded = recorded.await.unwrap();
+        assert_eq!(recorded.bids(), Vec::<String>::new());
+        assert_eq!(recorded.confirmed, [(message::Id(42), remote)]);
         assert_eq!(ledger.delivered, 0);
     }
 

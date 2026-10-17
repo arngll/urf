@@ -49,22 +49,12 @@ fn queue(side: char, from: &str, to: &str, mails: &[Mail]) -> Vec<TxEntry> {
     mails
         .iter()
         .enumerate()
-        .map(|(i, m)| TxEntry {
-            proposal: proposal::Message {
-                format: proposal::Kind::Binary,
-                header: proposal::Header {
-                    msg_type: message::Type::Personal,
-                    from: from.into(),
-                    to: to.into(),
-                    at_bbs: message::At::new("NOAM"),
-                    bid: bid(side, i),
-                },
-                size: m.body.len(),
-            },
-            msg_id: message::Id(u32::try_from(i + 1).unwrap()),
-            body: m.body.clone(),
-            created: Timestamp::from_second(1_700_000_000).unwrap(),
-            subject: m.subject.clone(),
+        .map(|(i, m)| {
+            let id = u32::try_from(i + 1).unwrap();
+            let mut entry = crate::test_util::tx_entry(id, bid(side, i).as_str(), to, &m.body);
+            entry.proposal.header.from = from.into();
+            entry.subject = m.subject.clone();
+            entry
         })
         .collect()
 }
