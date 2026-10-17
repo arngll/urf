@@ -85,44 +85,18 @@ async fn run_is_client(
     mut outbound_rx: mpsc::Receiver<String>,
     cancel: CancellationToken,
 ) {
-    let mut backoff = reconnecting();
-
-    loop {
-        if cancel.is_cancelled() {
-            break;
-        }
-
-        let addr = format!("{}:{}", config.host, config.port);
-        log::info!("APRS-IS: connecting to {addr}");
-
-        let session = match connect(&config).await {
-            Ok(session) => {
-                backoff.reset();
-                session
-            }
-            Err(e) => {
-                log::warn!("APRS-IS: connection to {addr} failed: {e}");
-                let wait = backoff.wait();
-                tokio::select! {
-                    _ = tokio::time::sleep(wait) => {}
-                    _ = cancel.cancelled() => break,
-                }
-                continue;
-            }
-        };
-
-        match relay(session, &inbound, &mut outbound_rx, &cancel).await {
-            Ok(()) => {
-                // Clean shutdown (cancellation).
-                break;
-            }
-            Err(e) => {
-                log::warn!("APRS-IS: connection to {addr} ended: {e}");
-                tokio::select! {
-                    _ = tokio::time::sleep(INITIAL_BACKOFF) => {}
-                    _ = cancel.cancelled() => break,
-                }
-            }
+    let addr = format!("{}:{}", config.host, config.port);
+    let what = format!("APRS-IS: connection to {addr} failed");
+    let mut redial = urf::retry::Redial::new(reconnecting(), &cancel, &what);
+    while let Some(session) = redial
+        .connected(|| {
+            log::info!("APRS-IS: connecting to {addr}");
+            connect(&config)
+        })
+        .await
+    {
+        if let Err(e) = relay(session, &inbound, &mut outbound_rx, &cancel).await {
+            log::warn!("APRS-IS: connection to {addr} ended: {e}");
         }
     }
 

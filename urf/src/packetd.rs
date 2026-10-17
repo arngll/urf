@@ -432,16 +432,9 @@ impl Attaching {
     }
 
     async fn register(&self) -> packet::Handle {
-        let mut backoff = retrying();
-        loop {
-            match packet::Handle::register(self.channel.clone()).await {
-                Ok(handle) => return handle,
-                Err(why) => {
-                    log::warn!("packetd is out of reach: {why}");
-                    tokio::time::sleep(backoff.wait()).await;
-                }
-            }
-        }
+        retrying()
+            .until_ok("packetd is out of reach", || packet::Handle::register(self.channel.clone()))
+            .await
     }
 
     async fn configure(&self, handle: &packet::Handle) {

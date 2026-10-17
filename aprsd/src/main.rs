@@ -54,20 +54,19 @@ async fn registered(
     channel: tonic::transport::Channel,
     mut backoff: urf::retry::Backoff,
 ) -> (urf::packet::Handle, Vec<String>) {
-    loop {
-        let attached = async {
-            let packet = urf::packet::Handle::register(channel.clone()).await?;
-            let ports = packet.ports().await?;
-            Ok::<_, urf::packet::Error>((packet, ports))
-        };
-        match attached.await {
-            Ok((packet, ports)) => {
-                return (packet, ports.iter().map(ToString::to_string).collect());
+    backoff
+        .until_ok("packetd is out of reach", || {
+            let channel = channel.clone();
+            async move {
+                let packet = urf::packet::Handle::register(channel).await?;
+                let ports = packet.ports().await?;
+                Ok::<_, urf::packet::Error>((
+                    packet,
+                    ports.iter().map(ToString::to_string).collect(),
+                ))
             }
-            Err(e) => tracing::warn!("the engine is out of reach: {e}"),
-        }
-        tokio::time::sleep(backoff.wait()).await;
-    }
+        })
+        .await
 }
 
 fn forget_killed(aprs: &mut AprsConfig) -> anyhow::Result<()> {

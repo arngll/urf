@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use std::fmt::Display;
 use std::time::Duration;
 
 use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
@@ -29,6 +30,22 @@ impl Backoff {
         self.waits = self.builder.build();
     }
 
+    pub async fn until_ok<T, E: Display, F: Future<Output = Result<T, E>>>(
+        &mut self,
+        what: &str,
+        mut attempt: impl FnMut() -> F,
+    ) -> T {
+        loop {
+            match attempt().await {
+                Ok(done) => return done,
+                Err(why) => {
+                    log::warn!("{what}: {why}");
+                    tokio::time::sleep(self.wait()).await;
+                }
+            }
+        }
+    }
+
     const fn builder(first: Duration, longest: Duration) -> ExponentialBuilder {
         ExponentialBuilder::new()
             .with_min_delay(first)
@@ -39,6 +56,47 @@ impl Backoff {
 
     fn from_builder(builder: ExponentialBuilder, longest: Duration) -> Self {
         Self { builder, waits: builder.build(), longest }
+    }
+}
+
+pub struct Redial<'a> {
+    backoff: Backoff,
+    cancel: &'a tokio_util::sync::CancellationToken,
+    what: &'a str,
+    dialed: bool,
+}
+
+impl<'a> Redial<'a> {
+    pub fn new(
+        backoff: Backoff,
+        cancel: &'a tokio_util::sync::CancellationToken,
+        what: &'a str,
+    ) -> Self {
+        Self { backoff, cancel, what, dialed: false }
+    }
+
+    pub async fn connected<C, E: Display, D: Future<Output = Result<C, E>>>(
+        &mut self,
+        mut dial: impl FnMut() -> D,
+    ) -> Option<C> {
+        loop {
+            if std::mem::replace(&mut self.dialed, true) {
+                tokio::select! {
+                    () = tokio::time::sleep(self.backoff.wait()) => {}
+                    () = self.cancel.cancelled() => return None,
+                }
+            }
+            if self.cancel.is_cancelled() {
+                return None;
+            }
+            match dial().await {
+                Ok(connected) => {
+                    self.backoff.reset();
+                    return Some(connected);
+                }
+                Err(why) => log::warn!("{}: {why}", self.what),
+            }
+        }
     }
 }
 
@@ -94,45 +152,43 @@ mod tests {
             })
             .await;
         assert_eq!(attached, 4);
-        assert_eq!(tries, [MS * 0, MS * 100, MS * 300, MS * 700]);
+        assert_eq!(tries, [Duration::ZERO, MS * 100, MS * 300, MS * 700]);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_dial_that_succeeds_starts_the_wait_over() {
         let start = tokio::time::Instant::now();
         let cancel = tokio_util::sync::CancellationToken::new();
-        let dials = std::cell::RefCell::new(Vec::new());
-        let mut backoff = Backoff::doubling(MS * 100, MS * 400);
-        reconnect(
-            &mut backoff,
-            &cancel,
-            "dialing",
-            || {
-                dials.borrow_mut().push(start.elapsed());
-                let n = dials.borrow().len();
+        let mut dials = Vec::new();
+        let mut redial = Redial::new(Backoff::doubling(MS * 100, MS * 400), &cancel, "dialing");
+        let mut served = Vec::new();
+        while let Some(n) = redial
+            .connected(|| {
+                dials.push(start.elapsed());
+                let n = dials.len();
                 if n == 5 {
                     cancel.cancel();
                 }
                 async move { if n == 3 { Ok(n) } else { Err(format!("dial {n}")) } }
-            },
-            |served| async move { assert_eq!(served, 3) },
-        )
-        .await;
-        assert_eq!(dials.into_inner(), [MS * 0, MS * 100, MS * 300, MS * 400, MS * 600]);
+            })
+            .await
+        {
+            served.push(n);
+        }
+        assert_eq!(served, [3]);
+        assert_eq!(dials, [Duration::ZERO, MS * 100, MS * 300, MS * 400, MS * 600]);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_cancelled_reconnect_dials_no_more() {
+    async fn a_cancelled_redial_dials_no_more() {
         let cancel = tokio_util::sync::CancellationToken::new();
         cancel.cancel();
-        let mut backoff = Backoff::doubling(MS * 100, MS * 400);
-        reconnect(
-            &mut backoff,
-            &cancel,
-            "dialing",
-            || async { panic!("dialed after cancellation") as Result<(), String> },
-            |()| async {},
-        )
-        .await;
+        let mut redial = Redial::new(Backoff::doubling(MS * 100, MS * 400), &cancel, "dialing");
+        let dialed = redial
+            .connected(|| -> std::future::Ready<Result<(), String>> {
+                panic!("dialed after cancellation")
+            })
+            .await;
+        assert_eq!(dialed, None);
     }
 }

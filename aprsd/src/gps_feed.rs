@@ -16,24 +16,20 @@ pub(crate) fn spawn(
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut backoff = urf::retry::Backoff::spread(Duration::from_secs(5), MAX_BACKOFF);
-        loop {
-            let address = format!("{host}:{port}");
-            match follow(&address, &handle).await {
+        let address = format!("{host}:{port}");
+        let backoff = urf::retry::Backoff::spread(Duration::from_secs(5), MAX_BACKOFF);
+        let what = format!("GPS: {address}");
+        let mut redial = urf::retry::Redial::new(backoff, &cancel, &what);
+        while let Some(gps) = redial.connected(|| tokio::net::TcpStream::connect(&address)).await {
+            match follow(gps, &handle).await {
                 Ok(()) => tracing::warn!("GPS: {address} closed the feed"),
                 Err(e) => tracing::warn!("GPS: {address}: {e}"),
-            }
-            let wait = backoff.wait();
-            tokio::select! {
-                _ = tokio::time::sleep(wait) => {}
-                _ = cancel.cancelled() => break,
             }
         }
     })
 }
 
-async fn follow(address: &str, handle: &Handle) -> std::io::Result<()> {
-    let gps = tokio::net::TcpStream::connect(address).await?;
+async fn follow(gps: tokio::net::TcpStream, handle: &Handle) -> std::io::Result<()> {
     let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(gps));
     while let Some(line) = lines.next_line().await? {
         if let Some(fix) = aprsd::gps::fix(&line)
@@ -66,7 +62,8 @@ mod tests {
             .unwrap();
         });
         let (tx, mut commands) = tokio::sync::mpsc::channel(4);
-        super::follow(&address, &Handle::new(tx, None)).await.unwrap();
+        let gps = tokio::net::TcpStream::connect(&address).await.unwrap();
+        super::follow(gps, &Handle::new(tx, None)).await.unwrap();
         let fixes: Vec<aprsd::gps::Fix> = std::iter::from_fn(|| match commands.try_recv() {
             Ok(Command::Fix(fix)) => Some(fix),
             _ => None,
