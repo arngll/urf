@@ -583,3 +583,30 @@ fn a_channel_jobs_that_is_not_a_positive_count_blocks() {
         );
     }
 }
+
+fn kept_minimum(old: Value, sent: Value, counted: u64) -> Value {
+    let tools = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools");
+    let output = Command::new("jq")
+        .args(["-L", tools, "-c", "--null-input"])
+        .args(["--argjson", "old", &old.to_string()])
+        .args(["--argjson", "sent", &sent.to_string()])
+        .args(["--argjson", "counted", &counted.to_string()])
+        .arg(r#"include "channel-defs"; {sent: $sent} | kept_minimum($old; $counted)"#)
+        .output()
+        .expect("jq runs");
+    serde_json::from_slice(&output.stdout).expect("jq answers a number")
+}
+
+#[test]
+fn a_rebaseline_keeps_the_higher_minimum_while_the_frames_sent_stay_the_same() {
+    let old = json!({"sent":["01","02"],"minimum":4});
+    assert_eq!(kept_minimum(old.clone(), json!(["01", "02"]), 3), json!(4));
+    assert_eq!(kept_minimum(old, json!(["01", "02"]), 5), json!(5));
+}
+
+#[test]
+fn a_rebaseline_takes_the_measured_minimum_when_the_frames_sent_change_or_the_case_is_new() {
+    let old = json!({"sent":["01","02","03"],"minimum":6});
+    assert_eq!(kept_minimum(old, json!(["01"]), 2), json!(2));
+    assert_eq!(kept_minimum(Value::Null, json!(["01"]), 2), json!(2));
+}

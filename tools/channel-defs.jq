@@ -78,3 +78,6 @@ def violations:
       | select([$data.current.cases[$case].decoded[]?[] | select(. == $hex)] | length == 0)
       | "\($case): allowed frame \($hex) no longer decoded"]
   end;
+def kept_minimum($old; $counted):
+  if $old == null or $old.sent != .sent then $counted
+  else [$old.minimum // 0, $counted] | max end;
