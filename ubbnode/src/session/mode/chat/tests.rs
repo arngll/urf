@@ -41,7 +41,8 @@ async fn a_caller_joins_hears_and_says_in_bpq_form() {
     let mut tty = io.take_tty();
     let running = tokio::spawn(async move {
         let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
-        mode.run(&mut tty, &mut state).await
+        let left = mode.run(&mut tty, &mut state).await;
+        (left, mode)
     });
 
     let members = vec![here("W1AW", "Hiram"), here("KZ2X", "Dan")];
@@ -70,7 +71,9 @@ async fn a_caller_joins_hears_and_says_in_bpq_form() {
         .unwrap();
     let all = shown(&written, "*** Private from KZ2X: bye now\n").await;
     feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
-    assert_eq!(running.await.unwrap(), Some(Leave::Back));
+    let (left, _mode) = running.await.unwrap();
+    assert_eq!(left, Some(Leave::Back));
+    assert_eq!(heard(&mut fake).await, Up::Leave { topic: general() });
     assert_eq!(
         all,
         "Hello W1AW, welcome to N7LEM chat\nType /H for help\nUsers:\n  W1AW\n  KZ2X\n\
@@ -118,6 +121,45 @@ async fn a_caller_the_bus_cut_off_is_joined_anew_when_they_come_back() {
     feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
     assert_eq!(running.await.unwrap(), Some(Leave::Back));
     assert_eq!(all, "Users in topic General:\n  W1AW\n  KZ2X\n");
+}
+
+#[tokio::test]
+async fn a_caller_who_said_bye_is_joined_again_when_they_come_back() {
+    let (bus, mut fake) = urf::test_util::fake_bus().await;
+    let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(bus, joining).await.unwrap();
+    heard(&mut fake).await;
+    let mut io = MockIo::new();
+    let feed = io.feed();
+    let written = io.output_handle();
+    let mut tty = io.take_tty();
+    let running = tokio::spawn(async move {
+        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let left = mode.run(&mut tty, &mut state).await;
+        (left, mode, state)
+    });
+    let members = vec![here("W1AW", "Hiram")];
+    fake.tell.send(Ok(down(Event::Joined { topic: general(), members }))).unwrap();
+    shown(&written, "  W1AW\n").await;
+    feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
+    let (left, mut mode, mut state) = running.await.unwrap();
+    assert_eq!(left, Some(Leave::Back));
+    assert_eq!(heard(&mut fake).await, Up::Leave { topic: general() });
+
+    let mut io = MockIo::new();
+    let feed = io.feed();
+    let written = io.output_handle();
+    let mut tty = io.take_tty();
+    let running = tokio::spawn(async move {
+        let left = mode.run(&mut tty, &mut state).await;
+        (left, mode)
+    });
+    assert_eq!(heard(&mut fake).await, Up::Join { topic: general(), attributes: hiram() });
+    let members = vec![here("W1AW", "Hiram")];
+    fake.tell.send(Ok(down(Event::Joined { topic: general(), members }))).unwrap();
+    shown(&written, "  W1AW\n").await;
+    feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
+    assert_eq!(running.await.unwrap().0, Some(Leave::Back));
 }
 
 fn tonic_status() -> urf::test_util::Status {

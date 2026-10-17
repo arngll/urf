@@ -44,7 +44,8 @@ async fn a_caller_names_themselves_moves_and_speaks_as_convers_shows_it() {
     let mut tty = io.take_tty();
     let running = tokio::spawn(async move {
         let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
-        mode.run(&mut tty, &mut state).await
+        let left = mode.run(&mut tty, &mut state).await;
+        (left, mode)
     });
 
     feed.send(Bytes::from_static(b"hello\r")).await.unwrap();
@@ -65,7 +66,9 @@ async fn a_caller_names_themselves_moves_and_speaks_as_convers_shows_it() {
         .unwrap();
     let all = shown(&written, "*** vk2dot has joined channel 5.\n").await;
     feed.send(Bytes::from_static(b"/bye\r")).await.unwrap();
-    assert_eq!(running.await.unwrap(), Some(Leave::Back));
+    let (left, _mode) = running.await.unwrap();
+    assert_eq!(left, Some(Leave::Back));
+    assert_eq!(heard(&mut fake).await, Up::Leave { topic: channel(5) });
     assert_eq!(
         all,
         "CONVERS.  Type /name <yours> before you speak, /? for help.\n\

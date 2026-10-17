@@ -258,7 +258,10 @@ impl ChatMode {
                 format!("History (last {minutes} min):\n")
             }
             ChatCommands::Help => help(),
-            ChatCommands::Bye => return Then::Leave(Some(Leave::Back)),
+            ChatCommands::Bye => {
+                self.attached.leave(Up::Leave { topic: self.topic() }).await;
+                return Then::Leave(Some(Leave::Back));
+            }
             ChatCommands::Quit => return Then::Leave(None),
         };
         Then::Show(Some(shown))

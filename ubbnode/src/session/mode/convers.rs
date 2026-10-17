@@ -252,7 +252,10 @@ impl ConversMode {
                 format!("*** You are {name} on channel {}.\n", self.channel)
             }
             ConversCommands::Help => help(),
-            ConversCommands::Bye => return Then::Leave(Some(Leave::Back)),
+            ConversCommands::Bye => {
+                self.attached.leave(Up::Leave { topic: self.topic() }).await;
+                return Then::Leave(Some(Leave::Back));
+            }
             ConversCommands::Who => {
                 self.asked_who = true;
                 self.attached.say(Up::Members { topic: self.topic() }).await;

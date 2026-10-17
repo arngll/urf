@@ -20,6 +20,7 @@ pub(super) enum Gone {
 pub(super) struct Attached {
     bus: Bus,
     link: Option<Link>,
+    left: bool,
     caller: station::Id,
     kind: Kind,
 }
@@ -36,15 +37,20 @@ impl Attached {
         kind: Kind,
         join: &Up,
     ) -> Result<Self, urf::station::Error> {
-        let mut attached = Self { bus, link: None, caller, kind };
+        let mut attached = Self { bus, link: None, left: false, caller, kind };
         attached.rejoin(join).await?;
         Ok(attached)
     }
 
     async fn rejoin(&mut self, join: &Up) -> Result<(), urf::station::Error> {
-        let (speaker, listener) = self.bus.attach().await?;
-        speaker.send(join).await?;
-        self.link = Some(Link { speaker, listener });
+        if let Some(link) = &self.link {
+            link.speaker.send(join).await?;
+        } else {
+            let (speaker, listener) = self.bus.attach().await?;
+            speaker.send(join).await?;
+            self.link = Some(Link { speaker, listener });
+        }
+        self.left = false;
         Ok(())
     }
 
@@ -64,6 +70,11 @@ impl Attached {
         if let Err(e) = said {
             log::info!("{} {}: {e}", self.kind, self.caller);
         }
+    }
+
+    pub(super) async fn leave(&mut self, leave: Up) {
+        self.say(leave).await;
+        self.left = true;
     }
 
     pub(super) async fn heard(&mut self) -> Result<Down, Gone> {
@@ -98,7 +109,7 @@ pub(super) async fn gone(tty: &mut Tty, gone: Gone, behind: &str) -> Option<Leav
 }
 
 pub(super) async fn renew<M: Relay>(mode: &mut M, tty: &mut Tty) -> Result<(), Leave> {
-    if mode.attached().link.is_some() {
+    if mode.attached().link.is_some() && !mode.attached().left {
         return Ok(());
     }
     let join = mode.rejoin();
