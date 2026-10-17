@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: ISC
+
+use std::net::Ipv4Addr;
+
+use proptest::prelude::*;
+use urf::types::ip::{Header, Ports};
+
+use super::{Error, parse};
+
+fn tcp(ihl: u8) -> Vec<u8> {
+    let mut bytes = vec![0x40 | ihl, 0x00, 0x00, 0x28, 0x00, 0x01, 0x00, 0x00, 0x40, 0x06, 0, 0];
+    bytes.extend_from_slice(&[44, 88, 1, 1, 44, 88, 2, 2]);
+    bytes
+}
+
+#[test]
+fn a_tcp_header_says_its_addresses_its_length_and_its_ports() {
+    let mut bytes = tcp(5);
+    bytes.extend_from_slice(&[0x00, 0x17, 0x04, 0xD2]);
+    assert_eq!(
+        parse(&bytes),
+        Ok(Header {
+            src: Ipv4Addr::new(44, 88, 1, 1),
+            dst: Ipv4Addr::new(44, 88, 2, 2),
+            protocol: 6,
+            length: 40,
+            ports: Some(Ports { src: 23, dst: 1234 }),
+        })
+    );
+}
+
+#[test]
+fn the_ports_are_read_past_the_options_the_header_length_counts() {
+    let mut bytes = tcp(6);
+    bytes.extend_from_slice(&[1, 1, 1, 0, 0x00, 0x50, 0x00, 0x16]);
+    assert_eq!(parse(&bytes).map(|h| h.ports), Ok(Some(Ports { src: 80, dst: 22 })));
+}
+
+#[test]
+fn a_header_whose_ports_lie_past_the_end_has_none() {
+    let mut bytes = tcp(15);
+    bytes.extend_from_slice(&[0, 80, 0, 22]);
+    assert_eq!(parse(&bytes).map(|h| h.ports), Ok(None));
+}
+
+#[test]
+fn an_icmp_header_has_no_ports() {
+    let mut bytes = tcp(5);
+    bytes[9] = 1;
+    bytes.extend_from_slice(&[8, 0, 0, 0]);
+    assert_eq!(parse(&bytes).map(|h| (h.protocol, h.ports)), Ok((1, None)));
+}
+
+#[test]
+fn fewer_than_twenty_octets_are_too_short() {
+    assert_eq!(parse(&tcp(5)[..19]), Err(Error::TooShort(19)));
+}
+
+#[test]
+fn a_version_other_than_four_is_refused() {
+    let mut bytes = tcp(5);
+    bytes[0] = 0x65;
+    assert_eq!(parse(&bytes), Err(Error::Version(6)));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn any_octets_parse_or_are_refused(bytes in proptest::collection::vec(any::<u8>(), 0..80)) {
+        let _ = parse(&bytes);
+    }
+}

@@ -448,7 +448,8 @@ mod tests {
     use crate::packet::{Decoded, Frame, Hop, Layer3, Observed, layer3};
     use crate::types::netrom::Alias;
     use crate::types::netrom::routing::Quality;
-    use crate::types::{rose, station};
+    use crate::types::{arp, ip, rose, station};
+    use std::net::Ipv4Addr;
 
     #[tokio::test]
     async fn the_capture_is_one_per_station_whoever_toggles_it() {
@@ -727,34 +728,62 @@ mod tests {
         );
     }
 
+    fn header(protocol: u8, ports: Option<ip::Ports>) -> Layer3 {
+        Layer3::Ip(ip::Header {
+            src: Ipv4Addr::new(44, 88, 1, 1),
+            dst: Ipv4Addr::new(44, 88, 2, 2),
+            protocol,
+            length: 40,
+            ports,
+        })
+    }
+
     #[test]
-    fn an_ip_datagram_says_its_addresses_and_its_protocol() {
-        let mut info = vec![0x45, 0x00, 0x00, 0x28];
-        info.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x40, 0x06, 0x00, 0x00]);
-        info.extend_from_slice(&[44, 88, 1, 1]);
-        info.extend_from_slice(&[44, 88, 2, 2]);
-        info.extend_from_slice(&[0x00, 0x17, 0x04, 0xD2]);
+    fn an_ip_datagram_says_its_addresses_its_protocol_and_its_ports() {
+        let ip = |layer3| said(ui("N7LEM", "W1AW", &[], 0xCC, &[0; 40]), layer3);
         assert_eq!(
-            shown(ui("N7LEM", "W1AW", &[], 0xCC, &info)).body,
+            ip(header(6, Some(ip::Ports { src: 23, dst: 1234 }))),
             "IP 44.88.1.1>44.88.2.2 TCP len 40 port 23>1234"
+        );
+        assert_eq!(ip(header(17, None)), "IP 44.88.1.1>44.88.2.2 UDP len 40");
+        assert_eq!(ip(header(1, None)), "IP 44.88.1.1>44.88.2.2 ICMP len 40");
+        assert_eq!(ip(header(89, None)), "IP 44.88.1.1>44.88.2.2 protocol 89 len 40");
+    }
+
+    fn arp(operation: arp::Operation, target_hardware: Option<&str>) -> Layer3 {
+        Layer3::Arp(arp::Packet {
+            operation,
+            sender_hardware: id("W1AW"),
+            sender: Ipv4Addr::new(44, 88, 1, 1),
+            target_hardware: target_hardware.map(id),
+            target: Ipv4Addr::new(44, 88, 2, 2),
+        })
+    }
+
+    #[test]
+    fn an_arp_packet_says_its_operation_its_sender_and_its_callsign() {
+        let frame = || ui("W1AW", "QST", &[], 0xCD, &[0; 30]);
+        assert_eq!(
+            said(frame(), arp(arp::Operation::Request, None)),
+            "ARP request 44.88.1.1 is W1AW, asking for 44.88.2.2"
+        );
+        assert_eq!(
+            said(frame(), arp(arp::Operation::Reply, Some("N7LEM-1"))),
+            "ARP reply 44.88.1.1 is W1AW, asking for 44.88.2.2"
+        );
+        assert_eq!(
+            said(frame(), arp(arp::Operation::Other(9), None)),
+            "ARP operation 44.88.1.1 is W1AW, asking for 44.88.2.2"
         );
     }
 
     #[test]
-    fn an_arp_packet_says_its_operation_and_its_addresses() {
-        let mut info = vec![0, 3, 0x08, 0x00, 7, 4, 0, 1];
-        info.extend_from_slice(&[0; 7]);
-        info.extend_from_slice(&[44, 88, 1, 1]);
-        info.extend_from_slice(&[0; 7]);
-        info.extend_from_slice(&[44, 88, 2, 2]);
+    fn ip_or_arp_that_packetd_did_not_decode_says_how_long_it_is() {
         assert_eq!(
-            shown(ui("N7LEM", "W1AW", &[], 0xCD, &info)).body,
-            "ARP request 44.88.1.1, asking for 44.88.2.2"
+            shown(ui("N7LEM", "W1AW", &[], 0xCC, &[0x45; 19])).body,
+            "IP unreadable, 19 octets"
         );
-        assert_eq!(
-            shown(ui("N7LEM", "W1AW", &[], 0xCD, &info[..20])).body,
-            "ARP unreadable, 20 octets"
-        );
+        assert_eq!(shown(ui("W1AW", "QST", &[], 0xCD, &[0; 20])).body, "ARP unreadable, 20 octets");
     }
 
     #[test]
@@ -788,15 +817,6 @@ mod tests {
     #[test]
     fn a_protocol_the_monitor_does_not_read_says_how_long_it_is() {
         assert_eq!(shown(ui("N7LEM", "W1AW", &[], 0x08, &[1, 2, 3])).body, "3 octets");
-    }
-
-    #[test]
-    fn an_ip_header_past_its_end_does_not_panic() {
-        let mut ip = vec![0x4F, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2];
-        assert_eq!(ip_lines(&ip), vec!["IP 10.0.0.1>10.0.0.2 TCP len 40".to_owned()]);
-        ip.extend_from_slice(&[0, 80, 0, 22]);
-        assert_eq!(ip_lines(&ip), vec!["IP 10.0.0.1>10.0.0.2 TCP len 40".to_owned()]);
-        assert_eq!(ip_lines(&ip[..19]), vec!["IP unreadable, 19 octets".to_owned()]);
     }
 
     mod properties {

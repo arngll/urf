@@ -1795,14 +1795,40 @@ message Observed {
     Undecodable undecodable = 7;
   }
   // An AX.25 I or UI frame's information field, decoded by its PID.
-  // Unset when the PID is neither or the field did not decode.
+  // Unset when the PID is none of these or the field did not decode.
   oneof layer3 {
     netrom.Packet netrom = 8;     // PID 0xCF
     rose.Packet rose = 9;         // PID 0x01
+    Ip ip = 10;                   // PID 0xCC
+    Arp arp = 11;                 // PID 0xCD
   }
 }
 
 message Undecodable {}
+
+// An IPv4 datagram's header.  Addresses are the four octets in
+// network order, read as one number.
+message Ip {
+  fixed32 src = 1;
+  fixed32 dst = 2;
+  uint32 protocol = 3;            // 1 ICMP, 6 TCP, 17 UDP
+  uint32 length = 4;              // the datagram's total length
+  Ports ports = 5;                // TCP and UDP, when the header holds them
+}
+
+message Ports {
+  uint32 src = 1;
+  uint32 dst = 2;
+}
+
+// An ARP packet for IPv4 over AX.25 (hardware type 3).
+message Arp {
+  uint32 operation = 1;           // 1 request, 2 reply
+  ax25.Address sender_hardware = 2;
+  fixed32 sender = 3;
+  ax25.Address target_hardware = 4;   // unset when it is no callsign
+  fixed32 target = 5;
+}
 
 // A station was heard: the source of a frame received, or a
 // digipeater that repeated it.
@@ -2190,6 +2216,14 @@ Rules that protobuf cannot express:
 - `ax25` does not import `netrom` or `rose`, since both import it.
   A monitored frame's decoded layer 3 is therefore `Observed.layer3`,
   beside the frame.
+- `Observed.layer3` is what the implementation decoded, so a monitor
+  renders it and reads no information field itself.  An `Ip` whose
+  protocol is above 255, or whose length or ports are above 65535, is
+  malformed, and so is an `Arp` whose operation is above 65535 or
+  that has no `sender_hardware`.  An ARP packet decodes when
+  its hardware type is AX.25 (3), its hardware addresses are seven
+  octets and its protocol addresses four, as KA9Q NOS reads it; a
+  target hardware address of zeros, as in a request, is no callsign.
 
 ### 8.2 NET/ROM
 

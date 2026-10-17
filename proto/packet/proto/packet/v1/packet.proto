@@ -459,14 +459,37 @@ message Observed {
     Undecodable undecodable = 7;
   }
   // An AX.25 I or UI frame's information field, decoded by its PID.
-  // Unset when the PID is neither or the field did not decode.
+  // Unset when the PID is none of these or the field did not decode.
   oneof layer3 {
     netrom.Packet netrom = 8;     // PID 0xCF
     rose.Packet rose = 9;         // PID 0x01
+    Ip ip = 10;
+    Arp arp = 11;
   }
 }
 
 message Undecodable {}
+
+message Ip {
+  fixed32 src = 1;
+  fixed32 dst = 2;
+  uint32 protocol = 3;
+  uint32 length = 4;
+  Ports ports = 5;
+}
+
+message Ports {
+  uint32 src = 1;
+  uint32 dst = 2;
+}
+
+message Arp {
+  uint32 operation = 1;
+  ax25.Address sender_hardware = 2;
+  fixed32 sender = 3;
+  ax25.Address target_hardware = 4;
+  fixed32 target = 5;
+}
 
 // A station was heard: the source of a frame received, or a
 // digipeater that repeated it.

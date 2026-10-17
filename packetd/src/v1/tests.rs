@@ -1610,6 +1610,80 @@ async fn the_monitor_decodes_a_rose_clear_request() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_monitor_decodes_an_arp_request_with_its_callsign() {
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let mut watching = client
+        .packet
+        .monitor(v1::MonitorRequest { heard: false, frames: true, ports: Vec::new(), filter: None })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut request = vec![0, 3, 0x08, 0x00, 7, 4, 0, 1];
+    request.extend_from_slice(&[0xAE, 0x62, 0x82, 0xAE, 0x40, 0x40, 0x60]);
+    request.extend_from_slice(&[44, 88, 1, 1]);
+    request.extend_from_slice(&[0; 7]);
+    request.extend_from_slice(&[44, 88, 2, 2]);
+    let frame =
+        protocol::ax25::Frame::ui(id("QST"), id("W1AW"), &[], Pid::ArpaAddress, &request).encode();
+    engine.switch.route_frame(VHF, &frame);
+    let event = tokio::time::timeout(Duration::from_secs(5), watching.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let Some(v1::monitor_event::Event::Observed(observed)) = event.event else {
+        panic!("expected Observed");
+    };
+    assert_eq!(
+        observed.layer3,
+        Some(v1::observed::Layer3::Arp(v1::Arp {
+            operation: 1,
+            sender_hardware: Some(address("W1AW")),
+            sender: 0x2C58_0101,
+            target_hardware: None,
+            target: 0x2C58_0202,
+        }))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_monitor_decodes_an_ip_header_with_its_ports() {
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let mut watching = client
+        .packet
+        .monitor(v1::MonitorRequest { heard: false, frames: true, ports: Vec::new(), filter: None })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut datagram = vec![0x45, 0x00, 0x00, 0x28, 0x00, 0x01, 0x00, 0x00, 0x40, 0x11, 0, 0];
+    datagram.extend_from_slice(&[44, 88, 1, 1, 44, 88, 2, 2, 0x00, 0x35, 0x04, 0xD2]);
+    let frame =
+        protocol::ax25::Frame::ui(id("N7LEM"), id("W1AW"), &[], Pid::ArpaInternet, &datagram)
+            .encode();
+    engine.switch.route_frame(VHF, &frame);
+    let event = tokio::time::timeout(Duration::from_secs(5), watching.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let Some(v1::monitor_event::Event::Observed(observed)) = event.event else {
+        panic!("expected Observed");
+    };
+    assert_eq!(
+        observed.layer3,
+        Some(v1::observed::Layer3::Ip(v1::Ip {
+            src: 0x2C58_0101,
+            dst: 0x2C58_0202,
+            protocol: 17,
+            length: 40,
+            ports: Some(v1::Ports { src: 53, dst: 1234 }),
+        }))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_netrom_call_is_held_unconfirmed_until_refused() {
     let mut a = netrom_engine("N7LEM").await;
     let mut b = netrom_engine("VK2DOT").await;

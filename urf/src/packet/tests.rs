@@ -671,6 +671,80 @@ fn a_layer_3_payload_packetd_did_not_decode_crosses_as_its_bytes() {
     assert_eq!(packet.body, layer3::netrom::Body::Other(Bytes::from_static(&[1, 2, 3])));
 }
 
+fn v1_arp() -> v1::Arp {
+    v1::Arp {
+        operation: 2,
+        sender_hardware: Some(id("N7LEM-1").into()),
+        sender: 0x2C58_0101,
+        target_hardware: None,
+        target: 0x2C58_0202,
+    }
+}
+
+#[test]
+fn an_arp_packet_is_typed_with_its_operation_its_callsigns_and_its_addresses() {
+    assert_eq!(
+        layer3(v1::observed::Layer3::Arp(v1_arp())),
+        Layer3::Arp(crate::types::arp::Packet {
+            operation: crate::types::arp::Operation::Reply,
+            sender_hardware: id("N7LEM-1"),
+            sender: std::net::Ipv4Addr::new(44, 88, 1, 1),
+            target_hardware: None,
+            target: std::net::Ipv4Addr::new(44, 88, 2, 2),
+        })
+    );
+}
+
+#[test]
+fn an_arp_packet_without_its_sender_or_past_an_operation_is_malformed() {
+    let ui = v1_ui("W1AW", "QST", &[], b"");
+    let arp = |arp: v1::Arp| {
+        Observed::try_from(&v1_seen(ui.clone(), Some(v1::observed::Layer3::Arp(arp))))
+    };
+    assert_eq!(
+        refused(arp(v1::Arp { sender_hardware: None, ..v1_arp() })),
+        "sender_hardware: is absent"
+    );
+    assert_eq!(
+        refused(arp(v1::Arp { operation: 65_536, ..v1_arp() })),
+        "operation: 65536 is not 0 to 65535"
+    );
+}
+
+#[test]
+fn an_ip_header_is_typed_with_its_addresses_its_protocol_and_its_ports() {
+    let ip = v1::Ip {
+        src: 0x2C58_0101,
+        dst: 0x2C58_0202,
+        protocol: 6,
+        length: 40,
+        ports: Some(v1::Ports { src: 23, dst: 1234 }),
+    };
+    assert_eq!(
+        layer3(v1::observed::Layer3::Ip(ip.clone())),
+        Layer3::Ip(crate::types::ip::Header {
+            src: std::net::Ipv4Addr::new(44, 88, 1, 1),
+            dst: std::net::Ipv4Addr::new(44, 88, 2, 2),
+            protocol: 6,
+            length: 40,
+            ports: Some(crate::types::ip::Ports { src: 23, dst: 1234 }),
+        })
+    );
+    let ui = v1_ui("W1AW", "QST", &[], b"");
+    let seen =
+        |ip: v1::Ip| Observed::try_from(&v1_seen(ui.clone(), Some(v1::observed::Layer3::Ip(ip))));
+    assert_eq!(
+        refused(seen(v1::Ip { protocol: 256, ..ip.clone() })),
+        "protocol: 256 is not 0 to 255"
+    );
+    assert_eq!(
+        refused(seen(v1::Ip { length: 65_536, ..ip.clone() })),
+        "length: 65536 is not 0 to 65535"
+    );
+    let ports = Some(v1::Ports { src: 65_536, dst: 1 });
+    assert_eq!(refused(seen(v1::Ip { ports, ..ip })), "ports: 65536 is not 0 to 65535");
+}
+
 fn v1_rose(packet: v1::rose::Packet) -> v1::observed::Layer3 {
     v1::observed::Layer3::Rose(packet)
 }
@@ -1146,6 +1220,26 @@ mod properties {
             })
     }
 
+    fn any_v1_ip() -> impl Strategy<Value = v1::Ip> {
+        let ports = (0u32..70_000, 0u32..70_000).prop_map(|(src, dst)| v1::Ports { src, dst });
+        (any::<u32>(), any::<u32>(), 0u32..300, 0u32..70_000, prop::option::of(ports)).prop_map(
+            |(src, dst, protocol, length, ports)| v1::Ip { src, dst, protocol, length, ports },
+        )
+    }
+
+    fn any_v1_arp() -> impl Strategy<Value = v1::Arp> {
+        (
+            0u32..70_000,
+            prop::option::of(any_v1_address()),
+            any::<u32>(),
+            prop::option::of(any_v1_address()),
+            any::<u32>(),
+        )
+            .prop_map(|(operation, sender_hardware, sender, target_hardware, target)| {
+                v1::Arp { operation, sender_hardware, sender, target_hardware, target }
+            })
+    }
+
     fn any_v1_observed() -> impl Strategy<Value = v1::Observed> {
         let frame = prop_oneof![
             any_v1_frame().prop_map(v1::observed::Frame::Ax25),
@@ -1155,6 +1249,8 @@ mod properties {
         let layer3 = prop_oneof![
             any_v1_netrom().prop_map(v1::observed::Layer3::Netrom),
             any_v1_rose().prop_map(v1::observed::Layer3::Rose),
+            any_v1_ip().prop_map(v1::observed::Layer3::Ip),
+            any_v1_arp().prop_map(v1::observed::Layer3::Arp),
         ];
         (
             any::<String>(),
