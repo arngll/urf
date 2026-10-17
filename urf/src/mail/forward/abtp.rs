@@ -125,7 +125,7 @@ pub fn framed(frame: &[u8]) -> Bytes {
 }
 
 pub struct Frames {
-    decoder: Delimited<framing::DecodeError>,
+    decoder: Delimited<cobs::DecodeError>,
     buf: BytesMut,
 }
 

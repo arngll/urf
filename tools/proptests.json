@@ -414,12 +414,9 @@
   "urf/src/mail/abtp/frame.rs::encode_retransmit_request": {
     "covered_by": "urf/src/mail/abtp/frame.rs::decode_retransmit_request"
   },
-  "urf/src/mail/abtp/framing.rs::decode": {
+  "urf/src/mail/abtp/framing.rs::encode": {
     "round_trip": "urf mail::abtp::framing::tests::properties::a_payload_decodes_from_before_its_delimiter_to_itself",
     "never_panics": "urf mail::abtp::framing::tests::properties::any_bytes_decode_or_are_refused"
-  },
-  "urf/src/mail/abtp/framing.rs::encode": {
-    "covered_by": "urf/src/mail/abtp/framing.rs::decode"
   },
   "urf/src/mail/abtp/session.rs::Transfer": {
     "round_trip": "urf mail::abtp::session::tests::properties::transfer_round_trip",

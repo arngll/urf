@@ -14,11 +14,13 @@ proptest! {
         let (delimiter, frame) = framed.split_last().unwrap();
         prop_assert_eq!(*delimiter, COBS_DELIM);
         prop_assert!(!frame.contains(&COBS_DELIM));
-        prop_assert_eq!(decode(frame).unwrap(), payload);
+        prop_assert_eq!(cobs::decode_vec(frame).unwrap(), payload);
     }
 
     #[test]
     fn any_bytes_decode_or_are_refused(input in prop::collection::vec(any::<u8>(), 0..4096)) {
-        let _ = decode(&input);
+        use tokio_util::codec::Decoder;
+        let mut stream = bytes::BytesMut::from(&input[..]);
+        while frames().decode(&mut stream).unwrap().is_some() {}
     }
 }

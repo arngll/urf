@@ -30,10 +30,8 @@
 //!
 //! # Modules
 //!
-//! - [`framing`] — SLIP byte-stuffing and stream reassembly.
 //! - [`block`] — Block encoding, decoding, CRC-16, and field types.
 //! - [`session`] — Sans-IO session state machine.
 
 pub mod block;
-pub mod framing;
 pub mod session;

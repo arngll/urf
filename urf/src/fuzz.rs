@@ -103,7 +103,7 @@ fn chunks(data: &[u8]) -> Vec<&[u8]> {
 
 pub fn abtp(data: &[u8]) {
     let key = Key::from([0x5A; 32]);
-    let _ = abtp::framing::decode(data);
+    let _ = cobs::decode_vec(data);
     let _ = Frame::decode(data, &key);
     let _ = frame::decode_retransmit_request(data);
     let _ = Transfer::decode_init(data);

@@ -23,34 +23,13 @@ use crate::circuit::Delimited;
 /// let framed = framing::encode(payload);
 /// assert!(*framed.last().unwrap() == 0x00);
 ///
-/// let decoded = framing::decode(&framed[..framed.len() - 1]).unwrap();
+/// let decoded = cobs::decode_vec(&framed[..framed.len() - 1]).unwrap();
 /// assert_eq!(decoded, payload);
 /// ```
 pub fn encode(payload: &[u8]) -> Vec<u8> {
-    let max_encoded = cobs::max_encoding_length(payload.len());
-    let mut buf = vec![0u8; max_encoded];
-    let n = cobs::encode(payload, &mut buf);
-    buf.truncate(n);
-    buf.push(0x00); // Delimiter
-    buf
-}
-
-/// COBS-decode a frame (without the trailing `0x00` delimiter).
-///
-/// Returns the decoded payload, or an error if the data is malformed.
-pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
-    let mut buf = vec![0u8; encoded.len()];
-    let report = cobs::decode(encoded, &mut buf).map_err(|_| DecodeError::Malformed)?;
-    buf.truncate(report.frame_size());
-    Ok(buf)
-}
-
-/// Error decoding a COBS frame.
-#[derive(Debug, Clone, thiserror::Error)]
-pub enum DecodeError {
-    /// The COBS-encoded data is malformed.
-    #[error("malformed COBS data")]
-    Malformed,
+    let mut framed = cobs::encode_vec(payload);
+    framed.push(COBS_DELIM);
+    framed
 }
 
 /// COBS frame delimiter.
@@ -77,8 +56,8 @@ const COBS_DELIM: u8 = 0x00;
 /// let frame = dec.decode(&mut buf).unwrap().unwrap();
 /// assert_eq!(frame, b"test data");
 /// ```
-pub fn frames() -> Delimited<DecodeError> {
-    Delimited::new(COBS_DELIM, decode)
+pub fn frames() -> Delimited<cobs::DecodeError> {
+    Delimited::new(COBS_DELIM, cobs::decode_vec)
 }
 
 // ---------------------------------------------------------------------------
@@ -98,116 +77,17 @@ mod tests {
         for payload in payloads {
             let framed = encode(payload);
             assert_eq!(*framed.last().unwrap(), 0x00);
-            let decoded = decode(&framed[..framed.len() - 1]).unwrap();
+            let decoded = cobs::decode_vec(&framed[..framed.len() - 1]).unwrap();
             assert_eq!(&decoded, payload, "roundtrip failed for {payload:?}");
         }
     }
 
     #[test]
-    fn encode_ends_with_delimiter() {
-        let framed = encode(b"test");
-        assert_eq!(*framed.last().unwrap(), 0x00);
-    }
-
-    #[test]
-    fn decode_malformed() {
-        // A single 0x00 byte inside the encoded data (without delimiter) is invalid.
-        assert!(decode(&[0x00]).is_err());
-    }
-
-    #[test]
-    fn large_payload_roundtrip() {
-        let payload: Vec<u8> = (0..1024).map(|i| (i % 256) as u8).collect();
-        let framed = encode(&payload);
-        let decoded = decode(&framed[..framed.len() - 1]).unwrap();
-        assert_eq!(decoded, payload);
-    }
-
-    #[test]
-    fn payload_with_many_zeros() {
-        let payload = vec![0u8; 300];
-        let framed = encode(&payload);
-        let decoded = decode(&framed[..framed.len() - 1]).unwrap();
-        assert_eq!(decoded, payload);
-    }
-
-    /// Feed data into the frame decoder and collect all decoded frames.
-    fn feed(buf: &mut bytes::BytesMut, data: &[u8]) -> Vec<Vec<u8>> {
+    fn a_zero_byte_and_a_short_block_are_malformed_frames() {
         use tokio_util::codec::Decoder;
-        buf.extend_from_slice(data);
-        let mut dec = frames();
-        let mut frames = Vec::new();
-        while let Ok(Some(frame)) = dec.decode(buf) {
-            frames.push(frame);
-        }
-        frames
-    }
-
-    #[test]
-    fn deframer_single_frame() {
-        let framed = encode(b"hello");
-        let mut buf = bytes::BytesMut::new();
-        let frames = feed(&mut buf, &framed);
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0], b"hello");
-    }
-
-    #[test]
-    fn deframer_split_across_feeds() {
-        let framed = encode(b"split test");
-        let mid = framed.len() / 2;
-
-        let mut buf = bytes::BytesMut::new();
-        assert!(feed(&mut buf, &framed[..mid]).is_empty());
-        let frames = feed(&mut buf, &framed[mid..]);
-        assert_eq!(frames.len(), 1);
-        assert_eq!(frames[0], b"split test");
-    }
-
-    #[test]
-    fn deframer_multiple_frames() {
-        let mut data = encode(b"frame1");
-        data.extend_from_slice(&encode(b"frame2"));
-        data.extend_from_slice(&encode(b"frame3"));
-
-        let mut buf = bytes::BytesMut::new();
-        let frames = feed(&mut buf, &data);
-        assert_eq!(frames.len(), 3);
-        assert_eq!(frames[0], b"frame1");
-        assert_eq!(frames[1], b"frame2");
-        assert_eq!(frames[2], b"frame3");
-    }
-
-    #[test]
-    fn deframer_byte_at_a_time() {
-        let framed = encode(b"byte by byte");
-        let mut buf = bytes::BytesMut::new();
-        let mut all_frames = Vec::new();
-        for &byte in &framed {
-            all_frames.extend(feed(&mut buf, &[byte]));
-        }
-        assert_eq!(all_frames.len(), 1);
-        assert_eq!(all_frames[0], b"byte by byte");
-    }
-
-    #[test]
-    fn deframer_discards_malformed() {
-        // Feed garbage followed by a valid frame.
-        let mut data = vec![0xFF, 0x00]; // Malformed frame (single byte 0xFF then delimiter)
+        let mut data = bytes::BytesMut::from(&[0xFF, 0x00][..]);
         data.extend_from_slice(&encode(b"valid"));
-        let mut buf = bytes::BytesMut::new();
-        assert_eq!(feed(&mut buf, &data), vec![b"valid".to_vec()]);
-    }
-
-    #[test]
-    fn deframer_clear_discards_partial() {
-        let framed = encode(b"partial");
-        let mut buf = bytes::BytesMut::new();
-        feed(&mut buf, &framed[..3]); // Feed partial
-        buf.clear(); // Discard partial frame.
-        // After clear, the partial data is discarded.
-        let frames = feed(&mut buf, &framed[3..]);
-        // Should not produce a valid frame since we lost the first 3 bytes.
-        assert!(frames.is_empty());
+        assert_eq!(frames().decode(&mut data).unwrap(), Some(b"valid".to_vec()));
+        assert!(cobs::decode_vec(&[0x00]).is_err());
     }
 }

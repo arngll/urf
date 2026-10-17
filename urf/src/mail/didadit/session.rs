@@ -16,7 +16,6 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use super::block::{self, Block, BlockType, Digest, InfoFields, StartFields};
-use super::framing;
 use bytes::BytesMut;
 
 // ---------------------------------------------------------------------------
@@ -236,7 +235,9 @@ impl DidaditSession {
 
     fn receive_framed(&mut self, data: &[u8]) {
         self.slip_buf.extend_from_slice(data);
-        let mut dec = framing::frames();
+        let mut dec = crate::circuit::Delimited::new(crate::circuit::FEND, |raw| {
+            Ok::<_, std::convert::Infallible>(crate::circuit::unescaped(raw))
+        });
         let mut frames = Vec::new();
         while let Ok(Some(frame)) = tokio_util::codec::Decoder::decode(&mut dec, &mut self.slip_buf)
         {
