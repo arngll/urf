@@ -85,14 +85,15 @@ pub fn parse_item(data: &[u8]) -> Result<Payload, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::{Object, ObjectName};
 
     #[test]
     fn test_parse_object_live() {
         let data = b"TestObj  *4903.50N/07201.75W-Test comment";
         let result = parse_object(data).unwrap();
         match result {
-            Payload::Object { name, state, pos, comment, .. } => {
-                assert_eq!(name, "TestObj");
+            Payload::Object(Object { name, state, pos, comment, .. }) => {
+                assert_eq!(name.as_str(), "TestObj");
                 assert_eq!(state, ObjState::Live);
                 assert!((pos.lat - 49.05833).abs() < 0.001);
                 assert_eq!(comment, "Test comment");
@@ -107,20 +108,20 @@ mod tests {
         use urf::types::geo::Position;
         assert_eq!(
             parse_object(b"LEMFEST  *150800z4736.00N/12218.00WEHamfest").ok(),
-            Some(Payload::Object {
-                name: "LEMFEST".into(),
+            Some(Payload::Object(Object {
+                name: ObjectName::parse("LEMFEST").unwrap(),
                 state: ObjState::Live,
                 pos: Position::new(47.6, -122.3),
                 symbol: Symbol::try_from(*b"/E").unwrap(),
                 comment: "Hamfest".into(),
-            })
+            }))
         );
         for stamp in ["092345/", "234517h"] {
             let report = format!("LEADER   _{stamp}4903.50N/07201.75W>088/036");
             assert!(
                 matches!(
                     parse_object(report.as_bytes()),
-                    Ok(Payload::Object { state: ObjState::Killed, .. })
+                    Ok(Payload::Object(Object { state: ObjState::Killed, .. }))
                 ),
                 "{report}"
             );
@@ -132,7 +133,7 @@ mod tests {
         let data = b"TestObj  _4903.50N/07201.75W-Gone";
         let result = parse_object(data).unwrap();
         match result {
-            Payload::Object { state, .. } => {
+            Payload::Object(Object { state, .. }) => {
                 assert_eq!(state, ObjState::Killed);
             }
             _ => panic!("Expected Object"),
@@ -144,8 +145,8 @@ mod tests {
         let data = b"Aid#5!4903.50N/07201.75W-Aid station";
         let result = parse_item(data).unwrap();
         match result {
-            Payload::Item { name, state, comment, .. } => {
-                assert_eq!(name, "Aid#5");
+            Payload::Item(Object { name, state, comment, .. }) => {
+                assert_eq!(name.as_str(), "Aid#5");
                 assert_eq!(state, ObjState::Live);
                 assert_eq!(comment, "Aid station");
             }
@@ -158,7 +159,7 @@ mod tests {
         let data = b"Aid#5_4903.50N/07201.75W-";
         let result = parse_item(data).unwrap();
         match result {
-            Payload::Item { state, .. } => {
+            Payload::Item(Object { state, .. }) => {
                 assert_eq!(state, ObjState::Killed);
             }
             _ => panic!("Expected Item"),

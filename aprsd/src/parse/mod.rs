@@ -253,8 +253,8 @@ mod tests {
         let info = b";TestObj  *4903.50N/07201.75W-comment";
         let result = parse_aprs_payload(b"APRS  ", info).unwrap();
         match result {
-            Payload::Object { name, .. } => {
-                assert_eq!(name, "TestObj");
+            Payload::Object(crate::types::Object { name, .. }) => {
+                assert_eq!(name.as_str(), "TestObj");
             }
             _ => panic!("Expected Object"),
         }
