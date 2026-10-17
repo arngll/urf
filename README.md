@@ -10,20 +10,27 @@ the lowest modulation/demodulation layer, through protocol
 implementations, then sessions and a "terminal" layer, up to
 applications.
 
-* timberwolf: software modem
-* axinetd: pseudo-modem implementing AXUDP and AXTCP
-* packetd: the protocol implementation daemon
-* stationd: the session and "terminal" management daemon
-* applications: using IPC endpoints provided by stationd
+* timberwolf: the software modem
+* axinetd: the AX.25-over-IP gateway, a modem that carries frames
+  over UDP and TCP
+* packetd: the packet protocol stack
+* stationd: the station daemon: session management and every
+  Internet listener
+* applications: programs stationd runs, one process per session
 
 Timberwolf, packetd, and stationd communicate via gRPC, which
 provides reliable, sequenced remote procedure calls with
-well-typed arguments and return values.
+well-typed arguments and return values.  `packet.v1` is to packetd
+what BSD sockets are to a kernel's network stack, and `packetctl`
+configures packetd's identity and routes in one shot.
 
-Applications communicate with the session manager one of a set
-of configured mechanisms: raw byte streams, a "terminal"-like
-discipline that provides support for logical lines and simple
-line editing, or POSIX pseudo-ttys.
+stationd runs a program for each session, attached as the service's
+configuration says: a socket pair with stationd's terminal line
+discipline, which gives logical lines and simple line editing; a
+raw socket pair; or a POSIX pseudo-tty.  The program inherits a
+station socket on descriptor 3, `station.v1`, through which it
+controls the line discipline, places outgoing calls, and reaches
+the station's shared services.
 
 The system is implemented in the Rust language.  Formal models
 of protocols, layers, and so forth, and generally implemented in
@@ -31,34 +38,46 @@ the TLA+ modeling language.  We use Open Telemetry (OTel) for
 monitoring, logging, and metrics tracking.  MQTT is used for a
 configurable "monitor" facility.
 
-We provide applications implementing a node/BBS/chat service,
-World Wide CONVERS, mail/message forwarding, a TTY Link service,
-and an APRS interface.  "Adapters" for KISS TNC emulation and
-AGWPE services are also provided.
+We provide a node/BBS/chat application, World Wide CONVERS,
+mail/message forwarding, a TTY Link operator port, and an APRS
+daemon.  An adapter for KISS TNC emulation is also provided.
 
 ## Source Layout
 
 The workspace's crates, from the bottom:
 
-* `proto/modem`, `proto/packet`, `proto/terminal`, `proto/aprs`:
-  the gRPC interfaces to a modem, to the packet protocol layer, to
-  stationd's telnet and SSH sessions, and to the APRS daemon.
+* `proto/modem`, `proto/packet`, `proto/station`, `proto/aprs`,
+  `proto/weather`: the gRPC interfaces to a modem (`modem.v1`), to
+  packetd (`packet.v1`), to stationd from the program it runs for a
+  session (`station.v1`), to the APRS daemon, and to a weather
+  service.
 * `urf`: what every urf program shares: the domain types, the
-  station configuration, circuits, the session interface, the
-  attachment to a packet engine, the monitor, the terminal line
-  discipline (`urf::tty`), identity and authentication, the SQLite
-  store actor, and the accept loop, TLS, telemetry and signal
-  handling.
+  station configuration, circuits, the attachment to packetd
+  (`urf::packet`), the client of the station socket
+  (`urf::station`), the monitor, the terminal line discipline
+  (`urf::tty`), identity and authentication, the SQLite stores, mail
+  routing and its protocols, and the accept loop, TLS, telemetry and
+  signal handling.  `urf/protocol` holds the packet-radio frame
+  types the programs share.
 * `timberwolf`: the software modem, with its DSP, framing, audio
-  and GPU crates beneath it.
-* `packetd`: the packet protocol layer, over its sans-IO protocol
-  crate `packetd/protocol`.
+  and GPU crates beneath it (`timberwolf/modem`, `timberwolf/l2`,
+  `timberwolf/audio`, `timberwolf/gpu`) and `timberwolf/testutil`.
+* `packetd`: the packet protocol stack, over its sans-IO protocol
+  crate `packetd/protocol`.  Its binaries are `packetd`, `packetctl`,
+  `axinetd`, `call` (places a call through packetd) and `ether` (a
+  modem with no radio, for tests).  `packetd/testkit` is what the
+  live tests share.
 * `stationd`: the station daemon: it listens on packetd and on TCP,
-  runs a program for each session, and holds the ttylink operator
-  port.
-* `ubbnode`: the node, BBS, mail and chat application and the
-  servers in front of its stores.
+  routes each session by destination, runs a program for it, and
+  hosts the bus for chat and CONVERS, their links, the forwarding
+  schedule, beacons, the web pages, the Internet mail servers and
+  the ttylink operator port.
+* `ubbnode`: the node, BBS, chat and CONVERS program, which stationd runs
+  once per session.
 * `aprsd`, `kissemud`: the APRS daemon and the KISS TNC emulator.
+
+One configuration, `station.kdl`, describes the station to stationd
+and ubbnode.
 
 A program depends on `urf` and the gRPC interfaces, never on another
 program, and no crate's modules import one another in a cycle; see
@@ -82,11 +101,11 @@ Frame-related RPCs are tagged with the modulation and encoding
 types, so that a single instance can respond to all such
 protocols on a single RF "channel" simultaneously.
 
-## IP modem
+## AX.25 over IP
 
-`axinetd` is a server for the AXUDP and AXTCP protocols,
-providing support for linking nodes by tunneling AX.25 over
-Internet protocols, using both IPv4 and IPv6.
+`axinetd` is packetd's AX.25-over-IP gateway: a modem, as packetd
+sees it, whose channels carry frames to peers over UDP (AXUDP) or
+over TCP, rather than over the air, using both IPv4 and IPv6.
 
 Note that AXIP is not supported: since AXIP merely defines
 an Internet protocol type for AX.25 frames encapsulated in IP
@@ -105,8 +124,7 @@ AXUDP or AXTCP instead.
 Packet protocols, their associated state machines, and logical
 "connection" maintenance, are implemented in `packetd`.  Packetd
 sends and receives frames on configured modems, which can either
-be Timberwolf or an AXUDP/AXTCP adapter, using a standardized
-set of gRPCs.
+be Timberwolf or axinetd, using a standardized set of gRPCs.
 
 Supported protocols include,
 
@@ -122,24 +140,27 @@ information frames) as well as unnumbered information frames.
 ## Session Support
 
 A protocol implementation is useful, but cumbersome to program
-against directly.  Thus, we provide a component that manages
-logical "sessions" using a more convenient gRPC API modeled on
-BSD sockets, and also provides a terminal abstraction modeled
-on the Unix TTY layer.  The latter is configurable, and can
-handle buffering, line accumulation and line ending translation,
-simple editing, and so on.
+against directly.  packetd therefore offers `packet.v1`, a gRPC
+interface modeled on BSD sockets, and stationd uses it as a host's
+programs use sockets: it listens and accepts on packetd for every
+address a service names, and on the host's IP stack for telnet,
+SSH, HTTP and the Internet mail and information protocols, both
+IPv4 and IPv6.  It routes each session by the address called, and
+runs the service's program for it, one process per session, in the
+manner of ax25d.
 
-The session manager also implements the TELNET and SSH protocols
-for Internet or IP over RF connectivity, supporting both IPv4
-and IPv6.
+stationd also provides a terminal abstraction modeled on the Unix
+TTY layer.  It is configurable, and handles buffering, line
+accumulation and line ending translation, simple editing, and so
+on.
 
-These are implemented in `stationd`, and not in `packetd`,
-because they are logically session-oriented, and not
+The session-level protocols are implemented in `stationd`, and not
+in `packetd`, because they are logically session-oriented, and not
 lower-level.  To use a rough analogy to Unix-style TCP/IP
-implementations, the protocols in `packetd`, would be
-implemented as part of the operating system's network stack,
-whereas telnetd and sshd are userspace applications that are
-consumers of the sockets API.
+implementations, the protocols in `packetd` would be implemented as
+part of the operating system's network stack, whereas telnetd and
+sshd are userspace applications that are consumers of the sockets
+API.
 
 An astute reader may observe that while this is true for network
 protocols, the terminal layer implemented in `stationd` is
@@ -156,9 +177,9 @@ it can be called directly from underlying session-oriented
 protocol handler.  Furthermore, applications may themselves
 want to manipulate the state of the logical terminal, for
 instance to disable processing while they effect a binary
-transfer of data between two stations: a backchannel protocol
-is provided for that, analogous to changing TTY state with
-the POSIX `termios` interface.
+transfer of data between two stations: the station socket's
+`Tty` service is provided for that, analogous to changing TTY
+state with the POSIX `termios` interface.
 
 ## Applications
 
@@ -171,8 +192,12 @@ hierarchical addressing, and several experimental/new programs.
 The BBS/Node/Chat application provides an FBB/BPQ-like interface
 for interactive users, and also supports FBB-style batch
 message transfer.  We support "DIDADIT" file transfers, and
-both the FTP and SFTP protocols can be used to download
+stationd's FTP and SFTP servers can be used to download
 message, file, and bulletin data over the Internet.
+
+A caller at the station's TTY Link address talks keyboard to
+keyboard with the operator, who takes calls on stationd's SSH
+operator port, one SSH channel per call.
 
 The user interface for the node and BBS are both highly
 configurable, and are inspired by the AS/400, OpenVMS, PRIMEOS,
