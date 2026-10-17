@@ -4,37 +4,33 @@
 //!
 //! Runs on the existing axum HTTP server at `/rhp`.
 
+use std::collections::BTreeSet;
+use std::pin::Pin;
+
 use axum::extract::ws::{Message, WebSocket};
-use futures_util::SinkExt;
+use futures_util::{SinkExt, Stream};
 use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 
-use std::sync::Arc;
-use urf::sessions::SessionEvent;
-
+use urf::circuit::{Reader, Received};
 use urf::transport::endpoint_for;
-
-use urf::sessions::spawn_event_shim;
 use urf::types::port;
 use urf::types::station;
 
 use super::session::RhpConnection;
 use super::types::*;
+use crate::session::Caller;
+use crate::session::call::{Calls, Refused};
 
 /// Paclen for RHP data splitting.
 const RHP_PACLEN: usize = 236;
 
 /// Handle a single RHP WebSocket connection.
-pub(crate) async fn handle_rhp_connection(
-    ws: WebSocket,
-    packet: Arc<urf::packetd::Protocol>,
-    node_id: station::Id,
-) {
+pub(crate) async fn handle_rhp_connection(ws: WebSocket, calls: Calls, caller: Caller) {
     let (mut sink, mut stream) = futures_util::StreamExt::split(ws);
     let (requests, heard) = mpsc::channel(QUEUE);
     let (answers, mut responses) = mpsc::channel(QUEUE);
-    let conversing = tokio::spawn(converse(heard, answers, packet, node_id));
+    let conversing = tokio::spawn(converse(heard, answers, calls, caller));
     loop {
         tokio::select! {
             msg = stream.next() => match msg {
@@ -84,22 +80,42 @@ struct Placed {
     placed: Result<urf::transport::Established, String>,
 }
 
+type Events = StreamMap<u32, Pin<Box<dyn Stream<Item = Received> + Send>>>;
+
+fn received(reader: Box<dyn Reader>) -> Pin<Box<dyn Stream<Item = Received> + Send>> {
+    Box::pin(futures_util::stream::unfold(Some(reader), |reader| async move {
+        let mut reader = reader?;
+        let received = reader.recv().await.ok()?;
+        let open = !matches!(received, Received::Closed(_));
+        Some((received, open.then_some(reader)))
+    }))
+}
+
+impl From<&Refused> for ErrCode {
+    fn from(refused: &Refused) -> Self {
+        match refused {
+            Refused::OwnCallsign(_) => Self::BadParameter,
+            Refused::NotProved(_) | Refused::NoPacketd => Self::NoResource,
+        }
+    }
+}
+
 async fn converse(
     mut requests: mpsc::Receiver<String>,
     responses: mpsc::Sender<RhpResponse>,
-    packet: Arc<urf::packetd::Protocol>,
-    node_id: station::Id,
+    calls: Calls,
+    caller: Caller,
 ) {
     let mut conn = RhpConnection::new();
-    let mut events: StreamMap<u32, ReceiverStream<SessionEvent>> = StreamMap::new();
-    let (placing, mut placed) = mpsc::channel::<Placed>(QUEUE);
-    let mut calling = std::collections::BTreeSet::new();
+    let mut events: Events = StreamMap::new();
+    let (reports, mut placed) = mpsc::channel::<Placed>(QUEUE);
+    let mut calling = BTreeSet::new();
     loop {
         let answers = tokio::select! {
             text = requests.recv() => match text {
                 Some(text) => {
                     let asked = Asked { conn: &mut conn, events: &mut events, calling: &mut calling };
-                    process_ws_message(&text, asked, &packet, &node_id, &placing).await
+                    process_ws_message(&text, asked, &calls, &caller, &reports).await
                 }
                 None => {
                     conn.disconnect_all();
@@ -108,10 +124,10 @@ async fn converse(
             },
             Some(call) = placed.recv() => {
                 calling.remove(&(call.local, call.remote));
-                vec![opened(call, &mut conn, &mut events)]
+                opened(call, &mut conn, &mut events)
             }
-            Some((handle, event)) = events.next(), if !events.is_empty() => {
-                conn.event(handle, event)
+            Some((handle, received)) = events.next(), if !events.is_empty() => {
+                conn.event(handle, received)
             }
         };
         for answer in answers {
@@ -125,32 +141,34 @@ async fn converse(
 fn opened(
     Placed { id, local, remote, placed }: Placed,
     conn: &mut RhpConnection,
-    events: &mut StreamMap<u32, ReceiverStream<SessionEvent>>,
-) -> RhpResponse {
+    events: &mut Events,
+) -> Vec<RhpResponse> {
     match placed {
         Ok(established) => {
             let (sender, reader) = established.circuit.split();
             let h = conn.open_session(sender, local, remote);
-            events.insert(h, ReceiverStream::new(spawn_event_shim(reader)));
-            RhpResponse::open_ok(id, h)
+            events.insert(h, received(reader));
+            let mut answers = vec![RhpResponse::open_ok(id, h)];
+            answers.extend(conn.connected(h));
+            answers
         }
-        Err(e) => RhpResponse::open_err(id, ErrCode::NoResource, &e),
+        Err(e) => vec![RhpResponse::open_err(id, ErrCode::NoResource, &e)],
     }
 }
 
 struct Asked<'a> {
     conn: &'a mut RhpConnection,
-    events: &'a mut StreamMap<u32, ReceiverStream<SessionEvent>>,
-    calling: &'a mut std::collections::BTreeSet<(station::Id, station::Id)>,
+    events: &'a mut Events,
+    calling: &'a mut BTreeSet<(station::Id, station::Id)>,
 }
 
 /// Process a single WebSocket text message (JSON request).
 async fn process_ws_message(
     text: &str,
     asked: Asked<'_>,
-    packet: &Arc<urf::packetd::Protocol>,
-    node_id: &station::Id,
-    placing: &mpsc::Sender<Placed>,
+    calls: &Calls,
+    caller: &Caller,
+    reports: &mpsc::Sender<Placed>,
 ) -> Vec<RhpResponse> {
     let req: RhpRequest = match serde_json::from_str(text) {
         Ok(r) => r,
@@ -163,7 +181,7 @@ async fn process_ws_message(
     let response = match req {
         RhpRequest::Open { id, port, local, remote } => {
             let opening = Opening { id, port, local, remote };
-            match open(opening, conn, calling, packet, node_id, placing) {
+            match open(opening, conn, calling, calls, caller, reports) {
                 Some(refused) => refused,
                 None => return Vec::new(),
             }
@@ -208,18 +226,21 @@ struct Opening {
 fn open(
     Opening { id, port, local, remote }: Opening,
     conn: &RhpConnection,
-    calling: &mut std::collections::BTreeSet<(station::Id, station::Id)>,
-    packet: &Arc<urf::packetd::Protocol>,
-    node_id: &station::Id,
-    placing: &mpsc::Sender<Placed>,
+    calling: &mut BTreeSet<(station::Id, station::Id)>,
+    calls: &Calls,
+    caller: &Caller,
+    reports: &mpsc::Sender<Placed>,
 ) -> Option<RhpResponse> {
     let bad = |what: String| RhpResponse::open_err(id, ErrCode::BadParameter, &what);
     let parsed = |text: &str| station::Id::parse(text).map_err(|e| e.to_string());
-    let local = if local.is_empty() { Ok(*node_id) } else { parsed(&local) };
+    let local = if local.is_empty() { Ok(caller.id) } else { parsed(&local) };
     let (local, remote) = match (local, parsed(&remote)) {
         (Ok(local), Ok(remote)) => (local, remote),
         (Err(e), _) | (_, Err(e)) => return Some(bad(e)),
     };
+    if local.callsign() != caller.id.callsign() {
+        return Some(bad(format!("{local} is not {}", caller.id.callsign())));
+    }
     if conn.is_open(&local, &remote) || calling.contains(&(local, remote)) {
         return Some(RhpResponse::open_err(
             id,
@@ -227,16 +248,22 @@ fn open(
             &format!("{local} to {remote} is already open"),
         ));
     }
+    let placing = match calls.permitted(&Caller { id: local, ..caller.clone() }) {
+        Ok(placing) => placing,
+        Err(refused) => {
+            return Some(RhpResponse::open_err(id, ErrCode::from(&refused), &refused.to_string()));
+        }
+    };
     let port = u16::try_from(port).ok().and_then(port::Num::new);
-    let endpoint = match endpoint_for(&packet.ports(), port, &local, &remote) {
+    let endpoint = match endpoint_for(&placing.ports(), port, &placing.src(), &remote) {
         Ok(endpoint) => endpoint,
         Err(what) => return Some(bad(what.to_string())),
     };
     calling.insert((local, remote));
-    let (packet, placing) = (packet.clone(), placing.clone());
+    let reports = reports.clone();
     tokio::spawn(async move {
-        let placed = packet.connect(endpoint).await.map_err(|e| e.to_string());
-        let _ = placing.send(Placed { id, local, remote, placed }).await;
+        let placed = placing.connect(endpoint).await.map_err(|e| e.to_string());
+        let _ = reports.send(Placed { id, local, remote, placed }).await;
     });
     None
 }

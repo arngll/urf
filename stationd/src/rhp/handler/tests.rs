@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{Notify, mpsc};
@@ -85,29 +86,34 @@ async fn a_call_still_connecting_holds_up_nothing_else_on_the_connection() {
 }
 
 #[tokio::test]
-async fn a_call_goes_out_from_the_callers_flipped_ssid_and_what_comes_back_is_numbered_until_it_ends() {
+async fn a_call_goes_out_from_the_callers_flipped_ssid_and_what_comes_back_is_numbered_until_it_ends()
+ {
     let (placed, mut answered) = mpsc::channel(1);
     let packetd = urf::test_util::Double::answering(placed).protocol();
     let mut rhp = conversation(calls(packetd), caller("KZ2X-7", true));
 
     rhp.ask(r#"{"type":"open","id":1,"remote":"W1AW"}"#).await;
-    let (endpoint, mut far) = answered.recv().await.expect("the call reaches packetd");
-    assert_eq!(endpoint, Endpoint::Netrom { dst: id("W1AW"), user: id("KZ2X-8") });
     assert_eq!(rhp.next().await, RhpResponse::open_ok(1, 1));
+    let (endpoint, far) = answered.recv().await.expect("the call reaches packetd");
+    assert_eq!(endpoint, Endpoint::Netrom { dst: id("W1AW"), user: id("KZ2X-8") });
     assert_eq!(
         rhp.next().await,
         RhpResponse::Status { seqno: 1, handle: 1, flags: StatusFlags::CONNECTED }
     );
 
     far.send(bytes::Bytes::from_static(b"hi\r")).await.unwrap();
-    assert_eq!(rhp.next().await, RhpResponse::Recv { seqno: 2, handle: 1, data: "hi\r".to_owned() });
+    assert_eq!(
+        rhp.next().await,
+        RhpResponse::Recv { seqno: 2, handle: 1, data: "hi\r".to_owned() }
+    );
 
     far.disconnect();
     assert_eq!(rhp.next().await, RhpResponse::Close { seqno: 3, handle: 1 });
 }
 
 #[tokio::test]
-async fn a_local_not_the_callers_a_source_that_is_the_stations_own_and_an_unproved_caller_are_refused() {
+async fn a_local_not_the_callers_a_source_that_is_the_stations_own_and_an_unproved_caller_are_refused()
+ {
     let (placed, mut answered) = mpsc::channel(1);
     let packetd = urf::test_util::Double::answering(placed).protocol();
     let mut rhp = conversation(calls(packetd), caller("KZ2X-7", true));

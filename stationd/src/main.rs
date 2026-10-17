@@ -155,7 +155,7 @@ async fn main() -> anyhow::Result<()> {
     let manager = session::Manager::new(
         config_path,
         table.clone(),
-        calls,
+        calls.clone(),
         bus.clone(),
         Some(forward.clone()),
         auth.clone(),
@@ -217,6 +217,7 @@ async fn main() -> anyhow::Result<()> {
             forward: servers.forward.clone(),
             offers: offers.clone(),
             auth: auth.clone(),
+            calls: calls.clone(),
             listening,
         };
         served.extend(http::start(state, &cfg.tcp, &servers).await?);

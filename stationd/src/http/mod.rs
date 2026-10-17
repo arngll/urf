@@ -64,6 +64,7 @@ pub(crate) struct HttpState {
     pub(crate) forward: Option<urf::mail::forward::Handle>,
     pub(crate) offers: async_channel::Sender<crate::internet::Offer>,
     pub(crate) auth: urf::auth::AuthService,
+    pub(crate) calls: crate::session::call::Calls,
     pub(crate) listening: Listening,
 }
 

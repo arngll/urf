@@ -291,11 +291,21 @@ async fn handle_signon() -> impl IntoResponse {
     axum::response::Redirect::to("/webmail/login")
 }
 
-async fn handle_rhp_ws(ws: WebSocketUpgrade, State(state): State<HttpState>) -> impl IntoResponse {
+async fn handle_rhp_ws(
+    auth: UserAuth,
+    ws: WebSocketUpgrade,
+    State(state): State<HttpState>,
+) -> impl IntoResponse {
     ws.on_upgrade(move |socket| {
-        let packet = state.packetd.clone();
-        let node_id = state.station.my_id;
-        crate::rhp::handler::handle_rhp_connection(socket, packet, node_id)
+        let caller = crate::session::Caller {
+            id: urf::types::station::Id::from(auth.operator),
+            protocol: urf::station::Protocol::Http,
+            authenticated: true,
+            may_transmit: true,
+            remote: None,
+            port: None,
+        };
+        crate::rhp::handler::handle_rhp_connection(socket, state.calls.clone(), caller)
     })
 }
 
@@ -517,6 +527,7 @@ mod tests {
             forward: None,
             offers: async_channel::bounded(1).0,
             auth: ts.auth.clone(),
+            calls: crate::session::call::Calls::new(None, std::collections::BTreeSet::new()),
             listening: super::super::Listening {
                 local: std::net::SocketAddr::from(([127, 0, 0, 1], 8080)),
                 secure: false,

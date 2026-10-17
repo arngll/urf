@@ -439,7 +439,7 @@ ABTP sessions.  The table below is the layout of 2026-10-06; its
 | `protocol::{abtp, didadit}` | `ubbnode::protocol::…` |
 | `core::transport`; `core::session::{Info, Answered, Router}` | `urf::transport` |
 | `core::session` (the rest: `Destinations`, `Service`) | `urf::session` |
-| `core::sessions`; `core::transport::spawn_event_shim` | `urf::sessions`; the table is stationd's now, the one session table (urf-6ku.21) |
+| `core::sessions`; `core::transport::spawn_event_shim` | `urf::sessions`, since deleted: the table is stationd's (urf-6ku.21), and RHP reads `urf::circuit::Received` (urf-6ku.22) |
 | `core::{engine, events}` | `urf::…` |
 | `core::backoff` | `urf::retry::Backoff`, on `backon` |
 | `core::monitor` | `urf::monitor`, but `spawn_mheard_updater` is `ubbnode::services::mheard` |

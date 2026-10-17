@@ -223,7 +223,7 @@ All paths are under `ubbnode/src/`.
 | `upnp.rs` | UPnP port mappings | c |
 | `http/` (`pages.rs`, `routes.rs`, `webmail/`, `mail_admin/`, `webconfig/`, `logviewer.rs`, `aprs_pages.rs`, `metrics.rs`, `editor.rs`, `auth.rs`, `layout.rs`, `style.rs`) | the web UI | c |
 | `http/terminal.rs`, `http/ws_io.rs` | the web terminal (WebSocket) | c (listener); its sessions are a |
-| `rhp/` | RHP over WebSocket for WhatsPac | c |
+| `rhp/` | RHP over WebSocket for WhatsPac; its calls go through `Calls` as a session's do (urf-6ku.22) | c |
 | `smtp.rs`, `smtp/`, `pop3.rs`, `pop3/`, `imap/`, `nntp/`, `ftp.rs`, `finger.rs`, `relay.rs`, `ssh/sftp.rs` | the Internet mail and information servers, the PAT/Winlink relay, SFTP | c |
 | `aprs/` (`client.rs`, `geo.rs`, `symbol.rs`) | client of aprsd, for node commands and web pages | a (commands) and c (pages) |
 | `main.rs` | assembles all of the above in one process | goes |
@@ -488,7 +488,7 @@ when the session ends.  The services:
   mode) and the call stationd placed for it and has not seen end.
   `Tell` says a line to another session through its line discipline,
   outside the child's own output; only a sysop's session may.  There
-  is no other table: `urf::sessions`'s is gone (urf-6ku.21).
+  is no other table: `urf::sessions` is gone (urf-6ku.21, urf-6ku.22).
 
 #### 4.4.1 The bus
 

@@ -16,11 +16,11 @@
 //!   SQLite actor with the message, profile, WP, HADR and MHEARD
 //!   stores; who a caller is, and logging them in; TLS and the TCP
 //!   accept loop.
-//! - [`circuit`], [`transport`], [`events`], [`session`], [`sessions`],
-//!   [`monitor`], [`tty`] — a circuit as a program holds it, the
-//!   session interface's terms, a frame's direction, routing a circuit
-//!   to a session, the table of live sessions, decoding and keeping
-//!   monitored frames, and the terminal line discipline.
+//! - [`circuit`], [`transport`], [`events`], [`session`], [`monitor`],
+//!   [`tty`] — a circuit as a program holds it, the session
+//!   interface's terms, a frame's direction, routing a circuit to a
+//!   session, decoding and keeping monitored frames, and the terminal
+//!   line discipline.
 //! - [`chat`], [`convers`], [`aprs`], [`mail`], [`packetd`] — the chat
 //!   and CONVERS wire formats; the client of aprsd; mail delivery and
 //!   filters, the BBS, and the FBB, B1/B2, ABTP and DIDADIT protocols;
@@ -74,8 +74,6 @@ pub mod events;
 pub mod monitor;
 #[cfg(feature = "full")]
 pub mod session;
-#[cfg(feature = "full")]
-pub mod sessions;
 #[cfg(feature = "full")]
 pub mod transport;
 #[cfg(feature = "full")]

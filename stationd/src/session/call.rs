@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -16,8 +16,8 @@ use urf::circuit::{self, Received};
 use urf::packetd::{Protocol as Packetd, ProtocolError};
 use urf::station::Protocol;
 use urf::station::sessions::Placed;
-use urf::transport::{Address, Endpoint};
-use urf::types::{rose, station};
+use urf::transport::{Address, Endpoint, Established, Port};
+use urf::types::{port, rose, station};
 
 const QUEUE: usize = 8;
 
@@ -30,6 +30,58 @@ pub(crate) struct Calls {
 impl Calls {
     pub(crate) fn new(packetd: Option<Arc<Packetd>>, own: BTreeSet<station::Id>) -> Self {
         Self { packetd, own: Arc::new(own) }
+    }
+
+    pub(crate) fn permitted(&self, caller: &Caller) -> Result<Placing, Refused> {
+        if !caller.may_transmit {
+            return Err(Refused::NotProved(caller.id));
+        }
+        let src = source(caller);
+        if self.own.contains(&src) {
+            return Err(Refused::OwnCallsign(src));
+        }
+        let packetd = self.packetd.clone().ok_or(Refused::NoPacketd)?;
+        Ok(Placing { src, packetd })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Refused {
+    #[error("{0} has not proved they may transmit")]
+    NotProved(station::Id),
+    #[error("{0} is the station's own callsign")]
+    OwnCallsign(station::Id),
+    #[error("no packetd")]
+    NoPacketd,
+}
+
+impl From<Refused> for Status {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::NotProved(_) | Refused::OwnCallsign(_) => {
+                Status::permission_denied(refused.to_string())
+            }
+            Refused::NoPacketd => Status::failed_precondition(refused.to_string()),
+        }
+    }
+}
+
+pub(crate) struct Placing {
+    src: station::Id,
+    packetd: Arc<Packetd>,
+}
+
+impl Placing {
+    pub(crate) fn src(&self) -> station::Id {
+        self.src
+    }
+
+    pub(crate) fn ports(&self) -> BTreeMap<port::Num, Port> {
+        self.packetd.ports()
+    }
+
+    pub(crate) async fn connect(&self, endpoint: Endpoint) -> Result<Established, ProtocolError> {
+        self.packetd.connect(endpoint).await
     }
 }
 
@@ -130,22 +182,6 @@ fn called(endpoint: &Endpoint) -> (Protocol, Address) {
 
 type Down = Pin<Box<dyn Stream<Item = Result<v1::CallDown, Status>> + Send>>;
 
-impl Call {
-    fn permitted(&self) -> Result<station::Id, Status> {
-        if !self.caller.may_transmit {
-            return Err(Status::permission_denied(format!(
-                "{} has not proved they may transmit",
-                self.caller.id
-            )));
-        }
-        let src = source(&self.caller);
-        if self.calls.own.contains(&src) {
-            return Err(Status::permission_denied(format!("{src} is the station's own callsign")));
-        }
-        Ok(src)
-    }
-}
-
 #[tonic::async_trait]
 impl v1::call_server::Call for Call {
     type ConnectStream = Down;
@@ -160,14 +196,13 @@ impl v1::call_server::Call for Call {
         else {
             return Err(Status::failed_precondition("a call names its endpoint first"));
         };
-        let src = self.permitted()?;
+        let placing = self.calls.permitted(&self.caller)?;
+        let src = placing.src();
         let endpoint = endpoint(first, src)?;
-        let packetd =
-            self.calls.packetd.clone().ok_or_else(|| Status::failed_precondition("no packetd"))?;
         log::info!("{} calls {endpoint} as {src}", self.caller.id);
         let (down, from_call) = mpsc::channel(QUEUE);
         let (protocol, called) = called(&endpoint);
-        let established = match packetd.connect(endpoint).await {
+        let established = match placing.connect(endpoint).await {
             Ok(established) => established,
             Err(e) => {
                 log::info!("{}'s call failed: {e}", self.caller.id);

@@ -4,8 +4,7 @@
 
 use std::collections::HashMap;
 
-use urf::circuit::Sender;
-use urf::sessions::SessionEvent;
+use urf::circuit::{Received, Sender};
 use urf::types::station;
 
 use super::types::{RhpResponse, StatusFlags};
@@ -65,35 +64,35 @@ impl RhpConnection {
         self.sessions.keys().copied().collect()
     }
 
-    pub(crate) fn event(&mut self, handle: u32, event: SessionEvent) -> Vec<RhpResponse> {
+    pub(crate) fn connected(&mut self, handle: u32) -> Vec<RhpResponse> {
         let Some(session) = self.sessions.get_mut(&handle) else {
             return Vec::new();
         };
-        match event {
-            SessionEvent::Connected => {
-                session.connected = true;
-                session.seqno += 1;
-                vec![RhpResponse::Status {
-                    seqno: session.seqno,
-                    handle,
-                    flags: StatusFlags::CONNECTED,
-                }]
-            }
-            SessionEvent::Data(data) => {
+        session.connected = true;
+        session.seqno += 1;
+        vec![RhpResponse::Status { seqno: session.seqno, handle, flags: StatusFlags::CONNECTED }]
+    }
+
+    pub(crate) fn event(&mut self, handle: u32, received: Received) -> Vec<RhpResponse> {
+        let Some(session) = self.sessions.get_mut(&handle) else {
+            return Vec::new();
+        };
+        match received {
+            Received::Data(data) => {
                 session.seqno += 1;
                 let data = String::from_utf8_lossy(&data).into_owned();
                 vec![RhpResponse::Recv { seqno: session.seqno, handle, data }]
             }
-            SessionEvent::Reset(reset) => {
+            Received::Reset(reset) => {
                 log::info!("RHP handle {handle}: link reset {reset}");
                 Vec::new()
             }
-            SessionEvent::Lost(loss) => {
+            Received::Lost(loss) => {
                 log::warn!("RHP handle {handle}: data lost, {loss}");
                 Vec::new()
             }
-            SessionEvent::Terminal(_) => Vec::new(),
-            SessionEvent::Disconnected(close) => {
+            Received::Terminal(_) => Vec::new(),
+            Received::Closed(close) => {
                 log::info!("RHP handle {handle}: closed, {close}");
                 let seqno = session.seqno + 1;
                 self.sessions.remove(&handle);

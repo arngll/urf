@@ -96,18 +96,28 @@ fn refused(calls: &Calls, caller: Caller) -> Refused {
 }
 
 #[tokio::test]
-async fn calls_permit_a_proved_caller_from_its_flipped_ssid_and_refuse_the_rest_before_packetd_hears() {
+async fn calls_permit_a_proved_caller_from_its_flipped_ssid_and_refuse_the_rest_before_packetd_hears()
+ {
     let (placed, _answered) = mpsc::channel(1);
     let own = BTreeSet::from([id("N7LEM"), id("N7LEM-1")]);
     let packetd = Arc::new(urf::test_util::Double::answering(placed).protocol());
     let calls = Calls::new(Some(packetd), own.clone());
-    assert_eq!(calls.permitted(&caller("KZ2X-7", Protocol::Http, true)).unwrap().src(), id("KZ2X-8"));
+    assert_eq!(
+        calls.permitted(&caller("KZ2X-7", Protocol::Http, true)).unwrap().src(),
+        id("KZ2X-8")
+    );
     assert_eq!(
         refused(&calls, caller("N7LEM-14", Protocol::Telnet, true)),
         Refused::OwnCallsign(id("N7LEM-1"))
     );
-    assert_eq!(refused(&calls, caller("KZ2X", Protocol::Telnet, false)), Refused::NotProved(id("KZ2X")));
-    assert_eq!(refused(&Calls::new(None, own), caller("KZ2X-7", Protocol::Http, true)), Refused::NoPacketd);
+    assert_eq!(
+        refused(&calls, caller("KZ2X", Protocol::Telnet, false)),
+        Refused::NotProved(id("KZ2X"))
+    );
+    assert_eq!(
+        refused(&Calls::new(None, own), caller("KZ2X-7", Protocol::Http, true)),
+        Refused::NoPacketd
+    );
 }
 
 #[tokio::test]
