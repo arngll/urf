@@ -165,12 +165,12 @@ where
         }
         telnet.write_raw(PASSWORD_PROMPT).await?;
         let password = telnet.read_password().await?;
-        match auth.verify_password(&operator, password.trim()).await {
-            urf::identity::Verified::Authenticated { .. } => return Ok((user, true)),
-            urf::identity::Verified::Disabled => {
+        match auth.log_in("Telnet", &operator, password.trim()).await {
+            Ok(_) => return Ok((user, true)),
+            Err(urf::auth::Refused::Disabled) => {
                 telnet.write_raw(b"Account disabled\r\n").await?;
             }
-            urf::identity::Verified::Failed => {
+            Err(urf::auth::Refused::WrongPassword) => {
                 telnet.write_raw(b"Invalid password\r\n").await?;
             }
         }

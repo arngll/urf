@@ -198,13 +198,13 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
 
     if let Login::Checked(auth) = login {
         let secret = password.split('$').next().unwrap_or_default();
-        match auth.verify_password(call.operator(), secret).await {
-            urf::identity::Verified::Authenticated { .. } => {}
-            urf::identity::Verified::Disabled => {
+        match auth.log_in("Relay", call.operator(), secret).await {
+            Ok(_) => {}
+            Err(urf::auth::Refused::Disabled) => {
                 framed.get_mut().write_all(b"Account disabled\r\n").await?;
                 return Ok(());
             }
-            urf::identity::Verified::Failed => {
+            Err(urf::auth::Refused::WrongPassword) => {
                 framed.get_mut().write_all(b"Invalid password\r\n").await?;
                 return Ok(());
             }

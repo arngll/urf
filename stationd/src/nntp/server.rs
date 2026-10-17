@@ -131,7 +131,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         operator: &station::Callsign,
         password: &str,
     ) -> Result<(), Error> {
-        let accepted = self.auth.log_in("NNTP", operator, password).await.is_some();
+        let accepted = self.auth.log_in("NNTP", operator, password).await.is_ok();
         let confirmed = self.session.confirm_auth(accepted.then_some(operator));
         Ok(send_nntp_replies(&mut self.lines, &confirmed).await?)
     }

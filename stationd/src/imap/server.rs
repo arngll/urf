@@ -179,7 +179,7 @@ impl Connection<'_> {
             enqueue_no(&mut self.server, tag, "LOGIN failed");
             return;
         };
-        if self.auth.log_in("IMAP", &operator, pass).await.is_some() {
+        if self.auth.log_in("IMAP", &operator, pass).await.is_ok() {
             self.session.authenticate(operator);
             enqueue_ok(&mut self.server, tag, "LOGIN completed");
         } else {

@@ -84,8 +84,8 @@ impl Authenticator for Auth {
             return Err(AuthenticationError::BadUser);
         };
         match self.auth.log_in("FTP", &operator, password).await {
-            Some(_) => Ok(Principal { username: username.to_ascii_uppercase() }),
-            None => Err(AuthenticationError::BadPassword),
+            Ok(_) => Ok(Principal { username: username.to_ascii_uppercase() }),
+            Err(_) => Err(AuthenticationError::BadPassword),
         }
     }
 }

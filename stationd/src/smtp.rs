@@ -421,7 +421,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             match action {
                 Response::Reply(text) => self.lines.line(text).await?,
                 Response::VerifyAuth { operator, password } => {
-                    let accepted = self.auth.log_in("SMTP", operator, password).await.is_some();
+                    let accepted = self.auth.log_in("SMTP", operator, password).await.is_ok();
                     let confirm_actions = self.session.confirm_auth(accepted.then_some(operator));
                     send_smtp_responses(&mut self.lines, &confirm_actions).await?;
                 }

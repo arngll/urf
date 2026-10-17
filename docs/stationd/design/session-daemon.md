@@ -95,7 +95,7 @@ what order the split happens, and which interfaces connect the two.
   `monitor_log`/`monitor_tx` consumers are all in the application
   (node commands, HTTP pages).
 * Auth splits bimodally: the mail-protocol servers (SMTP, POP3,
-  IMAP, NNTP, FTP) call exactly `AuthService::verify_password` and
+  IMAP, NNTP, FTP) call exactly `AuthService::log_in` and
   nothing else; everything else on `AuthService` is login/identity.
 * The profiles table mixes 32 application columns with 4 identity
   columns, and `put()` destroys the identity columns

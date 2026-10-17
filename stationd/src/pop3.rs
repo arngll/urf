@@ -359,7 +359,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     async fn login(&mut self, operator: station::Callsign, password: &str) -> Result<(), Error> {
-        if self.auth.log_in("POP3", &operator, password).await.is_none() {
+        if self.auth.log_in("POP3", &operator, password).await.is_err() {
             let refused = self.session.confirm_auth(None);
             return Ok(self.line(&refused).await?);
         }

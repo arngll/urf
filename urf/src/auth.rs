@@ -29,6 +29,12 @@ pub struct Login {
     pub sysop: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    WrongPassword,
+    Disabled,
+}
+
 #[derive(Clone)]
 pub struct AuthService {
     config: Config,
@@ -50,7 +56,7 @@ impl AuthService {
         &self.identity
     }
 
-    pub async fn verify_password(&self, operator: &station::Callsign, password: &str) -> Verified {
+    async fn verify_password(&self, operator: &station::Callsign, password: &str) -> Verified {
         self.identity.verify(operator, password).await.unwrap_or_else(|e| {
             log::warn!("verifying {operator}: {e}");
             Verified::Failed
@@ -62,15 +68,19 @@ impl AuthService {
         service: &str,
         operator: &station::Callsign,
         password: &str,
-    ) -> Option<Login> {
+    ) -> Result<Login, Refused> {
         match self.verify_password(operator, password).await {
             Verified::Authenticated { sysop } => {
                 log::info!("{service}: auth success for {operator}");
-                Some(Login { sysop })
+                Ok(Login { sysop })
             }
-            Verified::Failed | Verified::Disabled => {
+            Verified::Failed => {
                 log::info!("{service}: auth failed for {operator}");
-                None
+                Err(Refused::WrongPassword)
+            }
+            Verified::Disabled => {
+                log::info!("{service}: {operator} is disabled");
+                Err(Refused::Disabled)
             }
         }
     }

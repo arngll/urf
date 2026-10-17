@@ -79,8 +79,8 @@ where
             return Err(unauthorized_response("stationd config", &node_id));
         };
         match state.auth().log_in("HTTP", &operator, basic.password()).await {
-            Some(Login { sysop: true }) => Ok(Self { node_id, operator }),
-            Some(Login { sysop: false }) | None => {
+            Ok(Login { sysop: true }) => Ok(Self { node_id, operator }),
+            Ok(Login { sysop: false }) | Err(_) => {
                 Err(unauthorized_response("stationd config", &node_id))
             }
         }
@@ -107,8 +107,8 @@ where
         let operator =
             urf::types::station::Callsign::new(basic.username()).map_err(|_| refused())?;
         match state.auth().log_in("HTTP", &operator, basic.password()).await {
-            Some(_) => Ok(Self { operator }),
-            None => Err(refused()),
+            Ok(_) => Ok(Self { operator }),
+            Err(_) => Err(refused()),
         }
     }
 }

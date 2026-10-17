@@ -253,8 +253,8 @@ async fn handle_login_submit(
     let Ok(operator) = urf::types::station::Callsign::new(call) else {
         return pages::page_login(node_id, Some("Invalid callsign or password")).into_response();
     };
-    match state.auth.verify_password(&operator, &password).await {
-        urf::identity::Verified::Authenticated { sysop } => {
+    match state.auth.log_in("WebMail", &operator, &password).await {
+        Ok(urf::auth::Login { sysop }) => {
             let proven = if sysop { Proven::Sysop } else { Proven::Callsign };
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
@@ -266,10 +266,10 @@ async fn handle_login_submit(
             let jar = jar.add(session_cookie(&state, session_key));
             (jar, Redirect::to("/webmail/list")).into_response()
         }
-        urf::identity::Verified::Disabled => {
+        Err(urf::auth::Refused::Disabled) => {
             pages::page_login(node_id, Some("Account is disabled")).into_response()
         }
-        urf::identity::Verified::Failed => {
+        Err(urf::auth::Refused::WrongPassword) => {
             pages::page_login(node_id, Some("Invalid callsign or password")).into_response()
         }
     }

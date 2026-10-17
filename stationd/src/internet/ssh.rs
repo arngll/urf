@@ -11,7 +11,6 @@ use russh::{Channel, ChannelId};
 use super::{CIRCUIT_QUEUE, Channel as Opened, Login, Offer};
 use urf::auth::AuthService;
 use urf::circuit::{Circuit, pair, pump};
-use urf::identity::Verified;
 use urf::serve;
 use urf::types::station;
 
@@ -140,12 +139,9 @@ impl russh::server::Handler for Caller {
             log::info!("SSH from {}: {user} is key only", self.remote);
             return Ok(Auth::Reject { partial_success: false, proceed_with_methods: None });
         }
-        match self.listener.auth.verify_password(&operator, password).await {
-            Verified::Authenticated { .. } => Ok(self.accepted(operator)),
-            Verified::Failed | Verified::Disabled => {
-                log::info!("SSH from {}: password refused for {user}", self.remote);
-                Ok(Auth::Reject { partial_success: false, proceed_with_methods: None })
-            }
+        match self.listener.auth.log_in("SSH", &operator, password).await {
+            Ok(_) => Ok(self.accepted(operator)),
+            Err(_) => Ok(Auth::Reject { partial_success: false, proceed_with_methods: None }),
         }
     }
 
