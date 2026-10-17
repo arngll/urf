@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::types::station::testing::id;
 
 /// Air that does nothing to frames, and no modem that goes away.
 fn clean(pieces: u32) -> Plan {
@@ -285,8 +286,8 @@ fn a_frame_is_shown_at_its_links_modulus() {
     assert_eq!(run.modulus(1, Passage::Arrived, &frame), Modulus::Mod128);
     let unlinked = Addressed::parse(
         &Frame::command_u(
-            station::Id::try_from("W1AW").expect("a callsign"),
-            station::Id::try_from("N7LEM").expect("a callsign"),
+            id("W1AW"),
+            id("N7LEM"),
             protocol::ax25::Unnumbered::Sabm,
             urf_protocol::ax25::Poll::Poll,
         )

@@ -40,6 +40,7 @@ use crate::served::{Picked, Thread};
 use crate::session::{self, Received};
 use crate::switch::{self, Born, Command, LinkKey, Links, Management, Taps};
 use crate::{config, port};
+use urf::types::station::testing::id;
 
 /// The one port each station has.
 const PORT: port::Id = port::Id::num(1);
@@ -712,8 +713,8 @@ impl Run {
 
     /// N7LEM calls NJ7P: its station, its node, or its ROSE address.
     fn call(&mut self) {
-        let n7lem = station::Id::try_from("N7LEM").expect("a callsign");
-        let nj7p = station::Id::try_from("NJ7P").expect("a callsign");
+        let n7lem = id("N7LEM");
+        let nj7p = id("NJ7P");
         let session = match &self.stations[0].layer {
             Layer::Netrom(netrom, _) => netrom.connect(nj7p, n7lem).expect("the router runs").0,
             Layer::Rose(rose, _) => rose.connect(x121("NJ7P"), n7lem, nj7p).expect("ROSE runs"),

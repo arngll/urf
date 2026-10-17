@@ -3,6 +3,8 @@
 //! The config parser's worked examples: every stanza parsed from KDL text, and every refusal named.
 
 use super::*;
+use urf::types::arngll::testing::ham;
+use urf::types::station::testing::id;
 
 impl ArngllSecurity {
     /// Security with its counter in `counter_file`, an 8-octet MIC and
@@ -1113,7 +1115,7 @@ fn a_ports_arngll_security_names_its_keys_counter_and_mic() {
             mic: protocol::arngll::MicLen::Octets12,
             counter_file: "/var/lib/packetd/axip.counter".into(),
             pair_keys: [(
-                HamAddr::try_from_callsign("N7LEM").unwrap(),
+                ham("N7LEM"),
                 key([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
             )]
             .into(),
@@ -1253,11 +1255,11 @@ peers {
 "#;
     let cfg = Config::parse(input).unwrap();
     use protocol::ax25::Version;
-    assert_eq!(cfg.peers[&station::Id::try_from("N7LEM").unwrap()], Version::V20);
-    assert_eq!(cfg.peers[&station::Id::try_from("NJ7P").unwrap()], Version::V20Plus);
+    assert_eq!(cfg.peers[&id("N7LEM")], Version::V20);
+    assert_eq!(cfg.peers[&id("NJ7P")], Version::V20Plus);
     // The quoted form the doc shows, which a callsign with an SSID
     // wants: the name is what is inside the quotes.
-    assert_eq!(cfg.peers[&station::Id::try_from("VK2DOT-3").unwrap()], Version::V22);
+    assert_eq!(cfg.peers[&id("VK2DOT-3")], Version::V22);
 }
 
 // --- Zero-port config ---

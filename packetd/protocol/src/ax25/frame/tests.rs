@@ -3,6 +3,7 @@
 //! The frame codec's worked examples: the specification's figures parsed and encoded byte for byte, and the control field at both moduli.
 
 use super::*;
+use urf::types::station::testing::{self, id};
 
 /// Shorthand for mod-8 sequence numbers in tests.
 fn s8(v: u8) -> Seq {
@@ -467,13 +468,7 @@ fn a_frame_a_dama_master_sent_says_so_in_its_source_address() {
     assert!(!Addressed::parse(&FIG34).unwrap().from_dama_master());
 
     // What we send never claims to be a master's.
-    let ours = Frame::ui(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        &[],
-        Pid::NoLayer3,
-        b"x",
-    );
+    let ours = Frame::ui(id("NJ7P"), id("N7LEM"), &[], Pid::NoLayer3, b"x");
     assert!(!ours.from_dama_master());
     assert_eq!(ours.encode()[13] & 0x60, 0x60, "both reserved bits set");
 }
@@ -483,8 +478,8 @@ fn a_frame_a_dama_master_sent_says_so_in_its_source_address() {
 #[test]
 fn parse_fig34_no_digi() {
     let frame = Frame::parse(&FIG34).unwrap();
-    assert_eq!(frame.path.dst.id, station::Id::try_from("NJ7P").unwrap());
-    assert_eq!(frame.path.src.id, station::Id::try_from("N7LEM").unwrap());
+    assert_eq!(frame.path.dst.id, id("NJ7P"));
+    assert_eq!(frame.path.src.id, id("N7LEM"));
     assert!(frame.path.digipeaters.is_empty());
     assert_eq!(frame.control(), ControlField::I { ns: s8(7), nr: s8(1), poll: Poll::Poll });
     assert_eq!(frame.pid(), Some(Pid::NoLayer3));
@@ -507,10 +502,10 @@ fn parse_fig34_command_response() {
 #[test]
 fn parse_fig38_with_digi() {
     let frame = Frame::parse(&FIG38).unwrap();
-    assert_eq!(frame.path.dst.id, station::Id::try_from("NJ7P").unwrap());
-    assert_eq!(frame.path.src.id, station::Id::try_from("N7LEM").unwrap());
+    assert_eq!(frame.path.dst.id, id("NJ7P"));
+    assert_eq!(frame.path.src.id, id("N7LEM"));
     assert_eq!(frame.path.digipeaters.len(), 1);
-    assert_eq!(frame.path.digipeaters[0].id, station::Id::try_from("N7OO-1").unwrap());
+    assert_eq!(frame.path.digipeaters[0].id, id("N7OO-1"));
     assert!(frame.path.digipeaters[0].c_or_h, "digipeater H bit must be set");
     assert_eq!(frame.control(), ControlField::I { ns: s8(7), nr: s8(1), poll: Poll::Poll });
     assert_eq!(frame.pid(), Some(Pid::NoLayer3));
@@ -771,10 +766,7 @@ fn parse_mod128_i_frame_two_byte_control() {
     // Build a mod-128 I-frame: NJ7P ← N7LEM, N(S)=42, N(R)=99, P=1.
     let i_ctrl = ControlField::I { ns: s128(42), nr: s128(99), poll: Poll::Poll };
     let frame = Frame {
-        path: Path::command(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-        ),
+        path: Path::command(id("NJ7P"), id("N7LEM")),
         body: Body::I {
             ns: s128(42),
             nr: s128(99),
@@ -947,13 +939,13 @@ fn frame_error_source_unterminated_is_none() {
 #[test]
 fn frame_dst_id_returns_destination() {
     let frame = Frame::parse(&FIG34).unwrap();
-    assert_eq!(*frame.dst_id(), station::Id::try_from("NJ7P").unwrap());
+    assert_eq!(*frame.dst_id(), id("NJ7P"));
 }
 
 #[test]
 fn frame_src_id_returns_source() {
     let frame = Frame::parse(&FIG34).unwrap();
-    assert_eq!(*frame.src_id(), station::Id::try_from("N7LEM").unwrap());
+    assert_eq!(*frame.src_id(), id("N7LEM"));
 }
 
 #[test]
@@ -1032,8 +1024,8 @@ fn parse_two_digipeaters() {
 
     let frame = Frame::parse(&bytes).unwrap();
     assert_eq!(frame.path.digipeaters.len(), 2);
-    assert_eq!(frame.path.digipeaters[0].id, station::Id::try_from("N7OO-1").unwrap());
-    assert_eq!(frame.path.digipeaters[1].id, station::Id::try_from("NJ7P-2").unwrap());
+    assert_eq!(frame.path.digipeaters[0].id, id("N7OO-1"));
+    assert_eq!(frame.path.digipeaters[1].id, id("NJ7P-2"));
 }
 
 #[test]
@@ -1172,16 +1164,11 @@ fn error_from_control_decode_error() {
 #[test]
 fn parse_sabm_frame() {
     // Known SABM frame from earlier tests.
-    let frame = Frame::command_u(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        Unnumbered::Sabm,
-        Poll::Poll,
-    );
+    let frame = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabm, Poll::Poll);
     let bytes = frame.encode();
     let parsed = Frame::parse(&bytes).unwrap();
-    assert_eq!(parsed.path.dst.id, station::Id::try_from("NJ7P").unwrap());
-    assert_eq!(parsed.path.src.id, station::Id::try_from("N7LEM").unwrap());
+    assert_eq!(parsed.path.dst.id, id("NJ7P"));
+    assert_eq!(parsed.path.src.id, id("N7LEM"));
     assert!(parsed.path.digipeaters.is_empty());
     assert_eq!(
         parsed.control(),
@@ -1193,8 +1180,8 @@ fn parse_sabm_frame() {
 #[test]
 fn parse_i_frame_with_info() {
     let frame = Frame::command_i(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
+        id("NJ7P"),
+        id("N7LEM"),
         s8(0),
         s8(0),
         Poll::NoPoll,
@@ -1221,8 +1208,8 @@ fn the_addresses_are_one_path_whichever_way_the_frame_is_held() {
     let frame = Frame::parse_with_modulus(&bytes, Modulus::Mod128).unwrap();
     assert_eq!(addressed.path(), frame.path());
     let path = frame.path();
-    assert_eq!(path.dst_id(), &station::Id::try_from("NJ7P").unwrap());
-    assert_eq!(path.src_id(), &station::Id::try_from("N7LEM").unwrap());
+    assert_eq!(path.dst_id(), &id("NJ7P"));
+    assert_eq!(path.src_id(), &id("N7LEM"));
     assert_eq!(path.digipeaters(), vec![]);
     assert_eq!(path.command_response(), CommandResponse::Command);
     assert!(path.complete());
@@ -1235,10 +1222,6 @@ fn the_addresses_are_one_path_whichever_way_the_frame_is_held() {
 
 fn wire(s: &str, c_or_h: bool) -> WireId {
     WireId::new(station::Id::try_from(s).unwrap(), c_or_h)
-}
-
-fn id(s: &str) -> station::Id {
-    station::Id::try_from(s).unwrap()
 }
 
 /// NJ7P <- N7LEM, with `digipeaters` on the way.
@@ -1397,8 +1380,8 @@ fn an_addressed_frame_is_passed_by_an_n_n_alias_with_the_rest_as_it_came() {
 /// A mod-128 I-frame, NJ7P <- N7LEM, whose control field is two bytes.
 fn v22_i_frame() -> Frame {
     Frame::command_i(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
+        id("NJ7P"),
+        id("N7LEM"),
         Seq::new(42, Modulus::Mod128).unwrap(),
         Seq::new(99, Modulus::Mod128).unwrap(),
         Poll::Poll,
@@ -1411,8 +1394,8 @@ fn v22_i_frame() -> Frame {
 fn addressed_keeps_the_rest_as_it_came() {
     let bytes = v22_i_frame().encode();
     let addressed = Addressed::parse(&bytes).unwrap();
-    assert_eq!(addressed.dst_id(), &station::Id::try_from("NJ7P").unwrap());
-    assert_eq!(addressed.src_id(), &station::Id::try_from("N7LEM").unwrap());
+    assert_eq!(addressed.dst_id(), &id("NJ7P"));
+    assert_eq!(addressed.src_id(), &id("N7LEM"));
     assert!(addressed.path.digipeaters.is_empty());
     assert_eq!(&addressed.rest[..], &bytes[14..], "two control bytes, PID, info");
     assert_eq!(addressed.encode(), bytes);
@@ -1427,50 +1410,24 @@ fn addressed_reads_the_control_field_at_the_links_modulus() {
 
 #[test]
 fn addressed_names_a_u_frame_under_either_modulus() {
-    let u = |kind| {
-        Frame::command_u(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-            kind,
-            Poll::Poll,
-        )
-        .encode()
-    };
+    let u = |kind| Frame::command_u(id("NJ7P"), id("N7LEM"), kind, Poll::Poll).encode();
     let named = |bytes: Bytes| Addressed::parse(&bytes).unwrap().unnumbered();
     assert_eq!(named(u(Unnumbered::Sabm)), Some(UnnumberedKind::Sabm));
     assert_eq!(named(u(Unnumbered::Sabme)), Some(UnnumberedKind::Sabme));
-    let ui = Frame::ui(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        &[],
-        Pid::NoLayer3,
-        b"",
-    );
+    let ui = Frame::ui(id("NJ7P"), id("N7LEM"), &[], Pid::NoLayer3, b"");
     assert_eq!(named(ui.encode()), Some(UnnumberedKind::Ui));
     assert_eq!(named(v22_i_frame().encode()), None, "an I-frame is not a U-frame");
 }
 
 #[test]
 fn addressed_gives_a_ui_frame_whole_under_either_modulus() {
-    let ui = Frame::ui(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        &[station::Id::try_from("WIDE2-2").unwrap()],
-        Pid::NoLayer3,
-        b"hello",
-    );
+    let ui = Frame::ui(id("NJ7P"), id("N7LEM"), &[id("WIDE2-2")], Pid::NoLayer3, b"hello");
     assert_eq!(Addressed::parse(&ui.encode()).unwrap().ui().map(Frame::from), Some(ui));
 }
 
 #[test]
 fn addressed_gives_a_ui_frames_path_pid_and_info() {
-    let ui = Frame::ui(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        &[station::Id::try_from("WIDE2-2").unwrap()],
-        Pid::NetRom,
-        b"hello",
-    );
+    let ui = Frame::ui(id("NJ7P"), id("N7LEM"), &[id("WIDE2-2")], Pid::NetRom, b"hello");
     let heard = Addressed::parse(&ui.encode()).unwrap().ui().unwrap();
     assert_eq!(heard.path(), ui.path());
     assert_eq!(heard.pid(), Pid::NetRom);
@@ -1479,13 +1436,7 @@ fn addressed_gives_a_ui_frames_path_pid_and_info() {
 
 #[test]
 fn addressed_gives_a_ui_frames_info_from_its_own_bytes() {
-    let ui = Frame::ui(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        &[],
-        Pid::NoLayer3,
-        b"hello",
-    );
+    let ui = Frame::ui(id("NJ7P"), id("N7LEM"), &[], Pid::NoLayer3, b"hello");
     let addressed = Addressed::parse(&ui.encode()).unwrap();
     let heard = addressed.ui().unwrap();
     assert_eq!(heard.info().as_ptr(), addressed.rest[2..].as_ptr());
@@ -1493,13 +1444,9 @@ fn addressed_gives_a_ui_frames_info_from_its_own_bytes() {
 
 #[test]
 fn addressed_gives_a_polled_ui_frame_with_its_poll_bit_and_pid() {
-    let polled = Frame::command_u(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        Unnumbered::Ui(Pid::NoLayer3),
-        Poll::Poll,
-    )
-    .with_info(Bytes::from_static(b"hello"));
+    let polled =
+        Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ui(Pid::NoLayer3), Poll::Poll)
+            .with_info(Bytes::from_static(b"hello"));
     assert!(polled.is_poll());
     assert_eq!(
         polled.body,
@@ -1518,14 +1465,7 @@ fn addressed_gives_a_polled_ui_frame_with_its_poll_bit_and_pid() {
 
 #[test]
 fn a_ui_frame_with_no_pid_is_refused_at_parse() {
-    let ui = Frame::ui(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        &[],
-        Pid::NoLayer3,
-        b"",
-    )
-    .encode();
+    let ui = Frame::ui(id("NJ7P"), id("N7LEM"), &[], Pid::NoLayer3, b"").encode();
     assert_eq!(ui.len(), 16);
     let bare = &ui[..15];
     assert_eq!(Addressed::parse(bare), Err(Error::TooShort(15)));
@@ -1548,12 +1488,7 @@ fn only_a_ui_frame_of_the_unnumbered_frames_has_a_pid() {
         (Unnumbered::Ui(Pid::NetRom), UnnumberedKind::Ui, Some(Pid::NetRom)),
     ] {
         assert_eq!(UnnumberedKind::from(kind), wire);
-        let frame = Frame::command_u(
-            station::Id::try_from("NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-            kind,
-            Poll::Poll,
-        );
+        let frame = Frame::command_u(id("NJ7P"), id("N7LEM"), kind, Poll::Poll);
         assert_eq!(
             frame.body,
             Body::U { kind, poll_final: PollFinal::Poll(Poll::Poll), info: Bytes::new() }
@@ -1569,12 +1504,7 @@ fn only_a_ui_frame_of_the_unnumbered_frames_has_a_pid() {
 
 #[test]
 fn addressed_gives_no_ui_frame_for_any_other_frame() {
-    let sabm = Frame::command_u(
-        station::Id::try_from("NJ7P").unwrap(),
-        station::Id::try_from("N7LEM").unwrap(),
-        Unnumbered::Sabm,
-        Poll::Poll,
-    );
+    let sabm = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabm, Poll::Poll);
     assert_eq!(Addressed::parse(&sabm.encode()).unwrap().ui(), None);
     assert_eq!(Addressed::parse(&v22_i_frame().encode()).unwrap().ui(), None);
 }
@@ -1815,7 +1745,7 @@ mod properties {
         /// station answering to some of the four.
         #[test]
         fn a_station_repeats_the_run_of_its_own_hops_next_in_line_and_no_more(
-            (pool, hops, repeated, ours) in prop::collection::vec(strategy::id(), 4)
+            (pool, hops, repeated, ours) in prop::collection::vec(testing::any_id(), 4)
                 .prop_flat_map(|pool| {
                     let hops = prop::collection::vec(0..4usize, 0..=8);
                     let ours = prop::collection::vec(any::<bool>(), 4);
@@ -1871,7 +1801,7 @@ mod properties {
         /// other, and the path is complete when the last one has.
         #[test]
         fn a_chain_of_digipeaters_completes_the_path_one_hop_each(
-            hops in prop::collection::vec(strategy::id(), 1..=8)
+            hops in prop::collection::vec(testing::any_id(), 1..=8)
                 .prop_filter("distinct hops", |hops| {
                     hops.iter().enumerate().all(|(i, id)| !hops[..i].contains(id))
                 }),
@@ -1889,15 +1819,15 @@ mod properties {
 
         #[test]
         fn an_n_n_hop_next_in_line_is_passed_by_the_rule_and_nothing_else_changes(
-            repeated in prop::collection::vec(strategy::id(), 0..=7),
+            repeated in prop::collection::vec(testing::any_id(), 0..=7),
             name in prop_oneof![Just("WIDE"), Just("WIDX"), Just("WID")],
             digit in 0u8..=9,
-            left in strategy::ssid(),
-            after in prop::collection::vec(strategy::id(), 0..=1),
+            left in testing::any_ssid(),
+            after in prop::collection::vec(testing::any_id(), 0..=1),
             hops in 1u8..=n_n::MAX_HOPS,
             kind in prop_oneof![Just(n_n::Kind::Trace), Just(n_n::Kind::Flood)],
         ) {
-            let ours = station::Id::try_from("VK3XX-1").unwrap();
+            let ours = id("VK3XX-1");
             let call = urf::types::station::Callsign::new(&format!("{name}{digit}")).unwrap();
             let hop = station::Id::new(call, left);
             let after = &after[..after.len().min(7 - repeated.len())];

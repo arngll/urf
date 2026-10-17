@@ -4,10 +4,7 @@
 
 use super::*;
 use crate::netrom::header::{NetworkHeader, Opcode, TransportHeader};
-
-fn id(s: &str) -> station::Id {
-    station::Id::try_from(s).unwrap()
-}
+use urf::types::station::testing::id;
 
 fn alias(s: &str) -> Alias {
     Alias::new(s).unwrap()
@@ -1367,6 +1364,7 @@ fn a_node_that_does_not_do_inp3_hears_and_tells_nothing() {
 
 mod theorems {
     use super::*;
+    use crate::tests::strategy;
     use proptest::prelude::*;
 
     const CALLS: [&str; 8] = ["K1A", "K2B", "K3C", "K4D", "K5E", "K6F", "K7G", "NJ7P"];
@@ -1375,13 +1373,8 @@ mod theorems {
         prop::sample::select(CALLS.to_vec()).prop_map(id)
     }
 
-    fn any_alias() -> impl Strategy<Value = Alias> {
-        prop::collection::vec(0x20u8..=0x7A, 6)
-            .prop_map(|v| Alias::try_from(<[u8; 6]>::try_from(v).unwrap()).unwrap())
-    }
-
     fn any_entry() -> impl Strategy<Value = NodesEntry> {
-        (any_id(), any_alias(), any_id(), any::<u8>()).prop_map(
+        (any_id(), strategy::alias(), any_id(), any::<u8>()).prop_map(
             |(destination, alias, best_neighbor, quality)| NodesEntry {
                 destination,
                 alias,
@@ -1392,7 +1385,7 @@ mod theorems {
     }
 
     fn any_nodes() -> impl Strategy<Value = Nodes> {
-        (any_alias(), prop::collection::vec(any_entry(), 0..6))
+        (strategy::alias(), prop::collection::vec(any_entry(), 0..6))
             .prop_map(|(alias, entries)| Nodes { alias, entries })
     }
 

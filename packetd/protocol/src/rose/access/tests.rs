@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-
-fn id(call: &str) -> station::Id {
-    station::Id::try_from(call).expect("a station")
-}
+use urf::types::station::testing::id;
 
 fn ids(calls: &[&str]) -> Vec<station::Id> {
     calls.iter().map(|call| id(call)).collect()

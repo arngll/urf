@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::session;
+use urf::types::station::testing::id;
 
 impl Calls {
     /// The next call, if one is waiting.
@@ -23,10 +24,6 @@ impl Listeners {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.len()
     }
-}
-
-fn id(call: &str) -> station::Id {
-    station::Id::try_from(call).unwrap()
 }
 
 fn backlog(n: usize) -> NonZeroUsize {

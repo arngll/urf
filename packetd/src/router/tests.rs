@@ -3,22 +3,19 @@
 use super::*;
 use crate::identity::StaticRoute;
 use crate::served::Thread as _;
+use urf::types::station::testing::id;
 
 fn test_mac(
     name: &str,
     max_info_len: u16,
 ) -> (std::sync::Arc<port::Mac>, crossbeam_channel::Receiver<Bytes>) {
     let (tx, rx) = crossbeam_channel::unbounded();
-    let mac = std::sync::Arc::new(
-        port::Mac::for_tests(name, station::Id::try_from("NJ7P-1").expect("a station"), tx)
-            .with_params(protocol::ax25::state::NegotiatedParams::from(
-                protocol::ax25::state::Configured {
-                    max_info_len: std::num::NonZeroU16::new(max_info_len)
-                        .expect("a frame holds something"),
-                    ..Default::default()
-                },
-            )),
-    );
+    let mac = std::sync::Arc::new(port::Mac::for_tests(name, id("NJ7P-1"), tx).with_params(
+        protocol::ax25::state::NegotiatedParams::from(protocol::ax25::state::Configured {
+            max_info_len: std::num::NonZeroU16::new(max_info_len).expect("a frame holds something"),
+            ..Default::default()
+        }),
+    ));
     (mac, rx)
 }
 
@@ -49,11 +46,7 @@ fn test_router_with(
     let ports: BTreeMap<port::Id, std::sync::Arc<port::Mac>> =
         BTreeMap::from([(small, small_mac), (large, large_mac)]);
     let (mgmt, _mgmt_rx) = crossbeam_channel::unbounded();
-    let switch = switch::Handle::new(
-        std::sync::Arc::new(ports),
-        station::Id::try_from("NJ7P-1").expect("a station"),
-        mgmt,
-    );
+    let switch = switch::Handle::new(std::sync::Arc::new(ports), id("NJ7P-1"), mgmt);
     let (_commands, commands_rx) = crossbeam_channel::unbounded();
     let (_nodes, nodes_rx) = tokio::sync::mpsc::channel(1);
     let mut routes: Vec<StaticRoute> = ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
@@ -69,7 +62,7 @@ fn test_router_with(
     configure(&mut config, &mut routes);
     let setup = Setup {
         switch,
-        node: station::Id::try_from("NJ7P-1").expect("a station"),
+        node: id("NJ7P-1"),
         alias: Alias::BLANK,
         config,
         routes,
@@ -98,8 +91,8 @@ fn test_config() -> NetromConfig {
 #[test]
 fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
     let vhf = port::Id::new(1).expect("a port");
-    let node = station::Id::try_from("NJ7P-1").expect("a station");
-    let neighbor = station::Id::try_from("VK2AAA").expect("a station");
+    let node = id("NJ7P-1");
+    let neighbor = id("VK2AAA");
     let (mac, wire) = test_mac("vhf", 256);
     let (mgmt, mgmt_rx) = crossbeam_channel::unbounded();
     let (tap, tapped) = crossbeam_channel::bounded(1);
@@ -344,7 +337,7 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
     let (mut router, small, _large, frames) = test_router();
     let _ = router.switch.listeners().register(
         crate::listener::Kind::Netrom,
-        crate::listener::Address::Station(station::Id::try_from("NJ7P-1").expect("a station")),
+        crate::listener::Address::Station(id("NJ7P-1")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
@@ -370,7 +363,7 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
 #[test]
 fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
     let (mut router, small, _large, _frames) = test_router();
-    let via = Via { id: station::Id::try_from("VK2AAA").expect("a station"), port: small };
+    let via = Via { id: id("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
     router.links.adopt(via, session, || None);
     for n in 0..10u8 {
@@ -398,7 +391,7 @@ fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
 #[test]
 fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
     let (mut router, small, _large, _frames) = test_router();
-    let via = Via { id: station::Id::try_from("VK2AAA").expect("a station"), port: small };
+    let via = Via { id: id("VK2AAA"), port: small };
     let (attachment, session) = session::attach();
     router.links.adopt(via, session, || None);
     for n in 0..73u8 {
@@ -607,9 +600,9 @@ fn qualities(router: &Router, via: Via<port::Id>, node: &str) -> (Quality, Quali
 #[test]
 fn a_lost_link_derates_a_learned_neighbor_and_the_routes_through_it() {
     let (mut router, small, _large, _frames) = test_router();
-    let via = Via { id: station::Id::try_from("VK2EEE").expect("a station"), port: small };
+    let via = Via { id: id("VK2EEE"), port: small };
     let policy = router.policy(small).expect("NET/ROM on the port");
-    router.table.learn(station::Id::try_from("VK2FFF").expect("a station"), via, policy);
+    router.table.learn(id("VK2FFF"), via, policy);
     let quality = |q| Quality::new(q).expect("a quality");
     assert_eq!(qualities(&router, via, "VK2FFF"), (quality(192), quality(192)));
 
@@ -623,7 +616,7 @@ fn a_lost_link_derates_a_learned_neighbor_and_the_routes_through_it() {
 #[test]
 fn a_lost_link_leaves_a_configured_neighbor_as_configured() {
     let (mut router, small, _large, _frames) = test_router();
-    let via = Via { id: station::Id::try_from("VK2AAA").expect("a station"), port: small };
+    let via = Via { id: id("VK2AAA"), port: small };
     let quality = Quality::new(200).expect("a quality");
     assert_eq!(qualities(&router, via, "VK2AAA"), (quality, quality));
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: ISC
+
 //! Property-based tests for the AX.25 connected-mode state machine.
 //!
 //! Each invariant corresponds to a safety property in the TLA+ model
@@ -14,25 +16,13 @@ use super::state::{
     Answered, Busy, Connected, Disconnected, IFrame, LinkContext, NegotiatedParams, RejectMode,
     Retry, SFrame, TimerRecovery, WindowSize,
 };
-use urf::types::station;
+use crate::tests::fixtures::link_context;
+use urf::types::station::testing::id;
 use urf_protocol::ax25::{Final, Pid, Poll};
 use urf_protocol::ax25::{Modulus, Seq, SupervisoryKind};
 
-fn test_id(call: &str) -> station::Id {
-    station::Id::try_from(call).unwrap()
-}
-
 fn default_connected() -> Connected {
     Connected::initial(RejectMode::Rej, WindowSize::new(4, Modulus::Mod8).unwrap())
-}
-
-fn test_ctx() -> LinkContext {
-    LinkContext::new(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
-        NegotiatedParams::v2_0_defaults(),
-        NonZeroU32::new(1200).unwrap(),
-    )
 }
 
 // =========================================================================
@@ -82,7 +72,7 @@ fn connected_mod128() -> Connected {
 fn ctx_mod128() -> LinkContext {
     let mut params = NegotiatedParams::v2_0_defaults();
     params.window_size = WindowSize::new(32, Modulus::Mod128).unwrap();
-    LinkContext::new(test_id("NJ7P"), test_id("N7LEM"), params, NonZeroU32::new(1200).unwrap())
+    LinkContext::new(id("NJ7P"), id("N7LEM"), params, NonZeroU32::new(1200).unwrap())
 }
 
 /// Tracks peer-side state for realistic event generation.
@@ -117,8 +107,8 @@ fn apply_event(
                 return;
             }
             let frame = Frame::response_s(
-                test_id("NJ7P"),
-                test_id("N7LEM"),
+                id("NJ7P"),
+                id("N7LEM"),
                 SupervisoryKind::Rr,
                 nr_seq,
                 Final::NotFinal,
@@ -133,8 +123,8 @@ fn apply_event(
                 return;
             }
             let frame = Frame::response_s(
-                test_id("NJ7P"),
-                test_id("N7LEM"),
+                id("NJ7P"),
+                id("N7LEM"),
                 SupervisoryKind::Rnr,
                 nr_seq,
                 Final::NotFinal,
@@ -143,8 +133,8 @@ fn apply_event(
         }
         ProtocolEvent::PeerIFrame => {
             let frame = Frame::command_i(
-                test_id("NJ7P"),
-                test_id("N7LEM"),
+                id("NJ7P"),
+                id("N7LEM"),
                 peer.peer_vs,
                 Seq::zero(modulus),
                 Poll::NoPoll,
@@ -254,7 +244,7 @@ proptest! {
     fn random_events_preserve_invariants(
         events in prop::collection::vec(mod8_event_strategy(), 1..40)
     ) {
-        let ctx = test_ctx();
+        let ctx = link_context();
         let mut conn = default_connected();
         let mut peer = PeerState::for_modulus(Modulus::Mod8);
         check_all_invariants(&conn, &ctx);
@@ -271,7 +261,7 @@ proptest! {
         send_count in 1u8..5,
         ack_nr in 0u8..5,
     ) {
-        let ctx = test_ctx();
+        let ctx = link_context();
         let mut conn = default_connected();
         let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
@@ -282,7 +272,7 @@ proptest! {
         let nr = Seq::new(ack_nr.min(conn.vs().value()), Modulus::Mod8).unwrap();
         if nr.in_window(conn.va(), conn.vs()) {
             let frame = Frame::response_s(
-                test_id("NJ7P"), test_id("N7LEM"),
+                id("NJ7P"), id("N7LEM"),
                 SupervisoryKind::Rr, nr, Final::NotFinal,
             );
             let _ = conn.on_s_frame(&ctx, SFrame::of(&frame));
@@ -304,7 +294,7 @@ proptest! {
             1..20
         )
     ) {
-        let ctx = test_ctx();
+        let ctx = link_context();
         let mut conn = default_connected();
         let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
@@ -320,7 +310,7 @@ proptest! {
         pre_send in 0u8..4,
         post_send in 0u8..4,
     ) {
-        let ctx = test_ctx();
+        let ctx = link_context();
         let mut conn = default_connected();
         let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
@@ -330,7 +320,7 @@ proptest! {
 
         // Peer sends RNR — sets TxBusy.
         let rnr = Frame::response_s(
-            test_id("NJ7P"), test_id("N7LEM"),
+            id("NJ7P"), id("N7LEM"),
             SupervisoryKind::Rnr, conn.va(), Final::NotFinal,
         );
         let _ = conn.on_s_frame(&ctx, SFrame::of(&rnr));
@@ -345,7 +335,7 @@ proptest! {
 
         // Peer sends RR — clears TxBusy.
         let rr = Frame::response_s(
-            test_id("NJ7P"), test_id("N7LEM"),
+            id("NJ7P"), id("N7LEM"),
             SupervisoryKind::Rr, conn.va(), Final::NotFinal,
         );
         let _ = conn.on_s_frame(&ctx, SFrame::of(&rr));
@@ -359,7 +349,7 @@ proptest! {
     fn both_busy_take_rx_data_preserves_tx_busy(
         drain_count in 1u8..4,
     ) {
-        let ctx = test_ctx();
+        let ctx = link_context();
         let mut conn = default_connected();
         let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
@@ -375,7 +365,7 @@ proptest! {
 
         // Peer sends RNR → BothBusy.
         let rnr = Frame::response_s(
-            test_id("NJ7P"), test_id("N7LEM"),
+            id("NJ7P"), id("N7LEM"),
             SupervisoryKind::Rnr, conn.va(), Final::NotFinal,
         );
         let _ = conn.on_s_frame(&ctx, SFrame::of(&rnr));
@@ -399,7 +389,7 @@ proptest! {
         fill_count in 1u8..6,
         drain_count in 0u8..6,
     ) {
-        let ctx = test_ctx();
+        let ctx = link_context();
         let mut conn = default_connected();
         let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
@@ -499,7 +489,7 @@ proptest! {
             1..30
         )
     ) {
-        let ctx = test_ctx();
+        let ctx = link_context();
         let mut conn = Connected::initial(
             RejectMode::Srej,
             WindowSize::new(4, Modulus::Mod8).unwrap(),
@@ -613,14 +603,13 @@ fn apply_connected_event(
             } else {
                 SupervisoryKind::Rr
             };
-            let frame =
-                Frame::response_s(test_id("NJ7P"), test_id("N7LEM"), kind, nr_seq, Final::NotFinal);
+            let frame = Frame::response_s(id("NJ7P"), id("N7LEM"), kind, nr_seq, Final::NotFinal);
             let _ = conn.on_s_frame(ctx, SFrame::of(&frame));
         }
         LifecycleEvent::PeerIFrame => {
             let frame = Frame::command_i(
-                test_id("NJ7P"),
-                test_id("N7LEM"),
+                id("NJ7P"),
+                id("N7LEM"),
                 peer.peer_vs,
                 Seq::zero(modulus),
                 Poll::NoPoll,
@@ -758,7 +747,7 @@ proptest! {
     fn lifecycle_random_events(
         events in prop::collection::vec(lifecycle_event_strategy(8), 1..30)
     ) {
-        let mut ctx = test_ctx();
+        let mut ctx = link_context();
         let conn = default_connected();
         let mut state = LinkTestState::Connected(conn);
         let mut peer = PeerState::for_modulus(Modulus::Mod8);
@@ -779,7 +768,7 @@ proptest! {
         ack_nr in 0u8..8,
         is_rnr in proptest::bool::ANY,
     ) {
-        let ctx = test_ctx();
+        let ctx = link_context();
         let mut conn = default_connected();
         let _peer = PeerState::for_modulus(Modulus::Mod8);
 
@@ -828,7 +817,7 @@ proptest! {
         new_ws in 1u8..7,
         events in prop::collection::vec(mod8_event_strategy(), 1..20)
     ) {
-        let mut ctx = test_ctx();
+        let mut ctx = link_context();
         let mut conn = default_connected();
         let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
@@ -857,7 +846,7 @@ proptest! {
         pre_events in prop::collection::vec(mod8_event_strategy(), 1..10),
         post_events in prop::collection::vec(mod8_event_strategy(), 1..10),
     ) {
-        let ctx = test_ctx();
+        let ctx = link_context();
         let mut conn = default_connected();
         let mut peer = PeerState::for_modulus(Modulus::Mod8);
 
@@ -895,7 +884,7 @@ proptest! {
         send_count in 1u8..5,
         ack_nr in 0u8..8,
     ) {
-        let ctx = test_ctx();
+        let ctx = link_context();
         let mut conn = default_connected();
 
         // Send some frames so we have pending acks.
@@ -911,7 +900,7 @@ proptest! {
             && nr_seq.in_window(conn.va(), conn.vs())
         {
             let frame = Frame::command_i(
-                test_id("NJ7P"), test_id("N7LEM"),
+                id("NJ7P"), id("N7LEM"),
                 Seq::zero(modulus), nr_seq,
                 Poll::NoPoll, Pid::NoLayer3, Bytes::from_static(b"data"),
             );

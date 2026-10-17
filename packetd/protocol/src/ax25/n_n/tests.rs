@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-
-fn id(s: &str) -> station::Id {
-    station::Id::try_from(s).unwrap()
-}
+use urf::types::station::testing::id;
 
 fn wide(hops: u8) -> Alias {
     Alias::new("WIDE", hops, Kind::Trace).unwrap()

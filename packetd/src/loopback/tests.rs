@@ -5,15 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use urf::types::station;
 use urf_protocol::ax25::Pid;
 
 use super::*;
 use crate::listener::{Address, Calls, Kind, Ports};
-
-fn id(call: &str) -> station::Id {
-    station::Id::try_from(call).expect("a callsign")
-}
+use urf::types::station::testing::id;
 
 /// Wait for the next thing a session is told, off the runtime:
 /// `None` once it has been told everything it will be.

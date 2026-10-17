@@ -2,11 +2,8 @@
 
 use super::*;
 use protocol::ax25::Unnumbered;
+use urf::types::station::testing::id;
 use urf_protocol::ax25::Pid;
-
-fn id(call: &str) -> station::Id {
-    station::Id::try_from(call).unwrap()
-}
 
 #[test]
 fn a_trace_names_the_frame_as_the_monitor_does() {

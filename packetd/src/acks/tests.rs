@@ -1,15 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use urf::types::arngll::HamAddr;
-
 use super::*;
-
-fn addr(s: &str) -> HamAddr {
-    HamAddr::try_from_callsign(s).unwrap()
-}
+use urf::types::arngll::testing::ham;
 
 fn ack(acs: u16, from: &str) -> Ack {
-    Ack { acs, from: addr(from) }
+    Ack { acs, from: ham(from) }
 }
 
 #[test]

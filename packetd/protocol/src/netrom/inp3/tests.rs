@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-
-fn id(s: &str) -> station::Id {
-    station::Id::try_from(s).unwrap()
-}
+use urf::types::station::testing::id;
 
 fn alias(s: &str) -> Alias {
     Alias::new(s).unwrap()

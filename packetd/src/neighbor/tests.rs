@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::session::{Loss, Request, Reset};
 use urf::types::station;
+use urf::types::station::testing::id;
 
 fn via() -> Via<port::Id> {
-    Via { id: station::Id::try_from("N7LEM").unwrap(), port: port::Id::num(1) }
+    Via { id: id("N7LEM"), port: port::Id::num(1) }
 }
 
 fn us() -> station::Id {
-    station::Id::try_from("NJ7P").unwrap()
+    id("NJ7P")
 }
 
 fn switch_with_room_for(
@@ -208,8 +209,8 @@ fn a_link_with_no_room_keeps_the_rest_of_its_queue_for_the_next_flush() {
 #[test]
 fn flushing_every_link_finds_those_gone() {
     let mut links: Links<u8> = Links::new(Owner::Rose);
-    let gone = Via { id: station::Id::try_from("W1AW").unwrap(), ..via() };
-    let idle = Via { id: station::Id::try_from("K7ABC").unwrap(), ..via() };
+    let gone = Via { id: id("W1AW"), ..via() };
+    let idle = Via { id: id("K7ABC"), ..via() };
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     let (dropped, session) = session::attach();
@@ -242,7 +243,7 @@ fn closing_a_link_asks_it_to_come_down_and_forgets_it() {
 #[test]
 fn what_the_protocol_keeps_of_each_link_is_its_own_to_read_and_change() {
     let mut links: Links<u8> = Links::new(Owner::Rose);
-    let other = Via { id: station::Id::try_from("W1AW").unwrap(), ..via() };
+    let other = Via { id: id("W1AW"), ..via() };
     let (_one, session) = session::attach();
     adopt(&mut links, via(), session, 1);
     let (_two, session) = session::attach();

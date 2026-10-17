@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::types::station;
+use urf::types::arngll::testing::ham;
+use urf::types::station::testing::id;
 
+pub(crate) mod fixtures;
 pub(crate) mod strategy;
 
 // Known AX.25 frame (Figure 3.4 from Task 6): NJ7P ← N7LEM, I frame.
@@ -22,8 +24,8 @@ fn classify_ax25() {
     let LinkFrame::Ax25(frame) = result else {
         panic!("expected Ax25 variant");
     };
-    assert_eq!(frame.path.dst.id, station::Id::try_from("NJ7P").unwrap());
-    assert_eq!(frame.path.src.id, station::Id::try_from("N7LEM").unwrap());
+    assert_eq!(frame.path.dst.id, id("NJ7P"));
+    assert_eq!(frame.path.src.id, id("N7LEM"));
 }
 
 #[test]
@@ -43,11 +45,7 @@ fn classify_too_short() {
 
 #[test]
 fn classify_arngll_v0_not_misclassified_as_ax25() {
-    let arngll_v0 = arngll::FrameInfo::data(
-        urf::types::arngll::HamAddr::try_from_callsign("X1X").unwrap(),
-        urf::types::arngll::HamAddr::try_from_callsign("N6DRC").unwrap(),
-        None,
-    );
+    let arngll_v0 = arngll::FrameInfo::data(ham("X1X"), ham("N6DRC"), None);
     let bytes = arngll_v0.to_vec(b"test");
     let result = classify(&bytes).unwrap();
     let LinkFrame::Arngll(info, payload) = result else {
@@ -74,7 +72,7 @@ fn odd_second_octet_prefers_arngll_when_both_parsers_accept() {
         ack_requested: false,
         network_id: None,
         dst: urf::types::arngll::HamAddr::EMPTY,
-        src: urf::types::arngll::HamAddr::try_from_callsign("OX1").unwrap(),
+        src: ham("OX1"),
         relay: None,
         security: None,
         ack_crc: 0x946E,
@@ -92,10 +90,7 @@ fn even_second_octet_prefers_ax25_when_both_parsers_accept() {
         0xF0,
     ];
     let addressed = ax25::Addressed {
-        path: ax25::frame::Path::command(
-            station::Id::try_from("00NJ7P").unwrap(),
-            station::Id::try_from("N7LEM").unwrap(),
-        ),
+        path: ax25::frame::Path::command(id("00NJ7P"), id("N7LEM")),
         rest: bytes::Bytes::from_static(&[0x3E, 0xF0]),
     };
     assert!(arngll::FrameInfo::parse(&raw).is_ok());

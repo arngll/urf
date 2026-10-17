@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use crate::config::Ax25Params;
 
+use urf::types::arngll::testing::ham;
 use urf::types::station;
+use urf::types::station::testing::id;
 
 impl Mac {
     /// A Mac on modem `tw`, channel `2m`, at 1200 baud with a 600 s
@@ -44,6 +46,14 @@ impl Mac {
             dama_slave: false,
             security: None,
         }
+    }
+
+    pub(crate) fn station_for_tests(
+        name: &str,
+        call: &str,
+        tx: crossbeam_channel::Sender<Bytes>,
+    ) -> Self {
+        Self::for_tests(name, id(call), tx).with_hamaddrs(&[ham(call)])
     }
 
     pub(crate) fn with_hamaddrs(self, hamaddrs: &[HamAddr]) -> Self {
@@ -168,14 +178,6 @@ fn port_id_btree_key() {
     assert_eq!(map[&Id::num(2)], "uhf");
 }
 
-fn test_id(s: &str) -> station::Id {
-    station::Id::try_from(s).unwrap()
-}
-
-fn ham(s: &str) -> HamAddr {
-    HamAddr::try_from_callsign(s).unwrap()
-}
-
 /// A port thread running as `config` says, as VK3XX.
 struct Running {
     heard: crossbeam_channel::Sender<crate::modem::Frame>,
@@ -191,12 +193,12 @@ impl Running {
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
         let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
         let mac = Arc::new(
-            Mac::configured_as(config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), port_tx)
+            Mac::configured_as(config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), port_tx)
                 .unwrap(),
         );
         let mut ports = BTreeMap::new();
         ports.insert(Id::num(1), Arc::clone(&mac));
-        let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+        let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
         let shutdown = Arc::new(AtomicBool::new(false));
         let mut port = Port::new(
             Id::num(1),
@@ -335,8 +337,7 @@ fn a_port_from_config_passes_the_n_n_aliases_it_names() {
     let mut config = test_port_config("vhf");
     config.digipeat_n_n.clone_from(&aliases);
     let (tx, _rx) = crossbeam_channel::unbounded();
-    let mac =
-        Mac::configured_as(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
+    let mac = Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
     assert_eq!(mac.digipeat_n_n(), aliases);
 }
 
@@ -344,8 +345,7 @@ fn a_port_from_config_passes_the_n_n_aliases_it_names() {
 fn mac_from_config_derives_fields() {
     let config = test_port_config("vhf");
     let (tx, _rx) = crossbeam_channel::unbounded();
-    let mac =
-        Mac::configured_as(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
+    let mac = Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
     assert_eq!(mac.name(), "vhf");
     assert_eq!(mac.baud_rate().get(), 1200);
 }
@@ -354,9 +354,9 @@ fn mac_from_config_derives_fields() {
 
 fn test_mac() -> (Mac, crossbeam_channel::Receiver<Bytes>) {
     let (tx, rx) = crossbeam_channel::unbounded();
-    let mac = Mac::for_tests("vhf", test_id("VK3XX-1"), tx)
+    let mac = Mac::for_tests("vhf", id("VK3XX-1"), tx)
         .with_hamaddrs(&[ham("VK3XX")])
-        .with_digipeat(vec![test_id("RELAY")], None)
+        .with_digipeat(vec![id("RELAY")], None)
         .with_params(NegotiatedParams::from(protocol::ax25::state::Configured {
             window_size: Mod8Window::new(7).unwrap(),
             ..Default::default()
@@ -371,8 +371,7 @@ fn a_port_on_a_wire_reckons_t1_from_its_rate_and_asks_for_no_modulation() {
         ..test_port_config("axip")
     };
     let (tx, _rx) = crossbeam_channel::unbounded();
-    let mac =
-        Mac::configured_as(&config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
+    let mac = Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
     assert_eq!(mac.baud_rate().get(), 64000);
     assert_eq!(transmission(&config.medium), None, "a wire asks for no modulation");
 }
@@ -381,9 +380,9 @@ fn a_port_on_a_wire_reckons_t1_from_its_rate_and_asks_for_no_modulation() {
 fn mac_accessors() {
     let (mac, _rx) = test_mac();
     assert_eq!(mac.name(), "vhf");
-    assert_eq!(mac.local_id(), Some(test_id("VK3XX-1")));
-    assert_eq!(mac.hamaddrs(), vec![HamAddr::try_from_callsign("VK3XX").unwrap()]);
-    assert_eq!(mac.digipeat_ids(), vec![test_id("RELAY")]);
+    assert_eq!(mac.local_id(), Some(id("VK3XX-1")));
+    assert_eq!(mac.hamaddrs(), vec![ham("VK3XX")]);
+    assert_eq!(mac.digipeat_ids(), vec![id("RELAY")]);
     assert_eq!(mac.baud_rate().get(), 1200);
     assert_eq!(mac.kill_timeout(), Some(Duration::from_secs(600)));
     assert!(mac.peer_versions().is_empty());
@@ -400,7 +399,7 @@ fn mac_transmit_sends_on_channel() {
 #[test]
 fn mac_transmit_full_channel_does_not_panic() {
     let (tx, _rx) = crossbeam_channel::bounded(0); // zero-capacity
-    let mac = Mac::for_tests("full", test_id("VK3XX"), tx)
+    let mac = Mac::for_tests("full", id("VK3XX"), tx)
         .with_params(NegotiatedParams::from(protocol::ax25::state::Configured {
             window_size: Mod8Window::new(7).unwrap(),
             ..Default::default()
@@ -434,14 +433,13 @@ fn port_on_switch(
     // Build a switch::Handle with a port transmit channel.
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mac = Arc::new(
-        Mac::configured_as(config, test_id("VK3XX"), ham("VK3XX"), BTreeMap::new(), port_tx)
-            .unwrap(),
+        Mac::configured_as(config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), port_tx).unwrap(),
     );
 
     // Register the Mac in the switch so route_frame can find it.
     let mut ports = BTreeMap::new();
     ports.insert(Id::num(1), Arc::clone(&mac));
-    let switch = switch::Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+    let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
 
     let switch_port = SwitchPort { switch: switch.clone(), port_rx };
     let port =
@@ -465,8 +463,8 @@ fn test_port_channels() -> (Port, TestChannels) {
 
 fn sabm(dst: &str, src: &str) -> Bytes {
     protocol::ax25::Frame::command_u(
-        test_id(dst),
-        test_id(src),
+        id(dst),
+        id(src),
         Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     )
@@ -634,15 +632,15 @@ fn run_loop_processes_frame_from_channel() {
     // The node answers only calls a listener registered for.
     let (_listener, calls) = switch.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("VK3XX-1")),
+        crate::listener::Address::Station(id("VK3XX-1")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // Send a SABM frame via the inbound channel, then drop to trigger shutdown.
     let sabm = protocol::ax25::Frame::command_u(
-        test_id("VK3XX-1"),
-        test_id("N7LEM"),
+        id("VK3XX-1"),
+        id("N7LEM"),
         Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -660,7 +658,7 @@ fn run_loop_processes_frame_from_channel() {
     let _session = calls.accept_held();
 
     // A link entry should have been created in the switch.
-    let key: switch::LinkKey = (test_id("N7LEM"), test_id("VK3XX-1"));
+    let key: switch::LinkKey = (id("N7LEM"), id("VK3XX-1"));
     assert!(switch.lookup_link(&key).is_some(), "link entry should be created via run loop");
 
     // A NewLink command should have been sent to management.

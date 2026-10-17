@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::types::arngll::testing::ham;
 
 impl Mic {
     /// The MIC `octets` are, when there are 4, 8, 12 or 16 of them.
@@ -18,13 +19,9 @@ impl Mic {
     }
 }
 
-fn addr(s: &str) -> HamAddr {
-    HamAddr::try_from_callsign(s).unwrap()
-}
-
 #[test]
 fn roundtrip_data_frame() {
-    let frame = FrameInfo::data(addr("X1X"), addr("HUXLEY"), None);
+    let frame = FrameInfo::data(ham("X1X"), ham("HUXLEY"), None);
     let payload = b"Payload";
     let bytes = frame.to_vec(payload);
     let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
@@ -36,7 +33,7 @@ fn roundtrip_data_frame() {
 fn roundtrip_ack_frame() {
     let frame = FrameInfo {
         frame_type: FrameType::Ack,
-        src: addr("HUXLEY"),
+        src: ham("HUXLEY"),
         ack_crc: 0xBEEF,
         ..FrameInfo::EMPTY
     };
@@ -56,8 +53,8 @@ fn parse_beacon_spec_vector() {
 
     assert_eq!(frame.frame_type(), FrameType::Beacon);
     assert_eq!(frame.network_id(), Some(NetworkId(0x1337)));
-    assert_eq!(frame.dst(), addr("N6DRC"));
-    assert_eq!(frame.src(), addr("N6NFI"));
+    assert_eq!(frame.dst(), ham("N6DRC"));
+    assert_eq!(frame.src(), ham("N6NFI"));
     assert!(!frame.ack_requested());
     assert_eq!(frame.relay(), None);
     assert_eq!(
@@ -71,8 +68,8 @@ fn roundtrip_beacon_with_netid() {
     let frame = FrameInfo {
         frame_type: FrameType::Beacon,
         network_id: Some(NetworkId(0x1337)),
-        dst: addr("N6DRC"),
-        src: addr("N6NFI"),
+        dst: ham("N6DRC"),
+        src: ham("N6NFI"),
         ..FrameInfo::EMPTY
     };
     let payload =
@@ -86,7 +83,7 @@ fn roundtrip_beacon_with_netid() {
 #[test]
 fn roundtrip_data_with_relay() {
     let frame =
-        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((addr("VK3XX"), Direction::Inbound)));
+        FrameInfo::data(ham("X1X"), ham("HUXLEY"), Some((ham("VK3XX"), Direction::Inbound)));
     let payload = b"Hello";
     let bytes = frame.to_vec(payload);
     let (decoded, decoded_payload) = FrameInfo::parse(&bytes).unwrap();
@@ -99,9 +96,9 @@ fn roundtrip_data_ack_requested_from_relay() {
     let frame = FrameInfo {
         frame_type: FrameType::Data,
         ack_requested: true,
-        dst: addr("X1X"),
-        src: addr("HUXLEY"),
-        relay: Some((addr("N6DRC"), Direction::Outbound)),
+        dst: ham("X1X"),
+        src: ham("HUXLEY"),
+        relay: Some((ham("N6DRC"), Direction::Outbound)),
         ..FrameInfo::EMPTY
     };
     let payload = b"test";
@@ -114,7 +111,7 @@ fn roundtrip_data_ack_requested_from_relay() {
 
 #[test]
 fn the_builders_set_type_network_and_ack_request() {
-    let frame = FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None)
+    let frame = FrameInfo::data(ham("N6DRC"), ham("N6NFI"), None)
         .as_type(FrameType::Beacon)
         .with_network_id(Some(NetworkId::new(0x1337)))
         .with_ack_requested(true);
@@ -126,7 +123,7 @@ fn the_builders_set_type_network_and_ack_request() {
 
 #[test]
 fn a_six_octet_address_has_length_code_2() {
-    let frame = FrameInfo::data(addr("N6DRC"), addr("KJ6QOH/P"), None);
+    let frame = FrameInfo::data(ham("N6DRC"), ham("KJ6QOH/P"), None);
     assert_eq!(frame.frame_type(), FrameType::Data);
     assert_eq!(
         frame.to_vec(b""),
@@ -144,7 +141,7 @@ fn an_ack_names_the_checksum_it_answers() {
     let (frame, payload) = FrameInfo::parse(&[0x21, 0x5C, 0xB6, 0x26, 0xE8, 0xBE, 0xEF]).unwrap();
     assert_eq!(
         (frame.frame_type(), frame.src(), frame.ack_crc(), payload),
-        (FrameType::Ack, addr("N6NFI"), 0xBEEF, &[][..])
+        (FrameType::Ack, ham("N6NFI"), 0xBEEF, &[][..])
     );
 }
 
@@ -166,7 +163,7 @@ fn parse_bad_version() {
 /// key index 7, counter 0x01020304 and an 8-octet MIC of 0xAA.
 fn secured() -> (FrameInfo, Vec<u8>) {
     let mic = Mic::from_octets(&[0xAA; 8]).unwrap();
-    let frame = FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).with_security(Some(Security {
+    let frame = FrameInfo::data(ham("N6DRC"), ham("N6NFI"), None).with_security(Some(Security {
         encrypted: false,
         key: KeyId::Index(7),
         counter: 0x0102_0304,
@@ -211,7 +208,7 @@ fn a_secured_frame_names_its_key_counter_and_mic_length() {
 
 #[test]
 fn a_key_named_by_addresses_has_no_key_index_on_the_wire() {
-    let frame = FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).with_security(Some(Security {
+    let frame = FrameInfo::data(ham("N6DRC"), ham("N6NFI"), None).with_security(Some(Security {
         encrypted: true,
         key: KeyId::Pair,
         counter: 9,
@@ -228,7 +225,7 @@ fn a_key_named_by_addresses_has_no_key_index_on_the_wire() {
 
 #[test]
 fn the_parser_says_where_a_secured_frames_parts_lie() {
-    let frame = FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).with_security(Some(Security {
+    let frame = FrameInfo::data(ham("N6DRC"), ham("N6NFI"), None).with_security(Some(Security {
         encrypted: true,
         key: KeyId::Pair,
         counter: 9,
@@ -248,7 +245,7 @@ fn the_parser_says_where_a_secured_frames_parts_lie() {
             mic: 16..20,
         })
     );
-    let plain = FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).to_vec(b"x");
+    let plain = FrameInfo::data(ham("N6DRC"), ham("N6NFI"), None).to_vec(b"x");
     assert_eq!(FrameInfo::parse_spanned(&plain).unwrap().1, None);
 }
 
@@ -303,10 +300,10 @@ fn parse_truncated_src_address() {
 fn parse_truncated_relay_address() {
     // Data frame with relay flag set but relay bytes truncated.
     let frame =
-        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((addr("VK3XX"), Direction::Inbound)));
+        FrameInfo::data(ham("X1X"), ham("HUXLEY"), Some((ham("VK3XX"), Direction::Inbound)));
     let bytes = frame.to_vec(b"");
     // Chop off the relay address bytes.
-    let relay_start = bytes.len() - addr("VK3XX").len();
+    let relay_start = bytes.len() - ham("VK3XX").len();
     let truncated = &bytes[..relay_start];
     assert_eq!(FrameInfo::parse(truncated), Err(Error::TooShort(truncated.len())));
 }
@@ -325,10 +322,10 @@ fn parse_truncated_ack_crc() {
 fn roundtrip_relay_direction_toward() {
     // Inbound encodes direction bit = 0.
     let frame =
-        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((addr("VK3XX"), Direction::Inbound)));
+        FrameInfo::data(ham("X1X"), ham("HUXLEY"), Some((ham("VK3XX"), Direction::Inbound)));
     let bytes = frame.to_vec(b"test");
     let (decoded, payload) = FrameInfo::parse(&bytes).unwrap();
-    assert_eq!(decoded.relay(), Some((addr("VK3XX"), Direction::Inbound)));
+    assert_eq!(decoded.relay(), Some((ham("VK3XX"), Direction::Inbound)));
     assert_eq!(payload, b"test");
 }
 
@@ -336,16 +333,16 @@ fn roundtrip_relay_direction_toward() {
 fn roundtrip_relay_direction_from() {
     // Outbound encodes direction bit = 1.
     let frame =
-        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((addr("N6DRC"), Direction::Outbound)));
+        FrameInfo::data(ham("X1X"), ham("HUXLEY"), Some((ham("N6DRC"), Direction::Outbound)));
     let bytes = frame.to_vec(b"relayed");
     let (decoded, payload) = FrameInfo::parse(&bytes).unwrap();
-    assert_eq!(decoded.relay(), Some((addr("N6DRC"), Direction::Outbound)));
+    assert_eq!(decoded.relay(), Some((ham("N6DRC"), Direction::Outbound)));
     assert_eq!(payload, b"relayed");
 }
 
 #[test]
 fn no_relay_means_no_direction() {
-    let frame = FrameInfo::data(addr("X1X"), addr("HUXLEY"), None);
+    let frame = FrameInfo::data(ham("X1X"), ham("HUXLEY"), None);
     assert_eq!(frame.relay(), None);
     let bytes = frame.to_vec(b"");
     let (decoded, _) = FrameInfo::parse(&bytes).unwrap();
@@ -356,7 +353,7 @@ fn no_relay_means_no_direction() {
 
 #[test]
 fn parse_data_frame() {
-    let frame = FrameInfo::data(addr("X1X"), addr("HUXLEY"), None);
+    let frame = FrameInfo::data(ham("X1X"), ham("HUXLEY"), None);
     let bytes = frame.to_vec(b"payload");
     assert_eq!(FrameInfo::parse(&bytes), Ok((frame, &b"payload"[..])));
 }
@@ -364,7 +361,7 @@ fn parse_data_frame() {
 #[test]
 fn parse_data_with_relay() {
     let frame =
-        FrameInfo::data(addr("X1X"), addr("HUXLEY"), Some((addr("VK3XX"), Direction::Inbound)));
+        FrameInfo::data(ham("X1X"), ham("HUXLEY"), Some((ham("VK3XX"), Direction::Inbound)));
     let bytes = frame.to_vec(b"test");
     assert_eq!(FrameInfo::parse(&bytes), Ok((frame, &b"test"[..])));
 }
@@ -454,8 +451,8 @@ fn ack_encodes_dst_len_zero() {
     // must be 0.
     let frame = FrameInfo {
         frame_type: FrameType::Ack,
-        dst: addr("N6DRC"), // non-empty dst — encoder must ignore it
-        src: addr("N6NFI"),
+        dst: ham("N6DRC"), // non-empty dst — encoder must ignore it
+        src: ham("N6NFI"),
         ack_crc: 0x1234,
         ..FrameInfo::EMPTY
     };
@@ -470,7 +467,7 @@ fn ack_spec_vector_fcf_msb() {
     // version=0, frame_type=2(Ack), dst_len=0, src_len=1(4 bytes)
     let frame = FrameInfo {
         frame_type: FrameType::Ack,
-        src: addr("N6NFI"),
+        src: ham("N6NFI"),
         ack_crc: 0xBEEF,
         ..FrameInfo::EMPTY
     };
@@ -489,7 +486,7 @@ fn reject_ack_with_nonzero_dst_len() {
         .with_frame_type(FrameType::Ack.to_u8())
         .with_dst_len(AddrLen::from_bits(1)) // invalid for Ack
         .with_src_len(AddrLen::from_bits(1));
-    let src_bytes = addr("N6NFI").as_bytes()[..4].to_vec();
+    let src_bytes = ham("N6NFI").as_bytes()[..4].to_vec();
     let mut bytes = vec![msb.into_bits()];
     bytes.extend_from_slice(&src_bytes);
     bytes.extend_from_slice(&0xBEEFu16.to_be_bytes());
@@ -512,7 +509,7 @@ fn fcf_lsb_all_flags() {
 
 #[test]
 fn an_eight_octet_address_has_length_code_3() {
-    let frame = FrameInfo::data(addr("N6DRC"), addr("KJ6QOH/P/MM"), None);
+    let frame = FrameInfo::data(ham("N6DRC"), ham("KJ6QOH/P/MM"), None);
     assert_eq!(
         frame.to_vec(b""),
         [0x17, 0x00, 0x5C, 0xAC, 0x70, 0xF8, 0x46, 0x71, 0x6C, 0xA0, 0xE9, 0xE5, 0x53, 0x48]

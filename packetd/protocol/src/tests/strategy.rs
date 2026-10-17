@@ -24,32 +24,20 @@ use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address;
 use urf::types::rose::Digit;
-use urf::types::station::Callsign;
-use urf::types::station::{Id, Ssid};
+use urf::types::station::testing;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, SupervisoryKind, UnnumberedKind};
 use urf_protocol::seq::Seq;
 
 /// Proptest's case count for every codec property.
 pub(crate) const CASES: u32 = 1024;
 
-/// One to six uppercase letters and digits.
-pub(crate) fn callsign() -> impl Strategy<Value = Callsign> {
-    "[A-Z0-9]{1,6}".prop_map(|text| Callsign::try_from(text.as_str()).unwrap())
-}
-
-/// Zero to fifteen.
-pub(crate) fn ssid() -> impl Strategy<Value = Ssid> {
-    (0u8..16).prop_map(|n| Ssid::from_repr(n).unwrap())
-}
-
-/// A callsign and an SSID.
-pub(crate) fn id() -> impl Strategy<Value = Id> {
-    (callsign(), ssid()).prop_map(|(call, ssid)| Id::new(call, ssid))
-}
-
 /// An address subfield with any C/H bit and any reserved bits.
 pub(crate) fn wire_id() -> impl Strategy<Value = WireId> {
-    (id(), any::<bool>(), 0u8..4).prop_map(|(id, c_or_h, reserved)| WireId { id, c_or_h, reserved })
+    (testing::any_id(), any::<bool>(), 0u8..4).prop_map(|(id, c_or_h, reserved)| WireId {
+        id,
+        c_or_h,
+        reserved,
+    })
 }
 
 /// Either modulus.
@@ -159,7 +147,7 @@ pub(crate) fn xid_params() -> impl Strategy<Value = XidParams> {
 
 /// A node's address in a NET/ROM header.
 pub(crate) fn node_address() -> impl Strategy<Value = NodeAddress> {
-    id().prop_map(NodeAddress::from)
+    testing::any_id().prop_map(NodeAddress::from)
 }
 
 /// Six characters as a NODES broadcast holds them, spaces and all.
@@ -211,8 +199,8 @@ pub(crate) fn transport_header() -> impl Strategy<Value = TransportHeader> {
 pub(crate) fn connect_request() -> impl Strategy<Value = ConnectRequestInfo> {
     (
         any::<u8>(),
-        id(),
-        id(),
+        testing::any_id(),
+        testing::any_id(),
         proptest::option::of(
             (0..=0x0FFFu16)
                 .prop_map(|seconds| CircuitT1::new(seconds).expect("twelve bits of seconds")),
@@ -229,9 +217,14 @@ pub(crate) fn netrom_frame() -> impl Strategy<Value = NetRomFrame> {
 
 /// A NODES destination.
 pub(crate) fn nodes_entry() -> impl Strategy<Value = NodesEntry> {
-    (id(), alias(), id(), any::<u8>()).prop_map(|(destination, alias, best_neighbor, quality)| {
-        NodesEntry { destination, alias, best_neighbor, quality: Quality::new(quality) }
-    })
+    (testing::any_id(), alias(), testing::any_id(), any::<u8>()).prop_map(
+        |(destination, alias, best_neighbor, quality)| NodesEntry {
+            destination,
+            alias,
+            best_neighbor,
+            quality: Quality::new(quality),
+        },
+    )
 }
 
 /// A NODES broadcast.
@@ -257,9 +250,13 @@ fn rip_option() -> impl Strategy<Value = RipOption> {
 
 /// A routing information packet.
 pub(crate) fn rip() -> impl Strategy<Value = Rip> {
-    (id(), any::<u8>(), 0u16..=60_000, prop::collection::vec(rip_option(), 0..4)).prop_map(
-        |(node, hops, ticks, options)| Rip { node, hops, time: TargetTime::new(ticks), options },
-    )
+    (testing::any_id(), any::<u8>(), 0u16..=60_000, prop::collection::vec(rip_option(), 0..4))
+        .prop_map(|(node, hops, ticks, options)| Rip {
+            node,
+            hops,
+            time: TargetTime::new(ticks),
+            options,
+        })
 }
 
 /// A routing information frame.
@@ -342,14 +339,19 @@ pub(crate) fn rose_packet() -> impl Strategy<Value = Packet> {
 }
 
 fn party() -> impl Strategy<Value = Party> {
-    (rose_address(), id(), prop::collection::vec(id(), 0..=MAX_DIGIS))
+    (rose_address(), testing::any_id(), prop::collection::vec(testing::any_id(), 0..=MAX_DIGIS))
         .prop_map(|(address, call, digis)| Party { address, call, digis })
 }
 
 /// Facilities naming both parties, and perhaps a random number and a
 /// failed station.
 pub(crate) fn facilities() -> impl Strategy<Value = Facilities> {
-    (party(), party(), prop::option::of(any::<u16>()), prop::option::of((id(), rose_address())))
+    (
+        party(),
+        party(),
+        prop::option::of(any::<u16>()),
+        prop::option::of((testing::any_id(), rose_address())),
+    )
         .prop_map(|(called, calling, rand, failed)| Facilities {
             called,
             calling,

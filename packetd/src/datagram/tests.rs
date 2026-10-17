@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-
-fn id(call: &str) -> station::Id {
-    station::Id::try_from(call).unwrap()
-}
+use urf::types::station::testing::id;
 
 fn ui(port: port::Id) -> Datagram {
     Datagram {

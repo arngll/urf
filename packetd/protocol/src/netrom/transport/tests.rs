@@ -3,6 +3,7 @@
 //! The circuit's worked examples and theorems: connect, data, acknowledgment, choke and disconnect at each end, and the properties the model states.
 
 use super::*;
+use urf::types::station::testing::id;
 
 impl Circuit {
     fn is_connected(&self) -> bool {
@@ -22,10 +23,6 @@ impl Circuit {
     fn choked(&self) -> bool {
         self.choked
     }
-}
-
-fn id(s: &str) -> station::Id {
-    station::Id::try_from(s).unwrap()
 }
 
 fn params() -> Params {

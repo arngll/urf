@@ -7,11 +7,7 @@ fn seq(value: u8) -> Seq<Mod8> {
     Seq::at(value).unwrap()
 }
 use crate::rose::facility::Party;
-use urf::types::station;
-
-fn id(s: &str) -> station::Id {
-    station::Id::try_from(s).unwrap()
-}
+use urf::types::station::testing::id;
 
 fn facilities() -> Facilities {
     Facilities {

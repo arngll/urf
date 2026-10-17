@@ -9,15 +9,12 @@ use urf::types::netrom::routing::Quality;
 
 use super::*;
 use crate::identity::{NetromNode, PortIdentity};
+use urf::types::station::testing::id;
 
 const VHF: port::Id = match port::Id::new(1) {
     Some(id) => id,
     None => panic!("a port"),
 };
-
-fn id(call: &str) -> station::Id {
-    station::Id::try_from(call).expect("a station")
-}
 
 struct Station {
     stack: Stack,

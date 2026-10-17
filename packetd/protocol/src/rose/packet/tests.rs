@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::types::station::testing::id;
 
 fn seq(value: u8) -> Seq<Mod8> {
     Seq::at(value).unwrap()
@@ -272,7 +273,7 @@ fn a_clear_says_where_the_call_failed_and_a_plain_one_stays_five_bytes() {
     // that wants only the cause reads the first five bytes and is
     // unbothered, which is what Linux does with a clear.
     let failed = crate::rose::facility::Failed {
-        call: urf::types::station::Id::try_from("VK2XYZ").unwrap(),
+        call: id("VK2XYZ"),
         address: Address::parse_str("2080999999").unwrap(),
     };
     let pkt = Packet {

@@ -12,7 +12,6 @@ use protocol::ax25::Unnumbered;
 use tokio_stream::StreamExt;
 use tonic::transport::Channel;
 use tonic_types::StatusExt;
-use urf::types::arngll::HamAddr;
 use urf::types::netrom::routing::Quality;
 use urf::types::station;
 use urf_protocol::ax25::{
@@ -21,12 +20,10 @@ use urf_protocol::ax25::{
 
 use super::Service;
 use crate::{port, switch};
+use urf::types::arngll::testing::ham;
+use urf::types::station::testing::id;
 
 const VHF: port::Id = port::Id::num(1);
-
-fn id(call: &str) -> station::Id {
-    station::Id::try_from(call).unwrap()
-}
 
 type Started = tokio::sync::mpsc::UnboundedReceiver<(Duration, tokio::sync::oneshot::Sender<()>)>;
 
@@ -72,11 +69,7 @@ async fn served(service: Service) -> String {
 }
 
 async fn engine() -> Engine {
-    engine_with_mac(test_mac).await
-}
-
-fn test_mac(tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
-    test_mac_of("NJ7P", tx)
+    engine_with_mac(|tx| test_mac_of("NJ7P", tx)).await
 }
 
 fn test_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
@@ -84,9 +77,7 @@ fn test_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Ma
 }
 
 fn bare_mac_of(call: &str, tx: crossbeam_channel::Sender<Bytes>) -> port::Mac {
-    port::Mac::for_tests("vhf", id(call), tx)
-        .with_hamaddrs(&[HamAddr::try_from_callsign(call).unwrap()])
-        .with_digipeat(vec![id("RELAY")], None)
+    port::Mac::station_for_tests("vhf", call, tx).with_digipeat(vec![id("RELAY")], None)
 }
 
 async fn engine_with_mac(
@@ -1136,7 +1127,7 @@ async fn an_arngll_message_to_a_station_is_sent_again_until_acknowledged() {
     up.send(send(1, b"hello")).await.unwrap();
     let (first, payload, raw) = arngll_on_wire(&engine.wire);
     assert!(first.ack_requested());
-    assert_eq!(first.dst(), HamAddr::try_from_callsign("N7LEM").unwrap());
+    assert_eq!(first.dst(), ham("N7LEM"));
     assert_eq!(payload, b"hello");
     let (after, expire) = started(&mut engine.timers).await;
     assert_eq!(after, Duration::from_millis(3000));

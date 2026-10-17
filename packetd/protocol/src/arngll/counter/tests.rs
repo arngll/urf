@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::types::arngll::testing::ham;
 
 fn block(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).unwrap()
 }
 
 fn n7lem() -> HamAddr {
-    HamAddr::try_from_callsign("N7LEM").unwrap()
+    ham("N7LEM")
 }
 
 #[test]
@@ -18,7 +19,7 @@ fn a_counter_a_peer_has_used_or_one_below_it_is_a_replay() {
     assert!(!peers.take(n7lem(), 4), "one below");
     assert!(peers.take(n7lem(), 9), "a gap is frames not heard");
     assert!(!peers.take(n7lem(), 6));
-    let w1aw = HamAddr::try_from_callsign("W1AW").unwrap();
+    let w1aw = ham("W1AW");
     assert!(peers.take(w1aw, 0), "each peer its own");
 }
 

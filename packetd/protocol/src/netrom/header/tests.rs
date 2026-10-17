@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf::types::station::testing::id;
 
 fn make_node_addr(call: &str, ssid: u8) -> [u8; 7] {
     let id = station::Id::try_from(
@@ -15,7 +16,7 @@ fn make_node_addr(call: &str, ssid: u8) -> [u8; 7] {
 fn node_address_roundtrip() {
     let bytes = make_node_addr("NJ7P", 7);
     let na = NodeAddress::parse(&bytes).unwrap();
-    assert_eq!(na.id, station::Id::try_from("NJ7P-7").unwrap());
+    assert_eq!(na.id, id("NJ7P-7"));
     assert_eq!(na.encode(), bytes);
 }
 
@@ -26,13 +27,13 @@ fn node_address_ignores_extension_bit() {
     let mut bytes = make_node_addr("NJ7P", 0);
     bytes[6] |= 0x01; // Set extension bit.
     let na = NodeAddress::parse(&bytes).unwrap();
-    assert_eq!(na.id, station::Id::try_from("NJ7P").unwrap());
+    assert_eq!(na.id, id("NJ7P"));
 }
 
 #[test]
 fn network_header_roundtrip() {
-    let origin = NodeAddress { id: station::Id::try_from("NJ7P").unwrap() };
-    let destination = NodeAddress { id: station::Id::try_from("N7LEM-2").unwrap() };
+    let origin = NodeAddress { id: id("NJ7P") };
+    let destination = NodeAddress { id: id("N7LEM-2") };
     let hdr = NetworkHeader { origin, destination, ttl: 7 };
     let bytes = hdr.encode();
     assert_eq!(bytes.len(), 15);
@@ -179,14 +180,14 @@ fn error_source_unknown_opcode_is_none() {
 
 #[test]
 fn node_address_display() {
-    let na = NodeAddress { id: station::Id::try_from("NJ7P-7").unwrap() };
+    let na = NodeAddress { id: id("NJ7P-7") };
     // NodeAddress Display delegates to station::Id Display.
     assert_eq!(na.to_string(), "NJ7P-7");
 }
 
 #[test]
 fn node_address_display_no_ssid() {
-    let na = NodeAddress { id: station::Id::try_from("NJ7P").unwrap() };
+    let na = NodeAddress { id: id("NJ7P") };
     assert_eq!(na.to_string(), "NJ7P");
 }
 
@@ -194,7 +195,7 @@ fn node_address_display_no_ssid() {
 
 #[test]
 fn node_address_id_accessor() {
-    let expected = station::Id::try_from("N7LEM-2").unwrap();
+    let expected = id("N7LEM-2");
     let na = NodeAddress { id: expected };
     assert_eq!(na.id(), expected);
 }
@@ -260,12 +261,8 @@ fn a_datagram_header_roundtrips_and_names_its_family() {
 
 #[test]
 fn connect_request_and_ack_info_roundtrip() {
-    let request = ConnectRequestInfo {
-        window: 4,
-        user: station::Id::try_from("N7LEM-5").unwrap(),
-        node: station::Id::try_from("N7LEM").unwrap(),
-        t1: None,
-    };
+    let request =
+        ConnectRequestInfo { window: 4, user: id("N7LEM-5"), node: id("N7LEM"), t1: None };
     let bytes = request.encode();
     assert_eq!(bytes[0], 4);
     assert_eq!(ConnectRequestInfo::parse(&bytes).unwrap(), request);
@@ -363,8 +360,8 @@ fn is_connection_refused_false_for_disconnect_req() {
 
 #[test]
 fn network_header_encode_preserves_ttl() {
-    let origin = NodeAddress { id: station::Id::try_from("NJ7P").unwrap() };
-    let destination = NodeAddress { id: station::Id::try_from("N7LEM").unwrap() };
+    let origin = NodeAddress { id: id("NJ7P") };
+    let destination = NodeAddress { id: id("N7LEM") };
     let hdr = NetworkHeader { origin, destination, ttl: 255 };
     let bytes = hdr.encode();
     assert_eq!(bytes[14], 255);
@@ -380,7 +377,7 @@ fn network_header_bad_origin_address() {
     // Origin: all-space callsign (empty).
     bytes[0..7].copy_from_slice(&[0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60]);
     // Destination: valid NJ7P.
-    let dest = NodeAddress { id: station::Id::try_from("NJ7P").unwrap() };
+    let dest = NodeAddress { id: id("NJ7P") };
     bytes[7..14].copy_from_slice(&dest.encode());
     bytes[14] = 7;
     let result = NetworkHeader::parse(&bytes);
@@ -391,7 +388,7 @@ fn network_header_bad_origin_address() {
 fn network_header_bad_destination_address() {
     let mut bytes = [0u8; 15];
     // Origin: valid NJ7P.
-    let orig = NodeAddress { id: station::Id::try_from("NJ7P").unwrap() };
+    let orig = NodeAddress { id: id("NJ7P") };
     bytes[0..7].copy_from_slice(&orig.encode());
     // Destination: all-space callsign (empty).
     bytes[7..14].copy_from_slice(&[0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x60]);
@@ -443,7 +440,7 @@ fn service_by_number_ignores_the_flag_bits() {
 
 #[test]
 fn a_network_header_says_how_long_the_short_input_was_and_where_a_bad_byte_lies() {
-    let n7lem = NodeAddress::from(station::Id::try_from("N7LEM").unwrap());
+    let n7lem = NodeAddress::from(id("N7LEM"));
     let mut bytes = [n7lem.encode(), n7lem.encode()].concat();
     bytes.push(7);
     assert_eq!(NetworkHeader::parse(&bytes[..10]), Err(Error::TooShort(10)));
@@ -460,12 +457,7 @@ fn a_network_header_says_how_long_the_short_input_was_and_where_a_bad_byte_lies(
 /// writes the same two octets (af_netrom.c:1008, nr_subr.c:174).
 #[test]
 fn a_bpq_connect_request_holds_its_t1_after_the_fifteen_bytes() {
-    let plain = ConnectRequestInfo {
-        window: 4,
-        user: station::Id::try_from("N7LEM-5").unwrap(),
-        node: station::Id::try_from("N7LEM").unwrap(),
-        t1: None,
-    };
+    let plain = ConnectRequestInfo { window: 4, user: id("N7LEM-5"), node: id("N7LEM"), t1: None };
     let bpq = ConnectRequestInfo { t1: Some(CircuitT1::new(300).unwrap()), ..plain };
     let mut bytes = plain.encode();
     assert_eq!(bytes.len(), 15);

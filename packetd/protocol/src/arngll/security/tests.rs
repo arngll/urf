@@ -2,11 +2,7 @@
 
 use super::*;
 use crate::arngll::{Direction, KeyId, MicLen, Security};
-use urf::types::arngll::HamAddr;
-
-fn addr(call: &str) -> HamAddr {
-    HamAddr::try_from_callsign(call).unwrap()
-}
+use urf::types::arngll::testing::ham;
 
 fn key() -> Key {
     Key::new(*b"a key of sixteen")
@@ -15,9 +11,7 @@ fn key() -> Key {
 /// A frame from N6NFI to N6DRC saying "hello", secured as
 /// `security` says, encoded and not yet sealed.
 fn unsealed(security: Security) -> Vec<u8> {
-    FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None)
-        .with_security(Some(security))
-        .to_vec(b"hello")
+    FrameInfo::data(ham("N6DRC"), ham("N6NFI"), None).with_security(Some(security)).to_vec(b"hello")
 }
 
 fn encrypted() -> Security {
@@ -71,12 +65,12 @@ fn a_change_to_anything_the_mic_covers_or_another_key_is_refused() {
 #[test]
 fn the_relay_address_is_not_covered_as_the_specification_has_it() {
     let mut wire =
-        FrameInfo::data(addr("N6DRC"), addr("N6NFI"), Some((addr("VK3XX"), Direction::Inbound)))
+        FrameInfo::data(ham("N6DRC"), ham("N6NFI"), Some((ham("VK3XX"), Direction::Inbound)))
             .with_security(Some(Security::authenticated(KeyId::Pair, 1, MicLen::Octets8)))
             .to_vec(b"via");
     seal(&key(), &mut wire).unwrap();
     let relay = 10..14;
-    wire[relay].copy_from_slice(addr("W1AW").as_bytes());
+    wire[relay].copy_from_slice(ham("W1AW").as_bytes());
     assert!(open(&key(), &wire).is_ok());
 }
 
@@ -93,12 +87,12 @@ fn an_address_sent_longer_than_it_needs_opens_as_it_was_sealed() {
     wire.extend([0; 8]);
     seal(&key(), &mut wire).unwrap();
     let (heard, payload) = open(&key(), &wire).unwrap();
-    assert_eq!((heard.src(), payload), (addr("N6NFI"), b"p".to_vec()));
+    assert_eq!((heard.src(), payload), (ham("N6NFI"), b"p".to_vec()));
 }
 
 #[test]
 fn an_unsecured_frame_is_neither_sealed_nor_opened() {
-    let mut wire = FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None).to_vec(b"plain");
+    let mut wire = FrameInfo::data(ham("N6DRC"), ham("N6NFI"), None).to_vec(b"plain");
     assert_eq!(seal(&key(), &mut wire), Err(Error::NotSecured));
     assert_eq!(open(&key(), &wire), Err(Error::NotSecured));
 }
@@ -120,7 +114,7 @@ fn a_sixteen_octet_mic_seals_and_opens() {
 
 #[test]
 fn a_payload_of_a_gibibyte_is_too_long_to_seal() {
-    let head = FrameInfo::data(addr("N6DRC"), addr("N6NFI"), None)
+    let head = FrameInfo::data(ham("N6DRC"), ham("N6NFI"), None)
         .with_security(Some(encrypted()))
         .to_vec(b"");
     let mut wire = std::vec![0; head.len() + (1 << 30)];

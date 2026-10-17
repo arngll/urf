@@ -44,6 +44,7 @@ serde_json = "1"
 tempfile.workspace = true
 
 [dev-dependencies]
+urf = { path = "../urf", default-features = false, features = ["test-util"] }
 prost.workspace = true
 tracing-subscriber.workspace = true
 h2 = "0.4"

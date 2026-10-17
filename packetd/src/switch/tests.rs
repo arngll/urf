@@ -8,6 +8,8 @@ use protocol::ax25::Frame;
 use protocol::ax25::Unnumbered;
 use std::time::Duration;
 use urf::types::arngll::HamAddr;
+use urf::types::arngll::testing::ham;
+use urf::types::station::testing::id;
 use urf_protocol::ax25::ControlField;
 use urf_protocol::ax25::Final;
 use urf_protocol::ax25::Modulus;
@@ -111,7 +113,7 @@ impl Links for Recorded {
 #[test]
 fn management_acts_on_each_command_through_the_links_it_is_given() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&["vhf", "uhf"]);
-    let key = |call: &str| (test_id(call), test_id("NJ7P"));
+    let key = |call: &str| (id(call), id("NJ7P"));
     for (call, port) in [("N7LEM", VHF), ("VK2DOT", UHF)] {
         let (_frame_tx, frames) = crossbeam_channel::bounded(1);
         handle.request_new_link(inbound_born(key(call), port, frames, Served::Nobody));
@@ -136,20 +138,8 @@ fn management_acts_on_each_command_through_the_links_it_is_given() {
     assert!(!management.manage(&mut links, Command::Shutdown));
 }
 
-fn test_id(call: &str) -> station::Id {
-    station::Id::try_from(call).unwrap()
-}
-
 const VHF: port::Id = port::Id::num(1);
 const UHF: port::Id = port::Id::num(2);
-
-/// Build a Mac for test use with a port name and its transmit channel.
-fn test_mac(name: &str, tx: crossbeam_channel::Sender<Bytes>) -> Arc<port::Mac> {
-    Arc::new(
-        port::Mac::for_tests(name, test_id("NJ7P"), tx)
-            .with_hamaddrs(&[HamAddr::try_from_callsign("NJ7P").unwrap()]),
-    )
-}
 
 /// Helper: build a Handle with the given port names and a
 /// management channel, returning the handle plus the mgmt receiver
@@ -167,10 +157,10 @@ fn test_handle(
     for (i, &name) in port_names.iter().enumerate() {
         let id = port::Id::num(i as u16 + 1);
         let (tx, rx) = crossbeam_channel::unbounded();
-        ports.insert(id, test_mac(name, tx));
+        ports.insert(id, Arc::new(port::Mac::station_for_tests(name, "NJ7P", tx)));
         port_rxs.insert(id, rx);
     }
-    let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+    let handle = Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
     (handle, mgmt_rx, port_rxs)
 }
 
@@ -195,7 +185,7 @@ fn handle_starts_empty() {
 fn handle_link_routing() {
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
 
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
 
     // Unknown key returns None.
     assert!(handle.lookup_link(&key).is_none());
@@ -211,8 +201,8 @@ fn handle_link_routing() {
     let frame = dummy_frame();
     sender.send(frame).unwrap();
     let received = link_rx.recv().unwrap();
-    assert_eq!(*received.dst_id(), test_id("NJ7P"));
-    assert_eq!(*received.src_id(), test_id("N7LEM"));
+    assert_eq!(*received.dst_id(), id("NJ7P"));
+    assert_eq!(*received.src_id(), id("N7LEM"));
 
     // Remove the link.
     handle.remove_link(&key);
@@ -239,7 +229,7 @@ fn handle_mac_lookup() {
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
     let mac = handle.mac(VHF).expect("vhf mac should exist");
     assert_eq!(mac.name(), "vhf");
-    assert_eq!(mac.local_id(), Some(test_id("NJ7P")));
+    assert_eq!(mac.local_id(), Some(id("NJ7P")));
 
     assert!(handle.mac(UHF).is_none());
 }
@@ -296,8 +286,8 @@ fn placeholder(
 
 fn queue_sabm(link_tx: &crossbeam_channel::Sender<protocol::ax25::Addressed>) {
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -309,7 +299,7 @@ fn management_new_link_spawns_thread() {
     let (handle, mgmt_rx, port_rxs) = test_handle(&["vhf"]);
     let vhf_rx = &port_rxs[&VHF];
 
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
 
     // Create a placeholder link entry (as dispatch_to_link does).
     let (link_tx, link_rx) = placeholder(&handle, key);
@@ -363,7 +353,7 @@ fn management_new_link_spawns_thread() {
 #[test]
 fn handle_request_new_link_sends_command() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
     let (_link_tx, link_rx) = crossbeam_channel::bounded(64);
 
     let (attachment, _session) = session::attach();
@@ -383,7 +373,7 @@ fn handle_request_new_link_sends_command() {
 #[test]
 fn handle_link_down_sends_command() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&[]);
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
 
     handle.link_down(key);
 
@@ -412,7 +402,7 @@ fn management_link_down_removes_entry() {
     // keeping a Handle (and its mgmt sender) alive.
     let links = Arc::clone(&handle.shared.links);
 
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
 
     // Pre-insert a link entry so there is something to remove.
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();
@@ -446,19 +436,19 @@ fn dispatch_rejects_at_max_links() {
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    ports.insert(VHF, test_mac("vhf", port_tx));
+    ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
     let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
     let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("NJ7P")),
+        crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // First SABM: should create a link.
     let sabm1 = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -468,8 +458,8 @@ fn dispatch_rejects_at_max_links() {
 
     // Second SABM from a different source: should be rejected.
     let sabm2 = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("VK3XX"),
+        id("NJ7P"),
+        id("VK3XX"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -483,12 +473,12 @@ fn dispatch_max_links_zero_rejects_all() {
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    ports.insert(VHF, test_mac("vhf", port_tx));
+    ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
     let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 0);
 
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -502,7 +492,7 @@ fn link_teardown_frees_count_for_new_links() {
     // a new link should be accepted.
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
 
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
     let (link_tx, _link_rx) = crossbeam_channel::unbounded();
     handle.insert_link(key, LinkEntry::new(VHF, link_tx).0);
     assert_eq!(handle.link_count(), 1);
@@ -541,7 +531,7 @@ fn shutdown_with_active_link_completes() {
     let (handle, mgmt_rx, port_rxs) = test_handle(&["vhf"]);
     let vhf_rx = &port_rxs[&VHF];
 
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
 
     // Create a placeholder link entry (as dispatch_to_link does).
     let (link_tx, link_rx) = placeholder(&handle, key);
@@ -591,7 +581,7 @@ fn shutdown_with_active_link_completes() {
 #[test]
 fn handle_survives_poisoned_link_table() {
     let (handle, _mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
 
     // Poison the RwLock by panicking while holding a write guard.
     let links = Arc::clone(&handle.shared.links);
@@ -617,7 +607,7 @@ fn handle_survives_poisoned_link_table() {
 #[test]
 fn link_guard_sends_link_down_on_normal_exit() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&[]);
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
 
     with_link_guard(key, &handle, || {
         // Normal exit — guard should still send LinkDown.
@@ -633,7 +623,7 @@ fn link_guard_sends_link_down_on_normal_exit() {
 #[test]
 fn link_guard_sends_link_down_on_panic() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&[]);
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
 
     with_link_guard(key, &handle, || {
         panic!("simulated link thread panic");
@@ -667,9 +657,9 @@ fn test_mac_digipeating_to(
     tx: crossbeam_channel::Sender<Bytes>,
 ) -> Arc<port::Mac> {
     Arc::new(
-        port::Mac::for_tests(name, test_id(local), tx)
+        port::Mac::for_tests(name, id(local), tx)
             .with_hamaddrs(&[HamAddr::try_from_callsign(local).unwrap()])
-            .with_digipeat(aliases.iter().map(|a| test_id(a)).collect(), digipeat_to),
+            .with_digipeat(aliases.iter().map(|a| id(a)).collect(), digipeat_to),
     )
 }
 
@@ -681,7 +671,7 @@ fn test_handle_with_digipeat(
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     ports.insert(VHF, test_mac_with_digipeat("vhf", local, aliases, port_tx));
-    let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+    let handle = Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
     (handle, mgmt_rx, port_rx)
 }
 
@@ -694,15 +684,15 @@ fn test_handle_speaking_v20_to(
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut overrides = BTreeMap::new();
-    overrides.insert(test_id(peer), protocol::ax25::Version::V20);
+    overrides.insert(id(peer), protocol::ax25::Version::V20);
     let mac = Arc::new(
-        port::Mac::for_tests("vhf", test_id(local), port_tx)
+        port::Mac::for_tests("vhf", id(local), port_tx)
             .with_hamaddrs(&[HamAddr::try_from_callsign(local).unwrap()])
             .with_peer_versions(overrides),
     );
     let mut ports = BTreeMap::new();
     ports.insert(VHF, mac);
-    let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+    let handle = Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
     (handle, mgmt_rx, port_rx)
 }
 
@@ -711,15 +701,15 @@ fn route_frame_ax25_for_us_creates_link() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("NJ7P")),
+        crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // SABM from N7LEM to NJ7P — should create a link.
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -728,7 +718,7 @@ fn route_frame_ax25_for_us_creates_link() {
     let _session = calls.accept_held();
 
     // A link entry should exist.
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
     assert!(handle.lookup_link(&key).is_some(), "link should be created for frame addressed to us");
 
     // A NewLink command should have been sent.
@@ -742,8 +732,8 @@ fn route_frame_ax25_not_for_us_ignored() {
 
     // Frame addressed to someone else.
     let frame = Frame::command_u(
-        test_id("OTHER"),
-        test_id("N7LEM"),
+        id("OTHER"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -760,12 +750,12 @@ fn route_frame_ax25_digipeat_retransmits() {
 
     // Frame from N7LEM to VK3XX via RELAY (unrepeated).
     let frame = Frame::command_u(
-        test_id("VK3XX"),
-        test_id("N7LEM"),
+        id("VK3XX"),
+        id("N7LEM"),
         Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
         urf_protocol::ax25::Poll::NoPoll,
     )
-    .with_digipeaters(&[test_id("RELAY")]);
+    .with_digipeaters(&[id("RELAY")]);
     let raw = frame.encode();
     handle.route_frame(VHF, &raw);
 
@@ -790,22 +780,22 @@ fn a_port_that_repeats_to_another_sends_the_frame_out_that_one() {
     let mut ports = BTreeMap::new();
     ports.insert(VHF, test_mac_digipeating_to("vhf", "NJ7P", &["RELAY"], Some(uhf), vhf_tx));
     ports.insert(uhf, test_mac_digipeating_to("uhf", "NJ7P-2", &[], Some(VHF), uhf_tx));
-    let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+    let handle = Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
 
     let frame = Frame::command_u(
-        test_id("VK3XX"),
-        test_id("N7LEM"),
+        id("VK3XX"),
+        id("N7LEM"),
         Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
         urf_protocol::ax25::Poll::NoPoll,
     )
-    .with_digipeaters(&[test_id("RELAY")]);
+    .with_digipeaters(&[id("RELAY")]);
     handle.route_frame(VHF, &frame.encode());
 
     assert!(vhf_rx.try_recv().is_err(), "not back out the radio that heard it");
     let out = uhf_rx.try_recv().expect("repeated on the other radio");
     let retx = Frame::parse(&out).unwrap();
     assert!(retx.path_complete(), "and marked repeated");
-    assert_eq!(retx.dst_id(), &test_id("VK3XX"));
+    assert_eq!(retx.dst_id(), &id("VK3XX"));
 }
 
 #[test]
@@ -816,15 +806,15 @@ fn a_digipeated_v22_frame_goes_out_byte_for_byte_with_only_the_h_bit_set() {
     // field is two bytes, which is nothing to a digipeater, whose
     // business ends at the addresses.
     let frame = Frame::command_i(
-        test_id("VK3XX"),
-        test_id("N7LEM"),
+        id("VK3XX"),
+        id("N7LEM"),
         urf_protocol::ax25::Seq::new(5, Modulus::Mod128).unwrap(),
         urf_protocol::ax25::Seq::new(3, Modulus::Mod128).unwrap(),
         urf_protocol::ax25::Poll::NoPoll,
         urf_protocol::ax25::Pid::NoLayer3,
         Bytes::from_static(b"payload"),
     )
-    .with_digipeaters(&[test_id("RELAY")]);
+    .with_digipeaters(&[id("RELAY")]);
     let raw = frame.encode();
     handle.route_frame(VHF, &raw);
 
@@ -845,11 +835,11 @@ fn a_node_that_does_netrom_answers_a_sabm_to_its_own_callsign_from_a_neighbor_wi
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
     let (tap, _router) = crossbeam_channel::bounded(1);
     let handle = handle.with_taps(Taps { netrom: Some(tap), rose: None });
-    handle.netrom_neighbors_are(BTreeSet::from([Via { id: test_id("N7LEM"), port: VHF }]));
+    handle.netrom_neighbors_are(BTreeSet::from([Via { id: id("N7LEM"), port: VHF }]));
     let sabm = |dialled: &str| {
         Frame::command_u(
-            test_id(dialled),
-            test_id("N7LEM"),
+            id(dialled),
+            id("N7LEM"),
             protocol::ax25::Unnumbered::Sabm,
             urf_protocol::ax25::Poll::Poll,
         )
@@ -878,12 +868,12 @@ fn a_sabm_to_the_node_from_a_station_that_is_no_neighbor_with_no_listener_is_ref
     let (netrom, _router) = crossbeam_channel::bounded(1);
     let (rose, _rose) = crossbeam_channel::bounded(1);
     let handle = handle.with_taps(Taps { netrom: Some(netrom), rose: Some(rose) });
-    handle.netrom_neighbors_are(BTreeSet::from([Via { id: test_id("N7LEM"), port: VHF }]));
-    handle.rose_neighbors_are(BTreeSet::from([Via { id: test_id("KZ2X"), port: VHF }]));
+    handle.netrom_neighbors_are(BTreeSet::from([Via { id: id("N7LEM"), port: VHF }]));
+    handle.rose_neighbors_are(BTreeSet::from([Via { id: id("KZ2X"), port: VHF }]));
 
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("W1AW"),
+        id("NJ7P"),
+        id("W1AW"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -892,7 +882,7 @@ fn a_sabm_to_the_node_from_a_station_that_is_no_neighbor_with_no_listener_is_ref
     let raw = port_rx.try_recv().expect("a DM refusing the call");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(test_id("W1AW"), test_id("NJ7P"), Unnumbered::Dm, Final::Final)
+        Frame::response_u(id("W1AW"), id("NJ7P"), Unnumbered::Dm, Final::Final)
     );
     assert_eq!(handle.link_count(), 0);
     assert!(mgmt_rx.try_recv().is_err());
@@ -903,11 +893,11 @@ fn a_sabm_to_the_node_from_a_rose_neighbor_is_the_network_layers() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (rose, _rose) = crossbeam_channel::bounded(1);
     let handle = handle.with_taps(Taps { netrom: None, rose: Some(rose) });
-    handle.rose_neighbors_are(BTreeSet::from([Via { id: test_id("KZ2X"), port: VHF }]));
+    handle.rose_neighbors_are(BTreeSet::from([Via { id: id("KZ2X"), port: VHF }]));
 
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("KZ2X"),
+        id("NJ7P"),
+        id("KZ2X"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -928,8 +918,8 @@ fn a_call_to_a_callsign_nobody_serves_is_refused() {
     // No listener registered.
 
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -940,7 +930,7 @@ fn a_call_to_a_callsign_nobody_serves_is_refused() {
     let raw = port_rx.try_recv().expect("a DM refusing the call");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(test_id("N7LEM"), test_id("NJ7P"), Unnumbered::Dm, Final::Final)
+        Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::Final)
     );
     assert_eq!(handle.link_count(), 0, "a refused call builds no link");
     assert!(mgmt_rx.try_recv().is_err(), "and asks for no link thread");
@@ -951,15 +941,15 @@ fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_off
     let (handle, mgmt_rx, port_rx) = test_handle_speaking_v20_to("NJ7P", "N7LEM");
     let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("NJ7P")),
+        crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // The operator has said to speak v2.0 only to N7LEM.
     let sabme = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         Unnumbered::Sabme,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -988,7 +978,7 @@ fn a_disc_for_a_link_that_does_not_exist_gets_dm_and_builds_nothing() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (_listener, _calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("NJ7P")),
+        crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
@@ -997,8 +987,8 @@ fn a_disc_for_a_link_that_does_not_exist_gets_dm_and_builds_nothing() {
     // state answers it, DM with F copied from P; no machine is
     // built to sit in Disconnected until the kill timer noticed.
     let disc = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Disc,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -1009,7 +999,7 @@ fn a_disc_for_a_link_that_does_not_exist_gets_dm_and_builds_nothing() {
     let raw = port_rx.try_recv().expect("the DM the disconnected state answers with");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(test_id("N7LEM"), test_id("NJ7P"), Unnumbered::Dm, Final::Final)
+        Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::Final)
     );
     assert!(port_rx.try_recv().is_err(), "and nothing else");
 }
@@ -1018,8 +1008,8 @@ fn a_disc_for_a_link_that_does_not_exist_gets_dm_and_builds_nothing() {
 fn a_disc_without_p_for_a_link_that_does_not_exist_gets_dm_without_f() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let disc = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Disc,
         urf_protocol::ax25::Poll::NoPoll,
     );
@@ -1028,7 +1018,7 @@ fn a_disc_without_p_for_a_link_that_does_not_exist_gets_dm_without_f() {
     let raw = port_rx.try_recv().expect("the DM the disconnected state answers with");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(test_id("N7LEM"), test_id("NJ7P"), Unnumbered::Dm, Final::NotFinal)
+        Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::NotFinal)
     );
     assert!(port_rx.try_recv().is_err(), "and nothing else");
 }
@@ -1038,8 +1028,8 @@ fn a_call_nobody_serves_is_refused_with_f_copied_from_p() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     // Nobody is listening for NJ7P.
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::NoPoll,
     );
@@ -1048,7 +1038,7 @@ fn a_call_nobody_serves_is_refused_with_f_copied_from_p() {
     let raw = port_rx.try_recv().expect("a DM refusing the call");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(test_id("N7LEM"), test_id("NJ7P"), Unnumbered::Dm, Final::NotFinal)
+        Frame::response_u(id("N7LEM"), id("NJ7P"), Unnumbered::Dm, Final::NotFinal)
     );
     assert!(port_rx.try_recv().is_err(), "and nothing else");
     assert_eq!(handle.link_count(), 0, "a refused call builds no link");
@@ -1060,15 +1050,15 @@ fn a_ui_frame_belongs_to_no_link() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("NJ7P")),
+        crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // N7LEM has a link with us.
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -1083,8 +1073,8 @@ fn a_ui_frame_belongs_to_no_link() {
     // A UI frame from N7LEM is not the link's, and unpolled it is
     // not answered.
     let ui = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
         urf_protocol::ax25::Poll::NoPoll,
     );
@@ -1095,8 +1085,8 @@ fn a_ui_frame_belongs_to_no_link() {
     // A polled UI frame from a station with no link builds none
     // and gets the disconnected state's DM.
     let ui = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("W1AW"),
+        id("NJ7P"),
+        id("W1AW"),
         Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
         urf_protocol::ax25::Poll::Poll,
     );
@@ -1106,7 +1096,7 @@ fn a_ui_frame_belongs_to_no_link() {
     let raw = port_rx.try_recv().expect("the DM answering the poll");
     assert_eq!(
         Frame::parse(&raw).expect("valid AX.25 frame"),
-        Frame::response_u(test_id("W1AW"), test_id("NJ7P"), Unnumbered::Dm, Final::Final)
+        Frame::response_u(id("W1AW"), id("NJ7P"), Unnumbered::Dm, Final::Final)
     );
 }
 
@@ -1122,14 +1112,13 @@ fn a_call_to_an_address_we_answer_at_is_served_here_and_never_transmitted() {
     // the station answers there because a listener is registered.
     let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("NJ7P-1")),
+        crate::listener::Address::Station(id("NJ7P-1")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
-    let local =
-        handle.identity(test_id("NJ7P"), Some(VHF)).expect("NJ7P is the port's own address");
+    let local = handle.identity(id("NJ7P"), Some(VHF)).expect("NJ7P is the port's own address");
 
-    let _session = handle.call(test_id("NJ7P-1"), local, vec![]).expect("a session for the call");
+    let _session = handle.call(id("NJ7P-1"), local, vec![]).expect("a session for the call");
 
     assert!(mgmt_rx.try_recv().is_err(), "no link is built for it, so no SABM is ever sent");
     assert!(port_rx.try_recv().is_err(), "and nothing goes on the air");
@@ -1139,17 +1128,16 @@ fn a_call_to_an_address_we_answer_at_is_served_here_and_never_transmitted() {
     else {
         panic!("a call served over the loopback is a Link");
     };
-    assert_eq!(key, (test_id("NJ7P"), test_id("NJ7P-1")));
+    assert_eq!(key, (id("NJ7P"), id("NJ7P-1")));
     assert_eq!(port, port::LOCAL, "it arrived on the loopback");
 }
 
 #[test]
 fn calling_out_builds_a_link_that_places_the_call() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let local =
-        handle.identity(test_id("NJ7P"), Some(VHF)).expect("NJ7P is the port's own address");
+    let local = handle.identity(id("NJ7P"), Some(VHF)).expect("NJ7P is the port's own address");
 
-    let session = handle.call(test_id("W1AW"), local, vec![]).expect("a session for the call");
+    let session = handle.call(id("W1AW"), local, vec![]).expect("a session for the call");
     assert_eq!(handle.link_count(), 1);
 
     match mgmt_rx.try_recv().expect("a NewLink for the outbound call") {
@@ -1159,7 +1147,7 @@ fn calling_out_builds_a_link_that_places_the_call() {
                 Origin::Outbound { route: Route::through(vec![]) },
                 "we are placing this call"
             );
-            assert_eq!(key, (test_id("W1AW"), test_id("NJ7P")));
+            assert_eq!(key, (id("W1AW"), id("NJ7P")));
         }
         other => panic!("expected NewLink, got {other:?}"),
     }
@@ -1171,15 +1159,15 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
     let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("RELAY")),
+        crate::listener::Address::Station(id("RELAY")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // N7LEM calls RELAY, an alias of the port whose callsign is NJ7P.
     let sabm = Frame::command_u(
-        test_id("RELAY"),
-        test_id("N7LEM"),
+        id("RELAY"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -1191,7 +1179,7 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
     // to; nothing is offered at SABM.
     match mgmt_rx.try_recv().expect("a NewLink for the call") {
         Command::NewLink(Born { key, served, .. }) => {
-            assert_eq!(key, (test_id("N7LEM"), test_id("RELAY")));
+            assert_eq!(key, (id("N7LEM"), id("RELAY")));
             assert!(
                 matches!(served, Served::Session(_)),
                 "the call is the session that accepted it"
@@ -1205,17 +1193,17 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
 #[test]
 fn calling_a_station_we_are_already_linked_to_rides_the_link_there_is() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let local = handle.identity(test_id("NJ7P"), None).unwrap();
+    let local = handle.identity(id("NJ7P"), None).unwrap();
 
-    let first = handle.call(test_id("W1AW"), local, vec![]).expect("the first call");
+    let first = handle.call(id("W1AW"), local, vec![]).expect("the first call");
     let Command::NewLink(Born { inbox, .. }) = mgmt_rx.try_recv().expect("one link thread") else {
         panic!("a NewLink");
     };
     let attach_rx = inbox.attach;
     // The second call builds no link: its session is handed to the
     // link there is, and so is the router's end.
-    let _second = handle.call(test_id("W1AW"), local, vec![]).expect("attached");
-    let _router = handle.place(test_id("W1AW"), local, vec![], Served::Router).expect("attached");
+    let _second = handle.call(id("W1AW"), local, vec![]).expect("attached");
+    let _router = handle.place(id("W1AW"), local, vec![], Served::Router).expect("attached");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
     assert!(matches!(attach_rx.try_recv(), Ok(Served::Session(_))));
@@ -1230,21 +1218,21 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
     let two = port::Id::num(2);
     // Either port is an identity for the callsign when named; unnamed,
     // one of them is.
-    assert_eq!(handle.identity(test_id("NJ7P"), Some(one)).map(|i| i.port()), Some(one));
-    assert_eq!(handle.identity(test_id("NJ7P"), Some(two)).map(|i| i.port()), Some(two));
-    assert!(handle.identity(test_id("NJ7P"), None).is_some());
-    assert!(handle.identity(test_id("W1AW"), Some(one)).is_none());
+    assert_eq!(handle.identity(id("NJ7P"), Some(one)).map(|i| i.port()), Some(one));
+    assert_eq!(handle.identity(id("NJ7P"), Some(two)).map(|i| i.port()), Some(two));
+    assert!(handle.identity(id("NJ7P"), None).is_some());
+    assert!(handle.identity(id("W1AW"), Some(one)).is_none());
 
     // A SABM heard on port two builds the link on port two.
     let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("NJ7P")),
+        crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -1253,7 +1241,7 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
     match mgmt_rx.try_recv().expect("a NewLink") {
         Command::NewLink(Born { port, key, .. }) => {
             assert_eq!(port, two);
-            assert_eq!(key, (test_id("N7LEM"), test_id("NJ7P")));
+            assert_eq!(key, (id("N7LEM"), id("NJ7P")));
         }
         other => panic!("expected NewLink, got {other:?}"),
     }
@@ -1267,15 +1255,15 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
     let handle = handle.with_taps(Taps { netrom: Some(netrom_tx), rose: None });
     let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("NJ7P")),
+        crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
-    handle.netrom_neighbors_are(BTreeSet::from([Via { id: test_id("N7LEM"), port: VHF }]));
+    handle.netrom_neighbors_are(BTreeSet::from([Via { id: id("N7LEM"), port: VHF }]));
     let admitted = |caller: &str| {
         let sabm = Frame::command_u(
-            test_id("NJ7P"),
-            test_id(caller),
+            id("NJ7P"),
+            id(caller),
             protocol::ax25::Unnumbered::Sabm,
             urf_protocol::ax25::Poll::Poll,
         );
@@ -1288,8 +1276,8 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
 
     assert_eq!(admitted("N7LEM"), Admitted::NetworkLayer);
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("W1AW"),
+        id("NJ7P"),
+        id("W1AW"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -1307,13 +1295,13 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
 #[test]
 fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P"]);
-    assert_eq!(handle.operator(test_id("KZ2X"), port::Id::num(2)), None);
-    let from = handle.operator(test_id("KZ2X"), VHF).expect("an operator on a port there is");
+    assert_eq!(handle.operator(id("KZ2X"), port::Id::num(2)), None);
+    let from = handle.operator(id("KZ2X"), VHF).expect("an operator on a port there is");
 
     // An SABM to the operator before any call is nobody's here.
     let sabm = Frame::command_u(
-        test_id("KZ2X"),
-        test_id("W1AW"),
+        id("KZ2X"),
+        id("W1AW"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -1321,25 +1309,25 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     assert!(mgmt_rx.try_recv().is_err(), "no link is built for it");
     assert!(port_rxs[&VHF].try_recv().is_err(), "and it is not answered");
 
-    let _session = handle.call(test_id("W1AW"), from, vec![]).expect("room for the link");
+    let _session = handle.call(id("W1AW"), from, vec![]).expect("room for the link");
     let frames = match mgmt_rx.try_recv().expect("a NewLink for the call") {
         Command::NewLink(Born { key, port, inbox, .. }) => {
-            assert_eq!((key, port), ((test_id("W1AW"), test_id("KZ2X")), VHF));
+            assert_eq!((key, port), ((id("W1AW"), id("KZ2X")), VHF));
             inbox.frames
         }
         other => panic!("expected NewLink, got {other:?}"),
     };
 
     let ua = Frame::response_u(
-        test_id("KZ2X"),
-        test_id("W1AW"),
+        id("KZ2X"),
+        id("W1AW"),
         protocol::ax25::Unnumbered::Ua,
         urf_protocol::ax25::Final::Final,
     );
     handle.route_frame(VHF, &ua.encode());
     assert_eq!(
         frames.try_recv().map(|frame| *frame.src_id()),
-        Ok(test_id("W1AW")),
+        Ok(id("W1AW")),
         "W1AW's answer to KZ2X is the link's"
     );
 }
@@ -1348,14 +1336,14 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
 fn an_identity_is_an_address_on_the_port_that_answers_to_it() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
 
-    let own = handle.identity(test_id("NJ7P"), None).expect("the port's callsign");
-    assert_eq!((own.id(), own.port()), (test_id("NJ7P"), VHF));
-    let alias = handle.identity(test_id("RELAY"), Some(VHF)).expect("an alias, on the port named");
-    assert_eq!((alias.id(), alias.port()), (test_id("RELAY"), VHF));
+    let own = handle.identity(id("NJ7P"), None).expect("the port's callsign");
+    assert_eq!((own.id(), own.port()), (id("NJ7P"), VHF));
+    let alias = handle.identity(id("RELAY"), Some(VHF)).expect("an alias, on the port named");
+    assert_eq!((alias.id(), alias.port()), (id("RELAY"), VHF));
 
-    assert_eq!(handle.identity(test_id("W1AW"), None), None, "an address of nobody's");
+    assert_eq!(handle.identity(id("W1AW"), None), None, "an address of nobody's");
     assert_eq!(
-        handle.identity(test_id("NJ7P"), Some(port::Id::num(2))),
+        handle.identity(id("NJ7P"), Some(port::Id::num(2))),
         None,
         "our address, but not that port's"
     );
@@ -1366,23 +1354,23 @@ fn a_callsign_a_session_listens_on_is_an_address_of_the_port_it_listens_on() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
 
     assert_eq!(
-        handle.identity(test_id("NJ7P-4"), Some(VHF)),
+        handle.identity(id("NJ7P-4"), Some(VHF)),
         None,
         "a service SSID nobody has registered"
     );
 
     let (_listener, _calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("NJ7P-4")),
+        crate::listener::Address::Station(id("NJ7P-4")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     let bbs = handle
-        .identity(test_id("NJ7P-4"), Some(VHF))
+        .identity(id("NJ7P-4"), Some(VHF))
         .expect("the BBS answers on the port it listens on");
-    assert_eq!((bbs.id(), bbs.port()), (test_id("NJ7P-4"), VHF));
-    assert!(handle.answers_to(VHF, test_id("NJ7P-4")));
+    assert_eq!((bbs.id(), bbs.port()), (id("NJ7P-4"), VHF));
+    assert!(handle.answers_to(VHF, id("NJ7P-4")));
 }
 
 #[test]
@@ -1390,13 +1378,12 @@ fn a_call_with_no_room_for_a_link_is_refused_as_such() {
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    ports.insert(VHF, test_mac("vhf", port_tx));
+    ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
     let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
-    let local = handle.identity(test_id("NJ7P"), None).unwrap();
+    let local = handle.identity(id("NJ7P"), None).unwrap();
 
-    let _first =
-        handle.call(test_id("W1AW"), local, vec![]).expect("the one link there is room for");
-    assert!(matches!(handle.call(test_id("K7ABC"), local, vec![]), Err(CallRefused::AtCapacity)));
+    let _first = handle.call(id("W1AW"), local, vec![]).expect("the one link there is room for");
+    assert!(matches!(handle.call(id("K7ABC"), local, vec![]), Err(CallRefused::AtCapacity)));
 }
 
 #[test]
@@ -1407,18 +1394,18 @@ fn route_frame_ax25_digipeat_self_test_no_retransmit() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
     let (_listener, calls) = handle.listeners().register(
         crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(test_id("NJ7P")),
+        crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
         std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     let frame = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("NJ7P"),
+        id("NJ7P"),
+        id("NJ7P"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     )
-    .with_digipeaters(&[test_id("RELAY")]);
+    .with_digipeaters(&[id("RELAY")]);
     let raw = frame.encode();
     handle.route_frame(VHF, &raw);
     let _session = calls.accept_held();
@@ -1443,12 +1430,12 @@ fn route_frame_ax25_consecutive_hops_no_intermediate_transmit() {
     // B already repeated, RELAY and WIDE unrepeated, then OTHER.
     // Use parse/encode roundtrip to build the frame with mixed H-bits.
     let frame = Frame::command_u(
-        test_id("VK3XX"),
-        test_id("N7LEM"),
+        id("VK3XX"),
+        id("N7LEM"),
         Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
         urf_protocol::ax25::Poll::NoPoll,
     )
-    .with_digipeaters(&[test_id("RELAY"), test_id("WIDE"), test_id("OTHER")]);
+    .with_digipeaters(&[id("RELAY"), id("WIDE"), id("OTHER")]);
     let raw = frame.encode();
     handle.route_frame(VHF, &raw);
 
@@ -1465,7 +1452,7 @@ fn route_frame_ax25_consecutive_hops_no_intermediate_transmit() {
 #[test]
 fn route_frame_ax25_existing_link_routes_frame() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let key: LinkKey = (test_id("N7LEM"), test_id("NJ7P"));
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
 
     // Pre-insert a link.
     let (link_tx, link_rx) = crossbeam_channel::bounded(64);
@@ -1473,8 +1460,8 @@ fn route_frame_ax25_existing_link_routes_frame() {
 
     // Send a frame for existing link.
     let frame = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -1483,7 +1470,7 @@ fn route_frame_ax25_existing_link_routes_frame() {
 
     // Frame should arrive on existing link's channel.
     let received = link_rx.try_recv().expect("frame should route to existing link");
-    assert_eq!(*received.dst_id(), test_id("NJ7P"));
+    assert_eq!(*received.dst_id(), id("NJ7P"));
 }
 
 #[test]
@@ -1492,9 +1479,9 @@ fn route_frame_arngll_relay() {
 
     // Build ARNGLL data frame with relay = NJ7P, direction Inbound.
     let arngll_info = protocol::arngll::FrameInfo::data(
-        HamAddr::try_from_callsign("X1X").unwrap(),
-        HamAddr::try_from_callsign("HUXLEY").unwrap(),
-        Some((HamAddr::try_from_callsign("NJ7P").unwrap(), protocol::arngll::Direction::Inbound)),
+        ham("X1X"),
+        ham("HUXLEY"),
+        Some((ham("NJ7P"), protocol::arngll::Direction::Inbound)),
     );
     let raw = arngll_info.to_vec(b"test-payload");
     handle.route_frame(VHF, &raw);
@@ -1507,9 +1494,9 @@ fn route_frame_arngll_relay() {
 #[test]
 fn an_arngll_frame_is_acknowledged_only_when_it_was_for_us_or_through_us() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let us = HamAddr::try_from_callsign("NJ7P").unwrap();
-    let them = HamAddr::try_from_callsign("N7LEM").unwrap();
-    let other = HamAddr::try_from_callsign("W1AW").unwrap();
+    let us = ham("NJ7P");
+    let them = ham("N7LEM");
+    let other = ham("W1AW");
 
     // For us: acknowledged, from us, naming the frame's checksum.
     let raw = protocol::arngll::FrameInfo::data(us, them, None)
@@ -1556,8 +1543,8 @@ fn a_secured_frame_on_a_port_with_no_keys_is_not_acknowledged_or_heard() {
         protocols: std::collections::BTreeSet::new(),
         ports: crate::listener::Ports::Every,
     });
-    let us = HamAddr::try_from_callsign("NJ7P").unwrap();
-    let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+    let us = ham("NJ7P");
+    let them = ham("N7LEM");
     let security = protocol::arngll::Security::authenticated(
         protocol::arngll::KeyId::Index(1),
         1,
@@ -1581,7 +1568,7 @@ fn a_frame_to_all_nodes_is_heard_and_not_acknowledged() {
         protocols: std::collections::BTreeSet::new(),
         ports: crate::listener::Ports::Every,
     });
-    let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+    let them = ham("N7LEM");
     let raw = protocol::arngll::FrameInfo::data(HamAddr::BROADCAST, them, None)
         .with_ack_requested(true)
         .to_vec(b"cq");
@@ -1601,9 +1588,9 @@ fn a_frame_to_us_through_a_relay_is_heard_with_the_relay_and_the_way_it_was_goin
         protocols: std::collections::BTreeSet::new(),
         ports: crate::listener::Ports::Every,
     });
-    let us = HamAddr::try_from_callsign("NJ7P").unwrap();
-    let them = HamAddr::try_from_callsign("N7LEM").unwrap();
-    let relay = HamAddr::try_from_callsign("W1AW").unwrap();
+    let us = ham("NJ7P");
+    let them = ham("N7LEM");
+    let relay = ham("W1AW");
 
     // Sent on by the relay: heard, acknowledged in the relay's
     // name, and not relayed again.
@@ -1635,8 +1622,8 @@ fn a_frame_to_us_through_a_relay_is_heard_with_the_relay_and_the_way_it_was_goin
 fn a_beacon_request_is_answered_at_once_when_to_us_and_after_a_backoff_when_to_all() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let mac = handle.mac(VHF).unwrap().clone();
-    let us = HamAddr::try_from_callsign("NJ7P").unwrap();
-    let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+    let us = ham("NJ7P");
+    let them = ham("N7LEM");
     let nonce = protocol::arngll::beacon::Nonce::new(&[1, 2, 3, 4]).unwrap();
     let request =
         protocol::arngll::beacon::MacCommand::BeaconRequest { nonce: Some(nonce.clone()) }.encode();
@@ -1666,8 +1653,8 @@ fn a_beacon_request_is_answered_at_once_when_to_us_and_after_a_backoff_when_to_a
 #[test]
 fn an_ack_heard_reaches_the_sender_awaiting_it() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let us = HamAddr::try_from_callsign("NJ7P").unwrap();
-    let them = HamAddr::try_from_callsign("N7LEM").unwrap();
+    let us = ham("NJ7P");
+    let them = ham("N7LEM");
     let sent =
         protocol::arngll::FrameInfo::data(them, us, None).with_ack_requested(true).to_vec(b"hello");
     let (info, _) = protocol::arngll::FrameInfo::parse(&sent).unwrap();
@@ -1693,8 +1680,8 @@ fn route_frame_unknown_port_no_panic() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     // Unknown port::Id should not panic.
     let sabm = Frame::command_u(
-        test_id("NJ7P"),
-        test_id("N7LEM"),
+        id("NJ7P"),
+        id("N7LEM"),
         protocol::ax25::Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     );
@@ -1724,7 +1711,7 @@ fn test_two_port_handle(
     let mut ports = BTreeMap::new();
     ports.insert(VHF, test_mac_with_digipeat("vhf", vhf_local, vhf_aliases, vhf_tx));
     ports.insert(UHF, test_mac_with_digipeat("uhf", uhf_local, uhf_aliases, uhf_tx));
-    (Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx), mgmt_rx, vhf_rx, uhf_rx)
+    (Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx), mgmt_rx, vhf_rx, uhf_rx)
 }
 
 /// For every combination of dst and 1-hop path, verify
@@ -1750,13 +1737,13 @@ fn check_one_hop(
     dst_name: &str,
     digi_name: &str,
 ) {
-    let dst = test_id(dst_name);
-    let digi = test_id(digi_name);
+    let dst = id(dst_name);
+    let digi = id(digi_name);
 
     // Build a UI frame with one digipeater hop.
     let frame = Frame::command_u(
         dst,
-        test_id("N7LEM"),
+        id("N7LEM"),
         Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
         urf_protocol::ax25::Poll::NoPoll,
     )
@@ -1815,12 +1802,12 @@ fn routing_cross_port_retransmit() {
 
     // Frame arrives on VHF, digi hop is VK3XX (UHF's identity).
     let frame = Frame::command_u(
-        test_id("OTHER"),
-        test_id("N7LEM"),
+        id("OTHER"),
+        id("N7LEM"),
         Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
         urf_protocol::ax25::Poll::NoPoll,
     )
-    .with_digipeaters(&[test_id("VK3XX")]);
+    .with_digipeaters(&[id("VK3XX")]);
 
     handle.route_frame(VHF, &frame.encode());
 
@@ -1833,12 +1820,12 @@ fn routing_cross_port_retransmit() {
 fn a_frame_repeated_through_hops_on_two_ports_leaves_by_the_last_hops_port() {
     let (handle, _mgmt_rx, vhf_rx, uhf_rx) = test_two_port_handle("NJ7P", &[], "VK3XX", &[]);
     let frame = Frame::command_u(
-        test_id("OTHER"),
-        test_id("N7LEM"),
+        id("OTHER"),
+        id("N7LEM"),
         Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
         urf_protocol::ax25::Poll::NoPoll,
     )
-    .with_digipeaters(&[test_id("NJ7P"), test_id("VK3XX")]);
+    .with_digipeaters(&[id("NJ7P"), id("VK3XX")]);
     let raw = frame.encode();
 
     handle.route_frame(UHF, &raw);
@@ -1854,17 +1841,12 @@ fn a_frame_repeated_through_hops_on_two_ports_leaves_by_the_last_hops_port() {
 fn a_port_repeats_only_the_frames_its_digipeat_setting_allows() {
     use crate::config::Digipeat;
 
-    let via_relay = |frame: Frame| frame.with_digipeaters(&[test_id("RELAY")]).encode();
-    let ui = via_relay(Frame::ui(
-        test_id("VK3XX"),
-        test_id("N7LEM"),
-        &[],
-        urf_protocol::ax25::Pid::NoLayer3,
-        b"",
-    ));
+    let via_relay = |frame: Frame| frame.with_digipeaters(&[id("RELAY")]).encode();
+    let ui =
+        via_relay(Frame::ui(id("VK3XX"), id("N7LEM"), &[], urf_protocol::ax25::Pid::NoLayer3, b""));
     let sabm = via_relay(Frame::command_u(
-        test_id("VK3XX"),
-        test_id("N7LEM"),
+        id("VK3XX"),
+        id("N7LEM"),
         Unnumbered::Sabm,
         urf_protocol::ax25::Poll::Poll,
     ));
@@ -1876,11 +1858,11 @@ fn a_port_repeats_only_the_frames_its_digipeat_setting_allows() {
     ] {
         let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
         let (port_tx, port_rx) = crossbeam_channel::unbounded();
-        let mac = port::Mac::for_tests("vhf", test_id("NJ7P"), port_tx)
-            .with_digipeat(vec![test_id("RELAY")], None)
+        let mac = port::Mac::for_tests("vhf", id("NJ7P"), port_tx)
+            .with_digipeat(vec![id("RELAY")], None)
             .with_digipeating(digipeat);
         let ports = BTreeMap::from([(VHF, Arc::new(mac))]);
-        let handle = Handle::new(Arc::new(ports), test_id("NJ7P"), mgmt_tx);
+        let handle = Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
 
         handle.route_frame(VHF, raw);
 
@@ -1917,33 +1899,27 @@ fn rose_switch(
 ) {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
-    let mac = port::Mac::for_tests("vhf", test_id("NJ7P"), port_tx)
-        .with_hamaddrs(&[HamAddr::try_from_callsign("NJ7P").unwrap()])
+    let mac = port::Mac::for_tests("vhf", id("NJ7P"), port_tx)
+        .with_hamaddrs(&[ham("NJ7P")])
         .with_digipeating(setting);
     let (users_tx, users_rx) = crossbeam_channel::bounded(4);
-    let handle =
-        Handle::new(Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])), test_id("NJ7P"), mgmt_tx)
-            .with_rose_users(Some(users_tx));
+    let handle = Handle::new(Arc::new(BTreeMap::from([(VHF, Arc::new(mac))])), id("NJ7P"), mgmt_tx)
+        .with_rose_users(Some(users_tx));
     (handle, mgmt_rx, port_rx, users_rx)
 }
 
 fn test_ids(calls: &[&str]) -> Vec<station::Id> {
-    calls.iter().map(|call| test_id(call)).collect()
+    calls.iter().map(|call| id(call)).collect()
 }
 
 /// A SABM from W1AW to VE7APU through `via`.
 fn user_sabm(via: &[&str]) -> Frame {
-    Frame::command_u(
-        test_id("VE7APU"),
-        test_id("W1AW"),
-        Unnumbered::Sabm,
-        urf_protocol::ax25::Poll::Poll,
-    )
-    .with_digipeaters(&test_ids(via))
+    Frame::command_u(id("VE7APU"), id("W1AW"), Unnumbered::Sabm, urf_protocol::ax25::Poll::Poll)
+        .with_digipeaters(&test_ids(via))
 }
 
 /// W1AW's link to VE7APU, as the switch keys it.
-const USER_KEY: fn() -> LinkKey = || (test_id("W1AW"), test_id("VE7APU"));
+const USER_KEY: fn() -> LinkKey = || (id("W1AW"), id("VE7APU"));
 
 fn rose_address(digits: &str) -> urf::types::rose::Address {
     urf::types::rose::Address::parse_str(digits).expect("an address")
@@ -2002,7 +1978,7 @@ fn the_users_own_digipeaters_are_ahead_of_its_links_frames() {
     let (handle, mgmt_rx, _port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
     let mut sabm = user_sabm(&["W1XX", "NJ7P", "201478", "VE7XX"]);
     let mut addressed = protocol::ax25::Addressed::parse(&sabm.encode()).unwrap();
-    addressed.digipeat(&[test_id("W1XX")]);
+    addressed.digipeat(&[id("W1XX")]);
     sabm = Frame::parse(&addressed.encode()).unwrap();
     handle.route_frame(VHF, &sabm.encode());
 
@@ -2027,7 +2003,7 @@ fn with_nobody_taking_users_links_the_frame_is_repeated() {
     let repeated = Frame::parse(&port_rx.try_recv().expect("repeated")).unwrap();
     assert_eq!(
         repeated.path().hops().collect::<Vec<_>>(),
-        vec![(test_id("NJ7P"), true), (test_id("201478"), false)]
+        vec![(id("NJ7P"), true), (id("201478"), false)]
     );
     assert!(mgmt_rx.try_recv().is_err(), "no link");
 }
@@ -2039,9 +2015,8 @@ fn fields_that_are_no_address_are_refused_along_the_users_path() {
     let (handle, mgmt_rx, port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
     handle.route_frame(VHF, &user_sabm(&["NJ7P", "12"]).encode());
 
-    let mut dm =
-        Frame::response_u(test_id("W1AW"), test_id("VE7APU"), Unnumbered::Dm, Final::Final);
-    dm.along(&[(test_id("12"), true), (test_id("NJ7P"), true)]);
+    let mut dm = Frame::response_u(id("W1AW"), id("VE7APU"), Unnumbered::Dm, Final::Final);
+    dm.along(&[(id("12"), true), (id("NJ7P"), true)]);
     assert_eq!(Frame::parse(&port_rx.try_recv().expect("a DM")).unwrap(), dm);
     assert!(mgmt_rx.try_recv().is_err(), "no link");
     assert!(users_rx.try_recv().is_err(), "nothing for ROSE");
@@ -2053,8 +2028,8 @@ fn fields_that_are_no_address_are_refused_along_the_users_path() {
 fn a_ui_frame_to_an_address_is_neither_repeated_nor_a_link() {
     let (handle, mgmt_rx, port_rx, users_rx) = rose_switch(crate::config::Digipeat::On);
     let ui = Frame::ui(
-        test_id("VE7APU"),
-        test_id("W1AW"),
+        id("VE7APU"),
+        id("W1AW"),
         &test_ids(&["NJ7P", "201478"]),
         urf_protocol::ax25::Pid::NoLayer3,
         b"hi",
@@ -2076,8 +2051,8 @@ fn the_users_later_frames_reach_its_link() {
     let _sabm = born.inbox.frames.try_recv().expect("the SABM, queued");
 
     let disc = Frame::command_u(
-        test_id("VE7APU"),
-        test_id("W1AW"),
+        id("VE7APU"),
+        id("W1AW"),
         Unnumbered::Disc,
         urf_protocol::ax25::Poll::Poll,
     )
@@ -2140,15 +2115,15 @@ fn n_n_hops(via: &str) -> Vec<(station::Id, bool)> {
     via.split(',')
         .filter(|hop| !hop.is_empty())
         .map(|hop| match hop.strip_suffix('*') {
-            Some(hop) => (test_id(hop), true),
-            None => (test_id(hop), false),
+            Some(hop) => (id(hop), true),
+            None => (id(hop), false),
         })
         .collect()
 }
 
 fn aprs_ui(via: &str, info: &[u8]) -> Bytes {
     let mut frame =
-        Frame::ui(test_id("APRS"), test_id("N7LEM"), &[], urf_protocol::ax25::Pid::NoLayer3, info);
+        Frame::ui(id("APRS"), id("N7LEM"), &[], urf_protocol::ax25::Pid::NoLayer3, info);
     frame.along(&n_n_hops(via));
     frame.encode()
 }
@@ -2179,16 +2154,16 @@ fn aprs_digipeater(
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let (vhf_tx, vhf) = crossbeam_channel::unbounded();
     let (uhf_tx, uhf) = crossbeam_channel::unbounded();
-    let vhf_mac = port::Mac::for_tests("vhf", test_id("VK3XX-1"), vhf_tx)
+    let vhf_mac = port::Mac::for_tests("vhf", id("VK3XX-1"), vhf_tx)
         .with_digipeat(test_ids(exact), digipeat_to)
         .with_digipeating(setting)
         .with_n_n(vec![
             Alias::new("WIDE", 2, Kind::Trace).unwrap(),
             Alias::new("TEMP", 2, Kind::Flood).unwrap(),
         ]);
-    let uhf_mac = port::Mac::for_tests("uhf", test_id("VK3XX-2"), uhf_tx);
+    let uhf_mac = port::Mac::for_tests("uhf", id("VK3XX-2"), uhf_tx);
     let ports = BTreeMap::from([(VHF, Arc::new(vhf_mac)), (UHF, Arc::new(uhf_mac))]);
-    AprsDigipeater { handle: Handle::new(Arc::new(ports), test_id("VK3XX"), mgmt_tx), vhf, uhf }
+    AprsDigipeater { handle: Handle::new(Arc::new(ports), id("VK3XX"), mgmt_tx), vhf, uhf }
 }
 
 #[test]
@@ -2224,14 +2199,10 @@ fn a_ui_frame_through_a_flood_alias_is_repeated_counted_down() {
 #[test]
 fn only_a_ui_frame_on_a_port_repeating_ui_frames_passes_an_n_n_alias() {
     use crate::config::Digipeat;
-    let sabm = Frame::command_u(
-        test_id("APRS"),
-        test_id("N7LEM"),
-        Unnumbered::Sabm,
-        urf_protocol::ax25::Poll::Poll,
-    )
-    .with_digipeaters(&[test_id("WIDE2-2")])
-    .encode();
+    let sabm =
+        Frame::command_u(id("APRS"), id("N7LEM"), Unnumbered::Sabm, urf_protocol::ax25::Poll::Poll)
+            .with_digipeaters(&[id("WIDE2-2")])
+            .encode();
     let ui = aprs_ui("WIDE2-2", b"!position");
     for (setting, raw, kind, want) in [
         (Digipeat::On, &sabm, "SABM", None),
@@ -2282,12 +2253,12 @@ fn aprs_digipeater_preempting(preempt: Option<protocol::ax25::preempt::Preempt>)
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let (vhf_tx, vhf) = crossbeam_channel::unbounded();
     let (uhf_tx, uhf) = crossbeam_channel::unbounded();
-    let vhf_mac = port::Mac::for_tests("vhf", test_id("VK3XX-1"), vhf_tx)
+    let vhf_mac = port::Mac::for_tests("vhf", id("VK3XX-1"), vhf_tx)
         .with_n_n(vec![Alias::new("WIDE", 2, Kind::Trace).unwrap()])
         .with_preempt(preempt);
-    let uhf_mac = port::Mac::for_tests("uhf", test_id("VK3XX-2"), uhf_tx);
+    let uhf_mac = port::Mac::for_tests("uhf", id("VK3XX-2"), uhf_tx);
     let ports = BTreeMap::from([(VHF, Arc::new(vhf_mac)), (UHF, Arc::new(uhf_mac))]);
-    AprsDigipeater { handle: Handle::new(Arc::new(ports), test_id("VK3XX"), mgmt_tx), vhf, uhf }
+    AprsDigipeater { handle: Handle::new(Arc::new(ports), id("VK3XX"), mgmt_tx), vhf, uhf }
 }
 
 #[test]
@@ -2352,8 +2323,8 @@ fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
     assert_eq!(
         datagram.addressing,
         crate::datagram::Addressing::Ax25 {
-            src: test_id("N7LEM"),
-            dst: test_id("APRS"),
+            src: id("N7LEM"),
+            dst: id("APRS"),
             via: test_ids(&["W1AW", "WIDE2-1"]),
             pid: urf_protocol::ax25::Pid::NoLayer3,
         }
@@ -2456,12 +2427,8 @@ fn n_n_frame(via: &str, ui: bool, info: &[u8]) -> Bytes {
     if ui {
         return aprs_ui(via, info);
     }
-    let mut frame = Frame::command_u(
-        test_id("APRS"),
-        test_id("N7LEM"),
-        Unnumbered::Sabm,
-        urf_protocol::ax25::Poll::Poll,
-    );
+    let mut frame =
+        Frame::command_u(id("APRS"), id("N7LEM"), Unnumbered::Sabm, urf_protocol::ax25::Poll::Poll);
     frame.along(&n_n_hops(via));
     frame.encode()
 }
@@ -2534,19 +2501,19 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
     let mac = Arc::new(port::Mac::from_config(&config, BTreeMap::new(), port_tx).unwrap());
     let handle = Handle::with_max_links(Arc::new(BTreeMap::from([(VHF, mac)])), mgmt_tx, 4);
     let raw = Frame::command_u(
-        test_id("VK3XX"),
-        test_id("N7LEM"),
+        id("VK3XX"),
+        id("N7LEM"),
         Unnumbered::Ui(urf_protocol::ax25::Pid::NoLayer3),
         urf_protocol::ax25::Poll::NoPoll,
     )
-    .with_digipeaters(&[test_id("RELAY")])
+    .with_digipeaters(&[id("RELAY")])
     .encode();
     handle.route_frame(VHF, &raw);
     assert!(port_rx.try_recv().is_err(), "unconfigured, it repeats nothing");
     let identity = crate::identity::Identity {
         ports: BTreeMap::from([(
             VHF,
-            crate::identity::PortIdentity { callsign: None, digipeat: vec![test_id("RELAY")] },
+            crate::identity::PortIdentity { callsign: None, digipeat: vec![id("RELAY")] },
         )]),
         ..crate::identity::Identity::default()
     };
@@ -2557,8 +2524,8 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
         ports: BTreeMap::from([(
             VHF,
             crate::identity::PortIdentity {
-                callsign: Some(test_id("N7LEM-1")),
-                digipeat: vec![test_id("RELAY")],
+                callsign: Some(id("N7LEM-1")),
+                digipeat: vec![id("RELAY")],
             },
         )]),
         ..crate::identity::Identity::default()

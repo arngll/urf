@@ -7,13 +7,14 @@ use protocol::rose::facility::{Facilities, Failed, Party};
 use super::{Address, Cause, Lci, Packet, PacketBody, refused_here, station};
 use crate::neighbor::Linked as _;
 use crate::served::Thread as _;
+use urf::types::station::testing::id;
 
 /// What a ROSE thread for this node at `address`, with no neighbors,
 /// is given, the switch it is on, and where its links send it ROSE.
 fn setup_at(
     address: &str,
 ) -> (super::Setup, crate::switch::Handle, crossbeam_channel::Sender<crate::switch::Tapped>) {
-    let node = station::Id::try_from("NJ7P-3").expect("a station");
+    let node = id("NJ7P-3");
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let switch = crate::switch::Handle::new(
         std::sync::Arc::new(std::collections::BTreeMap::new()),
@@ -61,13 +62,8 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
     );
 
     let (attachment, mut caller) = crate::session::attach();
-    let user = station::Id::try_from("N7LEM").expect("a station");
-    rose.connect(
-        Address::parse_str(here).expect("an address"),
-        user,
-        station::Id::try_from("NJ7P-3").expect("a station"),
-        attachment,
-    );
+    let user = id("N7LEM");
+    rose.connect(Address::parse_str(here).expect("an address"), user, id("NJ7P-3"), attachment);
 
     let crate::listener::Incoming::Rose { port, called, .. } =
         calls.try_take().expect("offered to the listener for our address")
@@ -89,7 +85,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
 #[test]
 fn a_refusal_says_the_call_failed_at_this_node() {
     let at = Failed {
-        call: station::Id::try_from("NJ7P-3").expect("a station"),
+        call: id("NJ7P-3"),
         address: Address::parse_str("2043651001").expect("an address"),
     };
     let packet = refused_here(Lci::try_from(9).expect("a channel"), Cause::NotObtainable, &at);
@@ -121,7 +117,7 @@ fn lci(n: u16) -> Lci {
 
 /// This node's callsign.
 fn node() -> station::Id {
-    station::Id::try_from("NJ7P-3").expect("a station")
+    id("NJ7P-3")
 }
 
 /// Where this node's refusals say the call failed.
@@ -376,11 +372,7 @@ fn switching() -> (super::Rose, Neighbor, Neighbor) {
 /// A CALL REQUEST on `on` from `user` at `from` to VK2DOT at `THERE`.
 fn call_request(on: Lci, from: &str, user: &str) -> Packet {
     let facilities = Facilities {
-        called: Party {
-            address: address(THERE),
-            call: station::Id::try_from("VK2DOT").expect("a station"),
-            digis: vec![],
-        },
+        called: Party { address: address(THERE), call: id("VK2DOT"), digis: vec![] },
         calling: Party {
             address: address(from),
             call: station::Id::try_from(user).expect("a station"),
@@ -589,12 +581,7 @@ fn a_new_call_on_a_called_channel_not_yet_accepted_moves_the_old_call_on() {
 /// session's two ends.
 fn place_call(rose: &mut super::Rose) -> (crate::session::Reader, crate::session::Writer) {
     let (attachment, session) = crate::session::attach();
-    rose.connect(
-        address(THERE),
-        station::Id::try_from("N7LEM").expect("a station"),
-        station::Id::try_from("VK2DOT").expect("a station"),
-        attachment,
-    );
+    rose.connect(address(THERE), id("N7LEM"), id("VK2DOT"), attachment);
     session.split()
 }
 
@@ -798,10 +785,7 @@ fn the_last_alternatives_refusal_goes_back_to_the_caller() {
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
     assert_eq!(m.heard(), vec![switched(&call, lci(1))]);
 
-    let at = Failed {
-        call: station::Id::try_from("N0M").expect("a station"),
-        address: address("2043651003"),
-    };
+    let at = Failed { call: id("N0M"), address: address("2043651003") };
     let refusal = refused_here(lci(1), Cause::NotObtainable, &at);
     m.sends(&mut rose, &refusal);
     assert_eq!(l.heard(), vec![refused_here(lci(7), Cause::OutOfOrder, &at)]);
@@ -984,10 +968,7 @@ fn a_neighbor_that_answers_out_of_order_is_not_marked() {
 #[test]
 fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
     let (mut rose, l, r, _m) = switching_three();
-    let unlinked = super::Via {
-        id: station::Id::try_from("N0X").expect("a station"),
-        port: crate::port::Id::num(1),
-    };
+    let unlinked = super::Via { id: id("N0X"), port: crate::port::Id::num(1) };
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes = protocol::rose::route::Routes::default();
     rose.routes.add(address(THERE), all, unlinked);
@@ -1005,10 +986,7 @@ fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
 #[test]
 fn an_out_of_order_mark_is_reckoned_from_the_step_time() {
     let (mut rose, l, r, _m) = switching_three();
-    let unlinked = super::Via {
-        id: station::Id::try_from("N0X").expect("a station"),
-        port: crate::port::Id::num(1),
-    };
+    let unlinked = super::Via { id: id("N0X"), port: crate::port::Id::num(1) };
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes = protocol::rose::route::Routes::default();
     rose.routes.add(address(THERE), all, unlinked);
@@ -1067,12 +1045,9 @@ fn user_calls(rose: &mut super::Rose, fields: &[&str]) -> crate::session::Attach
     users_tx
         .send(crate::switch::UserLink {
             port: crate::port::Id::num(1),
-            key: (
-                station::Id::try_from("W1AW").expect("a station"),
-                station::Id::try_from("VE7APU").expect("a station"),
-            ),
+            key: (id("W1AW"), id("VE7APU")),
             access: protocol::rose::access::Access::parse(&fields).expect("an address"),
-            digis: vec![station::Id::try_from("W1XX").expect("a station")],
+            digis: vec![id("W1XX")],
             session,
         })
         .expect("the ROSE thread takes it");
@@ -1113,16 +1088,8 @@ fn a_users_link_is_spliced_to_the_call_it_asks_for() {
     let (mut rose, _l, r) = switching();
     let link = user_calls(&mut rose, &["651002"]);
     let facilities = Facilities {
-        called: Party {
-            address: address(THERE),
-            call: station::Id::try_from("VE7APU").expect("a station"),
-            digis: vec![],
-        },
-        calling: Party {
-            address: address(HERE),
-            call: station::Id::try_from("W1AW").expect("a station"),
-            digis: vec![station::Id::try_from("W1XX").expect("a station")],
-        },
+        called: Party { address: address(THERE), call: id("VE7APU"), digis: vec![] },
+        calling: Party { address: address(HERE), call: id("W1AW"), digis: vec![id("W1XX")] },
         rand: Some(0x00A5),
         failed: None,
     };
@@ -1251,16 +1218,8 @@ fn user_port_switch() -> (super::Rose, Neighbor, crossbeam_channel::Receiver<cra
 /// VK2DOT at `from` calls W1AW at `to`, on channel 1.
 fn call_for_a_user(from: &str, to: &str) -> Packet {
     let facilities = Facilities {
-        called: Party {
-            address: address(to),
-            call: station::Id::try_from("W1AW").expect("a station"),
-            digis: vec![],
-        },
-        calling: Party {
-            address: address(from),
-            call: station::Id::try_from("VK2DOT").expect("a station"),
-            digis: vec![],
-        },
+        called: Party { address: address(to), call: id("W1AW"), digis: vec![] },
+        calling: Party { address: address(from), call: id("VK2DOT"), digis: vec![] },
         rand: None,
         failed: None,
     };
