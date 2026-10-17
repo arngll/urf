@@ -316,11 +316,30 @@ mod tests {
         assert_eq!((rose.protocol(), rose.port()), (Protocol::Rose, None));
     }
 
+    const PROTOCOLS: [(Protocol, &str, &str); 7] = [
+        (Protocol::Ax25, "AX.25", "AX.25"),
+        (Protocol::Netrom, "NET/ROM", "NET/ROM"),
+        (Protocol::Rose, "ROSE", "ROSE"),
+        (Protocol::Telnet, "Telnet", "telnet"),
+        (Protocol::Ssh, "SSH", "ssh"),
+        (Protocol::Sftp, "SFTP", "sftp"),
+        (Protocol::Http, "HTTP", "http"),
+    ];
+
     #[test]
     fn a_protocol_is_shown_the_way_operators_write_it() {
-        assert_eq!(Protocol::Ax25.to_string(), "AX.25");
-        assert_eq!(Protocol::Netrom.to_string(), "NET/ROM");
-        assert_eq!(Protocol::Telnet.to_string(), "Telnet");
-        assert_eq!(Protocol::Netrom.word(), "NETROM");
+        for (protocol, shown, _) in PROTOCOLS {
+            assert_eq!(protocol.to_string(), shown);
+        }
+    }
+
+    #[test]
+    fn urf_protocol_keeps_its_own_words_and_reads_them_back() {
+        for (protocol, _, word) in PROTOCOLS {
+            assert_eq!(protocol.env_word(), word);
+            assert_eq!(word.parse::<Protocol>(), Ok(protocol));
+        }
+        assert!("Telnet".parse::<Protocol>().is_err());
+        assert!("INP3".parse::<Protocol>().is_err());
     }
 }

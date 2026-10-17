@@ -303,11 +303,11 @@ mod tests {
                 .map(|e| (e.local.as_str(), e.placed.as_deref(), e.doing.as_deref()))
                 .collect::<Vec<_>>(),
             [
-                ("KZ2X (telnet 127.0.0.1:42466)", None, Some("BBS")),
+                ("KZ2X (Telnet 127.0.0.1:42466)", None, Some("BBS")),
                 ("KZ2X (NET/ROM N7LEM)", None, None),
                 ("N7LEM (AX.25 port vhf0)", Some("VK2DOT (AX.25 port vhf0)"), Some("call")),
                 ("VK2DOT-7 (ROSE 2080110001)", None, None),
-                ("N7LEM (http)", None, None),
+                ("N7LEM (HTTP)", None, None),
             ]
         );
         assert!(entries.iter().all(|e| e.on_for == std::time::Duration::from_secs(65)));

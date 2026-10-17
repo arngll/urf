@@ -172,3 +172,24 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
         ]
     );
 }
+
+#[test]
+fn every_protocol_crosses_the_station_socket_and_comes_back() {
+    use crate::transport::Protocol;
+    for protocol in [
+        Protocol::Ax25,
+        Protocol::Netrom,
+        Protocol::Rose,
+        Protocol::Telnet,
+        Protocol::Ssh,
+        Protocol::Sftp,
+        Protocol::Http,
+    ] {
+        assert_eq!(Protocol::try_from(v1::Protocol::from(protocol)).unwrap(), protocol);
+    }
+    assert_eq!(v1::Protocol::from(Protocol::Sftp), v1::Protocol::Sftp);
+    assert!(matches!(
+        Protocol::try_from(v1::Protocol::Unspecified),
+        Err(super::Error::Malformed("protocol"))
+    ));
+}
