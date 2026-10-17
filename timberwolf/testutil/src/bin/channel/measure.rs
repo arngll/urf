@@ -7,7 +7,8 @@ use rand_chacha::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use twmodem::channel::{Modulation, Signal, Tx, receive};
+use twmodem::channel::receive::{self, Receiver};
+use twmodem::channel::{Modulation, Signal, Tx};
 use twmodem::framing;
 use twmodem::psk::Mode;
 
@@ -27,47 +28,6 @@ fn modulation(profile: Profile) -> Modulation {
             rrc_alpha: 0.25,
             coding: profile.coding,
         },
-    }
-}
-
-enum Receiver {
-    Afsk(receive::Afsk),
-    G3ruh(Box<receive::G3ruh>),
-    Psk(Box<receive::Psk>),
-}
-
-impl Receiver {
-    fn new(profile: Profile) -> Self {
-        let framings = [profile.framing];
-        match modulation(profile) {
-            Modulation::Afsk1200 => Self::Afsk(receive::Afsk::new(
-                &twmodem::pipeline::afsk_diversity_specs(48000.0),
-                48000.0,
-                &framings,
-            )),
-            Modulation::G3ruh9600 => Self::G3ruh(Box::new(receive::G3ruh::new(48000.0, &framings))),
-            Modulation::Psk { mode, symbol_rate, rrc_alpha, coding } => Self::Psk(Box::new(
-                receive::Psk::new(mode, symbol_rate, 48000.0, rrc_alpha, coding, &framings),
-            )),
-            Modulation::Differential { .. } => {
-                unreachable!("the channel matrix has no differential PSK")
-            }
-        }
-    }
-
-    fn process(&mut self, signal: &Signal) -> Result<Vec<receive::Event>, String> {
-        match (self, signal) {
-            (Self::Afsk(rx), Signal::Real(samples)) => {
-                Ok(samples.chunks(1024).flat_map(|chunk| rx.process(chunk)).collect())
-            }
-            (Self::G3ruh(rx), Signal::Real(samples)) => {
-                Ok(samples.chunks(1024).flat_map(|chunk| rx.process(chunk)).collect())
-            }
-            (Self::Psk(rx), Signal::Iq(samples)) => {
-                Ok(samples.chunks(1024).flat_map(|chunk| rx.process(chunk)).collect())
-            }
-            _ => Err("transmit and receive sample domains disagree".into()),
-        }
     }
 }
 
@@ -150,10 +110,10 @@ pub(super) fn sent(case: Case) -> Value {
 }
 
 pub(super) fn measured(case: Case, signal: &Signal) -> Result<Value, String> {
-    let mut rx = Receiver::new(case.profile);
-    let decoded: BTreeSet<_> = rx
-        .process(signal)?
-        .into_iter()
+    let mut rx = Receiver::new(modulation(case.profile), 48000.0, &[case.profile.framing]);
+    let decoded: BTreeSet<_> = signal
+        .chunks(1024)
+        .flat_map(|samples| rx.process(samples))
         .filter_map(|event| match event {
             receive::Event::Decoded { payload, .. } => Some(hex(&payload)),
             receive::Event::Rejected(_) => None,

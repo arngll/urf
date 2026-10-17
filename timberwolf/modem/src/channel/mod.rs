@@ -3,7 +3,7 @@
 pub mod receive;
 mod transmit;
 
-pub use transmit::{Signal, Tx};
+pub use transmit::{Samples, Signal, Tx};
 
 #[derive(Clone, Copy)]
 pub enum Modulation {

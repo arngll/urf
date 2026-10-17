@@ -59,8 +59,10 @@ use twaudio::backend::AudioInput;
 use twaudio::iq_adapter::IqAdapter;
 use twmodem::afsk::Decimation;
 use twmodem::afsk::correlator::Detector;
+use twmodem::channel::Samples;
+use twmodem::channel::receive::Receiver;
 use twmodem::iq::Iq;
-use twmodem::pipeline::{CondSpec, CorrSpec, DiscSpec, PathSpec, TimingSpec, afsk_diversity_specs};
+use twmodem::pipeline::{CondSpec, CorrSpec, DiscSpec, PathSpec, TimingSpec};
 
 use crate::config;
 use crate::sync::{AtomicBool, Mutex, channel};
@@ -136,162 +138,33 @@ pub fn run_channel(
     frame_tx: broadcast::Sender<modem_api::Frame>,
     shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
 ) {
-    match modulation {
-        config::ModulationConfig::Afsk1200(ref paths) => {
-            run_afsk_pipeline(
-                channel_id,
-                framings,
-                paths,
-                sample_rate,
-                audio_rx,
-                frame_tx,
-                shared_telemetry,
-            );
-        }
-        config::ModulationConfig::G3ruh9600 => {
-            run_g3ruh(channel_id, framings, sample_rate, audio_rx, frame_tx, shared_telemetry);
-        }
-        config::ModulationConfig::Qpsk(ref psk) | config::ModulationConfig::Oqpsk(ref psk) => {
-            let mode = match &modulation {
-                config::ModulationConfig::Oqpsk(_) => twmodem::psk::Mode::Oqpsk,
-                _ => twmodem::psk::Mode::Qpsk,
-            };
-            run_psk(
-                channel_id,
-                framings,
-                sample_rate,
-                psk.clone(),
-                mode,
-                modulation.modulation_type(),
-                audio_rx,
-                frame_tx,
-                shared_telemetry,
-            );
-        }
-    }
-}
-
-/// AFSK processing with pipeline diversity.
-///
-/// Multiple demod paths share conditioning and correlator stages.
-/// Each path has its own NRZI decoder and L2 decoders.  Frames are
-/// deduplicated across all paths.
-fn run_afsk_pipeline(
-    channel_id: String,
-    framings: Vec<config::Framing>,
-    custom_paths: &[config::AfskPathConfig],
-    sample_rate: u32,
-    audio_rx: channel::Receiver<Arc<[f32]>>,
-    frame_tx: broadcast::Sender<modem_api::Frame>,
-    shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
-) {
     let start_time = Instant::now();
     let sr = sample_rate as f32;
 
-    let specs = if custom_paths.is_empty() {
-        afsk_diversity_specs(sr)
-    } else {
-        afsk_paths_to_specs(custom_paths, sr)
+    let mut receiver = match &modulation {
+        config::ModulationConfig::Afsk1200(paths) if !paths.is_empty() => {
+            Receiver::afsk(&afsk_paths_to_specs(paths, sr), sr, &framings)
+        }
+        _ => Receiver::new(modulation.modem(), sr, &framings),
     };
-    let mut receiver = twmodem::channel::receive::Afsk::new(&specs, sr, &framings);
-
-    let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
-
-    for chunk in chunks(&audio_rx) {
-        let samples = &*chunk;
-
-        let events = receiver.process(samples);
-
-        let (sig_rms, noise_rms) = {
-            let t = shared_telemetry.lock().unwrap();
-            (t.signal_rms, t.noise_rms)
-        };
-
-        let timestamp_ns = start_time.elapsed().as_nanos() as i64;
-
-        emit_events(
-            events,
-            Heard { modulation: config::Modulation::Afsk1200, sig_rms, noise_rms, timestamp_ns },
-            &channel_id,
-            &mut emitter,
-        );
-    }
-}
-
-/// G3RUH 9600 processing (single path).
-fn run_g3ruh(
-    channel_id: String,
-    framings: Vec<config::Framing>,
-    sample_rate: u32,
-    audio_rx: channel::Receiver<Arc<[f32]>>,
-    frame_tx: broadcast::Sender<modem_api::Frame>,
-    shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
-) {
-    let start_time = Instant::now();
-    let sr = sample_rate as f32;
-    let modulation = config::Modulation::G3ruh9600;
-
-    let mut receiver = twmodem::channel::receive::G3ruh::new(sr, &framings);
-    let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
-
-    for chunk in chunks(&audio_rx) {
-        let samples = &*chunk;
-
-        let events = receiver.process(samples);
-
-        let (sig_rms, noise_rms) = {
-            let t = shared_telemetry.lock().unwrap();
-            (t.signal_rms, t.noise_rms)
-        };
-
-        let timestamp_ns = start_time.elapsed().as_nanos() as i64;
-
-        emit_events(
-            events,
-            Heard { modulation, sig_rms, noise_rms, timestamp_ns },
-            &channel_id,
-            &mut emitter,
-        );
-    }
-}
-
-/// PSK (QPSK/O-QPSK) processing with I/Q adapter.
-#[allow(clippy::too_many_arguments)]
-fn run_psk(
-    channel_id: String,
-    framings: Vec<config::Framing>,
-    sample_rate: u32,
-    psk_config: config::PskConfig,
-    mode: twmodem::psk::Mode,
-    mod_type: config::Modulation,
-    audio_rx: channel::Receiver<Arc<[f32]>>,
-    frame_tx: broadcast::Sender<modem_api::Frame>,
-    shared_telemetry: Arc<Mutex<ChannelTelemetry>>,
-) {
-    let start_time = Instant::now();
-    let sr = sample_rate as f32;
-
     // I/Q adapter: converts real audio to complex baseband.
-    let mut iq_adapter = IqAdapter::new(psk_config.baseband, sr);
-
-    let mut receiver = twmodem::channel::receive::Psk::new(
-        mode,
-        psk_config.symbol_rate,
-        sr,
-        psk_config.rrc_alpha,
-        psk_config.fec,
-        &framings,
-    );
+    let mut iq = match &modulation {
+        config::ModulationConfig::Qpsk(psk) | config::ModulationConfig::Oqpsk(psk) => {
+            Some((IqAdapter::new(psk.baseband, sr), vec![Iq::default(); CHUNK_SIZE * 2]))
+        }
+        _ => None,
+    };
+    let heard_as = modulation.modulation_type();
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
-    let mut iq_buf = vec![Iq::default(); CHUNK_SIZE * 2];
 
     for chunk in chunks(&audio_rx) {
-        let samples = &*chunk;
-
-        let num_iq = iq_adapter.to_iq(samples, &mut iq_buf);
-        let iq_samples = &iq_buf[..num_iq];
-
-        let events = receiver.process(iq_samples);
+        let events = match &mut iq {
+            Some((adapter, baseband)) => {
+                let len = adapter.to_iq(&chunk, baseband);
+                receiver.process(Samples::Iq(&baseband[..len]))
+            }
+            None => receiver.process(Samples::Real(&chunk)),
+        };
 
         let (sig_rms, noise_rms) = {
             let t = shared_telemetry.lock().unwrap();
@@ -302,7 +175,7 @@ fn run_psk(
 
         emit_events(
             events,
-            Heard { modulation: mod_type, sig_rms, noise_rms, timestamp_ns },
+            Heard { modulation: heard_as, sig_rms, noise_rms, timestamp_ns },
             &channel_id,
             &mut emitter,
         );

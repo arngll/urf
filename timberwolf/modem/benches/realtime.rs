@@ -25,7 +25,8 @@ use std::time::Duration;
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 
 use twl2::il2p::TrailingCrc;
-use twmodem::channel::{Modulation, Signal, Tx, receive};
+use twmodem::channel::receive::Receiver;
+use twmodem::channel::{Modulation, Signal, Tx};
 use twmodem::framing::{self, Framing};
 use twmodem::psk::Mode;
 use twmodem::psk::coding::Code;
@@ -50,60 +51,6 @@ fn payload(index: u8) -> Vec<u8> {
     frame.push(index);
     frame.extend_from_slice(b"timberwolf real-time margin test");
     frame
-}
-
-/// A receiver and the samples it takes.
-enum Receiver {
-    Afsk(receive::Afsk),
-    G3ruh(Box<receive::G3ruh>),
-    Psk(Box<receive::Psk>),
-    Differential(Box<receive::Differential>),
-}
-
-impl Receiver {
-    fn new(modulation: Modulation, framings: &[Framing]) -> Self {
-        match modulation {
-            Modulation::Afsk1200 => Self::Afsk(receive::Afsk::new(
-                &twmodem::pipeline::afsk_diversity_specs(SAMPLE_RATE),
-                SAMPLE_RATE,
-                framings,
-            )),
-            Modulation::G3ruh9600 => {
-                Self::G3ruh(Box::new(receive::G3ruh::new(SAMPLE_RATE, framings)))
-            }
-            Modulation::Psk { mode, symbol_rate, rrc_alpha, coding } => Self::Psk(Box::new(
-                receive::Psk::new(mode, symbol_rate, SAMPLE_RATE, rrc_alpha, coding, framings),
-            )),
-            Modulation::Differential { map, symbol_rate, rrc_alpha } => {
-                Self::Differential(Box::new(receive::Differential::new(
-                    map,
-                    symbol_rate,
-                    SAMPLE_RATE,
-                    rrc_alpha,
-                    framings,
-                )))
-            }
-        }
-    }
-
-    /// Every event the receiver makes of `signal`, a chunk at a time.
-    fn process(&mut self, signal: &Signal) -> Vec<receive::Event> {
-        match (self, signal) {
-            (Self::Afsk(rx), Signal::Real(samples)) => {
-                samples.chunks(CHUNK).flat_map(|c| rx.process(c)).collect()
-            }
-            (Self::G3ruh(rx), Signal::Real(samples)) => {
-                samples.chunks(CHUNK).flat_map(|c| rx.process(c)).collect()
-            }
-            (Self::Psk(rx), Signal::Iq(samples)) => {
-                samples.chunks(CHUNK).flat_map(|c| rx.process(c)).collect()
-            }
-            (Self::Differential(rx), Signal::Iq(samples)) => {
-                samples.chunks(CHUNK).flat_map(|c| rx.process(c)).collect()
-            }
-            _ => unreachable!("the transmitter and receiver of one modulation share a domain"),
-        }
-    }
 }
 
 /// Four frames in each of `framings`, one keying per framing, repeated
@@ -201,8 +148,8 @@ fn realtime(c: &mut Criterion) {
         group.throughput(Throughput::Elements(samples(&signal) as u64));
         group.bench_with_input(BenchmarkId::new(name, SAMPLE_RATE as u32), &signal, |b, signal| {
             b.iter_batched(
-                || Receiver::new(modulation, framings),
-                |mut rx| rx.process(signal),
+                || Receiver::new(modulation, SAMPLE_RATE, framings),
+                |mut rx| signal.chunks(CHUNK).flat_map(|c| rx.process(c)).collect::<Vec<_>>(),
                 BatchSize::LargeInput,
             )
         });

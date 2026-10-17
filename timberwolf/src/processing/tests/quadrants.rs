@@ -36,23 +36,22 @@ fn receive(mode: Mode, rate: f32, chunk: usize, quadrant: usize, corrupt: bool) 
     }
     drop(audio_tx);
     let (frame_tx, mut frame_rx) = broadcast::channel(16);
+    let psk = config::PskConfig {
+        symbol_rate: rate,
+        rrc_alpha: 0.25,
+        fec: twmodem::psk::coding::Code::None,
+        baseband: twaudio::iq_adapter::IqMode::Direct,
+    };
     let modulation = match mode {
-        Mode::Qpsk => config::Modulation::Qpsk,
-        Mode::Oqpsk => config::Modulation::Oqpsk,
+        Mode::Qpsk => config::ModulationConfig::Qpsk(psk),
+        Mode::Oqpsk => config::ModulationConfig::Oqpsk(psk),
         Mode::Bpsk => panic!("the daemon configures no BPSK channel"),
     };
-    run_psk(
+    run_channel(
         "quadrant-test".into(),
+        modulation,
         vec![config::Framing::Hdlc],
         48000,
-        config::PskConfig {
-            symbol_rate: rate,
-            rrc_alpha: 0.25,
-            fec: twmodem::psk::coding::Code::None,
-            baseband: twaudio::iq_adapter::IqMode::Direct,
-        },
-        mode,
-        modulation,
         audio_rx,
         frame_tx,
         Arc::new(Mutex::new(ChannelTelemetry::new())),

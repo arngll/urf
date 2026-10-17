@@ -7,14 +7,54 @@ mod psk;
 pub use differential::Differential;
 pub use psk::Psk;
 
+use crate::channel::{Modulation, Samples};
 use crate::framing::Framing;
 use crate::nrzi::NrziDecoder;
-use crate::pipeline::{PathSpec, Pipeline};
+use crate::pipeline::{PathSpec, Pipeline, afsk_diversity_specs};
 use frames::Frames;
 
 pub enum Event {
     Decoded { framing: Framing, payload: bytes::Bytes, corrections: usize },
     Rejected(Framing),
+}
+
+/// A receiver and the samples it takes.
+pub enum Receiver {
+    Afsk(Afsk),
+    G3ruh(Box<G3ruh>),
+    Psk(Box<Psk>),
+    Differential(Box<Differential>),
+}
+
+impl Receiver {
+    pub fn new(modulation: Modulation, sample_rate: f32, framings: &[Framing]) -> Self {
+        match modulation {
+            Modulation::Afsk1200 => {
+                Self::afsk(&afsk_diversity_specs(sample_rate), sample_rate, framings)
+            }
+            Modulation::G3ruh9600 => Self::G3ruh(Box::new(G3ruh::new(sample_rate, framings))),
+            Modulation::Psk { mode, symbol_rate, rrc_alpha, coding } => Self::Psk(Box::new(
+                Psk::new(mode, symbol_rate, sample_rate, rrc_alpha, coding, framings),
+            )),
+            Modulation::Differential { map, symbol_rate, rrc_alpha } => Self::Differential(
+                Box::new(Differential::new(map, symbol_rate, sample_rate, rrc_alpha, framings)),
+            ),
+        }
+    }
+
+    pub fn afsk(specs: &[PathSpec], sample_rate: f32, framings: &[Framing]) -> Self {
+        Self::Afsk(Afsk::new(specs, sample_rate, framings))
+    }
+
+    pub fn process(&mut self, samples: Samples<'_>) -> Vec<Event> {
+        match (self, samples) {
+            (Self::Afsk(rx), Samples::Real(samples)) => rx.process(samples),
+            (Self::G3ruh(rx), Samples::Real(samples)) => rx.process(samples),
+            (Self::Psk(rx), Samples::Iq(samples)) => rx.process(samples),
+            (Self::Differential(rx), Samples::Iq(samples)) => rx.process(samples),
+            _ => unreachable!("the transmitter and receiver of one modulation share a domain"),
+        }
+    }
 }
 
 pub struct Afsk {

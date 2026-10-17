@@ -10,6 +10,31 @@ pub enum Signal {
     Iq(Vec<Iq>),
 }
 
+pub enum Samples<'a> {
+    Real(&'a [f32]),
+    Iq(&'a [Iq]),
+}
+
+impl Signal {
+    fn len(&self) -> usize {
+        match self {
+            Self::Real(samples) => samples.len(),
+            Self::Iq(samples) => samples.len(),
+        }
+    }
+
+    fn samples(&self, start: usize, len: usize) -> Samples<'_> {
+        match self {
+            Self::Real(samples) => Samples::Real(&samples[start..(start + len).min(samples.len())]),
+            Self::Iq(samples) => Samples::Iq(&samples[start..(start + len).min(samples.len())]),
+        }
+    }
+
+    pub fn chunks(&self, len: usize) -> impl Iterator<Item = Samples<'_>> {
+        (0..self.len()).step_by(len).map(move |start| self.samples(start, len))
+    }
+}
+
 enum Encoder {
     Afsk(crate::afsk::tx::Afsk1200Tx),
     G3ruh(crate::g3ruh::tx::G3ruh9600Tx),

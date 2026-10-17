@@ -29,18 +29,16 @@ fn receive(signal: &[f32], chunk: usize) -> Vec<Vec<u8>> {
     }
     drop(audio_tx);
     let (frame_tx, mut frame_rx) = broadcast::channel(16);
-    run_psk(
+    run_channel(
         "dsss-test".into(),
-        vec![config::Framing::Ieee802154],
-        48000,
-        config::PskConfig {
+        config::ModulationConfig::Oqpsk(config::PskConfig {
             symbol_rate: 16000.0,
             rrc_alpha: 0.25,
             fec: twmodem::psk::coding::Code::None,
             baseband: twaudio::iq_adapter::IqMode::Direct,
-        },
-        Mode::Oqpsk,
-        config::Modulation::Oqpsk,
+        }),
+        vec![config::Framing::Ieee802154],
+        48000,
         audio_rx,
         frame_tx,
         Arc::new(Mutex::new(ChannelTelemetry::new())),
