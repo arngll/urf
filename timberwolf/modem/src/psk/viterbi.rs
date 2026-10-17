@@ -19,14 +19,32 @@ const K: usize = 7;
 /// Number of trellis states (2^(K-1)).
 const NUM_STATES: usize = 1 << (K - 1); // 64
 
+/// The tail bits (K-1 zeros) that drive the encoder state to 0.
+pub const TAIL: usize = K - 1;
+
 /// Compute the encoder output for a given state and input bit.
 ///
 /// Returns (g1_out, g2_out) as booleans.
-fn encode(state: u8, input: bool) -> (bool, bool) {
+fn outputs(state: u8, input: bool) -> (bool, bool) {
     let reg = (state << 1) | (input as u8);
     let g1 = (reg & G1).count_ones() & 1 != 0;
     let g2 = (reg & G2).count_ones() & 1 != 0;
     (g1, g2)
+}
+
+/// Rate-1/2 K=7 convolutional encoder.
+///
+/// Encodes data bits into channel bits using G1=171₈, G2=133₈.
+pub fn encode(bits: &[bool]) -> Vec<(bool, bool)> {
+    let mut state = 0;
+    bits.iter()
+        .chain(&[false; TAIL])
+        .map(|&bit| {
+            let output = outputs(state, bit);
+            state = (state >> 1) | ((bit as u8) << 5);
+            output
+        })
+        .collect()
 }
 
 /// One trellis transition: predecessor state and expected encoder output.
@@ -60,38 +78,63 @@ impl Trellis {
             let prev1 = (((next << 1) | 1) & 0x3F) as u8;
 
             *entry = (
-                Transition { prev: prev0, output: encode(prev0, input_bit) },
-                Transition { prev: prev1, output: encode(prev1, input_bit) },
+                Transition { prev: prev0, output: outputs(prev0, input_bit) },
+                Transition { prev: prev1, output: outputs(prev1, input_bit) },
             );
         }
 
         Self { transitions }
     }
+
+    /// Forward pass: ACS (add-compare-select).
+    fn step(
+        &self,
+        llr0: f32,
+        llr1: f32,
+        metrics: &[f32; NUM_STATES],
+        survivors: &mut [u8; NUM_STATES],
+    ) -> [f32; NUM_STATES] {
+        let mut next = [f32::NEG_INFINITY; NUM_STATES];
+        for (state, (a, b)) in self.transitions.iter().enumerate() {
+            let ma =
+                metrics[usize::from(a.prev)] + branch_metric(llr0, llr1, a.output.0, a.output.1);
+            let mb =
+                metrics[usize::from(b.prev)] + branch_metric(llr0, llr1, b.output.0, b.output.1);
+            let (metric, previous) = if ma >= mb { (ma, a.prev) } else { (mb, b.prev) };
+            next[state] = metric;
+            survivors[state] = previous;
+        }
+        next
+    }
+}
+
+fn start() -> [f32; NUM_STATES] {
+    let mut metrics = [f32::NEG_INFINITY; NUM_STATES];
+    metrics[0] = 0.0; // start in state 0
+    metrics
+}
+
+fn best_state(metrics: &[f32; NUM_STATES]) -> usize {
+    let mut state = 0;
+    for candidate in 1..NUM_STATES {
+        if metrics[candidate] > metrics[state] {
+            state = candidate;
+        }
+    }
+    state
 }
 
 /// Soft-input Viterbi decoder.
 pub struct ViterbiDecoder {
     trellis: Trellis,
-    /// Path metrics for current and previous time steps (ping-pong).
-    metrics: [Vec<f32>; 2],
-    /// Flat survivor storage: survivors[t * NUM_STATES + state] = predecessor.
+    /// Survivor storage: survivors[t][state] = predecessor.
     /// Pre-allocated to avoid per-step heap allocation.
-    survivors: Vec<u8>,
-    /// Which metrics buffer is current (0 or 1).
-    current: usize,
+    survivors: Vec<[u8; NUM_STATES]>,
 }
 
 impl ViterbiDecoder {
     pub fn new() -> Self {
-        let mut m0 = vec![f32::NEG_INFINITY; NUM_STATES];
-        m0[0] = 0.0; // start in state 0
-
-        Self {
-            trellis: Trellis::new(),
-            metrics: [m0, vec![f32::NEG_INFINITY; NUM_STATES]],
-            survivors: Vec::new(),
-            current: 0,
-        }
+        Self { trellis: Trellis::new(), survivors: Vec::new() }
     }
 
     /// Decode a batch of soft channel symbols.
@@ -103,61 +146,19 @@ impl ViterbiDecoder {
     ///
     /// Returns the decoded data bits after traceback.
     pub fn decode(&mut self, channel_llrs: &[(f32, f32)]) -> Vec<bool> {
-        if channel_llrs.is_empty() {
-            return Vec::new();
-        }
-
-        // Reset.
-        self.metrics[0].fill(f32::NEG_INFINITY);
-        self.metrics[0][0] = 0.0;
-        self.metrics[1].fill(f32::NEG_INFINITY);
-        self.current = 0;
-        self.survivors.resize(channel_llrs.len() * NUM_STATES, 0);
-
-        // Forward pass: ACS (add-compare-select).
-        for (step, &(llr0, llr1)) in channel_llrs.iter().enumerate() {
-            let prev = self.current;
-            let next = 1 - prev;
-            self.metrics[next].fill(f32::NEG_INFINITY);
-
-            let base = step * NUM_STATES;
-
-            for (state, (t0, t1)) in self.trellis.transitions.iter().enumerate() {
-                let bm0 = branch_metric(llr0, llr1, t0.output.0, t0.output.1);
-                let bm1 = branch_metric(llr0, llr1, t1.output.0, t1.output.1);
-
-                let m0 = self.metrics[prev][t0.prev as usize] + bm0;
-                let m1 = self.metrics[prev][t1.prev as usize] + bm1;
-
-                if m0 >= m1 {
-                    self.metrics[next][state] = m0;
-                    self.survivors[base + state] = t0.prev;
-                } else {
-                    self.metrics[next][state] = m1;
-                    self.survivors[base + state] = t1.prev;
-                }
-            }
-
-            self.current = next;
+        self.survivors.resize(channel_llrs.len(), [0; NUM_STATES]);
+        let mut metrics = start();
+        for (&(llr0, llr1), survivors) in channel_llrs.iter().zip(&mut self.survivors) {
+            metrics = self.trellis.step(llr0, llr1, &metrics, survivors);
         }
 
         // Traceback: find the best ending state, then walk back.
-        let final_metrics = &self.metrics[self.current];
-        let mut state = 0usize;
-        let mut best = f32::NEG_INFINITY;
-        for (s, &m) in final_metrics.iter().enumerate() {
-            if m > best {
-                best = m;
-                state = s;
-            }
-        }
-
-        let len = channel_llrs.len();
-        let mut bits = vec![false; len];
-        for t in (0..len).rev() {
+        let mut state = best_state(&metrics);
+        let mut bits = vec![false; channel_llrs.len()];
+        for (bit, survivors) in bits.iter_mut().zip(&self.survivors).rev() {
             // The input bit that led to this state is the MSB of the state.
-            bits[t] = (state >> 5) & 1 != 0;
-            state = self.survivors[t * NUM_STATES + state] as usize;
+            *bit = (state >> 5) & 1 != 0;
+            state = usize::from(survivors[state]);
         }
 
         bits
@@ -178,42 +179,6 @@ fn branch_metric(llr0: f32, llr1: f32, expected0: bool, expected1: bool) -> f32 
     let m0 = if expected0 { -llr0 } else { llr0 };
     let m1 = if expected1 { -llr1 } else { llr1 };
     m0 + m1
-}
-
-/// Rate-1/2 K=7 convolutional encoder.
-///
-/// Encodes data bits into channel bits using G1=171₈, G2=133₈.
-pub struct ConvEncoder {
-    state: u8,
-}
-
-impl ConvEncoder {
-    pub fn new() -> Self {
-        Self { state: 0 }
-    }
-
-    /// Encode one data bit. Returns (g1, g2) channel bits.
-    pub fn encode_bit(&mut self, bit: bool) -> (bool, bool) {
-        let output = encode(self.state, bit);
-        self.state = (self.state >> 1) | ((bit as u8) << 5);
-        output
-    }
-
-    /// Encode a sequence of data bits. Returns pairs of channel bits.
-    pub fn encode(&mut self, bits: &[bool]) -> Vec<(bool, bool)> {
-        bits.iter().map(|&b| self.encode_bit(b)).collect()
-    }
-
-    /// Flush the encoder with tail bits (K-1 zeros) to drive state to 0.
-    pub fn flush(&mut self) -> Vec<(bool, bool)> {
-        (0..K - 1).map(|_| self.encode_bit(false)).collect()
-    }
-}
-
-impl Default for ConvEncoder {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 #[cfg(test)]

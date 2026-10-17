@@ -25,7 +25,7 @@ use twmodem::framing::{self, Framing};
 use twmodem::psk::Mode;
 use twmodem::psk::coding::Code;
 use twmodem::psk::dsss::spread_byte;
-use twmodem::psk::viterbi::ConvEncoder;
+use twmodem::psk::viterbi;
 
 /// An AX.25 UI frame from N0CALL to CQ carrying "Hello", without FCS:
 /// the first frame of testdata/hdlc-vectors.json.
@@ -107,10 +107,8 @@ fn chase() -> Vec<u8> {
 }
 
 fn viterbi() -> Vec<u8> {
-    let mut encoder = ConvEncoder::new();
-    let mut bits = framing::frame(&FRAME, Framing::Hdlc).unwrap_or_default();
-    bits.extend([false; 6]);
-    floats(encoder.encode(&bits).into_iter().flat_map(|(a, b)| [soft(a), soft(b)]))
+    let bits = framing::frame(&FRAME, Framing::Hdlc).unwrap_or_default();
+    floats(viterbi::encode(&bits).into_iter().flat_map(|(a, b)| [soft(a), soft(b)]))
 }
 
 /// A TC512 codeword for the bit-flipping decoder, and a TC128 codeword

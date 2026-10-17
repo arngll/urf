@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::constellation::{Constellation, SoftSymbol};
-use super::viterbi::{ConvEncoder, Stream};
+use super::viterbi::{self, Stream, TAIL};
 use crate::fec::ldpc::stream;
 
 #[derive(Clone, Copy)]
@@ -17,15 +17,7 @@ impl Code {
             Self::None => bits.to_vec(),
             Self::LdpcTc512 => stream::encode_bits(bits),
             Self::ViterbiK7 => {
-                let mut encoder = ConvEncoder::new();
-                bits.iter()
-                    .copied()
-                    .chain([false; 6])
-                    .flat_map(|bit| {
-                        let (a, b) = encoder.encode_bit(bit);
-                        [a, b]
-                    })
-                    .collect()
+                viterbi::encode(bits).into_iter().flat_map(|(a, b)| [a, b]).collect()
             }
         }
     }
@@ -42,7 +34,7 @@ impl Code {
     pub(crate) fn coded_len(self, bits: usize) -> usize {
         match self {
             Self::None => bits,
-            Self::ViterbiK7 => 2 * (bits + 6),
+            Self::ViterbiK7 => 2 * (bits + TAIL),
             Self::LdpcTc512 => stream::coded_len(bits),
         }
     }

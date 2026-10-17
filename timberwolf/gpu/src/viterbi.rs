@@ -188,7 +188,7 @@ fn buf_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
 mod tests {
     use super::*;
 
-    use twmodem::psk::viterbi::{ConvEncoder, ViterbiDecoder};
+    use twmodem::psk::viterbi::{ViterbiDecoder, encode};
 
     #[test]
     #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
@@ -243,11 +243,8 @@ mod tests {
 
     fn coded_llrs(len: usize, rng: &mut fastrand::Rng) -> Vec<(f32, f32)> {
         let data: Vec<bool> = (0..len).map(|_| rng.bool()).collect();
-        let mut encoder = ConvEncoder::new();
-        let mut coded = encoder.encode(&data);
-        coded.extend(encoder.flush());
         let mut soft = |bit: bool| if bit { -1.0 } else { 1.0 } + (rng.f32() - 0.5) * 3.0;
-        coded.into_iter().map(|(a, b)| (soft(a), soft(b))).collect()
+        encode(&data).into_iter().map(|(a, b)| (soft(a), soft(b))).collect()
     }
 
     fn random_llrs(len: usize, rng: &mut fastrand::Rng) -> Vec<(f32, f32)> {
