@@ -99,23 +99,13 @@ impl Bound for ChatCommands {
             "alert" => Self::Alert,
             "shownames" => Self::ShowNames,
             "time" => Self::Time,
-            "history" => Self::History(minutes(bound)?),
+            "history" => Self::History(bound.int_as("minutes")?),
             "help" => Self::Help,
             "bye" => Self::Bye,
             "quit" => Self::Quit,
             other => return Err(Diagnostic::Unknown(other.to_owned())),
         })
     }
-}
-
-fn minutes(bound: &Invocation<'_>) -> Result<u32, Diagnostic> {
-    let n = bound.int("minutes")?;
-    u32::try_from(n).map_err(|_| Diagnostic::BadValue {
-        verb: bound.verb.name.clone(),
-        place: "minutes".to_owned(),
-        expected: "minutes".to_owned(),
-        got: n.to_string(),
-    })
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

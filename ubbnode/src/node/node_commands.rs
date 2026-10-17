@@ -142,7 +142,8 @@ fn listen_ports(bound: &Invocation<'_>) -> Result<Option<PortSet>, Diagnostic> {
 }
 
 fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
-    u16_of(bound, "length")?
+    bound
+        .int_opt_as::<u16>("length")?
         .map(|n| {
             NonZeroU16::new(n).filter(|n| n.get() <= 256).ok_or_else(|| Diagnostic::BadValue {
                 verb: bound.verb.name.clone(),
@@ -171,20 +172,6 @@ fn calling_as(handles: &NodeHandles, state: &State) -> station::Id {
         &handles.my_id,
         handles.config.node_ax25_callsign(),
     )
-}
-
-fn u16_of(bound: &Invocation<'_>, name: &str) -> Result<Option<u16>, Diagnostic> {
-    bound
-        .int_opt(name)?
-        .map(|n| {
-            u16::try_from(n).map_err(|_| Diagnostic::BadValue {
-                verb: bound.verb.name.clone(),
-                place: name.to_owned(),
-                expected: "0..65535".to_owned(),
-                got: n.to_string(),
-            })
-        })
-        .transpose()
 }
 
 impl NodeCommands {
@@ -299,7 +286,7 @@ impl Bound for NodeCommands {
             "listen" => Self::Listen { ports: listen_ports(bound)? },
             "paclen" => Self::Paclen { length: paclen_of(bound)? },
             "idletime" => Self::IdleTime {
-                limit: u16_of(bound, "seconds")?.map(|seconds| match seconds {
+                limit: bound.int_opt_as::<u16>("seconds")?.map(|seconds| match seconds {
                     0 => IdleLimit::Default,
                     n => IdleLimit::After(std::time::Duration::from_secs(n.into())),
                 }),

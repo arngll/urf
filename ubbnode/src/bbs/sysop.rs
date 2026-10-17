@@ -13,8 +13,6 @@ use crate::definitions::Diagnostic;
 
 use crate::definitions::Invocation;
 
-use crate::definitions::Value;
-
 use crate::command::eval::Commands;
 use crate::command::eval::Evaluated;
 use crate::definitions::ValueType;
@@ -30,7 +28,7 @@ use urf::types::message;
 use urf::types::message::Selection;
 use urf::types::station;
 
-use super::commands::{chosen, store_error};
+use super::commands::{chosen_all, each_chosen, store_error};
 use super::{Bbs, Holding, format};
 
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
@@ -67,25 +65,9 @@ const SIGNATURES: &[Signature] = &[
     },
 ];
 
-fn selections(bound: &Invocation<'_>) -> Result<Vec<Selection>, Diagnostic> {
-    bound
-        .params_from("which")?
-        .iter()
-        .map(|value| match value {
-            Value::MsgList(which) => Ok(which.clone()),
-            other => Err(Diagnostic::BadValue {
-                verb: bound.verb.name.clone(),
-                place: "which".to_owned(),
-                expected: ValueType::MsgList.expected().to_owned(),
-                got: other.to_string(),
-            }),
-        })
-        .collect()
-}
-
 fn fwd(bound: &Invocation<'_>) -> Result<BbsSysopCommands, Diagnostic> {
     let partner = bound.station("partner")?;
-    let which = selections(bound)?;
+    let which = bound.msg_lists("which")?;
     match (bound.word("action")?.to_ascii_lowercase().as_str(), which.is_empty()) {
         ("now", true) => Ok(BbsSysopCommands::ForwardNow(partner)),
         ("send", false) => Ok(BbsSysopCommands::QueueFor(partner, which)),
@@ -102,8 +84,8 @@ impl Bound for BbsSysopCommands {
 
     fn bind(operation: &str, bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
-            "hold" => Ok(Self::Hold(selections(bound)?)),
-            "unhold" => Ok(Self::Unhold(selections(bound)?)),
+            "hold" => Ok(Self::Hold(bound.msg_lists("which")?)),
+            "unhold" => Ok(Self::Unhold(bound.msg_lists("which")?)),
             "fwd" => fwd(bound),
             "reroute" => Ok(Self::Reroute),
             other => Err(Diagnostic::Unknown(other.to_owned())),
@@ -147,28 +129,8 @@ async fn queue_for(
     Ok(Evaluated::text(said))
 }
 
-fn chosen_all(bbs: &Bbs, which: &[Selection]) -> Result<Vec<message::Id>, Diagnostic> {
-    let mut ids = Vec::new();
-    for selection in which {
-        ids.extend(chosen(bbs, selection)?);
-    }
-    Ok(ids)
-}
-
-fn each(
-    bbs: &Bbs,
-    which: &[Selection],
-    one: impl Fn(&Bbs, message::Id) -> Result<Holding, StoreError>,
-) -> Result<Evaluated, Diagnostic> {
-    let ids = chosen_all(bbs, which)?;
-    if ids.is_empty() {
-        return Ok(Evaluated::text("No messages.\n".to_owned()));
-    }
-    let mut out = String::new();
-    for id in ids {
-        out.push_str(&format::format_holding(one(bbs, id).map_err(|e| store_error(&e))?));
-    }
-    Ok(Evaluated::text(out))
+fn shown(held: Result<Holding, StoreError>) -> Result<String, Diagnostic> {
+    held.map(format::format_holding).map_err(|e| store_error(&e))
 }
 
 #[async_trait]
@@ -182,8 +144,8 @@ impl Commands for BbsSysopCommands {
     ) -> Result<Evaluated, Diagnostic> {
         let bbs = || context.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match self {
-            Self::Hold(which) => each(&bbs(), &which, Bbs::hold),
-            Self::Unhold(which) => each(&bbs(), &which, Bbs::unhold),
+            Self::Hold(which) => each_chosen(&mut bbs(), &which, |bbs, id| shown(bbs.hold(id))),
+            Self::Unhold(which) => each_chosen(&mut bbs(), &which, |bbs, id| shown(bbs.unhold(id))),
             Self::ForwardNow(partner) => {
                 let forward = bbs().forward();
                 forward_now(forward, &partner).await

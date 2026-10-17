@@ -260,6 +260,56 @@ impl Invocation<'_> {
         }
     }
 
+    pub(crate) fn msg_list(&self, name: &str) -> Result<message::Selection, Diagnostic> {
+        match self.required(name)? {
+            Value::MsgList(which) => Ok(which.clone()),
+            other => Err(self.mistyped(name, ValueType::MsgList, other)),
+        }
+    }
+
+    pub(crate) fn msg_list_opt(
+        &self,
+        name: &str,
+    ) -> Result<Option<message::Selection>, Diagnostic> {
+        match self.param(name)? {
+            None => Ok(None),
+            Some(Value::MsgList(which)) => Ok(Some(which.clone())),
+            Some(other) => Err(self.mistyped(name, ValueType::MsgList, other)),
+        }
+    }
+
+    pub(crate) fn msg_lists(&self, name: &str) -> Result<Vec<message::Selection>, Diagnostic> {
+        self.params_from(name)?
+            .iter()
+            .map(|value| match value {
+                Value::MsgList(which) => Ok(which.clone()),
+                other => Err(self.mistyped(name, ValueType::MsgList, other)),
+            })
+            .collect()
+    }
+
+    pub(crate) fn int_as<T: TryFrom<i64>>(&self, name: &str) -> Result<T, Diagnostic> {
+        self.narrowed(name, self.int(name)?)
+    }
+
+    pub(crate) fn int_opt_as<T: TryFrom<i64>>(&self, name: &str) -> Result<Option<T>, Diagnostic> {
+        self.int_opt(name)?.map(|n| self.narrowed(name, n)).transpose()
+    }
+
+    fn narrowed<T: TryFrom<i64>>(&self, name: &str, n: i64) -> Result<T, Diagnostic> {
+        T::try_from(n).map_err(|_| {
+            let declared = self.verb.params.iter().find(|p| p.name.eq_ignore_ascii_case(name));
+            Diagnostic::BadValue {
+                verb: self.verb.name.clone(),
+                place: name.to_owned(),
+                expected: declared
+                    .and_then(|p| p.check.expected())
+                    .unwrap_or_else(|| ValueType::Int.expected().to_owned()),
+                got: n.to_string(),
+            }
+        })
+    }
+
     fn undeclared(&self, name: &str) -> Diagnostic {
         Diagnostic::Malformed {
             verb: self.verb.name.clone(),

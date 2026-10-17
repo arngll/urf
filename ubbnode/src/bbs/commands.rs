@@ -233,19 +233,6 @@ pub(super) fn store_error(e: &urf::store::StoreError) -> Diagnostic {
     }
 }
 
-/// The message list declared as `name`.
-fn selection(bound: &Invocation<'_>, name: &str) -> Result<Selection, Diagnostic> {
-    match bound.required(name)? {
-        Value::MsgList(which) => Ok(which.clone()),
-        other => Err(Diagnostic::BadValue {
-            verb: bound.verb.name.clone(),
-            place: name.to_owned(),
-            expected: ValueType::MsgList.expected().to_owned(),
-            got: other.to_string(),
-        }),
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Lookup {
     Operator(station::Callsign),
@@ -280,7 +267,7 @@ fn at_word(bound: &Invocation<'_>, word: &str) -> Result<message::At, Diagnostic
 }
 
 fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
-    let mut which = selection_opt(bound, "which")?;
+    let mut which = bound.msg_list_opt("which")?;
     let mut narrow = |by: Selection| {
         which = Some(match which.take() {
             Some(so_far) => Selection::And(Box::new(so_far), Box::new(by)),
@@ -320,35 +307,6 @@ fn listed(bound: &Invocation<'_>) -> Result<Selection, Diagnostic> {
     Ok(which)
 }
 
-fn selections(bound: &Invocation<'_>, name: &str) -> Result<Vec<Selection>, Diagnostic> {
-    bound
-        .params_from(name)?
-        .iter()
-        .map(|value| match value {
-            Value::MsgList(which) => Ok(which.clone()),
-            other => Err(Diagnostic::BadValue {
-                verb: bound.verb.name.clone(),
-                place: name.to_owned(),
-                expected: ValueType::MsgList.expected().to_owned(),
-                got: other.to_string(),
-            }),
-        })
-        .collect()
-}
-
-fn selection_opt(bound: &Invocation<'_>, name: &str) -> Result<Option<Selection>, Diagnostic> {
-    match bound.param(name)? {
-        None => Ok(None),
-        Some(Value::MsgList(which)) => Ok(Some(which.clone())),
-        Some(other) => Err(Diagnostic::BadValue {
-            verb: bound.verb.name.clone(),
-            place: name.to_owned(),
-            expected: ValueType::MsgList.expected().to_owned(),
-            got: other.to_string(),
-        }),
-    }
-}
-
 fn date(bound: &Invocation<'_>, name: &str) -> Result<DateSpec, Diagnostic> {
     let bad = |got: String| Diagnostic::BadValue {
         verb: bound.verb.name.clone(),
@@ -370,16 +328,6 @@ fn status(bound: &Invocation<'_>) -> Result<message::Status, Diagnostic> {
         place: "code".to_owned(),
         expected: "N, Y, F, H, K or D".to_owned(),
         got: code,
-    })
-}
-
-fn days(bound: &Invocation<'_>) -> Result<u32, Diagnostic> {
-    let n = bound.int("days")?;
-    u32::try_from(n).map_err(|_| Diagnostic::BadValue {
-        verb: bound.verb.name.clone(),
-        place: "days".to_owned(),
-        expected: "days".to_owned(),
-        got: n.to_string(),
     })
 }
 
@@ -445,15 +393,20 @@ pub(super) fn chosen(bbs: &Bbs, which: &Selection) -> Result<Vec<message::Id>, D
     }
 }
 
-fn each_chosen(
-    bbs: &mut Bbs,
-    which: &[Selection],
-    mut one: impl FnMut(&mut Bbs, message::Id) -> Result<String, Diagnostic>,
-) -> Result<Evaluated, Diagnostic> {
+pub(super) fn chosen_all(bbs: &Bbs, which: &[Selection]) -> Result<Vec<message::Id>, Diagnostic> {
     let mut ids = Vec::new();
     for selection in which {
         ids.extend(chosen(bbs, selection)?);
     }
+    Ok(ids)
+}
+
+pub(super) fn each_chosen(
+    bbs: &mut Bbs,
+    which: &[Selection],
+    mut one: impl FnMut(&mut Bbs, message::Id) -> Result<String, Diagnostic>,
+) -> Result<Evaluated, Diagnostic> {
+    let ids = chosen_all(bbs, which)?;
     if ids.is_empty() {
         return Ok(Evaluated::text("No messages.\n".to_owned()));
     }
@@ -701,15 +654,15 @@ impl Bound for BbsCommands {
                 },
                 dst: destination(bound)?,
             },
-            "read" => Self::Read { which: selections(bound, "which")? },
-            "kill" => Self::Kill { which: selections(bound, "which")? },
-            "unkill" => Self::Unkill { which: selections(bound, "which")? },
-            "delivered" => Self::Delivered { which: selections(bound, "which")? },
+            "read" => Self::Read { which: bound.msg_lists("which")? },
+            "kill" => Self::Kill { which: bound.msg_lists("which")? },
+            "unkill" => Self::Unkill { which: bound.msg_lists("which")? },
+            "delivered" => Self::Delivered { which: bound.msg_lists("which")? },
             "list" => Self::List { which: listed(bound)? },
             "categories" => Self::Categories,
             "info" => Self::Info(lookup(bound)?),
-            "reply" => Self::Reply { which: selection(bound, "which")? },
-            "copy" => Self::Copy { which: selection(bound, "which")?, to: call(bound)? },
+            "reply" => Self::Reply { which: bound.msg_list("which")? },
+            "copy" => Self::Copy { which: bound.msg_list("which")?, to: call(bound)? },
             "node" => Self::Node,
             "chat" => Self::Chat,
             "version" => Self::Version,
@@ -722,9 +675,9 @@ impl Bound for BbsCommands {
             "select-mine" => Self::Select(Selection::Mine),
             "last" => Self::Select(Selection::Last(
                 usize::try_from(bound.int("n")?).unwrap_or(usize::MAX),
-                Box::new(selection_opt(bound, "of")?.unwrap_or(Selection::All)),
+                Box::new(bound.msg_list_opt("of")?.unwrap_or(Selection::All)),
             )),
-            "older" => Self::Select(Selection::OlderThan(days(bound)?)),
+            "older" => Self::Select(Selection::OlderThan(bound.int_as("days")?)),
             "since" => Self::Since(date(bound, "date")?),
             "date" => Self::Date { days: bound.int_opt("days")?.unwrap_or(0) },
             "from" => Self::Select(Selection::From((&call(bound)?).into())),
@@ -734,14 +687,14 @@ impl Bound for BbsCommands {
                 bound.word_opt("category")?.map(|category| category.as_str().into()),
             )),
             "and" => Self::Select(Selection::And(
-                Box::new(selection(bound, "a")?),
-                Box::new(selection(bound, "b")?),
+                Box::new(bound.msg_list("a")?),
+                Box::new(bound.msg_list("b")?),
             )),
             "or" => Self::Select(Selection::Or(
-                Box::new(selection(bound, "a")?),
-                Box::new(selection(bound, "b")?),
+                Box::new(bound.msg_list("a")?),
+                Box::new(bound.msg_list("b")?),
             )),
-            "not" => Self::Select(Selection::Not(Box::new(selection(bound, "a")?))),
+            "not" => Self::Select(Selection::Not(Box::new(bound.msg_list("a")?))),
             "name" => Self::Name(bound.text_opt("name")?),
             "homebbs" => {
                 Self::HomeBbs(bound.word_opt("bbs")?.map(|home| at_word(bound, &home)).transpose()?)
