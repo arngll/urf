@@ -70,7 +70,7 @@ mutated=$(jq -rn --slurpfile b tools/mutants-baseline.json --slurpfile s tools/m
 export QUALITY_ARGS_MUTANTS="${QUALITY_ARGS_MUTANTS---run -p $mutated}"
 case " $gates " in
 *" tla "*)
-  timeout --kill-after=60 "$QUALITY_TIMEOUT_TLA" tools/tla.sh --run \
+  TLA_WORKERS="${TLA_WORKERS:-24}" timeout --kill-after=60 "$QUALITY_TIMEOUT_TLA" tools/tla.sh --run \
     >"$dir/$date/tla-run.json" 2>"$dir/$date/tla-run.log"
   ;;
 esac

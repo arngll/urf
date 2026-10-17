@@ -26,20 +26,21 @@ stub test      'echo "{\"blocked\": false, \"tests\": 3}"'
 stub interop   'echo "{\"blocked\": true}"; echo "no LinBPQ" >&2; exit 2'
 stub kani      'echo "cargo kani: not installed" >&2; exit 1'
 stub loom      'sleep 30; echo "{\"blocked\": false}"'
-stub tla       'if [ "$1" = --run ]; then : >out/tla-ran; echo "{\"ran\": true}"; exit 0; fi; echo "{\"blocked\": true}"'
+stub tla       'if [ "$1" = --run ]; then printf %s "${TLA_WORKERS-unset}" >out/tla-ran; echo "{\"ran\": true}"; exit 0; fi; echo "{\"blocked\": true}"'
 stub coverage  'echo "{\"blocked\": false, \"args\": \"$*\"}"'
 stub mutants   'echo "{\"blocked\": false, \"args\": \"$*\"}"'
 stub proptests 'echo "{\"blocked\": false}"'
 stub fuzz      'echo "{\"blocked\": false, \"runs\": \"${FUZZ_RUNS-unset}\"}"'
 
 run() {
-  out=$(cd "$stubs" && env -u FUZZ_RUNS DAILY_DIR="$stubs/out" DAILY_DATE=2026-01-02 \
+  out=$(cd "$stubs" && env -u FUZZ_RUNS -u TLA_WORKERS DAILY_DIR="$stubs/out" DAILY_DATE=2026-01-02 \
     QUALITY_TIMEOUT_LOOM=1 tools/daily.sh "$@" 2>/dev/null)
   jq -nc --argjson status "$?" --arg out "$out" \
     '{status: $status, report: ($out | fromjson? // {error: $out})}'
 }
 all=$(run)
 ran=$([ -f "$stubs/out/tla-ran" ] && echo true || echo false)
+workers=$(cat "$stubs/out/tla-ran" 2>/dev/null)
 rm -f "$stubs/out/tla-ran"
 written=$(jq -c . "$stubs/out/2026-01-02.json" 2>/dev/null || echo null)
 rm -f "$stubs/out/2026-01-02.json"
@@ -47,6 +48,7 @@ some=$(run test proptests fuzz)
 unknown=$(run no-such-gate)
 
 report=$(jq -nc --argjson all "$all" --argjson written "$written" --argjson ran "$ran" \
+  --arg workers "$workers" \
   --argjson some "$some" --argjson unknown "$unknown" '
   def gate($name): $all.report.gates[] | select(.gate == $name);
   [
@@ -79,6 +81,8 @@ report=$(jq -nc --argjson all "$all" --argjson written "$written" --argjson ran 
      got: (gate("loom") | {exit, blocked}), want: {exit: 124, blocked: true}},
     {name: "TLC runs the models before the TLA+ gate reads their results",
      got: $ran, want: true},
+    {name: "TLC runs the daily models on 24 workers of the idle machine",
+     got: $workers, want: "24"},
     {name: "coverage is held to its baseline",
      got: (gate("coverage") | .report.args), want: "--check"},
     {name: "mutation testing mutates the whole of one crate a day, in turn",
