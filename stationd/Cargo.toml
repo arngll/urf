@@ -78,7 +78,6 @@ http-body-util = "0.1"
 tokio-tungstenite = "0.29"
 futures-util = "0.3"
 testkit = { workspace = true }
-escargot = "0.5.15"
 packet-api = { workspace = true }
 
 

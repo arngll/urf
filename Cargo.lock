@@ -5809,7 +5809,6 @@ dependencies = [
  "bytes",
  "chrono",
  "crc32fast",
- "escargot",
  "form_urlencoded",
  "futures-util",
  "hex",

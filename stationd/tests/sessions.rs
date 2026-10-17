@@ -16,16 +16,7 @@ const WITHIN: Duration = Duration::from_secs(20);
 fn fixture() -> &'static Path {
     static FIXTURE: OnceLock<PathBuf> = OnceLock::new();
     FIXTURE.get_or_init(|| {
-        let profile =
-            Path::new(env!("CARGO_BIN_EXE_stationd")).parent().expect("a profile directory");
-        escargot::CargoBuild::new()
-            .package("stationd")
-            .example("station_fixture")
-            .target_dir(profile.parent().expect("a target directory"))
-            .run()
-            .expect("the fixture builds")
-            .path()
-            .to_owned()
+        support::build::built("stationd", support::build::Artifact::Example("station_fixture"))
     })
 }
 

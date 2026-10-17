@@ -16,18 +16,7 @@ pub const WITHIN: Duration = Duration::from_secs(20);
 
 pub fn ubbnode() -> &'static Path {
     static UBBNODE: OnceLock<PathBuf> = OnceLock::new();
-    UBBNODE.get_or_init(|| {
-        let profile =
-            Path::new(env!("CARGO_BIN_EXE_stationd")).parent().expect("a profile directory");
-        escargot::CargoBuild::new()
-            .package("ubbnode")
-            .bin("ubbnode")
-            .target_dir(profile.parent().expect("a target directory"))
-            .run()
-            .expect("ubbnode builds")
-            .path()
-            .to_owned()
-    })
+    UBBNODE.get_or_init(|| build::built("ubbnode", build::Artifact::Bin("ubbnode")))
 }
 
 pub fn station(storage: &Path) -> String {
