@@ -7,7 +7,6 @@ use proptest::prelude::*;
 
 use super::{Action, DidaditSession, State};
 use crate::mail::didadit::block::{self, BlockType, Digest, InfoFields};
-use crate::mail::didadit::framing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fate {
@@ -30,7 +29,7 @@ fn fate() -> impl Strategy<Value = Fate> {
 
 fn block_of(frame: &[u8]) -> Option<block::Block> {
     let inner = frame.strip_prefix(&[0xC0])?.strip_suffix(&[0xC0])?;
-    let wire = framing::decode(inner).ok()?;
+    let wire = crate::circuit::unescaped(inner);
     block::Block::decode(&wire).ok()
 }
 
@@ -40,9 +39,9 @@ fn kind(frame: &[u8]) -> Option<BlockType> {
 
 fn corrupted(frame: &[u8]) -> Vec<u8> {
     let inner = frame.strip_prefix(&[0xC0]).and_then(|f| f.strip_suffix(&[0xC0])).unwrap();
-    let mut wire = framing::decode(inner).unwrap();
+    let mut wire = crate::circuit::unescaped(inner);
     wire[3] ^= 0x01;
-    framing::encode(&wire)
+    crate::circuit::fended(&wire)
 }
 
 fn data_span(frame: &[u8]) -> Option<(u32, u32)> {
@@ -281,12 +280,12 @@ proptest! {
             }
         }
         for (offset, bytes) in &noise {
-            rx.receive_bytes(&framing::encode(&block::encode_data(*offset, bytes).encode()));
-            tx.receive_bytes(&framing::encode(&block::encode_req(&[(*offset, 7)]).encode()));
+            rx.receive_bytes(&crate::circuit::fended(&block::encode_data(*offset, bytes).encode()));
+            tx.receive_bytes(&crate::circuit::fended(&block::encode_req(&[(*offset, 7)]).encode()));
             rx.receive_bytes(bytes);
-            rx.receive_bytes(&framing::encode(bytes));
+            rx.receive_bytes(&crate::circuit::fended(bytes));
             tx.receive_bytes(bytes);
-            tx.receive_bytes(&framing::encode(bytes));
+            tx.receive_bytes(&crate::circuit::fended(bytes));
         }
         let announced = lead >= 3;
         for action in rx.drain_actions() {

@@ -10,7 +10,6 @@
 
 use std::sync::Arc;
 use std::time::Duration;
-use urf::mail::filters::Filter as _;
 
 use jiff::Timestamp;
 

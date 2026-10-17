@@ -147,6 +147,7 @@ impl From<Sent> for Received {
     }
 }
 
+#[cfg(feature = "full")]
 pub(crate) async fn next_sent(
     rx: &mut mpsc::Receiver<Sent>,
     closed: &CancellationToken,
@@ -411,6 +412,92 @@ impl<E> tokio_util::codec::Decoder for Delimited<E> {
             {
                 return Ok(Some(frame));
             }
+        }
+    }
+}
+
+/// KISS's frame end, and its escape and what follows it for each.
+pub const FEND: u8 = 0xC0;
+const FESC: u8 = 0xDB;
+const TFEND: u8 = 0xDC;
+const TFESC: u8 = 0xDD;
+
+/// `bytes` with FEND and FESC escaped as KISS escapes them.
+pub fn escaped(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + 2);
+    for &b in bytes {
+        match b {
+            FEND => out.extend([FESC, TFEND]),
+            FESC => out.extend([FESC, TFESC]),
+            b => out.push(b),
+        }
+    }
+    out
+}
+
+/// What [`escaped`] undoes.  An escape followed by anything else
+/// stands for that byte, as LinBPQ reads one.
+pub fn unescaped(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut bytes = bytes.iter();
+    while let Some(&b) = bytes.next() {
+        out.push(match b {
+            FESC => match bytes.next() {
+                Some(&TFEND) => FEND,
+                Some(&TFESC) => FESC,
+                Some(&other) => other,
+                None => break,
+            },
+            b => b,
+        });
+    }
+    out
+}
+
+/// `body` KISS-escaped between FENDs, as it goes on a stream.
+pub fn fended(body: &[u8]) -> Vec<u8> {
+    let mut out = vec![FEND];
+    out.extend(escaped(body));
+    out.push(FEND);
+    out
+}
+
+#[cfg(test)]
+mod escaping_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    #[test]
+    fn fend_and_fesc_are_escaped_on_a_stream_and_read_back_as_themselves() {
+        assert_eq!(escaped(&[0xC0, 0x41, 0xDB]), vec![0xDB, 0xDC, 0x41, 0xDB, 0xDD]);
+        assert_eq!(unescaped(&[0xDB, 0xDC, 0x41, 0xDB, 0xDD]), vec![0xC0, 0x41, 0xDB]);
+        assert_eq!(fended(b"a\xc0b"), b"\xc0a\xdb\xdcb\xc0".to_vec());
+    }
+
+    #[test]
+    fn a_bad_escape_stands_for_the_byte_after_it_and_a_last_one_for_nothing() {
+        assert_eq!(unescaped(&[0x01, FESC, 0x42]), vec![0x01, 0x42]);
+        assert_eq!(unescaped(&[0x01, FESC]), vec![0x01]);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn a_payload_reads_back_from_between_its_fends(
+            payload in prop::collection::vec(any::<u8>(), 0..4096),
+        ) {
+            let framed = fended(&payload);
+            let inner = &framed[1..framed.len() - 1];
+            prop_assert_eq!(framed.first(), Some(&FEND));
+            prop_assert_eq!(framed.last(), Some(&FEND));
+            prop_assert!(!inner.contains(&FEND));
+            prop_assert_eq!(unescaped(inner), payload);
+        }
+
+        #[test]
+        fn any_bytes_unescape(input in prop::collection::vec(any::<u8>(), 0..4096)) {
+            prop_assert!(unescaped(&input).len() <= input.len());
         }
     }
 }

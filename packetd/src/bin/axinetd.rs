@@ -39,7 +39,7 @@
 // That is tonic's shape, not ours, and every handler here returns one.
 #![allow(clippy::result_large_err)]
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -52,8 +52,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{broadcast, mpsc};
 use tokio_stream::{Stream, StreamExt};
-use tokio_util::codec::{Decoder, Encoder, FramedRead};
+use tokio_util::codec::FramedRead;
 use tonic::{Request, Response, Status};
+use urf::circuit::{Delimited, FEND, fended, unescaped};
 
 pub use modem_api as modem;
 
@@ -75,12 +76,6 @@ const GOOD: u16 = 0x0F47;
 /// The length of a keepalive datagram, which is not a frame.
 const KEEPALIVE: usize = 9;
 
-/// KISS's frame end, and its escape and what follows it for each.
-const FEND: u8 = 0xC0;
-const FESC: u8 = 0xDB;
-const TFEND: u8 = 0xDC;
-const TFESC: u8 = 0xDD;
-
 /// KISS's command byte for a data frame on TNC port 0.
 const DATA: u8 = 0x00;
 
@@ -88,38 +83,6 @@ const DATA: u8 = 0x00;
 const RECONNECT: Duration = Duration::from_secs(5);
 
 const FIRST_RECONNECT: Duration = Duration::from_millis(100);
-
-/// `bytes` with FEND and FESC escaped as KISS escapes them.
-fn escaped(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + 2);
-    for &b in bytes {
-        match b {
-            FEND => out.extend([FESC, TFEND]),
-            FESC => out.extend([FESC, TFESC]),
-            b => out.push(b),
-        }
-    }
-    out
-}
-
-/// What [`escaped`] undoes.  An escape followed by anything else
-/// stands for that byte, as LinBPQ reads one.
-fn unescaped(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut bytes = bytes.iter();
-    while let Some(&b) = bytes.next() {
-        out.push(match b {
-            FESC => match bytes.next() {
-                Some(&TFEND) => FEND,
-                Some(&TFESC) => FESC,
-                Some(&other) => other,
-                None => break,
-            },
-            b => b,
-        });
-    }
-    out
-}
 
 /// What a frame is on the wire to a peer, before any escaping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,43 +124,23 @@ impl Framing {
     }
 }
 
-/// `body` KISS-escaped between FENDs, as it goes on a stream.
-fn fended(body: &[u8]) -> Vec<u8> {
-    let mut out = vec![FEND];
-    out.extend(escaped(body));
-    out.push(FEND);
-    out
-}
-
 /// A stream of frames between FENDs, each framed as its [`Framing`]
 /// says.  Decoding takes each FEND-delimited piece as it completes and
 /// hands on the frames in it; a keepalive, a corrupt frame or a KISS
 /// command between FENDs is skipped, and what follows the last FEND
 /// waits for more.
-struct Delimited(Framing);
-
-impl Decoder for Delimited {
-    type Item = Vec<u8>;
-    type Error = std::io::Error;
-
-    fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Vec<u8>>, std::io::Error> {
-        while let Some(end) = src.iter().position(|&b| b == FEND) {
-            let between = src.split_to(end + 1);
-            if let Some(frame) = self.0.frame_in(&unescaped(&between[..end])) {
-                return Ok(Some(frame.to_vec()));
-            }
-        }
-        Ok(None)
-    }
+fn delimited(framing: Framing) -> Delimited<()> {
+    Delimited::new(
+        FEND,
+        match framing {
+            Framing::Trailer => |raw| read(Framing::Trailer, raw),
+            Framing::Kiss => |raw| read(Framing::Kiss, raw),
+        },
+    )
 }
 
-impl Encoder<&[u8]> for Delimited {
-    type Error = std::io::Error;
-
-    fn encode(&mut self, frame: &[u8], dst: &mut BytesMut) -> Result<(), std::io::Error> {
-        dst.extend_from_slice(&fended(&self.0.body(frame)));
-        Ok(())
-    }
+fn read(framing: Framing, raw: &[u8]) -> Result<Vec<u8>, ()> {
+    framing.frame_in(&unescaped(raw)).map(<[u8]>::to_vec).ok_or(())
 }
 
 /// A frame's bytes with their trailer, as a datagram to a peer.
@@ -474,7 +417,7 @@ async fn stream(
         tracing::info!(channel = %name, "connected");
         connected.store(true, Ordering::SeqCst);
         let (reader, mut writer) = stream.into_split();
-        let mut frames = FramedRead::new(reader, Delimited(framing));
+        let mut frames = FramedRead::new(reader, delimited(framing));
         loop {
             tokio::select! {
                 frame = frames.next() => match frame {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use bytes::BytesMut;
+use tokio_util::codec::Decoder;
 
 #[test]
 fn the_trailer_is_crc_16_x25_low_byte_first() {
@@ -20,12 +22,6 @@ fn a_datagram_whose_trailer_agrees_is_a_frame_and_one_that_does_not_is_not() {
 }
 
 #[test]
-fn fend_and_fesc_are_escaped_on_a_stream_and_read_back_as_themselves() {
-    assert_eq!(escaped(&[0xC0, 0x41, 0xDB]), vec![0xDB, 0xDC, 0x41, 0xDB, 0xDD]);
-    assert_eq!(unescaped(&[0xDB, 0xDC, 0x41, 0xDB, 0xDD]), vec![0xC0, 0x41, 0xDB]);
-}
-
-#[test]
 fn a_frame_on_a_stream_is_fend_the_frame_and_its_trailer_fend() {
     assert_eq!(fended(&Framing::Trailer.body(b"123456789")), b"\xc0123456789\x6e\x90\xc0".to_vec());
 }
@@ -36,7 +32,7 @@ fn frames_read_off_a_stream_are_whole_however_it_arrives() {
     let corrupt = b"\xc0123456780\x6e\x90\xc0";
     let stream: Vec<u8> = [&good[..], &corrupt[..], &good[..]].concat();
     for piece in [1, 2, 5, stream.len()] {
-        let mut codec = Delimited(Framing::Trailer);
+        let mut codec = delimited(Framing::Trailer);
         let mut buf = BytesMut::new();
         let mut frames = Vec::new();
         for chunk in stream.chunks(piece) {
@@ -55,12 +51,11 @@ fn frames_read_off_a_stream_are_whole_however_it_arrives() {
 }
 
 #[test]
-fn the_codec_writes_what_it_reads() {
-    let mut out = BytesMut::new();
-    Delimited(Framing::Trailer).encode(b"123456789", &mut out).unwrap();
+fn the_codec_reads_what_is_written() {
+    let mut out = BytesMut::from(&fended(&Framing::Trailer.body(b"123456789"))[..]);
     assert_eq!(&out[..], b"\xc0123456789\x6e\x90\xc0");
-    assert_eq!(Delimited(Framing::Trailer).decode(&mut out).unwrap(), Some(b"123456789".to_vec()));
-    assert_eq!(Delimited(Framing::Trailer).decode(&mut out).unwrap(), None);
+    assert_eq!(delimited(Framing::Trailer).decode(&mut out).unwrap(), Some(b"123456789".to_vec()));
+    assert_eq!(delimited(Framing::Trailer).decode(&mut out).unwrap(), None);
 }
 
 #[test]
@@ -75,7 +70,7 @@ fn only_data_frames_for_port_zero_are_read_off_a_kiss_stream() {
     let stream = b"\xc0\x01\x32\xc0\x00first\xc0\xc0\x10other port\xc0\x00\xc0\x00second\xc0";
     let mut src = BytesMut::from(&stream[..]);
     let frames: Vec<_> =
-        std::iter::from_fn(|| Delimited(Framing::Kiss).decode(&mut src).unwrap()).collect();
+        std::iter::from_fn(|| delimited(Framing::Kiss).decode(&mut src).unwrap()).collect();
     assert_eq!(frames, vec![b"first".to_vec(), b"second".to_vec()]);
 }
 
@@ -189,7 +184,7 @@ mod properties {
 
     fn decode_all(framing: Framing, stream: &[u8]) -> Vec<Vec<u8>> {
         let mut src = BytesMut::from(stream);
-        std::iter::from_fn(|| Delimited(framing).decode(&mut src).expect("decoding reads memory"))
+        std::iter::from_fn(|| delimited(framing).decode(&mut src).expect("decoding reads memory"))
             .collect()
     }
 
@@ -203,20 +198,13 @@ mod properties {
         }
 
         #[test]
-        fn escaping_is_undone(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
-            prop_assert_eq!(unescaped(&escaped(&bytes)), bytes);
-        }
-
-        #[test]
         fn frames_on_the_stream_decode_in_order(
             framing in framing(),
             frames in prop::collection::vec(frame(), 1..6),
         ) {
             let mut stream = BytesMut::new();
             for frame in &frames {
-                Delimited(framing)
-                    .encode(frame.as_slice(), &mut stream)
-                    .expect("encoding writes memory");
+                stream.extend_from_slice(&fended(&framing.body(frame)));
             }
             prop_assert_eq!(decode_all(framing, &stream), frames);
         }

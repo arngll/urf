@@ -66,7 +66,7 @@ pub mod store;
 #[cfg(feature = "full")]
 pub mod tls;
 
-#[cfg(feature = "full")]
+#[cfg(feature = "circuit")]
 pub mod circuit;
 #[cfg(feature = "full")]
 pub mod events;

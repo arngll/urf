@@ -2,7 +2,6 @@
 
 use bytes::Bytes;
 
-use crate::mail::filters::Filter as _;
 use crate::types::message;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -35,7 +35,9 @@ packet-api = [
 ]
 kdl = ["dep:kdl", "dep:jiff", "dep:strsim"]
 retry = ["dep:backon", "dep:log", "dep:tokio", "dep:tokio-util"]
+circuit = ["dep:async-trait", "dep:tokio", "dep:bytes", "dep:tokio-util"]
 full = [
+    "circuit",
     "telemetry",
     "shutdown",
     "dial",

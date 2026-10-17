@@ -175,7 +175,10 @@ Where the work went past the plan:
   small ones.  Each item that closed a loop moved to the level that
   both sides use; the table below lists them.
 - **noded's mail filters are traits** (`mail::filters::{Rule,
-  Filter}`), since the configuration they filter by is urf's.
+  Filter}`), since the configuration they filter by is urf's.  Once
+  the filters moved into `urf` beside that configuration, the traits
+  went and the rules are inherent methods of `FbbFilterConfig` and
+  `MailFilterConfig` (urf-6ku.6).
 
 Done since (2026-10-07):
 

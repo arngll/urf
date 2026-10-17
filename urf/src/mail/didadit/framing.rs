@@ -13,113 +13,7 @@
 //! `BytesMut` buffer.
 
 use crate::circuit::Delimited;
-
-/// Frame end delimiter.
-const FEND: u8 = 0xC0;
-
-/// Frame escape byte.
-const FESC: u8 = 0xDB;
-
-/// Transposed frame end (FESC + TFEND encodes a literal FEND).
-const TFEND: u8 = 0xDC;
-
-/// Transposed frame escape (FESC + TFESC encodes a literal FESC).
-const TFESC: u8 = 0xDD;
-
-/// SLIP-encode a payload, bookended by `FEND` delimiters.
-///
-/// # Examples
-///
-/// ```
-/// use urf::mail::didadit::framing;
-///
-/// let payload = b"hello";
-/// let framed = framing::encode(payload);
-/// assert_eq!(framed[0], 0xC0);
-/// assert_eq!(*framed.last().unwrap(), 0xC0);
-///
-/// let decoded = framing::decode(&framed[1..framed.len() - 1]).unwrap();
-/// assert_eq!(decoded, payload);
-/// ```
-pub fn encode(payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(payload.len() + 2);
-    out.push(FEND);
-    for &byte in payload {
-        match byte {
-            FEND => {
-                out.push(FESC);
-                out.push(TFEND);
-            }
-            FESC => {
-                out.push(FESC);
-                out.push(TFESC);
-            }
-            b => out.push(b),
-        }
-    }
-    out.push(FEND);
-    out
-}
-
-/// Error decoding a SLIP frame.
-#[derive(Debug, Clone, thiserror::Error)]
-pub enum DecodeError {
-    /// An escape sequence was truncated at end of input.
-    #[error("truncated SLIP escape sequence")]
-    TruncatedEscape,
-
-    /// An unknown byte followed FESC.
-    #[error("invalid SLIP escape byte: 0x{0:02X}")]
-    InvalidEscape(u8),
-}
-
-impl<'a> winnow::error::ParserError<&'a [u8]> for DecodeError {
-    type Inner = Self;
-
-    fn from_input(_input: &&'a [u8]) -> Self {
-        Self::TruncatedEscape
-    }
-
-    fn into_inner(self) -> Result<Self::Inner, Self> {
-        Ok(self)
-    }
-}
-
-/// Parse a single SLIP-decoded byte from the input.
-///
-/// Handles FESC escape sequences, returning the decoded byte.
-fn slip_byte(input: &mut &[u8]) -> winnow::ModalResult<u8, DecodeError> {
-    use winnow::Parser;
-    use winnow::error::ErrMode;
-    use winnow::token::any;
-
-    let byte: u8 = any.parse_next(input)?;
-    if byte == FESC {
-        let next: u8 = any
-            .parse_next(input)
-            .map_err(|_: ErrMode<DecodeError>| ErrMode::Cut(DecodeError::TruncatedEscape))?;
-        match next {
-            TFEND => Ok(FEND),
-            TFESC => Ok(FESC),
-            _ => Err(ErrMode::Cut(DecodeError::InvalidEscape(next))),
-        }
-    } else {
-        Ok(byte)
-    }
-}
-
-/// SLIP-decode a frame (without the bookend `FEND` delimiters).
-///
-/// Returns the decoded payload, or an error if an escape sequence
-/// is malformed.
-pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
-    use winnow::Parser;
-    use winnow::combinator::repeat;
-
-    repeat(0.., slip_byte)
-        .parse(encoded)
-        .map_err(|e: winnow::error::ParseError<&[u8], DecodeError>| e.into_inner())
-}
+use crate::circuit::FEND;
 
 /// The frames of a SLIP stream, each decoded and bookended by `FEND`.
 ///
@@ -128,7 +22,7 @@ pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
 /// use bytes::BytesMut;
 /// use tokio_util::codec::Decoder;
 ///
-/// let framed = framing::encode(b"test data");
+/// let framed = urf::circuit::fended(b"test data");
 ///
 /// // Feed in two halves.
 /// let mid = framed.len() / 2;
@@ -142,8 +36,8 @@ pub fn decode(encoded: &[u8]) -> Result<Vec<u8>, DecodeError> {
 /// let frame = dec.decode(&mut buf).unwrap().unwrap();
 /// assert_eq!(frame, b"test data");
 /// ```
-pub fn frames() -> Delimited<DecodeError> {
-    Delimited::new(FEND, decode)
+pub fn frames() -> Delimited<std::convert::Infallible> {
+    Delimited::new(FEND, |raw| Ok(crate::circuit::unescaped(raw)))
 }
 
 // ---------------------------------------------------------------------------
@@ -152,65 +46,8 @@ pub fn frames() -> Delimited<DecodeError> {
 
 #[cfg(test)]
 mod tests {
-    mod properties;
-
     use super::*;
-
-    #[test]
-    fn encode_decode_roundtrip_empty() {
-        let framed = encode(b"");
-        assert_eq!(framed, [FEND, FEND]);
-        let decoded = decode(&framed[1..framed.len() - 1]).unwrap();
-        assert!(decoded.is_empty());
-    }
-
-    #[test]
-    fn encode_decode_roundtrip_small() {
-        let payload = b"hello";
-        let framed = encode(payload);
-        let decoded = decode(&framed[1..framed.len() - 1]).unwrap();
-        assert_eq!(decoded, payload);
-    }
-
-    #[test]
-    fn encode_decode_roundtrip_large() {
-        let payload: Vec<u8> = (0..2048).map(|i| (i % 256) as u8).collect();
-        let framed = encode(&payload);
-        let decoded = decode(&framed[1..framed.len() - 1]).unwrap();
-        assert_eq!(decoded, payload);
-    }
-
-    #[test]
-    fn encode_escapes_fend() {
-        let payload = &[0x01, FEND, 0x02];
-        let framed = encode(payload);
-        // FEND should be escaped to FESC TFEND.
-        assert!(framed.windows(2).any(|w| w == [FESC, TFEND]));
-        let decoded = decode(&framed[1..framed.len() - 1]).unwrap();
-        assert_eq!(decoded, payload);
-    }
-
-    #[test]
-    fn encode_escapes_fesc() {
-        let payload = &[0x01, FESC, 0x02];
-        let framed = encode(payload);
-        // FESC should be escaped to FESC TFESC.
-        assert!(framed.windows(2).any(|w| w == [FESC, TFESC]));
-        let decoded = decode(&framed[1..framed.len() - 1]).unwrap();
-        assert_eq!(decoded, payload);
-    }
-
-    #[test]
-    fn decode_rejects_truncated_escape() {
-        let data = &[0x01, FESC]; // FESC at end with no following byte.
-        assert!(matches!(decode(data), Err(DecodeError::TruncatedEscape)));
-    }
-
-    #[test]
-    fn decode_rejects_invalid_escape() {
-        let data = &[0x01, FESC, 0x42]; // FESC followed by invalid byte.
-        assert!(matches!(decode(data), Err(DecodeError::InvalidEscape(0x42))));
-    }
+    use crate::circuit::fended;
 
     /// Feed data into the frame decoder and collect all decoded frames.
     fn feed(buf: &mut bytes::BytesMut, data: &[u8]) -> Vec<Vec<u8>> {
@@ -226,7 +63,7 @@ mod tests {
 
     #[test]
     fn deframer_single_frame() {
-        let framed = encode(b"hello");
+        let framed = fended(b"hello");
         let mut buf = bytes::BytesMut::new();
         let frames = feed(&mut buf, &framed);
         assert_eq!(frames.len(), 1);
@@ -235,7 +72,7 @@ mod tests {
 
     #[test]
     fn deframer_split_across_feeds() {
-        let framed = encode(b"split test");
+        let framed = fended(b"split test");
         let mid = framed.len() / 2;
 
         let mut buf = bytes::BytesMut::new();
@@ -247,9 +84,9 @@ mod tests {
 
     #[test]
     fn deframer_multiple_frames() {
-        let mut data = encode(b"frame1");
-        data.extend_from_slice(&encode(b"frame2"));
-        data.extend_from_slice(&encode(b"frame3"));
+        let mut data = fended(b"frame1");
+        data.extend_from_slice(&fended(b"frame2"));
+        data.extend_from_slice(&fended(b"frame3"));
 
         let mut buf = bytes::BytesMut::new();
         let frames = feed(&mut buf, &data);
@@ -261,7 +98,7 @@ mod tests {
 
     #[test]
     fn deframer_byte_at_a_time() {
-        let framed = encode(b"byte by byte");
+        let framed = fended(b"byte by byte");
         let mut buf = bytes::BytesMut::new();
         let mut all_frames = Vec::new();
         for &byte in &framed {
@@ -274,8 +111,8 @@ mod tests {
     #[test]
     fn deframer_discards_malformed() {
         // Malformed: lone FESC at end of a "frame", then a valid frame.
-        let mut data = vec![FESC, FEND]; // Truncated escape → discard.
-        data.extend_from_slice(&encode(b"valid"));
+        let mut data = vec![0xDB, FEND]; // Truncated escape → discard.
+        data.extend_from_slice(&fended(b"valid"));
         let mut buf = bytes::BytesMut::new();
         let frames = feed(&mut buf, &data);
         assert_eq!(frames.len(), 1);
@@ -284,7 +121,7 @@ mod tests {
 
     #[test]
     fn deframer_clear_discards_partial() {
-        let framed = encode(b"partial");
+        let framed = fended(b"partial");
         let mut buf = bytes::BytesMut::new();
         feed(&mut buf, &framed[..3]); // Feed partial data.
         buf.clear(); // Discard partial frame.

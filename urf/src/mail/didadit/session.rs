@@ -447,7 +447,7 @@ impl DidaditSession {
 
     fn send_block(&mut self, block: &Block) {
         let wire = block.encode();
-        let framed = framing::encode(&wire);
+        let framed = crate::circuit::fended(&wire);
         self.actions.push(Action::Send(framed));
     }
 
@@ -629,11 +629,11 @@ mod tests {
         receiver.receive_bytes(HANDSHAKE_INIT);
         receiver.drain_actions();
         let info = Block { block_type: BlockType::Info, payload: b"FILENAME=x\r".to_vec() };
-        receiver.receive_bytes(&framing::encode(&info.encode()));
+        receiver.receive_bytes(&crate::circuit::fended(&info.encode()));
         assert_eq!(
             receiver.drain_actions(),
             vec![
-                Action::Send(framing::encode(
+                Action::Send(crate::circuit::fended(
                     &block::encode_err("bad INFO: missing required field: FILESIZE").encode()
                 )),
                 Action::Error("bad INFO block: missing required field: FILESIZE".to_owned()),
@@ -650,11 +650,11 @@ mod tests {
         sender.drain_actions();
         assert_eq!(sender.state(), State::AwaitStart);
         let start = Block { block_type: BlockType::Start, payload: b"OFFSET=x\r".to_vec() };
-        sender.receive_bytes(&framing::encode(&start.encode()));
+        sender.receive_bytes(&crate::circuit::fended(&start.encode()));
         assert_eq!(
             sender.drain_actions(),
             vec![
-                Action::Send(framing::encode(
+                Action::Send(crate::circuit::fended(
                     &block::encode_err("bad START: invalid value for field: OFFSET").encode()
                 )),
                 Action::Error("bad START block: invalid value for field: OFFSET".to_owned()),
@@ -708,7 +708,7 @@ mod tests {
         // Inject an ABORT block into receiver.
         let abort = block::Block { block_type: block::BlockType::Abort, payload: Vec::new() };
         let wire = abort.encode();
-        let framed = framing::encode(&wire);
+        let framed = crate::circuit::fended(&wire);
         receiver.receive_bytes(&framed);
 
         let actions = receiver.drain_actions();
@@ -724,7 +724,7 @@ mod tests {
         receiver.drain_actions();
 
         let wire = block::encode_data(4000, b"xx").encode();
-        receiver.receive_bytes(&framing::encode(&wire));
+        receiver.receive_bytes(&crate::circuit::fended(&wire));
         let actions = receiver.drain_actions();
         assert!(
             !actions.iter().any(|a| matches!(a, Action::TransferComplete { .. })),
@@ -744,7 +744,7 @@ mod tests {
         sender.drain_actions();
 
         let wire = block::encode_req(&[(4000, 2)]).encode();
-        sender.receive_bytes(&framing::encode(&wire));
+        sender.receive_bytes(&crate::circuit::fended(&wire));
         assert_eq!(
             sender.drain_actions(),
             vec![Action::Error("REQ at 4000 for 2 bytes is past the 10 bytes announced".into())]
@@ -768,7 +768,7 @@ mod tests {
         // Inject an ERR block as if receiver rejected.
         let err = block::encode_err("file rejected");
         let wire = err.encode();
-        let framed = framing::encode(&wire);
+        let framed = crate::circuit::fended(&wire);
         sender.receive_bytes(&framed);
 
         let actions = sender.drain_actions();
@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(
             rx_actions,
             vec![
-                Action::Send(framing::encode(&block::encode_err(mismatch).encode())),
+                Action::Send(crate::circuit::fended(&block::encode_err(mismatch).encode())),
                 Action::Error(mismatch.into()),
             ]
         );
@@ -865,14 +865,14 @@ mod tests {
         // Manually send a START with offset=5 to simulate resume.
         let custom_start = block::encode_start(&StartFields { offset: 5, part_md5: None });
         let wire = custom_start.encode();
-        let framed = framing::encode(&wire);
+        let framed = crate::circuit::fended(&wire);
         sender.receive_bytes(&framed);
 
         assert_eq!(
             sender.drain_actions(),
             vec![
-                Action::Send(framing::encode(&block::encode_data(5, b"56789").encode())),
-                Action::Send(framing::encode(&block::encode_fin().encode())),
+                Action::Send(crate::circuit::fended(&block::encode_data(5, b"56789").encode())),
+                Action::Send(crate::circuit::fended(&block::encode_fin().encode())),
             ]
         );
         assert_eq!(sender.state(), State::AwaitFinAck);
@@ -897,13 +897,13 @@ mod tests {
         receiver.receive_bytes(&collect_sends(&sent[1..]));
         assert_eq!(receiver.drain_actions(), vec![req(&[(0, 5)])]);
 
-        sender.receive_bytes(&framing::encode(&block::encode_req(&[(0, 5)]).encode()));
+        sender.receive_bytes(&crate::circuit::fended(&block::encode_req(&[(0, 5)]).encode()));
         assert_eq!(sender.drain_actions(), vec![data(0, b"01234"), Action::Send(fin())]);
         receiver.receive_bytes(&collect_sends(&[data(0, b"01234"), Action::Send(fin())]));
         assert_eq!(
             receiver.drain_actions(),
             vec![
-                Action::Send(framing::encode(&block::encode_fin_ack().encode())),
+                Action::Send(crate::circuit::fended(&block::encode_fin_ack().encode())),
                 Action::TransferComplete {
                     filename: "test.bin".into(),
                     md5: Digest::of(file_data),
@@ -940,21 +940,21 @@ mod tests {
     }
 
     fn data(offset: u32, bytes: &[u8]) -> Action {
-        Action::Send(framing::encode(&block::encode_data(offset, bytes).encode()))
+        Action::Send(crate::circuit::fended(&block::encode_data(offset, bytes).encode()))
     }
 
     fn fin() -> Vec<u8> {
-        framing::encode(&block::encode_fin().encode())
+        crate::circuit::fended(&block::encode_fin().encode())
     }
 
     fn corrupt(block: &Block) -> Vec<u8> {
         let mut wire = block.encode();
         wire[3] ^= 0x01;
-        framing::encode(&wire)
+        crate::circuit::fended(&wire)
     }
 
     fn req(entries: &[(u32, u32)]) -> Action {
-        Action::Send(framing::encode(&block::encode_req(entries).encode()))
+        Action::Send(crate::circuit::fended(&block::encode_req(entries).encode()))
     }
 
     #[test]

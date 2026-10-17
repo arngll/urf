@@ -27,7 +27,7 @@ crossbeam-channel = "0.5"
 kdl = "6"
 lru = "0.18"
 tracing = "0.1"
-urf = { path = "../urf", default-features = false, features = ["telemetry", "dial", "listen", "packet-api", "retry", "kdl"] }
+urf = { path = "../urf", default-features = false, features = ["telemetry", "dial", "listen", "packet-api", "retry", "kdl", "circuit"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 bytes.workspace = true

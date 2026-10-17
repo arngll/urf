@@ -6,7 +6,6 @@ use crate::mail::abtp::frame::{self, Frame};
 use crate::mail::abtp::session::{AbtpSession, Transfer};
 use crate::mail::abtp::{self, handshake};
 use crate::mail::didadit::block::{self, Block, BlockType};
-use crate::mail::didadit::framing;
 use crate::mail::didadit::session::DidaditSession;
 use crate::mail::fbb::bodies::Bodies;
 use crate::mail::fbb::lzhuf::{self, Framing};
@@ -64,9 +63,7 @@ pub fn lzhuf(data: &[u8]) {
 }
 
 pub fn didadit(data: &[u8]) {
-    if let Ok(decoded) = framing::decode(data) {
-        blocks(&decoded);
-    }
+    blocks(&crate::circuit::unescaped(data));
     blocks(data);
     let mut receiver = DidaditSession::new_receiver();
     receiver.on_connected();
@@ -74,7 +71,7 @@ pub fn didadit(data: &[u8]) {
         receiver.receive_bytes(chunk);
         let _ = receiver.drain_actions();
     }
-    let _ = framing::encode(data);
+    let _ = crate::circuit::fended(data);
 }
 
 fn blocks(data: &[u8]) {
