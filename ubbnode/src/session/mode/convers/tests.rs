@@ -7,7 +7,7 @@ use urf::convers::protocol::Channel;
 use urf::station::bus::{Attributes, Event, Kind, Topic, Up};
 use urf::types::station;
 
-use super::{BEHIND, Conference, ConversMode, Entry};
+use super::{BEHIND, Conference, ConversCommands, ConversMode, Entry, command};
 use crate::session::Proven;
 use crate::session::State;
 use crate::session::mock_io::MockIo;
@@ -90,4 +90,86 @@ async fn a_caller_the_bus_cut_off_for_falling_behind_is_told_why() {
         io.take_output().await,
         ["CONVERS.  /? for help.\n*** You are W1AW on channel 0.\n", BEHIND]
     );
+}
+
+#[test]
+fn a_command_answers_to_any_prefix_of_its_name() {
+    assert_eq!(command("who"), Ok(ConversCommands::Who));
+    assert_eq!(command("wh"), Ok(ConversCommands::Who));
+    assert_eq!(command("WHO"), Ok(ConversCommands::Who));
+    assert_eq!(command("vers"), Ok(ConversCommands::Version));
+    assert_eq!(command("?"), Ok(ConversCommands::Help));
+    assert_eq!(command("help"), Ok(ConversCommands::Help));
+    assert_eq!(command("p away"), Ok(ConversCommands::Personal("away".into())));
+}
+
+#[test]
+fn a_prefix_two_commands_share_is_the_first_in_jnos_order() {
+    assert_eq!(command("w"), Ok(ConversCommands::Who), "who is before write");
+    assert_eq!(command("wr N7LEM hi"), Ok(ConversCommands::Message { who: "N7LEM".into(), text: "hi".into() }));
+    assert_eq!(command(""), Ok(ConversCommands::Help), "the empty prefix is the first, ?");
+}
+
+#[test]
+fn exit_and_quit_are_bye() {
+    assert_eq!(command("e"), Ok(ConversCommands::Bye));
+    assert_eq!(command("quit"), Ok(ConversCommands::Bye));
+    assert_eq!(command("bye"), Ok(ConversCommands::Bye));
+}
+
+#[test]
+fn channel_with_nothing_asks_and_with_a_word_moves() {
+    assert_eq!(command("channel"), Ok(ConversCommands::Channel(None)));
+    assert_eq!(command("channel 3"), Ok(ConversCommands::Channel(Some("3".into()))));
+    assert_eq!(
+        command("chan wx"),
+        Ok(ConversCommands::Channel(Some("wx".into()))),
+        "a channel may be named as well as numbered"
+    );
+}
+
+#[test]
+fn a_message_is_a_name_and_the_rest_of_the_line() {
+    let copy = ConversCommands::Message { who: "N7LEM".into(), text: "how copy? [over] /k".into() };
+    assert_eq!(command("msg N7LEM how copy? [over] /k"), Ok(copy.clone()));
+    assert_eq!(command("write N7LEM how copy? [over] /k"), Ok(copy), "write is msg");
+}
+
+#[test]
+fn an_invitation_names_who_and_may_name_the_channel() {
+    assert_eq!(
+        command("invite n7lem"),
+        Ok(ConversCommands::Invite { who: "n7lem".into(), channel: None })
+    );
+    assert_eq!(
+        command("i n7lem 3"),
+        Ok(ConversCommands::Invite { who: "n7lem".into(), channel: Some(Channel(3)) })
+    );
+}
+
+#[test]
+fn a_name_is_the_rest_of_the_line_or_nothing() {
+    assert_eq!(command("name"), Ok(ConversCommands::Name(String::new())));
+    assert_eq!(command("n Hiram Percy"), Ok(ConversCommands::Name("Hiram Percy".into())));
+}
+
+#[test]
+fn a_word_that_is_no_command_is_refused() {
+    assert_eq!(
+        command("xyzzy").map_err(|shown| shown.to_string()),
+        Err("*** Unknown command: xyzzy".to_owned())
+    );
+}
+
+mod properties {
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        #[test]
+        fn any_line_is_a_command_or_is_refused(line in any::<String>()) {
+            let _ = super::command(&line);
+        }
+    }
 }
