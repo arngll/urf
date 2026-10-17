@@ -132,7 +132,7 @@ fn clear_request(cause: Cause) -> PacketBody {
 /// A neighbor this node has a link with: where it is, and the far end
 /// of that link, which reads what the ROSE thread sends it.
 struct Neighbor {
-    via: super::Via<crate::port::Id>,
+    via: super::Via<crate::port::Num>,
     link: crate::session::Attachment,
 }
 
@@ -142,7 +142,7 @@ impl Neighbor {
     fn new(call: &str) -> (Self, crate::session::Session) {
         let via = super::Via {
             id: station::Id::try_from(call).expect("a station"),
-            port: crate::port::Id::num(1),
+            port: crate::port::num(1),
         };
         let (link, session) = crate::session::attach();
         (Self { via, link }, session)
@@ -968,7 +968,7 @@ fn a_neighbor_that_answers_out_of_order_is_not_marked() {
 #[test]
 fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
     let (mut rose, l, r, _m) = switching_three();
-    let unlinked = super::Via { id: id("N0X"), port: crate::port::Id::num(1) };
+    let unlinked = super::Via { id: id("N0X"), port: crate::port::num(1) };
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes = protocol::rose::route::Routes::default();
     rose.routes.add(address(THERE), all, unlinked);
@@ -986,7 +986,7 @@ fn a_neighbor_whose_link_cannot_be_placed_is_marked_out_of_order() {
 #[test]
 fn an_out_of_order_mark_is_reckoned_from_the_step_time() {
     let (mut rose, l, r, _m) = switching_three();
-    let unlinked = super::Via { id: id("N0X"), port: crate::port::Id::num(1) };
+    let unlinked = super::Via { id: id("N0X"), port: crate::port::num(1) };
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
     rose.routes = protocol::rose::route::Routes::default();
     rose.routes.add(address(THERE), all, unlinked);
@@ -1044,7 +1044,7 @@ fn user_calls(rose: &mut super::Rose, fields: &[&str]) -> crate::session::Attach
         fields.iter().map(|field| station::Id::try_from(*field).expect("a field")).collect();
     users_tx
         .send(crate::switch::UserLink {
-            port: crate::port::Id::num(1),
+            port: crate::port::num(1),
             key: (id("W1AW"), id("VE7APU")),
             access: protocol::rose::access::Access::parse(&fields).expect("an address"),
             digis: vec![id("W1XX")],
@@ -1202,14 +1202,14 @@ fn user_port_switch() -> (super::Rose, Neighbor, crossbeam_channel::Receiver<cra
     let mac = crate::port::Mac::for_tests("vhf", node(), port_tx);
     let switch = crate::switch::Handle::new(
         std::sync::Arc::new(std::collections::BTreeMap::from([(
-            crate::port::Id::num(1),
+            crate::port::num(1),
             std::sync::Arc::new(mac),
         )])),
         node(),
         mgmt_tx,
     );
     let (setup, _, _) = setup_at(HERE);
-    let setup = super::Setup { switch, user_port: Some(crate::port::Id::num(1)), ..setup };
+    let setup = super::Setup { switch, user_port: Some(crate::port::num(1)), ..setup };
     let (_handle, mut rose) = super::build(setup, std::time::Instant::now());
     let r = Neighbor::linked(&mut rose, "N0R");
     (rose, r, mgmt_rx)

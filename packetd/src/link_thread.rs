@@ -45,7 +45,7 @@ pub(crate) struct LinkThread {
     /// Link key: (remote, local) station IDs.
     key: LinkKey,
     /// Port identifier for transmit routing through the switch.
-    port_id: crate::port::Id,
+    port_id: crate::port::Num,
     /// Port name cached at construction to avoid Arc lookup on every log.
     port_name: crate::port::Name,
     /// AX.25 link state machine.
@@ -220,7 +220,7 @@ impl LinkThread {
             port_id: born.port,
             port_name: switch
                 .port_name(born.port)
-                .unwrap_or(crate::port::Name::of_unknown(born.port)),
+                .unwrap_or(crate::port::Name::numbered(born.port)),
             link: Link::Disconnected(Disconnected),
             ctx: born.link_params.context(&born.key),
             inbox: born.inbox,

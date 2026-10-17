@@ -42,8 +42,8 @@ fn a_configure_that_expected_the_generation_in_force_replaces_it() {
 
 #[test]
 fn a_port_answers_as_its_own_callsign_else_the_nodes_else_none() {
-    let vhf = port::Id::num(1);
-    let hf = port::Id::num(2);
+    let vhf = port::num(1);
+    let hf = port::num(2);
     let mut identity = node("N7LEM-1");
     identity
         .ports
@@ -59,7 +59,7 @@ fn a_port_answers_as_its_own_callsign_else_the_nodes_else_none() {
 fn route(call: &str, quality: u8, inp3: bool) -> StaticRoute {
     StaticRoute {
         neighbor: id(call),
-        port: port::Id::num(1),
+        port: port::num(1),
         quality: Quality::new(quality).unwrap(),
         inp3,
     }
@@ -81,7 +81,7 @@ fn rose_routes_keep_the_order_they_were_added_in() {
         prefix: Address::parse_str("3100000000").unwrap(),
         mask: Mask::new(4).unwrap(),
         neighbor: id(neighbor),
-        port: port::Id::num(1),
+        port: port::num(1),
     };
     let mut routes = Routes::default();
     routes.add_rose(rose("K2ABC-7"));

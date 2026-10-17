@@ -67,7 +67,7 @@ impl Service {
         &self,
         src: station::Id,
         dst: station::Id,
-        named: Option<port::Id>,
+        named: Option<port::Num>,
     ) -> Option<switch::Identity> {
         match (self.switch.identity(src, named), named) {
             (Some(ours), _) => Some(ours),
@@ -240,7 +240,7 @@ impl Service {
         }
     }
 
-    fn ports_of(&self, ports: Ports) -> Vec<port::Id> {
+    fn ports_of(&self, ports: Ports) -> Vec<port::Num> {
         match ports {
             Ports::Every => self.switch.port_list().iter().map(|p| p.id).collect(),
             Ports::Only(set) => set.into_iter().collect(),

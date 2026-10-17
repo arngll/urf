@@ -23,7 +23,7 @@ use crate::{port, switch};
 use urf::types::arngll::testing::ham;
 use urf::types::station::testing::id;
 
-const VHF: port::Id = port::Id::num(1);
+const VHF: port::Num = port::num(1);
 
 type Started = tokio::sync::mpsc::UnboundedReceiver<(Duration, tokio::sync::oneshot::Sender<()>)>;
 

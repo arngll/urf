@@ -87,7 +87,7 @@ impl Held {
 pub(crate) enum Incoming {
     Held {
         key: LinkKey,
-        port: port::Id,
+        port: port::Num,
         held: Box<crate::switch::Held>,
     },
     /// An AX.25 link a peer opened, offered when its first text frame
@@ -100,7 +100,7 @@ pub(crate) enum Incoming {
         /// service from it.
         key: LinkKey,
         /// The port it arrived on.
-        port: port::Id,
+        port: port::Num,
         /// The session's end of the link, already connected.
         session: Session,
         on_layer3_link: bool,
@@ -109,7 +109,7 @@ pub(crate) enum Incoming {
     /// accepted: taking it is accepting.
     Circuit {
         /// The port its frames arrived on.
-        port: port::Id,
+        port: port::Num,
         /// The node asking.
         node: station::Id,
         /// The operator at that node the circuit is for.
@@ -126,7 +126,7 @@ pub(crate) enum Incoming {
     /// before it is accepted: taking it is accepting.
     Rose {
         /// The port its packets arrived on.
-        port: port::Id,
+        port: port::Num,
         /// What was dialled: this node's address.
         called: rose::Address,
         callsign: station::Id,
@@ -237,7 +237,7 @@ impl Incoming {
 
     /// The port a listener is matched on; none for a circuit above
     /// the links, which any listener of its kind answers.
-    fn matched_on(&self) -> Option<port::Id> {
+    fn matched_on(&self) -> Option<port::Num> {
         match self {
             Self::Link { port, .. } | Self::Held { port, .. } => Some(*port),
             Self::Circuit { .. } | Self::Rose { .. } => None,
@@ -246,7 +246,7 @@ impl Incoming {
 
     /// The port it arrived on.  Every call packetd takes came over a
     /// link, so every one of them has one.
-    pub(crate) fn arrived_on(&self) -> port::Id {
+    pub(crate) fn arrived_on(&self) -> port::Num {
         match self {
             Self::Link { port, .. }
             | Self::Held { port, .. }
@@ -311,17 +311,17 @@ pub(crate) enum Ports {
     /// Every port the engine has.
     Every,
     /// Only these.
-    Only(BTreeSet<port::Id>),
+    Only(BTreeSet<port::Num>),
 }
 
 impl Ports {
     /// `Only` the ports named, or `Every` when none are.
-    pub(crate) fn named(ports: impl IntoIterator<Item = port::Id>) -> Self {
-        let set: BTreeSet<port::Id> = ports.into_iter().collect();
+    pub(crate) fn named(ports: impl IntoIterator<Item = port::Num>) -> Self {
+        let set: BTreeSet<port::Num> = ports.into_iter().collect();
         if set.is_empty() { Self::Every } else { Self::Only(set) }
     }
 
-    fn answer_on(&self, port: port::Id) -> bool {
+    fn answer_on(&self, port: port::Num) -> bool {
         match self {
             Self::Every => true,
             Self::Only(set) => set.contains(&port),
@@ -382,7 +382,7 @@ impl Listeners {
     ///
     /// Asked before a link is built, so that a call nobody serves is
     /// refused while refusing still costs nothing.
-    pub(crate) fn answers(&self, dialled: station::Id, port: port::Id) -> bool {
+    pub(crate) fn answers(&self, dialled: station::Id, port: port::Num) -> bool {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.values().any(|l| l.matches(Kind::Ax25, Address::Station(dialled), Some(port)))
     }
@@ -449,7 +449,7 @@ impl Listeners {
 impl Registered {
     /// Whether this listener answers a call of `kind` to `dialled` on
     /// `port`.
-    fn matches(&self, kind: Kind, dialled: Address, port: Option<port::Id>) -> bool {
+    fn matches(&self, kind: Kind, dialled: Address, port: Option<port::Num>) -> bool {
         self.kind == kind
             && self.address.answers(dialled)
             && port.is_none_or(|port| self.ports.answer_on(port))

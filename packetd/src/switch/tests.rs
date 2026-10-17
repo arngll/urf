@@ -17,7 +17,7 @@ use urf_protocol::ax25::Modulus;
 impl Handle {
     /// Create a new switch handle with the default link limit.
     pub(crate) fn new(
-        ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
+        ports: Arc<BTreeMap<port::Num, Arc<port::Mac>>>,
         node: station::Id,
         mgmt: Sender<Command>,
     ) -> Self {
@@ -33,7 +33,7 @@ impl Handle {
         Self::with_max_links(ports, mgmt, DEFAULT_MAX_LINKS)
     }
 
-    pub(crate) fn route_frame(&self, port_id: port::Id, raw: &[u8]) {
+    pub(crate) fn route_frame(&self, port_id: port::Num, raw: &[u8]) {
         self.route_frame_at(port_id, raw, std::time::Instant::now());
     }
 
@@ -71,8 +71,8 @@ fn the_shutdown_drain_joins_what_reports_down_and_leaves_what_does_not() {
     let id = |s: &str| station::Id::try_from(s).unwrap();
     let key = |n: u8| (id(&format!("N7LEM-{n}")), id("VK2DOT"));
     let mut threads = LinkThreads::default();
-    threads.0.insert(key(1), (port::Name::from("vhf0"), std::thread::spawn(|| {})));
-    threads.0.insert(key(2), (port::Name::from("vhf0"), std::thread::spawn(|| {})));
+    threads.0.insert(key(1), (port::name("vhf0"), std::thread::spawn(|| {})));
+    threads.0.insert(key(2), (port::name("vhf0"), std::thread::spawn(|| {})));
     let (tx, rx) = crossbeam_channel::unbounded();
     tx.send(Command::LinkDown { key: key(1) }).unwrap();
     drop(tx);
@@ -126,10 +126,7 @@ fn management_acts_on_each_command_through_the_links_it_is_given() {
     }
     assert_eq!(
         links.started,
-        BTreeMap::from([
-            (key("N7LEM"), port::Name::from("vhf")),
-            (key("VK2DOT"), port::Name::from("uhf")),
-        ])
+        BTreeMap::from([(key("N7LEM"), port::name("vhf")), (key("VK2DOT"), port::name("uhf")),])
     );
 
     assert!(management.manage(&mut links, Command::LinkDown { key: key("N7LEM") }));
@@ -138,8 +135,8 @@ fn management_acts_on_each_command_through_the_links_it_is_given() {
     assert!(!management.manage(&mut links, Command::Shutdown));
 }
 
-const VHF: port::Id = port::Id::num(1);
-const UHF: port::Id = port::Id::num(2);
+const VHF: port::Num = port::num(1);
+const UHF: port::Num = port::num(2);
 
 /// Helper: build a Handle with the given port names and a
 /// management channel, returning the handle plus the mgmt receiver
@@ -149,13 +146,13 @@ fn test_handle(
 ) -> (
     Handle,
     crossbeam_channel::Receiver<Command>,
-    BTreeMap<port::Id, crossbeam_channel::Receiver<Bytes>>,
+    BTreeMap<port::Num, crossbeam_channel::Receiver<Bytes>>,
 ) {
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
     let mut port_rxs = BTreeMap::new();
     for (i, &name) in port_names.iter().enumerate() {
-        let id = port::Id::num(i as u16 + 1);
+        let id = port::num(i as u16 + 1);
         let (tx, rx) = crossbeam_channel::unbounded();
         ports.insert(id, Arc::new(port::Mac::station_for_tests(name, "NJ7P", tx)));
         port_rxs.insert(id, rx);
@@ -254,7 +251,7 @@ fn test_link_params() -> LinkParams {
 
 fn inbound_born(
     key: LinkKey,
-    port: port::Id,
+    port: port::Num,
     frames: crossbeam_channel::Receiver<protocol::ax25::Addressed>,
     served: Served,
 ) -> Born {
@@ -653,7 +650,7 @@ fn test_mac_digipeating_to(
     name: &str,
     local: &str,
     aliases: &[&str],
-    digipeat_to: Option<port::Id>,
+    digipeat_to: Option<port::Num>,
     tx: crossbeam_channel::Sender<Bytes>,
 ) -> Arc<port::Mac> {
     Arc::new(
@@ -776,7 +773,7 @@ fn a_port_that_repeats_to_another_sends_the_frame_out_that_one() {
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
     let (vhf_tx, vhf_rx) = crossbeam_channel::unbounded();
     let (uhf_tx, uhf_rx) = crossbeam_channel::unbounded();
-    let uhf = port::Id::num(2);
+    let uhf = port::num(2);
     let mut ports = BTreeMap::new();
     ports.insert(VHF, test_mac_digipeating_to("vhf", "NJ7P", &["RELAY"], Some(uhf), vhf_tx));
     ports.insert(uhf, test_mac_digipeating_to("uhf", "NJ7P-2", &[], Some(VHF), uhf_tx));
@@ -1214,8 +1211,8 @@ fn calling_a_station_we_are_already_linked_to_rides_the_link_there_is() {
 #[test]
 fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port_that_heard_it() {
     let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P", "NJ7P"]);
-    let one = port::Id::num(1);
-    let two = port::Id::num(2);
+    let one = port::num(1);
+    let two = port::num(2);
     // Either port is an identity for the callsign when named; unnamed,
     // one of them is.
     assert_eq!(handle.identity(id("NJ7P"), Some(one)).map(|i| i.port()), Some(one));
@@ -1295,7 +1292,7 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
 #[test]
 fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P"]);
-    assert_eq!(handle.operator(id("KZ2X"), port::Id::num(2)), None);
+    assert_eq!(handle.operator(id("KZ2X"), port::num(2)), None);
     let from = handle.operator(id("KZ2X"), VHF).expect("an operator on a port there is");
 
     // An SABM to the operator before any call is nobody's here.
@@ -1343,7 +1340,7 @@ fn an_identity_is_an_address_on_the_port_that_answers_to_it() {
 
     assert_eq!(handle.identity(id("W1AW"), None), None, "an address of nobody's");
     assert_eq!(
-        handle.identity(id("NJ7P"), Some(port::Id::num(2))),
+        handle.identity(id("NJ7P"), Some(port::num(2))),
         None,
         "our address, but not that port's"
     );
@@ -1678,7 +1675,7 @@ fn route_frame_garbage_no_panic() {
 #[test]
 fn route_frame_unknown_port_no_panic() {
     let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    // Unknown port::Id should not panic.
+    // Unknown port::Num should not panic.
     let sabm = Frame::command_u(
         id("NJ7P"),
         id("N7LEM"),
@@ -2148,7 +2145,7 @@ struct AprsDigipeater {
 fn aprs_digipeater(
     setting: crate::config::Digipeat,
     exact: &[&str],
-    digipeat_to: Option<port::Id>,
+    digipeat_to: Option<port::Num>,
 ) -> AprsDigipeater {
     use protocol::ax25::n_n::{Alias, Kind};
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
@@ -2332,7 +2329,7 @@ fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
     assert_eq!(sent_via(&digi.vhf).as_deref(), Some("W1AW*,VK3XX-1*,WIDE2*"));
 }
 
-fn exact_hop_port(hop: &str) -> Option<port::Id> {
+fn exact_hop_port(hop: &str) -> Option<port::Num> {
     match hop {
         "RELAY" => Some(VHF),
         "VK3XX-2" => Some(UHF),
@@ -2361,7 +2358,7 @@ fn n_n_counted(hop: &str, room: bool) -> Option<Vec<String>> {
 }
 
 struct Routed {
-    port: port::Id,
+    port: port::Num,
     via: String,
     by_n_n: bool,
 }
@@ -2370,7 +2367,7 @@ fn routed_by_digipeat_tla(
     path: &[String],
     ui: bool,
     setting: crate::config::Digipeat,
-    digipeat_to: Option<port::Id>,
+    digipeat_to: Option<port::Num>,
 ) -> Option<Routed> {
     use crate::config::Digipeat;
     let repeats = match setting {
@@ -2433,7 +2430,7 @@ fn n_n_frame(via: &str, ui: bool, info: &[u8]) -> Bytes {
     frame.encode()
 }
 
-fn sent_by(digi: &AprsDigipeater) -> Vec<(port::Id, String)> {
+fn sent_by(digi: &AprsDigipeater) -> Vec<(port::Num, String)> {
     [(VHF, &digi.vhf), (UHF, &digi.uhf)]
         .into_iter()
         .flat_map(|(port, rx)| std::iter::from_fn(|| sent_via(rx)).map(move |via| (port, via)))
@@ -2455,7 +2452,7 @@ fn routing_properties_of_n_n_aliases() {
 fn check_n_n_paths(
     paths: &[Vec<String>],
     setting: crate::config::Digipeat,
-    digipeat_to: Option<port::Id>,
+    digipeat_to: Option<port::Num>,
     heard: &mut u32,
 ) {
     let digi = aprs_digipeater(setting, &["RELAY"], digipeat_to);
@@ -2486,7 +2483,7 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
         digipeat: crate::config::Digipeat::On,
         digipeat_n_n: Vec::new(),
         digipeat_preempt: None,
-        name: "vhf".into(),
+        name: port::name("vhf"),
         number: VHF,
         modem: "tw".into(),
         channel: "2m".into(),

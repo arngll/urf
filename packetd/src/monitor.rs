@@ -32,7 +32,7 @@ pub(crate) enum Protocol {
 /// A frame that passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Frame {
-    pub(crate) port: port::Id,
+    pub(crate) port: port::Num,
     pub(crate) protocol: Protocol,
     /// The AX.25 addresses, where the frame has them.
     pub(crate) src: Option<station::Id>,
@@ -49,7 +49,7 @@ pub(crate) struct Frame {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Heard {
     pub(crate) station: station::Id,
-    pub(crate) port: port::Id,
+    pub(crate) port: port::Num,
     pub(crate) at_unix_ms: i64,
     pub(crate) digipeated: bool,
 }
@@ -64,7 +64,7 @@ impl Frame {
     /// An AX.25 frame as it passed on `port`, read for its addresses
     /// and the protocol its PID names.
     pub(crate) fn ax25(
-        port: port::Id,
+        port: port::Num,
         frame: &Addressed,
         raw: Bytes,
         transmitted: bool,
@@ -103,7 +103,7 @@ impl Frame {
     }
 
     /// An ARNGLL frame as it passed on `port`: no AX.25 addresses.
-    pub(crate) fn arngll(port: port::Id, raw: Bytes, transmitted: bool) -> Self {
+    pub(crate) fn arngll(port: port::Num, raw: Bytes, transmitted: bool) -> Self {
         Self {
             port,
             protocol: Protocol::Arngll,
@@ -132,7 +132,7 @@ pub(crate) struct Filter {
 }
 
 impl Filter {
-    fn on_port(&self, port: port::Id) -> bool {
+    fn on_port(&self, port: port::Num) -> bool {
         match &self.ports {
             Ports::Every => true,
             Ports::Only(set) => set.contains(&port),

@@ -22,14 +22,14 @@ fn test_mac(
 /// A router whose two ports hold 60 and 500 bytes of information,
 /// with NET/ROM told 236, and four neighbors on the small port so
 /// that what it has to say will not fit one frame.
-fn test_router() -> (Router, port::Id, port::Id, crossbeam_channel::Receiver<Bytes>) {
+fn test_router() -> (Router, port::Num, port::Num, crossbeam_channel::Receiver<Bytes>) {
     test_router_holding(400)
 }
 
 /// [`test_router`], with room for `max_destinations`.
 fn test_router_holding(
     max_destinations: u16,
-) -> (Router, port::Id, port::Id, crossbeam_channel::Receiver<Bytes>) {
+) -> (Router, port::Num, port::Num, crossbeam_channel::Receiver<Bytes>) {
     test_router_with(|config, _| {
         config.max_destinations =
             std::num::NonZeroU16::new(max_destinations).expect("room for one");
@@ -38,12 +38,12 @@ fn test_router_holding(
 
 fn test_router_with(
     configure: impl FnOnce(&mut NetromConfig, &mut Vec<StaticRoute>),
-) -> (Router, port::Id, port::Id, crossbeam_channel::Receiver<Bytes>) {
-    let small = port::Id::new(1).expect("a port");
-    let large = port::Id::new(2).expect("a port");
+) -> (Router, port::Num, port::Num, crossbeam_channel::Receiver<Bytes>) {
+    let small = port::Num::new(1).expect("a port");
+    let large = port::Num::new(2).expect("a port");
     let (small_mac, small_rx) = test_mac("hf", 60);
     let (large_mac, _large_rx) = test_mac("vhf", 500);
-    let ports: BTreeMap<port::Id, std::sync::Arc<port::Mac>> =
+    let ports: BTreeMap<port::Num, std::sync::Arc<port::Mac>> =
         BTreeMap::from([(small, small_mac), (large, large_mac)]);
     let (mgmt, _mgmt_rx) = crossbeam_channel::unbounded();
     let switch = switch::Handle::new(std::sync::Arc::new(ports), id("NJ7P-1"), mgmt);
@@ -90,7 +90,7 @@ fn test_config() -> NetromConfig {
 
 #[test]
 fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
-    let vhf = port::Id::new(1).expect("a port");
+    let vhf = port::Num::new(1).expect("a port");
     let node = id("NJ7P-1");
     let neighbor = id("VK2AAA");
     let (mac, wire) = test_mac("vhf", 256);
@@ -305,7 +305,7 @@ fn a_broadcast_is_framed_at_the_smaller_of_the_ports_room_and_netroms() {
     let (router, small, large, _frames) = test_router();
     assert_eq!(router.broadcast_paclen(small), 60, "the port says less");
     assert_eq!(router.broadcast_paclen(large), 236, "NET/ROM says less");
-    let gone = port::Id::new(9).expect("a port");
+    let gone = port::Num::new(9).expect("a port");
     assert_eq!(router.broadcast_paclen(gone), 236, "a port that has gone leaves NET/ROM's own");
 }
 
@@ -570,7 +570,7 @@ fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused
 
 /// Hang up the link `via` was adopted on, from the far end, and give
 /// the router a turn to hear of it.
-fn lose_link(router: &mut Router, via: Via<port::Id>) {
+fn lose_link(router: &mut Router, via: Via<port::Num>) {
     let (attachment, session) = session::attach();
     router.links.adopt(via, session, || None);
     attachment.send_closed(session::Closed::Timeout);
@@ -579,7 +579,7 @@ fn lose_link(router: &mut Router, via: Via<port::Id>) {
 }
 
 /// Our quality to the neighbor at `via`, and to `node` through it.
-fn qualities(router: &Router, via: Via<port::Id>, node: &str) -> (Quality, Quality) {
+fn qualities(router: &Router, via: Via<port::Num>, node: &str) -> (Quality, Quality) {
     let neighbor = router.table.neighbors().find(|n| n.via == via).expect("a neighbor").quality;
     let route = router
         .table
@@ -646,7 +646,7 @@ fn rifs_in(frames: &[Bytes]) -> Vec<Rif> {
 #[test]
 fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
-    let large = port::Id::new(2).expect("a port");
+    let large = port::Num::new(2).expect("a port");
     let via = Via { id: call("VK2EEE"), port: large };
     let (mut router, _small, _large, _frames) = test_router_with(|config, routes| {
         config.inp3 = Some(Inp3Config::default());
@@ -703,7 +703,7 @@ struct Inp3Node {
 
 fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
-    let port = port::Id::new(2).expect("a port");
+    let port = port::Num::new(2).expect("a port");
     let (tx, _rx) = crossbeam_channel::unbounded();
     let mac = std::sync::Arc::new(port::Mac::for_tests("uhf", call(node), tx));
     let (mgmt, mgmt_rx) = crossbeam_channel::unbounded();
@@ -777,7 +777,7 @@ impl Inp3Node {
         };
         let tapped = Tapped {
             key: (from, self.call()),
-            port: port::Id::new(2).expect("a port"),
+            port: port::Num::new(2).expect("a port"),
             data,
             session,
         };

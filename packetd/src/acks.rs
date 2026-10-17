@@ -25,7 +25,7 @@ use crate::port;
 use crate::sync::{Mutex, MutexGuard};
 
 /// The senders waiting, by port and the Ack they await.
-type Waiting = HashMap<(port::Id, Ack), Vec<oneshot::Sender<()>>>;
+type Waiting = HashMap<(port::Num, Ack), Vec<oneshot::Sender<()>>>;
 
 /// Who is waiting for which acknowledgment on which port.  Two
 /// senders waiting on one Ack are both told.
@@ -36,14 +36,14 @@ pub(crate) struct Awaited {
 
 impl Awaited {
     /// Wait for `ack` on `port`: the receiver yields when it is heard.
-    pub(crate) fn expect(&self, port: port::Id, ack: Ack) -> oneshot::Receiver<()> {
+    pub(crate) fn expect(&self, port: port::Num, ack: Ack) -> oneshot::Receiver<()> {
         let (tx, rx) = oneshot::channel();
         self.lock().entry((port, ack)).or_default().push(tx);
         rx
     }
 
     /// `ack` was heard on `port`.  Whether anyone was waiting for it.
-    pub(crate) fn heard(&self, port: port::Id, ack: Ack) -> bool {
+    pub(crate) fn heard(&self, port: port::Num, ack: Ack) -> bool {
         let Some(waiters) = self.lock().remove(&(port, ack)) else {
             return false;
         };
@@ -56,7 +56,7 @@ impl Awaited {
 
     /// Nobody waits for `ack` on `port` any more: what was given up
     /// on is forgotten, so the table does not grow with the unacked.
-    pub(crate) fn forget(&self, port: port::Id, ack: Ack) {
+    pub(crate) fn forget(&self, port: port::Num, ack: Ack) {
         let mut waiting = self.lock();
         if let Some(waiters) = waiting.get_mut(&(port, ack)) {
             waiters.retain(|w| !w.is_closed());

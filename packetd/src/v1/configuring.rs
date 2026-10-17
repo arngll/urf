@@ -15,7 +15,7 @@ use crate::port;
 
 pub(super) fn identity(
     request: &v1::ConfigureRequest,
-    port_named: impl Fn(&str, &str) -> Result<port::Id, Status>,
+    port_named: impl Fn(&str, &str) -> Result<port::Num, Status>,
 ) -> Result<Identity, Status> {
     let mut ports = BTreeMap::new();
     for (at, named) in request.ports.iter().enumerate() {
@@ -71,7 +71,7 @@ fn rose_node(node: &v1::rose::Node) -> Result<RoseNode, Status> {
 
 pub(super) fn request(
     identity: &Identity,
-    port_name: impl Fn(port::Id) -> String,
+    port_name: impl Fn(port::Num) -> String,
 ) -> v1::ConfigureRequest {
     v1::ConfigureRequest {
         expected_generation: None,
@@ -101,7 +101,7 @@ pub(super) fn request(
 
 pub(super) fn netrom_route(
     route: &v1::netrom::Route,
-    port_named: impl Fn(&str, &str) -> Result<port::Id, Status>,
+    port_named: impl Fn(&str, &str) -> Result<port::Num, Status>,
 ) -> Result<StaticRoute, Status> {
     Ok(StaticRoute {
         neighbor: wire::station(route.neighbour.as_ref(), "netrom.neighbour")?,
@@ -116,8 +116,8 @@ pub(super) fn netrom_route(
 
 pub(super) fn netrom_via(
     route: &v1::netrom::Route,
-    port_named: impl Fn(&str, &str) -> Result<port::Id, Status>,
-) -> Result<protocol::netrom::routing::Via<port::Id>, Status> {
+    port_named: impl Fn(&str, &str) -> Result<port::Num, Status>,
+) -> Result<protocol::netrom::routing::Via<port::Num>, Status> {
     Ok(protocol::netrom::routing::Via {
         id: wire::station(route.neighbour.as_ref(), "netrom.neighbour")?,
         port: port_named(&route.port, "netrom.port")?,
@@ -126,7 +126,7 @@ pub(super) fn netrom_via(
 
 pub(super) fn rose_route(
     route: &v1::rose::Route,
-    port_named: impl Fn(&str, &str) -> Result<port::Id, Status>,
+    port_named: impl Fn(&str, &str) -> Result<port::Num, Status>,
 ) -> Result<RoseRoute, Status> {
     Ok(RoseRoute {
         prefix: wire::x121(route.prefix.as_ref(), "rose.prefix")?,
@@ -141,7 +141,7 @@ pub(super) fn rose_route(
 
 pub(super) fn rose_routes(
     routes: &[RoseRoute],
-    port_name: impl Fn(port::Id) -> String,
+    port_name: impl Fn(port::Num) -> String,
 ) -> Vec<v1::rose::Route> {
     routes
         .iter()

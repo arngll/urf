@@ -11,7 +11,7 @@ use super::*;
 use crate::identity::{NetromNode, PortIdentity};
 use urf::types::station::testing::id;
 
-const VHF: port::Id = match port::Id::new(1) {
+const VHF: port::Num = match port::Num::new(1) {
     Some(id) => id,
     None => panic!("a port"),
 };

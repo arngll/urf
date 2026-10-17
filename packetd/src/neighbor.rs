@@ -33,23 +33,23 @@ struct Link<T> {
 /// port it is reached on.
 pub(crate) struct Links<T> {
     owner: Owner,
-    links: BTreeMap<Via<port::Id>, Link<T>>,
+    links: BTreeMap<Via<port::Num>, Link<T>>,
 }
 
 /// What polling the links found: those that came up, and those gone.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Polled {
-    pub(crate) up: Vec<Via<port::Id>>,
-    pub(crate) lost: Vec<Via<port::Id>>,
+    pub(crate) up: Vec<Via<port::Num>>,
+    pub(crate) lost: Vec<Via<port::Num>>,
 }
 
 pub(crate) trait Linked<T> {
     fn links(&mut self) -> &mut Links<T>;
 
-    fn link_up(&mut self, via: Via<port::Id>);
+    fn link_up(&mut self, via: Via<port::Num>);
 
     /// The link to a neighbor is gone, and with it every call on it.
-    fn link_lost(&mut self, via: Via<port::Id>);
+    fn link_lost(&mut self, via: Via<port::Num>);
 
     /// What waits for any link that is up goes down it while it takes
     /// it.
@@ -61,7 +61,7 @@ pub(crate) trait Linked<T> {
 
     /// What is queued for a neighbor goes down its link while the link
     /// takes it.
-    fn flush(&mut self, via: Via<port::Id>) {
+    fn flush(&mut self, via: Via<port::Num>) {
         if self.links().flush(via) {
             self.link_lost(via);
         }
@@ -89,7 +89,7 @@ impl<T> Links<T> {
     /// on.
     pub(crate) fn open(
         &mut self,
-        via: Via<port::Id>,
+        via: Via<port::Num>,
         switch: &switch::Handle,
         own: impl FnOnce() -> T,
     ) -> bool {
@@ -98,7 +98,7 @@ impl<T> Links<T> {
 
     pub(crate) fn open_trying(
         &mut self,
-        via: Via<port::Id>,
+        via: Via<port::Num>,
         switch: &switch::Handle,
         tries: Option<std::num::NonZeroU8>,
         own: impl FnOnce() -> T,
@@ -134,7 +134,7 @@ impl<T> Links<T> {
     /// it queued and what the protocol keeps of it.
     pub(crate) fn adopt(
         &mut self,
-        via: Via<port::Id>,
+        via: Via<port::Num>,
         session: session::Session,
         own: impl FnOnce() -> T,
     ) {
@@ -155,7 +155,7 @@ impl<T> Links<T> {
     }
 
     /// Queue `bytes` for the link to `via`; whether there is one.
-    pub(crate) fn queue(&mut self, via: Via<port::Id>, bytes: Bytes) -> bool {
+    pub(crate) fn queue(&mut self, via: Via<port::Num>, bytes: Bytes) -> bool {
         match self.links.get_mut(&via) {
             Some(link) => {
                 link.queued.push_back(bytes);
@@ -167,18 +167,18 @@ impl<T> Links<T> {
 
     /// Whether the link to `via` is up: adopted, or placed and heard
     /// to connect.
-    pub(crate) fn is_up(&self, via: Via<port::Id>) -> bool {
+    pub(crate) fn is_up(&self, via: Via<port::Num>) -> bool {
         self.links.get(&via).is_some_and(|link| link.up)
     }
 
     /// How much waits for the link to `via`.
-    pub(crate) fn queued(&self, via: Via<port::Id>) -> usize {
+    pub(crate) fn queued(&self, via: Via<port::Num>) -> usize {
         self.links.get(&via).map_or(0, |link| link.queued.len())
     }
 
     /// What is queued for `via` goes down its link while the link is
     /// up and takes it.  Whether the link turned out to be gone.
-    pub(crate) fn flush(&mut self, via: Via<port::Id>) -> bool {
+    pub(crate) fn flush(&mut self, via: Via<port::Num>) -> bool {
         let Some(link) = self.links.get_mut(&via) else {
             return false;
         };
@@ -201,8 +201,8 @@ impl<T> Links<T> {
     /// What waits for any link that is up goes down it while it takes
     /// it: a link that had no room gets another try each turn.  The
     /// links found gone.
-    pub(crate) fn flush_all(&mut self) -> Vec<Via<port::Id>> {
-        let waiting: Vec<Via<port::Id>> = self
+    pub(crate) fn flush_all(&mut self) -> Vec<Via<port::Num>> {
+        let waiting: Vec<Via<port::Num>> = self
             .links
             .iter()
             .filter(|(_, link)| link.up && !link.queued.is_empty())
@@ -236,7 +236,7 @@ impl<T> Links<T> {
     }
 
     /// Forget the link to `via`, saying so; whether there was one.
-    pub(crate) fn forget(&mut self, via: Via<port::Id>) -> bool {
+    pub(crate) fn forget(&mut self, via: Via<port::Num>) -> bool {
         let Some(link) = self.links.remove(&via) else {
             return false;
         };
@@ -245,7 +245,7 @@ impl<T> Links<T> {
         true
     }
 
-    pub(crate) fn close(&mut self, via: Via<port::Id>) {
+    pub(crate) fn close(&mut self, via: Via<port::Num>) {
         if let Some(link) = self.links.remove(&via) {
             let _ = link.writer.disconnect();
         }
@@ -256,20 +256,20 @@ impl<T> Links<T> {
     }
 
     /// What the protocol keeps of the link to `via`, while there is one.
-    pub(crate) fn own(&self, via: Via<port::Id>) -> Option<&T> {
+    pub(crate) fn own(&self, via: Via<port::Num>) -> Option<&T> {
         self.links.get(&via).map(|link| &link.own)
     }
 
-    pub(crate) fn own_mut(&mut self, via: Via<port::Id>) -> Option<&mut T> {
+    pub(crate) fn own_mut(&mut self, via: Via<port::Num>) -> Option<&mut T> {
         self.links.get_mut(&via).map(|link| &mut link.own)
     }
 
     /// What the protocol keeps of every link.
-    pub(crate) fn owns(&self) -> impl Iterator<Item = (Via<port::Id>, &T)> {
+    pub(crate) fn owns(&self) -> impl Iterator<Item = (Via<port::Num>, &T)> {
         self.links.iter().map(|(via, link)| (*via, &link.own))
     }
 
-    pub(crate) fn owns_mut(&mut self) -> impl Iterator<Item = (Via<port::Id>, &mut T)> {
+    pub(crate) fn owns_mut(&mut self) -> impl Iterator<Item = (Via<port::Num>, &mut T)> {
         self.links.iter_mut().map(|(via, link)| (*via, &mut link.own))
     }
 }

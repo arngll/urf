@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::num::NonZeroU16;
 use std::str::FromStr;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct Name(String);
+pub struct Name(Arc<str>);
 
 const NAME_CHARS: usize = 32;
 
@@ -37,13 +38,37 @@ impl Name {
         }
         match text.len() {
             0 => Err(NameError::Empty),
-            1..=NAME_CHARS => Ok(Self(text.to_owned())),
+            1..=NAME_CHARS => Ok(Self(Arc::from(text))),
             _ => Err(NameError::TooLong(text.to_owned())),
         }
     }
 
     pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub fn shared(&self) -> Arc<str> {
+        Arc::clone(&self.0)
+    }
+
+    pub fn numbered(num: Num) -> Self {
+        Self(Arc::from(format!("port-{num}")))
+    }
+
+    pub fn local() -> Self {
+        Self(Arc::from(LOCAL_NAME))
+    }
+}
+
+impl PartialEq<str> for Name {
+    fn eq(&self, other: &str) -> bool {
+        &*self.0 == other
+    }
+}
+
+impl PartialEq<&str> for Name {
+    fn eq(&self, other: &&str) -> bool {
+        &*self.0 == *other
     }
 }
 
@@ -65,7 +90,7 @@ impl TryFrom<String> for Name {
 
 impl From<Name> for String {
     fn from(name: Name) -> Self {
-        name.0
+        name.0.to_string()
     }
 }
 
@@ -133,6 +158,27 @@ impl Num {
         self.0.get()
     }
 }
+
+/// The loopback: where a call to an address this station answers at is
+/// served, rather than being put on the air.
+///
+/// A port number like any other, so a session that arrived this way
+/// says where it came from and a listener can name it in the ports it
+/// answers on.  It has no `Mac`: there is no modem, no channel and
+/// nothing to transmit on, and the switch's accessors know it by name
+/// instead.
+pub const LOCAL: Num = Num(NonZeroU16::MAX);
+
+/// What the loopback is called, in `PORTS` and wherever a port is
+/// named.
+pub const LOCAL_NAME: &str = "LOCAL";
+
+/// The highest number a configured port may take.
+///
+/// One below [`LOCAL`], so the loopback's number is reserved by
+/// construction: a configuration cannot produce it, and nothing has to
+/// check that it did not.
+pub const HIGHEST: u16 = u16::MAX - 1;
 
 impl fmt::Display for Num {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

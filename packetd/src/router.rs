@@ -158,7 +158,7 @@ pub(crate) enum Command {
 
 pub(crate) enum RouteCommand {
     Lock { route: StaticRoute, told: crossbeam_channel::Sender<()> },
-    Unlock(Via<port::Id>),
+    Unlock(Via<port::Num>),
     Forget { node: station::Id, reply: tokio::sync::oneshot::Sender<bool> },
 }
 
@@ -175,7 +175,7 @@ pub(crate) struct Destination {
     pub(crate) station: station::Id,
     pub(crate) alias: Alias,
     pub(crate) neighbor: station::Id,
-    pub(crate) port: port::Id,
+    pub(crate) port: port::Num,
     pub(crate) quality: Quality,
     /// Whose word the route is, and what that protocol says of it.
     pub(crate) word: Word,
@@ -192,7 +192,7 @@ pub(crate) enum Word {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Neighbor {
     pub(crate) station: station::Id,
-    pub(crate) port: port::Id,
+    pub(crate) port: port::Num,
     pub(crate) quality: Quality,
     pub(crate) locked: bool,
     pub(crate) inp3: bool,
@@ -247,7 +247,7 @@ impl Handle {
         }
     }
 
-    pub(crate) fn unlock(&self, via: Via<port::Id>) {
+    pub(crate) fn unlock(&self, via: Via<port::Num>) {
         let _ = self.commands.send(Command::Route(RouteCommand::Unlock(via)));
     }
 
@@ -279,7 +279,7 @@ pub(crate) struct Setup {
     pub(crate) config: NetromConfig,
     pub(crate) routes: Vec<StaticRoute>,
     /// Each port's NET/ROM policy.
-    pub(crate) ports: BTreeMap<port::Id, PortNetrom>,
+    pub(crate) ports: BTreeMap<port::Num, PortNetrom>,
     /// Where links send NET/ROM.
     pub(crate) tap: crossbeam_channel::Receiver<Tapped>,
 }
@@ -356,7 +356,7 @@ enum Inp3Timer {
     Positive,
     /// INP3: everything is told again.
     Refresh,
-    Relink(Via<port::Id>),
+    Relink(Via<port::Num>),
 }
 
 pub(crate) struct Router {
@@ -367,12 +367,12 @@ pub(crate) struct Router {
     inp3: Option<Inp3Config>,
     /// Configured INP3 neighbors: links placed at start, and again
     /// after one goes, and probed.
-    inp3_neighbors: BTreeSet<Via<port::Id>>,
+    inp3_neighbors: BTreeSet<Via<port::Num>>,
     params: transport::Params,
     node_quality: Quality,
     broadcast_interval: Duration,
-    ports: BTreeMap<port::Id, PortNetrom>,
-    table: Table<port::Id>,
+    ports: BTreeMap<port::Num, PortNetrom>,
+    table: Table<port::Num>,
     circuits: Circuits,
     links: Links<Option<Probe>>,
     served: BTreeMap<CircuitId, Served>,
@@ -384,8 +384,8 @@ pub(crate) struct Router {
     nodes_heard: tokio::sync::mpsc::Receiver<Datagram>,
     nodes_call: station::Id,
     /// The neighbors the switch was last told of.
-    told_switch: BTreeSet<Via<port::Id>>,
-    owed_everything: BTreeSet<Via<port::Id>>,
+    told_switch: BTreeSet<Via<port::Num>>,
+    owed_everything: BTreeSet<Via<port::Num>>,
     /// The time of the step in hand, from which every deadline and
     /// timestamp the step's handlers make is reckoned.
     now: Instant,
@@ -465,7 +465,7 @@ impl Router {
     }
 
     /// A port's policy, for a port that does NET/ROM.
-    fn policy(&self, port: port::Id) -> Option<PortPolicy> {
+    fn policy(&self, port: port::Num) -> Option<PortPolicy> {
         let p = self.ports.get(&port)?;
         if !p.enabled {
             return None;
@@ -477,7 +477,7 @@ impl Router {
     /// have changed, so a link one opens to the node is taken for
     /// NET/ROM rather than greeted.
     fn tell_switch_neighbors(&mut self) {
-        let now: BTreeSet<Via<port::Id>> = self.table.neighbors().map(|n| n.via).collect();
+        let now: BTreeSet<Via<port::Num>> = self.table.neighbors().map(|n| n.via).collect();
         if now != self.told_switch {
             self.switch.netrom_neighbors_are(now.clone());
             self.told_switch = now;
@@ -612,7 +612,7 @@ impl Router {
         self.route(via, frame);
     }
 
-    fn route(&mut self, via: Via<port::Id>, frame: Frame) {
+    fn route(&mut self, via: Via<port::Num>, frame: Frame) {
         if self.answers_at(frame.network.destination().id()) {
             self.on_local(via.port, &frame);
             return;
@@ -654,7 +654,7 @@ impl Router {
 
     /// Measure the neighbor at `via`, if the node does INP3, the
     /// port does NET/ROM, and it is not measured already.
-    fn start_probe(&mut self, via: Via<port::Id>) {
+    fn start_probe(&mut self, via: Via<port::Num>) {
         let Some(inp3) = &self.inp3 else {
             return;
         };
@@ -675,7 +675,7 @@ impl Router {
     /// once, as LinBPQ does, at a provisional transport time, so that
     /// what it tells us before ours is measured is taken; the
     /// measurement moves what was learned meanwhile.
-    fn on_rtt(&mut self, via: Via<port::Id>, frame: Frame) {
+    fn on_rtt(&mut self, via: Via<port::Num>, frame: Frame) {
         let message = match RttMessage::parse(frame.info()) {
             Ok(message) => message,
             Err(e) => {
@@ -692,7 +692,7 @@ impl Router {
 
     /// Our RTT message came back from `via`: the probe measures the
     /// round trip, and what it makes of it goes into the table.
-    fn own_probe_reflected(&mut self, via: Via<port::Id>, message: &RttMessage) {
+    fn own_probe_reflected(&mut self, via: Via<port::Num>, message: &RttMessage) {
         let now = self.now;
         let Some(probe) = self.links.own_mut(via).and_then(Option::as_mut) else {
             return;
@@ -717,7 +717,7 @@ impl Router {
     /// The neighbor at `via` sent its own RTT message, so it does
     /// INP3: probe it if we are not, take it as INP3 until we have
     /// measured it, and send the message back.
-    fn neighbor_asks(&mut self, via: Via<port::Id>, message: &RttMessage, frame: Frame) {
+    fn neighbor_asks(&mut self, via: Via<port::Num>, message: &RttMessage, frame: Frame) {
         if self.links.own(via).is_none_or(Option::is_none) {
             self.start_probe(via);
         }
@@ -741,7 +741,7 @@ impl Router {
     }
 
     /// Our RTT message to a neighbor: an Information frame to L3RTT.
-    fn send_rtt(&mut self, via: Via<port::Id>, message: &RttMessage) {
+    fn send_rtt(&mut self, via: Via<port::Num>, message: &RttMessage) {
         let frame = Frame::new(
             NetworkHeader::new(self.node.into(), inp3::l3rtt().into(), inp3::RTT_TTL),
             &TransportHeader::new(0, 0, 0, 0, Opcode::Information),
@@ -782,7 +782,7 @@ impl Router {
     /// lowers a slow or noisy port's frame size means it for these
     /// most of all, a broadcast being the frame most likely to be
     /// lost there.  A port that has gone leaves NET/ROM's own.
-    fn broadcast_paclen(&self, port: port::Id) -> usize {
+    fn broadcast_paclen(&self, port: port::Num) -> usize {
         let netrom = self.params.paclen.get();
         self.switch
             .mac(port)
@@ -790,7 +790,7 @@ impl Router {
     }
 
     /// Tell a neighbor what the table has for it.
-    fn tell_rifs(&mut self, via: Via<port::Id>, telling: Telling) {
+    fn tell_rifs(&mut self, via: Via<port::Num>, telling: Telling) {
         let Some(telling) = self.telling_now(via, telling) else {
             return;
         };
@@ -801,7 +801,7 @@ impl Router {
         }
     }
 
-    fn telling_now(&mut self, via: Via<port::Id>, telling: Telling) -> Option<Telling> {
+    fn telling_now(&mut self, via: Via<port::Num>, telling: Telling) -> Option<Telling> {
         if !self.answered() {
             self.owed_everything.insert(via);
             return None;
@@ -814,7 +814,7 @@ impl Router {
 
     /// Tell every INP3 neighbor; what was new is then old news.
     fn tell_all_rifs(&mut self, telling: Telling) {
-        let neighbors: Vec<Via<port::Id>> =
+        let neighbors: Vec<Via<port::Num>> =
             self.table.neighbors().filter(|n| n.inp3.is_some()).map(|n| n.via).collect();
         for via in neighbors {
             self.tell_rifs(via, telling);
@@ -825,7 +825,7 @@ impl Router {
     }
 
     /// A frame for this node: to its circuit.
-    fn on_local(&mut self, port: port::Id, frame: &Frame) {
+    fn on_local(&mut self, port: port::Num, frame: &Frame) {
         let origin = frame.network.origin().id();
         let dialled = frame.network.destination().id();
         let Some((transport, info)) = transport_of(port, origin, frame) else {
@@ -839,7 +839,7 @@ impl Router {
     /// What a frame from `origin`, heard on `port` for `dialled`, found.
     fn demuxed(
         &mut self,
-        port: port::Id,
+        port: port::Num,
         origin: station::Id,
         dialled: station::Id,
         demuxed: Demuxed,
@@ -855,7 +855,7 @@ impl Router {
 
     /// A node's request for a circuit, heard on `port` for `dialled`:
     /// offered to the listeners.
-    fn asked(&mut self, id: CircuitId, port: port::Id, dialled: station::Id, asked: Asked) {
+    fn asked(&mut self, id: CircuitId, port: port::Num, dialled: station::Id, asked: Asked) {
         let Asked { node, user, window } = asked;
         info!(circuit = %id, %node, %user, %window, %dialled, "circuit asked for");
         let by_inp3 = matches!(self.table.hop(node), Some(Hop::Inp3(_)));
@@ -1122,7 +1122,7 @@ impl Router {
     fn offer(
         &mut self,
         id: CircuitId,
-        port: port::Id,
+        port: port::Num,
         node: station::Id,
         user: station::Id,
         dialled: station::Id,
@@ -1178,17 +1178,17 @@ impl Router {
 
     /// The link to a neighbor, placed if there is none; whether there
     /// is one to send on.
-    fn open_link(&mut self, via: Via<port::Id>) -> bool {
+    fn open_link(&mut self, via: Via<port::Num>) -> bool {
         self.links.open(via, &self.switch, || None)
     }
 
-    fn activate(&mut self, via: Via<port::Id>) {
+    fn activate(&mut self, via: Via<port::Num>) {
         self.links.open_trying(via, &self.switch, Some(INP3_CALL_TRIES), || None);
     }
 
     /// A frame down the link to a neighbor, placing the link if there
     /// is none and queueing while it is not ready.
-    fn send_via(&mut self, via: Via<port::Id>, bytes: Bytes) {
+    fn send_via(&mut self, via: Via<port::Num>, bytes: Bytes) {
         if !self.open_link(via) {
             crate::metrics::record_frame_dropped("netrom_no_link");
             return;
@@ -1202,7 +1202,7 @@ impl Router {
         self.flush(via);
     }
 
-    fn relink_later(&mut self, via: Via<port::Id>) {
+    fn relink_later(&mut self, via: Via<port::Num>) {
         if self.inp3_neighbors.contains(&via) {
             self.timers.set(Timer::Inp3(Inp3Timer::Relink(via)), self.now + RELINK);
         }
@@ -1277,7 +1277,7 @@ impl Router {
             debug!(node = %self.node, "nothing answers at the node; no NODES");
             return;
         }
-        let ports: Vec<port::Id> =
+        let ports: Vec<port::Num> =
             self.ports.iter().filter(|(_, p)| p.enabled).map(|(id, _)| *id).collect();
         for port in ports {
             let Some(src) = self.switch.mac(port).and_then(|mac| mac.local_id()) else {
@@ -1320,7 +1320,7 @@ fn peer_of(probe: &Probe, transport: u32) -> Peer {
 }
 
 fn transport_of(
-    port: port::Id,
+    port: port::Num,
     origin: station::Id,
     frame: &Frame,
 ) -> Option<(TransportHeader, Bytes)> {
@@ -1351,7 +1351,7 @@ impl Linked<Option<Probe>> for Router {
         &mut self.links
     }
 
-    fn link_up(&mut self, via: Via<port::Id>) {
+    fn link_up(&mut self, via: Via<port::Num>) {
         info!(neighbor = %via.id, port = %via.port, "link to neighbor up");
         self.flush(via);
         if self.inp3_neighbors.contains(&via) {
@@ -1359,7 +1359,7 @@ impl Linked<Option<Probe>> for Router {
         }
     }
 
-    fn link_lost(&mut self, via: Via<port::Id>) {
+    fn link_lost(&mut self, via: Via<port::Num>) {
         self.links.forget(via);
         self.table.link_lost(via);
         if self.table.interlink_lost(via) {

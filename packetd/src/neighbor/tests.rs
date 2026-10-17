@@ -7,8 +7,8 @@ use crate::session::{Loss, Request, Reset};
 use urf::types::station;
 use urf::types::station::testing::id;
 
-fn via() -> Via<port::Id> {
-    Via { id: id("N7LEM"), port: port::Id::num(1) }
+fn via() -> Via<port::Num> {
+    Via { id: id("N7LEM"), port: port::num(1) }
 }
 
 fn us() -> station::Id {
@@ -26,11 +26,11 @@ fn switch_with_room_for(
     (switch, mgmt_rx)
 }
 
-fn open(links: &mut Links<u8>, via: Via<port::Id>, switch: &switch::Handle, own: u8) -> bool {
+fn open(links: &mut Links<u8>, via: Via<port::Num>, switch: &switch::Handle, own: u8) -> bool {
     links.open(via, switch, move || own)
 }
 
-fn adopt(links: &mut Links<u8>, via: Via<port::Id>, session: session::Session, own: u8) {
+fn adopt(links: &mut Links<u8>, via: Via<port::Num>, session: session::Session, own: u8) {
     links.adopt(via, session, move || own);
 }
 
@@ -175,7 +175,7 @@ fn forgetting_a_link_logs_what_was_still_queued_for_it() {
 fn a_link_to_a_port_the_switch_does_not_have_is_not_placed_and_the_log_says_why() {
     let (switch, _mgmt) = switch_with_room_for(1);
     let mut links: Links<u8> = Links::new(Owner::Rose);
-    let elsewhere = Via { port: port::Id::num(2), ..via() };
+    let elsewhere = Via { port: port::num(2), ..via() };
     let log = logged(|| assert!(!open(&mut links, elsewhere, &switch, 0)));
     assert_eq!(log, " WARN no port to reach a neighbor on owner=\"rose\" port=2\n");
     assert_eq!(links.own(elsewhere), None);
@@ -254,7 +254,7 @@ fn what_the_protocol_keeps_of_each_link_is_its_own_to_read_and_change() {
     for (_, own) in links.owns_mut() {
         *own *= 2;
     }
-    let mut owns: Vec<(Via<port::Id>, u8)> = links.owns().map(|(via, own)| (via, *own)).collect();
+    let mut owns: Vec<(Via<port::Num>, u8)> = links.owns().map(|(via, own)| (via, *own)).collect();
     owns.sort_by_key(|(_, own)| *own);
     assert_eq!(owns, vec![(other, 4), (via(), 22)]);
 

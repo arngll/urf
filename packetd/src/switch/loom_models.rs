@@ -21,7 +21,7 @@ fn switch(max_links: usize) -> Handle {
 
 fn entry() -> LinkEntry {
     let (tx, _) = crossbeam_channel::unbounded();
-    LinkEntry::new(port::Id::num(1), tx).0
+    LinkEntry::new(port::num(1), tx).0
 }
 
 /// What two threads placing `keys` at once are told, in the order

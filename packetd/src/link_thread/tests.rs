@@ -185,7 +185,7 @@ fn born(
 ) -> switch::Born {
     switch::Born {
         key,
-        port: port::Id::num(1),
+        port: port::num(1),
         inbox: switch::Inbox {
             frames: crossbeam_channel::never(),
             attach: crossbeam_channel::never(),
@@ -209,7 +209,7 @@ fn link_thread_of(
     let (mgmt_tx, mgmt_rx) = crossbeam_channel::unbounded();
     let (port_tx, port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    ports.insert(port::Id::num(1), Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
+    ports.insert(port::num(1), Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
     let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
     let (frame_tx, frame_rx) = crossbeam_channel::unbounded();
     born.inbox.frames = frame_rx;
@@ -256,7 +256,7 @@ fn link_thread_construction() {
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::bounded(16);
     let (port_tx, _port_rx) = crossbeam_channel::unbounded();
     let mut ports = BTreeMap::new();
-    ports.insert(port::Id::num(1), Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
+    ports.insert(port::num(1), Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
     let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
     let (_frame_tx, frame_rx) = crossbeam_channel::bounded(16);
     let key: LinkKey = (id("N7LEM"), id("NJ7P"));
@@ -264,7 +264,7 @@ fn link_thread_construction() {
     let lt = LinkThread::build(
         switch::Born {
             key,
-            port: port::Id::num(1),
+            port: port::num(1),
             inbox: switch::Inbox {
                 frames: frame_rx,
                 attach: crossbeam_channel::never(),
@@ -1579,7 +1579,7 @@ fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
     let tapped = netrom_rx.try_recv().expect("tapped");
     assert_eq!(
         (tapped.key, tapped.port, &tapped.data[..]),
-        ((id("N7LEM"), id("NJ7P")), port::Id::num(1), &b"nodes"[..])
+        ((id("N7LEM"), id("NJ7P")), port::num(1), &b"nodes"[..])
     );
     assert!(
         tapped.session.is_some(),

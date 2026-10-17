@@ -22,7 +22,7 @@ impl Mac {
         tx: crossbeam_channel::Sender<Bytes>,
     ) -> Self {
         Self {
-            name: name.into(),
+            name: crate::port::name(name),
             modem: "tw".into(),
             channel: "2m".into(),
             answers: crate::sync::RwLock::new(Answers {
@@ -78,7 +78,7 @@ impl Mac {
         self
     }
 
-    pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>, to: Option<Id>) -> Self {
+    pub(crate) fn with_digipeat(mut self, ids: Vec<station::Id>, to: Option<Num>) -> Self {
         self.answer(Answers { digipeat: ids, ..self.answering() });
         self.digipeat_to = to;
         self
@@ -132,50 +132,13 @@ impl Mac {
     }
 }
 
-impl Id {
-    /// The port numbered `n`, for a number known not to be zero.
-    ///
-    /// A zero panics.  Where the compiler evaluates the call -- a const
-    /// context -- that panic is a compile error; anywhere else it is the
-    /// test failing at the call, which is the point either way.
-    pub(crate) const fn num(n: u16) -> Self {
-        match Self::new(n) {
-            Some(id) => id,
-            None => panic!("ports are numbered from one"),
-        }
-    }
-}
-
-// -- port::Id --
-
-#[test]
-fn a_port_name_as_a_metrics_label_is_the_name() {
-    assert_eq!(Name::from("vhf").shared(), Arc::from("vhf"));
-}
-
-#[test]
-fn port_id_display() {
-    let id = Id::num(42);
-    assert_eq!(format!("{id}"), "42");
-}
-
-#[test]
-fn port_id_copy_eq_ord() {
-    let a = Id::num(1);
-    let b = Id::num(2);
-    let a2 = a; // Copy
-    assert_eq!(a, a2);
-    assert_ne!(a, b);
-    assert!(a < b);
-}
-
 #[test]
 fn port_id_btree_key() {
     let mut map = BTreeMap::new();
-    map.insert(Id::num(1), "vhf");
-    map.insert(Id::num(2), "uhf");
-    assert_eq!(map[&Id::num(1)], "vhf");
-    assert_eq!(map[&Id::num(2)], "uhf");
+    map.insert(num(1), "vhf");
+    map.insert(num(2), "uhf");
+    assert_eq!(map[&num(1)], "vhf");
+    assert_eq!(map[&num(2)], "uhf");
 }
 
 /// A port thread running as `config` says, as VK3XX.
@@ -197,11 +160,11 @@ impl Running {
                 .unwrap(),
         );
         let mut ports = BTreeMap::new();
-        ports.insert(Id::num(1), Arc::clone(&mac));
+        ports.insert(num(1), Arc::clone(&mac));
         let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
         let shutdown = Arc::new(AtomicBool::new(false));
         let mut port = Port::new(
-            Id::num(1),
+            num(1),
             mac,
             config,
             PortHandle { rx: in_rx, tx: out_tx, dcd_rx: crossbeam_channel::bounded(1).1 },
@@ -316,8 +279,8 @@ fn test_port_config(name: &str) -> PortConfig {
         digipeat: Digipeat::On,
         digipeat_n_n: Vec::new(),
         digipeat_preempt: None,
-        name: name.into(),
-        number: Id::num(1),
+        name: crate::port::name(name),
+        number: num(1),
         modem: "tw".into(),
         channel: "ch".into(),
         medium: Medium::Radio { modulation: Modulation::Afsk1200, framing: Framing::Hdlc },
@@ -438,12 +401,12 @@ fn port_on_switch(
 
     // Register the Mac in the switch so route_frame can find it.
     let mut ports = BTreeMap::new();
-    ports.insert(Id::num(1), Arc::clone(&mac));
+    ports.insert(num(1), Arc::clone(&mac));
     let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
 
     let switch_port = SwitchPort { switch: switch.clone(), port_rx };
     let port =
-        Port::new(Id::num(1), mac, config, handle, Arc::new(AtomicBool::new(false)), switch_port);
+        Port::new(num(1), mac, config, handle, Arc::new(AtomicBool::new(false)), switch_port);
     (port, switch)
 }
 
@@ -608,10 +571,10 @@ fn a_configured_framing_is_the_proto_value_of_the_same_name() {
 fn a_mac_says_the_modem_and_channel_it_is_on() {
     let (port, _ch) = test_port_channels();
     assert_eq!(
-        port.mac.description(Id::num(1)),
+        port.mac.description(num(1)),
         Description {
-            id: Id::num(1),
-            name: "test".into(),
+            id: num(1),
+            name: crate::port::name("test"),
             modem: "tw".into(),
             channel: "test-ch".into(),
         }

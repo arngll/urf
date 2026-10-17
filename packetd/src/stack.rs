@@ -16,7 +16,7 @@ use crate::sync::Mutex;
 
 pub(crate) struct Netrom {
     pub(crate) config: NetromConfig,
-    pub(crate) ports: BTreeMap<port::Id, PortNetrom>,
+    pub(crate) ports: BTreeMap<port::Num, PortNetrom>,
     pub(crate) tap: crossbeam_channel::Receiver<switch::Tapped>,
 }
 
@@ -142,7 +142,7 @@ impl Stack {
         Ok(())
     }
 
-    pub(crate) fn remove_netrom(&self, via: Via<port::Id>) -> Result<bool, Refused> {
+    pub(crate) fn remove_netrom(&self, via: Via<port::Num>) -> Result<bool, Refused> {
         let mut inner = self.inner();
         let Some((_, running)) = &inner.netrom else {
             return Err(Refused::NotOffered("this node does no NET/ROM"));
@@ -251,7 +251,7 @@ impl Inner {
     fn restart_rose(&mut self) {
         let node = self.configured.identity().rose.clone();
         let routes = self.routes.rose_table();
-        let neighbors: BTreeSet<Via<port::Id>> =
+        let neighbors: BTreeSet<Via<port::Num>> =
             self.routes.rose().iter().map(RoseRoute::via).collect();
         let switch = self.switch.clone();
         let Some((rose, running)) = &mut self.rose else {
@@ -284,7 +284,7 @@ impl Inner {
     }
 
     fn rose_routes_changed(&mut self) {
-        let neighbors: BTreeSet<Via<port::Id>> =
+        let neighbors: BTreeSet<Via<port::Num>> =
             self.routes.rose().iter().map(RoseRoute::via).collect();
         let table = self.routes.rose_table();
         let Some((_, Some((handle, _)))) = &self.rose else {

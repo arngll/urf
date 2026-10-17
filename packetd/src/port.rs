@@ -9,7 +9,7 @@
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 use std::collections::BTreeMap;
-use std::num::{NonZeroU16, NonZeroU32, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -26,55 +26,24 @@ use crate::config::{Digipeat, Framing, Medium, Modulation, PortArngll, PortConfi
 use crate::modem_adapter::{PortHandle, TransmitRequest};
 use crate::switch;
 
-/// A port number.
-///
-/// This is the number an operator types and a node's PORTS command
-/// lists, not an index: ports are numbered from one, and there is no
-/// port zero.  Saying that in the type keeps the session interface's
-/// conversion total -- the daemon on the other side of it also refuses
-/// a port zero, and the two disagreeing about that is exactly the bug
-/// this type prevents.
-///
-/// Ports also have human-readable names from config; routing uses the
-/// number for a lightweight hot-path lookup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Id(pub(crate) NonZeroU16);
+pub(crate) use urf::types::port::{HIGHEST, LOCAL, LOCAL_NAME, Name, Num};
 
-impl Id {
-    /// The port numbered `n`, or `None` if `n` is zero.
-    pub(crate) const fn new(n: u16) -> Option<Self> {
-        match NonZeroU16::new(n) {
-            Some(n) => Some(Self(n)),
-            None => None,
-        }
+/// The port numbered `n`, for a number known not to be zero.
+///
+/// A zero panics.  Where the compiler evaluates the call -- a const
+/// context -- that panic is a compile error; anywhere else it is the
+/// test failing at the call, which is the point either way.
+#[cfg(test)]
+pub(crate) const fn num(n: u16) -> Num {
+    match Num::new(n) {
+        Some(id) => id,
+        None => panic!("ports are numbered from one"),
     }
 }
 
-/// The loopback: where a call to an address this station answers at is
-/// served, rather than being put on the air.
-///
-/// A port number like any other, so a session that arrived this way
-/// says where it came from and a listener can name it in the ports it
-/// answers on.  It has no [`Mac`]: there is no modem, no channel and
-/// nothing to transmit on, and the switch's accessors know it by name
-/// instead.
-pub(crate) const LOCAL: Id = Id(NonZeroU16::MAX);
-
-/// What the loopback is called, in `PORTS` and wherever a port is
-/// named.
-pub(crate) const LOCAL_NAME: &str = "LOCAL";
-
-/// The highest number a configured port may take.
-///
-/// One below [`LOCAL`], so the loopback's number is reserved by
-/// construction: a configuration cannot produce it, and nothing has to
-/// check that it did not.
-pub(crate) const HIGHEST: u16 = u16::MAX - 1;
-
-impl std::fmt::Display for Id {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
+#[cfg(test)]
+pub(crate) fn name(text: &str) -> Name {
+    Name::parse(text).unwrap()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -88,7 +57,7 @@ pub(crate) struct Answers {
 /// operator's name for it, and the modem and channel it is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Description {
-    pub(crate) id: Id,
+    pub(crate) id: Num,
     pub(crate) name: Name,
     pub(crate) modem: crate::config::ModemName,
     pub(crate) channel: crate::config::ChannelName,
@@ -150,24 +119,6 @@ macro_rules! shared_name {
 }
 pub(crate) use shared_name;
 
-shared_name!(
-    Name,
-    "A port's name, as the operator gave it and as its log lines and metrics say it."
-);
-
-impl Name {
-    /// The name as a metrics label carries it.
-    pub(crate) fn shared(&self) -> Arc<str> {
-        Arc::clone(&self.0)
-    }
-
-    /// The name a port not in the table goes by: its number is all
-    /// that is known of it.
-    pub(crate) fn of_unknown(id: Id) -> Self {
-        Self::from(format!("port-{id}"))
-    }
-}
-
 /// The port's typed face to upper layers.
 ///
 /// Holds immutable port identity, configuration, and a hidden transmit
@@ -182,7 +133,7 @@ pub(crate) struct Mac {
     answers: crate::sync::RwLock<Answers>,
     /// The port a frame this one digipeats leaves by, when the
     /// operator said it is another.
-    digipeat_to: Option<Id>,
+    digipeat_to: Option<Num>,
     /// Which frames the port repeats.
     digipeat: Digipeat,
     digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
@@ -344,7 +295,7 @@ impl Mac {
     }
 
     /// The port as `Ports` reports it.
-    pub(crate) fn description(&self, id: Id) -> Description {
+    pub(crate) fn description(&self, id: Num) -> Description {
         Description {
             id,
             name: self.name.clone(),
@@ -376,7 +327,7 @@ impl Mac {
     /// The port a frame this one digipeats leaves by, when the
     /// operator said it is another: a station between two radios
     /// repeats from one to the other.
-    pub(crate) fn digipeat_to(&self) -> Option<Id> {
+    pub(crate) fn digipeat_to(&self) -> Option<Num> {
         self.digipeat_to
     }
 
@@ -468,7 +419,7 @@ pub(crate) struct SwitchPort {
 /// [`Mac`], which the port owns and shares with the switch.
 pub(crate) struct Port {
     /// Opaque port identifier for switch routing.
-    port_id: Id,
+    port_id: Num,
     /// MAC sublayer — port identity, link params, transmit channel.
     mac: Arc<Mac>,
     /// Modem communication channels.
@@ -544,7 +495,7 @@ impl Port {
     /// all identity and link parameters.  The same `Arc<Mac>` is shared
     /// with the switch for frame routing.
     pub(crate) fn new(
-        port_id: Id,
+        port_id: Num,
         mac: Arc<Mac>,
         config: &PortConfig,
         handle: PortHandle,

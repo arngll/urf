@@ -65,7 +65,7 @@ pub(crate) type LinkKey = (station::Id, station::Id);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Identity {
     id: station::Id,
-    port: port::Id,
+    port: port::Num,
 }
 
 impl Identity {
@@ -80,7 +80,7 @@ impl Identity {
         self.id
     }
 
-    pub(crate) fn port(&self) -> port::Id {
+    pub(crate) fn port(&self) -> port::Num {
         self.port
     }
 }
@@ -90,7 +90,7 @@ impl Identity {
 /// are never waited on.
 pub(crate) struct Tapped {
     pub(crate) key: LinkKey,
-    pub(crate) port: port::Id,
+    pub(crate) port: port::Num,
     pub(crate) data: Bytes,
     /// With the first frame tapped off a link, the consumer's end of
     /// it: how the consumer writes back down the link and hears it
@@ -216,7 +216,7 @@ pub(crate) enum CallRefused {
 pub(crate) struct LinkEntry {
     /// The port the link is on: the switch tells a port's other links
     /// when a DAMA master polls one of them (ukza-aqi.23).
-    port: port::Id,
+    port: port::Num,
     pub(crate) tx: Sender<protocol::ax25::Addressed>,
     attach: Sender<Served>,
     control: Sender<Control>,
@@ -261,7 +261,7 @@ impl LinkEntry {
     /// An entry for a link fed by `tx`, and the receiver its thread
     /// takes attachments on.
     pub(crate) fn new(
-        port: port::Id,
+        port: port::Num,
         tx: Sender<protocol::ax25::Addressed>,
     ) -> (Self, crossbeam_channel::Receiver<Served>, crossbeam_channel::Receiver<Control>) {
         let (attach, attach_rx) = crossbeam_channel::bounded(4);
@@ -327,7 +327,7 @@ impl Route {
 /// between the user and this node in the order the user's frames
 /// visit them, and the session's end of the link.
 pub(crate) struct UserLink {
-    pub(crate) port: port::Id,
+    pub(crate) port: port::Num,
     /// The link, as the switch keys it: (user, called).
     pub(crate) key: LinkKey,
     pub(crate) access: protocol::rose::access::Access,
@@ -352,13 +352,13 @@ fn admission(network: bool, text: bool, neighbor: bool) -> Option<Admitted> {
 /// which its routes name, and NET/ROM's, which the router learns.
 #[derive(Debug, Default)]
 struct Neighbors {
-    rose: BTreeSet<Via<port::Id>>,
-    netrom: BTreeSet<Via<port::Id>>,
+    rose: BTreeSet<Via<port::Num>>,
+    netrom: BTreeSet<Via<port::Num>>,
 }
 
 pub(crate) struct Held {
     switch: Handle,
-    port: port::Id,
+    port: port::Num,
     key: LinkKey,
     call: Option<(protocol::ax25::Addressed, Origin)>,
 }
@@ -512,7 +512,7 @@ impl std::fmt::Debug for Command {
                 .debug_struct("NewLink")
                 .field("remote", &born.key.0)
                 .field("local", &born.key.1)
-                .field("port", &born.port.0)
+                .field("port", &born.port)
                 .field("origin", &born.origin)
                 .finish_non_exhaustive(),
             Self::LinkDown { key } => {
@@ -563,7 +563,7 @@ pub(crate) struct Handle {
 struct Shared {
     links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>,
     /// Port Mac objects.  Frozen at startup -- no `RwLock` needed.
-    ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
+    ports: Arc<BTreeMap<port::Num, Arc<port::Mac>>>,
     /// Maximum number of concurrent link entries.
     max_links: usize,
     /// Who answers an incoming call.  A call to a callsign nobody
@@ -589,7 +589,7 @@ struct Shared {
 impl Handle {
     /// Create a new switch handle with an explicit link limit.
     pub(crate) fn with_max_links(
-        ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>,
+        ports: Arc<BTreeMap<port::Num, Arc<port::Mac>>>,
         mgmt: Sender<Command>,
         max_links: usize,
     ) -> Self {
@@ -651,20 +651,20 @@ impl Handle {
         self
     }
 
-    pub(crate) fn rose_neighbors_are(&self, neighbors: BTreeSet<Via<port::Id>>) {
+    pub(crate) fn rose_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
         self.shared.neighbors.write().unwrap_or_else(std::sync::PoisonError::into_inner).rose =
             neighbors;
     }
 
     /// The NET/ROM neighbors the router knows now, as it learns and
     /// forgets them.
-    pub(crate) fn netrom_neighbors_are(&self, neighbors: BTreeSet<Via<port::Id>>) {
+    pub(crate) fn netrom_neighbors_are(&self, neighbors: BTreeSet<Via<port::Num>>) {
         self.shared.neighbors.write().unwrap_or_else(std::sync::PoisonError::into_inner).netrom =
             neighbors;
     }
 
     /// Whether `via` is a station this node knows as a neighbor.
-    fn is_neighbor(&self, via: &Via<port::Id>) -> bool {
+    fn is_neighbor(&self, via: &Via<port::Num>) -> bool {
         let known = self.shared.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         known.netrom.contains(via) || known.rose.contains(via)
     }
@@ -716,7 +716,7 @@ impl Handle {
     /// A DAMA master polled `key` on `port`: the port's other links
     /// have their turn too, the master polling the station and not the
     /// link (ukza-aqi.23).
-    pub(crate) fn polled(&self, port: port::Id, key: &LinkKey) {
+    pub(crate) fn polled(&self, port: port::Num, key: &LinkKey) {
         let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (other, entry) in table.iter() {
             if other != key && entry.port == port {
@@ -729,7 +729,7 @@ impl Handle {
     ///
     /// Looks up the port's [`Mac`](port::Mac) and calls
     /// [`Mac::transmit`](port::Mac::transmit).
-    pub(crate) fn transmit_on_port(&self, id: port::Id, bytes: Bytes) {
+    pub(crate) fn transmit_on_port(&self, id: port::Num, bytes: Bytes) {
         match self.shared.ports.get(&id) {
             Some(mac) => {
                 if self.shared.monitor.any() {
@@ -753,7 +753,7 @@ impl Handle {
     }
 
     /// Look up a port's Mac by ID.
-    pub(crate) fn mac(&self, id: port::Id) -> Option<&Arc<port::Mac>> {
+    pub(crate) fn mac(&self, id: port::Num) -> Option<&Arc<port::Mac>> {
         self.shared.ports.get(&id)
     }
 
@@ -762,15 +762,15 @@ impl Handle {
     ///
     /// The loopback has no `Mac` and is named here, so a session that
     /// arrived over it reports `LOCAL` rather than a port with no name.
-    pub(crate) fn port_name(&self, id: port::Id) -> Option<port::Name> {
+    pub(crate) fn port_name(&self, id: port::Num) -> Option<port::Name> {
         if id == port::LOCAL {
-            return Some(port::Name::from(port::LOCAL_NAME));
+            return Some(port::Name::local());
         }
         self.shared.ports.get(&id).map(|mac| mac.name().clone())
     }
 
     /// The port a name stands for, of those this engine offers.
-    pub(crate) fn port_named(&self, name: &str) -> Option<port::Id> {
+    pub(crate) fn port_named(&self, name: &str) -> Option<port::Num> {
         if name == port::LOCAL_NAME {
             return Some(port::LOCAL);
         }
@@ -788,7 +788,7 @@ impl Handle {
             .map(|(&id, mac)| mac.description(id))
             .chain(std::iter::once(port::Description {
                 id: port::LOCAL,
-                name: port::Name::from(port::LOCAL_NAME),
+                name: port::Name::local(),
                 modem: "".into(),
                 channel: "".into(),
             }))
@@ -803,7 +803,7 @@ impl Handle {
     /// there for as long as the listener is registered.  Ports are
     /// frozen at startup and listeners come and go, so the registry
     /// is asked rather than copied into each port.
-    pub(crate) fn answers_to(&self, port: port::Id, id: station::Id) -> bool {
+    pub(crate) fn answers_to(&self, port: port::Num, id: station::Id) -> bool {
         let named = self.shared.ports.get(&port).is_some_and(|mac| mac.answers_as(id));
         named || self.shared.listeners.answers(id, port)
     }
@@ -834,7 +834,7 @@ impl Handle {
     /// The identity the port `port` answers as, to place a link to a
     /// neighbor from: the port's own station, which is what a
     /// neighbor knows this node by on that port.
-    pub(crate) fn identity_on(&self, port: port::Id) -> Option<Identity> {
+    pub(crate) fn identity_on(&self, port: port::Num) -> Option<Identity> {
         let id = self.mac(port)?.local_id()?;
         self.identity(id, Some(port))
     }
@@ -843,7 +843,7 @@ impl Handle {
     /// port answers to it, or else on the port that does.  `None` when
     /// no port answers to `id`, or `named` does not.  Ports may share a
     /// callsign, so a named port is asked itself.
-    pub(crate) fn identity(&self, id: station::Id, named: Option<port::Id>) -> Option<Identity> {
+    pub(crate) fn identity(&self, id: station::Id, named: Option<port::Num>) -> Option<Identity> {
         let port = match named {
             Some(n) => {
                 if !self.answers_to(n, id) {
@@ -860,7 +860,7 @@ impl Handle {
     /// places a node user's call from the user's own callsign.  This
     /// station answers nothing else to `id`; the link the call builds
     /// is what the answers reach.  `None` when there is no such port.
-    pub(crate) fn operator(&self, id: station::Id, port: port::Id) -> Option<Identity> {
+    pub(crate) fn operator(&self, id: station::Id, port: port::Num) -> Option<Identity> {
         self.shared.ports.contains_key(&port).then_some(Identity { id, port })
     }
 
@@ -870,7 +870,7 @@ impl Handle {
     ///
     /// Called by the port thread for every frame received from the modem.
     /// Handles AX.25 (digipeat + link dispatch) and ARNGLL (relay + ack).
-    pub(crate) fn route_frame_at(&self, port_id: port::Id, raw: &[u8], now: Instant) {
+    pub(crate) fn route_frame_at(&self, port_id: port::Num, raw: &[u8], now: Instant) {
         let Some(mac) = self.shared.ports.get(&port_id) else {
             warn!(port = %port_id, "route_frame on unknown port");
             return;
@@ -925,7 +925,7 @@ impl Handle {
     ///
     /// Which hops of ours it repeats is [`Handle::repeat`], across
     /// ports, and where the frame goes next [`Handle::repeats_to`].
-    fn route_ax25(&self, port_id: port::Id, mut frame: protocol::ax25::Addressed, now: Instant) {
+    fn route_ax25(&self, port_id: port::Num, mut frame: protocol::ax25::Addressed, now: Instant) {
         let heard = frame.ui();
         // A UI frame is a datagram, whoever it is for: what is heard
         // on the air goes to whoever asked to hear it.
@@ -973,11 +973,11 @@ impl Handle {
 
     fn leaves_by(
         &self,
-        hearing: port::Id,
+        hearing: port::Num,
         frame: &mut protocol::ax25::Addressed,
         heard: Option<&protocol::ax25::Ui>,
         now: Instant,
-    ) -> Option<port::Id> {
+    ) -> Option<port::Num> {
         if let Some(hop) = self.repeat(hearing, frame, heard.is_some()) {
             return Some(self.repeats_to(hearing, hop));
         }
@@ -998,7 +998,7 @@ impl Handle {
     /// answered ([`Handle::user_access`]).
     fn repeat(
         &self,
-        hearing: port::Id,
+        hearing: port::Num,
         frame: &mut protocol::ax25::Addressed,
         ui: bool,
     ) -> Option<station::Id> {
@@ -1040,7 +1040,7 @@ impl Handle {
     /// answered DM that way.
     fn answer_user(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         frame: protocol::ax25::Addressed,
         at: usize,
         ui: bool,
@@ -1080,7 +1080,7 @@ impl Handle {
     /// there is no room for another link.
     fn open_user_link(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         frame: protocol::ax25::Addressed,
         route: &Route,
@@ -1116,18 +1116,18 @@ impl Handle {
     /// one repeats to, if any, which is what a station between two
     /// radios wants; else the port answering to `hop`, the station
     /// that transmits it, which may be another.
-    fn repeats_to(&self, hearing: port::Id, hop: station::Id) -> port::Id {
+    fn repeats_to(&self, hearing: port::Num, hop: station::Id) -> port::Num {
         self.shared.ports[&hearing]
             .digipeat_to()
             .or_else(|| self.port_answering(hop))
             .unwrap_or(hearing)
     }
 
-    pub(crate) fn radio_ports(&self) -> Vec<port::Id> {
+    pub(crate) fn radio_ports(&self) -> Vec<port::Num> {
         self.shared.ports.keys().copied().collect()
     }
 
-    fn port_answering(&self, id: station::Id) -> Option<port::Id> {
+    fn port_answering(&self, id: station::Id) -> Option<port::Num> {
         self.shared.ports.iter().find(|(_, mac)| mac.answers_as(id)).map(|(&port, _)| port)
     }
 
@@ -1139,12 +1139,12 @@ impl Handle {
             .collect()
     }
 
-    pub(crate) fn answer_on(&self, port: port::Id, answers: port::Answers) -> bool {
+    pub(crate) fn answer_on(&self, port: port::Num, answers: port::Answers) -> bool {
         self.shared.ports.get(&port).map(|mac| mac.answer(answers)).is_some()
     }
 
     /// Hand a UI frame heard on `port_id` to the datagram subscribers.
-    fn publish_ui(&self, port_id: port::Id, ui: &protocol::ax25::Ui) {
+    fn publish_ui(&self, port_id: port::Num, ui: &protocol::ax25::Ui) {
         let path = ui.path();
         self.shared.datagrams.publish(
             &crate::datagram::Datagram {
@@ -1171,7 +1171,7 @@ impl Handle {
     /// once rather than once a frame.
     fn ask_where_a_peer_is(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         peer: urf::types::arngll::HamAddr,
     ) {
@@ -1201,7 +1201,7 @@ impl Handle {
     /// what was for us, and match an Ack to whoever awaits it.
     fn route_arngll(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         info: &protocol::arngll::FrameInfo,
         payload: &[u8],
@@ -1254,7 +1254,7 @@ impl Handle {
     }
 
     /// An Ack heard on `port_id` goes to whoever awaits it there.
-    fn hand_over(&self, port_id: port::Id, mac: &port::Mac, ack: protocol::arngll::relay::Ack) {
+    fn hand_over(&self, port_id: port::Num, mac: &port::Mac, ack: protocol::arngll::relay::Ack) {
         if self.shared.acks.heard(port_id, ack) {
             tracing::debug!(port = %mac.name(), from = %ack.from.to_callsign(), "ARNGLL: ack matched");
         }
@@ -1299,7 +1299,7 @@ impl Handle {
     /// station, nor our own echo.
     fn relay_and_acknowledge(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         info: &protocol::arngll::FrameInfo,
         payload: &[u8],
@@ -1332,7 +1332,7 @@ impl Handle {
     /// one if none exists.
     fn dispatch_to_link(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         key: LinkKey,
         link: Option<Sender<protocol::ax25::Addressed>>,
@@ -1379,7 +1379,7 @@ impl Handle {
 
     fn hold(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         key: LinkKey,
         frame: protocol::ax25::Addressed,
@@ -1408,7 +1408,7 @@ impl Handle {
     /// nothing above is in service for the station ID dialled.
     fn admits(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         key: &LinkKey,
         frame: &protocol::ax25::Addressed,
@@ -1455,7 +1455,7 @@ impl Handle {
     /// none.
     fn open_link(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         key: LinkKey,
         frame: protocol::ax25::Addressed,
@@ -1475,7 +1475,7 @@ impl Handle {
     /// another link, for the caller to refuse.
     fn open_inbound(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         key: LinkKey,
         frame: protocol::ax25::Addressed,
@@ -1541,7 +1541,7 @@ impl Handle {
     /// once instead of resending SABM until its own N2 runs out.
     fn answer_disconnected(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         key: LinkKey,
         frame: protocol::ax25::Addressed,
@@ -1553,7 +1553,7 @@ impl Handle {
     /// does, the answer going by `route`.
     fn refuse_along(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         mac: &port::Mac,
         key: LinkKey,
         frame: protocol::ax25::Addressed,
@@ -1642,7 +1642,7 @@ impl Handle {
     /// X.25 Packet Switch", USERPORT): the session's end of it.
     pub(crate) fn place_for_user(
         &self,
-        port: port::Id,
+        port: port::Num,
         remote: station::Id,
         local: station::Id,
         route: Route,
@@ -1654,7 +1654,7 @@ impl Handle {
     /// [`Handle::place`] does.
     fn place_on(
         &self,
-        port_id: port::Id,
+        port_id: port::Num,
         key: LinkKey,
         route: Route,
         call_tries: Option<std::num::NonZeroU8>,
@@ -1885,7 +1885,7 @@ pub(crate) fn run_management(rx: &crossbeam_channel::Receiver<Command>, handle: 
 /// names.
 pub(crate) struct Born {
     pub(crate) key: LinkKey,
-    pub(crate) port: port::Id,
+    pub(crate) port: port::Num,
     pub(crate) inbox: Inbox,
     pub(crate) link_params: Box<LinkParams>,
     /// Whether the link answers a call or places one.
@@ -1904,7 +1904,7 @@ impl Links for LinkThreads {
     fn start(&mut self, born: Born, switch: Handle) -> bool {
         let key = born.key;
         let port_name =
-            switch.port_name(born.port).unwrap_or(crate::port::Name::of_unknown(born.port));
+            switch.port_name(born.port).unwrap_or(crate::port::Name::numbered(born.port));
         let thread_name = format!("link-{}-{}", key.0, key.1);
         let spawned = std::thread::Builder::new().name(thread_name).spawn(move || {
             with_link_guard(key, &switch, || {

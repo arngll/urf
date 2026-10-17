@@ -203,7 +203,7 @@ fn a_modem_spec_groups_the_ports_on_each_modem() {
 
 #[test]
 fn port_spec_fields() {
-    let spec = PortSpec { name: "vhf".into(), channel: "2m".into() };
+    let spec = PortSpec { name: crate::port::name("vhf"), channel: "2m".into() };
     assert_eq!(spec.name, "vhf");
     assert_eq!(spec.channel, "2m");
 }

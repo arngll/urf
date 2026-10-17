@@ -120,7 +120,7 @@ fn raw_frame(frame: &v1::ax25::Frame, bound: station::Id) -> Result<Bytes, Statu
 impl Service {
     pub(super) fn datagrams(
         &self,
-        port: port::Id,
+        port: port::Num,
         address: BoundAddress,
         filter: Option<v1::datagram_open::Filter>,
         mut ups: Streaming<v1::DatagramUp>,
@@ -176,7 +176,7 @@ impl Service {
 
     async fn send(
         &self,
-        port: port::Id,
+        port: port::Num,
         address: BoundAddress,
         send: v1::DatagramSend,
         events: &DatagramEvents,
@@ -219,7 +219,7 @@ impl Service {
 
     async fn send_arngll(
         &self,
-        port: port::Id,
+        port: port::Num,
         source: urf::types::arngll::HamAddr,
         send: &v1::arngll::Send,
     ) -> Result<(bool, u32), Status> {

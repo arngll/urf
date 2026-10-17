@@ -120,10 +120,10 @@ fn stale() -> v1::Found {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Held {
-    Ax25 { port: port::Id, address: station::Id },
+    Ax25 { port: port::Num, address: station::Id },
     Netrom(station::Id),
     Rose(urf::types::rose::Address),
-    Arngll { port: port::Id, address: Vec<u8> },
+    Arngll { port: port::Num, address: Vec<u8> },
 }
 
 #[derive(Default)]
@@ -167,7 +167,7 @@ struct Listening {
 
 struct Bound {
     owner: Number,
-    port: port::Id,
+    port: port::Num,
     address: BoundAddress,
     holds: Vec<Held>,
 }
@@ -382,11 +382,11 @@ impl Service {
         )
     }
 
-    fn port_name(&self, id: port::Id) -> String {
-        self.switch.port_name(id).unwrap_or_else(|| port::Name::of_unknown(id)).to_string()
+    fn port_name(&self, id: port::Num) -> String {
+        self.switch.port_name(id).unwrap_or_else(|| port::Name::numbered(id)).to_string()
     }
 
-    fn port_named(&self, name: &str, field: &str) -> Result<port::Id, Status> {
+    fn port_named(&self, name: &str, field: &str) -> Result<port::Num, Status> {
         urf::types::port::Name::parse(name).map_err(|e| wire::malformed(field, &e.to_string()))?;
         self.switch
             .port_named(name)

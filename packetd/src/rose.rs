@@ -83,7 +83,7 @@ pub(crate) struct Handle {
 
 pub(crate) enum Command {
     Connect { dst: Address, user: station::Id, called: station::Id, session: Attachment },
-    Routes(Routes<Via<port::Id>>),
+    Routes(Routes<Via<port::Num>>),
     Shutdown,
 }
 
@@ -116,7 +116,7 @@ impl Handle {
         let _ = self.commands.send(Command::Shutdown);
     }
 
-    pub(crate) fn route(&self, routes: Routes<Via<port::Id>>) {
+    pub(crate) fn route(&self, routes: Routes<Via<port::Num>>) {
         let _ = self.commands.send(Command::Routes(routes));
     }
 }
@@ -128,7 +128,7 @@ pub(crate) struct Setup {
     pub(crate) address: Address,
     /// This node's callsign, which a clear says the call failed at.
     pub(crate) node: station::Id,
-    pub(crate) routes: Routes<Via<port::Id>>,
+    pub(crate) routes: Routes<Via<port::Num>>,
     pub(crate) params: state::Params,
     /// How many calls a neighbor link holds at once.
     pub(crate) max_calls: MaxCalls,
@@ -141,7 +141,7 @@ pub(crate) struct Setup {
     pub(crate) coverage: Vec<Address>,
     /// The port calls for this switch no listener takes are put through
     /// to its users on, if any.
-    pub(crate) user_port: Option<port::Id>,
+    pub(crate) user_port: Option<port::Num>,
     /// Where the switch sends the links of users calling a ROSE
     /// address through this node.
     pub(crate) users: crossbeam_channel::Receiver<switch::UserLink>,
@@ -180,7 +180,7 @@ struct Served {
     session: served::Served,
     /// The neighbors left to try, in order, should the one asked
     /// refuse the call before accepting it.
-    alternatives: VecDeque<Via<port::Id>>,
+    alternatives: VecDeque<Via<port::Num>>,
     /// The station called, when the call is a user's placed for its
     /// link through this node: a user whose call is not put through is
     /// told why, naming it.
@@ -197,7 +197,7 @@ struct Placing {
     user_called: Option<station::Id>,
 }
 
-pub(crate) type CallKey = (Via<port::Id>, Lci);
+pub(crate) type CallKey = (Via<port::Num>, Lci);
 
 /// A call switched through this node: the other side of the pairing,
 /// and what the CALL REQUEST said, which a call looping back would
@@ -244,7 +244,7 @@ impl Clearing {
 struct Attempt {
     dest: Address,
     facilities: Bytes,
-    alternatives: VecDeque<Via<port::Id>>,
+    alternatives: VecDeque<Via<port::Num>>,
 }
 
 impl Transit {
@@ -265,7 +265,7 @@ enum Timer {
     Call(CallKey),
     Idle(CallKey),
     /// A neighbor's restart.
-    T0(Via<port::Id>),
+    T0(Via<port::Num>),
 }
 
 impl Serving<CallKey> for Rose {
@@ -316,7 +316,7 @@ pub(crate) struct Rose {
     switch: switch::Handle,
     address: Address,
     node: station::Id,
-    routes: Routes<Via<port::Id>>,
+    routes: Routes<Via<port::Num>>,
     params: state::Params,
     max_calls: MaxCalls,
     out_of_order_for: Duration,
@@ -324,10 +324,10 @@ pub(crate) struct Rose {
     /// one could not be placed or came to nothing, or it answered a
     /// call out of order.  Routing passes over them until then or
     /// until the link comes up.
-    out_of_order: BTreeMap<Via<port::Id>, Instant>,
+    out_of_order: BTreeMap<Via<port::Num>, Instant>,
     tap: crossbeam_channel::Receiver<Tapped>,
     coverage: Vec<Address>,
-    user_port: Option<port::Id>,
+    user_port: Option<port::Num>,
     users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Users' links spliced to their calls, until both sides end.
     splices: Vec<Splice>,
@@ -517,7 +517,7 @@ impl Rose {
 
     /// The neighbor a packet came from, whose link is adopted the
     /// first time it is heard from.
-    fn neighbor_of(&mut self, tapped: &mut Tapped) -> Via<port::Id> {
+    fn neighbor_of(&mut self, tapped: &mut Tapped) -> Via<port::Num> {
         let via = Via { id: tapped.key.0, port: tapped.port };
         if let Some(session) = tapped.session.take() {
             let max_calls = self.max_calls;
@@ -530,7 +530,7 @@ impl Rose {
 
     /// Channel zero is the neighbor's own: restarts and diagnostics.
     /// A restart of a live interface has cleared every call on it.
-    fn on_channel_zero(&mut self, via: Via<port::Id>, packet: &Packet) {
+    fn on_channel_zero(&mut self, via: Via<port::Num>, packet: &Packet) {
         let Some(neighbor) = self.links.own_mut(via) else {
             debug!(neighbor = %via.id, "ROSE: channel zero from a neighbor with no link");
             return;
@@ -544,7 +544,7 @@ impl Rose {
     /// them.
     fn apply_channel_zero(
         &mut self,
-        via: Via<port::Id>,
+        via: Via<port::Num>,
         effects: protocol::rose::neighbor::Effects,
     ) {
         let cleared = effects.calls_cleared;
@@ -926,7 +926,7 @@ impl Rose {
     /// calling address and this switch, the calling DNIC named when it
     /// is not this switch's (W2VY, Addressing), so the user can call
     /// back the way the call came; the two are spliced.
-    fn put_through_to_user(&mut self, key: CallKey, port: port::Id, facilities: Facilities) {
+    fn put_through_to_user(&mut self, key: CallKey, port: port::Num, facilities: Facilities) {
         let (user, caller) = (facilities.called.call, facilities.calling.call);
         let Some(me) = self.switch.identity_on(port) else {
             self.refuse(key, Cause::NotObtainable);
@@ -1004,7 +1004,11 @@ impl Rose {
 
     /// The neighbors the routes name for `dest`, best first and each
     /// once, but `from`, the neighbor a switched call came from.
-    fn alternatives(&self, dest: &Address, from: Option<Via<port::Id>>) -> VecDeque<Via<port::Id>> {
+    fn alternatives(
+        &self,
+        dest: &Address,
+        from: Option<Via<port::Num>>,
+    ) -> VecDeque<Via<port::Num>> {
         let mut alternatives = VecDeque::new();
         for next in self.routes.neighbors_for(dest).copied() {
             if Some(next) != from && !alternatives.contains(&next) {
@@ -1021,7 +1025,7 @@ impl Rose {
     /// the last could not: not obtainable with none to try, out of
     /// order for one marked or with no link to be had, network
     /// congestion for no free channel.
-    fn next_leg(&mut self, alternatives: &mut VecDeque<Via<port::Id>>) -> Result<CallKey, Cause> {
+    fn next_leg(&mut self, alternatives: &mut VecDeque<Via<port::Num>>) -> Result<CallKey, Cause> {
         let mut why = Cause::NotObtainable;
         while let Some(next) = alternatives.pop_front() {
             if self.is_out_of_order(next) {
@@ -1043,20 +1047,20 @@ impl Rose {
     }
 
     /// Pass over `via` for the out-of-order period.
-    fn mark_out_of_order(&mut self, via: Via<port::Id>) {
+    fn mark_out_of_order(&mut self, via: Via<port::Num>) {
         info!(neighbor = %via.id, port = %via.port, period = ?self.out_of_order_for,
             "ROSE: neighbor out of order");
         self.out_of_order.insert(via, self.now + self.out_of_order_for);
     }
 
     /// Whether `via` is marked out of order still.
-    fn is_out_of_order(&self, via: Via<port::Id>) -> bool {
+    fn is_out_of_order(&self, via: Via<port::Num>) -> bool {
         self.out_of_order.get(&via).is_some_and(|until| *until > self.now)
     }
 
     /// A free channel on the link to `via` for a new call: not one of
     /// ours, switched, or held.
-    fn new_lci(&self, via: Via<port::Id>) -> Option<Lci> {
+    fn new_lci(&self, via: Via<port::Num>) -> Option<Lci> {
         let in_use = |lci: Lci| {
             let key = (via, lci);
             self.calls.contains_key(&key)
@@ -1360,7 +1364,7 @@ impl Rose {
 
     /// A packet to a neighbor, through its restart machine: sent when
     /// the link is restarted, else kept until it is.
-    fn send_on(&mut self, via: Via<port::Id>, packet: Packet) {
+    fn send_on(&mut self, via: Via<port::Num>, packet: Packet) {
         if !self.open_link(via) {
             return;
         }
@@ -1373,13 +1377,13 @@ impl Rose {
 
     /// The link to a neighbor, placed if there is none; whether there
     /// is one to send on.
-    fn open_link(&mut self, via: Via<port::Id>) -> bool {
+    fn open_link(&mut self, via: Via<port::Num>) -> bool {
         let max_calls = self.max_calls;
         self.links.open(via, &self.switch, || Neighbor::new(max_calls))
     }
 
     /// What a neighbor's restart machine produced.
-    fn apply_link(&mut self, via: Via<port::Id>, effects: protocol::rose::neighbor::Effects) {
+    fn apply_link(&mut self, via: Via<port::Num>, effects: protocol::rose::neighbor::Effects) {
         self.timers.change(Timer::T0(via), effects.t0, self.now);
         for packet in effects.transmit {
             self.links.queue(via, Bytes::from(packet.encode()));
@@ -1389,7 +1393,7 @@ impl Rose {
 
     /// Whether the link to `via` has more waiting for it than the
     /// high-water mark, counting what waits for its restart.
-    fn pressed(&self, via: Via<port::Id>) -> bool {
+    fn pressed(&self, via: Via<port::Num>) -> bool {
         self.links.queued(via)
             + self.links.own(via).map_or(0, protocol::rose::neighbor::Neighbor::waiting)
             >= LINK_HIGH_WATER
@@ -1397,7 +1401,7 @@ impl Rose {
 
     /// Forget the link to `via`, and mark the neighbor out of order if
     /// the link never came up: it could not be opened.
-    fn forget_link(&mut self, via: Via<port::Id>) {
+    fn forget_link(&mut self, via: Via<port::Num>) {
         if !self.links.is_up(via) {
             self.mark_out_of_order(via);
         }
@@ -1410,7 +1414,7 @@ impl Rose {
     /// of ours ends as a link failure and the other side of a call
     /// switched across it is held, refused unless a clear is out on it
     /// already.
-    fn calls_lost(&mut self, via: Via<port::Id>) {
+    fn calls_lost(&mut self, via: Via<port::Num>) {
         self.held.retain(|key| key.0 != via);
         let switched: Vec<CallKey> = self.transits.keys().filter(|k| k.0 == via).copied().collect();
         for key in switched {
@@ -1569,7 +1573,7 @@ impl Linked<Neighbor> for Rose {
     }
 
     /// A link that comes up is restarted.
-    fn link_up(&mut self, via: Via<port::Id>) {
+    fn link_up(&mut self, via: Via<port::Num>) {
         info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor up");
         self.out_of_order.remove(&via);
         if let Some(neighbor) = self.links.own_mut(via) {
@@ -1579,7 +1583,7 @@ impl Linked<Neighbor> for Rose {
         self.flush(via);
     }
 
-    fn link_lost(&mut self, via: Via<port::Id>) {
+    fn link_lost(&mut self, via: Via<port::Num>) {
         self.forget_link(via);
         self.timers.cancel(Timer::T0(via));
         self.calls_lost(via);

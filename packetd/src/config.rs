@@ -217,7 +217,7 @@ pub(crate) struct PortConfig {
     /// The operator's number for the port: what the switch routes by,
     /// what `Ports` reports, and what the session daemon's operator
     /// types.  Unique among the ports.
-    pub(crate) number: port::Id,
+    pub(crate) number: port::Num,
     /// The modem the port is on, by its name in the `modem` table.
     pub(crate) modem: ModemName,
     /// The channel of that modem.
@@ -230,7 +230,7 @@ pub(crate) struct PortConfig {
     /// repeats between two radios rather than back out the one it
     /// heard.  Unset means the frame goes out by the port that answers
     /// to the last hop repeated, the station that transmits it.
-    pub(crate) digipeat_to: Option<port::Id>,
+    pub(crate) digipeat_to: Option<port::Num>,
     /// Which frames the port repeats; every one when unset.
     pub(crate) digipeat: Digipeat,
     pub(crate) digipeat_n_n: Vec<protocol::ax25::n_n::Alias>,
@@ -394,7 +394,7 @@ pub(crate) struct RoseConfig {
     pub(crate) out_of_order: Duration,
     /// The port calls for this switch that no listener takes are put
     /// through to its users on, if any.
-    pub(crate) user_port: Option<port::Id>,
+    pub(crate) user_port: Option<port::Num>,
 }
 
 /// Top-level daemon configuration.
@@ -660,7 +660,7 @@ fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<port::Name, PortConfig
         // two can claim one number and none can be left out.
         // The top number is the loopback's, which no port may take.
         let number = bounded("port", at as i128 + 1, "at most 65534 ports", |n| {
-            u16::try_from(n).ok().filter(|&n| n <= port::HIGHEST).and_then(port::Id::new)
+            u16::try_from(n).ok().filter(|&n| n <= port::HIGHEST).and_then(port::Num::new)
         })?;
         let port = parse_port(node, number)?;
         if ports.contains_key(&port.name) {
@@ -696,12 +696,10 @@ fn parse_medium(children: &kdl::KdlDocument) -> Result<Medium, Error> {
 }
 
 fn port_name(text: &str) -> Result<port::Name, Invalid> {
-    urf::types::port::Name::parse(text)
-        .map(|name| port::Name::from(name.to_string()))
-        .map_err(|e| invalid("port", text, e.to_string()))
+    port::Name::parse(text).map_err(|e| invalid("port", text, e.to_string()))
 }
 
-fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Error> {
+fn parse_port(node: &kdl::KdlNode, number: port::Num) -> Result<PortConfig, Error> {
     let name = port_name(&argument(node, "port")?)?;
     let label = format!("port \"{name}\"");
     let children = block(node, &label)?;
@@ -713,7 +711,7 @@ fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Error
             medium: parse_medium(children)?,
             ax25: parse_ax25_params(children)?,
             digipeat_to: kdl_bounded(children, "digipeat-to", "an integer from 1 to 65535", |n| {
-                u16::try_from(n).ok().and_then(port::Id::new)
+                u16::try_from(n).ok().and_then(port::Num::new)
             })?,
             digipeat: opt_enum(children, "digipeat")?.unwrap_or_default(),
             digipeat_n_n: parse_digipeat_n_n(children)?,
@@ -1013,7 +1011,7 @@ fn port_named(
     name: &str,
     field: &str,
     ports: &BTreeMap<port::Name, PortConfig>,
-) -> Result<port::Id, Invalid> {
+) -> Result<port::Num, Invalid> {
     ports.get(name).map(|port| port.number).ok_or_else(|| {
         let known: Vec<String> = ports.keys().map(|n| format!("\"{n}\"")).collect();
         invalid(field, name, format!("no such port; the ports are {}", known.join(", ")))

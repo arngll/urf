@@ -234,7 +234,7 @@ fn main() -> anyhow::Result<()> {
 struct PortSetup<'a> {
     name: port::Name,
     config: &'a config::PortConfig,
-    id: port::Id,
+    id: port::Num,
     mac: Arc<port::Mac>,
     rx: crossbeam_channel::Receiver<bytes::Bytes>,
     handle: modem_adapter::PortHandle,
@@ -279,7 +279,7 @@ fn switch_over(
     rose_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
     rose_users_tx: crossbeam_channel::Sender<switch::UserLink>,
 ) -> switch::Handle {
-    let switch_ports: BTreeMap<port::Id, Arc<port::Mac>> =
+    let switch_ports: BTreeMap<port::Num, Arc<port::Mac>> =
         ports.iter().map(|p| (p.id, Arc::clone(&p.mac))).collect();
     switch::Handle::with_max_links(Arc::new(switch_ports), mgmt_tx, config.node.max_links)
         .with_taps(switch::Taps {

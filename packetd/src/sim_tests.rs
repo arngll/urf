@@ -43,7 +43,7 @@ use crate::{config, port};
 use urf::types::station::testing::id;
 
 /// The one port each station has.
-const PORT: port::Id = port::Id::num(1);
+const PORT: port::Num = port::num(1);
 
 /// What a run draws from its seed besides each frame's fate, each
 /// its own channel of draws so that no decision moves another.
@@ -59,7 +59,7 @@ struct Stepped {
 impl Links for Stepped {
     fn start(&mut self, born: Born, switch: switch::Handle) -> bool {
         let key = born.key;
-        let port = switch.port_name(born.port).unwrap_or(port::Name::of_unknown(born.port));
+        let port = switch.port_name(born.port).unwrap_or(port::Name::numbered(born.port));
         let link = LinkThread::build(born, switch.clone(), self.now);
         self.links.insert(key, (port, link, switch));
         true
@@ -367,12 +367,12 @@ fn rose_routes(
 }
 
 /// `call` as a neighbor, on the one port.
-fn via(call: &str) -> Via<port::Id> {
+fn via(call: &str) -> Via<port::Num> {
     Via { id: station::Id::try_from(call).expect("a callsign"), port: PORT }
 }
 
 /// The ROSE neighbors `call`'s routes name.
-fn rose_neighbors(protocol: Protocol, call: &str) -> Vec<Via<port::Id>> {
+fn rose_neighbors(protocol: Protocol, call: &str) -> Vec<Via<port::Num>> {
     rose_routes(protocol, call)
         .iter()
         .flat_map(|(_, through)| through.iter().map(|neighbor| via(neighbor)))
@@ -892,10 +892,9 @@ impl Run {
             if at.is_some_and(|at| at <= self.now) {
                 *at = None;
                 self.modem_resets += 1;
-                self.stations[station].switch.modem_reconnected(
-                    &config::ModemName::from("modem"),
-                    &[port::Name::from("vhf")],
-                );
+                self.stations[station]
+                    .switch
+                    .modem_reconnected(&config::ModemName::from("modem"), &[port::name("vhf")]);
                 reset = true;
             }
         }

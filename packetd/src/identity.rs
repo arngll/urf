@@ -36,11 +36,11 @@ pub(crate) struct Identity {
     pub(crate) netrom: Option<NetromNode>,
     pub(crate) rose: Option<RoseNode>,
     pub(crate) arngll: Option<HamAddr>,
-    pub(crate) ports: BTreeMap<port::Id, PortIdentity>,
+    pub(crate) ports: BTreeMap<port::Num, PortIdentity>,
 }
 
 impl Identity {
-    pub(crate) fn answers_on(&self, port: port::Id) -> port::Answers {
+    pub(crate) fn answers_on(&self, port: port::Num) -> port::Answers {
         let named = self.ports.get(&port);
         let callsign = named.and_then(|p| p.callsign).or_else(|| self.node_callsign());
         port::Answers {
@@ -104,13 +104,13 @@ impl Configured {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StaticRoute {
     pub(crate) neighbor: station::Id,
-    pub(crate) port: port::Id,
+    pub(crate) port: port::Num,
     pub(crate) quality: Quality,
     pub(crate) inp3: bool,
 }
 
 impl StaticRoute {
-    pub(crate) fn via(&self) -> Via<port::Id> {
+    pub(crate) fn via(&self) -> Via<port::Num> {
         Via { id: self.neighbor, port: self.port }
     }
 }
@@ -122,11 +122,11 @@ pub(crate) struct RoseRoute {
     pub(crate) prefix: Address,
     pub(crate) mask: Mask,
     pub(crate) neighbor: station::Id,
-    pub(crate) port: port::Id,
+    pub(crate) port: port::Num,
 }
 
 impl RoseRoute {
-    pub(crate) fn via(&self) -> Via<port::Id> {
+    pub(crate) fn via(&self) -> Via<port::Num> {
         Via { id: self.neighbor, port: self.port }
     }
 }
@@ -145,7 +145,7 @@ impl Routes {
         }
     }
 
-    pub(crate) fn remove_netrom(&mut self, via: Via<port::Id>) -> bool {
+    pub(crate) fn remove_netrom(&mut self, via: Via<port::Num>) -> bool {
         let before = self.netrom.len();
         self.netrom.retain(|r| r.via() != via);
         self.netrom.len() != before
@@ -172,7 +172,7 @@ impl Routes {
     }
 
     /// The route table the ROSE routes make, longest mask first.
-    pub(crate) fn rose_table(&self) -> protocol::rose::route::Routes<Via<port::Id>> {
+    pub(crate) fn rose_table(&self) -> protocol::rose::route::Routes<Via<port::Num>> {
         let mut routes = protocol::rose::route::Routes::default();
         for route in &self.rose {
             routes.add(route.prefix, route.mask, route.via());

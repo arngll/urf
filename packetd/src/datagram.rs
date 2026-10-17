@@ -43,7 +43,7 @@ pub(crate) enum Addressing {
 /// A datagram, as heard or as sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Datagram {
-    pub(crate) port: port::Id,
+    pub(crate) port: port::Num,
     pub(crate) addressing: Addressing,
     pub(crate) payload: Bytes,
     pub(crate) at_unix_ms: i64,

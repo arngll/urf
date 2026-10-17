@@ -1869,7 +1869,7 @@ is.  `Frame::new(network, &transport, info)` builds a frame we send.
 #### `netrom::routing`
 
 The routing table, sans-IO and generic over the daemon's port key
-(`Table<port::Id>` in the daemon): it tells one port from another and
+(`Table<port::Num>` in the daemon): it tells one port from another and
 nothing more.
 
 - `Quality` is a `NonZeroU8`; zero on the wire is a withdrawal and is
@@ -2475,8 +2475,8 @@ config load time (parse, don't validate).
 
 Every port has a `number`, from 1 to 65535 and unique among the
 ports.  It is the operator's, so adding a port renumbers nothing; it
-is the `port::Id` the switch routes by.  `packet.v1` names a port by
-its name alone (T8), and the server turns a name into the `port::Id`
+is the `port::Num` the switch routes by.  `packet.v1` names a port by
+its name alone (T8), and the server turns a name into the `port::Num`
 at the boundary; one no port has is
 refused as an invalid argument that names it.
 
@@ -2719,7 +2719,7 @@ Each AX.25 data-link connection runs in its own OS thread.  Owns:
 - The link state machine (`Link` enum).
 - `LinkContext` (params, RTT estimator, version override).
 - Timer store: `BTreeMap<(Instant, u64), TimerId>`.
-- A `switch::Handle` and its `port::Id` for transmit routing.
+- A `switch::Handle` and its `port::Num` for transmit routing.
 
 State machine dispatch: the link thread calls
 `link.handle(&mut ctx, Event::FrameReceived(frame))`.  The `Link`
@@ -2730,7 +2730,7 @@ is stored; effects are processed (transmit, timers, indications).
 #### `router`
 
 One OS thread (`src/router.rs`) that owns everything NET/ROM in the
-daemon: the routing table (`netrom::routing::Table<port::Id>`), the
+daemon: the routing table (`netrom::routing::Table<port::Num>`), the
 circuits (`netrom::transport::Circuits`), the node's links to its
 neighbors, and the timers.  The node does NET/ROM when the config
 has a `netrom` block; without one there is no router, `Listen::Netrom`
@@ -3841,7 +3841,7 @@ Port callsign overrides node_id when present.
 registration.  Port reads identity from `self.mac` — it has no
 duplicate identity fields.
 
-Ports are identified by `port::Id`, the operator's number for the
+Ports are identified by `port::Num`, the operator's number for the
 port (see `config`), not by name strings.  Names are for logs and
 `Ports`; routing uses the number.
 
@@ -3856,7 +3856,7 @@ port (see `config`), not by name strings.  Names are for logs and
   The link answers as that address, the listener filter is asked
   about it, and `Established` names it, so a service reached through
   an alias is reached as the alias.
-- `ports: Arc<BTreeMap<port::Id, Arc<port::Mac>>>` — frozen at
+- `ports: Arc<BTreeMap<port::Num, Arc<port::Mac>>>` — frozen at
   startup, no lock needed.
 - `id_to_port`, `all_ids` — every address this station answers to
   (each port's callsign and digipeat aliases) and the port that owns
@@ -4061,7 +4061,7 @@ master here.
 
 **Link thread** owns its state machine, context, timers, receive
 window, and the one frame the transmit window refused.  Holds a
-`switch::Handle` and its `port::Id` (not the `Arc<Mac>` directly —
+`switch::Handle` and its `port::Num` (not the `Arc<Mac>` directly —
 all transmit routes through the switch).  Built by the management
 thread from `NewLink { key, port, frame_rx, link_params, origin,
 session }`: with `Origin::Inbound` it answers the SABM waiting in its
