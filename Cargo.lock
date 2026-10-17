@@ -3313,6 +3313,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "module-levels"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "moka"
 version = "0.12.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6627,6 +6635,7 @@ dependencies = [
  "log",
  "loom",
  "md-5 0.11.0",
+ "module-levels",
  "proptest",
  "prost-types",
  "rand 0.10.3",
@@ -6765,13 +6774,13 @@ dependencies = [
  "loom",
  "maidenhead",
  "md-5 0.11.0",
+ "module-levels",
  "num_enum",
  "opentelemetry",
  "opentelemetry-appender-tracing",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "packet",
- "proc-macro2",
  "proptest",
  "prost-types",
  "rand 0.10.3",
@@ -6789,7 +6798,6 @@ dependencies = [
  "station",
  "strsim 0.11.1",
  "strum",
- "syn 2.0.119",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

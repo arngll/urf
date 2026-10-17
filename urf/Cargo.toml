@@ -164,11 +164,10 @@ crc32fast = { workspace = true, optional = true }
 loom = "0.7.2"
 
 [dev-dependencies]
-proc-macro2.workspace = true
+module-levels.workspace = true
 rustix = { workspace = true }
 serde_json.workspace = true
 proptest.workspace = true
-syn.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
