@@ -28,7 +28,6 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio::time::Duration;
 use tokio_rustls::server::TlsStream;
-use tokio_util::sync::CancellationToken;
 
 use urf::tls;
 use urf::tls::TlsState;
@@ -85,16 +84,11 @@ pub(crate) async fn start(
 ) -> Result<Vec<JoinHandle<()>>, stationd::servers::Error> {
     let mut handles = Vec::new();
     let metrics = Arc::new(metrics::Metrics::new());
-    for binding in bindings.iter() {
-        let tls = servers.presented(binding)?;
-        let state = HttpState { secure: tls.is_some(), ..state.clone() };
-        match start_http_server(binding.addr, state, metrics.clone(), servers.cancel.clone(), tls)
-            .await
-        {
-            Ok(handle) => handles.push(handle),
-            Err(e) => log::error!("HTTP server on {} failed to start: {e}", binding.addr),
-        }
-    }
+    servers
+        .serve("HTTP", bindings, &mut handles, |binding| {
+            start_http_server(binding, state.clone(), metrics.clone())
+        })
+        .await?;
     Ok(handles)
 }
 
@@ -105,16 +99,12 @@ pub(crate) async fn start(
 /// via `TlsListener`. Returns the server [`JoinHandle`] that completes
 /// on cancellation.
 pub(crate) async fn start_http_server(
-    addr: SocketAddr,
+    binding: urf::serve::Binding,
     state: HttpState,
     metrics: Arc<metrics::Metrics>,
-    cancel: CancellationToken,
-    tls: Option<TlsState>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let listener = TcpListener::bind(addr).await?;
-    let scheme = if tls.is_some() { "HTTPS" } else { "HTTP" };
-    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
-
+    let (listener, cancel, tls) = urf::serve::bind(binding, "HTTP").await?.into_listener();
+    let state = HttpState { secure: tls.is_some(), ..state };
     let router = routes::build_router(state, metrics);
 
     let join = if let Some(tls) = tls {

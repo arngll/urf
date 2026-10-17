@@ -8,8 +8,6 @@ use std::time::Duration;
 use bytes::Bytes;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
 use russh::{Channel, ChannelId};
-use tokio::net::TcpListener;
-use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Channel as Opened, Login, Offer};
 use urf::auth::AuthService;
@@ -62,20 +60,14 @@ pub(super) struct Listener {
     pub(super) offers: async_channel::Sender<Offer>,
 }
 
-pub(super) fn run(
-    bound: TcpListener,
-    listener: Listener,
-    key: russh::keys::PrivateKey,
-    stop: CancellationToken,
-) {
+pub(super) fn run(bound: serve::Bound, listener: Listener, key: russh::keys::PrivateKey) {
     let config = Arc::new(russh::server::Config {
         auth_rejection_time: Duration::from_secs(1),
         auth_rejection_time_initial: Some(Duration::from_secs(0)),
         keys: vec![key],
         ..Default::default()
     });
-    let named = format!("SSH on {}", listener.local);
-    serve::connections(bound, named, stop, None, move |stream, remote| {
+    bound.connections(move |stream, remote| {
         let caller = Caller {
             listener: listener.clone(),
             remote,

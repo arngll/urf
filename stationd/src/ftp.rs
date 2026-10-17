@@ -24,7 +24,6 @@ use std::time::SystemTime;
 use async_trait::async_trait;
 use libunftp::ServerBuilder;
 use tokio::task::JoinHandle;
-use tokio_util::sync::CancellationToken;
 use unftp_core::auth::{
     AuthenticationError, Authenticator, Credentials, Principal, UserDetail, UserDetailError,
     UserDetailProvider,
@@ -500,13 +499,13 @@ impl StorageBackend<User> for Storage {
 
 /// Start the FTP server, returning a handle to the spawned task.
 pub async fn start_ftp_server(
-    addr: std::net::SocketAddr,
+    binding: urf::serve::Binding,
     passive_ports: (u16, u16),
     auth: auth::AuthService,
     node_id: station::Id,
     messages: message::Handle,
-    cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
+    let urf::serve::Binding { addr, cancel, .. } = binding;
     let messages_clone = messages;
 
     let authenticator = Arc::new(Auth { auth });

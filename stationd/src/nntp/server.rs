@@ -3,7 +3,6 @@
 //! NNTP TCP server — async wiring for the NNTP state machine.
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use urf::mail::wire;
@@ -28,18 +27,17 @@ pub async fn start_nntp_server(
     messages: urf::store::message::Handle,
     forward: Option<urf::mail::forward::Handle>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let serve::Binding { addr, cancel, tls } = binding;
-    let listener = TcpListener::bind(addr).await?;
-    let scheme = if tls.is_some() { "NNTPS" } else { "NNTP" };
-    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
-
-    Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
-        let auth = auth.clone();
-        let node_id = node_id;
-        let messages = messages.clone();
-        let forward = forward.clone();
-        async move { handle_nntp_connection(stream, &auth, &node_id, &messages, forward.as_ref()).await }
-    }))
+    Ok(
+        serve::bind(binding, "NNTP").await?.connections(move |stream, _addr| {
+            let auth = auth.clone();
+            let node_id = node_id;
+            let messages = messages.clone();
+            let forward = forward.clone();
+            async move {
+                handle_nntp_connection(stream, &auth, &node_id, &messages, forward.as_ref()).await
+            }
+        }),
+    )
 }
 
 async fn handle_nntp_connection<S>(

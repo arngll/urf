@@ -3,9 +3,6 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use tokio_util::sync::CancellationToken;
-
-use urf::auth::AuthService;
 use urf::circuit::Circuit;
 use urf::config;
 use urf::types::station;
@@ -49,23 +46,6 @@ pub(crate) struct Offer {
     pub(crate) circuit: Circuit,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Tls {
-    Files { cert: PathBuf, key: PathBuf },
-    SelfSigned,
-}
-
-impl Tls {
-    fn presented(tls: &config::services::Tls, station: Option<&Self>) -> Option<Self> {
-        match tls {
-            config::services::Tls::Own(own) => {
-                Some(Self::Files { cert: absolute(&own.cert), key: absolute(&own.key) })
-            }
-            config::services::Tls::Station => station.cloned(),
-        }
-    }
-}
-
 fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -74,8 +54,7 @@ fn absolute(path: &Path) -> PathBuf {
 pub(crate) enum Listen {
     Telnet {
         service: config::services::Name,
-        address: SocketAddr,
-        tls: Option<Tls>,
+        binding: config::services::TcpBinding,
         srp: bool,
     },
     Ssh {
@@ -89,35 +68,20 @@ pub(crate) enum Listen {
 impl std::fmt::Display for Listen {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Telnet { address, .. } => write!(f, "telnet on {address}"),
-            Self::Ssh { address, operator: None, .. } => write!(f, "SSH on {address}"),
-            Self::Ssh { address, operator: Some(operator), .. } => {
-                write!(f, "the TTY-Link operator {operator} on {address}")
+            Self::Telnet { .. } => write!(f, "telnet"),
+            Self::Ssh { operator: None, .. } => write!(f, "SSH"),
+            Self::Ssh { operator: Some(operator), .. } => {
+                write!(f, "the TTY-Link operator {operator}")
             }
         }
     }
 }
 
-fn station_tls(config: &config::Config) -> Option<Tls> {
-    match &config.tls {
-        Some(config::Tls::Pem { cert, key }) => {
-            Some(Tls::Files { cert: absolute(cert), key: absolute(key) })
-        }
-        Some(config::Tls::SelfSigned) => Some(Tls::SelfSigned),
-        None => None,
-    }
-}
-
 fn telnet_listens(config: &config::Config) -> Vec<Listen> {
-    let station = station_tls(config);
     let srp = config.mail().is_some_and(|mail| mail.srp);
-    let on =
-        |service: config::services::Name, binding: &config::services::TcpBinding| Listen::Telnet {
-            service,
-            address: binding.addr,
-            tls: binding.tls.as_ref().and_then(|tls| Tls::presented(tls, station.as_ref())),
-            srp,
-        };
+    let on = |service: config::services::Name, binding: &config::services::TcpBinding| {
+        Listen::Telnet { service, binding: binding.clone(), srp }
+    };
     let telnet = config
         .services
         .as_ref()
@@ -192,64 +156,56 @@ pub(crate) fn listens(config: &config::Config) -> Vec<Listen> {
 pub(crate) enum Error {
     #[error("cannot listen on {address}: {source}")]
     Bind { address: SocketAddr, source: std::io::Error },
-    #[error("TLS for {address}: {why}")]
-    Tls { address: SocketAddr, why: String },
+    #[error(transparent)]
+    Tls(#[from] stationd::servers::Error),
     #[error("SSH host key for {address}: {source}")]
     HostKey { address: SocketAddr, source: ssh::HostKeyError },
 }
 
-fn presented(tls: &Tls, node: &station::Id) -> Result<urf::tls::TlsState, String> {
-    match tls {
-        Tls::SelfSigned => urf::tls::generate_self_signed(&node.to_string()),
-        Tls::Files { cert, key } => urf::tls::load_from_pem(cert, key),
+impl Listen {
+    fn binding(&self) -> config::services::TcpBinding {
+        match self {
+            Self::Telnet { binding, .. } => binding.clone(),
+            Self::Ssh { address, .. } => config::services::TcpBinding { addr: *address, tls: None },
+        }
     }
-    .map_err(|e| e.to_string())
 }
 
-pub(crate) fn start(
+pub(crate) async fn start(
     listens: &[Listen],
-    auth: &AuthService,
-    stop: &CancellationToken,
+    servers: &stationd::servers::Servers,
 ) -> Result<async_channel::Receiver<Offer>, Error> {
     let (offers, receiver) = async_channel::bounded(BACKLOG);
     for listen in listens {
-        let (Listen::Telnet { address, .. } | Listen::Ssh { address, .. }) = listen;
-        let address = *address;
-        let bound = std::net::TcpListener::bind(address)
-            .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
-            .and_then(tokio::net::TcpListener::from_std)
+        let binding = servers.binding(&listen.binding())?;
+        let address = binding.addr;
+        let bound = urf::serve::bind(binding, &listen.to_string())
+            .await
             .map_err(|source| Error::Bind { address, source })?;
-        let local = bound.local_addr().unwrap_or(address);
         match listen {
-            Listen::Telnet { service, tls, srp, .. } => {
-                let tls = tls
-                    .as_ref()
-                    .map(|tls| presented(tls, auth.node_id()))
-                    .transpose()
-                    .map_err(|why| Error::Tls { address, why })?;
+            Listen::Telnet { service, srp, .. } => {
                 let listener = telnet::Listener {
                     service: service.clone(),
-                    local,
+                    local: bound.local,
                     srp: *srp,
-                    auth: auth.clone(),
+                    auth: servers.auth.clone(),
                     offers: offers.clone(),
                 };
-                telnet::run(bound, listener, tls, stop.child_token());
+                telnet::run(bound, listener);
             }
             Listen::Ssh { service, host_key, operator, .. } => {
                 let key = ssh::host_key(host_key.as_deref())
                     .map_err(|source| Error::HostKey { address, source })?;
                 let listener = ssh::Listener {
                     service: service.clone(),
-                    local,
+                    local: bound.local,
                     operator: *operator,
-                    auth: auth.clone(),
+                    auth: servers.auth.clone(),
                     offers: offers.clone(),
                 };
-                ssh::run(bound, listener, key, stop.child_token());
+                ssh::run(bound, listener, key);
             }
         }
-        log::info!("listening for {listen}");
     }
     Ok(receiver)
 }

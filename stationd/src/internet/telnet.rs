@@ -10,15 +10,12 @@ use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
 use nectar::event::TelnetEvent;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::TcpListener;
-use tokio_util::sync::CancellationToken;
 
 use super::{CIRCUIT_QUEUE, Login, Offer};
 use crate::telnet::codec::{self, TelnetStream};
 use urf::auth::AuthService;
 use urf::circuit::{Circuit, Close, Reason, Received, Terminal, pair};
 use urf::serve;
-use urf::tls::TlsState;
 use urf::types::station;
 
 const LOGIN_PROMPT: &[u8] = b"user: ";
@@ -35,14 +32,8 @@ pub(super) struct Listener {
     pub(super) offers: async_channel::Sender<Offer>,
 }
 
-pub(super) fn run(
-    bound: TcpListener,
-    listener: Listener,
-    tls: Option<TlsState>,
-    stop: CancellationToken,
-) {
-    let named = format!("telnet on {}", listener.local);
-    serve::connections(bound, named, stop, tls, move |stream, remote| {
+pub(super) fn run(bound: serve::Bound, listener: Listener) {
+    bound.connections(move |stream, remote| {
         let listener = listener.clone();
         async move { caller(stream, remote, &listener).await }
     });

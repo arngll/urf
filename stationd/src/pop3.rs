@@ -277,7 +277,6 @@ impl Session {
 // --- Server wiring ---
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use urf::types::station;
@@ -294,12 +293,7 @@ pub async fn start_pop3_server(
     node_id: station::Id,
     messages: urf::store::message::Handle,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let serve::Binding { addr, cancel, tls } = binding;
-    let listener = TcpListener::bind(addr).await?;
-    let scheme = if tls.is_some() { "POP3S" } else { "POP3" };
-    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
-
-    Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
+    Ok(serve::bind(binding, "POP3").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id;
         let messages = messages.clone();

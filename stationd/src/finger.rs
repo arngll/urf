@@ -21,10 +21,8 @@ use winnow::token::rest;
 
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
-use tokio_util::sync::CancellationToken;
 
 use urf::types::station;
 use urf::types::user;
@@ -125,14 +123,10 @@ pub struct FingerState {
 
 /// Start the Finger server as a background tokio task.
 pub async fn start_finger_server(
-    addr: std::net::SocketAddr,
+    binding: serve::Binding,
     state: FingerState,
-    cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
-    let listener = TcpListener::bind(addr).await?;
-    log::info!("Finger server listening on {}", listener.local_addr().unwrap_or(addr));
-
-    Ok(serve::connections(listener, "FINGER", cancel, None, move |stream, addr| {
+    Ok(serve::bind(binding, "Finger").await?.connections(move |stream, addr| {
         let state = state.clone();
         async move { handle_connection(stream, addr, &state).await }
     }))

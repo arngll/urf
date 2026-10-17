@@ -187,23 +187,23 @@ async fn main() -> anyhow::Result<()> {
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor, cancel.child_token());
     let (terminals, arrivals) = async_channel::bounded(TERMINALS);
     tokio::spawn(router::serve_web(router.clone(), arrivals));
-    let offers = internet::start(&internet::listens(sc), &auth, &cancel)?;
-    tokio::spawn(router::serve_offers(router.clone(), offers));
-    if let Some(packetd) = &packetd {
-        packetd.listen(router);
-    }
     let servers = stationd::servers::Servers {
         my_id,
         auth: auth.clone(),
         stores,
         table,
-        packetd: packetd.unwrap_or_else(|| Arc::new(urf::packet::Protocol::none())),
+        packetd: packetd.clone().unwrap_or_else(|| Arc::new(urf::packet::Protocol::none())),
         forward: Some(forward),
         tls: urf::tls::resolve(sc.tls.as_ref(), &my_id.to_string())
             .map_err(|e| anyhow::anyhow!("TLS configuration error: {e}"))?,
         gateway: sc.isp.is_some(),
         cancel: cancel.clone(),
     };
+    let offers = internet::start(&internet::listens(sc), &servers).await?;
+    tokio::spawn(router::serve_offers(router.clone(), offers));
+    if let Some(packetd) = &packetd {
+        packetd.listen(router);
+    }
     let offered = sc.services.clone().unwrap_or_default();
     let mut served = servers.start(&offered).await?;
     if let Some(cfg) = &offered.http {

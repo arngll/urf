@@ -6,7 +6,6 @@
 
 use std::num::NonZeroU32;
 
-use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use imap_next::imap_types::IntoStatic;
@@ -39,12 +38,7 @@ pub async fn start_imap_server(
     node_id: station::Id,
     messages: urf::store::message::Handle,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let serve::Binding { addr, cancel, tls } = binding;
-    let listener = TcpListener::bind(addr).await?;
-    let scheme = if tls.is_some() { "IMAPS" } else { "IMAP" };
-    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
-
-    Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
+    Ok(serve::bind(binding, "IMAP").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id;
         let messages = messages.clone();

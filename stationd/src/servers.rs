@@ -44,11 +44,12 @@ impl Servers {
         }
     }
 
-    fn binding(&self, addr: SocketAddr, tls: Option<TlsState>) -> urf::serve::Binding {
-        urf::serve::Binding { addr, cancel: self.cancel.clone(), tls }
+    pub fn binding(&self, binding: &TcpBinding) -> Result<urf::serve::Binding, Error> {
+        let tls = self.presented(binding)?;
+        Ok(urf::serve::Binding { addr: binding.addr, cancel: self.cancel.clone(), tls })
     }
 
-    async fn serve<F, Fut>(
+    pub async fn serve<F, Fut>(
         &self,
         name: &str,
         bindings: &Bindings,
@@ -56,17 +57,13 @@ impl Servers {
         start: F,
     ) -> Result<(), Error>
     where
-        F: Fn(SocketAddr, Option<TlsState>) -> Fut,
+        F: Fn(urf::serve::Binding) -> Fut,
         Fut: Future<Output = Result<JoinHandle<()>, std::io::Error>>,
     {
         for binding in bindings.iter() {
-            let addr = binding.addr;
-            match start(addr, self.presented(binding)?).await {
-                Ok(handle) => {
-                    log::info!("{name} server on {addr} started");
-                    handles.push(handle);
-                }
-                Err(e) => log::error!("{name} server on {addr} failed to start: {e}"),
+            match start(self.binding(binding)?).await {
+                Ok(handle) => handles.push(handle),
+                Err(e) => log::error!("{name} server on {} failed to start: {e}", binding.addr),
             }
         }
         Ok(())
@@ -76,9 +73,9 @@ impl Servers {
         let mut handles = Vec::new();
         let mail = services.bbs.as_ref();
         if let Some(cfg) = mail.and_then(|m| m.listeners.smtp.as_ref()) {
-            self.serve("SMTP", &cfg.tcp, &mut handles, |addr, tls| {
+            self.serve("SMTP", &cfg.tcp, &mut handles, |binding| {
                 crate::smtp::start_smtp_server(
-                    self.binding(addr, tls),
+                    binding,
                     self.auth.clone(),
                     self.my_id,
                     self.forward.clone(),
@@ -88,9 +85,9 @@ impl Servers {
             .await?;
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.pop3.as_ref()) {
-            self.serve("POP3", &cfg.tcp, &mut handles, |addr, tls| {
+            self.serve("POP3", &cfg.tcp, &mut handles, |binding| {
                 crate::pop3::start_pop3_server(
-                    self.binding(addr, tls),
+                    binding,
                     self.auth.clone(),
                     self.my_id,
                     self.stores.messages.clone(),
@@ -99,9 +96,9 @@ impl Servers {
             .await?;
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.nntp.as_ref()) {
-            self.serve("NNTP", &cfg.tcp, &mut handles, |addr, tls| {
+            self.serve("NNTP", &cfg.tcp, &mut handles, |binding| {
                 crate::nntp::server::start_nntp_server(
-                    self.binding(addr, tls),
+                    binding,
                     self.auth.clone(),
                     self.my_id,
                     self.stores.messages.clone(),
@@ -111,9 +108,9 @@ impl Servers {
             .await?;
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.imap.as_ref()) {
-            self.serve("IMAP", &cfg.tcp, &mut handles, |addr, tls| {
+            self.serve("IMAP", &cfg.tcp, &mut handles, |binding| {
                 crate::imap::server::start_imap_server(
-                    self.binding(addr, tls),
+                    binding,
                     self.auth.clone(),
                     self.my_id,
                     self.stores.messages.clone(),
@@ -122,36 +119,34 @@ impl Servers {
             .await?;
         }
         if let Some(cfg) = mail.and_then(|m| m.listeners.ftp.as_ref()) {
-            self.serve("FTP", &cfg.tcp, &mut handles, |addr, _tls| {
+            self.serve("FTP", &cfg.tcp, &mut handles, |binding| {
                 crate::ftp::start_ftp_server(
-                    addr,
+                    binding,
                     cfg.passive_ports,
                     self.auth.clone(),
                     self.my_id,
                     self.stores.messages.clone(),
-                    self.cancel.clone(),
                 )
             })
             .await?;
         }
         if let Some(cfg) = &services.finger {
-            self.serve("Finger", &cfg.tcp, &mut handles, |addr, _tls| {
+            self.serve("Finger", &cfg.tcp, &mut handles, |binding| {
                 crate::finger::start_finger_server(
-                    addr,
+                    binding,
                     crate::finger::FingerState {
                         node_id: self.my_id,
                         table: self.table.clone(),
                         profiles: self.stores.profiles.clone(),
                     },
-                    self.cancel.clone(),
                 )
             })
             .await?;
         }
         if let Some(cfg) = &services.relay {
-            self.serve("Relay", &cfg.tcp, &mut handles, |addr, _tls| {
+            self.serve("Relay", &cfg.tcp, &mut handles, |binding| {
                 crate::relay::start_relay_server(
-                    addr,
+                    binding,
                     cfg.fallback_to_relay,
                     if cfg.authenticate {
                         crate::relay::Login::Checked(self.auth.clone())
@@ -160,7 +155,6 @@ impl Servers {
                     },
                     self.packetd.clone(),
                     self.forward.clone(),
-                    self.cancel.clone(),
                 )
             })
             .await?;

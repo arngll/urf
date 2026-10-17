@@ -24,10 +24,8 @@ use std::net::SocketAddr;
 
 use futures_util::StreamExt;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::codec::{Framed, LinesCodec};
-use tokio_util::sync::CancellationToken;
 
 use urf::mail::fbb::sid;
 use urf::mail::fbb::sid::Offer;
@@ -94,15 +92,13 @@ pub enum Login {
 
 /// Start the relay server on `addr` as a background tokio task.
 pub async fn start_relay_server(
-    addr: std::net::SocketAddr,
+    binding: serve::Binding,
     fallback_to_relay: bool,
     login: Login,
     packet: std::sync::Arc<urf::packet::Protocol>,
     forward: Option<urf::mail::forward::Handle>,
-    cancel: CancellationToken,
 ) -> Result<JoinHandle<()>, io::Error> {
-    let listener = TcpListener::bind(addr).await?;
-    log::info!("Relay server listening on {}", listener.local_addr().unwrap_or(addr));
+    let bound = serve::bind(binding, "Relay").await?;
 
     let fallback_msg = if fallback_to_relay {
         Some("No CMS connection available — using relay.\r\n".to_string())
@@ -110,7 +106,7 @@ pub async fn start_relay_server(
         None
     };
 
-    Ok(serve::connections(listener, "RELAY", cancel, None, move |stream, addr| {
+    Ok(bound.connections(move |stream, addr| {
         let forward = forward.clone();
         let login = login.clone();
         let packet = packet.clone();
@@ -388,7 +384,8 @@ mod tests {
     use urf::test_util::password_hash;
     use urf::test_util::who;
 
-    use tokio::net::TcpStream;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_util::sync::CancellationToken;
     use urf::mail::fbb::proposal::Disposition;
     use urf::mail::fbb::transfer;
     use urf::types::message;
@@ -432,12 +429,11 @@ mod tests {
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();
         let server = start_relay_server(
-            free,
+            serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
             false,
             Login::Open,
             std::sync::Arc::new(urf::packet::Protocol::none()),
             None,
-            cancel.clone(),
         )
         .await
         .unwrap();
@@ -461,12 +457,11 @@ mod tests {
         let cancel = CancellationToken::new();
         let login = Login::Checked(ts.auth.clone());
         let server = start_relay_server(
-            free,
+            serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
             false,
             login,
             std::sync::Arc::new(urf::packet::Protocol::none()),
             None,
-            cancel.clone(),
         )
         .await
         .unwrap();
@@ -506,9 +501,15 @@ mod tests {
         let packet = std::sync::Arc::new(urf::test_util::Double::answering(calls_tx).protocol());
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();
-        let server = start_relay_server(free, false, Login::Open, packet, None, cancel.clone())
-            .await
-            .unwrap();
+        let server = start_relay_server(
+            serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
+            false,
+            Login::Open,
+            packet,
+            None,
+        )
+        .await
+        .unwrap();
         async fn heard_until(client: &mut TcpStream, needle: &str) -> String {
             let mut heard = Vec::new();
             let mut buf = [0u8; 256];
@@ -613,12 +614,11 @@ mod tests {
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let cancel = CancellationToken::new();
         let server = start_relay_server(
-            free,
+            serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
             false,
             Login::Open,
             std::sync::Arc::new(urf::packet::Protocol::none()),
             Some(forward),
-            cancel.clone(),
         )
         .await
         .unwrap();

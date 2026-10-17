@@ -25,12 +25,48 @@ use crate::tls;
 /// meaningfully constraining normal operation on modern hardware.
 const MAX_CONNECTIONS: usize = 1024;
 
-pub(crate) type Connection = Either<TcpStream, TlsStream<TcpStream>>;
+pub type Connection = Either<TcpStream, TlsStream<TcpStream>>;
 
 pub struct Binding {
     pub addr: SocketAddr,
     pub cancel: CancellationToken,
     pub tls: Option<tls::TlsState>,
+}
+
+pub struct Bound {
+    listener: TcpListener,
+    pub local: SocketAddr,
+    name: String,
+    cancel: CancellationToken,
+    tls: Option<tls::TlsState>,
+}
+
+pub async fn bind(binding: Binding, scheme: &str) -> std::io::Result<Bound> {
+    let Binding { addr, cancel, tls } = binding;
+    let listener = TcpListener::bind(addr).await?;
+    let local = listener.local_addr()?;
+    let scheme = match tls {
+        Some(_) => format!("{scheme} over TLS"),
+        None => scheme.to_owned(),
+    };
+    log::info!("{scheme} server listening on {local}");
+    let name = format!("{scheme} on {local}");
+    Ok(Bound { listener, local, name, cancel, tls })
+}
+
+impl Bound {
+    pub fn into_listener(self) -> (TcpListener, CancellationToken, Option<tls::TlsState>) {
+        (self.listener, self.cancel, self.tls)
+    }
+
+    pub fn connections<F, Fut, E>(self, handler: F) -> JoinHandle<()>
+    where
+        F: Fn(Connection, SocketAddr) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<(), E>> + Send + 'static,
+        E: Display,
+    {
+        connections(self.listener, self.name, self.cancel, self.tls, handler)
+    }
 }
 
 /// Run an accept loop, spawning a task per connection with semaphore-based
@@ -45,9 +81,9 @@ pub struct Binding {
 ///
 /// The returned [`JoinHandle`] completes when the `cancel` token is
 /// triggered, allowing the caller to await graceful shutdown.
-pub fn connections<F, Fut, E>(
+fn connections<F, Fut, E>(
     listener: TcpListener,
-    name: impl Display + Send + Sync + 'static,
+    name: String,
     cancel: CancellationToken,
     tls: Option<tls::TlsState>,
     handler: F,
@@ -59,7 +95,7 @@ where
 {
     let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let handler = Arc::new(handler);
-    let name: Arc<dyn Display + Send + Sync> = Arc::new(name);
+    let name: Arc<str> = Arc::from(name);
 
     tokio::spawn(async move {
         loop {
@@ -172,6 +208,25 @@ mod tests {
         assert_eq!(lines.next().await.unwrap().unwrap(), "QUIT");
         drop(far);
         assert!(lines.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_bound_binding_reports_the_port_it_holds_and_answers_there() {
+        let cancel = CancellationToken::new();
+        let binding =
+            Binding { addr: "127.0.0.1:0".parse().unwrap(), cancel: cancel.clone(), tls: None };
+        let bound = bind(binding, "Echo").await.unwrap();
+        let local = bound.local;
+        assert_ne!(local.port(), 0);
+        let served = bound.connections(|mut connection, _remote| async move {
+            connection.write_all(b"hello\r\n").await
+        });
+        let mut caller = TcpStream::connect(local).await.unwrap();
+        let mut heard = Vec::new();
+        caller.read_to_end(&mut heard).await.unwrap();
+        assert_eq!(heard, b"hello\r\n");
+        cancel.cancel();
+        served.await.unwrap();
     }
 
     #[tokio::test]

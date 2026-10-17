@@ -324,7 +324,6 @@ use std::borrow::Cow;
 use std::ops::ControlFlow;
 
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use winnow::ascii::Caseless;
 use winnow::error::ContextError;
@@ -346,12 +345,7 @@ pub async fn start_smtp_server(
     forward: Option<urf::mail::forward::Handle>,
     isp_gateway: bool,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let serve::Binding { addr, cancel, tls } = binding;
-    let listener = TcpListener::bind(addr).await?;
-    let scheme = if tls.is_some() { "SMTPS" } else { "SMTP" };
-    log::info!("{scheme} server listening on {}", listener.local_addr().unwrap_or(addr));
-
-    Ok(serve::connections(listener, scheme, cancel, tls, move |stream, _addr| {
+    Ok(serve::bind(binding, "SMTP").await?.connections(move |stream, _addr| {
         let auth = auth.clone();
         let node_id = node_id;
         let forward = forward.clone();
