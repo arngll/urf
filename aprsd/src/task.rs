@@ -207,6 +207,19 @@ mod tests {
     }
 
     #[test]
+    fn the_destination_is_a_station_or_the_task_does_not_start() {
+        let with = |dst: &str| {
+            let config = aprsd::config::Config { dst: dst.to_owned(), ..Default::default() };
+            super::destination(&aprsd::igate::Igate::new(config)).map_err(|e| format!("{e:#}"))
+        };
+        assert_eq!(with("APBPQR"), Ok(id("APBPQR")));
+        assert_eq!(
+            with("APRS-99"),
+            Err("the APRS destination APRS-99: SSID out of range (0-15): 99".to_owned())
+        );
+    }
+
+    #[test]
     fn a_frame_heard_through_a_digipeater_is_gated_with_its_star() {
         let config = aprsd::config::Config {
             id: "N0CALL-5".to_owned(),
