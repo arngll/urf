@@ -194,7 +194,7 @@ mod tests {
             urf::types::user::Profile::new(id("W1AW").operator(), jiff::Timestamp::UNIX_EPOCH);
         profile.name = "Hiram".to_string();
         profile.qth = "Hartford".to_string();
-        ts.profiles.put(profile).unwrap();
+        ts.stores.profiles.put(profile).unwrap();
         let (bus, mut fake) = urf::test_util::fake_bus().await;
         let services = ServiceHandles { bus: Some(bus), ..ServiceHandles::default() };
         let modes =

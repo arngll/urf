@@ -466,7 +466,7 @@ mod tests {
     async fn the_status_commands_are_worth_their_text() {
         let (shared, cancel) = crate::test_helpers::spawn_station();
         std::mem::forget(cancel);
-        let handles = WpHandles { wp: shared.wp.clone() };
+        let handles = WpHandles { wp: shared.stores.wp.clone() };
         let mut stack = CommandStack::new(vec![
             Box::new(DefinitionsParser::<CmsCommands>::new(Binding::compiled_in(CMS), ())),
             Box::new(DefinitionsParser::<WpCommands>::new(Binding::compiled_in(WP), handles)),
@@ -480,11 +480,13 @@ mod tests {
             stack.dispatch("flmsg", &mut state).await,
             vec![Response::Output("FLMSG: not configured\n".into())]
         );
-        let summary = crate::commands::cmd_wp(&shared.wp, None).format();
+        let summary = crate::commands::cmd_wp(&shared.stores.wp, None).format();
         assert_eq!(stack.dispatch("wp", &mut state).await, vec![Response::Output(summary)]);
-        let looked_up =
-            crate::commands::cmd_wp(&shared.wp, Some(&station::Callsign::of("K1ABC").unwrap()))
-                .format();
+        let looked_up = crate::commands::cmd_wp(
+            &shared.stores.wp,
+            Some(&station::Callsign::of("K1ABC").unwrap()),
+        )
+        .format();
         assert_eq!(stack.dispatch("wp k1abc", &mut state).await, vec![Response::Output(looked_up)]);
     }
 }

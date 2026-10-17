@@ -27,7 +27,7 @@ fn make_ui() -> TextUi {
 
 fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
     let (shared, _cancel) = crate::test_helpers::spawn_station();
-    let mheard = crate::test_helpers::make_mheard();
+    let mheard = shared.stores.mheard.clone();
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
     let packet = shared.packet.clone();
 
@@ -62,7 +62,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
     );
     let wp = DefinitionsParser::<WpCommands>::new(
         Binding::compiled_in(super::super::service_commands::WP),
-        WpHandles { wp: shared.wp.clone() },
+        WpHandles { wp: shared.stores.wp.clone() },
     );
     let cms = DefinitionsParser::<CmsCommands>::new(
         Binding::compiled_in(super::super::service_commands::CMS),
@@ -78,7 +78,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
             aprs: None,
             config: std::sync::Arc::clone(&shared.config),
             sessions: None,
-            hadr: shared.hadr.clone(),
+            hadr: shared.stores.hadr.clone(),
             monitor_tx: monitor_tx.clone(),
             forward: None,
             capture: urf::monitor::Capture::default(),

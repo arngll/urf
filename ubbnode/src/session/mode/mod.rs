@@ -859,8 +859,8 @@ mod tests {
             ts.handles(),
             MailHandles {
                 clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-                messages: ts.messages.clone(),
-                profiles: ts.profiles.clone(),
+                messages: ts.stores.messages.clone(),
+                profiles: ts.stores.profiles.clone(),
                 forward: urf::mail::forward::Handle::new(tx),
                 identity: ts.identity.clone(),
             },

@@ -187,8 +187,8 @@ mod tests {
                     1_700_000_000,
                     123_000_000,
                 )),
-                messages: ts.messages.clone(),
-                profiles: ts.profiles.clone(),
+                messages: ts.stores.messages.clone(),
+                profiles: ts.stores.profiles.clone(),
                 forward: urf::mail::forward::Handle::new(tx),
                 identity: ts.identity.clone(),
             },
@@ -213,6 +213,7 @@ mod tests {
     async fn a_download_delivers_the_message_body_to_a_didadit_receiver() {
         let (ts, _cancel) = crate::test_helpers::spawn_station();
         let stored = ts
+            .stores
             .messages
             .create_message(
                 urf::test_util::new_message(
@@ -228,8 +229,8 @@ mod tests {
         let (forward_tx, _forward_rx) = mpsc::channel(4);
         let mail = MailHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            messages: ts.messages.clone(),
-            profiles: ts.profiles.clone(),
+            messages: ts.stores.messages.clone(),
+            profiles: ts.stores.profiles.clone(),
             forward: urf::mail::forward::Handle::new(forward_tx),
             identity: ts.identity.clone(),
         };

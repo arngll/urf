@@ -9,13 +9,6 @@ use tokio_util::sync::CancellationToken;
 
 use urf::monitor::MonitorLog;
 use urf::test_util::test_config;
-use urf::types::station;
-
-/// Create an in-memory MHeard store handle for tests.
-pub(crate) fn make_mheard() -> urf::store::mheard::Handle {
-    urf::store::mheard::Handle::open(std::path::Path::new(":memory:"), urf::store::mheard::KEEP)
-        .expect("open test mheard")
-}
 
 /// Decomposed test station state.
 ///
@@ -23,12 +16,9 @@ pub(crate) fn make_mheard() -> urf::store::mheard::Handle {
 /// [`Unattached`] — engine-backed operations fail honestly, exactly
 /// as a backendless server behaves in production.
 pub(crate) struct TestStation {
-    /// Node's own callsign.
-    pub my_id: station::Id,
+    pub station: urf::test_util::TestStation,
     /// Node alias.
     pub my_alias: Option<urf::types::netrom::Alias>,
-    /// Node configuration.
-    pub config: Arc<urf::config::Config>,
     /// Monitor log ring buffer.
     pub monitor_log: MonitorLog,
     /// Timestamp when the station was started.
@@ -36,14 +26,15 @@ pub(crate) struct TestStation {
     /// Control-plane seam to the (absent) packetd.
     pub packet: Arc<urf::packetd::Protocol>,
     pub calls: Option<urf::station::call::Calls>,
-    pub profiles: urf::store::profile::Handle,
-    pub wp: urf::store::wp::Handle,
-    pub hadr: urf::store::hadr::Handle,
-    pub mheard: urf::store::mheard::Handle,
-    pub messages: urf::store::message::Handle,
-    pub identity: urf::identity::Local,
-    pub auth: urf::auth::AuthService,
     pub monitor_tx: tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
+}
+
+impl std::ops::Deref for TestStation {
+    type Target = urf::test_util::TestStation;
+
+    fn deref(&self) -> &Self::Target {
+        &self.station
+    }
 }
 
 /// Create a [`TestStation`] with default test configuration.
@@ -59,38 +50,19 @@ pub(crate) fn spawn_station() -> (TestStation, CancellationToken) {
 pub(crate) fn spawn_station_with_config(
     config: urf::config::Config,
 ) -> (TestStation, CancellationToken) {
-    let config = Arc::new(config);
-    let urf::store::Stores { profiles, wp, hadr, mheard, messages } =
-        urf::store::open_stores(&config).expect("open test stores");
+    let (station, cancel) = urf::test_util::spawn_station_with_config(config);
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
-    let identity: urf::identity::Local =
-        urf::identity::Local::new(urf::identity::store::Handle::in_memory());
-    let auth =
-        urf::auth::AuthService::new(urf::auth::Config::from(config.as_ref()), identity.clone());
-    let monitor_log = MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
-
-    let my_id = config.station.id;
-    let my_alias = config.node_alias().cloned();
-
     let bundle = TestStation {
-        my_id,
-        my_alias,
-        config,
-        monitor_log,
+        my_alias: station.config.node_alias().cloned(),
+        station,
+        monitor_log: MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY),
         started_at: Timestamp::now(),
         packet: Arc::new(urf::test_util::Double::offering().protocol()),
         calls: None,
-        profiles,
-        wp,
-        hadr,
-        mheard,
-        messages,
-        identity,
-        auth,
         monitor_tx,
     };
 
-    (bundle, CancellationToken::new())
+    (bundle, cancel)
 }
 
 impl TestStation {
@@ -121,13 +93,7 @@ impl TestStation {
     /// Build [`Stores`](urf::store::Stores) from this
     /// test station.
     pub(crate) fn store_handles(&self) -> urf::store::Stores {
-        urf::store::Stores {
-            messages: self.messages.clone(),
-            profiles: self.profiles.clone(),
-            wp: self.wp.clone(),
-            hadr: self.hadr.clone(),
-            mheard: self.mheard.clone(),
-        }
+        self.stores.clone()
     }
 
     /// Build a [`Maker`](crate::session::mode::Maker) from this
