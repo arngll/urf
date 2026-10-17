@@ -319,3 +319,36 @@ async fn a_component_sees_a_departure_then_an_arrival_here_as_a_move() {
     chat.recv().await;
     assert_eq!(chat.moved_to("KZ2X", within), Some(general()));
 }
+
+#[tokio::test]
+async fn a_member_asking_for_the_topics_hears_each_topic_of_its_conference_with_its_members() {
+    let bus = bus();
+    let (kz2x, mut to_kz2x) = bus.attach(id("KZ2X")).await.unwrap();
+    let (n7lem, mut to_n7lem) = bus.attach(id("N7LEM-7")).await.unwrap();
+    let ham = Topic::Chat(Room::new("ham"));
+    kz2x.say(Up::Join { topic: general(), attributes: named("Dan") });
+    next(&mut to_kz2x).await;
+    n7lem.say(Up::Join { topic: ham.clone(), attributes: named("Lem") });
+    next(&mut to_n7lem).await;
+    n7lem.say(Up::Join {
+        topic: Topic::Convers(urf::convers::protocol::Channel(7)),
+        attributes: named("Lem"),
+    });
+    next(&mut to_n7lem).await;
+
+    kz2x.say(Up::Topics { conference: Conference::Chat });
+    assert_eq!(
+        next(&mut to_kz2x).await,
+        down(
+            0,
+            Event::Topics {
+                conference: Conference::Chat,
+                topics: vec![
+                    (general(), vec![here("KZ2X", "Dan")]),
+                    (ham, vec![here("N7LEM-7", "Lem")]),
+                ],
+            }
+        )
+    );
+    quiet(&mut to_n7lem).await;
+}

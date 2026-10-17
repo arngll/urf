@@ -83,6 +83,7 @@ pub enum Up {
     SetTopic { topic: Topic, text: String },
     Members { topic: Topic },
     History { topic: Topic },
+    Topics { conference: Conference },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,11 +95,12 @@ pub enum Event {
     Changed { topic: Topic, member: Member },
     Invited { topic: Topic, from: Member, to: String },
     TopicSet { topic: Topic, by: Member, text: String },
+    Topics { conference: Conference, topics: Vec<(Topic, Vec<Member>)> },
 }
 
 impl Event {
-    pub fn topic(&self) -> &Topic {
-        match self {
+    pub fn topic(&self) -> Option<&Topic> {
+        Some(match self {
             Self::Joined { topic, .. }
             | Self::Arrived { topic, .. }
             | Self::Departed { topic, .. }
@@ -106,7 +108,8 @@ impl Event {
             | Self::Changed { topic, .. }
             | Self::Invited { topic, .. }
             | Self::TopicSet { topic, .. } => topic,
-        }
+            Self::Topics { .. } => return None,
+        })
     }
 }
 
@@ -120,6 +123,27 @@ pub struct Down {
 
 fn malformed<T>(field: &'static str) -> impl FnOnce(T) -> Error {
     move |_| Error::Malformed(field)
+}
+
+impl TryFrom<v1::Conference> for Conference {
+    type Error = Error;
+
+    fn try_from(conference: v1::Conference) -> Result<Self, Error> {
+        match conference {
+            v1::Conference::Unspecified => Err(Error::Malformed("conference")),
+            v1::Conference::Chat => Ok(Self::Chat),
+            v1::Conference::Convers => Ok(Self::Convers),
+        }
+    }
+}
+
+impl From<Conference> for v1::Conference {
+    fn from(conference: Conference) -> Self {
+        match conference {
+            Conference::Chat => Self::Chat,
+            Conference::Convers => Self::Convers,
+        }
+    }
 }
 
 impl TryFrom<v1::Topic> for Topic {
@@ -262,6 +286,7 @@ impl TryFrom<v1::Up> for Up {
             M::SetTopic(set) => Self::SetTopic { topic: topic(set.topic)?, text: set.text },
             M::Members(members) => Self::Members { topic: topic(members.topic)? },
             M::History(history) => Self::History { topic: topic(history.topic)? },
+            M::Topics(topics) => Self::Topics { conference: topics.conference().try_into()? },
         })
     }
 }
@@ -293,6 +318,9 @@ impl From<&Up> for v1::Up {
             }
             Up::Members { topic } => M::Members(v1::Members { topic: Some(topic.into()) }),
             Up::History { topic } => M::History(v1::History { topic: Some(topic.into()) }),
+            Up::Topics { conference } => {
+                M::Topics(v1::Topics { conference: v1::Conference::from(*conference).into() })
+            }
         };
         Self { message: Some(message) }
     }
@@ -306,14 +334,10 @@ impl TryFrom<v1::Down> for Down {
         let at = down.at.ok_or(Error::Malformed("time"))?;
         let at = Timestamp::new(at.seconds, at.nanos).map_err(malformed("time"))?;
         let event = match down.message.ok_or(Error::Malformed("message"))? {
-            M::Joined(joined) => Event::Joined {
-                topic: topic(joined.topic)?,
-                members: joined
-                    .members
-                    .into_iter()
-                    .map(Member::try_from)
-                    .collect::<Result<_, _>>()?,
-            },
+            M::Joined(joined) => {
+                let (topic, members) = joined_of(joined)?;
+                Event::Joined { topic, members }
+            }
             M::Arrived(arrived) => {
                 Event::Arrived { topic: topic(arrived.topic)?, member: member(arrived.member)? }
             }
@@ -338,6 +362,10 @@ impl TryFrom<v1::Down> for Down {
             M::TopicSet(set) => {
                 Event::TopicSet { topic: topic(set.topic)?, by: member(set.by)?, text: set.text }
             }
+            M::TopicList(list) => Event::Topics {
+                conference: list.conference().try_into()?,
+                topics: list.topics.into_iter().map(joined_of).collect::<Result<_, _>>()?,
+            },
         };
         Ok(Self {
             at,
@@ -348,14 +376,21 @@ impl TryFrom<v1::Down> for Down {
     }
 }
 
+fn joined_of(joined: v1::Joined) -> Result<(Topic, Vec<Member>), Error> {
+    let members = joined.members.into_iter().map(Member::try_from).collect::<Result<_, _>>()?;
+    Ok((topic(joined.topic)?, members))
+}
+
+fn joined(topic: &Topic, members: &[Member]) -> v1::Joined {
+    v1::Joined { topic: Some(topic.into()), members: members.iter().map(Into::into).collect() }
+}
+
 impl From<&Down> for v1::Down {
     fn from(down: &Down) -> Self {
         use v1::down::Message as M;
-        let topic = Some(down.event.topic().into());
+        let topic = down.event.topic().map(Into::into);
         let message = match &down.event {
-            Event::Joined { members, .. } => {
-                M::Joined(v1::Joined { topic, members: members.iter().map(Into::into).collect() })
-            }
+            Event::Joined { topic, members } => M::Joined(joined(topic, members)),
             Event::Arrived { member, .. } => {
                 M::Arrived(v1::Arrived { topic, member: Some(member.into()) })
             }
@@ -378,6 +413,10 @@ impl From<&Down> for v1::Down {
             Event::TopicSet { by, text, .. } => {
                 M::TopicSet(v1::TopicSet { topic, by: Some(by.into()), text: text.clone() })
             }
+            Event::Topics { conference, topics } => M::TopicList(v1::TopicList {
+                conference: v1::Conference::from(*conference).into(),
+                topics: topics.iter().map(|(topic, members)| joined(topic, members)).collect(),
+            }),
         };
         Self {
             at: Some(prost_types::Timestamp {
@@ -431,5 +470,31 @@ impl Bus {
         let stream = tokio_stream::wrappers::ReceiverStream::new(said);
         let down = self.client.attach(stream).await?.into_inner();
         Ok((Speaker { up }, Listener { down }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_topics_request_and_its_listing_cross_the_wire_unchanged() {
+        let up = Up::Topics { conference: Conference::Chat };
+        assert_eq!(Up::try_from(v1::Up::from(&up)).unwrap(), up);
+        let member = Member {
+            callsign: "KZ2X".into(),
+            node: Node::Here,
+            attributes: Attributes { name: "Dan".into(), ..Attributes::default() },
+        };
+        let down = Down {
+            at: Timestamp::constant(1_760_000_000, 0),
+            origin: Node::Here,
+            sequence: 0,
+            event: Event::Topics {
+                conference: Conference::Chat,
+                topics: vec![(Topic::Chat(Room::new("General")), vec![member])],
+            },
+        };
+        assert_eq!(Down::try_from(v1::Down::from(&down)).unwrap(), down);
     }
 }

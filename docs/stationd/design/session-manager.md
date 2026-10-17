@@ -532,6 +532,7 @@ from a participant:
 | `SetTopic{topic, text}` | CONVERS: set a channel's topic |
 | `Members{topic}` | ask for the topic's members again |
 | `History{topic}` | chat: ask for the room's past lines |
+| `Topics{conference}` | chat: ask for every topic and who is on each (`/T` alone) |
 
 Down, to every member of the topic, in one order per topic:
 
@@ -544,6 +545,7 @@ Down, to every member of the topic, in one order per topic:
 | `Changed{topic, member}` | someone's attributes or name changed |
 | `Invited{topic, from, to}` | CONVERS: an invitation |
 | `TopicSet{topic, by, text}` | CONVERS: a channel's topic |
+| `TopicList{conference, topics}` | to the asker only, in answer to `Topics`: each topic with its members, as `Joined` carries them; it belongs to no topic and its sequence is 0 |
 
 Every message down also carries:
 
@@ -910,7 +912,7 @@ The owner's answers to what section 7 left open, 2026-10-16:
 10. **The bus's metadata.**  Every message down carries `at`,
     `origin`, `sequence` and `kind`; a private line's `to` names a
     member of the conference; CONVERS's rename, invite and channel
-    topic and the `Members` and `History` requests are bus messages;
+    topic and the `Members`, `History` and `Topics` requests are bus messages;
     each UI is a ubbnode mode that formats what the bus carries
     (4.4.1).
 11. **No bridge.**  Chat and CONVERS are two components in stationd

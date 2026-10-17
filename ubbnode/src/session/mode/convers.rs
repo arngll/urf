@@ -363,7 +363,7 @@ impl Relay for ConversMode {
                 .answers_to_me(to)
                 .then(|| format!("*** {} invites you to channel {channel}.\n", Self::named(from)));
         }
-        if event.topic() != &self.topic() {
+        if event.topic() != Some(&self.topic()) {
             return None;
         }
         let channel = self.channel;
@@ -388,7 +388,8 @@ impl Relay for ConversMode {
             Event::Arrived { .. }
             | Event::Departed { .. }
             | Event::Changed { .. }
-            | Event::Invited { .. } => None,
+            | Event::Invited { .. }
+            | Event::Topics { .. } => None,
         }
     }
 }

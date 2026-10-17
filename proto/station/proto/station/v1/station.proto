@@ -82,6 +82,12 @@ service Bus {
   rpc Attach(stream Up) returns (stream Down);
 }
 
+enum Conference {
+  CONFERENCE_UNSPECIFIED = 0;
+  CONFERENCE_CHAT = 1;
+  CONFERENCE_CONVERS = 2;
+}
+
 message Topic {
   oneof conference {
     string chat = 1;
@@ -128,6 +134,7 @@ message Up {
     SetTopic set_topic = 7;
     Members members = 8;
     History history = 9;
+    Topics topics = 10;
   }
 }
 
@@ -174,6 +181,10 @@ message History {
   Topic topic = 1;
 }
 
+message Topics {
+  Conference conference = 1;
+}
+
 message Down {
   google.protobuf.Timestamp at = 1;
   Node origin = 2;
@@ -186,6 +197,7 @@ message Down {
     Changed changed = 8;
     Invited invited = 9;
     TopicSet topic_set = 10;
+    TopicList topic_list = 11;
   }
 }
 
@@ -227,6 +239,11 @@ message TopicSet {
   Topic topic = 1;
   Member by = 2;
   string text = 3;
+}
+
+message TopicList {
+  Conference conference = 1;
+  repeated Joined topics = 2;
 }
 
 

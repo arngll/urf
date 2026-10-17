@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use urf::chat::message::Topic as Room;
-use urf::station::bus::{Attributes, Down, Event, Kind, Member, Node, Topic, Up};
+use urf::station::bus::{Attributes, Conference, Down, Event, Kind, Member, Node, Topic, Up};
 use urf::tty::Tty;
 use urf::types::station;
 
@@ -214,7 +214,10 @@ impl ChatMode {
 
     async fn command(&mut self, command: ChatCommands) -> Then {
         let shown = match command {
-            ChatCommands::Topic(new) if new.is_empty() => format!("Topic: {}\n", self.room),
+            ChatCommands::Topic(new) if new.is_empty() => {
+                self.attached.say(Up::Topics { conference: Conference::Chat }).await;
+                return Then::Show(None);
+            }
             ChatCommands::Topic(new) => self.moved(new).await,
             ChatCommands::Users => {
                 self.asked = Asked::Users;
@@ -373,7 +376,10 @@ impl Relay for ChatMode {
     }
 
     fn heard(&mut self, down: &Down) -> Option<String> {
-        if down.event.topic() != &self.topic() {
+        if let Event::Topics { topics, .. } = &down.event {
+            return Some(active_topics(topics));
+        }
+        if down.event.topic() != Some(&self.topic()) {
             return None;
         }
         match &down.event {
@@ -393,9 +399,28 @@ impl Relay for ChatMode {
             Event::Invited { from, .. } => {
                 Some(format!("*** {} invites you to {}\n", from.callsign, self.room))
             }
-            Event::Arrived { .. } | Event::Departed { .. } | Event::Changed { .. } => None,
+            Event::Arrived { .. }
+            | Event::Departed { .. }
+            | Event::Changed { .. }
+            | Event::Topics { .. } => None,
         }
     }
+}
+
+fn active_topics(topics: &[(Topic, Vec<Member>)]) -> String {
+    let mut shown = String::from("Active Topics are:\n");
+    for (topic, members) in topics {
+        let Topic::Chat(room) = topic else { continue };
+        shown.push_str(&format!("{room}\n"));
+        if !members.is_empty() {
+            shown.push_str("  ");
+            for member in members {
+                shown.push_str(&format!(" {}", member.callsign));
+            }
+            shown.push('\n');
+        }
+    }
+    shown
 }
 
 #[async_trait]

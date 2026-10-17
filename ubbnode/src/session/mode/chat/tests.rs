@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use urf::station::bus::{Attributes, Event, Kind, Topic, Up};
+use urf::station::bus::{Attributes, Conference, Event, Kind, Topic, Up};
 use urf::types::station;
 
 use super::{BEHIND, ChatMode, Joining};
@@ -158,6 +158,38 @@ async fn a_caller_who_said_bye_is_joined_again_when_they_come_back() {
     let members = vec![here("W1AW", "Hiram")];
     fake.tell.send(Ok(down(Event::Joined { topic: general(), members }))).unwrap();
     shown(&written, "  W1AW\n").await;
+    feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
+    assert_eq!(running.await.unwrap().0, Some(Leave::Back));
+}
+
+#[tokio::test]
+async fn slash_t_alone_lists_the_active_topics_and_who_is_in_each() {
+    let (bus, mut fake) = urf::test_util::fake_bus().await;
+    let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(bus, joining).await.unwrap();
+    heard(&mut fake).await;
+    let mut io = MockIo::new();
+    let feed = io.feed();
+    let written = io.output_handle();
+    let mut tty = io.take_tty();
+    let running = tokio::spawn(async move {
+        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let left = mode.run(&mut tty, &mut state).await;
+        (left, mode)
+    });
+    let members = vec![here("W1AW", "Hiram")];
+    fake.tell.send(Ok(down(Event::Joined { topic: general(), members }))).unwrap();
+    shown(&written, "  W1AW\n").await;
+
+    feed.send(Bytes::from_static(b"/T\r")).await.unwrap();
+    assert_eq!(heard(&mut fake).await, Up::Topics { conference: Conference::Chat });
+    let topics = vec![
+        (general(), vec![here("W1AW", "Hiram"), here("KZ2X", "Dan")]),
+        (Topic::Chat(urf::chat::message::Topic::new("Empty")), vec![]),
+    ];
+    fake.tell.send(Ok(down(Event::Topics { conference: Conference::Chat, topics }))).unwrap();
+    let all = shown(&written, "Empty\n").await;
+    assert_eq!(all, "Users:\n  W1AW\nActive Topics are:\nGeneral\n   W1AW KZ2X\nEmpty\n");
     feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
     assert_eq!(running.await.unwrap().0, Some(Leave::Back));
 }

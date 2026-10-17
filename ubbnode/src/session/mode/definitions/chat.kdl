@@ -1,11 +1,11 @@
 binds "ChatCommands"
-command "t*opic" category="Chat" help="Join a topic, or show yours" returns="text" {
+command "t*opic" category="Chat" help="Join a topic, or list the topics" returns="text" {
     args {
         param "topic" type="word" min=0
     }
 }
 command "u*sers" category="Chat" help="List users in this topic" returns="text"
-command "j*oin" category="Chat" help="Join a topic, or show yours" bind="topic" returns="text" {
+command "j*oin" category="Chat" help="Join a topic, or list the topics" bind="topic" returns="text" {
     args {
         param "topic" type="word" min=0
     }

@@ -300,9 +300,15 @@ impl State {
     }
 
     fn stamp(&mut self, origin: Node, at: Timestamp, event: Event) -> Down {
-        let room = self.rooms.entry(event.topic().clone()).or_default();
-        room.sequence += 1;
-        Down { at, origin, sequence: room.sequence, event }
+        let sequence = match event.topic() {
+            Some(topic) => {
+                let room = self.rooms.entry(topic.clone()).or_default();
+                room.sequence += 1;
+                room.sequence
+            }
+            None => 0,
+        };
+        Down { at, origin, sequence, event }
     }
 
     fn here(&mut self, event: Event) -> Down {
@@ -320,7 +326,8 @@ impl State {
     }
 
     fn tell_component(&self, down: &Down) {
-        if let Some(component) = self.components.get(&down.event.topic().conference()) {
+        let Some(topic) = down.event.topic() else { return };
+        if let Some(component) = self.components.get(&topic.conference()) {
             let _ = component.send(Heard::Down(Box::new(down.clone())));
         }
     }
@@ -330,7 +337,8 @@ impl State {
     }
 
     fn tell_room(&mut self, down: &Down, except: Option<ClientId>) {
-        let clients = self.locals(down.event.topic()).into_iter().filter(|c| Some(*c) != except);
+        let Some(topic) = down.event.topic() else { return };
+        let clients = self.locals(topic).into_iter().filter(|c| Some(*c) != except);
         self.tell(clients, down);
     }
 
@@ -398,6 +406,7 @@ impl State {
                 self.tell_component(&down);
             }
             Up::Members { topic } => self.members_to(client, topic),
+            Up::Topics { conference } => self.topics_to(client, conference),
             Up::History { topic } => {
                 if let Some(component) = self.components.get(&topic.conference()) {
                     let _ = component.send(Heard::HistoryAsked { client, topic });
@@ -414,6 +423,22 @@ impl State {
             origin: Node::Here,
             sequence,
             event: Event::Joined { topic, members },
+        };
+        self.tell([client], &down);
+    }
+
+    fn topics_to(&mut self, client: ClientId, conference: Conference) {
+        let topics = self
+            .rooms
+            .keys()
+            .filter(|topic| topic.conference() == conference)
+            .map(|topic| (topic.clone(), self.members(topic)))
+            .collect();
+        let down = Down {
+            at: self.clock.now(),
+            origin: Node::Here,
+            sequence: 0,
+            event: Event::Topics { conference, topics },
         };
         self.tell([client], &down);
     }
@@ -516,7 +541,7 @@ impl State {
     }
 
     fn publish(&mut self, Published { at, node, event }: Published) -> Option<Down> {
-        let topic = event.topic().clone();
+        let topic = event.topic()?.clone();
         match &event {
             Event::Arrived { member, .. } | Event::Changed { member, .. } => {
                 self.rooms
@@ -528,7 +553,7 @@ impl State {
             Event::Departed { member, .. } => {
                 self.rooms.get_mut(&topic)?.remote.remove(&key(member))?;
             }
-            Event::Joined { .. } => return None,
+            Event::Joined { .. } | Event::Topics { .. } => return None,
             Event::Said { .. } | Event::Invited { .. } | Event::TopicSet { .. } => {}
         }
         let down = self.stamp(Node::Remote(node), at, event);
