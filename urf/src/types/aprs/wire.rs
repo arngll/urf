@@ -3,7 +3,7 @@
 use aprs_api as pb;
 
 use super::{Course, CourseSpeed, Fault, Station, Symbol, Unreadable};
-use crate::types::geo::{Ambiguity, Position, TooAmbiguous};
+use crate::types::geo::{Ambiguity, Position};
 
 impl From<&Station> for pb::StationRecord {
     fn from(st: &Station) -> Self {
@@ -37,8 +37,7 @@ fn to_wire(p: &Position) -> pb::Position {
 }
 
 fn from_wire(p: pb::Position) -> Result<Position, Fault> {
-    let ambiguity =
-        Ambiguity::try_from(p.ambiguity).map_err(|TooAmbiguous(n)| Fault::Ambiguity(n))?;
+    let ambiguity = Ambiguity::try_from(p.ambiguity)?;
     Ok(Position { lat: p.lat, lon: p.lon, ambiguity })
 }
 
@@ -90,6 +89,7 @@ impl TryFrom<pb::StationRecord> for Station {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::geo::TooAmbiguous;
 
     #[test]
     fn a_station_is_the_record_the_daemon_serves() {

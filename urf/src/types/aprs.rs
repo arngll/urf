@@ -104,8 +104,8 @@ pub enum Fault {
     SymbolCode(u32),
     #[error("course {0} is over 360")]
     Course(u32),
-    #[error("position ambiguity {0} is over 4")]
-    Ambiguity(u32),
+    #[error(transparent)]
+    Ambiguity(#[from] super::geo::TooAmbiguous),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
