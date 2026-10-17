@@ -226,6 +226,34 @@ fn a_category_is_a_live_bulletin_addressee_with_its_count_and_its_lowest_and_hig
 }
 
 #[test]
+fn the_traffic_counts_each_live_message_by_kind_and_the_held_and_killed_apart() {
+    use message::Type::{Bulletin, Personal, Traffic};
+    let store = test_store();
+    for message in [
+        new(Personal, "W1AW", dst("N7LEM", ""), NOW),
+        new(Personal, "W1AW", dst("KZ2X", ""), NOW),
+        new(Bulletin, "W1AW", dst("WX", ""), NOW),
+        new(Traffic, "W1AW", dst("10601", ""), NOW),
+        new(Bulletin, "W1AW", dst("DX", ""), NOW),
+    ] {
+        store.create_message(message, "").unwrap();
+    }
+    store.kill_message(message::Id(5)).unwrap();
+    store.hold_message(message::Id(2)).unwrap();
+
+    assert_eq!(
+        store.traffic().unwrap(),
+        crate::store::message::Traffic {
+            personal: 1,
+            bulletins: 1,
+            traffic: 1,
+            held: 1,
+            killed: 1
+        }
+    );
+}
+
+#[test]
 fn the_bulletins_created_since_a_moment_are_the_live_ones_to_a_category() {
     use message::Type::{Bulletin, Personal};
     let store = test_store();

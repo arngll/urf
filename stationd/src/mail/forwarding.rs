@@ -357,7 +357,7 @@ impl Forwarding {
             }
         }
 
-        let left = store.all_headers().unwrap_or_default();
+        let left = store.traffic().unwrap_or_default();
         let said = format!("{result}\n\n{}", housekeeping::generate_traffic_report(&left));
         let (notice, text) = self.sysop.housekeeping(&said, now);
         if let Err(e) = store.create_message(notice, &text) {

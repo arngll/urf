@@ -74,35 +74,15 @@ impl HousekeepingConfig {
 }
 
 /// Generate a traffic report showing per-type message counts.
-pub(crate) fn generate_traffic_report(headers: &[message::Header]) -> String {
-    let mut personal = 0u32;
-    let mut bulletins = 0u32;
-    let mut traffic = 0u32;
-    let mut held = 0u32;
-    let mut killed = 0u32;
-
-    for h in headers {
-        if h.killed {
-            killed += 1;
-        } else if h.held {
-            held += 1;
-        } else {
-            match h.msg_type {
-                message::Type::Personal => personal += 1,
-                message::Type::Bulletin => bulletins += 1,
-                message::Type::Traffic => traffic += 1,
-            }
-        }
-    }
-
+pub(crate) fn generate_traffic_report(traffic: &urf::store::message::Traffic) -> String {
     format!(
         "Traffic Report:\n  Personal: {}\n  Bulletins: {}\n  Traffic: {}\n  Held: {}\n  Killed: {}\n  Total: {}\n",
-        personal,
-        bulletins,
-        traffic,
-        held,
-        killed,
-        headers.len()
+        traffic.personal,
+        traffic.bulletins,
+        traffic.traffic,
+        traffic.held,
+        traffic.killed,
+        traffic.total()
     )
 }
 

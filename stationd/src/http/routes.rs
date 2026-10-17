@@ -119,14 +119,23 @@ async fn handle_stats(State(state): State<HttpState>) -> Markup {
     )
 }
 
+const MAIL_PAGE: usize = 50;
+
 async fn handle_mail(State(state): State<HttpState>) -> Result<Markup, StatusCode> {
     let call = &state.station.my_id;
-    let headers = state.stores.messages.all_headers().map_err(|e| {
+    let scope = urf::store::message::Scope {
+        operator: call.callsign(),
+        sysop: true,
+        last_listed: message::Id(0),
+        now: state.clock.now(),
+        killed: false,
+    };
+    let newest = message::Selection::Last(MAIL_PAGE, Box::new(message::Selection::All));
+    let headers = state.stores.messages.select(&newest, &scope).map_err(|e| {
         log::error!("store error: {e}");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    let messages: Vec<&message::Header> =
-        headers.iter().rev().filter(|h| !h.killed).take(50).collect();
+    let messages: Vec<&message::Header> = headers.iter().rev().collect();
     Ok(pages::page_mail(call, &messages))
 }
 

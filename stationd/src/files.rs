@@ -95,17 +95,6 @@ pub(crate) fn classify_path(path: &Path) -> VPath<'_> {
     }
 }
 
-/// Extract unique bulletin categories from message headers.
-pub(crate) fn bulletin_categories(headers: &[urf::types::message::Header]) -> Vec<String> {
-    let cats: std::collections::BTreeSet<String> = headers
-        .iter()
-        .filter_map(urf::types::message::Header::category)
-        .filter(|category| !category.is_empty())
-        .map(ToString::to_string)
-        .collect();
-    cats.into_iter().collect()
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
     Dir,
@@ -159,8 +148,8 @@ pub(crate) fn list(
             return Ok([Some(Entry::dir("bulletins")), personal].into_iter().flatten().collect());
         }
         VPath::Bulletins => {
-            let headers = messages.list_all(Id(0), message::LIST_LIMIT)?;
-            return Ok(bulletin_categories(&headers).into_iter().map(Entry::dir).collect());
+            let categories = messages.categories()?;
+            return Ok(categories.into_iter().map(|c| Entry::dir(c.name.to_string())).collect());
         }
         VPath::BulletinCategory(category) => {
             messages.list_bulletins(category, Id(0), message::LIST_LIMIT)?
@@ -242,6 +231,13 @@ mod tests {
             list(&store, Path::new("/bulletins/WX"), None).unwrap(),
             [file(format!("{bulletin}_x.txt"), 7)]
         );
+    }
+
+    #[test]
+    fn a_category_whose_bulletins_are_all_killed_is_not_listed() {
+        let (store, bulletin, _) = seeded();
+        store.kill_by_ids(&[bulletin]).unwrap();
+        assert_eq!(list(&store, Path::new("/bulletins/"), None).unwrap(), []);
     }
 
     #[test]

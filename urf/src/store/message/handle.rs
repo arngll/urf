@@ -421,6 +421,10 @@ impl Handle {
         self.db.read(do_categories)
     }
 
+    pub fn traffic(&self) -> Result<Traffic, StoreError> {
+        self.db.read(do_traffic)
+    }
+
     pub fn bulletins_created_since(
         &self,
         since: Timestamp,
@@ -971,6 +975,41 @@ fn headers(
     let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(params), row_to_header)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Traffic {
+    pub personal: usize,
+    pub bulletins: usize,
+    pub traffic: usize,
+    pub held: usize,
+    pub killed: usize,
+}
+
+impl Traffic {
+    pub fn total(&self) -> usize {
+        self.personal + self.bulletins + self.traffic + self.held + self.killed
+    }
+}
+
+fn do_traffic(conn: &Connection) -> Result<Traffic, StoreError> {
+    let sql = "SELECT \
+         COALESCE(SUM(killed = 0 AND held = 0 AND msg_type = 'P'), 0), \
+         COALESCE(SUM(killed = 0 AND held = 0 AND msg_type = 'B'), 0), \
+         COALESCE(SUM(killed = 0 AND held = 0 AND msg_type = 'T'), 0), \
+         COALESCE(SUM(killed = 0 AND held = 1), 0), \
+         COALESCE(SUM(killed = 1), 0) \
+         FROM message_headers";
+    let mut stmt = conn.prepare_cached(sql)?;
+    Ok(stmt.query_row([], |row| {
+        Ok(Traffic {
+            personal: column_usize(row.get(0)?)?,
+            bulletins: column_usize(row.get(1)?)?,
+            traffic: column_usize(row.get(2)?)?,
+            held: column_usize(row.get(3)?)?,
+            killed: column_usize(row.get(4)?)?,
+        })
+    })?)
 }
 
 fn do_categories(conn: &Connection) -> Result<Vec<Category>, StoreError> {
