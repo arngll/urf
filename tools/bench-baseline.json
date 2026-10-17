@@ -1,24 +1,39 @@
 {
   "prithvi": {
     "cpu": "AMD Ryzen 9 5950X 16-Core Processor",
+    "conditions": {
+      "core": 0,
+      "governor": "powersave",
+      "epp": "balance_performance",
+      "temperature": {
+        "sensor": "k10temp Tctl",
+        "before": 61,
+        "after": 90.5
+      },
+      "load": {
+        "before": 0.97,
+        "after": 1.02
+      },
+      "frequency_mhz": 4581
+    },
     "margins": {
-      "afsk1200": 307.7,
-      "bpsk1200-differential": 199.78,
-      "g3ruh9600": 542.63,
-      "ieee802154": 18.28,
-      "oqpsk16000-ldpc-tc512": 71.13,
-      "oqpsk16000-none": 51.07,
-      "oqpsk16000-viterbi-k7": 26.39,
-      "oqpsk1600-ldpc-tc512": 94.07,
-      "oqpsk1600-none": 93.85,
-      "oqpsk1600-viterbi-k7": 79.96,
-      "qpsk16000-ldpc-tc512": 79.53,
-      "qpsk16000-none": 68.39,
-      "qpsk16000-viterbi-k7": 40.28,
+      "afsk1200": 313.44,
+      "bpsk1200-differential": 192.82,
+      "g3ruh9600": 503.68,
+      "ieee802154": 16.63,
+      "oqpsk16000-ldpc-tc512": 67.14,
+      "oqpsk16000-none": 45.86,
+      "oqpsk16000-viterbi-k7": 17.04,
+      "oqpsk1600-ldpc-tc512": 91.99,
+      "oqpsk1600-none": 87.4,
+      "oqpsk1600-viterbi-k7": 64.23,
+      "qpsk16000-ldpc-tc512": 76.72,
+      "qpsk16000-none": 60.55,
+      "qpsk16000-viterbi-k7": 26.93,
       "qpsk1600-ldpc-tc512": 99.66,
-      "qpsk1600-none": 94.55,
-      "qpsk1600-viterbi-k7": 86.03,
-      "qpsk3600-differential": 194.28
+      "qpsk1600-none": 96.66,
+      "qpsk1600-viterbi-k7": 80.33,
+      "qpsk3600-differential": 183.55
     }
   }
 }
