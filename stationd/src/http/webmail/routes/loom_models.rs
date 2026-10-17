@@ -9,9 +9,9 @@ use rand::rngs::StdRng;
 use urf::types::station;
 
 use super::{SESSION_COOKIE, check_session};
-use crate::http::webmail::session::Proven;
 use crate::http::webmail::session::SessionStore;
 use crate::sync::Mutex;
+use urf::auth::Login;
 
 fn who(call: &str) -> station::Callsign {
     station::Callsign::of(call).expect("a callsign")
@@ -25,8 +25,8 @@ fn jar(key: &str) -> CookieJar {
     CookieJar::new().add(Cookie::new(SESSION_COOKIE, key.to_owned()))
 }
 
-fn log_in(sessions: &Mutex<SessionStore>, call: &str, proven: Proven) -> String {
-    sessions.lock().expect("an unpoisoned lock").create(&who(call), proven)
+fn log_in(sessions: &Mutex<SessionStore>, call: &str, login: Login) -> String {
+    sessions.lock().expect("an unpoisoned lock").create(&who(call), login)
 }
 
 fn roomy<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> loom::thread::JoinHandle<T> {
@@ -47,9 +47,9 @@ fn two_logins_at_once_get_sessions_of_their_own() {
         let sessions = store();
         let other = {
             let sessions = Arc::clone(&sessions);
-            roomy(move || log_in(&sessions, "N7LEM", Proven::Sysop))
+            roomy(move || log_in(&sessions, "N7LEM", Login { sysop: true }))
         };
-        let mine = log_in(&sessions, "VK2DOT", Proven::Callsign);
+        let mine = log_in(&sessions, "VK2DOT", Login { sysop: false });
         let theirs = other.join().expect("the other thread");
         assert_ne!(mine, theirs);
         assert_eq!(check_session(&sessions, &jar(&mine)), Some((who("VK2DOT"), false)));
@@ -61,7 +61,7 @@ fn two_logins_at_once_get_sessions_of_their_own() {
 fn a_session_logged_out_while_a_request_checks_it_stays_out() {
     model(|| {
         let sessions = store();
-        let key = log_in(&sessions, "N7LEM", Proven::Callsign);
+        let key = log_in(&sessions, "N7LEM", Login { sysop: false });
         let checking = {
             let sessions = Arc::clone(&sessions);
             let key = key.clone();

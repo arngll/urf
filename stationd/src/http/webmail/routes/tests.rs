@@ -50,8 +50,8 @@ fn webmail_station(caller: &str, sysop: bool) -> (urf::test_util::TestStation, R
     assert_eq!(bulletin, message::Id(2));
 
     let sessions = Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>())));
-    let proven = if sysop { Proven::Sysop } else { Proven::Callsign };
-    let key = sessions.lock().unwrap().create(&who(caller), proven);
+    let login = Login { sysop };
+    let key = sessions.lock().unwrap().create(&who(caller), login);
     let auth = ts.auth.clone();
     let router = routes(WebMailState {
         clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),

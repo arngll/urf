@@ -10,29 +10,18 @@ use std::time::Instant;
 use rand::RngExt;
 use rand::rngs::StdRng;
 
+use urf::auth::Login;
 use urf::types::station;
 
 /// Session expiry timeout: 30 minutes.
 const SESSION_TIMEOUT_SECS: u64 = 30 * 60;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Proven {
-    Callsign,
-    Sysop,
-}
-
-impl Proven {
-    pub(crate) fn sysop(self) -> bool {
-        self == Self::Sysop
-    }
-}
 
 /// An authenticated WebMail session.
 #[derive(Debug)]
 pub(crate) struct WebMailSession {
     /// Callsign of the authenticated user.
     pub call: station::Callsign,
-    pub proven: Proven,
+    pub login: Login,
     /// Timestamp of last access (for expiry).
     pub last_access: Instant,
 }
@@ -52,20 +41,20 @@ impl SessionStore {
     /// Create a new session for an authenticated user.
     ///
     /// Returns the generated session key.
-    pub(crate) fn create(&mut self, operator: &station::Callsign, proven: Proven) -> String {
+    pub(crate) fn create(&mut self, operator: &station::Callsign, login: Login) -> String {
         let key = self.generate_session_key();
-        let session = WebMailSession { call: *operator, proven, last_access: Instant::now() };
+        let session = WebMailSession { call: *operator, login, last_access: Instant::now() };
         self.sessions.insert(key.clone(), session);
         key
     }
 
-    pub(crate) fn authenticate(&mut self, key: &str) -> Option<(station::Callsign, Proven)> {
+    pub(crate) fn authenticate(&mut self, key: &str) -> Option<(station::Callsign, Login)> {
         let session = self.sessions.get_mut(key)?;
         if session.last_access.elapsed().as_secs() > SESSION_TIMEOUT_SECS {
             return None;
         }
         session.last_access = Instant::now();
-        Some((session.call, session.proven))
+        Some((session.call, session.login))
     }
 
     /// Remove all sessions that have exceeded the timeout.
@@ -101,16 +90,16 @@ mod tests {
     #[test]
     fn a_session_authenticates_its_key_as_who_logged_in() {
         let mut store = seeded();
-        let key = store.create(&who("n7lem"), Proven::Sysop);
+        let key = store.create(&who("n7lem"), Login { sysop: true });
         assert_eq!(key, "61644a25da5ad31754e23bc1eca8c766");
-        assert_eq!(store.authenticate(&key), Some((who("N7LEM"), Proven::Sysop)));
+        assert_eq!(store.authenticate(&key), Some((who("N7LEM"), Login { sysop: true })));
         assert_eq!(store.authenticate("nonexistent_key"), None);
     }
 
     #[test]
     fn authenticating_keeps_a_session_alive() {
         let mut store = seeded();
-        let key = store.create(&who("N7LEM"), Proven::Callsign);
+        let key = store.create(&who("N7LEM"), Login { sysop: false });
         let before = store.sessions[&key].last_access;
         std::thread::sleep(Duration::from_millis(10));
         assert!(store.authenticate(&key).is_some());
@@ -120,7 +109,7 @@ mod tests {
     #[test]
     fn remove_session() {
         let mut store = seeded();
-        let key = store.create(&who("N7LEM"), Proven::Callsign);
+        let key = store.create(&who("N7LEM"), Login { sysop: false });
         assert!(store.authenticate(&key).is_some());
         store.remove(&key);
         assert_eq!(store.authenticate(&key), None);
@@ -129,7 +118,7 @@ mod tests {
     #[test]
     fn an_expired_session_is_refused_and_then_forgotten() {
         let mut store = seeded();
-        let key = store.create(&who("N7LEM"), Proven::Callsign);
+        let key = store.create(&who("N7LEM"), Login { sysop: false });
         store.sessions.get_mut(&key).unwrap().last_access =
             Instant::now() - Duration::from_secs(SESSION_TIMEOUT_SECS + 1);
         assert_eq!(store.authenticate(&key), None);
@@ -140,8 +129,8 @@ mod tests {
     #[test]
     fn unique_keys() {
         let mut store = seeded();
-        let key1 = store.create(&who("N7LEM"), Proven::Callsign);
-        let key2 = store.create(&who("VK2DOT"), Proven::Callsign);
+        let key1 = store.create(&who("N7LEM"), Login { sysop: false });
+        let key2 = store.create(&who("VK2DOT"), Login { sysop: false });
         assert_ne!(key1, key2);
         assert_eq!(store.sessions.len(), 2);
     }

@@ -38,8 +38,8 @@ use urf::types::station;
 
 use super::pages;
 use super::session::SessionStore;
-use crate::http::webmail::session::Proven;
 use crate::sync::Mutex;
+use urf::auth::Login;
 
 /// Check whether the request was made by htmx (partial content expected).
 fn is_htmx(headers: &HeaderMap) -> bool {
@@ -156,8 +156,8 @@ fn check_session(
     jar: &CookieJar,
 ) -> Option<(station::Callsign, bool)> {
     let key = jar.get(SESSION_COOKIE)?.value();
-    let (call, proven) = sessions.lock().ok()?.authenticate(key)?;
-    Some((call, proven.sysop()))
+    let (call, login) = sessions.lock().ok()?.authenticate(key)?;
+    Some((call, login.sysop))
 }
 
 /// Who the session cookie proves is at the keyboard.
@@ -255,11 +255,11 @@ async fn handle_login_submit(
     };
     match state.auth.log_in("WebMail", &operator, &password).await {
         Ok(urf::auth::Login { sysop }) => {
-            let proven = if sysop { Proven::Sysop } else { Proven::Callsign };
+            let login = Login { sysop };
             let session_key = if let Ok(mut store) = state.sessions.lock() {
                 store.expire();
                 let _ = state.profiles.record_login(&operator, state.clock.now());
-                store.create(&operator, proven)
+                store.create(&operator, login)
             } else {
                 return pages::page_login(node_id, Some("Internal server error")).into_response();
             };
