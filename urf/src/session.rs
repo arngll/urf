@@ -503,13 +503,24 @@ mod tests {
                 away: None,
             },
         });
-        let table = Destinations::from_config(&config).unwrap();
-        assert_eq!(table.service_for(&at("N7LEM-6"), None), Service::TtyLink);
-        assert_eq!(table.service_for(&at("LEMTLK"), None), Service::TtyLink);
+        let table = Destinations::with_ttylink(&config, |port| port.operator.callsign).unwrap();
+        let port = crate::types::station::Callsign::new("N7LEM").unwrap();
+        assert_eq!(table.service_for(&at("N7LEM-6"), None), Service::TtyLink(port));
+        assert_eq!(table.service_for(&at("LEMTLK"), None), Service::TtyLink(port));
         let socket = crate::transport::Address::Socket("127.0.0.1:87".parse().unwrap());
         assert_eq!(
             table.service_for(&socket, Some(&config::services::Name::given("ttylink"))),
-            Service::TtyLink
+            Service::TtyLink(port)
         );
+        assert_eq!(table.ttylink(), Some(&port));
+    }
+
+    #[test]
+    fn a_station_without_a_ttylink_port_has_no_ttylink_destination() {
+        let table = Destinations::with_ttylink(&configured(), |_| -> u8 {
+            panic!("there is no ttylink port to build")
+        })
+        .unwrap();
+        assert_eq!(table.ttylink(), None);
     }
 }
