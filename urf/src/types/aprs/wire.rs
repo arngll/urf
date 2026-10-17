@@ -233,7 +233,7 @@ mod tests {
             position: Some(aprs_api::Position { lat: 42.0, lon: -72.0, ambiguity: 5 }),
             ..record()
         };
-        assert_eq!(Station::try_from(r), unreadable(Fault::Ambiguity(5)));
+        assert_eq!(Station::try_from(r), unreadable(Fault::Ambiguity(TooAmbiguous(5))));
     }
 
     #[test]
@@ -245,7 +245,7 @@ mod tests {
             }],
             ..record()
         };
-        assert_eq!(Station::try_from(r), unreadable(Fault::Ambiguity(5)));
+        assert_eq!(Station::try_from(r), unreadable(Fault::Ambiguity(TooAmbiguous(5))));
     }
 
     #[test]
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(e.to_string(), "station W1AW-9: symbol code 300 is not printable ASCII");
         let e = Unreadable { id: "W1AW-9".into(), fault: Fault::Course(361) };
         assert_eq!(e.to_string(), "station W1AW-9: course 361 is over 360");
-        let e = Unreadable { id: "W1AW-9".into(), fault: Fault::Ambiguity(5) };
+        let e = Unreadable { id: "W1AW-9".into(), fault: Fault::Ambiguity(TooAmbiguous(5)) };
         assert_eq!(e.to_string(), "station W1AW-9: position ambiguity 5 is over 4");
     }
 }
