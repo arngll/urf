@@ -13,6 +13,7 @@ use aprsd::engine::{Action, Engine};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
+use urf::types::aprs::{Hop, Path};
 use urf::types::station::Id;
 use weather_api::weather_client::WeatherClient;
 
@@ -81,7 +82,9 @@ fn hear(engine: &mut Engine, received: urf::packet::Received) -> Vec<Action> {
     if ui.pid != PID {
         return Vec::new();
     }
-    let path: Vec<String> = ui.via.iter().map(|(hop, _)| hop.to_string()).collect();
+    let path =
+        ui.via.iter().map(|(hop, repeated)| Hop { call: hop.to_string(), repeated: *repeated });
+    let path = Path(path.collect());
     let when = at.map_or_else(unix_now, |at| u64::try_from(at.as_second()).unwrap_or_default());
     engine.process_rf_frame(
         &ui.source.to_string(),

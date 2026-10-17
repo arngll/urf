@@ -4,16 +4,13 @@
 //!
 //! Implements the recommended gating rules from the APRS specification.
 
+use urf::types::aprs::{Hop, Tnc2};
+
 /// Check if a TNC2 packet from RF should be gated to APRS-IS.
 ///
-/// Returns the gated TNC2 line string, or `None` if it should not be gated.
-pub fn gate_rf_to_is(
-    source: &str,
-    dst: &str,
-    path: &[String],
-    info: &str,
-    my_id: &str,
-) -> Option<String> {
+/// Returns the gated TNC2 line, or `None` if it should not be gated.
+pub fn gate_rf_to_is(heard: Tnc2, my_id: &str) -> Option<Tnc2> {
+    let info = heard.info.as_str();
     // Don't gate third-party traffic (already came from IS)
     if info.starts_with('}') {
         return None;
@@ -37,44 +34,45 @@ pub fn gate_rf_to_is(
     }
 
     // Build the gated packet with qAR construct
-    let mut line = format!("{source}>{dst}");
-    for p in path {
-        line.push(',');
-        line.push_str(p);
-    }
-    line.push_str(",qAR,");
-    line.push_str(my_id);
-    line.push(':');
-    line.push_str(info);
-
-    Some(line)
+    let mut gated = heard;
+    let q = ["qAR", my_id].map(|call| Hop { call: call.to_owned(), repeated: false });
+    gated.path.0.extend(q);
+    Some(gated)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use urf::types::aprs::Path;
+
+    fn heard(path: &[&str], info: &str) -> Tnc2 {
+        let path = path.iter().map(|call| Hop { call: (*call).to_owned(), repeated: false });
+        Tnc2 {
+            src: "W1AW-5".to_owned(),
+            dst: "APRS".to_owned(),
+            path: Path(path.collect()),
+            info: info.to_owned(),
+        }
+    }
 
     #[test]
     fn test_rf_to_is_normal() {
-        let result = gate_rf_to_is(
-            "W1AW-5",
-            "APRS",
-            &["WIDE1-1".to_string()],
-            "!4200.00N/07200.00W#",
-            "N0CALL",
+        let result = gate_rf_to_is(heard(&["WIDE1-1"], "!4200.00N/07200.00W#"), "N0CALL");
+        assert_eq!(
+            result.map(|line| line.to_string()).as_deref(),
+            Some("W1AW-5>APRS,WIDE1-1,qAR,N0CALL:!4200.00N/07200.00W#")
         );
-        assert_eq!(result.as_deref(), Some("W1AW-5>APRS,WIDE1-1,qAR,N0CALL:!4200.00N/07200.00W#"));
     }
 
     #[test]
     fn test_rf_to_is_rejects_third_party() {
-        let result = gate_rf_to_is("W1AW", "APRS", &[], "}W2XX>APRS:>status", "N0CALL");
+        let result = gate_rf_to_is(heard(&[], "}W2XX>APRS:>status"), "N0CALL");
         assert!(result.is_none());
     }
 
     #[test]
     fn test_rf_to_is_rejects_query() {
-        let result = gate_rf_to_is("W1AW", "APRS", &[], "?APRS?", "N0CALL");
+        let result = gate_rf_to_is(heard(&[], "?APRS?"), "N0CALL");
         assert!(result.is_none());
     }
 }

@@ -37,20 +37,6 @@ pub fn format_position_beacon(
     info
 }
 
-/// Build a full TNC2 line for APRS-IS.
-///
-/// Format: `SOURCE>DEST,PATH:info_field`
-pub fn format_tnc2_line(source: &str, dst: &str, path: &[String], info: &str) -> String {
-    let mut line = format!("{source}>{dst}");
-    for p in path {
-        line.push(',');
-        line.push_str(p);
-    }
-    line.push(':');
-    line.push_str(info);
-    line
-}
-
 /// Calculate the smart beacon interval based on current speed and heading.
 ///
 /// Returns the interval in seconds. If a turn has been detected (heading
@@ -133,23 +119,6 @@ mod tests {
         assert_eq!(moving(Course::try_from(90).unwrap(), 36.4), "!4200.00N/07200.00W#090/036");
         assert_eq!(moving(Course::NORTH, 1000.0), "!4200.00N/07200.00W#360/999");
         assert_eq!(moving(Course::UNKNOWN, 0.0), "!4200.00N/07200.00W#000/000");
-    }
-
-    #[test]
-    fn test_tnc2_line() {
-        let line = format_tnc2_line(
-            "W1AW-5",
-            "APBPQR",
-            &["WIDE1-1".to_string(), "WIDE2-1".to_string()],
-            "!4200.00N/07200.00W#",
-        );
-        assert_eq!(line, "W1AW-5>APBPQR,WIDE1-1,WIDE2-1:!4200.00N/07200.00W#");
-    }
-
-    #[test]
-    fn test_tnc2_no_path() {
-        let line = format_tnc2_line("W1AW", "APRS", &[], ">status");
-        assert_eq!(line, "W1AW>APRS:>status");
     }
 
     #[test]

@@ -11,6 +11,7 @@ use crate::engine::Paclen;
 use crate::monitor;
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd};
+use urf::types::aprs;
 use urf::types::station;
 
 /// TNC operating mode.
@@ -436,17 +437,10 @@ impl FrontEnd for Session {
         if !self.monitor || !frame.carries_information() {
             return Vec::new();
         }
-        let mut header = format!("{}>{}", frame.src, frame.dst);
-        let last = frame.via.iter().rposition(|&(_, repeated)| repeated);
-        for (n, (hop, _)) in frame.via.iter().enumerate() {
-            header.push(',');
-            header.push_str(&hop.to_string());
-            if last == Some(n) {
-                header.push('*');
-            }
-        }
-        header.push(':');
-        let mut line = header.into_bytes();
+        let via =
+            frame.via.iter().map(|&(hop, repeated)| aprs::Hop { call: hop.to_string(), repeated });
+        let mut line =
+            format!("{}>{}{}:", frame.src, frame.dst, aprs::Path(via.collect())).into_bytes();
         let info = &frame.info;
         let end = info.iter().rposition(|&b| b != b'\r' && b != b'\n').map_or(0, |n| n + 1);
         line.extend_from_slice(&info[..end]);

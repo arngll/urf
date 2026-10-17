@@ -108,6 +108,95 @@ pub enum Fault {
     Ambiguity(u32),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hop {
+    pub call: String,
+    pub repeated: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Path(pub Vec<Hop>);
+
+impl fmt::Display for Path {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let last = self.0.iter().rposition(|hop| hop.repeated);
+        for (n, hop) in self.0.iter().enumerate() {
+            write!(f, ",{}", hop.call)?;
+            if last == Some(n) {
+                f.write_str("*")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Path {
+    fn read(hops: std::str::Split<'_, char>) -> Self {
+        let mut path: Vec<Hop> = hops
+            .map(|hop| match hop.strip_suffix('*') {
+                Some(call) => Hop { call: call.to_owned(), repeated: true },
+                None => Hop { call: hop.to_owned(), repeated: false },
+            })
+            .collect();
+        if let Some(last) = path.iter().rposition(|hop| hop.repeated) {
+            path[..last].iter_mut().for_each(|hop| hop.repeated = true);
+        }
+        Self(path)
+    }
+}
+
+/// An APRS packet as a TNC2 line, `SRC>DST,PATH:INFO`.  The calls are
+/// text: APRS-IS calls need not be AX.25 station IDs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tnc2 {
+    pub src: String,
+    pub dst: String,
+    pub path: Path,
+    pub info: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NotTnc2 {
+    #[error("a server comment")]
+    Comment,
+    #[error("no information field")]
+    NoInformation,
+    #[error("no source")]
+    NoSource,
+    #[error("no destination")]
+    NoDestination,
+}
+
+impl std::str::FromStr for Tnc2 {
+    type Err = NotTnc2;
+
+    fn from_str(line: &str) -> Result<Self, NotTnc2> {
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.starts_with('#') {
+            return Err(NotTnc2::Comment);
+        }
+        let (header, info) = line.split_once(':').ok_or(NotTnc2::NoInformation)?;
+        let (src, rest) = header.split_once('>').ok_or(NotTnc2::NoDestination)?;
+        if src.is_empty() {
+            return Err(NotTnc2::NoSource);
+        }
+        let mut hops = rest.split(',');
+        let dst = hops.next().filter(|dst| !dst.is_empty()).ok_or(NotTnc2::NoDestination)?;
+        Ok(Self {
+            src: src.to_owned(),
+            dst: dst.to_owned(),
+            path: Path::read(hops),
+            info: info.to_owned(),
+        })
+    }
+}
+
+impl fmt::Display for Tnc2 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}>{}{}:{}", self.src, self.dst, self.path, self.info)
+    }
+}
+
 /// A tracked APRS station.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Station {

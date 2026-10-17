@@ -16,6 +16,7 @@ use crate::types::{Extension, Located, Payload};
 use position::{
     parse_compressed_position, parse_course_speed, parse_phg, parse_uncompressed_position,
 };
+use urf::types::aprs::Tnc2;
 
 /// Parse an APRS information field into a structured payload.
 ///
@@ -163,25 +164,11 @@ fn parse_telemetry(data: &[u8]) -> Result<Payload, Error> {
 }
 
 fn parse_third_party(data: &[u8]) -> Result<Payload, Error> {
-    // Format: SOURCE>DEST,path:payload
-    // Find the '>' separator for source>dst
-    let s = String::from_utf8_lossy(data);
-
-    let gt_pos = s.find('>').ok_or(Error::InvalidMessage("no > in third-party"))?;
-    let source = s[..gt_pos].to_string();
-
-    let rest = &s[gt_pos + 1..];
-    // Find ':' that separates path from info
-    let colon_pos = rest.find(':').ok_or(Error::InvalidMessage("no : in third-party"))?;
-
-    // Dest is everything before first comma or colon
-    let dst_path = &rest[..colon_pos];
-    let dst = dst_path.split(',').next().unwrap_or("").to_string();
-
-    let inner_info = &data[gt_pos + 1 + colon_pos + 1..];
-    let inner = parse_aprs_payload(dst.as_bytes(), inner_info)?;
-
-    Ok(Payload::ThirdParty { source, dst, inner: Box::new(inner) })
+    let inner: Tnc2 = String::from_utf8_lossy(data)
+        .parse()
+        .map_err(|_| Error::InvalidMessage("not a TNC2 line in third-party"))?;
+    let payload = parse_aprs_payload(inner.dst.as_bytes(), inner.info.as_bytes())?;
+    Ok(Payload::ThirdParty { source: inner.src, dst: inner.dst, inner: Box::new(payload) })
 }
 
 #[cfg(test)]
