@@ -448,6 +448,21 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn stats_say_the_uptime_the_sessions_and_packetd() {
+        let data = command::StatsData {
+            system: command::SystemStats {
+                uptime: jiff::SignedDuration::from_secs(5400),
+                sessions: 2,
+            },
+            packetd: urf::packetd::Attachment::Attached { listeners: 3, circuits: 1 },
+        };
+        assert_eq!(
+            data.format(),
+            "Uptime: 1h 30m\nSessions: 2\npacketd: attached: 3 listener(s), 1 circuit(s)\n"
+        );
+    }
+
+    #[test]
     fn the_aprs_status_names_each_station_with_its_range_when_known() {
         let id = |s: &str| urf::types::station::Id::parse(s).unwrap();
         let data = command::AprsData {
