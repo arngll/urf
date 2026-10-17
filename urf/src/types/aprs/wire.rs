@@ -107,7 +107,7 @@ mod tests {
             status: "ok".into(),
             last_heard: 1_800_000_000,
             packet_count: 3,
-            last_port: "vhf0".into(),
+            last_port: Some(vhf0()),
             position_history: [(1_799_999_000, Position::new(41.0, -71.0))].into(),
         };
         assert_eq!(
@@ -168,14 +168,37 @@ mod tests {
             status: "ok".into(),
             last_heard: 1_800_000_000,
             packet_count: 3,
-            last_port: "vhf0".into(),
+            last_port: Some(vhf0()),
             position_history: [(1_799_999_000, Position::new(41.0, -71.0))].into(),
         }
+    }
+
+    fn vhf0() -> crate::types::port::Name {
+        crate::types::port::Name::parse("vhf0").unwrap()
     }
 
     #[test]
     fn a_station_record_from_the_wire_is_a_station() {
         assert_eq!(Station::try_from(record()), Ok(station()));
+    }
+
+    #[test]
+    fn a_station_heard_over_aprs_is_has_no_port_on_the_wire_or_off_it() {
+        let over_is = aprs_api::StationRecord { last_port: String::new(), ..record() };
+        assert_eq!(
+            Station::try_from(over_is.clone()),
+            Ok(Station { last_port: None, ..station() })
+        );
+        assert_eq!(aprs_api::StationRecord::from(&Station { last_port: None, ..station() }), over_is);
+    }
+
+    #[test]
+    fn a_record_whose_port_is_no_port_name_does_not_parse() {
+        let r = aprs_api::StationRecord { last_port: "v f".into(), ..record() };
+        assert_eq!(
+            Station::try_from(r),
+            unreadable(Fault::Port(crate::types::port::NameError::BadChar(' ')))
+        );
     }
 
     fn unreadable(fault: Fault) -> Result<Station, Unreadable> {
