@@ -100,7 +100,7 @@ partner's `-`. A refusal settles the message, as LinBPQ and JNOS do.
 | `TurnsAgree` | never both directions carry a turn, and never both sides wait on nothing unless an `FQ` is being answered | `fbb_forward_proposer_takes_turn.cfg`: the proposer also takes the turn after an all-rejecting `FS`, as LinBPQ does only for RMS Express and PAT (466-472) |
 | `NothingAfterFq` | nobody sends a turn after an `FQ` | `fbb_forward_fq_echo.cfg`: `FQ` answered with `FQ` |
 | `EverySessionEnds` | a link that is up goes down | `fbb_forward_nobody_hangs_up.cfg`: the reader stays and the sayer has no timer |
-| `EveryQueuedMessageSettles` | a queued message leaves the queue | `fbb_forward_reject_keeps_queued.cfg`: a refusal leaves the message queued, as ubbnode does today (usrv-6so.189.31) |
+| `EveryQueuedMessageSettles` | a queued message leaves the queue | `fbb_forward_reject_keeps_queued.cfg`: a refusal leaves the message queued, as ubbnode did before usrv-6so.189.31 |
 | `AcceptedIsDeliveredOrRetried` | a body in flight ends held by the partner, or queued for another session | `fbb_forward_mark_on_send_live.cfg` |
 
 The liveness properties hold under weak fairness of every action except
@@ -148,16 +148,16 @@ ABTP.
 
 ## The code
 
-| Model | ubbnode |
+| Model | Code |
 |---|---|
-| `Call` | `apps::forward::task` spawning `run_forward_session`; the callee in `apps::relay` (the SID and `>` greeting) or the BBS's `Next::FbbRelay` into `apps::forward::session::answer` |
-| `ReadSid` | `AwaitingSid::process_line` and `AwaitingPrompt::process_line`; `LinePhase::answering` |
+| `Call` | `stationd::forward::task` spawning `stationd::forward::session::run_forward_session`; the callee in `stationd::relay` (the SID and `>` greeting) or ubbnode's `Next::FbbRelay` into `urf::mail::forward::session::answer` |
+| `ReadSid` | `urf::mail::session`'s `AwaitingSid::process_line` and `AwaitingPrompt::process_line`; `LinePhase::answering` |
 | `TakeTurn` | `mail::session::our_turn`, `propose`, `Queue::next_batch` |
-| `ReadProps` | `ReceivingProposals::process_line` and `confirmed`, `Transition::Decide` in `run_phases`, `Forwarding::dispositions`, `Deciding::decide` |
+| `ReadProps` | `ReceivingProposals::process_line` and `confirmed`, `Transition::Decide` in `urf::mail::forward::session::run_phases`, stationd's `Forwarding::dispositions`, `Deciding::decide` |
 | `ReadFs` | `AwaitingFs::process_line`, `partners_turn` |
-| `ReadBody` | `ReceivingBlocks::process_data`, `FwdAction::StoreMessage` in `dispatch_fwd_actions` and `store`, which ends the session on a failed store, `Forwarding::receive_message` |
+| `ReadBody` | `ReceivingBlocks::process_data`, `FwdAction::StoreMessage` in `dispatch_fwd_actions` and `ForwardHandle::store`, which ends the session on a failed store, stationd's `Forwarding::receive_message` |
 | `ReadFf`, `ReadFq` | `ReceivingProposals::process_line` |
-| `Drain`, `HangUp`, `HangupTimeout` | `hang_up` and `HANGUP_WAIT` |
+| `Drain`, `HangUp`, `HangupTimeout` | `urf::mail::forward::session::hang_up` and `HANGUP_WAIT` |
 | `LinkLost`, `ReadDisc` | `run_phases` on `Received::Reset`, `Lost` and `Closed` |
 | settling as forwarded | `FwdAction::MarkForwarded`, `ForwardHandle::confirm_sent`, the store's `confirm_sent` |
 | settling as refused | `FwdAction::MarkRefused` from `AwaitingFs::process_line`, `ForwardHandle::confirm_sent`, the store's `confirm_sent` |
