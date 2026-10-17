@@ -38,10 +38,6 @@ fn main_nav(node_id: &station::Id) -> Markup {
     }
 }
 
-/// Render a complete HTML page with optional extra CSS and a navigation bar.
-///
-/// This is the shared skeleton used by all page modules.  The `nav` parameter
-/// allows each module to supply its own navigation bar (or use `main_nav`).
 pub(crate) fn base_page(
     title: &str,
     node_id: &station::Id,
@@ -49,16 +45,34 @@ pub(crate) fn base_page(
     css_extra: &str,
     body: &Markup,
 ) -> Markup {
+    document(title, node_id, css_extra, &html! {}, nav, body, &html! {})
+}
+
+/// Render a complete HTML page with optional extra CSS and a navigation bar.
+///
+/// This is the shared skeleton used by all page modules.  The `nav` parameter
+/// allows each module to supply its own navigation bar (or use `main_nav`).
+pub(crate) fn document(
+    title: &str,
+    node_id: &station::Id,
+    css_extra: &str,
+    head: &Markup,
+    nav: &Markup,
+    body: &Markup,
+    foot: &Markup,
+) -> Markup {
     html! {
         (DOCTYPE)
         html {
             head {
                 title { (node_id) " - " (title) }
                 style { (PreEscaped(style::BASE_CSS)) (PreEscaped(css_extra)) }
+                (head)
             }
             body {
                 (nav)
                 (body)
+                (foot)
             }
         }
     }

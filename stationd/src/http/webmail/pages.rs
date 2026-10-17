@@ -7,12 +7,12 @@
 
 use urf::types::message;
 
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{Markup, PreEscaped, html};
 use urf::types::station;
 
 use crate::http::link;
 
-use crate::http::style;
+use crate::http::layout;
 
 /// When a message was created, or a dash where the store never said.
 pub(crate) fn date(at: jiff::Timestamp) -> String {
@@ -128,58 +128,45 @@ fn page_with_refresh(
     body: &Markup,
     auto_refresh: bool,
 ) -> Markup {
-    html! {
-        (DOCTYPE)
-        html {
-            head {
-                title { (node_id) " - WebMail - " (title) }
-                @if auto_refresh {
-                    meta http-equiv="refresh" content="300";
-                }
-                style { (PreEscaped(style::BASE_CSS)) (PreEscaped(EXTRA_CSS)) }
-                script src="https://unpkg.com/htmx.org@2.0.4"
-                    integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"
-                    crossorigin="anonymous" {}
-            }
-            body {
-                (webmail_nav(node_id))
-                (body)
-                script src="/webmail/webscript.js" {}
-            }
+    let head = html! {
+        @if auto_refresh {
+            meta http-equiv="refresh" content="300";
         }
-    }
+        script src="https://unpkg.com/htmx.org@2.0.4"
+            integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+"
+            crossorigin="anonymous" {}
+    };
+    let foot = html! {
+        script src="/webmail/webscript.js" {}
+    };
+    let title = format!("WebMail - {title}");
+    layout::document(&title, node_id, EXTRA_CSS, &head, &webmail_nav(node_id), body, &foot)
 }
 
 /// Login page with callsign and password fields.
 pub(crate) fn page_login(node_id: &station::Id, error: Option<&str>) -> Markup {
-    html! {
-        (DOCTYPE)
-        html {
-            head {
-                title { (node_id) " - WebMail Login" }
-                style { (PreEscaped(style::BASE_CSS)) (PreEscaped(EXTRA_CSS)) }
-            }
-            body {
-                div.nav {
-                    strong { (node_id) " WebMail" }
-                    " | "
-                    a href="/" { "Back to Node" }
-                }
-                h2 { "WebMail Login" }
-                @if let Some(msg) = error {
-                    p.error { (msg) }
-                }
-                form method="POST" action="/webmail/login" {
-                    label { "Callsign:" }
-                    input type="text" name="call" required autofocus;
-                    label { "Password:" }
-                    input type="password" name="password" required;
-                    br;
-                    input type="submit" value="Login";
-                }
-            }
+    let nav = html! {
+        div.nav {
+            strong { (node_id) " WebMail" }
+            " | "
+            a href="/" { "Back to Node" }
         }
-    }
+    };
+    let body = html! {
+        h2 { "WebMail Login" }
+        @if let Some(msg) = error {
+            p.error { (msg) }
+        }
+        form method="POST" action="/webmail/login" {
+            label { "Callsign:" }
+            input type="text" name="call" required autofocus;
+            label { "Password:" }
+            input type="password" name="password" required;
+            br;
+            input type="submit" value="Login";
+        }
+    };
+    layout::base_page("WebMail Login", node_id, &nav, EXTRA_CSS, &body)
 }
 
 /// Paginated message list page.
