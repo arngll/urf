@@ -1237,7 +1237,7 @@ fn compressed_batch(data: &[u8]) -> Vec<(Pid, Bytes)> {
 }
 
 fn compressed_batch_under(pid: Pid, data: &[u8]) -> Vec<(Pid, Bytes)> {
-    let mut plaintext = vec![pid.to_byte()];
+    let mut plaintext = vec![u8::from(pid)];
     plaintext.extend_from_slice(data);
     let deflated = protocol::ax25::compress::compress(&plaintext).expect("counted lines compress");
     let last = deflated.len().div_ceil(256) - 1;

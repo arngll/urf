@@ -372,10 +372,13 @@ and the steps above left pieces behind.  Each is a step here:
     (urf-knn.3).  A monitored frame on the packet interface carries
     what packetd read of it: the control field (`Ax25Control`), the
     PID, the information and which digipeaters repeated it, beside
-    the bytes.  `urf-protocol` converts a control field to and from
-    the interface's (feature `packet-api`); kissemud's monitor takes a
-    frame from those fields, and its tests build them, where it had
-    parsed the bytes.  `timberwolf/testutil`, a test tool, keeps
+    the bytes.  `urf::packet::Frame` (feature `packet-api`) is that
+    frame as a program holds it, and `urf::packet::wire` converts it
+    to and from the interface's `ax25.Frame`, beside the address
+    conversions; `urf-protocol` stays free of the interface.  An I or
+    S frame under no modulus is malformed.  kissemud's monitor takes
+    that frame, and its tests build one, where it had parsed the
+    bytes.  `timberwolf/testutil`, a test tool, keeps
     `protocol` for `decode`'s `well_formed` (urf-knn.4).
 
 32. **`urf::retry` waits on `backon`** (urf-knn.49).  RUSTSEC-2025-0012

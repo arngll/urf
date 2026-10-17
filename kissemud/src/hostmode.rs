@@ -7,7 +7,6 @@ use urf_protocol::ax25::{ControlField, UnnumberedKind};
 
 use crate::config::Streams;
 use crate::engine;
-use crate::monitor;
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd};
 
@@ -419,14 +418,11 @@ fn reply(channel: u8, code: Code, text: &str) -> Vec<Action> {
     vec![Action::Output(encoded(channel, code, text.as_bytes()))]
 }
 
-fn header(frame: &monitor::Frame) -> String {
+fn header(frame: &urf::packet::Frame) -> String {
     let mut header = format!("fm {} to {}", frame.src, frame.dst);
-    for (n, (hop, repeated)) in frame.via.iter().enumerate() {
+    for (n, hop) in frame.via.iter().enumerate() {
         header.push_str(if n == 0 { " via " } else { " " });
         header.push_str(&hop.to_string());
-        if *repeated {
-            header.push('*');
-        }
     }
     header.push_str(" ctl ");
     match frame.control {
@@ -437,13 +433,13 @@ fn header(frame: &monitor::Frame) -> String {
         ControlField::U { kind, .. } => header.push_str(&kind.to_string()),
     }
     if let Some(pid) = frame.pid {
-        header.push_str(&format!(" pid {pid:02X}"));
+        header.push_str(&format!(" pid {:02X}", u8::from(pid)));
     }
     header
 }
 
 impl Filter {
-    fn admits(self, frame: &monitor::Frame) -> bool {
+    fn admits(self, frame: &urf::packet::Frame) -> bool {
         match frame.control {
             ControlField::I { .. } => self.information,
             ControlField::U { kind: UnnumberedKind::Ui, .. } => self.unproto,
@@ -524,7 +520,7 @@ impl FrontEnd for Session {
         Vec::new()
     }
 
-    fn on_monitored(&mut self, frame: &monitor::Frame) -> Vec<Action> {
+    fn on_monitored(&mut self, frame: &urf::packet::Frame) -> Vec<Action> {
         if !self.filter.is_some_and(|filter| filter.admits(frame)) {
             return Vec::new();
         }
@@ -564,7 +560,7 @@ impl FrontEnd for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::monitor::tests::{heard, i, id, sabm, ui};
+    use crate::tnc::fixtures::{i, id, sabm, ui};
 
     fn host_session() -> Session {
         let mut s = Session::new(id("N7LEM"), Streams::new(4).unwrap());
@@ -770,9 +766,9 @@ mod tests {
         );
         assert_eq!(s.on_unproto_sent(), [Action::Output(vec![0, 0])]);
 
-        let aprs = heard(ui("W1AW", "APRS", &[("RELAY", true), ("WIDE2-1", false)], b"hi\r"));
-        let info = heard(i("KZ2X", "W1AW", 2, 5, b"good morning"));
-        let sabm = heard(sabm("KZ2X", "W1AW"));
+        let aprs = ui("W1AW", "APRS", &[("RELAY", true), ("WIDE2-1", false)], b"hi\r");
+        let info = i("KZ2X", "W1AW", 2, 5, b"good morning");
+        let sabm = sabm("KZ2X", "W1AW");
         assert_eq!(said(&mut s, 0, "M"), reply(0, 1, "N"));
         assert_eq!(s.on_monitored(&aprs), []);
         assert_eq!(said(&mut s, 0, "G"), [0, 0]);

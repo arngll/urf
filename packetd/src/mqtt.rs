@@ -15,18 +15,13 @@
 //! or `sent`.
 
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
-use protocol::ax25::{Addressed, Frame};
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde::Serialize;
 use tracing::{debug, info, warn};
 use urf::retry::Backoff;
 use urf::types::station;
-use urf_protocol::ax25::Modulus;
-use urf_protocol::ax25::{ControlField, Final, Poll, PollFinal};
 
 use crate::config::MqttConfig;
 use crate::listener::Ports;
@@ -162,68 +157,29 @@ fn publish_frame(
         tracing::debug!(port = %frame.port, "a frame on a port that is gone is not published");
         return;
     };
-    if let Some(trace) = trace_of(&frame.raw, port.to_string(), direction, frame.at_unix_ms) {
+    if let Some(typed) = frame.typed() {
+        let trace = trace_of(&typed, port.to_string(), direction, frame.at_unix_ms);
         let json = serde_json::to_vec(&trace).unwrap_or_default();
         publish(client, &trace_topic(node, direction, &port), json);
     }
     publish(client, &kiss_topic(node, direction, &port), frame.raw.to_vec());
 }
 
-/// The trace of an AX.25 frame, or none for what does not read as one.
-/// I- and S-frames are read at modulus 8, as the monitor does: which
-/// modulus a link runs is the link's to know.
-fn trace_of(raw: &Bytes, port: String, direction: Direction, at_unix_ms: i64) -> Option<Trace> {
-    let addressed = Addressed::parse(raw).ok()?;
-    let digis = addressed
-        .path()
-        .hops()
-        .map(|(id, repeated)| if repeated { format!("{id}*") } else { id.to_string() })
-        .collect();
-    let src = addressed.src_id().to_string();
-    let dst = addressed.dst_id().to_string();
-    let frame = addressed.into_frame(Modulus::Mod8).ok()?;
-    Some(Trace {
-        src,
-        dst,
-        digis,
-        frame_type: control_text(&frame),
-        body: text_lines(frame.info()).join("\n"),
+fn trace_of(
+    frame: &urf::packet::Frame,
+    port: String,
+    direction: Direction,
+    at_unix_ms: i64,
+) -> Trace {
+    Trace {
+        src: frame.src.to_string(),
+        dst: frame.dst.to_string(),
+        digis: frame.via.iter().map(ToString::to_string).collect(),
+        frame_type: frame.frame_type(),
+        body: text_lines(&frame.info).join("\n"),
         port,
         direction,
         timestamp: at_unix_ms.div_euclid(1000),
-    })
-}
-
-/// What the control field says, the way the monitor prints it: the
-/// frame's kind and numbers, `p` or `f` for a poll or final bit, and
-/// the PID and length when there is information.
-fn control_text(frame: &Frame) -> String {
-    let mut out = match frame.control() {
-        ControlField::I { ns, nr, poll } => {
-            let mut text = format!("I s{} r{}", ns.value(), nr.value());
-            if matches!(poll, Poll::Poll) {
-                text.push_str(" p");
-            }
-            text
-        }
-        ControlField::S { kind, nr, poll_final } => {
-            format!("{} r{}{}", kind, nr.value(), poll_or_final(poll_final))
-        }
-        ControlField::U { kind, poll_final } => {
-            format!("{kind}{}", poll_or_final(poll_final))
-        }
-    };
-    if let Some(pid) = frame.pid() {
-        write!(out, " pid={:02X} len={}", pid.to_byte(), frame.info().len()).ok();
-    }
-    out
-}
-
-fn poll_or_final(poll_final: PollFinal) -> &'static str {
-    match poll_final {
-        PollFinal::Poll(Poll::Poll) => " p",
-        PollFinal::Final(Final::Final) => " f",
-        _ => "",
     }
 }
 

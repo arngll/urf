@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use protocol::ax25::Unnumbered;
+use bytes::Bytes;
+use protocol::ax25::{Addressed, Frame};
 use urf::types::station::testing::id;
 use urf_protocol::ax25::Pid;
 
@@ -16,7 +17,9 @@ fn a_trace_names_the_frame_as_the_monitor_does() {
     );
     let mut heard = Addressed::parse(&frame.encode()).unwrap();
     heard.digipeat(&[id("RELAY")]);
-    let trace = trace_of(&heard.encode(), "vhf0".into(), Direction::Rcvd, 12_345_678).unwrap();
+    let raw = heard.encode();
+    let seen = monitor::Frame::ax25(crate::port::LOCAL, &heard, raw, false, None);
+    let trace = trace_of(&seen.typed().unwrap(), "vhf0".into(), Direction::Rcvd, 12_345_678);
     assert_eq!(
         serde_json::to_string(&trace).unwrap(),
         r#"{"from":"N7LEM","to":"W1AW","digis":["RELAY*","WIDE2-1"],"frame_type":"UI pid=F0 len=7","body":"Hello\n.","port":"vhf0","direction":"rcvd","timestamp":12345}"#
@@ -25,13 +28,8 @@ fn a_trace_names_the_frame_as_the_monitor_does() {
 
 #[test]
 fn a_frame_that_is_not_ax25_has_no_trace() {
-    assert!(trace_of(&Bytes::from_static(&[0u8; 10]), "vhf0".into(), Direction::Rcvd, 0).is_none());
-}
-
-#[test]
-fn the_control_text_says_the_kind_the_numbers_and_the_bit() {
-    let sabm = Frame::command_u(id("W1AW"), id("N7LEM"), Unnumbered::Sabm, Poll::Poll);
-    assert_eq!(control_text(&sabm), "SABM p");
+    let seen = monitor::Frame::arngll(crate::port::LOCAL, Bytes::from_static(&[0u8; 10]), false);
+    assert_eq!(seen.typed(), None);
 }
 
 #[test]

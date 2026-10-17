@@ -33,7 +33,7 @@ fn segment_splits_large_payload() {
     let first = &segments[0].1;
     assert_eq!(first[0] & 0x80, 0x80, "F=1");
     assert_eq!(first[0] & 0x7F, 2, "2 segments remaining");
-    assert_eq!(first[1], Pid::NoLayer3.to_byte());
+    assert_eq!(first[1], u8::from(Pid::NoLayer3));
     assert_eq!(&first[2..], b"01234567");
 
     // Second: F=0, remaining=1.
@@ -118,7 +118,7 @@ fn reassemble_first_segment_truncated_no_pid() {
 fn reset_clears_partial_reassembly() {
     let mut ss = SegmentSession::new();
     // First segment with remaining=1.
-    let first = Bytes::from(vec![0x81, Pid::NoLayer3.to_byte(), b'A']);
+    let first = Bytes::from(vec![0x81, u8::from(Pid::NoLayer3), b'A']);
     assert_eq!(
         ss.reassemble_inbound(Pid::SegmentationFragment, first),
         ReassembleResult::Accumulating,
@@ -141,7 +141,7 @@ fn reset_clears_partial_reassembly() {
 #[test]
 fn a_frame_that_is_not_a_segment_cuts_off_the_unit_and_is_delivered() {
     let mut ss = SegmentSession::new();
-    let first = Bytes::from(vec![0x81, Pid::NoLayer3.to_byte(), b'A']);
+    let first = Bytes::from(vec![0x81, u8::from(Pid::NoLayer3), b'A']);
     assert_eq!(
         ss.reassemble_inbound(Pid::SegmentationFragment, first),
         ReassembleResult::Accumulating,
@@ -159,12 +159,12 @@ fn a_frame_that_is_not_a_segment_cuts_off_the_unit_and_is_delivered() {
 #[test]
 fn a_first_segment_while_reassembling_cuts_off_the_unit_and_starts_its_own() {
     let mut ss = SegmentSession::new();
-    let first = Bytes::from(vec![0x81, Pid::NoLayer3.to_byte(), b'A']);
+    let first = Bytes::from(vec![0x81, u8::from(Pid::NoLayer3), b'A']);
     assert_eq!(
         ss.reassemble_inbound(Pid::SegmentationFragment, first),
         ReassembleResult::Accumulating,
     );
-    let second_first = Bytes::from(vec![0x81, Pid::NetRom.to_byte(), b'B']);
+    let second_first = Bytes::from(vec![0x81, u8::from(Pid::NetRom), b'B']);
     assert_eq!(
         ss.reassemble_inbound(Pid::SegmentationFragment, second_first),
         ReassembleResult::Abandoned { lost: Error::CutOff, then: None },
@@ -178,12 +178,12 @@ fn a_first_segment_while_reassembling_cuts_off_the_unit_and_starts_its_own() {
 #[test]
 fn a_whole_first_segment_while_reassembling_cuts_off_the_unit_and_is_delivered() {
     let mut ss = SegmentSession::new();
-    let first = Bytes::from(vec![0x81, Pid::NoLayer3.to_byte(), b'A']);
+    let first = Bytes::from(vec![0x81, u8::from(Pid::NoLayer3), b'A']);
     assert_eq!(
         ss.reassemble_inbound(Pid::SegmentationFragment, first),
         ReassembleResult::Accumulating,
     );
-    let whole = Bytes::from(vec![0x80, Pid::NoLayer3.to_byte(), b'D']);
+    let whole = Bytes::from(vec![0x80, u8::from(Pid::NoLayer3), b'D']);
     assert_eq!(
         ss.reassemble_inbound(Pid::SegmentationFragment, whole),
         ReassembleResult::Abandoned {
@@ -241,7 +241,7 @@ fn preserves_original_pid() {
     let segments = ss.segment_outbound(Pid::NetRom, &data, 10).unwrap();
 
     // First segment has the NetRom PID in byte 1.
-    assert_eq!(segments[0].1[1], Pid::NetRom.to_byte());
+    assert_eq!(segments[0].1[1], u8::from(Pid::NetRom));
 
     // Roundtrip preserves PID.
     let mut rs = SegmentSession::new();
@@ -407,7 +407,7 @@ fn n1_two_refuses_a_payload_requiring_segmentation() {
 #[test]
 fn a_first_segment_cut_short_while_reassembling_is_its_own_error() {
     let mut ss = SegmentSession::new();
-    let first = Bytes::from(vec![0x81, Pid::NoLayer3.to_byte(), b'A']);
+    let first = Bytes::from(vec![0x81, u8::from(Pid::NoLayer3), b'A']);
     assert_eq!(
         ss.reassemble_inbound(Pid::SegmentationFragment, first),
         ReassembleResult::Accumulating,

@@ -3,6 +3,7 @@
 mod bind;
 mod circuit;
 mod ends;
+mod frame;
 #[cfg(feature = "kdl")]
 pub mod identity;
 mod listener;
@@ -24,6 +25,7 @@ pub use ends::{
     Caller, Closed, Connect, ConnectFailed, Ends, Established, Listen, Local, NotEstablished,
     failed,
 };
+pub use frame::{Frame, Hop};
 #[cfg(feature = "kdl")]
 pub use identity::Identity;
 pub use listener::{Held, Listener};

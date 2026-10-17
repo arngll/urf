@@ -525,6 +525,10 @@
     "decode_only": "the monitor reads the frames the engine reports and writes none",
     "never_panics": "urf monitor::tests::properties::any_frames_are_decoded_or_passed_over"
   },
+  "urf/src/packet/wire.rs::Frame": {
+    "round_trip": "urf packet::tests::properties::a_frame_crosses_and_comes_back",
+    "never_panics": "urf packet::tests::properties::any_ax25_frame_is_a_frame_or_is_refused"
+  },
   "urf/src/packet/wire.rs::ClientPid": {
     "round_trip": "urf packet::tests::properties::a_pid_is_a_clients_exactly_when_it_is_a_byte_the_implementation_does_not_own",
     "never_panics": "urf packet::tests::properties::a_pid_is_a_clients_exactly_when_it_is_a_byte_the_implementation_does_not_own"

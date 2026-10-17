@@ -210,7 +210,7 @@ impl SegmentSession {
         first_info.push(
             SegmentControl::new().with_first(true).with_remaining(segments_remaining).into_bits(),
         );
-        first_info.push(pid.to_byte());
+        first_info.push(u8::from(pid));
         first_info.extend_from_slice(first_data);
         segments.push((Pid::SegmentationFragment, Bytes::from(first_info)));
 
@@ -266,7 +266,7 @@ impl SegmentSession {
 
     /// A first segment: byte 1 is the original PID, the rest is data.
     fn first(&mut self, remaining: Remaining, input: &mut Input<'_>) -> ReassembleResult {
-        let Ok(pid) = binary::u8::<_, EmptyError>.map(Pid::from_byte).parse_next(input) else {
+        let Ok(pid) = binary::u8::<_, EmptyError>.map(Pid::from).parse_next(input) else {
             return ReassembleResult::Error(Error::HeaderTruncated);
         };
         let Some(awaiting) = Outstanding::after(remaining) else {

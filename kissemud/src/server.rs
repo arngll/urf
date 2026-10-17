@@ -20,7 +20,6 @@ use tracing::{debug, error, info, trace, warn};
 use crate::config::{Mode, Port};
 use crate::engine::Paclen;
 use crate::engine::{self, Circuit, Event, Uplink};
-use crate::monitor;
 use crate::pty::{PtyConfig, open_pty};
 use crate::tnc::{Action, FrontEnd};
 use crate::{hostmode, tnc2};
@@ -148,7 +147,7 @@ async fn tnc_emu_loop(
             }
 
             Some(raw) = heard.recv() => {
-                match monitor::Frame::heard(&raw) {
+                match urf::packet::Frame::try_from(&raw) {
                     Ok(frame) => {
                         let actions = emulator.session.on_monitored(&frame);
                         emulator.dispatch(actions).await?;

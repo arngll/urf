@@ -83,7 +83,7 @@ fn unnumbered_kind() -> impl Strategy<Value = UnnumberedKind> {
 fn control(modulus: Modulus, cr: CommandResponse) -> impl Strategy<Value = ControlField> {
     prop_oneof![
         (seq(modulus), seq(modulus), any::<bool>()).prop_map(move |(ns, nr, poll)| {
-            ControlField::I { ns, nr, poll: if poll { Poll::Poll } else { Poll::NoPoll } }
+            ControlField::I { ns, nr, poll: Poll::from_bit(poll) }
         }),
         (supervisory_kind(), seq(modulus), any::<bool>()).prop_map(move |(kind, nr, bit)| {
             ControlField::S { kind, nr, poll_final: crate::ax25::frame::poll_final(bit, cr) }
@@ -102,7 +102,7 @@ pub(crate) fn frame(modulus: Modulus) -> impl Strategy<Value = Frame> {
         let cr = path.command_response();
         (Just(path), control(modulus, cr), any::<u8>(), prop::collection::vec(any::<u8>(), 0..64))
             .prop_map(|(path, control, pid, info)| {
-                let pid = Pid::from_byte(pid);
+                let pid = Pid::from(pid);
                 let info = Bytes::from(info);
                 let body = match control {
                     ControlField::I { ns, nr, poll } => Body::I { ns, nr, poll, pid, info },
@@ -110,7 +110,7 @@ pub(crate) fn frame(modulus: Modulus) -> impl Strategy<Value = Frame> {
                         Body::S { kind, nr, poll_final, info }
                     }
                     ControlField::U { kind, poll_final } => {
-                        let pid = [pid.to_byte()];
+                        let pid = [u8::from(pid)];
                         let kind = Unnumbered::read(kind, &mut crate::wire::Input::new(&pid))
                             .expect("a PID for a UI frame");
                         Body::U { kind, poll_final, info }

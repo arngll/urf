@@ -3,29 +3,14 @@
 use super::*;
 
 fn observed(service: &Service, f: &crate::monitor::Frame, pids: &[u8]) -> Option<v1::Observed> {
-    let pid = f.parsed.as_ref().and_then(protocol::ax25::Frame::pid).map(Pid::to_byte);
+    let typed = f.typed();
+    let pid = typed.as_ref().and_then(|t| t.pid).map(u8::from);
     if !pids.is_empty() && !pid.is_some_and(|p| pids.contains(&p)) {
         return None;
     }
-    let frame = match (&f.parsed, f.src, f.dst) {
-        (Some(parsed), Some(src), Some(dst)) => v1::observed::Frame::Ax25(v1::ax25::Frame {
-            destination: Some(wire::ax25(dst)),
-            source: Some(wire::ax25(src)),
-            via: f
-                .via
-                .iter()
-                .map(|&(hop, repeated)| v1::ax25::Digipeater {
-                    address: Some(wire::ax25(hop)),
-                    repeated,
-                })
-                .collect(),
-            command: parsed.command_response() == protocol::ax25::frame::CommandResponse::Command,
-            control: Some(wire::control(parsed.control())),
-            modulus: wire::modulus(f.modulus).into(),
-            pid: pid.map(u32::from),
-            info: parsed.info().to_vec(),
-        }),
-        _ => v1::observed::Frame::Undecodable(v1::Undecodable {}),
+    let frame = match &typed {
+        Some(typed) => v1::observed::Frame::Ax25(v1::ax25::Frame::from(typed)),
+        None => v1::observed::Frame::Undecodable(v1::Undecodable {}),
     };
     Some(v1::Observed {
         port: service.port_name(f.port),

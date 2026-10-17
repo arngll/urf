@@ -44,12 +44,7 @@ pub enum ControlDecodeError {
 
 /// Build the P/F bit from a raw bool and command/response context.
 pub(crate) fn poll_final(set: bool, cr: CommandResponse) -> PollFinal {
-    match cr {
-        CommandResponse::Command | CommandResponse::OldVersion => {
-            PollFinal::Poll(if set { Poll::Poll } else { Poll::NoPoll })
-        }
-        CommandResponse::Response => PollFinal::Final(Final::from_bit(set)),
-    }
+    PollFinal::from_bit(set, cr != CommandResponse::Response)
 }
 
 /// A control field on the wire: one byte, or two for an I or S frame
@@ -159,7 +154,7 @@ pub(crate) fn decode_control_mod8(
         debug_assert_eq!(ctl.i_marker(), 0);
         let ns = Seq::wrapping(ctl.ns(), Modulus::Mod8);
         let nr = Seq::wrapping(ctl.nr(), Modulus::Mod8);
-        let poll = if ctl.poll() { Poll::Poll } else { Poll::NoPoll };
+        let poll = Poll::from_bit(ctl.poll());
         Ok(ControlField::I { ns, nr, poll })
     } else if byte & 0x03 == 0x01 {
         // S frame: bits 0-1 = 01.
@@ -238,7 +233,7 @@ pub(crate) fn decode_control_mod128(
         let b1 = ControlMod128B1::from_bits(bytes[1]);
         let ns = Seq::wrapping(b0.ns(), Modulus::Mod128);
         let nr = Seq::wrapping(b1.nr(), Modulus::Mod128);
-        let poll = if b1.poll_final() { Poll::Poll } else { Poll::NoPoll };
+        let poll = Poll::from_bit(b1.poll_final());
         Ok(ControlField::I { ns, nr, poll })
     } else if bytes[0] & 0x03 == 0x01 {
         // S frame.
@@ -504,17 +499,24 @@ pub enum Unnumbered {
 
 impl Unnumbered {
     pub(crate) fn read(kind: UnnumberedKind, input: &mut Input<'_>) -> Result<Self, Error> {
-        Ok(match kind {
+        match kind {
+            UnnumberedKind::Ui => Ok(Self::Ui(pid(input)?)),
+            kind => Ok(Self::of(kind, Pid::NoLayer3)),
+        }
+    }
+
+    pub fn of(kind: UnnumberedKind, pid: Pid) -> Self {
+        match kind {
             UnnumberedKind::Sabm => Self::Sabm,
             UnnumberedKind::Sabme => Self::Sabme,
             UnnumberedKind::Disc => Self::Disc,
             UnnumberedKind::Dm => Self::Dm,
             UnnumberedKind::Ua => Self::Ua,
             UnnumberedKind::Frmr => Self::Frmr,
-            UnnumberedKind::Ui => Self::Ui(pid(input)?),
+            UnnumberedKind::Ui => Self::Ui(pid),
             UnnumberedKind::Xid => Self::Xid,
             UnnumberedKind::Test => Self::Test,
-        })
+        }
     }
 
     fn pid(self) -> Option<Pid> {
@@ -590,7 +592,7 @@ impl Body {
 }
 
 fn pid(input: &mut Input<'_>) -> Result<Pid, Error> {
-    binary::u8.map(Pid::from_byte).parse_next(input)
+    binary::u8.map(Pid::from).parse_next(input)
 }
 
 fn rest(input: &mut Input<'_>) -> Bytes {
@@ -628,7 +630,7 @@ impl Frame {
         let mut out = self.path.encode();
         out.extend_from_slice(encode_control(&self.control()).as_bytes());
         if let Some(pid) = self.pid() {
-            out.push(pid.to_byte());
+            out.push(u8::from(pid));
         }
         out.extend_from_slice(self.info());
 
@@ -667,6 +669,32 @@ impl Frame {
     pub fn as_dama_master(mut self) -> Self {
         self.path.src.reserved &= !0b01;
         self
+    }
+
+    pub fn new(
+        dst: station::Id,
+        src: station::Id,
+        control: ControlField,
+        pid: Pid,
+        info: Bytes,
+    ) -> Self {
+        let path = |poll_final| match poll_final {
+            PollFinal::Poll(_) => Path::command(dst, src),
+            PollFinal::Final(_) => Path::response(dst, src),
+        };
+        match control {
+            ControlField::I { ns, nr, poll } => {
+                Self { path: Path::command(dst, src), body: Body::I { ns, nr, poll, pid, info } }
+            }
+            ControlField::S { kind, nr, poll_final } => Self {
+                path: path(poll_final),
+                body: Body::S { kind, nr, poll_final, info: Bytes::new() },
+            },
+            ControlField::U { kind, poll_final } => Self {
+                path: path(poll_final),
+                body: Body::U { kind: Unnumbered::of(kind, pid), poll_final, info },
+            },
+        }
     }
 
     /// Build a command U-frame (dst C=1, src C=0).

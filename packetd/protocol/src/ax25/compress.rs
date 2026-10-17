@@ -159,7 +159,7 @@ impl CompressSession {
             return (pid, data);
         }
         // Prepend original PID byte before compressing.
-        let mut plaintext = vec![pid.to_byte()];
+        let mut plaintext = vec![u8::from(pid)];
         plaintext.extend_from_slice(&data);
         match compress(&plaintext) {
             Some(compressed) if compressed.len() <= self.max_info_len as usize => {
@@ -202,7 +202,7 @@ impl CompressSession {
                     }
                     Ok(decompressed) => {
                         // First byte is original PID — strip it.
-                        let pid = Pid::from_byte(decompressed[0]);
+                        let pid = Pid::from(decompressed[0]);
                         DecompressResult::Decompressed(pid, Bytes::from(decompressed).slice(1..))
                     }
                     Err(e) => DecompressResult::Error(e),

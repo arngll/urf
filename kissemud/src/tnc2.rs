@@ -8,7 +8,6 @@
 use crate::config::Streams;
 use crate::engine;
 use crate::engine::Paclen;
-use crate::monitor;
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd};
 use urf::types::aprs;
@@ -433,12 +432,14 @@ impl FrontEnd for Session {
         vec![Action::Output(format!("*** DATA LOST from {call}\r\n").into_bytes())]
     }
 
-    fn on_monitored(&mut self, frame: &monitor::Frame) -> Vec<Action> {
+    fn on_monitored(&mut self, frame: &urf::packet::Frame) -> Vec<Action> {
         if !self.monitor || !frame.carries_information() {
             return Vec::new();
         }
-        let via =
-            frame.via.iter().map(|&(hop, repeated)| aprs::Hop { call: hop.to_string(), repeated });
+        let via = frame
+            .via
+            .iter()
+            .map(|hop| aprs::Hop { call: hop.id.to_string(), repeated: hop.repeated });
         let mut line =
             format!("{}>{}{}:", frame.src, frame.dst, aprs::Path(via.collect())).into_bytes();
         let info = &frame.info;
@@ -860,15 +861,15 @@ mod tests {
 
     #[test]
     fn monitor_prints_information_frames_in_tnc2_format() {
-        use crate::monitor::tests::{heard, i, sabm, ui};
+        use crate::tnc::fixtures::{i, sabm, ui};
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
-        let aprs = heard(ui(
+        let aprs = ui(
             "W1AW",
             "APRS",
             &[("RELAY", true), ("WIDE2-1", true), ("WIDE3-3", false)],
             b"hello\r",
-        ));
+        );
         assert_eq!(s.on_monitored(&aprs), []);
         assert_eq!(
             s.process_input(b"MON ON\r"),
@@ -880,10 +881,10 @@ mod tests {
             b"W1AW>APRS,RELAY,WIDE2-1*,WIDE3-3:hello\r\n"
         );
         assert_eq!(
-            collect_output(&s.on_monitored(&heard(i("KZ2X", "W1AW", 2, 5, b"good morning")))),
+            collect_output(&s.on_monitored(&i("KZ2X", "W1AW", 2, 5, b"good morning"))),
             b"KZ2X>W1AW:good morning\r\n"
         );
-        assert_eq!(s.on_monitored(&heard(sabm("KZ2X", "W1AW"))), []);
+        assert_eq!(s.on_monitored(&sabm("KZ2X", "W1AW")), []);
         assert_eq!(collect_output(&s.process_input(b"MON\r")), b"MONITOR ON\r\ncmd: ");
         assert_eq!(
             s.process_input(b"MON OFF\r"),

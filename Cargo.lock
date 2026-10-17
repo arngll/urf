@@ -2903,6 +2903,7 @@ name = "kissemud"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "clap",
  "kdl",
  "nix 0.31.3",
@@ -6791,6 +6792,7 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "unicode-width 0.2.2",
+ "urf-protocol",
  "wildmatch",
  "winnow 1.0.4",
 ]

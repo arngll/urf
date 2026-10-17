@@ -6,9 +6,6 @@ use packet_api::v1;
 use tonic::Status;
 use tonic_types::{ErrorDetails, StatusExt};
 use urf::types::station;
-use urf_protocol::ax25::{
-    ControlField, Final, Modulus, Poll, PollFinal, SupervisoryKind, UnnumberedKind,
-};
 
 use crate::listener::{Address, Kind, Taken};
 
@@ -155,66 +152,6 @@ pub(crate) fn established_inbound(number: u64, taken: &Taken, port: String) -> v
         }),
     };
     v1::Established { number, protocol: Some(protocol) }
-}
-
-fn poll(p: Poll) -> bool {
-    p == Poll::Poll
-}
-
-fn poll_final(pf: PollFinal) -> bool {
-    match pf {
-        PollFinal::Poll(p) => poll(p),
-        PollFinal::Final(f) => f == Final::Final,
-    }
-}
-
-pub(crate) fn control(control: ControlField) -> v1::ax25::Control {
-    use v1::ax25::control::Kind as K;
-    let kind = match control {
-        ControlField::I { ns, nr, poll: p } => K::I(v1::ax25::Information {
-            ns: u32::from(ns.value()),
-            nr: u32::from(nr.value()),
-            poll: poll(p),
-        }),
-        ControlField::S { kind, nr, poll_final: pf } => {
-            use v1::ax25::supervisory::Kind as S;
-            let kind = match kind {
-                SupervisoryKind::Rr => S::Rr,
-                SupervisoryKind::Rnr => S::Rnr,
-                SupervisoryKind::Rej => S::Rej,
-                SupervisoryKind::Srej => S::Srej,
-            };
-            K::S(v1::ax25::Supervisory {
-                kind: kind.into(),
-                nr: u32::from(nr.value()),
-                poll_final: poll_final(pf),
-            })
-        }
-        ControlField::U { kind, poll_final: pf } => {
-            use v1::ax25::unnumbered::Kind as U;
-            let kind = match kind {
-                UnnumberedKind::Sabm => U::Sabm,
-                UnnumberedKind::Sabme => U::Sabme,
-                UnnumberedKind::Disc => U::Disc,
-                UnnumberedKind::Dm => U::Dm,
-                UnnumberedKind::Ua => U::Ua,
-                UnnumberedKind::Frmr => U::Frmr,
-                UnnumberedKind::Ui => U::Ui,
-                UnnumberedKind::Xid => U::Xid,
-                UnnumberedKind::Test => U::Test,
-            };
-            K::U(v1::ax25::Unnumbered { kind: kind.into(), poll_final: poll_final(pf) })
-        }
-    };
-    v1::ax25::Control { kind: Some(kind) }
-}
-
-pub(crate) fn modulus(modulus: Option<Modulus>) -> v1::ax25::Modulus {
-    match modulus {
-        None => v1::ax25::Modulus::Unspecified,
-        Some(Modulus::Mod8) => v1::ax25::Modulus::Modulus8,
-        Some(Modulus::Mod128) => v1::ax25::Modulus::Modulus128,
-    }
 }
 
 pub(crate) fn timestamp(unix_ms: i64) -> prost_types::Timestamp {

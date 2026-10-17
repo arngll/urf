@@ -377,27 +377,27 @@ fn roundtrip_u_frmr_0x97() {
 
 #[test]
 fn pid_no_layer3() {
-    assert_eq!(Pid::from_byte(0xF0), Pid::NoLayer3);
+    assert_eq!(Pid::from(0xF0), Pid::NoLayer3);
 }
 
 #[test]
 fn pid_net_rom() {
-    assert_eq!(Pid::from_byte(0xCF), Pid::NetRom);
+    assert_eq!(Pid::from(0xCF), Pid::NetRom);
 }
 
 #[test]
 fn pid_segmentation_fragment() {
-    assert_eq!(Pid::from_byte(0x08), Pid::SegmentationFragment);
+    assert_eq!(Pid::from(0x08), Pid::SegmentationFragment);
 }
 
 #[test]
 fn pid_arpa_internet() {
-    assert_eq!(Pid::from_byte(0xCC), Pid::ArpaInternet);
+    assert_eq!(Pid::from(0xCC), Pid::ArpaInternet);
 }
 
 #[test]
 fn pid_other() {
-    assert_eq!(Pid::from_byte(0x42), Pid::Other(0x42));
+    assert_eq!(Pid::from(0x42), Pid::Other(0x42));
 }
 
 #[test]
@@ -421,8 +421,8 @@ fn pid_roundtrip_all_named() {
         (0xFF, Pid::Escape),
     ];
     for (byte, expected) in named {
-        assert_eq!(Pid::from_byte(byte), expected, "decode 0x{byte:02X}");
-        assert_eq!(expected.to_byte(), byte, "encode 0x{byte:02X}");
+        assert_eq!(Pid::from(byte), expected, "decode 0x{byte:02X}");
+        assert_eq!(u8::from(expected), byte, "encode 0x{byte:02X}");
     }
 }
 
@@ -1737,7 +1737,7 @@ mod properties {
 
         #[test]
         fn every_pid_byte_reads_back(byte in any::<u8>()) {
-            prop_assert_eq!(Pid::from_byte(byte).to_byte(), byte);
+            prop_assert_eq!(u8::from(Pid::from(byte)), byte);
         }
 
         /// A path from N7LEM to NJ7P through hops named from a pool of

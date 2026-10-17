@@ -278,7 +278,7 @@ fn a_heard_frame_is_what_packetd_read_of_it_and_crosses_back() {
     assert_eq!(v1::ax25::Frame::from(&frame), seen);
     let sabm = heard(&v1_sabm("KZ2X", "W1AW"));
     assert_eq!(
-        (sabm.control, sabm.pid, sabm.info),
+        (sabm.control, sabm.pid, sabm.info.clone()),
         (
             ControlField::U { kind: UnnumberedKind::Sabm, poll_final: PollFinal::Poll(Poll::Poll) },
             None,
@@ -326,7 +326,14 @@ fn an_i_or_s_frame_under_no_modulus_is_malformed() {
 fn a_sequence_number_beyond_the_modulus_is_malformed() {
     let seen = v1_i(v1::ax25::Modulus::Modulus8, "KZ2X", "W1AW", 9, 5, b"");
     assert_eq!(refused(Frame::try_from(&seen)), "control.i.ns: 9 is not under modulus 8");
-    let seen = v1_i(v1::ax25::Modulus::Modulus128, "KZ2X", "W1AW", 1, 300, b"");
+    let mut seen = v1_i(v1::ax25::Modulus::Modulus128, "KZ2X", "W1AW", 1, 0, b"");
+    seen.control = Some(v1::ax25::Control {
+        kind: Some(v1::ax25::control::Kind::I(v1::ax25::Information {
+            ns: 1,
+            nr: 300,
+            poll: false,
+        })),
+    });
     assert_eq!(refused(Frame::try_from(&seen)), "control.i.nr: 300 is not under modulus 128");
     let seen = v1_s(true, v1::ax25::supervisory::Kind::Rr, 8, false);
     assert_eq!(refused(Frame::try_from(&seen)), "control.s.nr: 8 is not under modulus 8");
@@ -486,10 +493,65 @@ mod properties {
         }
 
         #[test]
+        fn any_ax25_frame_is_a_frame_or_is_refused(seen in any_v1_frame()) {
+            if let Ok(frame) = Frame::try_from(&seen) {
+                prop_assert_eq!(Frame::try_from(&v1::ax25::Frame::from(&frame)), Ok(frame));
+            }
+        }
+
+        #[test]
         fn a_frame_crosses_and_comes_back(frame in any_frame()) {
             let crossed = v1::ax25::Frame::from(&frame);
             prop_assert_eq!(Frame::try_from(&crossed), Ok(frame));
         }
+    }
+
+    fn any_v1_address() -> impl Strategy<Value = v1::ax25::Address> {
+        ("[A-Z0-9a-z ]{0,7}", 0u32..20).prop_map(|(callsign, ssid)| ax25(&callsign, ssid))
+    }
+
+    fn any_v1_control() -> impl Strategy<Value = v1::ax25::Control> {
+        use v1::ax25::control::Kind;
+        let kind = prop_oneof![
+            (0u32..300, 0u32..300, any::<bool>())
+                .prop_map(|(ns, nr, poll)| Kind::I(v1::ax25::Information { ns, nr, poll })),
+            (0i32..6, 0u32..300, any::<bool>()).prop_map(|(kind, nr, poll_final)| Kind::S(
+                v1::ax25::Supervisory { kind, nr, poll_final }
+            )),
+            (0i32..11, any::<bool>())
+                .prop_map(|(kind, poll_final)| Kind::U(v1::ax25::Unnumbered { kind, poll_final })),
+        ];
+        prop::option::of(kind).prop_map(|kind| v1::ax25::Control { kind })
+    }
+
+    fn any_v1_frame() -> impl Strategy<Value = v1::ax25::Frame> {
+        (
+            prop::option::of(any_v1_address()),
+            prop::option::of(any_v1_address()),
+            prop::collection::vec((prop::option::of(any_v1_address()), any::<bool>()), 0..3),
+            any::<bool>(),
+            prop::option::of(any_v1_control()),
+            0i32..4,
+            prop::option::of(0u32..300),
+            prop::collection::vec(any::<u8>(), 0..8),
+        )
+            .prop_map(
+                |(destination, source, via, command, control, modulus, pid, info)| {
+                    v1::ax25::Frame {
+                        destination,
+                        source,
+                        via: via
+                            .into_iter()
+                            .map(|(address, repeated)| v1::ax25::Digipeater { address, repeated })
+                            .collect(),
+                        command,
+                        control,
+                        modulus,
+                        pid,
+                        info,
+                    }
+                },
+            )
     }
 
     fn any_station() -> impl Strategy<Value = station::Id> {

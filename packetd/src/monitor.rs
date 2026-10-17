@@ -90,6 +90,18 @@ impl Frame {
         }
     }
 
+    pub(crate) fn typed(&self) -> Option<urf::packet::Frame> {
+        let parsed = self.parsed.as_ref()?;
+        Some(urf::packet::Frame {
+            src: self.src?,
+            dst: self.dst?,
+            via: self.via.iter().map(|&(id, repeated)| urf::packet::Hop { id, repeated }).collect(),
+            control: parsed.control(),
+            pid: parsed.pid(),
+            info: parsed.info().clone(),
+        })
+    }
+
     /// An ARNGLL frame as it passed on `port`: no AX.25 addresses.
     pub(crate) fn arngll(port: port::Id, raw: Bytes, transmitted: bool) -> Self {
         Self {

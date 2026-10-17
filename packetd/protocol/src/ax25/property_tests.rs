@@ -30,9 +30,8 @@ fn frames() -> impl Strategy<Value = Vec<(Pid, Bytes)>> {
             (Pid::SegmentationFragment, Bytes::from(info))
         },
     );
-    let any_frame =
-        (any::<u8>().prop_map(Pid::from_byte), prop::collection::vec(any::<u8>(), 0..4))
-            .prop_map(|(pid, info)| (pid, Bytes::from(info)));
+    let any_frame = (any::<u8>().prop_map(Pid::from), prop::collection::vec(any::<u8>(), 0..4))
+        .prop_map(|(pid, info)| (pid, Bytes::from(info)));
     prop::collection::vec(prop_oneof![4 => segment, 1 => any_frame], 0..32)
 }
 
@@ -53,7 +52,7 @@ fn unit_ending_with(frames: &[(Pid, Bytes)]) -> Option<(Pid, Bytes)> {
         let (&original, first) = rest.split_first()?;
         pieces.push(first);
         return Some((
-            Pid::from_byte(original),
+            Pid::from(original),
             Bytes::from(pieces.into_iter().rev().collect::<Vec<_>>().concat()),
         ));
     }
@@ -77,7 +76,7 @@ proptest! {
     fn segments_fit_their_frames_and_reassemble_to_the_whole(
         data in data(),
         max_info_len in 3u16..=512,
-        pid in any::<u8>().prop_map(Pid::from_byte),
+        pid in any::<u8>().prop_map(Pid::from),
     ) {
         let segmented = SegmentSession::new().segment_outbound(pid, &data, max_info_len);
         if pid == Pid::SegmentationFragment {
@@ -140,7 +139,7 @@ proptest! {
     #[test]
     fn any_segments_or_compressed_pieces_are_taken_or_refused(
         pieces in prop::collection::vec(
-            (any::<u8>().prop_map(Pid::from_byte), prop::collection::vec(any::<u8>(), 0..300)),
+            (any::<u8>().prop_map(Pid::from), prop::collection::vec(any::<u8>(), 0..300)),
             0..8,
         ),
     ) {

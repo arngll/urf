@@ -6,7 +6,6 @@
 mod config;
 mod engine;
 mod hostmode;
-mod monitor;
 mod path;
 mod pty;
 mod server;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::fmt;
+
 // ---------------------------------------------------------------------------
 // Modulus
 // ---------------------------------------------------------------------------
@@ -52,6 +54,10 @@ impl Poll {
     pub fn is_set(self) -> bool {
         matches!(self, Self::Poll)
     }
+
+    pub fn from_bit(set: bool) -> Self {
+        if set { Self::Poll } else { Self::NoPoll }
+    }
 }
 
 /// The F bit on a response frame: are we answering a demand?
@@ -92,6 +98,20 @@ impl PollFinal {
         match self {
             Self::Poll(p) => p.is_set(),
             Self::Final(f) => f.is_set(),
+        }
+    }
+
+    pub fn from_bit(set: bool, command: bool) -> Self {
+        if command { Self::Poll(Poll::from_bit(set)) } else { Self::Final(Final::from_bit(set)) }
+    }
+}
+
+impl fmt::Display for PollFinal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Poll(Poll::Poll) => f.write_str(" p"),
+            Self::Final(Final::Final) => f.write_str(" f"),
+            Self::Poll(Poll::NoPoll) | Self::Final(Final::NotFinal) => Ok(()),
         }
     }
 }
@@ -204,6 +224,18 @@ pub enum ControlField {
     },
 }
 
+impl fmt::Display for ControlField {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::I { ns, nr, poll } => {
+                write!(f, "I s{} r{}{}", ns.value(), nr.value(), PollFinal::Poll(*poll))
+            }
+            Self::S { kind, nr, poll_final } => write!(f, "{kind} r{}{poll_final}", nr.value()),
+            Self::U { kind, poll_final } => write!(f, "{kind}{poll_final}"),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Pid
 // ---------------------------------------------------------------------------
@@ -252,16 +284,13 @@ pub enum Pid {
 }
 
 impl Pid {
-    /// Decode a byte as a PID.
-    /// Decode a byte as a PID.
-    pub fn from_byte(b: u8) -> Self {
-        Self::from(b)
-    }
-
-    /// Encode as a byte.
-    /// Encode as a byte.
-    pub fn to_byte(self) -> u8 {
-        u8::from(self)
+    pub fn owner(self) -> Option<&'static str> {
+        match self {
+            Self::X25Plp => Some("ROSE"),
+            Self::SegmentationFragment => Some("segmentation"),
+            Self::NetRom => Some("NET/ROM"),
+            _ => None,
+        }
     }
 }
 

@@ -146,6 +146,7 @@ tracing-log = { workspace = true, optional = true }
 tracing-opentelemetry = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
 unicode-width = { workspace = true, optional = true }
+urf-protocol.workspace = true
 winnow.workspace = true
 maidenhead = { version = "0.2", optional = true }
 station-api = { workspace = true, optional = true }

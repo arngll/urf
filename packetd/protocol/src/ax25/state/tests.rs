@@ -3027,7 +3027,7 @@ fn modulus_derived_from_seq() {
 // ================================================================
 
 fn compressed_no_layer3(data: &[u8]) -> Vec<u8> {
-    let mut plaintext = vec![urf_protocol::ax25::Pid::NoLayer3.to_byte()];
+    let mut plaintext = vec![u8::from(urf_protocol::ax25::Pid::NoLayer3)];
     plaintext.extend_from_slice(data);
     super::super::compress::compress(&plaintext).expect("repetitive data should compress")
 }

@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: ISC
+
+use std::fmt;
+
+use bytes::Bytes;
+use urf_protocol::ax25::{ControlField, Pid, UnnumberedKind};
+
+use crate::types::station;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub src: station::Id,
+    pub dst: station::Id,
+    pub via: Vec<Hop>,
+    pub control: ControlField,
+    pub pid: Option<Pid>,
+    pub info: Bytes,
+}
+
+impl Frame {
+    pub fn carries_information(&self) -> bool {
+        matches!(
+            self.control,
+            ControlField::I { .. } | ControlField::U { kind: UnnumberedKind::Ui, .. }
+        )
+    }
+
+    pub fn frame_type(&self) -> String {
+        match self.pid {
+            Some(pid) => {
+                format!("{} pid={:02X} len={}", self.control, u8::from(pid), self.info.len())
+            }
+            None => self.control.to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hop {
+    pub id: station::Id,
+    pub repeated: bool,
+}
+
+impl fmt::Display for Hop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{}", self.id, if self.repeated { "*" } else { "" })
+    }
+}

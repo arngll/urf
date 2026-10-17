@@ -97,7 +97,7 @@ fn an_input_that_compresses_to_its_own_length_is_not_compressed() {
 #[test]
 fn a_compressed_batch_longer_than_the_info_field_is_sent_plain() {
     let data = [b'A'; 100];
-    let mut plaintext = std::vec![Pid::NoLayer3.to_byte()];
+    let mut plaintext = std::vec![u8::from(Pid::NoLayer3)];
     plaintext.extend_from_slice(&data);
     assert_eq!(compress(&plaintext).map(|c| c.len()), Some(23));
     let session = CompressSession::new(true, 22);
@@ -195,7 +195,7 @@ fn a_write_on_a_link_that_did_not_agree_keeps_its_pid() {
 
 #[test]
 fn a_batch_is_read_under_the_pid_its_first_byte_names() {
-    let mut plaintext = std::vec![Pid::NetRom.to_byte()];
+    let mut plaintext = std::vec![u8::from(Pid::NetRom)];
     plaintext.extend_from_slice(&[b'A'; 300]);
     let compressed = compress(&plaintext).expect("300 of one byte compress");
     assert_eq!(
