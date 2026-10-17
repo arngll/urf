@@ -124,6 +124,11 @@ socket's `Call` ([session-manager](../stationd/design/session-manager.md)
 4.5): ubbnode holds `station::call::Calls` beside `packetd::Protocol`,
 which it uses for the monitor and the routing tables (urf-5l8.17).
 
+`testkit` is a test-only crate beside the programs: the live tests of
+packetd, stationd, ubbnode, aprsd and kissemud share its guarded
+processes, ports, logs, telnet client and packetd fixtures, and no
+program depends on it outside its tests (urf-knn.5).
+
 ## What this does not do
 
 - **Unify `urf::types` with `packetd/protocol`'s station types.**

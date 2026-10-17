@@ -26,4 +26,4 @@ weather-api.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-testkit = { path = "../packetd/testkit" }
+testkit.workspace = true

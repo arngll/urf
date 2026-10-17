@@ -12,7 +12,7 @@ members = [
   "proto/weather",
   "packetd",
   "packetd/protocol",
-  "packetd/testkit",
+  "testkit",
   "aprsd",
   "kissemud",
   "stationd",
@@ -120,7 +120,7 @@ strsim = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3"
 station-api = { path = "proto/station", package = "station" }
-testkit = { path = "packetd/testkit" }
+testkit = { path = "testkit" }
 thiserror = "2"
 tokio-rustls = "0.26"
 tokio-stream = { version = "0.1", features = ["net", "sync"] }

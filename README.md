@@ -65,7 +65,7 @@ The workspace's crates, from the bottom:
 * `packetd`: the packet protocol stack, over its sans-IO protocol
   crate `packetd/protocol`.  Its binaries are `packetd`, `packetctl`,
   `axinetd`, `call` (places a call through packetd) and `ether` (a
-  modem with no radio, for tests).  `packetd/testkit` is what the
+  modem with no radio, for tests).  `testkit` is what the
   live tests share.
 * `stationd`: the station daemon: it listens on packetd and on TCP,
   routes each session by destination, runs a program for it, and

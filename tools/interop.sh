@@ -30,7 +30,7 @@
 #
 # The workspace's binaries are built first and PACKETD_BIN names the
 # directory they land in, which must hold packetd, ether and call
-# (packetd/testkit/src/packetd.rs).
+# (testkit/src/packetd.rs).
 #
 # LINBPQ_BIN, if set, is taken as the operator's word for where a
 # built LinBPQ is, and is neither built over nor removed.  Otherwise

@@ -23,4 +23,4 @@ nix = { version = "0.31", features = ["poll", "term"] }
 urf = { path = "../urf", features = ["test-util"] }
 tempfile.workspace = true
 bytes.workspace = true
-testkit = { path = "../packetd/testkit" }
+testkit.workspace = true
