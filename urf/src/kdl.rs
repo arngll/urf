@@ -170,6 +170,80 @@ pub fn service_address(node: &KdlNode, key: &str) -> Result<crate::dial::Address
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_configuration_error_says_what_is_missing_or_wrong() {
+        assert_eq!(Error::Missing("netrom quality".into()).to_string(), "missing netrom quality");
+        assert_eq!(
+            Error::from(invalid("port \"vhf\" n2", 0, "expected an integer from 1 to 255"))
+                .to_string(),
+            "port \"vhf\" n2 = \"0\": expected an integer from 1 to 255"
+        );
+        assert_eq!(Error::Kdl("unexpected end".into()).to_string(), "unexpected end");
+    }
+
+    #[test]
+    fn a_value_read_under_a_block_is_named_by_it() {
+        assert_eq!(
+            invalid("t1", "x", "not a duration").under("port \"vhf\""),
+            invalid("port \"vhf\" t1", "x", "not a duration")
+        );
+    }
+
+    #[test]
+    fn a_bounded_integer_is_what_its_conversion_makes_of_it_or_says_its_range() {
+        let window = |n| {
+            bounded("window-size", n, "an integer from 1 to 7", |n| {
+                u8::try_from(n).ok().filter(|w| (1..=7).contains(w))
+            })
+        };
+        assert_eq!(window(7), Ok(7));
+        assert_eq!(window(8), Err(invalid("window-size", 8, "expected an integer from 1 to 7")));
+        assert_eq!(
+            ranged::<u8>("n2", 256, 0, 255),
+            Err(invalid("n2", 256, "expected an integer from 0 to 255"))
+        );
+    }
+
+    #[test]
+    fn a_duration_is_whole_seconds_or_a_span_with_units() {
+        assert_eq!(duration_value("t1", &KdlValue::Integer(3)), Ok(Duration::from_secs(3)));
+        assert_eq!(
+            duration_value("t1", &KdlValue::String("250ms".into())),
+            Ok(Duration::from_millis(250))
+        );
+        assert_eq!(
+            duration_value("t1", &KdlValue::Integer(-1)),
+            Err(invalid("t1", -1, format!("expected an integer from 0 to {}", u64::MAX)))
+        );
+        assert_eq!(
+            duration_value("t1", &KdlValue::Bool(true)),
+            Err(invalid("t1", "#true", "expected a duration"))
+        );
+    }
+
+    #[test]
+    fn a_node_s_own_argument_and_block_are_read_or_refused() {
+        let doc: KdlDocument = "port \"vhf\" { n2 3 }\nport 5\nport".parse().unwrap();
+        let nodes: Vec<&KdlNode> = nodes_named(&doc, "port").collect();
+        assert_eq!(argument(nodes[0], "port"), Ok("vhf".to_owned()));
+        assert_eq!(argument(nodes[1], "port"), Err(invalid("port", "5", "expected a string")));
+        assert_eq!(argument(nodes[2], "port"), Err(invalid("port", "", "expected a value")));
+        assert_eq!(block(nodes[0], "port").map(|b| b.nodes().len()), Ok(1));
+        assert_eq!(
+            block(nodes[1], "port").map(|_| ()),
+            Err(invalid("port", "", "expected a block"))
+        );
+    }
+
+    #[test]
+    fn audited_text_is_kdl_that_matches_its_schema() {
+        static ROOT: schema::Section =
+            schema::Section { keys: &[schema::key("n2", schema::Type::Value)] };
+        assert_eq!(audited("n2 3", &ROOT).map(|doc| doc.nodes().len()), Ok(1));
+        assert!(matches!(audited("n2 {", &ROOT), Err(Error::Kdl(_))));
+        assert!(matches!(audited("t9 3", &ROOT), Err(Error::Schema(_))));
+    }
+
     fn address(text: &str) -> Result<crate::dial::Address, Invalid> {
         let doc: KdlDocument = text.parse().expect("KDL");
         service_address(doc.get("address").expect("an address node"), "daemon.address")

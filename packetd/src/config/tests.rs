@@ -1796,3 +1796,29 @@ fn an_identity_or_a_route_in_the_file_is_refused() {
     assert_eq!(netrom("callsign \"VK3XX-1\""), unknown(48, "callsign", "netrom"));
     assert_eq!(netrom("route \"VK2RZA\" port=\"vhf\" quality=200"), unknown(48, "route", "netrom"));
 }
+
+#[test]
+fn a_value_of_the_wrong_type_is_refused_not_ignored() {
+    assert_eq!(
+        Config::parse(&MINIMAL_CONFIG.replace("node {\n}", "node {\n    max-links \"many\"\n}"))
+            .unwrap_err()
+            .to_string(),
+        "node max-links = \"many\": expected an integer"
+    );
+    assert_eq!(
+        Config::parse(&config_with_ax25("modem 5")).unwrap_err().to_string(),
+        "port \"vhf\" modem = \"5\": expected a string"
+    );
+}
+
+#[test]
+fn a_timer_is_whole_seconds_or_a_span_with_units() {
+    let t1 =
+        |text: &str| Config::parse(&config_with_ax25(text)).map(|c| c.ports["vhf"].ax25.link.t1);
+    assert_eq!(t1("t1 4"), Ok(Duration::from_secs(4)));
+    assert_eq!(t1("t1 \"3500ms\""), Ok(Duration::from_millis(3500)));
+    assert_eq!(
+        t1("t1 \"soon\"").map_err(|e| e.to_string()),
+        Err("port \"vhf\" t1 = \"soon\": not a duration such as \"24h\" or \"90m\"".to_owned())
+    );
+}
