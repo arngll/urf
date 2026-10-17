@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use testkit::{ChildGuard, connect, write_file};
 
+pub mod build;
+
 pub const WITHIN: Duration = Duration::from_secs(20);
 
 pub fn ubbnode() -> &'static Path {
