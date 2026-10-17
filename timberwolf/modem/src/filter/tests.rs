@@ -167,7 +167,10 @@ mod rrc {
 
     #[test]
     fn coefficient_count_matches_num_taps() {
-        assert_eq!(rrc(DEFAULT_ALPHA, BAUD_RATE, SAMPLE_RATE, DEFAULT_NUM_TAPS).len(), DEFAULT_NUM_TAPS);
+        assert_eq!(
+            rrc(DEFAULT_ALPHA, BAUD_RATE, SAMPLE_RATE, DEFAULT_NUM_TAPS).len(),
+            DEFAULT_NUM_TAPS
+        );
     }
 
     #[test]
@@ -188,7 +191,9 @@ mod rrc {
 
     #[test]
     fn coefficients_are_finite() {
-        for (i, &c) in rrc(DEFAULT_ALPHA, BAUD_RATE, SAMPLE_RATE, DEFAULT_NUM_TAPS).iter().enumerate() {
+        for (i, &c) in
+            rrc(DEFAULT_ALPHA, BAUD_RATE, SAMPLE_RATE, DEFAULT_NUM_TAPS).iter().enumerate()
+        {
             assert!(c.is_finite(), "Coefficient {i} is not finite: {c}");
         }
     }
@@ -309,7 +314,7 @@ mod rrc_properties {
 
     impl Design {
         fn taps(self) -> Vec<f32> {
-            rrc(self.alpha, self.baud_rate, SAMPLE_RATE, self.taps)
+            crate::filter::rrc(self.alpha, self.baud_rate, SAMPLE_RATE, self.taps)
         }
 
         fn filter(self) -> Fir {

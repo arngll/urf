@@ -459,8 +459,8 @@ mod tests {
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
     use super::*;
-    use crate::framing::{self, Framing};
     use crate::filter::{Fir, rrc};
+    use crate::framing::{self, Framing};
     use crate::iq::iq;
     use crate::psk::Mode;
     use crate::psk::coding::Code;

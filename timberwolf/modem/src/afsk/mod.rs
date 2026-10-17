@@ -17,7 +17,6 @@ pub mod correlator;
 pub(crate) mod decimate;
 mod discriminator;
 pub(crate) mod emphasis;
-pub(crate) mod fir;
 pub mod tx;
 
 pub use decimate::Decimation;

@@ -2972,6 +2972,7 @@ dependencies = [
  "labrador-ldpc",
  "modem",
  "num-complex",
+ "num-traits",
  "pulp",
  "strum",
  "thiserror 2.0.21",

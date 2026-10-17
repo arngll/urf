@@ -17,12 +17,11 @@
 
 pub mod descrambler;
 mod polyphase;
-pub mod rrc_filter;
 pub mod tx;
 
 use crate::dc_block::DcBlocker;
+use crate::filter::{Fir, rrc};
 use polyphase::PolyphaseInterpolator;
-use rrc_filter::RrcFilter;
 
 /// RX-side matched RRC filter taps at native sample rate.
 /// At 48kHz/9600baud = 5 samples/symbol, we need a short filter.
@@ -38,6 +37,12 @@ const INTERP_TAPS: usize = 60;
 
 /// Baud rate for G3RUH 9600.
 pub(crate) const BAUD_RATE_9600: f32 = 9600.0;
+
+/// Default roll-off factor for G3RUH 9600.
+pub(crate) const DEFAULT_ALPHA: f32 = 0.5;
+
+/// Default number of FIR taps.
+pub(crate) const DEFAULT_NUM_TAPS: usize = 63;
 
 /// Default DPLL phase correction factor.
 const DEFAULT_DPLL_CORRECTION: f32 = 0.08;
@@ -143,12 +148,7 @@ impl G3ruh9600DemodBuilder {
             dpll_correction: self.dpll_correction,
         };
         let matched_rrc = if self.matched_rrc {
-            Some(RrcFilter::new(
-                rrc_filter::DEFAULT_ALPHA,
-                BAUD_RATE_9600,
-                self.sample_rate,
-                RX_RRC_TAPS,
-            ))
+            Some(Fir::new(&rrc(DEFAULT_ALPHA, BAUD_RATE_9600, self.sample_rate, RX_RRC_TAPS)))
         } else {
             None
         };
@@ -163,7 +163,7 @@ impl G3ruh9600DemodBuilder {
 /// descrambling depending on the L2 protocol in use.
 pub struct G3ruh9600Demod {
     dc_block: DcBlocker,
-    matched_rrc: Option<RrcFilter>,
+    matched_rrc: Option<Fir>,
     timing: ZeroCrossing,
 }
 

@@ -12,10 +12,10 @@
 //! input above that frequency are rejected and a constant input comes out
 //! at its own level.
 
-use std::f32::consts::PI;
 use std::num::NonZeroUsize;
 
 use crate::delay_line::DelayLine;
+use crate::filter::{Window, lowpass};
 use crate::simd::dot_product;
 
 /// Polyphase FIR interpolator.
@@ -41,7 +41,12 @@ impl PolyphaseInterpolator {
 
         // Design the prototype lowpass filter at the upsampled rate, cut
         // off at the original Nyquist frequency.
-        let prototype = windowed_sinc_lowpass(num_taps, 0.5 / factor as f32);
+        let prototype = lowpass(
+            NonZeroUsize::new(num_taps).expect("an interpolator has at least one tap"),
+            0.5 / factor as f32,
+            1.0,
+            Window::Blackman,
+        );
 
         // Polyphase decomposition: sub-filter k gets every L-th coefficient
         // starting at offset k. Coefficients are reversed so that a forward
@@ -80,28 +85,6 @@ impl PolyphaseInterpolator {
             output[phase] = acc;
         }
     }
-}
-
-/// Design a windowed-sinc lowpass FIR filter.
-///
-/// `cutoff_normalized` is the cutoff frequency as a fraction of the
-/// sample rate (0.0 to 0.5). Uses a Blackman window for good sidelobe
-/// suppression.
-fn windowed_sinc_lowpass(num_taps: usize, cutoff_normalized: f32) -> Vec<f32> {
-    let center = (num_taps - 1) as f32 / 2.0;
-    let omega_c = 2.0 * PI * cutoff_normalized;
-
-    (0..num_taps)
-        .map(|i| {
-            let n = i as f32 - center;
-            // Sinc function.
-            let sinc = if n.abs() < 1e-7 { omega_c / PI } else { (omega_c * n).sin() / (PI * n) };
-            // Blackman window.
-            let w = 0.42 - 0.5 * (2.0 * PI * i as f32 / (num_taps - 1) as f32).cos()
-                + 0.08 * (4.0 * PI * i as f32 / (num_taps - 1) as f32).cos();
-            sinc * w
-        })
-        .collect()
 }
 
 #[cfg(test)]

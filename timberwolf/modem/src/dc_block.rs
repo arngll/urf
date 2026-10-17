@@ -4,6 +4,8 @@
 //! receiver DC offset. The AGC normalizes signal level so the slicer
 //! threshold stays effective across varying signal strengths.
 
+use crate::filter::Envelope;
+
 /// First-order DC-blocking highpass filter.
 ///
 /// `y[n] = x[n] - x[n-1] + alpha * y[n-1]`
@@ -38,11 +40,7 @@ pub(crate) struct Agc {
     /// Target RMS level.
     target: f32,
     /// Envelope tracker (slow IIR of absolute value).
-    envelope: f32,
-    /// Attack coefficient (how fast envelope rises).
-    attack: f32,
-    /// Release coefficient (how fast envelope falls).
-    release: f32,
+    envelope: Envelope<f32>,
 }
 
 impl Agc {
@@ -54,19 +52,19 @@ impl Agc {
     pub fn new(target: f32, attack_samples: f32, release_samples: f32) -> Self {
         Self {
             target,
-            envelope: target, // start at target to avoid initial spike
-            attack: 1.0 / attack_samples,
-            release: 1.0 / release_samples,
+            envelope: Envelope {
+                attack: 1.0 / attack_samples,
+                release: 1.0 / release_samples,
+                level: target, // start at target to avoid initial spike
+            },
         }
     }
 
     pub fn process(&mut self, sample: f32) -> f32 {
-        let abs_val = sample.abs();
-        let coeff = if abs_val > self.envelope { self.attack } else { self.release };
-        self.envelope += coeff * (abs_val - self.envelope);
+        let level = self.envelope.push(sample);
 
         // Normalize.
-        if self.envelope > 1e-6 { sample * (self.target / self.envelope) } else { sample }
+        if level > 1e-6 { sample * (self.target / level) } else { sample }
     }
 }
 
@@ -216,8 +214,8 @@ mod properties {
                 low = low.min(sample.abs());
                 high = high.max(sample.abs());
                 let output = agc.process(sample);
-                prop_assert!(agc.envelope >= low && agc.envelope <= high,
-                    "envelope {} outside [{low}, {high}]", agc.envelope);
+                prop_assert!(agc.envelope.level >= low && agc.envelope.level <= high,
+                    "envelope {} outside [{low}, {high}]", agc.envelope.level);
                 prop_assert_eq!(output > 0.0, sample > 0.0);
                 prop_assert_eq!(output < 0.0, sample < 0.0);
             }

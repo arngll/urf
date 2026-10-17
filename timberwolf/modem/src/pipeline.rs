@@ -10,9 +10,9 @@ use crate::afsk::clock_recovery::ClockRecovery;
 use crate::afsk::correlator::{Correlator, Detector, Powers};
 use crate::afsk::decimate::Decimator;
 use crate::afsk::emphasis::PreEmphasis;
-use crate::afsk::fir::{self, Fir};
 use crate::afsk::{BAUD_RATE, Decimation, LOWPASS_CUTOFF, lowpass_taps};
 use crate::dc_block::{Agc, DcBlocker};
+use crate::filter::{self, Fir, Window};
 
 /// Input conditioning options.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -258,9 +258,14 @@ impl DiscGroup {
         DiscGroup {
             detector: spec.detector,
             space_gain: spec.space_gain,
-            lowpass: spec
-                .lowpass
-                .then(|| Fir::new(&fir::lowpass(lowpass_taps(rate), LOWPASS_CUTOFF, rate))),
+            lowpass: spec.lowpass.then(|| {
+                Fir::new(&filter::lowpass(
+                    lowpass_taps(rate),
+                    LOWPASS_CUTOFF,
+                    rate,
+                    Window::Hamming,
+                ))
+            }),
             leaves: leaves
                 .iter()
                 .map(|(timing, path)| Leaf {

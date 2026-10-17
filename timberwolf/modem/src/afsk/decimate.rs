@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 
 use super::BAUD_RATE;
-use super::fir::{Fir, bandpass};
+use crate::filter::{Fir, Window, bandpass};
 
 const MINIMUM_RATE: f32 = 9600.0;
 
@@ -48,7 +48,13 @@ impl Decimator {
     pub(crate) fn new(sample_rate: f32) -> Self {
         let (low, high) = INPUT_BAND;
         Self {
-            bandpass: Fir::new(&bandpass(input_taps(sample_rate), low, high, sample_rate)),
+            bandpass: Fir::new(&bandpass(
+                input_taps(sample_rate),
+                low,
+                high,
+                sample_rate,
+                Window::Hamming,
+            )),
             factor: Decimation::for_rate(sample_rate).factor(),
             pending: 0,
         }

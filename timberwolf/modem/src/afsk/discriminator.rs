@@ -4,38 +4,7 @@
 //! to decide which tone is dominant. Returns a positive value for mark
 //! and a negative value for space.
 
-/// Single-pole IIR envelope detector (rectify + lowpass).
-pub(crate) struct EnvelopeDetector {
-    /// Attack coefficient (fast rise).
-    attack: f32,
-    /// Release coefficient (slower decay).
-    release: f32,
-    /// Current envelope value.
-    envelope: f32,
-}
-
-impl EnvelopeDetector {
-    /// Create a new envelope detector.
-    ///
-    /// - `attack_ms`: attack time constant in milliseconds (~0.5 ms)
-    /// - `release_ms`: release time constant in milliseconds (~1.0 ms)
-    /// - `sample_rate`: sample rate in Hz
-    fn new(attack_ms: f32, release_ms: f32, sample_rate: f32) -> Self {
-        // Convert time constant to single-pole IIR coefficient.
-        // alpha = 1 - exp(-1 / (tau * sample_rate))
-        let attack = 1.0 - (-1000.0 / (attack_ms * sample_rate)).exp();
-        let release = 1.0 - (-1000.0 / (release_ms * sample_rate)).exp();
-        Self { attack, release, envelope: 0.0 }
-    }
-
-    /// Process one sample, returning the envelope value.
-    fn process(&mut self, sample: f32) -> f32 {
-        let rectified = sample.abs();
-        let coeff = if rectified > self.envelope { self.attack } else { self.release };
-        self.envelope += coeff * (rectified - self.envelope);
-        self.envelope
-    }
-}
+use crate::filter::Envelope;
 
 /// Attack time constant in milliseconds for the envelope detector.
 const ATTACK_MS: f32 = 0.5;
@@ -43,27 +12,32 @@ const ATTACK_MS: f32 = 0.5;
 /// Release time constant in milliseconds for the envelope detector.
 const RELEASE_MS: f32 = 1.0;
 
+/// Single-pole IIR envelope detector (rectify + lowpass).
+fn envelope(sample_rate: f32) -> Envelope<f32> {
+    // Convert time constant to single-pole IIR coefficient.
+    // alpha = 1 - exp(-1 / (tau * sample_rate))
+    let coefficient = |ms: f32| 1.0 - (-1000.0 / (ms * sample_rate)).exp();
+    Envelope { attack: coefficient(ATTACK_MS), release: coefficient(RELEASE_MS), level: 0.0 }
+}
+
 /// Frequency discriminator comparing mark and space envelopes.
 pub(crate) struct Discriminator {
-    mark_env: EnvelopeDetector,
-    space_env: EnvelopeDetector,
+    mark_env: Envelope<f32>,
+    space_env: Envelope<f32>,
 }
 
 impl Discriminator {
     /// Create a new discriminator for the given sample rate.
     pub fn new(sample_rate: f32) -> Self {
-        Self {
-            mark_env: EnvelopeDetector::new(ATTACK_MS, RELEASE_MS, sample_rate),
-            space_env: EnvelopeDetector::new(ATTACK_MS, RELEASE_MS, sample_rate),
-        }
+        Self { mark_env: envelope(sample_rate), space_env: envelope(sample_rate) }
     }
 
     /// Decide mark vs space from the bandpass filter outputs.
     ///
     /// Returns a positive value when mark dominates, negative when space dominates.
     pub fn decide(&mut self, mark_sample: f32, space_sample: f32) -> f32 {
-        let mark_level = self.mark_env.process(mark_sample);
-        let space_level = self.space_env.process(space_sample);
+        let mark_level = self.mark_env.push(mark_sample);
+        let space_level = self.space_env.push(space_sample);
         mark_level - space_level
     }
 }

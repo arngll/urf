@@ -7,14 +7,14 @@
 use super::coding::Code;
 use super::constellation::Constellation;
 use super::{Mode, delay::Delay};
-use crate::g3ruh::rrc_filter::RrcFilter;
+use crate::filter::{Fir, rrc};
 use crate::iq::{Iq, iq};
 
 /// QPSK transmit modulator.
 pub struct Tx {
     constellation: Constellation,
-    rrc_i: RrcFilter,
-    rrc_q: RrcFilter,
+    rrc_i: Fir,
+    rrc_q: Fir,
     samples_per_symbol: usize,
     coding: Code,
     output_buf: Vec<Iq>,
@@ -36,8 +36,8 @@ impl Tx {
         let sps = (sample_rate / symbol_rate).round() as usize;
         Self {
             constellation: Constellation::Qpsk,
-            rrc_i: RrcFilter::new(rrc_alpha, symbol_rate, sample_rate, rrc_taps),
-            rrc_q: RrcFilter::new(rrc_alpha, symbol_rate, sample_rate, rrc_taps),
+            rrc_i: Fir::new(&rrc(rrc_alpha, symbol_rate, sample_rate, rrc_taps)),
+            rrc_q: Fir::new(&rrc(rrc_alpha, symbol_rate, sample_rate, rrc_taps)),
             samples_per_symbol: sps,
             coding,
             output_buf: Vec::new(),

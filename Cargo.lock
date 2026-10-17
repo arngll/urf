@@ -6582,6 +6582,7 @@ dependencies = [
  "labrador-ldpc",
  "modem",
  "num-complex",
+ "num-traits",
  "proptest",
  "pulp",
  "strum",

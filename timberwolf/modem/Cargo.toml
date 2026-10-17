@@ -9,6 +9,7 @@ bytes = "1"
 twl2 = { path = "../l2" }
 labrador-ldpc = "1.2"
 num-complex = "0.4"
+num-traits = "0.2"
 pulp = "0.22"
 modem-api.workspace = true
 strum.workspace = true

@@ -4,6 +4,8 @@
 //! audio samples.  Runs in the processing loop alongside (not inside)
 //! the demodulator.
 
+use twmodem::filter::Envelope;
+
 /// How long the meter measures the ambient level from a cold start
 /// before it judges any signal against it, in seconds.
 const SETTLE_SECONDS: f64 = 0.1;
@@ -22,16 +24,12 @@ const BUSY_LIMIT_SECONDS: f64 = 60.0;
 /// for occupancy measurement.
 pub struct SignalMeter {
     /// Smoothed RMS envelope (fast attack, slow release).
-    envelope: f64,
+    envelope: Envelope<f64>,
     /// Noise floor estimate (very slow follower of envelope minimum).
     noise_floor: f64,
     /// Occupancy: running fraction of samples with signal present.
     /// Exponentially weighted.
     occupancy: f64,
-    /// Attack coefficient for envelope.
-    attack: f64,
-    /// Release coefficient for envelope.
-    release: f64,
     /// Noise floor tracking coefficient (very slow).
     noise_alpha: f64,
     /// Threshold above noise floor to declare "signal present" (linear ratio).
@@ -64,11 +62,13 @@ impl SignalMeter {
         let sr = sample_rate as f64;
         let noise_alpha = 1.0 / (0.5 * sr);
         Self {
-            envelope: 0.0,
+            envelope: Envelope {
+                attack: 1.0 / (0.001 * sr),
+                release: 1.0 / (0.01 * sr),
+                level: 0.0,
+            },
             noise_floor: 0.0, // start at zero, rises to ambient
             occupancy: 0.0,
-            attack: 1.0 / (0.001 * sr),
-            release: 1.0 / (0.01 * sr),
             noise_alpha,
             squelch_ratio: 6.0,
             // Precomputed constants derived from noise_alpha.
@@ -97,13 +97,10 @@ impl SignalMeter {
         let mut first_edge: Option<bool> = None;
 
         for &s in samples {
-            let abs = (s as f64).abs();
-
-            let coeff = if abs > self.envelope { self.attack } else { self.release };
-            self.envelope += coeff * (abs - self.envelope);
+            let level = self.envelope.push(f64::from(s));
 
             let threshold = self.noise_floor.max(1e-6) * self.squelch_ratio;
-            let signal_present = self.settling == 0 && self.envelope > threshold;
+            let signal_present = self.settling == 0 && level > threshold;
             self.busy = if signal_present { self.busy + 1 } else { 0 };
             self.follow_noise();
 
@@ -130,18 +127,18 @@ impl SignalMeter {
     fn follow_noise(&mut self) {
         if self.settling > 0 {
             self.settling -= 1;
-            self.noise_floor = self.envelope;
-        } else if self.envelope < self.noise_floor {
-            self.noise_floor += self.noise_alpha * (self.envelope - self.noise_floor);
+            self.noise_floor = self.envelope.level;
+        } else if self.envelope.level < self.noise_floor {
+            self.noise_floor += self.noise_alpha * (self.envelope.level - self.noise_floor);
         } else if self.busy == 0 || self.busy > self.busy_limit {
-            self.noise_floor += self.noise_rise_alpha * (self.envelope - self.noise_floor);
+            self.noise_floor += self.noise_rise_alpha * (self.envelope.level - self.noise_floor);
         }
     }
 
     /// Take a snapshot of current signal conditions.
     pub fn snapshot(&self) -> SignalSnapshot {
         SignalSnapshot {
-            signal_rms: self.envelope,
+            signal_rms: self.envelope.level,
             noise_rms: self.noise_floor,
             occupancy: self.occupancy,
         }

@@ -1,6 +1,7 @@
 use super::BAUD_RATE_9600;
 use super::descrambler::G3ruhScrambler;
-use super::rrc_filter::{DEFAULT_ALPHA, DEFAULT_NUM_TAPS, RrcFilter};
+use super::{DEFAULT_ALPHA, DEFAULT_NUM_TAPS};
+use crate::filter::{Fir, rrc};
 use crate::nrzi::NrziEncoder;
 
 /// G3RUH 9600 baud transmit encoder.
@@ -12,7 +13,7 @@ pub struct G3ruh9600Tx {
     /// NRZI encoder (G3RUH uses NRZI in addition to scrambling).
     nrzi: NrziEncoder,
     /// RRC pulse-shaping filter.
-    rrc: RrcFilter,
+    rrc: Fir,
     /// Fractional sample accumulator for accurate timing.
     sample_accumulator: f32,
 }
@@ -24,7 +25,7 @@ impl G3ruh9600Tx {
             samples_per_bit: sample_rate / BAUD_RATE_9600,
             scrambler: G3ruhScrambler::new(),
             nrzi: NrziEncoder::new(),
-            rrc: RrcFilter::new(DEFAULT_ALPHA, BAUD_RATE_9600, sample_rate, DEFAULT_NUM_TAPS),
+            rrc: Fir::new(&rrc(DEFAULT_ALPHA, BAUD_RATE_9600, sample_rate, DEFAULT_NUM_TAPS)),
             sample_accumulator: 0.0,
         }
     }

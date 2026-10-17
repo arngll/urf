@@ -22,7 +22,7 @@ pub mod viterbi;
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
-use crate::g3ruh::rrc_filter::RrcFilter;
+use crate::filter::{Fir, rrc};
 use crate::iq::{Iq, iq};
 use constellation::{Constellation, SoftSymbol, demap};
 use costas::CostasLoop;
@@ -327,9 +327,9 @@ impl OqpskDemodBuilder {
 /// `process()` calls, then pass the batch to Viterbi.
 pub struct OqpskDemod {
     /// Matched RRC filter for I channel.
-    rrc_i: RrcFilter,
+    rrc_i: Fir,
     /// Matched RRC filter for Q channel.
-    rrc_q: RrcFilter,
+    rrc_q: Fir,
     /// Costas loop for carrier/phase recovery.
     costas: CostasLoop,
     /// The burst's carrier and timing, measured over each preamble.
