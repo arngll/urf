@@ -15,8 +15,8 @@ use stationd::table::Table;
 use urf::circuit;
 use urf::packetd::{Protocol as Packetd, ProtocolError};
 use urf::session::Established;
-use urf::station::Protocol;
 use urf::station::sessions::Placed;
+use urf::transport::Protocol;
 use urf::transport::{Address, Endpoint, Port};
 use urf::types::circuit::{Close, Reason, Received};
 use urf::types::{port, rose, station};
@@ -178,7 +178,7 @@ pub(super) struct Call {
 fn called(endpoint: &Endpoint) -> (Protocol, Address) {
     match endpoint {
         Endpoint::Ax25 { dst, .. } => (Protocol::Ax25, Address::Station(*dst)),
-        Endpoint::Netrom { dst, .. } => (Protocol::NetRom, Address::Station(*dst)),
+        Endpoint::Netrom { dst, .. } => (Protocol::Netrom, Address::Station(*dst)),
         Endpoint::Rose { dst, .. } => (Protocol::Rose, Address::X121(*dst)),
     }
 }

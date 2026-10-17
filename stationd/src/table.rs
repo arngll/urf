@@ -6,9 +6,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 
-use urf::station::Protocol;
 use urf::station::sessions::{Placed, Session};
 use urf::transport::Address;
+use urf::transport::Protocol;
 use urf::types::{port, station};
 
 /// A way to say something to a session that is not listening for it.
@@ -216,7 +216,7 @@ mod tests {
 
     fn call(to: &str) -> Placed {
         Placed {
-            protocol: Protocol::NetRom,
+            protocol: Protocol::Netrom,
             called: Address::Station(station::Id::parse(to).unwrap()),
             port: None,
         }

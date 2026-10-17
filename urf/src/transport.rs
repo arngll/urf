@@ -72,8 +72,6 @@ pub enum Protocol {
     Ax25,
     #[strum(serialize = "NET/ROM")]
     Netrom,
-    #[strum(serialize = "INP3")]
-    Inp3,
     #[strum(serialize = "ROSE")]
     Rose,
     Telnet,
@@ -81,18 +79,41 @@ pub enum Protocol {
     Ssh,
     #[strum(serialize = "SFTP")]
     Sftp,
+    #[strum(serialize = "HTTP")]
+    Http,
 }
 
 impl Protocol {
-    pub fn word(self) -> &'static str {
+    pub fn env_word(self) -> &'static str {
         match self {
-            Self::Ax25 => "AX25",
-            Self::Netrom => "NETROM",
-            Self::Inp3 => "INP3",
+            Self::Ax25 => "AX.25",
+            Self::Netrom => "NET/ROM",
             Self::Rose => "ROSE",
-            Self::Telnet => "TELNET",
-            Self::Ssh => "SSH",
-            Self::Sftp => "SFTP",
+            Self::Telnet => "telnet",
+            Self::Ssh => "ssh",
+            Self::Sftp => "sftp",
+            Self::Http => "http",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} names no protocol")]
+pub struct NotAProtocol(String);
+
+impl std::str::FromStr for Protocol {
+    type Err = NotAProtocol;
+
+    fn from_str(word: &str) -> Result<Self, NotAProtocol> {
+        match word {
+            "AX.25" => Ok(Self::Ax25),
+            "NET/ROM" => Ok(Self::Netrom),
+            "ROSE" => Ok(Self::Rose),
+            "telnet" => Ok(Self::Telnet),
+            "ssh" => Ok(Self::Ssh),
+            "sftp" => Ok(Self::Sftp),
+            "http" => Ok(Self::Http),
+            _ => Err(NotAProtocol(word.to_owned())),
         }
     }
 }

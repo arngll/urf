@@ -300,7 +300,7 @@ async fn handle_rhp_ws(
     ws.on_upgrade(move |socket| {
         let caller = crate::session::Caller {
             id: urf::types::station::Id::from(auth.operator),
-            protocol: urf::station::Protocol::Http,
+            protocol: urf::transport::Protocol::Http,
             authenticated: true,
             may_transmit: true,
             remote: Some(urf::transport::Address::Socket(peer)),

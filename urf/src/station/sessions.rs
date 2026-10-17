@@ -4,8 +4,9 @@ use jiff::Timestamp;
 use station_api::v1;
 use tonic::transport::Channel;
 
-use super::{Error, Protocol};
+use super::Error;
 use crate::transport::Address;
+use crate::transport::Protocol;
 use crate::types::{port, station};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

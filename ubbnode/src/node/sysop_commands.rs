@@ -228,7 +228,7 @@ mod tests {
         let listed = urf::station::sessions::Session {
             number: 7,
             caller: who,
-            protocol: urf::station::Protocol::Ax25,
+            protocol: urf::transport::Protocol::Ax25,
             service: "NODE".to_owned(),
             pid: 4242,
             since: jiff::Timestamp::constant(1_760_000_000, 0),

@@ -14,8 +14,8 @@ use tokio_util::sync::CancellationToken;
 use stationd::table::{Entry, Seat, Table, Tell};
 use urf::circuit::Circuit;
 use urf::config::services::Attach;
-use urf::station::Protocol;
 use urf::transport::Address;
+use urf::transport::Protocol;
 use urf::types::{port, station};
 
 pub(crate) mod call;
@@ -101,7 +101,7 @@ impl Manager {
         command
             .args(&program.args)
             .env("URF_REMOTE_USER", caller.id.to_string())
-            .env("URF_PROTOCOL", caller.protocol.to_string())
+            .env("URF_PROTOCOL", caller.protocol.env_word())
             .env("URF_CONFIG", &self.config)
             .env_remove("URF_AUTHENTICATED");
         if caller.authenticated {

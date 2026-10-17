@@ -565,6 +565,7 @@ enum Protocol {
   PROTOCOL_TELNET = 4;
   PROTOCOL_SSH = 5;
   PROTOCOL_HTTP = 6;
+  PROTOCOL_SFTP = 7;
 }
 
 message ListRequest {}

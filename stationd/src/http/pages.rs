@@ -456,7 +456,7 @@ mod tests {
         let session = Session {
             number: 3,
             caller: Id::parse("W1AW").unwrap(),
-            protocol: urf::station::Protocol::NetRom,
+            protocol: urf::transport::Protocol::Netrom,
             service: "bbs".into(),
             pid: 77,
             since: Timestamp::constant(1_700_000_000, 0),
@@ -737,7 +737,7 @@ mod tests {
         let session = Session {
             number: 1,
             caller: Id::parse("VK2DOT-7").unwrap(),
-            protocol: urf::station::Protocol::Rose,
+            protocol: urf::transport::Protocol::Rose,
             service: "node".into(),
             pid: 4242,
             since: Timestamp::constant(1_700_000_000, 0),

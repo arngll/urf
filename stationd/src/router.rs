@@ -11,8 +11,7 @@ use crate::session::{Caller, Manager, Program};
 use urf::circuit::Circuit;
 use urf::session::{Answered, Info};
 use urf::session::{Destinations, Service};
-use urf::station::Protocol;
-use urf::transport::{self, Address};
+use urf::transport::{Address, Protocol};
 use urf::tty::{Charset, EchoPolicy, LineEnding, Mode};
 use urf::types::{mheard, station};
 
@@ -87,17 +86,6 @@ pub(crate) struct Router {
     stores: urf::store::Stores,
     manager: Manager,
     ubbnode: PathBuf,
-}
-
-fn protocol(protocol: transport::Protocol) -> Option<Protocol> {
-    match protocol {
-        transport::Protocol::Ax25 => Some(Protocol::Ax25),
-        transport::Protocol::Netrom | transport::Protocol::Inp3 => Some(Protocol::NetRom),
-        transport::Protocol::Rose => Some(Protocol::Rose),
-        transport::Protocol::Telnet => Some(Protocol::Telnet),
-        transport::Protocol::Ssh => Some(Protocol::Ssh),
-        transport::Protocol::Sftp => None,
-    }
 }
 
 fn caller_of(info: &Info) -> Option<station::Id> {
@@ -262,7 +250,7 @@ impl Router {
             Login::Ssh(Channel::Operator(port)) => {
                 (Protocol::Ssh, Origin::Ssh, Wanted::Operator(port), true)
             }
-            Login::Ssh(Channel::Sftp) => (Protocol::Ssh, Origin::Ssh, Wanted::Sftp, true),
+            Login::Ssh(Channel::Sftp) => (Protocol::Sftp, Origin::Ssh, Wanted::Sftp, true),
             Login::Web => (Protocol::Http, Origin::Web, Wanted::Session, true),
         };
         let may_transmit =
@@ -291,12 +279,13 @@ impl Router {
 #[async_trait::async_trait]
 impl urf::session::Router for Router {
     async fn route(&self, info: Info, circuit: Circuit) -> Answered {
-        let (Some(id), Some(protocol)) = (caller_of(&info), protocol(info.protocol)) else {
+        let Some(id) = caller_of(&info) else {
             log::warn!("{} called {}: no callsign to run a session for", info.remote, info.local);
             circuit.disconnect();
             return Answered::Refused;
         };
-        if matches!(protocol, Protocol::NetRom | Protocol::Rose) {
+        let protocol = info.protocol;
+        if matches!(protocol, Protocol::Netrom | Protocol::Rose) {
             self.heard(id, info.port.clone());
         }
         let arrival = Arrival {

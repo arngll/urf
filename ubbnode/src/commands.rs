@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(cmd_wp(&wp, None), WpResult::Summary { record_count: 0 });
     }
 
-    fn session(number: u64, caller: &str, protocol: urf::station::Protocol) -> Session {
+    fn session(number: u64, caller: &str, protocol: urf::transport::Protocol) -> Session {
         Session {
             number,
             caller: station::Id::parse(caller).unwrap(),
@@ -262,9 +262,9 @@ mod tests {
 
     #[test]
     fn users_counts_the_sessions_and_names_each_user_with_how_it_arrived() {
-        use urf::station::Protocol;
         use urf::station::sessions::Placed;
         use urf::transport::Address;
+        use urf::transport::Protocol;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let now = jiff::Timestamp::constant(1_760_000_065, 0);
         let listed = [
@@ -275,7 +275,7 @@ mod tests {
             },
             Session {
                 remote: Some(Address::Station(id("N7LEM"))),
-                ..session(2, "KZ2X", Protocol::NetRom)
+                ..session(2, "KZ2X", Protocol::Netrom)
             },
             Session {
                 remote: Some(Address::Station(id("N7LEM"))),

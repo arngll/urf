@@ -11,8 +11,8 @@ use super::{Call, Calls, Refused};
 use crate::session::Caller;
 use urf::packet::{ConnectFailed, Local, NotEstablished, failed};
 use urf::packetd::{Dial, Protocol as Packetd, ProtocolError, Scripted};
-use urf::station::Protocol;
 use urf::transport::Endpoint;
+use urf::transport::Protocol;
 use urf::types::station;
 
 fn id(text: &str) -> station::Id {
@@ -124,7 +124,7 @@ async fn calls_permit_a_proved_caller_from_its_flipped_ssid_and_refuse_the_rest_
 async fn every_caller_calls_from_its_callsign_with_the_ssid_flipped() {
     for (protocol, user, src) in [
         (Protocol::Ax25, "KZ2X-7", "KZ2X-8"),
-        (Protocol::NetRom, "KZ2X-1", "KZ2X-14"),
+        (Protocol::Netrom, "KZ2X-1", "KZ2X-14"),
         (Protocol::Rose, "KZ2X-15", "KZ2X"),
         (Protocol::Telnet, "KZ2X", "KZ2X-15"),
         (Protocol::Ssh, "VK2DOT-3", "VK2DOT-12"),
@@ -150,7 +150,7 @@ async fn a_caller_whose_source_is_the_stations_own_callsign_or_unproved_is_refus
 fn seated(caller: &str, pid: u32) -> stationd::table::Entry {
     stationd::table::Entry {
         caller: id(caller),
-        protocol: Protocol::NetRom,
+        protocol: Protocol::Netrom,
         service: "NODE".to_owned(),
         pid,
         since: jiff::Timestamp::constant(1_760_000_000, 0),
@@ -168,7 +168,7 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
     let seat = table.enter(seated("KZ2X-7", 4242)).await.unwrap();
     let call = Call {
         calls: Calls::new(Some(Arc::new(packetd)), BTreeSet::new()),
-        caller: caller("KZ2X-7", Protocol::NetRom, true),
+        caller: caller("KZ2X-7", Protocol::Netrom, true),
         placed: Some((table.clone(), seat.number())),
     };
     let socket = urf::test_util::station_socket(
@@ -192,7 +192,7 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
     assert_eq!(
         table.list().await[0].placed,
         Some(urf::station::sessions::Placed {
-            protocol: Protocol::NetRom,
+            protocol: Protocol::Netrom,
             called: urf::transport::Address::Station(id("VK2DOT")),
             port: None,
         }),

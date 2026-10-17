@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use urf::circuit::Circuit;
-use urf::station::Protocol;
+use urf::transport::Protocol;
 use urf::tty::{Charset, EchoPolicy, LineEnding, Mode, Tty, TtyWriter};
 use urf::types::station;
 use urf::types::time::Clock;

@@ -26,7 +26,7 @@ impl stationd::table::Tell for Heard {
 fn seated(caller: &str, tell: Option<std::sync::Arc<dyn stationd::table::Tell>>) -> Entry {
     Entry {
         caller: station::Id::parse(caller).unwrap(),
-        protocol: urf::station::Protocol::Telnet,
+        protocol: urf::transport::Protocol::Telnet,
         service: "NODE".to_owned(),
         pid: 4242,
         since: NOW,

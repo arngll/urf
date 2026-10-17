@@ -8,8 +8,8 @@ use anyhow::Context as _;
 use crate::session::Proven;
 use crate::session::mode::{Handles, MailHandles, Maker, Next, ServiceHandles, StationView};
 use urf::config::services::{GatewayCall, Name};
-use urf::station::Protocol;
 use urf::transport::Endpoint;
+use urf::transport::Protocol;
 use urf::types::station;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

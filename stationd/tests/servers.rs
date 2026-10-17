@@ -203,8 +203,7 @@ fn a_web_terminal_session_is_listed_from_the_address_the_browser_came_from() {
         }
         (heard, browser)
     });
-    let http = urf::station::Protocol::Http;
-    assert!(heard.contains(&format!("\n  N7LEM ({http} {browser})")), "{heard}");
+    assert!(heard.contains(&format!("\n  N7LEM (HTTP {browser})")), "{heard}");
 }
 
 #[derive(Debug, PartialEq)]

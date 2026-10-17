@@ -15,6 +15,8 @@ use station_api::v1;
 use tokio::net::UnixStream;
 use tonic::transport::{Channel, Endpoint, Uri};
 
+use crate::transport::Protocol;
+
 pub const DESCRIPTOR: i32 = 3;
 
 static TAKEN: AtomicBool = AtomicBool::new(false);
@@ -39,30 +41,15 @@ impl Error {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumString)]
-pub enum Protocol {
-    #[strum(serialize = "AX.25")]
-    Ax25,
-    #[strum(serialize = "NET/ROM")]
-    NetRom,
-    #[strum(serialize = "ROSE")]
-    Rose,
-    #[strum(serialize = "telnet")]
-    Telnet,
-    #[strum(serialize = "ssh")]
-    Ssh,
-    #[strum(serialize = "http")]
-    Http,
-}
-
 impl From<Protocol> for v1::Protocol {
     fn from(protocol: Protocol) -> Self {
         match protocol {
             Protocol::Ax25 => Self::Ax25,
-            Protocol::NetRom => Self::Netrom,
+            Protocol::Netrom => Self::Netrom,
             Protocol::Rose => Self::Rose,
             Protocol::Telnet => Self::Telnet,
             Protocol::Ssh => Self::Ssh,
+            Protocol::Sftp => Self::Sftp,
             Protocol::Http => Self::Http,
         }
     }
@@ -75,10 +62,11 @@ impl TryFrom<v1::Protocol> for Protocol {
         match protocol {
             v1::Protocol::Unspecified => Err(Error::Malformed("protocol")),
             v1::Protocol::Ax25 => Ok(Self::Ax25),
-            v1::Protocol::Netrom => Ok(Self::NetRom),
+            v1::Protocol::Netrom => Ok(Self::Netrom),
             v1::Protocol::Rose => Ok(Self::Rose),
             v1::Protocol::Telnet => Ok(Self::Telnet),
             v1::Protocol::Ssh => Ok(Self::Ssh),
+            v1::Protocol::Sftp => Ok(Self::Sftp),
             v1::Protocol::Http => Ok(Self::Http),
         }
     }

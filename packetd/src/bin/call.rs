@@ -32,8 +32,6 @@ enum Protocol {
     Ax25,
     /// A NET/ROM circuit to a node the network knows a route to.
     Netrom,
-    /// The same circuit, asked for by INP3's word.
-    Inp3,
     /// An ARNGLL message: datagrams only, --msg or --recv.
     Arngll,
     /// A ROSE virtual call to an X.121 address the node has a route to.
@@ -176,7 +174,7 @@ fn bound(protocol: Protocol, from: &str) -> Result<packet::Bound, Refused> {
     match protocol {
         Protocol::Arngll => Ok(packet::Bound::Arngll(ham(from)?)),
         Protocol::Ax25 => Ok(packet::Bound::Ax25 { address: id(from)?, pids: Vec::new() }),
-        Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => Err(Refused::DatagramByCircuit),
+        Protocol::Netrom | Protocol::Rose => Err(Refused::DatagramByCircuit),
     }
 }
 
@@ -233,9 +231,7 @@ impl Args {
                 via: ids(&self.digipeaters)?,
                 src: id(&from)?,
             },
-            Protocol::Netrom | Protocol::Inp3 => {
-                Endpoint::Netrom { dst: id(&station_name)?, user: id(&from)? }
-            }
+            Protocol::Netrom => Endpoint::Netrom { dst: id(&station_name)?, user: id(&from)? },
             Protocol::Rose => Endpoint::Rose {
                 dst: rose::Address::parse(&station_name)?,
                 user: id(&from)?,
