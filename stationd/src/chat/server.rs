@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: ISC
 
-//! Chat engine — owns all chat state and implements the chat protocol.
+//! Chat server — owns all chat state and implements the chat protocol.
 //!
-//! The `Engine` is owned by a chat async task. It handles:
+//! The `Server` is owned by a chat async task. It handles:
 //! - Link protocol (RTL handshake, state sync, keepalives)
 //! - Gossip relay (flood messages to all links except origin)
 //! - Duplicate suppression (5-second window, 99-char prefix match)
 //!
-//! Link IO uses structured [`LinkMessage`] values: the engine sends
+//! Link IO uses structured [`LinkMessage`] values: the server sends
 //! and receives `Frame` or `Handshake` variants.  The bridge task at
 //! the IO boundary handles wire encoding (`\r`-delimited) and reassembly.
 
@@ -65,7 +65,7 @@ pub(crate) struct LinkCfg {
     pub alias: Option<netrom::Alias>,
 }
 
-pub(crate) struct Engine {
+pub(crate) struct Server {
     config: Config,
 
     /// All known users, keyed by (id, node).
@@ -97,8 +97,8 @@ fn member_of(user: &User) -> Member {
     }
 }
 
-impl Engine {
-    /// Create a new chat engine from configuration.
+impl Server {
+    /// Create a new chat server from configuration.
     pub(crate) fn new(config: Config) -> Self {
         let links: Vec<Link> = config
             .links
@@ -261,7 +261,7 @@ impl Engine {
     /// Process a structured message received from a link.
     ///
     /// The bridge task handles `\r`-delimited reassembly and parsing;
-    /// the engine receives pre-parsed [`LinkMessage`] values.
+    /// the server receives pre-parsed [`LinkMessage`] values.
     pub(crate) fn link_message_received(&mut self, link_id: LinkId, msg: LinkMessage) {
         let Some(life) = self.find_link(link_id).map(|link| link.life) else { return };
         if life.is_answering() {

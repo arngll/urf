@@ -11,7 +11,7 @@ enum Wire {
 }
 
 struct Station {
-    engine: Engine,
+    server: Server,
     links: Vec<Queue>,
 }
 
@@ -31,10 +31,10 @@ fn station(at: usize) -> Station {
         .filter(|other| *other != at)
         .map(|other| LinkCfg { id: id(NODES[other]), alias: None })
         .collect();
-    let mut engine = Engine::new(Config { node_id: id(NODES[at]), links });
+    let mut server = Server::new(Config { node_id: id(NODES[at]), links });
     let links = (0..NODES.len() - 1).map(|_| link_queue().1).collect();
-    engine.arrived(&id(USERS[at]), &named(USERS[at], ""), Room::default());
-    Station { engine, links }
+    server.arrived(&id(USERS[at]), &named(USERS[at], ""), Room::default());
+    Station { server, links }
 }
 
 impl Network {
@@ -48,15 +48,15 @@ impl Network {
     }
 
     fn dial(&mut self, from: usize, to: usize) {
-        assert!(self.stations[from].engine.may_dial(link(from, to)));
+        assert!(self.stations[from].server.may_dial(link(from, to)));
         self.up.insert((from, to));
         self.up.insert((to, from));
         let (answered, rx) = link_queue();
         self.stations[to].links[link(to, from).0 as usize] = rx;
-        self.stations[to].engine.link_answered(link(to, from), answered);
+        self.stations[to].server.link_answered(link(to, from), answered);
         let (connected, rx) = link_queue();
         self.stations[from].links[link(from, to).0 as usize] = rx;
-        self.stations[from].engine.link_connected(link(from, to), connected);
+        self.stations[from].server.link_connected(link(from, to), connected);
     }
 
     fn collect(&mut self) -> bool {
@@ -88,7 +88,7 @@ impl Network {
         }
         self.wires.remove(&(to, at));
         self.wires.entry((at, to)).or_default().push_back(Wire::Close);
-        self.stations[at].engine.link_disconnected(link(at, to));
+        self.stations[at].server.link_disconnected(link(at, to));
     }
 
     fn deliver(&mut self) -> bool {
@@ -101,7 +101,7 @@ impl Network {
             any = true;
             match wire {
                 Wire::Message(msg) if self.up.contains(&(to, from)) => {
-                    self.stations[to].engine.link_message_received(link(to, from), msg);
+                    self.stations[to].server.link_message_received(link(to, from), msg);
                 }
                 Wire::Message(_) => {}
                 Wire::Close => self.hang_up(to, from),
@@ -138,7 +138,7 @@ impl Network {
             ends.into_iter().partition(|end| self.closed.contains(end));
         soon.into_iter()
             .chain(waited)
-            .find(|&(at, to)| self.stations[at].engine.may_dial(link(at, to)))
+            .find(|&(at, to)| self.stations[at].server.may_dial(link(at, to)))
     }
 
     fn linked(&self) -> Vec<(usize, usize)> {
@@ -146,10 +146,10 @@ impl Network {
     }
 
     fn knows(&self, at: usize) -> (Vec<station::Id>, Vec<(station::Id, station::Id, Room)>) {
-        let engine = &self.stations[at].engine;
+        let server = &self.stations[at].server;
         (
-            engine.nodes.keys().cloned().collect(),
-            engine.users.values().map(|user| (user.id, user.node, user.topic.clone())).collect(),
+            server.nodes.keys().cloned().collect(),
+            server.users.values().map(|user| (user.id, user.node, user.topic.clone())).collect(),
         )
     }
 }
@@ -157,7 +157,7 @@ impl Network {
 fn heard(network: Network) -> Network {
     let mut network = network;
     for station in &mut network.stations {
-        station.engine.take_published();
+        station.server.take_published();
     }
     network
 }
@@ -213,13 +213,13 @@ fn presence_agrees_once_the_loop_is_broken() {
 
 fn everyone_hears_everyone(mut network: Network) {
     for (speaker, user) in USERS.iter().enumerate() {
-        network.stations[speaker].engine.said(&id(user), Kind::Line, "hello", None);
+        network.stations[speaker].server.said(&id(user), Kind::Line, "hello", None);
         network.settle();
-        network.stations[speaker].engine.take_published();
+        network.stations[speaker].server.take_published();
         for listener in (0..NODES.len()).filter(|listener| *listener != speaker) {
             let from = remote(user, NODES[speaker], user, "");
             assert_eq!(
-                network.stations[listener].engine.take_published(),
+                network.stations[listener].server.take_published(),
                 vec![(id(NODES[speaker]), said(from, "hello", None))],
                 "{} hearing {user}",
                 USERS[listener]

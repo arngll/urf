@@ -55,7 +55,7 @@ fn test_config_with_link() -> Config {
 }
 
 struct Linked2 {
-    engine: Engine,
+    server: Server,
     links: [Queue; 2],
 }
 
@@ -75,27 +75,27 @@ fn drain(rx: &mut Queue) -> Vec<Outbound> {
     std::iter::from_fn(|| rx.try_recv()).map(|sent| sent.expect("the link keeps up")).collect()
 }
 
-fn heard(engine: &mut Engine, link: u32, frame: Frame) {
-    engine.link_message_received(LinkId(link), LinkMessage::Frame(frame));
+fn heard(server: &mut Server, link: u32, frame: Frame) {
+    server.link_message_received(LinkId(link), LinkMessage::Frame(frame));
 }
 
 fn linked_to_two() -> Linked2 {
     let mut config = test_config_with_link();
     config.links.push(LinkCfg { id: id("VK2RZA"), alias: None });
-    let mut engine = Engine::new(config);
+    let mut server = Server::new(config);
     let (tx0, mut rx0) = link_queue();
     let (tx1, mut rx1) = link_queue();
     for (link, tx) in [(LinkId(0), tx0), (LinkId(1), tx1)] {
-        engine.link_connected(link, tx);
-        engine.link_message_received(link, LinkMessage::Handshake("OK".to_string()));
+        server.link_connected(link, tx);
+        server.link_message_received(link, LinkMessage::Handshake("OK".to_string()));
     }
-    heard(&mut engine, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
-    heard(&mut engine, 1, protocol::frame_join(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK"));
-    engine.arrived(&id("K1LOC"), &named("Loc", ""), Room::default());
+    heard(&mut server, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
+    heard(&mut server, 1, protocol::frame_join(&id("VK2RZA"), &id("G4ABC"), "Bob", "UK"));
+    server.arrived(&id("K1LOC"), &named("Loc", ""), Room::default());
     drain(&mut rx0);
     drain(&mut rx1);
-    engine.take_published();
-    Linked2 { engine, links: [rx0, rx1] }
+    server.take_published();
+    Linked2 { server, links: [rx0, rx1] }
 }
 
 fn said(from: Member, text: &str, to: Option<&str>) -> Event {
@@ -110,14 +110,14 @@ fn said(from: Member, text: &str, to: Option<&str>) -> Event {
 
 #[test]
 fn a_message_heard_on_two_links_is_published_and_relayed_once() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
     let line = protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello");
 
-    heard(&mut engine, 0, line.clone());
-    heard(&mut engine, 1, line.clone());
+    heard(&mut server, 0, line.clone());
+    heard(&mut server, 1, line.clone());
 
     assert_eq!(
-        engine.take_published(),
+        server.take_published(),
         vec![(id("VK2DOT"), said(remote("W1AW", "VK2DOT", "Hiram", "CT"), "Hello", None))]
     );
     assert_eq!(drain(&mut rx0), vec![]);
@@ -126,61 +126,61 @@ fn a_message_heard_on_two_links_is_published_and_relayed_once() {
 
 #[test]
 fn a_message_from_a_user_not_known_is_neither_published_nor_relayed() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    heard(&mut engine, 0, protocol::frame_data(&id("VK2DOT"), &id("K1XX"), "Hi"));
+    heard(&mut server, 0, protocol::frame_data(&id("VK2DOT"), &id("K1XX"), "Hi"));
 
-    assert_eq!(engine.take_published(), vec![]);
+    assert_eq!(server.take_published(), vec![]);
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![]);
 }
 
 #[test]
 fn a_frame_from_a_node_not_known_is_dropped() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    heard(&mut engine, 0, protocol::frame_join(&id("KB9ZZZ"), &id("W9X"), "Al", "IL"));
+    heard(&mut server, 0, protocol::frame_join(&id("KB9ZZZ"), &id("W9X"), "Al", "IL"));
 
-    assert_eq!(engine.take_published(), vec![]);
+    assert_eq!(server.take_published(), vec![]);
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![]);
-    assert!(!engine.users.contains_key(&at("W9X", "KB9ZZZ")));
+    assert!(!server.users.contains_key(&at("W9X", "KB9ZZZ")));
 }
 
 #[test]
 fn a_join_for_a_user_already_known_is_not_relayed() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    heard(&mut engine, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
+    heard(&mut server, 0, protocol::frame_join(&id("VK2DOT"), &id("W1AW"), "Hiram", "CT"));
 
-    assert_eq!(engine.take_published(), vec![]);
+    assert_eq!(server.take_published(), vec![]);
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![]);
 }
 
 #[test]
 fn a_leave_for_a_user_not_known_is_not_relayed() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    heard(&mut engine, 0, protocol::frame_leave(&id("VK2DOT"), &id("K1XX"), "Al", "IL"));
+    heard(&mut server, 0, protocol::frame_leave(&id("VK2DOT"), &id("K1XX"), "Al", "IL"));
 
-    assert_eq!(engine.take_published(), vec![]);
+    assert_eq!(server.take_published(), vec![]);
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![]);
 }
 
 #[test]
 fn a_topic_frame_is_relayed_only_when_it_changes_a_known_users_topic() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
     let moved = protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), "DX");
 
-    heard(&mut engine, 0, moved.clone());
-    heard(&mut engine, 0, moved.clone());
-    heard(&mut engine, 0, protocol::frame_topic(&id("VK2DOT"), &id("K1XX"), "DX"));
+    heard(&mut server, 0, moved.clone());
+    heard(&mut server, 0, moved.clone());
+    heard(&mut server, 0, protocol::frame_topic(&id("VK2DOT"), &id("K1XX"), "DX"));
 
     let w1aw = remote("W1AW", "VK2DOT", "Hiram", "CT");
     assert_eq!(
-        engine.take_published(),
+        server.take_published(),
         vec![
             (id("VK2DOT"), Event::Departed { topic: general(), member: w1aw.clone() }),
             (id("VK2DOT"), Event::Arrived { topic: Topic::Chat(Room::new("DX")), member: w1aw }),
@@ -192,11 +192,11 @@ fn a_topic_frame_is_relayed_only_when_it_changes_a_known_users_topic() {
 
 #[test]
 fn a_node_heard_of_is_told_once_to_the_other_links_as_linked_to_this_node() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
     let heard_of = protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, "");
 
-    heard(&mut engine, 0, heard_of.clone());
-    heard(&mut engine, 0, heard_of);
+    heard(&mut server, 0, heard_of.clone());
+    heard(&mut server, 0, heard_of);
 
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(
@@ -207,12 +207,12 @@ fn a_node_heard_of_is_told_once_to_the_other_links_as_linked_to_this_node() {
 
 #[test]
 fn a_link_is_never_told_of_its_own_node_or_its_users() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    heard(&mut engine, 1, protocol::frame_join(&id("VK2DOT"), &id("K2BBB"), "Bea", "NY"));
+    heard(&mut server, 1, protocol::frame_join(&id("VK2DOT"), &id("K2BBB"), "Bea", "NY"));
 
     assert_eq!(
-        engine.take_published(),
+        server.take_published(),
         vec![(
             id("VK2DOT"),
             Event::Arrived { topic: general(), member: remote("K2BBB", "VK2DOT", "Bea", "NY") }
@@ -224,47 +224,47 @@ fn a_link_is_never_told_of_its_own_node_or_its_users() {
 
 #[test]
 fn an_unlink_in_linbpqs_form_forgets_the_node_and_ours_names_its_alias() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
     let alias = netrom::Alias::parse("KBNODE").unwrap();
     heard(
-        &mut engine,
+        &mut server,
         0,
         protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), Some(&alias), ""),
     );
     drain(&mut rx1);
-    heard(&mut engine, 0, Frame::parse(b"\x01QVK2DOT KB1XYZ KBNODE").unwrap());
-    assert!(!engine.nodes.contains_key(&id("KB1XYZ")));
+    heard(&mut server, 0, Frame::parse(b"\x01QVK2DOT KB1XYZ KBNODE").unwrap());
+    assert!(!server.nodes.contains_key(&id("KB1XYZ")));
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![framed(Frame::parse(b"\x01QN7LEM KB1XYZ KBNODE").unwrap())]);
 }
 
 #[test]
 fn a_node_unlink_frame_counts_only_on_the_link_that_knows_the_node() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    heard(&mut engine, 1, protocol::frame_node_unlink(&id("VK2RZA"), &id("VK2DOT"), None));
+    heard(&mut server, 1, protocol::frame_node_unlink(&id("VK2RZA"), &id("VK2DOT"), None));
     assert_eq!(drain(&mut rx0), vec![]);
-    assert!(engine.nodes.contains_key(&id("VK2DOT")));
+    assert!(server.nodes.contains_key(&id("VK2DOT")));
 
-    heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
+    heard(&mut server, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
     drain(&mut rx1);
-    heard(&mut engine, 0, protocol::frame_node_unlink(&id("VK2DOT"), &id("KB1XYZ"), None));
+    heard(&mut server, 0, protocol::frame_node_unlink(&id("VK2DOT"), &id("KB1XYZ"), None));
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(
         drain(&mut rx1),
         vec![framed(protocol::frame_node_unlink(&id("N7LEM"), &id("KB1XYZ"), None))]
     );
-    assert!(!engine.nodes.contains_key(&id("KB1XYZ")));
+    assert!(!server.nodes.contains_key(&id("KB1XYZ")));
 }
 
 #[test]
 fn a_line_said_here_goes_only_to_links_with_a_user_in_its_topic() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
-    heard(&mut engine, 1, protocol::frame_topic(&id("VK2RZA"), &id("G4ABC"), "DX"));
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
+    heard(&mut server, 1, protocol::frame_topic(&id("VK2RZA"), &id("G4ABC"), "DX"));
     drain(&mut rx0);
 
-    engine.said(&id("K1LOC"), Kind::Line, "hi", None);
-    heard(&mut engine, 0, protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello"));
+    server.said(&id("K1LOC"), Kind::Line, "hi", None);
+    heard(&mut server, 0, protocol::frame_data(&id("VK2DOT"), &id("W1AW"), "Hello"));
 
     assert_eq!(
         drain(&mut rx0),
@@ -275,9 +275,9 @@ fn a_line_said_here_goes_only_to_links_with_a_user_in_its_topic() {
 
 #[test]
 fn a_notice_said_here_is_not_relayed() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    engine.said(&id("K1LOC"), Kind::Notice, "topic changed", None);
+    server.said(&id("K1LOC"), Kind::Notice, "topic changed", None);
 
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![]);
@@ -285,13 +285,13 @@ fn a_notice_said_here_is_not_relayed() {
 
 #[test]
 fn a_lost_link_forgets_and_tells_the_others_of_everyone_learned_on_it() {
-    let Linked2 { mut engine, links: [_, mut rx1] } = linked_to_two();
-    heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
-    heard(&mut engine, 0, protocol::frame_join(&id("KB1XYZ"), &id("K1ABC"), "Al", "IL"));
+    let Linked2 { mut server, links: [_, mut rx1] } = linked_to_two();
+    heard(&mut server, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
+    heard(&mut server, 0, protocol::frame_join(&id("KB1XYZ"), &id("K1ABC"), "Al", "IL"));
     drain(&mut rx1);
-    engine.take_published();
+    server.take_published();
 
-    engine.link_disconnected(LinkId(0));
+    server.link_disconnected(LinkId(0));
 
     assert_eq!(
         drain(&mut rx1),
@@ -307,7 +307,7 @@ fn a_lost_link_forgets_and_tells_the_others_of_everyone_learned_on_it() {
         ]
     );
     assert_eq!(
-        engine.take_published(),
+        server.take_published(),
         vec![
             (
                 id("KB1XYZ"),
@@ -323,20 +323,20 @@ fn a_lost_link_forgets_and_tells_the_others_of_everyone_learned_on_it() {
         ]
     );
     assert_eq!(
-        engine.users.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+        server.users.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
         vec![at("G4ABC", "VK2RZA"), at("K1LOC", "N7LEM")]
     );
-    assert_eq!(engine.nodes.keys().cloned().collect::<Vec<_>>(), vec![id("VK2RZA")]);
+    assert_eq!(server.nodes.keys().cloned().collect::<Vec<_>>(), vec![id("VK2RZA")]);
 }
 
 #[test]
 fn a_node_heard_of_on_a_second_link_is_a_loop_and_that_link_is_closed() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
-    heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
+    heard(&mut server, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
     drain(&mut rx1);
 
-    heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("KB1XYZ"), None, ""));
-    heard(&mut engine, 1, protocol::frame_join(&id("VK2RZA"), &id("G5NEW"), "Ann", "UK"));
+    heard(&mut server, 1, protocol::frame_node_link(&id("VK2RZA"), &id("KB1XYZ"), None, ""));
+    heard(&mut server, 1, protocol::frame_join(&id("VK2RZA"), &id("G5NEW"), "Ann", "UK"));
 
     assert_eq!(
         drain(&mut rx1),
@@ -346,21 +346,21 @@ fn a_node_heard_of_on_a_second_link_is_a_loop_and_that_link_is_closed() {
         ]
     );
     assert_eq!(drain(&mut rx0), vec![]);
-    assert_eq!(engine.take_published(), vec![]);
+    assert_eq!(server.take_published(), vec![]);
     assert_eq!(
-        engine.nodes[&id("KB1XYZ")].refs.keys().copied().collect::<Vec<_>>(),
+        server.nodes[&id("KB1XYZ")].refs.keys().copied().collect::<Vec<_>>(),
         vec![LinkId(0)]
     );
-    assert!(!engine.users.contains_key(&at("G5NEW", "VK2RZA")));
+    assert!(!server.users.contains_key(&at("G5NEW", "VK2RZA")));
 }
 
 #[test]
 fn a_node_heard_of_on_an_earlier_link_closes_and_forgets_the_later_link_and_is_kept() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
-    heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("KB1XYZ"), None, ""));
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
+    heard(&mut server, 1, protocol::frame_node_link(&id("VK2RZA"), &id("KB1XYZ"), None, ""));
     drain(&mut rx0);
 
-    heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
+    heard(&mut server, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
 
     assert_eq!(
         drain(&mut rx1),
@@ -378,14 +378,14 @@ fn a_node_heard_of_on_an_earlier_link_closes_and_forgets_the_later_link_and_is_k
         ]
     );
     assert_eq!(
-        engine.take_published(),
+        server.take_published(),
         vec![(
             id("VK2RZA"),
             Event::Departed { topic: general(), member: remote("G4ABC", "VK2RZA", "Bob", "UK") }
         )]
     );
     assert_eq!(
-        engine
+        server
             .nodes
             .iter()
             .map(|(id, node)| (*id, node.refs.keys().copied().collect()))
@@ -393,12 +393,12 @@ fn a_node_heard_of_on_an_earlier_link_closes_and_forgets_the_later_link_and_is_k
         vec![(id("KB1XYZ"), vec![LinkId(0)]), (id("VK2DOT"), vec![LinkId(0)])]
     );
 
-    engine.link_disconnected(LinkId(1));
+    server.link_disconnected(LinkId(1));
 
     assert_eq!(drain(&mut rx0), vec![]);
-    assert_eq!(engine.take_published(), vec![]);
+    assert_eq!(server.take_published(), vec![]);
     assert_eq!(
-        engine.nodes[&id("KB1XYZ")].refs.keys().copied().collect::<Vec<_>>(),
+        server.nodes[&id("KB1XYZ")].refs.keys().copied().collect::<Vec<_>>(),
         vec![LinkId(0)]
     );
 }
@@ -408,22 +408,22 @@ fn a_lost_link_does_not_unlink_a_node_still_known_on_another_link() {
     let mut config = test_config_with_link();
     config.links.push(LinkCfg { id: id("VK2RZA"), alias: None });
     config.links.push(LinkCfg { id: id("G0CCC"), alias: None });
-    let mut engine = Engine::new(config);
+    let mut server = Server::new(config);
     let mut rxs: Vec<_> = (0..3)
         .map(|link| {
             let (tx, rx) = link_queue();
-            engine.link_connected(LinkId(link), tx);
-            engine.link_message_received(LinkId(link), LinkMessage::Handshake("OK".into()));
+            server.link_connected(LinkId(link), tx);
+            server.link_message_received(LinkId(link), LinkMessage::Handshake("OK".into()));
             rx
         })
         .collect();
-    heard(&mut engine, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
-    heard(&mut engine, 1, protocol::frame_join(&id("KB1XYZ"), &id("K5ZZZ"), "Zed", "TX"));
+    heard(&mut server, 0, protocol::frame_node_link(&id("VK2DOT"), &id("KB1XYZ"), None, ""));
+    heard(&mut server, 1, protocol::frame_join(&id("KB1XYZ"), &id("K5ZZZ"), "Zed", "TX"));
     for rx in &mut rxs {
         drain(rx);
     }
 
-    engine.link_disconnected(LinkId(0));
+    server.link_disconnected(LinkId(0));
 
     assert_eq!(
         drain(&mut rxs[2]),
@@ -434,16 +434,16 @@ fn a_lost_link_does_not_unlink_a_node_still_known_on_another_link() {
         ))]
     );
     assert_eq!(
-        engine.nodes.keys().cloned().collect::<Vec<_>>(),
+        server.nodes.keys().cloned().collect::<Vec<_>>(),
         vec![id("G0CCC"), id("KB1XYZ"), id("VK2RZA")]
     );
 }
 
 #[test]
 fn this_node_heard_of_on_a_link_is_a_loop_and_that_link_is_closed() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("N7LEM"), None, ""));
+    heard(&mut server, 1, protocol::frame_node_link(&id("VK2RZA"), &id("N7LEM"), None, ""));
 
     assert_eq!(
         drain(&mut rx1),
@@ -457,27 +457,27 @@ fn this_node_heard_of_on_a_link_is_a_loop_and_that_link_is_closed() {
 
 #[test]
 fn a_member_who_arrives_here_is_entered_and_one_who_departs_is_forgotten() {
-    let mut engine = Engine::new(test_config());
-    engine.arrived(&id("W1AW"), &named("Hiram", ""), Room::default());
-    assert!(engine.users.contains_key(&at("W1AW", "N7LEM")));
-    engine.departed_here(&id("W1AW"), &Room::new("DX"));
-    assert!(engine.users.contains_key(&at("W1AW", "N7LEM")), "not on that topic");
-    engine.departed_here(&id("W1AW"), &Room::new("general"));
-    assert!(!engine.users.contains_key(&at("W1AW", "N7LEM")));
+    let mut server = Server::new(test_config());
+    server.arrived(&id("W1AW"), &named("Hiram", ""), Room::default());
+    assert!(server.users.contains_key(&at("W1AW", "N7LEM")));
+    server.departed_here(&id("W1AW"), &Room::new("DX"));
+    assert!(server.users.contains_key(&at("W1AW", "N7LEM")), "not on that topic");
+    server.departed_here(&id("W1AW"), &Room::new("general"));
+    assert!(!server.users.contains_key(&at("W1AW", "N7LEM")));
 }
 
 #[test]
 fn a_name_or_qth_a_member_here_sets_is_told_to_the_links() {
-    let mut engine = Engine::new(test_config_with_link());
+    let mut server = Server::new(test_config_with_link());
     let (link_tx, mut link_rx) = link_queue();
-    engine.link_txs.insert(LinkId(0), link_tx);
-    engine.links[0].life = Life::idle().connecting().session_up().answered();
-    engine.arrived(&id("W1AW"), &named("Hiram", ""), Room::default());
+    server.link_txs.insert(LinkId(0), link_tx);
+    server.links[0].life = Life::idle().connecting().session_up().answered();
+    server.arrived(&id("W1AW"), &named("Hiram", ""), Room::default());
     drain(&mut link_rx);
 
-    engine.changed(&id("W1AW"), &named("Hiram Percy", ""));
-    engine.changed(&id("W1AW"), &named("Hiram Percy", "Hartford"));
-    engine.changed(&id("W1AW"), &named("Hiram Percy", "Hartford"));
+    server.changed(&id("W1AW"), &named("Hiram Percy", ""));
+    server.changed(&id("W1AW"), &named("Hiram Percy", "Hartford"));
+    server.changed(&id("W1AW"), &named("Hiram Percy", "Hartford"));
     assert_eq!(
         drain(&mut link_rx),
         vec![
@@ -489,38 +489,38 @@ fn a_name_or_qth_a_member_here_sets_is_told_to_the_links() {
 
 #[test]
 fn link_state_machine() {
-    let engine = Engine::new(test_config_with_link());
-    assert_eq!(engine.links.len(), 1);
+    let server = Server::new(test_config_with_link());
+    assert_eq!(server.links.len(), 1);
     // Links start Connecting; the task connects them.
-    assert_eq!(engine.links[0].life.name(), "Connecting");
+    assert_eq!(server.links[0].life.name(), "Connecting");
 }
 
 #[test]
 fn link_connected_sends_rtl() {
-    let mut engine = Engine::new(test_config_with_link());
+    let mut server = Server::new(test_config_with_link());
     let (tx, mut rx) = link_queue();
-    engine.links[0].life = Life::idle().connecting();
+    server.links[0].life = Life::idle().connecting();
 
-    engine.link_connected(LinkId(0), tx);
-    assert_eq!(engine.links[0].life.name(), "Greeting");
+    server.link_connected(LinkId(0), tx);
+    assert_eq!(server.links[0].life.name(), "Greeting");
     assert_eq!(drain(&mut rx), vec![line("*RTL")]);
 }
 
 #[test]
 fn link_ok_transitions_to_linked() {
-    let mut engine = Engine::new(test_config_with_link());
-    engine.links[0].life = Life::idle().connecting().session_up();
+    let mut server = Server::new(test_config_with_link());
+    server.links[0].life = Life::idle().connecting().session_up();
 
-    engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
-    assert!(engine.links[0].life.is_linked());
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+    assert!(server.links[0].life.is_linked());
 }
 
 #[test]
 fn link_disconnected_cleanup() {
-    let mut engine = Engine::new(test_config_with_link());
-    engine.links[0].life = Life::idle().connecting().session_up().answered();
+    let mut server = Server::new(test_config_with_link());
+    server.links[0].life = Life::idle().connecting().session_up().answered();
     let user_key = at("W1AW", "VK2DOT");
-    engine.users.insert(
+    server.users.insert(
         user_key,
         User {
             id: station::Id::parse("W1AW").unwrap(),
@@ -532,71 +532,71 @@ fn link_disconnected_cleanup() {
         },
     );
 
-    engine.link_disconnected(LinkId(0));
-    assert!(engine.links[0].life.is_idle());
-    assert!(!engine.users.contains_key(&user_key));
+    server.link_disconnected(LinkId(0));
+    assert!(server.links[0].life.is_idle());
+    assert!(!server.users.contains_key(&user_key));
 }
 
 #[test]
 fn gossip_relay_ignores_own_node() {
-    let mut engine = Engine::new(test_config());
+    let mut server = Server::new(test_config());
     let (tx, mut rx) = link_queue();
-    engine.link_txs.insert(LinkId(0), tx);
+    server.link_txs.insert(LinkId(0), tx);
 
     let frame = protocol::frame_data(&id("N7LEM"), &id("W1AW"), "Hello");
-    engine.link_message_received(LinkId(0), LinkMessage::Frame(frame));
+    server.link_message_received(LinkId(0), LinkMessage::Frame(frame));
     assert_eq!(drain(&mut rx), vec![]);
 }
 
 #[test]
 fn a_link_that_drops_and_comes_back_is_linked_again() {
-    let mut engine = Engine::new(test_config_with_link());
+    let mut server = Server::new(test_config_with_link());
     let (tx, mut rx) = link_queue();
-    engine.link_connected(LinkId(0), tx);
-    engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
-    assert_eq!(engine.links[0].life, Life::Linked(Linked));
+    server.link_connected(LinkId(0), tx);
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+    assert_eq!(server.links[0].life, Life::Linked(Linked));
     assert_eq!(drain(&mut rx), vec![line("*RTL"), Outbound::Linked]);
 
-    engine.link_disconnected(LinkId(0));
-    assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    server.link_disconnected(LinkId(0));
+    assert_eq!(server.links[0].life, Life::Idle(Idle));
 
     let (tx, mut rx) = link_queue();
-    engine.link_connected(LinkId(0), tx);
-    assert_eq!(engine.links[0].life, Life::Greeting(Greeting), "greeting again");
+    server.link_connected(LinkId(0), tx);
+    assert_eq!(server.links[0].life, Life::Greeting(Greeting), "greeting again");
     assert_eq!(drain(&mut rx), vec![line("*RTL")]);
-    engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
-    assert_eq!(engine.links[0].life, Life::Linked(Linked));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+    assert_eq!(server.links[0].life, Life::Linked(Linked));
 }
 
 #[test]
 fn a_failed_connect_leaves_the_link_idle() {
-    let mut engine = Engine::new(test_config_with_link());
-    engine.link_connect_failed(LinkId(0));
-    assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    let mut server = Server::new(test_config_with_link());
+    server.link_connect_failed(LinkId(0));
+    assert_eq!(server.links[0].life, Life::Idle(Idle));
 }
 
 #[test]
 fn a_link_whose_first_connect_failed_greets_when_it_connects() {
-    let mut engine = Engine::new(test_config_with_link());
+    let mut server = Server::new(test_config_with_link());
     let (tx, mut rx) = link_queue();
-    engine.link_connect_failed(LinkId(0));
+    server.link_connect_failed(LinkId(0));
 
-    engine.link_connected(LinkId(0), tx);
+    server.link_connected(LinkId(0), tx);
 
     assert_eq!(drain(&mut rx), vec![line("*RTL")]);
 }
 
 #[test]
 fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
-    let mut engine = Engine::new(test_config_with_link());
+    let mut server = Server::new(test_config_with_link());
     let (tx, mut rx) = link_queue();
-    engine.arrived(&id("W1AW"), &named("Hiram", ""), Room::default());
+    server.arrived(&id("W1AW"), &named("Hiram", ""), Room::default());
 
-    engine.link_answered(LinkId(0), tx);
-    assert_eq!(engine.links[0].life.name(), "Answering");
+    server.link_answered(LinkId(0), tx);
+    assert_eq!(server.links[0].life.name(), "Answering");
     assert_eq!(drain(&mut rx), vec![banner()]);
 
-    engine.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
     assert_eq!(
         drain(&mut rx),
         vec![
@@ -611,19 +611,19 @@ fn an_answered_link_that_sends_rtl_is_linked_and_told_the_state() {
             )),
         ]
     );
-    assert_eq!(engine.links[0].life, Life::Linked(Linked));
+    assert_eq!(server.links[0].life, Life::Linked(Linked));
 }
 
 #[test]
 fn an_answered_link_from_a_node_already_known_is_refused() {
-    let Linked2 { mut engine, links: [_, mut rx1] } = linked_to_two();
-    engine.link_disconnected(LinkId(0));
-    heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
+    let Linked2 { mut server, links: [_, mut rx1] } = linked_to_two();
+    server.link_disconnected(LinkId(0));
+    heard(&mut server, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
     drain(&mut rx1);
 
     let (tx0, mut rx0) = link_queue();
-    engine.link_answered(LinkId(0), tx0);
-    engine.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
+    server.link_answered(LinkId(0), tx0);
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
 
     assert_eq!(
         drain(&mut rx0),
@@ -634,20 +634,20 @@ fn an_answered_link_from_a_node_already_known_is_refused() {
         ]
     );
     assert_eq!(drain(&mut rx1), vec![]);
-    assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    assert_eq!(server.links[0].life, Life::Idle(Idle));
 }
 
 #[test]
 fn an_answered_link_that_says_anything_but_rtl_is_closed() {
-    let mut engine = Engine::new(test_config_with_link());
+    let mut server = Server::new(test_config_with_link());
     let (tx, mut rx) = link_queue();
-    engine.link_answered(LinkId(0), tx);
+    server.link_answered(LinkId(0), tx);
 
     let sid = LinkMessage::Handshake("[BPQChatServer-6.0.25.1]".to_string());
-    engine.link_message_received(LinkId(0), sid);
+    server.link_message_received(LinkId(0), sid);
     assert_eq!(drain(&mut rx), vec![banner()]);
 
-    engine.link_message_received(LinkId(0), LinkMessage::Handshake("hello".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("hello".to_string()));
     assert_eq!(
         drain(&mut rx),
         vec![
@@ -655,14 +655,14 @@ fn an_answered_link_that_says_anything_but_rtl_is_closed() {
             Outbound::Close(Ending::Refused)
         ]
     );
-    assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    assert_eq!(server.links[0].life, Life::Idle(Idle));
 }
 
 #[test]
 fn a_private_line_goes_only_to_the_link_its_target_was_learned_on() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    engine.said(&id("K1LOC"), Kind::Line, "hi", Some("g4abc"));
+    server.said(&id("K1LOC"), Kind::Line, "hi", Some("g4abc"));
 
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(
@@ -673,12 +673,12 @@ fn a_private_line_goes_only_to_the_link_its_target_was_learned_on() {
 
 #[test]
 fn a_private_line_from_a_link_to_a_member_here_is_published_to_them() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    heard(&mut engine, 0, protocol::frame_send(&id("VK2DOT"), &id("W1AW"), &id("K1LOC"), "psst"));
+    heard(&mut server, 0, protocol::frame_send(&id("VK2DOT"), &id("W1AW"), &id("K1LOC"), "psst"));
 
     assert_eq!(
-        engine.take_published(),
+        server.take_published(),
         vec![(id("VK2DOT"), said(remote("W1AW", "VK2DOT", "Hiram", "CT"), "psst", Some("K1LOC")))]
     );
     assert_eq!(drain(&mut rx0), vec![]);
@@ -687,10 +687,10 @@ fn a_private_line_from_a_link_to_a_member_here_is_published_to_them() {
 
 #[test]
 fn a_private_message_from_or_to_a_user_not_known_is_not_relayed() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    heard(&mut engine, 0, protocol::frame_send(&id("VK2DOT"), &id("K1XX"), &id("G4ABC"), "a"));
-    heard(&mut engine, 0, protocol::frame_send(&id("VK2DOT"), &id("W1AW"), &id("K9ZZZ"), "b"));
+    heard(&mut server, 0, protocol::frame_send(&id("VK2DOT"), &id("K1XX"), &id("G4ABC"), "a"));
+    heard(&mut server, 0, protocol::frame_send(&id("VK2DOT"), &id("W1AW"), &id("K9ZZZ"), "b"));
 
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![]);
@@ -698,99 +698,99 @@ fn a_private_message_from_or_to_a_user_not_known_is_not_relayed() {
 
 #[test]
 fn a_keepalive_records_the_version_against_the_node_that_sent_it() {
-    let Linked2 { mut engine, .. } = linked_to_two();
+    let Linked2 { mut server, .. } = linked_to_two();
 
-    heard(&mut engine, 0, protocol::frame_keepalive(&id("VK2DOT"), &id("N7LEM"), "6.0.25.1"));
+    heard(&mut server, 0, protocol::frame_keepalive(&id("VK2DOT"), &id("N7LEM"), "6.0.25.1"));
 
-    assert_eq!(engine.nodes[&id("VK2DOT")].version.as_deref(), Some("6.0.25.1"));
+    assert_eq!(server.nodes[&id("VK2DOT")].version.as_deref(), Some("6.0.25.1"));
 }
 
 #[test]
 fn a_member_here_who_says_the_same_line_twice_is_heard_twice() {
-    let Linked2 { mut engine, links: [mut rx0, _] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, _] } = linked_to_two();
     let said = framed(protocol::frame_data(&id("N7LEM"), &id("K1LOC"), "hi"));
 
-    engine.said(&id("K1LOC"), Kind::Line, "hi", None);
-    engine.said(&id("K1LOC"), Kind::Line, "hi", None);
+    server.said(&id("K1LOC"), Kind::Line, "hi", None);
+    server.said(&id("K1LOC"), Kind::Line, "hi", None);
 
     assert_eq!(drain(&mut rx0), vec![said.clone(), said]);
 }
 
 #[test]
 fn a_callsign_in_chat_at_another_node_is_not_entered_here() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    engine.arrived(&id("W1AW"), &named("Hiram", ""), Room::default());
+    server.arrived(&id("W1AW"), &named("Hiram", ""), Room::default());
 
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![]);
-    assert_eq!(engine.users.get(&at("W1AW", "VK2DOT")).unwrap().via, Via::Link(LinkId(0)));
-    assert!(!engine.users.contains_key(&at("W1AW", "N7LEM")));
+    assert_eq!(server.users.get(&at("W1AW", "VK2DOT")).unwrap().via, Via::Link(LinkId(0)));
+    assert!(!server.users.contains_key(&at("W1AW", "N7LEM")));
 }
 
 #[test]
 fn a_topic_named_in_another_case_is_the_same_topic() {
-    let Linked2 { mut engine, links: [mut rx0, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [mut rx0, mut rx1] } = linked_to_two();
 
-    engine.moved(&id("K1LOC"), Room::new("general"));
-    heard(&mut engine, 0, protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), "GENERAL"));
+    server.moved(&id("K1LOC"), Room::new("general"));
+    heard(&mut server, 0, protocol::frame_topic(&id("VK2DOT"), &id("W1AW"), "GENERAL"));
 
     assert_eq!(drain(&mut rx0), vec![]);
     assert_eq!(drain(&mut rx1), vec![]);
-    assert_eq!(engine.take_published(), vec![]);
+    assert_eq!(server.take_published(), vec![]);
 }
 
 #[test]
 fn a_link_whose_node_is_known_is_not_dialed() {
-    let Linked2 { mut engine, links: [mut rx0, _] } = linked_to_two();
-    engine.link_disconnected(LinkId(0));
-    assert!(engine.may_dial(LinkId(0)));
-    heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
+    let Linked2 { mut server, links: [mut rx0, _] } = linked_to_two();
+    server.link_disconnected(LinkId(0));
+    assert!(server.may_dial(LinkId(0)));
+    heard(&mut server, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
     drain(&mut rx0);
 
-    assert!(!engine.may_dial(LinkId(0)));
-    assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    assert!(!server.may_dial(LinkId(0)));
+    assert_eq!(server.links[0].life, Life::Idle(Idle));
     assert_eq!(drain(&mut rx0), vec![]);
 }
 
 #[test]
 fn ok_from_a_node_that_became_known_meanwhile_drops_the_link() {
-    let Linked2 { mut engine, links: [_, mut rx1] } = linked_to_two();
-    engine.link_disconnected(LinkId(0));
+    let Linked2 { mut server, links: [_, mut rx1] } = linked_to_two();
+    server.link_disconnected(LinkId(0));
     let (tx0, mut rx0) = link_queue();
-    engine.link_connected(LinkId(0), tx0);
-    heard(&mut engine, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
+    server.link_connected(LinkId(0), tx0);
+    heard(&mut server, 1, protocol::frame_node_link(&id("VK2RZA"), &id("VK2DOT"), None, ""));
     drain(&mut rx0);
     drain(&mut rx1);
 
-    engine.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("OK".to_string()));
 
     assert_eq!(drain(&mut rx0), vec![Outbound::Close(Ending::Looped)]);
     assert_eq!(drain(&mut rx1), vec![]);
-    assert_eq!(engine.links[0].life, Life::Idle(Idle));
+    assert_eq!(server.links[0].life, Life::Idle(Idle));
 }
 
 #[test]
 fn rtl_on_a_link_stationd_dialed_is_not_answered() {
-    let mut engine = Engine::new(test_config_with_link());
+    let mut server = Server::new(test_config_with_link());
     let (tx, mut rx) = link_queue();
-    engine.link_connected(LinkId(0), tx);
+    server.link_connected(LinkId(0), tx);
     drain(&mut rx);
 
-    engine.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
+    server.link_message_received(LinkId(0), LinkMessage::Handshake("*RTL".to_string()));
 
     assert_eq!(drain(&mut rx), vec![]);
-    assert_eq!(engine.links[0].life, Life::Greeting(Greeting));
+    assert_eq!(server.links[0].life, Life::Greeting(Greeting));
 }
 
 #[test]
 fn an_answered_circuit_replaces_the_link_it_had() {
-    let Linked2 { mut engine, links: [_, mut rx1] } = linked_to_two();
+    let Linked2 { mut server, links: [_, mut rx1] } = linked_to_two();
 
     let (tx0, mut rx0) = link_queue();
-    engine.link_answered(LinkId(0), tx0);
+    server.link_answered(LinkId(0), tx0);
 
-    assert_eq!(engine.links[0].life.name(), "Answering");
+    assert_eq!(server.links[0].life.name(), "Answering");
     assert_eq!(drain(&mut rx0), vec![banner()]);
     assert_eq!(
         drain(&mut rx1),
@@ -803,39 +803,39 @@ fn an_answered_circuit_replaces_the_link_it_had() {
             )),
         ]
     );
-    assert!(!engine.users.contains_key(&at("W1AW", "VK2DOT")));
+    assert!(!server.users.contains_key(&at("W1AW", "VK2DOT")));
 }
 
 #[test]
 fn timer_tick_does_not_connect() {
-    let mut engine = Engine::new(test_config_with_link());
-    engine.links[0].life = Life::idle();
-    engine.timer_tick();
-    assert!(engine.links[0].life.is_idle());
+    let mut server = Server::new(test_config_with_link());
+    server.links[0].life = Life::idle();
+    server.timer_tick();
+    assert!(server.links[0].life.is_idle());
 }
 
 #[test]
 fn every_configured_link_is_one_the_task_runs() {
-    let engine = Engine::new(test_config_with_link());
-    let links: Vec<_> = engine.links().collect();
+    let server = Server::new(test_config_with_link());
+    let links: Vec<_> = server.links().collect();
     assert_eq!(links, vec![(LinkId(0), &station::Id::parse("VK2DOT").unwrap())]);
 }
 
 #[test]
 fn duplicate_suppression() {
-    let mut engine = Engine::new(test_config());
-    assert!(!engine.is_duplicate(&id("W1AW"), "Hello"));
-    assert!(engine.is_duplicate(&id("W1AW"), "Hello"));
-    assert!(!engine.is_duplicate(&id("W1AW"), "World"));
-    assert!(!engine.is_duplicate(&id("N7LEM"), "Hello"));
+    let mut server = Server::new(test_config());
+    assert!(!server.is_duplicate(&id("W1AW"), "Hello"));
+    assert!(server.is_duplicate(&id("W1AW"), "Hello"));
+    assert!(!server.is_duplicate(&id("W1AW"), "World"));
+    assert!(!server.is_duplicate(&id("N7LEM"), "Hello"));
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_repeated_message_is_a_duplicate_only_within_its_ttl() {
-    let mut engine = Engine::new(test_config());
-    assert!(!engine.is_duplicate(&id("W1AW"), "Hello"));
+    let mut server = Server::new(test_config());
+    assert!(!server.is_duplicate(&id("W1AW"), "Hello"));
     tokio::time::advance(std::time::Duration::from_secs(DUP_TTL_SECS)).await;
-    assert!(engine.is_duplicate(&id("W1AW"), "Hello"), "still within the ttl");
+    assert!(server.is_duplicate(&id("W1AW"), "Hello"), "still within the ttl");
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
-    assert!(!engine.is_duplicate(&id("W1AW"), "Hello"), "the ttl has passed");
+    assert!(!server.is_duplicate(&id("W1AW"), "Hello"), "the ttl has passed");
 }

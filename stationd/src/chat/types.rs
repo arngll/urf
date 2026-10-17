@@ -184,8 +184,8 @@ impl Life {
         }
     }
 
-    /// The link task's session is up, whatever the engine thought:
-    /// a task that reconnected after a drop the engine saw is
+    /// The link task's session is up, whatever the server thought:
+    /// a task that reconnected after a drop the server saw is
     /// greeting again.
     pub(crate) fn session_up(self) -> Self {
         match self {

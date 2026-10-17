@@ -4,7 +4,7 @@
 //!
 //! Design: [chat-link-tasks](/docs/ubbnode/design/chat-link-tasks.md)
 //!
-//! The chat engine runs as an independent async task with a mailbox
+//! The chat server runs as an independent async task with a mailbox
 //! (`Command`) for incoming commands.  Each configured link gets its
 //! own **link task** (`LinkTask::run`) that owns the full lifecycle:
 //! connect, bridge, disconnect, backoff, retry.
@@ -15,7 +15,7 @@
 //!                 ┌──────────────────────┐
 //!   cmd_tx ──────▸│    run_chat_task()    │
 //!                 │                      │
-//!                 │  Engine (owned)       │
+//!                 │  Server (owned)       │
 //!                 │                      │
 //!                 │  select! {           │
 //!                 │    cmd_rx.recv()      │
@@ -37,7 +37,7 @@ use bytes::Bytes;
 use rand::RngExt;
 use tokio::sync::{mpsc, oneshot};
 
-use super::engine::{Config, Engine};
+use super::server::{Config, Server};
 use super::types::{Life, LinkId, User};
 use crate::backlog::{self, Limits, Overrun};
 use crate::bus::{Bus, Component, Published};
@@ -151,15 +151,15 @@ pub(crate) fn spawn(
     cancel: tokio_util::sync::CancellationToken,
 ) -> Handle {
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CHANNEL_CAPACITY);
-    let engine = Engine::new(config);
-    let (links, answered): (HashMap<_, _>, Vec<_>) = engine
+    let server = Server::new(config);
+    let (links, answered): (HashMap<_, _>, Vec<_>) = server
         .links()
         .map(|(link_id, dst)| {
             let (answer_tx, answer_rx) = mpsc::channel(1);
             ((*dst, answer_tx), (link_id, *dst, answer_rx))
         })
         .unzip();
-    let local = engine.node_id();
+    let local = server.node_id();
     for (link_id, dst, answered) in answered {
         let task = LinkTask {
             link_id,
@@ -176,13 +176,13 @@ pub(crate) fn spawn(
         };
         tokio::spawn(task.run());
     }
-    let component = Chat { engine, bus: bus.component(Conference::Chat, HISTORY), clock };
+    let component = Chat { server, bus: bus.component(Conference::Chat, HISTORY), clock };
     tokio::spawn(component.run(cmd_rx, cancel));
     Handle { cmd_tx, links: Arc::new(links) }
 }
 
 struct Chat {
-    engine: Engine,
+    server: Server,
     bus: Component,
     clock: Clock,
 }
@@ -201,7 +201,7 @@ impl Chat {
                 () = cancel.cancelled() => break,
                 Some(cmd) = cmd_rx.recv() => self.command(cmd),
                 Some(heard) = self.bus.recv() => self.heard(heard),
-                _ = timer.tick() => self.engine.timer_tick(),
+                _ = timer.tick() => self.server.timer_tick(),
             }
             self.publish().await;
         }
@@ -209,7 +209,7 @@ impl Chat {
     }
 
     async fn publish(&mut self) {
-        for (node, event) in self.engine.take_published() {
+        for (node, event) in self.server.take_published() {
             let published = Published { at: self.clock.now(), node: node.to_string(), event };
             self.bus.publish(published).await;
         }
@@ -224,7 +224,7 @@ impl Chat {
         match &down.event {
             Event::Arrived { topic: Topic::Chat(room), member } => {
                 if let Some(who) = here(member) {
-                    self.engine.arrived(&who, &member.attributes, room.clone());
+                    self.server.arrived(&who, &member.attributes, room.clone());
                 }
             }
             Event::Departed { topic: Topic::Chat(room), member } => {
@@ -234,12 +234,12 @@ impl Chat {
             }
             Event::Changed { member, .. } => {
                 if let Some(who) = here(member) {
-                    self.engine.changed(&who, &member.attributes);
+                    self.server.changed(&who, &member.attributes);
                 }
             }
             Event::Said { from, kind, text, to, .. } => {
                 if let Some(who) = here(from) {
-                    self.engine.said(&who, *kind, text, to.as_deref());
+                    self.server.said(&who, *kind, text, to.as_deref());
                 }
             }
             _ => {}
@@ -252,36 +252,36 @@ impl Chat {
             Topic::Convers(_) => None,
         };
         match self.bus.moved_to(&who.to_string(), within) {
-            Some(to) => self.engine.moved(who, to),
-            None => self.engine.departed_here(who, room),
+            Some(to) => self.server.moved(who, to),
+            None => self.server.departed_here(who, room),
         }
     }
 
     fn command(&mut self, cmd: Command) {
-        let engine = &mut self.engine;
+        let server = &mut self.server;
         match cmd {
             Command::HeardOf { node, reply } => {
-                let _ = reply.send(engine.has_heard_of(&node));
+                let _ = reply.send(server.has_heard_of(&node));
             }
             Command::MayReplace { link_id, reply } => {
-                let _ = reply.send(engine.may_replace(link_id));
+                let _ = reply.send(server.may_replace(link_id));
             }
             Command::MayDial { link_id, reply } => {
-                let _ = reply.send(engine.may_dial(link_id));
+                let _ = reply.send(server.may_dial(link_id));
             }
-            Command::LinkAnswered { link_id, outbound } => engine.link_answered(link_id, outbound),
-            Command::LinkTaskUp { link_id, outbound } => engine.link_connected(link_id, outbound),
-            Command::LinkDisconnected { link_id } => engine.link_disconnected(link_id),
-            Command::LinkConnectFailed { link_id } => engine.link_connect_failed(link_id),
-            Command::LinkData { link_id, msg } => engine.link_message_received(link_id, msg),
+            Command::LinkAnswered { link_id, outbound } => server.link_answered(link_id, outbound),
+            Command::LinkTaskUp { link_id, outbound } => server.link_connected(link_id, outbound),
+            Command::LinkDisconnected { link_id } => server.link_disconnected(link_id),
+            Command::LinkConnectFailed { link_id } => server.link_connect_failed(link_id),
+            Command::LinkData { link_id, msg } => server.link_message_received(link_id, msg),
             Command::Users { reply } => {
-                let _ = reply.send(engine.users());
+                let _ = reply.send(server.users());
             }
             Command::Links { reply } => {
-                let _ = reply.send(engine.link_states());
+                let _ = reply.send(server.link_states());
             }
             Command::Topics { reply } => {
-                let _ = reply.send(engine.topics());
+                let _ = reply.send(server.topics());
             }
             Command::History { room, limit, reply } => {
                 let _ = reply.send(self.bus.history(&Topic::Chat(room), limit));
@@ -452,7 +452,7 @@ impl LinkTask {
                                 return Ended::Dropped; // wire closed
                             }
                         }
-                        None => return Ended::Stopped, // engine gone
+                        None => return Ended::Stopped, // server gone
                     }
                 }
 

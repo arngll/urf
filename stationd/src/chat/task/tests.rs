@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::super::engine::VERSION;
+use super::super::server::VERSION;
 use super::*;
 use crate::bus::Speaker;
 use urf::chat::protocol::{self, Frame};
@@ -87,7 +87,7 @@ async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_hear
     let bus = Bus::spawn(Clock::fixed(NOW), ROOMY);
     let config = Config {
         node_id: id("N7LEM"),
-        links: vec![super::super::engine::LinkCfg { id: id("VK2DOT"), alias: None }],
+        links: vec![super::super::server::LinkCfg { id: id("VK2DOT"), alias: None }],
     };
     let cancel = tokio_util::sync::CancellationToken::new();
     let chat = spawn(config, None, &bus, Clock::fixed(NOW), cancel.clone());
