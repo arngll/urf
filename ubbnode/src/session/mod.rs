@@ -28,39 +28,12 @@ use bytes::Bytes;
 use std::time::Duration;
 use tokio::time::Instant;
 
-use urf::sessions::Origin;
-
 use urf::sessions::Sessions;
 use urf::types::keys::SessionKey;
 use urf::types::port;
 use urf::types::station;
 
 use urf::tty::Tty;
-
-pub(crate) fn calling_as(
-    arrived: Option<Origin>,
-    user: &station::Id,
-    station: &station::Id,
-    ax25_callsign: Option<&station::Id>,
-) -> station::Id {
-    use urf::transport::Protocol;
-    let over_the_air = match arrived {
-        Some(Origin::Circuit(
-            Protocol::Ax25 | Protocol::Netrom | Protocol::Inp3 | Protocol::Rose,
-        )) => true,
-        Some(
-            Origin::Circuit(Protocol::Telnet | Protocol::Ssh | Protocol::Sftp) | Origin::Terminal,
-        )
-        | None => false,
-    };
-    if over_the_air {
-        user.with_ssid(user.ssid().flipped())
-    } else if user == station {
-        ax25_callsign.cloned().unwrap_or(*station)
-    } else {
-        *user
-    }
-}
 
 // ── Unified Session ────────────────────────────────────────────────
 
@@ -320,7 +293,7 @@ impl State {
         let record = urf::sessions::SessionRecord::new(
             id,
             node_id,
-            Origin::Terminal,
+            urf::sessions::Origin::Terminal,
             std::time::Instant::now(),
         );
         let session_key = sessions.insert(record);

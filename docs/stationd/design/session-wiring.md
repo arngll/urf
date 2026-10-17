@@ -135,14 +135,13 @@ building it, so the next reader does not rediscover them:
 * **A link the node places names who placed it.**  `CONNECT` places
   an AX.25 link from the callsign of the user who typed it, as LinBPQ
   does (`Cmd.c`, `CMDC00`), so the far end hears and lists the
-  operator rather than the node.  A user who arrived over the air
-  calls with the SSID flipped, 15 less the SSID, so the same
-  callsign and SSID are not on the air twice; a telnet, SSH or web
-  terminal user calls as the callsign they logged in as.  A user
-  whose callsign is the station's calls as `station.ax25_callsign`,
-  the station's own when unset, the sibling of
-  `station.netrom_callsign`, which is the callsign NET/ROM circuits
-  are addressed to.  The far end decides what an arriving link is for
+  operator rather than the node.  Every user calls with the SSID
+  flipped, 15 less the SSID, whether they arrived over the air or by
+  telnet, SSH or the web, so the same callsign and SSID are not on
+  the air twice; stationd places the call and refuses one whose
+  source is any of the station's own callsigns
+  ([session-manager](session-manager.md) 4.5).  The far end decides
+  what an arriving link is for
   by the callsign that sent it: LinBPQ takes a link from a station it
   knows as a node, from a NODES broadcast, to be an inter-node link
   and expects NET/ROM on it, so a node whose only callsign is its

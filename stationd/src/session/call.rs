@@ -13,7 +13,6 @@ use tonic::{Request, Response, Status, Streaming};
 use super::Caller;
 use urf::circuit::{self, Received};
 use urf::packet::{Protocol as Packetd, ProtocolError};
-use urf::station::Protocol;
 use urf::transport::Endpoint;
 use urf::types::{rose, station};
 
@@ -32,12 +31,7 @@ impl Calls {
 }
 
 pub(crate) fn source(caller: &Caller) -> station::Id {
-    match caller.protocol {
-        Protocol::Ax25 | Protocol::NetRom | Protocol::Rose => {
-            caller.id.with_ssid(caller.id.ssid().flipped())
-        }
-        Protocol::Telnet | Protocol::Ssh | Protocol::Http => caller.id,
-    }
+    caller.id.with_ssid(caller.id.ssid().flipped())
 }
 
 fn address(address: Option<v1::Address>, field: &str) -> Result<station::Id, Status> {

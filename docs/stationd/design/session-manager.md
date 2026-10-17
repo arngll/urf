@@ -615,8 +615,8 @@ bidirectional stream whose first message names the endpoint
 (`node/connect.rs`'s forms: a NET/ROM callsign, a port and callsign
 with digipeaters, a ROSE address).  stationd places the circuit on its
 own packetd attachment, with the source session-wiring.md gives: the
-caller's callsign, with the SSID flipped for an over-the-air caller,
-and the caller's own for a telnet, SSH or web caller.  The stream then
+caller's callsign with the SSID flipped, whether the caller arrived
+over the air or by telnet, SSH or the web.  The stream then
 carries the circuit's bytes both ways and ends with the circuit's
 close reason.  The child relays its standard input and output to it
 (`session/mode/gateway.rs`) until the user leaves.

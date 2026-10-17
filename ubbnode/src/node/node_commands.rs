@@ -163,15 +163,6 @@ fn answers_here(handles: &NodeHandles, dst: &station::Id) -> bool {
         .is_ok_and(|answering| answering.answers_at(dst))
 }
 
-fn calling_as(handles: &NodeHandles, state: &State) -> station::Id {
-    crate::session::calling_as(
-        state.session_key().and_then(|key| handles.sessions.origin(key)),
-        &state.id,
-        &handles.my_id,
-        handles.config.node_ax25_callsign(),
-    )
-}
-
 impl NodeCommands {
     async fn perform(
         self,
@@ -204,12 +195,9 @@ impl NodeCommands {
                     // packetd offers one only to a NET/ROM
                     // listener, and most of what a station answers
                     // for listens on AX.25.
-                    Target::Netrom { dst } if answers_here(handles, &dst) => Endpoint::Ax25 {
-                        port: None,
-                        dst,
-                        via: Vec::new(),
-                        src: calling_as(handles, state),
-                    },
+                    Target::Netrom { dst } if answers_here(handles, &dst) => {
+                        Endpoint::Ax25 { port: None, dst, via: Vec::new(), src: state.id }
+                    }
                     Target::Netrom { dst } => Endpoint::Netrom { dst, user: state.id },
                     Target::Ax25 { port, dst, via } => {
                         let ports = handles.packet.ports();
@@ -218,12 +206,7 @@ impl NodeCommands {
                                 "*** CONNECT: there is no port {port}\n"
                             )));
                         };
-                        Endpoint::Ax25 {
-                            port: Some(port.to_owned()),
-                            dst,
-                            via,
-                            src: calling_as(handles, state),
-                        }
+                        Endpoint::Ax25 { port: Some(port.to_owned()), dst, via, src: state.id }
                     }
                     Target::Rose { dst, called } => Endpoint::Rose { dst, user: state.id, called },
                 };
@@ -332,7 +315,6 @@ mod tests {
     use crate::node::text_ui::Response;
     use crate::session::Proven;
     use urf::sessions::Origin;
-    use urf::transport::Protocol;
     use urf::types::port;
 
     fn test_state() -> State {
@@ -683,87 +665,6 @@ mod tests {
             matches!(endpoint, Endpoint::Netrom { .. }),
             "someone else is the router's business, got {endpoint:?}"
         );
-    }
-
-    #[tokio::test]
-    async fn an_ax25_call_is_placed_from_the_callsign_of_whoever_places_it() {
-        use urf::sessions::SessionRecord;
-        let id = |s: &str| station::Id::parse(s).unwrap();
-        let mut config = urf::test_util::test_config();
-        config.services.get_or_insert_with(Default::default).node =
-            Some(urf::config::services::NodeService {
-                address: vec![urf::config::services::Address::Ax25 {
-                    id: id("N7LEM-5"),
-                    ports: urf::config::services::Ports::Every,
-                }],
-            });
-        let (ts, cancel) = crate::test_helpers::spawn_station_with_config(config);
-        std::mem::forget(cancel);
-        let handles = NodeHandles {
-            clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
-            packet: std::sync::Arc::new(urf::test_util::Double::offering().protocol()),
-            my_id: ts.my_id,
-            my_alias: ts.my_alias,
-            config: std::sync::Arc::clone(&ts.config),
-            monitor_log: ts.monitor_log.clone(),
-            started_at: jiff::Timestamp::constant(1_699_996_339, 0),
-            sessions: ts.sessions.view(),
-            mheard: crate::test_helpers::make_mheard(),
-            station: None,
-        };
-        let parser =
-            DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
-        let mut stack = CommandStack::new(vec![Box::new(parser)]);
-
-        for (origin, user, src) in [
-            (Origin::Circuit(Protocol::Telnet), "KZ2X", "KZ2X"),
-            (Origin::Circuit(Protocol::Ssh), "KZ2X-3", "KZ2X-3"),
-            (Origin::Terminal, "KZ2X", "KZ2X"),
-            (Origin::Circuit(Protocol::Ax25), "KZ2X", "KZ2X-15"),
-            (Origin::Circuit(Protocol::Netrom), "KZ2X-1", "KZ2X-14"),
-            (Origin::Circuit(Protocol::Inp3), "KZ2X-15", "KZ2X"),
-            (Origin::Circuit(Protocol::Rose), "KZ2X-7", "KZ2X-8"),
-            (Origin::Circuit(Protocol::Telnet), "N7LEM", "N7LEM-5"),
-        ] {
-            let record =
-                SessionRecord::new(id(user), id("N7LEM"), origin, std::time::Instant::now());
-            let key = ts.sessions.insert(record);
-            let mut state =
-                State::from_key(id(user), Proven::Nothing, id("N7LEM"), key, &ts.sessions);
-            let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src: placed, .. }))] =
-                &say(&mut stack, &mut state, "c 1 VK2DOT").await[..]
-            else {
-                panic!("an AX.25 link")
-            };
-            assert_eq!(placed.to_string(), src, "{user} over {origin:?}");
-        }
-    }
-
-    #[tokio::test]
-    async fn an_ax25_link_names_the_configured_source_or_the_node() {
-        let mut config = urf::test_util::test_config();
-        config.services.get_or_insert_with(Default::default).node =
-            Some(urf::config::services::NodeService {
-                address: vec![urf::config::services::Address::Ax25 {
-                    id: station::Id::parse("N7LEM-5").unwrap(),
-                    ports: urf::config::services::Ports::Every,
-                }],
-            });
-        let mut stack = stack_with(config);
-        let mut state = test_state();
-        let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src, .. }))] =
-            &say(&mut stack, &mut state, "c 1 VK2DOT").await[..]
-        else {
-            panic!("an AX.25 link")
-        };
-        assert_eq!(src, &station::Id::parse("N7LEM-5").unwrap());
-        let mut stack = session_stack();
-        let [_, Response::Transition(Next::Call(Endpoint::Ax25 { src, .. }))] =
-            &say(&mut stack, &mut state, "c 1 VK2DOT").await[..]
-        else {
-            panic!("an AX.25 link")
-        };
-        assert_eq!(src, &station::Id::parse("N7LEM").unwrap());
     }
 
     #[tokio::test]
