@@ -32,6 +32,7 @@ pub(crate) async fn spawn(
     let (tx, rx) = mpsc::channel(COMMANDS);
     let handle = Handle::new(tx.clone(), killed);
     let id = Id::parse(&igate.config().id).context("the APRS callsign")?;
+    let dst = destination(&igate)?;
     let mut senders = BTreeMap::new();
     for name in &igate.config().ports {
         let port = urf::types::port::Name::parse(name).context("an APRS port")?;
@@ -42,14 +43,20 @@ pub(crate) async fn spawn(
         senders.insert(name.clone(), bind.sender());
         crate::heard::spawn(bind, handle.clone(), cancel.clone());
     }
-    let outlets = Outlets { senders, aprs_is_tx, weather, mailbox: tx };
+    let outlets = Outlets { dst, senders, aprs_is_tx, weather, mailbox: tx };
     tokio::spawn(run(igate, outlets, rx, cancel));
     Ok(handle)
 }
 
 const PID: u8 = 0xF0;
 
+fn destination(igate: &Igate) -> anyhow::Result<Id> {
+    let dst = &igate.config().dst;
+    Id::parse(dst).with_context(|| format!("the APRS destination {dst}"))
+}
+
 struct Outlets {
+    dst: Id,
     senders: BTreeMap<String, urf::packet::Sender>,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     weather: Option<WeatherClient<Channel>>,
@@ -100,8 +107,8 @@ fn hear(igate: &mut Igate, received: urf::packet::Received) -> Vec<Action> {
     )
 }
 
-async fn dispatch(actions: Vec<Action>, dst: &str, outlets: &mut Outlets) {
-    let Outlets { senders, aprs_is_tx, weather, mailbox } = outlets;
+async fn dispatch(actions: Vec<Action>, outlets: &mut Outlets) {
+    let Outlets { dst, senders, aprs_is_tx, weather, mailbox } = outlets;
     for action in actions {
         match action {
             Action::SendToIs { line } => {
@@ -112,17 +119,13 @@ async fn dispatch(actions: Vec<Action>, dst: &str, outlets: &mut Outlets) {
                 }
             }
             Action::TransmitRf { port, info } => {
-                let Ok(dst) = Id::parse(dst) else {
-                    tracing::warn!("APRS RF: {dst:?} is not a station");
-                    continue;
-                };
                 let Some(sender) = senders.get(&port) else {
                     tracing::warn!("APRS RF: no bind on {port}");
                     continue;
                 };
                 let pid = urf::packet::ClientPid::try_from(u32::from(PID));
                 if let Ok(pid) = pid
-                    && let Err(e) = sender.send_ui(dst, &[], pid, info.into()).await
+                    && let Err(e) = sender.send_ui(*dst, &[], pid, info.into()).await
                 {
                     tracing::debug!("APRS RF transmit failed: {e}");
                 }
@@ -150,7 +153,6 @@ async fn run(
     tick.tick().await;
 
     loop {
-        let dst = igate.config().dst.clone();
         tokio::select! {
             biased;
 
@@ -172,26 +174,26 @@ async fn run(
                 Command::KillObject { name, reply } => {
                     let killed = igate.kill_object(&name, unix_now());
                     let _ = reply.send(killed.is_some());
-                    dispatch(killed.unwrap_or_default(), &dst, &mut outlets).await;
+                    dispatch(killed.unwrap_or_default(), &mut outlets).await;
                 }
                 Command::Weather { report, wanted } => {
                     let actions = igate.weather(&report, wanted, unix_now());
-                    dispatch(actions, &dst, &mut outlets).await;
+                    dispatch(actions, &mut outlets).await;
                 }
                 Command::Fix(fix) => igate.fix(fix),
                 Command::IsLine(line) => {
                     let actions = igate.process_is_packet(&line, unix_now());
-                    dispatch(actions, &dst, &mut outlets).await;
+                    dispatch(actions, &mut outlets).await;
                 }
                 Command::Heard(message) => {
                     let actions = hear(&mut igate, message);
-                    dispatch(actions, &dst, &mut outlets).await;
+                    dispatch(actions, &mut outlets).await;
                 }
             },
 
             _ = tick.tick() => {
                 let actions = igate.tick(unix_now());
-                dispatch(actions, &dst, &mut outlets).await;
+                dispatch(actions, &mut outlets).await;
             }
         }
     }
