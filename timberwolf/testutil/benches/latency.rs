@@ -16,13 +16,12 @@ use criterion::{Criterion, criterion_group, criterion_main};
 
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
-use twmodem::afsk::Afsk1200Demod;
 use twmodem::afsk::tx::Afsk1200Tx;
 use twmodem::g3ruh::G3ruh9600Demod;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::g3ruh::tx::G3ruh9600Tx;
 use twmodem::nrzi::NrziDecoder;
-use twmodem::pipeline::{Pipeline, afsk_diversity_specs};
+use twmodem::pipeline::{Pipeline, afsk_diversity_specs, afsk_single_path};
 
 const SR: f32 = 48000.0;
 const CHUNK: usize = 1024;
@@ -63,15 +62,14 @@ fn afsk_hdlc_audio(num_frames: usize) -> (Vec<f32>, usize) {
 
 /// Full AFSK pipeline: audio → demod → NRZI → HDLC decode.
 fn afsk_decode_pipeline(audio: &[f32]) -> usize {
-    let mut demod = Afsk1200Demod::new(SR);
+    let mut demod = Pipeline::from_specs(&[afsk_single_path(SR)], SR);
     let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();
     let mut hdlc_buf = [0u8; 4096];
     let mut frames_decoded = 0usize;
 
     for chunk in audio.chunks(CHUNK) {
-        let symbols = demod.process(chunk);
-        for sym in symbols {
+        for &sym in &demod.process(chunk)[0] {
             let bit = nrzi.decode(sym);
             match hdlc.push_bit(bit, &mut hdlc_buf) {
                 Ok(Some(_frame)) => frames_decoded += 1,
@@ -136,14 +134,13 @@ fn bench_afsk_per_chunk_latency(c: &mut Criterion) {
     // Measure individual chunk processing time (not throughput).
     c.bench_function("e2e/afsk_chunk_latency_1024", |b| {
         let chunk = &audio[..CHUNK.min(audio.len())];
-        let mut demod = Afsk1200Demod::new(SR);
+        let mut demod = Pipeline::from_specs(&[afsk_single_path(SR)], SR);
         let mut nrzi = NrziDecoder::new();
         let mut hdlc = HdlcDecoder::new();
         let mut hdlc_buf = [0u8; 4096];
 
         b.iter(|| {
-            let symbols = demod.process(black_box(chunk));
-            for sym in symbols {
+            for &sym in &demod.process(black_box(chunk))[0] {
                 let bit = nrzi.decode(sym);
                 let _ = hdlc.push_bit(bit, &mut hdlc_buf);
             }
@@ -216,8 +213,7 @@ fn bench_g3ruh_chunk_latency(c: &mut Criterion) {
         let mut hdlc_buf = [0u8; 4096];
 
         b.iter(|| {
-            let symbols = demod.process(black_box(chunk));
-            for sym in symbols {
+            for sym in demod.process(black_box(chunk)) {
                 let d = descrambler.descramble_bit(sym);
                 let bit = nrzi.decode(d);
                 let _ = hdlc.push_bit(bit, &mut hdlc_buf);

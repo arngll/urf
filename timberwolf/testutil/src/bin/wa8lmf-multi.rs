@@ -12,62 +12,81 @@ use std::path::Path;
 
 use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
-#[allow(unused_imports)]
-use twmodem::afsk::{Afsk1200Demod, Afsk1200DemodBuilder};
 use twmodem::nrzi::NrziDecoder;
+#[allow(unused_imports)]
+use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec, afsk_single_path};
 
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
 
 struct DemodConfig {
     name: &'static str,
-    build: fn(f32) -> Afsk1200Demod,
+    build: fn(f32) -> PathSpec,
 }
 
 fn configs() -> Vec<DemodConfig> {
     vec![
-        DemodConfig { name: "flat-default", build: |sr| Afsk1200DemodBuilder::new(sr).build() },
+        DemodConfig { name: "flat-default", build: |sr| afsk_single_path(sr) },
         DemodConfig {
             name: "flat-wide",
             build: |sr| {
-                let w = ((sr / 1200.0) * 1.5) as usize;
-                Afsk1200DemodBuilder::new(sr).window_len(w).build()
+                let w = ((afsk_single_path(sr).corr.window_len as f32) * 1.5) as usize;
+                PathSpec {
+                    corr: CorrSpec { window_len: w, ..afsk_single_path(sr).corr },
+                    ..afsk_single_path(sr)
+                }
             },
         },
         DemodConfig {
             name: "flat-long",
             build: |sr| {
-                let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr).window_len(w).phase_correction(0.05).build()
+                let w = ((afsk_single_path(sr).corr.window_len as f32) * 1.25) as usize;
+                PathSpec {
+                    corr: CorrSpec { window_len: w, ..afsk_single_path(sr).corr },
+                    timing: TimingSpec { phase_correction: 0.05, interpolate: false },
+                    ..afsk_single_path(sr)
+                }
             },
         },
         DemodConfig {
             name: "flat-fast",
             build: |sr| {
-                let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr).window_len(w).phase_correction(0.1).build()
+                let w = ((afsk_single_path(sr).corr.window_len as f32) * 1.25) as usize;
+                PathSpec {
+                    corr: CorrSpec { window_len: w, ..afsk_single_path(sr).corr },
+                    timing: TimingSpec { phase_correction: 0.1, interpolate: false },
+                    ..afsk_single_path(sr)
+                }
             },
         },
         DemodConfig {
             name: "deemph",
-            build: |sr| Afsk1200DemodBuilder::new(sr).pre_emphasis(true).build(),
+            build: |sr| PathSpec {
+                cond: CondSpec { dc_block: false, agc: false, pre_emphasis: true },
+                ..afsk_single_path(sr)
+            },
         },
         DemodConfig {
             name: "deemph-wide",
             build: |sr| {
-                let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr).pre_emphasis(true).window_len(w).build()
+                let w = ((afsk_single_path(sr).corr.window_len as f32) * 1.25) as usize;
+                PathSpec {
+                    cond: CondSpec { dc_block: false, agc: false, pre_emphasis: true },
+                    corr: CorrSpec { window_len: w, ..afsk_single_path(sr).corr },
+                    ..afsk_single_path(sr)
+                }
             },
         },
         DemodConfig {
             name: "deemph-fast",
             build: |sr| {
-                let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr)
-                    .pre_emphasis(true)
-                    .window_len(w)
-                    .phase_correction(0.1)
-                    .build()
+                let w = ((afsk_single_path(sr).corr.window_len as f32) * 1.25) as usize;
+                PathSpec {
+                    cond: CondSpec { dc_block: false, agc: false, pre_emphasis: true },
+                    corr: CorrSpec { window_len: w, ..afsk_single_path(sr).corr },
+                    timing: TimingSpec { phase_correction: 0.1, interpolate: false },
+                    ..afsk_single_path(sr)
+                }
             },
         },
     ]
@@ -89,14 +108,14 @@ fn read_wav_mono(path: &Path) -> (Vec<f32>, f32) {
     (samples, spec.sample_rate as f32)
 }
 
-fn decode_frames(demod: &mut Afsk1200Demod, samples: &[f32]) -> Vec<Vec<u8>> {
+fn decode_frames(demod: &mut Pipeline, samples: &[f32]) -> Vec<Vec<u8>> {
     let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();
     let mut buf = [0u8; MAX_FRAME];
     let mut frames = Vec::new();
 
     for chunk in samples.chunks(CHUNK_SIZE) {
-        for sym in demod.process(chunk) {
+        for &sym in &demod.process(chunk)[0] {
             let bit = nrzi.decode(sym);
             match hdlc.push_bit(bit, &mut buf) {
                 Ok(Some(frame)) => frames.push(frame.to_vec()),
@@ -123,7 +142,7 @@ fn main() {
         let mut per_config = Vec::new();
 
         for cfg in configs() {
-            let mut demod = (cfg.build)(sr);
+            let mut demod = Pipeline::from_specs(&[(cfg.build)(sr)], sr);
             let frames = decode_frames(&mut demod, &samples);
             let unique: HashSet<Vec<u8>> = frames.iter().cloned().collect();
             let count = frames.len();

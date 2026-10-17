@@ -77,8 +77,8 @@ impl Afsk1200Tx {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::afsk::Afsk1200Demod;
     use crate::nrzi::NrziDecoder;
+    use crate::pipeline::{Pipeline, afsk_single_path};
 
     const SAMPLE_RATE: f32 = 48000.0;
 
@@ -127,8 +127,8 @@ mod tests {
         let mut tx = Afsk1200Tx::new(SAMPLE_RATE);
         let samples = tx.encode_bits(&bits);
 
-        let mut demod = Afsk1200Demod::new(SAMPLE_RATE);
-        let recovered = nrzi_decode(&demod.process(&samples));
+        let mut demod = Pipeline::from_specs(&[afsk_single_path(SAMPLE_RATE)], SAMPLE_RATE);
+        let recovered = nrzi_decode(&demod.process(&samples)[0]);
 
         // The recovered bits should contain the payload somewhere inside.
         // Due to demodulator startup and filter group delay, there may be

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use hound::WavReader;
-use twmodem::afsk::Afsk1200Demod;
+use twmodem::pipeline::{Pipeline, afsk_single_path};
 
 const CHUNK_SIZE: usize = 131072; // 128K samples (~2.7s at 48kHz)
 
@@ -74,10 +74,10 @@ fn bench_cpu_correlator(samples: &[f32], sample_rate: f32) -> (f64, usize) {
 
 /// Full demod pipeline benchmark (for reference).
 fn bench_cpu_full(samples: &[f32], sample_rate: f32) -> (f64, usize) {
-    let mut demod = Afsk1200Demod::new(sample_rate);
+    let mut demod = Pipeline::from_specs(&[afsk_single_path(sample_rate)], sample_rate);
     let start = Instant::now();
-    let bits = demod.process(samples);
-    (start.elapsed().as_secs_f64(), bits.len())
+    let bits = demod.process(samples)[0].len();
+    (start.elapsed().as_secs_f64(), bits)
 }
 
 fn bench_gpu(samples: &[f32], sample_rate: f32) -> (f64, usize) {

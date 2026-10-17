@@ -5,9 +5,9 @@
 
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
-use twmodem::afsk::Afsk1200Demod;
 use twmodem::afsk::tx::Afsk1200Tx;
 use twmodem::nrzi::NrziDecoder;
+use twmodem::pipeline::{Pipeline, afsk_single_path};
 
 const MAX_FRAME: usize = 4096;
 const SAMPLE_RATE: f32 = 48000.0;
@@ -86,8 +86,8 @@ fn main() {
         let samples = tx.encode_bits(&tx_bits);
 
         // Demod: audio → raw symbols.
-        let mut demod = Afsk1200Demod::new(SAMPLE_RATE);
-        let recovered_symbols = demod.process(&samples);
+        let mut demod = Pipeline::from_specs(&[afsk_single_path(SAMPLE_RATE)], SAMPLE_RATE);
+        let recovered_symbols = demod.process(&samples)[0].clone();
 
         // NRZI decode + HDLC decode: symbols → data bits → frame.
         let mut nrzi = NrziDecoder::new();

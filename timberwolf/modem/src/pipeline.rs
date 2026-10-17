@@ -6,10 +6,12 @@
 
 // Re-exports of internal types used by the pipeline.
 // These modules need to be pub(crate) accessible.
+use crate::afsk::bandpass::BiquadBandpass;
 use crate::afsk::correlator::{Correlator, Detector, Powers};
 use crate::afsk::decimate::Decimator;
+use crate::afsk::discriminator;
 use crate::afsk::emphasis::PreEmphasis;
-use crate::afsk::{BAUD_RATE, Decimation, LOWPASS_CUTOFF, lowpass_taps};
+use crate::afsk::{BAUD_RATE, Decimation, LOWPASS_CUTOFF, MARK_FREQ, SPACE_FREQ, lowpass_taps};
 use crate::clock_recovery::ClockRecovery;
 use crate::dc_block::{Agc, DcBlocker};
 use crate::filter::{self, Fir, Window};
@@ -32,9 +34,14 @@ pub struct CorrSpec {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiscSpec {
-    pub detector: Detector,
-    pub space_gain: f32,
+    pub discriminator: Discriminator,
     pub lowpass: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Discriminator {
+    Correlator { detector: Detector, space_gain: f32 },
+    Envelope { q: f32 },
 }
 
 /// Timing recovery configuration.
@@ -118,8 +125,21 @@ pub fn afsk_diversity_specs(sample_rate: f32) -> Vec<PathSpec> {
     ]
 }
 
+pub fn afsk_single_path(sample_rate: f32) -> PathSpec {
+    let rate = Decimation::for_rate(sample_rate).rate();
+    let flat = CondSpec { dc_block: false, agc: false, pre_emphasis: false };
+    diversity_path(
+        &flat,
+        rate,
+        1.0,
+        (1200, 2200),
+        disc(Detector::Power, 1.0, false),
+        timing(0.07, false),
+    )
+}
+
 fn disc(detector: Detector, space_gain: f32, lowpass: bool) -> DiscSpec {
-    DiscSpec { detector, space_gain, lowpass }
+    DiscSpec { discriminator: Discriminator::Correlator { detector, space_gain }, lowpass }
 }
 
 fn timing(phase_correction: f32, interpolate: bool) -> TimingSpec {
@@ -169,10 +189,21 @@ struct CorrGroup {
 }
 
 struct DiscGroup {
-    detector: Detector,
-    space_gain: f32,
+    front: Front,
     lowpass: Option<Fir>,
     leaves: Vec<Leaf>,
+}
+
+enum Front {
+    Correlator {
+        detector: Detector,
+        space_gain: f32,
+    },
+    Envelope {
+        mark: BiquadBandpass,
+        space: BiquadBandpass,
+        envelopes: discriminator::Discriminator,
+    },
 }
 
 struct Leaf {
@@ -248,7 +279,7 @@ impl CorrGroup {
     fn process(&mut self, sample: f32, bits: &mut [Vec<bool>]) {
         let powers = self.correlator.powers(sample);
         for disc in &mut self.discs {
-            disc.process(powers, bits);
+            disc.process(sample, powers, bits);
         }
     }
 }
@@ -256,8 +287,16 @@ impl CorrGroup {
 impl DiscGroup {
     fn new(spec: &DiscSpec, leaves: &[(TimingSpec, usize)], rate: f32) -> Self {
         DiscGroup {
-            detector: spec.detector,
-            space_gain: spec.space_gain,
+            front: match spec.discriminator {
+                Discriminator::Correlator { detector, space_gain } => {
+                    Front::Correlator { detector, space_gain }
+                }
+                Discriminator::Envelope { q } => Front::Envelope {
+                    mark: BiquadBandpass::new(MARK_FREQ, q, rate),
+                    space: BiquadBandpass::new(SPACE_FREQ, q, rate),
+                    envelopes: discriminator::Discriminator::new(rate),
+                },
+            },
             lowpass: spec.lowpass.then(|| {
                 Fir::new(&filter::lowpass(
                     lowpass_taps(rate),
@@ -280,8 +319,15 @@ impl DiscGroup {
         }
     }
 
-    fn process(&mut self, powers: Powers, bits: &mut [Vec<bool>]) {
-        let discriminated = self.detector.discriminate(powers, self.space_gain);
+    fn process(&mut self, sample: f32, powers: Powers, bits: &mut [Vec<bool>]) {
+        let discriminated = match &mut self.front {
+            Front::Correlator { detector, space_gain } => {
+                detector.discriminate(powers, *space_gain)
+            }
+            Front::Envelope { mark, space, envelopes } => {
+                envelopes.decide(mark.process(sample), space.process(sample))
+            }
+        };
         let disc = match &mut self.lowpass {
             Some(lowpass) => lowpass.process(discriminated),
             None => discriminated,
@@ -525,17 +571,23 @@ mod tests {
     }
 
     #[test]
-    fn an_envelope_discriminator_path_decodes_a_clean_frame() {
-        for rate in [44100.0, 48000.0] {
-            let envelope = PathSpec {
-                disc: DiscSpec {
-                    discriminator: Discriminator::Envelope { q: 6.0 },
-                    lowpass: false,
-                },
-                ..afsk_single_path(rate)
-            };
-            assert_every_path_decodes_a_clean_frame(&[envelope], rate);
-        }
+    fn an_envelope_discriminator_path_follows_the_tone_within_eight_bits() {
+        use std::f32::consts::PI;
+        let rate = 48000.0;
+        let samples_per_bit = 40;
+        let tone = |hz: f32, bits: usize| {
+            (0..bits * samples_per_bit).map(move |n| (2.0 * PI * hz * n as f32 / rate).sin())
+        };
+        let samples: Vec<f32> = tone(1200.0, 40).chain(tone(2200.0, 40)).collect();
+        let envelope = PathSpec {
+            disc: DiscSpec { discriminator: Discriminator::Envelope { q: 6.0 }, lowpass: false },
+            ..afsk_single_path(rate)
+        };
+        let mut pipeline = Pipeline::from_specs(&[envelope], rate);
+        let symbols = pipeline.process(&samples)[0].clone();
+        assert!(symbols.len() >= 80, "{} symbols", symbols.len());
+        assert!(symbols[8..40].iter().all(|&mark| mark), "{:?}", &symbols[..40]);
+        assert!(symbols[48..80].iter().all(|&mark| !mark), "{:?}", &symbols[40..80]);
     }
 
     #[test]

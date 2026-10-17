@@ -5,7 +5,7 @@ use std::path::Path;
 
 use hound::WavReader;
 use twl2::il2p::{Il2pDecoder, TrailingCrc};
-use twmodem::afsk::Afsk1200Demod;
+use twmodem::pipeline::{Pipeline, afsk_single_path};
 
 const CHUNK_SIZE: usize = 1024;
 
@@ -32,7 +32,7 @@ fn main() {
                 })
                 .collect();
 
-        let mut demod = Afsk1200Demod::new(sr);
+        let mut demod = Pipeline::from_specs(&[afsk_single_path(sr)], sr);
         let mut il2p = Il2pDecoder::new(TrailingCrc::Absent);
         let mut frames = 0u32;
         let mut errors = 0u32;
@@ -41,7 +41,7 @@ fn main() {
         let mut sync_matches = 0u32;
 
         for chunk in samples.chunks(CHUNK_SIZE) {
-            for sym in demod.process(chunk) {
+            for &sym in &demod.process(chunk)[0] {
                 total_bits += 1;
                 shift_reg = ((shift_reg << 1) | u32::from(sym)) & 0xFF_FFFF;
                 let normal = (shift_reg ^ 0xF15E48).count_ones() <= 1;

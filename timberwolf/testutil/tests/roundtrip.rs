@@ -5,8 +5,8 @@
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
 use twmodem::afsk::tx::Afsk1200Tx;
-use twmodem::pipeline::{Pipeline, afsk_single_path};
 use twmodem::nrzi::NrziDecoder;
+use twmodem::pipeline::{Pipeline, afsk_single_path};
 
 const MAX_FRAME: usize = 4096;
 const SAMPLE_RATE: f32 = 48000.0;
@@ -115,8 +115,8 @@ fn round_trip_at_44100() {
     let mut tx = Afsk1200Tx::new(sample_rate);
     let samples = tx.encode_bits(&tx_bits);
 
-    let mut demod = Afsk1200Demod::new(sample_rate);
-    let symbols = demod.process(&samples);
+    let mut demod = Pipeline::from_specs(&[afsk_single_path(sample_rate)], sample_rate);
+    let symbols = demod.process(&samples)[0].clone();
 
     let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();

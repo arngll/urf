@@ -17,8 +17,8 @@ use std::path::Path;
 
 use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
-use twmodem::afsk::{Afsk1200Demod, Afsk1200DemodBuilder};
 use twmodem::nrzi::NrziDecoder;
+use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec, afsk_single_path};
 
 /// Maximum frame size.
 const MAX_FRAME: usize = 4096;
@@ -29,7 +29,7 @@ const CHUNK_SIZE: usize = 1024;
 /// A named demodulator configuration.
 struct DemodConfig {
     name: &'static str,
-    build: fn(f32) -> Afsk1200Demod,
+    build: fn(f32) -> PathSpec,
 }
 
 /// All demodulator configurations to test.
@@ -39,69 +39,98 @@ struct DemodConfig {
 fn configs() -> Vec<DemodConfig> {
     vec![
         // Flat audio configs (discriminator output).
-        DemodConfig { name: "flat-default", build: |sr| Afsk1200DemodBuilder::new(sr).build() },
+        DemodConfig { name: "flat-default", build: |sr| afsk_single_path(sr) },
         DemodConfig {
             name: "flat-wide",
             build: |sr| {
-                let w = ((sr / 1200.0) * 1.5) as usize;
-                Afsk1200DemodBuilder::new(sr).window_len(w).build()
+                let w = ((afsk_single_path(sr).corr.window_len as f32) * 1.5) as usize;
+                PathSpec {
+                    corr: CorrSpec { window_len: w, ..afsk_single_path(sr).corr },
+                    ..afsk_single_path(sr)
+                }
             },
         },
         DemodConfig {
             name: "flat-long",
             build: |sr| {
-                let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr).window_len(w).phase_correction(0.05).build()
+                let w = ((afsk_single_path(sr).corr.window_len as f32) * 1.25) as usize;
+                PathSpec {
+                    corr: CorrSpec { window_len: w, ..afsk_single_path(sr).corr },
+                    timing: TimingSpec { phase_correction: 0.05, interpolate: false },
+                    ..afsk_single_path(sr)
+                }
             },
         },
         // Diversity: different correction factors decode different marginal packets.
         DemodConfig {
             name: "flat-fast",
             build: |sr| {
-                let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr).window_len(w).phase_correction(0.1).build()
+                let w = ((afsk_single_path(sr).corr.window_len as f32) * 1.25) as usize;
+                PathSpec {
+                    corr: CorrSpec { window_len: w, ..afsk_single_path(sr).corr },
+                    timing: TimingSpec { phase_correction: 0.1, interpolate: false },
+                    ..afsk_single_path(sr)
+                }
             },
         },
         // De-emphasized audio configs.
         DemodConfig {
             name: "deemph",
-            build: |sr| Afsk1200DemodBuilder::new(sr).pre_emphasis(true).build(),
+            build: |sr| PathSpec {
+                cond: CondSpec { dc_block: false, agc: false, pre_emphasis: true },
+                ..afsk_single_path(sr)
+            },
         },
         DemodConfig {
             name: "deemph-wide",
             build: |sr| {
-                let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr).pre_emphasis(true).window_len(w).build()
+                let w = ((afsk_single_path(sr).corr.window_len as f32) * 1.25) as usize;
+                PathSpec {
+                    cond: CondSpec { dc_block: false, agc: false, pre_emphasis: true },
+                    corr: CorrSpec { window_len: w, ..afsk_single_path(sr).corr },
+                    ..afsk_single_path(sr)
+                }
             },
         },
         DemodConfig {
             name: "deemph-fast",
             build: |sr| {
-                let w = ((sr / 1200.0) * 1.25) as usize;
-                Afsk1200DemodBuilder::new(sr)
-                    .pre_emphasis(true)
-                    .window_len(w)
-                    .phase_correction(0.1)
-                    .build()
+                let w = ((afsk_single_path(sr).corr.window_len as f32) * 1.25) as usize;
+                PathSpec {
+                    cond: CondSpec { dc_block: false, agc: false, pre_emphasis: true },
+                    corr: CorrSpec { window_len: w, ..afsk_single_path(sr).corr },
+                    timing: TimingSpec { phase_correction: 0.1, interpolate: false },
+                    ..afsk_single_path(sr)
+                }
             },
         },
         // DC block + AGC variants.
         DemodConfig {
             name: "flat-dcblock",
-            build: |sr| Afsk1200DemodBuilder::new(sr).dc_block(true).build(),
+            build: |sr| PathSpec {
+                cond: CondSpec { dc_block: true, agc: false, pre_emphasis: false },
+                ..afsk_single_path(sr)
+            },
         },
         DemodConfig {
             name: "flat-agc",
-            build: |sr| Afsk1200DemodBuilder::new(sr).agc(true).build(),
+            build: |sr| PathSpec {
+                cond: CondSpec { dc_block: false, agc: true, pre_emphasis: false },
+                ..afsk_single_path(sr)
+            },
         },
         DemodConfig {
             name: "flat-dc-agc",
-            build: |sr| Afsk1200DemodBuilder::new(sr).dc_block(true).agc(true).build(),
+            build: |sr| PathSpec {
+                cond: CondSpec { dc_block: true, agc: true, pre_emphasis: false },
+                ..afsk_single_path(sr)
+            },
         },
         DemodConfig {
             name: "deemph-dc-agc",
-            build: |sr| {
-                Afsk1200DemodBuilder::new(sr).pre_emphasis(true).dc_block(true).agc(true).build()
+            build: |sr| PathSpec {
+                cond: CondSpec { dc_block: true, agc: true, pre_emphasis: true },
+                ..afsk_single_path(sr)
             },
         },
     ]
@@ -134,7 +163,7 @@ fn read_wav_samples(path: &Path) -> Result<(Vec<f32>, hound::WavSpec), String> {
     Ok((samples, spec))
 }
 
-fn decode_with(demod: &mut Afsk1200Demod, samples: &[f32]) -> (u32, u64) {
+fn decode_with(demod: &mut Pipeline, samples: &[f32]) -> (u32, u64) {
     let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();
     let mut frame_buf = [0u8; MAX_FRAME];
@@ -142,10 +171,10 @@ fn decode_with(demod: &mut Afsk1200Demod, samples: &[f32]) -> (u32, u64) {
     let mut total_bits = 0u64;
 
     for chunk in samples.chunks(CHUNK_SIZE) {
-        let symbols = demod.process(chunk);
+        let symbols = &demod.process(chunk)[0];
         total_bits += symbols.len() as u64;
 
-        for sym in symbols {
+        for &sym in symbols {
             let bit = nrzi.decode(sym);
             match hdlc.push_bit(bit, &mut frame_buf) {
                 Ok(Some(_frame)) => {
@@ -172,7 +201,7 @@ fn decode_wav(path: &Path) -> Result<WavResult, String> {
     let mut best_frames = 0u32;
 
     for cfg in configs() {
-        let mut demod = (cfg.build)(sample_rate);
+        let mut demod = Pipeline::from_specs(&[(cfg.build)(sample_rate)], sample_rate);
         let (frames, bits) = decode_with(&mut demod, &samples);
 
         if frames > best_frames {

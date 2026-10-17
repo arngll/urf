@@ -8,8 +8,8 @@ use std::path::Path;
 
 use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
-use twmodem::afsk::Afsk1200DemodBuilder;
 use twmodem::nrzi::NrziDecoder;
+use twmodem::pipeline::{CondSpec, CorrSpec, PathSpec, Pipeline, TimingSpec, afsk_single_path};
 
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
@@ -37,19 +37,24 @@ fn decode_count(
     pre_emph: bool,
     window_frac: f32,
 ) -> u32 {
-    let window_len = ((sample_rate / 1200.0) * window_frac) as usize;
-    let mut demod = Afsk1200DemodBuilder::new(sample_rate)
-        .phase_correction(correction)
-        .pre_emphasis(pre_emph)
-        .window_len(window_len)
-        .build();
+    let single = afsk_single_path(sample_rate);
+    let window_len = ((single.corr.window_len as f32) * window_frac) as usize;
+    let mut demod = Pipeline::from_specs(
+        &[PathSpec {
+            cond: CondSpec { dc_block: false, agc: false, pre_emphasis: pre_emph },
+            corr: CorrSpec { window_len, ..single.corr.clone() },
+            timing: TimingSpec { phase_correction: correction, interpolate: false },
+            ..single
+        }],
+        sample_rate,
+    );
     let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();
     let mut buf = [0u8; MAX_FRAME];
     let mut frames = 0u32;
 
     for chunk in samples.chunks(CHUNK_SIZE) {
-        for sym in demod.process(chunk) {
+        for &sym in &demod.process(chunk)[0] {
             let bit = nrzi.decode(sym);
             match hdlc.push_bit(bit, &mut buf) {
                 Ok(Some(_)) => frames += 1,
