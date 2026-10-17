@@ -12,7 +12,7 @@ mod task;
 
 use anyhow::Context;
 use aprsd::config::{AprsConfig, AprsWeather, Daemon};
-use aprsd::engine::Engine;
+use aprsd::igate::Igate;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use weather_api::weather_client::WeatherClient;
@@ -106,11 +106,11 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
     let (packet, offered) =
         registered(channel, urf::retry::Backoff::doubling(FIRST_RETRY, LONGEST_RETRY)).await;
     forget_killed(&mut config.aprs)?;
-    let engine = Engine::for_service(&config.aprs, &offered);
+    let igate = Igate::for_service(&config.aprs, &offered);
     tracing::info!(
         "APRS as {} on ports {:?} through {}",
         config.aprs.id,
-        engine.config().ports,
+        igate.config().ports,
         config.packetd
     );
 
@@ -118,7 +118,7 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
     let uplink = uplink(&config.aprs);
     let weather = weather_client(config.aprs.weather.as_ref());
     let handle = task::spawn(
-        engine,
+        igate,
         packet,
         uplink.as_ref().map(|(_, (tx, _))| tx.clone()),
         weather,

@@ -111,7 +111,7 @@ fn heard(serve: u16, id: &str, packets: u32, aprsd: &ChildGuard) -> aprs_api::St
 
 #[test]
 #[ignore = "stands a live packetd up: tools/interop.sh"]
-fn aprsd_hears_again_once_its_engine_restarts() {
+fn aprsd_hears_again_once_packetd_restarts() {
     let bins = Bins::from_env();
     let dir = log_dir();
     let ether = Ether::start(&bins, &dir, &["2m"]);
@@ -161,7 +161,7 @@ aprs {{
         }
         assert!(
             Instant::now() < deadline,
-            "aprsd heard nothing after its engine restarted:\n{}",
+            "aprsd heard nothing after packetd restarted:\n{}",
             aprsd.tail()
         );
         std::thread::sleep(Duration::from_secs(1));

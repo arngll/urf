@@ -1,7 +1,7 @@
 # aprsd
 
 APRS for a station that runs [packetd](../packetd): aprsd hears the UI
-frames the engine reports over its session interface, keeps the
+frames packetd reports over its session interface, keeps the
 station database, gates to and from APRS-IS, beacons, and
 sends and acknowledges messages.  It serves what it has heard to
 [ubbnode](../ubbnode) over a small gRPC service of its own, `proto/aprs`,
@@ -9,7 +9,7 @@ for the node's APRS pages and commands; `ubbnode::aprs::Client` is
 ubbnode's side of it.
 
 It speaks the `usession` protocol directly; it needs nothing of stationd.
-The engine (`src/engine.rs` and the modules around it) is sans-IO and
+The igate (`src/igate.rs` and the modules around it) is sans-IO and
 is the one that lived in stationd.
 
 ## Running
@@ -59,15 +59,15 @@ aprs {
 }
 ```
 
-`daemon.address` is packetd's `sessions.address`.  aprsd waits for the
-engine when it starts, asking for its ports until it answers.  When the
-engine ends the stream of frames aprsd hears, or goes away, aprsd
-subscribes again, as it does after a restart of the engine; it retries
+`daemon.address` is packetd's `sessions.address`.  aprsd waits for
+packetd when it starts, asking for its ports until it answers.  When
+packetd ends the stream of frames aprsd hears, or goes away, aprsd
+subscribes again, as it does after a restart of packetd; it retries
 after 100 ms, doubling the wait to at most 30 s, and starts over from
-100 ms once the engine answers.  `serve.address` is
+100 ms once packetd answers.  `serve.address` is
 where ubbnode reaches this daemon.  Under `aprs`: `id` is the station
 APRS transmits as; `dest` the tocall (default `APBPQR`); `ports` the
-engine ports it hears and sends on, every port when none are named;
+packetd ports it hears and sends on, every port when none are named;
 `rx_only #true` sends nothing; `max_stations` (default 5000) bounds
 the database; `position` is needed by `beacon`, unless there is a `gps`; `igate.passcode` must
 be the passcode for `id`, and without one the uplink is receive-only;

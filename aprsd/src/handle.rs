@@ -15,7 +15,7 @@ pub(crate) enum Command {
     MessagesPending { reply: oneshot::Sender<usize> },
     SendMessage { addressee: String, text: String, reply: oneshot::Sender<String> },
     KillObject { name: String, reply: oneshot::Sender<bool> },
-    Weather { report: aprsd::types::WeatherReport, wanted: aprsd::engine::WeatherFor },
+    Weather { report: aprsd::types::WeatherReport, wanted: aprsd::igate::WeatherFor },
     Fix(aprsd::gps::Fix),
     IsLine(String),
     Heard(urf::packet::Received),

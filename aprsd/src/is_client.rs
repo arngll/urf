@@ -2,10 +2,10 @@
 
 //! APRS-IS TCP client — connects to an APRS-IS tier 2 server and
 //! bridges TNC2-format lines between the server and the local APRS
-//! engine task.
+//! igate task.
 //!
-//! Outbound lines from the engine arrive on a channel; inbound lines
-//! from the server are forwarded to the engine via its handle.
+//! Outbound lines from the igate arrive on a channel; inbound lines
+//! from the server are forwarded to the igate via its handle.
 //! The client reconnects with exponential backoff on disconnect.
 
 use std::time::Duration;
@@ -56,7 +56,7 @@ pub struct IsClientConfig {
 
 /// Spawn the APRS-IS client task.
 ///
-/// `outbound_rx` receives TNC2 lines from the APRS engine for transmission
+/// `outbound_rx` receives TNC2 lines from the APRS igate for transmission
 /// to the APRS-IS server.  The caller should create the channel and pass the
 /// sender to the APRS task as `aprs_is_tx`.
 pub fn spawn_is_client(
@@ -155,7 +155,7 @@ async fn relay(
 
             _ = cancel.cancelled() => return Ok(()),
 
-            // Inbound: server → engine.
+            // Inbound: server → igate.
             line = lines.next_line() => {
                 match line {
                     Ok(Some(line)) => {
@@ -175,7 +175,7 @@ async fn relay(
                 }
             }
 
-            // Outbound: engine → server.
+            // Outbound: igate → server.
             Some(line) = outbound_rx.recv() => {
                 writer.write_all(line.as_bytes()).await?;
                 writer.write_all(b"\r\n").await?;

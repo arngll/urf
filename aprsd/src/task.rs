@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
-//! The APRS task: the engine, owned by one task that hears the UI
-//! frames the session interface reports, transmits what the engine
+//! The APRS task: the igate, owned by one task that hears the UI
+//! frames the session interface reports, transmits what the igate
 //! answers, ticks it once a second, and answers the handle's
 //! questions.
 
@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::Context;
-use aprsd::engine::{Action, Engine};
+use aprsd::igate::{Action, Igate};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
@@ -22,7 +22,7 @@ use crate::handle::{COMMANDS, Command, Handle};
 const WEATHER_WAIT: Duration = Duration::from_secs(10);
 
 pub(crate) async fn spawn(
-    engine: Engine,
+    igate: Igate,
     packet: urf::packet::Handle,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     weather: Option<WeatherClient<Channel>>,
@@ -31,9 +31,9 @@ pub(crate) async fn spawn(
 ) -> anyhow::Result<Handle> {
     let (tx, rx) = mpsc::channel(COMMANDS);
     let handle = Handle::new(tx.clone(), killed);
-    let id = Id::parse(&engine.config().id).context("the APRS callsign")?;
+    let id = Id::parse(&igate.config().id).context("the APRS callsign")?;
     let mut senders = BTreeMap::new();
-    for name in &engine.config().ports {
+    for name in &igate.config().ports {
         let port = urf::types::port::Name::parse(name).context("an APRS port")?;
         let bind = packet
             .bind(port, urf::packet::Bound::Ax25 { address: id, pids: vec![PID] })
@@ -43,7 +43,7 @@ pub(crate) async fn spawn(
         crate::heard::spawn(bind, handle.clone(), cancel.clone());
     }
     let outlets = Outlets { senders, aprs_is_tx, weather, mailbox: tx };
-    tokio::spawn(run(engine, outlets, rx, cancel));
+    tokio::spawn(run(igate, outlets, rx, cancel));
     Ok(handle)
 }
 
@@ -58,7 +58,7 @@ struct Outlets {
 
 async fn ask_weather(
     mut server: WeatherClient<Channel>,
-    wanted: aprsd::engine::WeatherFor,
+    wanted: aprsd::igate::WeatherFor,
     mailbox: mpsc::Sender<Command>,
 ) {
     match tokio::time::timeout(WEATHER_WAIT, server.current(weather_api::CurrentRequest {})).await {
@@ -79,7 +79,7 @@ fn seconds(at: jiff::Timestamp) -> u64 {
     u64::try_from(at.as_second()).unwrap_or_default()
 }
 
-fn hear(engine: &mut Engine, received: urf::packet::Received) -> Vec<Action> {
+fn hear(igate: &mut Igate, received: urf::packet::Received) -> Vec<Action> {
     let urf::packet::Received::Ui { port, at, ui } = received else {
         return Vec::new();
     };
@@ -90,7 +90,7 @@ fn hear(engine: &mut Engine, received: urf::packet::Received) -> Vec<Action> {
         ui.via.iter().map(|(hop, repeated)| Hop { call: hop.to_string(), repeated: *repeated });
     let path = Path(path.collect());
     let when = at.map_or_else(unix_now, seconds);
-    engine.process_rf_frame(
+    igate.process_rf_frame(
         &ui.source.to_string(),
         &ui.destination.to_string(),
         &path,
@@ -141,7 +141,7 @@ async fn dispatch(actions: Vec<Action>, dst: &str, outlets: &mut Outlets) {
 }
 
 async fn run(
-    mut engine: Engine,
+    mut igate: Igate,
     mut outlets: Outlets,
     mut commands: mpsc::Receiver<Command>,
     cancel: CancellationToken,
@@ -150,7 +150,7 @@ async fn run(
     tick.tick().await;
 
     loop {
-        let dst = engine.config().dst.clone();
+        let dst = igate.config().dst.clone();
         tokio::select! {
             biased;
 
@@ -158,39 +158,39 @@ async fn run(
 
             Some(command) = commands.recv() => match command {
                 Command::Stations { reply } => {
-                    let _ = reply.send(engine.stations.all_stations().into_iter().cloned().collect());
+                    let _ = reply.send(igate.stations.all_stations().into_iter().cloned().collect());
                 }
                 Command::Station { call, reply } => {
-                    let _ = reply.send(engine.stations.get(&call).cloned());
+                    let _ = reply.send(igate.stations.get(&call).cloned());
                 }
                 Command::MessagesPending { reply } => {
-                    let _ = reply.send(engine.messages.pending_count());
+                    let _ = reply.send(igate.messages.pending_count());
                 }
                 Command::SendMessage { addressee, text, reply } => {
-                    let _ = reply.send(engine.queue_message(&addressee, &text, unix_now()));
+                    let _ = reply.send(igate.queue_message(&addressee, &text, unix_now()));
                 }
                 Command::KillObject { name, reply } => {
-                    let killed = engine.kill_object(&name, unix_now());
+                    let killed = igate.kill_object(&name, unix_now());
                     let _ = reply.send(killed.is_some());
                     dispatch(killed.unwrap_or_default(), &dst, &mut outlets).await;
                 }
                 Command::Weather { report, wanted } => {
-                    let actions = engine.weather(&report, wanted, unix_now());
+                    let actions = igate.weather(&report, wanted, unix_now());
                     dispatch(actions, &dst, &mut outlets).await;
                 }
-                Command::Fix(fix) => engine.fix(fix),
+                Command::Fix(fix) => igate.fix(fix),
                 Command::IsLine(line) => {
-                    let actions = engine.process_is_packet(&line, unix_now());
+                    let actions = igate.process_is_packet(&line, unix_now());
                     dispatch(actions, &dst, &mut outlets).await;
                 }
                 Command::Heard(message) => {
-                    let actions = hear(&mut engine, message);
+                    let actions = hear(&mut igate, message);
                     dispatch(actions, &dst, &mut outlets).await;
                 }
             },
 
             _ = tick.tick() => {
-                let actions = engine.tick(unix_now());
+                let actions = igate.tick(unix_now());
                 dispatch(actions, &dst, &mut outlets).await;
             }
         }
@@ -213,7 +213,7 @@ mod tests {
             ports: vec!["vhf0".to_owned()],
             ..Default::default()
         };
-        let mut engine = aprsd::engine::Engine::new(config);
+        let mut igate = aprsd::igate::Igate::new(config);
         let ui = urf::packet::Ui {
             source: id("W1AW"),
             destination: id("APRS"),
@@ -224,7 +224,7 @@ mod tests {
         let port = urf::types::port::Name::parse("vhf0").unwrap();
         let heard = urf::packet::Received::Ui { port, at: None, ui };
         assert_eq!(
-            format!("{:?}", super::hear(&mut engine, heard)),
+            format!("{:?}", super::hear(&mut igate, heard)),
             r#"[SendToIs { line: "W1AW>APRS,N7LEM-1,WIDE1*,WIDE2-1,qAR,N0CALL-5:>on the air" }]"#
         );
     }
@@ -253,7 +253,7 @@ mod tests {
         );
         let channel = urf::dial::dial_lazy(&at.into());
         let (mailbox, mut commands) = tokio::sync::mpsc::channel(1);
-        super::ask_weather(WeatherClient::new(channel), aprsd::engine::WeatherFor::Query, mailbox)
+        super::ask_weather(WeatherClient::new(channel), aprsd::igate::WeatherFor::Query, mailbox)
             .await;
         let Some(Command::Weather { report, wanted }) = commands.recv().await else {
             panic!("no report");
@@ -262,7 +262,7 @@ mod tests {
             (report, wanted),
             (
                 aprsd::types::WeatherReport { temperature: Some(32), ..Default::default() },
-                aprsd::engine::WeatherFor::Query
+                aprsd::igate::WeatherFor::Query
             )
         );
     }

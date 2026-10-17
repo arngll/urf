@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! APRS engine — ties together station DB, dupe filter, messaging, and gating.
+//! APRS igate — ties together station DB, dupe filter, messaging, and gating.
 
 use std::collections::HashMap;
 
@@ -48,7 +48,7 @@ fn due(next: &mut Option<u64>, now: u64, every: u64) -> bool {
     }
 }
 
-/// Actions produced by the APRS engine for the I/O layer.
+/// Actions produced by the APRS igate for the I/O layer.
 #[derive(Debug)]
 pub enum Action {
     /// Send a frame on RF (specified port).
@@ -77,8 +77,8 @@ pub enum WeatherFor {
     Query,
 }
 
-/// The main APRS engine.
-pub struct Engine {
+/// The main APRS igate.
+pub struct Igate {
     config: Config,
     pub stations: StationDb,
     dupe: DupeFilter,
@@ -105,9 +105,9 @@ pub struct Engine {
     beaconed: Option<(u64, f64)>,
 }
 
-impl Engine {
-    /// The engine as the `aprs` stanza configures it, hearing and
-    /// sending on the ports it names, or on every port the engine
+impl Igate {
+    /// The igate as the `aprs` stanza configures it, hearing and
+    /// sending on the ports it names, or on every port the igate
     /// offers when it names none.
     pub fn for_service(a: &crate::config::AprsConfig, offered: &[String]) -> Self {
         let ports = if a.ports.is_empty() { offered.to_vec() } else { a.ports.clone() };
@@ -626,32 +626,32 @@ mod tests {
     }
 
     #[test]
-    fn test_engine_process_rf() {
+    fn test_igate_process_rf() {
         let config = test_config();
-        let mut engine = Engine::new(config);
+        let mut igate = Igate::new(config);
         let info = b"!4200.00N/07200.00W#Test";
-        let actions = engine.process_rf_frame("W1AW", "APRS", &Path::default(), info, "vhf0", 1000);
+        let actions = igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, "vhf0", 1000);
         // Should at least try to gate to IS
         assert!(actions.iter().any(|a| matches!(a, Action::SendToIs { .. })));
-        assert_eq!(engine.stations.count(), 1);
+        assert_eq!(igate.stations.count(), 1);
     }
 
     #[test]
-    fn test_engine_dupe_suppression() {
+    fn test_igate_dupe_suppression() {
         let config = test_config();
-        let mut engine = Engine::new(config);
+        let mut igate = Igate::new(config);
         let info = b"!4200.00N/07200.00W#Test";
-        engine.process_rf_frame("W1AW", "APRS", &Path::default(), info, "vhf0", 1000);
-        let actions = engine.process_rf_frame("W1AW", "APRS", &Path::default(), info, "vhf0", 1001);
+        igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, "vhf0", 1000);
+        let actions = igate.process_rf_frame("W1AW", "APRS", &Path::default(), info, "vhf0", 1001);
         // Duplicate should produce no actions
         assert!(actions.is_empty());
     }
 
     #[test]
     fn a_queued_message_is_sent_with_its_number_and_acknowledged_by_the_addressee() {
-        let mut engine = Engine::new(test_config());
-        assert_eq!(engine.queue_message("W1AW", "hello there", 1000), "1");
-        let sent: Vec<String> = engine
+        let mut igate = Igate::new(test_config());
+        assert_eq!(igate.queue_message("W1AW", "hello there", 1000), "1");
+        let sent: Vec<String> = igate
             .tick(1000)
             .into_iter()
             .filter_map(|action| match action {
@@ -671,7 +671,7 @@ mod tests {
                 "vhf0: :W1AW     :hello there{1",
             ]
         );
-        let actions = engine.process_rf_frame(
+        let actions = igate.process_rf_frame(
             "W1AW",
             "APRS",
             &Path::default(),
@@ -685,42 +685,42 @@ mod tests {
                 .any(|a| matches!(a, Action::MessageDelivered { msg_no } if msg_no == "1")),
             "{actions:?}"
         );
-        assert_eq!(engine.messages.pending_count(), 0);
+        assert_eq!(igate.messages.pending_count(), 0);
     }
 
     #[test]
-    fn test_engine_tick_beacon() {
+    fn test_igate_tick_beacon() {
         let config = Config {
             id: "N0CALL".to_string(),
             beacon: Some(AprsBeacon { interval: Duration::from_secs(2), ..AprsBeacon::default() }),
             position: Some(Position::new(42.0, -72.0)),
             ..Default::default()
         };
-        let mut engine = Engine::new(config);
+        let mut igate = Igate::new(config);
         let sends_beacon =
             |actions: Vec<Action>| actions.iter().any(|a| matches!(a, Action::SendToIs { .. }));
-        assert!(!sends_beacon(engine.tick(100)), "the first tick sets the deadline");
-        assert!(!sends_beacon(engine.tick(101)));
-        assert!(sends_beacon(engine.tick(102)), "two seconds after the first tick");
-        assert!(!sends_beacon(engine.tick(103)));
-        assert!(sends_beacon(engine.tick(104)));
+        assert!(!sends_beacon(igate.tick(100)), "the first tick sets the deadline");
+        assert!(!sends_beacon(igate.tick(101)));
+        assert!(sends_beacon(igate.tick(102)), "two seconds after the first tick");
+        assert!(!sends_beacon(igate.tick(103)));
+        assert!(sends_beacon(igate.tick(104)));
     }
 
     #[test]
-    fn test_engine_is_packet() {
+    fn test_igate_is_packet() {
         let config = test_config();
-        let mut engine = Engine::new(config);
-        let actions = engine.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1000);
+        let mut igate = Igate::new(config);
+        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1000);
         // Position packet from IS should not be gated to RF
         assert!(actions.is_empty());
-        assert_eq!(engine.stations.count(), 1);
+        assert_eq!(igate.stations.count(), 1);
     }
 
     #[test]
-    fn test_engine_disabled() {
+    fn test_igate_disabled() {
         let config = Config::default(); // empty call = disabled
-        let engine = Engine::new(config);
-        assert!(!engine.enabled());
+        let igate = Igate::new(config);
+        assert!(!igate.enabled());
     }
 
     #[test]
@@ -737,10 +737,10 @@ mod tests {
     #[test]
     fn test_is_to_rf_message_gating() {
         let config = test_config();
-        let mut engine = Engine::new(config);
+        let mut igate = Igate::new(config);
 
         // First, hear W1AW on RF so it's in the station DB with a port > 0
-        engine.process_rf_frame(
+        igate.process_rf_frame(
             "W1AW",
             "APRS",
             &Path::default(),
@@ -748,10 +748,10 @@ mod tests {
             "vhf0",
             1000,
         );
-        assert_eq!(engine.stations.count(), 1);
+        assert_eq!(igate.stations.count(), 1);
 
         // Now receive a message from IS addressed to W1AW
-        let actions = engine.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
+        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
 
         // Should gate this message to RF
         assert!(
@@ -773,10 +773,10 @@ mod tests {
     #[test]
     fn test_is_to_rf_position_followup() {
         let config = test_config();
-        let mut engine = Engine::new(config);
+        let mut igate = Igate::new(config);
 
         // Hear W1AW on RF
-        engine.process_rf_frame(
+        igate.process_rf_frame(
             "W1AW",
             "APRS",
             &Path::default(),
@@ -786,13 +786,13 @@ mod tests {
         );
 
         // Gate a message from W2XX (creates last_msg_gated entry)
-        let actions = engine.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
+        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
         assert!(actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })));
 
         // Now a position report from W2XX should also be gated (within 15 min),
         // to the port the message went out on, and nowhere else: W2XX has
         // never been heard on RF, so there is no other port to pick.
-        let actions = engine.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1100);
+        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*:!4200.00N/07200.00W#", 1100);
         assert_eq!(actions.len(), 1, "{actions:?}");
         assert!(
             matches!(&actions[0], Action::TransmitRf { port, info }
@@ -804,10 +804,10 @@ mod tests {
     #[test]
     fn test_is_to_rf_position_followup_expired() {
         let config = test_config();
-        let mut engine = Engine::new(config);
+        let mut igate = Igate::new(config);
 
         // Hear W1AW on RF
-        engine.process_rf_frame(
+        igate.process_rf_frame(
             "W1AW",
             "APRS",
             &Path::default(),
@@ -817,10 +817,10 @@ mod tests {
         );
 
         // Gate a message from W2XX
-        engine.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
+        igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
 
         // After 15+ minutes, position reports should NOT be gated
-        let actions = engine.process_is_packet(
+        let actions = igate.process_is_packet(
             "W2XX>APRS,TCPIP*:!4200.00N/07200.00W#",
             1001 + POSITION_FOLLOWUP_SECS + 1,
         );
@@ -834,10 +834,10 @@ mod tests {
     #[test]
     fn test_is_to_rf_nogate_path() {
         let config = test_config();
-        let mut engine = Engine::new(config);
+        let mut igate = Igate::new(config);
 
         // Hear W1AW on RF
-        engine.process_rf_frame(
+        igate.process_rf_frame(
             "W1AW",
             "APRS",
             &Path::default(),
@@ -847,18 +847,17 @@ mod tests {
         );
 
         // Message with NOGATE in path should not be gated
-        let actions =
-            engine.process_is_packet("W2XX>APRS,TCPIP*,NOGATE::W1AW     :Hello{123", 1001);
+        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*,NOGATE::W1AW     :Hello{123", 1001);
         assert!(actions.is_empty());
     }
 
     #[test]
     fn test_is_to_rf_sender_heard_on_rf() {
         let config = test_config();
-        let mut engine = Engine::new(config);
+        let mut igate = Igate::new(config);
 
         // Hear both W1AW and W2XX on RF
-        engine.process_rf_frame(
+        igate.process_rf_frame(
             "W1AW",
             "APRS",
             &Path::default(),
@@ -866,7 +865,7 @@ mod tests {
             "vhf0",
             1000,
         );
-        engine.process_rf_frame(
+        igate.process_rf_frame(
             "W2XX",
             "APRS",
             &Path::default(),
@@ -877,7 +876,7 @@ mod tests {
 
         // Message from W2XX (heard on RF) to W1AW should NOT be gated
         // because the sender was already heard on RF
-        let actions = engine.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
+        let actions = igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
         assert!(
             actions.is_empty(),
             "Expected message from RF-heard sender NOT to be gated, but got: {:?}",
@@ -890,8 +889,8 @@ mod tests {
     #[test]
     fn test_handle_query_aprs() {
         let config = test_config();
-        let engine = Engine::new(config);
-        let actions = engine.handle_query("APRS?");
+        let igate = Igate::new(config);
+        let actions = igate.handle_query("APRS?");
         assert!(
             actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })),
             "Expected position beacon response",
@@ -901,8 +900,8 @@ mod tests {
     #[test]
     fn test_handle_query_igate() {
         let config = test_config();
-        let engine = Engine::new(config);
-        let actions = engine.handle_query("IGATE?");
+        let igate = Igate::new(config);
+        let actions = igate.handle_query("IGATE?");
         assert!(!actions.is_empty());
         if let Action::TransmitRf { info, .. } = &actions[0] {
             let s = String::from_utf8_lossy(info);
@@ -914,8 +913,8 @@ mod tests {
     #[test]
     fn test_handle_query_wx_no_report() {
         let config = test_config();
-        let engine = Engine::new(config);
-        let actions = engine.handle_query("WX?");
+        let igate = Igate::new(config);
+        let actions = igate.handle_query("WX?");
         // No weather report set, should produce no actions
         assert!(actions.is_empty());
     }
@@ -923,17 +922,17 @@ mod tests {
     #[test]
     fn test_handle_query_rx_only() {
         let config = Config { id: "N0CALL".to_string(), rx_only: true, ..Default::default() };
-        let engine = Engine::new(config);
-        let actions = engine.handle_query("APRS?");
-        assert!(actions.is_empty(), "RX-only engine should not respond to queries");
+        let igate = Igate::new(config);
+        let actions = igate.handle_query("APRS?");
+        assert!(actions.is_empty(), "RX-only igate should not respond to queries");
     }
 
     #[test]
     fn test_rf_query_triggers_response() {
         let config = test_config();
-        let mut engine = Engine::new(config);
+        let mut igate = Igate::new(config);
         let actions =
-            engine.process_rf_frame("W1AW", "APRS", &Path::default(), b"?APRS?", "vhf0", 1000);
+            igate.process_rf_frame("W1AW", "APRS", &Path::default(), b"?APRS?", "vhf0", 1000);
         // Should produce a position response + IS gate
         assert!(
             actions.iter().any(|a| matches!(a, Action::TransmitRf { .. })),
@@ -947,9 +946,9 @@ mod tests {
     #[test]
     fn test_status_beacon_hourly() {
         let config = Config { id: "N0CALL".to_string(), ..Default::default() };
-        let mut engine = Engine::new(config);
+        let mut igate = Igate::new(config);
         let status_at = (0..=STATUS_BEACON_INTERVAL).find(|&i| {
-            engine.tick(1000 + i).iter().any(
+            igate.tick(1000 + i).iter().any(
                 |a| matches!(a, Action::SendToIs { line } if line.starts_with("N0CALL>") && line.contains(":<IGATE,")),
             )
         });
@@ -959,9 +958,9 @@ mod tests {
     #[test]
     fn test_loc_heard_count_increments() {
         let config = test_config();
-        let mut engine = Engine::new(config);
-        assert_eq!(engine.loc_heard_count, 0);
-        engine.process_rf_frame(
+        let mut igate = Igate::new(config);
+        assert_eq!(igate.loc_heard_count, 0);
+        igate.process_rf_frame(
             "W1AW",
             "APRS",
             &Path::default(),
@@ -969,7 +968,7 @@ mod tests {
             "vhf0",
             1000,
         );
-        assert_eq!(engine.loc_heard_count, 1);
+        assert_eq!(igate.loc_heard_count, 1);
     }
 
     #[test]
@@ -981,23 +980,19 @@ mod tests {
         };
         let offered =
             |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).to_owned()).collect() };
-        let ports = |engine: &Engine| engine.config().ports.clone();
+        let ports = |igate: &Igate| igate.config().ports.clone();
 
-        let engine = Engine::for_service(&station(&["vhf1"]), &offered(&["vhf0", "vhf1"]));
-        assert_eq!(ports(&engine), ["vhf1"]);
+        let igate = Igate::for_service(&station(&["vhf1"]), &offered(&["vhf0", "vhf1"]));
+        assert_eq!(ports(&igate), ["vhf1"]);
 
-        let engine = Engine::for_service(&station(&[]), &offered(&["vhf0", "vhf1"]));
+        let igate = Igate::for_service(&station(&[]), &offered(&["vhf0", "vhf1"]));
+        assert_eq!(ports(&igate), ["vhf0", "vhf1"], "naming no port is every port packetd offers");
+
+        let igate = Igate::for_service(&station(&["70cm"]), &offered(&["vhf0"]));
         assert_eq!(
-            ports(&engine),
-            ["vhf0", "vhf1"],
-            "naming no port is every port the engine offers"
-        );
-
-        let engine = Engine::for_service(&station(&["70cm"]), &offered(&["vhf0"]));
-        assert_eq!(
-            ports(&engine),
+            ports(&igate),
             ["70cm"],
-            "the engine is the one that refuses a port it does not offer"
+            "packetd is the one that refuses a port it does not offer"
         );
     }
 
@@ -1008,10 +1003,10 @@ mod tests {
             ports: vec!["vhf".into()],
             ..crate::config::AprsConfig::default()
         };
-        let mut engine = Engine::for_service(&station, &[]);
+        let mut igate = Igate::for_service(&station, &[]);
         let info = b"!4200.00N/07200.00W#";
         for (from, via) in [("W1AW", "WIDE2-2"), ("W2XX", "WIDE1-1"), ("W3XX", "N7LEM-9")] {
-            let sent: Vec<String> = engine
+            let sent: Vec<String> = igate
                 .process_rf_frame(
                     from,
                     "APRS",
@@ -1032,8 +1027,8 @@ mod tests {
 
     const T: u64 = 1_800_000_000;
 
-    fn with_an_object(rx_only: bool) -> Engine {
-        Engine::for_service(
+    fn with_an_object(rx_only: bool) -> Igate {
+        Igate::for_service(
             &crate::config::AprsConfig {
                 id: "N7LEM-9".into(),
                 ports: vec!["vhf".into()],
@@ -1066,17 +1061,17 @@ mod tests {
 
     #[test]
     fn a_configured_object_is_beaconed_from_the_first_tick_every_interval() {
-        let mut engine = with_an_object(false);
+        let mut igate = with_an_object(false);
         assert_eq!(
-            said(engine.tick(T)),
+            said(igate.tick(T)),
             [
                 "is: N7LEM-9>APBPQR:;LEMFEST  *150800z4736.00N/12218.00WEHamfest",
                 "vhf: ;LEMFEST  *150800z4736.00N/12218.00WEHamfest",
             ]
         );
-        assert_eq!(said(engine.tick(T + 599)), Vec::<String>::new());
+        assert_eq!(said(igate.tick(T + 599)), Vec::<String>::new());
         assert_eq!(
-            said(engine.tick(T + 600)),
+            said(igate.tick(T + 600)),
             [
                 "is: N7LEM-9>APBPQR:;LEMFEST  *150810z4736.00N/12218.00WEHamfest",
                 "vhf: ;LEMFEST  *150810z4736.00N/12218.00WEHamfest",
@@ -1086,29 +1081,29 @@ mod tests {
 
     #[test]
     fn a_killed_object_is_sent_once_as_killed_and_beaconed_no_more() {
-        let mut engine = with_an_object(false);
-        engine.tick(T);
+        let mut igate = with_an_object(false);
+        igate.tick(T);
         assert_eq!(
-            engine.kill_object("LEMFEST", T + 60).map(said),
+            igate.kill_object("LEMFEST", T + 60).map(said),
             Some(vec![
                 "is: N7LEM-9>APBPQR:;LEMFEST  _150801z4736.00N/12218.00WEHamfest".to_owned(),
                 "vhf: ;LEMFEST  _150801z4736.00N/12218.00WEHamfest".to_owned(),
             ])
         );
-        assert_eq!(said(engine.tick(T + 600)), Vec::<String>::new());
-        assert_eq!(engine.kill_object("LEMFEST", T + 601).map(said), None, "killed already");
-        assert_eq!(engine.kill_object("NOSUCH", T + 601).map(said), None);
+        assert_eq!(said(igate.tick(T + 600)), Vec::<String>::new());
+        assert_eq!(igate.kill_object("LEMFEST", T + 601).map(said), None, "killed already");
+        assert_eq!(igate.kill_object("NOSUCH", T + 601).map(said), None);
     }
 
     #[test]
     fn a_receive_only_station_sends_no_object() {
-        let mut engine = with_an_object(true);
-        assert_eq!(said(engine.tick(T)), Vec::<String>::new());
-        assert_eq!(engine.kill_object("LEMFEST", T + 1).map(said), Some(vec![]));
+        let mut igate = with_an_object(true);
+        assert_eq!(said(igate.tick(T)), Vec::<String>::new());
+        assert_eq!(igate.kill_object("LEMFEST", T + 1).map(said), Some(vec![]));
     }
 
-    fn weather_station(position: Option<Position>, rx_only: bool) -> Engine {
-        Engine::for_service(
+    fn weather_station(position: Option<Position>, rx_only: bool) -> Igate {
+        Igate::for_service(
             &crate::config::AprsConfig {
                 id: "N7LEM-9".into(),
                 ports: vec!["vhf".into()],
@@ -1134,23 +1129,23 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_asks_for_the_weather_every_interval() {
-        let mut engine = weather_station(Some(Position::new(47.6, -122.3)), false);
-        assert_eq!(said(engine.tick(T)), Vec::<String>::new());
-        assert_eq!(said(engine.tick(T + 599)), Vec::<String>::new());
-        assert_eq!(said(engine.tick(T + 600)), ["AskWeather(Beacon)"]);
-        assert_eq!(said(engine.tick(T + 601)), Vec::<String>::new());
-        assert_eq!(said(engine.tick(T + 1200)), ["AskWeather(Beacon)"]);
+    fn the_igate_asks_for_the_weather_every_interval() {
+        let mut igate = weather_station(Some(Position::new(47.6, -122.3)), false);
+        assert_eq!(said(igate.tick(T)), Vec::<String>::new());
+        assert_eq!(said(igate.tick(T + 599)), Vec::<String>::new());
+        assert_eq!(said(igate.tick(T + 600)), ["AskWeather(Beacon)"]);
+        assert_eq!(said(igate.tick(T + 601)), Vec::<String>::new());
+        assert_eq!(said(igate.tick(T + 1200)), ["AskWeather(Beacon)"]);
     }
 
     #[test]
     fn a_weather_query_asks_for_the_weather_and_none_without_a_server() {
-        let mut engine = weather_station(None, false);
+        let mut igate = weather_station(None, false);
         assert_eq!(
-            said(engine.process_rf_frame("W1AW", "APRS", &Path::default(), b"?WX?", "vhf", T)),
+            said(igate.process_rf_frame("W1AW", "APRS", &Path::default(), b"?WX?", "vhf", T)),
             ["AskWeather(Query)"]
         );
-        let mut engine = Engine::for_service(
+        let mut igate = Igate::for_service(
             &crate::config::AprsConfig {
                 id: "N7LEM-9".into(),
                 ports: vec!["vhf".into()],
@@ -1160,24 +1155,24 @@ mod tests {
             &[],
         );
         assert_eq!(
-            said(engine.process_rf_frame("W1AW", "APRS", &Path::default(), b"?WX?", "vhf", T)),
+            said(igate.process_rf_frame("W1AW", "APRS", &Path::default(), b"?WX?", "vhf", T)),
             Vec::<String>::new()
         );
-        assert_eq!(said(engine.tick(T + 7200)), Vec::<String>::new());
+        assert_eq!(said(igate.tick(T + 7200)), Vec::<String>::new());
     }
 
     #[test]
     fn a_weather_report_is_beaconed_at_the_stations_position() {
-        let engine = weather_station(Some(Position::new(47.6, -122.3)), false);
+        let igate = weather_station(Some(Position::new(47.6, -122.3)), false);
         assert_eq!(
-            said(engine.weather(&a_report(), WeatherFor::Beacon, T)),
+            said(igate.weather(&a_report(), WeatherFor::Beacon, T)),
             [
                 "is: N7LEM-9>APBPQR:!4736.00N/12218.00W_180/005t072",
                 "vhf: !4736.00N/12218.00W_180/005t072",
             ]
         );
         assert_eq!(
-            said(engine.weather(&a_report(), WeatherFor::Query, T)),
+            said(igate.weather(&a_report(), WeatherFor::Query, T)),
             ["vhf: !4736.00N/12218.00W_180/005t072"],
             "an answer to ?WX? goes out on the air alone"
         );
@@ -1185,26 +1180,26 @@ mod tests {
 
     #[test]
     fn a_station_with_no_position_beacons_positionless_weather() {
-        let engine = weather_station(None, false);
+        let igate = weather_station(None, false);
         assert_eq!(
-            said(engine.weather(&a_report(), WeatherFor::Beacon, T)),
+            said(igate.weather(&a_report(), WeatherFor::Beacon, T)),
             ["is: N7LEM-9>APBPQR:_01150800180/005t072", "vhf: _01150800180/005t072"]
         );
-        let engine = weather_station(None, true);
-        assert_eq!(said(engine.weather(&a_report(), WeatherFor::Beacon, T)), Vec::<String>::new());
+        let igate = weather_station(None, true);
+        assert_eq!(said(igate.weather(&a_report(), WeatherFor::Beacon, T)), Vec::<String>::new());
     }
 
-    fn configured(aprs: &str) -> Engine {
+    fn configured(aprs: &str) -> Igate {
         let daemon = crate::config::Daemon::parse(&format!(
             "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
              serve {{ address tcp \"127.0.0.1\" 60053 }}\n\
              aprs {{\n{aprs}\n}}\n"
         ))
         .unwrap();
-        Engine::for_service(&daemon.aprs, &[])
+        Igate::for_service(&daemon.aprs, &[])
     }
 
-    fn mobile() -> Engine {
+    fn mobile() -> Igate {
         configured(
             r#"id "N7LEM-9"
             ports "vhf"
@@ -1223,64 +1218,64 @@ mod tests {
 
     #[test]
     fn a_station_with_no_fix_and_no_position_beacons_nothing() {
-        let mut engine = mobile();
+        let mut igate = mobile();
         for now in [T, T + 1, T + 1800] {
-            assert_eq!(said(engine.tick(now)), Vec::<String>::new());
+            assert_eq!(said(igate.tick(now)), Vec::<String>::new());
         }
-        engine.fix(at(STOPPED));
+        igate.fix(at(STOPPED));
         assert_eq!(
-            said(engine.tick(T + 1801)),
+            said(igate.tick(T + 1801)),
             ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W>", "vhf: !4736.00N/12218.00W>"]
         );
     }
 
     #[test]
     fn a_stopped_station_beacons_at_the_slow_rate() {
-        let mut engine = mobile();
-        engine.fix(at(STOPPED));
-        assert_eq!(said(engine.tick(T)).len(), 2);
-        assert_eq!(said(engine.tick(T + 1799)), Vec::<String>::new());
-        assert_eq!(said(engine.tick(T + 1800)).len(), 2);
+        let mut igate = mobile();
+        igate.fix(at(STOPPED));
+        assert_eq!(said(igate.tick(T)).len(), 2);
+        assert_eq!(said(igate.tick(T + 1799)), Vec::<String>::new());
+        assert_eq!(said(igate.tick(T + 1800)).len(), 2);
     }
 
     #[test]
     fn a_fast_station_beacons_its_course_and_speed_at_the_fast_rate() {
-        let mut engine = mobile();
-        engine.fix(at(EAST_AT_70));
+        let mut igate = mobile();
+        igate.fix(at(EAST_AT_70));
         assert_eq!(
-            said(engine.tick(T)),
+            said(igate.tick(T)),
             ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W>090/070", "vhf: !4736.00N/12218.00W>090/070"]
         );
-        assert_eq!(said(engine.tick(T + 59)), Vec::<String>::new());
-        assert_eq!(said(engine.tick(T + 60)).len(), 2);
+        assert_eq!(said(igate.tick(T + 59)), Vec::<String>::new());
+        assert_eq!(said(igate.tick(T + 60)).len(), 2);
     }
 
     #[test]
     fn a_turn_beacons_once_the_turn_time_has_passed() {
-        let mut engine = mobile();
-        engine.fix(at(EAST_AT_70));
-        engine.tick(T);
-        engine.fix(at(SOUTH_AT_30));
-        assert_eq!(said(engine.tick(T + 14)), Vec::<String>::new());
+        let mut igate = mobile();
+        igate.fix(at(EAST_AT_70));
+        igate.tick(T);
+        igate.fix(at(SOUTH_AT_30));
+        assert_eq!(said(igate.tick(T + 14)), Vec::<String>::new());
         assert_eq!(
-            said(engine.tick(T + 15)),
+            said(igate.tick(T + 15)),
             ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W>180/030", "vhf: !4736.00N/12218.00W>180/030"]
         );
-        assert_eq!(said(engine.tick(T + 16)), Vec::<String>::new(), "a turn is turned once");
+        assert_eq!(said(igate.tick(T + 16)), Vec::<String>::new(), "a turn is turned once");
     }
 
     #[test]
     fn a_fixed_station_beacons_its_position_every_interval() {
-        let mut engine = configured(
+        let mut igate = configured(
             r#"id "N7LEM-9"
             ports "vhf"
             position 47.6 -122.3
             beacon { interval "10m"; path; phg "5130" }"#,
         );
-        engine.fix(at(EAST_AT_70));
-        assert_eq!(said(engine.tick(T)), Vec::<String>::new());
+        igate.fix(at(EAST_AT_70));
+        assert_eq!(said(igate.tick(T)), Vec::<String>::new());
         assert_eq!(
-            said(engine.tick(T + 600)),
+            said(igate.tick(T + 600)),
             ["is: N7LEM-9>APBPQR:!4736.00N/12218.00W#PHG5130", "vhf: !4736.00N/12218.00W#PHG5130"],
             "a fix without a GPS feed configured moves nothing"
         );
@@ -1289,10 +1284,10 @@ mod tests {
     #[test]
     fn test_msg_gate_count_increments() {
         let config = test_config();
-        let mut engine = Engine::new(config);
-        assert_eq!(engine.msg_gate_count, 0);
+        let mut igate = Igate::new(config);
+        assert_eq!(igate.msg_gate_count, 0);
         // Hear W1AW on RF so it's in station DB
-        engine.process_rf_frame(
+        igate.process_rf_frame(
             "W1AW",
             "APRS",
             &Path::default(),
@@ -1301,7 +1296,7 @@ mod tests {
             1000,
         );
         // Gate a message from IS addressed to W1AW
-        engine.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
-        assert_eq!(engine.msg_gate_count, 1);
+        igate.process_is_packet("W2XX>APRS,TCPIP*::W1AW     :Hello{123", 1001);
+        assert_eq!(igate.msg_gate_count, 1);
     }
 }
