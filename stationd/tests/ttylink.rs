@@ -54,8 +54,13 @@ struct Operator {
 impl Operator {
     async fn connects(port: u16) -> Self {
         let session = logs_in(port, "KZ2X").await.expect("the operator logs in");
-        let channel = session.channel_open_session().await.unwrap();
+        let mut channel = session.channel_open_session().await.unwrap();
         channel.request_shell(true).await.unwrap();
+        let answered = tokio::time::timeout(WITHIN, channel.wait()).await;
+        assert!(
+            matches!(answered, Ok(Some(russh::ChannelMsg::Success))),
+            "the operator's shell is answered: {answered:?}"
+        );
         Self { _session: session, channel, heard: Vec::new() }
     }
 

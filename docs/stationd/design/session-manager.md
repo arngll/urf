@@ -713,7 +713,9 @@ slots.
 
 **Slots.**  The operator's client opens a session channel for each
 slot it wants, up to the port's `slots`.  A channel with no call on
-it is a free slot.  The operator is:
+it is a free slot.  stationd answers the channel's shell request only
+once the slot is open, so a call placed after the reply finds the
+operator available.  The operator is:
 
 - **available**: connected, with a free slot;
 - **busy**: connected, with no free slot;

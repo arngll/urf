@@ -46,6 +46,7 @@ pub(crate) struct Offer {
     pub(crate) remote: Option<SocketAddr>,
     pub(crate) user: station::Id,
     pub(crate) circuit: Circuit,
+    pub(crate) answered: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 fn absolute(path: &Path) -> PathBuf {

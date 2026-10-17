@@ -71,6 +71,7 @@ async fn run_terminal_session(
         remote: None,
         user: station::Id::from(operator),
         circuit: theirs,
+        answered: None,
     };
     if state.offers.send(offer).await.is_err() {
         log::warn!("WS terminal: no session manager to run it");

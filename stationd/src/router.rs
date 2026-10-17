@@ -192,7 +192,7 @@ impl Router {
         match &arrival.wanted {
             Wanted::Session => self.session(arrival, circuit).await,
             Wanted::Sftp => self.sftp(&arrival, circuit),
-            Wanted::Operator(port) => Self::operate(port.clone(), &arrival, circuit),
+            Wanted::Operator(port) => Self::operate(port, &arrival, circuit).await,
         }
     }
 
@@ -207,9 +207,12 @@ impl Router {
         Answered::Transfer
     }
 
-    fn operate(port: crate::ttylink::Port, arrival: &Arrival, circuit: Circuit) -> Answered {
+    async fn operate(port: &crate::ttylink::Port, arrival: &Arrival, circuit: Circuit) -> Answered {
         log::info!("TTY-Link operator {} on {}", arrival.caller.id, arrival.called);
-        tokio::spawn(async move { port.operate(circuit).await });
+        let Some(operator) = port.open(circuit).await else {
+            return Answered::Refused;
+        };
+        tokio::spawn(operator.operate());
         Answered::Transfer
     }
 
@@ -279,6 +282,9 @@ impl Router {
             service: Some(offer.service),
         };
         self.answer(arrival, offer.circuit).await;
+        if let Some(answered) = offer.answered {
+            let _ = answered.send(());
+        }
     }
 }
 

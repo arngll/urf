@@ -106,9 +106,10 @@ impl Caller {
         Auth::Accept
     }
 
-    fn offer(&self, channel: Opened) -> Option<Circuit> {
+    async fn offer(&self, channel: Opened) -> Option<Circuit> {
         let user = self.user?;
         let (ours, theirs) = pair(CIRCUIT_QUEUE);
+        let (answered, answer) = tokio::sync::oneshot::channel();
         let login = Login::Ssh(channel);
         let named = login.named();
         let offer = Offer {
@@ -118,9 +119,10 @@ impl Caller {
             remote: Some(self.remote),
             user,
             circuit: theirs,
+            answered: Some(answered),
         };
         match self.listener.offers.try_send(offer) {
-            Ok(()) => Some(ours),
+            Ok(()) => answer.await.ok().map(|()| ours),
             Err(e) => {
                 log::info!("SSH from {}: {} not offered: {e}", self.remote, named);
                 None
@@ -193,7 +195,7 @@ impl russh::server::Handler for Caller {
             session.channel_failure(channel_id)?;
             return Ok(());
         };
-        let Some(circuit) = self.offer(self.shell()) else {
+        let Some(circuit) = self.offer(self.shell()).await else {
             session.channel_failure(channel_id)?;
             return Ok(());
         };
@@ -213,7 +215,7 @@ impl russh::server::Handler for Caller {
             session.channel_failure(channel_id)?;
             return Ok(());
         };
-        let Some(circuit) = self.offer(Opened::Sftp) else {
+        let Some(circuit) = self.offer(Opened::Sftp).await else {
             session.channel_failure(channel_id)?;
             return Ok(());
         };

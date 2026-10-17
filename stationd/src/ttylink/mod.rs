@@ -13,7 +13,7 @@ use crate::session::{Attachment, attach};
 
 mod slots;
 
-use slots::{Answered, Slots, Unanswered};
+use slots::{Answered, Slot, Slots, Unanswered};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Call {
@@ -59,6 +59,35 @@ async fn relay(line: Bytes, to: &TtyWriter) {
     let _ = to.write_text(Bytes::from([&line[..], b"\n"].concat())).await;
 }
 
+pub(crate) struct Operator {
+    slots: Slots,
+    slot: Slot,
+    attached: Attachment,
+}
+
+impl Operator {
+    pub(crate) async fn operate(self) {
+        let Self { slots, slot, attached } = self;
+        let Attachment { reader, writer, sender, hung_up } = attached;
+        let mut tty = Tty::new(reader, writer);
+        loop {
+            tokio::select! {
+                line = tty.read_line() => match line {
+                    Ok(line) => {
+                        if let Some(caller) = slots.typed(slot).await {
+                            relay(line, &caller).await;
+                        }
+                    }
+                    Err(_) => break,
+                },
+                () = hung_up.cancelled() => break,
+            }
+        }
+        slots.close(slot).await;
+        sender.disconnect();
+    }
+}
+
 impl Port {
     pub(crate) fn new(
         config: &urf::config::ttylink::TtyLink,
@@ -89,29 +118,13 @@ impl Port {
         self.operator
     }
 
-    pub(crate) async fn operate(&self, circuit: Circuit) {
+    pub(crate) async fn open(&self, circuit: Circuit) -> Option<Operator> {
         let attached = attach(circuit, operator_terminal());
         let Some(slot) = self.slots.open(attached.writer.clone()).await else {
             hang_up(&attached, "*** Every slot is open already.").await;
-            return;
+            return None;
         };
-        let Attachment { reader, writer, sender, hung_up } = attached;
-        let mut tty = Tty::new(reader, writer);
-        loop {
-            tokio::select! {
-                line = tty.read_line() => match line {
-                    Ok(line) => {
-                        if let Some(caller) = self.slots.typed(slot).await {
-                            relay(line, &caller).await;
-                        }
-                    }
-                    Err(_) => break,
-                },
-                () = hung_up.cancelled() => break,
-            }
-        }
-        self.slots.close(slot).await;
-        sender.disconnect();
+        Some(Operator { slots: self.slots.clone(), slot, attached })
     }
 
     pub(crate) async fn answer(&self, call: Call, terminal: urf::tty::Config, circuit: Circuit) {

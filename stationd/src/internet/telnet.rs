@@ -66,6 +66,7 @@ where
         remote: Some(remote),
         user,
         circuit: theirs,
+        answered: None,
     };
     match listener.offers.try_send(offer) {
         Ok(()) => {}
