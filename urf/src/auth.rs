@@ -170,6 +170,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_login_answers_whether_the_operator_is_sysop_and_a_wrong_password_answers_none() {
+        let auth = service().await;
+        assert_eq!(auth.log_in("SMTP", &who("N7LEM"), "s3cret").await, Some(Login { sysop: true }));
+        auth.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
+        assert_eq!(auth.log_in("POP3", &who("K1ABC"), "hunter2").await, Some(Login { sysop: false }));
+        assert_eq!(auth.log_in("POP3", &who("K1ABC"), "nope").await, None);
+        assert_eq!(auth.log_in("POP3", &who("W1AW"), "hunter2").await, None);
+    }
+
+    #[tokio::test]
     async fn a_database_with_no_rows_holds_no_sysop() {
         let local = Local::new(store::Handle::in_memory());
         let auth = AuthService::new(Config::for_tests(), local);
