@@ -474,7 +474,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     let output = caller.wait_with_output().expect("the caller's output");
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
-        stderr.contains("the call ended: Cleared { cause: 9, diagnostic: 0, local: false }"),
+        stderr.contains("the call ended: cleared, cause 9 diagnostic 0"),
         "the caller did not report the call ending ({status}):\nstderr: {stderr}\n{}",
         logs()
     );

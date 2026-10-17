@@ -387,7 +387,14 @@ impl From<&v1::Closed> for Close {
             Some(Cause::Local(local)) => circuit::local(Local::from(local.reason)),
             Some(Cause::Ax25(ax25)) => ax25_closed(ax25.reason),
             Some(Cause::Netrom(netrom)) => netrom_closed(netrom.reason),
-            Some(Cause::Rose(_)) => Self::normal(),
+            Some(Cause::Rose(rose)) => Self {
+                reason: Reason::Cleared {
+                    cause: rose.cause,
+                    diagnostic: rose.diagnostic,
+                    local: rose.local,
+                },
+                detail: String::new(),
+            },
             None => circuit::unknown(),
         }
     }

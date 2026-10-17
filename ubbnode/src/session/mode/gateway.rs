@@ -129,7 +129,11 @@ impl GatewayMode {
 
 fn disconnected(close: &Close) -> String {
     match close.reason {
-        Reason::Normal if close.detail.is_empty() => "Disconnected by remote\n".to_owned(),
+        Reason::Normal | Reason::Cleared { cause: 0, local: false, .. }
+            if close.detail.is_empty() =>
+        {
+            "Disconnected by remote\n".to_owned()
+        }
         _ => format!("Disconnected: {close}\n"),
     }
 }

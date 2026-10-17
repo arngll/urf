@@ -142,12 +142,13 @@ fn ended(reason: v1::ended::Reason) -> v1::CallDown {
 
 fn reason(close: &Close) -> v1::ended::Reason {
     match close.reason {
-        Reason::Normal => v1::ended::Reason::Disconnected,
+        Reason::Normal | Reason::Cleared { cause: 0, .. } => v1::ended::Reason::Disconnected,
         Reason::RemoteBusy => v1::ended::Reason::Busy,
         Reason::Timeout => v1::ended::Reason::NoAnswer,
-        Reason::LinkFailure | Reason::DaemonShutdown | Reason::DaemonFailure => {
-            v1::ended::Reason::Failed
-        }
+        Reason::LinkFailure
+        | Reason::DaemonShutdown
+        | Reason::DaemonFailure
+        | Reason::Cleared { .. } => v1::ended::Reason::Failed,
     }
 }
 

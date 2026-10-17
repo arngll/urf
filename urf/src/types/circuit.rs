@@ -93,6 +93,8 @@ pub enum Reason {
     DaemonShutdown,
     #[strum(serialize = "daemon failure")]
     DaemonFailure,
+    #[strum(to_string = "cleared, cause {cause} diagnostic {diagnostic}")]
+    Cleared { cause: u32, diagnostic: u32, local: bool },
 }
 
 fn reason_and_detail(
@@ -132,6 +134,8 @@ mod tests {
         assert_eq!(Reason::RemoteBusy.to_string(), "remote busy");
         assert_eq!(Reason::DaemonShutdown.to_string(), "daemon shutdown");
         assert_eq!(Reason::DaemonFailure.to_string(), "daemon failure");
+        let cleared = Reason::Cleared { cause: 9, diagnostic: 0, local: false };
+        assert_eq!(cleared.to_string(), "cleared, cause 9 diagnostic 0");
     }
 
     #[test]

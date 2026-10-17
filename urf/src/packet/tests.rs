@@ -926,7 +926,7 @@ fn a_close_from_packetd_is_a_reason_and_a_detail() {
                     local: false,
                 })),
             },
-            Close::normal(),
+            close(Reason::Cleared { cause: 1, diagnostic: 2, local: false }, ""),
         ),
         (local(L::Aborted), Close::normal()),
         (local(L::Idle), Close::normal()),
