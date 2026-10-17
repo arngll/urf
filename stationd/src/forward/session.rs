@@ -14,19 +14,19 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use urf::circuit::Circuit;
-use urf::circuit::Loss;
 use urf::circuit::Received;
-use urf::circuit::Reset;
 use urf::config::ForwardRemoteConfig;
 use urf::config::Forwarding;
 use urf::mail::fbb::take_line;
+use urf::mail::forward::Gone;
 use urf::mail::forward::Handle as ForwardHandle;
-use urf::mail::forward::session::Ledger;
 use urf::mail::forward::session::call;
 use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
 use urf::types::station;
 
+use super::dial;
+use super::disconnect;
 use crate::mail::script::Script;
 use crate::mail::script::ScriptFlags;
 use crate::mail::script::executor::Running;
@@ -38,14 +38,8 @@ enum Error {
     Transport(#[from] urf::circuit::Error),
     #[error("script: {0}")]
     Script(String),
-    #[error("link reset {0} during script")]
-    ScriptReset(Reset),
-    #[error("data lost ({0}) during script")]
-    ScriptLost(Loss),
-    #[error("disconnected during script")]
-    ScriptDisconnected,
-    #[error("the script did not finish within {0:?}")]
-    ScriptTimeout(Duration),
+    #[error("{0} during the script")]
+    Gone(#[from] Gone),
 }
 
 const BBS_IDLE_TIME: Duration = Duration::from_secs(900);
@@ -65,26 +59,9 @@ pub(crate) async fn run_forward_session(
     now: Timestamp,
 ) {
     let dst = endpoint.to_string();
-    let ledger = Ledger::open(&tx_queue);
-    log::info!(
-        "Forward[{}]: connecting to {} ({} messages queued, script={} lines)",
-        remote,
-        dst,
-        tx_queue.len(),
-        partner.connect_script.len(),
-    );
-
-    // Open the connection through packetd.
-    let mut circuit = match packet.connect(endpoint).await {
-        Ok(established) => {
-            log::info!("Forward[{remote}]: connected to {dst}");
-            established.circuit
-        }
-        Err(e) => {
-            log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
-            ledger.close(&fwd, &remote, false).await;
-            return;
-        }
+    let Some((mut circuit, ledger)) = dial(&packet, &fwd, &remote, endpoint, &tx_queue).await
+    else {
+        return;
     };
     let l4 = &mut circuit;
 
@@ -96,7 +73,7 @@ pub(crate) async fn run_forward_session(
         let script = run_script_phase(&remote, &partner.connect_script, l4, packet.as_ref(), now);
         let outcome = match tokio::time::timeout(partner.con_timeout, script).await {
             Ok(outcome) => outcome,
-            Err(_) => Err(Error::ScriptTimeout(partner.con_timeout)),
+            Err(_) => Err(Gone::Silent(partner.con_timeout).into()),
         };
         match outcome {
             Ok(flags) => {
@@ -112,8 +89,7 @@ pub(crate) async fn run_forward_session(
             }
             Err(e) => {
                 log::warn!("Forward[{remote}]: script failed: {e}");
-                l4.disconnect();
-                ledger.close(&fwd, &remote, false).await;
+                disconnect(circuit, ledger, &fwd, &remote, false).await;
                 return;
             }
         }
@@ -213,16 +189,10 @@ fn script_heard(
     received: Result<Received, urf::circuit::Error>,
     line_buf: &mut Vec<u8>,
 ) -> Result<(), Error> {
-    match received {
-        Ok(Received::Data(data)) => {
-            line_buf.extend_from_slice(&data);
-            Ok(())
-        }
-        Ok(Received::Reset(reset)) => Err(Error::ScriptReset(reset)),
-        Ok(Received::Lost(loss)) => Err(Error::ScriptLost(loss)),
-        Ok(Received::Terminal(_)) => Ok(()),
-        Ok(Received::Closed(_)) | Err(_) => Err(Error::ScriptDisconnected),
+    if let Some(data) = Gone::heard(received)? {
+        line_buf.extend_from_slice(&data);
     }
+    Ok(())
 }
 
 async fn port_busy(packet: &urf::packetd::Protocol, port: urf::types::port::Num) -> bool {
@@ -247,6 +217,8 @@ mod tests {
     use super::*;
     use tokio::sync::mpsc;
 
+    use urf::circuit::Loss;
+    use urf::circuit::Reset;
     use urf::circuit::pair;
 
     #[tokio::test(start_paused = true)]
@@ -292,7 +264,7 @@ mod tests {
         let phase =
             run_script_phase(&remote, &script, &mut ours, &none, Timestamp::constant(12 * 3600, 0));
         partner.disconnect();
-        assert!(matches!(phase.await, Err(Error::ScriptDisconnected)));
+        assert!(matches!(phase.await, Err(Error::Gone(Gone::HungUp))));
         assert_eq!(began.elapsed(), Duration::ZERO);
     }
 
@@ -362,23 +334,23 @@ mod tests {
     #[tokio::test]
     async fn a_script_awaiting_a_line_ends_on_a_reset_a_loss_or_a_close() {
         let ended = scripted(&["C RELAY", "C W1AW"], vec![Ok(Received::Reset(reset()))]).await;
-        assert!(matches!(&ended, Err(Error::ScriptReset(r)) if *r == reset()), "{ended:?}");
+        assert!(matches!(&ended, Err(Error::Gone(Gone::Reset(r))) if *r == reset()), "{ended:?}");
         let ended = scripted(&["C RELAY", "C W1AW"], vec![Ok(Received::Lost(loss()))]).await;
-        assert!(matches!(&ended, Err(Error::ScriptLost(l)) if *l == loss()), "{ended:?}");
+        assert!(matches!(&ended, Err(Error::Gone(Gone::Lost(l))) if *l == loss()), "{ended:?}");
         let ended = scripted(&["C RELAY", "C W1AW"], vec![]).await;
-        assert!(matches!(ended, Err(Error::ScriptDisconnected)), "{ended:?}");
+        assert!(matches!(ended, Err(Error::Gone(Gone::HungUp))), "{ended:?}");
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_script_pausing_ends_on_a_reset_a_loss_or_a_close() {
         let ended =
             scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![Ok(Received::Reset(reset()))]).await;
-        assert!(matches!(&ended, Err(Error::ScriptReset(r)) if *r == reset()), "{ended:?}");
+        assert!(matches!(&ended, Err(Error::Gone(Gone::Reset(r))) if *r == reset()), "{ended:?}");
         let ended =
             scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![Ok(Received::Lost(loss()))]).await;
-        assert!(matches!(&ended, Err(Error::ScriptLost(l)) if *l == loss()), "{ended:?}");
+        assert!(matches!(&ended, Err(Error::Gone(Gone::Lost(l))) if *l == loss()), "{ended:?}");
         let ended = scripted(&["PAUSE 5", "C RELAY", "C W1AW"], vec![]).await;
-        assert!(matches!(ended, Err(Error::ScriptDisconnected)), "{ended:?}");
+        assert!(matches!(ended, Err(Error::Gone(Gone::HungUp))), "{ended:?}");
     }
 
     #[tokio::test(start_paused = true)]

@@ -59,7 +59,8 @@ says.  A partner with `send_new` gets a session the moment a message
 is routed to it; every partner gets one on its `fwd_interval`.
 
 `run_abtp_session` mirrors `forward/session.rs`:
-1. `connector.connect(endpoint)` to the partner, then the SRP-6a
+1. `forward::dial`, which the FBB runner uses too, opens the
+   session's `Ledger` and connects to the partner; then the SRP-6a
    exchange as the caller, with the block's password.
 2. Build `mail::abtp::Outbound` from the transmit queue with the
    session key.
@@ -71,7 +72,7 @@ is routed to it; every partner gets one on its `fwd_interval`.
    flight again (see Retransmission).  A partner silent for
    `ANSWER_WAIT` (five minutes), a reset or a hang-up ends the session
    with what is still unanswered logged; those messages stay queued.
-5. Disconnect.
+5. `forward::disconnect` hangs up and closes the `Ledger`.
 
 ### Message Framing over ABTP
 
@@ -93,11 +94,12 @@ inside JSON, so the first NUL is the separator (`mail::abtp::Envelope`).
 ### Acknowledgment
 
 The receiver answers every transfer.  Once the message is in the
-store, or the store already knew its BID, it sends a frame flagged
-`ACK` whose payload is the CRC-32 of what it kept; when it cannot keep
-the message (a CRC that is not the one announced, a payload that is
-not an envelope, a store error) it sends
-`NAK` with the reason.  The sender marks a message forwarded only on
+store, or the store already knew its BID, or the filters refused it
+(`ForwardHandle::store`, as the FBB answerer settles it), it sends a
+frame flagged `ACK` whose payload is the CRC-32 of what it kept; when
+it cannot keep the message (a CRC that is not the one announced, a
+payload that is not an envelope, a store error) it sends `NAK` with
+the reason.  The sender marks a message forwarded only on
 an `ACK` naming the CRC it sent; a refused message stays queued.
 
 The sender numbers its transfers from 0 in a session: the INIT

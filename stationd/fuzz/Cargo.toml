@@ -19,7 +19,7 @@ tokio-util = { version = "0.7", features = ["codec"] }
 urf = { path = "../../urf" }
 
 [package.metadata.cargo-machete]
-ignored = ["thiserror"]
+ignored = ["thiserror", "urf"]
 
 [workspace]
 members = ["."]

@@ -9,14 +9,17 @@ use urf::mail::abtp::Outbound;
 use urf::mail::abtp::handshake;
 use urf::mail::abtp::handshake::Caller;
 use urf::mail::abtp::outbound::Step;
+use urf::mail::forward::Gone;
 use urf::mail::forward::abtp::Frames;
-use urf::mail::forward::abtp::Gone;
 use urf::mail::forward::abtp::framed;
 use urf::mail::forward::session::Ledger;
 use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
 use urf::types::abtp::Key;
 use urf::types::station;
+
+use super::dial;
+use super::disconnect;
 
 pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(300);
 
@@ -36,15 +39,9 @@ pub(crate) async fn run_abtp_session(
 ) {
     let Call { remote, endpoint, caller, tx_queue } = call;
     let dst = endpoint.to_string();
-    let mut ledger = Ledger::open(&tx_queue);
-    log::info!("ABTP[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
-    let mut circuit = match packet.connect(endpoint).await {
-        Ok(established) => established.circuit,
-        Err(e) => {
-            log::warn!("ABTP[{remote}]: connect to {dst} failed: {e}");
-            ledger.close(&fwd, &remote, false).await;
-            return;
-        }
+    let Some((mut circuit, mut ledger)) = dial(&packet, &fwd, &remote, endpoint, &tx_queue).await
+    else {
+        return;
     };
     let complete = match session(&fwd, &remote, caller, tx_queue, &mut circuit, &mut ledger).await {
         Ok(()) => {
@@ -56,8 +53,7 @@ pub(crate) async fn run_abtp_session(
             false
         }
     };
-    circuit.disconnect();
-    ledger.close(&fwd, &remote, complete).await;
+    disconnect(circuit, ledger, &fwd, &remote, complete).await;
 }
 
 async fn session(

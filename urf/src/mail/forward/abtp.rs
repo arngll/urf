@@ -6,12 +6,11 @@ use tokio_util::codec::Decoder;
 
 use crate::circuit::Delimited;
 use crate::circuit::Received;
-use crate::mail::Delivery;
 use crate::mail::abtp::Inbound;
 use crate::mail::abtp::framing;
 use crate::mail::abtp::handshake;
 use crate::mail::abtp::inbound;
-use crate::mail::forward::Rejection;
+use crate::mail::forward::Gone;
 use crate::mail::forward::session::Link;
 use crate::types::abtp::Key;
 use crate::types::station;
@@ -72,7 +71,7 @@ pub async fn answer(answering: &Answering<'_>, link: &mut impl Link) {
             let out = match step {
                 inbound::Step::Send(frame) => vec![frame],
                 inbound::Step::Store(delivery) => {
-                    let outcome = store(answering, delivery).await;
+                    let outcome = answering.forward.store(delivery, &remote).await;
                     match inbound.stored(outcome) {
                         Ok(frames) => frames,
                         Err(e) => {
@@ -121,45 +120,8 @@ async fn identify_caller(
     Ok(handshake::key(&proven.session_key)?)
 }
 
-async fn store(
-    answering: &Answering<'_>,
-    delivery: Delivery,
-) -> Result<(), crate::mail::forward::Error> {
-    let remote = answering.remote;
-    let bid = delivery.bid.as_ref().map_or_else(String::new, ToString::to_string);
-    let (from, dst) = (delivery.from.clone(), delivery.dst.clone());
-    match answering.forward.receive_message(delivery).await {
-        Ok(msg_id) => {
-            log::info!("ABTP {remote}: stored message #{msg_id} from {from} to {dst} (bid={bid})");
-            Ok(())
-        }
-        Err(crate::mail::forward::Error::Rejected(Rejection::DuplicateBid(_))) => {
-            log::info!("ABTP {remote}: already have bid={bid}");
-            Ok(())
-        }
-        Err(e) => {
-            log::warn!("ABTP {remote}: store rejected bid={bid}: {e}");
-            Err(e)
-        }
-    }
-}
-
 pub fn framed(frame: &[u8]) -> Bytes {
     Bytes::from(framing::encode(frame))
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum Gone {
-    #[error("no answer in {}s", .0.as_secs())]
-    Silent(Duration),
-    #[error("link reset {0}")]
-    Reset(String),
-    #[error("data lost ({0})")]
-    Lost(String),
-    #[error("the partner hung up")]
-    HungUp,
-    #[error("{0}")]
-    Malformed(String),
 }
 
 pub struct Frames {
@@ -188,12 +150,8 @@ impl Frames {
     }
 
     fn take(&mut self, received: Result<Received, crate::circuit::Error>) -> Result<(), Gone> {
-        match received {
-            Ok(Received::Data(data)) => self.buf.extend_from_slice(&data),
-            Ok(Received::Reset(reset)) => return Err(Gone::Reset(reset.to_string())),
-            Ok(Received::Lost(loss)) => return Err(Gone::Lost(loss.to_string())),
-            Ok(Received::Terminal(_)) => {}
-            Ok(Received::Closed(_)) | Err(_) => return Err(Gone::HungUp),
+        if let Some(data) = Gone::heard(received)? {
+            self.buf.extend_from_slice(&data);
         }
         Ok(())
     }

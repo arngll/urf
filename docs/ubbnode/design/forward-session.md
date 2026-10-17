@@ -281,7 +281,10 @@ circuit and dispatches to the current phase:
 
 - `Received::Data` → appended to the buffer, then the phase runs
   until it wants more input
-- `Received::Reset` / `Received::Closed` → `End::Disconnect`
+- `Received::Reset`, `Received::Lost`, `Received::Closed`, or nothing
+  heard for the idle time → `End::Disconnect`.  What ends the
+  session is `mail::forward::Gone`, which the connect script and the
+  ABTP runners read the circuit through as well (`Gone::heard`)
 - `Transition::Decide(deciding)` → `fwd_handle.dispositions(...)`,
   then `deciding.decide(...)` before reading more
 - `Transition::Done(end)` → `hang_up`: on `PartnerDisconnects` wait
@@ -290,7 +293,10 @@ circuit and dispatches to the current phase:
 Actions are dispatched via handles:
 
 - `Send(data)` → the circuit
-- `StoreMessage` → `fwd_handle.receive_message(...)`
+- `StoreMessage` → `fwd_handle.store(...)`, which the ABTP answerer
+  uses too: a message stored, one whose BID the store already holds,
+  and one the filters refuse are all settled, so the session goes on;
+  a store that fails ends it
 - `MarkForwarded` → `fwd_handle.confirm_sent(msg_id, remote)`
 - `MarkRefused` → `fwd_handle.confirm_sent(msg_id, remote)`, not
   counted in the session's delivered bytes
@@ -403,7 +409,9 @@ caller only sends.
 
 A partner whose block has `abtp` is called by
 `stationd::forward::abtp::run_abtp_session` from the same timer and the
-same TX queue; the sans-IO sequencer is `mail::abtp::Outbound` over
+same TX queue, and dials and hangs up through the same
+`stationd::forward::{dial, disconnect}` as the FBB runner, which
+open and close the session's `Ledger`; the sans-IO sequencer is `mail::abtp::Outbound` over
 `mail::abtp::AbtpSession`, and the runner follows the same event
 loop pattern.  See [abtp-wiring.md](abtp-wiring.md).
 

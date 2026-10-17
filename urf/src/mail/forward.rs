@@ -10,9 +10,16 @@ pub mod abtp;
 pub mod session;
 
 use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
 
 use tokio::sync::{mpsc, oneshot};
 
+use crate::circuit;
+use crate::circuit::Loss;
+use crate::circuit::Received;
+use crate::circuit::Reset;
 use crate::config::ForwardRemoteConfig;
 use crate::mail::Delivery;
 use crate::mail::fbb::proposal::Disposition;
@@ -32,6 +39,32 @@ pub enum Rejection {
     DuplicateBid(message::Bid),
     #[error("{0}")]
     Store(StoreError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Gone {
+    #[error("no answer in {}s", .0.as_secs())]
+    Silent(Duration),
+    #[error("link reset {0}")]
+    Reset(Reset),
+    #[error("data lost ({0})")]
+    Lost(Loss),
+    #[error("the partner hung up")]
+    HungUp,
+    #[error("{0}")]
+    Malformed(String),
+}
+
+impl Gone {
+    pub fn heard(received: Result<Received, circuit::Error>) -> Result<Option<Bytes>, Self> {
+        match received {
+            Ok(Received::Data(data)) => Ok(Some(data)),
+            Ok(Received::Terminal(_)) => Ok(None),
+            Ok(Received::Reset(reset)) => Err(Self::Reset(reset)),
+            Ok(Received::Lost(loss)) => Err(Self::Lost(loss)),
+            Ok(Received::Closed(_)) | Err(_) => Err(Self::HungUp),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -203,6 +236,21 @@ impl Handle {
         reply_rx.await.map_err(|_| Error::Gone)?.map_err(Error::Rejected)
     }
 
+    pub async fn store(&self, delivery: Delivery, remote: &station::Id) -> Result<(), Error> {
+        let (from, dst) = (delivery.from.clone(), delivery.dst.clone());
+        match self.receive_message(delivery).await {
+            Ok(msg_id) => {
+                log::info!("Forward[{remote}]: stored message #{msg_id} from {from} to {dst}");
+                Ok(())
+            }
+            Err(Error::Rejected(refusal @ (Rejection::Filtered | Rejection::DuplicateBid(_)))) => {
+                log::info!("Forward[{remote}]: store refused: {refusal}");
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Decide which of a partner's proposals to accept: a known BID
     /// is declined.
     pub async fn dispositions(&self, proposals: Vec<Proposal>) -> Result<Vec<Disposition>, Error> {
@@ -351,6 +399,65 @@ mod tests {
         drop(rx);
         let err = handle.partners().await.unwrap_err();
         assert!(matches!(err, Error::Gone), "expected Error::Gone, got: {err:?}");
+    }
+
+    fn answering(outcome: Result<message::Id, Rejection>) -> Handle {
+        let (tx, mut rx) = mpsc::channel(1);
+        tokio::spawn(async move {
+            if let Some(Command::ReceiveMessage { reply, .. }) = rx.recv().await {
+                let _ = reply.send(outcome);
+            }
+        });
+        Handle::new(tx)
+    }
+
+    fn delivery() -> Delivery {
+        Delivery {
+            msg_type: message::Type::Personal,
+            from: "N7LEM".into(),
+            dst: crate::test_util::station("VK2DOT", ""),
+            bid: message::Bid::new("BID456"),
+            subject: "Hi".into(),
+            body: bytes::Bytes::from_static(b"body"),
+            attachments: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_kept_known_or_refused_by_the_filters_is_settled_and_a_failed_store_is_not() {
+        let vk2dot = station::Id::parse("VK2DOT").unwrap();
+        let duplicate = Rejection::DuplicateBid(message::Bid::new("BID456").unwrap());
+        for outcome in [Ok(message::Id(2)), Err(duplicate), Err(Rejection::Filtered)] {
+            assert_eq!(answering(outcome).store(delivery(), &vk2dot).await.ok(), Some(()));
+        }
+        let failed = answering(Err(Rejection::Store(StoreError::Gone)));
+        assert_eq!(
+            failed.store(delivery(), &vk2dot).await.unwrap_err().to_string(),
+            "forward: the store's thread is gone"
+        );
+    }
+
+    #[test]
+    fn what_a_circuit_says_is_data_nothing_or_the_reason_it_is_gone() {
+        use crate::circuit::{Close, Loss, LossReason, Received, Reset, ResetReason};
+        let reset = Reset { reason: ResetReason::Remote, detail: "SABM".to_owned() };
+        let loss = Loss { reason: LossReason::Reassembly, detail: "gap".to_owned() };
+        let data = bytes::Bytes::from_static(b"FF\r");
+        assert_eq!(Gone::heard(Ok(Received::Data(data.clone()))), Ok(Some(data)));
+        assert_eq!(
+            Gone::heard(Ok(Received::Terminal(crate::circuit::Terminal::Binary(false)))),
+            Ok(None)
+        );
+        assert_eq!(Gone::heard(Ok(Received::Reset(reset.clone()))), Err(Gone::Reset(reset)));
+        assert_eq!(Gone::heard(Ok(Received::Lost(loss.clone()))), Err(Gone::Lost(loss)));
+        assert_eq!(Gone::heard(Ok(Received::Closed(Close::normal()))), Err(Gone::HungUp));
+        assert_eq!(Gone::heard(Err(crate::circuit::Error::Disconnected)), Err(Gone::HungUp));
+    }
+
+    #[test]
+    fn why_a_partner_is_gone_reads_as_a_reason() {
+        assert_eq!(Gone::Silent(Duration::from_secs(300)).to_string(), "no answer in 300s");
+        assert_eq!(Gone::HungUp.to_string(), "the partner hung up");
     }
 
     #[tokio::test]

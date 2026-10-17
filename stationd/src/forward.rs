@@ -3,3 +3,44 @@
 pub(crate) mod abtp;
 pub(crate) mod session;
 pub(crate) mod task;
+
+use urf::circuit::Circuit;
+use urf::mail::forward::Handle;
+use urf::mail::forward::session::Ledger;
+use urf::mail::session::TxEntry;
+use urf::transport::Endpoint;
+use urf::types::station;
+
+async fn dial(
+    packet: &urf::packetd::Protocol,
+    fwd: &Handle,
+    remote: &station::Id,
+    endpoint: Endpoint,
+    tx_queue: &[TxEntry],
+) -> Option<(Circuit, Ledger)> {
+    let dst = endpoint.to_string();
+    let ledger = Ledger::open(tx_queue);
+    log::info!("Forward[{remote}]: connecting to {dst} ({} messages queued)", tx_queue.len());
+    match packet.connect(endpoint).await {
+        Ok(established) => {
+            log::info!("Forward[{remote}]: connected to {dst}");
+            Some((established.circuit, ledger))
+        }
+        Err(e) => {
+            log::warn!("Forward[{remote}]: connect to {dst} failed: {e}");
+            ledger.close(fwd, remote, false).await;
+            None
+        }
+    }
+}
+
+async fn disconnect(
+    circuit: Circuit,
+    ledger: Ledger,
+    fwd: &Handle,
+    remote: &station::Id,
+    complete: bool,
+) {
+    circuit.disconnect();
+    ledger.close(fwd, remote, complete).await;
+}

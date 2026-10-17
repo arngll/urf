@@ -9,12 +9,11 @@ use crate::circuit;
 use crate::circuit::Circuit;
 use crate::circuit::Received;
 use crate::config::ForwardRemoteConfig;
-use crate::mail::Delivery;
 use crate::mail::fbb::HANGUP_WAIT;
 use crate::mail::fbb::sid::SidFlags;
 use crate::mail::fbb::take_line;
+use crate::mail::forward::Gone;
 use crate::mail::forward::Handle as ForwardHandle;
-use crate::mail::forward::Rejection;
 use crate::mail::session::AwaitingSid;
 use crate::mail::session::BinaryPhase;
 use crate::mail::session::End;
@@ -184,8 +183,13 @@ async fn run_phases<L: Link>(
     let mut buf: Vec<u8> = Vec::new();
 
     loop {
-        let Some(data) = next_data(l4, remote, idle).await else {
-            return Ok(End::Disconnect);
+        let data = match next_data(l4, idle).await {
+            Ok(data) => data,
+            Err(Gone::HungUp) => return Ok(End::Disconnect),
+            Err(gone) => {
+                log::warn!("Forward[{remote}]: {gone}; the transfer cannot go on");
+                return Ok(End::Disconnect);
+            }
         };
         buf.extend_from_slice(&data);
 
@@ -227,35 +231,16 @@ async fn run_phases<L: Link>(
     }
 }
 
-async fn next_data<L: Link>(
-    l4: &mut L,
-    remote: &station::Id,
-    idle: Option<Duration>,
-) -> Option<Bytes> {
+async fn next_data<L: Link>(l4: &mut L, idle: Option<Duration>) -> Result<Bytes, Gone> {
     loop {
         let received = match idle {
             Some(idle) => {
-                if let Ok(received) = tokio::time::timeout(idle, l4.recv()).await {
-                    received
-                } else {
-                    log::warn!("Forward[{remote}]: nothing heard for {idle:?}; hanging up");
-                    return None;
-                }
+                tokio::time::timeout(idle, l4.recv()).await.map_err(|_| Gone::Silent(idle))?
             }
             None => l4.recv().await,
         };
-        match received {
-            Ok(Received::Data(data)) => return Some(data),
-            Ok(Received::Reset(reset)) => {
-                log::warn!("Forward[{remote}]: link reset {reset}; the transfer cannot go on");
-                return None;
-            }
-            Ok(Received::Lost(loss)) => {
-                log::warn!("Forward[{remote}]: data lost ({loss}); the transfer cannot go on");
-                return None;
-            }
-            Ok(Received::Terminal(_)) => {}
-            Ok(Received::Closed(_)) | Err(_) => return None,
+        if let Some(data) = Gone::heard(received)? {
+            return Ok(data);
         }
     }
 }
@@ -272,7 +257,7 @@ async fn dispatch_fwd_actions<L: Link>(
             FwdAction::Send(data) => {
                 l4.send(Bytes::from(data)).await?;
             }
-            FwdAction::StoreMessage(delivery) => store(fwd, delivery, remote).await?,
+            FwdAction::StoreMessage(delivery) => fwd.store(delivery, remote).await?,
             FwdAction::MarkForwarded { msg_id } => {
                 ledger.taken(msg_id);
                 let _ = fwd.confirm_sent(msg_id, *remote).await;
@@ -282,22 +267,6 @@ async fn dispatch_fwd_actions<L: Link>(
             }
             FwdAction::Error(e) => return Err(e.into()),
         }
-    }
-    Ok(())
-}
-
-async fn store(fwd: &ForwardHandle, delivery: Delivery, remote: &station::Id) -> Result<(), Error> {
-    let (from, to) = (delivery.from.clone(), delivery.dst.clone());
-    match fwd.receive_message(delivery).await {
-        Ok(msg_id) => {
-            log::info!("Forward[{remote}]: stored message #{msg_id} from {from} to {to}");
-        }
-        Err(ForwardError::Rejected(
-            refusal @ (Rejection::Filtered | Rejection::DuplicateBid(_)),
-        )) => {
-            log::info!("Forward[{remote}]: store refused: {refusal}");
-        }
-        Err(e) => return Err(e.into()),
     }
     Ok(())
 }
@@ -315,6 +284,7 @@ mod tests {
     use crate::mail::fbb::sid;
     use crate::mail::fbb::transfer;
     use crate::mail::forward::Command as ForwardCommand;
+    use crate::mail::forward::Rejection;
     use crate::store::StoreError;
     use crate::types::message;
 
