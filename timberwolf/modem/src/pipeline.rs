@@ -503,8 +503,6 @@ mod tests {
     const CLEAN_FRAME: &[u8] =
         b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0clean frame";
 
-    /// Every path of `specs` decodes `CLEAN_FRAME` sent clean at `rate`
-    /// between HDLC flags, and nothing else.
     fn assert_every_path_decodes_a_clean_frame(specs: &[PathSpec], rate: f32) {
         let frame = CLEAN_FRAME.to_vec();
         let mut buf = [0u8; 256];
