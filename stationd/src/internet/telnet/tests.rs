@@ -9,7 +9,8 @@ use tokio::task::JoinHandle;
 
 use super::bridge;
 use stationd::telnet::codec::TelnetStream;
-use urf::circuit::{Circuit, Close, Received, Terminal, pair};
+use urf::circuit::{Circuit, pair};
+use urf::types::circuit::{Close, Received, Terminal};
 
 const IAC: u8 = 0xFF;
 const WILL: u8 = 0xFB;

@@ -14,7 +14,6 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use urf::circuit::Circuit;
-use urf::circuit::Received;
 use urf::config::ForwardRemoteConfig;
 use urf::config::Forwarding;
 use urf::mail::fbb::take_line;
@@ -23,6 +22,7 @@ use urf::mail::forward::Handle as ForwardHandle;
 use urf::mail::forward::session::call;
 use urf::mail::session::TxEntry;
 use urf::transport::Endpoint;
+use urf::types::circuit::Received;
 use urf::types::station;
 
 use super::dial;
@@ -217,9 +217,9 @@ mod tests {
     use super::*;
     use tokio::sync::mpsc;
 
-    use urf::circuit::Loss;
-    use urf::circuit::Reset;
     use urf::circuit::pair;
+    use urf::types::circuit::Loss;
+    use urf::types::circuit::Reset;
 
     #[tokio::test(start_paused = true)]
     async fn an_outgoing_session_hangs_up_on_a_partner_silent_for_fifteen_minutes() {
@@ -314,17 +314,17 @@ mod tests {
     }
 
     fn reset() -> Reset {
-        Reset { reason: urf::circuit::ResetReason::Remote, detail: "SABM".to_owned() }
+        Reset { reason: urf::types::circuit::ResetReason::Remote, detail: "SABM".to_owned() }
     }
 
     fn loss() -> Loss {
-        Loss { reason: urf::circuit::LossReason::Reassembly, detail: "gap".to_owned() }
+        Loss { reason: urf::types::circuit::LossReason::Reassembly, detail: "gap".to_owned() }
     }
 
     #[tokio::test]
     async fn a_script_finishes_on_a_connected_line_split_across_frames() {
         let heard = vec![
-            Ok(Received::Terminal(urf::circuit::Terminal::Binary(false))),
+            Ok(Received::Terminal(urf::types::circuit::Terminal::Binary(false))),
             Ok(Received::Data(bytes::Bytes::from_static(b"*** CONNECTED"))),
             Ok(Received::Data(bytes::Bytes::from_static(b" to W1AW\r"))),
         ];

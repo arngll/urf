@@ -3,8 +3,9 @@
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::circuit::{self, Circuit, Close, Error, Reader, Reason, Received, Sender, Sent};
+use crate::circuit::{self, Circuit, Error, Reader, Sender};
 use crate::packet;
+use crate::types::circuit::{Received, Sent};
 
 const QUEUE: usize = 4;
 
@@ -12,9 +13,7 @@ pub(super) fn adapt(placed: packet::Circuit) -> Circuit {
     let (tx, rx) = mpsc::channel(QUEUE);
     let closed = CancellationToken::new();
     tokio::spawn(write(placed.writer(), rx, closed.clone()));
-    let (events, read) = mpsc::channel(1);
-    tokio::spawn(read_from(placed, events));
-    Circuit::new(Sender::new(tx, closed.clone()), Box::new(Stream { read, closed }))
+    Circuit::new(Sender::new(tx, closed.clone()), Box::new(Stream { placed, closed }))
 }
 
 async fn write(writer: packet::Writer, mut rx: mpsc::Receiver<Sent>, closed: CancellationToken) {
@@ -37,53 +36,8 @@ async fn write(writer: packet::Writer, mut rx: mpsc::Receiver<Sent>, closed: Can
     }
 }
 
-async fn read_from(mut placed: packet::Circuit, events: mpsc::Sender<Received>) {
-    loop {
-        let event = placed.recv().await;
-        let last = matches!(event, packet::Event::Closed(_));
-        if events.send(received(event)).await.is_err() || last {
-            return;
-        }
-    }
-}
-
-fn received(event: packet::Event) -> Received {
-    match event {
-        packet::Event::Data(data) => Received::Data(data),
-        packet::Event::Reset => Received::Reset(circuit::Reset {
-            reason: circuit::ResetReason::Remote,
-            detail: String::new(),
-        }),
-        packet::Event::Loss(bytes) => Received::Lost(circuit::Loss {
-            reason: circuit::LossReason::Detached,
-            detail: bytes.map(|n| format!("{n} bytes")).unwrap_or_default(),
-        }),
-        packet::Event::Closed(why) => Received::Closed(close(why)),
-    }
-}
-
-fn close(why: packet::Closed) -> Close {
-    let reason = match why {
-        packet::Closed::Disconnected
-        | packet::Closed::Shutdown
-        | packet::Closed::Cleared { .. }
-        | packet::Closed::Local(packet::Local::Aborted | packet::Local::Idle) => Reason::Normal,
-        packet::Closed::TimedOut => Reason::Timeout,
-        packet::Closed::Reset
-        | packet::Closed::FrameReject
-        | packet::Closed::Local(packet::Local::PortDown) => Reason::LinkFailure,
-        packet::Closed::Local(packet::Local::Stopping) => Reason::DaemonShutdown,
-        packet::Closed::Local(_) | packet::Closed::Unknown => Reason::DaemonFailure,
-    };
-    let detail = match reason {
-        Reason::Normal | Reason::Timeout => String::new(),
-        _ => why.to_string(),
-    };
-    Close { reason, detail }
-}
-
 struct Stream {
-    read: mpsc::Receiver<Received>,
+    placed: packet::Circuit,
     closed: CancellationToken,
 }
 
@@ -91,11 +45,9 @@ struct Stream {
 impl Reader for Stream {
     async fn recv(&mut self) -> Result<Received, Error> {
         tokio::select! {
-            () = self.closed.cancelled(), if self.read.is_empty() => Err(Error::Disconnected),
-            next = self.read.recv() => Ok(next.unwrap_or(Received::Closed(Close {
-                reason: Reason::DaemonFailure,
-                detail: "the circuit's reader ended".to_owned(),
-            }))),
+            biased;
+            received = self.placed.recv() => Ok(received),
+            () = self.closed.cancelled() => Err(Error::Disconnected),
         }
     }
 }

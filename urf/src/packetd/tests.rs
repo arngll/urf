@@ -7,10 +7,11 @@ use bytes::Bytes;
 use tokio::sync::{broadcast, mpsc};
 
 use super::*;
-use crate::circuit::{Circuit, Received};
+use crate::circuit::Circuit;
 use crate::packet::double::{Double, serve};
 use crate::transport::{Answered, Info, Router};
 use crate::transport::{Endpoint, Port};
+use crate::types::circuit::Received;
 
 struct Recorder(mpsc::UnboundedSender<(Info, Circuit)>);
 

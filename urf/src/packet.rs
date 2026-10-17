@@ -23,10 +23,9 @@ use tonic::transport::Channel;
 use tonic_types::StatusExt;
 
 pub use bind::{Bind, Bound, Datagram, Received, Relay, Sender, Sent, Ui};
-pub use circuit::{Circuit, Event, Writer};
+pub use circuit::{Circuit, Writer};
 pub use ends::{
-    Caller, Closed, Connect, ConnectFailed, Ends, Established, Listen, Local, NotEstablished,
-    failed,
+    Caller, Connect, ConnectFailed, Ends, Established, Listen, Local, NotEstablished, failed,
 };
 pub use frame::{Frame, Hop};
 #[cfg(feature = "kdl")]

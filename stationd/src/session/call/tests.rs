@@ -9,7 +9,7 @@ use tonic::Code;
 
 use super::{Call, Calls, Refused};
 use crate::session::Caller;
-use urf::packet::{Closed, ConnectFailed, Local, NotEstablished, failed};
+use urf::packet::{ConnectFailed, Local, NotEstablished, failed};
 use urf::packetd::{Dial, Protocol as Packetd, ProtocolError, Scripted};
 use urf::station::Protocol;
 use urf::transport::Endpoint;
@@ -182,12 +182,12 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
     established.circuit.send(bytes::Bytes::from_static(b"hello\r")).await.unwrap();
     assert_eq!(
         far.recv().await,
-        Ok(urf::circuit::Received::Data(bytes::Bytes::from_static(b"hello\r")))
+        Ok(urf::types::circuit::Received::Data(bytes::Bytes::from_static(b"hello\r")))
     );
     far.send(bytes::Bytes::from_static(b"VK2DOT> ")).await.unwrap();
     assert_eq!(
         established.circuit.recv().await,
-        Ok(urf::circuit::Received::Data(bytes::Bytes::from_static(b"VK2DOT> ")))
+        Ok(urf::types::circuit::Received::Data(bytes::Bytes::from_static(b"VK2DOT> ")))
     );
     assert_eq!(
         table.list().await[0].placed,
@@ -199,7 +199,10 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
         "the call is listed on the session that placed it"
     );
     far.disconnect();
-    assert!(matches!(established.circuit.recv().await, Ok(urf::circuit::Received::Closed(_))));
+    assert!(matches!(
+        established.circuit.recv().await,
+        Ok(urf::types::circuit::Received::Closed(_))
+    ));
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     assert_eq!(table.list().await[0].placed, None, "and leaves it when the call ends");
 }
@@ -214,7 +217,7 @@ async fn a_call_packetd_does_not_establish_ends_with_the_reason_station_v1_has_f
         (NotEstablished::Failed(ConnectFailed::Netrom(failed::Netrom::TimedOut)), Reason::NoAnswer),
         (NotEstablished::Failed(ConnectFailed::Local(Local::NoRoute)), Reason::NoRoute),
         (NotEstablished::Failed(ConnectFailed::Ax25(failed::Ax25::FrameReject)), Reason::Failed),
-        (NotEstablished::Closed(Closed::Disconnected), Reason::Failed),
+        (NotEstablished::Closed(urf::types::circuit::Close::normal()), Reason::Failed),
     ];
     for (why, reason) in cases {
         let answered = first(unestablished(why.clone()), caller("KZ2X-7", Protocol::Ax25, true));

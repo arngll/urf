@@ -5,7 +5,6 @@ use tokio::time::Duration;
 use tokio_util::codec::Decoder;
 
 use crate::circuit::Delimited;
-use crate::circuit::Received;
 use crate::mail::abtp::Inbound;
 use crate::mail::abtp::framing;
 use crate::mail::abtp::handshake;
@@ -13,6 +12,7 @@ use crate::mail::abtp::inbound;
 use crate::mail::forward::Gone;
 use crate::mail::forward::session::Link;
 use crate::types::abtp::Key;
+use crate::types::circuit::Received;
 use crate::types::station;
 
 #[derive(Debug, thiserror::Error)]

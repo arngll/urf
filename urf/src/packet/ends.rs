@@ -2,7 +2,8 @@
 
 use packet_api::v1;
 
-use super::Malformed;
+use super::{Malformed, circuit};
+use crate::types::circuit::{Close, Reason};
 use crate::types::{netrom, port, rose, station};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -363,74 +364,49 @@ pub enum NotEstablished {
     #[error("{0}")]
     Failed(ConnectFailed),
     #[error("closed before it was established: {0}")]
-    Closed(Closed),
+    Closed(Close),
     #[error("packetd's answer does not parse: {0}")]
     Malformed(Malformed),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Closed {
-    Local(Local),
-    Disconnected,
-    Reset,
-    TimedOut,
-    FrameReject,
-    Shutdown,
-    Cleared { cause: u32, diagnostic: u32, local: bool },
-    Unknown,
+fn link(reason: &'static str) -> Close {
+    Close { reason: Reason::LinkFailure, detail: reason.to_owned() }
 }
 
-impl std::fmt::Display for Closed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Local(local) => write!(f, "{local}"),
-            Self::Disconnected => f.write_str("disconnected"),
-            Self::Reset => f.write_str("reset"),
-            Self::TimedOut => f.write_str("timed out"),
-            Self::FrameReject => f.write_str("frame rejected"),
-            Self::Shutdown => f.write_str("shut down"),
-            Self::Cleared { cause, diagnostic, .. } => {
-                write!(f, "cleared, cause {cause} diagnostic {diagnostic}")
-            }
-            Self::Unknown => f.write_str("closed"),
-        }
+fn timed_out() -> Close {
+    Close { reason: Reason::Timeout, detail: String::new() }
+}
+
+fn ax25_closed(reason: i32) -> Close {
+    use v1::ax25::closed::Reason as R;
+    match R::try_from(reason) {
+        Ok(R::Disconnected | R::Shutdown | R::ShutdownUnacknowledged) => Close::normal(),
+        Ok(R::Reset) => link("reset"),
+        Ok(R::TimedOut) => timed_out(),
+        Ok(R::FrameReject) => link("frame rejected"),
+        _ => circuit::unknown(),
     }
 }
 
-fn ax25_closed(reason: i32) -> Closed {
-    use v1::ax25::closed::Reason;
-    match Reason::try_from(reason) {
-        Ok(Reason::Disconnected) => Closed::Disconnected,
-        Ok(Reason::Reset) => Closed::Reset,
-        Ok(Reason::TimedOut) => Closed::TimedOut,
-        Ok(Reason::FrameReject) => Closed::FrameReject,
-        Ok(Reason::Shutdown | Reason::ShutdownUnacknowledged) => Closed::Shutdown,
-        _ => Closed::Unknown,
+fn netrom_closed(reason: i32) -> Close {
+    use v1::netrom::closed::Reason as R;
+    match R::try_from(reason) {
+        Ok(R::Disconnected | R::Shutdown | R::ShutdownUnacknowledged) => Close::normal(),
+        Ok(R::TimedOut) => timed_out(),
+        Ok(R::Reset) => link("reset"),
+        _ => circuit::unknown(),
     }
 }
 
-fn netrom_closed(reason: i32) -> Closed {
-    use v1::netrom::closed::Reason;
-    match Reason::try_from(reason) {
-        Ok(Reason::Disconnected) => Closed::Disconnected,
-        Ok(Reason::TimedOut) => Closed::TimedOut,
-        Ok(Reason::Reset) => Closed::Reset,
-        Ok(Reason::Shutdown | Reason::ShutdownUnacknowledged) => Closed::Shutdown,
-        _ => Closed::Unknown,
-    }
-}
-
-impl From<&v1::Closed> for Closed {
+impl From<&v1::Closed> for Close {
     fn from(closed: &v1::Closed) -> Self {
         use v1::closed::Cause;
         match &closed.cause {
-            Some(Cause::Local(local)) => Self::Local(Local::from(local.reason)),
+            Some(Cause::Local(local)) => circuit::local(Local::from(local.reason)),
             Some(Cause::Ax25(ax25)) => ax25_closed(ax25.reason),
             Some(Cause::Netrom(netrom)) => netrom_closed(netrom.reason),
-            Some(Cause::Rose(rose)) => {
-                Self::Cleared { cause: rose.cause, diagnostic: rose.diagnostic, local: rose.local }
-            }
-            None => Self::Unknown,
+            Some(Cause::Rose(_)) => Self::normal(),
+            None => circuit::unknown(),
         }
     }
 }

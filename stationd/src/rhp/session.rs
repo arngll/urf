@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 
-use urf::circuit::{Received, Sender};
+use urf::circuit::Sender;
+use urf::types::circuit::Received;
 use urf::types::station;
 
 use super::types::{RhpResponse, StatusFlags};
@@ -112,7 +113,7 @@ impl RhpConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::circuit::{Close, Received};
+    use urf::types::circuit::{Close, Received};
 
     fn dummy_sender() -> Sender {
         let (near, _far) = urf::circuit::pair(1);

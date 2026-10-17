@@ -12,8 +12,9 @@ use futures_util::{SinkExt, Stream};
 use tokio::sync::mpsc;
 use tokio_stream::{StreamExt, StreamMap};
 
-use urf::circuit::{Reader, Received};
+use urf::circuit::Reader;
 use urf::transport::endpoint_for;
+use urf::types::circuit::Received;
 use urf::types::port;
 use urf::types::station;
 

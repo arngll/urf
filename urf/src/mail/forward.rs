@@ -17,9 +17,6 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::circuit;
-use crate::circuit::Loss;
-use crate::circuit::Received;
-use crate::circuit::Reset;
 use crate::config::ForwardRemoteConfig;
 use crate::mail::Delivery;
 use crate::mail::fbb::proposal::Disposition;
@@ -27,6 +24,9 @@ use crate::mail::fbb::proposal::Proposal;
 use crate::mail::fbb::sid::Offer;
 use crate::mail::session::TxEntry;
 use crate::store::StoreError;
+use crate::types::circuit::Loss;
+use crate::types::circuit::Received;
+use crate::types::circuit::Reset;
 use crate::types::fwd_history::Outcome;
 use crate::types::message;
 use crate::types::station;
@@ -434,13 +434,13 @@ mod tests {
 
     #[test]
     fn what_a_circuit_says_is_data_nothing_or_the_reason_it_is_gone() {
-        use crate::circuit::{Close, Loss, LossReason, Received, Reset, ResetReason};
+        use crate::types::circuit::{Close, Loss, LossReason, Received, Reset, ResetReason};
         let reset = Reset { reason: ResetReason::Remote, detail: "SABM".to_owned() };
         let loss = Loss { reason: LossReason::Reassembly, detail: "gap".to_owned() };
         let data = bytes::Bytes::from_static(b"FF\r");
         assert_eq!(Gone::heard(Ok(Received::Data(data.clone()))), Ok(Some(data)));
         assert_eq!(
-            Gone::heard(Ok(Received::Terminal(crate::circuit::Terminal::Binary(false)))),
+            Gone::heard(Ok(Received::Terminal(crate::types::circuit::Terminal::Binary(false)))),
             Ok(None)
         );
         assert_eq!(Gone::heard(Ok(Received::Reset(reset.clone()))), Err(Gone::Reset(reset)));

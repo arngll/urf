@@ -8,18 +8,29 @@ use packet_api::v1;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-use super::{Closed, ConnectFailed, Error, Established, Handle, Local, NotEstablished, is};
+use super::{ConnectFailed, Error, Established, Handle, Local, NotEstablished, is};
+use crate::types::circuit::{Close, Loss, LossReason, Reason, Received, Reset, ResetReason};
 
 const UP: usize = 8;
 const FIRST_WAIT: Duration = Duration::from_millis(100);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    Data(Bytes),
-    Reset,
-    Loss(Option<u64>),
-    Closed(Closed),
+pub(super) fn local(cause: Local) -> Close {
+    let reason = match cause {
+        Local::Aborted | Local::Idle => Reason::Normal,
+        Local::PortDown => Reason::LinkFailure,
+        Local::Stopping => Reason::DaemonShutdown,
+        _ => Reason::DaemonFailure,
+    };
+    let detail = match reason {
+        Reason::Normal => String::new(),
+        _ => cause.to_string(),
+    };
+    Close { reason, detail }
+}
+
+pub(super) fn unknown() -> Close {
+    Close { reason: Reason::DaemonFailure, detail: "closed".to_owned() }
 }
 
 fn up(message: v1::attach_up::Message) -> v1::AttachUp {
@@ -38,11 +49,11 @@ impl Writer {
         self.up.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
-    pub async fn send(&self, data: Bytes) -> Result<(), Closed> {
+    pub async fn send(&self, data: Bytes) -> Result<(), Close> {
         self.sender()
             .send(up(v1::attach_up::Message::Data(data.to_vec())))
             .await
-            .map_err(|_| Closed::Local(Local::Detached))
+            .map_err(|_| local(Local::Detached))
     }
 
     pub async fn disconnect(&self) {
@@ -64,7 +75,7 @@ pub struct Circuit {
     generation: u64,
     established: Option<Established>,
     failed: Option<NotEstablished>,
-    closed: Option<Closed>,
+    closed: Option<Close>,
 }
 
 async fn open(
@@ -124,7 +135,7 @@ impl Circuit {
         self.writer.clone()
     }
 
-    pub async fn send(&self, data: Bytes) -> Result<(), Closed> {
+    pub async fn send(&self, data: Bytes) -> Result<(), Close> {
         self.writer.send(data).await
     }
 
@@ -146,21 +157,21 @@ impl Circuit {
         if let Some(failed) = &self.failed {
             return Some(Err(failed.clone()));
         }
-        self.closed.map(|closed| Err(NotEstablished::Closed(closed)))
+        self.closed.clone().map(|closed| Err(NotEstablished::Closed(closed)))
     }
 
-    fn unexpected(&mut self, event: Event) {
-        if let Event::Closed(closed) = event {
+    fn unexpected(&mut self, event: Received) {
+        if let Received::Closed(closed) = event {
             self.closed = Some(closed);
         } else {
             log::warn!("circuit {}: {event:?} before it was established", self.number);
         }
     }
 
-    pub async fn recv(&mut self) -> Event {
+    pub async fn recv(&mut self) -> Received {
         loop {
-            if let Some(closed) = self.closed {
-                return Event::Closed(closed);
+            if let Some(closed) = &self.closed {
+                return Received::Closed(closed.clone());
             }
             if let Some(event) = self.next().await {
                 return event;
@@ -168,7 +179,7 @@ impl Circuit {
         }
     }
 
-    async fn next(&mut self) -> Option<Event> {
+    async fn next(&mut self) -> Option<Received> {
         match self.events.message().await {
             Ok(Some(event)) => self.read_event(event.event?),
             Ok(None) | Err(_) => {
@@ -178,7 +189,7 @@ impl Circuit {
         }
     }
 
-    fn read_event(&mut self, event: v1::circuit_event::Event) -> Option<Event> {
+    fn read_event(&mut self, event: v1::circuit_event::Event) -> Option<Received> {
         use v1::circuit_event::Event as E;
         match event {
             E::Attached(attached) => {
@@ -194,20 +205,25 @@ impl Circuit {
                     ConnectFailed::try_from(&failed)
                         .map_or_else(NotEstablished::Malformed, NotEstablished::Failed),
                 );
-                self.closed = Some(Closed::Unknown);
+                self.closed = Some(unknown());
                 None
             }
             E::Data(data) => {
                 self.read += data.len() as u64;
-                Some(Event::Data(Bytes::from(data)))
+                Some(Received::Data(Bytes::from(data)))
             }
-            E::Reset(_) => Some(Event::Reset),
-            E::Loss(loss) => Some(Event::Loss(loss.bytes)),
+            E::Reset(_) => {
+                Some(Received::Reset(Reset { reason: ResetReason::Remote, detail: String::new() }))
+            }
+            E::Loss(loss) => Some(Received::Lost(Loss {
+                reason: LossReason::Detached,
+                detail: loss.bytes.map(|n| format!("{n} bytes")).unwrap_or_default(),
+            })),
             E::Outstanding(_) | E::Options(_) => None,
             E::Closed(closed) => {
-                let closed = Closed::from(&closed);
-                self.closed = Some(closed);
-                Some(Event::Closed(closed))
+                let closed = Close::from(&closed);
+                self.closed = Some(closed.clone());
+                Some(Received::Closed(closed))
             }
         }
     }
@@ -231,7 +247,7 @@ impl Circuit {
         let mut wait = FIRST_WAIT;
         loop {
             if self.handle.generation() != self.generation {
-                self.closed = Some(Closed::Local(Local::Restarted));
+                self.closed = Some(local(Local::Restarted));
                 return;
             }
             match opened(&self.handle, &self.circuit, self.read).await {
@@ -244,7 +260,7 @@ impl Circuit {
                     if is(&status, v1::ErrorReason::StaleInstance)
                         || is(&status, v1::ErrorReason::UnknownDescriptor) =>
                 {
-                    self.closed = Some(Closed::Local(Local::Restarted));
+                    self.closed = Some(local(Local::Restarted));
                     return;
                 }
                 Err(why) => {
@@ -256,19 +272,19 @@ impl Circuit {
         }
     }
 
-    pub async fn disconnect(mut self) -> Closed {
+    pub async fn disconnect(mut self) -> Close {
         self.writer.disconnect().await;
         self.until_closed().await
     }
 
-    pub async fn abort(mut self) -> Closed {
+    pub async fn abort(mut self) -> Close {
         self.writer.abort().await;
         self.until_closed().await
     }
 
-    async fn until_closed(&mut self) -> Closed {
+    async fn until_closed(&mut self) -> Close {
         loop {
-            if let Event::Closed(closed) = self.recv().await {
+            if let Received::Closed(closed) = self.recv().await {
                 return closed;
             }
         }

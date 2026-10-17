@@ -12,12 +12,13 @@ use rand::{RngExt, SeedableRng};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use urf::circuit::{self, Circuit, Received, Sender, Sent};
+use urf::circuit::{self, Circuit, Sender};
 use urf::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
 use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
 use urf::packetd::ProtocolError;
 use urf::store::message as message_store;
 use urf::transport::{Address, Answered, CircuitId, Endpoint, Established, Info, Protocol, Router};
+use urf::types::circuit::{Close, Received, Sent};
 use urf::types::message;
 use urf::types::station;
 use urf::types::time::Clock;
@@ -124,7 +125,7 @@ impl circuit::Reader for Reading {
         tokio::select! {
             biased;
             event = self.events.recv() => {
-                Ok(event.unwrap_or_else(|| Received::Closed(circuit::Close::normal())))
+                Ok(event.unwrap_or_else(|| Received::Closed(Close::normal())))
             }
             () = self.closed.cancelled() => Err(circuit::Error::Disconnected),
         }
@@ -168,7 +169,7 @@ impl Direction {
                 }
                 None => {
                     self.air.note(format!("{} {} hung up", self.call, self.name));
-                    let _ = self.to.send(Received::Closed(circuit::Close::normal()));
+                    let _ = self.to.send(Received::Closed(Close::normal()));
                     self.closed.cancel();
                     return None;
                 }
@@ -195,8 +196,8 @@ impl Direction {
             Fate::Reset => self.reset(&what),
             Fate::Lost => {
                 self.air.note(format!("{what} lost"));
-                let _ = self.to.send(Received::Lost(circuit::Loss {
-                    reason: circuit::LossReason::Reassembly,
+                let _ = self.to.send(Received::Lost(urf::types::circuit::Loss {
+                    reason: urf::types::circuit::LossReason::Reassembly,
                     detail: "a segment never came".to_owned(),
                 }));
             }
@@ -211,8 +212,8 @@ impl Direction {
     fn reset(&self, what: &str) {
         self.air.note(format!("{what} reset"));
         let reset = || {
-            Received::Reset(circuit::Reset {
-                reason: circuit::ResetReason::Remote,
+            Received::Reset(urf::types::circuit::Reset {
+                reason: urf::types::circuit::ResetReason::Remote,
                 detail: "SABM while up".to_owned(),
             })
         };
@@ -223,8 +224,8 @@ impl Direction {
     fn fail(&self, what: &str) {
         self.air.note(format!("{what} failed the link"));
         let failure = || {
-            Received::Closed(circuit::Close {
-                reason: circuit::Reason::LinkFailure,
+            Received::Closed(urf::types::circuit::Close {
+                reason: urf::types::circuit::Reason::LinkFailure,
                 detail: "retries exhausted".to_owned(),
             })
         };

@@ -14,8 +14,9 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use super::{CIRCUIT_QUEUE, Login, Offer};
 use stationd::telnet::codec::{self, TelnetStream};
 use urf::auth::AuthService;
-use urf::circuit::{Circuit, Close, Reason, Received, Terminal, pair};
+use urf::circuit::{Circuit, pair};
 use urf::serve;
+use urf::types::circuit::{Close, Reason, Received, Terminal};
 use urf::types::station;
 
 const LOGIN_PROMPT: &[u8] = b"user: ";

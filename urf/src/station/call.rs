@@ -8,8 +8,9 @@ use tonic::transport::Channel;
 
 use super::Error;
 use super::forward::{address, station};
-use crate::circuit::{self, Received};
+use crate::circuit::{self};
 use crate::transport::{self, Endpoint, Established};
+use crate::types::circuit::Received;
 use crate::types::station as callsign;
 
 const QUEUE: usize = 8;

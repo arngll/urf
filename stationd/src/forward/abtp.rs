@@ -166,11 +166,11 @@ enum Error {
 mod tests {
     use super::*;
 
-    use urf::circuit::Received;
     use urf::circuit::pair;
     use urf::mail::abtp::Inbound;
     use urf::mail::abtp::handshake;
     use urf::mail::abtp::inbound;
+    use urf::types::circuit::Received;
     use urf::types::crypto::srp;
     use urf::types::message;
 

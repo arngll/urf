@@ -5,9 +5,10 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use urf::circuit::{self, Circuit, Received};
+use urf::circuit::{self, Circuit};
 use urf::station::tty::{Delivered, Terminal, Written};
 use urf::tty::{self, Change, EchoPolicy, Mode, NetworkHandle, Read, TtyReader, TtyWriter};
+use urf::types::circuit::Received;
 
 const CHUNK: usize = 4096;
 const REQUESTS: usize = 4;
@@ -85,7 +86,7 @@ impl NetworkHandle for Network {
     async fn flush(&mut self) {}
 
     async fn set_mode(&mut self, mode: Mode) {
-        let binary = circuit::Terminal::Binary(mode == Mode::Raw);
+        let binary = urf::types::circuit::Terminal::Binary(mode == Mode::Raw);
         let _ = self.sender.set_terminal(binary).await;
     }
 }
@@ -142,7 +143,7 @@ async fn heard(
                     break;
                 }
             }
-            Ok(Received::Terminal(circuit::Terminal::LocalEcho(local))) => {
+            Ok(Received::Terminal(urf::types::circuit::Terminal::LocalEcho(local))) => {
                 let echo = (!local).then_some(EchoPolicy::Character);
                 let _ = writer.set_echo(echo).await;
             }

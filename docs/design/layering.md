@@ -28,9 +28,9 @@ From the bottom:
 
    | Module | What it is | From |
    |---|---|---|
-   | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, BBS message words, hierarchical addresses, positions, APRS stations, clocks | `sessiond::types` (less `keys`, `mheard`, `user`, `wp`, `fwd_history`), `mail::ha`, `aprsd::types::Position`; since step 11 `aprsd::types::{Symbol, CourseSpeed}` and `aprsd::station::Station` |
+   | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, BBS message words, hierarchical addresses, positions, APRS stations, clocks, what a circuit delivers (`circuit::Received`, `Close`; urf-6ku.78) | `sessiond::types` (less `keys`, `mheard`, `user`, `wp`, `fwd_history`), `mail::ha`, `aprsd::types::Position`; since step 11 `aprsd::types::{Symbol, CourseSpeed}` and `aprsd::station::Station` |
    | `urf::config` | The station configuration and its KDL parser | `sessiond::config`, `sessiond::types::config` |
-   | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Received` | `sessiond::protocol::transport` |
+   | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Reader` | `sessiond::protocol::transport`; `Received` and `Close` are `urf::types::circuit` (urf-6ku.78) |
    | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, `Connector` | `sessiond::core::transport` |
    | `urf::session` | Routing a circuit to a session | `sessiond::core::session`; the table of live sessions, `sessiond::core::sessions`, became stationd's (urf-6ku.21) |
    | `urf::packet` | The packet.v1 client: circuits, listeners, binds, the monitor, and the identity and routes a station configures packetd with | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32); `urf::engine` renamed |

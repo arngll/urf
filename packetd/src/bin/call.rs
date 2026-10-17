@@ -21,6 +21,7 @@ use bytes::Bytes;
 use clap::Parser;
 use urf::dial;
 use urf::packet;
+use urf::types::circuit::Received;
 use urf::types::{arngll, port, rose, station};
 
 /// What the call is placed over, or the datagram sent by.
@@ -424,15 +425,15 @@ async fn deliver(mut circuit: packet::Circuit, seconds: u64) -> anyhow::Result<(
                 break;
             }
             event = circuit.recv() => match event {
-                packet::Event::Data(data) => {
+                Received::Data(data) => {
                     out.write_all(&data)?;
                     out.flush()?;
                 }
-                packet::Event::Closed(closed) => {
-                    eprintln!("\nthe call ended: {closed:?}");
+                Received::Closed(closed) => {
+                    eprintln!("\nthe call ended: {closed}");
                     break;
                 }
-                packet::Event::Reset | packet::Event::Loss(_) => {}
+                Received::Reset(_) | Received::Lost(_) | Received::Terminal(_) => {}
             }
         }
     }

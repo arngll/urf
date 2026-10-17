@@ -56,8 +56,11 @@ The session owns its `transport::Circuit` and calls:
 
 `transport::Error` is only `Disconnected`: this side hung up.  Why
 a conversation ended from the other side is `Received::Closed`'s
-`Close { reason, detail }`, from the circuit's `Closed` in
-[packet-api.md](../../packetd/design/packet-api.md).
+`Close { reason, detail }`, which `urf::packet` reads straight from
+the circuit's `Closed` in
+[packet-api.md](../../packetd/design/packet-api.md).  `Received`,
+`Close` and their companions are `urf::types::circuit`, below the
+packet client and the in-process circuits alike.
 
 ### Where circuits come from
 
@@ -67,8 +70,9 @@ a conversation ended from the other side is `Received::Closed`'s
   (`urf/src/packetd/circuit.rs`) makes it a
   `transport::Circuit`: a task writes what the `Sender` sends to the
   circuit's `Writer`, and ends with `Disconnect` once the token is
-  cancelled or the sender dropped, after what was sent before;
-  another reads the circuit's events into `Received` (`Stream`).  The
+  cancelled or the sender dropped, after what was sent before; the
+  circuit itself is the `Reader` (`Stream`), since `packet::Circuit`
+  delivers `Received` (urf-6ku.78).  The
   circuit's attachment window is the only queue: a `Sender` holds at
   most `circuit::QUEUE` chunks ahead of it, so backpressure is
   packetd's RNR or choke, not a buffer of ours.

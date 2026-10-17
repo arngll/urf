@@ -7,7 +7,6 @@ use crate::mail::forward::Error as ForwardError;
 
 use crate::circuit;
 use crate::circuit::Circuit;
-use crate::circuit::Received;
 use crate::config::ForwardRemoteConfig;
 use crate::mail::fbb::HANGUP_WAIT;
 use crate::mail::fbb::sid::SidFlags;
@@ -21,6 +20,7 @@ use crate::mail::session::FwdAction;
 use crate::mail::session::LinePhase;
 use crate::mail::session::Transition;
 use crate::mail::session::TxEntry;
+use crate::types::circuit::Received;
 use crate::types::fwd_history::Outcome;
 use crate::types::message;
 use crate::types::station;
@@ -277,13 +277,13 @@ mod tests {
     use tokio::sync::mpsc;
     use tokio::time::sleep;
 
-    use crate::circuit::Close;
     use crate::circuit::pair;
     use crate::mail::fbb::lzhuf;
     use crate::mail::fbb::sid;
     use crate::mail::fbb::transfer;
     use crate::mail::forward::Rejection;
     use crate::store::StoreError;
+    use crate::types::circuit::Close;
     use crate::types::message;
 
     fn recording_forward() -> (ForwardHandle, tokio::task::JoinHandle<crate::test_util::Recorded>) {
@@ -613,14 +613,14 @@ mod tests {
     #[tokio::test]
     async fn a_forward_ends_on_a_reset_a_loss_or_a_close_and_passes_a_terminal_setting_over() {
         let sid = || Ok(Received::Data(Bytes::from_static(b"[FBB-7.0.10-FHB$]\rVK2DOT BBS>\r")));
-        let terminal = || Ok(Received::Terminal(crate::circuit::Terminal::Binary(false)));
+        let terminal = || Ok(Received::Terminal(crate::types::circuit::Terminal::Binary(false)));
         let ended = [
-            Ok(Received::Reset(crate::circuit::Reset {
-                reason: crate::circuit::ResetReason::Remote,
+            Ok(Received::Reset(crate::types::circuit::Reset {
+                reason: crate::types::circuit::ResetReason::Remote,
                 detail: "SABM".to_owned(),
             })),
-            Ok(Received::Lost(crate::circuit::Loss {
-                reason: crate::circuit::LossReason::Reassembly,
+            Ok(Received::Lost(crate::types::circuit::Loss {
+                reason: crate::types::circuit::LossReason::Reassembly,
                 detail: "gap".to_owned(),
             })),
             Ok(Received::Closed(Close::normal())),

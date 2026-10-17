@@ -4,11 +4,12 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use bytes::Bytes;
-use urf::circuit::{Circuit, Received, pair};
+use urf::circuit::{Circuit, pair};
 use urf::config::services::{Address, Ports};
 use urf::config::ttylink::{Operator, TtyLink};
 use urf::station::Protocol;
 use urf::tty::{Charset, LineEnding, Mode};
+use urf::types::circuit::Received;
 use urf::types::station;
 use urf::types::time::Clock;
 

@@ -7,6 +7,7 @@
 pub mod abtp;
 pub mod aprs;
 pub mod arngll;
+pub mod circuit;
 #[cfg(feature = "full")]
 pub mod crypto;
 #[cfg(feature = "full")]

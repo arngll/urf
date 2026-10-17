@@ -36,11 +36,11 @@ use urf::types::station;
 use urf::mail::forward::session as forward;
 
 use urf::circuit;
-use urf::circuit::Close;
-use urf::circuit::Reason;
-use urf::circuit::Received;
 use urf::mail::forward::session::Link;
 use urf::serve;
+use urf::types::circuit::Close;
+use urf::types::circuit::Reason;
+use urf::types::circuit::Received;
 
 /// Maximum input line length.
 const MAX_LINE_LEN: usize = 512;
@@ -282,7 +282,7 @@ async fn join<S: AsyncRead + AsyncWrite + Unpin + Send>(
     stream: S,
     circuit: &mut urf::circuit::Circuit,
 ) -> io::Result<()> {
-    use urf::circuit::Received;
+    use urf::types::circuit::Received;
     let (mut from_client, mut to_client) = tokio::io::split(stream);
     let mut buf = vec![0u8; 4096];
     loop {
@@ -464,8 +464,8 @@ mod tests {
     #[tokio::test]
     async fn a_pat_gateway_login_places_the_call_and_joins_the_caller_to_it() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use urf::circuit::Received;
         use urf::transport::Endpoint;
+        use urf::types::circuit::Received;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let (calls_tx, mut calls) = tokio::sync::mpsc::channel(1);
         let packet = std::sync::Arc::new(urf::test_util::Double::answering(calls_tx).protocol());

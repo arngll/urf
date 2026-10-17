@@ -10,11 +10,11 @@
 
 use urf::circuit;
 use urf::circuit::Circuit;
-use urf::circuit::Close;
-use urf::circuit::Loss;
-use urf::circuit::Reason;
-use urf::circuit::Received;
-use urf::circuit::Reset;
+use urf::types::circuit::Close;
+use urf::types::circuit::Loss;
+use urf::types::circuit::Reason;
+use urf::types::circuit::Received;
+use urf::types::circuit::Reset;
 
 use crate::session::State;
 use urf::tty::Tty;
@@ -173,12 +173,12 @@ mod tests {
 
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
-    use urf::circuit::LossReason;
-    use urf::circuit::ResetReason;
     use urf::circuit::Sender;
     use urf::circuit::pair;
     use urf::test_util::Script;
     use urf::test_util::Scripted;
+    use urf::types::circuit::LossReason;
+    use urf::types::circuit::ResetReason;
     use urf::types::station;
 
     fn id(s: &str) -> station::Id {
@@ -199,9 +199,12 @@ mod tests {
         (GatewayMode::new(far), hung_up, script, collected)
     }
 
-    async fn collect_data(mut put: mpsc::Receiver<urf::circuit::Sent>, data: mpsc::Sender<Bytes>) {
+    async fn collect_data(
+        mut put: mpsc::Receiver<urf::types::circuit::Sent>,
+        data: mpsc::Sender<Bytes>,
+    ) {
         while let Some(sent) = put.recv().await {
-            if let urf::circuit::Sent::Data(bytes) = sent
+            if let urf::types::circuit::Sent::Data(bytes) = sent
                 && data.send(bytes).await.is_err()
             {
                 break;

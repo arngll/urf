@@ -144,7 +144,9 @@ pub(crate) async fn call(
     let (events_tx, events) = mpsc::channel(QUEUE);
     tokio::spawn(async move {
         loop {
-            let event = event_of(placed.recv().await);
+            let Some(event) = event_of(placed.recv().await) else {
+                continue;
+            };
             let over = matches!(event, Event::Closed(_));
             if events_tx.send(event).await.is_err() || over {
                 break;
@@ -154,15 +156,15 @@ pub(crate) async fn call(
     Ok(Circuit { remote, up, events: ReceiverStream::new(events) })
 }
 
-fn event_of(event: urf::packet::Event) -> Event {
-    match event {
-        urf::packet::Event::Data(data) => Event::Data(data.to_vec()),
-        urf::packet::Event::Reset => Event::Reset("the link started over".to_owned()),
-        urf::packet::Event::Loss(bytes) => {
-            Event::Lost(bytes.map_or_else(|| "data lost".to_owned(), |n| format!("{n} bytes lost")))
-        }
-        urf::packet::Event::Closed(closed) => Event::Closed(closed.to_string()),
-    }
+fn event_of(event: urf::types::circuit::Received) -> Option<Event> {
+    use urf::types::circuit::Received;
+    Some(match event {
+        Received::Data(data) => Event::Data(data.to_vec()),
+        Received::Reset(reset) => Event::Reset(reset.to_string()),
+        Received::Lost(loss) => Event::Lost(loss.to_string()),
+        Received::Closed(closed) => Event::Closed(closed.to_string()),
+        Received::Terminal(_) => return None,
+    })
 }
 
 pub(crate) async fn send_ui(
@@ -212,18 +214,24 @@ mod tests {
 
     #[test]
     fn a_circuit_says_its_data_its_resets_and_its_close() {
-        use urf::types::circuit::{Close, Loss, LossReason, Received, Reset, ResetReason};
+        use urf::types::circuit::{
+            Close, Loss, LossReason, Received, Reset, ResetReason, Terminal,
+        };
         assert_eq!(
             event_of(Received::Data(b"hi\r".to_vec().into())),
-            Event::Data(b"hi\r".to_vec())
+            Some(Event::Data(b"hi\r".to_vec()))
         );
         let reset = Reset { reason: ResetReason::Remote, detail: String::new() };
-        assert_eq!(event_of(Received::Reset(reset)), Event::Reset("by remote".into()));
+        assert_eq!(event_of(Received::Reset(reset)), Some(Event::Reset("by remote".into())));
         let loss = Loss { reason: LossReason::Detached, detail: "3 bytes".into() };
         assert_eq!(
             event_of(Received::Lost(loss)),
-            Event::Lost("lost while detached: 3 bytes".into())
+            Some(Event::Lost("lost while detached: 3 bytes".into()))
         );
-        assert_eq!(event_of(Received::Closed(Close::normal())), Event::Closed("by remote".into()));
+        assert_eq!(
+            event_of(Received::Closed(Close::normal())),
+            Some(Event::Closed("by remote".into()))
+        );
+        assert_eq!(event_of(Received::Terminal(Terminal::Binary(true))), None);
     }
 }

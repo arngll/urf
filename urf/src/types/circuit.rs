@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: ISC
+
+use bytes::Bytes;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Received {
+    Data(Bytes),
+    Reset(Reset),
+    Lost(Loss),
+    Closed(Close),
+    Terminal(Terminal),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terminal {
+    Binary(bool),
+    LocalEcho(bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reset {
+    pub reason: ResetReason,
+    pub detail: String,
+}
+
+impl std::fmt::Display for Reset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        reason_and_detail(f, &self.reason, &self.detail)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+pub enum ResetReason {
+    #[strum(serialize = "by remote")]
+    Remote,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loss {
+    pub reason: LossReason,
+    pub detail: String,
+}
+
+impl std::fmt::Display for Loss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        reason_and_detail(f, &self.reason, &self.detail)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+pub enum LossReason {
+    #[strum(serialize = "decompression failed")]
+    Decompression,
+    #[strum(serialize = "bound exceeded")]
+    BoundExceeded,
+    #[strum(serialize = "batch interleaved")]
+    Interleaved,
+    #[strum(serialize = "reassembly failed")]
+    Reassembly,
+    #[strum(serialize = "lost while detached")]
+    Detached,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Close {
+    pub reason: Reason,
+    pub detail: String,
+}
+
+impl Close {
+    pub fn normal() -> Self {
+        Self { reason: Reason::Normal, detail: String::new() }
+    }
+}
+
+impl std::fmt::Display for Close {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        reason_and_detail(f, &self.reason, &self.detail)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+pub enum Reason {
+    #[strum(serialize = "by remote")]
+    Normal,
+    #[strum(serialize = "remote busy")]
+    RemoteBusy,
+    #[strum(serialize = "timeout")]
+    Timeout,
+    #[strum(serialize = "link failure")]
+    LinkFailure,
+    #[strum(serialize = "daemon shutdown")]
+    DaemonShutdown,
+    #[strum(serialize = "daemon failure")]
+    DaemonFailure,
+}
+
+fn reason_and_detail(
+    f: &mut std::fmt::Formatter<'_>,
+    reason: &dyn std::fmt::Display,
+    detail: &str,
+) -> std::fmt::Result {
+    if detail.is_empty() { write!(f, "{reason}") } else { write!(f, "{reason}: {detail}") }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Sent {
+    Data(Bytes),
+    Terminal(Terminal),
+}
+
+impl From<Sent> for Received {
+    fn from(sent: Sent) -> Self {
+        match sent {
+            Sent::Data(data) => Self::Data(data),
+            Sent::Terminal(terminal) => Self::Terminal(terminal),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_close_reads_as_its_reason_and_what_packetd_added() {
+        let bare = Close { reason: Reason::LinkFailure, detail: String::new() };
+        assert_eq!(bare.to_string(), "link failure");
+        let told = Close { reason: Reason::Timeout, detail: "T1 retries exhausted".to_owned() };
+        assert_eq!(told.to_string(), "timeout: T1 retries exhausted");
+        assert_eq!(Close::normal().to_string(), "by remote");
+        assert_eq!(Reason::RemoteBusy.to_string(), "remote busy");
+        assert_eq!(Reason::DaemonShutdown.to_string(), "daemon shutdown");
+        assert_eq!(Reason::DaemonFailure.to_string(), "daemon failure");
+    }
+
+    #[test]
+    fn a_reset_reads_as_who_started_the_link_over_and_what_packetd_added() {
+        let bare = Reset { reason: ResetReason::Remote, detail: String::new() };
+        assert_eq!(bare.to_string(), "by remote");
+        let told = Reset { reason: ResetReason::Remote, detail: "SABM while up".to_owned() };
+        assert_eq!(told.to_string(), "by remote: SABM while up");
+    }
+}

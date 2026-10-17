@@ -17,13 +17,14 @@ use tokio::sync::{mpsc, oneshot};
 use super::conference::{Conference, Id, Say};
 use crate::backlog::{self, Limits, Overrun};
 use crate::bus::{Bus, Component, Published};
-use urf::circuit::{Circuit, Received, lines};
+use urf::circuit::{Circuit, lines};
 use urf::config::ConversConfig;
 use urf::convers::protocol::{Channel, Host};
 use urf::packetd::ProtocolError;
 use urf::retry::Backoff;
 use urf::station::bus::{Conference as Which, Down, Event, Member, Node as Where, Topic};
 use urf::transport::Endpoint;
+use urf::types::circuit::Received;
 use urf::types::station;
 use urf::types::time::Clock;
 

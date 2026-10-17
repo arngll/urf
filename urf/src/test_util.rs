@@ -109,18 +109,18 @@ pub fn new_message(
 }
 
 pub struct Scripted(
-    pub tokio::sync::mpsc::Receiver<Result<crate::circuit::Received, crate::circuit::Error>>,
+    pub tokio::sync::mpsc::Receiver<Result<crate::types::circuit::Received, crate::circuit::Error>>,
 );
 
 #[async_trait::async_trait]
 impl crate::circuit::Reader for Scripted {
-    async fn recv(&mut self) -> Result<crate::circuit::Received, crate::circuit::Error> {
+    async fn recv(&mut self) -> Result<crate::types::circuit::Received, crate::circuit::Error> {
         self.0.recv().await.unwrap_or(Err(crate::circuit::Error::Disconnected))
     }
 }
 
 pub type Script =
-    tokio::sync::mpsc::Sender<Result<crate::circuit::Received, crate::circuit::Error>>;
+    tokio::sync::mpsc::Sender<Result<crate::types::circuit::Received, crate::circuit::Error>>;
 
 /// A packet that offers the engine's answers a test chooses: the
 /// ports it lists, the routes it knows, and where it puts a call.
@@ -446,7 +446,7 @@ impl station_api::v1::call_server::Call for Answering {
             })),
         };
         let heard = futures_util::stream::unfold(reader, |mut reader| async move {
-            let crate::circuit::Received::Data(data) = reader.recv().await.ok()? else {
+            let crate::types::circuit::Received::Data(data) = reader.recv().await.ok()? else {
                 return None;
             };
             let data = CallDown { message: Some(call_down::Message::Data(data.to_vec())) };

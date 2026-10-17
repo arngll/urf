@@ -49,9 +49,9 @@ use urf::types::station;
 use urf::types::time::Clock;
 
 use urf::circuit::Circuit;
-use urf::circuit::Received;
 use urf::circuit::lines;
 use urf::packetd::ProtocolError;
+use urf::types::circuit::Received;
 
 const HISTORY: usize = 1440;
 

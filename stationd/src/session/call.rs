@@ -12,11 +12,12 @@ use tonic::{Request, Response, Status, Streaming};
 
 use super::Caller;
 use stationd::table::Table;
-use urf::circuit::{self, Received};
+use urf::circuit;
 use urf::packetd::{Protocol as Packetd, ProtocolError};
 use urf::station::Protocol;
 use urf::station::sessions::Placed;
 use urf::transport::{Address, Endpoint, Established, Port};
+use urf::types::circuit::{Close, Reason, Received};
 use urf::types::{port, rose, station};
 
 const QUEUE: usize = 8;
@@ -138,14 +139,14 @@ fn ended(reason: v1::ended::Reason) -> v1::CallDown {
     }
 }
 
-fn reason(close: &circuit::Close) -> v1::ended::Reason {
+fn reason(close: &Close) -> v1::ended::Reason {
     match close.reason {
-        circuit::Reason::Normal => v1::ended::Reason::Disconnected,
-        circuit::Reason::RemoteBusy => v1::ended::Reason::Busy,
-        circuit::Reason::Timeout => v1::ended::Reason::NoAnswer,
-        circuit::Reason::LinkFailure
-        | circuit::Reason::DaemonShutdown
-        | circuit::Reason::DaemonFailure => v1::ended::Reason::Failed,
+        Reason::Normal => v1::ended::Reason::Disconnected,
+        Reason::RemoteBusy => v1::ended::Reason::Busy,
+        Reason::Timeout => v1::ended::Reason::NoAnswer,
+        Reason::LinkFailure | Reason::DaemonShutdown | Reason::DaemonFailure => {
+            v1::ended::Reason::Failed
+        }
     }
 }
 

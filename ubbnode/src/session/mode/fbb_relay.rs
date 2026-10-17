@@ -72,8 +72,8 @@ mod tests {
     use super::*;
     use crate::session::mock_io::MockIo;
     use bytes::Bytes;
-    use urf::circuit::Received;
     use urf::mail::forward::session::Link;
+    use urf::types::circuit::Received;
 
     #[tokio::test]
     async fn a_kill_character_in_a_block_is_data() {

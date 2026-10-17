@@ -50,11 +50,11 @@ use super::State;
 use async_trait::async_trait;
 use bytes::Bytes;
 use urf::circuit;
-use urf::circuit::Close;
-use urf::circuit::Received;
 use urf::mail::forward::session::Link;
 use urf::tty;
 use urf::tty::Tty;
+use urf::types::circuit::Close;
+use urf::types::circuit::Received;
 
 /// A session's [`Tty`] seen as a [`Link`].
 ///
