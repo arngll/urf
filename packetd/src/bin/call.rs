@@ -17,10 +17,8 @@
 
 use std::io::Write;
 
-use anyhow::Context;
+use bytes::Bytes;
 use clap::Parser;
-use packet_api::v1;
-use tokio_stream::StreamExt;
 use urf::dial;
 use urf::packet;
 use urf::types::{arngll, port, rose, station};
@@ -124,15 +122,26 @@ fn ham(text: &str) -> Result<arngll::Address, arngll::Error> {
     arngll::Address::parse(text)
 }
 
-fn hop(id: station::Id) -> v1::ax25::Digipeater {
-    v1::ax25::Digipeater { address: Some(id.into()), repeated: false }
-}
-
 /// What the operator asked for, read from the arguments together.
 enum Command {
     Call { station_name: String, to: packet::Connect, send: Option<String>, seconds: u64 },
-    Msg { station: String, bind: v1::BindRequest, send: v1::datagram_send::Message, arngll: bool },
-    Recv { bind: v1::BindRequest, filter: v1::datagram_open::Filter, seconds: u64 },
+    Msg { station: String, port: port::Name, bound: packet::Bound, send: Outgoing },
+    Recv { port: port::Name, bound: packet::Bound, seconds: u64 },
+}
+
+enum Outgoing {
+    Ui {
+        destination: station::Id,
+        via: Vec<station::Id>,
+        pid: packet::ClientPid,
+        info: Bytes,
+    },
+    Arngll {
+        destination: arngll::Address,
+        relay: Option<arngll::Address>,
+        acknowledge: bool,
+        payload: Bytes,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -161,15 +170,12 @@ enum Refused {
     Pid(#[from] packet::Malformed),
 }
 
-fn bind_request(protocol: Protocol, from: &str, port: &str) -> Result<v1::BindRequest, Refused> {
-    let protocol = match protocol {
-        Protocol::Arngll => v1::bind_request::Protocol::Arngll(ham(from)?.into()),
-        Protocol::Ax25 => v1::bind_request::Protocol::Ax25(id(from)?.into()),
-        Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => {
-            return Err(Refused::DatagramByCircuit);
-        }
-    };
-    Ok(v1::BindRequest { port: port::Name::parse(port)?.to_string(), protocol: Some(protocol) })
+fn bound(protocol: Protocol, from: &str) -> Result<packet::Bound, Refused> {
+    match protocol {
+        Protocol::Arngll => Ok(packet::Bound::Arngll(ham(from)?)),
+        Protocol::Ax25 => Ok(packet::Bound::Ax25 { address: id(from)?, pids: Vec::new() }),
+        Protocol::Netrom | Protocol::Inp3 | Protocol::Rose => Err(Refused::DatagramByCircuit),
+    }
 }
 
 impl Args {
@@ -181,17 +187,9 @@ impl Args {
             let (Some(from), Some(port)) = (&self.from, &self.port) else {
                 return Err(Refused::RecvNeedsBind);
             };
-            let bind = bind_request(self.protocol, from, port)?;
-            let filter = match self.protocol {
-                Protocol::Arngll => v1::datagram_open::Filter::Arngll(v1::arngll::ReceiveFilter {
-                    destination: None,
-                }),
-                _ => v1::datagram_open::Filter::Ax25(v1::ax25::ReceiveFilter {
-                    destination: None,
-                    pids: Vec::new(),
-                }),
-            };
-            return Ok(Command::Recv { bind, filter, seconds: self.seconds });
+            let bound = bound(self.protocol, from)?;
+            let port = port::Name::parse(port)?;
+            return Ok(Command::Recv { port, bound, seconds: self.seconds });
         }
         self.call_command()
     }
@@ -203,26 +201,23 @@ impl Args {
         let Some(port) = self.port else {
             return Err(Refused::MsgNeedsPort);
         };
-        let bind = bind_request(self.protocol, &from, &port)?;
+        let bound = bound(self.protocol, &from)?;
+        let port = port::Name::parse(&port)?;
         let send = match self.protocol {
-            Protocol::Arngll => v1::datagram_send::Message::Arngll(v1::arngll::Send {
-                destination: Some(ham(&station_name)?.into()),
-                relay: self.relay.as_deref().map(ham).transpose()?.map(Into::into),
-                acknowledge: Some(!self.no_ack),
-                payload: text.into_bytes(),
-            }),
-            _ => v1::datagram_send::Message::Ui(v1::ax25::UiFrame {
-                source: None,
-                destination: Some(id(&station_name)?.into()),
-                via: ids(&self.digipeaters)?.into_iter().map(hop).collect(),
-                pid: u32::from(packet::ClientPid::try_from(u32::from(self.pid.unwrap_or(0xF0)))?),
-                command: true,
-                poll: false,
-                info: text.into_bytes(),
-            }),
+            Protocol::Arngll => Outgoing::Arngll {
+                destination: ham(&station_name)?,
+                relay: self.relay.as_deref().map(ham).transpose()?,
+                acknowledge: !self.no_ack,
+                payload: Bytes::from(text),
+            },
+            _ => Outgoing::Ui {
+                destination: id(&station_name)?,
+                via: ids(&self.digipeaters)?,
+                pid: packet::ClientPid::try_from(u32::from(self.pid.unwrap_or(0xF0)))?,
+                info: Bytes::from(text),
+            },
         };
-        let arngll = self.protocol == Protocol::Arngll;
-        Ok(Command::Msg { station: station_name, bind, send, arngll })
+        Ok(Command::Msg { station: station_name, port, bound, send })
     }
 
     fn call_command(self) -> Result<Command, Refused> {
@@ -250,139 +245,95 @@ impl Args {
     }
 }
 
-fn ax25_shown(frame: &v1::ax25::UiFrame) -> anyhow::Result<String> {
-    let station = |a: Option<&v1::ax25::Address>| -> anyhow::Result<station::Id> {
-        Ok(station::Id::try_from(a.context("an AX.25 datagram with no address")?)?)
-    };
-    let src = station(frame.source.as_ref())?;
-    let dst = station(frame.destination.as_ref())?;
-    let via = frame
-        .via
-        .iter()
-        .map(|hop| station(hop.address.as_ref()).map(|id| id.to_string()))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    let pid = format!(" pid {:#04x}", frame.pid);
-    Ok(if via.is_empty() {
-        format!("AX.25 {src} > {dst}{pid}")
-    } else {
-        format!("AX.25 {src} > {dst} via {}{pid}", via.join(","))
-    })
+fn ax25_shown(ui: &packet::Ui) -> String {
+    let pid = format!(" pid {:#04x}", ui.pid);
+    let (src, dst) = (ui.source, ui.destination);
+    if ui.via.is_empty() {
+        return format!("AX.25 {src} > {dst}{pid}");
+    }
+    let via: Vec<String> = ui.via.iter().map(|(hop, _)| hop.to_string()).collect();
+    format!("AX.25 {src} > {dst} via {}{pid}", via.join(","))
 }
 
-fn arngll_shown(heard: &v1::arngll::Received) -> String {
-    let name =
-        |a: &Option<v1::arngll::Address>| a.as_ref().map_or("?".to_owned(), |a| a.address.clone());
-    let relay = match (&heard.relay, v1::arngll::Direction::try_from(heard.direction)) {
-        (Some(relay), Ok(v1::arngll::Direction::TowardRelay)) => {
-            format!(" via {} outbound", relay.address)
-        }
-        (Some(relay), _) => format!(" via {} inbound", relay.address),
-        (None, _) => String::new(),
+fn arngll_shown(datagram: &packet::Datagram) -> String {
+    let relay = match &datagram.relay {
+        Some(packet::Relay::Toward(relay)) => format!(" via {relay} outbound"),
+        Some(packet::Relay::From(relay)) => format!(" via {relay} inbound"),
+        None => String::new(),
     };
-    format!("ARNGLL {} > {}{relay}", name(&heard.source), name(&heard.destination))
+    format!("ARNGLL {} > {}{relay}", datagram.source, datagram.destination)
 }
 
-async fn opened(
-    client: &mut v1::packet_client::PacketClient<tonic::transport::Channel>,
-    bind: v1::BindRequest,
-    filter: Option<v1::datagram_open::Filter>,
-) -> anyhow::Result<(tokio::sync::mpsc::Sender<v1::DatagramUp>, tonic::Streaming<v1::DatagramEvent>)>
-{
-    let bound = client.bind(bind).await?.into_inner().bind;
-    let (up, rx) = tokio::sync::mpsc::channel(4);
-    let open = v1::DatagramOpen { bind: bound, filter };
-    up.send(v1::DatagramUp { message: Some(v1::datagram_up::Message::Open(open)) }).await?;
-    let events =
-        client.datagram(tokio_stream::wrappers::ReceiverStream::new(rx)).await?.into_inner();
-    Ok((up, events))
+fn not_sent(status: &tonic::Status) -> i32 {
+    eprintln!("not sent: {}: {}", status.code(), status.message());
+    1
 }
 
 async fn send_msg(
-    client: &mut v1::packet_client::PacketClient<tonic::transport::Channel>,
+    handle: &packet::Handle,
     station_name: &str,
-    bind: v1::BindRequest,
-    message: v1::datagram_send::Message,
-    arngll: bool,
+    port: port::Name,
+    bound: packet::Bound,
+    send: Outgoing,
 ) -> anyhow::Result<i32> {
-    let port = bind.port.clone();
-    let failed = |status: tonic::Status| {
-        eprintln!("not sent: {}: {}", status.code(), status.message());
-        Ok(1)
+    let bind = match handle.bind(port.clone(), bound).await {
+        Ok(bind) => bind,
+        Err(packet::Error::Status(status)) => return Ok(not_sent(&status)),
+        Err(e) => return Err(e.into()),
     };
-    let (up, mut events) = match opened(client, bind, None).await {
-        Ok(opened) => opened,
-        Err(e) => match e.downcast::<tonic::Status>() {
-            Ok(status) => return failed(status),
-            Err(e) => return Err(e),
-        },
-    };
-    let send = v1::DatagramSend { sequence: 1, message: Some(message) };
-    up.send(v1::DatagramUp { message: Some(v1::datagram_up::Message::Send(send)) }).await?;
-    loop {
-        match events.message().await {
-            Ok(Some(v1::DatagramEvent { event: Some(v1::datagram_event::Event::Sent(sent)) })) => {
-                match sent.protocol {
-                    Some(v1::sent::Protocol::Arngll(a)) if a.acknowledged => {
-                        eprintln!("acknowledged by {station_name} on port {port}, try {}", a.tries);
-                    }
-                    Some(v1::sent::Protocol::Arngll(a)) if arngll && a.tries > 1 => {
-                        eprintln!("no acknowledgment from {station_name} after {} tries", a.tries);
-                    }
-                    _ if arngll => {
-                        eprintln!("sent to {station_name} on port {port}, unacknowledged")
-                    }
-                    _ => eprintln!("sent to {station_name} on port {port}"),
-                }
-                return Ok(0);
-            }
-            Ok(Some(_)) => {}
-            Ok(None) => anyhow::bail!("the node ended the stream before saying it was sent"),
-            Err(status) => return failed(status),
+    let sent = match send {
+        Outgoing::Ui { destination, via, pid, info } => {
+            bind.send_ui(destination, &via, pid, info).await
         }
+        Outgoing::Arngll { destination, relay, acknowledge, payload } => {
+            bind.send_arngll(destination, relay, Some(acknowledge), payload).await
+        }
+    };
+    match sent {
+        Ok(packet::Sent::Arngll { acknowledged: true, tries }) => {
+            eprintln!("acknowledged by {station_name} on port {port}, try {tries}");
+        }
+        Ok(packet::Sent::Arngll { tries, .. }) if tries > 1 => {
+            eprintln!("no acknowledgment from {station_name} after {tries} tries");
+        }
+        Ok(packet::Sent::Arngll { .. }) => {
+            eprintln!("sent to {station_name} on port {port}, unacknowledged");
+        }
+        Ok(packet::Sent::Ax25) => eprintln!("sent to {station_name} on port {port}"),
+        Err(packet::Error::Status(status)) => return Ok(not_sent(&status)),
+        Err(e) => return Err(e.into()),
     }
+    Ok(0)
 }
 
 async fn recv_msg(
-    client: &mut v1::packet_client::PacketClient<tonic::transport::Channel>,
-    bind: v1::BindRequest,
-    filter: v1::datagram_open::Filter,
+    handle: &packet::Handle,
+    port: port::Name,
+    bound: packet::Bound,
     seconds: u64,
 ) -> anyhow::Result<()> {
-    let port = bind.port.clone();
-    let (_up, mut heard) = opened(client, bind, Some(filter)).await?;
+    let mut bind = handle.bind(port, bound).await?;
     eprintln!("listening for {seconds}s");
     let deadline = tokio::time::sleep(std::time::Duration::from_secs(seconds));
     tokio::pin!(deadline);
     let mut out = std::io::stdout();
     loop {
-        tokio::select! {
+        let (who, port, payload) = tokio::select! {
             () = &mut deadline => break,
-            event = heard.next() => match event {
-                Some(Ok(v1::DatagramEvent { event: Some(v1::datagram_event::Event::Received(received)) })) => {
-                    let (who, payload) = match &received.protocol {
-                        Some(v1::received::Protocol::Ax25(ui)) => (ax25_shown(ui), ui.info.clone()),
-                        Some(v1::received::Protocol::Arngll(a)) => (Ok(arngll_shown(a)), a.payload.clone()),
-                        None => continue,
-                    };
-                    match who {
-                        Ok(who) => {
-                            writeln!(out, "{who} on port {port}: {}", String::from_utf8_lossy(&payload))?;
-                            out.flush()?;
-                        }
-                        Err(e) => eprintln!("a datagram on port {port}: {e}"),
-                    }
+            heard = bind.recv() => match heard {
+                Some(packet::Received::Ui { port, ui, .. }) => (ax25_shown(&ui), port, ui.info),
+                Some(packet::Received::Arngll { port, datagram, .. }) => {
+                    (arngll_shown(&datagram), port, datagram.payload)
                 }
-                Some(Ok(_)) => {}
-                Some(Err(e)) => {
-                    eprintln!("the stream broke: {e}");
-                    break;
-                }
+                Some(packet::Received::Dropped(_)) => continue,
                 None => {
                     eprintln!("the node stopped");
                     break;
                 }
-            }
-        }
+            },
+        };
+        writeln!(out, "{who} on port {port}: {}", String::from_utf8_lossy(&payload))?;
+        out.flush()?;
     }
     Ok(())
 }
@@ -399,14 +350,13 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     let channel = dial::dial(&sessions_at).await?;
-    let handle = packet::Handle::register(channel.clone()).await?;
-    let mut client = v1::packet_client::PacketClient::new(channel);
+    let handle = packet::Handle::register(channel).await?;
     let outcome = match command {
-        Command::Msg { station, bind, send, arngll } => {
-            send_msg(&mut client, &station, bind, send, arngll).await
+        Command::Msg { station, port, bound, send } => {
+            send_msg(&handle, &station, port, bound, send).await
         }
-        Command::Recv { bind, filter, seconds } => {
-            recv_msg(&mut client, bind, filter, seconds).await.map(|()| 0)
+        Command::Recv { port, bound, seconds } => {
+            recv_msg(&handle, port, bound, seconds).await.map(|()| 0)
         }
         Command::Call { station_name, to, send, seconds } => {
             call(&handle, &station_name, to, send, seconds).await
