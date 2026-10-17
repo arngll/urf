@@ -359,16 +359,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
     }
 
     async fn login(&mut self, operator: station::Callsign, password: &str) -> Result<(), Error> {
-        let accepted = matches!(
-            self.auth.verify_password(&operator, password).await,
-            urf::identity::Verified::Authenticated { .. }
-        );
-        if !accepted {
-            log::info!("POP3: auth failed for {operator}");
+        if self.auth.log_in("POP3", &operator, password).await.is_none() {
             let refused = self.session.confirm_auth(None);
             return Ok(self.line(&refused).await?);
         }
-        log::info!("POP3: auth success for {operator}");
         let entries = match self.messages.list_for_user(
             &operator,
             message::Id(0),

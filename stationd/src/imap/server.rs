@@ -174,20 +174,15 @@ impl Connection<'_> {
         }
         let user = std::str::from_utf8(username).unwrap_or("");
         let pass = std::str::from_utf8(password).unwrap_or("");
-        let operator = station::Callsign::new(user);
-        let accepted = match &operator {
-            Err(_) => false,
-            Ok(operator) => matches!(
-                self.auth.verify_password(operator, pass).await,
-                urf::identity::Verified::Authenticated { .. }
-            ),
+        let Ok(operator) = station::Callsign::new(user) else {
+            log::info!("IMAP: auth failed for {user}");
+            enqueue_no(&mut self.server, tag, "LOGIN failed");
+            return;
         };
-        if accepted {
-            log::info!("IMAP: auth success for {user}");
-            self.session.authenticate(operator.expect("accepted means parsed"));
+        if self.auth.log_in("IMAP", &operator, pass).await.is_some() {
+            self.session.authenticate(operator);
             enqueue_ok(&mut self.server, tag, "LOGIN completed");
         } else {
-            log::info!("IMAP: auth failed for {user}");
             enqueue_no(&mut self.server, tag, "LOGIN failed");
         }
     }

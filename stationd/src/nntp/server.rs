@@ -131,15 +131,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
         operator: &station::Callsign,
         password: &str,
     ) -> Result<(), Error> {
-        let accepted = matches!(
-            self.auth.verify_password(operator, password).await,
-            urf::identity::Verified::Authenticated { .. }
-        );
-        if accepted {
-            log::info!("NNTP: auth success for {operator}");
-        } else {
-            log::info!("NNTP: auth failed for {operator}");
-        }
+        let accepted = self.auth.log_in("NNTP", operator, password).await.is_some();
         let confirmed = self.session.confirm_auth(accepted.then_some(operator));
         Ok(send_nntp_replies(&mut self.lines, &confirmed).await?)
     }

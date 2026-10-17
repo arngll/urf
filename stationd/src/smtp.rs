@@ -421,16 +421,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<'_, S> {
             match action {
                 Response::Reply(text) => self.lines.line(text).await?,
                 Response::VerifyAuth { operator, password } => {
-                    let accepted = matches!(
-                        self.auth.verify_password(operator, password).await,
-                        urf::identity::Verified::Authenticated { .. }
-                    );
-
-                    if accepted {
-                        log::info!("SMTP: auth success for {operator}");
-                    } else {
-                        log::info!("SMTP: auth failed for {operator}");
-                    }
+                    let accepted = self.auth.log_in("SMTP", operator, password).await.is_some();
                     let confirm_actions = self.session.confirm_auth(accepted.then_some(operator));
                     send_smtp_responses(&mut self.lines, &confirm_actions).await?;
                 }

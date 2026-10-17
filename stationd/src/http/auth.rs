@@ -11,8 +11,7 @@ use axum_extra::TypedHeader;
 use axum_extra::headers::Authorization;
 use axum_extra::headers::authorization::Basic;
 
-use urf::auth::AuthService;
-use urf::identity::Verified;
+use urf::auth::{AuthService, Login};
 use urf::types::station;
 
 pub(crate) trait HasAuthContext {
@@ -79,9 +78,11 @@ where
         let Ok(operator) = urf::types::station::Callsign::new(&named) else {
             return Err(unauthorized_response("stationd config", &node_id));
         };
-        match state.auth().verify_password(&operator, basic.password()).await {
-            Verified::Authenticated { sysop: true } => Ok(Self { node_id, operator }),
-            _ => Err(unauthorized_response("stationd config", &node_id)),
+        match state.auth().log_in("HTTP", &operator, basic.password()).await {
+            Some(Login { sysop: true }) => Ok(Self { node_id, operator }),
+            Some(Login { sysop: false }) | None => {
+                Err(unauthorized_response("stationd config", &node_id))
+            }
         }
     }
 }
@@ -105,9 +106,9 @@ where
         let basic = basic(parts).await.ok_or_else(refused)?;
         let operator =
             urf::types::station::Callsign::new(basic.username()).map_err(|_| refused())?;
-        match state.auth().verify_password(&operator, basic.password()).await {
-            Verified::Authenticated { .. } => Ok(Self { operator }),
-            _ => Err(refused()),
+        match state.auth().log_in("HTTP", &operator, basic.password()).await {
+            Some(_) => Ok(Self { operator }),
+            None => Err(refused()),
         }
     }
 }

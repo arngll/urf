@@ -83,15 +83,9 @@ impl Authenticator for Auth {
         let Ok(operator) = urf::types::station::Callsign::new(username) else {
             return Err(AuthenticationError::BadUser);
         };
-        if matches!(
-            self.auth.verify_password(&operator, password).await,
-            urf::identity::Verified::Authenticated { .. }
-        ) {
-            log::info!("FTP: auth success for {username}");
-            Ok(Principal { username: username.to_ascii_uppercase() })
-        } else {
-            log::info!("FTP: auth failed for {username}");
-            Err(AuthenticationError::BadPassword)
+        match self.auth.log_in("FTP", &operator, password).await {
+            Some(_) => Ok(Principal { username: username.to_ascii_uppercase() }),
+            None => Err(AuthenticationError::BadPassword),
         }
     }
 }

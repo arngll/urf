@@ -24,6 +24,11 @@ impl From<&crate::config::Config> for Config {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Login {
+    pub sysop: bool,
+}
+
 #[derive(Clone)]
 pub struct AuthService {
     config: Config,
@@ -50,6 +55,24 @@ impl AuthService {
             log::warn!("verifying {operator}: {e}");
             Verified::Failed
         })
+    }
+
+    pub async fn log_in(
+        &self,
+        service: &str,
+        operator: &station::Callsign,
+        password: &str,
+    ) -> Option<Login> {
+        match self.verify_password(operator, password).await {
+            Verified::Authenticated { sysop } => {
+                log::info!("{service}: auth success for {operator}");
+                Some(Login { sysop })
+            }
+            Verified::Failed | Verified::Disabled => {
+                log::info!("{service}: auth failed for {operator}");
+                None
+            }
+        }
     }
 
     pub fn is_disabled(&self, operator: &station::Callsign) -> bool {
@@ -174,7 +197,10 @@ mod tests {
         let auth = service().await;
         assert_eq!(auth.log_in("SMTP", &who("N7LEM"), "s3cret").await, Some(Login { sysop: true }));
         auth.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
-        assert_eq!(auth.log_in("POP3", &who("K1ABC"), "hunter2").await, Some(Login { sysop: false }));
+        assert_eq!(
+            auth.log_in("POP3", &who("K1ABC"), "hunter2").await,
+            Some(Login { sysop: false })
+        );
         assert_eq!(auth.log_in("POP3", &who("K1ABC"), "nope").await, None);
         assert_eq!(auth.log_in("POP3", &who("W1AW"), "hunter2").await, None);
     }
