@@ -293,3 +293,6 @@ impl Inner {
         self.switch.rose_neighbors_are(neighbors);
     }
 }
+
+#[cfg(test)]
+mod tests;
