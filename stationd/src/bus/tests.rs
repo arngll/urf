@@ -204,16 +204,13 @@ async fn a_private_line_reaches_its_member_on_any_topic_and_the_sender_only() {
 #[tokio::test]
 async fn a_component_hears_what_is_said_here_and_speaks_for_remote_members() {
     let bus = bus();
-    let mut chat = bus.component(Conference::Chat);
+    let mut chat = bus.component(Conference::Chat, 2);
     let (kz2x, mut to_kz2x) = bus.attach(id("KZ2X")).await.unwrap();
     kz2x.say(Up::Join { topic: general(), attributes: named("Dan") });
     next(&mut to_kz2x).await;
     assert_eq!(
         chat.recv().await,
-        Some(Heard::Down(Box::new(down(
-            1,
-            Event::Arrived { topic: general(), member: here("KZ2X", "Dan") }
-        ))))
+        Some(down(1, Event::Arrived { topic: general(), member: here("KZ2X", "Dan") }))
     );
 
     let remote = Member {
@@ -245,11 +242,80 @@ async fn a_component_hears_what_is_said_here_and_speaks_for_remote_members() {
         next(&mut to_kz2x).await,
         down(2, Event::Joined { topic: general(), members: vec![remote, here("KZ2X", "Dan")] })
     );
-    kz2x.say(Up::History { topic: general() });
-    let Some(Heard::HistoryAsked { client, topic }) = chat.recv().await else {
-        panic!("history asked")
+}
+
+fn remote_line(text: &str) -> Published {
+    let member = Member {
+        callsign: "G8BPQ".into(),
+        node: Node::Remote("G8BPQ-2".into()),
+        attributes: named("John"),
     };
-    assert_eq!(topic, general());
-    chat.replay(client, vec![arrived.clone()]);
-    assert_eq!(next(&mut to_kz2x).await, arrived);
+    Published {
+        at: NOW,
+        node: "G8BPQ-2".into(),
+        event: Event::Said {
+            topic: general(),
+            from: member,
+            kind: Kind::Line,
+            text: text.into(),
+            to: None,
+        },
+    }
+}
+
+#[tokio::test]
+async fn a_component_answers_a_history_request_with_the_last_lines_it_kept() {
+    let bus = bus();
+    let mut chat = bus.component(Conference::Chat, 2);
+    let (kz2x, mut to_kz2x) = bus.attach(id("KZ2X")).await.unwrap();
+    kz2x.say(Up::Join { topic: general(), attributes: named("Dan") });
+    next(&mut to_kz2x).await;
+    chat.recv().await;
+    chat.publish(remote_line("one")).await.unwrap();
+    next(&mut to_kz2x).await;
+    let two = chat.publish(remote_line("two")).await.unwrap();
+    next(&mut to_kz2x).await;
+    kz2x.say(line("three"));
+    let three = next(&mut to_kz2x).await;
+    assert_eq!(chat.recv().await, Some(three.clone()));
+    assert_eq!(chat.history(&general(), 5), vec![two.clone(), three.clone()]);
+    assert_eq!(chat.history(&general(), 1), vec![three.clone()]);
+
+    kz2x.say(Up::History { topic: general() });
+    let replayed = async { [next(&mut to_kz2x).await, next(&mut to_kz2x).await] };
+    tokio::select! {
+        heard = chat.recv() => panic!("the component heard {heard:?}"),
+        replayed = replayed => assert_eq!(replayed, [two, three]),
+    }
+}
+
+#[tokio::test]
+async fn a_component_sees_a_departure_then_an_arrival_here_as_a_move() {
+    let bus = bus();
+    let mut chat = bus.component(Conference::Chat, 2);
+    let (kz2x, mut to_kz2x) = bus.attach(id("KZ2X")).await.unwrap();
+    let elsewhere = Topic::Chat(Room::new("Elsewhere"));
+    kz2x.say(Up::Join { topic: general(), attributes: named("Dan") });
+    next(&mut to_kz2x).await;
+    chat.recv().await;
+    kz2x.say(Up::Leave { topic: general() });
+    kz2x.say(Up::Join { topic: elsewhere.clone(), attributes: named("Dan") });
+    next(&mut to_kz2x).await;
+    let departed = chat.recv().await;
+    assert_eq!(
+        departed,
+        Some(down(2, Event::Departed { topic: general(), member: here("KZ2X", "Dan") }))
+    );
+    let within = |topic: &Topic| Some(topic.clone());
+    assert_eq!(chat.moved_to("N7LEM", within), None);
+    assert_eq!(
+        chat.recv().await,
+        Some(down(1, Event::Arrived { topic: elsewhere.clone(), member: here("KZ2X", "Dan") }))
+    );
+    assert_eq!(chat.moved_to("KZ2X", within), None);
+    kz2x.say(Up::Leave { topic: elsewhere });
+    kz2x.say(Up::Join { topic: general(), attributes: named("Dan") });
+    next(&mut to_kz2x).await;
+    chat.recv().await;
+    assert_eq!(chat.moved_to("KZ2X", within), Some(general()));
 }

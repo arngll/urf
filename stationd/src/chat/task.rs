@@ -29,7 +29,7 @@
 //!     connect/bridge/backoff per link
 //! ```
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::time::Instant;
 
@@ -40,7 +40,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::engine::{Config, Engine};
 use super::types::{Life, LinkId, User};
 use crate::backlog::{self, Limits, Overrun};
-use crate::bus::{Bus, Component, Heard, Published};
+use crate::bus::{Bus, Component, Published};
 use urf::chat::message::Topic as Room;
 use urf::chat::protocol::{Ending, LinkMessage, Outbound};
 use urf::retry::Backoff;
@@ -176,8 +176,7 @@ pub(crate) fn spawn(
         };
         tokio::spawn(task.run());
     }
-    let component =
-        Chat { engine, bus: bus.component(Conference::Chat), clock, history: BTreeMap::new() };
+    let component = Chat { engine, bus: bus.component(Conference::Chat, HISTORY), clock };
     tokio::spawn(component.run(cmd_rx, cancel));
     Handle { cmd_tx, links: Arc::new(links) }
 }
@@ -186,7 +185,6 @@ struct Chat {
     engine: Engine,
     bus: Component,
     clock: Clock,
-    history: BTreeMap<Room, VecDeque<Down>>,
 }
 
 impl Chat {
@@ -213,31 +211,11 @@ impl Chat {
     async fn publish(&mut self) {
         for (node, event) in self.engine.take_published() {
             let published = Published { at: self.clock.now(), node: node.to_string(), event };
-            if let Some(down) = self.bus.publish(published).await {
-                self.remember(down);
-            }
+            self.bus.publish(published).await;
         }
     }
 
-    fn remember(&mut self, down: Down) {
-        let Event::Said { topic: Topic::Chat(room), .. } = &down.event else { return };
-        let lines = self.history.entry(room.clone()).or_default();
-        if lines.len() == HISTORY {
-            lines.pop_front();
-        }
-        lines.push_back(down);
-    }
-
-    fn heard(&mut self, heard: Heard) {
-        let down = match heard {
-            Heard::HistoryAsked { client, topic: Topic::Chat(room) } => {
-                let lines = self.history.get(&room).map(|lines| lines.iter().cloned().collect());
-                self.bus.replay(client, lines.unwrap_or_default());
-                return;
-            }
-            Heard::HistoryAsked { .. } => return,
-            Heard::Down(down) => *down,
-        };
+    fn heard(&mut self, down: Down) {
         let here = |member: &Member| {
             (member.node == Where::Here)
                 .then(|| station::Id::parse(&member.callsign).ok())
@@ -263,29 +241,18 @@ impl Chat {
                 if let Some(who) = here(from) {
                     self.engine.said(&who, *kind, text, to.as_deref());
                 }
-                self.remember(down.clone());
             }
             _ => {}
         }
     }
 
     fn departed(&mut self, who: &station::Id, room: &Room) {
-        match self.bus.try_recv() {
-            Some(Heard::Down(next)) => match &next.event {
-                Event::Arrived { topic: Topic::Chat(to), member }
-                    if member.node == Where::Here && member.callsign == who.to_string() =>
-                {
-                    self.engine.moved(who, to.clone());
-                }
-                _ => {
-                    self.engine.departed_here(who, room);
-                    self.heard(Heard::Down(next));
-                }
-            },
-            Some(other) => {
-                self.engine.departed_here(who, room);
-                self.heard(other);
-            }
+        let within = |topic: &Topic| match topic {
+            Topic::Chat(to) => Some(to.clone()),
+            Topic::Convers(_) => None,
+        };
+        match self.bus.moved_to(&who.to_string(), within) {
+            Some(to) => self.engine.moved(who, to),
             None => self.engine.departed_here(who, room),
         }
     }
@@ -317,10 +284,7 @@ impl Chat {
                 let _ = reply.send(engine.topics());
             }
             Command::History { room, limit, reply } => {
-                let lines = self.history.get(&room).map_or_else(Vec::new, |lines| {
-                    lines.iter().rev().take(limit).rev().cloned().collect()
-                });
-                let _ = reply.send(lines);
+                let _ = reply.send(self.bus.history(&Topic::Chat(room), limit));
             }
         }
     }

@@ -8,7 +8,7 @@
 //! circuit, relays lines until it ends, and opens it again after
 //! `RELINK`.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -16,11 +16,12 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::conference::{Conference, Id, Say};
 use crate::backlog::{self, Limits, Overrun};
-use crate::bus::{Bus, Component, Heard, Published};
+use crate::bus::{Bus, Component, Published};
 use urf::circuit::{Circuit, Received, lines};
 use urf::config::ConversConfig;
 use urf::convers::protocol::{Channel, Host};
 use urf::packet::ProtocolError;
+use urf::retry::Backoff;
 use urf::station::bus::{Conference as Which, Down, Event, Member, Node as Where, Topic};
 use urf::transport::Endpoint;
 use urf::types::station;
@@ -49,13 +50,13 @@ enum Ended {
 struct Relink {
     clock: Clock,
     since: jiff::Timestamp,
-    after_loop: Option<std::time::Duration>,
+    looped: Backoff,
 }
 
 impl Relink {
     fn new(clock: Clock) -> Self {
         let since = clock.now();
-        Self { clock, since, after_loop: None }
+        Self { clock, since, looped: Backoff::doubling(2 * RELINK, LOOPED_AT_MOST) }
     }
 
     fn linked(&mut self) {
@@ -64,16 +65,11 @@ impl Relink {
 
     fn ended(&mut self, how: Ended) -> std::time::Duration {
         if self.clock.now().duration_since(self.since) >= STAYED_UP {
-            self.after_loop = None;
+            self.looped.reset();
         }
         match how {
             Ended::Lost => RELINK,
-            Ended::Looped => {
-                let wait =
-                    self.after_loop.map_or(2 * RELINK, |last| (2 * last).min(LOOPED_AT_MOST));
-                self.after_loop = Some(wait);
-                wait
-            }
+            Ended::Looped => self.looped.wait(),
         }
     }
 }
@@ -129,11 +125,10 @@ pub(crate) fn spawn(
     }
     let task = Convers {
         conference,
-        bus: bus.component(Which::Convers),
+        bus: bus.component(Which::Convers, HISTORY),
         clock,
         reach: BTreeMap::new(),
         next: Id(config.links.len() as u64 + 1),
-        history: BTreeMap::new(),
         cmd_tx: cmd_tx.clone(),
     };
     let (answered, calls) = mpsc::channel(1);
@@ -152,7 +147,6 @@ struct Convers {
     clock: Clock,
     reach: BTreeMap<Id, Reach>,
     next: Id,
-    history: BTreeMap<Channel, VecDeque<Down>>,
     cmd_tx: mpsc::Sender<Command>,
 }
 
@@ -205,16 +199,7 @@ impl Convers {
         }
     }
 
-    fn heard(&mut self, heard: Heard) -> (Vec<Say>, Option<Id>) {
-        let down = match heard {
-            Heard::HistoryAsked { client, topic: Topic::Convers(channel) } => {
-                let lines = self.history.get(&channel).map(|lines| lines.iter().cloned().collect());
-                self.bus.replay(client, lines.unwrap_or_default());
-                return (Vec::new(), None);
-            }
-            Heard::HistoryAsked { .. } => return (Vec::new(), None),
-            Heard::Down(down) => *down,
-        };
+    fn heard(&mut self, down: Down) -> (Vec<Say>, Option<Id>) {
         let here = |member: &Member| (member.node == Where::Here).then(|| member.callsign.clone());
         let said = match &down.event {
             Event::Arrived { topic: Topic::Convers(to), member } => match here(member) {
@@ -229,14 +214,10 @@ impl Convers {
                 Some(callsign) => self.conference.changed(&callsign, &member.attributes),
                 None => Vec::new(),
             },
-            Event::Said { from, kind, text, to, .. } => {
-                let said = match here(from) {
-                    Some(callsign) => self.conference.said(&callsign, *kind, text, to.as_deref()),
-                    None => Vec::new(),
-                };
-                self.remember(down.clone());
-                said
-            }
+            Event::Said { from, kind, text, to, .. } => match here(from) {
+                Some(callsign) => self.conference.said(&callsign, *kind, text, to.as_deref()),
+                None => Vec::new(),
+            },
             Event::Invited { topic: Topic::Convers(channel), from, to } => match here(from) {
                 Some(callsign) => self.conference.invited(&callsign, to, *channel),
                 None => Vec::new(),
@@ -247,35 +228,14 @@ impl Convers {
     }
 
     fn departed(&mut self, callsign: &str, from: Channel) -> Vec<Say> {
-        let next = self.bus.try_recv();
-        let moved = next.as_ref().and_then(|next| match next {
-            Heard::Down(down) => match &down.event {
-                Event::Arrived { topic: Topic::Convers(to), member }
-                    if member.node == Where::Here && member.callsign == callsign =>
-                {
-                    Some(*to)
-                }
-                _ => None,
-            },
-            Heard::HistoryAsked { .. } => None,
-        });
-        if let Some(to) = moved {
-            return self.conference.moved(callsign, to);
+        let within = |topic: &Topic| match topic {
+            Topic::Convers(to) => Some(*to),
+            Topic::Chat(_) => None,
+        };
+        match self.bus.moved_to(callsign, within) {
+            Some(to) => self.conference.moved(callsign, to),
+            None => self.conference.left(callsign, from),
         }
-        let mut said = self.conference.left(callsign, from);
-        if let Some(next) = next {
-            said.extend(self.heard(next).0);
-        }
-        said
-    }
-
-    fn remember(&mut self, down: Down) {
-        let Event::Said { topic: Topic::Convers(channel), .. } = &down.event else { return };
-        let lines = self.history.entry(*channel).or_default();
-        if lines.len() == HISTORY {
-            lines.pop_front();
-        }
-        lines.push_back(down);
     }
 
     async fn deliver(&mut self, (said, from): (Vec<Say>, Option<Id>)) {
@@ -284,9 +244,7 @@ impl Convers {
                 Say::Bus(node, event) => {
                     let published =
                         Published { at: self.clock.now(), node: node.to_string(), event };
-                    if let Some(down) = self.bus.publish(published).await {
-                        self.remember(down);
-                    }
+                    self.bus.publish(published).await;
                 }
                 Say::Hosts(message) => {
                     let line = Bytes::from(message.encode());

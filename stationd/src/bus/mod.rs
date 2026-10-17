@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
@@ -17,7 +17,7 @@ pub(crate) type Receiver = backlog::Reader<Down>;
 pub(crate) struct ClientId(u64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Heard {
+enum Heard {
     Down(Box<Down>),
     HistoryAsked { client: ClientId, topic: Topic },
 }
@@ -63,25 +63,91 @@ impl Drop for Speaker {
 pub(crate) struct Component {
     commands: mpsc::UnboundedSender<Command>,
     heard: mpsc::UnboundedReceiver<Heard>,
+    history: BTreeMap<Topic, VecDeque<Down>>,
+    kept: usize,
+    peeked: Option<Down>,
 }
 
 impl Component {
-    pub(crate) async fn recv(&mut self) -> Option<Heard> {
-        self.heard.recv().await
+    pub(crate) async fn recv(&mut self) -> Option<Down> {
+        if let Some(down) = self.peeked.take() {
+            return Some(down);
+        }
+        loop {
+            let heard = self.heard.recv().await?;
+            if let Some(down) = self.hear(heard) {
+                return Some(down);
+            }
+        }
     }
 
-    pub(crate) fn try_recv(&mut self) -> Option<Heard> {
-        self.heard.try_recv().ok()
+    fn try_recv(&mut self) -> Option<Down> {
+        if let Some(down) = self.peeked.take() {
+            return Some(down);
+        }
+        loop {
+            let heard = self.heard.try_recv().ok()?;
+            if let Some(down) = self.hear(heard) {
+                return Some(down);
+            }
+        }
     }
 
-    pub(crate) async fn publish(&self, published: Published) -> Option<Down> {
+    pub(crate) fn moved_to<T>(
+        &mut self,
+        callsign: &str,
+        within: impl FnOnce(&Topic) -> Option<T>,
+    ) -> Option<T> {
+        let next = self.try_recv()?;
+        let moved = match &next.event {
+            Event::Arrived { topic, member }
+                if member.node == Node::Here && member.callsign == callsign =>
+            {
+                within(topic)
+            }
+            _ => None,
+        };
+        if moved.is_none() {
+            self.peeked = Some(next);
+        }
+        moved
+    }
+
+    pub(crate) async fn publish(&mut self, published: Published) -> Option<Down> {
         let (reply, stamped) = oneshot::channel();
         self.commands.send(Command::Publish { published, reply }).ok()?;
-        stamped.await.ok().flatten()
+        let down = stamped.await.ok().flatten()?;
+        self.remember(&down);
+        Some(down)
     }
 
-    pub(crate) fn replay(&self, client: ClientId, downs: Vec<Down>) {
-        let _ = self.commands.send(Command::Replay { client, downs });
+    pub(crate) fn history(&self, topic: &Topic, limit: usize) -> Vec<Down> {
+        self.history.get(topic).map_or_else(Vec::new, |lines| {
+            lines.iter().skip(lines.len().saturating_sub(limit)).cloned().collect()
+        })
+    }
+
+    fn hear(&mut self, heard: Heard) -> Option<Down> {
+        match heard {
+            Heard::HistoryAsked { client, topic } => {
+                let downs = self.history(&topic, self.kept);
+                let _ = self.commands.send(Command::Replay { client, downs });
+                None
+            }
+            Heard::Down(down) => {
+                self.remember(&down);
+                Some(*down)
+            }
+        }
+    }
+
+    fn remember(&mut self, down: &Down) {
+        let Event::Said { topic, .. } = &down.event else { return };
+        let lines = self.history.entry(topic.clone()).or_default();
+        if lines.len() == self.kept {
+            lines.pop_front();
+        }
+        lines.push_back(down.clone());
     }
 }
 
@@ -108,10 +174,16 @@ impl Bus {
         Some((Speaker { client, commands: self.commands.clone() }, receiver))
     }
 
-    pub(crate) fn component(&self, conference: Conference) -> Component {
+    pub(crate) fn component(&self, conference: Conference, kept: usize) -> Component {
         let (heard, receiver) = mpsc::unbounded_channel();
         let _ = self.commands.send(Command::Component { conference, heard });
-        Component { commands: self.commands.clone(), heard: receiver }
+        Component {
+            commands: self.commands.clone(),
+            heard: receiver,
+            history: BTreeMap::new(),
+            kept,
+            peeked: None,
+        }
     }
 }
 

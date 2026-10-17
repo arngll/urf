@@ -574,7 +574,11 @@ disconnected for falling behind.
 room's recent lines, those said here and those heard over its links,
 and the CONVERS component each channel's; a joiner who asks
 (`History`) gets them as `Said` messages to that member only, with
-their original `at`, `origin` and `sequence`.
+their original `at`, `origin` and `sequence`.  Both components keep
+it the same way: the component's own end of the bus
+(`bus::Component`, owned by the component's task) remembers each
+line it publishes or hears, up to the number the component sets, and
+answers `History` itself.
 
 **Two conferences.**  Chat and CONVERS are two components with two
 topic spaces and no bridge: a chat member and a CONVERS member never
