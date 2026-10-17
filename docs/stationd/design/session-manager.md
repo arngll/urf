@@ -184,6 +184,14 @@ writer with `BEGIN IMMEDIATE; COMMIT;`, under the busy handler, and
 sets WAL once more; the database is then in WAL and nothing is left
 to write.  A second `SQLITE_BUSY` fails the open.  A store connection
 is one per process per database, on the `DbActor` thread, as now.
+`synchronous = NORMAL` comes after the conversion, not before it: the
+conversion is a write in rollback mode, where SQLite says NORMAL can
+leave the database corrupt after a power failure at the wrong
+moment, and only WAL is safe with NORMAL
+(<https://www.sqlite.org/pragma.html#pragma_synchronous>).  Every
+statement a store prepares goes through the connection's statement
+cache (`prepare_cached`), which holds more statements than the
+message store has; the schema and migrations at open run as batches.
 
 ## 3. What ubbnode does today
 

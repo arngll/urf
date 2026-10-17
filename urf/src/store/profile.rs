@@ -70,11 +70,11 @@ impl Handle {
         self.db.write(move |conn| {
             let call = operator.as_str();
             do_get_or_create(conn, &operator, now)?;
-            conn.execute(
+            conn.prepare_cached(
                 "UPDATE profiles SET last_connected = ?1, connects_in = connects_in + 1 \
                  WHERE call = ?2",
-                params![now.to_string(), call],
-            )?;
+            )?
+            .execute(params![now.to_string(), call])?;
             Ok::<(), StoreError>(())
         })
     }
@@ -88,9 +88,8 @@ impl Handle {
     /// Return the total number of stored profiles.
     pub fn profile_count(&self) -> Result<usize, StoreError> {
         self.db.read(|conn| {
-            conn.query_row("SELECT COUNT(*) FROM profiles", [], |row| {
-                row.get::<_, i64>(0).and_then(column_usize)
-            })
+            conn.prepare_cached("SELECT COUNT(*) FROM profiles")?
+                .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))
         })
     }
 
@@ -145,7 +144,8 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
 }
 
 fn do_get_profile(conn: &Connection, call: &str) -> rusqlite::Result<Option<user::Profile>> {
-    conn.query_row("SELECT * FROM profiles WHERE call = ?1", params![call], row_to_profile)
+    conn.prepare_cached("SELECT * FROM profiles WHERE call = ?1")?
+        .query_row(params![call], row_to_profile)
         .optional()
 }
 
@@ -165,7 +165,7 @@ fn do_get_or_create(
 }
 
 fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), StoreError> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO profiles (\
             call, name, homebbs, qth, zip, expert, page_len, \
             last_listed, last_connected, created, connects_in\
@@ -177,20 +177,20 @@ fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), Store
             expert = excluded.expert, page_len = excluded.page_len, \
             last_listed = excluded.last_listed, last_connected = excluded.last_connected, \
             created = excluded.created, connects_in = excluded.connects_in",
-        params![
-            p.call.as_str(),
-            p.name,
-            p.homebbs.as_deref().unwrap_or_default(),
-            p.qth,
-            p.zip,
-            p.expert,
-            i64::from(p.page_len),
-            i64::from(p.last_listed.0),
-            p.last_connected.map_or_else(String::new, |at| at.to_string()),
-            p.created.to_string(),
-            i64::from(p.connects_in),
-        ],
-    )?;
+    )?
+    .execute(params![
+        p.call.as_str(),
+        p.name,
+        p.homebbs.as_deref().unwrap_or_default(),
+        p.qth,
+        p.zip,
+        p.expert,
+        i64::from(p.page_len),
+        i64::from(p.last_listed.0),
+        p.last_connected.map_or_else(String::new, |at| at.to_string()),
+        p.created.to_string(),
+        i64::from(p.connects_in),
+    ])?;
     Ok(())
 }
 
@@ -204,7 +204,7 @@ fn do_known_by(conn: &Connection, query: &Query) -> Result<Vec<user::Known>, Sto
          WHERE {heard} AND callsign NOT IN (SELECT call FROM profiles WHERE {profiled}) \
          ORDER BY 1"
     );
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map(params![value], row_to_known)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -228,7 +228,7 @@ fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Known> {
 }
 
 fn do_all_profiles(conn: &Connection) -> Result<Vec<user::Profile>, StoreError> {
-    let mut stmt = conn.prepare("SELECT * FROM profiles ORDER BY call ASC")?;
+    let mut stmt = conn.prepare_cached("SELECT * FROM profiles ORDER BY call ASC")?;
 
     let rows = stmt.query_map([], row_to_profile)?;
 

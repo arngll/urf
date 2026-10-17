@@ -60,7 +60,7 @@ impl Handle {
     fn nullable_selection(&self) -> Result<(), StoreError> {
         self.db.write(|conn| {
             let not_null: bool = conn
-                .prepare(
+                .prepare_cached(
                     "SELECT 1 FROM pragma_table_info('destination_meta') \
                      WHERE name = 'selected_partner' AND \"notnull\" = 1",
                 )
@@ -108,10 +108,10 @@ impl Handle {
         let dst = dst.to_string();
         let partner = partner.to_string();
         self.db.write(move |conn| {
-            conn.execute(
+            conn.prepare_cached(
                 "UPDATE partner_stats SET hops = ?1 WHERE dst = ?2 AND partner_call = ?3",
-                params![i64::from(hops), dst, partner],
-            )
+            )?
+            .execute(params![i64::from(hops), dst, partner])
             .map(|_| ())
         })
     }
@@ -149,14 +149,12 @@ impl Handle {
         partner: &'static str,
     ) -> Result<(), StoreError> {
         self.db.write(move |conn| {
-            conn.execute(
+            conn.prepare_cached(
                 "INSERT INTO destination_meta (dst, selected_partner) VALUES (?1, ?2)",
-                params![dst, selected],
-            )?;
-            conn.execute(
-                "INSERT INTO partner_stats (dst, partner_call) VALUES (?1, ?2)",
-                params![dst, partner],
-            )?;
+            )?
+            .execute(params![dst, selected])?;
+            conn.prepare_cached("INSERT INTO partner_stats (dst, partner_call) VALUES (?1, ?2)")?
+                .execute(params![dst, partner])?;
             Ok::<(), rusqlite::Error>(())
         })
     }
@@ -180,12 +178,13 @@ fn do_record_fwd(
     };
 
     let existing: Option<(i64, u32, u32, u64)> = conn
-        .query_row(
+        .prepare_cached(
             "SELECT avg_rtt_ms, success_count, fail_count, total_bytes \
              FROM partner_stats WHERE dst = ?1 AND partner_call = ?2",
-            params![dst, partner],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, column_u64(row.get(3)?)?)),
-        )
+        )?
+        .query_row(params![dst, partner], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, column_u64(row.get(3)?)?))
+        })
         .optional()?;
 
     if let Some((old_avg, succ, fail, total)) = existing {
@@ -195,48 +194,58 @@ fn do_record_fwd(
         let new_fail = if success { fail } else { fail + 1 };
         let new_total = total + bytes;
 
-        conn.execute(
+        conn.prepare_cached(
             "UPDATE partner_stats SET \
              last_rtt_ms = ?1, avg_rtt_ms = ?2, last_attempt = ?3, \
              success_count = ?4, fail_count = ?5, total_bytes = ?6, last_updated = ?3 \
              WHERE dst = ?7 AND partner_call = ?8",
-            params![rtt_ms, new_avg, now, new_succ, new_fail, param_u64(new_total), dst, partner],
-        )?;
+        )?
+        .execute(params![
+            rtt_ms,
+            new_avg,
+            now,
+            new_succ,
+            new_fail,
+            param_u64(new_total),
+            dst,
+            partner
+        ])?;
     } else {
-        conn.execute(
+        conn.prepare_cached(
             "INSERT INTO partner_stats (dst, partner_call, last_rtt_ms, avg_rtt_ms, \
              last_attempt, success_count, fail_count, total_bytes, hops, last_updated) \
              VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, 0, ?4)",
-            params![
-                dst,
-                partner,
-                rtt_ms,
-                now,
-                i64::from(success),
-                i64::from(!success),
-                param_u64(bytes),
-            ],
-        )?;
+        )?
+        .execute(params![
+            dst,
+            partner,
+            rtt_ms,
+            now,
+            i64::from(success),
+            i64::from(!success),
+            param_u64(bytes),
+        ])?;
     }
 
     // Ensure destination_meta row exists.
-    conn.execute(
+    conn.prepare_cached(
         "INSERT OR IGNORE INTO destination_meta (dst, selected_partner, last_auto_select) \
          VALUES (?1, NULL, 0)",
-        params![dst],
-    )?;
+    )?
+    .execute(params![dst])?;
 
     Ok(())
 }
 
 fn do_discard_stale(conn: &Transaction<'_>, now: i64, stale_secs: i64) -> Result<(), StoreError> {
     let cutoff = now - stale_secs;
-    conn.execute("DELETE FROM partner_stats WHERE last_updated < ?1", params![cutoff])?;
+    conn.prepare_cached("DELETE FROM partner_stats WHERE last_updated < ?1")?
+        .execute(params![cutoff])?;
 
-    conn.execute(
+    conn.prepare_cached(
         "DELETE FROM destination_meta WHERE dst NOT IN (SELECT DISTINCT dst FROM partner_stats)",
-        [],
-    )?;
+    )?
+    .execute([])?;
 
     Ok(())
 }
@@ -249,11 +258,10 @@ fn do_select_partner(
 ) -> Result<Option<station::Id>, StoreError> {
     // A choice already made stands until it is due to be made again.
     let meta: Option<(Option<String>, i64)> = conn
-        .query_row(
+        .prepare_cached(
             "SELECT selected_partner, last_auto_select FROM destination_meta WHERE dst = ?1",
-            params![dst],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+        )?
+        .query_row(params![dst], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
 
     if let Some((Some(selected), chosen_at)) = meta
@@ -263,7 +271,7 @@ fn do_select_partner(
     }
 
     // Score all partners: score = (avg_rtt + hops * 100) / success_rate (lower is better).
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT partner_call, avg_rtt_ms, success_count, fail_count, hops, total_bytes \
              FROM partner_stats WHERE dst = ?1",
     )?;
@@ -297,11 +305,11 @@ fn do_select_partner(
     let selected = id.to_string();
 
     // Store selection.
-    conn.execute(
+    conn.prepare_cached(
         "INSERT OR REPLACE INTO destination_meta (dst, selected_partner, last_auto_select) \
          VALUES (?1, ?2, ?3)",
-        params![dst, selected, now],
-    )?;
+    )?
+    .execute(params![dst, selected, now])?;
 
     Ok(Some(id))
 }
@@ -331,7 +339,7 @@ struct Row {
 }
 
 fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT m.dst, m.selected_partner, p.partner_call, p.avg_rtt_ms, \
              p.success_count, p.fail_count, p.total_bytes, p.hops \
              FROM destination_meta m \

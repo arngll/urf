@@ -65,7 +65,7 @@ impl Handle {
     fn add_routed_at(&self) -> Result<(), StoreError> {
         self.db.write(|conn| {
             let present: bool = conn
-                .prepare(
+                .prepare_cached(
                     "SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'routed_at'",
                 )
                 .and_then(|mut stmt| stmt.exists([]))?;
@@ -89,23 +89,24 @@ impl Handle {
     fn give_every_message_a_bid(&self) -> Result<(), StoreError> {
         let bbs = self.bbs.to_string();
         self.db.write(move |tx| {
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT OR IGNORE INTO msg_bids (bid, created) \
                  SELECT id || '_' || ?1, created FROM message_headers \
                  WHERE bid = '' OR bid IS NULL",
-                params![bbs],
-            )?;
-            tx.execute(
+            )?
+            .execute(params![bbs])?;
+            tx.prepare_cached(
                 "UPDATE message_headers SET bid = id || '_' || ?1 WHERE bid = '' OR bid IS NULL",
-                params![bbs],
-            )?;
-            let version: i64 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            )?
+            .execute(params![bbs])?;
+            let version: i64 =
+                tx.prepare_cached("PRAGMA user_version")?.query_row([], |row| row.get(0))?;
             if version < BIDS_RECORDED {
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT OR IGNORE INTO msg_bids (bid, created) \
                      SELECT bid, created FROM message_headers",
-                    [],
-                )?;
+                )?
+                .execute([])?;
                 tx.execute_batch(&format!("PRAGMA user_version = {BIDS_RECORDED}"))?;
             }
             Ok::<(), rusqlite::Error>(())
@@ -115,7 +116,9 @@ impl Handle {
     fn drop_read(&self) -> Result<(), StoreError> {
         self.db.write(|conn| {
             let present: bool = conn
-                .prepare("SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'read'")
+                .prepare_cached(
+                    "SELECT 1 FROM pragma_table_info('message_headers') WHERE name = 'read'",
+                )
                 .and_then(|mut stmt| stmt.exists([]))?;
             if present {
                 conn.execute_batch(
@@ -131,7 +134,7 @@ impl Handle {
 
     pub fn queued(&self) -> Result<std::collections::HashSet<message::Id>, StoreError> {
         self.db.read(|conn| {
-            let mut stmt = conn.prepare("SELECT DISTINCT msg_id FROM send_queue")?;
+            let mut stmt = conn.prepare_cached("SELECT DISTINCT msg_id FROM send_queue")?;
             let ids =
                 stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?;
             Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
@@ -141,18 +144,17 @@ impl Handle {
     pub fn unroute_unsent(&self) -> Result<Vec<message::Id>, StoreError> {
         self.db.write(|tx| {
             let ids = {
-                let mut stmt = tx.prepare(
+                let mut stmt = tx.prepare_cached(
                     "SELECT id FROM message_headers WHERE routed_at IS NOT NULL \
                      AND forwarded_at IS NULL AND killed = 0 AND delivered = 0 ORDER BY id",
                 )?;
                 stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?
             };
             for &id in &ids {
-                tx.execute("DELETE FROM send_queue WHERE msg_id = ?1", params![i64::from(id)])?;
-                tx.execute(
-                    "UPDATE message_headers SET routed_at = NULL WHERE id = ?1",
-                    params![i64::from(id)],
-                )?;
+                tx.prepare_cached("DELETE FROM send_queue WHERE msg_id = ?1")?
+                    .execute(params![i64::from(id)])?;
+                tx.prepare_cached("UPDATE message_headers SET routed_at = NULL WHERE id = ?1")?
+                    .execute(params![i64::from(id)])?;
             }
             Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
         })
@@ -161,8 +163,9 @@ impl Handle {
     /// Messages the forward engine has not yet considered, oldest first.
     pub fn unrouted(&self) -> Result<Vec<message::Id>, StoreError> {
         self.db.read(|conn| {
-            let mut stmt =
-                conn.prepare("SELECT id FROM message_headers WHERE routed_at IS NULL ORDER BY id")?;
+            let mut stmt = conn.prepare_cached(
+                "SELECT id FROM message_headers WHERE routed_at IS NULL ORDER BY id",
+            )?;
             let ids =
                 stmt.query_map([], |row| row.get::<_, u32>(0))?.collect::<Result<Vec<u32>, _>>()?;
             Ok::<_, rusqlite::Error>(ids.into_iter().map(message::Id).collect())
@@ -184,16 +187,14 @@ impl Handle {
         self.db.write(move |tx| {
             let now = now.to_string();
             for remote in &remotes {
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
                      VALUES (?1, ?2, ?3)",
-                    params![remote.to_string(), i64::from(msg_id.0), now],
-                )?;
+                )?
+                .execute(params![remote.to_string(), i64::from(msg_id.0), now])?;
             }
-            tx.execute(
-                "UPDATE message_headers SET routed_at = ?1 WHERE id = ?2",
-                params![now, i64::from(msg_id.0)],
-            )?;
+            tx.prepare_cached("UPDATE message_headers SET routed_at = ?1 WHERE id = ?2")?
+                .execute(params![now, i64::from(msg_id.0)])?;
             Ok::<(), rusqlite::Error>(())
         })
     }
@@ -253,31 +254,27 @@ impl Handle {
     pub fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), StoreError> {
         self.db.write(move |conn| {
             let now = now.to_string();
-            conn.execute(
-                "UPDATE message_headers SET read_at = ?1 WHERE id = ?2",
-                params![now, i64::from(id.0)],
-            )
-            .map(|_| ())
+            conn.prepare_cached("UPDATE message_headers SET read_at = ?1 WHERE id = ?2")?
+                .execute(params![now, i64::from(id.0)])
+                .map(|_| ())
         })
     }
 
     pub fn mark_unread(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.write(move |conn| {
-            conn.execute(
-                "UPDATE message_headers SET read_at = NULL WHERE id = ?1",
-                params![i64::from(id.0)],
-            )
-            .map(|_| ())
+            conn.prepare_cached("UPDATE message_headers SET read_at = NULL WHERE id = ?1")?
+                .execute(params![i64::from(id.0)])
+                .map(|_| ())
         })
     }
 
     /// Mark a message as delivered (NTS confirmed delivery).
     pub fn mark_delivered(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.write(move |conn| {
-            conn.execute(
+            conn.prepare_cached(
                 "UPDATE message_headers SET delivered = 1 WHERE id = ?1 AND killed = 0",
-                params![i64::from(id.0)],
-            )
+            )?
+            .execute(params![i64::from(id.0)])
             .map(|_| ())
         })
     }
@@ -366,7 +363,8 @@ impl Handle {
     #[cfg(any(test, feature = "test-util"))]
     pub fn drop_body_for_tests(&self, id: message::Id) -> Result<(), StoreError> {
         self.db.write(move |conn| {
-            conn.execute("DELETE FROM message_bodies WHERE msg_id = ?1", params![i64::from(id.0)])
+            conn.prepare_cached("DELETE FROM message_bodies WHERE msg_id = ?1")?
+                .execute(params![i64::from(id.0)])
                 .map(|_| ())
         })
     }
@@ -384,7 +382,7 @@ impl Handle {
 
     pub fn bulletins_since(&self, id: message::Id) -> Result<Vec<message::Header>, StoreError> {
         self.db.read(move |conn| {
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare_cached(
                 "SELECT * FROM message_headers \
                  WHERE id > ?1 AND msg_type = 'B' AND killed = 0 AND held = 0 ORDER BY id ASC",
             )?;
@@ -395,11 +393,12 @@ impl Handle {
 
     pub fn who_has_unread(&self) -> Result<Vec<message::Recipient>, StoreError> {
         self.db.read(|conn| {
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare_cached(
                 "SELECT DISTINCT to_call FROM message_headers \
                  WHERE msg_type = 'P' AND read_at IS NULL AND killed = 0 AND held = 0 ORDER BY to_call",
             )?;
-            let rows = stmt.query_map([], |row| row.get::<_, String>(0).map(message::Recipient::from))?;
+            let rows =
+                stmt.query_map([], |row| row.get::<_, String>(0).map(message::Recipient::from))?;
             rows.collect::<Result<Vec<_>, _>>()
         })
     }
@@ -543,7 +542,7 @@ fn load_attachments(
     conn: &Connection,
     msg_id: message::Id,
 ) -> Result<Vec<message::Attachment>, StoreError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT name, content_type, size FROM attachments \
              WHERE msg_id = ?1 ORDER BY idx",
     )?;
@@ -562,7 +561,8 @@ fn load_attachments(
 fn do_next_id(conn: &Connection) -> Result<message::Id, StoreError> {
     // Check the meta table first.
     let from_meta: Option<String> = conn
-        .query_row("SELECT value FROM meta WHERE key = 'next_id'", [], |row| row.get(0))
+        .prepare_cached("SELECT value FROM meta WHERE key = 'next_id'")?
+        .query_row([], |row| row.get(0))
         .optional()?;
 
     if let Some(val) = from_meta
@@ -572,8 +572,9 @@ fn do_next_id(conn: &Connection) -> Result<message::Id, StoreError> {
     }
 
     // Fall back to max(id) + 1.
-    let max_id: u32 =
-        conn.query_row("SELECT COALESCE(MAX(id), 0) FROM message_headers", [], |row| row.get(0))?;
+    let max_id: u32 = conn
+        .prepare_cached("SELECT COALESCE(MAX(id), 0) FROM message_headers")?
+        .query_row([], |row| row.get(0))?;
 
     Ok(message::Id(max_id + 1))
 }
@@ -589,43 +590,42 @@ fn do_create_message(
 ) -> Result<message::Id, StoreError> {
     let id = do_next_id(tx)?;
     let bid = new.bid.unwrap_or_else(|| message::Bid::assigned(id, bbs));
-    tx.execute(
-        "INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)",
-        params![bid.as_str(), new.created.to_string()],
-    )
-    .map_err(|e| match e {
-        rusqlite::Error::SqliteFailure(f, _)
-            if f.code == rusqlite::ErrorCode::ConstraintViolation =>
-        {
-            StoreError::DuplicateBid(bid.clone())
-        }
-        e => StoreError::Database(e),
-    })?;
+    tx.prepare_cached("INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)")?
+        .execute(params![bid.as_str(), new.created.to_string()])
+        .map_err(|e| match e {
+            rusqlite::Error::SqliteFailure(f, _)
+                if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+            {
+                StoreError::DuplicateBid(bid.clone())
+            }
+            e => StoreError::Database(e),
+        })?;
 
     let id_val = i64::from(id.0);
     let msg_type = new.msg_type.as_char().to_string();
     let dst = new.dst.columns();
 
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO message_headers \
          (id, msg_type, from_call, to_call, at_bbs, bid, subject, \
           body_length, created, held) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![
-            id_val,
-            msg_type,
-            new.from.to_string(),
-            dst.to,
-            dst.at,
-            bid.as_str(),
-            new.subject,
-            param_usize(body.len()),
-            crate::store::db_timestamp(new.created),
-            new.held,
-        ],
-    )?;
+    )?
+    .execute(params![
+        id_val,
+        msg_type,
+        new.from.to_string(),
+        dst.to,
+        dst.at,
+        bid.as_str(),
+        new.subject,
+        param_usize(body.len()),
+        crate::store::db_timestamp(new.created),
+        new.held,
+    ])?;
 
-    tx.execute("INSERT INTO message_bodies (msg_id, body) VALUES (?1, ?2)", params![id_val, body])?;
+    tx.prepare_cached("INSERT INTO message_bodies (msg_id, body) VALUES (?1, ?2)")?
+        .execute(params![id_val, body])?;
 
     for (idx, data) in attachment_data.iter().enumerate() {
         let att = new.attachments.get(idx).cloned().unwrap_or_else(|| message::Attachment {
@@ -633,31 +633,34 @@ fn do_create_message(
             content_type: "application/octet-stream".to_string(),
             size: data.len(),
         });
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO attachments (msg_id, idx, name, content_type, size) \
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id_val, param_usize(idx), att.name, att.content_type, param_usize(att.size)],
-        )?;
+        )?
+        .execute(params![
+            id_val,
+            param_usize(idx),
+            att.name,
+            att.content_type,
+            param_usize(att.size)
+        ])?;
 
-        tx.execute(
-            "INSERT INTO attachment_data (msg_id, idx, data) VALUES (?1, ?2, ?3)",
-            params![id_val, param_usize(idx), data.as_slice()],
-        )?;
+        tx.prepare_cached("INSERT INTO attachment_data (msg_id, idx, data) VALUES (?1, ?2, ?3)")?
+            .execute(params![id_val, param_usize(idx), data.as_slice()])?;
     }
 
     // Advance next_id.
     let new_next = id.0 + 1;
-    tx.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES ('next_id', ?1)",
-        params![new_next.to_string()],
-    )?;
+    tx.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('next_id', ?1)")?
+        .execute(params![new_next.to_string()])?;
 
     Ok(id)
 }
 
 fn do_kill_message(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
     let changed = conn
-        .execute("UPDATE message_headers SET killed = 1 WHERE id = ?1", params![i64::from(id.0)])?;
+        .prepare_cached("UPDATE message_headers SET killed = 1 WHERE id = ?1")?
+        .execute(params![i64::from(id.0)])?;
     if changed == 0 {
         return Err(StoreError::NotFound(id));
     }
@@ -665,43 +668,46 @@ fn do_kill_message(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreE
 }
 
 fn do_hold(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
-    conn.execute("UPDATE message_headers SET held = 1 WHERE id = ?1", params![i64::from(id.0)])?;
+    conn.prepare_cached("UPDATE message_headers SET held = 1 WHERE id = ?1")?
+        .execute(params![i64::from(id.0)])?;
     Ok(())
 }
 
 fn do_unhold(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
-    conn.execute("UPDATE message_headers SET held = 0 WHERE id = ?1", params![i64::from(id.0)])?;
+    conn.prepare_cached("UPDATE message_headers SET held = 0 WHERE id = ?1")?
+        .execute(params![i64::from(id.0)])?;
     Ok(())
 }
 
 fn do_unkill(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
-    conn.execute("UPDATE message_headers SET killed = 0 WHERE id = ?1", params![i64::from(id.0)])?;
+    conn.prepare_cached("UPDATE message_headers SET killed = 0 WHERE id = ?1")?
+        .execute(params![i64::from(id.0)])?;
     Ok(())
 }
 
 fn do_kill_by_ids(tx: &Transaction<'_>, ids: &[message::Id]) -> Result<(), StoreError> {
     for &id in ids {
-        tx.execute(
-            "UPDATE message_headers SET killed = 1 WHERE id = ?1",
-            params![i64::from(id.0)],
-        )?;
+        tx.prepare_cached("UPDATE message_headers SET killed = 1 WHERE id = ?1")?
+            .execute(params![i64::from(id.0)])?;
     }
     Ok(())
 }
 
 fn purge_killed_within(tx: &Transaction<'_>) -> Result<Vec<message::Id>, StoreError> {
     let ids: Vec<message::Id> = {
-        let mut stmt = tx.prepare("SELECT id FROM message_headers WHERE killed = 1")?;
+        let mut stmt = tx.prepare_cached("SELECT id FROM message_headers WHERE killed = 1")?;
         stmt.query_map([], |row| Ok(message::Id(row.get(0)?)))?.collect::<Result<Vec<_>, _>>()?
     };
 
     for &id in &ids {
         let id_val = i64::from(id.0);
-        tx.execute("DELETE FROM send_queue WHERE msg_id = ?1", params![id_val])?;
-        tx.execute("DELETE FROM attachment_data WHERE msg_id = ?1", params![id_val])?;
-        tx.execute("DELETE FROM attachments WHERE msg_id = ?1", params![id_val])?;
-        tx.execute("DELETE FROM message_bodies WHERE msg_id = ?1", params![id_val])?;
-        tx.execute("DELETE FROM message_headers WHERE id = ?1", params![id_val])?;
+        tx.prepare_cached("DELETE FROM send_queue WHERE msg_id = ?1")?.execute(params![id_val])?;
+        tx.prepare_cached("DELETE FROM attachment_data WHERE msg_id = ?1")?
+            .execute(params![id_val])?;
+        tx.prepare_cached("DELETE FROM attachments WHERE msg_id = ?1")?.execute(params![id_val])?;
+        tx.prepare_cached("DELETE FROM message_bodies WHERE msg_id = ?1")?
+            .execute(params![id_val])?;
+        tx.prepare_cached("DELETE FROM message_headers WHERE id = ?1")?.execute(params![id_val])?;
     }
     Ok(ids)
 }
@@ -725,13 +731,13 @@ fn bids_created_before(conn: &Connection, cutoff: Timestamp) -> Result<Vec<Strin
 
 fn delete_bids(conn: &Transaction<'_>, bids: &[String]) -> Result<usize, StoreError> {
     for bid in bids {
-        conn.execute("DELETE FROM msg_bids WHERE bid = ?1", params![bid])?;
+        conn.prepare_cached("DELETE FROM msg_bids WHERE bid = ?1")?.execute(params![bid])?;
     }
     Ok(bids.len())
 }
 
 fn bids_created(conn: &Connection) -> rusqlite::Result<Vec<(String, Timestamp)>> {
-    let mut stmt = conn.prepare("SELECT bid, created FROM msg_bids")?;
+    let mut stmt = conn.prepare_cached("SELECT bid, created FROM msg_bids")?;
     let rows = stmt.query_map([], |row| {
         let created: String = row.get(1)?;
         Ok((row.get::<_, String>(0)?, parse_db_timestamp(&created)?))
@@ -751,17 +757,16 @@ fn do_run_housekeeping(
 
 fn do_set_next_id(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreError> {
     // Reject if the requested ID would collide with existing messages.
-    let max_id: u32 =
-        conn.query_row("SELECT COALESCE(MAX(id), 0) FROM message_headers", [], |row| row.get(0))?;
+    let max_id: u32 = conn
+        .prepare_cached("SELECT COALESCE(MAX(id), 0) FROM message_headers")?
+        .query_row([], |row| row.get(0))?;
 
     if id.0 <= max_id {
         return Err(StoreError::NextIdTaken { wanted: id, max: message::Id(max_id) });
     }
 
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES ('next_id', ?1)",
-        params![id.0.to_string()],
-    )?;
+    conn.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('next_id', ?1)")?
+        .execute(params![id.0.to_string()])?;
 
     Ok(())
 }
@@ -773,11 +778,8 @@ fn do_get_header(
     id: message::Id,
 ) -> Result<Option<message::Header>, StoreError> {
     let row = conn
-        .query_row(
-            "SELECT * FROM message_headers WHERE id = ?1",
-            params![i64::from(id.0)],
-            row_to_header,
-        )
+        .prepare_cached("SELECT * FROM message_headers WHERE id = ?1")?
+        .query_row(params![i64::from(id.0)], row_to_header)
         .optional()?;
 
     match row {
@@ -790,13 +792,10 @@ fn do_get_header(
 }
 
 fn do_read_body(conn: &Connection, id: message::Id) -> Result<String, StoreError> {
-    conn.query_row(
-        "SELECT body FROM message_bodies WHERE msg_id = ?1",
-        params![i64::from(id.0)],
-        |row| row.get(0),
-    )
-    .optional()?
-    .ok_or(StoreError::NotFound(id))
+    conn.prepare_cached("SELECT body FROM message_bodies WHERE msg_id = ?1")?
+        .query_row(params![i64::from(id.0)], |row| row.get(0))
+        .optional()?
+        .ok_or(StoreError::NotFound(id))
 }
 
 fn do_read_attachment(
@@ -804,13 +803,10 @@ fn do_read_attachment(
     msg_id: message::Id,
     index: usize,
 ) -> Result<Vec<u8>, StoreError> {
-    conn.query_row(
-        "SELECT data FROM attachment_data WHERE msg_id = ?1 AND idx = ?2",
-        params![msg_id.0, param_usize(index)],
-        |row| row.get(0),
-    )
-    .optional()?
-    .ok_or(StoreError::NoAttachment { id: msg_id, index })
+    conn.prepare_cached("SELECT data FROM attachment_data WHERE msg_id = ?1 AND idx = ?2")?
+        .query_row(params![msg_id.0, param_usize(index)], |row| row.get(0))
+        .optional()?
+        .ok_or(StoreError::NoAttachment { id: msg_id, index })
 }
 
 fn do_list_for_user(
@@ -819,7 +815,7 @@ fn do_list_for_user(
     since_id: message::Id,
     limit: usize,
 ) -> Result<Vec<message::Header>, StoreError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT * FROM message_headers \
              WHERE to_call = ?1 AND msg_type = 'P' AND killed = 0 AND id > ?2 \
              ORDER BY id ASC LIMIT ?3",
@@ -837,7 +833,7 @@ fn do_list_bulletins(
     since_id: message::Id,
     limit: usize,
 ) -> Result<Vec<message::Header>, StoreError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT * FROM message_headers \
              WHERE to_call = ?1 AND msg_type = 'B' AND killed = 0 AND id > ?2 \
              ORDER BY id ASC LIMIT ?3",
@@ -854,7 +850,7 @@ fn do_list_all(
     since_id: message::Id,
     limit: usize,
 ) -> Result<Vec<message::Header>, StoreError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT * FROM message_headers \
              WHERE killed = 0 AND id > ?1 ORDER BY id ASC LIMIT ?2",
     )?;
@@ -865,24 +861,23 @@ fn do_list_all(
 }
 
 fn do_count_new_for(conn: &Connection, call: &str) -> rusqlite::Result<usize> {
-    conn.query_row(
+    conn.prepare_cached(
         "SELECT COUNT(*) FROM message_headers \
          WHERE to_call = ?1 AND msg_type = 'P' AND read_at IS NULL AND killed = 0",
-        params![call],
-        |row| row.get::<_, i64>(0).and_then(column_usize),
-    )
+    )?
+    .query_row(params![call], |row| row.get::<_, i64>(0).and_then(column_usize))
 }
 
 fn do_has_bid(conn: &Connection, bid: &str) -> rusqlite::Result<bool> {
-    conn.query_row("SELECT 1 FROM msg_bids WHERE bid = ?1", params![bid], |_| Ok(()))
+    conn.prepare_cached("SELECT 1 FROM msg_bids WHERE bid = ?1")?
+        .query_row(params![bid], |_| Ok(()))
         .optional()
         .map(|opt| opt.is_some())
 }
 
 fn do_message_count(conn: &Connection) -> rusqlite::Result<usize> {
-    conn.query_row("SELECT COUNT(*) FROM message_headers WHERE killed = 0", [], |row| {
-        row.get::<_, i64>(0).and_then(column_usize)
-    })
+    conn.prepare_cached("SELECT COUNT(*) FROM message_headers WHERE killed = 0")?
+        .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))
 }
 
 // -- Send queue operations ---------------------------------------------------
@@ -895,11 +890,11 @@ fn do_enqueue_for_remotes(
 ) -> Result<(), StoreError> {
     let now = now.to_string();
     for remote in remotes {
-        tx.execute(
+        tx.prepare_cached(
             "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
              VALUES (?1, ?2, ?3)",
-            params![remote.to_string(), i64::from(msg_id.0), now],
-        )?;
+        )?
+        .execute(params![remote.to_string(), i64::from(msg_id.0), now])?;
     }
     Ok(())
 }
@@ -910,24 +905,20 @@ fn do_confirm_sent(
     remote: &station::Id,
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    tx.execute(
-        "DELETE FROM send_queue WHERE remote_id = ?1 AND msg_id = ?2",
-        params![remote.to_string(), i64::from(msg_id.0)],
-    )?;
+    tx.prepare_cached("DELETE FROM send_queue WHERE remote_id = ?1 AND msg_id = ?2")?
+        .execute(params![remote.to_string(), i64::from(msg_id.0)])?;
 
-    let remaining: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM send_queue WHERE msg_id = ?1",
-        params![i64::from(msg_id.0)],
-        |row| row.get(0),
-    )?;
+    let remaining: i64 = tx
+        .prepare_cached("SELECT COUNT(*) FROM send_queue WHERE msg_id = ?1")?
+        .query_row(params![i64::from(msg_id.0)], |row| row.get(0))?;
 
     if remaining == 0 {
         let now = now.to_string();
-        tx.execute(
+        tx.prepare_cached(
             "UPDATE message_headers SET forwarded_at = ?1 \
              WHERE id = ?2 AND forwarded_at IS NULL AND killed = 0 AND delivered = 0",
-            params![now, i64::from(msg_id.0)],
-        )?;
+        )?
+        .execute(params![now, i64::from(msg_id.0)])?;
     }
     Ok(())
 }
@@ -936,7 +927,7 @@ fn do_pending_for_remote(
     conn: &Connection,
     remote: &station::Id,
 ) -> Result<Vec<message::Id>, StoreError> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT sq.msg_id FROM send_queue sq \
              JOIN message_headers mh ON sq.msg_id = mh.id \
              WHERE sq.remote_id = ?1 \
@@ -951,7 +942,7 @@ fn do_pending_for_remote(
 }
 
 fn do_all_headers(conn: &Connection) -> Result<Vec<message::Header>, StoreError> {
-    let mut stmt = conn.prepare("SELECT * FROM message_headers ORDER BY id ASC")?;
+    let mut stmt = conn.prepare_cached("SELECT * FROM message_headers ORDER BY id ASC")?;
 
     let rows = stmt.query_map([], row_to_header)?;
 
@@ -977,7 +968,7 @@ fn headers(
     sql: &str,
     params: Vec<Value>,
 ) -> Result<Vec<message::Header>, StoreError> {
-    let mut stmt = conn.prepare(sql)?;
+    let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(params), row_to_header)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -988,7 +979,7 @@ fn do_categories(conn: &Connection) -> Result<Vec<Category>, StoreError> {
          WHERE msg_type = 'B' AND killed = 0 AND NOT {EMAIL_DST} \
          GROUP BY to_call ORDER BY to_call"
     );
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map([], |row| {
         Ok(Category {
             name: message::Recipient::from(row.get::<_, String>(0)?),
@@ -1009,9 +1000,9 @@ fn do_search(conn: &Connection, text: &str, skip: usize, take: usize) -> Result<
          OR instr(upper(subject), ?1) > 0"
     );
     let tx = conn.unchecked_transaction()?;
-    let total = tx.query_row(&format!("SELECT COUNT(*) {matching}"), params![text], |row| {
-        row.get::<_, i64>(0).and_then(column_usize)
-    })?;
+    let total = tx
+        .prepare_cached(&format!("SELECT COUNT(*) {matching}"))?
+        .query_row(params![text], |row| row.get::<_, i64>(0).and_then(column_usize))?;
     let page = format!("SELECT * {matching} ORDER BY id DESC LIMIT ?2 OFFSET ?3");
     let headers = headers(
         &tx,
@@ -1032,7 +1023,7 @@ fn do_unforwarded_email(conn: &Connection, relay: Value) -> Result<Vec<message::
          WHERE forwarded_at IS NULL AND killed = 0 AND held = 0 \
          AND ({EMAIL_DST} OR at_bbs = ? COLLATE NOCASE) ORDER BY id ASC"
     );
-    let mut stmt = conn.prepare(&sql)?;
+    let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map([relay], |row| Ok(message::Id(row.get(0)?)))?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }

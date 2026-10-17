@@ -59,7 +59,9 @@ impl Handle {
 
     /// Reset the changed flag on all records.
     pub fn clear_changed(&self) -> Result<(), StoreError> {
-        self.db.write(|conn| conn.execute("UPDATE wp_records SET changed = 0", []).map(|_| ()))
+        self.db.write(|conn| {
+            conn.prepare_cached("UPDATE wp_records SET changed = 0")?.execute([]).map(|_| ())
+        })
     }
 
     /// Promote secondary records to primary after stability threshold.
@@ -89,9 +91,8 @@ impl Handle {
     /// Return the total number of stored records.
     pub fn record_count(&self) -> Result<usize, StoreError> {
         self.db.read(|conn| {
-            conn.query_row("SELECT COUNT(*) FROM wp_records", [], |row| {
-                row.get::<_, i64>(0).and_then(column_usize)
-            })
+            conn.prepare_cached("SELECT COUNT(*) FROM wp_records")?
+                .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))
         })
     }
 
@@ -151,16 +152,13 @@ fn seconds(stored: i64) -> rusqlite::Result<Option<Timestamp>> {
 }
 
 fn do_lookup(conn: &Connection, call: &station::Callsign) -> rusqlite::Result<Option<wp::Record>> {
-    conn.query_row(
-        "SELECT * FROM wp_records WHERE callsign = ?1",
-        params![call.as_str()],
-        row_to_record,
-    )
-    .optional()
+    conn.prepare_cached("SELECT * FROM wp_records WHERE callsign = ?1")?
+        .query_row(params![call.as_str()], row_to_record)
+        .optional()
 }
 
 fn do_all_records(conn: &Connection) -> Result<Vec<wp::Record>, StoreError> {
-    let mut stmt = conn.prepare("SELECT * FROM wp_records ORDER BY callsign ASC")?;
+    let mut stmt = conn.prepare_cached("SELECT * FROM wp_records ORDER BY callsign ASC")?;
     let rows = stmt.query_map([], row_to_record)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
@@ -179,27 +177,27 @@ fn do_update(
 }
 
 fn do_write(conn: &Transaction<'_>, record: &wp::Record) -> Result<(), StoreError> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT OR REPLACE INTO wp_records (callsign, name, wp_type, changed, seen_count, \
          last_modified, last_seen, first_homebbs, second_homebbs, \
          first_zip, second_zip, first_qth, second_qth) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-        params![
-            record.callsign.as_str(),
-            record.name,
-            record.wp_type.as_char().to_string(),
-            record.changed,
-            record.seen_count,
-            record.last_modified.map_or(0, jiff::Timestamp::as_second),
-            record.last_seen.map_or(0, jiff::Timestamp::as_second),
-            record.first_homebbs.as_deref().unwrap_or_default(),
-            record.second_homebbs.as_deref().unwrap_or_default(),
-            record.first_zip,
-            record.second_zip,
-            record.first_qth,
-            record.second_qth,
-        ],
-    )?;
+    )?
+    .execute(params![
+        record.callsign.as_str(),
+        record.name,
+        record.wp_type.as_char().to_string(),
+        record.changed,
+        record.seen_count,
+        record.last_modified.map_or(0, jiff::Timestamp::as_second),
+        record.last_seen.map_or(0, jiff::Timestamp::as_second),
+        record.first_homebbs.as_deref().unwrap_or_default(),
+        record.second_homebbs.as_deref().unwrap_or_default(),
+        record.first_zip,
+        record.second_zip,
+        record.first_qth,
+        record.second_qth,
+    ])?;
     Ok(())
 }
 

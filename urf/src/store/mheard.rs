@@ -87,21 +87,20 @@ impl Handle {
     pub fn trim(&self) -> Result<usize, StoreError> {
         let keep = self.keep;
         self.db.write(move |conn| {
-            conn.execute(
+            conn.prepare_cached(
                 "DELETE FROM mheard WHERE rowid NOT IN (\
                     SELECT rowid FROM mheard ORDER BY last_heard DESC LIMIT ?1\
                  )",
-                params![param_usize(keep)],
-            )
+            )?
+            .execute(params![param_usize(keep)])
         })
     }
 
     /// Return the total number of stored entries.
     pub fn count(&self) -> Result<usize, StoreError> {
         self.db.read(|conn| {
-            conn.query_row("SELECT COUNT(*) FROM mheard", [], |row| {
-                row.get::<_, i64>(0).and_then(column_usize)
-            })
+            conn.prepare_cached("SELECT COUNT(*) FROM mheard")?
+                .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))
         })
     }
 }
@@ -119,23 +118,24 @@ fn do_update(conn: &Transaction<'_>, heard: &mheard::Heard) -> Result<(), StoreE
     let (frequency, locator) =
         (heard.frequency.as_deref().unwrap_or(""), heard.locator.as_deref().unwrap_or(""));
     // Try to update existing entry first (same port, station, mode).
-    let updated = conn.execute(
-        "UPDATE mheard SET count = count + 1, last_heard = ?1, digis = ?2, \
-             frequency = ?3, locator = ?4 \
-             WHERE port = ?5 AND station = ?6 AND mode = ?7",
-        params![timestamp, digis, frequency, locator, port, station, mode],
-    )?;
+    let updated = conn
+        .prepare_cached(
+            "UPDATE mheard SET count = count + 1, last_heard = ?1, digis = ?2, \
+                 frequency = ?3, locator = ?4 \
+                 WHERE port = ?5 AND station = ?6 AND mode = ?7",
+        )?
+        .execute(params![timestamp, digis, frequency, locator, port, station, mode])?;
 
     if updated > 0 {
         return Ok(());
     }
 
     // New entry — insert it.
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO mheard (port, station, mode, count, last_heard, digis, frequency, locator) \
          VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7)",
-        params![port, station, mode, timestamp, digis, frequency, locator],
-    )?;
+    )?
+    .execute(params![port, station, mode, timestamp, digis, frequency, locator])?;
 
     Ok(())
 }
@@ -195,7 +195,7 @@ fn do_entries_for_port(
     port: &str,
     keep: usize,
 ) -> rusqlite::Result<Vec<mheard::Entry>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
              FROM mheard WHERE port = ?1 ORDER BY last_heard DESC LIMIT ?2",
     )?;
@@ -203,7 +203,7 @@ fn do_entries_for_port(
 }
 
 fn do_all_entries(conn: &Connection, keep: usize) -> rusqlite::Result<Vec<mheard::Entry>> {
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare_cached(
         "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
              FROM mheard ORDER BY last_heard DESC LIMIT ?1",
     )?;

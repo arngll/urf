@@ -24,6 +24,8 @@ use crate::store::error::StoreError;
 /// Channel capacity for the actor's request queue.
 const CHANNEL_CAPACITY: usize = 256;
 
+const STATEMENT_CACHE: usize = 128;
+
 /// Standard PRAGMA settings applied to every store connection.
 const PRAGMAS: &str = "PRAGMA synchronous = NORMAL;
 PRAGMA foreign_keys = ON;";
@@ -32,7 +34,8 @@ const BUSY_TIMEOUT: &str = "PRAGMA busy_timeout = 5000;";
 const WAL: &str = "PRAGMA journal_mode = WAL;";
 const WAIT_FOR_WRITER: &str = "BEGIN IMMEDIATE; COMMIT;";
 
-const QUERY_ONLY: &str = "query_only";
+const QUERY_ONLY: &str = "PRAGMA query_only = 1";
+const WRITABLE: &str = "PRAGMA query_only = 0";
 
 /// A boxed closure that runs on the actor thread.
 type Job = Box<dyn FnOnce(&Connection) + Send>;
@@ -55,10 +58,11 @@ impl DbActor {
     /// given schema, then spawn the actor thread.
     pub fn open(path: &Path, schema: &'static str, thread_name: &str) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
+        conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         conn.execute_batch(BUSY_TIMEOUT)?;
         wal(&conn)?;
         conn.execute_batch(PRAGMAS)?;
-        conn.pragma_update(None, QUERY_ONLY, true)?;
+        conn.prepare_cached(QUERY_ONLY)?.execute([])?;
         immediate(&conn, |tx| tx.execute_batch(schema))?;
 
         let (tx, rx) = sync_channel::<Job>(CHANNEL_CAPACITY);
@@ -134,7 +138,7 @@ fn immediate<T, E: Into<StoreError>>(
     conn: &Connection,
     f: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
 ) -> Result<T, StoreError> {
-    conn.pragma_update(None, QUERY_ONLY, false)?;
+    conn.prepare_cached(WRITABLE)?.execute([])?;
     let done = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
         .map_err(StoreError::from)
         .and_then(|tx| {
@@ -142,7 +146,7 @@ fn immediate<T, E: Into<StoreError>>(
             tx.commit()?;
             Ok(value)
         });
-    conn.pragma_update(None, QUERY_ONLY, true)?;
+    conn.prepare_cached(QUERY_ONLY)?.execute([])?;
     done
 }
 #[cfg(test)]
