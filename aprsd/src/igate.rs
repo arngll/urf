@@ -606,7 +606,7 @@ mod tests {
     fn test_config() -> AprsConfig {
         AprsConfig {
             id: "N0CALL-5".to_string(),
-            ports: vec!["vhf0".to_owned()],
+            ports: vec![port("vhf0")],
             beacon: Some(AprsBeacon { interval: Duration::from_secs(60), ..AprsBeacon::default() }),
             position: Some(Position::new(42.0, -72.0)),
             ..Default::default()
@@ -977,11 +977,12 @@ mod tests {
     fn the_ports_aprs_is_configured_for_are_named() {
         let station = |ports: &[&str]| AprsConfig {
             id: "N7LEM-9".into(),
-            ports: ports.iter().map(|p| (*p).to_owned()).collect(),
+            ports: ports.iter().copied().map(port).collect(),
             ..AprsConfig::default()
         };
-        let offered =
-            |names: &[&str]| -> Vec<String> { names.iter().map(|n| (*n).to_owned()).collect() };
+        let offered = |names: &[&str]| -> Vec<urf::types::port::Name> {
+            names.iter().copied().map(port).collect()
+        };
         let ports = |igate: &Igate| igate.config().ports.clone();
 
         let igate = Igate::for_service(&station(&["vhf1"]), &offered(&["vhf0", "vhf1"]));
@@ -1001,7 +1002,7 @@ mod tests {
     #[test]
     fn a_frame_heard_through_an_alias_is_not_sent_again_by_aprsd() {
         let station =
-            AprsConfig { id: "N7LEM-9".into(), ports: vec!["vhf".into()], ..AprsConfig::default() };
+            AprsConfig { id: "N7LEM-9".into(), ports: vec![port("vhf")], ..AprsConfig::default() };
         let mut igate = Igate::for_service(&station, &[]);
         let info = b"!4200.00N/07200.00W#";
         for (from, via) in [("W1AW", "WIDE2-2"), ("W2XX", "WIDE1-1"), ("W3XX", "N7LEM-9")] {
@@ -1020,7 +1021,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(sent, Vec::<String>::new(), "{via}");
+            assert_eq!(sent, Vec::<urf::types::port::Name>::new(), "{via}");
         }
     }
 
@@ -1030,7 +1031,7 @@ mod tests {
         Igate::for_service(
             &AprsConfig {
                 id: "N7LEM-9".into(),
-                ports: vec!["vhf".into()],
+                ports: vec![port("vhf")],
                 rx_only,
                 objects: vec![crate::config::AprsObject {
                     name: crate::types::ObjectName::parse("LEMFEST").unwrap(),
@@ -1105,7 +1106,7 @@ mod tests {
         Igate::for_service(
             &AprsConfig {
                 id: "N7LEM-9".into(),
-                ports: vec!["vhf".into()],
+                ports: vec![port("vhf")],
                 rx_only,
                 position,
                 weather: Some(crate::config::AprsWeather {
@@ -1154,7 +1155,7 @@ mod tests {
         let mut igate = Igate::for_service(
             &AprsConfig {
                 id: "N7LEM-9".into(),
-                ports: vec!["vhf".into()],
+                ports: vec![port("vhf")],
                 position: Some(Position::new(47.6, -122.3)),
                 ..AprsConfig::default()
             },

@@ -84,7 +84,10 @@ mod tests {
         assert_eq!(daemon.packetd, urf::dial::Address::Unix("/run/packetd/sessions.sock".into()));
         assert_eq!(daemon.serve, std::net::SocketAddr::from(([127, 0, 0, 1], 60053)));
         let aprs = daemon.aprs;
-        assert_eq!((aprs.id.as_str(), aprs.ports), ("KZ2X-5", vec!["vhf1".to_owned()]));
+        assert_eq!(
+            (aprs.id.as_str(), aprs.ports),
+            ("KZ2X-5", vec![urf::types::port::Name::parse("vhf1").unwrap()])
+        );
         let beacon = aprs.beacon.unwrap();
         assert_eq!(
             (beacon.interval, beacon.status.as_str()),
@@ -178,6 +181,18 @@ mod tests {
                     interval: std::time::Duration::from_secs(1800),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn a_port_that_is_no_port_name_is_refused() {
+        assert_eq!(
+            aprs(r#"ports "vhf" "2 m""#),
+            Err(Error::Invalid(urf::kdl::Invalid {
+                key: "ports".into(),
+                value: "2 m".into(),
+                reason: "a port name has a character outside A-Z, a-z, 0-9, - and _: ' '".into(),
+            }))
         );
     }
 
