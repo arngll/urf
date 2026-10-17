@@ -569,23 +569,14 @@ mod tests {
     }
 
     #[test]
-    fn an_envelope_discriminator_path_follows_the_tone_within_eight_bits() {
-        use std::f32::consts::PI;
-        let rate = 48000.0;
-        let samples_per_bit = 40;
-        let tone = |hz: f32, bits: usize| {
-            (0..bits * samples_per_bit).map(move |n| (2.0 * PI * hz * n as f32 / rate).sin())
-        };
-        let samples: Vec<f32> = tone(1200.0, 40).chain(tone(2200.0, 40)).collect();
-        let envelope = PathSpec {
-            disc: DiscSpec { discriminator: Discriminator::Envelope { q: 6.0 }, lowpass: false },
-            ..afsk_single_path(rate)
-        };
-        let mut pipeline = Pipeline::from_specs(&[envelope], rate);
-        let symbols = pipeline.process(&samples)[0].clone();
-        assert!(symbols.len() >= 80, "{} symbols", symbols.len());
-        assert!(symbols[8..40].iter().all(|&mark| mark), "{:?}", &symbols[..40]);
-        assert!(symbols[48..80].iter().all(|&mark| !mark), "{:?}", &symbols[40..80]);
+    fn an_envelope_discriminator_path_decodes_a_clean_frame_at_each_sample_rate() {
+        for rate in [7200.0, 9600.0, 11025.0, 12000.0, 22050.0, 24000.0, 44100.0, 48000.0] {
+            let specs = [false, true].map(|lowpass| PathSpec {
+                disc: DiscSpec { discriminator: Discriminator::Envelope { q: 2.0 }, lowpass },
+                ..afsk_single_path(rate)
+            });
+            assert_every_path_decodes_a_clean_frame(&specs, rate);
+        }
     }
 
     #[test]

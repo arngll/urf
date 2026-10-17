@@ -50,6 +50,15 @@ mod tests {
     const SAMPLE_RATE: f32 = 48000.0;
 
     #[test]
+    fn the_envelopes_follow_at_the_baud_rate() {
+        let detector = Discriminator::new(9600.0);
+        for envelope in [detector.mark_env, detector.space_env] {
+            assert!((envelope.attack - 0.544_06).abs() < 1e-5, "{}", envelope.attack);
+            assert_eq!(envelope.release, envelope.attack);
+        }
+    }
+
+    #[test]
     fn constant_mark_gives_positive() {
         let mut disc = Discriminator::new(SAMPLE_RATE);
 
