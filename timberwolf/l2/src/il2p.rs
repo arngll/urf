@@ -106,7 +106,7 @@ pub struct Il2pFrame {
 /// flush bits are appended after the data.
 pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
     assert_eq!(input.len(), output.len());
-    let mut state: i32 = 0x00F; // INIT_TX_LSFR
+    let mut state: u16 = 0x00F; // INIT_TX_LSFR
 
     output.fill(0);
     // The pipeline's five flushed bits stand in for the five skipped at
@@ -121,7 +121,7 @@ pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
     for (ib, &byte) in input.iter().enumerate() {
         let mut im = 0x80u8;
         while im != 0 {
-            let in_bit = if byte & im != 0 { 1 } else { 0 };
+            let in_bit = byte & im != 0;
             let out_bit = scramble_bit(&mut state, in_bit);
 
             // Skip first 5 output bits (pipeline delay).
@@ -137,21 +137,23 @@ pub(crate) fn scramble_block(input: &[u8], output: &mut [u8]) {
 
     // Flush 5 extra bits.
     for _ in 0..5 {
-        out.push(scramble_bit(&mut state, 0));
+        out.push(scramble_bit(&mut state, false));
     }
 }
 
-fn scramble_bit(state: &mut i32, in_bit: i32) -> i32 {
+fn scramble_bit(state: &mut u16, in_bit: bool) -> bool {
     // Scramble bit (from Direwolf).
-    let out_bit = ((*state >> 4) ^ *state) & 1;
+    let in_bit = u16::from(in_bit);
+    let out_bit = ((*state >> 4) ^ *state) & 1 != 0;
     *state = ((((in_bit ^ *state) & 1) << 9) | (*state ^ ((*state & 1) << 4))) >> 1;
     out_bit
 }
 
-fn descramble_bit(state: &mut i32, in_bit: i32) -> i32 {
+fn descramble_bit(state: &mut u16, in_bit: bool) -> bool {
     // Descramble bit (from Direwolf).
-    let out_bit = (in_bit ^ *state) & 1;
-    *state = ((*state >> 1) | ((in_bit & 1) << 8)) ^ ((in_bit & 1) << 3);
+    let in_bit = u16::from(in_bit);
+    let out_bit = (in_bit ^ *state) & 1 != 0;
+    *state = ((*state >> 1) | (in_bit << 8)) ^ (in_bit << 3);
     out_bit
 }
 
@@ -162,8 +164,8 @@ struct BitsOut<'a> {
 }
 
 impl BitsOut<'_> {
-    fn push(&mut self, bit: i32) {
-        if bit != 0 {
+    fn push(&mut self, bit: bool) {
+        if bit {
             self.output[self.byte] |= self.mask;
         }
         self.mask >>= 1;
@@ -179,17 +181,17 @@ impl BitsOut<'_> {
 /// No pipeline delay — output is immediate.
 pub(crate) fn descramble_block(input: &[u8], output: &mut [u8]) {
     assert_eq!(input.len(), output.len());
-    let mut state: i32 = 0x1F0; // INIT_RX_LSFR
+    let mut state: u16 = 0x1F0; // INIT_RX_LSFR
 
     output.fill(0);
 
     for (b, &byte) in input.iter().enumerate() {
         let mut m = 0x80u8;
         while m != 0 {
-            let in_bit = if byte & m != 0 { 1 } else { 0 };
+            let in_bit = byte & m != 0;
             let out_bit = descramble_bit(&mut state, in_bit);
 
-            if out_bit != 0 {
+            if out_bit {
                 output[b] |= m;
             }
             m >>= 1;
@@ -655,25 +657,26 @@ mod tests {
 
         #[test]
         fn bits_descramble_to_themselves_five_bits_after_they_scramble(
-            bits in prop::collection::vec(0..=1i32, 0..=8 * MAX_BLOCK_DATA),
+            bits in prop::collection::vec(any::<bool>(), 0..=8 * MAX_BLOCK_DATA),
         ) {
             let (mut tx, mut rx) = (0x00F, 0x1F0);
-            let scrambled: Vec<i32> = bits
+            let scrambled: Vec<bool> = bits
                 .iter()
-                .chain(&[0; 5])
+                .chain(&[false; 5])
                 .map(|&bit| scramble_bit(&mut tx, bit))
                 .skip(5)
                 .collect();
-            let descrambled: Vec<i32> =
+            let descrambled: Vec<bool> =
                 scrambled.into_iter().map(|bit| descramble_bit(&mut rx, bit)).collect();
             prop_assert_eq!(descrambled, bits);
         }
 
         #[test]
-        fn any_register_steps_any_bit_to_a_bit(register in any::<i32>(), bit in any::<i32>()) {
+        fn any_register_steps_any_bit_to_a_bit(register in 0..0x200u16, bit in any::<bool>()) {
             let (mut tx, mut rx) = (register, register);
-            prop_assert!(matches!(scramble_bit(&mut tx, bit), 0 | 1));
-            prop_assert!(matches!(descramble_bit(&mut rx, bit), 0 | 1));
+            scramble_bit(&mut tx, bit);
+            descramble_bit(&mut rx, bit);
+            prop_assert!(tx < 0x200 && rx < 0x200, "the registers stay nine bits: {tx:#x} {rx:#x}");
         }
 
         #[test]
