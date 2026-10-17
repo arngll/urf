@@ -281,6 +281,26 @@ mod tests {
     }
 
     #[test]
+    fn a_port_name_is_shared_by_reference_count() {
+        let name = Name::parse("vhf").unwrap();
+        assert_eq!(name.shared(), std::sync::Arc::from("vhf"));
+        assert_eq!(name, "vhf");
+    }
+
+    #[test]
+    fn a_port_known_only_by_its_number_is_named_for_it() {
+        assert_eq!(Name::numbered(Num::new(7).unwrap()).to_string(), "port-7");
+        assert_eq!(Name::numbered(LOCAL).to_string(), "port-65535");
+    }
+
+    #[test]
+    fn the_loopback_is_the_top_number_and_is_called_local() {
+        assert_eq!((LOCAL.get(), HIGHEST), (65535, 65534));
+        assert_eq!(Name::local(), LOCAL_NAME);
+        assert_eq!(Name::local().to_string(), "LOCAL");
+    }
+
+    #[test]
     fn port_names_join_as_their_text() {
         assert_eq!([Name::parse("vhf").unwrap(), Name::parse("hf").unwrap()].join(", "), "vhf, hf");
     }
