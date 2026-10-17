@@ -33,10 +33,9 @@ fn vhf() -> port::Name {
 async fn attached(double: Double) -> Protocol {
     let channel = serve(double).await;
     let (monitor, _) = broadcast::channel(4);
-    let listeners = Listeners::at(&[config::services::Address::Ax25 {
-        id: id("N7LEM"),
-        ports: config::services::Ports::Every,
-    }]);
+    let destinations =
+        crate::session::Destinations::from_config(&crate::test_util::test_config()).unwrap();
+    let listeners = Listeners::new(&id("N7LEM"), None, &destinations);
     let (ports, handle) = (Arc::new(Ports::default()), watch::channel(None));
     let (router, waiting) = watch::channel(None);
     let attaching = Attaching {

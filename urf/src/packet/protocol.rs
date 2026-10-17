@@ -236,34 +236,6 @@ impl Listeners {
         Self { ax25, netrom, whatever_else: true }
     }
 
-    pub fn at(addresses: &[config::services::Address]) -> Self {
-        let mut ax25: BTreeMap<station::Id, config::services::Ports> = BTreeMap::new();
-        let mut aliases = Vec::new();
-        for address in addresses {
-            match address {
-                config::services::Address::Ax25 { id, ports } => {
-                    ax25.insert(*id, ports.clone());
-                }
-                config::services::Address::Netrom { alias, quality } => {
-                    aliases.push((*alias, *quality));
-                }
-                config::services::Address::Tcp(_) => {}
-            }
-        }
-        let mut netrom = BTreeMap::new();
-        match ax25.keys().next() {
-            Some(reaching) => {
-                netrom.insert(*reaching, aliases);
-            }
-            None => {
-                for (alias, _) in &aliases {
-                    log::warn!("address netrom {alias}: no ax25 address for it to advertise");
-                }
-            }
-        }
-        Self { ax25, netrom, whatever_else: false }
-    }
-
     fn requests(&self, offered: &BTreeMap<port::Num, transport::Port>) -> Vec<packet::Listen> {
         let mut requests: Vec<packet::Listen> = self
             .ax25
