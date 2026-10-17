@@ -370,3 +370,18 @@ fn datagram_of(heard: &v1::arngll::Received) -> Result<Datagram, super::Malforme
         payload: Bytes::copy_from_slice(&heard.payload),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ui_frame_with_no_source_is_malformed() {
+        let frame = v1::ax25::UiFrame {
+            source: None,
+            destination: Some(station::Id::parse("W1AW-5").unwrap().into()),
+            ..Default::default()
+        };
+        assert_eq!(ui_of(&frame).unwrap_err().field(), "address");
+    }
+}
