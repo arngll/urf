@@ -121,7 +121,7 @@ fn port_of(bound: &Invocation<'_>) -> Result<Option<port::Num>, Diagnostic> {
 fn heard_on(
     context: &StationHandles,
     port: Option<port::Num>,
-) -> Result<Vec<command::MheardEntry>, String> {
+) -> Result<Vec<urf::types::mheard::Entry>, String> {
     let ports = context.packet.ports();
     let named = match port {
         None => None,

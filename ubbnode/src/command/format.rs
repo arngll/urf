@@ -81,6 +81,10 @@ pub(crate) fn format_via(via: &[impl std::fmt::Display]) -> String {
 }
 
 /// Format a `SignedDuration` as a friendly human-readable duration (e.g. `2d 3h 15m`).
+fn heard_at(entry: &urf::types::mheard::Entry, tz: &jiff::tz::TimeZone) -> String {
+    entry.last_heard.to_zoned(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
+}
+
 fn format_uptime(td: jiff::SignedDuration) -> String {
     std::time::Duration::try_from(td).ok().map(urf::types::duration::friendly).unwrap_or_default()
 }
@@ -188,7 +192,7 @@ impl ResponseFormat for command::MheardExtDisplay {
                 e.id,
                 e.mode.name(),
                 e.port(),
-                e.heard_at(&self.tz)
+                heard_at(e, &self.tz)
             );
             if self.verbose {
                 let _ = write!(line, " Pkts={}", e.count);
@@ -616,8 +620,8 @@ mod tests {
 
     // ── MheardExtDisplay ────────────────────────────────────────────
 
-    fn mheard_entry(call: &str, port: &str) -> command::MheardEntry {
-        command::MheardEntry {
+    fn mheard_entry(call: &str, port: &str) -> urf::types::mheard::Entry {
+        urf::types::mheard::Entry {
             id: id(call),
             port: Some(urf::types::port::Name::parse(port).unwrap()),
             last_heard: "2026-03-04T14:30:00Z".parse::<jiff::Timestamp>().unwrap(),

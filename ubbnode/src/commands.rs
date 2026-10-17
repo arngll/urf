@@ -20,8 +20,6 @@ use crate::command::LinkedEntry;
 
 use crate::command::LinksData;
 
-use crate::command::MheardEntry;
-
 use crate::command::NeighborEntry;
 
 use crate::command::NodeCtext;
@@ -100,29 +98,15 @@ pub(crate) fn cmd_info(
     }
 }
 
-/// Convert a store [`mheard::Entry`] into a command [`MheardEntry`].
-fn store_to_mheard_entry(entry: urf::types::mheard::Entry) -> MheardEntry {
-    MheardEntry {
-        id: entry.id,
-        port: entry.port,
-        last_heard: entry.last_heard,
-        count: entry.count,
-        mode: entry.mode,
-        digis: entry.digis,
-        frequency: entry.frequency,
-        locator: entry.locator,
-    }
-}
-
 pub(crate) fn cmd_mheard_ext(
     mheard: &mheard_store::Handle,
     port_filter: Option<&urf::types::port::Name>,
-) -> Vec<MheardEntry> {
+) -> Vec<urf::types::mheard::Entry> {
     let entries = match port_filter {
         Some(port) => mheard.entries_for_port(port),
         None => mheard.all_entries(),
     };
-    entries.unwrap_or_default().into_iter().map(store_to_mheard_entry).collect()
+    entries.unwrap_or_default()
 }
 
 pub(crate) fn cmd_wp(wp: &urf::store::wp::Handle, call: Option<&station::Callsign>) -> WpResult {

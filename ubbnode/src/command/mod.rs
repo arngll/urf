@@ -3,7 +3,7 @@
 //! Typed command argument and query data types.
 //!
 //! Defines the structured data types used for query results
-//! (e.g. [`MheardEntry`], [`StatsData`]).
+//! (e.g. [`StatsData`]).
 //!
 //! Reading (input boundary adapter) lives in [`read`](crate::definitions::read);
 //! formatting (output boundary adapter) lives in `crate::command::format`.
@@ -51,43 +51,12 @@ pub(crate) struct InfoData {
     pub session_count: usize,
 }
 
-/// A heard-station entry (for the `MHEARD` family).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct MheardEntry {
-    /// Source station identity.
-    pub id: station::Id,
-    /// Port name the station was heard on.
-    pub port: Option<port::Name>,
-    /// When the station was last heard.
-    pub last_heard: Timestamp,
-    /// Number of frames received from this station.
-    pub count: u32,
-    /// How the station was heard.
-    pub mode: urf::types::mheard::Mode,
-    /// Digipeater path (if any).
-    pub digis: Vec<station::Id>,
-    /// Frequency string (from rig controller), when one was reported.
-    pub frequency: Option<String>,
-    /// Maidenhead grid locator, when one was reported.
-    pub locator: Option<String>,
-}
-
 /// The MHEARD list with the moment it is shown at, so the ages are
 /// the display's to compute.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MheardDisplay {
-    pub entries: Vec<MheardEntry>,
+    pub entries: Vec<urf::types::mheard::Entry>,
     pub now: Timestamp,
-}
-
-impl MheardEntry {
-    pub(crate) fn port(&self) -> &str {
-        self.port.as_deref().unwrap_or("-")
-    }
-
-    pub(crate) fn heard_at(&self, tz: &jiff::tz::TimeZone) -> String {
-        self.last_heard.to_zoned(tz.clone()).strftime("%Y-%m-%d %H:%M:%S").to_string()
-    }
 }
 
 /// A linked (gateway) session entry (for the `LINKED` command).
@@ -268,7 +237,7 @@ pub(crate) struct FwdStatData {
 #[derive(Debug, Clone)]
 pub(crate) struct MheardExtDisplay {
     /// The MHeard entries to format.
-    pub entries: Vec<MheardEntry>,
+    pub entries: Vec<urf::types::mheard::Entry>,
     /// Timezone for display.
     pub tz: jiff::tz::TimeZone,
     /// Whether to show verbose details (packet count, digipeater path).
