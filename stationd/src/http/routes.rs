@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{ConnectInfo, Extension, Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
@@ -294,6 +294,7 @@ async fn handle_signon() -> impl IntoResponse {
 async fn handle_rhp_ws(
     auth: UserAuth,
     ws: WebSocketUpgrade,
+    ConnectInfo(super::Peer(peer)): ConnectInfo<super::Peer>,
     State(state): State<HttpState>,
 ) -> impl IntoResponse {
     ws.on_upgrade(move |socket| {
@@ -302,7 +303,7 @@ async fn handle_rhp_ws(
             protocol: urf::station::Protocol::Http,
             authenticated: true,
             may_transmit: true,
-            remote: None,
+            remote: Some(urf::transport::Address::Socket(peer)),
             port: None,
         };
         crate::rhp::handler::handle_rhp_connection(socket, state.calls.clone(), caller)

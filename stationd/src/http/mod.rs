@@ -24,6 +24,8 @@ pub(crate) mod ws_io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use axum::extract::connect_info::Connected;
+use axum::serve::IncomingStream;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio::time::Duration;
@@ -120,9 +122,10 @@ pub(crate) async fn start_http_server(
     let join = if let Some(tls) = tls {
         let tls_listener = TlsListener { inner: listener, tls };
         tokio::spawn(async move {
-            if let Err(e) = axum::serve(tls_listener, router)
-                .with_graceful_shutdown(cancel.cancelled_owned())
-                .await
+            if let Err(e) =
+                axum::serve(tls_listener, router.into_make_service_with_connect_info::<Peer>())
+                    .with_graceful_shutdown(cancel.cancelled_owned())
+                    .await
             {
                 log::error!("HTTPS server error: {e}");
             }
@@ -130,7 +133,9 @@ pub(crate) async fn start_http_server(
     } else {
         tokio::spawn(async move {
             if let Err(e) =
-                axum::serve(listener, router).with_graceful_shutdown(cancel.cancelled_owned()).await
+                axum::serve(listener, router.into_make_service_with_connect_info::<Peer>())
+                    .with_graceful_shutdown(cancel.cancelled_owned())
+                    .await
             {
                 log::error!("HTTP server error: {e}");
             }
@@ -138,6 +143,21 @@ pub(crate) async fn start_http_server(
     };
 
     Ok(join)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Peer(pub(crate) SocketAddr);
+
+impl Connected<IncomingStream<'_, TcpListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, TcpListener>) -> Self {
+        Self(*stream.remote_addr())
+    }
+}
+
+impl Connected<IncomingStream<'_, TlsListener>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, TlsListener>) -> Self {
+        Self(*stream.remote_addr())
+    }
 }
 
 /// A TCP listener that performs a TLS handshake on each accepted connection.

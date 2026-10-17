@@ -14,9 +14,11 @@
 //! session lifecycle work through the standard session/mode
 //! machinery.
 
+use std::net::SocketAddr;
+
 use axum::Router;
-use axum::extract::State;
 use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{ConnectInfo, State};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use maud::{PreEscaped, html};
@@ -48,9 +50,10 @@ async fn handle_terminal_page(
 async fn handle_terminal_ws(
     auth: SysopAuth,
     ws: WebSocketUpgrade,
+    ConnectInfo(super::Peer(browser)): ConnectInfo<super::Peer>,
     State(state): State<HttpState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| run_terminal_session(socket, state, auth.operator))
+    ws.on_upgrade(move |socket| run_terminal_session(socket, state, auth.operator, browser))
 }
 
 /// Run a WebSocket terminal session.
@@ -61,6 +64,7 @@ async fn run_terminal_session(
     socket: axum::extract::ws::WebSocket,
     state: HttpState,
     operator: station::Callsign,
+    browser: SocketAddr,
 ) {
     log::info!("WS terminal: session opened by {operator}");
     let (ours, theirs) = urf::circuit::pair(CIRCUIT_QUEUE);
@@ -68,7 +72,7 @@ async fn run_terminal_session(
         login: crate::internet::Login::Web,
         service: urf::config::services::Name::given("http"),
         local: state.listening.local,
-        remote: None,
+        remote: Some(browser),
         user: station::Id::from(operator),
         circuit: theirs,
         answered: None,
