@@ -565,6 +565,20 @@ mod channel_adapter_tests {
     }
 
     #[tokio::test]
+    async fn a_pump_hangs_up_when_its_circuit_closes_and_is_done_when_its_stream_ends() {
+        use tokio::io::AsyncReadExt;
+        let (ours, theirs) = pair(4);
+        let (near, mut far) = tokio::io::duplex(64);
+        let pumped = pump(ours, near);
+        drop(theirs);
+        pumped.hung_up.cancelled().await;
+        let mut rest = Vec::new();
+        assert_eq!(far.read_to_end(&mut rest).await.unwrap(), 0);
+        drop(far);
+        pumped.done.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn a_pumped_stream_that_ends_ends_its_circuit_as_normal() {
         let (ours, mut theirs) = pair(4);
         pump(ours, tokio::io::join(tokio::io::empty(), tokio::io::sink()));
