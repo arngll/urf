@@ -93,6 +93,39 @@ async fn a_caller_the_bus_cut_off_for_falling_behind_is_told_why() {
     );
 }
 
+#[tokio::test]
+async fn a_caller_the_bus_cut_off_is_joined_anew_when_they_come_back() {
+    let (bus, mut fake) = urf::test_util::fake_bus().await;
+    let mut mode = ConversMode::join(bus, id("W1AW"), conference(), Entry::Node).await.unwrap();
+    heard(&mut fake).await;
+    fake.tell
+        .send(Err(urf::test_util::Status::resource_exhausted("the reader fell behind")))
+        .unwrap();
+    let mut io = MockIo::new();
+    let _feed = io.feed();
+    let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+    assert_eq!(mode.run(io.tty(), &mut state).await, Some(Leave::Back));
+
+    let mut io = MockIo::new();
+    let feed = io.feed();
+    let written = io.output_handle();
+    let mut tty = io.take_tty();
+    let running = tokio::spawn(async move { mode.run(&mut tty, &mut state).await });
+    fake.attached_again().await;
+    assert_eq!(heard(&mut fake).await, Up::Join { topic: channel(0), attributes: named("W1AW") });
+    let members = vec![here("W1AW", "W1AW"), here("KZ2X", "dan")];
+    fake.tell.send(Ok(down(Event::Joined { topic: channel(0), members }))).unwrap();
+    let all = shown(&written, "dan").await;
+    feed.send(Bytes::from_static(b"/bye\r")).await.unwrap();
+    assert_eq!(running.await.unwrap(), Some(Leave::Back));
+    assert_eq!(
+        all,
+        "Channel  Name        Host        \n\
+         0        W1AW        n7lem       \n\
+         0        dan         n7lem       \n"
+    );
+}
+
 #[test]
 fn a_command_answers_to_any_prefix_of_its_name() {
     assert_eq!(command("who"), Ok(ConversCommands::Who));

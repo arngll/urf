@@ -355,9 +355,22 @@ pub fn forward_for(messages: &crate::store::message::Handle) -> crate::mail::for
 
 pub use tonic::Status;
 
+type Teller = tokio::sync::mpsc::UnboundedSender<Result<crate::station::bus::Down, tonic::Status>>;
+
 pub struct FakeBus {
     pub heard: tokio::sync::mpsc::UnboundedReceiver<crate::station::bus::Up>,
-    pub tell: tokio::sync::mpsc::UnboundedSender<Result<crate::station::bus::Down, tonic::Status>>,
+    pub tell: Teller,
+    again: tokio::sync::mpsc::UnboundedReceiver<Teller>,
+}
+
+impl FakeBus {
+    pub async fn attached_again(&mut self) {
+        let again = tokio::time::timeout(std::time::Duration::from_secs(5), self.again.recv());
+        self.tell = again
+            .await
+            .expect("attached again within five seconds")
+            .expect("the fake bus is serving");
+    }
 }
 
 struct Attachable {
@@ -367,6 +380,7 @@ struct Attachable {
             tokio::sync::mpsc::UnboundedReceiver<Result<crate::station::bus::Down, tonic::Status>>,
         >,
     >,
+    again: tokio::sync::mpsc::UnboundedSender<Teller>,
 }
 
 type Told = std::pin::Pin<
@@ -391,12 +405,12 @@ impl station_api::v1::bus_server::Bus for Attachable {
                 }
             }
         });
-        let told = self
-            .told
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-            .ok_or_else(|| tonic::Status::already_exists("attached once"))?;
+        let first = self.told.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let told = first.unwrap_or_else(|| {
+            let (tell, told) = tokio::sync::mpsc::unbounded_channel();
+            let _ = self.again.send(tell);
+            told
+        });
         let told = tokio_stream::wrappers::UnboundedReceiverStream::new(told)
             .map(|down| down.map(|down| station_api::v1::Down::from(&down)));
         Ok(tonic::Response::new(Box::pin(told)))
@@ -406,13 +420,14 @@ impl station_api::v1::bus_server::Bus for Attachable {
 pub async fn fake_bus() -> (crate::station::bus::Bus, FakeBus) {
     let (heard, heard_rx) = tokio::sync::mpsc::unbounded_channel();
     let (tell, told) = tokio::sync::mpsc::unbounded_channel();
-    let service = Attachable { heard, told: std::sync::Mutex::new(Some(told)) };
+    let (again, again_rx) = tokio::sync::mpsc::unbounded_channel();
+    let service = Attachable { heard, told: std::sync::Mutex::new(Some(told)), again };
     let socket = station_socket(
         tonic::transport::Server::builder()
             .add_service(station_api::v1::bus_server::BusServer::new(service)),
     )
     .await;
-    (socket.bus(), FakeBus { heard: heard_rx, tell })
+    (socket.bus(), FakeBus { heard: heard_rx, tell, again: again_rx })
 }
 
 struct Answering(tokio::sync::mpsc::Sender<crate::circuit::Circuit>);
