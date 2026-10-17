@@ -454,39 +454,162 @@ mod tests {
         assert_eq!(lowpass_taps(7200.0).get(), 15);
     }
 
+    const CLEAN_FRAME: &[u8] =
+        b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0clean frame";
+
+    /// Every path of `specs` decodes `CLEAN_FRAME` sent clean at `rate`
+    /// between HDLC flags, and nothing else.
+    fn assert_every_path_decodes_a_clean_frame(specs: &[PathSpec], rate: f32) {
+        let frame = CLEAN_FRAME.to_vec();
+        let mut buf = [0u8; 256];
+        let len = twl2::hdlc_encode::hdlc_encode_bits(&frame, &mut buf).unwrap();
+        let bits: Vec<bool> =
+            std::iter::repeat_n([false, true, true, true, true, true, true, false], 8)
+                .flatten()
+                .chain((0..len).map(|i| buf[i / 8] & (0x80 >> (i % 8)) != 0))
+                .chain(
+                    std::iter::repeat_n([false, true, true, true, true, true, true, false], 4)
+                        .flatten(),
+                )
+                .collect();
+        let samples = crate::afsk::tx::Afsk1200Tx::new(rate).encode_bits(&bits);
+        let mut pipeline = Pipeline::from_specs(specs, rate);
+        let symbols = pipeline.process(&samples).to_vec();
+        for (n, path) in symbols.iter().enumerate() {
+            let mut nrzi = crate::nrzi::NrziDecoder::new();
+            let mut hdlc = twl2::hdlc::HdlcDecoder::new();
+            let mut assembly = [0u8; 512];
+            let decoded: Vec<Vec<u8>> = path
+                .iter()
+                .filter_map(|&symbol| {
+                    hdlc.push_bit(nrzi.decode(symbol), &mut assembly).ok().flatten()
+                })
+                .map(|bytes| bytes.to_vec())
+                .collect();
+            assert_eq!(decoded, std::slice::from_ref(&frame), "path {n} at {rate} Hz");
+        }
+    }
+
     #[test]
     fn every_diversity_path_decodes_a_clean_frame_at_each_sample_rate() {
-        let frame: Vec<u8> =
-            b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0clean frame".to_vec();
         for rate in [7200.0, 9600.0, 11025.0, 12000.0, 22050.0, 24000.0, 44100.0, 48000.0] {
-            let mut buf = [0u8; 256];
-            let len = twl2::hdlc_encode::hdlc_encode_bits(&frame, &mut buf).unwrap();
-            let bits: Vec<bool> =
-                std::iter::repeat_n([false, true, true, true, true, true, true, false], 8)
-                    .flatten()
-                    .chain((0..len).map(|i| buf[i / 8] & (0x80 >> (i % 8)) != 0))
-                    .chain(
-                        std::iter::repeat_n([false, true, true, true, true, true, true, false], 4)
-                            .flatten(),
-                    )
-                    .collect();
-            let samples = crate::afsk::tx::Afsk1200Tx::new(rate).encode_bits(&bits);
-            let mut pipeline = Pipeline::from_specs(&afsk_diversity_specs(rate), rate);
-            let symbols = pipeline.process(&samples).to_vec();
-            for (n, path) in symbols.iter().enumerate() {
-                let mut nrzi = crate::nrzi::NrziDecoder::new();
-                let mut hdlc = twl2::hdlc::HdlcDecoder::new();
-                let mut assembly = [0u8; 512];
-                let decoded: Vec<Vec<u8>> = path
-                    .iter()
-                    .filter_map(|&symbol| {
-                        hdlc.push_bit(nrzi.decode(symbol), &mut assembly).ok().flatten()
-                    })
-                    .map(|bytes| bytes.to_vec())
-                    .collect();
-                assert_eq!(decoded, std::slice::from_ref(&frame), "path {n} at {rate} Hz");
-            }
+            assert_every_path_decodes_a_clean_frame(&afsk_diversity_specs(rate), rate);
         }
+    }
+
+    #[test]
+    fn the_single_path_is_a_one_symbol_power_correlator_sampled_at_0_07() {
+        assert_eq!(
+            afsk_single_path(48000.0),
+            PathSpec {
+                cond: CondSpec { dc_block: false, agc: false, pre_emphasis: false },
+                corr: CorrSpec { window_len: 8, mark_hz: 1200, space_hz: 2200 },
+                disc: DiscSpec {
+                    discriminator: Discriminator::Correlator {
+                        detector: Detector::Power,
+                        space_gain: 1.0
+                    },
+                    lowpass: false,
+                },
+                timing: TimingSpec { phase_correction: 0.07, interpolate: false },
+            }
+        );
+        assert_eq!(afsk_single_path(44100.0).corr.window_len, 9);
+    }
+
+    #[test]
+    fn the_single_path_decodes_a_clean_frame_at_each_sample_rate() {
+        for rate in [7200.0, 9600.0, 11025.0, 12000.0, 22050.0, 24000.0, 44100.0, 48000.0] {
+            assert_every_path_decodes_a_clean_frame(&[afsk_single_path(rate)], rate);
+        }
+    }
+
+    #[test]
+    fn an_envelope_discriminator_path_decodes_a_clean_frame() {
+        for rate in [44100.0, 48000.0] {
+            let envelope = PathSpec {
+                disc: DiscSpec {
+                    discriminator: Discriminator::Envelope { q: 6.0 },
+                    lowpass: false,
+                },
+                ..afsk_single_path(rate)
+            };
+            assert_every_path_decodes_a_clean_frame(&[envelope], rate);
+        }
+    }
+
+    #[test]
+    fn a_conditioned_or_faster_single_path_decodes_a_clean_frame() {
+        let conditioned = PathSpec {
+            cond: CondSpec { dc_block: true, agc: true, pre_emphasis: true },
+            ..afsk_single_path(48000.0)
+        };
+        let faster = PathSpec {
+            timing: TimingSpec { phase_correction: 0.5, interpolate: false },
+            ..afsk_single_path(48000.0)
+        };
+        assert_every_path_decodes_a_clean_frame(&[conditioned, faster], 48000.0);
+    }
+
+    /// NRZI-decode raw symbols from the demod to recover data bits.
+    fn nrzi_decode(symbols: &[bool]) -> Vec<bool> {
+        let mut nrzi = crate::nrzi::NrziDecoder::new();
+        symbols.iter().map(|&s| nrzi.decode(s)).collect()
+    }
+
+    #[test]
+    fn demod_all_marks() {
+        let mut tx = crate::afsk::tx::Afsk1200Tx::new(48000.0);
+        let mut demod = Pipeline::from_specs(&[afsk_single_path(48000.0)], 48000.0);
+
+        // Preamble to let the demod lock.
+        let preamble: Vec<bool> = (0..60).map(|i| i % 2 == 0).collect();
+        // All marks (1s).
+        let payload = vec![true; 30];
+        // Postamble.
+        let postamble: Vec<bool> = (0..30).map(|i| i % 2 == 0).collect();
+
+        let mut all_bits = preamble;
+        all_bits.extend_from_slice(&payload);
+        all_bits.extend_from_slice(&postamble);
+
+        let samples = tx.encode_bits(&all_bits);
+        let recovered = nrzi_decode(&demod.process(&samples)[0]);
+
+        // The payload (30 consecutive 1s) should appear in the recovered stream.
+        let target = vec![true; 20]; // Look for at least 20 consecutive 1s.
+        let found = recovered.windows(target.len()).any(|w| w == target.as_slice());
+
+        assert!(
+            found,
+            "Expected a run of at least 20 consecutive marks in recovered bits.\nRecovered: {recovered:?}"
+        );
+    }
+
+    #[test]
+    fn demod_alternating_bits() {
+        let mut tx = crate::afsk::tx::Afsk1200Tx::new(48000.0);
+        let mut demod = Pipeline::from_specs(&[afsk_single_path(48000.0)], 48000.0);
+
+        // Alternating pattern: easy for clock recovery.
+        let bits: Vec<bool> = (0..200).map(|i| i % 2 == 0).collect();
+
+        let samples = tx.encode_bits(&bits);
+        let recovered = nrzi_decode(&demod.process(&samples)[0]);
+
+        // After lock-in, should see alternating pattern.
+        assert!(
+            recovered.len() >= 100,
+            "Expected at least 100 recovered bits, got {}",
+            recovered.len()
+        );
+
+        // Count alternating transitions in the stable region.
+        let stable = &recovered[20..];
+        let transitions: usize = stable.windows(2).filter(|w| w[0] != w[1]).count();
+        let ratio = transitions as f32 / (stable.len() - 1) as f32;
+
+        assert!(ratio > 0.85, "Expected mostly alternating pattern, got transition ratio {ratio}");
     }
 
     fn default_cond() -> CondSpec {

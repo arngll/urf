@@ -29,7 +29,10 @@ fn a_path_of_its_own_is_a_power_detector_on_1200_and_2200_hz() {
         vec![PathSpec {
             cond: CondSpec { dc_block: true, agc: false, pre_emphasis: true },
             corr: CorrSpec { window_len: 12, mark_hz: 1200, space_hz: 2200 },
-            disc: DiscSpec { detector: Detector::Power, space_gain: 1.0, lowpass: false },
+            disc: DiscSpec {
+                discriminator: Discriminator::Correlator { detector: Detector::Power, space_gain: 1.0 },
+                lowpass: false,
+            },
             timing: TimingSpec { phase_correction: 0.25, interpolate: false },
         }]
     );

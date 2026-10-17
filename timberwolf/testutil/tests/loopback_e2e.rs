@@ -8,7 +8,7 @@ use twaudio::backend::{AudioOutput, loopback_pair};
 
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
-use twmodem::afsk::Afsk1200Demod;
+use twmodem::pipeline::{Pipeline, afsk_single_path};
 use twmodem::afsk::tx::Afsk1200Tx;
 use twmodem::nrzi::NrziDecoder;
 
@@ -71,7 +71,7 @@ fn loopback_afsk_hdlc() {
     tx_out.write(&samples);
 
     // Demod + decode on the RX side.
-    let mut demod = Afsk1200Demod::new(SAMPLE_RATE);
+    let mut demod = Pipeline::from_specs(&[afsk_single_path(SAMPLE_RATE)], SAMPLE_RATE);
     let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();
     let mut hdlc_buf = [0u8; MAX_FRAME];
@@ -85,7 +85,7 @@ fn loopback_afsk_hdlc() {
             break;
         }
 
-        for sym in demod.process(&audio_buf[..n]) {
+        for &sym in &demod.process(&audio_buf[..n])[0] {
             let bit = nrzi.decode(sym);
             match hdlc.push_bit(bit, &mut hdlc_buf) {
                 Ok(Some(frame)) => {

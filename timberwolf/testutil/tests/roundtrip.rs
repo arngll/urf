@@ -4,8 +4,8 @@
 
 use twl2::hdlc::HdlcDecoder;
 use twl2::hdlc_encode::hdlc_encode;
-use twmodem::afsk::Afsk1200Demod;
 use twmodem::afsk::tx::Afsk1200Tx;
+use twmodem::pipeline::{Pipeline, afsk_single_path};
 use twmodem::nrzi::NrziDecoder;
 
 const MAX_FRAME: usize = 4096;
@@ -60,8 +60,8 @@ fn round_trip(src: &str, dst: &str, payload: &[u8]) -> Option<Vec<u8>> {
     let mut tx = Afsk1200Tx::new(SAMPLE_RATE);
     let samples = tx.encode_bits(&tx_bits);
 
-    let mut demod = Afsk1200Demod::new(SAMPLE_RATE);
-    let symbols = demod.process(&samples);
+    let mut demod = Pipeline::from_specs(&[afsk_single_path(SAMPLE_RATE)], SAMPLE_RATE);
+    let symbols = demod.process(&samples)[0].clone();
 
     let mut nrzi = NrziDecoder::new();
     let mut hdlc = HdlcDecoder::new();
