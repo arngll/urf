@@ -186,6 +186,14 @@ mod tests {
     }
 
     #[test]
+    fn a_model_keeps_its_databases_on_tmpfs() {
+        const TMPFS_MAGIC: u32 = 0x0102_1994;
+        let dir = tmpfs_dir();
+        let on = rustix::fs::statfs(dir.path()).unwrap();
+        assert_eq!(u32::try_from(on.f_type).unwrap(), TMPFS_MAGIC);
+    }
+
+    #[test]
     fn a_station_that_keeps_nothing_keeps_its_stores_in_memory() {
         let path = db_path(&keeping(std::path::Path::new(":memory:")), "mail.db").unwrap();
         assert_eq!(path, std::path::PathBuf::from(":memory:"));
