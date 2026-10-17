@@ -192,3 +192,49 @@ fn the_web_terminal_reaches_the_node_prompt_in_a_process_of_its_own() {
     });
     assert!(heard.ends_with("N7LEM > "), "{heard}");
 }
+
+async fn certificate(port: u16) -> Vec<u8> {
+    let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let name = rustls_pki_types::ServerName::try_from("localhost").unwrap();
+    let secured = urf::tls::testing::trust_anything().connect(name, stream).await.unwrap();
+    let (_, session) = secured.get_ref();
+    session.peer_certificates().unwrap()[0].to_vec()
+}
+
+#[test]
+fn every_binding_that_presents_the_station_certificate_presents_the_same_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let [telnet, smtp] = free_ports::<2>();
+    let config = write_file(
+        dir.path(),
+        "stationd.kdl",
+        &format!(
+            r#"station {{
+    id "N7LEM"
+    storage ":memory:"
+}}
+tls {{
+    auto_cert #true
+}}
+services {{
+    telnet {{ address tcp "127.0.0.1" {telnet} {{ tls {{}} }} }}
+    bbs {{
+        smtp {{ address tcp "127.0.0.1" {smtp} {{ tls {{}} }} }}
+    }}
+}}
+"#
+        ),
+    );
+    let child = testkit::process::spawn_with(
+        Path::new(env!("CARGO_BIN_EXE_stationd")),
+        &[config.to_str().unwrap()],
+        &dir.path().join("stationd.log"),
+        &[],
+    );
+    child.says("stationd daemon up", WITHIN);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (telnet, smtp) =
+        runtime.block_on(async { (certificate(telnet).await, certificate(smtp).await) });
+    assert!(!telnet.is_empty());
+    assert_eq!(telnet, smtp);
+}
