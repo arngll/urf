@@ -195,6 +195,33 @@ mod tests {
     use super::WeatherClient;
     use crate::handle::{Command, Handle};
 
+    fn id(text: &str) -> urf::types::station::Id {
+        urf::types::station::Id::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_frame_heard_through_a_digipeater_is_gated_with_its_star() {
+        let config = aprsd::config::Config {
+            id: "N0CALL-5".to_owned(),
+            ports: vec!["vhf0".to_owned()],
+            ..Default::default()
+        };
+        let mut engine = aprsd::engine::Engine::new(config);
+        let ui = urf::packet::Ui {
+            source: id("W1AW"),
+            destination: id("APRS"),
+            via: vec![(id("N7LEM-1"), true), (id("WIDE1"), true), (id("WIDE2-1"), false)],
+            pid: super::PID,
+            info: b">on the air".to_vec().into(),
+        };
+        let port = urf::types::port::Name::parse("vhf0").unwrap();
+        let heard = urf::packet::Received::Ui { port, at: None, ui };
+        assert_eq!(
+            format!("{:?}", super::hear(&mut engine, heard)),
+            r#"[SendToIs { line: "W1AW>APRS,N7LEM-1,WIDE1*,WIDE2-1,qAR,N0CALL-5:>on the air" }]"#
+        );
+    }
+
     struct Conditions(weather_api::Report);
 
     #[tonic::async_trait]

@@ -145,7 +145,99 @@ impl Station {
 
 #[cfg(test)]
 mod tests {
-    use super::{Course, Fault, Symbol};
+    use super::{Course, Fault, Hop, NotTnc2, Path, Symbol, Tnc2};
+
+    fn hop(call: &str, repeated: bool) -> Hop {
+        Hop { call: call.to_owned(), repeated }
+    }
+
+    #[test]
+    fn a_tnc2_line_is_source_destination_path_and_information() {
+        assert_eq!(
+            "W1AW>APRS,N7LEM-1,WIDE1*,WIDE2-1:!4200.00N/07200.00W# a:b".parse(),
+            Ok(Tnc2 {
+                src: "W1AW".to_owned(),
+                dst: "APRS".to_owned(),
+                path: Path(vec![hop("N7LEM-1", true), hop("WIDE1", true), hop("WIDE2-1", false)]),
+                info: "!4200.00N/07200.00W# a:b".to_owned(),
+            }),
+            "the star marks the last hop repeated, and every hop before it was"
+        );
+        assert_eq!(
+            "W1AW>APRS:>status\r\n".parse(),
+            Ok(Tnc2 {
+                src: "W1AW".to_owned(),
+                dst: "APRS".to_owned(),
+                path: Path::default(),
+                info: ">status".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_line_that_is_not_tnc2_is_refused() {
+        assert_eq!("# aprsc 2.1.14".parse::<Tnc2>(), Err(NotTnc2::Comment));
+        assert_eq!("W1AW>APRS".parse::<Tnc2>(), Err(NotTnc2::NoInformation));
+        assert_eq!("W1AW,APRS:>x".parse::<Tnc2>(), Err(NotTnc2::NoDestination));
+        assert_eq!(">APRS:>x".parse::<Tnc2>(), Err(NotTnc2::NoSource));
+        assert_eq!("W1AW>:>x".parse::<Tnc2>(), Err(NotTnc2::NoDestination));
+    }
+
+    #[test]
+    fn a_tnc2_line_shows_a_star_after_the_last_hop_repeated() {
+        let line = Tnc2 {
+            src: "W1AW".to_owned(),
+            dst: "APRS".to_owned(),
+            path: Path(vec![hop("TCPIP", true), hop("N0CALL-5", true), hop("qAR", false)]),
+            info: ":KZ2X     :hi".to_owned(),
+        };
+        assert_eq!(line.to_string(), "W1AW>APRS,TCPIP,N0CALL-5*,qAR::KZ2X     :hi");
+        assert_eq!(Path(vec![hop("WIDE1-1", false)]).to_string(), ",WIDE1-1");
+        assert_eq!(Path::default().to_string(), "");
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+
+        use super::super::{Hop, Path, Tnc2};
+
+        fn call() -> impl Strategy<Value = String> {
+            "[A-Za-z0-9-]{1,9}"
+        }
+
+        fn line() -> impl Strategy<Value = Tnc2> {
+            (call(), call(), prop::collection::vec(call(), 0..8), 0..9usize, ".*").prop_map(
+                |(src, dst, calls, repeated, info)| {
+                    let repeated = repeated.min(calls.len());
+                    let path = calls
+                        .into_iter()
+                        .enumerate()
+                        .map(|(n, call)| Hop { call, repeated: n < repeated })
+                        .collect();
+                    Tnc2 {
+                        src,
+                        dst,
+                        path: Path(path),
+                        info: info.trim_end_matches(['\r', '\n']).to_owned(),
+                    }
+                },
+            )
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn a_tnc2_line_round_trips(line in line()) {
+                prop_assert_eq!(line.to_string().parse::<Tnc2>(), Ok(line));
+            }
+
+            #[test]
+            fn any_text_is_a_tnc2_line_or_is_refused(text in any::<String>()) {
+                let _ = text.parse::<Tnc2>().map(|line| line.to_string());
+            }
+        }
+    }
 
     #[test]
     fn a_symbol_is_a_table_or_overlay_and_a_printable_code() {
