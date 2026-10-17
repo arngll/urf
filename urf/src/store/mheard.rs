@@ -115,7 +115,7 @@ fn do_update(conn: &Transaction<'_>, heard: &mheard::Heard) -> Result<(), StoreE
     let station = heard.id.to_string();
     let digis = heard.digis.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
     let mode = String::from(heard.mode.as_char());
-    let timestamp = heard.timestamp.to_string();
+    let timestamp = crate::store::db_timestamp(heard.timestamp);
     let (frequency, locator) =
         (heard.frequency.as_deref().unwrap_or(""), heard.locator.as_deref().unwrap_or(""));
     // Try to update existing entry first (same port, station, mode).

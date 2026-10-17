@@ -75,7 +75,7 @@ impl Handle {
                 "UPDATE profiles SET last_connected = ?1, connects_in = connects_in + 1 \
                  WHERE call = ?2",
             )?
-            .execute(params![now.to_string(), call])?;
+            .execute(params![crate::store::db_timestamp(now), call])?;
             Ok::<(), StoreError>(())
         })
     }
@@ -189,7 +189,7 @@ fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), Store
         i64::from(p.page_len),
         i64::from(p.last_listed.0),
         p.last_connected.map_or_else(String::new, |at| at.to_string()),
-        p.created.to_string(),
+        crate::store::db_timestamp(p.created),
         i64::from(p.connects_in),
     ])?;
     Ok(())

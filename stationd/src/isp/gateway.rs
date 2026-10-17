@@ -582,7 +582,7 @@ mod tests {
         let db = rusqlite::Connection::open(&path).unwrap();
         let created: String =
             db.query_row("SELECT created FROM send_queue", [], |row| row.get(0)).unwrap();
-        assert_eq!(created, "2023-11-14T22:13:20Z");
+        assert_eq!(created, "2023-11-14T22:13:20.000000000Z");
     }
 
     enum Step {

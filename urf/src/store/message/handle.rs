@@ -186,17 +186,10 @@ impl Handle {
         now: Timestamp,
     ) -> Result<(), StoreError> {
         self.db.write(move |tx| {
-            let now = now.to_string();
-            for remote in &remotes {
-                tx.prepare_cached(
-                    "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
-                     VALUES (?1, ?2, ?3)",
-                )?
-                .execute(params![remote.to_string(), i64::from(msg_id.0), now])?;
-            }
+            do_enqueue_for_remotes(tx, msg_id, &remotes, now)?;
             tx.prepare_cached("UPDATE message_headers SET routed_at = ?1 WHERE id = ?2")?
-                .execute(params![now, i64::from(msg_id.0)])?;
-            Ok::<(), rusqlite::Error>(())
+                .execute(params![crate::store::db_timestamp(now), i64::from(msg_id.0)])?;
+            Ok::<(), StoreError>(())
         })
     }
 
@@ -252,9 +245,29 @@ impl Handle {
     }
 
     /// Mark a message as read by its recipient.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn set_times(
+        &self,
+        id: message::Id,
+        read_at: Option<Timestamp>,
+        forwarded_at: Option<Timestamp>,
+    ) -> Result<(), StoreError> {
+        self.db.write(move |tx| {
+            tx.prepare_cached(
+                "UPDATE message_headers SET read_at = ?1, forwarded_at = ?2 WHERE id = ?3",
+            )?
+            .execute(params![
+                read_at.map(crate::store::db_timestamp),
+                forwarded_at.map(crate::store::db_timestamp),
+                i64::from(id.0)
+            ])
+            .map(drop)
+        })
+    }
+
     pub fn mark_read(&self, id: message::Id, now: Timestamp) -> Result<(), StoreError> {
         self.db.write(move |conn| {
-            let now = now.to_string();
+            let now = crate::store::db_timestamp(now);
             conn.prepare_cached("UPDATE message_headers SET read_at = ?1 WHERE id = ?2")?
                 .execute(params![now, i64::from(id.0)])
                 .map(|_| ())
@@ -424,6 +437,11 @@ impl Handle {
 
     pub fn traffic(&self) -> Result<Traffic, StoreError> {
         self.db.read(do_traffic)
+    }
+
+    pub fn expired(&self, lifetimes: &Lifetimes) -> Result<Vec<message::Header>, StoreError> {
+        let (sql, params) = expired_query(lifetimes);
+        self.db.read(move |conn| headers(conn, &sql, params))
     }
 
     pub fn bulletins_created_since(
@@ -596,7 +614,7 @@ fn do_create_message(
     let id = do_next_id(&Reader::of(tx))?;
     let bid = new.bid.unwrap_or_else(|| message::Bid::assigned(id, bbs));
     tx.prepare_cached("INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)")?
-        .execute(params![bid.as_str(), new.created.to_string()])
+        .execute(params![bid.as_str(), crate::store::db_timestamp(new.created)])
         .map_err(|e| match e {
             rusqlite::Error::SqliteFailure(f, _)
                 if f.code == rusqlite::ErrorCode::ConstraintViolation =>
@@ -893,7 +911,7 @@ fn do_enqueue_for_remotes(
     remotes: &[station::Id],
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let now = now.to_string();
+    let now = crate::store::db_timestamp(now);
     for remote in remotes {
         tx.prepare_cached(
             "INSERT OR IGNORE INTO send_queue (remote_id, msg_id, created) \
@@ -918,7 +936,7 @@ fn do_confirm_sent(
         .query_row(params![i64::from(msg_id.0)], |row| row.get(0))?;
 
     if remaining == 0 {
-        let now = now.to_string();
+        let now = crate::store::db_timestamp(now);
         tx.prepare_cached(
             "UPDATE message_headers SET forwarded_at = ?1 \
              WHERE id = ?2 AND forwarded_at IS NULL AND killed = 0 AND delivered = 0",
@@ -976,6 +994,44 @@ fn headers(
     let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(params), row_to_header)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lifetimes {
+    pub personal: Timestamp,
+    pub traffic: Timestamp,
+    pub bulletin: Timestamp,
+    pub bulletin_from: Vec<(String, Timestamp)>,
+    pub bulletin_to: Vec<(String, Timestamp)>,
+    pub bulletin_at: Vec<(String, Timestamp)>,
+    pub future: Timestamp,
+}
+
+fn expired_query(lifetimes: &Lifetimes) -> (String, Vec<Value>) {
+    let at = |t: Timestamp| Value::Text(crate::store::db_timestamp(t));
+    let mut params = vec![at(lifetimes.future), at(lifetimes.personal), at(lifetimes.traffic)];
+    let mut cases = String::new();
+    for (column, named) in [
+        ("from_call", &lifetimes.bulletin_from),
+        ("to_call", &lifetimes.bulletin_to),
+        ("at_bbs", &lifetimes.bulletin_at),
+    ] {
+        for (call, cutoff) in named {
+            cases.push_str(&format!(" WHEN upper({column}) = ? THEN ?"));
+            params.push(Value::Text(call.to_ascii_uppercase()));
+            params.push(at(*cutoff));
+        }
+    }
+    params.push(at(lifetimes.bulletin));
+    let bulletin =
+        if cases.is_empty() { "?".to_owned() } else { format!("CASE{cases} ELSE ? END") };
+    let sql = format!(
+        "SELECT * FROM message_headers WHERE killed = 0 AND (created > ? \
+         OR (msg_type = 'P' AND COALESCE(read_at, forwarded_at, created) < ?) \
+         OR (msg_type = 'T' AND COALESCE(forwarded_at, read_at, created) < ?) \
+         OR (msg_type = 'B' AND created < {bulletin})) ORDER BY id"
+    );
+    (sql, params)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
