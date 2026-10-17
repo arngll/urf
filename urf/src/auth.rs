@@ -177,39 +177,29 @@ mod tests {
     #[tokio::test]
     async fn the_service_answers_from_its_identity() {
         let auth = service().await;
-        assert_eq!(
-            auth.verify_password(&who("n7lem"), "s3cret").await,
-            Verified::Authenticated { sysop: true }
-        );
-        assert_eq!(auth.verify_password(&who("N7LEM"), "nope").await, Verified::Failed);
         assert!(auth.is_sysop(&who("N7LEM")));
         auth.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
-        assert_eq!(
-            auth.verify_password(&who("K1ABC"), "hunter2").await,
-            Verified::Authenticated { sysop: false }
-        );
         assert!(auth.srp_challenge(&who("K1ABC")).is_some());
         assert!(auth.srp_challenge(&who("W1AW")).is_none());
     }
 
     #[tokio::test]
-    async fn a_login_answers_whether_the_operator_is_sysop_and_a_wrong_password_answers_none() {
+    async fn a_login_answers_whether_the_operator_is_sysop_or_why_it_was_refused() {
         let auth = service().await;
-        assert_eq!(auth.log_in("SMTP", &who("N7LEM"), "s3cret").await, Some(Login { sysop: true }));
+        assert_eq!(auth.log_in("SMTP", &who("n7lem"), "s3cret").await, Ok(Login { sysop: true }));
         auth.set_password(&password_hash(), &who("K1ABC"), "hunter2").await.unwrap();
-        assert_eq!(
-            auth.log_in("POP3", &who("K1ABC"), "hunter2").await,
-            Some(Login { sysop: false })
-        );
-        assert_eq!(auth.log_in("POP3", &who("K1ABC"), "nope").await, None);
-        assert_eq!(auth.log_in("POP3", &who("W1AW"), "hunter2").await, None);
+        assert_eq!(auth.log_in("POP3", &who("K1ABC"), "hunter2").await, Ok(Login { sysop: false }));
+        assert_eq!(auth.log_in("POP3", &who("K1ABC"), "nope").await, Err(Refused::WrongPassword));
+        assert_eq!(auth.log_in("POP3", &who("W1AW"), "hunter2").await, Err(Refused::WrongPassword));
+        auth.set_flags(&who("K1ABC"), Flags::DISABLED).unwrap();
+        assert_eq!(auth.log_in("POP3", &who("K1ABC"), "hunter2").await, Err(Refused::Disabled));
     }
 
     #[tokio::test]
     async fn a_database_with_no_rows_holds_no_sysop() {
         let local = Local::new(store::Handle::in_memory());
         let auth = AuthService::new(Config::for_tests(), local);
-        assert_eq!(auth.verify_password(&who("N7LEM"), "s3cret").await, Verified::Failed);
+        assert_eq!(auth.log_in("TEST", &who("N7LEM"), "s3cret").await, Err(Refused::WrongPassword));
         assert!(!auth.is_sysop(&who("N7LEM")));
         auth.grant(&who("KZ2X"), Role::Sysop).unwrap();
         assert!(auth.is_sysop(&who("kz2x")));
