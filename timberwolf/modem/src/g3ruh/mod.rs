@@ -19,6 +19,7 @@ pub mod descrambler;
 mod polyphase;
 pub mod tx;
 
+use crate::clock_recovery::ClockRecovery;
 use crate::dc_block::DcBlocker;
 use crate::filter::{Fir, rrc};
 use polyphase::PolyphaseInterpolator;
@@ -50,12 +51,9 @@ const DEFAULT_DPLL_CORRECTION: f32 = 0.08;
 /// Zero-crossing DPLL at 3x the sample rate, after a single-pole lowpass.
 struct ZeroCrossing {
     interp: PolyphaseInterpolator,
-    phase: f32,
-    phase_inc: f32,
-    last_sample: f32,
     lpf_state: f32,
     lpf_alpha: f32,
-    dpll_correction: f32,
+    clock: ClockRecovery,
 }
 
 impl ZeroCrossing {
@@ -68,20 +66,8 @@ impl ZeroCrossing {
             self.lpf_state += self.lpf_alpha * (s - self.lpf_state);
             let filtered = self.lpf_state;
 
-            let crossed = (self.last_sample >= 0.0) != (filtered >= 0.0);
-            self.last_sample = filtered;
-
-            if crossed {
-                // A transition belongs at mid-bit, phase 0.5: pull toward it
-                // by a fraction of the distance, as the AFSK DPLL does.
-                self.phase += (0.5 - self.phase) * self.dpll_correction;
-            }
-
-            self.phase += self.phase_inc;
-
-            if self.phase >= 1.0 {
-                self.phase -= 1.0;
-                symbols.push((filtered >= 0.0, filtered.abs()));
+            if let Some(decision) = self.clock.push_sample(filtered) {
+                symbols.push((decision >= 0.0, decision.abs()));
             }
         }
     }
@@ -140,12 +126,10 @@ impl G3ruh9600DemodBuilder {
         let upsampled_rate = self.sample_rate * UPSAMPLE as f32;
         let timing = ZeroCrossing {
             interp: PolyphaseInterpolator::new(UPSAMPLE, INTERP_TAPS),
-            phase: self.start_phase,
-            phase_inc: BAUD_RATE_9600 / upsampled_rate,
-            last_sample: 0.0,
             lpf_state: 0.0,
             lpf_alpha: self.lpf_alpha,
-            dpll_correction: self.dpll_correction,
+            clock: ClockRecovery::new(upsampled_rate, BAUD_RATE_9600, self.dpll_correction)
+                .starting_at(self.start_phase),
         };
         let matched_rrc = if self.matched_rrc {
             Some(Fir::new(&rrc(DEFAULT_ALPHA, BAUD_RATE_9600, self.sample_rate, RX_RRC_TAPS)))

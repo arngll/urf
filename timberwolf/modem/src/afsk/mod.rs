@@ -12,7 +12,6 @@
 //! data bits → NRZI encode → continuous-phase sine synthesis → audio samples.
 
 mod bandpass;
-pub(crate) mod clock_recovery;
 pub mod correlator;
 pub(crate) mod decimate;
 mod discriminator;
@@ -21,8 +20,8 @@ pub mod tx;
 
 pub use decimate::Decimation;
 
+use crate::clock_recovery::ClockRecovery;
 use bandpass::BiquadBandpass;
-use clock_recovery::ClockRecovery;
 use correlator::Correlator;
 use discriminator::Discriminator;
 use emphasis::PreEmphasis;
@@ -264,10 +263,8 @@ impl Afsk1200Demod {
 
             let disc_out = self.disc.process(filtered);
 
-            let symbol = self.clock.push_sample(disc_out);
-
-            if let Some(sym) = symbol {
-                symbols.push((sym, disc_out.abs()));
+            if let Some(decision) = self.clock.push_sample(disc_out) {
+                symbols.push((decision >= 0.0, disc_out.abs()));
             }
         }
 

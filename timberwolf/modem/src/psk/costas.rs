@@ -34,14 +34,7 @@ impl CostasLoop {
     /// `loop_bw` is the normalized loop bandwidth (0 to 1, typically 0.01–0.06).
     /// Lower values track more slowly but reject more noise.
     pub fn new(constellation: Constellation, loop_bw: f32, detector_gain: f32) -> Self {
-        // PI loop filter gains derived from loop bandwidth.
-        // Using the standard formulas for a second-order PLL:
-        //   damping = 1/√2 (critically damped)
-        //   BnT = loop_bw
-        let damping = std::f32::consts::FRAC_1_SQRT_2;
-        let denom = 1.0 + 2.0 * damping * loop_bw + loop_bw * loop_bw;
-        let kp = 4.0 * damping * loop_bw / denom / detector_gain;
-        let ki = 4.0 * loop_bw * loop_bw / denom / detector_gain;
+        let (kp, ki) = super::loop_gains(loop_bw, detector_gain);
 
         Self { constellation, phase: 0.0, freq: 0.0, kp, ki, integrator: 0.0, detector_gain }
     }

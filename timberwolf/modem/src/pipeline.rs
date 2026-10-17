@@ -6,11 +6,11 @@
 
 // Re-exports of internal types used by the pipeline.
 // These modules need to be pub(crate) accessible.
-use crate::afsk::clock_recovery::ClockRecovery;
 use crate::afsk::correlator::{Correlator, Detector, Powers};
 use crate::afsk::decimate::Decimator;
 use crate::afsk::emphasis::PreEmphasis;
 use crate::afsk::{BAUD_RATE, Decimation, LOWPASS_CUTOFF, lowpass_taps};
+use crate::clock_recovery::ClockRecovery;
 use crate::dc_block::{Agc, DcBlocker};
 use crate::filter::{self, Fir, Window};
 
@@ -287,8 +287,8 @@ impl DiscGroup {
             None => discriminated,
         };
         for leaf in &mut self.leaves {
-            if let Some(symbol) = leaf.clock.push_sample(disc) {
-                bits[leaf.path].push(symbol);
+            if let Some(decision) = leaf.clock.push_sample(disc) {
+                bits[leaf.path].push(decision >= 0.0);
             }
         }
     }

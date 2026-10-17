@@ -15,7 +15,6 @@ pub mod constellation;
 pub mod costas;
 pub mod differential;
 pub mod dsss;
-pub mod gardner;
 pub mod quadrants;
 pub mod tx;
 pub mod viterbi;
@@ -26,7 +25,6 @@ use crate::filter::{Fir, rrc};
 use crate::iq::{Iq, iq};
 use constellation::{Constellation, SoftSymbol, demap};
 use costas::CostasLoop;
-use gardner::GardnerTed;
 use timing::Recovery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +130,18 @@ const QPSK_CARRIER_BANDWIDTH: f32 = 0.02;
 /// BPSK, 6 samples a symbol, and QPSK, 4.
 const GARDNER_SAMPLES_PER_SYMBOL: f32 = 4.0;
 
+pub(super) fn loop_gains(bandwidth: f32, detector_gain: f32) -> (f32, f32) {
+    // PI loop filter gains derived from loop bandwidth.
+    // Using the standard formulas for a second-order PLL:
+    //   damping = 1/√2 (critically damped)
+    //   BnT = loop_bw
+    let damping = std::f32::consts::FRAC_1_SQRT_2;
+    let denom = 1.0 + 2.0 * damping * bandwidth + bandwidth * bandwidth;
+    let kp = 4.0 * damping * bandwidth / denom / detector_gain;
+    let ki = 4.0 * bandwidth * bandwidth / denom / detector_gain;
+    (kp, ki)
+}
+
 /// A symbol timing detector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Detector {
@@ -149,50 +159,6 @@ impl Detector {
             Self::Gardner
         } else {
             Self::DecisionDirected
-        }
-    }
-}
-
-/// Symbol timing recovery.
-enum Timing {
-    Gardner(GardnerTed),
-    DecisionDirected(Recovery),
-}
-
-impl Timing {
-    fn new(detector: Detector, samples_per_symbol: f32, bandwidth: f32, gain: f32) -> Self {
-        match detector {
-            Detector::Gardner => Self::Gardner(GardnerTed::new(samples_per_symbol, bandwidth)),
-            Detector::DecisionDirected => {
-                Self::DecisionDirected(Recovery::new(samples_per_symbol, bandwidth, gain))
-            }
-        }
-    }
-
-    /// Feed one sample; a symbol at each decision instant.
-    fn push(&mut self, sample: Iq) -> Option<Iq> {
-        match self {
-            Self::Gardner(ted) => ted.push(sample),
-            Self::DecisionDirected(ted) => ted.push(sample),
-        }
-    }
-
-    /// How far, in samples, the next decision instant is from the
-    /// nearest of those `samples` after the sample pushed next, less or
-    /// plus whole symbols.
-    fn shift_to(&self, samples: f32) -> f32 {
-        match self {
-            Self::Gardner(ted) => ted.shift_to(samples),
-            Self::DecisionDirected(ted) => ted.shift_to(samples),
-        }
-    }
-
-    /// Move the next decision instant to the nearest of those `samples`
-    /// after the sample pushed next, less or plus whole symbols.
-    fn align(&mut self, samples: f32) {
-        match self {
-            Self::Gardner(ted) => ted.align(samples),
-            Self::DecisionDirected(ted) => ted.align(samples),
         }
     }
 }
@@ -304,11 +270,14 @@ impl OqpskDemodBuilder {
                 self.mode,
                 self.preamble_period.unwrap_or(self.code.qpsk_symbols_per_octet()),
             ),
-            ted: Timing::new(
+            ted: Recovery::new(
                 detector,
                 sps,
                 self.ted_bw.unwrap_or(self.mode.timing_bandwidth(detector)),
-                self.mode.timing_detector_gain(self.rrc_alpha),
+                match detector {
+                    Detector::Gardner => 1.0,
+                    Detector::DecisionDirected => self.mode.timing_detector_gain(self.rrc_alpha),
+                },
             ),
             mode: self.mode,
             i_delay: delay::Delay::new(self.mode.delay(sps)),
@@ -334,7 +303,7 @@ pub struct OqpskDemod {
     costas: CostasLoop,
     /// The burst's carrier and timing, measured over each preamble.
     preamble: preamble::Preamble,
-    ted: Timing,
+    ted: Recovery,
     mode: Mode,
     i_delay: delay::Delay,
     samples_per_symbol: f32,
@@ -407,8 +376,8 @@ impl OqpskDemod {
     }
 
     fn is_toward_saddle(&self, burst: &preamble::Acquisition) -> bool {
-        let (Mode::Oqpsk, Timing::Gardner(_), Some(phase), Some(instant)) =
-            (self.mode, &self.ted, burst.phase, burst.instant)
+        let (Mode::Oqpsk, Detector::Gardner, Some(phase), Some(instant)) =
+            (self.mode, self.ted.detector(), burst.phase, burst.instant)
         else {
             return false;
         };

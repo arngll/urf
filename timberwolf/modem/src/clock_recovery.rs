@@ -33,12 +33,16 @@ impl ClockRecovery {
         Self { interpolate: true, ..Self::new(sample_rate, baud_rate, correction) }
     }
 
+    pub(crate) fn starting_at(self, phase: f32) -> Self {
+        Self { phase, ..self }
+    }
+
     /// Feed one discriminator output sample.
     ///
-    /// Returns `Some(bit)` when the clock fires (one bit period elapsed).
-    /// The bit value is `true` for mark (positive discriminator) and
-    /// `false` for space (negative discriminator).
-    pub fn push_sample(&mut self, sample: f32) -> Option<bool> {
+    /// Returns `Some(decision)` when the clock fires (one bit period
+    /// elapsed): the discriminator at the clock edge, positive for mark
+    /// and negative for space.
+    pub fn push_sample(&mut self, sample: f32) -> Option<f32> {
         // Detect zero-crossing: sign change between this and last sample.
         let previous = self.last_sample;
         let crossed = (previous >= 0.0) != (sample >= 0.0);
@@ -57,8 +61,8 @@ impl ClockRecovery {
 
         if self.phase >= 1.0 {
             self.phase -= 1.0;
-            // Sample the bit at the clock edge: positive = mark = true.
-            Some(self.decision(start, previous, sample) >= 0.0)
+            // Sample the bit at the clock edge: positive = mark.
+            Some(self.decision(start, previous, sample))
         } else {
             None
         }

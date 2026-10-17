@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: ISC
 
 use crate::iq::{Iq, iq};
+use crate::psk::{Detector, loop_gains};
 
 pub(super) struct Recovery {
+    detector: Detector,
     sps: f32,
     kp: f32,
     ki: f32,
@@ -11,22 +13,34 @@ pub(super) struct Recovery {
     counter: f32,
     previous_sample: Iq,
     previous_symbol: Option<Iq>,
+    midpoint: Midpoint,
+}
+
+enum Midpoint {
+    Pending,
+    Taken(Iq),
+    Skipped,
 }
 
 impl Recovery {
-    pub(super) fn new(sps: f32, bandwidth: f32, detector_gain: f32) -> Self {
-        let damping = std::f32::consts::FRAC_1_SQRT_2;
-        let denominator = 1.0 + 2.0 * damping * bandwidth + bandwidth * bandwidth;
+    pub(super) fn new(detector: Detector, sps: f32, bandwidth: f32, detector_gain: f32) -> Self {
+        let (kp, ki) = loop_gains(bandwidth, detector_gain);
         Self {
+            detector,
             sps,
-            kp: sps * 4.0 * damping * bandwidth / denominator / detector_gain,
-            ki: sps * 4.0 * bandwidth * bandwidth / denominator / detector_gain,
+            kp: sps * kp,
+            ki: sps * ki,
             integrator: 0.0,
             correction: 0.0,
             counter: 0.0,
             previous_sample: Iq::default(),
             previous_symbol: None,
+            midpoint: Midpoint::Pending,
         }
+    }
+
+    pub(super) fn detector(&self) -> Detector {
+        self.detector
     }
 
     /// How far, in samples, the loop's next decision instant is from the
@@ -41,24 +55,45 @@ impl Recovery {
     /// Take a decision instant as measured apart from the loop, `samples`
     /// after the sample pushed next, less or plus whole symbols: the loop
     /// moves its next instant to the nearest such, so a loop already
-    /// locked keeps its count of symbols.
+    /// locked keeps its count of symbols.  A midpoint the move skips past
+    /// is not taken for this symbol.
     pub(super) fn align(&mut self, samples: f32) {
         self.counter -= self.shift_to(samples);
+        if matches!(self.midpoint, Midpoint::Pending)
+            && self.counter >= (self.sps + self.correction) / 2.0
+        {
+            self.midpoint = Midpoint::Skipped;
+        }
     }
 
     pub(super) fn push(&mut self, sample: Iq) -> Option<Iq> {
         self.counter += 1.0;
         let period = self.sps + self.correction;
+        let half = period / 2.0;
+        if matches!(self.midpoint, Midpoint::Pending) && self.counter >= half {
+            // Linear interpolation at the midpoint.
+            self.midpoint =
+                Midpoint::Taken(lerp(self.previous_sample, sample, half - (self.counter - 1.0)));
+        }
         let symbol = if self.counter >= period {
+            // Linear interpolation at the decision instant.
             let fraction = (period - (self.counter - 1.0)).max(0.0);
-            let symbol = self.previous_sample * (1.0 - fraction) + sample * fraction;
-            if let Some(previous) = self.previous_symbol {
-                let error = error(previous, symbol);
+            let symbol = lerp(self.previous_sample, sample, fraction);
+            let error = match (self.detector, self.previous_symbol, &self.midpoint) {
+                (Detector::Gardner, Some(previous), Midpoint::Taken(midpoint)) => {
+                    Some(gardner(previous, symbol, *midpoint))
+                }
+                (Detector::DecisionDirected, Some(previous), _) => Some(error(previous, symbol)),
+                _ => None,
+            };
+            if let Some(error) = error {
+                // PI loop filter.
                 self.integrator =
                     (self.integrator + self.ki * error).clamp(-self.sps / 4.0, self.sps / 4.0);
                 self.correction = self.kp * error + self.integrator;
             }
             self.previous_symbol = Some(symbol);
+            self.midpoint = Midpoint::Pending;
             self.counter -= period;
             Some(symbol)
         } else {
@@ -67,6 +102,27 @@ impl Recovery {
         self.previous_sample = sample;
         symbol
     }
+}
+
+/// Linear interpolation between two complex samples.
+fn lerp(a: Iq, b: Iq, t: f32) -> Iq {
+    a * (1.0 - t) + b * t
+}
+
+/// Gardner timing error detector (TED) for PSK symbol timing recovery.
+///
+/// The Gardner TED operates on complex samples and estimates the timing
+/// error from the midpoint between symbols:
+///
+///   `e = Re((y[n-1] - y[n]) * conj(y_mid))`
+///
+/// where y_mid is the sample at the midpoint between decision instants.
+/// This works for both QPSK and O-QPSK — the Q offset is handled by
+/// the caller sampling I and Q at different instants.
+///
+/// Gardner timing error: Re((y_prev - y_curr) * conj(y_mid)).
+fn gardner(previous: Iq, current: Iq, midpoint: Iq) -> f32 {
+    ((previous - current) * midpoint.conj()).re
 }
 
 fn error(previous: Iq, current: Iq) -> f32 {

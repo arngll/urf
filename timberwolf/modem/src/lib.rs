@@ -1,5 +1,6 @@
 pub mod afsk;
 pub mod channel;
+pub(crate) mod clock_recovery;
 pub(crate) mod dc_block;
 pub(crate) mod delay_line;
 pub mod fec;
