@@ -1160,18 +1160,8 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
 // ---------------------------------------------------------------------------
 
 fn parse_netrom_station(doc: &KdlDocument) -> Result<config::NetromStation, ConfigError> {
-    let id = kdl_station_id(doc, "id")?.ok_or_else(|| ConfigError::Missing("netrom id".into()))?;
-    let routes = nodes_named(doc, "route")
-        .map(identity::parse::netrom_route)
-        .collect::<Result<Vec<_>, _>>()?;
+    let (id, routes) = identity::parse::netrom(doc)?;
     Ok(config::NetromStation { id, routes })
-}
-
-fn parse_arngll(doc: &KdlDocument) -> Result<crate::types::arngll::Address, ConfigError> {
-    let text =
-        kdl_str(doc, "address")?.ok_or_else(|| ConfigError::Missing("arngll address".into()))?;
-    crate::types::arngll::Address::parse(&text)
-        .map_err(|e| invalid("arngll address", &text, e.to_string()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1191,7 +1181,7 @@ pub(crate) fn parse_station_config(
         station,
         netrom: kdl_children(doc, "netrom").map(parse_netrom_station).transpose()?,
         rose: kdl_children(doc, "rose").map(identity::parse::rose).transpose()?,
-        arngll: kdl_children(doc, "arngll").map(parse_arngll).transpose()?,
+        arngll: kdl_children(doc, "arngll").map(identity::parse::arngll).transpose()?,
         ports: nodes_named(doc, "port").map(identity::parse::port).collect::<Result<_, _>>()?,
         tls,
         services,

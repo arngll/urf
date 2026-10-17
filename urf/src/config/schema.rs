@@ -116,11 +116,6 @@ static PASSWORD_HASH: Section = Section {
     keys: &[key("memory_kib", Type::Value), key("passes", Type::Value), key("lanes", Type::Value)],
 };
 
-static NETROM_STATION: Section =
-    Section { keys: &[key("id", Type::Value), identity::NETROM_ROUTE] };
-
-static ARNGLL_STATION: Section = Section { keys: &[key("address", Type::Value)] };
-
 static TNC: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
 
 static OPERATOR_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
@@ -388,9 +383,9 @@ pub(crate) static STATION: Section = Section {
         key("station", Type::Block(&STATION_STANZA)),
         key("tnc", Type::Block(&TNC)),
         key("services", Type::Block(&SERVICES)),
-        key("netrom", Type::Block(&NETROM_STATION)),
+        key("netrom", Type::Block(&identity::NETROM)),
         key("rose", Type::Block(&identity::ROSE)),
-        key("arngll", Type::Block(&ARNGLL_STATION)),
+        key("arngll", Type::Block(&identity::ARNGLL)),
         with("port", Type::Blocks(&identity::PORT), values(1)),
         key("tls", Type::Block(&TLS_FILES)),
         key("telemetry", Type::Block(&TELEMETRY)),

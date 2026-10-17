@@ -3,7 +3,7 @@ packetd {
 }
 
 netrom {
-    callsign "KZ2X"
+    id "KZ2X"
 
     // The neighbors over AXUDP.  A configured route is locked: it
     // survives an interval with nothing heard, which a learned one
@@ -26,4 +26,6 @@ rose {
     route "2403110" via="KA5D-7" port="udp0"
 }
 
-arngll "KZ2X"
+arngll {
+    address "KZ2X"
+}

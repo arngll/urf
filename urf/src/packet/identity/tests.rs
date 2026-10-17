@@ -154,6 +154,14 @@ fn what_is_not_an_identity_is_refused_naming_it() {
     );
     assert_eq!(refused("netrom {"), "not KDL: Failed to parse KDL document");
     assert_eq!(refused("arngll {\n}\n"), "missing required parameter: arngll address");
-    assert!(File::parse("netrom {\n    callsign \"KZ2X\"\n}\n").is_err());
-    assert!(File::parse("arngll \"KZ2X\"\n").is_err());
+    assert_eq!(
+        refused("netrom {\n    callsign \"KZ2X\"\n}\n"),
+        "configuration does not match the schema:\n  line 2: unknown key \"callsign\" in netrom"
+    );
+    assert_eq!(
+        refused("arngll \"KZ2X\"\n"),
+        "configuration does not match the schema:\n  \
+         line 1: \"arngll\" at the top level takes no values, got 1\n  \
+         line 1: \"arngll\" at the top level takes a block"
+    );
 }

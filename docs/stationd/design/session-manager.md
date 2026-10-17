@@ -245,7 +245,8 @@ stationd is the station.  It reads the station configuration and:
    `Station.Configure` and `Route*` as they stand.  The identity is the
    station configuration's: the NET/ROM node is `netrom.id` with the
    node service's `address netrom` alias, and the `rose`, `arngll`
-   and `port` blocks name the rest, in `packetctl`'s grammar; the
+   and `port` blocks name the rest, in the grammar `packetctl.kdl`
+   shares; the
    `netrom` and `rose` blocks' `route` lines are the static routes,
    which become exactly packetd's locked ones.  stationd applies them
    once its attachment registers and again whenever it registers anew

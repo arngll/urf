@@ -272,7 +272,7 @@ impl Station {
     /// it has a ROSE identity.
     pub fn to_packetctl(&self) -> String {
         let call = &self.callsign;
-        let mut out = format!("arngll \"{call}\"\n");
+        let mut out = format!("arngll {{\n    address \"{call}\"\n}}\n");
         for (name, lines) in &self.identities {
             let lines: String = lines.iter().map(|line| format!("    {line}\n")).collect();
             out.push_str(&format!("\nport \"{name}\" {{\n    callsign \"{call}\"\n{lines}}}\n"));
@@ -280,7 +280,7 @@ impl Station {
         if self.blocks.iter().any(|block| block.trim_start().starts_with("netrom")) {
             let routes: String =
                 self.netrom_routes.iter().map(|route| format!("    {route}\n")).collect();
-            out.push_str(&format!("\nnetrom {{\n    callsign \"{call}\"\n{routes}}}\n"));
+            out.push_str(&format!("\nnetrom {{\n    id \"{call}\"\n{routes}}}\n"));
         }
         if let Some((address, routes)) = &self.rose {
             let routes: String = routes

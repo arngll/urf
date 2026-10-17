@@ -162,8 +162,8 @@ when there is no `netrom` block, advertised under the node service's
 `address netrom` alias.  packetd names the node in NODES by its own NET/ROM
 callsign and announces it only while something answers there (ukza-4y8),
 so the two must agree: a node at the station callsign needs nothing more
-in packetd, and a node at another ID, say `AB8PA-3`, needs packetd's `netrom`
-block `callsign "AB8PA-3"` and its NET/ROM ports named `AB8PA-3`.  The
+in packetd, and a node at another ID, say `AB8PA-3`, needs the `netrom`
+block `id "AB8PA-3"` and its NET/ROM ports named `AB8PA-3`.  The
 station callsign is then never advertised, since nothing answers it over
 NET/ROM (usrv-6so.227).
 
@@ -182,7 +182,7 @@ that names none of them leaves packetd's identity to `packetctl`.
 
 ## `rose` (stationd)
 
-The ROSE node, in `packetctl`'s grammar.
+The ROSE node, in the grammar `packetctl.kdl` shares.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

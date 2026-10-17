@@ -7,10 +7,10 @@ names another.  packetd's own configuration holds no callsign, alias,
 address or route.
 
 `urf::packet::identity` reads the file and applies it (`File`,
-`Identity`).  Its `rose`, `port` and `route` statements are the
-station configuration's (`docs/stationd/config.md`), read by the same
-parser; the `netrom` block names the node's `callsign` and `alias`
-here, and `arngll` takes the address as its value.
+`Identity`).  Its `netrom`, `rose`, `arngll`, `port` and `route`
+statements are the station configuration's (`docs/stationd/config.md`),
+read by the same parser; the `netrom` block also takes the node's
+`alias` here, which a station names in its node service.
 
 ## Commands
 
@@ -39,7 +39,7 @@ packetd {
 }
 
 netrom {
-    callsign "KZ2X"
+    id "KZ2X"
     alias "KZNODE"
     route "KA5D-7" port="udp0" quality=200 inp3=#true
 }
@@ -50,7 +50,9 @@ rose {
     route "2403110" via="KA5D-7" port="udp0"
 }
 
-arngll "KZ2X"
+arngll {
+    address "KZ2X"
+}
 
 port "vhf1" {
     callsign "KZ2X-1"
@@ -61,11 +63,11 @@ port "vhf1" {
 | Statement | Means |
 |---|---|
 | `packetd { address unix\|url ... }` | Where packetd serves `packet.v1`. |
-| `netrom { callsign; alias }` | The NET/ROM node: the callsign its links, circuits and NODES are from, and the alias NODES gives it.  Without this block packetd runs no NET/ROM. |
+| `netrom { id; alias }` | The NET/ROM node: the callsign its links, circuits and NODES are from, and the alias NODES gives it.  Without this block packetd runs no NET/ROM. |
 | `netrom { route NEIGHBOUR port= quality= inp3= }` | A static NET/ROM route: the neighbour locked on the port at the quality, 0 to 255, and placed and measured by INP3 with `inp3=#true`. |
 | `rose { callsign; address ... }` | The ROSE node: its L2 callsign and every X.121 address it answers for, one `address` each.  Without this block packetd runs no ROSE. |
 | `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses beginning with the prefix, 1 to 10 digits, go to the neighbour on the port.  `mask` counts the digits that match, the prefix's length unless given.  Routes for one prefix are tried in the order the file gives them. |
-| `arngll ADDRESS` | The station's ARNGLL address. |
+| `arngll { address }` | The station's ARNGLL address. |
 | `port NAME { callsign; digipeat ... }` | The port's callsign, the NET/ROM node's or else the ROSE node's when unset, and the aliases it repeats for. |
 
 Each block is optional; a station that only repeats needs one `port`

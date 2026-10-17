@@ -31,8 +31,12 @@ pub(crate) static ROSE: Section = Section {
 pub(crate) static PORT: Section =
     Section { keys: &[key("callsign", Type::Value), with("digipeat", Type::Value, some_values())] };
 
+pub(crate) static NETROM: Section = Section { keys: &[key("id", Type::Value), NETROM_ROUTE] };
+
 static NETROM_NODE: Section =
-    Section { keys: &[key("callsign", Type::Value), key("alias", Type::Value), NETROM_ROUTE] };
+    Section { keys: &[key("id", Type::Value), key("alias", Type::Value), NETROM_ROUTE] };
+
+pub(crate) static ARNGLL: Section = Section { keys: &[key("address", Type::Value)] };
 
 static PACKETD: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
 
@@ -41,13 +45,13 @@ static FILE: Section = Section {
         key("packetd", Type::Block(&PACKETD)),
         key("netrom", Type::Block(&NETROM_NODE)),
         key("rose", Type::Block(&ROSE)),
-        key("arngll", Type::Value),
+        key("arngll", Type::Block(&ARNGLL)),
         with("port", Type::Blocks(&PORT), values(1)),
     ],
 };
 
 struct Netrom {
-    callsign: station::Id,
+    id: station::Id,
     alias: Option<Alias>,
     routes: Vec<NetromRoute>,
 }
@@ -58,16 +62,16 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
     crate::kdl::schema::audit(text, &doc, &FILE)?;
     let netrom = kdl_children(&doc, "netrom").map(netrom_node).transpose()?;
     let rose = kdl_children(&doc, "rose").map(rose).transpose()?;
-    let arngll = kdl_str(&doc, "arngll").map_err(Refused::from)?.map(|text| ham(&text));
+    let arngll = kdl_children(&doc, "arngll").map(arngll).transpose()?;
     let ports = nodes_named(&doc, "port").map(port).collect::<Result<Vec<_>, _>>()?;
     let identity = Identity::new(
         netrom.as_ref().map(|netrom| super::Netrom {
-            id: netrom.callsign,
+            id: netrom.id,
             alias: netrom.alias,
             routes: &netrom.routes,
         }),
         rose.as_ref(),
-        arngll.transpose()?,
+        arngll,
         &ports,
     );
     let packetd = kdl_children(&doc, "packetd").map(packetd).transpose()?;
@@ -80,17 +84,24 @@ fn packetd(doc: &KdlDocument) -> Result<crate::dial::Address, Refused> {
 }
 
 fn netrom_node(doc: &KdlDocument) -> Result<Netrom, Refused> {
-    const CALLSIGN: &str = "netrom callsign";
-    let callsign = kdl_str(doc, "callsign")?.ok_or_else(|| Refused::Missing(CALLSIGN.into()))?;
+    let (id, routes) = netrom(doc)?;
     let alias = kdl_str(doc, "alias")?
         .map(|text| Alias::parse(&text).map_err(|e| invalid("netrom alias", &text, e.to_string())))
         .transpose()?;
-    let routes = nodes_named(doc, "route").map(netrom_route).collect::<Result<Vec<_>, _>>()?;
-    Ok(Netrom { callsign: station_id_of(CALLSIGN, &callsign)?, alias, routes })
+    Ok(Netrom { id, alias, routes })
 }
 
-fn ham(text: &str) -> Result<arngll::Address, Refused> {
-    arngll::Address::parse(text).map_err(|e| invalid("arngll", text, e.to_string()))
+pub(crate) fn netrom(doc: &KdlDocument) -> Result<(station::Id, Vec<NetromRoute>), Refused> {
+    const ID: &str = "netrom id";
+    let id = kdl_str(doc, "id")?.ok_or_else(|| Refused::Missing(ID.into()))?;
+    let routes = nodes_named(doc, "route").map(netrom_route).collect::<Result<Vec<_>, _>>()?;
+    Ok((station_id_of(ID, &id)?, routes))
+}
+
+pub(crate) fn arngll(doc: &KdlDocument) -> Result<arngll::Address, Refused> {
+    const ADDRESS: &str = "arngll address";
+    let text = kdl_str(doc, "address")?.ok_or_else(|| Refused::Missing(ADDRESS.into()))?;
+    arngll::Address::parse(&text).map_err(|e| invalid(ADDRESS, &text, e.to_string()))
 }
 
 fn invalid(key: &str, value: impl std::fmt::Display, reason: impl Into<String>) -> Refused {
