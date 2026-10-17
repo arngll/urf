@@ -5,6 +5,7 @@
 //! Uses [`DbActor`] to dispatch SQL operations on a
 //! dedicated thread.  The `do_*` helper functions contain the actual SQL logic.
 
+use crate::store::actor::Reader;
 use crate::store::column_usize;
 use std::path::Path;
 
@@ -16,7 +17,7 @@ use crate::types::netrom;
 
 use crate::types::station;
 use jiff::Timestamp;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::store::Query;
 use crate::store::error::StoreError;
@@ -143,7 +144,7 @@ fn row_to_profile(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Profile> {
     })
 }
 
-fn do_get_profile(conn: &Connection, call: &str) -> rusqlite::Result<Option<user::Profile>> {
+fn do_get_profile(conn: &Reader<'_>, call: &str) -> rusqlite::Result<Option<user::Profile>> {
     conn.prepare_cached("SELECT * FROM profiles WHERE call = ?1")?
         .query_row(params![call], row_to_profile)
         .optional()
@@ -154,7 +155,7 @@ fn do_get_or_create(
     operator: &station::Callsign,
     now: Timestamp,
 ) -> Result<user::Profile, StoreError> {
-    if let Some(p) = do_get_profile(conn, operator.as_str())? {
+    if let Some(p) = do_get_profile(&Reader::of(conn), operator.as_str())? {
         return Ok(p);
     }
 
@@ -194,7 +195,7 @@ fn upsert_profile(conn: &Transaction<'_>, p: &user::Profile) -> Result<(), Store
     Ok(())
 }
 
-fn do_known_by(conn: &Connection, query: &Query) -> Result<Vec<user::Known>, StoreError> {
+fn do_known_by(conn: &Reader<'_>, query: &Query) -> Result<Vec<user::Known>, StoreError> {
     let (profiled, value) = query.clause("homebbs", "zip");
     let (heard, _) = query.clause("first_homebbs", "first_zip");
     let sql = format!(
@@ -227,7 +228,7 @@ fn row_to_known(row: &rusqlite::Row<'_>) -> rusqlite::Result<user::Known> {
     })
 }
 
-fn do_all_profiles(conn: &Connection) -> Result<Vec<user::Profile>, StoreError> {
+fn do_all_profiles(conn: &Reader<'_>) -> Result<Vec<user::Profile>, StoreError> {
     let mut stmt = conn.prepare_cached("SELECT * FROM profiles ORDER BY call ASC")?;
 
     let rows = stmt.query_map([], row_to_profile)?;

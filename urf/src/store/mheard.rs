@@ -14,6 +14,7 @@
 //! Timestamps are stored as RFC 3339 strings (e.g. `2026-03-04T14:30:00+00:00`),
 //! which are naturally orderable by SQLite's text comparison.
 
+use crate::store::actor::Reader;
 use crate::store::column_usize;
 
 use crate::store::param_usize;
@@ -28,7 +29,7 @@ use crate::types::mheard;
 use crate::types::port;
 use crate::types::station;
 use jiff::Timestamp;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Transaction, params};
 
 use crate::store::actor::DbActor;
 use crate::store::error::StoreError;
@@ -191,7 +192,7 @@ fn entries(
 }
 
 fn do_entries_for_port(
-    conn: &Connection,
+    conn: &Reader<'_>,
     port: &str,
     keep: usize,
 ) -> rusqlite::Result<Vec<mheard::Entry>> {
@@ -202,7 +203,7 @@ fn do_entries_for_port(
     entries(&mut stmt, params![port, param_usize(keep)])
 }
 
-fn do_all_entries(conn: &Connection, keep: usize) -> rusqlite::Result<Vec<mheard::Entry>> {
+fn do_all_entries(conn: &Reader<'_>, keep: usize) -> rusqlite::Result<Vec<mheard::Entry>> {
     let mut stmt = conn.prepare_cached(
         "SELECT port, station, mode, count, last_heard, digis, frequency, locator \
              FROM mheard ORDER BY last_heard DESC LIMIT ?1",

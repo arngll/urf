@@ -7,6 +7,7 @@
 
 pub mod logic;
 
+use crate::store::actor::Reader;
 use crate::store::column_usize;
 use std::path::Path;
 
@@ -15,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::types::message;
 use crate::types::station;
 use crate::types::wp;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::store::error::StoreError;
 use crate::store::error::corrupt;
@@ -151,13 +152,13 @@ fn seconds(stored: i64) -> rusqlite::Result<Option<Timestamp>> {
     Timestamp::from_second(stored).map(Some).map_err(|_| corrupt(format!("timestamp {stored}")))
 }
 
-fn do_lookup(conn: &Connection, call: &station::Callsign) -> rusqlite::Result<Option<wp::Record>> {
+fn do_lookup(conn: &Reader<'_>, call: &station::Callsign) -> rusqlite::Result<Option<wp::Record>> {
     conn.prepare_cached("SELECT * FROM wp_records WHERE callsign = ?1")?
         .query_row(params![call.as_str()], row_to_record)
         .optional()
 }
 
-fn do_all_records(conn: &Connection) -> Result<Vec<wp::Record>, StoreError> {
+fn do_all_records(conn: &Reader<'_>) -> Result<Vec<wp::Record>, StoreError> {
     let mut stmt = conn.prepare_cached("SELECT * FROM wp_records ORDER BY callsign ASC")?;
     let rows = stmt.query_map([], row_to_record)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -170,7 +171,7 @@ fn do_update(
     info: &wp::UpdateInfo,
     at: Timestamp,
 ) -> Result<bool, StoreError> {
-    let mut record = do_lookup(conn, &call)?.unwrap_or_else(|| wp::Record::new(call));
+    let mut record = do_lookup(&Reader::of(conn), &call)?.unwrap_or_else(|| wp::Record::new(call));
     let accepted = logic::apply_update(&mut record, wp_type, info, at);
     do_write(conn, &record)?;
     Ok(accepted)
@@ -202,7 +203,7 @@ fn do_write(conn: &Transaction<'_>, record: &wp::Record) -> Result<(), StoreErro
 }
 
 fn do_housekeeping(conn: &Transaction<'_>, now: Timestamp) -> Result<(), StoreError> {
-    for mut record in do_all_records(conn)? {
+    for mut record in do_all_records(&Reader::of(conn))? {
         if logic::promote_if_stable(&mut record, now) {
             do_write(conn, &record)?;
         }

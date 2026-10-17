@@ -7,6 +7,7 @@
 //! which dispatches closures to the actor via `call()` (request-reply),
 //! propagating errors structurally.
 
+use crate::store::actor::Reader;
 use crate::store::column_usize;
 
 use crate::store::param_usize;
@@ -543,7 +544,7 @@ fn row_to_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<message::Header> {
 }
 
 fn load_attachments(
-    conn: &Connection,
+    conn: &Reader<'_>,
     msg_id: message::Id,
 ) -> Result<Vec<message::Attachment>, StoreError> {
     let mut stmt = conn.prepare_cached(
@@ -562,7 +563,7 @@ fn load_attachments(
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-fn do_next_id(conn: &Connection) -> Result<message::Id, StoreError> {
+fn do_next_id(conn: &Reader<'_>) -> Result<message::Id, StoreError> {
     // Check the meta table first.
     let from_meta: Option<String> = conn
         .prepare_cached("SELECT value FROM meta WHERE key = 'next_id'")?
@@ -592,7 +593,7 @@ fn do_create_message(
     body: &str,
     attachment_data: &[Vec<u8>],
 ) -> Result<message::Id, StoreError> {
-    let id = do_next_id(tx)?;
+    let id = do_next_id(&Reader::of(tx))?;
     let bid = new.bid.unwrap_or_else(|| message::Bid::assigned(id, bbs));
     tx.prepare_cached("INSERT INTO msg_bids (bid, created) VALUES (?1, ?2)")?
         .execute(params![bid.as_str(), new.created.to_string()])
@@ -778,7 +779,7 @@ fn do_set_next_id(conn: &Transaction<'_>, id: message::Id) -> Result<(), StoreEr
 // -- Read operations --------------------------------------------------------
 
 fn do_get_header(
-    conn: &Connection,
+    conn: &Reader<'_>,
     id: message::Id,
 ) -> Result<Option<message::Header>, StoreError> {
     let row = conn
@@ -795,7 +796,7 @@ fn do_get_header(
     }
 }
 
-fn do_read_body(conn: &Connection, id: message::Id) -> Result<String, StoreError> {
+fn do_read_body(conn: &Reader<'_>, id: message::Id) -> Result<String, StoreError> {
     conn.prepare_cached("SELECT body FROM message_bodies WHERE msg_id = ?1")?
         .query_row(params![i64::from(id.0)], |row| row.get(0))
         .optional()?
@@ -803,7 +804,7 @@ fn do_read_body(conn: &Connection, id: message::Id) -> Result<String, StoreError
 }
 
 fn do_read_attachment(
-    conn: &Connection,
+    conn: &Reader<'_>,
     msg_id: message::Id,
     index: usize,
 ) -> Result<Vec<u8>, StoreError> {
@@ -814,7 +815,7 @@ fn do_read_attachment(
 }
 
 fn do_list_for_user(
-    conn: &Connection,
+    conn: &Reader<'_>,
     call: &str,
     since_id: message::Id,
     limit: usize,
@@ -832,7 +833,7 @@ fn do_list_for_user(
 }
 
 fn do_list_bulletins(
-    conn: &Connection,
+    conn: &Reader<'_>,
     category: &str,
     since_id: message::Id,
     limit: usize,
@@ -850,7 +851,7 @@ fn do_list_bulletins(
 }
 
 fn do_list_all(
-    conn: &Connection,
+    conn: &Reader<'_>,
     since_id: message::Id,
     limit: usize,
 ) -> Result<Vec<message::Header>, StoreError> {
@@ -864,7 +865,7 @@ fn do_list_all(
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-fn do_count_new_for(conn: &Connection, call: &str) -> rusqlite::Result<usize> {
+fn do_count_new_for(conn: &Reader<'_>, call: &str) -> rusqlite::Result<usize> {
     conn.prepare_cached(
         "SELECT COUNT(*) FROM message_headers \
          WHERE to_call = ?1 AND msg_type = 'P' AND read_at IS NULL AND killed = 0",
@@ -872,14 +873,14 @@ fn do_count_new_for(conn: &Connection, call: &str) -> rusqlite::Result<usize> {
     .query_row(params![call], |row| row.get::<_, i64>(0).and_then(column_usize))
 }
 
-fn do_has_bid(conn: &Connection, bid: &str) -> rusqlite::Result<bool> {
+fn do_has_bid(conn: &Reader<'_>, bid: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached("SELECT 1 FROM msg_bids WHERE bid = ?1")?
         .query_row(params![bid], |_| Ok(()))
         .optional()
         .map(|opt| opt.is_some())
 }
 
-fn do_message_count(conn: &Connection) -> rusqlite::Result<usize> {
+fn do_message_count(conn: &Reader<'_>) -> rusqlite::Result<usize> {
     conn.prepare_cached("SELECT COUNT(*) FROM message_headers WHERE killed = 0")?
         .query_row([], |row| row.get::<_, i64>(0).and_then(column_usize))
 }
@@ -928,7 +929,7 @@ fn do_confirm_sent(
 }
 
 fn do_pending_for_remote(
-    conn: &Connection,
+    conn: &Reader<'_>,
     remote: &station::Id,
 ) -> Result<Vec<message::Id>, StoreError> {
     let mut stmt = conn.prepare_cached(
@@ -945,7 +946,7 @@ fn do_pending_for_remote(
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-fn do_all_headers(conn: &Connection) -> Result<Vec<message::Header>, StoreError> {
+fn do_all_headers(conn: &Reader<'_>) -> Result<Vec<message::Header>, StoreError> {
     let mut stmt = conn.prepare_cached("SELECT * FROM message_headers ORDER BY id ASC")?;
 
     let rows = stmt.query_map([], row_to_header)?;
@@ -968,7 +969,7 @@ pub struct Found {
 }
 
 fn headers(
-    conn: &Connection,
+    conn: &Reader<'_>,
     sql: &str,
     params: Vec<Value>,
 ) -> Result<Vec<message::Header>, StoreError> {
@@ -992,7 +993,7 @@ impl Traffic {
     }
 }
 
-fn do_traffic(conn: &Connection) -> Result<Traffic, StoreError> {
+fn do_traffic(conn: &Reader<'_>) -> Result<Traffic, StoreError> {
     let sql = "SELECT \
          COALESCE(SUM(killed = 0 AND held = 0 AND msg_type = 'P'), 0), \
          COALESCE(SUM(killed = 0 AND held = 0 AND msg_type = 'B'), 0), \
@@ -1012,7 +1013,7 @@ fn do_traffic(conn: &Connection) -> Result<Traffic, StoreError> {
     })?)
 }
 
-fn do_categories(conn: &Connection) -> Result<Vec<Category>, StoreError> {
+fn do_categories(conn: &Reader<'_>) -> Result<Vec<Category>, StoreError> {
     let sql = format!(
         "SELECT to_call, COUNT(*), MIN(id), MAX(id) FROM message_headers \
          WHERE msg_type = 'B' AND killed = 0 AND NOT {EMAIL_DST} \
@@ -1030,7 +1031,7 @@ fn do_categories(conn: &Connection) -> Result<Vec<Category>, StoreError> {
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-fn do_search(conn: &Connection, text: &str, skip: usize, take: usize) -> Result<Found, StoreError> {
+fn do_search(conn: &Reader<'_>, text: &str, skip: usize, take: usize) -> Result<Found, StoreError> {
     let matching = format!(
         "FROM message_headers WHERE ?1 = '' \
          OR instr(upper(from_call), ?1) > 0 \
@@ -1038,25 +1039,25 @@ fn do_search(conn: &Connection, text: &str, skip: usize, take: usize) -> Result<
          OR instr(upper(bid), ?1) > 0 \
          OR instr(upper(subject), ?1) > 0"
     );
-    let tx = conn.unchecked_transaction()?;
-    let total = tx
-        .prepare_cached(&format!("SELECT COUNT(*) {matching}"))?
-        .query_row(params![text], |row| row.get::<_, i64>(0).and_then(column_usize))?;
     let page = format!("SELECT * {matching} ORDER BY id DESC LIMIT ?2 OFFSET ?3");
-    let headers = headers(
-        &tx,
-        &page,
-        vec![
-            Value::Text(text.to_owned()),
-            Value::from(param_usize(take)),
-            Value::from(param_usize(skip)),
-        ],
-    )?;
-    tx.commit()?;
-    Ok(Found { total, headers })
+    conn.snapshot(|tx| {
+        let total = tx
+            .prepare_cached(&format!("SELECT COUNT(*) {matching}"))?
+            .query_row(params![text], |row| row.get::<_, i64>(0).and_then(column_usize))?;
+        let headers = headers(
+            tx,
+            &page,
+            vec![
+                Value::Text(text.to_owned()),
+                Value::from(param_usize(take)),
+                Value::from(param_usize(skip)),
+            ],
+        )?;
+        Ok(Found { total, headers })
+    })
 }
 
-fn do_unforwarded_email(conn: &Connection, relay: Value) -> Result<Vec<message::Id>, StoreError> {
+fn do_unforwarded_email(conn: &Reader<'_>, relay: Value) -> Result<Vec<message::Id>, StoreError> {
     let sql = format!(
         "SELECT id FROM message_headers \
          WHERE forwarded_at IS NULL AND killed = 0 AND held = 0 \

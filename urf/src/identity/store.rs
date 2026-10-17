@@ -2,6 +2,7 @@
 
 //! Design: [authentication](/docs/stationd/design/authentication.md)
 
+use crate::store::actor::Reader;
 use std::path::Path;
 
 use rusqlite::{OptionalExtension, params};
@@ -76,7 +77,7 @@ impl Handle {
     ) -> Result<(), StoreError> {
         let call = operator.to_string();
         self.db.write(move |tx| {
-            let mut record = read(tx, &call)?.unwrap_or_default();
+            let mut record = read(&Reader::of(tx), &call)?.unwrap_or_default();
             change(&mut record);
             write(tx, &call, &record)
         })
@@ -86,7 +87,7 @@ impl Handle {
         let call = operator.to_string();
         self.db.read(move |conn| {
             let mut statement =
-                conn.prepare("SELECT role FROM roles WHERE call = ?1 ORDER BY role")?;
+                conn.prepare_cached("SELECT role FROM roles WHERE call = ?1 ORDER BY role")?;
             let rows = statement.query_map(params![call], |row| row.get::<_, String>(0))?;
             let mut roles = Vec::new();
             for row in rows {
@@ -127,7 +128,7 @@ impl Handle {
     }
 }
 
-fn read(conn: &rusqlite::Connection, call: &str) -> rusqlite::Result<Option<Record>> {
+fn read(conn: &Reader<'_>, call: &str) -> rusqlite::Result<Option<Record>> {
     conn.query_row(
         "SELECT password_hash, srp_salt, srp_verifier, ssh_keys, flags \
          FROM users WHERE call = ?1",

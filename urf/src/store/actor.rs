@@ -17,7 +17,7 @@
 use std::path::Path;
 use std::sync::mpsc::{SyncSender, sync_channel};
 
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{CachedStatement, Connection, Params, Row, Transaction, TransactionBehavior};
 
 use crate::store::error::StoreError;
 
@@ -33,9 +33,6 @@ PRAGMA foreign_keys = ON;";
 const BUSY_TIMEOUT: &str = "PRAGMA busy_timeout = 5000;";
 const WAL: &str = "PRAGMA journal_mode = WAL;";
 const WAIT_FOR_WRITER: &str = "BEGIN IMMEDIATE; COMMIT;";
-
-const QUERY_ONLY: &str = "PRAGMA query_only = 1";
-const WRITABLE: &str = "PRAGMA query_only = 0";
 
 /// A boxed closure that runs on the actor thread.
 type Job = Box<dyn FnOnce(&Connection) + Send>;
@@ -62,7 +59,6 @@ impl DbActor {
         conn.execute_batch(BUSY_TIMEOUT)?;
         wal(&conn)?;
         conn.execute_batch(PRAGMAS)?;
-        conn.prepare_cached(QUERY_ONLY)?.execute([])?;
         immediate(&conn, |tx| tx.execute_batch(schema))?;
 
         let (tx, rx) = sync_channel::<Job>(CHANNEL_CAPACITY);
@@ -78,13 +74,13 @@ impl DbActor {
 
     pub fn read<T, E>(
         &self,
-        f: impl FnOnce(&Connection) -> Result<T, E> + Send + 'static,
+        f: impl FnOnce(&Reader<'_>) -> Result<T, E> + Send + 'static,
     ) -> Result<T, StoreError>
     where
         T: Send + 'static,
         E: Into<StoreError> + Send + 'static,
     {
-        self.run(move |conn| f(conn).map_err(Into::into))
+        self.run(move |conn| f(&Reader { conn }).map_err(Into::into))
     }
 
     pub fn write<T, E>(
@@ -138,16 +134,51 @@ fn immediate<T, E: Into<StoreError>>(
     conn: &Connection,
     f: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
 ) -> Result<T, StoreError> {
-    conn.prepare_cached(WRITABLE)?.execute([])?;
-    let done = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
-        .map_err(StoreError::from)
-        .and_then(|tx| {
-            let value = f(&tx).map_err(Into::into)?;
-            tx.commit()?;
-            Ok(value)
-        });
-    conn.prepare_cached(QUERY_ONLY)?.execute([])?;
-    done
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let value = f(&tx).map_err(Into::into)?;
+    tx.commit()?;
+    Ok(value)
+}
+
+pub struct Reader<'c> {
+    conn: &'c Connection,
+}
+
+impl<'c> Reader<'c> {
+    pub fn of(conn: &'c Connection) -> Self {
+        Self { conn }
+    }
+
+    pub fn prepare_cached(&self, sql: &str) -> rusqlite::Result<CachedStatement<'c>> {
+        let statement = self.conn.prepare_cached(sql)?;
+        if statement.readonly() {
+            Ok(statement)
+        } else {
+            Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_READONLY),
+                Some(format!("a read may not write: {sql}")),
+            ))
+        }
+    }
+
+    pub fn snapshot<T, E: From<rusqlite::Error>>(
+        &self,
+        f: impl FnOnce(&Reader<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let tx = self.conn.unchecked_transaction()?;
+        let value = f(&Reader { conn: &tx })?;
+        tx.commit()?;
+        Ok(value)
+    }
+
+    pub fn query_row<T, P: Params>(
+        &self,
+        sql: &str,
+        params: P,
+        f: impl FnOnce(&Row<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        self.prepare_cached(sql)?.query_row(params, f)
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -211,7 +242,9 @@ mod tests {
     fn a_database_error_is_carried_whole() {
         let dir = tempfile::tempdir().unwrap();
         let db = DbActor::open(&dir.path().join("test.db"), "", "test-error").unwrap();
-        let err = db.read(|conn| conn.execute("SELECT * FROM no_such_table", [])).unwrap_err();
+        let err = db
+            .read(|conn| conn.prepare_cached("SELECT * FROM no_such_table").map(drop))
+            .unwrap_err();
         assert!(
             matches!(&err, StoreError::Database(rusqlite::Error::SqliteFailure(_, Some(text))) if text == "no such table: no_such_table"),
             "{err:?}"
@@ -273,7 +306,9 @@ mod tests {
         let db =
             DbActor::open(&dir.path().join("test.db"), "CREATE TABLE t (x INTEGER);", "test-ro")
                 .unwrap();
-        let err = db.read(|conn| conn.execute("INSERT INTO t VALUES (1)", [])).unwrap_err();
+        let err = db
+            .read(|conn| conn.prepare_cached("INSERT INTO t VALUES (1)")?.execute([]))
+            .unwrap_err();
         assert!(
             matches!(&err, StoreError::Database(rusqlite::Error::SqliteFailure(failure, _)) if failure.code == rusqlite::ErrorCode::ReadOnly),
             "{err:?}"

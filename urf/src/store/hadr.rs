@@ -9,6 +9,7 @@
 //! destination/partner pair and uses EWMA-smoothed RTT, success rate, and hop
 //! count to auto-select the best forwarding partner.
 
+use crate::store::actor::Reader;
 use crate::store::column_u64;
 
 use crate::store::param_u64;
@@ -22,7 +23,7 @@ use crate::types::fwd_history::Outcome;
 use crate::types::fwd_history::PartnerStats;
 use crate::types::station;
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::store::error::StoreError;
 
@@ -338,7 +339,7 @@ struct Row {
     partner: Option<PartnerStats>,
 }
 
-fn do_destinations(conn: &Connection) -> Result<Vec<DestinationHistory>, StoreError> {
+fn do_destinations(conn: &Reader<'_>) -> Result<Vec<DestinationHistory>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT m.dst, m.selected_partner, p.partner_call, p.avg_rtt_ms, \
              p.success_count, p.fail_count, p.total_bytes, p.hops \
