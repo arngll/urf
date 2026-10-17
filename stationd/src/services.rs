@@ -15,7 +15,7 @@ use urf::types::station;
 
 pub(crate) struct Station<'a> {
     pub(crate) config: &'a urf::config::Config,
-    pub(crate) packet: Arc<urf::packet::Protocol>,
+    pub(crate) packet: Arc<urf::packetd::Protocol>,
     pub(crate) stores: &'a urf::store::Stores,
     pub(crate) monitor: &'a broadcast::Sender<MonitorFrame>,
 }

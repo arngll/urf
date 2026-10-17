@@ -33,7 +33,8 @@ From the bottom:
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Received` | `sessiond::protocol::transport` |
    | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, `Connector` | `sessiond::core::transport` |
    | `urf::session`, `urf::sessions` | Routing a circuit to a session, and the table of live sessions | `sessiond::core::{session, sessions}` |
-   | `urf::packet` | The gRPC attachment to packetd: listeners, circuits, calls, the monitor, and the identity and routes stationd configures | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32); `urf::engine` renamed |
+   | `urf::packet` | The packet.v1 client: circuits, listeners, binds, the monitor, and the identity and routes a station configures packetd with | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32); `urf::engine` renamed |
+   | `urf::packetd` | The station's attachment to packetd over that client: `Protocol`, its listeners, and the identity it derives from the station configuration | `urf::packet::protocol` (urf-5l8.17) |
    | `urf::station` | The client of the station socket a program stationd spawns inherits on descriptor 3 ([session-manager](../stationd/design/session-manager.md) 4.4): `Tty`, `Bus`, `Call`, `Forward` and `Sessions` | urf-5l8.3 |
    | `urf::mail`, `urf::chat`, `urf::convers`, `urf::aprs` | What stationd and ubbnode both use of mail: filters, delivery, the BBS and the forward task's handle, with the FBB, B1/B2, ABTP and DIDADIT protocols and the sessions that answer them; the chat and CONVERS wire formats; the APRS client | ubbnode (urf-5l8.2, urf-5l8.9); routing, R: lines, RFC 822, White Pages, connect scripts and the outbound forward sessions went to stationd (urf-6ku.1) |
    | `urf::monitor` | Decoding and keeping monitored frames | `sessiond::core::monitor`, less the MHEARD updater |
@@ -78,8 +79,9 @@ modules at or below its own level.  No module imports a program.
 modules in this order):
 
 1. `types` — the domain's types, which import nothing else of urf.
-2. `kdl`, `listen`, `dial`, `retry`, `telemetry`, `shutdown`,
-   `sync` — the plumbing, each on its own.
+2. `kdl`, `listen`, `dial`, `packet`, `retry`, `telemetry`,
+   `shutdown`, `sync` — the plumbing, and the packet.v1 client, whose
+   identity blocks the station configuration reads.
 3. `config` — the station configuration's types and its KDL parser:
    a station's sessions address is a `listen::Listen`, its telemetry
    a `telemetry::TelemetryConfig`.
@@ -89,21 +91,22 @@ modules in this order):
 5. `circuit`, `transport`, `events`, `session`, `sessions`,
    `monitor`, `tty` — circuits and the session interface's terms,
    routing a circuit to a session, monitored frames and the terminal.
-6. `chat`, `convers`, `aprs`, `mail`, `packet` — the chat and
-   CONVERS wire formats, the APRS client, mail, and the attachment to
-   packetd.
+6. `chat`, `convers`, `aprs`, `mail`, `packetd` — the chat and
+   CONVERS wire formats, the APRS client, mail, and the station's
+   attachment to packetd.
 7. `station` — the client of the station socket, whose `Forward`
    carries mail's types.
 
-`test_util` is above them all, for tests.  `lib.rs` declares each
+`test_util` is above them all, for tests, and `fuzz` above it, the
+fuzz targets' entry points (feature `fuzz`).  `lib.rs` declares each
 level as one group of declarations, and `urf/tests/module_levels.rs`
 checks that no module reaches a module above its level and that no
 modules reach one another in a cycle.
 
-`packet` places calls on packetd and knows nothing of the station
+`packetd` places calls on packetd and knows nothing of the station
 socket.  A program run for a session places its calls through the
 socket's `Call` ([session-manager](../stationd/design/session-manager.md)
-4.5): ubbnode holds `station::call::Calls` beside `packet::Protocol`,
+4.5): ubbnode holds `station::call::Calls` beside `packetd::Protocol`,
 which it uses for the monitor and the routing tables (urf-5l8.17).
 
 ## What this does not do

@@ -397,7 +397,7 @@ environment (4.6).  It:
 - takes part in chat and CONVERS on the bus (4.4.1), and reaches
   forwarding and the session table through the station socket;
 - subscribes to packetd's `Monitor` for the MONITOR command, and reads
-  NODES, ROUTES, LINKS and PORTS from packetd, through `urf::packet`;
+  NODES, ROUTES, LINKS and PORTS from packetd, through `urf::packetd`;
   it places no call there;
 - asks aprsd directly for the APRS commands, as now;
 - exits when the session ends.
@@ -688,7 +688,7 @@ holds the circuit, places the calls and keeps the session table.
 | `chat/`, `convers/`, `services/{chat,convers}.rs` | link side to stationd's components; user side to ubbnode's modes; wire formats to `urf` |
 | `urf::transport::Router`, `Answered` | stationd's router; ubbnode has none |
 | `urf::sessions` | stationd's session table |
-| `urf::packet` | kept; stationd's attachment, and children's reads of the monitor and routing tables |
+| `urf::packet`, `urf::packetd` | kept; stationd's attachment, and children's reads of the monitor and routing tables |
 | `session/mode/spawn.rs`, `Next::Spawn` | deleted; stationd spawns |
 | ttylinkd | deleted; stationd's operator port (4.8) |
 | aprsd | unchanged: a packet.v1 datagram client, no sessions; later priority |

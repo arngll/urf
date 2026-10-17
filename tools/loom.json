@@ -41,8 +41,8 @@
       "urf_loom"
     ],
     "models": [
-      "urf engine::loom_models::a_reader_sees_one_attachments_ports_whole_never_a_mixture",
-      "urf engine::loom_models::two_attachments_at_once_leave_one_of_them_whole",
+      "urf packetd::loom_models::a_reader_sees_one_attachments_ports_whole_never_a_mixture",
+      "urf packetd::loom_models::two_attachments_at_once_leave_one_of_them_whole",
       "urf identity::local::loom_models::a_challenge_answered_twice_at_once_is_proven_once",
       "urf identity::local::loom_models::two_challenges_at_once_are_told_apart",
       "urf monitor::loom_models::a_reader_sees_the_newest_frames_in_order_while_the_ring_turns",

@@ -9,10 +9,8 @@ use tonic::Code;
 
 use super::{Call, Calls};
 use crate::session::Caller;
-use urf::packet::{
-    Closed, ConnectFailed, Dial, Local, NotEstablished, Protocol as Packetd, ProtocolError,
-    Scripted, failed,
-};
+use urf::packet::{Closed, ConnectFailed, Local, NotEstablished, failed};
+use urf::packetd::{Dial, Protocol as Packetd, ProtocolError, Scripted};
 use urf::station::Protocol;
 use urf::transport::Endpoint;
 use urf::types::station;

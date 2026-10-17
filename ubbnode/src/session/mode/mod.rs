@@ -328,7 +328,7 @@ pub struct StationView {
 #[derive(Clone)]
 pub struct Handles {
     /// Control-plane seam to packetd.
-    pub packet: Arc<urf::packet::Protocol>,
+    pub packet: Arc<urf::packetd::Protocol>,
     /// Session registry (writer; derive views with
     /// [`Sessions::view`]).
     pub sessions: Sessions,

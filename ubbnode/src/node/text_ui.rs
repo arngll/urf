@@ -92,7 +92,7 @@ pub(crate) struct TextUi {
     collect: Option<urf::identity::Token>,
     greeting: Option<String>,
     monitor: broadcast::Sender<MonitorFrame>,
-    packet: Arc<urf::packet::Protocol>,
+    packet: Arc<urf::packetd::Protocol>,
     /// The monitor subscription, held while the session's LISTEN
     /// names any port.
     heard: Option<broadcast::Receiver<MonitorFrame>>,
@@ -107,7 +107,7 @@ impl TextUi {
         stack: crate::command::stack::CommandStack,
         greeting: Option<String>,
         monitor: broadcast::Sender<MonitorFrame>,
-        packet: Arc<urf::packet::Protocol>,
+        packet: Arc<urf::packetd::Protocol>,
     ) -> Self {
         Self {
             auth,
@@ -266,7 +266,7 @@ impl TextUi {
     /// A heard frame as LISTEN shows it, when it was heard on a port
     /// the session listens to.
     fn listened(
-        packet: &urf::packet::Protocol,
+        packet: &urf::packetd::Protocol,
         decoder: &mut urf::monitor::Decoder,
         frame: &MonitorFrame,
         state: &State,

@@ -54,7 +54,7 @@ impl Station {
 pub(crate) struct HttpState {
     pub(crate) clock: urf::types::time::Clock,
     pub(crate) station: Station,
-    pub(crate) packetd: Arc<urf::packet::Protocol>,
+    pub(crate) packetd: Arc<urf::packetd::Protocol>,
     pub(crate) table: stationd::table::Table,
     pub(crate) stores: urf::store::Stores,
     pub(crate) aprs: Option<urf::aprs::client::Client>,

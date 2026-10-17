@@ -6,8 +6,6 @@ use packet_api::v1;
 use v1::route_add_request::Protocol as Add;
 use v1::route_remove_request::Protocol as Remove;
 
-#[cfg(feature = "full")]
-use crate::config::Config;
 use crate::packet::{Error, Handle};
 use crate::types::netrom::Alias;
 use crate::types::{arngll, port, rose, station};
@@ -97,33 +95,23 @@ pub struct Identity {
     routes: Vec<Add>,
 }
 
-impl Identity {
-    #[cfg(feature = "full")]
-    pub fn of(config: &Config) -> Option<Self> {
-        let named = config.netrom.is_some()
-            || config.rose.is_some()
-            || config.arngll.is_some()
-            || !config.ports.is_empty();
-        let netrom = config.netrom.as_ref();
-        named.then(|| {
-            Self::new(
-                netrom.map(|netrom| node(netrom.id, config.node_alias().copied())),
-                netrom.map_or(&[], |netrom| &netrom.routes),
-                config.rose.as_ref(),
-                config.arngll,
-                &config.ports,
-            )
-        })
-    }
+#[derive(Debug, Clone, Copy)]
+pub struct Netrom<'a> {
+    pub id: station::Id,
+    pub alias: Option<Alias>,
+    pub routes: &'a [NetromRoute],
+}
 
-    fn new(
-        node: Option<v1::netrom::Node>,
-        netrom: &[NetromRoute],
+impl Identity {
+    pub fn new(
+        netrom: Option<Netrom<'_>>,
         rose: Option<&Rose>,
         arngll: Option<arngll::Address>,
         ports: &[Port],
     ) -> Self {
-        Self { configure: configure(node, rose, arngll, ports), routes: routes(netrom, rose) }
+        let node = netrom.map(|netrom| node(netrom.id, netrom.alias));
+        let routes = routes(netrom.map_or(&[], |netrom| netrom.routes), rose);
+        Self { configure: configure(node, rose, arngll, ports), routes }
     }
 
     pub fn configure(&self) -> &v1::ConfigureRequest {

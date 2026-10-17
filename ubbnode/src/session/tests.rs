@@ -180,7 +180,7 @@ use crate::test_helpers::spawn_station;
 
 fn make_session_parts(io: &mut MockIo) -> Session {
     let (mut ts, _cancel) = spawn_station();
-    ts.packet = std::sync::Arc::new(urf::packet::Protocol::none());
+    ts.packet = std::sync::Arc::new(urf::packetd::Protocol::none());
     let state = State::new(id("VK2DOT"), Proven::Nothing, id("N7LEM"));
     Session::new(io.take_tty(), state, ts.maker(), ts.app_modes(), mode::Next::Node)
 }

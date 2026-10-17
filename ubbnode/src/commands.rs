@@ -138,7 +138,7 @@ pub(crate) fn cmd_wp(wp: &urf::store::wp::Handle, call: Option<&station::Callsig
 pub(crate) fn cmd_stats(
     uptime: SignedDuration,
     sessions: &SessionsView,
-    engine: urf::packet::Attachment,
+    engine: urf::packetd::Attachment,
 ) -> StatsData {
     StatsData { system: SystemStats { uptime, sessions: sessions.len() }, engine }
 }
@@ -171,7 +171,7 @@ pub(crate) fn cmd_dump(
     monitor_log: &urf::monitor::MonitorLog,
     sessions: &SessionsView,
     mheard: &mheard_store::Handle,
-    engine: urf::packet::Attachment,
+    engine: urf::packetd::Attachment,
 ) -> DumpData {
     let snap = sessions.snapshot();
     let session_entries = snap

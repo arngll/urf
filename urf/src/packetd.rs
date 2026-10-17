@@ -271,6 +271,25 @@ fn answering_ports(
     Some(named)
 }
 
+pub fn identity(config: &config::Config) -> Option<packet::Identity> {
+    let named = config.netrom.is_some()
+        || config.rose.is_some()
+        || config.arngll.is_some()
+        || !config.ports.is_empty();
+    named.then(|| {
+        packet::Identity::new(
+            config.netrom.as_ref().map(|netrom| packet::identity::Netrom {
+                id: netrom.id,
+                alias: config.node_alias().copied(),
+                routes: &netrom.routes,
+            }),
+            config.rose.as_ref(),
+            config.arngll,
+            &config.ports,
+        )
+    })
+}
+
 pub fn dial(address: &config::tnc::Address) -> tonic::transport::Channel {
     match address {
         config::tnc::Address::Tcp { scheme, authority } => {
@@ -527,6 +546,8 @@ async fn monitor(handle: packet::Handle, frames: broadcast::Sender<MonitorFrame>
 #[cfg(all(test, urf_loom))]
 mod loom_models;
 
+#[cfg(test)]
+mod identity_tests;
 #[cfg(test)]
 mod tests;
 

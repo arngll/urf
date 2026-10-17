@@ -35,7 +35,7 @@ pub(crate) struct TestStation {
     /// Timestamp when the station was started.
     pub started_at: Timestamp,
     /// Control-plane seam to the (absent) packetd.
-    pub packet: Arc<urf::packet::Protocol>,
+    pub packet: Arc<urf::packetd::Protocol>,
     pub calls: Option<urf::station::call::Calls>,
     /// Session registry.
     pub sessions: Sessions,

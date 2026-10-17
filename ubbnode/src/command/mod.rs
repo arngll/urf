@@ -128,7 +128,7 @@ pub(crate) struct AprsStation {
 pub(crate) struct StatsData {
     /// System-level statistics.
     pub system: SystemStats,
-    pub engine: urf::packet::Attachment,
+    pub engine: urf::packetd::Attachment,
 }
 
 /// System-wide statistics.
@@ -155,7 +155,7 @@ pub(crate) struct DumpData {
     pub mheard_count: usize,
     /// Active session summaries.
     pub sessions: Vec<DumpSessionEntry>,
-    pub engine: urf::packet::Attachment,
+    pub engine: urf::packetd::Attachment,
 }
 
 /// A session summary in a diagnostic dump.

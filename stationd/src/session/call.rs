@@ -12,7 +12,7 @@ use tonic::{Request, Response, Status, Streaming};
 
 use super::Caller;
 use urf::circuit::{self, Received};
-use urf::packet::{Protocol as Packetd, ProtocolError};
+use urf::packetd::{Protocol as Packetd, ProtocolError};
 use urf::transport::Endpoint;
 use urf::types::{rose, station};
 

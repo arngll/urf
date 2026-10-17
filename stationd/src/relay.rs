@@ -95,7 +95,7 @@ pub async fn start_relay_server(
     binding: serve::Binding,
     fallback_to_relay: bool,
     login: Login,
-    packet: std::sync::Arc<urf::packet::Protocol>,
+    packet: std::sync::Arc<urf::packetd::Protocol>,
     forward: Option<urf::mail::forward::Handle>,
 ) -> Result<JoinHandle<()>, io::Error> {
     let bound = serve::bind(binding, "Relay").await?;
@@ -170,7 +170,7 @@ async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin + Send>(
     stream: S,
     addr: SocketAddr,
     login: &Login,
-    packet: &std::sync::Arc<urf::packet::Protocol>,
+    packet: &std::sync::Arc<urf::packetd::Protocol>,
     forward: Option<&urf::mail::forward::Handle>,
     fallback_msg: Option<&str>,
 ) -> io::Result<()> {
@@ -246,9 +246,9 @@ async fn pat_gateway<S: AsyncRead + AsyncWrite + Unpin + Send>(
     id: &station::Id,
     port: Option<port::Num>,
     dst: &station::Id,
-    packet: &std::sync::Arc<urf::packet::Protocol>,
+    packet: &std::sync::Arc<urf::packetd::Protocol>,
 ) -> io::Result<()> {
-    use urf::packet::ProtocolError;
+    use urf::packetd::ProtocolError;
     use urf::transport::endpoint_for;
     let endpoint = match endpoint_for(&packet.ports(), port, id, dst) {
         Ok(endpoint) => endpoint,
@@ -432,7 +432,7 @@ mod tests {
             serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
             false,
             Login::Open,
-            std::sync::Arc::new(urf::packet::Protocol::none()),
+            std::sync::Arc::new(urf::packetd::Protocol::none()),
             None,
         )
         .await
@@ -460,7 +460,7 @@ mod tests {
             serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
             false,
             login,
-            std::sync::Arc::new(urf::packet::Protocol::none()),
+            std::sync::Arc::new(urf::packetd::Protocol::none()),
             None,
         )
         .await
@@ -617,7 +617,7 @@ mod tests {
             serve::Binding { addr: free, cancel: cancel.clone(), tls: None },
             false,
             Login::Open,
-            std::sync::Arc::new(urf::packet::Protocol::none()),
+            std::sync::Arc::new(urf::packetd::Protocol::none()),
             Some(forward),
         )
         .await

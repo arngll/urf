@@ -86,7 +86,7 @@ pub(crate) fn format_mail_for_beacon(callsigns: &[urf::types::message::Recipient
 
 pub fn spawn(
     config: &MailBeaconConfig,
-    packet: Arc<urf::packet::Protocol>,
+    packet: Arc<urf::packetd::Protocol>,
     station: station::Id,
     messages: message_store::Handle,
     cancel: CancellationToken,
@@ -97,7 +97,7 @@ pub fn spawn(
 async fn run(
     config: MailBeaconConfig,
     src: station::Id,
-    packet: Arc<urf::packet::Protocol>,
+    packet: Arc<urf::packetd::Protocol>,
     messages: message_store::Handle,
     cancel: CancellationToken,
 ) {
@@ -242,17 +242,17 @@ mod tests {
     }
     fn recording(
         sent: tokio::sync::mpsc::UnboundedSender<(port::Name, station::Id, Vec<u8>)>,
-    ) -> urf::packet::Protocol {
-        let (ui, mut uis) = tokio::sync::mpsc::unbounded_channel::<urf::packet::SentUi>();
+    ) -> urf::packetd::Protocol {
+        let (ui, mut uis) = tokio::sync::mpsc::unbounded_channel::<urf::packetd::SentUi>();
         tokio::spawn(async move {
             while let Some(ui) = uis.recv().await {
                 let _ = sent.send((ui.port, ui.dst, ui.payload.to_vec()));
             }
         });
-        urf::packet::Protocol::double(urf::packet::Scripted {
+        urf::packetd::Protocol::double(urf::packetd::Scripted {
             ports: two_meters(),
             ui: Some(ui),
-            ..urf::packet::Scripted::default()
+            ..urf::packetd::Scripted::default()
         })
     }
 

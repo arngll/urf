@@ -7,8 +7,6 @@ mod ends;
 pub mod identity;
 mod listener;
 mod monitor;
-#[cfg(feature = "full")]
-mod protocol;
 mod wire;
 
 use std::sync::Arc;
@@ -30,10 +28,6 @@ pub use ends::{
 pub use identity::Identity;
 pub use listener::{Held, Listener};
 pub use monitor::{Monitor, Observed};
-#[cfg(feature = "full")]
-pub use protocol::{Attachment, Listeners, Protocol, ProtocolError, dial};
-#[cfg(all(feature = "full", any(test, feature = "test-util")))]
-pub use protocol::{Dial, Scripted, SentUi};
 pub use wire::{ClientPid, Malformed};
 
 use crate::types::port;

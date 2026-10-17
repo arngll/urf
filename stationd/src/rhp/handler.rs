@@ -28,7 +28,7 @@ const RHP_PACLEN: usize = 236;
 /// Handle a single RHP WebSocket connection.
 pub(crate) async fn handle_rhp_connection(
     ws: WebSocket,
-    packet: Arc<urf::packet::Protocol>,
+    packet: Arc<urf::packetd::Protocol>,
     node_id: station::Id,
 ) {
     let (mut sink, mut stream) = futures_util::StreamExt::split(ws);
@@ -87,7 +87,7 @@ struct Placed {
 async fn converse(
     mut requests: mpsc::Receiver<String>,
     responses: mpsc::Sender<RhpResponse>,
-    packet: Arc<urf::packet::Protocol>,
+    packet: Arc<urf::packetd::Protocol>,
     node_id: station::Id,
 ) {
     let mut conn = RhpConnection::new();
@@ -148,7 +148,7 @@ struct Asked<'a> {
 async fn process_ws_message(
     text: &str,
     asked: Asked<'_>,
-    packet: &Arc<urf::packet::Protocol>,
+    packet: &Arc<urf::packetd::Protocol>,
     node_id: &station::Id,
     placing: &mpsc::Sender<Placed>,
 ) -> Vec<RhpResponse> {
@@ -209,7 +209,7 @@ fn open(
     Opening { id, port, local, remote }: Opening,
     conn: &RhpConnection,
     calling: &mut std::collections::BTreeSet<(station::Id, station::Id)>,
-    packet: &Arc<urf::packet::Protocol>,
+    packet: &Arc<urf::packetd::Protocol>,
     node_id: &station::Id,
     placing: &mpsc::Sender<Placed>,
 ) -> Option<RhpResponse> {

@@ -12,7 +12,7 @@ use maud::{Markup, PreEscaped, html};
 use urf::chat::message::Topic;
 use urf::events::Direction;
 use urf::monitor::DecodedFrame;
-use urf::packet::ProtocolError;
+use urf::packetd::ProtocolError;
 use urf::station::bus::{Down, Event};
 use urf::station::sessions::Session;
 use urf::transport::Status;
@@ -48,7 +48,7 @@ pub(crate) fn page_index(
 }
 
 fn engine_summary(engine: Result<&Status, &ProtocolError>) -> String {
-    urf::packet::Attachment::from(engine).to_string()
+    urf::packetd::Attachment::from(engine).to_string()
 }
 
 pub(crate) fn page_users(call: &station::Id, sessions: &[Session]) -> Markup {

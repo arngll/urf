@@ -51,7 +51,7 @@ use urf::types::time::Clock;
 use urf::circuit::Circuit;
 use urf::circuit::Received;
 use urf::circuit::lines;
-use urf::packet::ProtocolError;
+use urf::packetd::ProtocolError;
 
 const HISTORY: usize = 1440;
 
@@ -145,7 +145,7 @@ impl Handle {
 
 pub(crate) fn spawn(
     config: Config,
-    packet: Option<Arc<urf::packet::Protocol>>,
+    packet: Option<Arc<urf::packetd::Protocol>>,
     bus: &Bus,
     clock: Clock,
     cancel: tokio_util::sync::CancellationToken,
@@ -294,7 +294,7 @@ struct LinkTask {
     link_id: LinkId,
     dst: station::Id,
     local: station::Id,
-    packet: Option<Arc<urf::packet::Protocol>>,
+    packet: Option<Arc<urf::packetd::Protocol>>,
     cmd_tx: mpsc::Sender<Command>,
     cancel: tokio_util::sync::CancellationToken,
     answered: mpsc::Receiver<Circuit>,
@@ -504,7 +504,7 @@ impl LinkTask {
 ///
 /// Returns the connected circuit on success, `None` on failure.
 async fn connect_link(
-    packet: Option<&urf::packet::Protocol>,
+    packet: Option<&urf::packetd::Protocol>,
     link_id: LinkId,
     dst: &station::Id,
     local: &station::Id,

@@ -130,7 +130,7 @@ pub struct Double {
     pub routes: Option<crate::types::netrom::routing::Tables>,
     pub answering:
         Option<tokio::sync::mpsc::Sender<(crate::transport::Endpoint, crate::circuit::Circuit)>>,
-    pub ui: Option<tokio::sync::mpsc::UnboundedSender<crate::packet::SentUi>>,
+    pub ui: Option<tokio::sync::mpsc::UnboundedSender<crate::packetd::SentUi>>,
     pub status: Option<crate::transport::Status>,
 }
 
@@ -154,8 +154,8 @@ impl Double {
 }
 
 impl Double {
-    pub fn protocol(self) -> crate::packet::Protocol {
-        let dial = self.answering.map(|calls| -> crate::packet::Dial {
+    pub fn protocol(self) -> crate::packetd::Protocol {
+        let dial = self.answering.map(|calls| -> crate::packetd::Dial {
             Box::new(move |endpoint| {
                 let calls = calls.clone();
                 Box::pin(async move {
@@ -176,7 +176,7 @@ impl Double {
                 })
             })
         });
-        crate::packet::Protocol::double(crate::packet::Scripted {
+        crate::packetd::Protocol::double(crate::packetd::Scripted {
             ports: ports_named(&self.ports),
             dial,
             ui: self.ui,

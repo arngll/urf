@@ -57,8 +57,11 @@ pub(super) fn file(text: &str) -> Result<File, FileError> {
     let arngll = kdl_str(&doc, "arngll").map_err(Refused::from)?.map(|text| ham(&text));
     let ports = nodes_named(&doc, "port").map(port).collect::<Result<Vec<_>, _>>()?;
     let identity = Identity::new(
-        netrom.as_ref().map(|netrom| super::node(netrom.callsign, netrom.alias)),
-        netrom.as_ref().map_or(&[], |netrom| &netrom.routes),
+        netrom.as_ref().map(|netrom| super::Netrom {
+            id: netrom.callsign,
+            alias: netrom.alias,
+            routes: &netrom.routes,
+        }),
         rose.as_ref(),
         arngll.transpose()?,
         &ports,

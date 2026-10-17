@@ -20,7 +20,7 @@ use crate::bus::{Bus, Component, Published};
 use urf::circuit::{Circuit, Received, lines};
 use urf::config::ConversConfig;
 use urf::convers::protocol::{Channel, Host};
-use urf::packet::ProtocolError;
+use urf::packetd::ProtocolError;
 use urf::retry::Backoff;
 use urf::station::bus::{Conference as Which, Down, Event, Member, Node as Where, Topic};
 use urf::transport::Endpoint;
@@ -102,7 +102,7 @@ impl Handle {
 pub(crate) fn spawn(
     config: &ConversConfig,
     local: &station::Id,
-    packet: Option<Arc<urf::packet::Protocol>>,
+    packet: Option<Arc<urf::packetd::Protocol>>,
     bus: &Bus,
     clock: Clock,
     cancel: tokio_util::sync::CancellationToken,
@@ -331,7 +331,7 @@ async fn run_link(
     dst: station::Id,
     local: station::Id,
     cmd_tx: mpsc::Sender<Command>,
-    packet: Option<Arc<urf::packet::Protocol>>,
+    packet: Option<Arc<urf::packetd::Protocol>>,
     mut relink: Relink,
     cancel: tokio_util::sync::CancellationToken,
 ) {
@@ -364,7 +364,7 @@ async fn open(
     dst: &station::Id,
     local: &station::Id,
     cmd_tx: &mpsc::Sender<Command>,
-    packet: Option<&urf::packet::Protocol>,
+    packet: Option<&urf::packetd::Protocol>,
     relink: &mut Relink,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<(), ProtocolError> {

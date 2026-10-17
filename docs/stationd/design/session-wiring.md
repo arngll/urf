@@ -61,10 +61,10 @@ a conversation ended from the other side is `Received::Closed`'s
 
 ### Where circuits come from
 
-- **packetd.**  `urf::packet::Protocol` takes each circuit from
+- **packetd.**  `urf::packetd::Protocol` takes each circuit from
   `urf::packet`: `connect` for a call the station places, a
   listener's `accept` for one it answers.  `adapt`
-  (`urf/src/packet/protocol/circuit.rs`) makes it a
+  (`urf/src/packetd/circuit.rs`) makes it a
   `transport::Circuit`: a task writes what the `Sender` sends to the
   circuit's `Writer`, and ends with `Disconnect` once the token is
   cancelled or the sender dropped, after what was sent before;

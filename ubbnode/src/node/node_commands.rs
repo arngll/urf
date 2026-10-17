@@ -46,7 +46,7 @@ parsed_once! {
 /// What the session's commands run against.
 pub(crate) struct NodeHandles {
     pub clock: urf::types::time::Clock,
-    pub packet: std::sync::Arc<urf::packet::Protocol>,
+    pub packet: std::sync::Arc<urf::packetd::Protocol>,
     pub my_id: station::Id,
     pub my_alias: Option<urf::types::netrom::Alias>,
     pub config: std::sync::Arc<urf::config::Config>,
@@ -234,7 +234,7 @@ impl NodeCommands {
             )),
             Self::Stats => {
                 let up = handles.clock.now().duration_since(handles.started_at);
-                let engine = urf::packet::Attachment::from(handles.packet.status().await.as_ref());
+                let engine = urf::packetd::Attachment::from(handles.packet.status().await.as_ref());
                 shown(&commands::cmd_stats(
                     up.max(jiff::SignedDuration::ZERO),
                     &handles.sessions,
@@ -247,7 +247,7 @@ impl NodeCommands {
                 &handles.monitor_log,
                 &handles.sessions,
                 &handles.mheard,
-                urf::packet::Attachment::from(handles.packet.status().await.as_ref()),
+                urf::packetd::Attachment::from(handles.packet.status().await.as_ref()),
             )),
             Self::Linked => shown(&commands::cmd_linked(&handles.sessions)),
         }

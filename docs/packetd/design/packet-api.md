@@ -2666,7 +2666,7 @@ impl Bind {
   and dropping it abandons the call (L4).  RHP can open calls
   concurrently instead of awaiting one in its WebSocket loop.
 - **No trait.**  A station holds one concrete
-  `urf::packet::Protocol`, which wraps `Option<Handle>`:
+  `urf::packetd::Protocol`, which wraps `Option<Handle>`:
   `Protocol::none()` for a station with no packetd configured, whose
   calls, UI frames, routes and status fail `NotConfigured` and which
   offers no port, and `Protocol::attach` for one with packetd.  A
@@ -2674,6 +2674,14 @@ impl Bind {
   from in-memory circuit pairs and records UI frames, so a
   simulation of two stations stays deterministic.  The `Connector`
   trait is gone (owner, 2026-10-16).
+- **Two modules.**  `urf::packet` is the client alone: the handles,
+  and the identity and routes a station configures packetd with,
+  which the station configuration and packetctl's file both read.
+  `urf::packetd` is the station's attachment over it: `Protocol`,
+  its listeners, and `identity`, which derives the identity from the
+  station configuration.  `urf::packet` sits below the station
+  configuration and `urf::packetd` above it and the session
+  interface, so neither closes a cycle (urf-5l8.17).
 
 ## 10. Worked examples
 

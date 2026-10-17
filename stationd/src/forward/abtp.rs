@@ -30,7 +30,7 @@ pub(crate) struct Call {
 }
 
 pub(crate) async fn run_abtp_session(
-    packet: Arc<urf::packet::Protocol>,
+    packet: Arc<urf::packetd::Protocol>,
     fwd: urf::mail::forward::Handle,
     call: Call,
 ) {

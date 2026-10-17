@@ -7,8 +7,8 @@ use urf::transport::Established;
 
 use super::*;
 
-fn slow(release: Arc<Notify>) -> urf::packet::Protocol {
-    urf::packet::Protocol::double(urf::packet::Scripted {
+fn slow(release: Arc<Notify>) -> urf::packetd::Protocol {
+    urf::packetd::Protocol::double(urf::packetd::Scripted {
         dial: Some(Box::new(move |_| {
             let release = release.clone();
             Box::pin(async move {
@@ -21,7 +21,7 @@ fn slow(release: Arc<Notify>) -> urf::packet::Protocol {
                 })
             })
         })),
-        ..urf::packet::Scripted::default()
+        ..urf::packetd::Scripted::default()
     })
 }
 

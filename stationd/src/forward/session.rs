@@ -56,7 +56,7 @@ const BBS_IDLE_TIME: Duration = Duration::from_secs(900);
 /// a connect script for multi-hop routing, then exchanges FBB protocol
 /// and disconnects.  Store mutations go through the `ForwardHandle`.
 pub(crate) async fn run_forward_session(
-    packet: Arc<urf::packet::Protocol>,
+    packet: Arc<urf::packetd::Protocol>,
     fwd: ForwardHandle,
     remote: station::Id,
     endpoint: Endpoint,
@@ -138,7 +138,7 @@ async fn run_script_phase(
     remote: &station::Id,
     script_lines: &[String],
     l4: &mut Circuit,
-    packet: &urf::packet::Protocol,
+    packet: &urf::packetd::Protocol,
     started_at: Timestamp,
 ) -> Result<ScriptFlags, Error> {
     let started = Instant::now();
@@ -225,7 +225,7 @@ fn script_heard(
     }
 }
 
-async fn port_busy(packet: &urf::packet::Protocol, port: urf::types::port::Num) -> bool {
+async fn port_busy(packet: &urf::packetd::Protocol, port: urf::types::port::Num) -> bool {
     let ports = packet.ports();
     match packet.status().await {
         Ok(status) => status.circuits.iter().any(|circuit| {
@@ -288,7 +288,7 @@ mod tests {
         let script = ["C RELAY".to_owned(), "PAUSE 30".to_owned(), "C W1AW".to_owned()];
         let began = Instant::now();
         let remote = station::Id::parse("W1AW").unwrap();
-        let none = urf::packet::Protocol::none();
+        let none = urf::packetd::Protocol::none();
         let phase =
             run_script_phase(&remote, &script, &mut ours, &none, Timestamp::constant(12 * 3600, 0));
         partner.disconnect();
@@ -305,7 +305,7 @@ mod tests {
             &station::Id::parse("W1AW").unwrap(),
             &script,
             &mut ours,
-            &urf::packet::Protocol::none(),
+            &urf::packetd::Protocol::none(),
             Timestamp::constant(12 * 3600, 0),
         )
         .await

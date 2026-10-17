@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use urf::circuit::{self, Circuit, Received, Sender, Sent};
 use urf::config::services::{AbtpService, Address as ServiceAddress, Ports, ServicesConfig};
 use urf::config::{AbtpPartner, AtCall, ForwardRemoteConfig, MailConfig, StationConfig};
-use urf::packet::ProtocolError;
+use urf::packetd::ProtocolError;
 use urf::store::message as message_store;
 use urf::transport::{Address, Answered, CircuitId, Endpoint, Established, Info, Protocol, Router};
 use urf::types::message;
@@ -329,13 +329,13 @@ impl Line {
         Ok(Established { id: CircuitId(call), protocol, port: None, circuit: near })
     }
 
-    fn protocol(self: &Arc<Self>) -> urf::packet::Protocol {
+    fn protocol(self: &Arc<Self>) -> urf::packetd::Protocol {
         let line = Arc::clone(self);
         let (ui, _unheard) = tokio::sync::mpsc::unbounded_channel();
-        urf::packet::Protocol::double(urf::packet::Scripted {
+        urf::packetd::Protocol::double(urf::packetd::Scripted {
             dial: Some(Box::new(move |endpoint| Box::pin(Arc::clone(&line).dial(endpoint)))),
             ui: Some(ui),
-            ..urf::packet::Scripted::default()
+            ..urf::packetd::Scripted::default()
         })
     }
 }

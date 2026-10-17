@@ -61,15 +61,15 @@ fn packetd(
     sc: &urf::config::Config,
     destinations: &urf::session::Destinations,
     monitor: &tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
-) -> Option<Arc<urf::packet::Protocol>> {
+) -> Option<Arc<urf::packetd::Protocol>> {
     let tnc = sc.tnc.as_ref()?;
-    let listeners = urf::packet::Listeners::new(
+    let listeners = urf::packetd::Listeners::new(
         &sc.station.id,
         sc.netrom.as_ref().map(|netrom| &netrom.id),
         destinations,
     );
-    let identity = urf::packet::Identity::of(sc);
-    Some(Arc::new(urf::packet::Protocol::attach(
+    let identity = urf::packetd::identity(sc);
+    Some(Arc::new(urf::packetd::Protocol::attach(
         &tnc.address,
         listeners,
         identity,
@@ -90,7 +90,7 @@ fn own_callsigns(
 
 fn components(
     sc: &urf::config::Config,
-    packetd: Option<Arc<urf::packet::Protocol>>,
+    packetd: Option<Arc<urf::packetd::Protocol>>,
     bus: &bus::Bus,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> router::Components {
@@ -157,7 +157,7 @@ async fn main() -> anyhow::Result<()> {
     let cancel = tokio_util::sync::CancellationToken::new();
     let station = services::Station {
         config: sc,
-        packet: packetd.clone().unwrap_or_else(|| Arc::new(urf::packet::Protocol::none())),
+        packet: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),
         stores: &stores,
         monitor: &monitor,
     };
@@ -192,7 +192,7 @@ async fn main() -> anyhow::Result<()> {
         auth: auth.clone(),
         stores,
         table,
-        packetd: packetd.clone().unwrap_or_else(|| Arc::new(urf::packet::Protocol::none())),
+        packetd: packetd.clone().unwrap_or_else(|| Arc::new(urf::packetd::Protocol::none())),
         forward: Some(forward),
         tls: urf::tls::resolve(sc.tls.as_ref(), &my_id.to_string())
             .map_err(|e| anyhow::anyhow!("TLS configuration error: {e}"))?,

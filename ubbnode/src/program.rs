@@ -121,15 +121,15 @@ fn log_to(config: &urf::config::Config) -> Option<PathBuf> {
 fn packetd(
     config: &urf::config::Config,
     monitor: &tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
-) -> urf::packet::Protocol {
+) -> urf::packetd::Protocol {
     match &config.tnc {
-        Some(tnc) => urf::packet::Protocol::attach(
+        Some(tnc) => urf::packetd::Protocol::attach(
             &tnc.address,
-            urf::packet::Listeners::default(),
+            urf::packetd::Listeners::default(),
             None,
             monitor.clone(),
         ),
-        None => urf::packet::Protocol::none(),
+        None => urf::packetd::Protocol::none(),
     }
 }
 

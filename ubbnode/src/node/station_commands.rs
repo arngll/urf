@@ -29,7 +29,7 @@ use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::session::State;
-use urf::packet::ProtocolError;
+use urf::packetd::ProtocolError;
 use urf::types::netrom::routing;
 use urf::types::port;
 
@@ -45,7 +45,7 @@ parsed_once! {
 pub(crate) struct StationHandles {
     pub clock: urf::types::time::Clock,
     pub timezone: jiff::tz::TimeZone,
-    pub packet: Arc<urf::packet::Protocol>,
+    pub packet: Arc<urf::packetd::Protocol>,
     pub mheard: urf::store::mheard::Handle,
 }
 
@@ -108,7 +108,7 @@ fn absent(what: &str, why: &ProtocolError) -> String {
     }
 }
 
-async fn tables(packet: &urf::packet::Protocol, what: &str) -> Result<routing::Tables, String> {
+async fn tables(packet: &urf::packetd::Protocol, what: &str) -> Result<routing::Tables, String> {
     packet.routes().await.map_err(|e| absent(what, &e))
 }
 
@@ -245,11 +245,11 @@ mod tests {
     }
 
     /// An engine that knows these tables and has these circuits up.
-    fn knowing(tables: routing::Tables, status: Status) -> urf::packet::Protocol {
-        urf::packet::Protocol::double(urf::packet::Scripted {
+    fn knowing(tables: routing::Tables, status: Status) -> urf::packetd::Protocol {
+        urf::packetd::Protocol::double(urf::packetd::Scripted {
             routes: Some(tables),
             status: Some(status),
-            ..urf::packet::Scripted::default()
+            ..urf::packetd::Scripted::default()
         })
     }
 
@@ -330,7 +330,7 @@ mod tests {
         }
     }
 
-    fn stack(packet: Arc<urf::packet::Protocol>) -> CommandStack {
+    fn stack(packet: Arc<urf::packetd::Protocol>) -> CommandStack {
         let handles = StationHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_800_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
@@ -342,7 +342,7 @@ mod tests {
         CommandStack::new(vec![Box::new(parser)])
     }
 
-    async fn ask(packet: Arc<urf::packet::Protocol>, line: &str) -> Vec<Response> {
+    async fn ask(packet: Arc<urf::packetd::Protocol>, line: &str) -> Vec<Response> {
         stack(packet).dispatch(line, &mut test_state()).await
     }
 
@@ -412,7 +412,7 @@ mod tests {
 
     #[tokio::test]
     async fn ports_and_the_heard_lists_are_worth_their_text() {
-        let unattached: Arc<urf::packet::Protocol> = Arc::new(urf::packet::Protocol::none());
+        let unattached: Arc<urf::packetd::Protocol> = Arc::new(urf::packetd::Protocol::none());
         assert_eq!(
             ask(unattached.clone(), "ports").await,
             said("No ports — packetd not attached\n")
@@ -499,7 +499,7 @@ mod tests {
         let mut context = StationHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_312, 0)),
             timezone: jiff::tz::TimeZone::get("US/Eastern").unwrap(),
-            packet: Arc::new(urf::packet::Protocol::none()),
+            packet: Arc::new(urf::packetd::Protocol::none()),
             mheard,
         };
         let mut state = test_state();
@@ -523,7 +523,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_engine_is_read_for_nodes_routes_and_links() {
-        let knowing: Arc<urf::packet::Protocol> = Arc::new(knowing(tables(), circuits_up()));
+        let knowing: Arc<urf::packetd::Protocol> = Arc::new(knowing(tables(), circuits_up()));
         assert_eq!(
             ask(knowing.clone(), "NODES").await,
             said("Nodes:\nLEMBBS:N7LEM-1  MELB:VK3XYZ     VK4QQQ\n")
@@ -564,7 +564,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_engine_that_knows_nothing_says_so() {
-        let empty: Arc<urf::packet::Protocol> =
+        let empty: Arc<urf::packetd::Protocol> =
             Arc::new(knowing(routing::Tables::default(), Status::default()));
         assert_eq!(ask(empty.clone(), "NODES").await, said("Nodes:\n  (none)\n"));
         assert_eq!(ask(empty, "ROUTES").await, said("Routes:\n  (none)\n"));
@@ -572,7 +572,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_an_engine_the_tables_are_absent() {
-        let unattached: Arc<urf::packet::Protocol> = Arc::new(urf::packet::Protocol::none());
+        let unattached: Arc<urf::packetd::Protocol> = Arc::new(urf::packetd::Protocol::none());
         assert_eq!(
             ask(unattached.clone(), "NODES").await,
             said("No nodes \u{2014} packetd not attached\n")

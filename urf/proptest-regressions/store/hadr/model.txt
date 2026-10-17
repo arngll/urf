@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 81f665f1353b8832922f542dab7fc68a356c38989ff75ab9b93bc9ca4e75c2bd # shrinks to ops = [Record { dst: 0, partner: 2, outcome: Delivered { rtt: 15.83242s, bytes: 578212712922 }, now: 1600183667 }, UpdateHops { dst: 0, partner: 0, hops: 182 }, Record { dst: 2, partner: 2, outcome: Delivered { rtt: 10.170573s, bytes: 937077537666 }, now: 1600198262 }, Select { dst: 0, now: 1600136321, reselect: 0 }, Record { dst: 0, partner: 0, outcome: Delivered { rtt: 7.487161s, bytes: 1048621826002 }, now: 1600091539 }, Record { dst: 1, partner: 1, outcome: Delivered { rtt: 14.824425s, bytes: 665568651523 }, now: 1600127000 }, Select { dst: 1, now: 1600030581, reselect: 138972 }]

@@ -24,7 +24,7 @@ pub struct Servers {
     pub auth: urf::auth::AuthService,
     pub stores: urf::store::Stores,
     pub table: crate::table::Table,
-    pub packetd: Arc<urf::packet::Protocol>,
+    pub packetd: Arc<urf::packetd::Protocol>,
     pub forward: Option<urf::mail::forward::Handle>,
     pub tls: Option<TlsState>,
     pub gateway: bool,

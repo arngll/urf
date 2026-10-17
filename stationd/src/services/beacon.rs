@@ -12,7 +12,7 @@ use urf::types::station;
 
 pub fn spawn(
     beacons: &[BeaconConfig],
-    packet: &Arc<urf::packet::Protocol>,
+    packet: &Arc<urf::packetd::Protocol>,
     station: &station::Id,
     cancel: &CancellationToken,
 ) -> usize {
@@ -26,7 +26,7 @@ pub fn spawn(
 async fn run(
     beacon: BeaconConfig,
     src: station::Id,
-    packet: Arc<urf::packet::Protocol>,
+    packet: Arc<urf::packetd::Protocol>,
     cancel: CancellationToken,
 ) {
     let mut tick = tokio::time::interval(beacon.every);
@@ -101,7 +101,7 @@ mod tests {
     async fn every_beacon_configured_is_started() {
         let started = spawn(
             &[beacon("ID", &["2m"]), beacon("WX", &["70cm"])],
-            &(Arc::new(urf::packet::Protocol::none())),
+            &(Arc::new(urf::packetd::Protocol::none())),
             &id("KZ2X"),
             &CancellationToken::new(),
         );
