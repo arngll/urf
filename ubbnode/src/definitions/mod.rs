@@ -19,6 +19,7 @@ use urf::types::message;
 use urf::types::station;
 
 pub(crate) mod bind;
+mod listing;
 pub(crate) mod read;
 
 /// The special forms: reserved words the reader evaluates by its own
@@ -425,7 +426,7 @@ impl fmt::Display for Value {
             Self::Int(n) => write!(f, "{n}"),
             Self::Word(s) | Self::Text(s) => f.write_str(s),
             Self::MsgList(message::Selection::Listed(headers)) => {
-                f.write_str(&crate::command::format::message_list(headers))
+                f.write_str(&listing::message_list(headers))
             }
             Self::MsgList(selection) => write!(f, "{selection}"),
             Self::Station(id) => write!(f, "{id}"),

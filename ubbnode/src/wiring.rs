@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: ISC
 
 //! How the node's sessions are wired to its stores and services: the
-//! store and service handles a session mode is given, and the
 //! registry of application modes built from them.
 
 use crate::{bbs, node, session};
 use urf::auth;
 use urf::store::Stores;
 
-use session::mode::{AppModeFactory, AppModeFuture, AppModes, Handles, Kind, StationView};
+use session::mode::{
+    AppModeFactory, AppModeFuture, AppModes, Handles, Kind, ServiceHandles, StationView,
+};
 
 // ── Application sub-structs ──────────────────────────────────────
 //
@@ -139,33 +140,6 @@ fn name_and_qth(
     });
     let (name, qth) = profile.map(|profile| (profile.name, profile.qth)).unwrap_or_default();
     if name.is_empty() { (id.to_string(), qth) } else { (name, qth) }
-}
-
-/// Optional service handles — present when the service is configured.
-#[derive(Clone, Default)]
-pub struct ServiceHandles {
-    pub forward: Option<urf::mail::forward::Handle>,
-    pub bus: Option<urf::station::bus::Bus>,
-    pub aprs: Option<urf::aprs::client::Client>,
-    pub bbs_config: Option<urf::mail::BbsConfig>,
-}
-
-impl ServiceHandles {
-    /// The forward task and the BBS configuration, when both are there:
-    /// a BBS that cannot route what it is given would swallow mail.
-    pub(crate) fn bbs(&self) -> Option<(urf::mail::forward::Handle, urf::mail::BbsConfig)> {
-        self.forward.clone().zip(self.bbs_config.clone())
-    }
-
-    pub(crate) fn chat(&self, config: &urf::config::Config) -> Option<urf::station::bus::Bus> {
-        config.services.as_ref()?.chat.as_ref()?;
-        self.bus.clone()
-    }
-
-    pub(crate) fn convers(&self, config: &urf::config::Config) -> Option<urf::station::bus::Bus> {
-        config.services.as_ref()?.convers.as_ref()?;
-        self.bus.clone()
-    }
 }
 
 #[cfg(test)]

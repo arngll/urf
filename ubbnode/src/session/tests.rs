@@ -278,7 +278,7 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
     let (ts, _cancel) = spawn_station_with_config(config);
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
     let stores = ts.store_handles();
-    let services = crate::wiring::ServiceHandles {
+    let services = mode::ServiceHandles {
         forward: Some(urf::mail::bbs::tests_support::forward_for(
             &stores.messages,
             &stores.profiles,
@@ -288,13 +288,7 @@ fn make_bbs_session(io: &mut MockIo) -> Session {
         bbs_config: Some(make_bbs_config()),
         ..Default::default()
     };
-    let app_modes = Arc::new(crate::wiring::app_modes(
-        &ts.station_view(),
-        &ts.handles(),
-        &stores,
-        &services,
-        &ts.auth,
-    ));
+    let app_modes = ts.app_modes_with(&services);
     // A Maker with mail, so a partner's SID reaches the
     // forwarding protocol rather than a refusal.
     let maker = mode::Maker::with_mail(
@@ -526,14 +520,8 @@ async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
             }
         }
     });
-    let services = crate::wiring::ServiceHandles { bus: Some(bus), ..Default::default() };
-    let modes = std::sync::Arc::new(crate::wiring::app_modes(
-        &ts.station_view(),
-        &ts.handles(),
-        &ts.store_handles(),
-        &services,
-        &ts.auth,
-    ));
+    let services = mode::ServiceHandles { bus: Some(bus), ..Default::default() };
+    let modes = ts.app_modes_with(&services);
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
     Session::new(io.take_tty(), state, ts.maker(), modes, initial)
 }

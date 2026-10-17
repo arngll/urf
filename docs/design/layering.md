@@ -104,6 +104,26 @@ level as one group of declarations, and `urf/tests/module_levels.rs`
 checks that no module reaches a module above its level and that no
 modules reach one another in a cycle.
 
+`ubbnode`'s levels, from the bottom (`ubbnode/src/lib.rs` declares
+them in the same way, and `ubbnode/tests/module_levels.rs` checks
+them):
+
+1. `definitions`, `sync` — the command definitions and their reader,
+   and the atomics loom replaces; `definitions` renders a message
+   listing itself.
+2. `command`, `commands`, `session` — the command language, the node
+   shell's commands, and the session and its modes; `session::mode`
+   holds what a mode is given: `StationView`, `Handles` and
+   `ServiceHandles`.
+3. `bbs`, `node` — the applications.
+4. `program`, `wiring` — the program stationd runs, and the registry
+   of application modes built from the stores and services.
+
+`test_helpers` is above them all, for tests.  Both checks share one
+implementation, the `module-levels` crate in `tools/module-levels`,
+which each crate's test names with its own fixtures module
+(urf-5l8.21).
+
 `packetd` places calls on packetd and knows nothing of the station
 socket.  A program run for a session places its calls through the
 socket's `Call` ([session-manager](../stationd/design/session-manager.md)

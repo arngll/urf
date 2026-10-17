@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::Context as _;
 
 use crate::session::Proven;
-use crate::session::mode::{Handles, MailHandles, Maker, Next, StationView};
+use crate::session::mode::{Handles, MailHandles, Maker, Next, ServiceHandles, StationView};
 use urf::config::services::{GatewayCall, Name};
 use urf::station::Protocol;
 use urf::transport::Endpoint;
@@ -171,7 +171,7 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
         capture: urf::monitor::Capture::default(),
         calls: Some(socket.calls()),
     };
-    let services = crate::wiring::ServiceHandles {
+    let services = ServiceHandles {
         forward: Some(forward.clone()),
         aprs: connect_aprs(&config),
         bbs_config: urf::mail::BbsConfig::from_station_config(&config),

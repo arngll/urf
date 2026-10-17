@@ -21,12 +21,13 @@
 //!   its modes.
 //! - [`node`], [`bbs`] — the node and the BBS.
 //! - [`program`], [`wiring`] — the program stationd runs, and the
-//!   handles and application modes a session is given.
+//!   application modes a session is given.
 
 #![allow(rustdoc::private_intra_doc_links)]
 
 // The node's own types, its stores, and the ABTP and DIDADIT protocols.
 pub(crate) mod definitions;
+mod sync;
 
 // Sessions: the modes, the command language they read, the bridge from a circuit to a TTY, and routing arrivals to a service.
 pub mod command;
@@ -40,8 +41,6 @@ pub(crate) mod node;
 // The registry of application modes the servers share.
 pub mod program;
 pub mod wiring;
-
-mod sync;
 
 #[cfg(test)]
 pub(crate) mod test_helpers;
