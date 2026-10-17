@@ -61,6 +61,10 @@ station {
     id "N7LEM"
     storage "/var/lib/ubbnode"
 }
+netrom {
+    id "N7LEM"
+    alias "LEM"
+}
 tnc {
     // packetd is the radio side.
     address unix "/run/packetd/sessions.sock"
@@ -103,10 +107,6 @@ services {
 
     // ── Built-in services ──────────────────────────────────────
     // A service declares where it answers, whoever implements it.
-
-    node {
-        address netrom "LEM" quality=200
-    }
 
     bbs {
         address ax25 "N7LEM-1"

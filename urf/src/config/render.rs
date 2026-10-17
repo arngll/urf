@@ -27,8 +27,9 @@ pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     document(nodes)
 }
 
-fn netrom(netrom: &config::NetromStation) -> KdlNode {
+fn netrom(netrom: &identity::Netrom) -> KdlNode {
     let mut c = vec![value("id", netrom.id.to_string())];
+    c.extend(netrom.alias.map(|alias| value("alias", alias.to_string())));
     c.extend(netrom.routes.iter().map(|r| {
         let mut route = node(
             "route",
@@ -363,7 +364,7 @@ fn services(svc: &ServicesConfig) -> KdlNode {
         children.push(block("beacons", svc.beacons.iter().map(beacon).collect()));
     }
     children.extend(svc.heard.as_ref().map(heard));
-    children.extend(svc.node.as_ref().map(|n| block("node", addresses(&n.address))));
+    children.extend(svc.node.as_ref().map(|n| block("node", addresses(n.address()))));
     children.extend(svc.aprs.as_ref().map(aprs));
     children.extend(svc.upnp.as_ref().map(|_| block("upnp", Vec::new())));
     block("services", children)

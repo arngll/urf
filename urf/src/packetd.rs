@@ -274,11 +274,7 @@ pub fn identity(config: &config::Config) -> Option<packet::Identity> {
         || !config.ports.is_empty();
     named.then(|| {
         packet::Identity::new(
-            config.netrom.as_ref().map(|netrom| packet::identity::Netrom {
-                id: netrom.id,
-                alias: config.node_alias().copied(),
-                routes: &netrom.routes,
-            }),
+            config.netrom.as_ref(),
             config.rose.as_ref(),
             config.arngll,
             &config.ports,

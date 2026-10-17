@@ -2731,12 +2731,12 @@ The operator types `C 2 W1AW VIA K1ABC` at the node prompt.
 ### 10.2 stationd: answering NET/ROM, and a restart
 
 At start, stationd sends `Configure` with its NET/ROM node (callsign
-and alias), its ROSE node and its digipeat addresses, and adds its
-static routes, from the station configuration (6.14).  packetd begins
-NODES broadcasts.  Then, for the node service (`address { netrom "LEMHUB"
-quality=200 }`), stationd calls `packet.listen(Netrom { address:
-node_call, advertise: [LEMHUB/200] })`.  packetd holds the
-callsign, advertises LEMHUB and returns `ListenReply{hold 30 s}`.
+and alias, `netrom { id; alias "LEMHUB" }`), its ROSE node and its
+digipeat addresses, and adds its static routes, from the station
+configuration (6.14).  packetd begins NODES broadcasts, LEMHUB in
+their header.  Then, for the node, stationd calls
+`packet.listen(Netrom { address: node_call, advertise: [] })`.
+packetd holds the callsign and returns `ListenReply{hold 30 s}`.
 
 1. GB7XYZ sends a CONNECT REQUEST for user G4ABC.  packetd holds
    it and sends `Held{circuit, caller{netrom{remote{node GB7XYZ,

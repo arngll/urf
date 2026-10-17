@@ -1144,7 +1144,10 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
         svc.heard = Some(parse_heard(d)?);
     }
     if let Some(d) = kdl_children(doc, "node") {
-        svc.node = Some(config::services::NodeService { address: parse_address_block(d)? });
+        svc.node = Some(
+            config::services::NodeService::new(parse_address_block(d)?)
+                .map_err(|e| invalid("services.node.address", e.0, e.to_string()))?,
+        );
     }
     if let Some(d) = kdl_children(doc, "aprs") {
         svc.aprs = Some(parse_aprs_config(d)?);
@@ -1153,15 +1156,6 @@ fn parse_services(doc: &KdlDocument) -> Result<config::services::ServicesConfig,
         svc.upnp = Some(config::UpnpConfig {});
     }
     Ok(svc)
-}
-
-// ---------------------------------------------------------------------------
-// The station's identity and routes, for packetd
-// ---------------------------------------------------------------------------
-
-fn parse_netrom_station(doc: &KdlDocument) -> Result<config::NetromStation, ConfigError> {
-    let (id, routes) = identity::parse::netrom(doc)?;
-    Ok(config::NetromStation { id, routes })
 }
 
 // ---------------------------------------------------------------------------
@@ -1179,7 +1173,7 @@ pub(crate) fn parse_station_config(
     let (tls, services) = tls_and_services(doc)?;
     let mut cfg = crate::config::Config {
         station,
-        netrom: kdl_children(doc, "netrom").map(parse_netrom_station).transpose()?,
+        netrom: kdl_children(doc, "netrom").map(identity::parse::netrom).transpose()?,
         rose: kdl_children(doc, "rose").map(identity::parse::rose).transpose()?,
         arngll: kdl_children(doc, "arngll").map(identity::parse::arngll).transpose()?,
         ports: nodes_named(doc, "port").map(identity::parse::port).collect::<Result<_, _>>()?,

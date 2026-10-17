@@ -230,7 +230,9 @@ is `station { tls { cert_path; key_path; auto_cert } }`.  The keys those held th
 `location { map_comment; node_map_server; chat_map_server;
 enable_m0lte_map; enable_oarc_api }` -- are deleted; an ID beacon,
 if one is ever sent, is a service to add, not text to keep.  The
-node's alias is an endpoint of the node service (usrv-cgn), and APRS
+node's alias is an endpoint of the node service (usrv-cgn; since
+2026-10-17, urf-6ku.82, it is `netrom { alias }`, as packetctl.kdl
+spells it), and APRS
 (usrv-e0f), UPnP (usrv-cvv, an empty `upnp {}` block, since
 presence is what turns it on) and mail (usrv-88x: one `services {
 mail { … } }` block holds the BBS's settings, its forwarding

@@ -125,51 +125,46 @@ impl<T: Clone> Destinations<T> {
             ttylink: None,
         };
         if let Some((config, port)) = port {
-            table.add(&config.addresses, &Service::TtyLink(port.clone()), None)?;
+            table.add(&config.addresses, &Service::TtyLink(port.clone()))?;
             table.ttylink = Some(port);
         }
         let Some(services) = &config.services else { return Ok(table) };
 
         if let Some(mail) = &services.bbs {
-            table.add(&mail.address, &Service::Bbs, None)?;
+            table.add(&mail.address, &Service::Bbs)?;
             if let Some(abtp) = &mail.abtp {
-                table.add(&abtp.address, &Service::Abtp, None)?;
+                table.add(&abtp.address, &Service::Abtp)?;
             }
         }
         if let Some(chat) = &services.chat {
-            table.add(&chat.address, &Service::Chat, None)?;
+            table.add(&chat.address, &Service::Chat)?;
         }
         if let Some(convers) = &services.convers {
-            table.add(&convers.address, &Service::Convers, None)?;
+            table.add(&convers.address, &Service::Convers)?;
         }
         for spawn in &services.spawn {
             let service = Service::Spawn(Arc::new(spawn.clone()));
-            table.add(&spawn.address, &service, None)?;
+            table.add(&spawn.address, &service)?;
         }
         for gateway in &services.gateway {
             let service = Service::Gateway(Arc::new(gateway.clone()));
-            table.add(&gateway.address, &service, None)?;
+            table.add(&gateway.address, &service)?;
         }
-        // The node's aliases reach the station ID NET/ROM circuits are
-        // addressed to, which no address block need name.
         if let Some(node) = &services.node {
-            let circuits = *config.netrom.as_ref().map_or(&config.station.id, |netrom| &netrom.id);
-            table.add(&node.address, &Service::Node, Some(circuits))?;
+            table.add(node.address(), &Service::Node)?;
         }
         Ok(table)
     }
 
     /// Enter a service at its addresses.  A NET/ROM alias reaches the
-    /// block's first AX.25 station ID, or `reaching` when the block
-    /// names none.
+    /// block's first AX.25 station ID.
     fn add(
         &mut self,
         addresses: &[config::services::Address],
         service: &Service<T>,
-        reaching: Option<station::Id>,
     ) -> Result<(), Error> {
         let name = &service.name();
-        let mut reaching = reaching;
+        let mut reaching = None;
         for address in addresses {
             match address {
                 config::services::Address::Ax25 { id, ports } => {

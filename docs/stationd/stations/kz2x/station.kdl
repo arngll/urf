@@ -24,8 +24,12 @@ station {
     storage "/var/lib/stationd"
 }
 
+// KZPAD belongs to axpad below, so the node takes an alias of its
+// own: a caller asking for KZNODE gets the node, one asking for KZPAD
+// gets axpad.
 netrom {
     id "KZ2X-3"
+    alias "KZNODE"
 }
 
 tls {
@@ -37,13 +41,6 @@ tnc {
 }
 
 services {
-    // The node's own command prompt.  KZPAD belongs to axpad below,
-    // so the node takes an alias of its own: a caller asking for
-    // KZNODE gets the node, one asking for KZPAD gets axpad.
-    node {
-        address netrom "KZNODE" quality=200
-    }
-
     // axpad, the public access dial-through, at KZ2X-1 on every port
     // and at KZPAD over NET/ROM.
     //

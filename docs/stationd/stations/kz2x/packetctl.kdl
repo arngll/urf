@@ -4,6 +4,7 @@ packetd {
 
 netrom {
     id "KZ2X"
+    alias "KZNODE"
 
     // The neighbors over AXUDP.  A configured route is locked: it
     // survives an interval with nothing heard, which a learned one

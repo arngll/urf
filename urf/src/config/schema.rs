@@ -55,19 +55,19 @@ static MAINT: Section = Section {
 
 static TCP_BLOCK: Section = Section { keys: &[key("tls", Type::Block(&TLS_INLINE))] };
 
-static LISTENER_ADDRESS: [Kind; 1] =
-    [Kind { name: "tcp", values: 2, properties: &[], block: Some(&TCP_BLOCK) }];
+const TCP: Kind = Kind { name: "tcp", values: 2, properties: &[], block: Some(&TCP_BLOCK) };
+
+const AX25: Kind = Kind { name: "ax25", values: 1, properties: &["ports"], block: None };
+
+static LISTENER_ADDRESS: [Kind; 1] = [TCP];
 
 static GATEWAY_CALL: [Kind; 2] = [
     Kind { name: "ax25", values: 1, properties: &["port", "via"], block: None },
     kind("netrom", 1),
 ];
 
-static RADIO_ADDRESS: [Kind; 3] = [
-    Kind { name: "ax25", values: 1, properties: &["ports"], block: None },
-    Kind { name: "netrom", values: 1, properties: &["quality"], block: None },
-    Kind { name: "tcp", values: 2, properties: &[], block: Some(&TCP_BLOCK) },
-];
+static RADIO_ADDRESS: [Kind; 3] =
+    [AX25, Kind { name: "netrom", values: 1, properties: &["quality"], block: None }, TCP];
 
 /// The keys every listening service accepts.
 const BINDING_KEYS: [Key; 1] = [key("address", Type::Addresses(&LISTENER_ADDRESS))];
@@ -304,7 +304,9 @@ static CHAT_LINK: Section =
     Section { keys: &[key("remote", Type::Value), key("alias", Type::Value)] };
 
 /// `services { node { … } }` — where the node's command interface answers.
-static NODE: Section = Section { keys: &[key("address", Type::Addresses(&RADIO_ADDRESS))] };
+static NODE_ADDRESS: [Kind; 2] = [AX25, TCP];
+
+static NODE: Section = Section { keys: &[key("address", Type::Addresses(&NODE_ADDRESS))] };
 
 static HEARD: Section = Section { keys: &[key("keep", Type::Value), key("every", Type::Value)] };
 

@@ -95,22 +95,22 @@ pub struct Identity {
     routes: Vec<Add>,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct Netrom<'a> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Netrom {
     pub id: station::Id,
     pub alias: Option<Alias>,
-    pub routes: &'a [NetromRoute],
+    pub routes: Vec<NetromRoute>,
 }
 
 impl Identity {
     pub fn new(
-        netrom: Option<Netrom<'_>>,
+        netrom: Option<&Netrom>,
         rose: Option<&Rose>,
         arngll: Option<arngll::Address>,
         ports: &[Port],
     ) -> Self {
         let node = netrom.map(|netrom| node(netrom.id, netrom.alias));
-        let routes = routes(netrom.map_or(&[], |netrom| netrom.routes), rose);
+        let routes = routes(netrom.map_or(&[], |netrom| &netrom.routes), rose);
         Self { configure: configure(node, rose, arngll, ports), routes }
     }
 

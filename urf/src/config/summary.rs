@@ -32,6 +32,10 @@ pub fn summary(sc: &crate::config::Config) -> Vec<String> {
 
 fn station_lines(sc: &crate::config::Config) -> Vec<String> {
     let mut out = vec![format!("station: {}", sc.station.id)];
+    out.extend(sc.netrom.as_ref().map(|netrom| match netrom.alias {
+        Some(alias) => format!("netrom: {} alias {alias}", netrom.id),
+        None => format!("netrom: {}", netrom.id),
+    }));
     out.push(match &sc.tnc {
         Some(tnc) => format!("tnc: {}", tnc.address),
         None => "tnc: not attached".to_string(),
@@ -67,7 +71,7 @@ fn bound(name: &str, tcp: Option<&[TcpBinding]>) -> Option<String> {
 fn listener_lines(svc: &ServicesConfig) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(node) = &svc.node {
-        out.push(format!("node: answers at {}", addresses(&node.address)));
+        out.push(format!("node: answers at {}", addresses(node.address())));
     }
     out.extend(
         [

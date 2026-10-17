@@ -457,12 +457,6 @@ impl ForwardRemoteConfig {
 // Identity
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NetromStation {
-    pub id: station::Id,
-    pub routes: Vec<identity::NetromRoute>,
-}
-
 /// Station identity: callsigns, aliases, and unique identifiers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StationConfig {
@@ -977,7 +971,7 @@ pub struct UpnpConfig {}
 pub struct Config {
     /// The station: its callsigns, texts and locator.
     pub station: StationConfig,
-    pub netrom: Option<NetromStation>,
+    pub netrom: Option<identity::Netrom>,
     pub rose: Option<identity::Rose>,
     pub arngll: Option<crate::types::arngll::Address>,
     pub ports: Vec<identity::Port>,
@@ -1040,13 +1034,9 @@ impl Config {
         self.services.as_ref()?.aprs.as_ref()
     }
 
-    /// The node's NET/ROM alias: the first alias its node service is
-    /// advertised under, when it has one.
+    /// The node's NET/ROM alias, when it has one.
     pub fn node_alias(&self) -> Option<&crate::types::netrom::Alias> {
-        self.services.as_ref()?.node.as_ref()?.address.iter().find_map(|a| match a {
-            services::Address::Netrom { alias, .. } => Some(alias),
-            _ => None,
-        })
+        self.netrom.as_ref()?.alias.as_ref()
     }
 
     /// The callsign the node answers on over AX.25, which is what a call

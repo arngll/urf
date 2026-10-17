@@ -182,13 +182,31 @@ pub enum Ports {
 }
 
 /// The node's command interface: where it answers besides the station
-/// callsign, and the NET/ROM aliases it is advertised under.
+/// callsign.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NodeService {
-    pub address: Vec<Address>,
+    address: Vec<Address>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the node's alias is netrom's: netrom {{ alias \"{0}\" }}")]
+pub struct NodeAlias(pub netrom::Alias);
+
 impl NodeService {
+    pub fn new(address: Vec<Address>) -> Result<Self, NodeAlias> {
+        match address.iter().find_map(|address| match address {
+            Address::Netrom { alias, .. } => Some(*alias),
+            _ => None,
+        }) {
+            Some(alias) => Err(NodeAlias(alias)),
+            None => Ok(Self { address }),
+        }
+    }
+
+    pub fn address(&self) -> &[Address] {
+        &self.address
+    }
+
     pub(crate) fn ax25_callsign(&self) -> Option<&station::Id> {
         self.address.iter().find_map(|address| match address {
             Address::Ax25 { id, .. } => Some(id),

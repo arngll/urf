@@ -256,6 +256,7 @@ pub struct Station {
     blocks: Vec<String>,
     identities: Vec<(String, Vec<String>)>,
     netrom_routes: Vec<String>,
+    netrom_alias: Option<String>,
     rose: Option<(String, String)>,
 }
 
@@ -271,6 +272,7 @@ impl Station {
             blocks: Vec::new(),
             identities: Vec::new(),
             netrom_routes: Vec::new(),
+            netrom_alias: None,
             rose: None,
         }
     }
@@ -326,6 +328,13 @@ impl Station {
         self
     }
 
+    /// The alias written in the `netrom` block of [`to_packetctl`](Self::to_packetctl).
+    #[must_use]
+    pub fn netrom_alias(mut self, alias: &str) -> Self {
+        self.netrom_alias = Some(alias.to_owned());
+        self
+    }
+
     /// A ROSE identity at `address`, with `routes` as its `route`
     /// lines, one per line.
     #[must_use]
@@ -349,7 +358,11 @@ impl Station {
         if self.blocks.iter().any(|block| block.trim_start().starts_with("netrom")) {
             let routes: String =
                 self.netrom_routes.iter().map(|route| format!("    {route}\n")).collect();
-            out.push_str(&format!("\nnetrom {{\n    id \"{call}\"\n{routes}}}\n"));
+            let alias = self
+                .netrom_alias
+                .as_ref()
+                .map_or(String::new(), |alias| format!("    alias \"{alias}\"\n"));
+            out.push_str(&format!("\nnetrom {{\n    id \"{call}\"\n{alias}{routes}}}\n"));
         }
         if let Some((address, routes)) = &self.rose {
             let routes: String = routes

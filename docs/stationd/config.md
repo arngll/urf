@@ -23,6 +23,7 @@ tls {
 }
 netrom {
     id "N7LEM-3"
+    alias "LEM"
 }
 tnc {
     address url "http://127.0.0.1:9100"
@@ -33,9 +34,6 @@ telemetry {
 services {
     aprs {
         address url "http://127.0.0.1:60053"
-    }
-    node {
-        address netrom "LEM" quality=200
     }
     telnet { address tcp "127.0.0.1" 8010 }
     ssh { address tcp "*" 8022 }
@@ -153,13 +151,17 @@ to the station what a TNC was; absent, it runs unattached.
 
 ## `netrom` (ubbnode)
 
-How this station is reached over NET/ROM.  The aliases services are
-advertised under are each service's own `address netrom`: a caller
-asking for `KZPAD` gets whichever service claimed it.
+How this station is reached over NET/ROM.  The block is the NET/ROM
+node's identity, its callsign and its alias, in the grammar
+`packetctl.kdl` shares (`urf::packet::identity::parse`).  The aliases
+services are advertised under are each service's own `address
+netrom`: a caller asking for `KZPAD` gets whichever service claimed
+it.  The node's alias is `netrom.alias` alone; the node service names
+none.
 
 The node answers NET/ROM circuits at `netrom.id`, or at `station.id`
-when there is no `netrom` block, advertised under the node service's
-`address netrom` alias.  packetd names the node in NODES by its own NET/ROM
+when there is no `netrom` block, when its alias is whatever
+`packetctl` gave packetd.  packetd names the node in NODES by its own NET/ROM
 callsign and announces it only while something answers there (ukza-4y8),
 so the two must agree: a node at the station callsign needs nothing more
 in packetd, and a node at another ID, say `AB8PA-3`, needs the `netrom`
@@ -170,13 +172,14 @@ NET/ROM (usrv-6so.227).
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
+| `netrom.alias` | NET/ROM alias | none | The node's alias: what NODES calls it, and what the prompt and INFO show. |
 | `netrom.route` | neighbour, `port=`, `quality=`, `inp3=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbour locked at that quality (0 to 255), measured by INP3 when `inp3` is `#true`. |
 
 stationd gives packetd the station's identity and static routes with
 `Configure` and the `Route*` operations (packet-api.md 6.11, 6.13),
 at boot and again after packetd restarts, when the configuration
 names any of `netrom`, `rose`, `arngll` or `port`: the NET/ROM node
-is `netrom.id` and the node service's `address netrom` alias, and the
+is `netrom.id` and `netrom.alias`, and the
 static routes become exactly the ones named here.  A configuration
 that names none of them leaves packetd's identity to `packetctl`.
 
@@ -279,7 +282,7 @@ block adds addresses of its own.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `services.node.address` | an address kind, repeats | none | Where the node also answers, and the NET/ROM aliases it is advertised under; the address kinds below. An alias here is the node's alias, reaching the station ID NET/ROM circuits are addressed to. |
+| `services.node.address` | `ax25` or `tcp` address, repeats | none | Where the node also answers; the address kinds below, but not `netrom`: the node's alias is `netrom.alias`. |
 
 ### The listener keys, `services.telnet`
 
@@ -336,7 +339,7 @@ lines may repeat.
 | --- | --- |
 | `address ax25 "N7LEM-1"` | Answer AX.25 calls to this station ID. |
 | `address ax25 "N7LEM-1" ports="vhf0,udp0"` | Answer AX.25 calls to this station ID on those ports only, named as packetd names them, as LinBPQ's PERMITTEDAPPLS keeps a service off a port; a call on another port is not answered at all. |
-| `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255). |
+| `address netrom "LEMBBS" quality=200` | Answer NET/ROM calls to this alias, advertised at this quality (1–255).  Not the node's: its alias is `netrom.alias`. |
 | `address tcp "host" port` | Answer telnet here, through stationd; a `tls` block as under `services.telnet.address`.  A spawn service answering here is a spawn port. |
 
 ### `services.bbs`

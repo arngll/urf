@@ -152,16 +152,17 @@ building it, so the next reader does not rediscover them:
   The engine places a call from any callsign another client does not
   hold (packet-api.md 6.9) and delivers the answers to the link it
   holds.
-* **The node's own alias is an endpoint the node service names.**  A
-  NET/ROM listener advertises the aliases the services configure,
-  each with its configured quality; the node's command interface is
-  a service like the others, `services { node { address { netrom
-  "LEMHUB" quality=200 } } }`, and its alias reaches the callsign
-  NET/ROM circuits are addressed to.  packetd has no node alias of its
-  own: an alias advertised for its own callsign is the one in the
-  header of every NODES broadcast it sends (Dan, 2026-09-15: KZPAD is
-  the name of a NET/ROM endpoint, not the node alias).  The prompt and
-  INFO show the same alias.  A service's alias is a different matter: a
+* **The node's own alias is the `netrom` block's.**  A NET/ROM
+  listener advertises the aliases the services configure, each with
+  its configured quality.  The node's alias is not one of them: it is
+  half of the NET/ROM identity, `netrom { id "N7LEM-3"; alias
+  "LEMHUB" }`, in station.kdl and packetctl.kdl alike, which stationd
+  or packetctl gives packetd with `Configure`, and it is the alias in
+  the header of every NODES broadcast packetd sends (Dan, 2026-10-17,
+  urf-6ku.82; until then the node service named it as an `address
+  netrom`, after Dan, 2026-09-15: KZPAD is the name of a NET/ROM
+  endpoint, not the node alias).  The prompt and INFO show the same
+  alias.  A service's alias is a different matter: a
   NET/ROM connect request names a callsign, not an alias, so an
   alias advertised as reaching the node's own callsign arrives as a
   circuit to that callsign and the engine cannot report the alias as

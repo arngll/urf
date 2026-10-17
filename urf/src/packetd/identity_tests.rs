@@ -106,10 +106,7 @@ fn station_kdl_and_packetctl_kdl_read_one_netrom_block_alike() {
         quality: 200,
         inp3: false,
     })];
-    assert_eq!(
-        (station.configure(), station.routes()),
-        (&configure, &routes[..]),
-    );
+    assert_eq!((station.configure(), station.routes()), (&configure, &routes[..]),);
     assert_eq!((packetctl.configure(), packetctl.routes()), (&configure, &routes[..]));
 }
 

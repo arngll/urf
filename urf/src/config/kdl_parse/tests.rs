@@ -409,7 +409,8 @@ services {
 
 #[test]
 fn the_node_service_answers_where_its_address_block_says() {
-    let cfg = parse("services {\n    node {\n        address ax25 \"N7LEM-2\"\n    }\n}\n").unwrap();
+    let cfg =
+        parse("services {\n    node {\n        address ax25 \"N7LEM-2\"\n    }\n}\n").unwrap();
     assert_eq!(
         cfg.services.as_ref().unwrap().node,
         Some(
