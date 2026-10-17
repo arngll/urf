@@ -99,7 +99,7 @@ fn bench_demod_envelope(c: &mut Criterion) {
     // Compare to baseline (correlator) to see discriminator cost difference.
     c.bench_function("afsk/demod_envelope_1024", |b| {
         let mut d = demod(PathSpec {
-            disc: DiscSpec { discriminator: Discriminator::Envelope { q: 6.0 }, lowpass: false },
+            disc: DiscSpec { discriminator: Discriminator::Envelope { q: 2.0 }, lowpass: false },
             ..afsk_single_path(SR)
         });
         b.iter(|| black_box(d.process(&samples)[0].len()));

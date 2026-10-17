@@ -4,20 +4,18 @@
 //! to decide which tone is dominant. Returns a positive value for mark
 //! and a negative value for space.
 
+use std::f32::consts::PI;
+
+use super::BAUD_RATE;
 use crate::filter::Envelope;
-
-/// Attack time constant in milliseconds for the envelope detector.
-const ATTACK_MS: f32 = 0.5;
-
-/// Release time constant in milliseconds for the envelope detector.
-const RELEASE_MS: f32 = 1.0;
 
 /// Single-pole IIR envelope detector (rectify + lowpass).
 fn envelope(sample_rate: f32) -> Envelope<f32> {
     // Convert time constant to single-pole IIR coefficient.
     // alpha = 1 - exp(-1 / (tau * sample_rate))
-    let coefficient = |ms: f32| 1.0 - (-1000.0 / (ms * sample_rate)).exp();
-    Envelope { attack: coefficient(ATTACK_MS), release: coefficient(RELEASE_MS), level: 0.0 }
+    let tau = 1.0 / (2.0 * PI * BAUD_RATE);
+    let coefficient = 1.0 - (-1.0 / (tau * sample_rate)).exp();
+    Envelope { attack: coefficient, release: coefficient, level: 0.0 }
 }
 
 /// Frequency discriminator comparing mark and space envelopes.
