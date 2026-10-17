@@ -10,7 +10,8 @@ fn report() -> Value {
 }
 
 fn compare(data: Value, status: i32, violations: Value) {
-    let verdict = testutil::gate::compare(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/rs.sh"), &data);
+    let verdict =
+        testutil::gate::compare(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/rs.sh"), &data);
     assert_eq!(verdict.status, Some(status));
     assert_eq!(verdict.report["blocked"], status != 0);
     assert_eq!(verdict.report["violations"], violations);

@@ -4,8 +4,7 @@
 //! no tests: its self-test, a comparison of two snapshots, and its
 //! refusal to ratchet a narrowed run.
 
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 const TOOLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools");
 

@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: ISC
 
+use protocol::ax25::Frame;
+use urf::types::station;
+use urf_protocol::ax25::Pid;
+
+pub fn ui(src: &str, dst: &str, payload: &[u8]) -> Vec<u8> {
+    let id = |text: &str| station::Id::parse(text).expect("a callsign");
+    Frame::ui(id(dst), id(src), &[], Pid::NoLayer3, payload).encode().to_vec()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

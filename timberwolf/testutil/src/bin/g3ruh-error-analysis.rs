@@ -8,7 +8,6 @@ use std::collections::HashSet;
 use std::env;
 use std::path::Path;
 
-use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
 use twmodem::g3ruh::descrambler::G3ruhDescrambler;
 use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder};
@@ -16,22 +15,6 @@ use twmodem::nrzi::NrziDecoder;
 
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
-
-fn read_wav_mono(path: &Path) -> (Vec<f32>, f32) {
-    let reader = WavReader::open(path).expect("open wav");
-    let spec = reader.spec();
-    let channels = spec.channels as usize;
-    let samples: Vec<f32> = reader
-        .into_samples::<i16>()
-        .enumerate()
-        .filter_map(
-            |(i, s)| {
-                if i % channels == 0 { Some(s.unwrap() as f32 / 32768.0) } else { None }
-            },
-        )
-        .collect();
-    (samples, spec.sample_rate as f32)
-}
 
 /// Decode and return frames with their approximate sample position.
 fn decode_with_positions(
@@ -73,7 +56,7 @@ type BuildDemod = fn(f32) -> G3ruh9600Demod;
 
 fn main() {
     let path_str = env::args().nth(1).expect("usage: g3ruh-error-analysis <wav>");
-    let (samples, sr) = read_wav_mono(Path::new(&path_str));
+    let (samples, sr) = testutil::wav::mono(Path::new(&path_str)).expect("open wav");
 
     // Decode with all our configs.
     let configs: Vec<(&str, BuildDemod)> = vec![

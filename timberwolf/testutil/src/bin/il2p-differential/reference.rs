@@ -4,7 +4,7 @@
 
 use std::error::Error;
 
-use testutil::coder::{Coder, hex, unhex};
+use testutil::coder::Coder;
 
 pub(crate) struct Reference(Coder);
 
@@ -14,17 +14,17 @@ impl Reference {
     }
 
     fn ask(&mut self, command: char, bytes: &[u8]) -> Result<String, Box<dyn Error>> {
-        self.0.ask(&format!("{command} {}", hex(bytes)))
+        self.0.ask(&format!("{command} {}", hex::encode(bytes)))
     }
 
     /// The packet as il2p-test encodes it, trailing CRC included.
     pub(crate) fn encode(&mut self, packet: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
-        unhex(&self.ask('E', packet)?)
+        Ok(hex::decode(self.ask('E', packet)?)?)
     }
 
     /// The packet as il2p-test encodes it with a Type 0 header.
     pub(crate) fn encode_type_0(&mut self, packet: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
-        unhex(&self.ask('T', packet)?)
+        Ok(hex::decode(self.ask('T', packet)?)?)
     }
 
     /// The packet il2p-test decodes from `wire`, or its result code.
@@ -34,7 +34,7 @@ impl Reference {
     ) -> Result<Result<Vec<u8>, String>, Box<dyn Error>> {
         let answer = self.ask('D', wire)?;
         Ok(match answer.strip_prefix("ok ") {
-            Some(packet) => Ok(unhex(packet)?),
+            Some(packet) => Ok(hex::decode(packet)?),
             None => Err(answer),
         })
     }

@@ -79,11 +79,8 @@ fn an_afsk_receiver_over_its_own_paths_decodes_what_the_transmitter_sends() {
 
 #[test]
 fn an_afsk_receiver_reports_each_diversity_path_s_frames_apart() {
-    let mut receiver = receive::Afsk::new(
-        &afsk_diversity_specs(SAMPLE_RATE),
-        SAMPLE_RATE,
-        &[Framing::Hdlc],
-    );
+    let mut receiver =
+        receive::Afsk::new(&afsk_diversity_specs(SAMPLE_RATE), SAMPLE_RATE, &[Framing::Hdlc]);
     let Signal::Real(samples) = burst(Modulation::Afsk1200) else { unreachable!() };
     let mut paths: Vec<Vec<Vec<u8>>> = vec![Vec::new(); 10];
     for chunk in samples.chunks(1024) {

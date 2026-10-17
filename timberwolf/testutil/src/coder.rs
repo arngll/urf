@@ -14,19 +14,6 @@ pub struct Coder {
     output: BufReader<ChildStdout>,
 }
 
-/// `bytes` as lowercase hex digits.
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// The bytes that `text`'s hex digits spell.
-pub fn unhex(text: &str) -> Result<Vec<u8>, Box<dyn Error>> {
-    (0..text.len())
-        .step_by(2)
-        .map(|index| Ok(u8::from_str_radix(text.get(index..index + 2).ok_or("odd hex")?, 16)?))
-        .collect()
-}
-
 impl Coder {
     /// Start `program` with `args`.
     pub fn spawn(program: &str, args: &[String]) -> Result<Self, Box<dyn Error>> {

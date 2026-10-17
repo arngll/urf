@@ -13,7 +13,10 @@ fn input() -> Value {
 }
 
 fn compare(input: Value, status: i32, violations: Value) -> Value {
-    let verdict = testutil::gate::compare(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/decode.sh"), &input);
+    let verdict = testutil::gate::compare(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/decode.sh"),
+        &input,
+    );
     assert_eq!(verdict.status, Some(status));
     assert_eq!(verdict.report["blocked"], status != 0);
     assert_eq!(verdict.report["violations"], violations);

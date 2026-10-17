@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::process::Command;
 
-const USAGE: &str = "usage: decode WAV [--phase-correction FACTOR | --modem bpsk1200|qpsk3600]";
+const USAGE: &str = "usage: decode WAV [--phase-correction FACTOR | --modem bpsk1200|qpsk3600 | --g3ruh | --paths | --stats [--g3ruh] | --bits | --slicer | --chase]";
 
 fn refused(args: &[&str]) -> (Option<i32>, Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_decode")).args(args).output().unwrap();

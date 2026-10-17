@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use serde_json::{Value, json};
+use std::process::Command;
 
 const CASE: &str = "qpsk/hdlc/12";
 
@@ -25,7 +26,10 @@ fn set_case(data: &mut Value, case: &str, minimum: u64, sigma: f64, decoded: Val
 }
 
 fn report(data: Value) -> (Option<i32>, Value) {
-    let verdict = testutil::gate::compare(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/channel.sh"), &data);
+    let verdict = testutil::gate::compare(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/channel.sh"),
+        &data,
+    );
     (verdict.status, verdict.report)
 }
 

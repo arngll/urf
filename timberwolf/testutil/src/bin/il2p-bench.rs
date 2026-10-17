@@ -3,7 +3,6 @@
 use std::env;
 use std::path::Path;
 
-use hound::WavReader;
 use twl2::il2p::{Il2pDecoder, TrailingCrc};
 use twmodem::pipeline::{Pipeline, afsk_single_path};
 
@@ -18,19 +17,7 @@ fn main() {
 
     for path_str in &args {
         let path = Path::new(path_str);
-        let reader = WavReader::open(path).expect("open wav");
-        let spec = reader.spec();
-        let sr = spec.sample_rate as f32;
-        let channels = spec.channels as usize;
-
-        let samples: Vec<f32> =
-            reader
-                .into_samples::<i16>()
-                .enumerate()
-                .filter_map(|(i, s)| {
-                    if i % channels == 0 { Some(s.unwrap() as f32 / 32768.0) } else { None }
-                })
-                .collect();
+        let (samples, sr) = testutil::wav::mono(path).expect("open wav");
 
         let mut demod = Pipeline::from_specs(&[afsk_single_path(sr)], sr);
         let mut il2p = Il2pDecoder::new(TrailingCrc::Absent);

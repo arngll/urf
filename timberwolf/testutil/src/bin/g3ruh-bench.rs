@@ -5,14 +5,11 @@
 use std::env;
 use std::path::Path;
 
-use hound::WavReader;
 use std::collections::HashSet;
-use twl2::hdlc::HdlcDecoder;
-use twmodem::g3ruh::descrambler::G3ruhDescrambler;
+use twmodem::channel::receive;
+use twmodem::framing::Framing;
 use twmodem::g3ruh::{G3ruh9600Demod, G3ruh9600DemodBuilder};
-use twmodem::nrzi::NrziDecoder;
 
-const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
 
 struct DemodConfig {
@@ -66,51 +63,26 @@ fn configs() -> Vec<DemodConfig> {
     ]
 }
 
-fn decode_frames(demod: &mut G3ruh9600Demod, samples: &[f32]) -> Vec<Vec<u8>> {
-    let mut nrzi = NrziDecoder::new();
-    let mut descrambler = G3ruhDescrambler::new();
-    let mut hdlc = HdlcDecoder::new();
-    let mut buf = [0u8; MAX_FRAME];
-    let mut frames = Vec::new();
-
-    for chunk in samples.chunks(CHUNK_SIZE) {
-        for sym in demod.process(chunk) {
-            let nrzi_bit = nrzi.decode(sym);
-            let bit = descrambler.descramble_bit(nrzi_bit);
-            match hdlc.push_bit(bit, &mut buf) {
-                Ok(Some(f)) => frames.push(f.to_vec()),
-                Ok(None) => {}
-                Err(_) => hdlc = HdlcDecoder::new(),
-            }
-        }
-    }
-    frames
+fn decode_frames(demod: G3ruh9600Demod, samples: &[f32]) -> Vec<Vec<u8>> {
+    let mut rx = receive::G3ruh::from_demod(demod, &[Framing::Hdlc]);
+    samples
+        .chunks(CHUNK_SIZE)
+        .flat_map(|chunk| rx.process(chunk))
+        .filter_map(|event| match event {
+            receive::Event::Decoded { payload, .. } => Some(payload.to_vec()),
+            receive::Event::Rejected(_) => None,
+        })
+        .collect()
 }
 
 fn decode_wav(path: &Path) -> Result<serde_json::Value, String> {
-    let reader = WavReader::open(path).map_err(|e| format!("{e}"))?;
-    let spec = reader.spec();
-    let sample_rate = spec.sample_rate as f32;
-    let channels = spec.channels as usize;
-
-    let samples: Vec<f32> = reader
-        .into_samples::<i16>()
-        .enumerate()
-        .filter_map(|(i, s)| {
-            if i % channels == 0 {
-                Some(s.map_err(|e| format!("{e}")).map(|v| v as f32 / 32768.0))
-            } else {
-                None
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let (samples, sample_rate) = testutil::wav::mono(path).map_err(|e| e.to_string())?;
 
     let mut all_unique: HashSet<Vec<u8>> = HashSet::new();
     let mut per_config = Vec::new();
 
     for cfg in configs() {
-        let mut demod = (cfg.build)(sample_rate);
-        let frames = decode_frames(&mut demod, &samples);
+        let frames = decode_frames((cfg.build)(sample_rate), &samples);
         let unique: HashSet<Vec<u8>> = frames.iter().cloned().collect();
         all_unique.extend(unique.clone());
 
@@ -123,7 +95,7 @@ fn decode_wav(path: &Path) -> Result<serde_json::Value, String> {
 
     Ok(serde_json::json!({
         "file": path.display().to_string(),
-        "sample_rate": spec.sample_rate,
+        "sample_rate": sample_rate,
         "samples": samples.len(),
         "duration_secs": samples.len() as f64 / sample_rate as f64,
         "combined_unique_frames": all_unique.len(),

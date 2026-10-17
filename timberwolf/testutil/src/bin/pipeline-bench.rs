@@ -7,7 +7,6 @@ use std::env;
 use std::path::Path;
 use std::time::Instant;
 
-use hound::WavReader;
 use twl2::hdlc::HdlcDecoder;
 use twmodem::nrzi::NrziDecoder;
 use twmodem::pipeline::{Pipeline, afsk_diversity_specs};
@@ -15,25 +14,9 @@ use twmodem::pipeline::{Pipeline, afsk_diversity_specs};
 const MAX_FRAME: usize = 4096;
 const CHUNK_SIZE: usize = 1024;
 
-fn read_wav_mono(path: &Path) -> (Vec<f32>, f32) {
-    let reader = WavReader::open(path).expect("open wav");
-    let spec = reader.spec();
-    let channels = spec.channels as usize;
-    let samples: Vec<f32> = reader
-        .into_samples::<i16>()
-        .enumerate()
-        .filter_map(
-            |(i, s)| {
-                if i % channels == 0 { Some(s.unwrap() as f32 / 32768.0) } else { None }
-            },
-        )
-        .collect();
-    (samples, spec.sample_rate as f32)
-}
-
 fn main() {
     let path_str = env::args().nth(1).expect("usage: pipeline-bench <wav>");
-    let (samples, sr) = read_wav_mono(Path::new(&path_str));
+    let (samples, sr) = testutil::wav::mono(Path::new(&path_str)).expect("open wav");
 
     let specs = afsk_diversity_specs(sr);
 

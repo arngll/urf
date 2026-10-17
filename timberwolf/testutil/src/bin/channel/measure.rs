@@ -53,10 +53,6 @@ fn receive_ready(control: u8) -> Vec<u8> {
     frame
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 fn burst(tx: &mut Tx, frame: &[u8], profile: Profile) -> Result<Signal, String> {
     let framing = profile.framing;
     let modulation = modulation(profile);
@@ -105,7 +101,7 @@ pub(super) fn received(case: Case, seed: u64) -> Result<Signal, String> {
 }
 
 pub(super) fn sent(case: Case) -> Value {
-    let sent: Vec<_> = frames().iter().map(|frame| hex(frame)).collect();
+    let sent: Vec<_> = frames().iter().map(hex::encode).collect();
     json!({"parameters":case.parameters(), "sent":sent})
 }
 
@@ -115,7 +111,7 @@ pub(super) fn measured(case: Case, signal: &Signal) -> Result<Value, String> {
         .chunks(1024)
         .flat_map(|samples| rx.process(samples))
         .filter_map(|event| match event {
-            receive::Event::Decoded { payload, .. } => Some(hex(&payload)),
+            receive::Event::Decoded { payload, .. } => Some(hex::encode(&payload)),
             receive::Event::Rejected(_) => None,
         })
         .collect();

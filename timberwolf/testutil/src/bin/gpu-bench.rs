@@ -6,26 +6,9 @@ use std::env;
 use std::path::Path;
 use std::time::Instant;
 
-use hound::WavReader;
 use twmodem::pipeline::{Pipeline, afsk_single_path};
 
 const CHUNK_SIZE: usize = 131072; // 128K samples (~2.7s at 48kHz)
-
-fn read_wav_mono(path: &Path) -> (Vec<f32>, f32) {
-    let reader = WavReader::open(path).expect("open wav");
-    let spec = reader.spec();
-    let channels = spec.channels as usize;
-    let samples: Vec<f32> = reader
-        .into_samples::<i16>()
-        .enumerate()
-        .filter_map(
-            |(i, s)| {
-                if i % channels == 0 { Some(s.unwrap() as f32 / 32768.0) } else { None }
-            },
-        )
-        .collect();
-    (samples, spec.sample_rate as f32)
-}
 
 /// CPU correlator-only benchmark (same work as the GPU shader).
 fn bench_cpu_correlator(samples: &[f32], sample_rate: f32) -> (f64, usize) {
@@ -133,7 +116,7 @@ fn bench_gpu(samples: &[f32], sample_rate: f32) -> (f64, usize) {
 
 fn main() {
     let path_str = env::args().nth(1).expect("usage: gpu-bench <wav-file>");
-    let (samples, sr) = read_wav_mono(Path::new(&path_str));
+    let (samples, sr) = testutil::wav::mono(Path::new(&path_str)).expect("open wav");
 
     let duration = samples.len() as f64 / sr as f64;
     println!("Audio: {:.1}s at {} Hz ({} samples)", duration, sr, samples.len());

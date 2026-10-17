@@ -8,6 +8,8 @@ rand_chacha = "0.10"
 rand_distr = "0.6"
 rustfft = "6.4"
 protocol = { path = "../../packetd/protocol" }
+urf = { path = "../../urf", default-features = false }
+urf-protocol.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex.workspace = true

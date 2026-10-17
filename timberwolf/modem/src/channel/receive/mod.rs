@@ -72,14 +72,22 @@ impl Afsk {
     }
 
     pub fn process(&mut self, samples: &[f32]) -> Vec<Event> {
-        let mut events = Vec::new();
-        for (symbols, (nrzi, frames)) in self.pipeline.process(samples).iter().zip(&mut self.paths)
-        {
-            for &symbol in symbols {
-                frames.push(nrzi.decode(symbol), symbol, &mut events);
-            }
-        }
-        events
+        self.paths(samples).into_iter().flatten().collect()
+    }
+
+    pub fn paths(&mut self, samples: &[f32]) -> Vec<Vec<Event>> {
+        self.pipeline
+            .process(samples)
+            .iter()
+            .zip(&mut self.paths)
+            .map(|(symbols, (nrzi, frames))| {
+                let mut events = Vec::new();
+                for &symbol in symbols {
+                    frames.push(nrzi.decode(symbol), symbol, &mut events);
+                }
+                events
+            })
+            .collect()
     }
 }
 
@@ -92,8 +100,12 @@ pub struct G3ruh {
 
 impl G3ruh {
     pub fn new(sample_rate: f32, framings: &[Framing]) -> Self {
+        Self::from_demod(crate::g3ruh::G3ruh9600Demod::new(sample_rate), framings)
+    }
+
+    pub fn from_demod(demod: crate::g3ruh::G3ruh9600Demod, framings: &[Framing]) -> Self {
         Self {
-            demod: crate::g3ruh::G3ruh9600Demod::new(sample_rate),
+            demod,
             descrambler: crate::g3ruh::descrambler::G3ruhDescrambler::new(),
             nrzi: NrziDecoder::new(),
             frames: Frames::new(framings),

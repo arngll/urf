@@ -6004,6 +6004,7 @@ name = "testutil"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "hex",
  "hound",
  "protocol",
  "rand_chacha 0.10.0",
@@ -6011,10 +6012,13 @@ dependencies = [
  "rustfft",
  "serde",
  "serde_json",
+ "tempfile",
  "twaudio",
  "twgpu",
  "twl2",
  "twmodem",
+ "urf",
+ "urf-protocol",
 ]
 
 [[package]]

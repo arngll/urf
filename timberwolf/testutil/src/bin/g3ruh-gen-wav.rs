@@ -15,7 +15,7 @@ fn main() {
     let out_path = env::args().nth(1).unwrap_or_else(|| "/tmp/our_g3ruh.wav".to_string());
 
     // Build a simple AX.25 UI frame: WB2OSZ-15>TEST
-    let frame = build_ax25_frame("WB2OSZ", 15, "TEST  ", 0, b"Hello from timberwolf G3RUH TX!");
+    let frame = testutil::ax25::ui("WB2OSZ-15", "TEST", b"Hello from timberwolf G3RUH TX!");
 
     // HDLC encode.
     let mut hdlc_buf = [0u8; 4096];
@@ -91,30 +91,4 @@ fn main() {
         "sample_rate": SAMPLE_RATE,
     });
     println!("{}", serde_json::to_string_pretty(&result).unwrap());
-}
-
-fn build_ax25_frame(src: &str, src_ssid: u8, dst: &str, dst_ssid: u8, payload: &[u8]) -> Vec<u8> {
-    fn pad6(s: &str) -> String {
-        let mut out = s.to_string();
-        while out.len() < 6 {
-            out.push(' ');
-        }
-        out.truncate(6);
-        out
-    }
-    let src = pad6(src);
-    let dst = pad6(dst);
-    let mut frame = Vec::new();
-    for ch in dst.bytes() {
-        frame.push(ch << 1);
-    }
-    frame.push(0x60 | ((dst_ssid & 0x0F) << 1) | 0x80);
-    for ch in src.bytes() {
-        frame.push(ch << 1);
-    }
-    frame.push(0x60 | ((src_ssid & 0x0F) << 1) | 0x01);
-    frame.push(0x03);
-    frame.push(0xF0);
-    frame.extend_from_slice(payload);
-    frame
 }

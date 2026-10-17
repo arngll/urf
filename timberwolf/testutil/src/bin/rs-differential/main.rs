@@ -22,7 +22,7 @@ use std::ops::Range;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
 use serde_json::{Value, json};
-use testutil::coder::{Coder, hex, unhex};
+use testutil::coder::Coder;
 use twl2::fx25::TAGS;
 use twl2::rs::RsCodec;
 
@@ -124,13 +124,13 @@ impl Trial<'_> {
             "{} {} {}",
             self.code.first_root,
             self.code.parity,
-            hex(&self.received[start..])
+            hex::encode(&self.received[start..])
         ))?;
         let Some(ok) = answer.strip_prefix("ok ") else {
             return Ok(None);
         };
         let (corrected, block) = ok.split_once(' ').ok_or("malformed rs-test answer")?;
-        let block = unhex(block)?;
+        let block = hex::decode(block)?;
         let fill = self.fill.start.saturating_sub(start)..self.fill.end - start;
         Ok(block[fill].iter().all(|&symbol| symbol == 0).then_some((corrected.parse()?, block)))
     }
@@ -138,7 +138,7 @@ impl Trial<'_> {
 
 fn describe(outcome: &Outcome) -> String {
     match outcome {
-        Some((corrected, block)) => format!("ok {corrected} {}", hex(block)),
+        Some((corrected, block)) => format!("ok {corrected} {}", hex::encode(block)),
         None => "err".to_owned(),
     }
 }
@@ -158,7 +158,7 @@ fn compare(
             if ours != theirs {
                 mismatches.push(json!({
                     "errors": errors,
-                    "received": hex(&trial.received[trial.first_sent()..]),
+                    "received": hex::encode(&trial.received[trial.first_sent()..]),
                     "timberwolf": describe(&ours),
                     "rs_test": describe(&theirs),
                 }));

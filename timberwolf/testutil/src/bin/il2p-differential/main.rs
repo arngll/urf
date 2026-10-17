@@ -24,7 +24,6 @@ use rand_chacha::ChaCha8Rng;
 use rand_distr::{Bernoulli, Distribution};
 use reference::Reference;
 use serde_json::{Value, json};
-use testutil::coder::hex;
 use twl2::il2p::{Il2pDecoder, TrailingCrc};
 use twl2::il2p_encode::il2p_encode;
 
@@ -80,7 +79,9 @@ fn differential(
             let packet = packets.generate(class);
             let faults = compare(reference, class, &packet)?;
             if !faults.is_empty() {
-                mismatches.push(json!({"class": class, "packet": hex(&packet), "faults": faults}));
+                mismatches.push(
+                    json!({"class": class, "packet": hex::encode(&packet), "faults": faults}),
+                );
             }
         }
     }
