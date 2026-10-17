@@ -85,10 +85,11 @@ impl End {
     }
 }
 
-fn operator(port: &Port) -> End {
+async fn operator(port: &Port) -> End {
     let (ours, theirs) = pair(32);
-    let port = port.clone();
-    tokio::spawn(async move { port.operate(theirs).await });
+    if let Some(operator) = port.open(theirs).await {
+        tokio::spawn(operator.operate());
+    }
     End { circuit: ours, heard: Vec::new() }
 }
 
@@ -119,7 +120,7 @@ async fn a_caller_with_nobody_connected_is_told_the_operator_is_away_and_hung_up
 #[tokio::test]
 async fn a_caller_with_every_slot_taken_is_told_the_operator_is_busy_and_hung_up_on() {
     let port = port(1);
-    let mut operator = operator(&port);
+    let mut operator = operator(&port).await;
     let _first = answered(&port, &mut operator, "N0CALL").await;
     let mut second = calls(&port, "W1AW");
     second.hears(b"The operator is busy.  Leave mail for KZ2X at N7LEM.\r").await;
@@ -129,7 +130,7 @@ async fn a_caller_with_every_slot_taken_is_told_the_operator_is_busy_and_hung_up
 #[tokio::test]
 async fn a_caller_and_the_operator_each_hear_the_lines_the_other_types() {
     let port = port(1);
-    let mut operator = operator(&port);
+    let mut operator = operator(&port).await;
     let mut call = answered(&port, &mut operator, "N0CALL").await;
     operator.types("hello\r").await;
     operator.hears(b"hello\r\n").await;
@@ -141,7 +142,7 @@ async fn a_caller_and_the_operator_each_hear_the_lines_the_other_types() {
 #[tokio::test]
 async fn a_caller_hanging_up_tells_the_operator_and_frees_the_slot() {
     let port = port(1);
-    let mut operator = operator(&port);
+    let mut operator = operator(&port).await;
     let call = answered(&port, &mut operator, "N0CALL").await;
     call.circuit.disconnect();
     operator.hears(b"*** N0CALL disconnected\r\n").await;
@@ -151,7 +152,7 @@ async fn a_caller_hanging_up_tells_the_operator_and_frees_the_slot() {
 #[tokio::test]
 async fn the_operator_closing_the_channel_tells_the_caller_and_hangs_up() {
     let port = port(1);
-    let mut operator = operator(&port);
+    let mut operator = operator(&port).await;
     let mut call = answered(&port, &mut operator, "N0CALL").await;
     operator.circuit.disconnect();
     call.hears(b"*** The operator has left.\r").await;
@@ -163,8 +164,8 @@ async fn the_operator_closing_the_channel_tells_the_caller_and_hangs_up() {
 #[tokio::test]
 async fn a_channel_past_the_slots_is_closed() {
     let port = port(1);
-    let _first = operator(&port);
-    let mut second = operator(&port);
+    let _first = operator(&port).await;
+    let mut second = operator(&port).await;
     second.hears(b"*** Every slot is open already.\r\n").await;
     second.is_hung_up().await;
 }
