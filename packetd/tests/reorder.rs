@@ -27,8 +27,8 @@ mod support;
 use support::ax25_listen;
 use support::rose_listen;
 use support::{
-    Ether, LogDir, Packetd, Station, bins, client_at, listening, log_dir, netrom_listen,
-    node_answering, say_lines_and_hang_up, station, tail, until_async,
+    Ether, Inp3, LogDir, Netrom, Packetd, Station, bins, client_at, listening, log_dir,
+    netrom_listen, node_answering, say_lines_and_hang_up, station, tail, until_async,
 };
 use testkit::packetd::Bins;
 
@@ -74,21 +74,6 @@ fn duplicated(dir: &LogDir) -> usize {
 /// The timers every port here runs: short, so a lost frame is
 /// retried within the test.
 const PORT_TIMERS: &str = "t1 \"1s\"\nt2 \"300ms\"\nn2 20\nframe-lifetime \"500ms\"";
-
-fn netrom_block() -> String {
-    r#"
-netrom {
-    quality 200
-    broadcast-interval 1
-    ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
-}
-"#
-    .to_owned()
-}
 
 fn logs(dir: &LogDir, names: &[&str]) -> String {
     names
@@ -191,7 +176,9 @@ fn a_netrom_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_cha
     let bins = bins();
     let ether = jittery_ether(&bins, &dir, &["2m"]);
     let on_ether = |callsign: &str| {
-        Station::new(callsign, &ether.at).port_with("vhf", "2m", PORT_TIMERS).block(&netrom_block())
+        Station::new(callsign, &ether.at)
+            .port_with("vhf", "2m", PORT_TIMERS)
+            .block(&Netrom::every(1).kdl())
     };
     let a = Packetd::start(
         &bins,
@@ -251,36 +238,13 @@ fn an_inp3_call_two_hops_away_hears_its_data_once_and_in_order_over_jittery_dupl
     let dir = log_dir();
     let bins = bins();
     let ether = jittery_ether(&bins, &dir, &["2m", "70cm"]);
-    let inp3 = || {
-        r#"
-netrom {
-    quality 200
-    broadcast-interval 3600
-    ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
-    inp3 {
-        max-hops 4
-        max-rtt 90
-        rtt-interval 2
-        rtt-timeout 2
-        rtt-retries 1
-        negative-delay 2
-        positive-delay 30
-    }
-}
-"#
-        .to_owned()
-    };
     let a = Packetd::start(
         &bins,
         &dir,
         "a",
         &Station::new("N7LEM", &ether.at)
             .port_with("vhf", "2m", PORT_TIMERS)
-            .block(&inp3())
+            .block(&Netrom::every(3600).inp3(Inp3::FAST).kdl())
             .netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#),
     );
     let b = Packetd::start(
@@ -290,7 +254,7 @@ netrom {
         &Station::new("VK2DOT", &ether.at)
             .port_with("vhf", "2m", PORT_TIMERS)
             .port_with("uhf", "70cm", PORT_TIMERS)
-            .block(&inp3())
+            .block(&Netrom::every(3600).inp3(Inp3::FAST).kdl())
             .netrom_route(r#"route "N7LEM" port="vhf" quality=200 inp3=#true"#)
             .netrom_route(r#"route "VK3XX" port="uhf" quality=200 inp3=#true"#),
     );
@@ -300,7 +264,7 @@ netrom {
         "c",
         &Station::new("VK3XX", &ether.at)
             .port_with("uhf", "70cm", PORT_TIMERS)
-            .block(&inp3())
+            .block(&Netrom::every(3600).inp3(Inp3::FAST).kdl())
             .netrom_route(r#"route "VK2DOT" port="uhf" quality=200 inp3=#true"#),
     );
     let a_sessions = a.sessions.url();

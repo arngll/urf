@@ -5,33 +5,9 @@ use std::time::{Duration, Instant};
 
 mod support;
 
-use testkit::packetd::{Address, Bins, Ether, Packetd, Station};
-use testkit::{ChildGuard, Telnet, free_ports, spawn, wait_for_port, write_file};
-
-/// A NET/ROM node broadcasting every second, with INP3 to the
-/// configured neighbors when there are any, on fast timers.
-fn netrom_block() -> String {
-    r#"
-netrom {
-    quality 200
-    broadcast-interval 1
-    ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
-    inp3 {
-        max-hops 4
-        rtt-interval 2
-        rtt-timeout 2
-        rtt-retries 1
-        negative-delay 2
-        positive-delay 30
-    }
-}
-"#
-    .to_owned()
-}
+use testkit::axinetd::Axinetd;
+use testkit::packetd::{Address, Bins, Ether, Inp3, Netrom, Packetd, Station};
+use testkit::{ChildGuard, Telnet, free_ports, wait_for_port, write_file};
 
 fn rose_node(
     address: &'static str,
@@ -362,8 +338,10 @@ fn a_netrom_call_reaches_the_node_prompt_and_an_alias_reaches_the_chat() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.packetd("N7LEM", "2m", &modem, |s| s.block(&netrom_block()));
-    let b = stations.packetd("VK2DOT", "2m", &modem, |s| s.block(&netrom_block()));
+    let a = stations
+        .packetd("N7LEM", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
+    let b = stations
+        .packetd("VK2DOT", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
     stations.ubbnode(a);
     stations.ubbnode_as("VK2DOT", b, "", "");
     let (stdout, _) = stations.call_until(
@@ -426,8 +404,10 @@ fn a_caller_at_the_node_prompt_connects_out_over_ax25_and_netrom() {
     let bin = Bins::from_env();
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m"]);
-    let a = stations.packetd("N7LEM", "2m", &modem, |s| s.block(&netrom_block()));
-    let b = stations.packetd("VK2DOT", "2m", &modem, |s| s.block(&netrom_block()));
+    let a = stations
+        .packetd("N7LEM", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
+    let b = stations
+        .packetd("VK2DOT", "2m", &modem, |s| s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl()));
     let telnet = stations.ubbnode(a);
     stations.ubbnode_as(
         "VK2DOT",
@@ -468,17 +448,19 @@ fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
     let mut stations = Stations::new(bin);
     let modem = stations.ether(&["2m", "70cm"]);
     let a = stations.packetd("N7LEM", "2m", &modem, |s| {
-        s.block(&netrom_block()).netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
+        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
+            .netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
     });
     let b_station = Station::new("VK2DOT", &modem)
         .port("vhf", "2m")
         .port("uhf", "70cm")
-        .block(&netrom_block())
+        .block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
         .netrom_route(r#"route "N7LEM" port="vhf" quality=200 inp3=#true"#)
         .netrom_route(r#"route "VK3XX" port="uhf" quality=200 inp3=#true"#);
     let b = stations.packetd_from("vk2dot", &b_station);
     let c = stations.packetd("VK3XX", "70cm", &modem, |s| {
-        s.block(&netrom_block()).netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
+        s.block(&Netrom::every(1).inp3(Inp3::FAST).kdl())
+            .netrom_route(r#"route "VK2DOT" port="vhf" quality=200 inp3=#true"#)
     });
     stations.ubbnode(a);
     stations.ubbnode_as("VK2DOT", b, "", "");
@@ -570,23 +552,12 @@ fn a_call_over_axudp_reaches_the_node_prompt() {
         [(a_modem, a_udp, b_udp, "axinetd-a"), (b_modem, b_udp, a_udp, "axinetd-b")]
     {
         let log = stations.dir.path().join(format!("{name}.log"));
-        stations.children.push(spawn(
-            &stations.bin.bin("axinetd"),
-            &[
-                "--listen",
-                &format!("127.0.0.1:{modem}"),
-                "--bind",
-                &format!("127.0.0.1:{udp}"),
-                "--peer",
-                &format!("2m=127.0.0.1:{peer}"),
-            ],
-            &log,
-        ));
-        wait_for_port(name, modem, Duration::from_secs(10));
+        stations
+            .children
+            .push(Axinetd::serving(modem).bind(udp).peer("2m", peer).start(&stations.bin, &log));
     }
-    let at = |port: u16| Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
-    let a = stations.packetd("N7LEM", "2m", &at(a_modem), |s| s);
-    stations.packetd("VK2DOT", "2m", &at(b_modem), |s| s);
+    let a = stations.packetd("N7LEM", "2m", &Address::loopback(a_modem), |s| s);
+    stations.packetd("VK2DOT", "2m", &Address::loopback(b_modem), |s| s);
     stations.ubbnode(a);
     let (stdout, _) = stations.call_until(
         &[

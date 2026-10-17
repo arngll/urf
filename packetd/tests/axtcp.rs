@@ -15,19 +15,13 @@ use std::time::Duration;
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Packetd, Station, bins, free_ports, listening, log_dir, say_and_hang_up, spawn, tail,
-    wait_for_port,
+    Address, Axinetd, Packetd, Station, bins, free_ports, listening, log_dir, say_and_hang_up, tail,
 };
 
 /// A station on one axinetd channel, at the modem on `modem`.
 fn station_on(modem: u16, callsign: &str) -> Station {
-    Station::new(callsign, &modem_at(modem))
+    Station::new(callsign, &Address::loopback(modem))
         .block("port \"tcp\" {\n    modem \"tw\"\n    channel \"link\"\n    rate 64000\n}\n")
-}
-
-/// The modem `axinetd` serves on `port`.
-fn modem_at(port: u16) -> Address {
-    Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
 }
 
 #[test]
@@ -35,22 +29,12 @@ fn a_call_crosses_two_axudp_peered_over_tcp() {
     let dir = log_dir();
     let bins = bins();
     let [stream, a_modem, b_modem] = free_ports::<3>();
-    let axinetd = bins.bin("axinetd");
-    let listen_at = format!("link=127.0.0.1:{stream}");
-    let a_modem_at = format!("127.0.0.1:{a_modem}");
-    let b_modem_at = format!("127.0.0.1:{b_modem}");
-    let _slave = spawn(
-        &axinetd,
-        &["--listen", &a_modem_at, "--tcp-listen", &listen_at],
-        &dir.join("axinetd-a.log"),
-    );
-    wait_for_port("axinetd", a_modem, Duration::from_secs(10));
-    let _master = spawn(
-        &axinetd,
-        &["--listen", &b_modem_at, "--tcp-connect", &listen_at],
-        &dir.join("axinetd-b.log"),
-    );
-    wait_for_port("axinetd", b_modem, Duration::from_secs(10));
+    let _slave = Axinetd::serving(a_modem)
+        .tcp_listen("link", stream)
+        .start(&bins, &dir.join("axinetd-a.log"));
+    let _master = Axinetd::serving(b_modem)
+        .tcp_connect("link", stream)
+        .start(&bins, &dir.join("axinetd-b.log"));
 
     let a = Packetd::start(&bins, &dir, "a", &station_on(a_modem, "N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &station_on(b_modem, "VK2DOT"));
@@ -109,13 +93,8 @@ fn a_kiss_host_on_axudp_is_answered_by_the_station_behind_it() {
     let dir = log_dir();
     let bins = bins();
     let [kiss, modem] = free_ports::<2>();
-    let serve_at = format!("127.0.0.1:{modem}");
-    let _axudp = spawn(
-        &bins.bin("axinetd"),
-        &["--listen", &serve_at, "--kiss-listen", &format!("link=127.0.0.1:{kiss}")],
-        &dir.join("axinetd.log"),
-    );
-    wait_for_port("axinetd", modem, Duration::from_secs(10));
+    let _axudp =
+        Axinetd::serving(modem).kiss_listen("link", kiss).start(&bins, &dir.join("axinetd.log"));
     let packetd = Packetd::start(&bins, &dir, "packetd", &station_on(modem, "N7LEM"));
 
     let runtime = tokio::runtime::Runtime::new().unwrap();

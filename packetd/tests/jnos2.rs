@@ -25,8 +25,8 @@ use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Packetd, SerialLine, Station, bins, free_ports, listening, log_dir, netrom_listen,
-    parsed, spawn, station, tail, until, until_async, wait_for_port, watch, write_file,
+    Address, Axinetd, Netrom, Packetd, SerialLine, Station, bins, free_ports, listening, log_dir,
+    netrom_listen, parsed, spawn, station, tail, until, until_async, watch, write_file,
 };
 use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner, mailbox_prompt};
 
@@ -79,17 +79,11 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
     let mut modems = Vec::new();
     for call in callsigns {
         let [kiss, modem] = free_ports::<2>();
-        children.push(spawn(
-            &bins.bin("axinetd"),
-            &[
-                "--listen",
-                &format!("127.0.0.1:{modem}"),
-                "--kiss-listen",
-                &format!("link=127.0.0.1:{kiss}"),
-            ],
-            &dir.join(format!("axinetd-{call}.log")),
-        ));
-        wait_for_port("axinetd", modem, Duration::from_secs(10));
+        children.push(
+            Axinetd::serving(modem)
+                .kiss_listen("link", kiss)
+                .start(&bins, &dir.join(format!("axinetd-{call}.log"))),
+        );
         lines.push(SerialLine::to_port(kiss, Duration::from_secs(10)));
         modems.push(modem);
     }
@@ -113,12 +107,10 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
 
     let mut sessions = Vec::new();
     for (call, modem) in callsigns.iter().zip(modems) {
-        let station =
-            Station::new(call, &Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem))))
-                .port("kiss", "link");
+        let station = Station::new(call, &Address::loopback(modem)).port("kiss", "link");
         let station = if netrom {
             station
-                .block("netrom {\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n}\n")
+                .block(&Netrom::every(1).kdl())
                 .netrom_route(&format!("route \"{JNOS2}\" port=\"kiss\" quality=200"))
         } else {
             station

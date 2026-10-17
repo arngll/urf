@@ -12,6 +12,7 @@
 
 #![warn(missing_docs)]
 
+pub mod axinetd;
 pub mod jnos2;
 pub mod linbpq;
 pub mod logs;

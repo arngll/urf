@@ -2,30 +2,45 @@
 
 //! LinBPQ, as the live tests stand it up and drive it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::Telnet;
+use crate::process::{ChildGuard, env_path, spawn, write_file};
+use crate::wait::wait_for_port;
 
 /// Where a built LinBPQ lives.
-///
-/// The tests that need one are `#[ignore]`d, so reaching here means
-/// somebody asked for them to run: a missing or unbuilt LINBPQ_BIN is
-/// then a failure to report rather than a reason to do nothing
-/// quietly.  A test that decides for itself not to run still reports
-/// that it passed, which is how the whole suite went unrun and a
-/// broken test in it unnoticed (usrv-861).
 pub fn linbpq_bin() -> PathBuf {
-    let dir =
-        PathBuf::from(std::env::var_os("LINBPQ_BIN").unwrap_or_else(|| {
-            panic!("LINBPQ_BIN is not set; run these through tools/interop.sh")
-        }));
+    let dir = env_path("LINBPQ_BIN");
     assert!(
         dir.join("linbpq").is_file(),
         "LINBPQ_BIN={} holds no built linbpq; run tools/interop.sh",
         dir.display()
     );
     dir
+}
+
+/// LinBPQ from `bin`, run in `dir` on `config` with `args` after its
+/// own, logging to `log`; ready when its telnet port answers.
+pub fn start(
+    bin: &Path,
+    dir: &Path,
+    config: &str,
+    telnet: u16,
+    log: &Path,
+    args: &[&str],
+) -> ChildGuard {
+    write_file(dir, "bpq32.cfg", config);
+    let script = format!(r#"cd "$0" && exec "$1" -c "$0" -l "$0" -d "$0" {}"#, args.join(" "));
+    let linbpq = bin.join("linbpq");
+    let child =
+        spawn(Path::new("/bin/sh"), &["-c", &script, path_str(dir), path_str(&linbpq)], log);
+    wait_for_port("linbpq", telnet, Duration::from_secs(20));
+    child
+}
+
+fn path_str(path: &Path) -> &str {
+    path.to_str().expect("a test path is UTF-8")
 }
 
 /// LinBPQ with one AXIP port to packetd and a telnet port to drive it.

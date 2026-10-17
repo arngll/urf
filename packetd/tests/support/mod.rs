@@ -17,8 +17,9 @@ use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
 pub use urf::dial;
 
+pub use testkit::axinetd::Axinetd;
 pub use testkit::linbpq::{Node, bpq_config, linbpq_bin};
-pub use testkit::packetd::{Address, Ether, Packetd, Station};
+pub use testkit::packetd::{Address, Ether, Inp3, Netrom, Packetd, Station};
 pub use testkit::{
     ChildGuard, LogDir, SerialLine, Telnet, free_ports, log_dir, log_says, plain, socket_at, spawn,
     tail, tried, tried_async, until, until_async, wait_for_port, wait_for_socket, write_file,

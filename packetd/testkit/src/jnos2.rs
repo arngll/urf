@@ -4,17 +4,14 @@
 
 use std::path::PathBuf;
 
+use crate::process::env_path;
+
 /// JNOS2's callsign, and so its NET/ROM node's.
 pub const JNOS2: &str = "VE4JN";
 
-/// Where a built JNOS2 is.  Unset or wrong is a failure, not a reason
-/// to pass quietly: these tests are `#[ignore]`d, so reaching here
-/// means somebody asked for them (usrv-861).
+/// Where a built JNOS2 is.
 pub fn jnos2_bin() -> PathBuf {
-    let bin = PathBuf::from(
-        std::env::var_os("JNOS2_BIN")
-            .unwrap_or_else(|| panic!("JNOS2_BIN is not set; run these through tools/interop.sh")),
-    );
+    let bin = env_path("JNOS2_BIN");
     assert!(bin.is_file(), "JNOS2_BIN={} is no built jnos; run tools/interop.sh", bin.display());
     bin
 }

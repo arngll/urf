@@ -15,33 +15,29 @@ use std::time::{Duration, Instant};
 
 mod support;
 use support::{
-    Address, Ether, Packetd, Station, bins, client_at, listening, log_dir, netrom_listen,
-    node_answering, plain, station, tail, until_async,
+    Address, Ether, Inp3, Netrom, Packetd, Station, bins, client_at, listening, log_dir,
+    netrom_listen, node_answering, plain, station, tail, until_async,
 };
 
 /// A station on the ether that does INP3, with timers a test can wait
 /// for, and its neighbors as INP3 routes.  `ports` is the KDL for its
 /// port blocks; `routes` for its route lines.
 /// The INP3 timers every station in the test runs on, in seconds.
-const RTT_INTERVAL: u64 = 2;
-const RTT_TIMEOUT: u64 = 2;
-const RTT_RETRIES: u64 = 1;
-const NEGATIVE_DELAY: u64 = 2;
-const POSITIVE_DELAY: u64 = 30;
+const TIMERS: Inp3 = Inp3::FAST;
 
 /// How long a route may take to be learned: a probe round and the
 /// positive delay before the RIF goes out, and as much again for a
 /// loaded machine.
 fn learn_deadline() -> Duration {
-    Duration::from_secs(2 * (RTT_INTERVAL + POSITIVE_DELAY))
+    Duration::from_secs(2 * (TIMERS.rtt_interval + TIMERS.positive_delay))
 }
 
 /// How long a dead node may stay known: the probe that finds it gone
 /// (the interval, then a timeout per try), the negative delay before
 /// the RIF that says so, and twice that again for a loaded machine.
 fn forget_deadline() -> Duration {
-    let probe = RTT_INTERVAL + RTT_TIMEOUT * (RTT_RETRIES + 1);
-    Duration::from_secs(3 * (probe + NEGATIVE_DELAY))
+    let probe = TIMERS.rtt_interval + TIMERS.rtt_timeout * (TIMERS.rtt_retries + 1);
+    Duration::from_secs(3 * (probe + TIMERS.negative_delay))
 }
 
 /// A node with these `routes`, running INP3 at the test's pace; its
@@ -65,27 +61,7 @@ fn trip(d: &packet_api::v1::netrom::Destination) -> Option<std::time::Duration> 
 
 fn node_station(callsign: &str, modem: &Address, routes: &str) -> Station {
     let station = routes.lines().fold(Station::new(callsign, modem), Station::netrom_route);
-    station.block(&format!(
-        r#"netrom {{
-    quality 200
-    broadcast-interval 3600
-    ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
-    inp3 {{
-        max-hops 4
-        max-rtt 90
-        rtt-interval {RTT_INTERVAL}
-        rtt-timeout {RTT_TIMEOUT}
-        rtt-retries {RTT_RETRIES}
-        negative-delay {NEGATIVE_DELAY}
-        positive-delay {POSITIVE_DELAY}
-    }}
-}}
-"#
-    ))
+    station.block(&Netrom::every(3600).inp3(TIMERS).kdl())
 }
 
 fn inp3_lines(log: &Path) -> String {

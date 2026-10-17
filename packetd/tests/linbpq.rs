@@ -23,18 +23,17 @@ use std::time::Duration;
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Ether, Node, Packetd, Station, bins, bpq_config, free_ports, greet_and_wait,
-    linbpq_bin, listening, log_dir, log_says, netrom_listen, plain, say_and_hang_up, serve_netrom,
-    spawn, station, tail, unnumbered, until, until_async, wait_for_port, watch, write_file,
+    Address, Axinetd, Ether, Netrom, Node, Packetd, Station, bins, bpq_config, free_ports,
+    greet_and_wait, linbpq_bin, listening, log_dir, log_says, netrom_listen, plain,
+    say_and_hang_up, serve_netrom, station, tail, unnumbered, until, until_async, watch,
 };
+use testkit::linbpq;
 
 fn packetd_station(modem: u16, callsign: &str, netrom: Option<&str>) -> Station {
-    let station =
-        Station::new(callsign, &Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem))))
-            .port("udp", "2m");
+    let station = Station::new(callsign, &Address::loopback(modem)).port("udp", "2m");
     match netrom {
         Some(neighbor) => station
-            .block("netrom {\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n}\n")
+            .block(&Netrom::every(1).kdl())
             .netrom_route(&format!("route \"{neighbor}\" port=\"udp\" quality=200")),
         None => station,
     }
@@ -93,14 +92,7 @@ fn pair_over(
         false,
         &[],
     );
-    write_file(&dir, "bpq32.cfg", &cfg);
-    let at = dir.to_str().unwrap();
-    children.push(spawn(
-        &bin.join("linbpq"),
-        &["-c", at, "-l", at, "-d", at],
-        &dir.join("linbpq.log"),
-    ));
-    wait_for_port("linbpq", telnet, Duration::from_secs(20));
+    children.push(linbpq::start(bin, &dir, &cfg, telnet, &dir.join("linbpq.log"), &[]));
 
     if let Some(share) = loss {
         let ether = Ether::start_with(
@@ -120,19 +112,12 @@ fn pair_over(
         children.push(ether.child);
     }
 
-    children.push(spawn(
-        &bins.bin("axinetd"),
-        &[
-            "--listen",
-            &format!("127.0.0.1:{modem}"),
-            "--bind",
-            &format!("127.0.0.1:{packetd_udp}"),
-            "--peer",
-            &format!("2m=127.0.0.1:{packetd_sends_to}"),
-        ],
-        &dir.join("axinetd.log"),
-    ));
-    wait_for_port("axinetd", modem, Duration::from_secs(10));
+    children.push(
+        Axinetd::serving(modem)
+            .bind(packetd_udp)
+            .peer("2m", packetd_sends_to)
+            .start(&bins, &dir.join("axinetd.log")),
+    );
 
     let packetd =
         Packetd::start(&bins, &dir, "packetd", &packetd_station(modem, packetd_call, netrom));
@@ -811,32 +796,18 @@ fn trio_with(bin: &Path, digi: &str, netrom_answerer: Option<&str>) -> Trio {
         true,
         &[],
     );
-    write_file(&dir, "bpq32.cfg", &cfg);
-    let at = dir.to_str().unwrap();
-    children.push(spawn(
-        &bin.join("linbpq"),
-        &["-c", at, "-l", at, "-d", at],
-        &dir.join("linbpq.log"),
-    ));
-    wait_for_port("linbpq", telnet, Duration::from_secs(20));
+    children.push(linbpq::start(bin, &dir, &cfg, telnet, &dir.join("linbpq.log"), &[]));
 
     let mut sessions = Vec::new();
     for (call, udp, modem, name) in
         [("N7LEM", a_udp, a_modem, "a"), ("VK2DOT", b_udp, b_modem, "b")]
     {
-        children.push(spawn(
-            &bins.bin("axinetd"),
-            &[
-                "--listen",
-                &format!("127.0.0.1:{modem}"),
-                "--bind",
-                &format!("127.0.0.1:{udp}"),
-                "--peer",
-                &format!("2m=127.0.0.1:{bpq_udp}"),
-            ],
-            &dir.join(format!("axinetd-{name}.log")),
-        ));
-        wait_for_port("axinetd", modem, Duration::from_secs(10));
+        children.push(
+            Axinetd::serving(modem)
+                .bind(udp)
+                .peer("2m", bpq_udp)
+                .start(&bins, &dir.join(format!("axinetd-{name}.log"))),
+        );
         let netrom = if name == "b" { netrom_answerer } else { None };
         let packetd = Packetd::start(
             &bins,

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::process::{ChildGuard, spawn, write_file};
+use crate::process::{ChildGuard, env_path, spawn, write_file};
 
 /// Where the built packetd binaries are.
 pub struct Bins {
@@ -17,16 +17,8 @@ pub struct Bins {
 impl Bins {
     /// The directory `PACKETD_BIN` names, which must hold `packetd`, `ether`
     /// and `call`.
-    ///
-    /// The tests that need them are `#[ignore]`d, so reaching here
-    /// means somebody asked for them to run: an unset or unbuilt
-    /// `PACKETD_BIN` is a failure to report rather than a reason to do
-    /// nothing quietly.
     pub fn from_env() -> Self {
-        let dir = PathBuf::from(std::env::var_os("PACKETD_BIN").unwrap_or_else(|| {
-            panic!("PACKETD_BIN is not set; run these through tools/interop.sh")
-        }));
-        Self::at(dir)
+        Self::at(env_path("PACKETD_BIN"))
     }
 
     /// The binaries in `dir`, which must hold all three.
@@ -89,6 +81,11 @@ pub enum Address {
 }
 
 impl Address {
+    /// At `port` on 127.0.0.1, where a test's `axinetd` serves its modem.
+    pub fn loopback(port: u16) -> Self {
+        Self::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+    }
+
     /// The address as a client dials it.
     pub fn url(&self) -> String {
         match self {
@@ -171,6 +168,78 @@ impl Ether {
             Address::Tcp(child.bound("ether", TO_BIND))
         };
         Self { child, at }
+    }
+}
+
+/// The INP3 timers a station runs on, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inp3 {
+    /// `rtt-interval`.
+    pub rtt_interval: u64,
+    /// `rtt-timeout`.
+    pub rtt_timeout: u64,
+    /// `rtt-retries`.
+    pub rtt_retries: u64,
+    /// `negative-delay`.
+    pub negative_delay: u64,
+    /// `positive-delay`.
+    pub positive_delay: u64,
+}
+
+impl Inp3 {
+    /// Timers a test can wait for.
+    pub const FAST: Self = Self {
+        rtt_interval: 2,
+        rtt_timeout: 2,
+        rtt_retries: 1,
+        negative_delay: 2,
+        positive_delay: 30,
+    };
+}
+
+/// A station's `netrom` block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Netrom {
+    broadcast_interval: u64,
+    obsolescence_init: u64,
+    inp3: Option<Inp3>,
+}
+
+impl Netrom {
+    /// NODES every `seconds`, so a test need not wait an hour.
+    ///
+    /// The interval is also what `obsolescence-init` counts, so a
+    /// station that broadcasts every second forgets an unrefreshed
+    /// route in six.
+    pub const fn every(seconds: u64) -> Self {
+        Self { broadcast_interval: seconds, obsolescence_init: 6, inp3: None }
+    }
+
+    /// An unrefreshed route forgotten after `broadcasts` intervals.
+    #[must_use]
+    pub const fn forgetting_after(self, broadcasts: u64) -> Self {
+        Self { obsolescence_init: broadcasts, ..self }
+    }
+
+    /// INP3 to the configured neighbors, on `timers`.
+    #[must_use]
+    pub const fn inp3(self, timers: Inp3) -> Self {
+        Self { inp3: Some(timers), ..self }
+    }
+
+    /// The block as a station's configuration spells it.
+    pub fn kdl(&self) -> String {
+        let Self { broadcast_interval, obsolescence_init, inp3 } = self;
+        let inp3 = inp3.map_or_else(String::new, |timers| {
+            let Inp3 { rtt_interval, rtt_timeout, rtt_retries, negative_delay, positive_delay } =
+                timers;
+            format!(
+                "    inp3 {{\n        max-hops 4\n        max-rtt 90\n        rtt-interval {rtt_interval}\n        rtt-timeout {rtt_timeout}\n        rtt-retries {rtt_retries}\n        negative-delay {negative_delay}\n        positive-delay {positive_delay}\n    }}\n"
+            )
+        });
+        format!(
+            "netrom {{\n    quality 200\n    broadcast-interval {broadcast_interval}\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init {obsolescence_init}\n    window-size 4\n{inp3}}}\n"
+        )
     }
 }
 

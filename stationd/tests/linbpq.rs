@@ -3,9 +3,11 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use testkit::axinetd::Axinetd;
+use testkit::linbpq;
 use testkit::linbpq::{Node, bpq_config, linbpq_bin};
-use testkit::packetd::{Address, Bins, Packetd, Station};
-use testkit::{ChildGuard, Telnet, free_ports, spawn, wait_for_port, write_file};
+use testkit::packetd::{Address, Bins, Netrom, Packetd, Station};
+use testkit::{ChildGuard, Telnet, free_ports, wait_for_port, write_file};
 
 mod support;
 
@@ -14,18 +16,6 @@ const LINKED_WITHIN: Duration = Duration::from_secs(240);
 
 const BPQ_BBS: &str = "APPLICATION 1,BBS,,W9BPQ-1,BPQBBS,255";
 const BPQ_CHAT: &str = "APPLICATION 2,CHAT,,W9BPQ-4,BPQCHT,255";
-
-const PACKETD_NETROM: &str = r#"
-netrom {
-    quality 200
-    broadcast-interval 5
-    ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 30
-    window-size 4
-}
-"#;
 
 const CHAT: &str = r#"    chat {
         welcome "Welcome to chat!"
@@ -177,40 +167,29 @@ impl Network {
             false,
             setup.applications,
         );
-        write_file(&bpq, "bpq32.cfg", &config);
         for (name, contents) in &setup.bpq_files {
             write_file(&bpq, name, contents);
         }
-        children.push(spawn(
-            Path::new("/bin/sh"),
-            &[
-                "-c",
-                r#"cd "$0" && exec "$1" -c "$0" -l "$0" -d "$0" mail chat"#,
-                bpq.to_str().unwrap(),
-                linbpq.join("linbpq").to_str().unwrap(),
-            ],
+        children.push(linbpq::start(
+            &linbpq,
+            &bpq,
+            &config,
+            linbpq_telnet,
             &bpq.join("linbpq.log"),
+            &["mail", "chat"],
         ));
-        wait_for_port("linbpq", linbpq_telnet, Duration::from_secs(20));
 
-        children.push(spawn(
-            &bins.bin("axinetd"),
-            &[
-                "--listen",
-                &format!("127.0.0.1:{modem}"),
-                "--bind",
-                &format!("127.0.0.1:{packetd_udp}"),
-                "--peer",
-                &format!("2m=127.0.0.1:{bpq_udp}"),
-            ],
-            &dir.path().join("axinetd.log"),
-        ));
-        wait_for_port("axinetd", modem, Duration::from_secs(10));
+        children.push(
+            Axinetd::serving(modem)
+                .bind(packetd_udp)
+                .peer("2m", bpq_udp)
+                .start(&bins, &dir.path().join("axinetd.log")),
+        );
 
-        let modem = Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem)));
+        let modem = Address::loopback(modem);
         let station = Station::new("N7LEM", &modem)
             .port("udp", "2m")
-            .block(PACKETD_NETROM)
+            .block(&Netrom::every(5).forgetting_after(30).kdl())
             .netrom_route(r#"route "W9BPQ" port="udp" quality=200"#);
         let packetd = Packetd::start(&bins, dir.path(), "packetd", &station);
         let sessions = packetd.sessions.kdl();

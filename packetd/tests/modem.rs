@@ -99,7 +99,7 @@ fn a_modem_not_there_yet_is_waited_for() {
     let dir = log_dir();
     let bins = bins();
     let [port] = testkit::free_ports::<1>();
-    let modem = Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+    let modem = Address::loopback(port);
     let a = Packetd::start(&bins, &dir, "a", &station_on("N7LEM", &modem));
     let a_sessions = a.sessions.url();
 

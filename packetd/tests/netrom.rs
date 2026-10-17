@@ -24,8 +24,8 @@ use std::time::Duration;
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Ether, LogDir, Packetd, Station, bins, client_at, listening, log_dir, netrom_listen,
-    node_answering, say_and_hang_up, serve_netrom, station, tail, until_async,
+    Address, Ether, LogDir, Netrom, Packetd, Station, bins, client_at, listening, log_dir,
+    netrom_listen, node_answering, say_and_hang_up, serve_netrom, station, tail, until_async,
 };
 
 /// A packetd station that does NET/ROM on the given ports, with NODES
@@ -36,9 +36,7 @@ use support::{
 /// Every station here broadcasts at the same rate, so each refreshes
 /// what the others learned of it long before that runs out.
 fn node_station(callsign: &str, modem: &Address) -> Station {
-    Station::new(callsign, modem).block(
-        "netrom {\n    quality 200\n    broadcast-interval 1\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n}\n",
-    )
+    Station::new(callsign, modem).block(&Netrom::every(1).kdl())
 }
 
 /// A node on the 2 m port, which every station here but VK3XX is on.

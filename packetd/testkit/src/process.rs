@@ -32,6 +32,21 @@ pub struct ChildGuard {
     log: PathBuf,
 }
 
+/// The path the environment variable `var` names.
+///
+/// The tests that need one are `#[ignore]`d, so reaching here means
+/// somebody asked for them to run: a missing or unbuilt one is then a
+/// failure to report rather than a reason to do nothing quietly.  A
+/// test that decides for itself not to run still reports that it
+/// passed, which is how the whole suite went unrun and a broken test
+/// in it unnoticed (usrv-861).
+pub fn env_path(var: &str) -> PathBuf {
+    PathBuf::from(
+        std::env::var_os(var)
+            .unwrap_or_else(|| panic!("{var} is not set; run these through tools/interop.sh")),
+    )
+}
+
 /// Spawn `program` with what it logs kept in `log`, so a failure can
 /// say what the program saw.  `RUST_LOG` is what `PACKETD_TEST_LOG` says,
 /// or packetd and ether at debug.

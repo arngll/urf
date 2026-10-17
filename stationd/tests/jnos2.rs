@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use testkit::axinetd::Axinetd;
 use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner};
 use testkit::packetd::{Address, Bins, Packetd, Station};
 use testkit::{ChildGuard, SerialLine, Telnet, free_ports, spawn, wait_for_port, write_file};
@@ -32,17 +33,11 @@ impl Network {
         let [kiss, modem, telnet] = free_ports::<3>();
         let mut children = Vec::new();
 
-        children.push(spawn(
-            &bins.bin("axinetd"),
-            &[
-                "--listen",
-                &format!("127.0.0.1:{modem}"),
-                "--kiss-listen",
-                &format!("link=127.0.0.1:{kiss}"),
-            ],
-            &dir.path().join("axinetd.log"),
-        ));
-        wait_for_port("axinetd", modem, Duration::from_secs(10));
+        children.push(
+            Axinetd::serving(modem)
+                .kiss_listen("link", kiss)
+                .start(&bins, &dir.path().join("axinetd.log")),
+        );
         let line = SerialLine::to_port(kiss, Duration::from_secs(10));
 
         let jnos = dir.path().join("jnos");
@@ -55,7 +50,7 @@ impl Network {
         std::os::unix::fs::symlink(&jnos, &at).unwrap();
         children.push(spawn(&jnos2, &["-d", at.to_str().unwrap()], &dir.path().join("jnos.log")));
 
-        let modem = Address::Tcp(std::net::SocketAddr::from(([127, 0, 0, 1], modem)));
+        let modem = Address::loopback(modem);
         let station = Station::new("N7LEM", &modem).port("kiss", "link");
         let packetd = Packetd::start(&bins, dir.path(), "packetd", &station);
         let sessions = packetd.sessions.kdl();

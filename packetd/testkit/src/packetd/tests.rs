@@ -77,3 +77,19 @@ fn a_rose_station_names_its_address_and_routes_to_packetctl() {
         "arngll {\n    address \"VK2DOT\"\n}\n\nport \"vhf\" {\n    callsign \"VK2DOT\"\n}\n\nrose {\n    callsign \"VK2DOT\"\n    address \"5050123456\"\n    route \"2043\" via=\"N7LEM\" port=\"vhf\"\n}\n"
     );
 }
+
+#[test]
+fn a_netrom_block_spells_its_intervals() {
+    assert_eq!(
+        Netrom::every(5).forgetting_after(30).kdl(),
+        "netrom {\n    quality 200\n    broadcast-interval 5\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 30\n    window-size 4\n}\n"
+    );
+}
+
+#[test]
+fn a_netrom_block_with_inp3_spells_its_timers() {
+    assert_eq!(
+        Netrom::every(3600).inp3(Inp3::FAST).kdl(),
+        "netrom {\n    quality 200\n    broadcast-interval 3600\n    ttl 7\n    min-quality 10\n    max-destinations 200\n    obsolescence-init 6\n    window-size 4\n    inp3 {\n        max-hops 4\n        max-rtt 90\n        rtt-interval 2\n        rtt-timeout 2\n        rtt-retries 1\n        negative-delay 2\n        positive-delay 30\n    }\n}\n"
+    );
+}

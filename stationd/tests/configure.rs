@@ -3,23 +3,11 @@
 use std::time::{Duration, Instant};
 
 use packet_api::v1;
-use testkit::packetd::{Bins, Ether, Packetd, Station};
+use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
 
 mod support;
 
 const WITHIN: Duration = Duration::from_secs(30);
-
-const NETROM: &str = r#"
-netrom {
-    quality 200
-    broadcast-interval 60
-    ttl 7
-    min-quality 10
-    max-destinations 200
-    obsolescence-init 6
-    window-size 4
-}
-"#;
 
 const STATION: &str = r#"
 station {
@@ -81,7 +69,7 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         "n7lem",
         &Station::new("N7LEM", &ether.at)
             .port("vhf", "2m")
-            .block(NETROM)
+            .block(&Netrom::every(60).kdl())
             .block("rose {\n}\n")
             .netrom_route(r#"route "W1AW" port="vhf" quality=150"#)
             .rose("3100555123", ""),
