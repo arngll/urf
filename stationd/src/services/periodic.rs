@@ -1,11 +1,31 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Duration;
+
+use tokio::time::{Instant, Interval};
+use tokio_util::sync::CancellationToken;
+
+pub(crate) struct Ticks {
+    interval: Interval,
+    cancel: CancellationToken,
+}
+
+impl Ticks {
+    pub(crate) fn every(period: Duration, cancel: CancellationToken) -> Self {
+        Self { interval: tokio::time::interval_at(Instant::now() + period, period), cancel }
+    }
+
+    pub(crate) async fn next(&mut self) -> bool {
+        tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => false,
+            _ = self.interval.tick() => true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use tokio_util::sync::CancellationToken;
-
     use super::*;
 
     #[tokio::test(start_paused = true)]

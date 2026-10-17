@@ -8,7 +8,7 @@ use bytes::Bytes;
 use tokio_util::sync::CancellationToken;
 
 use urf::config::services::BeaconConfig;
-use urf::types::station;
+use urf::types::{port, station};
 
 pub fn spawn(
     beacons: &[BeaconConfig],
@@ -29,25 +29,36 @@ async fn run(
     packet: Arc<urf::packetd::Protocol>,
     cancel: CancellationToken,
 ) {
-    let mut tick = tokio::time::interval(beacon.every);
-    tick.tick().await;
-    loop {
-        tokio::select! {
-            () = cancel.cancelled() => return,
-            _ = tick.tick() => {}
-        }
-        let ports = urf::transport::sending_ports(&packet.ports(), &beacon.ports);
-        if ports.is_empty() {
-            log::debug!("beacon {}: no port to send on", beacon.name);
-        }
-        for port in &ports {
-            let sent = packet
-                .send_ui(port, src, beacon.to, &beacon.via, Bytes::from(beacon.text.clone()))
-                .await;
-            match sent {
-                Ok(()) => log::debug!("beacon {} sent on port {port}", beacon.name),
-                Err(e) => log::debug!("beacon {} on port {port}: {e}", beacon.name),
-            }
+    let what = format!("beacon {}", beacon.name);
+    let text = Bytes::from(beacon.text.clone());
+    let ui = Ui { src, dst: beacon.to, via: &beacon.via, ports: &beacon.ports };
+    let mut ticks = super::periodic::Ticks::every(beacon.every, cancel);
+    while ticks.next().await {
+        send(&packet, &what, &ui, &text).await;
+    }
+}
+
+pub(crate) struct Ui<'a> {
+    pub(crate) src: station::Id,
+    pub(crate) dst: station::Id,
+    pub(crate) via: &'a [station::Id],
+    pub(crate) ports: &'a [port::Name],
+}
+
+pub(crate) async fn send(
+    packet: &urf::packetd::Protocol,
+    what: &str,
+    ui: &Ui<'_>,
+    payload: &Bytes,
+) {
+    let ports = urf::transport::sending_ports(&packet.ports(), ui.ports);
+    if ports.is_empty() {
+        log::debug!("{what}: no port to send on");
+    }
+    for port in &ports {
+        match packet.send_ui(port, ui.src, ui.dst, ui.via, payload.clone()).await {
+            Ok(()) => log::debug!("{what} sent on port {port}"),
+            Err(e) => log::debug!("{what} on port {port}: {e}"),
         }
     }
 }
@@ -56,7 +67,6 @@ async fn run(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    use urf::types::port;
 
     fn id(s: &str) -> station::Id {
         station::Id::parse(s).unwrap()

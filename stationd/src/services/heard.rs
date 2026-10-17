@@ -8,15 +8,9 @@ use urf::config::services::HeardConfig;
 use urf::store::mheard;
 
 pub fn spawn(config: &HeardConfig, heard: mheard::Handle, cancel: CancellationToken) {
-    let every = config.every;
+    let mut ticks = super::periodic::Ticks::every(config.every, cancel);
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(every);
-        tick.tick().await;
-        loop {
-            tokio::select! {
-                () = cancel.cancelled() => return,
-                _ = tick.tick() => {}
-            }
+        while ticks.next().await {
             match heard.trim() {
                 Ok(0) => {}
                 Ok(gone) => log::debug!("heard: {gone} station(s) forgotten"),

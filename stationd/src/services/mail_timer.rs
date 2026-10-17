@@ -13,14 +13,9 @@ use urf::types::time::Clock;
 
 /// Run the mail maintenance timer task.
 pub async fn run_mail_timer(wp: wp::Handle, clock: Clock, cancel: CancellationToken) {
-    let mut tick = tokio::time::interval(Duration::from_secs(60));
-    tick.tick().await;
-    loop {
-        tokio::select! {
-            biased;
-            () = cancel.cancelled() => break,
-            _ = tick.tick() => run_mail_maintenance(&wp, clock.now()),
-        }
+    let mut ticks = super::periodic::Ticks::every(Duration::from_secs(60), cancel);
+    while ticks.next().await {
+        run_mail_maintenance(&wp, clock.now());
     }
 }
 

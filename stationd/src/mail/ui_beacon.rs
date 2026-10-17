@@ -20,6 +20,8 @@ use urf::store::message as message_store;
 use urf::types::message;
 use urf::types::station;
 
+use crate::services::beacon::{Ui, send};
+
 /// Format a header beacon payload from recent message headers.
 ///
 /// Each message is formatted as:
@@ -103,14 +105,9 @@ async fn run(
 ) {
     let fbb = station::Id::parse("FBB").expect("FBB is a callsign");
     let mail = station::Id::parse("MAIL").expect("MAIL is a callsign");
-    let mut tick = tokio::time::interval(config.every);
-    tick.tick().await;
     let mut last = message::Id(0);
-    loop {
-        tokio::select! {
-            () = cancel.cancelled() => return,
-            _ = tick.tick() => {}
-        }
+    let mut ticks = crate::services::periodic::Ticks::every(config.every, cancel);
+    while ticks.next().await {
         let mut beacons: Vec<(&station::Id, Vec<u8>)> = Vec::new();
         if config.headers {
             match messages.bulletins_since(last) {
@@ -134,18 +131,9 @@ async fn run(
                 Err(e) => log::warn!("mail beacon: reading who has mail: {e}"),
             }
         }
-        let ports = urf::transport::sending_ports(&packet.ports(), &config.ports);
-        if ports.is_empty() {
-            log::debug!("mail beacon: no port to send on");
-        }
         for (dst, payload) in beacons {
-            for port in &ports {
-                let sent = packet.send_ui(port, src, *dst, &[], Bytes::from(payload.clone())).await;
-                match sent {
-                    Ok(()) => log::debug!("mail beacon to {dst} sent on port {port}"),
-                    Err(e) => log::debug!("mail beacon to {dst} on port {port}: {e}"),
-                }
-            }
+            let ui = Ui { src, dst: *dst, via: &[], ports: &config.ports };
+            send(&packet, &format!("mail beacon to {dst}"), &ui, &Bytes::from(payload)).await;
         }
     }
 }
