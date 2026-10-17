@@ -364,15 +364,24 @@ impl Reader for ChannelReader {
 /// terminator stays for the next read.  An empty line says nothing
 /// and is not given up, so CR LF ends one line, not two.
 pub fn lines(held: &mut Vec<u8>, ends: &[u8]) -> Vec<Vec<u8>> {
-    let mut whole = Vec::new();
+    std::iter::from_fn(|| line(held, ends)).collect()
+}
+
+pub fn line(held: &mut Vec<u8>, ends: &[u8]) -> Option<Vec<u8>> {
+    let crlf = ends.contains(&b'\r') && ends.contains(&b'\n');
     while let Some(end) = held.iter().position(|b| ends.contains(b)) {
-        let line: Vec<u8> = held.drain(..=end).collect();
-        let line = line[..end].to_vec();
+        let taken = if crlf && held[end] == b'\r' && held.get(end + 1) == Some(&b'\n') {
+            end + 1
+        } else {
+            end
+        };
+        let mut line: Vec<u8> = held.drain(..=taken).collect();
+        line.truncate(end);
         if !line.is_empty() {
-            whole.push(line);
+            return Some(line);
         }
     }
-    whole
+    None
 }
 
 /// Frames set apart by one delimiter byte, each decoded by `decode`:
@@ -729,6 +738,20 @@ mod channel_adapter_tests {
         let mut frames = b"one\rtwo\nstill".to_vec();
         assert_eq!(lines(&mut frames, b"\r"), vec![b"one".to_vec()]);
         assert_eq!(frames, b"two\nstill", "only the ends named end a line");
+    }
+
+    #[test]
+    fn a_line_ended_by_cr_lf_takes_its_lf_and_leaves_what_follows() {
+        let mut held = b"F> 5A\r\n\x01\x10title".to_vec();
+        assert_eq!(line(&mut held, b"\r\n"), Some(b"F> 5A".to_vec()));
+        assert_eq!(held, b"\x01\x10title");
+
+        let mut held = b"\r\n\r\nFS +\r\n".to_vec();
+        assert_eq!(line(&mut held, b"\r\n"), Some(b"FS +".to_vec()));
+        assert!(held.is_empty());
+
+        let mut held = b"one\r\ntwo\r".to_vec();
+        assert_eq!(lines(&mut held, b"\r"), vec![b"one".to_vec(), b"\ntwo".to_vec()]);
     }
 
     #[test]

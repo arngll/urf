@@ -23,15 +23,9 @@ pub const HANGUP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// line, so what follows a proposal batch is the binary frame that
 /// was sent, not a stray LF the frame decoder refuses.
 pub fn take_line(buf: &mut Vec<u8>) -> Option<String> {
-    while let Some(pos) = buf.iter().position(|&b| b == b'\r' || b == b'\n') {
-        let end = if buf[pos] == b'\r' && buf.get(pos + 1) == Some(&b'\n') { pos + 1 } else { pos };
-        let line_bytes: Vec<u8> = buf.drain(..=end).collect();
-        let line = String::from_utf8_lossy(&line_bytes).trim().to_owned();
-        if !line.is_empty() {
-            return Some(line);
-        }
-    }
-    None
+    std::iter::from_fn(|| crate::circuit::line(buf, b"\r\n"))
+        .map(|line| String::from_utf8_lossy(&line).trim().to_owned())
+        .find(|line| !line.is_empty())
 }
 
 #[cfg(test)]
