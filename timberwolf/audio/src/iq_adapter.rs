@@ -173,4 +173,12 @@ mod tests {
         let energy: f32 = real_out.iter().map(|s| s * s).sum::<f32>() / n as f32;
         assert!(energy > 0.1, "output should have energy, got {}", energy);
     }
+
+    #[test]
+    fn a_mode_is_shown_as_the_configuration_summary_spells_it() {
+        assert_eq!(IqMode::Direct.to_string(), "direct");
+        assert_eq!(IqMode::Carrier { carrier_hz: 1700.0 }.to_string(), "carrier 1700 Hz");
+        assert_eq!(IqMode::Carrier { carrier_hz: 1512.5 }.to_string(), "carrier 1512.5 Hz");
+    }
+
 }

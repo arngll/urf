@@ -147,7 +147,7 @@ fn psk(oqpsk: bool, fec: config::FecType) -> ModulationConfig {
         symbol_rate: 16000.0,
         rrc_alpha: 0.25,
         fec,
-        baseband: config::BasebandMode::Direct,
+        baseband: twaudio::IqMode::Direct,
     };
     if oqpsk { ModulationConfig::Oqpsk(config) } else { ModulationConfig::Qpsk(config) }
 }
@@ -155,7 +155,7 @@ fn psk(oqpsk: bool, fec: config::FecType) -> ModulationConfig {
 #[test]
 fn finite_psk_packets_recover_without_another_transmission() {
     for oqpsk in [false, true] {
-        for fec in [config::FecType::None, config::FecType::ViterbiK7] {
+        for fec in [twmodem::psk::coding::Code::None, twmodem::psk::coding::Code::ViterbiK7] {
             for framing in [
                 config::Framing::Hdlc,
                 config::Framing::Fx25,
@@ -169,15 +169,15 @@ fn finite_psk_packets_recover_without_another_transmission() {
 
 #[test]
 fn finite_dsss_packet_recovers_without_another_transmission() {
-    recovers(psk(true, config::FecType::None), config::Framing::Ieee802154);
+    recovers(psk(true, twmodem::psk::coding::Code::None), config::Framing::Ieee802154);
 }
 
 fn ldpc_il2p(oqpsk: bool, rate: f32) {
     let psk = config::PskConfig {
         symbol_rate: rate,
         rrc_alpha: 0.25,
-        fec: config::FecType::LdpcTc512,
-        baseband: config::BasebandMode::Direct,
+        fec: twmodem::psk::coding::Code::LdpcTc512,
+        baseband: twaudio::IqMode::Direct,
     };
     let modulation = if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };
     recovers_payload(modulation, config::Framing::Il2p(config::TrailingCrc::Absent), b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0\x00\xa1\x5b\x5d\x39\xb5\xbf\x90\xae\x88\x91\x79\x25\xc6\x3f\x45\xf3\x8c\x53\xb6\xc5\x08\xb7\x71\x6d\x52\x67\x16\x58\xf9\xb2\x9a");

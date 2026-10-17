@@ -8,8 +8,8 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
     let modulation = ModulationConfig::Oqpsk(config::PskConfig {
         symbol_rate: 16000.0,
         rrc_alpha: 0.25,
-        fec: config::FecType::None,
-        baseband: config::BasebandMode::Direct,
+        fec: twmodem::psk::coding::Code::None,
+        baseband: twaudio::IqMode::Direct,
     });
     let sequences: [u32; 34] = [
         0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e,

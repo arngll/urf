@@ -75,8 +75,8 @@ fn complete_psk_pulse_includes_filter_and_stagger_tail() {
         let psk = config::PskConfig {
             symbol_rate: 16000.0,
             rrc_alpha: 0.25,
-            fec: config::FecType::None,
-            baseband: config::BasebandMode::Direct,
+            fec: twmodem::psk::coding::Code::None,
+            baseband: twaudio::IqMode::Direct,
         };
         let modulation =
             if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };

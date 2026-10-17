@@ -644,6 +644,8 @@ mod summary;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use twaudio::IqMode;
+    use twmodem::psk::coding::Code;
 
     #[test]
     fn kz2x_is_a_configuration() {
@@ -1052,8 +1054,8 @@ channel "psk" {
             ModulationConfig::Qpsk(psk) => {
                 assert!((psk.symbol_rate - 16000.0).abs() < 1.0);
                 assert!((psk.rrc_alpha - 0.25).abs() < 0.01);
-                assert_eq!(psk.fec, FecType::ViterbiK7);
-                assert_eq!(psk.baseband, BasebandMode::Carrier { carrier_hz: 1700.0 });
+                assert_eq!(psk.fec, Code::ViterbiK7);
+                assert_eq!(psk.baseband, IqMode::Carrier { carrier_hz: 1700.0 });
             }
             other => panic!("expected Qpsk, got {:?}", other),
         }
@@ -1084,8 +1086,8 @@ channel "sdr" {
             ModulationConfig::Oqpsk(psk) => {
                 assert!((psk.symbol_rate - 62500.0).abs() < 1.0);
                 assert!((psk.rrc_alpha - 0.25).abs() < 0.01); // default
-                assert_eq!(psk.fec, FecType::None); // default
-                assert_eq!(psk.baseband, BasebandMode::Direct);
+                assert_eq!(psk.fec, Code::None); // default
+                assert_eq!(psk.baseband, IqMode::Direct);
             }
             other => panic!("expected Oqpsk, got {:?}", other),
         }
@@ -1198,7 +1200,7 @@ channel "bad" {
     device "default"
     sample-rate 44100
     modulation { afsk1200 }
-    framing "802.15.4"
+    framing "ieee802154"
 }
 "#;
         let err = DaemonConfig::parse(input).unwrap_err();
@@ -1224,7 +1226,7 @@ channel "zigbee" {
             baseband "direct"
         }
     }
-    framing "802.15.4"
+    framing "ieee802154"
 }
 "#;
         let cfg = DaemonConfig::parse(input).unwrap();
@@ -1694,5 +1696,19 @@ channel "vhf" {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod names {
+    use super::Modulation;
+
+    #[test]
+    fn each_modulation_is_named_as_the_configuration_spells_it() {
+        assert_eq!(
+            [Modulation::Afsk1200, Modulation::G3ruh9600, Modulation::Qpsk, Modulation::Oqpsk]
+                .map(|modulation| modulation.to_string()),
+            ["afsk1200", "g3ruh9600", "qpsk", "oqpsk"]
+        );
     }
 }

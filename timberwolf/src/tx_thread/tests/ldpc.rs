@@ -6,12 +6,12 @@ fn bits(bytes: &[u8]) -> Vec<bool> {
     bytes.iter().flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0)).collect()
 }
 
-fn encoder(fec: config::FecType, oqpsk: bool, rate: f32) -> TxEncoder {
+fn encoder(fec: twmodem::psk::coding::Code, oqpsk: bool, rate: f32) -> TxEncoder {
     let psk = config::PskConfig {
         symbol_rate: rate,
         rrc_alpha: 0.25,
         fec,
-        baseband: config::BasebandMode::Direct,
+        baseband: twaudio::IqMode::Direct,
     };
     let modulation = if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };
     let kind = modulation.modulation_type();
@@ -21,7 +21,7 @@ fn encoder(fec: config::FecType, oqpsk: bool, rate: f32) -> TxEncoder {
 fn expected(data: &[u8], parity: &[u8], oqpsk: bool, rate: f32) -> Vec<f32> {
     let marker = [0x03, 0x47, 0x76, 0xc7, 0x27, 0x28, 0x95, 0xb0];
     let wire: Vec<u8> = marker.iter().chain(data).chain(parity).chain(&[0; 8]).copied().collect();
-    encoder(config::FecType::None, oqpsk, rate).encode(&bits(&wire))
+    encoder(twmodem::psk::coding::Code::None, oqpsk, rate).encode(&bits(&wire))
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn configured_ldpc_transmits_the_exact_upstream_codeword() {
     ];
     for oqpsk in [false, true] {
         for rate in [1600.0, 16000.0] {
-            let actual = encoder(config::FecType::LdpcTc512, oqpsk, rate).encode(&bits(&data));
+            let actual = encoder(twmodem::psk::coding::Code::LdpcTc512, oqpsk, rate).encode(&bits(&data));
             assert_eq!(actual.len(), (640.0 * 48000.0 / rate) as usize);
             assert_eq!(actual, expected(&data, &parity, oqpsk, rate));
         }
@@ -43,7 +43,7 @@ fn configured_ldpc_transmits_the_exact_upstream_codeword() {
 
 #[test]
 fn configured_ldpc_pads_a_partial_information_block() {
-    let actual = encoder(config::FecType::LdpcTc512, false, 16000.0).encode(&[false; 17]);
+    let actual = encoder(twmodem::psk::coding::Code::LdpcTc512, false, 16000.0).encode(&[false; 17]);
     assert_eq!(actual.len(), 1920);
     assert_eq!(actual, expected(&[0; 32], &[0; 32], false, 16000.0));
 }

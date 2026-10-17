@@ -35,16 +35,9 @@ fn a_path_of_its_own_is_a_power_detector_on_1200_and_2200_hz() {
     );
 }
 
-#[test]
-fn a_framing_or_modulation_of_no_known_kind_is_named_unknown() {
-    assert_eq!(framing_name(modem_api::Framing::Unknown), "Unknown");
-    assert_eq!(modulation_name(modem_api::Modulation::Unknown), "Unknown");
-}
-
 fn heard(timestamp_ns: i64, sig_rms: f64, noise_rms: f64) -> Heard {
     Heard {
         modulation: config::Modulation::Afsk1200,
-        proto_mod: modem_api::Modulation::Afsk1200,
         sig_rms,
         noise_rms,
         timestamp_ns,
@@ -62,7 +55,7 @@ fn emitter() -> (FrameEmitter, broadcast::Receiver<modem_api::Frame>, Arc<Mutex<
 #[test]
 fn a_frame_reports_its_signal_against_the_noise_and_its_corrections() {
     let (mut emitter, mut frame_rx, _) = emitter();
-    emitter.emit(modem_api::Framing::Fx25, Bytes::from_static(b"one"), 3, heard(1_000, 10.0, 1.0));
+    emitter.emit(config::Framing::Fx25, Bytes::from_static(b"one"), 3, heard(1_000, 10.0, 1.0));
     assert_eq!(
         frame_rx.try_recv().unwrap(),
         modem_api::Frame {
@@ -84,7 +77,7 @@ fn a_frame_reports_its_signal_against_the_noise_and_its_corrections() {
 #[test]
 fn a_frame_heard_with_no_noise_floor_reports_no_snr() {
     let (mut emitter, mut frame_rx, _) = emitter();
-    emitter.emit(modem_api::Framing::Hdlc, Bytes::from_static(b"one"), 0, heard(1_000, 0.5, 0.0));
+    emitter.emit(config::Framing::Hdlc, Bytes::from_static(b"one"), 0, heard(1_000, 0.5, 0.0));
     let signal = frame_rx.try_recv().unwrap().signal.unwrap();
     assert_eq!((signal.snr_db, signal.rs_corrections), (0.0, 0));
 }

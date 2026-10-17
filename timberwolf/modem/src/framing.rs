@@ -311,4 +311,31 @@ mod tests {
             expected
         );
     }
+
+    const FRAMINGS: [Framing; 5] = [
+        Framing::Hdlc,
+        Framing::Fx25,
+        Framing::Il2p(TrailingCrc::Absent),
+        Framing::Il2p(TrailingCrc::Present),
+        Framing::Ieee802154,
+    ];
+
+    #[test]
+    fn each_framing_is_named_as_the_configuration_spells_it() {
+        assert_eq!(
+            FRAMINGS.map(|framing| framing.to_string()),
+            ["hdlc", "fx25", "il2p", "il2pc", "ieee802154"]
+        );
+    }
+
+    #[test]
+    fn each_framing_parses_from_its_name_and_nothing_else_parses() {
+        for framing in FRAMINGS {
+            assert_eq!(framing.to_string().parse(), Ok(framing));
+        }
+        assert!("802.15.4".parse::<Framing>().is_err());
+        assert!("Hdlc".parse::<Framing>().is_err());
+        assert!("".parse::<Framing>().is_err());
+    }
+
 }

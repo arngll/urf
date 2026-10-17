@@ -48,8 +48,8 @@ fn receive(mode: Mode, rate: f32, chunk: usize, quadrant: usize, corrupt: bool) 
         config::PskConfig {
             symbol_rate: rate,
             rrc_alpha: 0.25,
-            fec: config::FecType::None,
-            baseband: config::BasebandMode::Direct,
+            fec: twmodem::psk::coding::Code::None,
+            baseband: twaudio::IqMode::Direct,
         },
         mode,
         modulation,

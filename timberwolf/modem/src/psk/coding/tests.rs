@@ -159,3 +159,17 @@ fn a_k7_path_fits_random_symbols_as_noise_does_or_worse_and_never_as_a_codeword_
         [true, true, false]
     );
 }
+
+#[test]
+fn each_code_is_named_as_the_configuration_spells_it() {
+    assert_eq!(CODES.map(|code| code.to_string()), ["none", "viterbi-k7", "ldpc-tc512"]);
+}
+
+#[test]
+fn each_code_parses_from_its_name_and_nothing_else_parses() {
+    assert_eq!("none".parse(), Ok(Code::None));
+    assert_eq!("viterbi-k7".parse(), Ok(Code::ViterbiK7));
+    assert_eq!("ldpc-tc512".parse(), Ok(Code::LdpcTc512));
+    assert!("ViterbiK7".parse::<Code>().is_err());
+    assert!("".parse::<Code>().is_err());
+}

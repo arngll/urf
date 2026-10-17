@@ -63,11 +63,11 @@ fn a_channel_with_an_afsk_path_of_its_own_hears_a_frame() {
 
 #[test]
 fn a_psk_channel_on_a_carrier_hears_a_frame_sent_on_that_carrier() {
-    let carrier = config::BasebandMode::Carrier { carrier_hz: 1700.0 };
+    let carrier = twaudio::IqMode::Carrier { carrier_hz: 1700.0 };
     let modulation = config::ModulationConfig::Qpsk(config::PskConfig {
         symbol_rate: 1200.0,
         rrc_alpha: 0.25,
-        fec: config::FecType::None,
+        fec: twmodem::psk::coding::Code::None,
         baseband: carrier,
     });
     let samples = on_air(&modulation, IqMode::Carrier { carrier_hz: 1700.0 });
