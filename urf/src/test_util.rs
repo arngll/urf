@@ -407,3 +407,57 @@ pub async fn station_socket(router: tonic::transport::server::Router) -> crate::
     tokio::spawn(serve_station(router, ours));
     crate::station::Socket::over(theirs.into()).await.expect("the station socket")
 }
+
+pub struct FakeSessions {
+    pub doing: tokio::sync::mpsc::UnboundedReceiver<String>,
+    pub told: tokio::sync::mpsc::UnboundedReceiver<(u64, String)>,
+}
+
+struct Listed {
+    sessions: Vec<crate::station::sessions::Session>,
+    doing: tokio::sync::mpsc::UnboundedSender<String>,
+    told: tokio::sync::mpsc::UnboundedSender<(u64, String)>,
+}
+
+#[tonic::async_trait]
+impl station_api::v1::sessions_server::Sessions for Listed {
+    async fn list(
+        &self,
+        _: tonic::Request<station_api::v1::ListRequest>,
+    ) -> Result<tonic::Response<station_api::v1::ListReply>, tonic::Status> {
+        let sessions = self.sessions.iter().map(station_api::v1::Session::from).collect();
+        Ok(tonic::Response::new(station_api::v1::ListReply { sessions }))
+    }
+
+    async fn doing(
+        &self,
+        request: tonic::Request<station_api::v1::DoingRequest>,
+    ) -> Result<tonic::Response<station_api::v1::DoingReply>, tonic::Status> {
+        let _ = self.doing.send(request.into_inner().doing);
+        Ok(tonic::Response::new(station_api::v1::DoingReply {}))
+    }
+
+    async fn tell(
+        &self,
+        request: tonic::Request<station_api::v1::TellRequest>,
+    ) -> Result<tonic::Response<station_api::v1::TellReply>, tonic::Status> {
+        let request = request.into_inner();
+        if !self.sessions.iter().any(|s| s.number == request.number) {
+            return Err(tonic::Status::not_found("there is no such session"));
+        }
+        let _ = self.told.send((request.number, request.text));
+        Ok(tonic::Response::new(station_api::v1::TellReply {}))
+    }
+}
+
+pub async fn fake_sessions(
+    sessions: Vec<crate::station::sessions::Session>,
+) -> (crate::station::sessions::Sessions, FakeSessions) {
+    let (doing, doing_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (told, told_rx) = tokio::sync::mpsc::unbounded_channel();
+    let socket = station_socket(tonic::transport::Server::builder().add_service(
+        station_api::v1::sessions_server::SessionsServer::new(Listed { sessions, doing, told }),
+    ))
+    .await;
+    (socket.sessions(), FakeSessions { doing: doing_rx, told: told_rx })
+}

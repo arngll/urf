@@ -28,8 +28,7 @@ use bytes::Bytes;
 use std::time::Duration;
 use tokio::time::Instant;
 
-use urf::sessions::Sessions;
-use urf::types::keys::SessionKey;
+use urf::station::sessions::Sessions;
 use urf::types::port;
 use urf::types::station;
 
@@ -90,7 +89,7 @@ impl Session {
         let mut trail = Trail::default();
         loop {
             log::debug!("session loop: entering mode {next:?}");
-            self.state.doing(urf::sessions::Doing::from(&next));
+            self.state.doing(next.doing()).await;
             let mode = cache
                 .get_or_create(&next, &self.maker, &self.app_modes, &self.state, &mut self.tty)
                 .await;
@@ -216,7 +215,7 @@ pub(crate) struct State {
     pub last_activity: Instant,
     /// Cached node identity (for prompt formatting).
     node_id: station::Id,
-    registered: Option<Registered>,
+    sessions: Option<Sessions>,
     /// Per-session listen mask (bitmask of ports to monitor).
     pub listen: PortSet,
     /// Per-session packet length override.
@@ -224,95 +223,33 @@ pub(crate) struct State {
     pub idle_timeout: Duration,
 }
 
-#[derive(Debug)]
-struct Registered {
-    key: SessionKey,
-    sessions: Sessions,
-    id: station::Id,
-}
-
-impl Drop for Registered {
-    fn drop(&mut self) {
-        self.sessions.remove(self.key);
-        log::info!("Session closed: {}", self.id);
-    }
-}
-
 impl State {
-    /// Create a session without registering in the node's session table.
-    ///
-    /// Suitable for unit tests or contexts where node registration is
-    /// unnecessary.
-    #[cfg(test)]
     pub(crate) fn new(id: station::Id, proven: Proven, node_id: station::Id) -> Self {
         Self {
             id,
             proven,
             last_activity: Instant::now(),
             node_id,
-            registered: None,
+            sessions: None,
             listen: PortSet::default(),
             paclen: Paclen::default(),
             idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
         }
     }
 
-    /// Wrap an existing session key without re-registering.
-    ///
-    /// Suitable for radio sessions where the L2 layer has already
-    /// registered the session in the node's table.
-    pub(crate) fn from_key(
-        id: station::Id,
-        proven: Proven,
-        node_id: station::Id,
-        session_key: SessionKey,
-        sessions: &Sessions,
-    ) -> Self {
-        Self {
-            registered: Some(Registered { key: session_key, sessions: sessions.clone(), id }),
-            id,
-            proven,
-            last_activity: Instant::now(),
-            node_id,
-            listen: PortSet::default(),
-            paclen: Paclen::default(),
-            idle_timeout: Self::DEFAULT_IDLE_TIMEOUT,
-        }
+    pub(crate) fn seated(self, sessions: Sessions) -> Self {
+        Self { sessions: Some(sessions), ..self }
     }
 
-    #[cfg(test)]
-    /// Create a session and register it in the session registry.
-    ///
-    /// The session appears in `USERS` output as `{id} (HTTP terminal)`.
-    pub(crate) fn open(
-        id: station::Id,
-        proven: Proven,
-        node_id: station::Id,
-        sessions: &Sessions,
-    ) -> Self {
-        let record = urf::sessions::SessionRecord::new(
-            id,
-            node_id,
-            urf::sessions::Origin::Terminal,
-            std::time::Instant::now(),
-        );
-        let session_key = sessions.insert(record);
-        log::info!("Session opened: {id}");
-        Self::from_key(id, proven, node_id, session_key, sessions)
+    pub(crate) fn sessions(&self) -> Option<&Sessions> {
+        self.sessions.as_ref()
     }
 
-    /// Return the session key, if this session is registered.
-    pub(crate) fn session_key(&self) -> Option<SessionKey> {
-        self.registered.as_ref().map(|r| r.key)
-    }
-
-    pub(crate) fn sessions(&self) -> Option<urf::sessions::SessionsView> {
-        self.registered.as_ref().map(|r| r.sessions.view())
-    }
-
-    pub(crate) fn doing(&self, doing: urf::sessions::Doing) {
-        if let Some(registered) = &self.registered {
-            registered.sessions.doing(registered.key, doing);
+    pub(crate) async fn doing(&self, doing: &str) {
+        if let Some(sessions) = &self.sessions
+            && let Err(e) = sessions.doing(doing).await
+        {
+            log::debug!("stationd was not told this session is doing {doing}: {e}");
         }
     }
 

@@ -21,8 +21,6 @@ pub mod geo;
 #[cfg(feature = "full")]
 pub mod ha;
 #[cfg(feature = "full")]
-pub mod keys;
-#[cfg(feature = "full")]
 pub mod message;
 #[cfg(feature = "full")]
 pub mod mheard;

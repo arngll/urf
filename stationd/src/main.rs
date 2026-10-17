@@ -161,6 +161,7 @@ async fn main() -> anyhow::Result<()> {
         calls,
         bus.clone(),
         Some(forward.clone()),
+        auth.clone(),
         GRACE,
     );
     let components = components(sc, packetd.clone(), &bus, &cancel);

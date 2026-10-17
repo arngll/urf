@@ -488,7 +488,12 @@ fn download(bbs: &mut Bbs, file: &str) -> Result<Evaluated, Diagnostic> {
 }
 
 impl BbsCommands {
-    fn perform(self, bbs: &mut Bbs, state: &State) -> Result<Evaluated, Diagnostic> {
+    fn perform(
+        self,
+        bbs: &mut Bbs,
+        state: &State,
+        listed: &[urf::station::sessions::Session],
+    ) -> Result<Evaluated, Diagnostic> {
         match self {
             Self::SetPassword(_) => Ok(Evaluated::text("Password updated.\n".to_owned())),
             Self::Bye => Ok(Evaluated::then(Control::Exit)),
@@ -579,14 +584,9 @@ impl BbsCommands {
             Self::Node => Ok(Evaluated::then(Control::Transition(Next::Node))),
             Self::Chat => Ok(Evaluated::then(Control::Transition(Next::Chat))),
             Self::Version => Ok(Evaluated::text(crate::commands::cmd_version("ubb"))),
-            Self::Users => {
-                let Some(sessions) = state.sessions() else {
-                    return Ok(Evaluated::text("No sessions.\n".to_owned()));
-                };
-                Ok(Evaluated::text(crate::command::format::ResponseFormat::format(
-                    &crate::commands::query_users(&sessions),
-                )))
-            }
+            Self::Users => Ok(Evaluated::text(crate::command::format::ResponseFormat::format(
+                &crate::commands::users(listed, bbs.now()),
+            ))),
             Self::Name(Some(name)) => {
                 bbs.set_name(&name).map_err(|e| store_error(&e))?;
                 Ok(Evaluated::text("Name updated.\n".to_owned()))
@@ -739,8 +739,18 @@ impl Commands for BbsCommands {
                 Diagnostic::Malformed { verb: "PASSWORD".to_owned(), what: e.to_string() }
             })?;
         }
+        let listed = match &self {
+            Self::Users => match state.sessions() {
+                Some(sessions) => match sessions.list().await {
+                    Ok(listed) => listed,
+                    Err(e) => return Ok(Evaluated::text(format!("*** USERS: {e}\n"))),
+                },
+                None => return Ok(Evaluated::text("No sessions.\n".to_owned())),
+            },
+            _ => Vec::new(),
+        };
         let mut bbs = context.bbs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.perform(&mut bbs, state)
+        self.perform(&mut bbs, state, &listed)
     }
 }
 

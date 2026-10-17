@@ -46,7 +46,7 @@ parsed_once! {
 #[derive(Clone)]
 pub(crate) struct SysopHandles {
     pub config: std::sync::Arc<urf::config::Config>,
-    pub sessions: urf::sessions::SessionsView,
+    pub sessions: Option<urf::station::sessions::Sessions>,
     pub hadr: urf::store::hadr::Handle,
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
     pub forward: Option<urf::mail::forward::Handle>,
@@ -145,21 +145,22 @@ impl Commands for SysopCommands {
                 format!("{}\n", crate::command::error::MailDisabled)
             })),
             Self::Say { which, text: said } => {
-                let tellable = context.sessions.tellable();
-                let Some((key, user)) = which
-                    .checked_sub(1)
-                    .and_then(|at| tellable.get(at))
-                    .map(|(key, user)| (*key, *user))
-                else {
-                    return Ok(Evaluated::text(format!("*** SEND: there is no session {which}\n")));
+                let no_session = || format!("*** SEND: there is no session {which}\n");
+                let Some(sessions) = &context.sessions else {
+                    return Ok(Evaluated::text(no_session()));
                 };
+                let listed = sessions.list().await.unwrap_or_default();
+                let Some(session) = which.checked_sub(1).and_then(|at| listed.get(at)) else {
+                    return Ok(Evaluated::text(no_session()));
+                };
+                let user = session.caller;
                 // A line of its own, so it does not land in the
                 // middle of what they are typing, and named, so
                 // they know who is talking to them.
                 let notice = format!("\n*** {}: {said}\n", context.config.station.id);
-                Ok(Evaluated::text(match context.sessions.tell(key, &notice).await {
-                    Some(true) => format!("Told {user}.\n"),
-                    Some(false) | None => format!("*** SEND: {user} has gone\n"),
+                Ok(Evaluated::text(match sessions.tell(session.number, &notice).await {
+                    Ok(()) => format!("Told {user}.\n"),
+                    Err(e) => format!("*** SEND: {user}: {e}\n"),
                 }))
             }
         }
@@ -182,14 +183,14 @@ mod tests {
     }
 
     fn sysop_stack() -> (CommandStack, std::sync::Arc<urf::config::Config>) {
-        sysop_stack_over(urf::sessions::Sessions::new()).0
+        sysop_stack_over(None)
     }
 
-    /// The sysop's stack over a session registry the test keeps, so it
-    /// can put a session in it and see what reaches one.
+    /// The sysop's stack over the station's session table, so a test
+    /// can see what reaches a session there.
     fn sysop_stack_over(
-        sessions: urf::sessions::Sessions,
-    ) -> ((CommandStack, std::sync::Arc<urf::config::Config>), urf::sessions::Sessions) {
+        sessions: Option<urf::station::sessions::Sessions>,
+    ) -> (CommandStack, std::sync::Arc<urf::config::Config>) {
         let config = urf::test_util::test_config();
         let config = std::sync::Arc::new(config);
         let hadr = urf::store::open_stores(&config).expect("open test stores").hadr;
@@ -197,7 +198,7 @@ mod tests {
         let handles = SysopHandles {
             aprs: None,
             config: std::sync::Arc::clone(&config),
-            sessions: sessions.view(),
+            sessions,
             hadr,
             monitor_tx,
             forward: None,
@@ -205,7 +206,7 @@ mod tests {
         };
         let parser =
             DefinitionsParser::<SysopCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
-        ((CommandStack::new(vec![Box::new(parser)]), config), sessions)
+        (CommandStack::new(vec![Box::new(parser)]), config)
     }
 
     /// SEND says something to a session, as USERS numbers them.
@@ -214,14 +215,7 @@ mod tests {
     /// session here is what an offered call will reach one with.
     #[tokio::test]
     async fn send_says_something_to_a_session_and_names_who_said_it() {
-        use crate::session::mock_io::MockIo;
-        use urf::sessions::Origin;
-        use urf::sessions::SessionRecord;
-        use urf::sessions::Sessions;
-        use urf::transport::Protocol;
-
-        let sessions = Sessions::new();
-        let ((mut stack, _config), sessions) = sysop_stack_over(sessions);
+        let (mut stack, _config) = sysop_stack();
         let mut state = test_state();
 
         // Nobody is on yet.
@@ -231,24 +225,33 @@ mod tests {
         );
 
         let who = station::Id::parse("W1AW").unwrap();
-        let key = sessions.insert(SessionRecord::new(
-            who,
-            who,
-            Origin::Circuit(Protocol::Ax25),
-            std::time::Instant::now(),
-        ));
-        let mut io = MockIo::new();
-        let written = io.output_handle();
-        sessions.tell_through(key, std::sync::Arc::new(io.tty().writer()));
+        let listed = urf::station::sessions::Session {
+            number: 7,
+            caller: who,
+            protocol: urf::station::Protocol::Ax25,
+            service: "NODE".to_owned(),
+            pid: 4242,
+            since: jiff::Timestamp::constant(1_760_000_000, 0),
+            remote: None,
+            port: None,
+            doing: None,
+            placed: None,
+        };
+        let (sessions, mut station) = urf::test_util::fake_sessions(vec![listed]).await;
+        let (mut stack, _config) = sysop_stack_over(Some(sessions));
 
         assert_eq!(
             stack.dispatch("SEND 1 call from VK2DOT?", &mut state).await,
             vec![Response::Output("Told W1AW.\n".into())]
         );
-        let said = String::from_utf8_lossy(&written.lock().unwrap().concat()).into_owned();
         assert_eq!(
-            said, "\n*** N7LEM: call from VK2DOT?\n",
+            station.told.recv().await,
+            Some((7, "\n*** N7LEM: call from VK2DOT?\n".to_owned())),
             "a line of its own, naming the station that said it"
+        );
+        assert_eq!(
+            stack.dispatch("SEND 2 hello", &mut state).await,
+            vec![Response::Output("*** SEND: there is no session 2\n".into())]
         );
     }
 

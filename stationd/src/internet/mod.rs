@@ -43,6 +43,7 @@ pub(crate) struct Offer {
     pub(crate) login: Login,
     pub(crate) service: config::services::Name,
     pub(crate) local: SocketAddr,
+    pub(crate) remote: Option<SocketAddr>,
     pub(crate) user: station::Id,
     pub(crate) circuit: Circuit,
 }

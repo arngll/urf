@@ -39,56 +39,15 @@ use crate::command::SystemStats;
 use crate::command::WpRecord;
 
 use crate::command::WpResult;
-use urf::sessions::Origin;
-use urf::sessions::Placed;
-use urf::sessions::SessionRecord;
-use urf::sessions::SessionsView;
-use urf::transport::Address;
+use urf::station::sessions::Session;
 
 use urf::store::mheard as mheard_store;
-
-/// Build structured user entries for the `USERS` command.
-pub(crate) fn build_user_entries(sessions: &SessionsView) -> Vec<crate::command::UserEntry> {
-    sessions
-        .snapshot()
-        .iter()
-        .map(|entry| crate::command::UserEntry {
-            local: arrival(&entry.record),
-            placed: entry.record.placed.as_ref().map(call_placed),
-            doing: entry.record.doing.as_ref().map(ToString::to_string),
-            on_for: entry.record.connect_time.elapsed(),
-        })
-        .collect()
-}
-
-/// Format a session description for USERS display from a [`SessionRecord`].
-pub(crate) fn arrival(session: &SessionRecord) -> String {
-    let how = match session.origin {
-        Origin::Terminal => "HTTP terminal".to_owned(),
-        Origin::Circuit(protocol) => {
-            let port =
-                session.port.as_ref().map(|port| format!(" port {port}")).unwrap_or_default();
-            let remote = match &session.remote {
-                Some(Address::Station(id)) if *id == session.user => String::new(),
-                Some(remote) => format!(" {remote}"),
-                None => String::new(),
-            };
-            format!("{protocol}{port}{remote}")
-        }
-    };
-    format!("{} ({how})", session.user)
-}
-
-pub(crate) fn call_placed(placed: &Placed) -> String {
-    let port = placed.port.as_ref().map(|port| format!(" port {port}")).unwrap_or_default();
-    format!("{} ({}{port})", placed.called, placed.protocol)
-}
 
 pub(crate) fn cmd_info(
     node_id: &station::Id,
     alias: Option<&urf::types::netrom::Alias>,
     info_msg: &str,
-    sessions: &SessionsView,
+    sessions: &[Session],
 ) -> InfoData {
     InfoData {
         node_id: *node_id,
@@ -137,31 +96,23 @@ pub(crate) fn cmd_wp(wp: &urf::store::wp::Handle, call: Option<&station::Callsig
 
 pub(crate) fn cmd_stats(
     uptime: SignedDuration,
-    sessions: &SessionsView,
+    sessions: &[Session],
     engine: urf::packetd::Attachment,
 ) -> StatsData {
     StatsData { system: SystemStats { uptime, sessions: sessions.len() }, engine }
 }
 
-/// Query active user session data.
-pub(crate) fn station_users(
-    listed: &[urf::station::sessions::Session],
-    now: jiff::Timestamp,
-) -> crate::command::UsersData {
+pub(crate) fn users(listed: &[Session], now: jiff::Timestamp) -> crate::command::UsersData {
     let sessions = listed
         .iter()
         .map(|session| crate::command::UserEntry {
-            local: format!("{} ({})", session.caller, session.protocol),
-            placed: None,
-            doing: Some(session.service.clone()),
+            local: session.arrival(),
+            placed: session.placed.as_ref().map(ToString::to_string),
+            doing: session.doing.clone(),
             on_for: now.duration_since(session.since).unsigned_abs(),
         })
         .collect();
     crate::command::UsersData { sessions }
-}
-
-pub(crate) fn query_users(sessions: &SessionsView) -> crate::command::UsersData {
-    crate::command::UsersData { sessions: build_user_entries(sessions) }
 }
 
 /// DUMP command -- returns a diagnostic dump of node state.
@@ -169,14 +120,16 @@ pub(crate) fn cmd_dump(
     node_id: &station::Id,
     alias: Option<&urf::types::netrom::Alias>,
     monitor_log: &urf::monitor::MonitorLog,
-    sessions: &SessionsView,
+    sessions: &[Session],
     mheard: &mheard_store::Handle,
     engine: urf::packetd::Attachment,
 ) -> DumpData {
-    let snap = sessions.snapshot();
-    let session_entries = snap
+    let session_entries = sessions
         .iter()
-        .map(|entry| DumpSessionEntry { user: entry.record.user, my_id: entry.record.my_id })
+        .map(|session| DumpSessionEntry {
+            caller: session.caller,
+            service: session.service.clone(),
+        })
         .collect();
 
     DumpData {
@@ -200,11 +153,13 @@ pub(crate) fn cmd_date(now: jiff::Timestamp) -> String {
 }
 
 /// LINKED command -- returns linked (gateway) session entries.
-pub(crate) fn cmd_linked(sessions: &SessionsView) -> Vec<LinkedEntry> {
+pub(crate) fn cmd_linked(sessions: &[Session]) -> Vec<LinkedEntry> {
     sessions
-        .snapshot()
         .iter()
-        .map(|entry| LinkedEntry { user: entry.record.user, my_id: entry.record.my_id })
+        .filter_map(|session| {
+            let placed = session.placed.as_ref()?;
+            Some(LinkedEntry { caller: session.caller, called: placed.called.clone() })
+        })
         .collect()
 }
 
@@ -283,7 +238,6 @@ pub(crate) fn cmd_fwdstat(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::transport::Protocol;
 
     #[test]
     fn the_white_pages_answer_while_they_are_not_broadcast() {
@@ -291,74 +245,75 @@ mod tests {
         assert_eq!(cmd_wp(&wp, None), WpResult::Summary { record_count: 0 });
     }
 
-    #[test]
-    fn users_counts_the_sessions_and_names_each_user_with_how_it_arrived() {
-        use urf::sessions::Sessions;
-        let id = |s: &str| station::Id::parse(s).unwrap();
-        let sessions = Sessions::new();
-        {
-            sessions.insert(SessionRecord {
-                remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),
-                ..SessionRecord::new(
-                    id("KZ2X"),
-                    id("N7LEM"),
-                    Origin::Circuit(Protocol::Telnet),
-                    std::time::Instant::now(),
-                )
-            });
-            sessions.insert(SessionRecord::circuit(
-                id("KZ2X"),
-                id("VK2DOT"),
-                Address::Station(id("N7LEM")),
-                Protocol::Netrom,
-            ));
-            sessions.insert(SessionRecord {
-                remote: Some(Address::Station(id("N7LEM"))),
-                port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
-                ..SessionRecord::new(
-                    id("N7LEM"),
-                    id("VK2DOT"),
-                    Origin::Circuit(Protocol::Ax25),
-                    std::time::Instant::now(),
-                )
-            });
-            sessions.insert(SessionRecord::circuit(
-                id("VK2DOT-7"),
-                id("N7LEM"),
-                Address::X121(urf::types::rose::Address::parse("2080110001").unwrap()),
-                Protocol::Rose,
-            ));
-            sessions.insert(SessionRecord::new(
-                id("N7LEM"),
-                id("N7LEM"),
-                Origin::Terminal,
-                std::time::Instant::now(),
-            ));
+    fn session(number: u64, caller: &str, protocol: urf::station::Protocol) -> Session {
+        Session {
+            number,
+            caller: station::Id::parse(caller).unwrap(),
+            protocol,
+            service: "NODE".to_owned(),
+            pid: 4000 + u32::try_from(number).unwrap(),
+            since: jiff::Timestamp::constant(1_760_000_000, 0),
+            remote: None,
+            port: None,
+            doing: None,
+            placed: None,
         }
-        let entries = build_user_entries(&sessions.view());
-        assert_eq!(
-            entries.iter().map(|e| e.local.as_str()).collect::<Vec<_>>(),
-            [
-                "KZ2X (Telnet 127.0.0.1:42466)",
-                "KZ2X (NET/ROM N7LEM)",
-                "N7LEM (AX.25 port vhf0)",
-                "VK2DOT-7 (ROSE 2080110001)",
-                "N7LEM (HTTP terminal)",
-            ]
-        );
     }
 
     #[test]
-    fn users_names_an_inp3_circuit_by_its_node_and_a_link_by_its_caller() {
+    fn users_counts_the_sessions_and_names_each_user_with_how_it_arrived() {
+        use urf::station::Protocol;
+        use urf::station::sessions::Placed;
+        use urf::transport::Address;
         let id = |s: &str| station::Id::parse(s).unwrap();
-        let netrom = SessionRecord::circuit(
-            id("VK2DOT"),
-            id("N7LEM"),
-            Address::Station(id("VK2RZA")),
-            Protocol::Inp3,
+        let now = jiff::Timestamp::constant(1_760_000_065, 0);
+        let listed = [
+            Session {
+                remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),
+                doing: Some("BBS".to_owned()),
+                ..session(1, "KZ2X", Protocol::Telnet)
+            },
+            Session {
+                remote: Some(Address::Station(id("N7LEM"))),
+                ..session(2, "KZ2X", Protocol::NetRom)
+            },
+            Session {
+                remote: Some(Address::Station(id("N7LEM"))),
+                port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                doing: Some("call".to_owned()),
+                placed: Some(Placed {
+                    protocol: Protocol::Ax25,
+                    called: Address::Station(id("VK2DOT")),
+                    port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                }),
+                ..session(3, "N7LEM", Protocol::Ax25)
+            },
+            Session {
+                remote: Some(Address::X121(
+                    urf::types::rose::Address::parse("2080110001").unwrap(),
+                )),
+                ..session(4, "VK2DOT-7", Protocol::Rose)
+            },
+            session(5, "N7LEM", Protocol::Http),
+        ];
+        let entries = users(&listed, now).sessions;
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| (e.local.as_str(), e.placed.as_deref(), e.doing.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("KZ2X (telnet 127.0.0.1:42466)", None, Some("BBS")),
+                ("KZ2X (NET/ROM N7LEM)", None, None),
+                ("N7LEM (AX.25 port vhf0)", Some("VK2DOT (AX.25 port vhf0)"), Some("call")),
+                ("VK2DOT-7 (ROSE 2080110001)", None, None),
+                ("N7LEM (http)", None, None),
+            ]
         );
-        assert_eq!(arrival(&netrom), "VK2DOT (INP3 VK2RZA)");
-        let link = SessionRecord::link(id("W1AW"), id("N7LEM"), std::time::Instant::now());
-        assert_eq!(arrival(&link), "W1AW (AX.25)");
+        assert!(entries.iter().all(|e| e.on_for == std::time::Duration::from_secs(65)));
+        assert_eq!(
+            cmd_linked(&listed),
+            [LinkedEntry { caller: id("N7LEM"), called: Address::Station(id("VK2DOT")) }]
+        );
     }
 }

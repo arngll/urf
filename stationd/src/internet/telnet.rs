@@ -62,6 +62,7 @@ where
         login: Login::Telnet { authenticated, local_echo: !telnet.echo },
         service: listener.service.clone(),
         local,
+        remote: Some(remote),
         user,
         circuit: theirs,
     };

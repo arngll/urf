@@ -269,7 +269,14 @@ impl Router {
         let may_transmit =
             authenticated || self.transmit.transmit_at(&offer.local).allows(&offer.local);
         let arrival = Arrival {
-            caller: Caller { id: offer.user, protocol, authenticated, may_transmit },
+            caller: Caller {
+                id: offer.user,
+                protocol,
+                authenticated,
+                may_transmit,
+                remote: offer.remote.map(Address::Socket),
+                port: None,
+            },
             origin,
             wanted,
             called: Address::Socket(offer.local),
@@ -291,7 +298,14 @@ impl transport::Router for Router {
             self.heard(id, info.port.clone());
         }
         let arrival = Arrival {
-            caller: Caller { id, protocol, authenticated: info.authenticated, may_transmit: true },
+            caller: Caller {
+                id,
+                protocol,
+                authenticated: info.authenticated,
+                may_transmit: true,
+                remote: Some(info.remote.clone()),
+                port: info.port.clone(),
+            },
             origin: Origin::Radio,
             wanted: Wanted::Session,
             called: info.local,

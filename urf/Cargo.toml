@@ -69,7 +69,6 @@ full = [
     "dep:rustls-pki-types",
     "dep:serde_json",
     "dep:sha2",
-    "dep:slotmap",
     "dep:srp",
     "dep:strsim",
     "dep:tokio",
@@ -132,7 +131,6 @@ rustls-pki-types = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
-slotmap = { workspace = true, optional = true }
 srp = { workspace = true, optional = true }
 strsim = { workspace = true, optional = true }
 strum.workspace = true

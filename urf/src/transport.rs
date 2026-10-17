@@ -123,6 +123,24 @@ impl std::fmt::Display for Address {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not a station, an X.121 number or a socket address")]
+pub struct NotAnAddress(String);
+
+impl std::str::FromStr for Address {
+    type Err = NotAnAddress;
+
+    fn from_str(text: &str) -> Result<Self, NotAnAddress> {
+        if let Ok(socket) = text.parse() {
+            return Ok(Self::Socket(socket));
+        }
+        if let Ok(number) = rose::Address::parse(text) {
+            return Ok(Self::X121(number));
+        }
+        station::Id::parse(text).map(Self::Station).map_err(|_| NotAnAddress(text.to_owned()))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListenerStatus {
     pub protocol: Protocol,
@@ -238,7 +256,6 @@ pub struct Info {
 /// What the router did with an arrival.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answered {
-    Session(crate::types::keys::SessionKey),
     Transfer,
     Refused,
 }

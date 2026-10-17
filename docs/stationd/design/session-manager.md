@@ -480,8 +480,14 @@ when the session ends.  The services:
   `TxQueue`, `Offer`.  An inbound forward session in ubbnode (the BBS
   hearing a SID, ABTP) speaks the protocol itself and goes through
   `Forward` for what the schedule decides.
-- **`Sessions`**: the session table, for USERS; each entry names its
-  caller, protocol, service and child's pid.
+- **`Sessions`**: the session table, for USERS, STATS, DUMP, LINKED
+  and SEND; each entry names its caller, how it arrived (protocol,
+  remote address, port), service and child's pid, what the session
+  says it is doing (`Doing`, which the child sends as it enters each
+  mode) and the call stationd placed for it and has not seen end.
+  `Tell` says a line to another session through its line discipline,
+  outside the child's own output; only a sysop's session may.  There
+  is no other table: `urf::sessions`'s is gone (urf-6ku.21).
 
 #### 4.4.1 The bus
 

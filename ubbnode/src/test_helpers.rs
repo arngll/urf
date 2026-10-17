@@ -8,7 +8,6 @@ use jiff::Timestamp;
 use tokio_util::sync::CancellationToken;
 
 use urf::monitor::MonitorLog;
-use urf::sessions::Sessions;
 use urf::test_util::test_config;
 use urf::types::station;
 
@@ -37,8 +36,6 @@ pub(crate) struct TestStation {
     /// Control-plane seam to the (absent) packetd.
     pub packet: Arc<urf::packetd::Protocol>,
     pub calls: Option<urf::station::call::Calls>,
-    /// Session registry.
-    pub sessions: Sessions,
     pub profiles: urf::store::profile::Handle,
     pub wp: urf::store::wp::Handle,
     pub hadr: urf::store::hadr::Handle,
@@ -83,7 +80,6 @@ pub(crate) fn spawn_station_with_config(
         started_at: Timestamp::now(),
         packet: Arc::new(urf::test_util::Double::offering().protocol()),
         calls: None,
-        sessions: Sessions::new(),
         profiles,
         wp,
         hadr,
@@ -115,10 +111,9 @@ impl TestStation {
     pub(crate) fn handles(&self) -> crate::session::mode::Handles {
         crate::session::mode::Handles {
             packet: self.packet.clone(),
-            sessions: self.sessions.clone(),
+            sessions: None,
             monitor_tx: self.monitor_tx.clone(),
             capture: urf::monitor::Capture::default(),
-            station: None,
             calls: self.calls.clone(),
         }
     }

@@ -63,18 +63,6 @@ impl Caller {
         })
     }
 
-    fn origin(&self) -> urf::sessions::Origin {
-        use urf::transport::Protocol as Wire;
-        match self.protocol {
-            Protocol::Ax25 => urf::sessions::Origin::Circuit(Wire::Ax25),
-            Protocol::NetRom => urf::sessions::Origin::Circuit(Wire::Netrom),
-            Protocol::Rose => urf::sessions::Origin::Circuit(Wire::Rose),
-            Protocol::Telnet => urf::sessions::Origin::Circuit(Wire::Telnet),
-            Protocol::Ssh => urf::sessions::Origin::Circuit(Wire::Ssh),
-            Protocol::Http => urf::sessions::Origin::Terminal,
-        }
-    }
-
     fn proven(&self, auth: &urf::auth::AuthService) -> Proven {
         match self.authenticated {
             true if auth.is_sysop(self.id.operator()) => Proven::Sysop,
@@ -165,17 +153,9 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor_tx, ended.child_token());
 
     let my_id = config.station.id;
-    let sessions = urf::sessions::Sessions::new();
-    let record = urf::sessions::SessionRecord::new(
-        caller.id,
-        my_id,
-        caller.origin(),
-        std::time::Instant::now(),
-    );
-    let key = sessions.insert(record);
-    sessions.tell_through(key, Arc::new(tty.writer()));
+    let sessions = socket.sessions();
     let state =
-        crate::session::State::from_key(caller.id, caller.proven(&auth), my_id, key, &sessions);
+        crate::session::State::new(caller.id, caller.proven(&auth), my_id).seated(sessions.clone());
 
     let station = StationView {
         my_id,
@@ -186,10 +166,9 @@ pub async fn run(mode: Mode, caller: Caller) -> anyhow::Result<()> {
     };
     let handles = Handles {
         packet,
-        sessions,
+        sessions: Some(sessions),
         monitor_tx,
         capture: urf::monitor::Capture::default(),
-        station: Some(socket.sessions()),
         calls: Some(socket.calls()),
     };
     let services = crate::wiring::ServiceHandles {

@@ -62,10 +62,8 @@ pub(crate) struct MheardDisplay {
 /// A linked (gateway) session entry (for the `LINKED` command).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LinkedEntry {
-    /// User station identity.
-    pub user: station::Id,
-    /// Local identity for this session.
-    pub my_id: station::Id,
+    pub caller: station::Id,
+    pub called: urf::transport::Address,
 }
 
 /// White Pages lookup result (for the `WP` command).
@@ -161,10 +159,8 @@ pub(crate) struct DumpData {
 /// A session summary in a diagnostic dump.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DumpSessionEntry {
-    /// User station identity.
-    pub user: station::Id,
-    /// Local identity.
-    pub my_id: station::Id,
+    pub caller: station::Id,
+    pub service: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

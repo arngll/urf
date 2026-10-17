@@ -40,6 +40,14 @@ impl Request {
 #[derive(Clone)]
 pub(super) struct Discipline {
     requests: mpsc::Sender<Request>,
+    writer: TtyWriter,
+}
+
+#[async_trait::async_trait]
+impl stationd::table::Tell for Discipline {
+    async fn tell(&self, text: &str) -> bool {
+        self.writer.write_str(text).await.is_ok() && self.writer.flush().await.is_ok()
+    }
 }
 
 impl Discipline {
@@ -112,12 +120,13 @@ where
     let (from_child, to_child) = tokio::io::split(child);
     tokio::spawn(typed(tty_reader, to_child));
     let (requests, asked) = mpsc::channel(REQUESTS);
+    let discipline = Discipline { requests, writer: writer.clone() };
     let output = Output { writer, line_ending, written: Written(0), asked: Some(asked) };
     let done = tokio::spawn(async move {
         output.run(from_child).await;
         sender.disconnect();
     });
-    Bridged { discipline: Discipline { requests }, hung_up, done }
+    Bridged { discipline, hung_up, done }
 }
 
 async fn heard(

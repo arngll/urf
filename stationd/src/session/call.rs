@@ -11,9 +11,12 @@ use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status, Streaming};
 
 use super::Caller;
+use stationd::table::Table;
 use urf::circuit::{self, Received};
 use urf::packetd::{Protocol as Packetd, ProtocolError};
-use urf::transport::Endpoint;
+use urf::station::Protocol;
+use urf::station::sessions::Placed;
+use urf::transport::{Address, Endpoint};
 use urf::types::{rose, station};
 
 const QUEUE: usize = 8;
@@ -114,6 +117,15 @@ fn unreached(why: &ProtocolError) -> v1::ended::Reason {
 pub(super) struct Call {
     pub(super) calls: Calls,
     pub(super) caller: Caller,
+    pub(super) placed: Option<(Table, u64)>,
+}
+
+fn called(endpoint: &Endpoint) -> (Protocol, Address) {
+    match endpoint {
+        Endpoint::Ax25 { dst, .. } => (Protocol::Ax25, Address::Station(*dst)),
+        Endpoint::Netrom { dst, .. } => (Protocol::NetRom, Address::Station(*dst)),
+        Endpoint::Rose { dst, .. } => (Protocol::Rose, Address::X121(*dst)),
+    }
 }
 
 type Down = Pin<Box<dyn Stream<Item = Result<v1::CallDown, Status>> + Send>>;
@@ -154,6 +166,7 @@ impl v1::call_server::Call for Call {
             self.calls.packetd.clone().ok_or_else(|| Status::failed_precondition("no packetd"))?;
         log::info!("{} calls {endpoint} as {src}", self.caller.id);
         let (down, from_call) = mpsc::channel(QUEUE);
+        let (protocol, called) = called(&endpoint);
         let established = match packetd.connect(endpoint).await {
             Ok(established) => established,
             Err(e) => {
@@ -170,9 +183,22 @@ impl v1::call_server::Call for Call {
             })),
         };
         let _ = down.send(Ok(connected)).await;
-        let (sender, reader) = established.circuit.split();
+        let urf::transport::Established { circuit, port, .. } = established;
+        let recorded = match &self.placed {
+            Some((table, number)) => table
+                .placed(*number, Placed { protocol, called, port })
+                .await
+                .map(|token| (table.clone(), *number, token)),
+            None => None,
+        };
+        let (sender, reader) = circuit.split();
         tokio::spawn(typed(up, sender));
-        tokio::spawn(heard(reader, down));
+        tokio::spawn(async move {
+            heard(reader, down).await;
+            if let Some((table, number, token)) = recorded {
+                table.call_ended(number, token);
+            }
+        });
         Ok(Response::new(Box::pin(tokio_stream::wrappers::ReceiverStream::new(from_call))))
     }
 }

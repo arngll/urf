@@ -68,6 +68,7 @@ async fn run_terminal_session(
         login: crate::internet::Login::Web,
         service: urf::config::services::Name::given("http"),
         local: state.listening.local,
+        remote: None,
         user: station::Id::from(operator),
         circuit: theirs,
     };

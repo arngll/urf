@@ -98,9 +98,8 @@ impl Wired {
                 config: std::sync::Arc::clone(&self.station.config),
                 monitor_log: self.station.monitor_log.clone(),
                 started_at: self.station.started_at,
-                sessions: self.handles.sessions.view(),
+                sessions: self.handles.sessions.clone(),
                 mheard: self.mheard.clone(),
-                station: self.handles.station.clone(),
             },
         );
         let station_tables = DefinitionsParser::<StationCommands>::new(
@@ -161,7 +160,7 @@ impl Wired {
             self.auth.clone(),
             SysopHandles {
                 config: std::sync::Arc::clone(&self.station.config),
-                sessions: self.handles.sessions.view(),
+                sessions: self.handles.sessions.clone(),
                 hadr: self.hadr.clone(),
                 monitor_tx: self.handles.monitor_tx.clone(),
                 forward: self.forward.clone(),

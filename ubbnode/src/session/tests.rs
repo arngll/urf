@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::sessions::SessionRecord;
 
 fn id(s: &str) -> station::Id {
     station::Id::parse(s).unwrap()
@@ -36,51 +35,6 @@ fn touch_resets_activity() {
     let mut session = State::new(id("N7LEM"), Proven::Sysop, id("N7LEM"));
     session.touch();
     assert!(!session.idle_timeout());
-}
-
-#[test]
-fn new_has_no_session_key() {
-    let session = State::new(id("N7LEM"), Proven::Nothing, id("N7LEM"));
-    assert!(session.session_key().is_none());
-}
-
-#[test]
-fn a_session_row_goes_when_the_session_is_dropped() {
-    let sessions = Sessions::new();
-    let view = sessions.view();
-    let session = State::open(id("N7LEM"), Proven::Nothing, id("N7LEM"), &sessions);
-    assert_eq!(view.len(), 1, "the session is registered while it lives");
-    drop(session);
-    assert_eq!(view.len(), 0, "and gone once it is dropped");
-}
-
-#[test]
-fn a_session_row_goes_when_its_task_panics() {
-    let sessions = Sessions::new();
-    let view = sessions.view();
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _session = State::open(id("N7LEM"), Proven::Nothing, id("N7LEM"), &sessions);
-        assert_eq!(view.len(), 1);
-        panic!("the session task fell over");
-    }));
-    assert!(caught.is_err(), "the panic should have been caught");
-    assert_eq!(view.len(), 0, "a panicked session leaves no row");
-}
-
-#[test]
-fn a_row_registered_elsewhere_is_owned_by_the_session_it_is_given_to() {
-    let sessions = Sessions::new();
-    let view = sessions.view();
-    let key = sessions.insert(SessionRecord::new(
-        id("N7LEM"),
-        id("N7LEM"),
-        urf::sessions::Origin::Terminal,
-        std::time::Instant::now(),
-    ));
-    let session = State::from_key(id("N7LEM"), Proven::Nothing, id("N7LEM"), key, &sessions);
-    assert_eq!(view.len(), 1);
-    drop(session);
-    assert_eq!(view.len(), 0, "the session it was given to removed it");
 }
 
 #[test]
@@ -217,116 +171,6 @@ async fn a_writer_clone_reaches_a_session_that_is_blocked_reading() {
 
     let said = written.lock().unwrap().concat();
     assert_eq!(String::from_utf8_lossy(&said), "*** W1AW wants to talk\n");
-}
-
-/// The same, reached by session key rather than by holding the
-/// writer: what a caller has is a number from `USERS`.
-///
-/// Proven on both transports, because their line endings and echo
-/// differ and the notice goes through the same conversion as any
-/// other write (usrv-vpx.4).
-#[tokio::test]
-async fn a_session_is_told_something_by_key_while_it_waits_in_a_read() {
-    use urf::sessions::Origin;
-    use urf::sessions::SessionRecord;
-    use urf::sessions::Sessions;
-    use urf::transport::Protocol;
-    use urf::tty::Charset;
-    use urf::tty::Config;
-    use urf::tty::EchoPolicy;
-    use urf::tty::LineEnding;
-    use urf::tty::Mode;
-
-    for (what, config, expected) in [
-        (
-            "a terminal",
-            Config {
-                echo: Some(EchoPolicy::Character),
-                line_ending: LineEnding::CrLf,
-                mode: Mode::Cooked,
-                charset: Charset::Ascii,
-            },
-            "\r\n*** KZ2X: call from VK2DOT?\r\n",
-        ),
-        (
-            "a radio circuit",
-            Config {
-                echo: None,
-                line_ending: LineEnding::Cr,
-                mode: Mode::Cooked,
-                charset: Charset::Ascii,
-            },
-            "\r*** KZ2X: call from VK2DOT?\r",
-        ),
-    ] {
-        let mut io = MockIo::shaped(config);
-        let feed = io.feed();
-        let written = io.output_handle();
-
-        // The session registers the write half, as a live one does.
-        let sessions = Sessions::new();
-        let id = station::Id::parse("W1AW").unwrap();
-        let key = sessions.insert(SessionRecord::new(
-            id,
-            id,
-            Origin::Circuit(Protocol::Ax25),
-            std::time::Instant::now(),
-        ));
-        sessions.tell_through(key, std::sync::Arc::new(io.tty().writer()));
-
-        let mut tty = io.take_tty();
-        let read = tty.read_line();
-        tokio::pin!(read);
-        tokio::select! {
-            _ = &mut read => panic!("{what}: nothing was typed, so the read cannot be done"),
-            () = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
-        }
-
-        // A caller with only the key says something anyway.
-        assert_eq!(
-            sessions.view().tell(key, "\n*** KZ2X: call from VK2DOT?\n").await,
-            Some(true),
-            "{what}: the session is there to be told"
-        );
-
-        feed.send(bytes::Bytes::from_static(b"yes\r")).await.unwrap();
-        let line = read.await.expect("the line the operator then typed");
-        assert_eq!(&line[..], b"yes", "{what}: the read was undisturbed");
-
-        let said = String::from_utf8_lossy(&written.lock().unwrap().concat()).into_owned();
-        assert!(said.contains(expected), "{what}: expected {expected:?} in {said:?}");
-    }
-}
-
-/// There is nothing to tell a session that has no terminal of its
-/// own, or that has ended.
-#[tokio::test]
-async fn a_session_with_no_terminal_is_not_told_anything() {
-    use urf::sessions::Origin;
-    use urf::sessions::SessionRecord;
-    use urf::sessions::Sessions;
-    use urf::transport::Protocol;
-
-    let sessions = Sessions::new();
-    let id = station::Id::parse("W1AW").unwrap();
-    let key = sessions.insert(SessionRecord::new(
-        id,
-        id,
-        Origin::Circuit(Protocol::Ax25),
-        std::time::Instant::now(),
-    ));
-
-    // Registered, but nothing registered a way to reach it.
-    assert_eq!(sessions.view().tell(key, "hello\n").await, None);
-    assert!(sessions.view().tellable().is_empty(), "so it is not one to number");
-
-    let mut io = MockIo::new();
-    sessions.tell_through(key, std::sync::Arc::new(io.tty().writer()));
-    assert_eq!(sessions.view().tellable().len(), 1, "now it is");
-
-    // And a session that has ended is no longer there to tell.
-    sessions.remove(key);
-    assert_eq!(sessions.view().tell(key, "hello\n").await, None);
 }
 
 #[tokio::test]

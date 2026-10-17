@@ -15,33 +15,12 @@ use urf::circuit::Loss;
 use urf::circuit::Reason;
 use urf::circuit::Received;
 use urf::circuit::Reset;
-use urf::sessions::Sessions;
-use urf::transport::CircuitId;
-use urf::types::keys::SessionKey;
 
 use crate::session::State;
 use urf::tty::Tty;
 
 use super::{Leave, Mode};
 use async_trait::async_trait;
-
-pub(crate) struct PlacedCall {
-    sessions: Sessions,
-    caller: SessionKey,
-    circuit: CircuitId,
-}
-
-impl PlacedCall {
-    pub(crate) fn new(sessions: Sessions, caller: SessionKey, circuit: CircuitId) -> Self {
-        Self { sessions, caller, circuit }
-    }
-}
-
-impl Drop for PlacedCall {
-    fn drop(&mut self) {
-        self.sessions.call_ended(self.caller, self.circuit);
-    }
-}
 
 /// Gateway session mode — bidirectional relay to a remote station.
 ///
@@ -53,12 +32,11 @@ impl Drop for PlacedCall {
 /// has a trailing CR appended (matching AX.25/NET/ROM convention).
 pub(crate) struct GatewayMode {
     circuit: Circuit,
-    placed: Option<PlacedCall>,
 }
 
 impl GatewayMode {
-    pub(crate) fn new(circuit: Circuit, placed: Option<PlacedCall>) -> Self {
-        Self { circuit, placed }
+    pub(crate) fn new(circuit: Circuit) -> Self {
+        Self { circuit }
     }
 
     /// Relay phase: bidirectional data relay.
@@ -169,11 +147,9 @@ impl Mode for GatewayMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
         if tty.send("Connected\n").await.is_err() {
             self.circuit.disconnect();
-            self.placed = None;
             return None;
         }
         let left = self.relay(tty, state).await;
-        self.placed = None;
         log::debug!("gateway run: relay returned {left:?}");
         left
     }
@@ -220,7 +196,7 @@ mod tests {
         tokio::spawn(collect_data(put, data));
         let hung_up = CancellationToken::new();
         let far = Circuit::new(Sender::new(sent, hung_up.clone()), Box::new(Scripted(received)));
-        (GatewayMode::new(far, None), hung_up, script, collected)
+        (GatewayMode::new(far), hung_up, script, collected)
     }
 
     async fn collect_data(mut put: mpsc::Receiver<urf::circuit::Sent>, data: mpsc::Sender<Bytes>) {
@@ -299,7 +275,7 @@ mod tests {
     #[tokio::test]
     async fn a_pair_of_adapters_carries_the_relay_end_to_end() {
         let (near, mut far) = pair(16);
-        let mut mode = GatewayMode::new(near, None);
+        let mut mode = GatewayMode::new(near);
         let mut io = MockIo::new();
         let user = io.feed();
         tokio::spawn(async move {

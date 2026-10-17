@@ -46,10 +46,7 @@
       "urf identity::local::loom_models::a_challenge_answered_twice_at_once_is_proven_once",
       "urf identity::local::loom_models::two_challenges_at_once_are_told_apart",
       "urf monitor::loom_models::a_reader_sees_the_newest_frames_in_order_while_the_ring_turns",
-      "urf monitor::loom_models::two_toggles_at_once_start_one_capture_and_stop_it",
-      "urf sessions::loom_models::a_session_marked_as_it_goes_is_never_brought_back",
-      "urf sessions::loom_models::a_stale_call_ending_never_clears_the_call_placed_after_it",
-      "urf sessions::loom_models::two_sessions_registering_at_once_get_keys_of_their_own"
+      "urf monitor::loom_models::two_toggles_at_once_start_one_capture_and_stop_it"
     ]
   },
   "ubbnode": {

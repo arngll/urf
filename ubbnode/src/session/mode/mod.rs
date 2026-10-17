@@ -45,11 +45,7 @@ use jiff::Timestamp;
 use tokio::sync::broadcast;
 use urf::mail::fbb::sid::SidFlags;
 use urf::monitor::MonitorLog;
-use urf::sessions::Placed;
-use urf::sessions::Sessions;
-use urf::transport::Address;
 use urf::transport::Endpoint;
-use urf::types::keys::SessionKey;
 use urf::types::station;
 
 use super::State;
@@ -132,17 +128,17 @@ pub(crate) enum Leave {
     Back,
 }
 
-impl From<&Next> for urf::sessions::Doing {
-    fn from(next: &Next) -> Self {
-        match next {
-            Next::Node => Self::Node,
-            Next::Bbs => Self::Bbs,
-            Next::Chat => Self::Chat,
-            Next::Convers | Next::ConversAddress => Self::Convers,
-            Next::Abtp => Self::Abtp,
-            Next::Didadit(_) => Self::Didadit,
-            Next::FbbRelay { .. } => Self::Relay,
-            Next::Call(_) => Self::Calling,
+impl Next {
+    pub(crate) fn doing(&self) -> &'static str {
+        match self {
+            Self::Node => "node",
+            Self::Bbs => "BBS",
+            Self::Chat => "chat",
+            Self::Convers | Self::ConversAddress => "convers",
+            Self::Abtp => "ABTP",
+            Self::Didadit(_) => "DIDADIT",
+            Self::FbbRelay { .. } => "FBB",
+            Self::Call(_) => "call",
         }
     }
 }
@@ -329,13 +325,10 @@ pub struct StationView {
 pub struct Handles {
     /// Control-plane seam to packetd.
     pub packet: Arc<urf::packetd::Protocol>,
-    /// Session registry (writer; derive views with
-    /// [`Sessions::view`]).
-    pub sessions: Sessions,
+    pub sessions: Option<urf::station::sessions::Sessions>,
     /// Monitor frame broadcast.
     pub monitor_tx: broadcast::Sender<MonitorFrame>,
     pub capture: urf::monitor::Capture,
-    pub station: Option<urf::station::sessions::Sessions>,
     pub calls: Option<urf::station::call::Calls>,
 }
 
@@ -361,16 +354,6 @@ pub struct Maker {
     /// task that routes it onward.  Absent where mail is not
     /// configured, and then there is no relay to make.
     mail: Option<MailHandles>,
-}
-
-#[derive(Clone)]
-pub struct Machinery {
-    pub clock: urf::types::time::Clock,
-    pub maker: Maker,
-    pub app_modes: Arc<AppModes>,
-    pub sessions: urf::sessions::Sessions,
-    pub node_id: station::Id,
-    pub max_data_wait: std::time::Duration,
 }
 
 /// What a mail session needs of the station.
@@ -415,31 +398,12 @@ impl Maker {
 
     /// Construct a Gateway mode for an outbound connect.
     ///
-    /// Asks stationd to place the call, records it on the
-    /// caller's session, and spawns a bridge task between the adapter and
-    /// the mode's event/command channels.  Returns an [`ErrorStub`]
-    /// if the call fails.
-    pub(crate) async fn gateway(
-        &self,
-        endpoint: Endpoint,
-        state: &State,
-        tty: &mut Tty,
-    ) -> Box<dyn Mode> {
-        self.place_call(endpoint, state.session_key(), tty).await
-    }
+    /// Asks stationd to place the call and spawns a bridge task between
+    /// the adapter and the mode's event/command channels.  Returns an
+    /// [`ErrorStub`] if the call fails.
+    pub(crate) async fn gateway(&self, endpoint: Endpoint, tty: &mut Tty) -> Box<dyn Mode> {
+        use self::gateway::GatewayMode;
 
-    async fn place_call(
-        &self,
-        endpoint: Endpoint,
-        caller: Option<SessionKey>,
-        tty: &mut Tty,
-    ) -> Box<dyn Mode> {
-        use self::gateway::{GatewayMode, PlacedCall};
-
-        let called = match &endpoint {
-            Endpoint::Ax25 { dst, .. } | Endpoint::Netrom { dst, .. } => Address::Station(*dst),
-            Endpoint::Rose { dst, .. } => Address::X121(*dst),
-        };
         let Some(calls) = &self.handles.calls else {
             return Box::new(ErrorStub::new("No station socket\n".into()));
         };
@@ -462,14 +426,7 @@ impl Maker {
                 return Box::new(ErrorStub::new(format!("Connect failed: {refused}\n")));
             }
         };
-
-        // Record the call on the caller's session so USERS and display pages see it.
-        let id = established.id;
-        let placed =
-            Placed { protocol: established.protocol, called, port: established.port, circuit: id };
-        let recorded = caller.filter(|key| self.handles.sessions.placed(*key, placed));
-        let placed = recorded.map(|key| PlacedCall::new(self.handles.sessions.clone(), key, id));
-        Box::new(GatewayMode::new(established.circuit, placed))
+        Box::new(GatewayMode::new(established.circuit))
     }
 
     /// Construct an FBB relay mode for a station offering us mail.
@@ -568,7 +525,7 @@ impl Cache {
             Next::Convers => Kind::Convers,
             Next::ConversAddress => Kind::ConversAddress,
             Next::Call(endpoint) => {
-                return self.ephemeral(maker.gateway(endpoint.clone(), state, tty).await);
+                return self.ephemeral(maker.gateway(endpoint.clone(), tty).await);
             }
             Next::FbbRelay { ours, theirs } => {
                 return self.ephemeral(maker.fbb_relay(*ours, *theirs));
@@ -613,8 +570,6 @@ mod tests {
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
     use crate::test_helpers::spawn_station;
-    use urf::sessions::Origin;
-    use urf::sessions::SessionRecord;
 
     #[test]
     fn b_and_bye_in_any_case_go_back_to_the_node_and_nothing_else_does() {
@@ -637,61 +592,6 @@ mod tests {
     fn make_station() -> (Maker, Arc<AppModes>) {
         let (ts, _cancel) = spawn_station();
         (ts.maker(), ts.app_modes())
-    }
-
-    #[tokio::test]
-    async fn a_placed_call_is_paired_with_the_session_that_placed_it_until_it_ends() {
-        let (mut ts, _cancel) = spawn_station();
-        let (calls, mut answered) = urf::test_util::fake_calls().await;
-        ts.calls = Some(calls);
-        let (maker, app_modes) = (ts.maker(), ts.app_modes());
-        let record = SessionRecord {
-            remote: Some(Address::Socket("127.0.0.1:42466".parse().unwrap())),
-            ..SessionRecord::new(
-                id("KZ2X"),
-                id("N7LEM"),
-                Origin::Circuit(urf::transport::Protocol::Telnet),
-                std::time::Instant::now(),
-            )
-        };
-        let key = ts.sessions.insert(record);
-        let state = State::from_key(id("KZ2X"), Proven::Nothing, id("N7LEM"), key, &ts.sessions);
-        let endpoint = Endpoint::Ax25 {
-            port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
-            dst: id("VK2DOT"),
-            via: Vec::new(),
-            src: id("KZ2X"),
-        };
-
-        let mut cache = Cache::new();
-        let mut io = MockIo::new();
-        cache.get_or_create(&Next::Call(endpoint), &maker, &app_modes, &state, io.tty()).await;
-        let far = answered.recv().await.expect("the call reaches the far end");
-        let mut state = state;
-        let users = || {
-            crate::commands::build_user_entries(&ts.sessions.view())
-                .into_iter()
-                .map(|e| (e.local, e.placed))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            users(),
-            [(
-                "KZ2X (Telnet 127.0.0.1:42466)".to_owned(),
-                Some("VK2DOT (AX.25 port vhf0)".to_owned())
-            )]
-        );
-
-        far.disconnect();
-        let mode = cache.get_or_create(&Next::Node, &maker, &app_modes, &state, io.tty()).await;
-        let _ = mode;
-        let call = cache.ephemeral.as_mut().expect("the call is the ephemeral mode");
-        assert_eq!(call.run(io.tty(), &mut state).await, Some(Leave::Back));
-        assert_eq!(
-            users(),
-            [("KZ2X (Telnet 127.0.0.1:42466)".to_owned(), None)],
-            "the placed call leaves the session that placed it when it ends"
-        );
     }
 
     // ── ErrorStub tests ──────────────────────────────────────────
@@ -719,8 +619,7 @@ mod tests {
 
     #[test]
     fn what_a_session_is_doing_is_the_mode_it_is_entering() {
-        use urf::sessions::Doing;
-        let said = |next: Next| Doing::from(&next).to_string();
+        let said = |next: Next| next.doing();
         assert_eq!(said(Next::Node), "node");
         assert_eq!(said(Next::Bbs), "BBS");
         assert_eq!(said(Next::Chat), "chat");

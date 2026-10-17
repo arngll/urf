@@ -461,6 +461,10 @@ mod tests {
             service: "bbs".into(),
             pid: 77,
             since: Timestamp::constant(1_700_000_000, 0),
+            remote: None,
+            port: None,
+            doing: None,
+            placed: None,
         };
         let body = page_streams(&test_call(), &[session], Timestamp::constant(1_700_003_725, 0))
             .into_string();
@@ -741,6 +745,10 @@ mod tests {
             service: "node".into(),
             pid: 4242,
             since: Timestamp::constant(1_700_000_000, 0),
+            remote: None,
+            port: None,
+            doing: None,
+            placed: None,
         };
         let body = page_users(&test_call(), &[session]).into_string();
         assert!(

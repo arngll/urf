@@ -545,12 +545,6 @@
     "round_trip": "urf packet::tests::properties::a_station_crosses_and_comes_back",
     "never_panics": "urf packet::tests::properties::any_ax25_address_is_a_station_or_is_refused"
   },
-  "urf/src/sessions.rs::Sessions": {
-    "not_a_codec": "write takes the session table's lock; it reads no bytes"
-  },
-  "urf/src/sessions.rs::SessionsView": {
-    "not_a_codec": "read takes the session table's lock; it reads no bytes"
-  },
   "urf/src/tty.rs::TtyReader": {
     "not_a_codec": "read takes what a circuit delivered through the line discipline; it parses nothing",
     "model": "urf tty::model_tests::the_line_discipline_reads_and_echoes_as_its_model_does"

@@ -4,17 +4,19 @@ use std::ffi::OsString;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::UnixStream;
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
-use stationd::table::{Entry, Table};
+use stationd::table::{Entry, Seat, Table, Tell};
 use urf::circuit::Circuit;
 use urf::config::services::Attach;
 use urf::station::Protocol;
-use urf::types::station;
+use urf::transport::Address;
+use urf::types::{port, station};
 
 pub(crate) mod call;
 mod discipline;
@@ -34,12 +36,14 @@ pub(crate) struct Program {
     pub(crate) service: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Caller {
     pub(crate) id: station::Id,
     pub(crate) protocol: Protocol,
     pub(crate) authenticated: bool,
     pub(crate) may_transmit: bool,
+    pub(crate) remote: Option<Address>,
+    pub(crate) port: Option<port::Name>,
 }
 
 #[derive(Clone)]
@@ -49,6 +53,7 @@ pub(crate) struct Manager {
     calls: call::Calls,
     bus: crate::bus::Bus,
     forward: Option<urf::mail::forward::Handle>,
+    auth: urf::auth::AuthService,
     grace: Duration,
 }
 
@@ -81,9 +86,14 @@ impl Manager {
         calls: call::Calls,
         bus: crate::bus::Bus,
         forward: Option<urf::mail::forward::Handle>,
+        auth: urf::auth::AuthService,
         grace: Duration,
     ) -> Self {
-        Self { config, table, calls, bus, forward, grace }
+        Self { config, table, calls, bus, forward, auth, grace }
+    }
+
+    fn sysop(&self, caller: &Caller) -> bool {
+        caller.authenticated && self.auth.is_sysop(caller.id.operator())
     }
 
     fn command(&self, program: &Program, caller: &Caller) -> Command {
@@ -145,14 +155,6 @@ impl Manager {
             caller.id,
             caller.protocol
         );
-        let entry = Entry {
-            caller: caller.id,
-            protocol: caller.protocol,
-            service: program.service.clone(),
-            pid,
-            since: jiff::Timestamp::now(),
-        };
-        let seat = self.table.enter(entry).await;
         let ended = CancellationToken::new();
         let bridged = match bridge(ours, program.attach, terminal, circuit) {
             Ok(bridged) => bridged,
@@ -163,12 +165,34 @@ impl Manager {
                 return;
             }
         };
+        let entry = Entry {
+            caller: caller.id,
+            protocol: caller.protocol,
+            service: program.service.clone(),
+            pid,
+            since: jiff::Timestamp::now(),
+            remote: caller.remote.clone(),
+            port: caller.port.clone(),
+            tell: bridged
+                .discipline
+                .clone()
+                .map(|discipline| Arc::new(discipline) as Arc<dyn Tell>),
+        };
+        let seat = self.table.enter(entry).await;
         match station.set_nonblocking(true).and_then(|()| UnixStream::from_std(station)) {
             Ok(station) => {
                 let services = socket::Services {
                     discipline: bridged.discipline,
-                    table: self.table.clone(),
-                    call: call::Call { calls: self.calls.clone(), caller },
+                    sessions: socket::Sessions {
+                        table: self.table.clone(),
+                        number: seat.as_ref().map(Seat::number),
+                        sysop: self.sysop(&caller),
+                    },
+                    call: call::Call {
+                        calls: self.calls.clone(),
+                        caller: caller.clone(),
+                        placed: seat.as_ref().map(|seat| (self.table.clone(), seat.number())),
+                    },
                     bus: socket::Bus { bus: self.bus.clone(), caller: caller.id },
                     forward: self.forward.clone().map(|handle| forward::Forward { handle }),
                 };

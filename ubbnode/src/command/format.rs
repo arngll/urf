@@ -136,7 +136,7 @@ impl ResponseFormat for [command::LinkedEntry] {
             out.push_str("  (none)\n");
         } else {
             for e in self {
-                let _ = writeln!(out, "  {} -> {}", e.user, e.my_id);
+                let _ = writeln!(out, "  {} -> {}", e.caller, e.called);
             }
         }
         out
@@ -296,7 +296,7 @@ impl ResponseFormat for command::DumpData {
 
         out.push_str("\n--- Active Sessions ---\n");
         for s in &self.sessions {
-            let _ = writeln!(out, "  {} -> {}", s.user, s.my_id);
+            let _ = writeln!(out, "  {} -> {}", s.caller, s.service);
         }
 
         out

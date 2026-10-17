@@ -38,6 +38,20 @@ impl v1::sessions_server::Sessions for Table {
             }],
         }))
     }
+
+    async fn doing(
+        &self,
+        _: tonic::Request<v1::DoingRequest>,
+    ) -> Result<tonic::Response<v1::DoingReply>, tonic::Status> {
+        Ok(tonic::Response::new(v1::DoingReply {}))
+    }
+
+    async fn tell(
+        &self,
+        _: tonic::Request<v1::TellRequest>,
+    ) -> Result<tonic::Response<v1::TellReply>, tonic::Status> {
+        Ok(tonic::Response::new(v1::TellReply {}))
+    }
 }
 
 struct Discipline;

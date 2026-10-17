@@ -133,6 +133,7 @@ impl Caller {
             login,
             service: self.listener.service.clone(),
             local: self.listener.local,
+            remote: Some(self.remote),
             user,
             circuit: theirs,
         };

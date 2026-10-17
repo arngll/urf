@@ -30,7 +30,7 @@ use crate::session::PortSet;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
-use urf::sessions::SessionsView;
+use urf::station::sessions::{Session, Sessions};
 use urf::transport::Endpoint;
 use urf::types::port;
 use urf::types::station;
@@ -52,9 +52,8 @@ pub(crate) struct NodeHandles {
     pub config: std::sync::Arc<urf::config::Config>,
     pub monitor_log: urf::monitor::MonitorLog,
     pub started_at: Timestamp,
-    pub sessions: SessionsView,
+    pub sessions: Option<Sessions>,
     pub mheard: urf::store::mheard::Handle,
-    pub station: Option<urf::station::sessions::Sessions>,
 }
 
 /// What the session does, one variant per operation its definitions bind.
@@ -153,6 +152,13 @@ fn paclen_of(bound: &Invocation<'_>) -> Result<Option<NonZeroU16>, Diagnostic> {
         .transpose()
 }
 
+async fn sessions(handles: &NodeHandles) -> Result<Vec<Session>, urf::station::Error> {
+    match &handles.sessions {
+        Some(sessions) => sessions.list().await,
+        None => Ok(Vec::new()),
+    }
+}
+
 /// Whether this station answers at `dst`, by one of its services'
 /// addresses or by the node's own.
 ///
@@ -219,25 +225,22 @@ impl NodeCommands {
             Self::Date => {
                 Ok(Evaluated::text(format!("{}\n", commands::cmd_date(handles.clock.now()))))
             }
-            Self::Users => match handles.station.clone() {
-                Some(mut station) => match station.list().await {
-                    Ok(listed) => shown(&commands::station_users(&listed, jiff::Timestamp::now())),
-                    Err(e) => Ok(Evaluated::text(format!("*** USERS: {e}\n"))),
-                },
-                None => shown(&commands::query_users(&handles.sessions)),
+            Self::Users => match sessions(handles).await {
+                Ok(listed) => shown(&commands::users(&listed, handles.clock.now())),
+                Err(e) => Ok(Evaluated::text(format!("*** USERS: {e}\n"))),
             },
             Self::Info => shown(&commands::cmd_info(
                 &handles.my_id,
                 handles.my_alias.as_ref(),
                 &handles.config.station.info,
-                &handles.sessions,
+                &sessions(handles).await.unwrap_or_default(),
             )),
             Self::Stats => {
                 let up = handles.clock.now().duration_since(handles.started_at);
                 let engine = urf::packetd::Attachment::from(handles.packet.status().await.as_ref());
                 shown(&commands::cmd_stats(
                     up.max(jiff::SignedDuration::ZERO),
-                    &handles.sessions,
+                    &sessions(handles).await.unwrap_or_default(),
                     engine,
                 ))
             }
@@ -245,11 +248,14 @@ impl NodeCommands {
                 &handles.my_id,
                 handles.my_alias.as_ref(),
                 &handles.monitor_log,
-                &handles.sessions,
+                &sessions(handles).await.unwrap_or_default(),
                 &handles.mheard,
                 urf::packetd::Attachment::from(handles.packet.status().await.as_ref()),
             )),
-            Self::Linked => shown(&commands::cmd_linked(&handles.sessions)),
+            Self::Linked => match sessions(handles).await {
+                Ok(listed) => shown(&commands::cmd_linked(&listed)),
+                Err(e) => Ok(Evaluated::text(format!("*** LINKED: {e}\n"))),
+            },
         }
     }
 }
@@ -314,7 +320,6 @@ mod tests {
     use crate::definitions::Definitions;
     use crate::node::text_ui::Response;
     use crate::session::Proven;
-    use urf::sessions::Origin;
     use urf::types::port;
 
     fn test_state() -> State {
@@ -333,9 +338,8 @@ mod tests {
             config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
-            sessions: ts.sessions.view(),
+            sessions: None,
             mheard: crate::test_helpers::make_mheard(),
-            station: None,
         }
     }
 
@@ -597,7 +601,6 @@ mod tests {
     /// is offered only to a NET/ROM listener anyway.
     #[tokio::test]
     async fn a_connect_to_an_address_we_answer_at_names_no_port() {
-        use urf::sessions::SessionRecord;
         let id = |s: &str| station::Id::parse(s).unwrap();
         let mut config = urf::test_util::test_config();
         // A service of ours on its own SSID, as a spawn or an
@@ -623,27 +626,13 @@ mod tests {
             config: std::sync::Arc::clone(&ts.config),
             monitor_log: ts.monitor_log.clone(),
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
-            sessions: ts.sessions.view(),
+            sessions: None,
             mheard: crate::test_helpers::make_mheard(),
-            station: None,
         };
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
-        let record = SessionRecord::new(
-            id("N7LEM"),
-            id("N7LEM"),
-            Origin::Terminal,
-            std::time::Instant::now(),
-        );
-        let key = ts.sessions.insert(record);
-        let mut state = State::from_key(
-            id("N7LEM"),
-            crate::session::Proven::Sysop,
-            id("N7LEM"),
-            key,
-            &ts.sessions,
-        );
+        let mut state = State::new(id("N7LEM"), crate::session::Proven::Sysop, id("N7LEM"));
 
         let responses = stack.dispatch("c N7LEM-4", &mut state).await;
         let [_, Response::Transition(Next::Call(endpoint))] = responses.as_slice() else {

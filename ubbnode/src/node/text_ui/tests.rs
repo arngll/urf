@@ -28,7 +28,6 @@ fn make_ui() -> TextUi {
 fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
     let (shared, _cancel) = crate::test_helpers::spawn_station();
     let mheard = crate::test_helpers::make_mheard();
-    let sessions_view = shared.sessions.view();
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
     let packet = shared.packet.clone();
 
@@ -48,9 +47,8 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
             config: std::sync::Arc::clone(&shared.config),
             monitor_log: shared.monitor_log.clone(),
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
-            sessions: sessions_view.clone(),
+            sessions: None,
             mheard: mheard.clone(),
-            station: None,
         },
     );
     let station = DefinitionsParser::<StationCommands>::new(
@@ -79,7 +77,7 @@ fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
         super::super::sysop_commands::SysopHandles {
             aprs: None,
             config: std::sync::Arc::clone(&shared.config),
-            sessions: shared.sessions.view(),
+            sessions: None,
             hadr: shared.hadr.clone(),
             monitor_tx: monitor_tx.clone(),
             forward: None,

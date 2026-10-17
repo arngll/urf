@@ -20,7 +20,7 @@ fn id(text: &str) -> station::Id {
 }
 
 fn caller(text: &str, protocol: Protocol, may_transmit: bool) -> Caller {
-    Caller { id: id(text), protocol, authenticated: true, may_transmit }
+    Caller { id: id(text), protocol, authenticated: true, may_transmit, remote: None, port: None }
 }
 
 fn w1aw() -> v1::CallUp {
@@ -37,7 +37,7 @@ fn w1aw() -> v1::CallUp {
 
 async fn first(packetd: Packetd, caller: Caller) -> Result<v1::CallDown, tonic::Status> {
     let own = BTreeSet::from([id("N7LEM"), id("N7LEM-1")]);
-    let call = Call { calls: Calls::new(Some(Arc::new(packetd)), own), caller };
+    let call = Call { calls: Calls::new(Some(Arc::new(packetd)), own), caller, placed: None };
     let socket = urf::test_util::station_socket(
         tonic::transport::Server::builder().add_service(v1::call_server::CallServer::new(call)),
     )
