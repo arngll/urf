@@ -118,10 +118,8 @@ fn ldpc() -> [Vec<u8>; 2] {
         let data: Vec<u8> = FRAME.iter().copied().cycle().take(code.k() / 8).collect();
         ldpc::encode(code, &data)
     };
-    let tc128: Vec<bool> = codeword(LDPCCode::TC128)
-        .iter()
-        .flat_map(|&byte| (0..8).rev().map(move |bit| (byte >> bit) & 1 == 1))
-        .collect();
+    let tc128: Vec<bool> =
+        codeword(LDPCCode::TC128).iter().flat_map(|&byte| twl2::bits::msb_first_of(byte)).collect();
     [
         [vec![2], codeword(LDPCCode::TC512)].concat(),
         [vec![0], floats(tc128.into_iter().map(soft))].concat(),
@@ -143,7 +141,7 @@ fn turbo() -> Vec<u8> {
 
 /// The bits of `bytes`, least significant first.
 fn unpacked(bytes: &[u8]) -> Vec<bool> {
-    bytes.iter().flat_map(|&byte| (0..8).map(move |bit| (byte >> bit) & 1 == 1)).collect()
+    twl2::bits::lsb_first(bytes).collect()
 }
 
 fn ieee802154() -> Result<Vec<u8>, String> {

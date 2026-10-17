@@ -399,6 +399,30 @@ mod tests {
 
     use super::*;
 
+    fn received(
+        modulation: config::ModulationConfig,
+        framings: Vec<config::Framing>,
+        signal: &[f32],
+        chunk: usize,
+    ) -> Vec<modem_api::Frame> {
+        let (audio_tx, audio_rx) = channel::unbounded();
+        for samples in signal.chunks(chunk) {
+            audio_tx.send(Arc::from(samples)).unwrap();
+        }
+        drop(audio_tx);
+        let (frame_tx, mut frame_rx) = broadcast::channel(16);
+        run_channel(
+            "test".into(),
+            modulation,
+            framings,
+            48000,
+            audio_rx,
+            frame_tx,
+            Arc::new(Mutex::new(ChannelTelemetry::new())),
+        );
+        std::iter::from_fn(|| frame_rx.try_recv().ok()).collect()
+    }
+
     #[test]
     fn demod_thread_does_not_write_signal_telemetry() {
         // Structural proof: run_channel accepts Receiver<Arc<[f32]>>,

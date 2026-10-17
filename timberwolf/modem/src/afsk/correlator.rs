@@ -131,17 +131,14 @@ impl Correlator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::strategy;
 
     const SAMPLE_RATE: f32 = 48000.0;
-
-    fn sine_wave(freq: f32, sample_rate: f32, n: usize) -> Vec<f32> {
-        (0..n).map(|i| (2.0 * PI * freq * i as f32 / sample_rate).sin()).collect()
-    }
 
     #[test]
     fn mark_tone_gives_positive() {
         let mut corr = Correlator::new(SAMPLE_RATE);
-        let samples = sine_wave(1200.0, SAMPLE_RATE, 480);
+        let samples = strategy::sine(1200.0, SAMPLE_RATE, 480);
         let mut last = 0.0;
         for &s in &samples {
             last = corr.process(s);
@@ -152,7 +149,7 @@ mod tests {
     #[test]
     fn space_tone_gives_negative() {
         let mut corr = Correlator::new(SAMPLE_RATE);
-        let samples = sine_wave(2200.0, SAMPLE_RATE, 480);
+        let samples = strategy::sine(2200.0, SAMPLE_RATE, 480);
         let mut last = 0.0;
         for &s in &samples {
             last = corr.process(s);
@@ -164,7 +161,7 @@ mod tests {
     fn discriminates_mark_from_space() {
         let mut corr = Correlator::new(SAMPLE_RATE);
         // Feed mark tone, measure output.
-        let mark = sine_wave(1200.0, SAMPLE_RATE, 480);
+        let mark = strategy::sine(1200.0, SAMPLE_RATE, 480);
         let mut mark_val = 0.0;
         for &s in &mark {
             mark_val = corr.process(s);
@@ -172,7 +169,7 @@ mod tests {
 
         // Reset and feed space tone.
         let mut corr2 = Correlator::new(SAMPLE_RATE);
-        let space = sine_wave(2200.0, SAMPLE_RATE, 480);
+        let space = strategy::sine(2200.0, SAMPLE_RATE, 480);
         let mut space_val = 0.0;
         for &s in &space {
             space_val = corr2.process(s);
@@ -202,7 +199,7 @@ mod tests {
         let window = (SAMPLE_RATE / 1200.0 / 2.0) as usize;
         let mut corr = Correlator::with_window(SAMPLE_RATE, window);
 
-        let mark = sine_wave(1200.0, SAMPLE_RATE, 480);
+        let mark = strategy::sine(1200.0, SAMPLE_RATE, 480);
         let mut mark_val = 0.0;
         for &s in &mark {
             mark_val = corr.process(s);
@@ -265,14 +262,6 @@ mod properties {
             .collect()
     }
 
-    fn tone(frequency: f32, sample_rate: f32, amplitude: f32, phase: f32, n: usize) -> Vec<f32> {
-        (0..n)
-            .map(|t| {
-                amplitude * (2.0 * PI as f32 * frequency * t as f32 / sample_rate + phase).sin()
-            })
-            .collect()
-    }
-
     proptest! {
         #![proptest_config(strategy::config())]
 
@@ -330,8 +319,8 @@ mod properties {
             phase in 0.0f32..std::f32::consts::TAU,
         ) {
             let window = (sample_rate / BAUD_RATE) as usize;
-            let mark = run(Correlator::new(sample_rate), &tone(MARK_FREQ, sample_rate, amplitude, phase, 4 * window));
-            let space = run(Correlator::new(sample_rate), &tone(SPACE_FREQ, sample_rate, amplitude, phase, 4 * window));
+            let mark = run(Correlator::new(sample_rate), &strategy::tone(MARK_FREQ, sample_rate, amplitude, phase, 4 * window));
+            let space = run(Correlator::new(sample_rate), &strategy::tone(SPACE_FREQ, sample_rate, amplitude, phase, 4 * window));
             for n in window..4 * window {
                 prop_assert!(mark[n] > 0.0, "mark {} at sample {n}", mark[n]);
                 prop_assert!(space[n] < 0.0, "space {} at sample {n}", space[n]);

@@ -174,7 +174,7 @@ impl Decoder {
             Self::Ldpc(decoder) => hard_bits(symbols)
                 .filter_map(|bit| decoder.push(bit))
                 .flatten()
-                .flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0))
+                .flat_map(twl2::bits::msb_first_of)
                 .map(Decided::agreed)
                 .collect(),
         }

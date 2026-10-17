@@ -28,7 +28,7 @@ fn message(code: impl Strategy<Value = LDPCCode>) -> impl Strategy<Value = (LDPC
 }
 
 fn bits_msb_first(bytes: &[u8]) -> Vec<bool> {
-    bytes.iter().flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0)).collect()
+    twl2::bits::msb_first(bytes).collect()
 }
 
 proptest! {

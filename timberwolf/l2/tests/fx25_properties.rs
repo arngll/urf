@@ -17,8 +17,7 @@ const LARGEST_BLOCK: usize = 239;
 /// Every decoder result for `wire`, read LSB first as FX.25 sends it.
 fn receive(wire: &[u8]) -> Vec<Result<Fx25Frame, String>> {
     let mut decoder = Fx25Decoder::new();
-    wire.iter()
-        .flat_map(|byte| (0..8).map(move |bit| byte & (1 << bit) != 0))
+    twl2::bits::lsb_first(wire)
         .filter_map(|bit| decoder.push_bit(bit).map_err(|e| e.to_string()).transpose())
         .collect()
 }

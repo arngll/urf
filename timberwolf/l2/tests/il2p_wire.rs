@@ -230,9 +230,7 @@ fn a_packet_cut_short_does_not_swallow_the_packet_after_it() {
     wire.extend(bytes(UI_FRAME_CRC));
     wire.extend([0x55; 8]);
     let mut decoder = Il2pDecoder::new(TrailingCrc::Present);
-    let received: Vec<Vec<u8>> = wire
-        .iter()
-        .flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0))
+    let received: Vec<Vec<u8>> = twl2::bits::msb_first(&wire)
         .filter_map(|bit| decoder.push_bit(bit).ok().flatten())
         .map(|frame| frame.data.to_vec())
         .collect();

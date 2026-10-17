@@ -28,7 +28,7 @@ fn symbols() -> Vec<SoftSymbol> {
 fn expected() -> Vec<bool> {
     [0xd3u8, 0x91, 0x27, 0xa6, 0x5c, 0xe0, 0x4b, 0x7d]
         .iter()
-        .flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0))
+        .flat_map(|&byte| twl2::bits::msb_first_of(byte))
         .chain([false; 29])
         .collect()
 }

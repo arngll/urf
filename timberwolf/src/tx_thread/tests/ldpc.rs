@@ -3,7 +3,7 @@
 use super::*;
 
 fn bits(bytes: &[u8]) -> Vec<bool> {
-    bytes.iter().flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0)).collect()
+    twl2::bits::msb_first(bytes).collect()
 }
 
 fn encoder(fec: twmodem::psk::coding::Code, oqpsk: bool, rate: f32) -> TxEncoder {

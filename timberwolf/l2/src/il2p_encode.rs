@@ -114,10 +114,8 @@ mod tests {
 
         // Feed the encoded bytes bit-by-bit to the IL2P decoder.
         let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
-        let result = encoded
-            .iter()
-            .flat_map(|&byte| (0..8).rev().map(move |bit_idx| (byte >> bit_idx) & 1 != 0))
-            .find_map(|bit| decoder.push_bit(bit).unwrap());
+        let result =
+            crate::bits::msb_first(&encoded).find_map(|bit| decoder.push_bit(bit).unwrap());
 
         let frame = result.expect("decoder should produce a frame");
         assert_eq!(frame.data.as_ref(), payload);
@@ -148,10 +146,7 @@ mod tests {
         let present = il2p_encode(b"Test", TrailingCrc::Present).unwrap();
         assert_eq!((present.len(), &present[..absent.len()]), (absent.len() + 4, &absent[..]));
         let mut decoder = crate::il2p::Il2pDecoder::new(TrailingCrc::Present);
-        let frame = present
-            .iter()
-            .flat_map(|&byte| (0..8).rev().map(move |i| (byte >> i) & 1 != 0))
-            .find_map(|bit| decoder.push_bit(bit).unwrap());
+        let frame = crate::bits::msb_first(&present).find_map(|bit| decoder.push_bit(bit).unwrap());
         assert_eq!(frame.map(|f| f.data), Some(bytes::Bytes::from_static(b"Test")));
     }
 }

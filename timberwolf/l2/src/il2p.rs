@@ -989,9 +989,7 @@ mod tests {
         let payload = b"Test IL2P round-trip";
         let encoded = crate::il2p_encode::il2p_encode(payload, TrailingCrc::Absent).unwrap();
         let mut decoder = Il2pDecoder::new(TrailingCrc::Absent);
-        let frame = encoded
-            .iter()
-            .flat_map(|&byte| (0..8).rev().map(move |i| (byte >> i) & 1 != 0))
+        let frame = crate::bits::msb_first(&encoded)
             .find_map(|bit| decoder.push_soft(bit, 1.0).unwrap())
             .unwrap();
         assert_eq!((&frame.data[..], frame.rs_corrections), (&payload[..], 0));

@@ -135,10 +135,8 @@ impl Framing {
     fn octet_bits(self, octet: u8) -> Vec<bool> {
         match self {
             Framing::Ieee802154 => crate::psk::dsss::spread_byte(octet).to_vec(),
-            Framing::Fx25 => (0..8).map(|bit| (octet >> bit) & 1 != 0).collect(),
-            Framing::Hdlc | Framing::Il2p(_) => {
-                (0..8).rev().map(|bit| (octet >> bit) & 1 != 0).collect()
-            }
+            Framing::Fx25 => twl2::bits::lsb_first_of(octet).collect(),
+            Framing::Hdlc | Framing::Il2p(_) => twl2::bits::msb_first_of(octet).collect(),
         }
     }
 }
@@ -261,10 +259,7 @@ mod tests {
     }
 
     fn msb_first(octets: &[u8]) -> Vec<bool> {
-        octets
-            .iter()
-            .flat_map(|octet| (0..8).rev().map(move |bit| (octet >> bit) & 1 != 0))
-            .collect()
+        twl2::bits::msb_first(octets).collect()
     }
 
     #[test]

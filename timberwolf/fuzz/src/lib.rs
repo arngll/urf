@@ -9,11 +9,6 @@
 use twl2::il2p::TrailingCrc;
 use twmodem::framing::Framing;
 
-/// The bits of `data`, each byte least significant bit first.
-pub fn bits(data: &[u8]) -> impl Iterator<Item = bool> + '_ {
-    data.iter().flat_map(|&byte| (0..8).map(move |bit| (byte >> bit) & 1 == 1))
-}
-
 /// Each four bytes of `data` as a little-endian f32; a short tail is
 /// dropped.
 pub fn samples(data: &[u8]) -> Vec<f32> {

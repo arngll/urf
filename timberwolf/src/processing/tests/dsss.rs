@@ -23,32 +23,19 @@ fn signal(chip_offset: usize, sample_offset: usize) -> Vec<f32> {
 }
 
 fn receive(signal: &[f32], chunk: usize) -> Vec<Vec<u8>> {
-    let (audio_tx, audio_rx) = crate::sync::channel::unbounded();
-    for samples in signal.chunks(chunk) {
-        audio_tx.send(Arc::from(samples)).unwrap();
-    }
-    drop(audio_tx);
-    let (frame_tx, mut frame_rx) = broadcast::channel(16);
-    run_channel(
-        "dsss-test".into(),
-        config::ModulationConfig::Oqpsk(config::PskConfig {
-            symbol_rate: 16000.0,
-            rrc_alpha: 0.25,
-            fec: twmodem::psk::coding::Code::None,
-            baseband: twaudio::iq_adapter::IqMode::Direct,
-        }),
-        vec![config::Framing::Ieee802154],
-        48000,
-        audio_rx,
-        frame_tx,
-        Arc::new(Mutex::new(ChannelTelemetry::new())),
-    );
-    let mut frames = Vec::new();
-    while let Ok(frame) = frame_rx.try_recv() {
-        assert_eq!(frame.framing, modem_api::Framing::Ieee802154 as i32);
-        frames.push(frame.payload.to_vec());
-    }
-    frames
+    let modulation = config::ModulationConfig::Oqpsk(config::PskConfig {
+        symbol_rate: 16000.0,
+        rrc_alpha: 0.25,
+        fec: twmodem::psk::coding::Code::None,
+        baseband: twaudio::iq_adapter::IqMode::Direct,
+    });
+    received(modulation, vec![config::Framing::Ieee802154], signal, chunk)
+        .into_iter()
+        .map(|frame| {
+            assert_eq!(frame.framing, modem_api::Framing::Ieee802154 as i32);
+            frame.payload.to_vec()
+        })
+        .collect()
 }
 
 #[test]

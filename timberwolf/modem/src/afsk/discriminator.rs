@@ -45,21 +45,16 @@ impl Discriminator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f32::consts::PI;
+    use crate::strategy;
 
     const SAMPLE_RATE: f32 = 48000.0;
-
-    /// Generate a sine wave.
-    fn sine_wave(freq_hz: f32, sample_rate: f32, num_samples: usize) -> Vec<f32> {
-        (0..num_samples).map(|i| (2.0 * PI * freq_hz * i as f32 / sample_rate).sin()).collect()
-    }
 
     #[test]
     fn constant_mark_gives_positive() {
         let mut disc = Discriminator::new(SAMPLE_RATE);
 
         // Strong mark signal, weak space signal.
-        let mark_samples = sine_wave(1200.0, SAMPLE_RATE, 2400);
+        let mark_samples = strategy::sine(1200.0, SAMPLE_RATE, 2400);
         let space_samples = vec![0.0f32; 2400];
 
         let mut last_output = 0.0;
@@ -76,7 +71,7 @@ mod tests {
 
         // Weak mark signal, strong space signal.
         let mark_samples = vec![0.0f32; 2400];
-        let space_samples = sine_wave(2200.0, SAMPLE_RATE, 2400);
+        let space_samples = strategy::sine(2200.0, SAMPLE_RATE, 2400);
 
         let mut last_output = 0.0;
         for i in 0..2400 {
@@ -91,8 +86,8 @@ mod tests {
         let mut disc = Discriminator::new(SAMPLE_RATE);
 
         // Equal amplitude mark and space.
-        let mark_samples = sine_wave(1200.0, SAMPLE_RATE, 4800);
-        let space_samples = sine_wave(2200.0, SAMPLE_RATE, 4800);
+        let mark_samples = strategy::sine(1200.0, SAMPLE_RATE, 4800);
+        let space_samples = strategy::sine(2200.0, SAMPLE_RATE, 4800);
 
         let mut last_output = 0.0;
         for i in 0..4800 {

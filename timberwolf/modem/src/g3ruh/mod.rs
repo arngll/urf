@@ -191,23 +191,10 @@ impl G3ruh9600Demod {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nrzi::NrziDecoder;
-    use descrambler::G3ruhDescrambler;
+    use crate::strategy;
     use tx::G3ruh9600Tx;
 
     const SAMPLE_RATE: f32 = 48000.0;
-
-    fn descramble_nrzi(symbols: &[bool]) -> Vec<bool> {
-        let mut nrzi = NrziDecoder::new();
-        let mut descrambler = G3ruhDescrambler::new();
-        symbols
-            .iter()
-            .map(|&s| {
-                let descrambled = descrambler.descramble_bit(s);
-                nrzi.decode(descrambled)
-            })
-            .collect()
-    }
 
     #[test]
     fn demod_alternating_bits() {
@@ -251,7 +238,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = descramble_nrzi(&demod.process(&samples));
+        let recovered = strategy::descramble_nrzi(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
@@ -279,7 +266,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = descramble_nrzi(&demod.process(&samples));
+        let recovered = strategy::descramble_nrzi(&demod.process(&samples));
 
         // Look for a run of at least 20 consecutive ones.
         let target = vec![true; 20];
@@ -306,7 +293,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = descramble_nrzi(&demod.process(&samples));
+        let recovered = strategy::descramble_nrzi(&demod.process(&samples));
 
         // Look for a run of at least 20 consecutive zeros.
         let target = vec![false; 20];
@@ -337,7 +324,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = descramble_nrzi(&demod.process(&samples));
+        let recovered = strategy::descramble_nrzi(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload);
 
@@ -363,7 +350,7 @@ mod tests {
         }
 
         let samples = tx.encode_bits(&bits);
-        let recovered = descramble_nrzi(&demod.process(&samples));
+        let recovered = strategy::descramble_nrzi(&demod.process(&samples));
 
         let found = recovered.windows(payload.len()).any(|w| w == payload.as_slice());
 

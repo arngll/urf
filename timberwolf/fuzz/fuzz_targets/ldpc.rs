@@ -39,7 +39,7 @@ fuzz_target!(|data: &[u8]| {
     }
 
     let mut receiver = stream::Receiver::default();
-    for bit in bits(received) {
+    for bit in twl2::bits::lsb_first(received) {
         let _ = receiver.push(bit);
     }
 });

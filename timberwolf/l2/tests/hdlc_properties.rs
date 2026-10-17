@@ -18,7 +18,7 @@ const SHORTEST: usize = 13;
 const ROOM: usize = 1024;
 
 fn bits_msb_first(bytes: &[u8]) -> impl Iterator<Item = bool> + '_ {
-    bytes.iter().flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0))
+    twl2::bits::msb_first(bytes)
 }
 
 /// Every frame a decoder returns from `bits`, hard and soft (every bit

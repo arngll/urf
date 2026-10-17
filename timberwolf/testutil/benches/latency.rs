@@ -45,10 +45,7 @@ fn afsk_hdlc_audio(num_frames: usize) -> (Vec<f32>, usize) {
         let hdlc_bytes = &hdlc_buf[..n];
 
         // Convert bytes to bits (MSB first) then to NRZI-encoded symbols.
-        let bits: Vec<bool> = hdlc_bytes
-            .iter()
-            .flat_map(|&byte| (0..8).rev().map(move |bit| (byte >> bit) & 1 == 1))
-            .collect();
+        let bits: Vec<bool> = twl2::bits::msb_first(hdlc_bytes).collect();
 
         all_samples.extend(tx.encode_bits(&bits));
 
@@ -162,10 +159,7 @@ fn bench_g3ruh_e2e(c: &mut Criterion) {
         let mut hdlc_buf = [0u8; 512];
         let n = hdlc_encode(&payload, &mut hdlc_buf).unwrap();
         let hdlc_bytes = &hdlc_buf[..n];
-        let bits: Vec<bool> = hdlc_bytes
-            .iter()
-            .flat_map(|&byte| (0..8).rev().map(move |bit| (byte >> bit) & 1 == 1))
-            .collect();
+        let bits: Vec<bool> = twl2::bits::msb_first(hdlc_bytes).collect();
         all_audio.extend(tx.encode_bits(&bits));
         let gap: Vec<bool> = (0..100).map(|i| i % 2 == 0).collect();
         all_audio.extend(tx.encode_bits(&gap));

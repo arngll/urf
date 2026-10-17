@@ -558,7 +558,7 @@ mod tests {
         (0..hex.len())
             .step_by(2)
             .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
-            .flat_map(|byte| (0..8).rev().map(move |bit| byte >> bit & 1 == 1))
+            .flat_map(twl2::bits::msb_first_of)
             .collect()
     }
 

@@ -21,19 +21,12 @@ fn signal(mode: Mode, rate: f32) -> Vec<f32> {
         wire.extend(ldpc::encode(LDPCCode::TC512, &block));
     }
     wire.extend([0; 8]);
-    let bits: Vec<bool> =
-        wire.iter().flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0)).collect();
+    let bits: Vec<bool> = twl2::bits::msb_first(&wire).collect();
     let mut tx = Tx::new(rate, 48000.0, 0.25, 65, twmodem::psk::coding::Code::None).mode(mode);
     tx.modulate(&bits).iter().flat_map(|iq| [iq.re, iq.im]).collect()
 }
 
 fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {
-    let (audio_tx, audio_rx) = crate::sync::channel::unbounded();
-    for samples in signal(mode, rate).chunks(chunk) {
-        audio_tx.send(Arc::from(samples)).unwrap();
-    }
-    drop(audio_tx);
-    let (frame_tx, mut frame_rx) = broadcast::channel(16);
     let psk = config::PskConfig {
         symbol_rate: rate,
         rrc_alpha: 0.25,
@@ -45,20 +38,10 @@ fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {
         Mode::Oqpsk => config::ModulationConfig::Oqpsk(psk),
         Mode::Bpsk => panic!("the daemon configures no BPSK channel"),
     };
-    run_channel(
-        "ldpc-test".into(),
-        modulation,
-        vec![config::Framing::Hdlc],
-        48000,
-        audio_rx,
-        frame_tx,
-        Arc::new(Mutex::new(ChannelTelemetry::new())),
-    );
-    let mut frames = Vec::new();
-    while let Ok(frame) = frame_rx.try_recv() {
-        frames.push(frame.payload.to_vec());
-    }
-    frames
+    received(modulation, vec![config::Framing::Hdlc], &signal(mode, rate), chunk)
+        .into_iter()
+        .map(|frame| frame.payload.to_vec())
+        .collect()
 }
 
 #[test]

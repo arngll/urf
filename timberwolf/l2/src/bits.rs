@@ -1,5 +1,21 @@
 // SPDX-License-Identifier: ISC
 
+pub fn msb_first(bytes: &[u8]) -> impl Iterator<Item = bool> + '_ {
+    bytes.iter().flat_map(|&byte| msb_first_of(byte))
+}
+
+pub fn lsb_first(bytes: &[u8]) -> impl Iterator<Item = bool> + '_ {
+    bytes.iter().flat_map(|&byte| lsb_first_of(byte))
+}
+
+pub fn msb_first_of(byte: u8) -> impl Iterator<Item = bool> {
+    (0..8).rev().map(move |bit| byte >> bit & 1 == 1)
+}
+
+pub fn lsb_first_of(byte: u8) -> impl Iterator<Item = bool> {
+    (0..8).map(move |bit| byte >> bit & 1 == 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

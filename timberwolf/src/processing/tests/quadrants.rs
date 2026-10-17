@@ -14,8 +14,7 @@ fn signal(mode: Mode, rate: f32, quadrant: usize, corrupt: bool) -> Vec<f32> {
         .chain(encoded)
         .chain(std::iter::repeat_n(0x7e, 32))
         .collect();
-    let bits: Vec<bool> =
-        bytes.iter().flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0)).collect();
+    let bits: Vec<bool> = twl2::bits::msb_first(&bytes).collect();
     let mut tx = Tx::new(rate, 48000.0, 0.25, 65, twmodem::psk::coding::Code::None).mode(mode);
     tx.modulate(&bits)
         .iter()
@@ -30,12 +29,6 @@ fn signal(mode: Mode, rate: f32, quadrant: usize, corrupt: bool) -> Vec<f32> {
 }
 
 fn receive(mode: Mode, rate: f32, chunk: usize, quadrant: usize, corrupt: bool) -> Vec<Vec<u8>> {
-    let (audio_tx, audio_rx) = crate::sync::channel::unbounded();
-    for samples in signal(mode, rate, quadrant, corrupt).chunks(chunk) {
-        audio_tx.send(Arc::from(samples)).unwrap();
-    }
-    drop(audio_tx);
-    let (frame_tx, mut frame_rx) = broadcast::channel(16);
     let psk = config::PskConfig {
         symbol_rate: rate,
         rrc_alpha: 0.25,
@@ -47,20 +40,10 @@ fn receive(mode: Mode, rate: f32, chunk: usize, quadrant: usize, corrupt: bool) 
         Mode::Oqpsk => config::ModulationConfig::Oqpsk(psk),
         Mode::Bpsk => panic!("the daemon configures no BPSK channel"),
     };
-    run_channel(
-        "quadrant-test".into(),
-        modulation,
-        vec![config::Framing::Hdlc],
-        48000,
-        audio_rx,
-        frame_tx,
-        Arc::new(Mutex::new(ChannelTelemetry::new())),
-    );
-    let mut frames = Vec::new();
-    while let Ok(frame) = frame_rx.try_recv() {
-        frames.push(frame.payload.to_vec());
-    }
-    frames
+    received(modulation, vec![config::Framing::Hdlc], &signal(mode, rate, quadrant, corrupt), chunk)
+        .into_iter()
+        .map(|frame| frame.payload.to_vec())
+        .collect()
 }
 
 fn recovers(quadrant: usize) {

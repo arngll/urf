@@ -513,10 +513,6 @@ mod tests {
         }
     }
 
-    fn msb_first_bits(bytes: &[u8]) -> impl Iterator<Item = bool> + '_ {
-        bytes.iter().flat_map(|&byte| (0..8).rev().map(move |bit| byte >> bit & 1 == 1))
-    }
-
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(1024))]
 
@@ -528,7 +524,7 @@ mod tests {
             let mut sent = FLAG.to_vec();
             let mut expected = vec![Step::Hunting; 7];
             expected.push(Step::Opened);
-            for bit in msb_first_bits(&bytes) {
+            for bit in crate::bits::msb_first(&bytes) {
                 sent.push(bit);
                 expected.push(Step::Data);
                 if stuffer.zero_after(bit) {
@@ -609,9 +605,7 @@ mod tests {
         let mut decoder = HdlcDecoder::new();
         let mut buf = [0u8; 256];
         let line = [0x7E, 0x00, 0xFF, 0xFF];
-        let outcomes: String = line
-            .iter()
-            .flat_map(|&byte| (0..8).rev().map(move |bit| (byte >> bit) & 1 != 0))
+        let outcomes: String = crate::bits::msb_first(&line)
             .map(|bit| match decoder.push_bit(bit, &mut buf) {
                 Ok(None) => '.',
                 Ok(Some(_)) => 'F',
@@ -727,16 +721,12 @@ mod tests {
         let mut decoder = HdlcDecoder::default();
         let mut buf = [0u8; 256];
         let mut soft = Vec::new();
-        encoded[..len]
-            .iter()
-            .flat_map(|&byte| (0..8).rev().map(move |i| (byte >> i) & 1 != 0))
-            .enumerate()
-            .find_map(|(n, bit)| {
-                let weak = Some(n) == flipped;
-                decoder
-                    .push_bit_soft(bit != weak, if weak { 0.01 } else { 1.0 }, &mut buf, &mut soft)
-                    .unwrap()
-            })
+        crate::bits::msb_first(&encoded[..len]).enumerate().find_map(|(n, bit)| {
+            let weak = Some(n) == flipped;
+            decoder
+                .push_bit_soft(bit != weak, if weak { 0.01 } else { 1.0 }, &mut buf, &mut soft)
+                .unwrap()
+        })
     }
 
     #[test]

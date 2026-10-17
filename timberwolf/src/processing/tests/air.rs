@@ -27,26 +27,10 @@ fn on_air(modulation: &config::ModulationConfig, iq: IqMode) -> Vec<f32> {
 }
 
 fn heard(modulation: config::ModulationConfig, samples: &[f32]) -> Vec<Vec<u8>> {
-    let (audio_tx, audio_rx) = channel::unbounded();
-    for chunk in samples.chunks(CHUNK_SIZE) {
-        audio_tx.send(Arc::from(chunk)).unwrap();
-    }
-    drop(audio_tx);
-    let (frame_tx, mut frame_rx) = broadcast::channel(16);
-    run_channel(
-        "air-test".into(),
-        modulation,
-        vec![config::Framing::Hdlc],
-        48000,
-        audio_rx,
-        frame_tx,
-        Arc::new(Mutex::new(ChannelTelemetry::new())),
-    );
-    let mut frames = Vec::new();
-    while let Ok(frame) = frame_rx.try_recv() {
-        frames.push(frame.payload.to_vec());
-    }
-    frames
+    received(modulation, vec![config::Framing::Hdlc], samples, CHUNK_SIZE)
+        .into_iter()
+        .map(|frame| frame.payload.to_vec())
+        .collect()
 }
 
 #[test]

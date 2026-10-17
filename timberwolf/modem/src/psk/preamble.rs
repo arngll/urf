@@ -568,9 +568,7 @@ mod tests {
 
     #[test]
     fn one_repeated_point_gives_the_carrier_and_no_timing() {
-        let bits: Vec<bool> = std::iter::repeat_n(0x55u8, 32)
-            .flat_map(|octet| (0..8).rev().map(move |bit| (octet >> bit) & 1 != 0))
-            .collect();
+        let bits: Vec<bool> = twl2::bits::msb_first(&[0x55; 32]).collect();
         let (n, burst) = measure_bits(&bits, Code::None, Mode::Qpsk, 1600.0, 25.0, 0.5, 0);
         let turn = TAU * 25.0 / SAMPLE_RATE;
         let carrier = 0.5 + turn * (n - FILTER_DELAY) as f32;

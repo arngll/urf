@@ -26,7 +26,7 @@ pub fn encode_bits(bits: &[bool]) -> Vec<bool> {
     if !bits.is_empty() {
         wire.extend([0; 8]);
     }
-    wire.into_iter().flat_map(|byte| (0..8).rev().map(move |n| byte & (1 << n) != 0)).collect()
+    twl2::bits::msb_first(&wire).collect()
 }
 
 enum State {
@@ -83,7 +83,7 @@ mod tests {
     }
 
     fn bits(bytes: &[u8]) -> Vec<bool> {
-        bytes.iter().flat_map(|byte| (0..8).rev().map(move |bit| byte & (1 << bit) != 0)).collect()
+        twl2::bits::msb_first(bytes).collect()
     }
 
     #[test]

@@ -214,3 +214,34 @@ pub(crate) fn hamming_sinc(len: usize, band: (f64, f64), sample_rate: f64) -> Ve
         .sum();
     taps.iter().map(|tap| tap / gain).collect()
 }
+
+pub(crate) fn tone(
+    frequency: f32,
+    sample_rate: f32,
+    amplitude: f32,
+    phase: f32,
+    n: usize,
+) -> Vec<f32> {
+    (0..n)
+        .map(|t| {
+            amplitude
+                * (2.0 * std::f32::consts::PI * frequency * t as f32 / sample_rate + phase).sin()
+        })
+        .collect()
+}
+
+pub(crate) fn sine(frequency: f32, sample_rate: f32, n: usize) -> Vec<f32> {
+    tone(frequency, sample_rate, 1.0, 0.0, n)
+}
+
+pub(crate) fn descramble_nrzi(symbols: &[bool]) -> Vec<bool> {
+    let mut nrzi = crate::nrzi::NrziDecoder::new();
+    let mut descrambler = crate::g3ruh::descrambler::G3ruhDescrambler::new();
+    symbols
+        .iter()
+        .map(|&s| {
+            let descrambled = descrambler.descramble_bit(s);
+            nrzi.decode(descrambled)
+        })
+        .collect()
+}

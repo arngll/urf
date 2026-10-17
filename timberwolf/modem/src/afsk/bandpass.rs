@@ -55,14 +55,10 @@ impl BiquadBandpass {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::strategy;
 
     const SAMPLE_RATE: f32 = 48000.0;
     const Q: f32 = 0.5;
-
-    /// Generate a sine wave at a given frequency.
-    fn sine_wave(freq_hz: f32, sample_rate: f32, num_samples: usize) -> Vec<f32> {
-        (0..num_samples).map(|i| (2.0 * PI * freq_hz * i as f32 / sample_rate).sin()).collect()
-    }
 
     /// Compute RMS of a slice.
     fn rms(samples: &[f32]) -> f32 {
@@ -75,7 +71,7 @@ mod tests {
         let center_hz = 1200.0;
         let mut filter = BiquadBandpass::new(center_hz, Q, SAMPLE_RATE);
 
-        let input = sine_wave(center_hz, SAMPLE_RATE, 4800);
+        let input = strategy::sine(center_hz, SAMPLE_RATE, 4800);
         let output: Vec<f32> = input.iter().map(|&s| filter.process(s)).collect();
 
         // Skip the first 1000 samples to let transients settle.
@@ -94,7 +90,7 @@ mod tests {
         let far_freq = 8000.0;
         let mut filter = BiquadBandpass::new(center_hz, Q, SAMPLE_RATE);
 
-        let input = sine_wave(far_freq, SAMPLE_RATE, 4800);
+        let input = strategy::sine(far_freq, SAMPLE_RATE, 4800);
         let output: Vec<f32> = input.iter().map(|&s| filter.process(s)).collect();
 
         let input_rms = rms(&input[1000..]);
@@ -111,7 +107,7 @@ mod tests {
         let mut space_filter = BiquadBandpass::new(2200.0, Q, SAMPLE_RATE);
 
         // Feed a 1200 Hz tone through both.
-        let mark_tone = sine_wave(1200.0, SAMPLE_RATE, 4800);
+        let mark_tone = strategy::sine(1200.0, SAMPLE_RATE, 4800);
         let mark_through_mark: Vec<f32> =
             mark_tone.iter().map(|&s| mark_filter.process(s)).collect();
         let mark_through_space: Vec<f32> =

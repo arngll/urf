@@ -6,13 +6,12 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use timberwolf_fuzz::bits;
 use twl2::hdlc::HdlcDecoder;
 
 fuzz_target!(|data: &[u8]| {
     let mut buf = [0u8; 4096];
     let mut hard = HdlcDecoder::new();
-    for bit in bits(data) {
+    for bit in twl2::bits::lsb_first(data) {
         let _ = hard.push_bit(bit, &mut buf);
     }
     let mut soft = HdlcDecoder::new();
@@ -20,7 +19,7 @@ fuzz_target!(|data: &[u8]| {
     let (records, _) = data.as_chunks::<5>();
     for &[byte, confidence @ ..] in records {
         let confidence = f32::from_le_bytes(confidence);
-        for bit in bits(&[byte]) {
+        for bit in twl2::bits::lsb_first(&[byte]) {
             let _ = soft.push_bit_soft(bit, confidence, &mut buf, &mut confidences);
         }
     }
