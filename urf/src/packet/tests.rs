@@ -12,6 +12,7 @@ use super::{
     ClientPid, Decoded, Direction, Frame, Heard, Hop, Layer3, Malformed, MonitorEvent, Observed,
     layer3,
 };
+use crate::types::circuit::{Close, Reason};
 use crate::types::{arngll, netrom, port, rose, station};
 use urf_protocol::netrom::Opcode;
 
@@ -810,6 +811,65 @@ fn a_monitor_event_is_an_observation_a_station_heard_or_a_count_of_frames_lost()
         refused(MonitorEvent::try_from(&v1::MonitorEvent { event: None })),
         "event: is absent"
     );
+}
+
+fn local(reason: v1::local::Reason) -> v1::Closed {
+    v1::Closed { cause: Some(v1::closed::Cause::Local(v1::Local { reason: reason.into() })) }
+}
+
+fn ax25_closed(reason: v1::ax25::closed::Reason) -> v1::Closed {
+    v1::Closed { cause: Some(v1::closed::Cause::Ax25(v1::ax25::Closed { reason: reason.into() })) }
+}
+
+fn netrom_closed(reason: v1::netrom::closed::Reason) -> v1::Closed {
+    v1::Closed {
+        cause: Some(v1::closed::Cause::Netrom(v1::netrom::Closed { reason: reason.into() })),
+    }
+}
+
+#[test]
+fn a_close_from_packetd_is_a_reason_and_a_detail() {
+    use v1::local::Reason as L;
+    let close = |reason, detail: &str| Close { reason, detail: detail.to_owned() };
+    for (closed, expected) in [
+        (ax25_closed(v1::ax25::closed::Reason::Disconnected), Close::normal()),
+        (ax25_closed(v1::ax25::closed::Reason::Shutdown), Close::normal()),
+        (ax25_closed(v1::ax25::closed::Reason::ShutdownUnacknowledged), Close::normal()),
+        (ax25_closed(v1::ax25::closed::Reason::TimedOut), close(Reason::Timeout, "")),
+        (ax25_closed(v1::ax25::closed::Reason::Reset), close(Reason::LinkFailure, "reset")),
+        (
+            ax25_closed(v1::ax25::closed::Reason::FrameReject),
+            close(Reason::LinkFailure, "frame rejected"),
+        ),
+        (
+            ax25_closed(v1::ax25::closed::Reason::Unspecified),
+            close(Reason::DaemonFailure, "closed"),
+        ),
+        (netrom_closed(v1::netrom::closed::Reason::Disconnected), Close::normal()),
+        (netrom_closed(v1::netrom::closed::Reason::TimedOut), close(Reason::Timeout, "")),
+        (netrom_closed(v1::netrom::closed::Reason::Reset), close(Reason::LinkFailure, "reset")),
+        (netrom_closed(v1::netrom::closed::Reason::Shutdown), Close::normal()),
+        (
+            v1::Closed {
+                cause: Some(v1::closed::Cause::Rose(v1::rose::Cleared {
+                    cause: 1,
+                    diagnostic: 2,
+                    local: false,
+                })),
+            },
+            Close::normal(),
+        ),
+        (local(L::Aborted), Close::normal()),
+        (local(L::Idle), Close::normal()),
+        (local(L::PortDown), close(Reason::LinkFailure, "port down")),
+        (local(L::Stopping), close(Reason::DaemonShutdown, "packetd stopping")),
+        (local(L::NoRoute), close(Reason::DaemonFailure, "no route")),
+        (local(L::Restarted), close(Reason::DaemonFailure, "packetd restarted")),
+        (local(L::Unspecified), close(Reason::DaemonFailure, "not known")),
+        (v1::Closed { cause: None }, close(Reason::DaemonFailure, "closed")),
+    ] {
+        assert_eq!(Close::from(&closed), expected, "{closed:?}");
+    }
 }
 
 mod properties {

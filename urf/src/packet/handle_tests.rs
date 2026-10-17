@@ -6,6 +6,7 @@ use bytes::Bytes;
 
 use super::double::{Double, serve};
 use super::*;
+use crate::types::circuit::{self, Close};
 use crate::types::station;
 use packet_api::v1;
 
@@ -36,8 +37,8 @@ async fn a_call_placed_comes_up_moves_data_and_closes_when_disconnected() {
     let mut circuit = handle.connect(call()).await.unwrap();
     assert_eq!(circuit.established().await, Ok(Established { number: 7, ends: w1aw() }));
     circuit.send(Bytes::from_static(b"hi")).await.unwrap();
-    assert_eq!(circuit.recv().await, Event::Data(Bytes::from_static(b"hi")));
-    assert_eq!(circuit.disconnect().await, Closed::Shutdown);
+    assert_eq!(circuit.recv().await, circuit::Received::Data(Bytes::from_static(b"hi")));
+    assert_eq!(circuit.disconnect().await, Close::normal());
 }
 
 async fn outcome(answer: v1::circuit_event::Event) -> Result<Established, NotEstablished> {
@@ -110,8 +111,8 @@ async fn a_call_closed_before_it_was_established_names_the_close() {
     assert_eq!(
         (&outcome, outcome.to_string()),
         (
-            &NotEstablished::Closed(Closed::Disconnected),
-            "closed before it was established: disconnected".into()
+            &NotEstablished::Closed(Close::normal()),
+            "closed before it was established: by remote".into()
         )
     );
 }

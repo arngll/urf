@@ -212,18 +212,18 @@ mod tests {
 
     #[test]
     fn a_circuit_says_its_data_its_resets_and_its_close() {
+        use urf::types::circuit::{Close, Loss, LossReason, Received, Reset, ResetReason};
         assert_eq!(
-            event_of(urf::packet::Event::Data(b"hi\r".to_vec().into())),
+            event_of(Received::Data(b"hi\r".to_vec().into())),
             Event::Data(b"hi\r".to_vec())
         );
+        let reset = Reset { reason: ResetReason::Remote, detail: String::new() };
+        assert_eq!(event_of(Received::Reset(reset)), Event::Reset("by remote".into()));
+        let loss = Loss { reason: LossReason::Detached, detail: "3 bytes".into() };
         assert_eq!(
-            event_of(urf::packet::Event::Reset),
-            Event::Reset("the link started over".into())
+            event_of(Received::Lost(loss)),
+            Event::Lost("lost while detached: 3 bytes".into())
         );
-        assert_eq!(event_of(urf::packet::Event::Loss(Some(3))), Event::Lost("3 bytes lost".into()));
-        assert_eq!(
-            event_of(urf::packet::Event::Closed(urf::packet::Closed::Disconnected)),
-            Event::Closed("disconnected".into())
-        );
+        assert_eq!(event_of(Received::Closed(Close::normal())), Event::Closed("by remote".into()));
     }
 }
