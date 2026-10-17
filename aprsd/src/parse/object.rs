@@ -7,7 +7,12 @@
 
 use crate::error::Error;
 use crate::parse::position::parse_uncompressed_position;
-use crate::types::{ObjState, Payload};
+use crate::types::{ObjState, Object, ObjectName, Payload};
+
+fn named(field: &[u8]) -> Result<ObjectName, Error> {
+    ObjectName::parse(String::from_utf8_lossy(field).trim())
+        .map_err(|_| Error::InvalidObject("name"))
+}
 
 /// Parse an object report (after the `;` data type byte).
 ///
@@ -19,7 +24,7 @@ pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
         return Err(Error::TooShort("object"));
     }
 
-    let name = String::from_utf8_lossy(&data[..9]).trim().to_string();
+    let name = named(&data[..9])?;
     let state = match data[9] {
         b'*' => ObjState::Live,
         b'_' => ObjState::Killed,
@@ -38,7 +43,7 @@ pub fn parse_object(data: &[u8]) -> Result<Payload, Error> {
 
     let comment = String::from_utf8_lossy(rest).to_string();
 
-    Ok(Payload::Object { name, state, pos, symbol, comment })
+    Ok(Payload::Object(Object { name, state, pos, symbol, comment }))
 }
 
 /// Parse an item report (after the `)` data type byte).
@@ -73,13 +78,13 @@ pub fn parse_item(data: &[u8]) -> Result<Payload, Error> {
         return Err(Error::InvalidObject("empty item name"));
     }
 
-    let name = String::from_utf8_lossy(&data[..name_end]).trim().to_string();
+    let name = named(&data[..name_end])?;
     let pos_data = &data[name_end + 1..];
     let (pos, symbol, rest) = parse_uncompressed_position(pos_data)?;
 
     let comment = String::from_utf8_lossy(rest).to_string();
 
-    Ok(Payload::Item { name, state, pos, symbol, comment })
+    Ok(Payload::Item(Object { name, state, pos, symbol, comment }))
 }
 
 #[cfg(test)]

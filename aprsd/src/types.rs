@@ -76,6 +76,15 @@ impl ObjectName {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Object {
+    pub name: ObjectName,
+    pub state: ObjState,
+    pub pos: Position,
+    pub symbol: Symbol,
+    pub comment: String,
+}
+
 /// Parsed APRS message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Message {
@@ -112,9 +121,9 @@ pub enum Payload {
     /// `/`, `@`, `=`) or MIC-E (`` ` `` or `'`).
     Position(Located),
     /// Object report (`;`).
-    Object { name: String, state: ObjState, pos: Position, symbol: Symbol, comment: String },
+    Object(Object),
     /// Item report (`)`).
-    Item { name: String, state: ObjState, pos: Position, symbol: Symbol, comment: String },
+    Item(Object),
     /// APRS message (`:addressee:text{msgno`).
     Message(Message),
     /// Message acknowledgment.

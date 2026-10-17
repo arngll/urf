@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use urf::types::aprs::Station;
 
-use crate::types::{Extension, Located, Payload};
+use crate::types::{Extension, Located, Object, Payload};
 use urf::types::geo::Position;
 
 /// Station aging timeout in seconds (12 hours).
@@ -67,8 +67,8 @@ impl StationDb {
                 }
                 station.last_comment = comment.clone();
             }
-            Payload::Object { pos, symbol, comment, .. }
-            | Payload::Item { pos, symbol, comment, .. } => {
+            Payload::Object(Object { pos, symbol, comment, .. })
+            | Payload::Item(Object { pos, symbol, comment, .. }) => {
                 record_pos(station, pos, now);
                 station.pos = Some(*pos);
                 station.symbol = Some(*symbol);
