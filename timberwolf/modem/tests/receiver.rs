@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: ISC
+
+use twmodem::channel::receive::{Event, Receiver};
+use twmodem::channel::{Modulation, Signal, Tx};
+use twmodem::framing::{self, Framing};
+use twmodem::pipeline::afsk_diversity_specs;
+use twmodem::psk::Mode;
+use twmodem::psk::coding::Code;
+
+const SAMPLE_RATE: f32 = 48000.0;
+
+const FRAME: &[u8] =
+    b"\x82\xa0\xa4\xa6\x40\x40\x60\x9c\x60\x86\x82\x98\x98\x61\x03\xf0One receiver for every modulation.";
+
+/// A burst of `FRAME` under `modulation`, with a second of silence after
+/// it so every receiver's clock runs it out.
+fn burst(modulation: Modulation) -> Signal {
+    let framing = Framing::Hdlc;
+    let bits = framing::burst(
+        &framing::preamble(framing, modulation, None),
+        &[framing::frame(FRAME, framing).unwrap()],
+        &framing::tail(framing, modulation, None),
+    );
+    let mut signal = Tx::new(modulation, SAMPLE_RATE).burst(&bits, framing);
+    match &mut signal {
+        Signal::Real(samples) => samples.resize(samples.len() + SAMPLE_RATE as usize, 0.0),
+        Signal::Iq(samples) => samples.resize(samples.len() + SAMPLE_RATE as usize, Default::default()),
+    }
+    signal
+}
+
+/// The payloads `receiver` decodes from `signal`, a kilosample at a time.
+fn decoded(receiver: &mut Receiver, signal: &Signal) -> Vec<Vec<u8>> {
+    signal
+        .chunks(1024)
+        .flat_map(|samples| receiver.process(samples))
+        .filter_map(|event| match event {
+            Event::Decoded { payload, .. } => Some(payload.to_vec()),
+            Event::Rejected(_) => None,
+        })
+        .collect()
+}
+
+const MODULATIONS: [Modulation; 3] = [
+    Modulation::Afsk1200,
+    Modulation::G3ruh9600,
+    Modulation::Psk { mode: Mode::Qpsk, symbol_rate: 1600.0, rrc_alpha: 0.25, coding: Code::None },
+];
+
+#[test]
+fn a_receiver_built_from_each_modulation_decodes_what_its_transmitter_sends() {
+    for modulation in MODULATIONS {
+        let mut receiver = Receiver::new(modulation, SAMPLE_RATE, &[Framing::Hdlc]);
+        assert_eq!(decoded(&mut receiver, &burst(modulation)), [FRAME.to_vec()]);
+    }
+}
+
+#[test]
+fn an_afsk_receiver_over_its_own_paths_decodes_what_the_transmitter_sends() {
+    let mut receiver =
+        Receiver::afsk(&afsk_diversity_specs(SAMPLE_RATE), SAMPLE_RATE, &[Framing::Hdlc]);
+    assert_eq!(decoded(&mut receiver, &burst(Modulation::Afsk1200)), [FRAME.to_vec()]);
+}
+
+#[test]
+#[should_panic(expected = "the transmitter and receiver of one modulation share a domain")]
+fn samples_of_the_other_domain_are_a_programming_error() {
+    let mut receiver = Receiver::new(Modulation::Afsk1200, SAMPLE_RATE, &[Framing::Hdlc]);
+    let _ = burst(MODULATIONS[2]).chunks(1024).flat_map(|samples| receiver.process(samples)).count();
+}
