@@ -459,14 +459,16 @@ mod tests {
         let defs = |kdl: &str| Definitions::parse(kdl).unwrap();
         assert_eq!(defs(WP).aligned_with(WpCommands::signatures()), Ok(()));
         assert_eq!(defs(CMS).aligned_with(CmsCommands::signatures()), Ok(()));
-        assert_eq!(defs(MAIL).aligned_with(MailCommands::signatures()), Ok(()));
-        assert_eq!(defs(CHAT).aligned_with(ChatCommands::signatures()), Ok(()));
-        assert_eq!(defs(CONVERS).aligned_with(ConversCommands::signatures()), Ok(()));
+        assert_eq!(defs(MAIL).aligned_with(Enter::signatures()), Ok(()));
+        assert_eq!(defs(CHAT).aligned_with(Enter::signatures()), Ok(()));
+        assert_eq!(defs(CONVERS).aligned_with(Enter::signatures()), Ok(()));
         assert_eq!(defs(APRS).aligned_with(AprsCommands::signatures()), Ok(()));
         assert_eq!(defs(APRS_SYSOP).aligned_with(AprsSysopCommands::signatures()), Ok(()));
-        assert_eq!(defs(MAIL).binds(), Some("MailCommands"));
+        assert_eq!(defs(MAIL).binds(), Some("Enter"));
+        assert_eq!(defs(CHAT).binds(), Some("Enter"));
+        assert_eq!(defs(CONVERS).binds(), Some("Enter"));
         let mail = defs(MAIL);
-        assert_eq!(mail.command("bb").unwrap().bind, "bbs");
+        assert_eq!(mail.command("bb").unwrap().bind, "enter");
         assert!(mail.command("ma").is_none());
         assert!(mail.command("m").is_none());
         assert_eq!(defs(WP).command("wp").unwrap().usage(), "WP [call]");
@@ -475,31 +477,31 @@ mod tests {
     #[test]
     fn definitions_that_bind_another_set_are_refused() {
         use crate::definitions::BindingError;
-        let misbound = Definitions::parse(MAIL).unwrap().bound::<ChatCommands>().err();
+        let misbound = Definitions::parse(MAIL).unwrap().bound::<CmsCommands>().err();
         assert_eq!(
             misbound,
-            Some(BindingError::Misbound { bound: "MailCommands".into(), expected: "ChatCommands" })
+            Some(BindingError::Misbound { bound: "Enter".into(), expected: "CmsCommands" })
         );
         assert_eq!(
             misbound.map(|e| e.to_string()).as_deref(),
-            Some("the definitions bind MailCommands, not ChatCommands")
+            Some("the definitions bind Enter, not CmsCommands")
         );
         let unbound = Definitions::parse(
             "command \"n*ew\" category=\"Mail\" help=\"New\" returns=\"msglist\"",
         )
         .unwrap()
-        .bound::<ChatCommands>()
+        .bound::<Enter>()
         .err();
-        assert_eq!(unbound, Some(BindingError::Unbound { expected: "ChatCommands" }));
+        assert_eq!(unbound, Some(BindingError::Unbound { expected: "Enter" }));
         assert_eq!(
             unbound.map(|e| e.to_string()).as_deref(),
-            Some("the definitions bind no set; ChatCommands was expected")
+            Some("the definitions bind no set; Enter was expected")
         );
     }
 
     #[tokio::test]
     async fn the_bbs_has_one_name() {
-        let parser = DefinitionsParser::<MailCommands>::new(Binding::compiled_in(MAIL), ());
+        let parser = DefinitionsParser::<Enter>::new(Binding::compiled_in(MAIL), Next::Bbs);
         let mut stack = CommandStack::new(vec![Box::new(parser)]);
         let mut state = test_state();
         assert_eq!(
@@ -511,9 +513,9 @@ mod tests {
     #[tokio::test]
     async fn the_mode_commands_leave_for_their_mode() {
         let mut stack = CommandStack::new(vec![
-            Box::new(DefinitionsParser::<MailCommands>::new(Binding::compiled_in(MAIL), ())),
-            Box::new(DefinitionsParser::<ChatCommands>::new(Binding::compiled_in(CHAT), ())),
-            Box::new(DefinitionsParser::<ConversCommands>::new(Binding::compiled_in(CONVERS), ())),
+            Box::new(DefinitionsParser::<Enter>::new(Binding::compiled_in(MAIL), Next::Bbs)),
+            Box::new(DefinitionsParser::<Enter>::new(Binding::compiled_in(CHAT), Next::Chat)),
+            Box::new(DefinitionsParser::<Enter>::new(Binding::compiled_in(CONVERS), Next::Convers)),
         ]);
         let mut state = test_state();
         assert_eq!(stack.dispatch("bbs", &mut state).await, vec![Response::Transition(Next::Bbs)]);
