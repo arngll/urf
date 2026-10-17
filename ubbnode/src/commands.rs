@@ -97,9 +97,9 @@ pub(crate) fn cmd_wp(wp: &urf::store::wp::Handle, call: Option<&station::Callsig
 pub(crate) fn cmd_stats(
     uptime: SignedDuration,
     sessions: &[Session],
-    engine: urf::packetd::Attachment,
+    packetd: urf::packetd::Attachment,
 ) -> StatsData {
-    StatsData { system: SystemStats { uptime, sessions: sessions.len() }, engine }
+    StatsData { system: SystemStats { uptime, sessions: sessions.len() }, packetd }
 }
 
 pub(crate) fn users(listed: &[Session], now: jiff::Timestamp) -> crate::command::UsersData {
@@ -122,7 +122,7 @@ pub(crate) fn cmd_dump(
     monitor_log: &urf::monitor::MonitorLog,
     sessions: &[Session],
     mheard: &mheard_store::Handle,
-    engine: urf::packetd::Attachment,
+    packetd: urf::packetd::Attachment,
 ) -> DumpData {
     let session_entries = sessions
         .iter()
@@ -139,7 +139,7 @@ pub(crate) fn cmd_dump(
         monitor_log: monitor_log.len(),
         mheard_count: mheard.count().unwrap_or(0),
         sessions: session_entries,
-        engine,
+        packetd,
     }
 }
 

@@ -237,11 +237,12 @@ impl NodeCommands {
             )),
             Self::Stats => {
                 let up = handles.clock.now().duration_since(handles.started_at);
-                let engine = urf::packetd::Attachment::from(handles.packet.status().await.as_ref());
+                let packetd =
+                    urf::packetd::Attachment::from(handles.packet.status().await.as_ref());
                 shown(&commands::cmd_stats(
                     up.max(jiff::SignedDuration::ZERO),
                     &sessions(handles).await.unwrap_or_default(),
-                    engine,
+                    packetd,
                 ))
             }
             Self::Dump => shown(&commands::cmd_dump(

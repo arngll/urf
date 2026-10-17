@@ -219,7 +219,7 @@ impl ResponseFormat for command::StatsData {
         let sys = &self.system;
         let _ = writeln!(out, "Uptime: {}", format_uptime(sys.uptime));
         let _ = writeln!(out, "Sessions: {}", sys.sessions);
-        let _ = writeln!(out, "packetd: {}", self.engine);
+        let _ = writeln!(out, "packetd: {}", self.packetd);
         out
     }
 }
@@ -292,7 +292,7 @@ impl ResponseFormat for command::DumpData {
         let _ = writeln!(out, "Sessions: {}", self.session_count);
         let _ = writeln!(out, "MonitorLog: {}", self.monitor_log);
         let _ = writeln!(out, "MHeard: {}", self.mheard_count);
-        let _ = writeln!(out, "packetd: {}", self.engine);
+        let _ = writeln!(out, "packetd: {}", self.packetd);
 
         out.push_str("\n--- Active Sessions ---\n");
         for s in &self.sessions {
