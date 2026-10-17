@@ -120,14 +120,8 @@ pub fn format_wx_fields(report: &WeatherReport) -> String {
 ///
 /// Format: `_MMDDhhmm` + weather fields
 /// where `_` is the APRS data type identifier for positionless weather.
-pub fn format_positionless_wx(
-    report: &WeatherReport,
-    month: u8,
-    day: u8,
-    hour: u8,
-    min: u8,
-) -> String {
-    format!("_{:02}{:02}{:02}{:02}{}", month, day, hour, min, format_wx_fields(report))
+pub fn format_positionless_wx(report: &WeatherReport, at: jiff::Timestamp) -> String {
+    format!("{}{}", urf::types::time::utc(at, "_%m%d%H%M"), format_wx_fields(report))
 }
 
 const WEATHER: Symbol = match Symbol::try_new(b'/', b'_') {

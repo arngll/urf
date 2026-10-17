@@ -72,7 +72,11 @@ async fn ask_weather(
 }
 
 fn unix_now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
+    seconds(jiff::Timestamp::now())
+}
+
+fn seconds(at: jiff::Timestamp) -> u64 {
+    u64::try_from(at.as_second()).unwrap_or_default()
 }
 
 fn hear(engine: &mut Engine, received: urf::packet::Received) -> Vec<Action> {
@@ -85,7 +89,7 @@ fn hear(engine: &mut Engine, received: urf::packet::Received) -> Vec<Action> {
     let path =
         ui.via.iter().map(|(hop, repeated)| Hop { call: hop.to_string(), repeated: *repeated });
     let path = Path(path.collect());
-    let when = at.map_or_else(unix_now, |at| u64::try_from(at.as_second()).unwrap_or_default());
+    let when = at.map_or_else(unix_now, seconds);
     engine.process_rf_frame(
         &ui.source.to_string(),
         &ui.destination.to_string(),

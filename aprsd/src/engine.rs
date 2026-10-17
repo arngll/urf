@@ -425,16 +425,10 @@ impl Engine {
         let info = match &self.position {
             Some(position) => weather::format_wx_position(position, report),
             None => {
-                let Some(at) = utc(now) else {
+                let Some(at) = moment(now) else {
                     return actions;
                 };
-                weather::format_positionless_wx(
-                    report,
-                    at.month() as u8,
-                    at.day() as u8,
-                    at.hour() as u8,
-                    at.minute() as u8,
-                )
+                weather::format_positionless_wx(report, at)
             }
         };
         match wanted {
@@ -590,14 +584,11 @@ fn object_report(object: &AprsObject, state: ObjState, now: u64) -> String {
 }
 
 fn zulu(now: u64) -> String {
-    utc(now)
-        .map(|at| format!("{:02}{:02}{:02}z", at.day(), at.hour(), at.minute()))
-        .unwrap_or_default()
+    moment(now).map(|at| urf::types::time::utc(at, "%d%H%Mz")).unwrap_or_default()
 }
 
-fn utc(now: u64) -> Option<jiff::civil::DateTime> {
-    let at = jiff::Timestamp::from_second(i64::try_from(now).ok()?).ok()?;
-    Some(at.to_zoned(jiff::tz::TimeZone::UTC).datetime())
+fn moment(now: u64) -> Option<jiff::Timestamp> {
+    jiff::Timestamp::from_second(i64::try_from(now).ok()?).ok()
 }
 
 /// Check whether an APRS info field is a position report.
