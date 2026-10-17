@@ -409,6 +409,51 @@ abbrev "sp" "send /personal"
 }
 
 #[test]
+fn message_lists_are_read_whole_one_or_from_a_parameter_on() {
+    let t = mail();
+    let read = t.resolve("r 3").unwrap();
+    assert_eq!(read.msg_list("range"), Ok(message::Selection::Ids(vec![message::Id(3)])));
+    let killed = t.resolve("k 3 4").unwrap();
+    assert_eq!(
+        killed.msg_lists("range"),
+        Ok(vec![
+            message::Selection::Ids(vec![message::Id(3)]),
+            message::Selection::Ids(vec![message::Id(4)]),
+        ])
+    );
+    let sent = t.resolve("s KZ2X hello").unwrap();
+    assert_eq!(
+        sent.msg_list_opt("to").unwrap_err().to_string(),
+        "*** SEND: to takes a message list, not \"KZ2X\""
+    );
+}
+
+#[test]
+fn an_integer_is_narrowed_to_the_type_its_operation_takes() {
+    let t = Definitions::parse(
+        r#"command "o*lder" category="Mail" help="Older than" {
+    args {
+        param "days" type="int" range="-36500..36500"
+        param "page" type="int" min=0
+    }
+}"#,
+    )
+    .unwrap();
+    let older = t.resolve("older 30 7").unwrap();
+    assert_eq!(older.int_as::<u32>("days"), Ok(30));
+    assert_eq!(older.int_opt_as::<u16>("page"), Ok(Some(7)));
+    assert_eq!(t.resolve("older 30").unwrap().int_opt_as::<u16>("page"), Ok(None));
+    assert_eq!(
+        t.resolve("older -1").unwrap().int_as::<u32>("days").unwrap_err().to_string(),
+        "*** OLDER: days takes -36500..36500, not \"-1\""
+    );
+    assert_eq!(
+        t.resolve("older 1 -1").unwrap().int_opt_as::<u16>("page").unwrap_err().to_string(),
+        "*** OLDER: page takes an integer, not \"-1\""
+    );
+}
+
+#[test]
 fn the_schema_describes_what_the_loader_reads() {
     let schema: kdl::KdlDocument =
         include_str!("../../../docs/stationd/schema/command-definitions.kdl").parse().unwrap();
