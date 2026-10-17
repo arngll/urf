@@ -173,6 +173,40 @@ fn the_web_terminal_reaches_the_node_prompt_in_a_process_of_its_own() {
     assert!(heard.ends_with("N7LEM > "), "{heard}");
 }
 
+#[test]
+fn a_web_terminal_session_is_listed_from_the_address_the_browser_came_from() {
+    support::ubbnode();
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let dir = tempfile::tempdir().unwrap();
+    let (_stationd, ports) = stationd(dir.path());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (heard, browser) = runtime.block_on(async {
+        let stream = tokio::net::TcpStream::connect(("127.0.0.1", ports.http)).await.unwrap();
+        let browser = stream.local_addr().unwrap();
+        let mut request =
+            format!("ws://127.0.0.1:{}/terminal/ws", ports.http).into_client_request().unwrap();
+        request.headers_mut().insert("authorization", "Basic TjdMRU06czNjcmV0".parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await.unwrap();
+        let mut heard = String::new();
+        let mut asked = false;
+        while !heard.contains("Sessions: 1") || !heard.ends_with("N7LEM > ") {
+            if !asked && heard.ends_with("N7LEM > ") {
+                socket.send(Message::Text("USERS".into())).await.unwrap();
+                asked = true;
+            }
+            match tokio::time::timeout(WITHIN, socket.next()).await {
+                Ok(Some(Ok(message))) => heard.push_str(&message.into_text().unwrap()),
+                other => panic!("no USERS: {other:?} after {heard:?}"),
+            }
+        }
+        (heard, browser)
+    });
+    let http = urf::station::Protocol::Http;
+    assert!(heard.contains(&format!("\n  N7LEM ({http} {browser})")), "{heard}");
+}
+
 #[derive(Debug, PartialEq)]
 enum Ended {
     Eof,
