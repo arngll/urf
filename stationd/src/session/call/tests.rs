@@ -91,25 +91,25 @@ fn to_w1aw(src: &str) -> Endpoint {
 }
 
 #[tokio::test]
-async fn a_caller_over_the_air_calls_from_its_callsign_with_the_ssid_flipped() {
-    let (answered, placed) = place(caller("KZ2X-7", Protocol::Ax25, true)).await;
-    assert_eq!(answered.unwrap(), connected("KZ2X-8"));
-    assert_eq!(placed, Some(to_w1aw("KZ2X-8")));
-}
-
-#[tokio::test]
-async fn a_telnet_or_ssh_caller_calls_from_the_callsign_it_logged_in_as() {
-    for (protocol, user) in [(Protocol::Telnet, "KZ2X"), (Protocol::Ssh, "VK2DOT")] {
+async fn every_caller_calls_from_its_callsign_with_the_ssid_flipped() {
+    for (protocol, user, src) in [
+        (Protocol::Ax25, "KZ2X-7", "KZ2X-8"),
+        (Protocol::NetRom, "KZ2X-1", "KZ2X-14"),
+        (Protocol::Rose, "KZ2X-15", "KZ2X"),
+        (Protocol::Telnet, "KZ2X", "KZ2X-15"),
+        (Protocol::Ssh, "VK2DOT-3", "VK2DOT-12"),
+        (Protocol::Http, "N7LEM", "N7LEM-15"),
+    ] {
         let (answered, placed) = place(caller(user, protocol, true)).await;
-        assert_eq!(answered.unwrap(), connected(user), "{protocol}");
-        assert_eq!(placed, Some(to_w1aw(user)), "{protocol}");
+        assert_eq!(answered.unwrap(), connected(src), "{user} by {protocol}");
+        assert_eq!(placed, Some(to_w1aw(src)), "{user} by {protocol}");
     }
 }
 
 #[tokio::test]
-async fn a_caller_logged_in_as_the_station_or_unproved_is_refused() {
+async fn a_caller_whose_source_is_the_stations_own_callsign_or_unproved_is_refused() {
     for refused in
-        [caller("N7LEM", Protocol::Telnet, true), caller("KZ2X", Protocol::Telnet, false)]
+        [caller("N7LEM-14", Protocol::Telnet, true), caller("KZ2X", Protocol::Telnet, false)]
     {
         let (answered, placed) = place(refused).await;
         assert_eq!(answered.unwrap_err().code(), Code::PermissionDenied);
