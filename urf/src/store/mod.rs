@@ -165,6 +165,14 @@ pub(crate) fn param_u64(n: u64) -> i64 {
 }
 
 #[cfg(test)]
+const TMPFS: &str = "/dev/shm";
+
+#[cfg(test)]
+pub(crate) fn tmpfs_dir() -> tempfile::TempDir {
+    tempfile::tempdir_in(TMPFS).unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::StationConfig;

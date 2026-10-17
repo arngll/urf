@@ -211,7 +211,7 @@ proptest! {
     fn every_read_of_the_hadr_store_agrees_with_a_model_across_reopening(
         ops in proptest::collection::vec(op(), 1..=50)
     ) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::store::tmpfs_dir();
         let path = dir.path().join("hadr.db");
         let mut store = Handle::open(&path).unwrap();
         let mut model = Model::default();

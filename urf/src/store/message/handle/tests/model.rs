@@ -263,7 +263,7 @@ struct Subject {
 
 impl Subject {
     fn open() -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::store::tmpfs_dir();
         let path = dir.path().join("messages.db");
         let store = Handle::open(&path, &crate::test_util::test_call()).unwrap();
         Self { _dir: dir, path, store }
