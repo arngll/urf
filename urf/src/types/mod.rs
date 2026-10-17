@@ -5,7 +5,6 @@
 
 #[cfg(feature = "full")]
 pub mod abtp;
-#[cfg(feature = "full")]
 pub mod aprs;
 pub mod arngll;
 #[cfg(feature = "full")]
@@ -16,7 +15,6 @@ pub mod duration;
 pub mod email;
 #[cfg(feature = "full")]
 pub mod fwd_history;
-#[cfg(feature = "full")]
 pub mod geo;
 #[cfg(feature = "full")]
 pub mod ha;

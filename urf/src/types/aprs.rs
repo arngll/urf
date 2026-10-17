@@ -5,6 +5,7 @@ use std::fmt;
 
 use super::geo::Position;
 
+#[cfg(feature = "full")]
 mod wire;
 
 /// APRS symbol table/overlay and code.
