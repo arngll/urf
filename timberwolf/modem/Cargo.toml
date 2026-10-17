@@ -1,11 +1,13 @@
 [package]
 name = "twmodem"
-version = "0.1.0"
-edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
-thiserror = "2"
-bytes = "1"
+thiserror.workspace = true
+bytes.workspace = true
 twl2 = { path = "../l2" }
 labrador-ldpc = "1.2"
 num-complex = "0.4"
@@ -15,7 +17,7 @@ modem-api.workspace = true
 strum.workspace = true
 
 [dev-dependencies]
-proptest = "1"
+proptest.workspace = true
 criterion = { version = "0.8", features = ["html_reports"] }
 
 [[bench]]

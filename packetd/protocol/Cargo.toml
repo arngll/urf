@@ -11,15 +11,15 @@ urf = { path = "../../urf", default-features = false }
 urf-protocol.workspace = true
 thiserror.workspace = true
 aes = "0.9"
-bitflags = "2"
+bitflags.workspace = true
 bytes.workspace = true
-crc = "3"
+crc.workspace = true
 bitfield-struct = "0.13"
 flate2 = "1"
 ocb3 = "0.2"
-winnow = "1"
+winnow.workspace = true
 strum.workspace = true
-num_enum = "0.7"
+num_enum.workspace = true
 
 [dev-dependencies]
 urf = { path = "../../urf", default-features = false, features = ["test-util"] }

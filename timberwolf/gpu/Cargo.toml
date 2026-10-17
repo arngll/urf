@@ -1,7 +1,9 @@
 [package]
 name = "twgpu"
-version = "0.1.0"
-edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
 wgpu = "30"
@@ -9,8 +11,8 @@ pollster = "1"
 bytemuck = { version = "1", features = ["derive"] }
 twmodem = { path = "../modem" }
 labrador-ldpc = "1.2"
-serde_json = "1"
-thiserror = "2"
+serde_json.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
-fastrand = "2"
+fastrand.workspace = true

@@ -1,20 +1,21 @@
 [package]
 name = "kissemud"
-version = "0.1.0"
-edition = "2024"
-license = "ISC"
+rust-version.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 description = "A TNC emulator: TNC2 command mode on a PTY, speaking packetd's session interface"
 
 [dependencies]
 clap.workspace = true
-anyhow = "1"
-kdl = "6"
+anyhow.workspace = true
+kdl.workspace = true
 nix = { version = "0.31", features = ["fs", "term"] }
 urf-protocol = { workspace = true }
-thiserror = "2"
-tokio = { version = "1", features = ["full"] }
-tokio-stream = { version = "0.1", features = ["sync"] }
-tracing = "0.1"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["full"] }
+tokio-stream = { workspace = true, features = ["sync"] }
+tracing.workspace = true
 urf = { path = "../urf", default-features = false, features = ["telemetry", "shutdown", "dial", "packet-api", "kdl", "retry"] }
 
 [dev-dependencies]

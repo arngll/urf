@@ -131,6 +131,7 @@ rustls-pki-types = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
+sha2-11 = { workspace = true, optional = true }
 srp = { workspace = true, optional = true }
 strsim = { workspace = true, optional = true }
 strum.workspace = true
@@ -153,9 +154,8 @@ station-api = { workspace = true, optional = true }
 md-5 = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 cobs = { workspace = true, optional = true }
-sha2-11 = { package = "sha2", version = "0.11", optional = true }
-retrocompressor = { version = "1.0.1", optional = true }
-wildmatch = { version = "2.6.1", optional = true }
+retrocompressor = { workspace = true, optional = true }
+wildmatch = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
 crc = { workspace = true, optional = true }
 crc32fast = { workspace = true, optional = true }

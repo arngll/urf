@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
+use sha2_11::Sha256;
 
 use super::{Number, Refused};
 

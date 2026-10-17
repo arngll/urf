@@ -9,12 +9,12 @@ description = "What the live tests of packetd, stationd and ubbnode share: guard
 
 [dependencies]
 tempfile.workspace = true
-rustix = { version = "1", features = ["fs", "process", "pty", "termios"] }
-anstream = { version = "1", default-features = false }
-tokio = { version = "1", features = ["time"] }
+rustix = { workspace = true, features = ["fs", "process", "pty", "termios"] }
+anstream.workspace = true
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt", "macros"] }
+tokio = { workspace = true, features = ["rt", "macros"] }
 
 [lints]
 workspace = true
