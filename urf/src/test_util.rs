@@ -130,6 +130,7 @@ pub struct Double {
     pub routes: Option<crate::types::netrom::routing::Tables>,
     pub answering:
         Option<tokio::sync::mpsc::Sender<(crate::transport::Endpoint, crate::circuit::Circuit)>>,
+    pub ui: Option<tokio::sync::mpsc::UnboundedSender<crate::packet::SentUi>>,
     pub status: Option<crate::transport::Status>,
 }
 
@@ -158,12 +159,18 @@ impl Double {
             Box::new(move |endpoint| {
                 let calls = calls.clone();
                 Box::pin(async move {
+                    use crate::transport::{Endpoint, Protocol};
                     let (near, far) = crate::circuit::pair(16);
+                    let (protocol, port) = match &endpoint {
+                        Endpoint::Ax25 { port, .. } => (Protocol::Ax25, port.clone()),
+                        Endpoint::Netrom { .. } => (Protocol::Netrom, None),
+                        Endpoint::Rose { .. } => (Protocol::Rose, None),
+                    };
                     calls.send((endpoint, far)).await.expect("the test holds the far end");
                     Ok(crate::transport::Established {
                         id: crate::transport::CircuitId(9),
-                        protocol: crate::transport::Protocol::Ax25,
-                        port: Some(crate::types::port::Name::parse("vhf0").unwrap()),
+                        protocol,
+                        port,
                         circuit: near,
                     })
                 })
@@ -172,7 +179,7 @@ impl Double {
         crate::packet::Protocol::double(crate::packet::Scripted {
             ports: ports_named(&self.ports),
             dial,
-            ui: None,
+            ui: self.ui,
             routes: self.routes,
             status: self.status,
         })

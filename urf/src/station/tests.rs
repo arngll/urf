@@ -5,7 +5,6 @@ use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 use station_api::v1;
-use tokio::net::UnixStream;
 
 use super::Socket;
 
@@ -127,17 +126,12 @@ async fn a_child_reaches_stationd_over_the_socket_it_inherits() {
         .unwrap();
     drop(theirs);
     let child = tokio::task::spawn_blocking(move || child.wait_with_output());
-    ours.set_nonblocking(true).unwrap();
-    let ours = UnixStream::from_std(ours).unwrap();
-    let server = tokio::spawn(
+    let server = tokio::spawn(crate::test_util::serve_station(
         tonic::transport::Server::builder()
             .add_service(v1::sessions_server::SessionsServer::new(Table))
-            .add_service(v1::tty_server::TtyServer::new(Discipline))
-            .serve_with_incoming(tokio_stream::StreamExt::chain(
-                tokio_stream::once(Ok::<_, std::io::Error>(ours)),
-                tokio_stream::pending(),
-            )),
-    );
+            .add_service(v1::tty_server::TtyServer::new(Discipline)),
+        ours,
+    ));
     let output = child.await.unwrap().unwrap();
     server.abort();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

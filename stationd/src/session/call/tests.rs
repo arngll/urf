@@ -58,7 +58,7 @@ async fn first(packetd: Packetd, caller: Caller) -> Result<v1::CallDown, tonic::
 
 async fn place(caller: Caller) -> (Result<v1::CallDown, tonic::Status>, Option<Endpoint>) {
     let (calls, mut placed) = mpsc::channel(1);
-    let answered = first(Packetd::double(Scripted::answering(calls)), caller).await;
+    let answered = first(urf::test_util::Double::answering(calls).protocol(), caller).await;
     let endpoint = placed.try_recv().ok().map(|(endpoint, _)| endpoint);
     (answered, endpoint)
 }
@@ -120,7 +120,7 @@ async fn a_caller_logged_in_as_the_station_or_unproved_is_refused() {
 #[tokio::test]
 async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() {
     let (calls, mut placed) = mpsc::channel(1);
-    let packetd = Packetd::double(Scripted::answering(calls));
+    let packetd = urf::test_util::Double::answering(calls).protocol();
     let call = Call {
         calls: Calls::new(Some(Arc::new(packetd)), BTreeSet::new()),
         caller: caller("KZ2X-7", Protocol::NetRom, true),

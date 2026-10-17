@@ -176,11 +176,12 @@ fn two_meters() -> BTreeMap<port::Num, Port> {
 async fn a_double_answers_from_a_circuit_pair_and_records_what_it_sends() {
     let (calls, mut dialled) = mpsc::channel(1);
     let (ui, mut sent) = mpsc::unbounded_channel();
-    let protocol = Protocol::double(Scripted {
-        ports: two_meters(),
+    let protocol = crate::test_util::Double {
+        ports: vec![(1, "2m")],
         ui: Some(ui),
-        ..Scripted::answering(calls)
-    });
+        ..crate::test_util::Double::answering(calls)
+    }
+    .protocol();
     assert_eq!(protocol.ports(), two_meters());
     let endpoint = Endpoint::Netrom { dst: id("W1AW"), user: id("N7LEM") };
     let mut placed = protocol.connect(endpoint.clone()).await.unwrap();

@@ -194,25 +194,6 @@ pub struct Scripted {
 
 #[cfg(any(test, feature = "test-util"))]
 impl Scripted {
-    pub fn answering(
-        calls: tokio::sync::mpsc::Sender<(Endpoint, crate::circuit::Circuit)>,
-    ) -> Self {
-        let dial: Dial = Box::new(move |endpoint| {
-            let calls = calls.clone();
-            Box::pin(async move {
-                let (near, far) = crate::circuit::pair(16);
-                let (protocol, port) = match &endpoint {
-                    Endpoint::Ax25 { port, .. } => (transport::Protocol::Ax25, port.clone()),
-                    Endpoint::Netrom { .. } => (transport::Protocol::Netrom, None),
-                    Endpoint::Rose { .. } => (transport::Protocol::Rose, None),
-                };
-                calls.send((endpoint, far)).await.map_err(failed)?;
-                Ok(transport::Established { id: CircuitId(1), protocol, port, circuit: near })
-            })
-        });
-        Self { dial: Some(dial), ..Self::default() }
-    }
-
     async fn connect(&self, endpoint: Endpoint) -> Result<transport::Established, ProtocolError> {
         match &self.dial {
             Some(dial) => dial(endpoint).await,
