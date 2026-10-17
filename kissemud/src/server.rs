@@ -79,7 +79,7 @@ async fn tnc_emu_loop(
     packetd: urf::dial::Address,
 ) -> Result<(), Error> {
     let pty = AsyncFd::with_interest(master, Interest::READABLE | Interest::WRITABLE)?;
-    let client = engine::dial(&packetd).await?;
+    let client = engine::dial(&packetd).await;
     let (hearing, mut heard) = mpsc::channel(QUEUE);
     let (placing, mut placed) = mpsc::channel(4);
     let mut emulator = Emulator {

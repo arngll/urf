@@ -69,7 +69,16 @@ pub(crate) enum Error {
 
 pub(crate) type Client = urf::packet::Handle;
 
-pub(crate) async fn dial(address: &urf::dial::Address) -> Result<Client, Error> {
+const FIRST_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+const LONGEST_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+pub(crate) async fn dial(address: &urf::dial::Address) -> Client {
+    urf::retry::Backoff::doubling(FIRST_RETRY, LONGEST_RETRY)
+        .until_ok("packetd is out of reach", || attach(address))
+        .await
+}
+
+async fn attach(address: &urf::dial::Address) -> Result<Client, Error> {
     let channel = urf::dial::dial(address).await.map_err(|e| Error::Refused(e.to_string()))?;
     urf::packet::Handle::register(channel).await.map_err(|e| Error::Refused(e.to_string()))
 }
