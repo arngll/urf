@@ -20,11 +20,13 @@ fn answering(tx_queue: Vec<TxEntry>) -> LinePhase {
 fn their_proposal(bid: &str, size: usize) -> Vec<String> {
     let proposal = Proposal::Message(proposal::Message {
         format: Kind::Binary,
-        msg_type: message::Type::Personal,
-        from: "VK2DOT".into(),
-        to: "N7LEM".into(),
-        at_bbs: crate::types::message::At::new("NOAM"),
-        bid: crate::types::message::Bid::new(bid).unwrap(),
+        header: proposal::Header {
+            msg_type: message::Type::Personal,
+            from: "VK2DOT".into(),
+            to: "N7LEM".into(),
+            at_bbs: crate::types::message::At::new("NOAM"),
+            bid: crate::types::message::Bid::new(bid).unwrap(),
+        },
         size,
     });
     let (lines, trailer) = proposal::encode_proposals(&[proposal]);
@@ -93,11 +95,13 @@ fn make_tx_entry(msg_id: message::Id, to: &str, bid: &str, body: &[u8]) -> TxEnt
     TxEntry {
         proposal: proposal::Message {
             format: Kind::Binary,
-            msg_type: message::Type::Personal,
-            from: "N7LEM".into(),
-            to: to.into(),
-            at_bbs: crate::types::message::At::new("NOAM"),
-            bid: crate::types::message::Bid::new(bid).unwrap(),
+            header: proposal::Header {
+                msg_type: message::Type::Personal,
+                from: "N7LEM".into(),
+                to: to.into(),
+                at_bbs: crate::types::message::At::new("NOAM"),
+                bid: crate::types::message::Bid::new(bid).unwrap(),
+            },
             size: body.len(),
         },
         msg_id,
@@ -529,11 +533,13 @@ fn a_b2_message_keeps_the_bbs_it_is_addressed_to() {
     use crate::mail::fbb::bodies::Bodies;
     let sending = proposal::Message {
         format: Kind::Binary,
-        msg_type: message::Type::Personal,
-        from: "KD8XYZ".into(),
-        to: "KD8QQQ".into(),
-        at_bbs: crate::types::message::At::new("AB8PB"),
-        bid: crate::types::message::Bid::new("1_AB8PA").unwrap(),
+        header: proposal::Header {
+            msg_type: message::Type::Personal,
+            from: "KD8XYZ".into(),
+            to: "KD8QQQ".into(),
+            at_bbs: crate::types::message::At::new("AB8PB"),
+            bid: crate::types::message::Bid::new("1_AB8PA").unwrap(),
+        },
         size: 5,
     };
     let when = Timestamp::from_second(1_700_000_000).unwrap();

@@ -243,7 +243,7 @@ fn build_tx_queue_reads_bodies() {
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].msg_id, msg_id);
     assert_eq!(String::from_utf8(queue[0].body.clone()).unwrap(), r_lined("wx data"));
-    assert_eq!(queue[0].proposal.to, "WX");
+    assert_eq!(queue[0].proposal.header.to, "WX");
 }
 
 #[test]
@@ -555,11 +555,13 @@ fn a_known_bid_is_declined_and_the_rest_accepted() {
     let proposal = |bid: &str| {
         Proposal::Message(proposal::Message {
             format: Kind::Binary,
-            msg_type: message::Type::Bulletin,
-            from: "VK2DOT".into(),
-            to: "WX".into(),
-            at_bbs: urf::types::message::At::new("WW"),
-            bid: urf::types::message::Bid::new(bid).unwrap(),
+            header: proposal::Header {
+                msg_type: message::Type::Bulletin,
+                from: "VK2DOT".into(),
+                to: "WX".into(),
+                at_bbs: urf::types::message::At::new("WW"),
+                bid: urf::types::message::Bid::new(bid).unwrap(),
+            },
             size: 4,
         })
     };
@@ -577,11 +579,13 @@ fn a_message_entered_here_and_proposed_back_is_declined() {
     store.create_message(make_message("VK2DOT", "", message::Type::Personal), "a").unwrap();
     let back = Proposal::Message(proposal::Message {
         format: Kind::Binary,
-        msg_type: message::Type::Personal,
-        from: "N7LEM".into(),
-        to: "VK2DOT".into(),
-        at_bbs: urf::types::message::At::new("KZ2X"),
-        bid: urf::types::message::Bid::new("1_KZ2X").unwrap(),
+        header: proposal::Header {
+            msg_type: message::Type::Personal,
+            from: "N7LEM".into(),
+            to: "VK2DOT".into(),
+            at_bbs: urf::types::message::At::new("KZ2X"),
+            bid: urf::types::message::Bid::new("1_KZ2X").unwrap(),
+        },
         size: 4,
     });
 
@@ -597,11 +601,13 @@ fn a_bid_the_store_cannot_check_is_deferred_not_taken() {
     let proposal = |bid: &str| {
         Proposal::Message(proposal::Message {
             format: Kind::Binary,
-            msg_type: message::Type::Bulletin,
-            from: "VK2DOT".into(),
-            to: "WX".into(),
-            at_bbs: urf::types::message::At::new("WW"),
-            bid: urf::types::message::Bid::new(bid).unwrap(),
+            header: proposal::Header {
+                msg_type: message::Type::Bulletin,
+                from: "VK2DOT".into(),
+                to: "WX".into(),
+                at_bbs: urf::types::message::At::new("WW"),
+                bid: urf::types::message::Bid::new(bid).unwrap(),
+            },
             size: 4,
         })
     };
@@ -981,11 +987,13 @@ fn a_proposal_the_filters_would_refuse_is_refused_before_its_body_comes() {
     let proposed = |kind, from: &str, size| {
         Proposal::Message(proposal::Message {
             format: Kind::Ascii,
-            msg_type: kind,
-            from: from.into(),
-            to: "ALL".into(),
-            at_bbs: urf::types::message::At::new("NOAM"),
-            bid: urf::types::message::Bid::new(&format!("{from}_{size}")).unwrap(),
+            header: proposal::Header {
+                msg_type: kind,
+                from: from.into(),
+                to: "ALL".into(),
+                at_bbs: urf::types::message::At::new("NOAM"),
+                bid: urf::types::message::Bid::new(&format!("{from}_{size}")).unwrap(),
+            },
             size,
         })
     };

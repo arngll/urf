@@ -84,7 +84,7 @@ pub(crate) async fn run_forward_session(
                 idle = flags.idle_time.or(idle);
                 // Apply msg_filter to TX queue
                 if let Some(ref filter) = flags.msg_filter {
-                    tx_queue.retain(|entry| filter.allows(entry.proposal.msg_type));
+                    tx_queue.retain(|entry| filter.allows(entry.proposal.header.msg_type));
                 }
             }
             Err(e) => {

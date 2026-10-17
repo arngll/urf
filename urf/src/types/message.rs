@@ -381,6 +381,24 @@ pub mod blank_or {
     }
 }
 
+pub mod word {
+    use super::Word;
+
+    pub fn serialize<W: Word, S: serde::Serializer>(
+        word: &W,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(word.as_str())
+    }
+
+    pub fn deserialize<'de, W: Word, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<W, D::Error> {
+        let text: String = serde::Deserialize::deserialize(deserializer)?;
+        W::new(&text).ok_or_else(|| serde::de::Error::custom(format!("{text:?} is blank")))
+    }
+}
+
 /// Message type: Personal, Bulletin, or Traffic.
 ///
 /// The strum names are the B2 header spellings, where a personal

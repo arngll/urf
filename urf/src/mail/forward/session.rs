@@ -48,7 +48,7 @@ impl Ledger {
             .iter()
             .map(|entry| {
                 let proposal = &entry.proposal;
-                proposal.at_bbs.as_deref().unwrap_or(&proposal.to)
+                proposal.header.at_bbs.as_deref().unwrap_or(&proposal.header.to)
             })
             .filter_map(message::At::new)
             .collect();
@@ -560,11 +560,13 @@ mod tests {
         TxEntry {
             proposal: crate::mail::fbb::proposal::Message {
                 format: crate::mail::fbb::proposal::Kind::Binary,
-                msg_type: message::Type::Personal,
-                from: "N7LEM".into(),
-                to: to.into(),
-                at_bbs: crate::types::message::At::new(at_bbs),
-                bid: crate::types::message::Bid::new(&format!("{msg_id}_N7LEM")).unwrap(),
+                header: crate::mail::fbb::proposal::Header {
+                    msg_type: message::Type::Personal,
+                    from: "N7LEM".into(),
+                    to: to.into(),
+                    at_bbs: crate::types::message::At::new(at_bbs),
+                    bid: crate::types::message::Bid::new(&format!("{msg_id}_N7LEM")).unwrap(),
+                },
                 size,
             },
             msg_id: message::Id(msg_id),

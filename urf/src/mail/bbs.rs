@@ -8,10 +8,7 @@
 //! command parsing are the responsibility of the UIs, ubbnode's `TextUi`
 //! and stationd's webmail.
 
-use crate::config::FilterResult;
 use crate::mail::BbsConfig;
-use crate::mail::filters;
-use crate::mail::filters::Filter as _;
 use crate::store::StoreError;
 use crate::store::message as message_store;
 use crate::store::profile;
@@ -373,50 +370,29 @@ impl Bbs {
     /// that never happens the task's own timer finds the message
     /// anyway (usrv-3gx).
     pub fn store(&self, outgoing: Outgoing) -> Result<SendResult, SendError> {
+        use crate::mail::delivery::{Accepted, Taking};
+        use crate::mail::forward::Rejection;
         let Outgoing { kind: msg_type, dst, bid, subject, body, attachments } = outgoing;
-        let columns = dst.columns();
-        let filter_result = self.config.filters.what_to_do(&filters::Message {
-            kind: msg_type,
-            from: self.operator.as_str(),
-            to: &columns.to,
-            at: &columns.at,
-            bid: bid.as_ref(),
-            subject: &subject,
-            body: &body,
-            length: body.len(),
-        });
-
-        let now = self.clock.now();
-        let held = match filter_result {
-            FilterResult::Reject => return Ok(SendResult::Rejected),
-            FilterResult::Hold => true,
-            FilterResult::Accept => false,
-        };
-
-        let header = message::New {
+        let delivery = crate::mail::Delivery {
             msg_type,
             from: self.operator.as_str().into(),
             dst,
             bid,
             subject,
-            created: now,
-            attachments: attachments.iter().map(crate::mail::Attachment::descriptor).collect(),
-            held,
+            body: bytes::Bytes::from(body),
+            attachments,
         };
-
-        let id = if attachments.is_empty() {
-            self.messages.create_message(header.clone(), &body)?
-        } else {
-            let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
-            self.messages.create_message_with_attachments(header.clone(), &body, &data)?
+        let taking = Taking {
+            store: &self.messages,
+            filters: &self.config.filters,
+            sysop: &self.config.sysop,
         };
-        if held {
-            let (notice, text) =
-                self.config.sysop.held(id, &header, crate::mail::sysop::Hold::Filter, now);
-            self.messages.create_message(notice, &text)?;
-            Ok(SendResult::Held(id))
-        } else {
-            Ok(SendResult::Saved(id))
+        match delivery.accept(&taking, None, self.clock.now()) {
+            Ok(Accepted::Stored(id)) => Ok(SendResult::Saved(id)),
+            Ok(Accepted::Held(id)) => Ok(SendResult::Held(id)),
+            Err(Rejection::Filtered) => Ok(SendResult::Rejected),
+            Err(Rejection::DuplicateBid(bid)) => Err(StoreError::DuplicateBid(bid).into()),
+            Err(Rejection::Store(e)) => Err(e.into()),
         }
     }
 

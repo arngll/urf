@@ -40,7 +40,7 @@ pub enum Proposal {
 impl Proposal {
     pub fn bid(&self) -> &Bid {
         match self {
-            Self::Message(message) => &message.bid,
+            Self::Message(message) => &message.header.bid,
             Self::Encapsulated { bid, .. } => bid,
         }
     }
@@ -50,22 +50,41 @@ impl Proposal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub format: Kind,
+    pub header: Header,
+    /// Uncompressed message body size in bytes.
+    pub size: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Header {
     /// Message type: Personal, Bulletin, or Traffic.
     pub msg_type: message::Type,
     pub from: message::Originator,
     /// Destination callsign or bulletin category.
     pub to: message::Recipient,
     /// Destination BBS hierarchical address (e.g. `NOAM`).
+    #[serde(rename = "at", with = "message::blank_or")]
     pub at_bbs: Option<message::At>,
     /// Bulletin ID for duplicate detection.
+    #[serde(with = "message::word")]
     pub bid: Bid,
-    /// Uncompressed message body size in bytes.
-    pub size: usize,
 }
 
-impl Message {
+impl Header {
     pub(crate) fn dst(&self) -> message::Destination {
         message::Destination::Station { to: self.to.clone(), at: self.at_bbs.clone() }
+    }
+
+    pub(crate) fn delivery(&self, subject: String, body: bytes::Bytes) -> crate::mail::Delivery {
+        crate::mail::Delivery {
+            msg_type: self.msg_type,
+            from: self.from.clone(),
+            dst: self.dst(),
+            bid: Some(self.bid.clone()),
+            subject,
+            body,
+            attachments: Vec::new(),
+        }
     }
 }
 
@@ -232,11 +251,13 @@ fn message_proposal(format: Kind, input: &mut &str) -> Result<Proposal, Proposal
     }
     Ok(Proposal::Message(Message {
         format,
-        msg_type,
-        from: from.into(),
-        at_bbs: message::At::new(at_bbs),
-        to: to.into(),
-        bid,
+        header: Header {
+            msg_type,
+            from: from.into(),
+            at_bbs: message::At::new(at_bbs),
+            to: to.into(),
+            bid,
+        },
         size,
     }))
 }
@@ -270,11 +291,11 @@ pub fn encode_proposal_line(p: &Proposal) -> String {
         Proposal::Message(m) => format!(
             "{} {} {} {} {} {} {}",
             m.format.as_str(),
-            m.msg_type.as_char(),
-            proposed_from(&m.from),
-            m.at_bbs.as_deref().unwrap_or(""),
-            m.to,
-            m.bid,
+            m.header.msg_type.as_char(),
+            proposed_from(&m.header.from),
+            m.header.at_bbs.as_deref().unwrap_or(""),
+            m.header.to,
+            m.header.bid,
             m.size,
         ),
     }
@@ -351,6 +372,27 @@ pub fn encode_proposals(proposals: &[Proposal]) -> (Vec<String>, String) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_proposed_message_is_delivered_from_its_sender_to_its_address_under_its_bid() {
+        let Ok(Proposal::Message(proposed)) =
+            parse_proposal_line("FB P N7LEM NOAM VK2DOT 12345_N7LEM 4")
+        else {
+            panic!("an FB proposal")
+        };
+        assert_eq!(
+            proposed.header.delivery("Hi".into(), bytes::Bytes::from_static(b"body")),
+            crate::mail::Delivery {
+                msg_type: message::Type::Personal,
+                from: "N7LEM".into(),
+                dst: crate::test_util::station("VK2DOT", "NOAM"),
+                bid: message::Bid::new("12345_N7LEM"),
+                subject: "Hi".into(),
+                body: bytes::Bytes::from_static(b"body"),
+                attachments: Vec::new(),
+            }
+        );
+    }
+
     fn named(
         format: Kind,
         msg_type: message::Type,
@@ -362,11 +404,13 @@ mod tests {
     ) -> Proposal {
         Proposal::Message(Message {
             format,
-            msg_type,
-            from: from.into(),
-            to: to.into(),
-            at_bbs: crate::types::message::At::new(at_bbs),
-            bid: crate::types::message::Bid::new(bid).unwrap(),
+            header: crate::mail::fbb::proposal::Header {
+                msg_type,
+                from: from.into(),
+                to: to.into(),
+                at_bbs: crate::types::message::At::new(at_bbs),
+                bid: crate::types::message::Bid::new(bid).unwrap(),
+            },
             size,
         })
     }

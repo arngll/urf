@@ -148,11 +148,11 @@ fn read_format(kind: v1::Format) -> Result<Kind, Error> {
 pub fn proposed(message: &proposal::Message) -> v1::ProposedMessage {
     v1::ProposedMessage {
         format: format(message.format).into(),
-        r#type: message_type(message.msg_type).into(),
-        from: message.from.to_string(),
-        to: message.to.to_string(),
-        at: message.at_bbs.as_ref().map(ToString::to_string).unwrap_or_default(),
-        bid: message.bid.to_string(),
+        r#type: message_type(message.header.msg_type).into(),
+        from: message.header.from.to_string(),
+        to: message.header.to.to_string(),
+        at: message.header.at_bbs.as_ref().map(ToString::to_string).unwrap_or_default(),
+        bid: message.header.bid.to_string(),
         size: wide(message.size),
     }
 }
@@ -160,11 +160,13 @@ pub fn proposed(message: &proposal::Message) -> v1::ProposedMessage {
 pub fn read_proposed(message: v1::ProposedMessage) -> Result<proposal::Message, Error> {
     Ok(proposal::Message {
         format: read_format(message.format())?,
-        msg_type: read_message_type(message.r#type())?,
-        from: message.from.into(),
-        to: message.to.into(),
-        at_bbs: message::At::new(&message.at),
-        bid: bid(&message.bid)?,
+        header: proposal::Header {
+            msg_type: read_message_type(message.r#type())?,
+            from: message.from.into(),
+            to: message.to.into(),
+            at_bbs: message::At::new(&message.at),
+            bid: bid(&message.bid)?,
+        },
         size: length(message.size),
     })
 }

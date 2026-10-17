@@ -49,34 +49,16 @@ use crate::mail::Delivery;
 use crate::mail::abtp::session::AbtpSession;
 use crate::mail::abtp::session::Action;
 use crate::mail::abtp::session::Transfer;
+use crate::mail::fbb::proposal;
 use crate::mail::session::TxEntry;
 use crate::types::abtp::Key;
 use crate::types::message;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Envelope {
-    pub from: message::Originator,
-    pub to: message::Recipient,
-    #[serde(with = "message::blank_or")]
-    pub at: Option<message::At>,
-    #[serde(with = "message::blank_or")]
-    pub bid: Option<message::Bid>,
-    pub subject: String,
-    pub msg_type: message::Type,
-}
-
-impl Envelope {
-    pub fn delivery(&self, body: Bytes) -> Delivery {
-        Delivery {
-            msg_type: self.msg_type,
-            from: self.from.clone(),
-            dst: message::Destination::Station { to: self.to.clone(), at: self.at.clone() },
-            bid: self.bid.clone(),
-            subject: self.subject.clone(),
-            body,
-            attachments: Vec::new(),
-        }
-    }
+    #[serde(flatten)]
+    header: proposal::Header,
+    subject: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -89,14 +71,7 @@ pub(crate) enum EnvelopeError {
 
 impl Envelope {
     pub(crate) fn of(entry: &TxEntry) -> Self {
-        Self {
-            from: entry.proposal.from.clone(),
-            to: entry.proposal.to.clone(),
-            at: entry.proposal.at_bbs.clone(),
-            bid: Some(entry.proposal.bid.clone()),
-            subject: entry.subject.clone(),
-            msg_type: entry.proposal.msg_type,
-        }
+        Self { header: entry.proposal.header.clone(), subject: entry.subject.clone() }
     }
 
     pub(crate) fn encode(&self, body: &[u8]) -> Vec<u8> {
@@ -190,7 +165,7 @@ pub mod outbound {
             let payload = Envelope::of(&entry).encode(&entry.body);
             let crc32 = crc32fast::hash(&payload);
             let transfer = Transfer {
-                filename: entry.proposal.bid.to_string(),
+                filename: entry.proposal.header.bid.to_string(),
                 total_size: payload.len() as u64,
                 crc32,
                 compressed: false,
@@ -322,7 +297,8 @@ pub mod inbound {
             match Envelope::decode(received) {
                 Ok((envelope, body)) => {
                     self.stage = Stage::Answering { crc32 };
-                    steps.push(Step::Store(envelope.delivery(Bytes::copy_from_slice(body))));
+                    let body = Bytes::copy_from_slice(body);
+                    steps.push(Step::Store(envelope.header.delivery(envelope.subject, body)));
                 }
                 Err(e) => self.session.refuse(&e.to_string())?,
             }
@@ -380,11 +356,13 @@ mod tests {
         TxEntry {
             proposal: proposal::Message {
                 format: Kind::Binary,
-                msg_type: message::Type::Personal,
-                from: "N7LEM".into(),
-                to: "VK2DOT".into(),
-                at_bbs: crate::types::message::At::new("NOAM"),
-                bid: crate::types::message::Bid::new(bid).unwrap(),
+                header: proposal::Header {
+                    msg_type: message::Type::Personal,
+                    from: "N7LEM".into(),
+                    to: "VK2DOT".into(),
+                    at_bbs: crate::types::message::At::new("NOAM"),
+                    bid: crate::types::message::Bid::new(bid).unwrap(),
+                },
                 size: body.len(),
             },
             msg_id: message::Id(id),
@@ -396,23 +374,37 @@ mod tests {
 
     fn envelope() -> Envelope {
         Envelope {
-            from: "N7LEM".into(),
-            to: "VK2DOT".into(),
-            at: crate::types::message::At::new("NOAM"),
-            bid: crate::types::message::Bid::new("12345_N7LEM"),
+            header: proposal::Header {
+                msg_type: message::Type::Personal,
+                from: "N7LEM".into(),
+                to: "VK2DOT".into(),
+                at_bbs: crate::types::message::At::new("NOAM"),
+                bid: crate::types::message::Bid::new("12345_N7LEM").unwrap(),
+            },
             subject: "Test message".into(),
-            msg_type: message::Type::Personal,
         }
     }
 
     #[test]
     fn the_envelope_is_json_then_nul_then_the_body() {
         let payload = envelope().encode(b"hello world");
-        let mut expected = br#"{"from":"N7LEM","to":"VK2DOT","at":"NOAM","bid":"12345_N7LEM","subject":"Test message","msg_type":"P"}"#.to_vec();
+        let mut expected = br#"{"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"NOAM","bid":"12345_N7LEM","subject":"Test message"}"#.to_vec();
         expected.push(0);
         expected.extend_from_slice(b"hello world");
         assert_eq!(payload, expected);
         assert_eq!(Envelope::decode(&payload), Ok((envelope(), &b"hello world"[..])));
+    }
+
+    #[test]
+    fn an_envelope_with_a_blank_bid_is_refused() {
+        let mut payload =
+            br#"{"msg_type":"P","from":"N7LEM","to":"VK2DOT","at":"","bid":"","subject":"Hi"}"#
+                .to_vec();
+        payload.push(0);
+        assert_eq!(
+            Envelope::decode(&payload),
+            Err(EnvelopeError::Header(r#""" is blank at line 1 column 77"#.into()))
+        );
     }
 
     #[test]
@@ -690,17 +682,19 @@ mod tests {
                 originator(),
                 any::<String>(),
                 proptest::option::of("[^\\s]+"),
-                proptest::option::of("[^\\s]+"),
+                "[^\\s]+".prop_filter_map("a BID", |bid| message::Bid::new(&bid)),
                 any::<String>(),
                 msg_type(),
             )
                 .prop_map(|(from, to, at, bid, subject, msg_type)| Envelope {
-                    from,
-                    to: to.as_str().into(),
-                    at: at.as_deref().and_then(message::At::new),
-                    bid: bid.as_deref().and_then(message::Bid::new),
+                    header: proposal::Header {
+                        msg_type,
+                        from,
+                        to: to.as_str().into(),
+                        at_bbs: at.as_deref().and_then(message::At::new),
+                        bid,
+                    },
                     subject,
-                    msg_type,
                 })
         }
 

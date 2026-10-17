@@ -189,11 +189,13 @@ mod tests {
         TxEntry {
             proposal: proposal::Message {
                 format: Kind::Binary,
-                msg_type: message::Type::Personal,
-                from: "N7LEM".into(),
-                to: "VK2DOT".into(),
-                at_bbs: urf::types::message::At::new("VK2DOT"),
-                bid: urf::types::message::Bid::new(&format!("{n}_N7LEM")).unwrap(),
+                header: proposal::Header {
+                    msg_type: message::Type::Personal,
+                    from: "N7LEM".into(),
+                    to: "VK2DOT".into(),
+                    at_bbs: urf::types::message::At::new("VK2DOT"),
+                    bid: urf::types::message::Bid::new(&format!("{n}_N7LEM")).unwrap(),
+                },
                 size: body.len(),
             },
             msg_id: message::Id(n),

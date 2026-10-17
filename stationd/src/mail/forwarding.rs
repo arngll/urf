@@ -27,8 +27,8 @@ use crate::mail::routing;
 use urf::config::FilterResult;
 use urf::config::ForwardRemoteConfig;
 use urf::config::MailFilterConfig;
-use urf::mail::Attachment;
 use urf::mail::Delivery;
+use urf::mail::delivery::{Accepted, Taking};
 use urf::mail::fbb::proposal::Proposal;
 use urf::mail::filters;
 use urf::mail::forward::{HousekeepingResult, Partner, Rejection};
@@ -210,11 +210,13 @@ impl Forwarding {
 
             let proposal = proposal::Message {
                 format: Kind::Binary,
-                msg_type: header.msg_type,
-                from: header.from.clone(),
-                to: to.clone(),
-                at_bbs: at.clone().or_else(|| message::At::new(remote.operator().as_str())),
-                bid: header.bid.clone(),
+                header: proposal::Header {
+                    msg_type: header.msg_type,
+                    from: header.from.clone(),
+                    to: to.clone(),
+                    at_bbs: at.clone().or_else(|| message::At::new(remote.operator().as_str())),
+                    bid: header.bid.clone(),
+                },
                 size: body.len(),
             };
 
@@ -244,11 +246,11 @@ impl Forwarding {
                 let would_throw_away = match prop {
                     Proposal::Message(m) => {
                         self.filters.what_to_do(&filters::Message {
-                            kind: m.msg_type,
-                            from: &m.from.to_string(),
-                            to: m.to.as_str(),
-                            at: m.at_bbs.as_ref().map_or("", message::At::as_str),
-                            bid: Some(&m.bid),
+                            kind: m.header.msg_type,
+                            from: &m.header.from.to_string(),
+                            to: m.header.to.as_str(),
+                            at: m.header.at_bbs.as_ref().map_or("", message::At::as_str),
+                            bid: Some(&m.header.bid),
                             subject: "",
                             body: "",
                             length: m.size,
@@ -280,58 +282,12 @@ impl Forwarding {
         store: &message_store::Handle,
         now: Timestamp,
     ) -> Result<message::Id, Rejection> {
-        let Delivery { msg_type, from, dst, bid, subject, body, attachments } = delivery;
-        let columns = dst.columns();
-        let body_text = String::from_utf8_lossy(&body);
-        let filter_result = self.filters.what_to_do(&filters::Message {
-            kind: msg_type,
-            from: &from.to_string(),
-            to: &columns.to,
-            at: &columns.at,
-            bid: bid.as_ref(),
-            subject: &subject,
-            body: &body_text,
-            length: body.len(),
-        });
-
-        if filter_result == FilterResult::Reject {
-            log::info!("Forwarded message from {from} to {dst} rejected by filter");
-            return Err(Rejection::Filtered);
-        }
-
-        let hold = self.why_hold(filter_result, &body, now);
-        if let Some(why) = hold {
-            log::info!("Forwarded message from {from} to {dst} held: {why}");
-        }
-
-        let header = message::New {
-            msg_type,
-            from,
-            dst,
-            bid,
-            subject,
-            created: now,
-            attachments: attachments.iter().map(Attachment::descriptor).collect(),
-            held: hold.is_some(),
-        };
-
-        let id = if attachments.is_empty() {
-            store.create_message(header.clone(), &body_text)?
-        } else {
-            let data: Vec<Vec<u8>> = attachments.iter().map(|a| a.data.to_vec()).collect();
-            store.create_message_with_attachments(header.clone(), &body_text, &data)?
-        };
-        if let Some(why) = hold {
-            let (notice, text) = self.sysop.held(id, &header, why, now);
-            store.create_message(notice, &text)?;
-        }
-        Ok(id)
+        let traveled = self.traveled(&delivery.body, now);
+        let taking = Taking { store, filters: &self.filters, sysop: &self.sysop };
+        delivery.accept(&taking, traveled, now).map(Accepted::id)
     }
 
-    fn why_hold(&self, filtered: FilterResult, body: &[u8], now: Timestamp) -> Option<Hold> {
-        if filtered == FilterResult::Hold {
-            return Some(Hold::Filter);
-        }
+    fn traveled(&self, body: &[u8], now: Timestamp) -> Option<Hold> {
         let ours = self.local.callsign();
         let passed =
             r_line::read(body).iter().filter(|hop| hop.callsign() == ours.as_str()).count();

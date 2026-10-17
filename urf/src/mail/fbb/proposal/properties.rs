@@ -20,11 +20,13 @@ fn proposal() -> impl Strategy<Value = Proposal> {
         .prop_map(|(binary, msg_type, from, at, to, bid, size)| {
             Proposal::Message(Message {
                 format: if binary { Kind::Binary } else { Kind::Ascii },
-                msg_type,
-                from: from.as_str().into(),
-                at_bbs: message::At::new(&at),
-                to: to.as_str().into(),
-                bid: Bid::new(&bid).unwrap(),
+                header: crate::mail::fbb::proposal::Header {
+                    msg_type,
+                    from: from.as_str().into(),
+                    at_bbs: message::At::new(&at),
+                    to: to.as_str().into(),
+                    bid: Bid::new(&bid).unwrap(),
+                },
                 size,
             })
         });

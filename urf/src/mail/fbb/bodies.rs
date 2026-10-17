@@ -48,8 +48,8 @@ impl Bodies {
                 (Proposal::Message(proposal), lzhuf::compress(body, self.framing())?)
             }
             Self::B2 => {
-                let to = proposal.dst();
-                let proposal::Message { msg_type, from, bid, .. } = proposal;
+                let to = proposal.header.dst();
+                let proposal::Header { msg_type, from, bid, .. } = proposal.header;
                 let em = b2::Em {
                     mid: Some(bid.clone()),
                     date: created,
@@ -91,15 +91,7 @@ impl Bodies {
             }
             Proposal::Message(proposal) => {
                 let body = lzhuf::decompress(raw, self.framing(), LIMIT)?;
-                Ok(Delivery {
-                    msg_type: proposal.msg_type,
-                    from: proposal.from.clone(),
-                    dst: proposal.dst(),
-                    bid: Some(proposal.bid.clone()),
-                    subject: title,
-                    body: Bytes::from(body),
-                    attachments: Vec::new(),
-                })
+                Ok(proposal.header.delivery(title, Bytes::from(body)))
             }
         }
     }

@@ -113,11 +113,13 @@ fn a_message_forwarded_by_an_fbb_peer_is_read_by_its_user_over_telnet() {
         let framed = transfer::encode("From the peer", &packed, 0).unwrap();
         let proposal = Proposal::Message(proposal::Message {
             format: Kind::Binary,
-            msg_type: message::Type::Personal,
-            from: "W1AW".into(),
-            to: "K1ABC".into(),
-            at_bbs: urf::types::message::At::new("N7LEM"),
-            bid: urf::types::message::Bid::new("1_W1AW").unwrap(),
+            header: proposal::Header {
+                msg_type: message::Type::Personal,
+                from: "W1AW".into(),
+                to: "K1ABC".into(),
+                at_bbs: urf::types::message::At::new("N7LEM"),
+                bid: urf::types::message::Bid::new("1_W1AW").unwrap(),
+            },
             size: body.len(),
         });
         let (lines, checksum) = proposal::encode_proposals(std::slice::from_ref(&proposal));

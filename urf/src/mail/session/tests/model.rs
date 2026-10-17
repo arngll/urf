@@ -52,11 +52,13 @@ fn queue(side: char, from: &str, to: &str, mails: &[Mail]) -> Vec<TxEntry> {
         .map(|(i, m)| TxEntry {
             proposal: proposal::Message {
                 format: proposal::Kind::Binary,
-                msg_type: message::Type::Personal,
-                from: from.into(),
-                to: to.into(),
-                at_bbs: message::At::new("NOAM"),
-                bid: bid(side, i),
+                header: proposal::Header {
+                    msg_type: message::Type::Personal,
+                    from: from.into(),
+                    to: to.into(),
+                    at_bbs: message::At::new("NOAM"),
+                    bid: bid(side, i),
+                },
                 size: m.body.len(),
             },
             msg_id: message::Id(u32::try_from(i + 1).unwrap()),

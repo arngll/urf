@@ -104,7 +104,7 @@ impl TxEntry {
     /// when the message has none.
     fn title(&self) -> &str {
         if self.subject.is_empty() {
-            return &self.proposal.bid;
+            return &self.proposal.header.bid;
         }
         let mut end = self.subject.len().min(transfer::MAX_TITLE_LEN);
         while !self.subject.is_char_boundary(end) {
@@ -348,10 +348,10 @@ impl SendingMbl {
     }
 
     fn text(&self, entry: &TxEntry) -> Vec<u8> {
-        let mut said = format!("S{}", entry.proposal.msg_type);
+        let mut said = format!("S{}", entry.proposal.header.msg_type);
         said.push(' ');
-        said.push_str(&entry.proposal.to);
-        if let Some(at) = &entry.proposal.at_bbs {
+        said.push_str(&entry.proposal.header.to);
+        if let Some(at) = &entry.proposal.header.at_bbs {
             said.push_str(" @ ");
             said.push_str(at);
         }
@@ -819,15 +819,10 @@ impl ReceivingDidadit {
             Own::Received(body) => {
                 if let Some(proposal) = receiving.proposals.get(receiving.index) {
                     fwd.push(match proposal {
-                        Proposal::Message(prop) => FwdAction::StoreMessage(Delivery {
-                            msg_type: prop.msg_type,
-                            from: prop.from.clone(),
-                            dst: prop.dst(),
-                            bid: Some(prop.bid.clone()),
-                            subject: prop.bid.to_string(),
-                            body: bytes::Bytes::from(body),
-                            attachments: Vec::new(),
-                        }),
+                        Proposal::Message(prop) => FwdAction::StoreMessage(
+                            prop.header
+                                .delivery(prop.header.bid.to_string(), bytes::Bytes::from(body)),
+                        ),
                         Proposal::Encapsulated { bid, .. } => {
                             FwdAction::Error(Error::EncapsulatedOverDidadit(bid.to_string()))
                         }
@@ -912,7 +907,7 @@ const BATCH: usize = 5;
 fn propose(transfer: Transfer, mut tx_queue: Queue) -> (Vec<FwdAction>, Transition) {
     let mut batch = Vec::new();
     for entry in tx_queue.next_batch() {
-        let bid = entry.proposal.bid.to_string();
+        let bid = entry.proposal.header.bid.to_string();
         match transfer.propose(entry) {
             Ok(proposed) => batch.push(proposed),
             Err(reason) => {

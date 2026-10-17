@@ -34,11 +34,13 @@ fn entry() -> TxEntry {
     TxEntry {
         proposal: proposal::Message {
             format: Kind::Binary,
-            msg_type: message::Type::Bulletin,
-            from: "N7LEM".into(),
-            to: "WX".into(),
-            at_bbs: message::At::new("WW"),
-            bid: message::Bid::new("7_N7LEM").unwrap(),
+            header: proposal::Header {
+                msg_type: message::Type::Bulletin,
+                from: "N7LEM".into(),
+                to: "WX".into(),
+                at_bbs: message::At::new("WW"),
+                bid: message::Bid::new("7_N7LEM").unwrap(),
+            },
             size: 4,
         },
         msg_id: message::Id(7),
