@@ -16,7 +16,7 @@ fn check_says_what_apply_sends() {
             r#"
 packetd { address unix "/run/packetd.sock" }
 netrom {
-    callsign "KZ2X-1"
+    id "KZ2X-1"
     alias "KZ2X"
     route "W2XYZ" port="vhf" quality=192 inp3=#true
 }
@@ -26,7 +26,9 @@ rose {
     address "3100123457"
     route "3100" mask=4 via="K2ABC-7" port="vhf"
 }
-arngll "KZ2X"
+arngll {
+    address "KZ2X"
+}
 port "vhf" {
     callsign "KZ2X"
     digipeat "WIDE1-1" "RELAY"

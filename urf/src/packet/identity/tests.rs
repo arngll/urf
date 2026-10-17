@@ -43,7 +43,7 @@ fn a_locked_route_the_configuration_does_not_name_is_stale() {
 const KZ2X: &str = r#"
 packetd { address unix "/run/packetd.sock" }
 netrom {
-    callsign "KZ2X-1"
+    id "KZ2X-1"
     alias "KZ2X"
     route "W2XYZ" port="vhf" quality=192 inp3=#true
 }
@@ -53,7 +53,9 @@ rose {
     address "3100123457"
     route "3100" mask=4 via="K2ABC-7" port="vhf"
 }
-arngll "KZ2X"
+arngll {
+    address "KZ2X"
+}
 port "vhf" {
     callsign "KZ2X"
     digipeat "WIDE1-1" "RELAY"
@@ -135,11 +137,11 @@ fn what_is_not_an_identity_is_refused_naming_it() {
     let refused = |kdl: &str| File::parse(kdl).unwrap_err().to_string();
     assert_eq!(
         refused("netrom {\n    alias \"KZ2X\"\n}\n"),
-        "missing required parameter: netrom callsign"
+        "missing required parameter: netrom id"
     );
     assert_eq!(
-        refused("netrom {\n    callsign \"KZ2X-16\"\n}\n"),
-        "invalid value for netrom callsign: 'KZ2X-16' (not a callsign: SSID out of range (0-15): 16)"
+        refused("netrom {\n    id \"KZ2X-16\"\n}\n"),
+        "invalid value for netrom id: 'KZ2X-16' (not a callsign: SSID out of range (0-15): 16)"
     );
     assert_eq!(
         refused("node {\n    callsign \"KZ2X\"\n}\n"),
@@ -147,10 +149,11 @@ fn what_is_not_an_identity_is_refused_naming_it() {
          line 1: unknown key \"node\" at the top level (did you mean \"rose\"?)"
     );
     assert_eq!(
-        refused(
-            "netrom {\n    callsign \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=300\n}\n"
-        ),
+        refused("netrom {\n    id \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=300\n}\n"),
         "invalid value for netrom route: '300' (a quality is 0 to 255)"
     );
     assert_eq!(refused("netrom {"), "not KDL: Failed to parse KDL document");
+    assert_eq!(refused("arngll {\n}\n"), "missing required parameter: arngll address");
+    assert!(File::parse("netrom {\n    callsign \"KZ2X\"\n}\n").is_err());
+    assert!(File::parse("arngll \"KZ2X\"\n").is_err());
 }
