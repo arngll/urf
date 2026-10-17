@@ -209,10 +209,10 @@ pub struct Listeners {
 }
 
 impl Listeners {
-    pub fn new(
+    pub fn new<T: Clone>(
         node_id: &station::Id,
         netrom_id: Option<&station::Id>,
-        destinations: &Destinations,
+        destinations: &Destinations<T>,
     ) -> Self {
         let mut ax25: BTreeMap<station::Id, config::services::Ports> =
             destinations.ids().map(|(id, ports)| (*id, ports.clone())).collect();

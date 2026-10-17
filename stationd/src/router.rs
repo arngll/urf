@@ -37,11 +37,15 @@ impl Origin {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wanted {
     Session,
     Sftp,
-    Operator,
+    Operator(crate::ttylink::Port),
+}
+
+enum Answerer {
+    Program(Program),
+    TtyLink(crate::ttylink::Port),
 }
 
 struct Arrival {
@@ -56,13 +60,12 @@ struct Arrival {
 pub(crate) struct Components {
     pub(crate) chat: Option<crate::chat::Handle>,
     pub(crate) convers: Option<crate::convers::Handle>,
-    pub(crate) ttylink: Option<crate::ttylink::Port>,
 }
 
 impl Components {
     async fn linked(
         &self,
-        service: &Service,
+        service: &Service<crate::ttylink::Port>,
         caller: &station::Id,
         circuit: Circuit,
     ) -> Option<Circuit> {
@@ -76,7 +79,7 @@ impl Components {
 }
 
 pub(crate) struct Router {
-    destinations: Destinations,
+    destinations: Destinations<crate::ttylink::Port>,
     components: Components,
     transmit: urf::config::services::ServicesConfig,
     auth: urf::auth::AuthService,
@@ -108,7 +111,7 @@ fn caller_of(info: &Info) -> Option<station::Id> {
 
 impl Router {
     pub(crate) fn new(
-        destinations: Destinations,
+        destinations: Destinations<crate::ttylink::Port>,
         auth: urf::auth::AuthService,
         stores: urf::store::Stores,
         manager: Manager,
@@ -130,8 +133,8 @@ impl Router {
         }
     }
 
-    fn program(&self, service: &Service) -> Option<Program> {
-        Some(match service {
+    fn answerer(&self, service: Service<crate::ttylink::Port>) -> Answerer {
+        Answerer::Program(match service {
             Service::Node => self.ubbnode("node", &[]),
             Service::Bbs => self.ubbnode("bbs", &[]),
             Service::Chat => self.ubbnode("chat", &[]),
@@ -144,7 +147,7 @@ impl Router {
                 attach: spawn.attach,
                 service: spawn.name.to_string(),
             },
-            Service::TtyLink => return None,
+            Service::TtyLink(port) => return Answerer::TtyLink(port),
         })
     }
 
@@ -172,7 +175,7 @@ impl Router {
             arrival.caller.id,
             arrival.called
         );
-        if arrival.wanted == Wanted::Session {
+        if matches!(arrival.wanted, Wanted::Session) {
             let mut line = format!("{} is not allowed here.", arrival.caller.id).into_bytes();
             line.extend_from_slice(arrival.origin.terminal().line_ending.as_bytes());
             let _ = circuit.send(Bytes::from(line)).await;
@@ -185,10 +188,10 @@ impl Router {
         if self.barred(&arrival, &circuit).await {
             return Answered::Refused;
         }
-        match arrival.wanted {
+        match &arrival.wanted {
             Wanted::Session => self.session(arrival, circuit).await,
             Wanted::Sftp => self.sftp(&arrival, circuit),
-            Wanted::Operator => self.operate(&arrival, circuit),
+            Wanted::Operator(port) => Self::operate(port.clone(), &arrival, circuit),
         }
     }
 
@@ -203,12 +206,8 @@ impl Router {
         Answered::Transfer
     }
 
-    fn operate(&self, arrival: &Arrival, circuit: Circuit) -> Answered {
+    fn operate(port: crate::ttylink::Port, arrival: &Arrival, circuit: Circuit) -> Answered {
         log::info!("TTY-Link operator {} on {}", arrival.caller.id, arrival.called);
-        let Some(port) = self.components.ttylink.clone() else {
-            circuit.disconnect();
-            return Answered::Refused;
-        };
         tokio::spawn(async move { port.operate(circuit).await });
         Answered::Transfer
     }
@@ -225,22 +224,24 @@ impl Router {
             Origin::Telnet { .. } | Origin::Ssh | Origin::Web => circuit,
         };
         let mut terminal = arrival.origin.terminal();
-        if service == Service::Abtp {
+        if matches!(service, Service::Abtp) {
             terminal.mode = Mode::Raw;
         }
-        let Some(program) = self.program(&service) else {
-            return self.talk(arrival, terminal, circuit);
+        let program = match self.answerer(service) {
+            Answerer::Program(program) => program,
+            Answerer::TtyLink(port) => return Self::talk(port, arrival, terminal, circuit),
         };
         let manager = self.manager.clone();
         tokio::spawn(async move { manager.run(program, arrival.caller, terminal, circuit).await });
         Answered::Transfer
     }
 
-    fn talk(&self, arrival: Arrival, terminal: urf::tty::Config, circuit: Circuit) -> Answered {
-        let Some(port) = self.components.ttylink.clone() else {
-            circuit.disconnect();
-            return Answered::Refused;
-        };
+    fn talk(
+        port: crate::ttylink::Port,
+        arrival: Arrival,
+        terminal: urf::tty::Config,
+        circuit: Circuit,
+    ) -> Answered {
         let call =
             crate::ttylink::Call { caller: arrival.caller.id, protocol: arrival.caller.protocol };
         log::info!("{} called {}: TTY-Link", call.caller, arrival.called);
@@ -254,7 +255,9 @@ impl Router {
                 (Protocol::Telnet, Origin::Telnet { local_echo }, Wanted::Session, authenticated)
             }
             Login::Ssh(Channel::Shell) => (Protocol::Ssh, Origin::Ssh, Wanted::Session, true),
-            Login::Ssh(Channel::Operator) => (Protocol::Ssh, Origin::Ssh, Wanted::Operator, true),
+            Login::Ssh(Channel::Operator(port)) => {
+                (Protocol::Ssh, Origin::Ssh, Wanted::Operator(port), true)
+            }
             Login::Ssh(Channel::Sftp) => (Protocol::Ssh, Origin::Ssh, Wanted::Sftp, true),
             Login::Web => (Protocol::Http, Origin::Web, Wanted::Session, true),
         };

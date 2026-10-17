@@ -53,7 +53,7 @@ fn generated_at(path: &std::path::Path) -> Result<russh::keys::PrivateKey, HostK
 pub(super) struct Listener {
     pub(super) service: urf::config::services::Name,
     pub(super) local: SocketAddr,
-    pub(super) operator: Option<station::Callsign>,
+    pub(super) operator: Option<crate::ttylink::Port>,
     pub(super) auth: AuthService,
     pub(super) offers: async_channel::Sender<Offer>,
 }
@@ -83,8 +83,8 @@ struct Caller {
 impl Caller {
     fn admits(&self, user: &str) -> Option<station::Callsign> {
         let callsign = station::Callsign::new(user).ok()?;
-        match self.listener.operator {
-            Some(operator) if operator != callsign => {
+        match &self.listener.operator {
+            Some(port) if port.operator() != callsign => {
                 log::info!("SSH from {}: {callsign} is not the operator", self.remote);
                 None
             }
@@ -93,8 +93,8 @@ impl Caller {
     }
 
     fn shell(&self) -> Opened {
-        match self.listener.operator {
-            Some(_) => Opened::Operator,
+        match &self.listener.operator {
+            Some(port) => Opened::Operator(port.clone()),
             None => Opened::Shell,
         }
     }
@@ -110,6 +110,7 @@ impl Caller {
         let user = self.user?;
         let (ours, theirs) = pair(CIRCUIT_QUEUE);
         let login = Login::Ssh(channel);
+        let named = login.named();
         let offer = Offer {
             login,
             service: self.listener.service.clone(),
@@ -121,7 +122,7 @@ impl Caller {
         match self.listener.offers.try_send(offer) {
             Ok(()) => Some(ours),
             Err(e) => {
-                log::info!("SSH from {}: {} not offered: {e}", self.remote, login.named());
+                log::info!("SSH from {}: {} not offered: {e}", self.remote, named);
                 None
             }
         }

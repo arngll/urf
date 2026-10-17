@@ -13,14 +13,14 @@ mod telnet;
 const CIRCUIT_QUEUE: usize = 32;
 pub(crate) const BACKLOG: usize = 16;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone)]
 pub(crate) enum Channel {
     Shell,
     Sftp,
-    Operator,
+    Operator(crate::ttylink::Port),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone)]
 pub(crate) enum Login {
     Telnet { authenticated: bool, local_echo: bool },
     Ssh(Channel),
@@ -28,12 +28,12 @@ pub(crate) enum Login {
 }
 
 impl Login {
-    fn named(self) -> &'static str {
+    fn named(&self) -> &'static str {
         match self {
             Self::Telnet { .. } => "telnet",
             Self::Ssh(Channel::Shell) => "SSH",
             Self::Ssh(Channel::Sftp) => "SFTP",
-            Self::Ssh(Channel::Operator) => "TTY-Link operator",
+            Self::Ssh(Channel::Operator(_)) => "TTY-Link operator",
             Self::Web => "web terminal",
         }
     }
@@ -52,7 +52,7 @@ fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub(crate) enum Listen {
     Telnet {
         service: config::services::Name,
@@ -63,7 +63,7 @@ pub(crate) enum Listen {
         service: config::services::Name,
         address: SocketAddr,
         host_key: Option<PathBuf>,
-        operator: Option<station::Callsign>,
+        operator: Option<crate::ttylink::Port>,
     },
 }
 
@@ -72,8 +72,8 @@ impl std::fmt::Display for Listen {
         match self {
             Self::Telnet { .. } => write!(f, "telnet"),
             Self::Ssh { operator: None, .. } => write!(f, "SSH"),
-            Self::Ssh { operator: Some(operator), .. } => {
-                write!(f, "the TTY-Link operator {operator}")
+            Self::Ssh { operator: Some(port), .. } => {
+                write!(f, "the TTY-Link operator {}", port.operator())
             }
         }
     }
@@ -137,20 +137,22 @@ fn ssh_listens(config: &config::Config) -> Vec<Listen> {
         .collect()
 }
 
-fn operator_listen(config: &config::Config) -> Option<Listen> {
-    let operator = &config.ttylink.as_ref()?.operator;
-    Some(Listen::Ssh {
+fn operator_listen(config: &config::Config, port: &crate::ttylink::Port) -> Listen {
+    Listen::Ssh {
         service: config::services::Name::given("ttylink"),
-        address: operator.address,
+        address: port.address(),
         host_key: host_key(config),
-        operator: Some(operator.callsign),
-    })
+        operator: Some(port.clone()),
+    }
 }
 
-pub(crate) fn listens(config: &config::Config) -> Vec<Listen> {
+pub(crate) fn listens(
+    config: &config::Config,
+    ttylink: Option<&crate::ttylink::Port>,
+) -> Vec<Listen> {
     let mut listens = telnet_listens(config);
     listens.extend(ssh_listens(config));
-    listens.extend(operator_listen(config));
+    listens.extend(ttylink.map(|port| operator_listen(config, port)));
     listens
 }
 
@@ -201,7 +203,7 @@ pub(crate) async fn start(
                 let listener = ssh::Listener {
                     service: service.clone(),
                     local: bound.local,
-                    operator: *operator,
+                    operator: operator.clone(),
                     auth: servers.auth.clone(),
                     offers: offers.clone(),
                 };

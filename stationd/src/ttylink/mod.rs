@@ -32,6 +32,8 @@ pub(crate) struct Port {
     slots: Slots,
     texts: Arc<Texts>,
     clock: Clock,
+    address: std::net::SocketAddr,
+    operator: station::Callsign,
 }
 
 fn operator_terminal() -> urf::tty::Config {
@@ -70,7 +72,21 @@ impl Port {
             busy: config.operator.busy(&bbs),
             away: config.operator.away(&bbs),
         };
-        Self { slots: Slots::spawn(config.operator.slots), texts: Arc::new(texts), clock }
+        Self {
+            slots: Slots::spawn(config.operator.slots),
+            texts: Arc::new(texts),
+            clock,
+            address: config.operator.address,
+            operator: config.operator.callsign,
+        }
+    }
+
+    pub(crate) fn address(&self) -> std::net::SocketAddr {
+        self.address
+    }
+
+    pub(crate) fn operator(&self) -> station::Callsign {
+        self.operator
     }
 
     pub(crate) async fn operate(&self, circuit: Circuit) {

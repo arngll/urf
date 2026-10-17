@@ -24,7 +24,7 @@ use crate::types::{netrom, station};
 
 /// The service a caller reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Service {
+pub enum Service<T = ()> {
     /// The node's command interface.
     Node,
     /// The BBS.
@@ -37,10 +37,10 @@ pub enum Service {
     Spawn(Arc<config::services::SpawnServiceConfig>),
     Gateway(Arc<config::services::GatewayServiceConfig>),
     Abtp,
-    TtyLink,
+    TtyLink(T),
 }
 
-impl Service {
+impl<T> Service<T> {
     /// What the service is called, as the destinations table enters it
     /// and a conflict report names it.
     pub(crate) fn name(&self) -> config::services::Name {
@@ -52,7 +52,7 @@ impl Service {
             Self::Spawn(cfg) => cfg.name.clone(),
             Self::Gateway(cfg) => cfg.name.clone(),
             Self::Abtp => config::services::Name::given("ABTP"),
-            Self::TtyLink => config::services::Name::given("ttylink"),
+            Self::TtyLink(_) => config::services::Name::given("ttylink"),
         }
     }
 }
@@ -78,11 +78,11 @@ pub enum Error {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Advertised {
+struct Advertised<T> {
     alias: netrom::Alias,
     quality: netrom::routing::Quality,
     reaching: station::Id,
-    service: Service,
+    service: Service<T>,
 }
 
 /// Which service answers at each station ID the station listens on.
@@ -91,12 +91,13 @@ struct Advertised {
 /// answers to, and a caller reaching one of them lands in that
 /// service rather than at the node prompt.  A station ID no service
 /// claims is the node's own — the node answers.
-#[derive(Debug, Clone, Default)]
-pub struct Destinations {
-    by_id: HashMap<station::Id, Service>,
+#[derive(Debug, Clone)]
+pub struct Destinations<T = ()> {
+    by_id: HashMap<station::Id, Service<T>>,
     ports: HashMap<station::Id, config::services::Ports>,
-    by_name: HashMap<config::services::Name, Service>,
-    advertised: Vec<Advertised>,
+    by_name: HashMap<config::services::Name, Service<T>>,
+    advertised: Vec<Advertised<T>>,
+    ttylink: Option<T>,
 }
 
 impl Destinations {
@@ -105,9 +106,27 @@ impl Destinations {
     /// Two services claiming one station ID is a configuration error:
     /// the station cannot know which the caller wanted.
     pub fn from_config(config: &crate::config::Config) -> Result<Self, Error> {
-        let mut table = Self::default();
-        let ttylink = config.ttylink.as_ref().map_or(&[][..], |port| port.addresses.as_slice());
-        table.add(ttylink, &Service::TtyLink, None)?;
+        Self::with_ttylink(config, |_| ())
+    }
+}
+
+impl<T: Clone> Destinations<T> {
+    pub fn with_ttylink(
+        config: &crate::config::Config,
+        ttylink: impl FnOnce(&config::ttylink::TtyLink) -> T,
+    ) -> Result<Self, Error> {
+        let port = config.ttylink.as_ref().map(|config| (config, ttylink(config)));
+        let mut table = Self {
+            by_id: HashMap::new(),
+            ports: HashMap::new(),
+            by_name: HashMap::new(),
+            advertised: Vec::new(),
+            ttylink: None,
+        };
+        if let Some((config, port)) = port {
+            table.add(&config.addresses, &Service::TtyLink(port.clone()), None)?;
+            table.ttylink = Some(port);
+        }
         let Some(services) = &config.services else { return Ok(table) };
 
         if let Some(mail) = &services.bbs {
@@ -145,7 +164,7 @@ impl Destinations {
     fn add(
         &mut self,
         addresses: &[config::services::Address],
-        service: &Service,
+        service: &Service<T>,
         reaching: Option<station::Id>,
     ) -> Result<(), Error> {
         let name = &service.name();
@@ -217,7 +236,7 @@ impl Destinations {
         &self,
         dialled: &Address,
         named: Option<&config::services::Name>,
-    ) -> Service {
+    ) -> Service<T> {
         let id = match dialled {
             Address::Station(id) => id,
             Address::Socket(_) => {
@@ -256,6 +275,10 @@ impl Destinations {
     /// anything unclaimed.
     pub fn ids(&self) -> impl Iterator<Item = (&station::Id, &config::services::Ports)> {
         self.ports.iter()
+    }
+
+    pub fn ttylink(&self) -> Option<&T> {
+        self.ttylink.as_ref()
     }
 }
 

@@ -58,7 +58,7 @@ fn ubbnode() -> anyhow::Result<PathBuf> {
 
 fn packetd(
     sc: &urf::config::Config,
-    destinations: &urf::session::Destinations,
+    destinations: &urf::session::Destinations<ttylink::Port>,
     monitor: &tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
 ) -> Option<Arc<urf::packetd::Protocol>> {
     let tnc = sc.tnc.as_ref()?;
@@ -78,7 +78,7 @@ fn packetd(
 
 fn own_callsigns(
     sc: &urf::config::Config,
-    destinations: &urf::session::Destinations,
+    destinations: &urf::session::Destinations<ttylink::Port>,
 ) -> BTreeSet<urf::types::station::Id> {
     let mut own: BTreeSet<_> = destinations.ids().map(|(id, _)| *id).collect();
     own.insert(sc.station.id);
@@ -100,11 +100,7 @@ fn components(
     let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|config| {
         convers::spawn(config, &sc.station.id, packetd, bus, clock.clone(), cancel.child_token())
     });
-    let ttylink = sc
-        .ttylink
-        .as_ref()
-        .map(|config| ttylink::Port::new(config, &sc.station.id, sc.bbs_id(), clock));
-    router::Components { chat, convers, ttylink }
+    router::Components { chat, convers }
 }
 
 fn aprs(sc: &urf::config::Config) -> Option<urf::aprs::client::Client> {
@@ -141,7 +137,9 @@ async fn main() -> anyhow::Result<()> {
     );
     let stores = urf::store::open_stores(sc)?;
     let table = stationd::table::Table::spawn();
-    let destinations = urf::session::Destinations::from_config(sc)?;
+    let destinations = urf::session::Destinations::with_ttylink(sc, |config| {
+        ttylink::Port::new(config, &sc.station.id, sc.bbs_id(), urf::types::time::Clock::system())
+    })?;
     let (monitor, _) = tokio::sync::broadcast::channel(MONITOR);
     let monitor_log = urf::monitor::MonitorLog::new(urf::monitor::MONITOR_LOG_CAPACITY);
     let packetd = packetd(sc, &destinations, &monitor);
@@ -191,7 +189,7 @@ async fn main() -> anyhow::Result<()> {
         gateway: sc.isp.is_some(),
         cancel: cancel.clone(),
     };
-    internet::start(&internet::listens(sc), &servers, &offers).await?;
+    internet::start(&internet::listens(sc, destinations.ttylink()), &servers, &offers).await?;
     if let Some(packetd) = &packetd {
         packetd.listen(router);
     }
