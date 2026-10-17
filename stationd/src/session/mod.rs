@@ -276,11 +276,13 @@ fn bridge(
         }
         (Attached::Socket(socket), _) => {
             socket.set_nonblocking(true)?;
-            let (hung_up, done) = relay::start(circuit, UnixStream::from_std(socket)?);
+            let urf::circuit::Pumped { hung_up, done } =
+                urf::circuit::pump(circuit, UnixStream::from_std(socket)?);
             Ok(Bridged { discipline: None, hung_up, done })
         }
         (Attached::Pty(master), _) => {
-            let (hung_up, done) = relay::start(circuit, relay::Master::new(master)?);
+            let urf::circuit::Pumped { hung_up, done } =
+                urf::circuit::pump(circuit, relay::Master::new(master)?);
             Ok(Bridged { discipline: None, hung_up, done })
         }
     }

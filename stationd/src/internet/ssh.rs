@@ -5,13 +5,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bytes::Bytes;
 use russh::server::{Auth, ChannelOpenHandle, Msg, Session};
 use russh::{Channel, ChannelId};
 
 use super::{CIRCUIT_QUEUE, Channel as Opened, Login, Offer};
 use urf::auth::AuthService;
-use urf::circuit::{Circuit, Received, Sender, pair, pump};
+use urf::circuit::{Circuit, pair, pump};
 use urf::identity::Verified;
 use urf::serve;
 use urf::types::station;
@@ -68,13 +67,8 @@ pub(super) fn run(bound: serve::Bound, listener: Listener, key: russh::keys::Pri
         ..Default::default()
     });
     bound.connections(move |stream, remote| {
-        let caller = Caller {
-            listener: listener.clone(),
-            remote,
-            user: None,
-            channels: HashMap::new(),
-            circuits: HashMap::new(),
-        };
+        let caller =
+            Caller { listener: listener.clone(), remote, user: None, channels: HashMap::new() };
         let config = config.clone();
         async move { russh::server::run_stream(config, stream, caller).await?.await }
     });
@@ -85,18 +79,6 @@ struct Caller {
     remote: SocketAddr,
     user: Option<station::Id>,
     channels: HashMap<ChannelId, Channel<Msg>>,
-    circuits: HashMap<ChannelId, Sender>,
-}
-
-impl Drop for Caller {
-    fn drop(&mut self) {
-        for circuit in self.circuits.values() {
-            circuit.close(urf::circuit::Close {
-                reason: urf::circuit::Reason::LinkFailure,
-                detail: "the SSH connection ended".to_owned(),
-            });
-        }
-    }
 }
 
 impl Caller {
@@ -210,34 +192,16 @@ impl russh::server::Handler for Caller {
         channel_id: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        if self.channels.remove(&channel_id).is_none() {
+        let Some(channel) = self.channels.remove(&channel_id) else {
             session.channel_failure(channel_id)?;
             return Ok(());
-        }
+        };
         let Some(circuit) = self.offer(self.shell()) else {
             session.channel_failure(channel_id)?;
             return Ok(());
         };
         session.channel_success(channel_id)?;
-        let (sender, mut reader) = circuit.split();
-        self.circuits.insert(channel_id, sender.clone());
-        let handle = session.handle();
-        tokio::spawn(async move {
-            loop {
-                match reader.recv().await {
-                    Ok(Received::Data(data)) => {
-                        if handle.data(channel_id, data).await.is_err() {
-                            sender.disconnect();
-                            break;
-                        }
-                    }
-                    Ok(Received::Reset(_) | Received::Lost(_) | Received::Terminal(_)) => {}
-                    Ok(Received::Closed(_)) | Err(_) => break,
-                }
-            }
-            let _ = handle.eof(channel_id).await;
-            let _ = handle.close(channel_id).await;
-        });
+        pump(circuit, channel.into_stream());
         Ok(())
     }
 
@@ -258,42 +222,6 @@ impl russh::server::Handler for Caller {
         };
         session.channel_success(channel_id)?;
         pump(circuit, channel.into_stream());
-        Ok(())
-    }
-
-    async fn data(
-        &mut self,
-        channel_id: ChannelId,
-        data: &[u8],
-        _session: &mut Session,
-    ) -> Result<(), Self::Error> {
-        if let Some(circuit) = self.circuits.get(&channel_id)
-            && circuit.send(Bytes::copy_from_slice(data)).await.is_err()
-        {
-            self.circuits.remove(&channel_id);
-        }
-        Ok(())
-    }
-
-    async fn channel_eof(
-        &mut self,
-        channel_id: ChannelId,
-        _session: &mut Session,
-    ) -> Result<(), Self::Error> {
-        if let Some(circuit) = self.circuits.remove(&channel_id) {
-            circuit.disconnect();
-        }
-        Ok(())
-    }
-
-    async fn channel_close(
-        &mut self,
-        channel_id: ChannelId,
-        _session: &mut Session,
-    ) -> Result<(), Self::Error> {
-        if let Some(circuit) = self.circuits.remove(&channel_id) {
-            circuit.disconnect();
-        }
         Ok(())
     }
 }

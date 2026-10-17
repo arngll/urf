@@ -193,6 +193,52 @@ fn the_web_terminal_reaches_the_node_prompt_in_a_process_of_its_own() {
     assert!(heard.ends_with("N7LEM > "), "{heard}");
 }
 
+#[derive(Debug, PartialEq)]
+enum Ended {
+    Eof,
+    Close,
+}
+
+async fn ssh_shell(port: u16) -> (String, Vec<Ended>) {
+    let config = Arc::new(russh::client::Config::default());
+    let mut caller = russh::client::connect(config, ("127.0.0.1", port), Trusting).await.unwrap();
+    assert!(caller.authenticate_password("N7LEM", "s3cret").await.unwrap().success());
+    let mut channel = caller.channel_open_session().await.unwrap();
+    channel.request_shell(true).await.unwrap();
+    let mut heard = String::new();
+    while !heard.ends_with("N7LEM > ") {
+        match tokio::time::timeout(WITHIN, channel.wait()).await {
+            Ok(Some(russh::ChannelMsg::Data { data })) => {
+                heard.push_str(&String::from_utf8_lossy(&data));
+            }
+            Ok(Some(_)) => {}
+            other => panic!("no prompt: {other:?} after {heard:?}"),
+        }
+    }
+    channel.data(&b"B\r"[..]).await.unwrap();
+    let mut ended = Vec::new();
+    while ended.last() != Some(&Ended::Close) {
+        match tokio::time::timeout(WITHIN, channel.wait()).await {
+            Ok(Some(russh::ChannelMsg::Eof)) => ended.push(Ended::Eof),
+            Ok(Some(russh::ChannelMsg::Close)) | Ok(None) => ended.push(Ended::Close),
+            Ok(Some(_)) => {}
+            Err(elapsed) => panic!("not closed: {elapsed:?} after {ended:?}"),
+        }
+    }
+    (heard, ended)
+}
+
+#[test]
+fn an_ssh_shell_reaches_the_node_prompt_and_ends_with_end_of_file_then_close_on_bye() {
+    support::ubbnode();
+    let dir = tempfile::tempdir().unwrap();
+    let (_stationd, ports) = stationd(dir.path());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (heard, ended) = runtime.block_on(ssh_shell(ports.ssh));
+    assert!(heard.ends_with("N7LEM > "), "{heard}");
+    assert_eq!(ended, [Ended::Eof, Ended::Close]);
+}
+
 async fn certificate(port: u16) -> Vec<u8> {
     let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let name = rustls_pki_types::ServerName::try_from("localhost").unwrap();

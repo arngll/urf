@@ -5,14 +5,8 @@ use std::os::fd::OwnedFd;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
-use bytes::Bytes;
 use tokio::io::unix::AsyncFd;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
-use tokio_util::sync::CancellationToken;
-
-use urf::circuit::{self, Circuit, Received};
-
-const CHUNK: usize = 4096;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 pub(super) fn pty(signals: bool) -> io::Result<(OwnedFd, OwnedFd)> {
     use rustix::fs::{Mode, OFlags};
@@ -89,49 +83,4 @@ impl AsyncWrite for Master {
     fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
         Poll::Ready(Ok(()))
     }
-}
-
-pub(super) fn start<IO>(
-    circuit: Circuit,
-    io: IO,
-) -> (CancellationToken, tokio::task::JoinHandle<()>)
-where
-    IO: AsyncRead + AsyncWrite + Send + 'static,
-{
-    let (from_child, to_child) = tokio::io::split(io);
-    let (sender, reader) = circuit.split();
-    let hung_up = CancellationToken::new();
-    tokio::spawn(heard(reader, to_child, hung_up.clone()));
-    let done = tokio::spawn(said(from_child, sender));
-    (hung_up, done)
-}
-
-async fn heard(
-    mut reader: Box<dyn circuit::Reader>,
-    mut to_child: impl AsyncWrite + Unpin,
-    hung_up: CancellationToken,
-) {
-    loop {
-        match reader.recv().await {
-            Ok(Received::Data(data)) => {
-                if to_child.write_all(&data).await.is_err() {
-                    break;
-                }
-            }
-            Ok(Received::Terminal(_) | Received::Reset(_) | Received::Lost(_)) => {}
-            Ok(Received::Closed(_)) | Err(_) => break,
-        }
-    }
-    let _ = to_child.shutdown().await;
-    hung_up.cancel();
-}
-
-async fn said(mut from_child: impl AsyncRead + Unpin, sender: circuit::Sender) {
-    let mut chunk = vec![0; CHUNK];
-    while let Ok(n @ 1..) = from_child.read(&mut chunk).await {
-        if sender.send(Bytes::copy_from_slice(&chunk[..n])).await.is_err() {
-            break;
-        }
-    }
-    sender.disconnect();
 }

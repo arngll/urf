@@ -247,21 +247,36 @@ impl Circuit {
     }
 }
 
-pub fn pump<IO>(circuit: Circuit, io: IO)
+pub struct Pumped {
+    pub hung_up: tokio_util::sync::CancellationToken,
+    pub done: tokio::task::JoinHandle<()>,
+}
+
+pub fn pump<IO>(circuit: Circuit, io: IO) -> Pumped
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + 'static,
 {
     let (from_io, to_io) = tokio::io::split(io);
     let (sender, reader) = circuit.split();
-    tokio::spawn(pump_inbound(from_io, sender.clone()));
-    tokio::spawn(pump_outbound(reader, to_io, sender));
+    let hung_up = tokio_util::sync::CancellationToken::new();
+    tokio::spawn(pump_outbound(reader, to_io, sender.clone(), hung_up.clone()));
+    let done = tokio::spawn(pump_inbound(from_io, sender, hung_up.clone()));
+    Pumped { hung_up, done }
 }
 
-async fn pump_inbound(mut from_io: impl tokio::io::AsyncRead + Unpin, inbound: Sender) {
+async fn pump_inbound(
+    mut from_io: impl tokio::io::AsyncRead + Unpin,
+    inbound: Sender,
+    hung_up: tokio_util::sync::CancellationToken,
+) {
     use tokio::io::AsyncReadExt;
     let mut chunk = vec![0u8; 16 * 1024];
     loop {
-        match from_io.read(&mut chunk).await {
+        let read = tokio::select! {
+            read = from_io.read(&mut chunk) => read,
+            () = hung_up.cancelled() => return,
+        };
+        match read {
             Ok(0) => break,
             Err(e) => {
                 inbound.close(Close { reason: Reason::LinkFailure, detail: e.to_string() });
@@ -281,6 +296,7 @@ async fn pump_outbound(
     mut reader: Box<dyn Reader>,
     mut to_io: impl tokio::io::AsyncWrite + Unpin,
     sender: Sender,
+    hung_up: tokio_util::sync::CancellationToken,
 ) {
     use tokio::io::AsyncWriteExt;
     loop {
@@ -296,6 +312,7 @@ async fn pump_outbound(
         }
     }
     let _ = to_io.shutdown().await;
+    hung_up.cancel();
 }
 
 /// Create a connected pair of in-memory circuits.
@@ -565,8 +582,8 @@ mod channel_adapter_tests {
     }
 
     #[tokio::test]
-    async fn a_pump_hangs_up_when_its_circuit_closes_and_is_done_when_its_stream_ends() {
-        use tokio::io::AsyncReadExt;
+    async fn a_pump_hangs_up_when_its_circuit_closes_and_then_stops_reading_its_stream() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (ours, theirs) = pair(4);
         let (near, mut far) = tokio::io::duplex(64);
         let pumped = pump(ours, near);
@@ -574,8 +591,8 @@ mod channel_adapter_tests {
         pumped.hung_up.cancelled().await;
         let mut rest = Vec::new();
         assert_eq!(far.read_to_end(&mut rest).await.unwrap(), 0);
-        drop(far);
         pumped.done.await.unwrap();
+        assert!(far.write_all(b"unread").await.is_err());
     }
 
     #[tokio::test]
