@@ -62,8 +62,14 @@ pub(crate) struct HttpState {
     pub(crate) chat: Option<crate::chat::Handle>,
     pub(crate) bus: Option<crate::bus::Bus>,
     pub(crate) forward: Option<urf::mail::forward::Handle>,
-    pub(crate) terminals: async_channel::Sender<terminal::Arrival>,
+    pub(crate) offers: async_channel::Sender<crate::internet::Offer>,
     pub(crate) auth: urf::auth::AuthService,
+    pub(crate) listening: Listening,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Listening {
+    pub(crate) local: SocketAddr,
     pub(crate) secure: bool,
 }
 
@@ -78,15 +84,16 @@ impl HttpState {
 }
 
 pub(crate) async fn start(
-    state: HttpState,
+    state: impl Fn(Listening) -> HttpState,
     bindings: &urf::config::services::Bindings,
     servers: &stationd::servers::Servers,
 ) -> Result<Vec<JoinHandle<()>>, stationd::servers::Error> {
     let mut handles = Vec::new();
     let metrics = Arc::new(metrics::Metrics::new());
+    let state = &state;
     servers
         .serve("HTTP", bindings, &mut handles, |binding| {
-            start_http_server(binding, state.clone(), metrics.clone())
+            start_http_server(binding, state, metrics.clone())
         })
         .await?;
     Ok(handles)
@@ -100,11 +107,13 @@ pub(crate) async fn start(
 /// on cancellation.
 pub(crate) async fn start_http_server(
     binding: urf::serve::Binding,
-    state: HttpState,
+    state: &impl Fn(Listening) -> HttpState,
     metrics: Arc<metrics::Metrics>,
 ) -> Result<JoinHandle<()>, std::io::Error> {
-    let (listener, cancel, tls) = urf::serve::bind(binding, "HTTP").await?.into_listener();
-    let state = HttpState { secure: tls.is_some(), ..state };
+    let bound = urf::serve::bind(binding, "HTTP").await?;
+    let local = bound.local;
+    let (listener, cancel, tls) = bound.into_listener();
+    let state = state(Listening { local, secure: tls.is_some() });
     let router = routes::build_router(state, metrics);
 
     let join = if let Some(tls) = tls {

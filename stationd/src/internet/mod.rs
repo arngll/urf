@@ -11,7 +11,7 @@ mod ssh;
 mod telnet;
 
 const CIRCUIT_QUEUE: usize = 32;
-const BACKLOG: usize = 16;
+pub(crate) const BACKLOG: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Channel {
@@ -24,6 +24,7 @@ pub(crate) enum Channel {
 pub(crate) enum Login {
     Telnet { authenticated: bool, local_echo: bool },
     Ssh(Channel),
+    Web,
 }
 
 impl Login {
@@ -33,6 +34,7 @@ impl Login {
             Self::Ssh(Channel::Shell) => "SSH",
             Self::Ssh(Channel::Sftp) => "SFTP",
             Self::Ssh(Channel::Operator) => "TTY-Link operator",
+            Self::Web => "web terminal",
         }
     }
 }
@@ -40,7 +42,6 @@ impl Login {
 pub(crate) struct Offer {
     pub(crate) login: Login,
     pub(crate) service: config::services::Name,
-    pub(crate) remote: SocketAddr,
     pub(crate) local: SocketAddr,
     pub(crate) user: station::Id,
     pub(crate) circuit: Circuit,
@@ -174,8 +175,8 @@ impl Listen {
 pub(crate) async fn start(
     listens: &[Listen],
     servers: &stationd::servers::Servers,
-) -> Result<async_channel::Receiver<Offer>, Error> {
-    let (offers, receiver) = async_channel::bounded(BACKLOG);
+    offers: &async_channel::Sender<Offer>,
+) -> Result<(), Error> {
     for listen in listens {
         let binding = servers.binding(&listen.binding())?;
         let address = binding.addr;
@@ -207,5 +208,5 @@ pub(crate) async fn start(
             }
         }
     }
-    Ok(receiver)
+    Ok(())
 }

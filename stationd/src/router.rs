@@ -45,9 +45,17 @@ impl Origin {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wanted {
+    Session,
+    Sftp,
+    Operator,
+}
+
 struct Arrival {
     caller: Caller,
     origin: Origin,
+    wanted: Wanted,
     called: Address,
     service: Option<urf::config::services::Name>,
 }
@@ -172,9 +180,11 @@ impl Router {
             arrival.caller.id,
             arrival.called
         );
-        let mut line = format!("{} is not allowed here.", arrival.caller.id).into_bytes();
-        line.extend_from_slice(arrival.origin.line_ending());
-        let _ = circuit.send(Bytes::from(line)).await;
+        if arrival.wanted == Wanted::Session {
+            let mut line = format!("{} is not allowed here.", arrival.caller.id).into_bytes();
+            line.extend_from_slice(arrival.origin.line_ending());
+            let _ = circuit.send(Bytes::from(line)).await;
+        }
         circuit.disconnect();
         true
     }
@@ -183,6 +193,35 @@ impl Router {
         if self.barred(&arrival, &circuit).await {
             return Answered::Refused;
         }
+        match arrival.wanted {
+            Wanted::Session => self.session(arrival, circuit).await,
+            Wanted::Sftp => self.sftp(&arrival, circuit),
+            Wanted::Operator => self.operate(&arrival, circuit),
+        }
+    }
+
+    fn sftp(&self, arrival: &Arrival, circuit: Circuit) -> Answered {
+        log::info!("SFTP from {} to {}", arrival.caller.id, arrival.called);
+        let sftp = stationd::sftp::SftpSession::new(
+            self.stores.messages.clone(),
+            *self.auth.node_id(),
+            *arrival.caller.id.operator(),
+        );
+        tokio::spawn(stationd::sftp::serve(sftp, circuit));
+        Answered::Transfer
+    }
+
+    fn operate(&self, arrival: &Arrival, circuit: Circuit) -> Answered {
+        log::info!("TTY-Link operator {} on {}", arrival.caller.id, arrival.called);
+        let Some(port) = self.components.ttylink.clone() else {
+            circuit.disconnect();
+            return Answered::Refused;
+        };
+        tokio::spawn(async move { port.operate(circuit).await });
+        Answered::Transfer
+    }
+
+    async fn session(&self, arrival: Arrival, circuit: Circuit) -> Answered {
         let service = self.destinations.service_for(&arrival.called, arrival.service.as_ref());
         let circuit = match arrival.origin {
             Origin::Radio => {
@@ -217,53 +256,22 @@ impl Router {
         Answered::Transfer
     }
 
-    pub(crate) async fn web(&self, arrival: crate::http::terminal::Arrival) {
-        let caller = Caller {
-            id: station::Id::from(arrival.operator),
-            protocol: Protocol::Http,
-            authenticated: true,
-            may_transmit: true,
-        };
-        let program = self.ubbnode("node", &[]);
-        let manager = self.manager.clone();
-        let terminal = Origin::Web.terminal();
-        let circuit = arrival.circuit;
-        tokio::spawn(async move { manager.run(program, caller, terminal, circuit).await });
-    }
-
     pub(crate) async fn offered(&self, offer: Offer) {
-        let (protocol, origin, authenticated) = match offer.login {
+        let (protocol, origin, wanted, authenticated) = match offer.login {
             Login::Telnet { authenticated, local_echo } => {
-                (Protocol::Telnet, Origin::Telnet { local_echo }, authenticated)
+                (Protocol::Telnet, Origin::Telnet { local_echo }, Wanted::Session, authenticated)
             }
-            Login::Ssh(Channel::Shell) => (Protocol::Ssh, Origin::Ssh, true),
-            Login::Ssh(Channel::Operator) => {
-                log::info!("TTY-Link operator from {} as {}", offer.remote, offer.user);
-                match &self.components.ttylink {
-                    Some(port) => {
-                        let port = port.clone();
-                        tokio::spawn(async move { port.operate(offer.circuit).await });
-                    }
-                    None => offer.circuit.disconnect(),
-                }
-                return;
-            }
-            Login::Ssh(Channel::Sftp) => {
-                log::info!("SFTP from {} as {}", offer.remote, offer.user);
-                let sftp = stationd::sftp::SftpSession::new(
-                    self.stores.messages.clone(),
-                    *self.auth.node_id(),
-                    *offer.user.operator(),
-                );
-                tokio::spawn(stationd::sftp::serve(sftp, offer.circuit));
-                return;
-            }
+            Login::Ssh(Channel::Shell) => (Protocol::Ssh, Origin::Ssh, Wanted::Session, true),
+            Login::Ssh(Channel::Operator) => (Protocol::Ssh, Origin::Ssh, Wanted::Operator, true),
+            Login::Ssh(Channel::Sftp) => (Protocol::Ssh, Origin::Ssh, Wanted::Sftp, true),
+            Login::Web => (Protocol::Http, Origin::Web, Wanted::Session, true),
         };
         let may_transmit =
             authenticated || self.transmit.transmit_at(&offer.local).allows(&offer.local);
         let arrival = Arrival {
             caller: Caller { id: offer.user, protocol, authenticated, may_transmit },
             origin,
+            wanted,
             called: Address::Socket(offer.local),
             service: Some(offer.service),
         };
@@ -285,19 +293,11 @@ impl transport::Router for Router {
         let arrival = Arrival {
             caller: Caller { id, protocol, authenticated: info.authenticated, may_transmit: true },
             origin: Origin::Radio,
+            wanted: Wanted::Session,
             called: info.local,
             service: info.service,
         };
         self.answer(arrival, circuit).await
-    }
-}
-
-pub(crate) async fn serve_web(
-    router: Arc<Router>,
-    arrivals: async_channel::Receiver<crate::http::terminal::Arrival>,
-) {
-    while let Ok(arrival) = arrivals.recv().await {
-        router.web(arrival).await;
     }
 }
 

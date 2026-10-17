@@ -132,7 +132,6 @@ impl Caller {
         let offer = Offer {
             login,
             service: self.listener.service.clone(),
-            remote: self.remote,
             local: self.listener.local,
             user,
             circuit: theirs,

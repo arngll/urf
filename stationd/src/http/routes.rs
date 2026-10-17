@@ -515,9 +515,12 @@ mod tests {
             chat: None,
             bus: None,
             forward: None,
-            terminals: async_channel::bounded(1).0,
+            offers: async_channel::bounded(1).0,
             auth: ts.auth.clone(),
-            secure: false,
+            listening: super::super::Listening {
+                local: std::net::SocketAddr::from(([127, 0, 0, 1], 8080)),
+                secure: false,
+            },
         }
     }
 

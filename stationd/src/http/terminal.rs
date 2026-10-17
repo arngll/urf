@@ -57,11 +57,6 @@ async fn handle_terminal_ws(
 ///
 /// Follows the same flow as `handle_telnet_connection`:
 /// authenticate → register → wrap IO → session loop → deregister.
-pub(crate) struct Arrival {
-    pub(crate) operator: station::Callsign,
-    pub(crate) circuit: urf::circuit::Circuit,
-}
-
 async fn run_terminal_session(
     socket: axum::extract::ws::WebSocket,
     state: HttpState,
@@ -69,7 +64,14 @@ async fn run_terminal_session(
 ) {
     log::info!("WS terminal: session opened by {operator}");
     let (ours, theirs) = urf::circuit::pair(CIRCUIT_QUEUE);
-    if state.terminals.send(Arrival { operator, circuit: theirs }).await.is_err() {
+    let offer = crate::internet::Offer {
+        login: crate::internet::Login::Web,
+        service: urf::config::services::Name::given("http"),
+        local: state.listening.local,
+        user: station::Id::from(operator),
+        circuit: theirs,
+    };
+    if state.offers.send(offer).await.is_err() {
         log::warn!("WS terminal: no session manager to run it");
         return;
     }

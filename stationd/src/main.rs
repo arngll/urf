@@ -36,7 +36,6 @@ const GRACE: Duration = Duration::from_secs(5);
 const BUS: backlog::Limits =
     backlog::Limits { limit: 64, cap: 1024, period: Duration::from_secs(60) };
 const MONITOR: usize = 64;
-const TERMINALS: usize = 4;
 
 fn engine_state(sc: &urf::config::Config) -> String {
     match &sc.tnc {
@@ -177,8 +176,8 @@ async fn main() -> anyhow::Result<()> {
     ));
 
     urf::monitor::spawn_monitor_log(monitor_log.clone(), &monitor, cancel.child_token());
-    let (terminals, arrivals) = async_channel::bounded(TERMINALS);
-    tokio::spawn(router::serve_web(router.clone(), arrivals));
+    let (offers, offered) = async_channel::bounded(internet::BACKLOG);
+    tokio::spawn(router::serve_offers(router.clone(), offered));
     let servers = stationd::servers::Servers {
         my_id,
         auth: auth.clone(),
@@ -191,34 +190,36 @@ async fn main() -> anyhow::Result<()> {
         gateway: sc.isp.is_some(),
         cancel: cancel.clone(),
     };
-    let offers = internet::start(&internet::listens(sc), &servers).await?;
-    tokio::spawn(router::serve_offers(router.clone(), offers));
+    internet::start(&internet::listens(sc), &servers, &offers).await?;
     if let Some(packetd) = &packetd {
         packetd.listen(router);
     }
     let offered = sc.services.clone().unwrap_or_default();
     let mut served = servers.start(&offered).await?;
     if let Some(cfg) = &offered.http {
-        let state = http::HttpState {
+        let station = http::Station {
+            my_id,
+            my_alias: sc.node_alias().copied(),
+            config: Arc::new(sc.clone()),
+            monitor_log,
+            started_at: jiff::Timestamp::now(),
+        };
+        let aprs = aprs(sc);
+        let bbs = urf::mail::BbsConfig::from_station_config(sc);
+        let state = |listening| http::HttpState {
             clock: urf::types::time::Clock::system(),
-            station: http::Station {
-                my_id,
-                my_alias: sc.node_alias().copied(),
-                config: Arc::new(sc.clone()),
-                monitor_log,
-                started_at: jiff::Timestamp::now(),
-            },
+            station: station.clone(),
             packetd: servers.packetd.clone(),
             table: servers.table.clone(),
             stores: servers.stores.clone(),
-            aprs: aprs(sc),
-            bbs: urf::mail::BbsConfig::from_station_config(sc),
-            chat,
+            aprs: aprs.clone(),
+            bbs: bbs.clone(),
+            chat: chat.clone(),
             bus: Some(bus.clone()),
             forward: servers.forward.clone(),
-            terminals,
+            offers: offers.clone(),
             auth: auth.clone(),
-            secure: false,
+            listening,
         };
         served.extend(http::start(state, &cfg.tcp, &servers).await?);
     }

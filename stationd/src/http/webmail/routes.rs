@@ -122,7 +122,7 @@ pub(crate) fn router(http_state: crate::http::HttpState) -> Router {
         profiles: http_state.stores.profiles,
         auth: http_state.auth,
         bbs,
-        secure: http_state.secure,
+        secure: http_state.listening.secure,
         sessions: Arc::new(Mutex::new(SessionStore::new(rand::make_rng::<StdRng>()))),
     })
 }

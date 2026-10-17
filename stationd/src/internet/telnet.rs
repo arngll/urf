@@ -61,7 +61,6 @@ where
     let offer = Offer {
         login: Login::Telnet { authenticated, local_echo: !telnet.echo },
         service: listener.service.clone(),
-        remote,
         local,
         user,
         circuit: theirs,
