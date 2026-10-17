@@ -2,47 +2,12 @@
 
 //! APRS configuration types.
 
-/// Complete APRS system configuration.
-#[derive(Debug, Clone)]
-pub struct Config {
-    /// APRS station ID (with SSID).
-    pub id: String,
-    /// Destination address for our beacons (e.g., "APBPQx").
-    pub dst: String,
-    pub ports: Vec<String>,
-    /// Receive-only mode (no beacon/TX).
-    pub rx_only: bool,
-    pub beacon: Option<AprsBeacon>,
-    /// Gated path for IS→RF (e.g., ["WIDE2-1"]).
-    pub gated_path: Vec<String>,
-    /// Maximum stations in the database.
-    pub max_stations: usize,
-    pub objects: Vec<AprsObject>,
-    pub position: Option<Position>,
-    pub weather: Option<std::time::Duration>,
-    pub smart: Option<SmartBeaconConfig>,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            dst: "APBPQR".to_string(),
-            ports: Vec::new(),
-            rx_only: false,
-            beacon: None,
-            gated_path: Vec::new(),
-            max_stations: 5000,
-            objects: Vec::new(),
-            position: None,
-            weather: None,
-            smart: None,
-        }
-    }
-}
-
-pub use urf::types::aprs::Symbol;
-pub use urf::types::geo::Position;
+use urf::kdl::{
+    Error, invalid, kdl_bool, kdl_duration, kdl_integer, kdl_node, kdl_position, kdl_str,
+    kdl_strings, required,
+};
+use urf::types::aprs::Symbol;
+use urf::types::geo::Position;
 
 /// Compute APRS-IS passcode from a callsign.
 ///
@@ -148,11 +113,11 @@ mod tests {
         assert!(validate_passcode("W1AW", pc));
     }
 
-    fn refused(mismatch: &str) -> ConfigError {
-        ConfigError::Schema(urf::kdl::schema::Mismatches(vec![mismatch.to_owned()]))
+    fn refused(mismatch: &str) -> Error {
+        Error::Schema(urf::kdl::schema::Mismatches(vec![mismatch.to_owned()]))
     }
 
-    fn aprs(block: &str) -> Result<AprsConfig, ConfigError> {
+    fn aprs(block: &str) -> Result<AprsConfig, Error> {
         Daemon::parse(&format!(
             "daemon {{ address unix \"/run/packetd/sessions.sock\" }}\n\
              serve {{ address tcp \"127.0.0.1\" 60053 }}\n\
@@ -220,19 +185,19 @@ mod tests {
     fn a_symbol_that_is_not_one_is_refused() {
         assert_eq!(
             aprs(r#"object "LEMFEST" { position 47.6 -122.3; symbol "a" "E" }"#),
-            Err(ConfigError::Invalid {
+            Err(Error::Invalid(urf::kdl::Invalid {
                 key: "symbol".into(),
                 value: "aE".into(),
                 reason: "symbol table 97 is not /, \\, 0-9 or A-Z".into(),
-            })
+            }))
         );
         assert_eq!(
             aprs(r#"position 47.6 -122.3; beacon { symbol "/" " " }"#),
-            Err(ConfigError::Invalid {
+            Err(Error::Invalid(urf::kdl::Invalid {
                 key: "symbol".into(),
                 value: "/ ".into(),
                 reason: "symbol code 32 is not printable ASCII".into(),
-            })
+            }))
         );
     }
 
@@ -241,36 +206,36 @@ mod tests {
         let body = r#"position 47.6 -122.3; symbol "/" "E""#;
         assert_eq!(
             aprs(&format!(r#"object "TOOLONGNAME" {{ {body} }}"#)),
-            Err(ConfigError::Invalid {
+            Err(Error::Invalid(urf::kdl::Invalid {
                 key: "object".into(),
                 value: "TOOLONGNAME".into(),
                 reason: "expected a name of 1 to 9 printable characters".into(),
-            })
+            }))
         );
         assert_eq!(
             aprs(r#"object "LEMFEST" { symbol "/" "E" }"#),
-            Err(ConfigError::Missing("aprs.object \"LEMFEST\" position".into()))
+            Err(Error::Missing("aprs.object \"LEMFEST\" position".into()))
         );
         assert_eq!(
             aprs(r#"object "LEMFEST" { position 47.6 -122.3 }"#),
-            Err(ConfigError::Missing("aprs.object \"LEMFEST\" symbol".into()))
+            Err(Error::Missing("aprs.object \"LEMFEST\" symbol".into()))
         );
         assert_eq!(
             aprs(&format!(r#"object "LEMFEST" {{ {body}; interval 0 }}"#)),
-            Err(ConfigError::Invalid {
+            Err(Error::Invalid(urf::kdl::Invalid {
                 key: "object interval".into(),
                 value: "0".into(),
                 reason: "an interval of zero never comes round: leave the object out to send none"
                     .into(),
-            })
+            }))
         );
         assert_eq!(
             aprs(&format!(r#"object "LEMFEST" {{ {body} }}; object "LEMFEST" {{ {body} }}"#)),
-            Err(ConfigError::Invalid {
+            Err(Error::Invalid(urf::kdl::Invalid {
                 key: "object".into(),
                 value: "LEMFEST".into(),
                 reason: "an object is named once".into(),
-            })
+            }))
         );
     }
 
@@ -314,7 +279,7 @@ mod tests {
     fn a_weather_block_with_no_server_is_refused() {
         assert_eq!(
             aprs(r#"weather { interval "10m" }"#),
-            Err(ConfigError::Missing("aprs.weather.address".into()))
+            Err(Error::Missing("aprs.weather.address".into()))
         );
         assert_eq!(aprs("weather"), Err(refused("line 5: \"weather\" in aprs takes a block")));
         assert_eq!(
@@ -326,12 +291,12 @@ mod tests {
         );
         assert_eq!(
             aprs(r#"weather { address url "http://127.0.0.1:50071"; interval 0 }"#),
-            Err(ConfigError::Invalid {
+            Err(Error::Invalid(urf::kdl::Invalid {
                 key: "weather interval".into(),
                 value: "0".into(),
                 reason: "an interval of zero never comes round: leave the weather block out to send no weather"
                     .into(),
-            })
+            }))
         );
     }
 
@@ -380,25 +345,25 @@ mod tests {
         assert_eq!(aprs("gps"), Err(refused("line 5: \"gps\" in aprs takes a block")));
         assert_eq!(
             aprs(r#"gps { address tcp "127.0.0.1" 2947; fast_rate 0 }"#),
-            Err(ConfigError::Invalid {
+            Err(Error::Invalid(urf::kdl::Invalid {
                 key: "gps fast_rate".into(),
                 value: "0".into(),
                 reason: "expected a rate above zero".into(),
-            })
+            }))
         );
         assert_eq!(
             aprs(r#"gps { address tcp "127.0.0.1" 2947; slow_speed 60; fast_speed 60 }"#),
-            Err(ConfigError::Invalid {
+            Err(Error::Invalid(urf::kdl::Invalid {
                 key: "gps slow_speed".into(),
                 value: "60".into(),
                 reason: "expected less than fast_speed".into(),
-            })
+            }))
         );
     }
 
     #[test]
     fn a_beacon_needs_a_position_or_a_gps_feed() {
-        assert_eq!(aprs("beacon {}"), Err(ConfigError::Missing("aprs.position".into())));
+        assert_eq!(aprs("beacon {}"), Err(Error::Missing("aprs.position".into())));
         assert!(aprs(r#"beacon {}; gps { address tcp "127.0.0.1" 2947 }"#).is_ok());
     }
 
@@ -415,10 +380,10 @@ mod tests {
 
     #[test]
     fn test_default_config() {
-        let c = Config::default();
+        let c = AprsConfig::default();
         assert_eq!(c.max_stations, 5000);
         assert!(c.beacon.is_none());
-        assert_eq!(c.dst, "APBPQR");
+        assert_eq!(c.dest, "APBPQR");
     }
 }
 
@@ -571,102 +536,28 @@ pub struct Daemon {
     pub aprs: AprsConfig,
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum ConfigError {
-    #[error("{0}")]
-    Kdl(String),
-    #[error("missing {0}")]
-    Missing(String),
-    #[error("{key} = {value:?}: {reason}")]
-    Invalid { key: String, value: String, reason: String },
-    #[error(transparent)]
-    Schema(#[from] urf::kdl::schema::Mismatches),
-}
-
-impl From<urf::kdl::Invalid> for ConfigError {
-    fn from(invalid: urf::kdl::Invalid) -> Self {
-        Self::Invalid { key: invalid.key, value: invalid.value, reason: invalid.reason }
-    }
-}
-
-fn invalid(key: &str, value: impl std::fmt::Display, reason: impl Into<String>) -> ConfigError {
-    urf::kdl::invalid(key, value, reason).into()
-}
-
-fn node<'a>(block: &'a kdl::KdlDocument, key: &str) -> Option<&'a kdl::KdlNode> {
-    urf::kdl::kdl_node(block, key)
-}
-
-fn text(block: &kdl::KdlDocument, key: &str) -> Result<Option<String>, ConfigError> {
-    Ok(urf::kdl::kdl_str(block, key)?)
-}
-
-fn positional_strings(block: &kdl::KdlDocument, key: &str) -> Result<Vec<String>, ConfigError> {
-    node(block, key).map(|n| strings_of(n, key)).unwrap_or_else(|| Ok(Vec::new()))
-}
-
-fn strings_of(n: &kdl::KdlNode, key: &str) -> Result<Vec<String>, ConfigError> {
-    n.entries()
-        .iter()
-        .filter(|e| e.name().is_none())
-        .map(|e| Ok(urf::kdl::string_of(key, e.value())?))
-        .collect()
-}
-
-fn integer(block: &kdl::KdlDocument, key: &str) -> Result<Option<i128>, ConfigError> {
-    Ok(urf::kdl::kdl_integer(block, key)?)
-}
-
-fn boolean(block: &kdl::KdlDocument, key: &str) -> Result<Option<bool>, ConfigError> {
-    Ok(urf::kdl::kdl_bool(block, key)?)
-}
-
-/// A duration as `"30m"`, `"24h"`, or a count of seconds.
-fn duration(
-    block: &kdl::KdlDocument,
-    key: &str,
-) -> Result<Option<std::time::Duration>, ConfigError> {
-    Ok(urf::kdl::kdl_duration(block, key)?)
-}
-
-fn peer(block: &kdl::KdlDocument, label: &str) -> Result<(String, u16), ConfigError> {
-    let address = block
-        .nodes()
-        .iter()
-        .filter(|n| n.name().value() == "address")
+fn peer(block: &kdl::KdlDocument, label: &str) -> Result<(String, u16), Error> {
+    let address = urf::kdl::nodes_named(block, "address")
         .find(|n| n.get(0).and_then(|v| v.as_string()) == Some("tcp"))
-        .ok_or_else(|| ConfigError::Missing(format!("{label}.address")))?;
-    let host = address
-        .get(1)
-        .and_then(|v| v.as_string())
-        .ok_or_else(|| invalid("address tcp", "", "expected a host and a port"))?;
-    let port = address
-        .get(2)
-        .and_then(|v| v.as_integer())
-        .ok_or_else(|| invalid("address tcp", host, "expected a host and a port"))?;
-    let port = u16::try_from(port)
-        .map_err(|_| invalid("address tcp", port, "expected an integer from 0 to 65535"))?;
-    Ok((host.to_owned(), port))
+        .ok_or_else(|| Error::Missing(format!("{label}.address")))?;
+    Ok(urf::kdl::tcp_address(address, "address tcp")?)
 }
 
-fn service_address(
-    block: &kdl::KdlDocument,
-    label: &str,
-) -> Result<urf::dial::Address, ConfigError> {
+fn service_address(block: &kdl::KdlDocument, label: &str) -> Result<urf::dial::Address, Error> {
     let key = format!("{label}.address");
-    urf::kdl::service_address_in(block, &key)?.ok_or(ConfigError::Missing(key))
+    required(urf::kdl::service_address_in(block, &key)?, &key)
 }
 
-fn gps(block: &kdl::KdlDocument) -> Result<Option<AprsGps>, ConfigError> {
-    let Some(n) = node(block, "gps") else {
+fn gps(block: &kdl::KdlDocument) -> Result<Option<AprsGps>, Error> {
+    let Some(n) = kdl_node(block, "gps") else {
         return Ok(None);
     };
     let empty = kdl::KdlDocument::new();
     let d = n.children().unwrap_or(&empty);
     let (host, port) = peer(d, "aprs.gps")?;
     let mut smart = SmartBeaconConfig::default();
-    let rate = |key: &str, rate: &mut u32| -> Result<(), ConfigError> {
-        if let Some(every) = duration(d, key)? {
+    let rate = |key: &str, rate: &mut u32| -> Result<(), Error> {
+        if let Some(every) = kdl_duration(d, key)? {
             *rate =
                 u32::try_from(every.as_secs()).ok().filter(|secs| *secs > 0).ok_or_else(|| {
                     invalid(&format!("gps {key}"), every.as_secs(), "expected a rate above zero")
@@ -677,15 +568,13 @@ fn gps(block: &kdl::KdlDocument) -> Result<Option<AprsGps>, ConfigError> {
     rate("fast_rate", &mut smart.fast_rate)?;
     rate("slow_rate", &mut smart.slow_rate)?;
     rate("turn_time", &mut smart.turn_time)?;
-    let number = |key: &str, value: &mut f64| -> Result<(), ConfigError> {
-        if let Some(n) = node(d, key) {
-            let given =
-                n.get(0).ok_or_else(|| invalid(&format!("gps {key}"), "", "expected a number"))?;
-            *value = given
-                .as_float()
-                .or_else(|| given.as_integer().map(|i| i as f64))
+    let number = |key: &str, value: &mut f64| -> Result<(), Error> {
+        if let Some(n) = kdl_node(d, key) {
+            let key = format!("gps {key}");
+            let given = n.get(0).ok_or_else(|| invalid(&key, "", "expected a number"))?;
+            *value = Some(urf::kdl::number_of(&key, given)?)
                 .filter(|v| *v >= 0.0)
-                .ok_or_else(|| invalid(&format!("gps {key}"), given, "expected a number"))?;
+                .ok_or_else(|| invalid(&key, given, "expected a number"))?;
         }
         Ok(())
     };
@@ -694,75 +583,61 @@ fn gps(block: &kdl::KdlDocument) -> Result<Option<AprsGps>, ConfigError> {
     number("turn_min", &mut smart.turn_min)?;
     number("turn_slope", &mut smart.turn_slope)?;
     if smart.slow_speed >= smart.fast_speed {
-        return Err(invalid("gps slow_speed", smart.slow_speed, "expected less than fast_speed"));
+        return Err(
+            invalid("gps slow_speed", smart.slow_speed, "expected less than fast_speed").into()
+        );
     }
     Ok(Some(AprsGps { host, port, smart }))
 }
 
-fn weather(block: &kdl::KdlDocument) -> Result<Option<AprsWeather>, ConfigError> {
-    let Some(n) = node(block, "weather") else {
+fn weather(block: &kdl::KdlDocument) -> Result<Option<AprsWeather>, Error> {
+    let Some(n) = kdl_node(block, "weather") else {
         return Ok(None);
     };
     let empty = kdl::KdlDocument::new();
     let d = n.children().unwrap_or(&empty);
     let address = service_address(d, "aprs.weather")?;
-    let interval = match duration(d, "interval")? {
+    let interval = match kdl_duration(d, "interval")? {
         None => std::time::Duration::from_secs(1800),
         Some(interval) if interval.is_zero() => {
             return Err(invalid(
                 "weather interval",
                 "0",
                 "an interval of zero never comes round: leave the weather block out to send no weather",
-            ));
+            ).into());
         }
         Some(interval) => interval,
     };
     Ok(Some(AprsWeather { address, interval }))
 }
 
-fn symbol_char(key: &str, value: &kdl::KdlValue) -> Result<u8, ConfigError> {
+fn symbol_char(key: &str, value: &kdl::KdlValue) -> Result<u8, Error> {
     let text = value.as_string().ok_or_else(|| invalid(key, value, "expected a string"))?;
     match text.as_bytes() {
         [one] => Ok(*one),
-        _ => Err(invalid(key, text, "expected one character")),
+        _ => Err(invalid(key, text, "expected one character").into()),
     }
 }
 
-fn position(block: &kdl::KdlDocument) -> Result<Option<Position>, ConfigError> {
-    let Some(n) = node(block, "position") else {
-        return Ok(None);
-    };
-    let mut numbers = n.entries().iter().filter(|e| e.name().is_none()).map(|e| {
-        e.value()
-            .as_float()
-            .or_else(|| e.value().as_integer().map(|i| i as f64))
-            .ok_or_else(|| invalid("position", e.value(), "expected a number"))
-    });
-    match (numbers.next().transpose()?, numbers.next().transpose()?) {
-        (Some(lat), Some(lon)) => Ok(Some(Position::new(lat, lon))),
-        _ => Err(invalid("position", "", "expected a latitude and a longitude")),
-    }
-}
-
-fn symbol_of(table: u8, code: u8) -> Result<Symbol, ConfigError> {
+fn symbol_of(table: u8, code: u8) -> Result<Symbol, urf::kdl::Invalid> {
     Symbol::try_from([table, code]).map_err(|fault| {
         invalid("symbol", format!("{}{}", table as char, code as char), fault.to_string())
     })
 }
 
-fn symbol(block: &kdl::KdlDocument) -> Result<Option<Symbol>, ConfigError> {
-    let Some(n) = node(block, "symbol") else {
+fn symbol(block: &kdl::KdlDocument) -> Result<Option<Symbol>, Error> {
+    let Some(n) = kdl_node(block, "symbol") else {
         return Ok(None);
     };
     match (n.get(0), n.get(1)) {
         (Some(table), Some(code)) => {
-            symbol_of(symbol_char("symbol", table)?, symbol_char("symbol", code)?).map(Some)
+            Ok(Some(symbol_of(symbol_char("symbol", table)?, symbol_char("symbol", code)?)?))
         }
-        _ => Err(invalid("symbol", "", "expected a table and a code")),
+        _ => Err(invalid("symbol", "", "expected a table and a code").into()),
     }
 }
 
-fn objects(block: &kdl::KdlDocument) -> Result<Vec<AprsObject>, ConfigError> {
+fn objects(block: &kdl::KdlDocument) -> Result<Vec<AprsObject>, Error> {
     let mut objects: Vec<AprsObject> = Vec::new();
     let empty = kdl::KdlDocument::new();
     for n in block.nodes().iter().filter(|n| n.name().value() == "object") {
@@ -773,26 +648,27 @@ fn objects(block: &kdl::KdlDocument) -> Result<Vec<AprsObject>, ConfigError> {
         let name = crate::types::ObjectName::parse(given)
             .map_err(|e| invalid("object", given, e.to_string()))?;
         if objects.iter().any(|o| o.name == name) {
-            return Err(invalid("object", given, "an object is named once"));
+            return Err(invalid("object", given, "an object is named once").into());
         }
         let d = n.children().unwrap_or(&empty);
-        let missing = |key: &str| ConfigError::Missing(format!("aprs.object \"{given}\" {key}"));
-        let interval = match duration(d, "interval")? {
+        let missing = |key: &str| Error::Missing(format!("aprs.object \"{given}\" {key}"));
+        let interval = match kdl_duration(d, "interval")? {
             None => std::time::Duration::from_secs(1800),
             Some(interval) if interval.is_zero() => {
                 return Err(invalid(
                     "object interval",
                     "0",
                     "an interval of zero never comes round: leave the object out to send none",
-                ));
+                )
+                .into());
             }
             Some(interval) => interval,
         };
         objects.push(AprsObject {
             name,
-            position: position(d)?.ok_or_else(|| missing("position"))?,
+            position: kdl_position(d, "position")?.ok_or_else(|| missing("position"))?,
             symbol: symbol(d)?.ok_or_else(|| missing("symbol"))?,
-            comment: text(d, "comment")?.unwrap_or_default(),
+            comment: kdl_str(d, "comment")?.unwrap_or_default(),
             interval,
         });
     }
@@ -800,46 +676,46 @@ fn objects(block: &kdl::KdlDocument) -> Result<Vec<AprsObject>, ConfigError> {
 }
 
 impl AprsConfig {
-    fn parse(block: &kdl::KdlDocument) -> Result<Self, ConfigError> {
-        let id = text(block, "id")?.ok_or_else(|| ConfigError::Missing("aprs.id".into()))?;
-        let position = position(block)?;
-        let beacon = match node(block, "beacon").and_then(|n| n.children()) {
+    fn parse(block: &kdl::KdlDocument) -> Result<Self, Error> {
+        let id = kdl_str(block, "id")?.ok_or_else(|| Error::Missing("aprs.id".into()))?;
+        let position = kdl_position(block, "position")?;
+        let beacon = match kdl_node(block, "beacon").and_then(|n| n.children()) {
             None => None,
             Some(d) => {
-                if position.is_none() && node(block, "gps").is_none() {
-                    return Err(ConfigError::Missing("aprs.position".into()));
+                if position.is_none() && kdl_node(block, "gps").is_none() {
+                    return Err(Error::Missing("aprs.position".into()));
                 }
                 let mut beacon = AprsBeacon::default();
-                if let Some(interval) = duration(d, "interval")? {
+                if let Some(interval) = kdl_duration(d, "interval")? {
                     if interval.is_zero() {
                         return Err(invalid(
                             "beacon interval",
                             "0",
                             "an interval of zero never comes round: leave the beacon block out to send no beacon",
-                        ));
+                        ).into());
                     }
                     beacon.interval = interval;
                 }
-                if node(d, "path").is_some() {
-                    beacon.path = positional_strings(d, "path")?;
+                if kdl_node(d, "path").is_some() {
+                    beacon.path = kdl_strings(d, "path")?;
                 }
                 if let Some(symbol) = symbol(d)? {
                     beacon.symbol = symbol;
                 }
-                if let Some(phg) = text(d, "phg")? {
+                if let Some(phg) = kdl_str(d, "phg")? {
                     beacon.phg = phg;
                 }
-                if let Some(status) = text(d, "status")? {
+                if let Some(status) = kdl_str(d, "status")? {
                     beacon.status = status;
                 }
                 Some(beacon)
             }
         };
-        let igate = match node(block, "igate").and_then(|n| n.children()) {
+        let igate = match kdl_node(block, "igate").and_then(|n| n.children()) {
             None => None,
             Some(d) => {
                 let (host, port) = peer(d, "aprs.igate")?;
-                let passcode = match integer(d, "passcode")? {
+                let passcode = match kdl_integer(d, "passcode")? {
                     None => None,
                     Some(code) => {
                         let code = u16::try_from(code).map_err(|_| {
@@ -851,7 +727,8 @@ impl AprsConfig {
                                 "igate passcode",
                                 code,
                                 format!("not the passcode for {id}"),
-                            ));
+                            )
+                            .into());
                         }
                         Some(passcode)
                     }
@@ -860,12 +737,12 @@ impl AprsConfig {
                     host,
                     port,
                     passcode,
-                    filter: text(d, "filter")?.unwrap_or_default(),
-                    path: positional_strings(d, "path")?,
+                    filter: kdl_str(d, "filter")?.unwrap_or_default(),
+                    path: kdl_strings(d, "path")?,
                 })
             }
         };
-        let max_stations = match integer(block, "max_stations")? {
+        let max_stations = match kdl_integer(block, "max_stations")? {
             None => 5000,
             Some(n) => {
                 usize::try_from(n).map_err(|_| invalid("max_stations", n, "expected a count"))?
@@ -873,9 +750,9 @@ impl AprsConfig {
         };
         Ok(Self {
             id,
-            dest: text(block, "dest")?.unwrap_or_else(|| "APBPQR".into()),
-            ports: positional_strings(block, "ports")?,
-            rx_only: boolean(block, "rx_only")?.unwrap_or(false),
+            dest: kdl_str(block, "dest")?.unwrap_or_else(|| "APBPQR".into()),
+            ports: kdl_strings(block, "ports")?,
+            rx_only: kdl_bool(block, "rx_only")?.unwrap_or(false),
             max_stations,
             position,
             beacon,
@@ -883,27 +760,27 @@ impl AprsConfig {
             objects: objects(block)?,
             weather: weather(block)?,
             gps: gps(block)?,
-            killed_objects: text(block, "killed_objects")?.map(std::path::PathBuf::from),
+            killed_objects: kdl_str(block, "killed_objects")?.map(std::path::PathBuf::from),
         })
     }
 }
 
 impl Daemon {
-    pub fn parse(input: &str) -> Result<Self, ConfigError> {
+    pub fn parse(input: &str) -> Result<Self, Error> {
         let doc = schema::audited(input)?;
-        let daemon = node(&doc, "daemon")
+        let daemon = kdl_node(&doc, "daemon")
             .and_then(|n| n.children())
-            .ok_or_else(|| ConfigError::Missing("daemon".into()))?;
+            .ok_or_else(|| Error::Missing("daemon".into()))?;
         let packetd = service_address(daemon, "daemon")?;
-        let serve = node(&doc, "serve")
+        let serve = kdl_node(&doc, "serve")
             .and_then(|n| n.children())
-            .ok_or_else(|| ConfigError::Missing("serve".into()))?;
+            .ok_or_else(|| Error::Missing("serve".into()))?;
         let (host, port) = peer(serve, "serve")?;
         let ip: std::net::IpAddr =
             host.parse().map_err(|_| invalid("serve.address", &host, "expected an IP address"))?;
-        let aprs = node(&doc, "aprs")
+        let aprs = kdl_node(&doc, "aprs")
             .and_then(|n| n.children())
-            .ok_or_else(|| ConfigError::Missing("aprs".into()))?;
+            .ok_or_else(|| Error::Missing("aprs".into()))?;
         Ok(Self {
             packetd,
             serve: std::net::SocketAddr::new(ip, port),

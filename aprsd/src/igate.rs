@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use crate::beacon;
 #[cfg(test)]
 use crate::config::AprsBeacon;
+use crate::config::AprsConfig;
 use crate::config::AprsObject;
-use crate::config::Config;
 use crate::dupe::DupeFilter;
 use crate::gate;
 use crate::message_handler::{MessageAction, MessageQueue};
@@ -79,7 +79,7 @@ pub enum WeatherFor {
 
 /// The main APRS igate.
 pub struct Igate {
-    config: Config,
+    config: AprsConfig,
     pub stations: StationDb,
     dupe: DupeFilter,
     pub messages: MessageQueue,
@@ -109,25 +109,12 @@ impl Igate {
     /// The igate as the `aprs` stanza configures it, hearing and
     /// sending on the ports it names, or on every port the igate
     /// offers when it names none.
-    pub fn for_service(a: &crate::config::AprsConfig, offered: &[String]) -> Self {
+    pub fn for_service(a: &AprsConfig, offered: &[String]) -> Self {
         let ports = if a.ports.is_empty() { offered.to_vec() } else { a.ports.clone() };
-        let aprs_config = Config {
-            id: a.id.clone(),
-            dst: a.dest.clone(),
-            ports,
-            rx_only: a.rx_only,
-            beacon: a.beacon.clone(),
-            gated_path: a.igate.as_ref().map(|igate| igate.path.clone()).unwrap_or_default(),
-            max_stations: a.max_stations,
-            objects: a.objects.clone(),
-            position: a.position,
-            weather: a.weather.as_ref().map(|weather| weather.interval),
-            smart: a.gps.as_ref().map(|gps| gps.smart.clone()),
-        };
-        Self::new(aprs_config)
+        Self::new(AprsConfig { ports, ..a.clone() })
     }
 
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: AprsConfig) -> Self {
         let max_stations = config.max_stations;
         let enabled = !config.id.is_empty();
         let position = config.position;
@@ -160,7 +147,7 @@ impl Igate {
         self.enabled
     }
 
-    pub fn config(&self) -> &Config {
+    pub fn config(&self) -> &AprsConfig {
         &self.config
     }
 
@@ -403,7 +390,7 @@ impl Igate {
     }
 
     pub fn fix(&mut self, fix: crate::gps::Fix) {
-        if self.config.smart.is_none() {
+        if self.config.gps.is_none() {
             return;
         }
         self.position = Some(fix.position);
@@ -447,7 +434,7 @@ impl Igate {
         let path = path.iter().map(|call| Hop { call: call.clone(), repeated: false }).collect();
         let line = Tnc2 {
             src: self.config.id.clone(),
-            dst: self.config.dst.clone(),
+            dst: self.config.dest.clone(),
             path: Path(path),
             info: info.to_owned(),
         };
@@ -494,7 +481,7 @@ impl Igate {
             && let Some(position) = self.position
         {
             let course = self.motion.as_ref().map(|m| f64::from(m.course.degrees()));
-            let now_due = match (&self.config.smart, self.beaconed) {
+            let now_due = match (self.config.gps.as_ref().map(|gps| &gps.smart), self.beaconed) {
                 (None, _) => due(&mut self.next_beacon, now, beacon.interval.as_secs()),
                 (Some(_), None) => true,
                 (Some(smart), Some((at, last_course))) => {
@@ -528,9 +515,9 @@ impl Igate {
             }
         }
 
-        if let Some(every) = self.config.weather
+        if let Some(weather) = &self.config.weather
             && !self.config.rx_only
-            && due(&mut self.next_weather, now, every.as_secs())
+            && due(&mut self.next_weather, now, weather.interval.as_secs())
         {
             actions.push(Action::AskWeather(WeatherFor::Beacon));
         }
@@ -718,7 +705,7 @@ mod tests {
 
     #[test]
     fn test_igate_disabled() {
-        let config = Config::default(); // empty call = disabled
+        let config = AprsConfig::default(); // empty call = disabled
         let igate = Igate::new(config);
         assert!(!igate.enabled());
     }

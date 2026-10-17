@@ -51,7 +51,7 @@ pub(crate) async fn spawn(
 const PID: u8 = 0xF0;
 
 fn destination(igate: &Igate) -> anyhow::Result<Id> {
-    let dst = &igate.config().dst;
+    let dst = &igate.config().dest;
     Id::parse(dst).with_context(|| format!("the APRS destination {dst}"))
 }
 

@@ -18,6 +18,9 @@
 use std::fmt;
 use std::path::PathBuf;
 
+use urf::kdl::{
+    Error, invalid, kdl_bool, kdl_bounded, kdl_children, kdl_str, nodes_named, required,
+};
 use urf::types::station;
 
 mod schema;
@@ -78,94 +81,44 @@ impl fmt::Display for Streams {
     }
 }
 
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub(crate) enum Error {
-    #[error("{0}")]
-    Kdl(String),
-    #[error("missing {0}")]
-    Missing(String),
-    #[error("{key} = {value:?}: {reason}")]
-    Invalid { key: String, value: String, reason: String },
-    #[error(transparent)]
-    Schema(#[from] urf::kdl::schema::Mismatches),
-}
-
-impl From<urf::kdl::Invalid> for Error {
-    fn from(invalid: urf::kdl::Invalid) -> Self {
-        Self::Invalid { key: invalid.key, value: invalid.value, reason: invalid.reason }
-    }
-}
-
-fn invalid(key: &str, value: impl fmt::Display, reason: &str) -> Error {
-    urf::kdl::invalid(key, value, reason).into()
-}
-
-/// The first argument of the child `key` of `block`, as text.
-fn text<'a>(block: &'a kdl::KdlDocument, key: &str) -> Option<&'a str> {
-    block.get(key).and_then(|n| n.get(0)).and_then(|v| v.as_string())
-}
-
 impl Config {
     pub(crate) fn parse(input: &str) -> Result<Self, Error> {
         let doc = schema::audited(input)?;
-        let daemon = doc
-            .get("daemon")
-            .and_then(|n| n.children())
-            .ok_or_else(|| Error::Missing("daemon".into()))?;
-        let daemon = urf::kdl::service_address_in(daemon, "daemon.address")?
-            .ok_or_else(|| Error::Missing("daemon.address".into()))?;
-        let ports = doc
-            .nodes()
-            .iter()
-            .filter(|n| n.name().value() == "tnc_emu_port")
+        let daemon = required(kdl_children(&doc, "daemon"), "daemon")?;
+        let daemon =
+            required(urf::kdl::service_address_in(daemon, "daemon.address")?, "daemon.address")?;
+        let ports = nodes_named(&doc, "tnc_emu_port")
             .map(|n| Port::parse(n.children().unwrap_or(&kdl::KdlDocument::new())))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.under("tnc_emu_port"))?;
         Ok(Self { daemon, ports })
     }
 }
 
 impl Port {
     fn parse(block: &kdl::KdlDocument) -> Result<Self, Error> {
-        let enabled = match block.get("enabled").and_then(|n| n.get(0)) {
-            None => true,
-            Some(v) => v
-                .as_bool()
-                .ok_or_else(|| invalid("tnc_emu_port enabled", v, "expected #true or #false"))?,
-        };
-        let pty_path = match text(block, "pty_path") {
-            None => return Err(Error::Missing("tnc_emu_port pty_path".into())),
-            Some("") => return Err(invalid("tnc_emu_port pty_path", "", "expected a path")),
-            Some(path) => PathBuf::from(path),
-        };
-        let streams = match block.get("streams").and_then(|n| n.get(0)) {
-            None => Streams::default(),
-            Some(v) => {
-                let n = v.as_integer().ok_or_else(|| {
-                    invalid("tnc_emu_port streams", v, "expected a count from 1 to 26")
-                })?;
-                u8::try_from(n).ok().and_then(Streams::new).ok_or_else(|| {
-                    invalid("tnc_emu_port streams", n, "expected a count from 1 to 26")
-                })?
-            }
-        };
-        let id = match text(block, "id") {
-            None => return Err(Error::Missing("tnc_emu_port id".into())),
-            Some(id) => station::Id::try_from(id)
-                .map_err(|e| invalid("tnc_emu_port id", id, &e.to_string()))?,
-        };
-        let port = match text(block, "port") {
-            None => return Err(Error::Missing("tnc_emu_port port".into())),
-            Some("") => return Err(invalid("tnc_emu_port port", "", "expected a port's name")),
-            Some(name) => name.to_owned(),
-        };
-        let mode = match text(block, "mode") {
+        let enabled = kdl_bool(block, "enabled")?.unwrap_or(true);
+        let pty_path = required(kdl_str(block, "pty_path")?, "pty_path")?;
+        if pty_path.is_empty() {
+            return Err(invalid("pty_path", "", "expected a path").into());
+        }
+        let streams = kdl_bounded(block, "streams", "a count from 1 to 26", |n| {
+            u8::try_from(n).ok().and_then(Streams::new)
+        })?
+        .unwrap_or_default();
+        let id = required(kdl_str(block, "id")?, "id")?;
+        let id =
+            station::Id::try_from(id.as_str()).map_err(|e| invalid("id", &id, e.to_string()))?;
+        let port = required(kdl_str(block, "port")?, "port")?;
+        if port.is_empty() {
+            return Err(invalid("port", "", "expected a port's name").into());
+        }
+        let mode = match kdl_str(block, "mode")?.as_deref() {
             None | Some("tnc2") => Mode::Tnc2,
             Some("wa8ded") => Mode::Wa8ded,
-            Some(other) => {
-                return Err(invalid("tnc_emu_port mode", other, "expected tnc2 or wa8ded"));
-            }
+            Some(other) => return Err(invalid("mode", other, "expected tnc2 or wa8ded").into()),
         };
-        Ok(Self { enabled, pty_path, streams, id, port, mode })
+        Ok(Self { enabled, pty_path: PathBuf::from(pty_path), streams, id, port, mode })
     }
 }
 

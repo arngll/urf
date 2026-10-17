@@ -2,8 +2,6 @@
 
 use urf::kdl::schema::{SERVICE_ADDRESS, Section, Type, key};
 
-use super::Error;
-
 static DAEMON: Section = Section { keys: &[key("address", Type::Addresses(&SERVICE_ADDRESS))] };
 
 static TNC_EMU_PORT: Section = Section {
@@ -21,9 +19,6 @@ static CONFIG: Section = Section {
     keys: &[key("daemon", Type::Block(&DAEMON)), key("tnc_emu_port", Type::Blocks(&TNC_EMU_PORT))],
 };
 
-pub(super) fn audited(input: &str) -> Result<kdl::KdlDocument, Error> {
-    let doc: kdl::KdlDocument =
-        input.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
-    urf::kdl::schema::audit(input, &doc, &CONFIG)?;
-    Ok(doc)
+pub(super) fn audited(input: &str) -> Result<kdl::KdlDocument, urf::kdl::Error> {
+    urf::kdl::audited(input, &CONFIG)
 }

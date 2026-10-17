@@ -6,7 +6,8 @@ use kdl::{KdlDocument, KdlNode, KdlValue};
 
 pub mod schema;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{key} = {value:?}: {reason}")]
 pub struct Invalid {
     pub key: String,
     pub value: String,
@@ -25,7 +26,7 @@ pub enum Error {
     Kdl(String),
     #[error("missing {0}")]
     Missing(String),
-    #[error("{} = {:?}: {}", .0.key, .0.value, .0.reason)]
+    #[error(transparent)]
     Invalid(Invalid),
     #[error(transparent)]
     Schema(#[from] schema::Mismatches),
@@ -150,6 +151,36 @@ pub fn bounded<T>(
     convert: impl FnOnce(i128) -> Option<T>,
 ) -> Result<T, Invalid> {
     convert(n).ok_or_else(|| invalid(key, n, format!("expected {range}")))
+}
+
+pub fn number_of(key: &str, value: &KdlValue) -> Result<f64, Invalid> {
+    match value {
+        KdlValue::Float(f) => Ok(*f),
+        KdlValue::Integer(n) => Ok(*n as f64),
+        other => Err(invalid(key, shown(other), "expected a number")),
+    }
+}
+
+#[cfg(feature = "full")]
+pub fn kdl_position(
+    doc: &KdlDocument,
+    key: &str,
+) -> Result<Option<crate::types::geo::Position>, Invalid> {
+    let Some(node) = kdl_node(doc, key) else { return Ok(None) };
+    let mut numbers = arguments(node).map(|value| number_of(key, value));
+    match (numbers.next().transpose()?, numbers.next().transpose()?) {
+        (Some(lat), Some(lon)) => Ok(Some(crate::types::geo::Position::new(lat, lon))),
+        _ => Err(invalid(key, "", "expected a latitude and a longitude")),
+    }
+}
+
+pub fn arguments(node: &KdlNode) -> impl Iterator<Item = &KdlValue> {
+    node.entries().iter().filter(|e| e.name().is_none()).map(kdl::KdlEntry::value)
+}
+
+pub fn kdl_strings(doc: &KdlDocument, key: &str) -> Result<Vec<String>, Invalid> {
+    kdl_node(doc, key)
+        .map_or_else(|| Ok(Vec::new()), |node| arguments(node).map(|v| string_of(key, v)).collect())
 }
 
 pub fn kdl_bounded<T>(
@@ -311,6 +342,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "full")]
     #[test]
     fn a_position_is_a_latitude_and_a_longitude() {
         let read = |text: &str| kdl_position(&text.parse::<KdlDocument>().unwrap(), "position");

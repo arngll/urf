@@ -5,8 +5,6 @@ use urf::kdl::schema::{
     values, with,
 };
 
-use super::ConfigError;
-
 static PEER_ADDRESS: [Kind; 1] = [kind("tcp", 2)];
 
 const ANY_VALUES: Args = Args { positional: Positional::AtLeast(0), properties: &[] };
@@ -91,9 +89,6 @@ const DIGIPEAT: Elsewhere = Elsewhere {
            digipeat-flood",
 };
 
-pub(super) fn audited(input: &str) -> Result<kdl::KdlDocument, ConfigError> {
-    let doc: kdl::KdlDocument =
-        input.parse().map_err(|e: kdl::KdlError| ConfigError::Kdl(e.to_string()))?;
-    urf::kdl::schema::audit_noting(input, &doc, &CONFIG, DIGIPEAT)?;
-    Ok(doc)
+pub(super) fn audited(input: &str) -> Result<kdl::KdlDocument, urf::kdl::Error> {
+    urf::kdl::audited_noting(input, &CONFIG, DIGIPEAT)
 }

@@ -407,18 +407,17 @@ fn parse_modulations(channel_children: &KdlDocument) -> Result<Vec<ModulationCon
     Ok(mods)
 }
 
+fn number(value: Option<&kdl::KdlValue>, key: &str) -> Result<Option<f32>, urf::kdl::Invalid> {
+    value.map(|v| urf::kdl::number_of(key, v).map(|n| n as f32)).transpose()
+}
+
 fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
     let children = node.children().context("PSK modulation requires a configuration block")?;
 
-    let symbol_rate = children
-        .get_arg("symbol-rate")
-        .and_then(|v| v.as_integer().map(|i| i as f32).or_else(|| v.as_float().map(|f| f as f32)))
+    let symbol_rate = number(children.get_arg("symbol-rate"), "symbol-rate")?
         .context("PSK requires 'symbol-rate'")?;
 
-    let rrc_alpha = children
-        .get_arg("rrc-alpha")
-        .and_then(|v| v.as_float().map(|f| f as f32).or_else(|| v.as_integer().map(|i| i as f32)))
-        .unwrap_or(0.25);
+    let rrc_alpha = number(children.get_arg("rrc-alpha"), "rrc-alpha")?.unwrap_or(0.25);
 
     let fec = match children.get_arg("fec").and_then(|v| v.as_string()) {
         None => Code::None,
@@ -435,13 +434,7 @@ fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
             match mode {
                 "direct" => IqMode::Direct,
                 "carrier" => {
-                    let hz = bb_node
-                        .get(1)
-                        .and_then(|v| {
-                            v.as_integer()
-                                .map(|i| i as f32)
-                                .or_else(|| v.as_float().map(|f| f as f32))
-                        })
+                    let hz = number(bb_node.get(1), "baseband carrier")?
                         .context("'baseband carrier' requires a frequency argument")?;
                     IqMode::Carrier { carrier_hz: hz }
                 }
@@ -482,16 +475,11 @@ fn parse_one_afsk_path(node: &kdl::KdlNode) -> Result<AfskPathConfig> {
 
     let agc = node.get("agc").and_then(|v| v.as_bool()).unwrap_or(false);
 
-    let window = node
-        .get("window")
-        .and_then(|v| v.as_float().map(|f| f as f32).or_else(|| v.as_integer().map(|i| i as f32)))
-        .unwrap_or(1.0);
+    let window = number(node.get("window"), "window")?.unwrap_or(1.0);
 
     ensure!(window > 0.0, "afsk1200 path: 'window' must be positive, got {window}");
 
-    let phase_correction = node
-        .get("phase-correction")
-        .and_then(|v| v.as_float().map(|f| f as f32).or_else(|| v.as_integer().map(|i| i as f32)))
+    let phase_correction = number(node.get("phase-correction"), "phase-correction")?
         .unwrap_or(DEFAULT_PHASE_CORRECTION);
 
     ensure!(

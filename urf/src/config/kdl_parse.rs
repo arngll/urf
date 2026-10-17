@@ -33,8 +33,9 @@ use crate::types::station;
 
 use crate::config::ConfigError;
 use crate::kdl::{
-    duration_of, integer_of, kdl_bool, kdl_char, kdl_children, kdl_duration, kdl_node, kdl_str,
-    kdl_u16, kdl_u32, kdl_usize, nodes_named, ranged, shown, string_of,
+    duration_of, integer_of, kdl_bool, kdl_char, kdl_children, kdl_duration, kdl_node,
+    kdl_position, kdl_str, kdl_strings, kdl_u16, kdl_u32, kdl_usize, nodes_named, ranged, shown,
+    string_of,
 };
 
 // ---------------------------------------------------------------------------
@@ -195,7 +196,7 @@ fn parse_tcp_bindings(
 
 fn parse_station_stanza(doc: &KdlDocument) -> Result<config::StationConfig, ConfigError> {
     let mut cfg = config::StationConfig {
-        position: parse_position(doc)?,
+        position: kdl_position(doc, "position")?,
         password_hash: parse_password_hash(doc)?,
         ..config::StationConfig::new(parse_station_id(doc)?)
     };
@@ -311,33 +312,6 @@ fn parse_aprs_config(doc: &KdlDocument) -> Result<config::AprsConfig, ConfigErro
         address: session_interface(doc, "services.aprs")?,
         icon_file: kdl_str(doc, "icon_file")?,
     })
-}
-
-fn positional_values<'a>(doc: &'a KdlDocument, key: &str) -> impl Iterator<Item = &'a KdlValue> {
-    kdl_node(doc, key)
-        .map(|node| node.entries().iter().filter(|e| e.name().is_none()).map(kdl::KdlEntry::value))
-        .into_iter()
-        .flatten()
-}
-
-fn positional_strings(doc: &KdlDocument, key: &str) -> Result<Vec<String>, ConfigError> {
-    positional_values(doc, key)
-        .map(|value| string_of(key, value).map_err(ConfigError::from))
-        .collect()
-}
-
-fn parse_position(doc: &KdlDocument) -> Result<Option<config::Position>, ConfigError> {
-    let Some(node) = kdl_node(doc, "position") else { return Ok(None) };
-    let mut numbers =
-        node.entries().iter().filter(|e| e.name().is_none()).map(|e| match e.value() {
-            KdlValue::Float(f) => Ok(*f),
-            KdlValue::Integer(n) => Ok(*n as f64),
-            other => Err(invalid("position", shown(other), "expected a number")),
-        });
-    match (numbers.next().transpose()?, numbers.next().transpose()?) {
-        (Some(lat), Some(lon)) => Ok(Some(config::Position::new(lat, lon))),
-        _ => Err(invalid("position", "", "expected a latitude and a longitude")),
-    }
 }
 
 /// The hierarchical address a stanza names, read as the routing tables
@@ -472,7 +446,7 @@ fn parse_mail_beacon(doc: &KdlDocument) -> Result<config::MailBeaconConfig, Conf
     Ok(config::MailBeaconConfig {
         every,
         ports: match kdl_node(doc, "port") {
-            Some(_) => positional_strings(doc, "port")?
+            Some(_) => kdl_strings(doc, "port")?
                 .iter()
                 .map(|name| port_of("port", name))
                 .collect::<Result<_, _>>()?,
