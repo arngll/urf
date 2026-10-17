@@ -1,13 +1,195 @@
 // SPDX-License-Identifier: ISC
 
+use std::path::Path;
+
+use urf::mail;
+use urf::store::message;
+use urf::types::message::{Header, Id};
+use urf::types::station;
+
+/// Why a message file is not served at a path.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum NotServed {
+    #[error("no such message")]
+    NoSuchFile,
+    #[error("not yours to read")]
+    NotYours,
+    #[error("not a directory")]
+    NotADirectory,
+    #[error(transparent)]
+    Store(#[from] urf::store::error::StoreError),
+}
+
+/// The header a message file names, once the path and the operator
+/// are allowed to read it.
+pub(crate) fn header_at(
+    messages: &message::Handle,
+    filed: Filed<'_>,
+    operator: Option<&station::Callsign>,
+) -> Result<urf::types::message::Header, NotServed> {
+    let id = mail::file::id(filed.file()).ok_or(NotServed::NoSuchFile)?;
+    let hdr = messages.get_header(id)?.ok_or(NotServed::NoSuchFile)?;
+    let served = match filed {
+        Filed::Bulletin { category, .. } => {
+            hdr.msg_type == urf::types::message::Type::Bulletin && hdr.dst.names(category)
+        }
+        Filed::Personal { .. } => {
+            hdr.msg_type == urf::types::message::Type::Personal
+                && operator.is_some_and(|operator| hdr.readable_by(operator, false))
+        }
+    };
+    if !served {
+        return Err(NotServed::NotYours);
+    }
+    Ok(hdr)
+}
+
+/// Decompose a virtual path into its logical parts.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum VPath<'a> {
+    Root,
+    Bulletins,
+    BulletinCategory(&'a str),
+    Personal,
+    Message(Filed<'a>),
+    NotFound,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Filed<'a> {
+    Bulletin { category: &'a str, file: &'a str },
+    Personal { file: &'a str },
+}
+
+impl<'a> Filed<'a> {
+    pub(crate) fn file(self) -> &'a str {
+        match self {
+            Self::Bulletin { file, .. } | Self::Personal { file } => file,
+        }
+    }
+}
+
+pub(crate) fn classify_path(path: &Path) -> VPath<'_> {
+    let mut components: Vec<&str> = path
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => s.to_str(),
+            std::path::Component::RootDir => None,
+            _ => None,
+        })
+        .collect();
+
+    // Remove trailing empty component from paths like "/bulletins/"
+    if components.last() == Some(&"") {
+        components.pop();
+    }
+
+    match components.as_slice() {
+        [] => VPath::Root,
+        ["bulletins"] => VPath::Bulletins,
+        ["bulletins", cat] => VPath::BulletinCategory(cat),
+        ["bulletins", category, file] => VPath::Message(Filed::Bulletin { category, file }),
+        ["personal"] => VPath::Personal,
+        ["personal", file] => VPath::Message(Filed::Personal { file }),
+        _ => VPath::NotFound,
+    }
+}
+
+/// Extract unique bulletin categories from message headers.
+pub(crate) fn bulletin_categories(headers: &[urf::types::message::Header]) -> Vec<String> {
+    let cats: std::collections::BTreeSet<String> = headers
+        .iter()
+        .filter_map(urf::types::message::Header::category)
+        .filter(|category| !category.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    cats.into_iter().collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Dir,
+    File { size: u64, created: jiff::Timestamp },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub(crate) name: String,
+    pub(crate) kind: Kind,
+}
+
+impl Entry {
+    fn dir(name: impl Into<String>) -> Self {
+        Self { name: name.into(), kind: Kind::Dir }
+    }
+
+    fn file(hdr: &Header) -> Self {
+        Self { name: mail::file::name(hdr), kind: Kind::file(hdr) }
+    }
+}
+
+impl Kind {
+    fn file(hdr: &Header) -> Self {
+        Self::File { size: hdr.body_length as u64, created: hdr.created }
+    }
+}
+
+pub(crate) fn stat(
+    messages: &message::Handle,
+    path: &Path,
+    operator: Option<&station::Callsign>,
+) -> Result<Kind, NotServed> {
+    match classify_path(path) {
+        VPath::Root | VPath::Bulletins | VPath::BulletinCategory(_) | VPath::Personal => {
+            Ok(Kind::Dir)
+        }
+        VPath::Message(filed) => Ok(Kind::file(&header_at(messages, filed, operator)?)),
+        VPath::NotFound => Err(NotServed::NoSuchFile),
+    }
+}
+
+pub(crate) fn list(
+    messages: &message::Handle,
+    path: &Path,
+    operator: Option<&station::Callsign>,
+) -> Result<Vec<Entry>, NotServed> {
+    let headers = match classify_path(path) {
+        VPath::Root => {
+            let personal = operator.map(|_| Entry::dir("personal"));
+            return Ok([Some(Entry::dir("bulletins")), personal].into_iter().flatten().collect());
+        }
+        VPath::Bulletins => {
+            let headers = messages.list_all(Id(0), message::LIST_LIMIT)?;
+            return Ok(bulletin_categories(&headers).into_iter().map(Entry::dir).collect());
+        }
+        VPath::BulletinCategory(category) => {
+            messages.list_bulletins(category, Id(0), message::LIST_LIMIT)?
+        }
+        VPath::Personal => {
+            let operator = operator.ok_or(NotServed::NotYours)?;
+            messages.list_for_user(operator, Id(0), message::LIST_LIMIT)?
+        }
+        VPath::Message(_) | VPath::NotFound => return Err(NotServed::NotADirectory),
+    };
+    Ok(headers.iter().map(Entry::file).collect())
+}
+
+pub(crate) fn contents(
+    messages: &message::Handle,
+    path: &Path,
+    operator: Option<&station::Callsign>,
+    node_id: &station::Id,
+) -> Result<Vec<u8>, NotServed> {
+    let VPath::Message(filed) = classify_path(path) else {
+        return Err(NotServed::NoSuchFile);
+    };
+    let hdr = header_at(messages, filed, operator)?;
+    let body = messages.read_body(hdr.id)?;
+    Ok(crate::rfc822::render(&hdr, &body, node_id).into_bytes())
+}
+
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
-    use urf::store::message;
-    use urf::types::message::Id;
-    use urf::types::station;
-
     use super::*;
 
     fn seeded() -> (message::Handle, Id, Id) {
@@ -120,5 +302,49 @@ mod tests {
             contents(&store, Path::new("/bulletins"), None, &node),
             Err(NotServed::NoSuchFile)
         ));
+    }
+
+    #[test]
+    fn classify_root() {
+        assert_eq!(classify_path(Path::new("/")), VPath::Root);
+        assert_eq!(classify_path(Path::new("")), VPath::Root);
+    }
+
+    #[test]
+    fn classify_bulletins() {
+        assert_eq!(classify_path(Path::new("/bulletins")), VPath::Bulletins);
+        assert_eq!(classify_path(Path::new("/bulletins/")), VPath::Bulletins);
+    }
+
+    #[test]
+    fn classify_bulletin_category() {
+        assert_eq!(classify_path(Path::new("/bulletins/WX")), VPath::BulletinCategory("WX"));
+    }
+
+    #[test]
+    fn classify_bulletin_message() {
+        assert_eq!(
+            classify_path(Path::new("/bulletins/WX/42_weather.txt")),
+            VPath::Message(Filed::Bulletin { category: "WX", file: "42_weather.txt" })
+        );
+    }
+
+    #[test]
+    fn classify_personal() {
+        assert_eq!(classify_path(Path::new("/personal")), VPath::Personal);
+    }
+
+    #[test]
+    fn classify_personal_message() {
+        assert_eq!(
+            classify_path(Path::new("/personal/7_hello.txt")),
+            VPath::Message(Filed::Personal { file: "7_hello.txt" })
+        );
+    }
+
+    #[test]
+    fn classify_not_found() {
+        assert_eq!(classify_path(Path::new("/nonexistent")), VPath::NotFound);
+        assert_eq!(classify_path(Path::new("/bulletins/WX/42/extra")), VPath::NotFound);
     }
 }

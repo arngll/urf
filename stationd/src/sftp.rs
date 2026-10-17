@@ -22,10 +22,9 @@ use russh_sftp::protocol::{
 };
 
 use urf::store::message;
-use urf::types::message::Id as MsgId;
 use urf::types::station;
 
-use crate::ftp;
+use crate::files;
 
 /// State for an open SFTP handle.
 enum OpenHandle {
@@ -57,12 +56,14 @@ impl SftpSession {
         Self { messages, node_id, operator, handles: HashMap::new(), next_handle: 0 }
     }
 
-    fn header_at(&self, filed: ftp::Filed<'_>) -> Result<urf::types::message::Header, StatusCode> {
-        ftp::header_at(&self.messages, filed, Some(&self.operator)).map_err(|e| match e {
-            ftp::NotServed::NoSuchFile => StatusCode::NoSuchFile,
-            ftp::NotServed::NotYours => StatusCode::PermissionDenied,
-            ftp::NotServed::Store(_) => StatusCode::Failure,
-        })
+    fn refused(e: files::NotServed) -> StatusCode {
+        match e {
+            files::NotServed::NoSuchFile | files::NotServed::NotADirectory => {
+                StatusCode::NoSuchFile
+            }
+            files::NotServed::NotYours => StatusCode::PermissionDenied,
+            files::NotServed::Store(_) => StatusCode::Failure,
+        }
     }
 
     fn alloc_handle(&mut self) -> String {
@@ -103,75 +104,27 @@ impl SftpSession {
         }
     }
 
-    /// Build directory entries for a given virtual path.
-    fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
-        match ftp::classify_path(path) {
-            ftp::VPath::Root => Ok(vec![
-                File::new(".", Self::dir_attrs()),
-                File::new("..", Self::dir_attrs()),
-                File::new("bulletins", Self::dir_attrs()),
-                File::new("personal", Self::dir_attrs()),
-            ]),
-            ftp::VPath::Bulletins => {
-                let headers = self
-                    .messages
-                    .list_all(MsgId(0), urf::store::message::LIST_LIMIT)
-                    .map_err(|_| StatusCode::Failure)?;
-                let cats = ftp::bulletin_categories(&headers);
-                let mut entries =
-                    vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
-                for cat in cats {
-                    entries.push(File::new(cat, Self::dir_attrs()));
-                }
-                Ok(entries)
-            }
-            ftp::VPath::BulletinCategory(cat) => {
-                let headers = self
-                    .messages
-                    .list_bulletins(cat, MsgId(0), urf::store::message::LIST_LIMIT)
-                    .map_err(|_| StatusCode::Failure)?;
-                let mut entries =
-                    vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
-                for hdr in &headers {
-                    entries.push(File::new(
-                        urf::mail::file::name(hdr),
-                        Self::file_attrs(hdr.body_length as u64, hdr.created),
-                    ));
-                }
-                Ok(entries)
-            }
-            ftp::VPath::Personal => {
-                let headers = self
-                    .messages
-                    .list_for_user(&self.operator, MsgId(0), urf::store::message::LIST_LIMIT)
-                    .map_err(|_| StatusCode::Failure)?;
-                let mut entries =
-                    vec![File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
-                for hdr in &headers {
-                    entries.push(File::new(
-                        urf::mail::file::name(hdr),
-                        Self::file_attrs(hdr.body_length as u64, hdr.created),
-                    ));
-                }
-                Ok(entries)
-            }
-            _ => Err(StatusCode::NoSuchFile),
+    fn attrs(kind: files::Kind) -> FileAttributes {
+        match kind {
+            files::Kind::Dir => Self::dir_attrs(),
+            files::Kind::File { size, created } => Self::file_attrs(size, created),
         }
     }
 
-    /// Get file attributes for a path.
+    fn build_dir_entries(&self, path: &Path) -> Result<Vec<File>, StatusCode> {
+        let listed =
+            files::list(&self.messages, path, Some(&self.operator)).map_err(Self::refused)?;
+        let here = [File::new(".", Self::dir_attrs()), File::new("..", Self::dir_attrs())];
+        Ok(here
+            .into_iter()
+            .chain(listed.into_iter().map(|entry| File::new(entry.name, Self::attrs(entry.kind))))
+            .collect())
+    }
+
     fn path_attrs(&self, path: &Path) -> Result<FileAttributes, StatusCode> {
-        match ftp::classify_path(path) {
-            ftp::VPath::Root
-            | ftp::VPath::Bulletins
-            | ftp::VPath::BulletinCategory(_)
-            | ftp::VPath::Personal => Ok(Self::dir_attrs()),
-            ftp::VPath::Message(filed) => {
-                let hdr = self.header_at(filed)?;
-                Ok(Self::file_attrs(hdr.body_length as u64, hdr.created))
-            }
-            ftp::VPath::NotFound => Err(StatusCode::NoSuchFile),
-        }
+        files::stat(&self.messages, path, Some(&self.operator))
+            .map(Self::attrs)
+            .map_err(Self::refused)
     }
 }
 
@@ -290,15 +243,16 @@ impl russh_sftp::server::Handler for SftpSession {
             return Err(StatusCode::PermissionDenied);
         }
 
-        let ftp::VPath::Message(filed) = ftp::classify_path(Path::new(&filename)) else {
-            return Err(StatusCode::NoSuchFile);
-        };
-        let hdr = self.header_at(filed)?;
-        let body = self.messages.read_body(hdr.id).map_err(|_| StatusCode::Failure)?;
-        let rendered = crate::rfc822::render(&hdr, &body, &self.node_id);
+        let data = files::contents(
+            &self.messages,
+            Path::new(&filename),
+            Some(&self.operator),
+            &self.node_id,
+        )
+        .map_err(Self::refused)?;
 
         let handle_str = self.alloc_handle();
-        self.handles.insert(handle_str.clone(), OpenHandle::File { data: rendered.into_bytes() });
+        self.handles.insert(handle_str.clone(), OpenHandle::File { data });
         Ok(Handle { id, handle: handle_str })
     }
 
@@ -414,7 +368,7 @@ mod tests {
         assert_eq!((attrs.mtime, attrs.atime), (Some(1_700_000_000), Some(1_700_000_000)));
     }
 
-    fn seeded() -> (SftpSession, MsgId, MsgId) {
+    fn seeded() -> (SftpSession, urf::types::message::Id, urf::types::message::Id) {
         use urf::types::message::New;
         use urf::types::message::Type;
         let store =
