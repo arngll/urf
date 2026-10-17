@@ -51,7 +51,7 @@ pub(crate) struct Heard {
     pub(crate) station: station::Id,
     pub(crate) port: port::Num,
     pub(crate) at_unix_ms: i64,
-    pub(crate) digipeated: bool,
+    pub(crate) via: Vec<(station::Id, bool)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

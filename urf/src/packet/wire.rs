@@ -6,8 +6,10 @@ use urf_protocol::ax25::{
     ControlField, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
 
-use super::{Frame, Hop};
-use crate::types::{arngll, netrom, rose, station};
+use super::{Decoded, Direction, Frame, Heard, Hop, Layer3, MonitorEvent, Observed, layer3};
+use crate::types::netrom::routing;
+use crate::types::{arngll, netrom, port, rose, station, time};
+use urf_protocol::netrom::Opcode;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{field}: {why}")]
@@ -255,18 +257,11 @@ impl TryFrom<&v1::ax25::Frame> for Frame {
     type Error = Malformed;
 
     fn try_from(frame: &v1::ax25::Frame) -> Result<Self, Malformed> {
-        let via = frame
-            .via
-            .iter()
-            .map(|hop| {
-                Ok(Hop { id: station(hop.address.as_ref(), "via")?, repeated: hop.repeated })
-            })
-            .collect::<Result<_, Malformed>>()?;
-        let pid = frame.pid.map(byte).transpose()?.map(Pid::from);
+        let pid = frame.pid.map(|pid| octet("pid", pid)).transpose()?.map(Pid::from);
         Ok(Self {
             src: station(frame.source.as_ref(), "source")?,
             dst: station(frame.destination.as_ref(), "destination")?,
-            via,
+            via: hops(&frame.via)?,
             control: control(frame)?,
             pid,
             info: Bytes::copy_from_slice(&frame.info),
@@ -296,8 +291,248 @@ impl From<&Frame> for v1::ax25::Frame {
     }
 }
 
-fn byte(pid: u32) -> Result<u8, Malformed> {
-    u8::try_from(pid).map_err(|_| Malformed::new("pid", format!("{pid} is not 0 to 255")))
+fn octet(field: &'static str, n: u32) -> Result<u8, Malformed> {
+    u8::try_from(n).map_err(|_| Malformed::new(field, format!("{n} is not 0 to 255")))
+}
+
+fn port_name(name: &str) -> Result<port::Name, Malformed> {
+    port::Name::parse(name).map_err(|why| Malformed::new("port", why))
+}
+
+fn moment(at: Option<&prost_types::Timestamp>) -> Result<jiff::Timestamp, Malformed> {
+    time::timestamp(at.ok_or_else(|| Malformed::absent("at"))?)
+        .map_err(|why| Malformed::new("at", why))
+}
+
+fn direction(direction: v1::Direction) -> Result<Direction, Malformed> {
+    match direction {
+        v1::Direction::Received => Ok(Direction::Rx),
+        v1::Direction::Transmitted => Ok(Direction::Tx),
+        v1::Direction::Unspecified => Err(Malformed::absent("direction")),
+    }
+}
+
+fn hops(via: &[v1::ax25::Digipeater]) -> Result<Vec<Hop>, Malformed> {
+    via.iter()
+        .map(|hop| Ok(Hop { id: station(hop.address.as_ref(), "via")?, repeated: hop.repeated }))
+        .collect()
+}
+
+impl TryFrom<&v1::Observed> for Observed {
+    type Error = Malformed;
+
+    fn try_from(seen: &v1::Observed) -> Result<Self, Malformed> {
+        let decoded = match &seen.frame {
+            Some(v1::observed::Frame::Ax25(frame)) => Some(Decoded {
+                frame: Frame::try_from(frame)?,
+                layer3: seen.layer3.as_ref().map(Layer3::try_from).transpose()?,
+            }),
+            Some(v1::observed::Frame::Arngll(_) | v1::observed::Frame::Undecodable(_)) | None => {
+                None
+            }
+        };
+        Ok(Self {
+            port: port_name(&seen.port)?,
+            at: moment(seen.at.as_ref())?,
+            direction: direction(seen.direction())?,
+            decoded,
+        })
+    }
+}
+
+impl TryFrom<&v1::observed::Layer3> for Layer3 {
+    type Error = Malformed;
+
+    fn try_from(layer3: &v1::observed::Layer3) -> Result<Self, Malformed> {
+        Ok(match layer3 {
+            v1::observed::Layer3::Netrom(packet) => Self::Netrom(packet.try_into()?),
+            v1::observed::Layer3::Rose(packet) => Self::Rose(packet.try_into()?),
+        })
+    }
+}
+
+fn opcode(opcode: v1::netrom::transport::Opcode) -> Result<Opcode, Malformed> {
+    use v1::netrom::transport::Opcode as V;
+    Ok(match opcode {
+        V::ConnectRequest => Opcode::ConnectRequest,
+        V::ConnectAck => Opcode::ConnectAck,
+        V::DisconnectRequest => Opcode::DisconnectRequest,
+        V::DisconnectAck => Opcode::DisconnectAck,
+        V::Info => Opcode::Information,
+        V::InfoAck => Opcode::InformationAck,
+        V::Datagram => Opcode::Datagram,
+        V::Reset => Opcode::Reset,
+        V::Unspecified => return Err(Malformed::absent("opcode")),
+    })
+}
+
+fn detail(detail: &v1::netrom::transport::Detail) -> Result<layer3::netrom::Detail, Malformed> {
+    use v1::netrom::transport::Detail as V;
+    Ok(match detail {
+        V::ConnectRequest(request) => layer3::netrom::Detail::ConnectRequest {
+            window: octet("window", request.window)?,
+            user: station(request.user.as_ref(), "user")?,
+            node: station(request.node.as_ref(), "node")?,
+        },
+        V::ConnectAck(ack) => {
+            layer3::netrom::Detail::ConnectAck { window: octet("window", ack.window)? }
+        }
+    })
+}
+
+impl TryFrom<&v1::netrom::Transport> for layer3::netrom::Transport {
+    type Error = Malformed;
+
+    fn try_from(transport: &v1::netrom::Transport) -> Result<Self, Malformed> {
+        Ok(Self {
+            index: octet("circuit_index", transport.circuit_index)?,
+            id: octet("circuit_id", transport.circuit_id)?,
+            tx: octet("tx_sequence", transport.tx_sequence)?,
+            rx: octet("rx_sequence", transport.rx_sequence)?,
+            opcode: opcode(transport.opcode())?,
+            choke: transport.choke,
+            nak: transport.nak,
+            more: transport.more,
+            detail: transport.detail.as_ref().map(detail).transpose()?,
+            info: Bytes::copy_from_slice(&transport.info),
+        })
+    }
+}
+
+impl TryFrom<&v1::netrom::NodesEntry> for layer3::netrom::Entry {
+    type Error = Malformed;
+
+    fn try_from(entry: &v1::netrom::NodesEntry) -> Result<Self, Malformed> {
+        Ok(Self {
+            node: station(entry.node.as_ref(), "node")?,
+            alias: entry.alias.as_ref().ok_or_else(|| Malformed::absent("alias"))?.try_into()?,
+            neighbor: station(entry.neighbour.as_ref(), "neighbour")?,
+            quality: routing::Quality::new(octet("quality", entry.quality)?),
+        })
+    }
+}
+
+impl TryFrom<&v1::netrom::Nodes> for layer3::netrom::Nodes {
+    type Error = Malformed;
+
+    fn try_from(nodes: &v1::netrom::Nodes) -> Result<Self, Malformed> {
+        Ok(Self {
+            sender: nodes.sender.as_ref().ok_or_else(|| Malformed::absent("sender"))?.try_into()?,
+            entries: nodes.entries.iter().map(TryInto::try_into).collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+impl TryFrom<&v1::netrom::Packet> for layer3::netrom::Packet {
+    type Error = Malformed;
+
+    fn try_from(packet: &v1::netrom::Packet) -> Result<Self, Malformed> {
+        use v1::netrom::packet::Body;
+        let body = match packet.body.as_ref().ok_or_else(|| Malformed::absent("body"))? {
+            Body::Transport(transport) => layer3::netrom::Body::Transport(transport.try_into()?),
+            Body::Nodes(nodes) => layer3::netrom::Body::Nodes(nodes.try_into()?),
+            Body::Other(bytes) => layer3::netrom::Body::Other(Bytes::copy_from_slice(bytes)),
+        };
+        Ok(Self {
+            origin: station(packet.origin.as_ref(), "origin")?,
+            destination: station(packet.destination.as_ref(), "destination")?,
+            ttl: octet("ttl", packet.ttl)?,
+            body,
+        })
+    }
+}
+
+fn rose_kind(kind: v1::rose::packet::Type) -> Result<layer3::rose::Kind, Malformed> {
+    use layer3::rose::Kind;
+    use v1::rose::packet::Type as T;
+    Ok(match kind {
+        T::CallRequest => Kind::CallRequest,
+        T::CallAccepted => Kind::CallAccepted,
+        T::ClearRequest => Kind::ClearRequest,
+        T::ClearConfirmation => Kind::ClearConfirmation,
+        T::Data => Kind::Data,
+        T::Rr => Kind::Rr,
+        T::Rnr => Kind::Rnr,
+        T::ResetRequest => Kind::ResetRequest,
+        T::ResetConfirmation => Kind::ResetConfirmation,
+        T::RestartRequest => Kind::RestartRequest,
+        T::RestartConfirmation => Kind::RestartConfirmation,
+        T::Diagnostic => Kind::Diagnostic,
+        T::Unspecified => return Err(Malformed::absent("type")),
+    })
+}
+
+impl TryFrom<&v1::rose::Station> for layer3::rose::Station {
+    type Error = Malformed;
+
+    fn try_from(party: &v1::rose::Station) -> Result<Self, Malformed> {
+        Ok(Self {
+            address: party
+                .address
+                .as_ref()
+                .ok_or_else(|| Malformed::absent("address"))?
+                .try_into()?,
+            callsign: party.callsign.as_ref().map(station::Id::try_from).transpose()?,
+        })
+    }
+}
+
+impl TryFrom<&v1::rose::Packet> for layer3::rose::Packet {
+    type Error = Malformed;
+
+    fn try_from(packet: &v1::rose::Packet) -> Result<Self, Malformed> {
+        let cleared = packet
+            .cleared
+            .as_ref()
+            .map(|cleared| {
+                Ok(layer3::rose::Cleared {
+                    cause: octet("cause", cleared.cause)?,
+                    diagnostic: octet("diagnostic", cleared.diagnostic)?,
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            lci: u16::try_from(packet.lci)
+                .map_err(|_| Malformed::new("lci", format!("{} is not 0 to 65535", packet.lci)))?,
+            kind: rose_kind(packet.r#type())?,
+            calling: packet.calling.as_ref().map(TryInto::try_into).transpose()?,
+            called: packet.called.as_ref().map(TryInto::try_into).transpose()?,
+            cleared,
+            data: Bytes::copy_from_slice(&packet.data),
+        })
+    }
+}
+
+impl TryFrom<&v1::Heard> for Heard {
+    type Error = Malformed;
+
+    fn try_from(heard: &v1::Heard) -> Result<Self, Malformed> {
+        let station = match heard.station.as_ref().ok_or_else(|| Malformed::absent("station"))? {
+            v1::heard::Station::Ax25(address) => station::Id::try_from(address)?,
+            v1::heard::Station::Arngll(_) => {
+                return Err(Malformed::new("station", "not an AX.25 station"));
+            }
+        };
+        Ok(Self {
+            port: port_name(&heard.port)?,
+            at: moment(heard.at.as_ref())?,
+            station,
+            via: hops(&heard.via)?,
+        })
+    }
+}
+
+impl TryFrom<&v1::MonitorEvent> for MonitorEvent {
+    type Error = Malformed;
+
+    fn try_from(event: &v1::MonitorEvent) -> Result<Self, Malformed> {
+        use v1::monitor_event::Event;
+        Ok(match event.event.as_ref().ok_or_else(|| Malformed::absent("event"))? {
+            Event::Observed(seen) => Self::Observed(seen.as_ref().try_into()?),
+            Event::Heard(heard) => Self::Heard(heard.try_into()?),
+            Event::Dropped(dropped) => Self::Dropped(dropped.count),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -307,7 +542,7 @@ impl TryFrom<u32> for ClientPid {
     type Error = Malformed;
 
     fn try_from(pid: u32) -> Result<Self, Malformed> {
-        let byte = byte(pid)?;
+        let byte = octet("pid", pid)?;
         match Pid::from(byte).owner() {
             Some(owner) => {
                 Err(Malformed::new("pid", format!("{byte:#04X} is the implementation's ({owner})")))

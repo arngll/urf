@@ -3,18 +3,15 @@
 use tokio_util::sync::CancellationToken;
 
 use super::{Capture, DecodedFrame, MonitorLog};
-use crate::events::Direction;
-use crate::types::station;
+use crate::packet::Direction;
+use crate::types::port;
 
 fn frame(n: usize) -> DecodedFrame {
     DecodedFrame {
-        src: station::Id::parse("N7LEM").expect("a station"),
-        dst: station::Id::parse("W1AW").expect("a station"),
-        digis: Vec::new(),
         frame_type: "UI".to_owned(),
         body: n.to_string(),
         full_text: n.to_string(),
-        port: "port1".into(),
+        port: port::Name::parse("port1").expect("a port"),
         direction: Direction::Rx,
     }
 }

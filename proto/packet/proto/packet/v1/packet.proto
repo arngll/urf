@@ -477,7 +477,7 @@ message Heard {
     ax25.Address ax25 = 3;
     arngll.Address arngll = 4;
   }
-  bool digipeated = 5;            // reached us through a digipeater
+  repeated ax25.Digipeater via = 6;   // the frame's path
 }
 
 message MonitorEvent {

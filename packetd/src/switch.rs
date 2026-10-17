@@ -884,7 +884,7 @@ impl Handle {
                         station: *frame.src_id(),
                         port: port_id,
                         at_unix_ms: crate::now_unix_ms(),
-                        digipeated: frame.digipeated(),
+                        via: frame.path().hops().collect(),
                     };
                     self.shared.monitor.publish(
                         &crate::monitor::Event::Frame(crate::monitor::Frame::ax25(

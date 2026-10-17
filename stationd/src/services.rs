@@ -11,14 +11,14 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-use urf::monitor::MonitorFrame;
+use urf::packet::MonitorEvent;
 use urf::types::station;
 
 pub(crate) struct Station<'a> {
     pub(crate) config: &'a urf::config::Config,
     pub(crate) packet: Arc<urf::packetd::Protocol>,
     pub(crate) stores: &'a urf::store::Stores,
-    pub(crate) monitor: &'a broadcast::Sender<MonitorFrame>,
+    pub(crate) monitor: &'a broadcast::Sender<MonitorEvent>,
 }
 
 fn forward(station: &Station<'_>, cancel: &CancellationToken) -> urf::mail::forward::Handle {

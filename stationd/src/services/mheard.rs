@@ -3,31 +3,24 @@
 //! The heard-stations updater: it feeds ubbnode's MHEARD store from
 //! the monitor.
 
-use urf::monitor::{Decoder, MonitorFrame};
-
-use urf::events::Direction;
+use urf::packet::{Heard, MonitorEvent};
 
 // ── Heard stations ───────────────────────────────────────────────
 
 pub fn spawn_mheard_updater(
-    monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
+    monitor_tx: &tokio::sync::broadcast::Sender<MonitorEvent>,
     mheard: urf::store::mheard::Handle,
     cancel: tokio_util::sync::CancellationToken,
 ) {
-    urf::monitor::subscribe(
-        monitor_tx,
-        "heard-stations",
-        cancel,
-        ToHeard(mheard, Decoder::default()),
-    );
+    urf::monitor::subscribe(monitor_tx, "heard-stations", cancel, ToHeard(mheard));
 }
 
-struct ToHeard(urf::store::mheard::Handle, Decoder);
+struct ToHeard(urf::store::mheard::Handle);
 
 impl urf::monitor::Sink for ToHeard {
-    async fn take(&mut self, frame: MonitorFrame) -> urf::monitor::Flow {
-        if let Some(heard) = heard(&mut self.1, &frame)
-            && let Err(e) = self.0.update(&heard)
+    async fn take(&mut self, event: MonitorEvent) -> urf::monitor::Flow {
+        if let MonitorEvent::Heard(station) = &event
+            && let Err(e) = self.0.update(&heard(station))
         {
             log::warn!("heard-stations store: {e}");
         }
@@ -35,21 +28,16 @@ impl urf::monitor::Sink for ToHeard {
     }
 }
 
-fn heard(decoder: &mut Decoder, frame: &MonitorFrame) -> Option<urf::types::mheard::Heard> {
-    if frame.direction != Direction::Rx {
-        return None;
-    }
-    let decoded = decoder.decode(frame)?;
-    let digis = decoded.digis.iter().map(|hop| hop.id).collect();
-    Some(urf::types::mheard::Heard {
-        id: decoded.src,
-        port: Some(frame.port.clone()),
+fn heard(station: &Heard) -> urf::types::mheard::Heard {
+    urf::types::mheard::Heard {
+        id: station.station,
+        port: Some(station.port.clone()),
         mode: urf::types::mheard::Mode::Packet,
-        timestamp: frame.timestamp,
-        digis,
+        timestamp: station.at,
+        digis: station.via.iter().map(|hop| hop.id).collect(),
         frequency: None,
         locator: None,
-    })
+    }
 }
 
 #[cfg(test)]

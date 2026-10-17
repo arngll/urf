@@ -10,8 +10,8 @@ use jiff::Timestamp;
 use maud::{Markup, PreEscaped, html};
 
 use urf::chat::message::Topic;
-use urf::events::Direction;
 use urf::monitor::DecodedFrame;
+use urf::packet::Direction;
 use urf::packetd::ProtocolError;
 use urf::station::bus::{Down, Event};
 use urf::station::sessions::Session;
@@ -359,7 +359,6 @@ pub(crate) fn page_404(call: &station::Id) -> Markup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::monitor::Hop;
     use urf::test_util::test_call;
     use urf::test_util::who;
     use urf::types::geo::Position;
@@ -677,9 +676,6 @@ mod tests {
     #[test]
     fn a_monitor_row_is_the_frames_port_direction_type_and_text() {
         let frame = DecodedFrame {
-            src: Id::parse("W1AW").unwrap(),
-            dst: Id::parse("N7LEM").unwrap(),
-            digis: Vec::<Hop>::new(),
             frame_type: "I".into(),
             body: String::new(),
             full_text: "W1AW>N7LEM [P/F]".into(),

@@ -1,40 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-//! AX.25 monitor frame decoder.
-//!
-//! Decodes raw AX.25 frames into human-readable text for display by
-//! the web UI.
+//! The monitor: what packetd observed, shown as text for the LISTEN
+//! command, the monitor page and the packet log.
 
 use std::fmt::Write;
-use winnow::binary::u8 as byte;
-use winnow::error::ContextError;
-use winnow::prelude::*;
-use winnow::token::take;
 
-use crate::types::{port, station};
-use bytes::Bytes;
-use jiff::Timestamp;
-
-use crate::events::Direction;
-
-/// A raw frame captured for monitoring.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MonitorFrame {
-    /// The port the frame was sent or received on, by name.
-    pub port: port::Name,
-    /// Whether the frame was received or transmitted.
-    pub direction: Direction,
-    /// Raw AX.25 frame bytes.
-    pub raw: Bytes,
-    /// Capture timestamp.
-    pub timestamp: Timestamp,
-}
+use crate::packet::{Direction, Frame, Layer3, MonitorEvent, Observed, layer3};
+use crate::types::port;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedFrame {
-    pub src: station::Id,
-    pub dst: station::Id,
-    pub digis: Vec<Hop>,
     pub frame_type: String,
     pub body: String,
     pub full_text: String,
@@ -42,185 +17,43 @@ pub struct DecodedFrame {
     pub direction: Direction,
 }
 
-/// A digipeater on a frame's path, and whether it has repeated it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hop {
-    pub id: station::Id,
-    pub repeated: bool,
-}
-
-impl std::fmt::Display for Hop {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}{}", self.id, if self.repeated { "*" } else { "" })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sent {
-    Command { poll: bool },
-    Response { final_: bool },
-    Neither,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Control {
-    Information { ns: u8, nr: u8 },
-    Supervisory { kind: &'static str, nr: u8 },
-    Unnumbered { kind: &'static str },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Parsed {
-    src: station::Id,
-    dst: station::Id,
-    via: Vec<Hop>,
-    sent: Sent,
-    control: Control,
-    pid: Option<u8>,
-    info: Vec<u8>,
-}
-
-const PID_NETROM: u8 = 0xCF;
 const PID_IP: u8 = 0xCC;
 const PID_ARP: u8 = 0xCD;
 const PID_TEXT: u8 = 0xF0;
-const NODES_BROADCAST: u8 = 0xFF;
-const NODES_POLL: u8 = 0xFE;
 
-fn address(data: &[u8]) -> Option<(station::Id, u8)> {
-    let mut input = data;
-    address_field(&mut input).ok()
-}
-
-fn address_field(input: &mut &[u8]) -> ModalResult<(station::Id, u8)> {
-    take(7usize)
-        .verify_map(|bytes: &[u8]| {
-            let [c0, c1, c2, c3, c4, c5, last]: [u8; 7] = bytes.try_into().ok()?;
-            let call: String = [c0, c1, c2, c3, c4, c5]
-                .iter()
-                .map(|byte| char::from(byte >> 1))
-                .filter(|c| *c != ' ')
-                .collect();
-            let ssid = station::Ssid::from_repr((last >> 1) & 0x0F)?;
-            let id = station::Id::new(station::Callsign::new(&call).ok()?, ssid);
-            Some((id, last))
-        })
-        .parse_next(input)
-}
-
-fn parse(raw: &[u8], modulus: impl Fn(&station::Id, &station::Id) -> Modulus) -> Option<Parsed> {
-    let mut input = raw;
-    let (dst, dst_byte) = address_field(&mut input).ok()?;
-    let (src, src_byte) = address_field(&mut input).ok()?;
-    let sent = match (dst_byte & 0x80 != 0, src_byte & 0x80 != 0) {
-        (true, false) => Sent::Command { poll: false },
-        (false, true) => Sent::Response { final_: false },
-        _ => Sent::Neither,
-    };
-
-    let mut via = Vec::new();
-    let mut last = src_byte & 0x01 != 0;
-    while !last && via.len() < 8 {
-        let (id, byte) = address_field(&mut input).ok()?;
-        via.push(Hop { id, repeated: byte & 0x80 != 0 });
-        last = byte & 0x01 != 0;
-    }
-    if !last {
-        return None;
-    }
-
-    let first = byte::<_, ContextError>.parse_next(&mut input).ok()?;
-    let (control, set) = if first & 0x03 != 0x03 && modulus(&src, &dst) == Modulus::OneTwentyEight {
-        let second = byte::<_, ContextError>.parse_next(&mut input).ok()?;
-        (wide(first, second), second & 0x01 != 0)
-    } else {
-        (narrow(first), first & 0x10 != 0)
-    };
-    let sent = match sent {
-        Sent::Command { .. } => Sent::Command { poll: set },
-        Sent::Response { .. } => Sent::Response { final_: set },
-        Sent::Neither => Sent::Neither,
-    };
-
-    let carries_info = matches!(control, Control::Information { .. })
-        || matches!(control, Control::Unnumbered { kind: "UI" });
-    let (pid, info) = if carries_info {
-        match self::byte::<_, ContextError>.parse_next(&mut input).ok() {
-            Some(pid) => (Some(pid), input.to_vec()),
-            None => (None, Vec::new()),
+impl DecodedFrame {
+    pub fn read(seen: &Observed) -> Option<Self> {
+        let decoded = seen.decoded.as_ref()?;
+        let clock = crate::types::time::utc(seen.at, "%H:%M:%S");
+        let heard = match seen.direction {
+            Direction::Tx => "tx",
+            Direction::Rx => "rx",
+        };
+        let frame_type = decoded.frame.frame_type();
+        let lines = said_lines(&decoded.frame, decoded.layer3.as_ref());
+        let mut full_text =
+            format!("{clock} {heard} {}  {}  {frame_type}", seen.port, path(&decoded.frame));
+        for line in &lines {
+            full_text.push('\n');
+            full_text.push_str("    ");
+            full_text.push_str(line);
         }
-    } else {
-        (None, input.to_vec())
-    };
-
-    Some(Parsed { src, dst, via, sent, control, pid, info })
-}
-
-fn supervisory(bits: u8) -> &'static str {
-    match bits & 0x03 {
-        0 => "RR",
-        1 => "RNR",
-        2 => "REJ",
-        _ => "SREJ",
+        Some(Self {
+            frame_type,
+            body: lines.join("\n"),
+            full_text,
+            port: seen.port.clone(),
+            direction: seen.direction,
+        })
     }
 }
 
-fn narrow(byte: u8) -> Control {
-    if byte & 0x01 == 0 {
-        Control::Information { ns: (byte >> 1) & 0x07, nr: (byte >> 5) & 0x07 }
-    } else if byte & 0x03 == 0x01 {
-        Control::Supervisory { kind: supervisory(byte >> 2), nr: (byte >> 5) & 0x07 }
-    } else {
-        Control::Unnumbered { kind: unnumbered(byte) }
-    }
-}
-
-fn unnumbered(byte: u8) -> &'static str {
-    match byte & !0x10 {
-        0x03 => "UI",
-        0x2F => "SABM",
-        0x6F => "SABME",
-        0x43 => "DISC",
-        0x0F => "DM",
-        0x63 => "UA",
-        0x87 => "FRMR",
-        0xAF => "XID",
-        0xE3 => "TEST",
-        _ => "U",
-    }
-}
-
-fn wide(first: u8, second: u8) -> Control {
-    if first & 0x01 == 0 {
-        Control::Information { ns: first >> 1, nr: second >> 1 }
-    } else {
-        Control::Supervisory { kind: supervisory(first >> 2), nr: second >> 1 }
-    }
-}
-
-fn path(parsed: &Parsed) -> String {
-    let mut out = format!("{}>{}", parsed.src, parsed.dst);
-    if !parsed.via.is_empty() {
+fn path(frame: &Frame) -> String {
+    let mut out = format!("{}>{}", frame.src, frame.dst);
+    if !frame.via.is_empty() {
         out.push_str(" via ");
-        let hops: Vec<String> = parsed.via.iter().map(ToString::to_string).collect();
+        let hops: Vec<String> = frame.via.iter().map(ToString::to_string).collect();
         out.push_str(&hops.join(","));
-    }
-    out
-}
-
-fn control_text(parsed: &Parsed) -> String {
-    let mut out = match &parsed.control {
-        Control::Information { ns, nr } => format!("I s{ns} r{nr}"),
-        Control::Supervisory { kind, nr } => format!("{kind} r{nr}"),
-        Control::Unnumbered { kind } => (*kind).to_owned(),
-    };
-    match parsed.sent {
-        Sent::Command { poll: true } => out.push_str(" p"),
-        Sent::Response { final_: true } => out.push_str(" f"),
-        _ => {}
-    }
-    if let Some(pid) = parsed.pid {
-        write!(out, " pid={pid:02X} len={}", parsed.info.len()).ok();
     }
     out
 }
@@ -236,85 +69,90 @@ fn text_lines(info: &[u8]) -> Vec<String> {
         .collect()
 }
 
-fn netrom_lines(info: &[u8]) -> Vec<String> {
-    match info.first() {
-        None => vec!["NET/ROM with nothing in it".to_owned()],
-        Some(&NODES_BROADCAST) => nodes_lines(info),
-        Some(&NODES_POLL) => {
-            let alias = alias_of(info.get(1..7)).unwrap_or_default();
-            vec![format!("NODES poll from {alias}")]
+fn netrom_lines(packet: &layer3::netrom::Packet) -> Vec<String> {
+    match &packet.body {
+        layer3::netrom::Body::Nodes(nodes) => nodes_lines(nodes),
+        layer3::netrom::Body::Transport(transport) => {
+            vec![network_line(packet), circuit_line(transport)]
         }
-        Some(_) => circuit_lines(info),
+        layer3::netrom::Body::Other(bytes) => {
+            vec![network_line(packet), format!("{} octets", bytes.len())]
+        }
     }
 }
 
-fn alias_of(bytes: Option<&[u8]>) -> Option<String> {
-    let text = String::from_utf8_lossy(bytes?).trim().to_owned();
-    (!text.is_empty()).then_some(text)
+fn network_line(packet: &layer3::netrom::Packet) -> String {
+    format!("NET/ROM {}>{} ttl {}", packet.origin, packet.destination, packet.ttl)
 }
 
-fn nodes_lines(info: &[u8]) -> Vec<String> {
-    let Some(alias) = alias_of(info.get(1..7)) else {
-        return vec!["NODES broadcast with no alias".to_owned()];
-    };
-    let mut lines = vec![format!("NODES from {alias}")];
-    for entry in info.get(7..).unwrap_or_default().as_chunks::<21>().0 {
-        let Some((destination, _)) = address(&entry[0..7]) else { continue };
-        let Some((neighbor, _)) = address(&entry[13..20]) else { continue };
-        let at = alias_of(Some(&entry[7..13])).unwrap_or_default();
-        let quality = entry[20];
-        lines.push(format!("{destination} {at} via {neighbor} quality {quality}"));
+fn nodes_lines(nodes: &layer3::netrom::Nodes) -> Vec<String> {
+    let mut lines = vec![format!("NODES from {}", nodes.sender)];
+    for entry in &nodes.entries {
+        let quality = entry.quality.map_or(0, |quality| quality.get());
+        lines.push(format!(
+            "{} {} via {} quality {quality}",
+            entry.node, entry.alias, entry.neighbor
+        ));
     }
     lines
 }
 
-fn circuit_lines(info: &[u8]) -> Vec<String> {
-    let (Some((from, _)), Some((to, _))) =
-        (info.get(0..7).and_then(address), info.get(7..14).and_then(address))
-    else {
-        return vec!["NET/ROM too short to read".to_owned()];
-    };
-    let Some(&ttl) = info.get(14) else {
-        return vec![format!("NET/ROM {from}>{to} with no header")];
-    };
-    let mut lines = vec![format!("NET/ROM {from}>{to} ttl {ttl}")];
-    let (Some(&index), Some(&id), Some(&tx), Some(&rx), Some(&opcode)) =
-        (info.get(15), info.get(16), info.get(17), info.get(18), info.get(19))
-    else {
-        return lines;
-    };
-    let body = info.get(20..).unwrap_or_default();
-    let circuit = format!("circuit {index:02X}:{id:02X}");
-    let busy = opcode & 0x80 != 0;
-    let mut said = match opcode & 0x0F {
-        1 => {
-            let window = body.first().copied().unwrap_or(0);
-            match (body.get(1..8).and_then(address), body.get(8..15).and_then(address)) {
-                (Some((user, _)), Some((node, _))) => {
-                    format!("connect request window {window} {circuit} for {user} at {node}")
-                }
-                _ => format!("connect request window {window} {circuit}"),
-            }
+fn circuit_line(transport: &layer3::netrom::Transport) -> String {
+    use layer3::netrom::Detail;
+    use urf_protocol::netrom::Opcode;
+    let circuit = format!("circuit {:02X}:{:02X}", transport.index, transport.id);
+    let refused = transport.choke && transport.opcode == Opcode::ConnectAck;
+    let mut said = match (transport.opcode, transport.detail) {
+        (Opcode::ConnectRequest, Some(Detail::ConnectRequest { window, user, node })) => {
+            format!("connect request window {window} {circuit} for {user} at {node}")
         }
-        2 if busy => format!("connect refused {circuit} busy"),
-        2 => {
-            let window = body.first().copied().unwrap_or(0);
-            format!("connect ack window {window} {circuit} yours {tx:02X}:{rx:02X}")
+        (Opcode::ConnectAck, _) if refused => format!("connect refused {circuit} busy"),
+        (Opcode::ConnectAck, Some(Detail::ConnectAck { window })) => {
+            format!(
+                "connect ack window {window} {circuit} yours {:02X}:{:02X}",
+                transport.tx, transport.rx
+            )
         }
-        3 => format!("disconnect request {circuit}"),
-        4 => format!("disconnect ack {circuit}"),
-        5 => format!("info s{tx} r{rx} {circuit} len {}", body.len()),
-        6 => format!("info ack r{rx} {circuit}"),
-        other => format!("operation {other} {circuit}"),
+        (Opcode::Information, _) => {
+            format!(
+                "info s{} r{} {circuit} len {}",
+                transport.tx,
+                transport.rx,
+                transport.info.len()
+            )
+        }
+        (Opcode::InformationAck, _) => format!("info ack r{} {circuit}", transport.rx),
+        (Opcode::Datagram, _) => {
+            format!("datagram family {:02X}:{:02X}", transport.index, transport.id)
+        }
+        (opcode, _) => format!("{opcode} {circuit}"),
     };
-    for (bit, word) in [(0x80, "choke"), (0x40, "nak"), (0x20, "more"), (0x10, "compressed")] {
-        if opcode & bit != 0 && !(bit == 0x80 && opcode & 0x0F == 2) {
+    for (set, word) in
+        [(transport.choke && !refused, "choke"), (transport.nak, "nak"), (transport.more, "more")]
+    {
+        if set {
             said.push(' ');
             said.push_str(word);
         }
     }
-    lines.push(said);
-    lines
+    said
+}
+
+fn rose_lines(packet: &layer3::rose::Packet) -> Vec<String> {
+    let mut said = format!("ROSE lci {} {}", packet.lci, packet.kind);
+    if let Some(calling) = &packet.calling {
+        let _ = write!(said, " from {calling}");
+    }
+    if let Some(called) = &packet.called {
+        let _ = write!(said, " to {called}");
+    }
+    if let Some(cleared) = packet.cleared {
+        let _ = write!(said, " cause {} diagnostic {}", cleared.cause, cleared.diagnostic);
+    }
+    if !packet.data.is_empty() {
+        let _ = write!(said, " len {}", packet.data.len());
+    }
+    vec![said]
 }
 
 fn dotted(octets: [u8; 4]) -> String {
@@ -350,7 +188,7 @@ fn ip_lines(info: &[u8]) -> Vec<String> {
 }
 
 fn arp_lines(info: &[u8]) -> Vec<String> {
-    let Some((head, _)) = info.split_first_chunk::<28>() else {
+    let Some((head, _)) = info.split_first_chunk::<30>() else {
         return vec![format!("ARP unreadable, {} octets", info.len())];
     };
     let operation = match u16::from_be_bytes([head[6], head[7]]) {
@@ -358,88 +196,23 @@ fn arp_lines(info: &[u8]) -> Vec<String> {
         2 => "reply",
         _ => "operation",
     };
-    let sender = dotted([head[14], head[15], head[16], head[17]]);
-    let target = dotted([head[24], head[25], head[26], head[27]]);
-    let call = address(&head[8..15]).map_or_else(|| "?".to_owned(), |(id, _)| id.to_string());
-    vec![format!("ARP {operation} {sender} is {call}, asking for {target}")]
+    let sender = dotted([head[15], head[16], head[17], head[18]]);
+    let target = dotted([head[26], head[27], head[28], head[29]]);
+    vec![format!("ARP {operation} {sender}, asking for {target}")]
 }
 
-fn said_lines(parsed: &Parsed) -> Vec<String> {
-    match parsed.pid {
-        Some(PID_NETROM) => netrom_lines(&parsed.info),
-        Some(PID_IP) => ip_lines(&parsed.info),
-        Some(PID_ARP) => arp_lines(&parsed.info),
-        Some(PID_TEXT) | None if !parsed.info.is_empty() => text_lines(&parsed.info),
-        Some(_) => vec![format!("{} octets", parsed.info.len())],
+fn said_lines(frame: &Frame, layer3: Option<&Layer3>) -> Vec<String> {
+    match layer3 {
+        Some(Layer3::Netrom(packet)) => return netrom_lines(packet),
+        Some(Layer3::Rose(packet)) => return rose_lines(packet),
+        None => {}
+    }
+    match frame.pid.map(u8::from) {
+        Some(PID_IP) => ip_lines(&frame.info),
+        Some(PID_ARP) => arp_lines(&frame.info),
+        Some(PID_TEXT) | None if !frame.info.is_empty() => text_lines(&frame.info),
+        Some(_) => vec![format!("{} octets", frame.info.len())],
         None => Vec::new(),
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Modulus {
-    Eight,
-    OneTwentyEight,
-}
-
-type Link = (port::Name, station::Id, station::Id);
-
-fn link(port: &port::Name, a: &station::Id, b: &station::Id) -> Link {
-    let (low, high) = if a <= b { (a, b) } else { (b, a) };
-    (port.clone(), *low, *high)
-}
-
-#[derive(Debug, Default)]
-pub struct Decoder {
-    links: std::collections::HashMap<Link, Modulus>,
-}
-
-impl Decoder {
-    pub fn decode(&mut self, frame: &MonitorFrame) -> Option<DecodedFrame> {
-        let links = &self.links;
-        let modulus = |a: &station::Id, b: &station::Id| {
-            links.get(&link(&frame.port, a, b)).copied().unwrap_or(Modulus::Eight)
-        };
-        let parsed = parse(&frame.raw, modulus)?;
-        let set_up = match parsed.control {
-            Control::Unnumbered { kind: "SABME" } => Some(Modulus::OneTwentyEight),
-            Control::Unnumbered { kind: "SABM" } => Some(Modulus::Eight),
-            _ => None,
-        };
-        if let Some(modulus) = set_up {
-            self.links.insert(link(&frame.port, &parsed.src, &parsed.dst), modulus);
-        }
-        Some(decoded(parsed, &frame.port, frame.direction, frame.timestamp))
-    }
-}
-
-fn decoded(
-    parsed: Parsed,
-    port: &port::Name,
-    direction: Direction,
-    timestamp: Timestamp,
-) -> DecodedFrame {
-    let clock = crate::types::time::utc(timestamp, "%H:%M:%S");
-    let heard = match direction {
-        Direction::Tx => "tx",
-        Direction::Rx => "rx",
-    };
-    let frame_type = control_text(&parsed);
-    let lines = said_lines(&parsed);
-    let mut full_text = format!("{clock} {heard} {port}  {}  {frame_type}", path(&parsed));
-    for line in &lines {
-        full_text.push('\n');
-        full_text.push_str("    ");
-        full_text.push_str(line);
-    }
-    DecodedFrame {
-        src: parsed.src,
-        dst: parsed.dst,
-        digis: parsed.via,
-        frame_type,
-        body: lines.join("\n"),
-        full_text,
-        port: port.to_owned(),
-        direction,
     }
 }
 
@@ -495,14 +268,14 @@ pub enum Flow {
 
 /// What a subscriber does with each frame the monitor broadcasts.
 pub trait Sink: Send + 'static {
-    fn take(&mut self, frame: MonitorFrame) -> impl Future<Output = Flow> + Send;
+    fn take(&mut self, event: MonitorEvent) -> impl Future<Output = Flow> + Send;
 }
 
 /// Run `sink` over the monitor broadcast until it stops, the channel
 /// closes, or `cancel` says so.  A lagging subscriber loses frames
 /// and is told so, once per lag.
 pub fn subscribe(
-    monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
+    monitor_tx: &tokio::sync::broadcast::Sender<MonitorEvent>,
     name: &'static str,
     cancel: tokio_util::sync::CancellationToken,
     mut sink: impl Sink,
@@ -514,8 +287,8 @@ pub fn subscribe(
                 biased;
                 () = cancel.cancelled() => break,
                 result = rx.recv() => match result {
-                    Ok(frame) => {
-                        if matches!(sink.take(frame).await, Flow::Stop) {
+                    Ok(event) => {
+                        if matches!(sink.take(event).await, Flow::Stop) {
                             break;
                         }
                     }
@@ -533,17 +306,19 @@ pub fn subscribe(
 /// broadcasts, decoded into `log`.
 pub fn spawn_monitor_log(
     log: MonitorLog,
-    monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
+    monitor_tx: &tokio::sync::broadcast::Sender<MonitorEvent>,
     cancel: tokio_util::sync::CancellationToken,
 ) {
-    subscribe(monitor_tx, "monitor log", cancel, ToLog(log, Decoder::default()));
+    subscribe(monitor_tx, "monitor log", cancel, ToLog(log));
 }
 
-struct ToLog(MonitorLog, Decoder);
+struct ToLog(MonitorLog);
 
 impl Sink for ToLog {
-    async fn take(&mut self, frame: MonitorFrame) -> Flow {
-        if let Some(decoded) = self.1.decode(&frame) {
+    async fn take(&mut self, event: MonitorEvent) -> Flow {
+        if let MonitorEvent::Observed(seen) = &event
+            && let Some(decoded) = DecodedFrame::read(seen)
+        {
             self.0.push(decoded);
         }
         Flow::Continue
@@ -558,7 +333,7 @@ pub struct Capture(std::sync::Arc<crate::sync::Mutex<Option<tokio_util::sync::Ca
 impl Capture {
     pub fn toggle(
         &self,
-        monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
+        monitor_tx: &tokio::sync::broadcast::Sender<MonitorEvent>,
         log_dir: std::path::PathBuf,
     ) -> bool {
         self.toggle_with(|| {
@@ -581,8 +356,8 @@ impl Capture {
 
 /// Spawn a monitor-to-file subscriber task.
 ///
-/// Subscribes to the monitor broadcast channel, decodes each raw frame
-/// using [`Decoder`], and appends the decoded text to a daily-rotating
+/// Subscribes to the monitor broadcast channel, shows each frame
+/// observed, and appends the text to a daily-rotating
 /// log file in `log_dir`.  Filenames follow the pattern
 /// `PacketLog_YYYY-MM-DD.log`.  The directory is created if it does not
 /// exist.
@@ -590,7 +365,7 @@ impl Capture {
 /// Returns a child `CancellationToken` — canceling either the returned
 /// token or the parent `cancel` stops the task.
 pub(crate) fn spawn_monitor_to_file(
-    monitor_tx: &tokio::sync::broadcast::Sender<MonitorFrame>,
+    monitor_tx: &tokio::sync::broadcast::Sender<MonitorEvent>,
     log_dir: std::path::PathBuf,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> tokio_util::sync::CancellationToken {
@@ -599,7 +374,7 @@ pub(crate) fn spawn_monitor_to_file(
         monitor_tx,
         "monitor-to-file",
         child.clone(),
-        ToFile { log_dir, current_date: None, file: None, decoder: Decoder::default() },
+        ToFile { log_dir, current_date: None, file: None },
     );
     child
 }
@@ -609,16 +384,18 @@ struct ToFile {
     // Track the currently open date so we rotate on day boundaries.
     current_date: Option<jiff::civil::Date>,
     file: Option<tokio::fs::File>,
-    decoder: Decoder,
 }
 
 impl Sink for ToFile {
-    async fn take(&mut self, frame: MonitorFrame) -> Flow {
+    async fn take(&mut self, event: MonitorEvent) -> Flow {
         use tokio::io::AsyncWriteExt;
-        let Some(decoded) = self.decoder.decode(&frame) else {
+        let MonitorEvent::Observed(seen) = &event else {
             return Flow::Continue;
         };
-        let today = frame.timestamp.to_zoned(jiff::tz::TimeZone::UTC).date();
+        let Some(decoded) = DecodedFrame::read(seen) else {
+            return Flow::Continue;
+        };
+        let today = seen.at.to_zoned(jiff::tz::TimeZone::UTC).date();
 
         // Open or rotate the log file when the date changes.
         if self.current_date != Some(today) {
@@ -662,6 +439,7 @@ mod loom_models;
 mod tests {
     use super::*;
     use bytes::Bytes;
+    use jiff::Timestamp;
     use urf_protocol::ax25::{
         ControlField, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
     };
@@ -670,7 +448,7 @@ mod tests {
     use crate::packet::{Decoded, Frame, Hop, Layer3, Observed, layer3};
     use crate::types::netrom::Alias;
     use crate::types::netrom::routing::Quality;
-    use crate::types::rose;
+    use crate::types::{rose, station};
 
     #[tokio::test]
     async fn the_capture_is_one_per_station_whoever_toggles_it() {

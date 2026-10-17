@@ -69,7 +69,7 @@ impl Mode {
 ///
 /// Bundles the parameters for [`Handle::update`](crate::store::mheard::Handle::update) into
 /// a single value, avoiding 8-argument function signatures.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heard {
     /// Source station identifier.
     pub id: station::Id,

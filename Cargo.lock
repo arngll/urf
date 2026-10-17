@@ -2921,7 +2921,6 @@ dependencies = [
  "clap",
  "kdl",
  "nix 0.31.3",
- "packet",
  "tempfile",
  "testkit",
  "thiserror 2.0.21",
@@ -6646,6 +6645,7 @@ dependencies = [
  "tonic",
  "unicode-width 0.2.2",
  "urf",
+ "urf-protocol",
  "winnow 1.0.4",
 ]
 

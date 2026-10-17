@@ -507,9 +507,9 @@
     "round_trip": "urf config::tnc::tests::properties::an_address_parses_back",
     "never_panics": "urf config::tnc::tests::properties::any_text_is_an_address_or_is_refused"
   },
-  "urf/src/monitor.rs::Decoder": {
-    "decode_only": "the monitor reads the frames the engine reports and writes none",
-    "never_panics": "urf monitor::tests::properties::any_frames_are_decoded_or_passed_over"
+  "urf/src/monitor.rs::DecodedFrame": {
+    "decode_only": "the monitor shows the frames packetd decoded and writes none",
+    "never_panics": "urf monitor::tests::properties::any_frame_observed_is_shown"
   },
   "urf/src/packet/wire.rs::Frame": {
     "round_trip": "urf packet::tests::properties::a_frame_crosses_and_comes_back",

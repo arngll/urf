@@ -3,8 +3,9 @@
 //! The routing table's worked examples and theorems: NODES and RIFs heard, routes chosen, aged and told.
 
 use super::*;
-use crate::netrom::header::{NetworkHeader, Opcode, TransportHeader};
+use crate::netrom::header::{NetworkHeader, TransportHeader};
 use urf::types::station::testing::id;
+use urf_protocol::netrom::Opcode;
 
 fn alias(s: &str) -> Alias {
     Alias::new(s).unwrap()

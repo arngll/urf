@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use urf_protocol::netrom::Opcode;
 
 fn observed(service: &Service, f: &crate::monitor::Frame, pids: &[u8]) -> Option<v1::Observed> {
     let typed = f.typed();
@@ -45,17 +46,37 @@ fn nodes(parsed: &protocol::ax25::Frame, info: &[u8]) -> Option<v1::netrom::Pack
     })
 }
 
-fn opcode(opcode: protocol::netrom::header::Opcode) -> v1::netrom::transport::Opcode {
-    use protocol::netrom::header::Opcode as O;
+fn opcode(opcode: Opcode) -> v1::netrom::transport::Opcode {
     use v1::netrom::transport::Opcode as V;
     match opcode {
-        O::ConnectRequest => V::ConnectRequest,
-        O::ConnectAck => V::ConnectAck,
-        O::DisconnectRequest => V::DisconnectRequest,
-        O::DisconnectAck => V::DisconnectAck,
-        O::Information => V::Info,
-        O::InformationAck => V::InfoAck,
-        O::Datagram | O::Reset => V::Unspecified,
+        Opcode::ConnectRequest => V::ConnectRequest,
+        Opcode::ConnectAck => V::ConnectAck,
+        Opcode::DisconnectRequest => V::DisconnectRequest,
+        Opcode::DisconnectAck => V::DisconnectAck,
+        Opcode::Information => V::Info,
+        Opcode::InformationAck => V::InfoAck,
+        Opcode::Datagram => V::Datagram,
+        Opcode::Reset => V::Reset,
+    }
+}
+
+fn detail(opcode: Opcode, info: &[u8]) -> Option<v1::netrom::transport::Detail> {
+    use protocol::netrom::header::{ConnectAckInfo, ConnectRequestInfo};
+    use v1::netrom::transport::Detail;
+    match opcode {
+        Opcode::ConnectRequest => {
+            let request = ConnectRequestInfo::parse(info).ok()?;
+            Some(Detail::ConnectRequest(v1::netrom::ConnectRequest {
+                window: u32::from(request.window),
+                user: Some(wire::ax25(request.user)),
+                node: Some(wire::ax25(request.node)),
+            }))
+        }
+        Opcode::ConnectAck => {
+            let ack = ConnectAckInfo::parse(info).ok()?;
+            Some(Detail::ConnectAck(v1::netrom::ConnectAck { window: u32::from(ack.window) }))
+        }
+        _ => None,
     }
 }
 
@@ -71,6 +92,7 @@ fn circuit(info: &[u8]) -> Option<v1::netrom::Packet> {
             choke: header.choke(),
             nak: header.nak(),
             more: header.more_follows(),
+            detail: detail(header.opcode(), &info),
             info: info.to_vec(),
         }),
         Err(_) => v1::netrom::packet::Body::Other(frame.info().to_vec()),
@@ -203,7 +225,14 @@ impl Service {
                         port: service.port_name(h.port),
                         at: Some(wire::timestamp(h.at_unix_ms)),
                         station: Some(v1::heard::Station::Ax25(wire::ax25(h.station))),
-                        digipeated: h.digipeated,
+                        via: h
+                            .via
+                            .iter()
+                            .map(|&(hop, repeated)| v1::ax25::Digipeater {
+                                address: Some(wire::ax25(hop)),
+                                repeated,
+                            })
+                            .collect(),
                     }),
                 };
                 yield Ok(v1::MonitorEvent { event: Some(event) });

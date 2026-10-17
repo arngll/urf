@@ -2,21 +2,46 @@
 
 use std::time::Duration;
 
-use bytes::Bytes;
 use packet_api::v1;
 
-use super::{Error, Handle};
-use crate::types::port;
+use super::{Error, Frame, Handle, Hop, Layer3};
+use crate::types::{port, station};
 
 const WAIT: Duration = Duration::from_millis(500);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Rx,
+    Tx,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observed {
     pub port: port::Name,
-    pub at: Option<jiff::Timestamp>,
-    pub transmitted: bool,
-    pub raw: Bytes,
-    pub frame: Option<v1::ax25::Frame>,
+    pub at: jiff::Timestamp,
+    pub direction: Direction,
+    pub decoded: Option<Decoded>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decoded {
+    pub frame: Frame,
+    pub layer3: Option<Layer3>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heard {
+    pub port: port::Name,
+    pub at: jiff::Timestamp,
+    pub station: station::Id,
+    pub via: Vec<Hop>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MonitorEvent {
+    Observed(Observed),
+    Heard(Heard),
+    Dropped(u64),
 }
 
 pub struct Monitor {
@@ -40,7 +65,7 @@ async fn open(
 impl Monitor {
     pub(super) async fn open(handle: Handle, ports: Vec<port::Name>) -> Result<Self, Error> {
         let request = v1::MonitorRequest {
-            heard: false,
+            heard: true,
             frames: true,
             ports: ports.iter().map(ToString::to_string).collect(),
             filter: None,
@@ -49,7 +74,7 @@ impl Monitor {
         Ok(Self { handle, request, events })
     }
 
-    pub async fn next(&mut self) -> Observed {
+    pub async fn next(&mut self) -> MonitorEvent {
         loop {
             let Some(events) = self.events.as_mut() else {
                 tokio::time::sleep(WAIT).await;
@@ -57,32 +82,12 @@ impl Monitor {
                 continue;
             };
             match events.message().await {
-                Ok(Some(v1::MonitorEvent {
-                    event: Some(v1::monitor_event::Event::Observed(seen)),
-                })) => {
-                    if let Some(observed) = observed(*seen) {
-                        return observed;
-                    }
-                }
-                Ok(Some(_)) => {}
+                Ok(Some(event)) => match MonitorEvent::try_from(&event) {
+                    Ok(event) => return event,
+                    Err(why) => log::warn!("a monitor event is malformed: {why}"),
+                },
                 Ok(None) | Err(_) => self.events = None,
             }
         }
     }
-}
-
-fn observed(seen: v1::Observed) -> Option<Observed> {
-    let port = port::Name::parse(&seen.port).map_err(|why| log::warn!("{why}")).ok()?;
-    let at = seen.at.as_ref().and_then(|at| jiff::Timestamp::new(at.seconds, at.nanos).ok());
-    let frame = match seen.frame {
-        Some(v1::observed::Frame::Ax25(frame)) => Some(frame),
-        _ => None,
-    };
-    Some(Observed {
-        port,
-        at,
-        transmitted: seen.direction == v1::Direction::Transmitted as i32,
-        raw: Bytes::from(seen.raw),
-        frame,
-    })
 }

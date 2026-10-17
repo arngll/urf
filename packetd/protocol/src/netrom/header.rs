@@ -29,6 +29,7 @@ use winnow::prelude::*;
 use crate::station::{DecodeError, WireId, subfield};
 use crate::wire::{self, Input};
 use urf::types::station::{self, Ssid};
+use urf_protocol::netrom::Opcode;
 
 // ---------------------------------------------------------------------------
 // NodeAddress
@@ -157,33 +158,6 @@ impl NetworkHeader {
 /// spoken here — named so that a frame carrying it is refused for
 /// the reason it deserves rather than as an unknown opcode.
 const SERVICE_BY_NUMBER: u8 = 8;
-
-/// NET/ROM transport opcodes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::FromRepr)]
-#[repr(u8)]
-pub enum Opcode {
-    /// Datagram (0x00): not a circuit's; the index and id bytes name
-    /// a [`Family`].
-    Datagram = 0x00,
-    /// Connect request (0x01).
-    ConnectRequest = 0x01,
-    /// Connect acknowledge (0x02).
-    ConnectAck = 0x02,
-    /// Disconnect request (0x03).
-    DisconnectRequest = 0x03,
-    /// Disconnect acknowledge (0x04).
-    DisconnectAck = 0x04,
-    /// Information (0x05).
-    Information = 0x05,
-    /// Information acknowledge (0x06).
-    InformationAck = 0x06,
-    /// Reset (0x07): the sender has no circuit by the pair this names.
-    /// Not in the NET/ROM specification: Paula's extension, in G8PZT's
-    /// Xrouter, which LinBPQ sends for a frame naming a circuit it does
-    /// not have (L4RESET, asmstrucs.h) and Linux too, behind
-    /// netrom_reset_circuit.
-    Reset = 0x07,
-}
 
 /// A protocol family and id, which is what the circuit index and id
 /// bytes are under opcode 0x00.
@@ -470,7 +444,7 @@ impl ConnectRequestInfo {
 
 /// The information of a connect acknowledgment: the window accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ConnectAckInfo {
+pub struct ConnectAckInfo {
     pub window: u8,
 }
 

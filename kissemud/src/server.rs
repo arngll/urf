@@ -146,14 +146,9 @@ async fn tnc_emu_loop(
                 emulator.dispatch(actions).await?;
             }
 
-            Some(raw) = heard.recv() => {
-                match urf::packet::Frame::try_from(&raw) {
-                    Ok(frame) => {
-                        let actions = emulator.session.on_monitored(&frame);
-                        emulator.dispatch(actions).await?;
-                    }
-                    Err(e) => debug!("TNC emulator: a monitored frame it cannot read: {e}"),
-                }
+            Some(frame) = heard.recv() => {
+                let actions = emulator.session.on_monitored(&frame);
+                emulator.dispatch(actions).await?;
             }
 
             Some((stream, event)) = emulator.events.next(), if !emulator.events.is_empty() => {
@@ -188,7 +183,7 @@ struct Emulator {
     port: String,
     client: engine::Client,
     paclen: Option<Paclen>,
-    hearing: mpsc::Sender<packet_api::v1::ax25::Frame>,
+    hearing: mpsc::Sender<urf::packet::Frame>,
     placing: mpsc::Sender<(u8, Result<Circuit, engine::Error>)>,
     monitoring: Option<tokio::task::JoinHandle<()>>,
     uplinks: HashMap<u8, Uplink>,
@@ -212,7 +207,10 @@ impl Emulator {
         let hearing = self.hearing.clone();
         self.monitoring = Some(tokio::spawn(async move {
             loop {
-                let Some(frame) = frames.next().await.frame else {
+                let urf::packet::MonitorEvent::Observed(seen) = frames.next().await else {
+                    continue;
+                };
+                let Some(frame) = seen.decoded.map(|decoded| decoded.frame) else {
                     continue;
                 };
                 if hearing.send(frame).await.is_err() {

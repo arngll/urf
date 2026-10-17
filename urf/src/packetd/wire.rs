@@ -4,8 +4,6 @@ use std::collections::BTreeMap;
 
 use packet_api::v1;
 
-use crate::events::Direction;
-use crate::monitor::MonitorFrame;
 use crate::packet;
 use crate::transport::{self, Address, CircuitId, Endpoint, Protocol};
 use crate::types::netrom::{Alias, routing};
@@ -66,15 +64,6 @@ pub(super) fn offered(names: Vec<port::Name>) -> BTreeMap<port::Num, transport::
             Some((num, transport::Port { name, num }))
         })
         .collect()
-}
-
-pub(super) fn frame(seen: packet::Observed) -> MonitorFrame {
-    MonitorFrame {
-        port: seen.port,
-        direction: if seen.transmitted { Direction::Tx } else { Direction::Rx },
-        raw: seen.raw,
-        timestamp: seen.at.unwrap_or_else(jiff::Timestamp::now),
-    }
 }
 
 fn id(address: Option<&v1::ax25::Address>) -> Option<station::Id> {

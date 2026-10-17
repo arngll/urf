@@ -45,7 +45,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use protocol::netrom::frame::Frame;
-use protocol::netrom::header::{self, NetworkHeader, Opcode, TransportHeader};
+use protocol::netrom::header::{self, NetworkHeader, TransportHeader};
 use protocol::netrom::inp3::{
     self, Flags, Measured, Probe, ProbeParams, Rif, RttMessage, TargetTime,
 };
@@ -60,6 +60,7 @@ use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::station;
 use urf_protocol::ax25::Pid;
+use urf_protocol::netrom::Opcode;
 
 use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};

@@ -30,6 +30,7 @@ loom = "0.7.2"
 
 [dev-dependencies]
 station-api = { workspace = true }
+urf-protocol = { workspace = true }
 tonic = { workspace = true }
 tokio-stream = { version = "0.1", features = ["net"] }
 prost-types = { workspace = true }

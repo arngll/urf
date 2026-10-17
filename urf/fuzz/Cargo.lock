@@ -3027,8 +3027,6 @@ dependencies = [
 name = "urf-fuzz"
 version = "0.0.0"
 dependencies = [
- "bytes",
- "jiff",
  "libfuzzer-sys",
  "urf",
 ]

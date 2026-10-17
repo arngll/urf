@@ -37,7 +37,7 @@ From the bottom:
    | `urf::packetd` | The station's attachment to packetd over that client: `Protocol`, its listeners, and the identity it derives from the station configuration | `urf::packet::protocol` (urf-5l8.17) |
    | `urf::station` | The client of the station socket a program stationd spawns inherits on descriptor 3 ([session-manager](../stationd/design/session-manager.md) 4.4): `Tty`, `Bus`, `Call`, `Forward` and `Sessions` | urf-5l8.3 |
    | `urf::mail`, `urf::chat`, `urf::convers`, `urf::aprs` | What stationd and ubbnode both use of mail: filters, delivery, the BBS and the forward task's handle, with the FBB, B1/B2, ABTP and DIDADIT protocols and the sessions that answer them; the chat and CONVERS wire formats; the APRS client | ubbnode (urf-5l8.2, urf-5l8.9); routing, R: lines, RFC 822, White Pages, connect scripts and the outbound forward sessions went to stationd (urf-6ku.1) |
-   | `urf::monitor` | Decoding and keeping monitored frames | `sessiond::core::monitor`, less the MHEARD updater |
+   | `urf::monitor` | Showing and keeping monitored frames | `sessiond::core::monitor`, less its decoder (step 35) and the MHEARD updater |
    | `urf::tty` | The terminal line discipline | `sessiond::apps::tty` |
    | `urf::identity`, `urf::auth` | Who a caller is, and logging them in | `sessiond::identity`, `sessiond::apps::auth` |
    | `urf::store` | The SQLite actor that every store runs on, safe across processes, and the message, profile, WP, HADR and MHEARD stores | `sessiond::store::{actor, error, schema}`, `db_path`; the stores from ubbnode (urf-5l8.1, urf-5l8.2) |
@@ -89,7 +89,7 @@ modules in this order):
 4. `store`, `identity`, `auth`, `tls`, `serve` — the SQLite actor,
    who a caller is and logging them in, and the TCP accept loop and
    TLS.
-5. `circuit`, `transport`, `events`, `session`, `monitor`, `tty` —
+5. `circuit`, `transport`, `session`, `monitor`, `tty` —
    circuits and the session interface's terms, routing a circuit to
    a session, monitored frames and the terminal.
 6. `chat`, `convers`, `aprs`, `mail`, `packetd` — the chat and
@@ -412,7 +412,21 @@ and the steps above left pieces behind.  Each is a step here:
     it, so `!`, 0, is a known course, north, and decodes as 360
     (urf-knn.52, Dan, 2026-10-15).
 
-Steps 10 to 34 are done (2026-10-14).
+35. **The monitor shows what packetd decoded** (urf-6ku.36).
+    `urf::packet::Observed` is what the interface's `Observed` says:
+    the port, the moment, the direction and, for an AX.25 frame,
+    `Decoded`: the `Frame` and its layer 3, a NET/ROM transport or
+    NODES packet or a ROSE packet as `urf::packet::layer3` types,
+    with the one `urf_protocol::netrom::Opcode`.  `Heard` is the
+    station and its path, and `MonitorEvent` one of those or a count
+    of frames lost; `urf::packetd` broadcasts them.  `urf::monitor`
+    only shows an observation (`DecodedFrame::read`); its own AX.25
+    and NET/ROM decoder, its modulus table and `urf::events` are
+    gone, IP is shown from the information field it alone reads, and
+    an ARP line names its addresses, not the hardware callsign.
+    stationd's MHEARD updater takes `Heard`.
+
+Steps 10 to 35 are done (2026-10-17).
 
 ## The per-session design (urf-5l8, 2026-10-16)
 
@@ -443,9 +457,9 @@ ABTP sessions.  The table below is the layout of 2026-10-06; its
 | `core::transport`; `core::session::{Info, Answered, Router}` | `urf::transport` |
 | `core::session` (the rest: `Destinations`, `Service`) | `urf::session` |
 | `core::sessions`; `core::transport::spawn_event_shim` | `urf::sessions`, since deleted: the table is stationd's (urf-6ku.21), and RHP reads `urf::circuit::Received` (urf-6ku.22) |
-| `core::{engine, events}` | `urf::…` |
+| `core::{engine, events}` | `urf::packetd`; a frame's direction is `urf::packet::Direction` (step 35) |
 | `core::backoff` | `urf::retry::Backoff`, on `backon` |
-| `core::monitor` | `urf::monitor`, but `spawn_mheard_updater` is `ubbnode::services::mheard` |
+| `core::monitor` | `urf::monitor`, but `spawn_mheard_updater` is `stationd::services::mheard`, fed by packetd's `Heard` events (step 35) |
 | `core::services` | `ubbnode::services`, but `services::forward` is `ubbnode::forward::service` |
 | `store::{actor, error, schema}`, `store::db_path` | `urf::store` |
 | `store` (the rest) | `ubbnode::store` |

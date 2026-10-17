@@ -1813,7 +1813,7 @@ message Heard {
     ax25.Address ax25 = 3;
     arngll.Address arngll = 4;
   }
-  bool digipeated = 5;            // reached us through a digipeater
+  repeated ax25.Digipeater via = 6;   // the frame's path
 }
 
 message MonitorEvent {
@@ -2368,12 +2368,28 @@ message Transport {
     OPCODE_DISCONNECT_ACK = 4;
     OPCODE_INFO = 5;
     OPCODE_INFO_ACK = 6;
+    OPCODE_DATAGRAM = 7;
+    OPCODE_RESET = 8;
   }
   Opcode opcode = 5;
   bool choke = 6;
   bool nak = 7;
   bool more = 8;
   bytes info = 9;
+  oneof detail {
+    ConnectRequest connect_request = 10;
+    ConnectAck connect_ack = 11;
+  }
+}
+
+message ConnectRequest {
+  uint32 window = 1;
+  packet.v1.ax25.Address user = 2;
+  packet.v1.ax25.Address node = 3;
+}
+
+message ConnectAck {
+  uint32 window = 1;
 }
 
 message Nodes {

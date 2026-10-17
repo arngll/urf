@@ -14,8 +14,8 @@ use tokio::sync::{Mutex, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::config;
-use crate::monitor::MonitorFrame;
 use crate::packet;
+use crate::packet::MonitorEvent;
 use crate::retry::Backoff;
 use crate::session::Destinations;
 use crate::sync::RwLock;
@@ -56,7 +56,7 @@ impl Protocol {
         address: &crate::dial::Address,
         listeners: Listeners,
         identity: Option<packet::Identity>,
-        monitor: broadcast::Sender<MonitorFrame>,
+        monitor: broadcast::Sender<MonitorEvent>,
     ) -> Self {
         Self(Inner::Attached(Attached::attach(address, listeners, identity, monitor)))
     }
@@ -316,7 +316,7 @@ impl Attached {
         address: &crate::dial::Address,
         listeners: Listeners,
         identity: Option<packet::Identity>,
-        monitor: broadcast::Sender<MonitorFrame>,
+        monitor: broadcast::Sender<MonitorEvent>,
     ) -> Self {
         let channel = dial(address);
         let ports = Arc::new(Ports::default());
@@ -406,7 +406,7 @@ struct Attaching {
     channel: tonic::transport::Channel,
     listeners: Listeners,
     identity: Option<packet::Identity>,
-    monitor: broadcast::Sender<MonitorFrame>,
+    monitor: broadcast::Sender<MonitorEvent>,
     ports: Arc<Ports>,
     registered: watch::Sender<Option<packet::Handle>>,
 }
@@ -512,7 +512,7 @@ async fn take(held: packet::Held, router: &Arc<dyn transport::Router>) {
     }
 }
 
-async fn monitor(handle: packet::Handle, frames: broadcast::Sender<MonitorFrame>) {
+async fn monitor(handle: packet::Handle, events: broadcast::Sender<MonitorEvent>) {
     let mut monitor = loop {
         match handle.monitor(Vec::new()).await {
             Ok(monitor) => break monitor,
@@ -523,8 +523,7 @@ async fn monitor(handle: packet::Handle, frames: broadcast::Sender<MonitorFrame>
         }
     };
     loop {
-        let seen = monitor.next().await;
-        let _ = frames.send(wire::frame(seen));
+        let _ = events.send(monitor.next().await);
     }
 }
 

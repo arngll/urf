@@ -6,8 +6,11 @@ mod ends;
 mod frame;
 #[cfg(feature = "kdl")]
 pub mod identity;
+pub mod layer3;
 mod listener;
 mod monitor;
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 mod wire;
 
 use std::sync::Arc;
@@ -28,8 +31,9 @@ pub use ends::{
 pub use frame::{Frame, Hop};
 #[cfg(feature = "kdl")]
 pub use identity::Identity;
+pub use layer3::Layer3;
 pub use listener::{Held, Listener};
-pub use monitor::{Monitor, Observed};
+pub use monitor::{Decoded, Direction, Heard, Monitor, MonitorEvent, Observed};
 pub use wire::{ClientPid, Malformed};
 
 use crate::types::port;

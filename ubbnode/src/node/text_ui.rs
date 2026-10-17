@@ -24,7 +24,7 @@ use crate::command::line::LineUi;
 pub(crate) use crate::command::line::Response;
 use crate::session::Proven;
 use crate::session::State;
-use urf::monitor::MonitorFrame;
+use urf::packet::MonitorEvent;
 
 // ── TextUi ───────────────────────────────────────────────────────
 
@@ -91,12 +91,11 @@ pub(crate) struct TextUi {
     own: crate::definitions::Definitions,
     collect: Option<urf::identity::Token>,
     greeting: Option<String>,
-    monitor: broadcast::Sender<MonitorFrame>,
+    monitor: broadcast::Sender<MonitorEvent>,
     packet: Arc<urf::packetd::Protocol>,
     /// The monitor subscription, held while the session's LISTEN
     /// names any port.
-    heard: Option<broadcast::Receiver<MonitorFrame>>,
-    decoder: urf::monitor::Decoder,
+    heard: Option<broadcast::Receiver<MonitorEvent>>,
 }
 
 impl TextUi {
@@ -106,7 +105,7 @@ impl TextUi {
         sysop: super::sysop_commands::SysopHandles,
         stack: crate::command::stack::CommandStack,
         greeting: Option<String>,
-        monitor: broadcast::Sender<MonitorFrame>,
+        monitor: broadcast::Sender<MonitorEvent>,
         packet: Arc<urf::packetd::Protocol>,
     ) -> Self {
         Self {
@@ -119,7 +118,6 @@ impl TextUi {
             monitor,
             packet,
             heard: None,
-            decoder: urf::monitor::Decoder::default(),
         }
     }
 
@@ -267,12 +265,14 @@ impl TextUi {
     /// the session listens to.
     fn listened(
         packet: &urf::packetd::Protocol,
-        decoder: &mut urf::monitor::Decoder,
-        frame: &MonitorFrame,
+        event: &MonitorEvent,
         state: &State,
     ) -> Option<String> {
-        let decoded = decoder.decode(frame)?;
-        let num = urf::transport::numbered(&packet.ports(), &frame.port)?;
+        let MonitorEvent::Observed(seen) = event else {
+            return None;
+        };
+        let decoded = urf::monitor::DecodedFrame::read(seen)?;
+        let num = urf::transport::numbered(&packet.ports(), &seen.port)?;
         if !state.listen.contains(num) {
             return None;
         }
@@ -327,10 +327,8 @@ impl LineUi for TextUi {
         let heard = self.heard.get_or_insert_with(|| self.monitor.subscribe());
         loop {
             match heard.recv().await {
-                Ok(frame) => {
-                    if let Some(text) =
-                        Self::listened(&self.packet, &mut self.decoder, &frame, state)
-                    {
+                Ok(event) => {
+                    if let Some(text) = Self::listened(&self.packet, &event, state) {
                         return Aside::Say(text);
                     }
                 }

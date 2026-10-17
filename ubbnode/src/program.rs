@@ -108,7 +108,7 @@ fn log_to(config: &urf::config::Config) -> Option<PathBuf> {
 
 fn packetd(
     config: &urf::config::Config,
-    monitor: &tokio::sync::broadcast::Sender<urf::monitor::MonitorFrame>,
+    monitor: &tokio::sync::broadcast::Sender<urf::packet::MonitorEvent>,
 ) -> urf::packetd::Protocol {
     match &config.tnc {
         Some(tnc) => urf::packetd::Protocol::attach(

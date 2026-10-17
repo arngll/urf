@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use crate::netrom::header::{Family, NodeAddress, Opcode};
+use crate::netrom::header::{Family, NodeAddress};
 use urf::types::station;
+use urf_protocol::netrom::Opcode;
 
 fn node(call: &str) -> NodeAddress {
     NodeAddress::from(station::Id::try_from(call).unwrap())

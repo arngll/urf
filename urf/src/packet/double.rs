@@ -21,6 +21,21 @@ fn ax25(call: &str) -> v1::ax25::Address {
     station::Id::parse(call).unwrap().into()
 }
 
+fn observed_frame() -> Frame {
+    use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
+    Frame {
+        src: station::Id::parse("W1AW").expect("a station"),
+        dst: station::Id::parse("APRS").expect("a station"),
+        via: Vec::new(),
+        control: ControlField::U {
+            kind: UnnumberedKind::Ui,
+            poll_final: PollFinal::Poll(Poll::NoPoll),
+        },
+        pid: Some(Pid::NoLayer3),
+        info: bytes::Bytes::from_static(b"hi"),
+    }
+}
+
 fn ham(address: &str) -> v1::arngll::Address {
     crate::types::arngll::Address::parse(address).unwrap().into()
 }
@@ -351,10 +366,10 @@ impl Packet for Double {
         }
         let seen = v1::Observed {
             port: "vhf".into(),
-            at: None,
+            at: Some(prost_types::Timestamp::default()),
             direction: v1::Direction::Received.into(),
-            raw: vec![1, 2, 3],
-            frame: None,
+            raw: Vec::new(),
+            frame: Some(v1::observed::Frame::Ax25(v1::ax25::Frame::from(&observed_frame()))),
             layer3: None,
         };
         let first = tokio_stream::once(Ok(v1::MonitorEvent {

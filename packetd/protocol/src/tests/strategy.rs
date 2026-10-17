@@ -12,7 +12,7 @@ use crate::ax25::frame::{Body, CommandResponse, Frame, Path, Unnumbered};
 use crate::ax25::xid::{Classes, HdlcOptions, XidParams};
 use crate::netrom::frame::Frame as NetRomFrame;
 use crate::netrom::header::{
-    CircuitT1, ConnectRequestInfo, NetworkHeader, NodeAddress, Opcode, TransportHeader,
+    CircuitT1, ConnectRequestInfo, NetworkHeader, NodeAddress, TransportHeader,
 };
 use crate::netrom::inp3::{Flags, Rif, Rip, RipOption, RttMessage, TargetTime};
 use crate::netrom::routing::{Nodes, NodesEntry};
@@ -26,6 +26,7 @@ use urf::types::rose::Address;
 use urf::types::rose::Digit;
 use urf::types::station::testing;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, SupervisoryKind, UnnumberedKind};
+use urf_protocol::netrom::Opcode;
 use urf_protocol::seq::Seq;
 
 /// Proptest's case count for every codec property.

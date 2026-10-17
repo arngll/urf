@@ -179,6 +179,8 @@ for as long as the engine is there and broadcasts every frame on the
 sender it is handed; the heard-stations store is fed from those
 frames (`core::monitor::spawn_mheard_updater`), so MHEARD follows
 from the monitor rather than from a link layer usrv no longer has.
+Since urf-6ku.36 (2026-10-17) the store is fed from the interface's
+`Heard` events on that sender (`stationd::services::mheard`).
 
 **TTY discipline is per-service attachment configuration** (owner,
 review rounds 1 and 3).  Session creation for a service is

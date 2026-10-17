@@ -39,8 +39,6 @@ use std::pin::Pin;
 
 use std::sync::Arc;
 
-use urf::monitor::MonitorFrame;
-
 use jiff::Timestamp;
 use tokio::sync::broadcast;
 use urf::mail::fbb::sid::SidFlags;
@@ -327,7 +325,7 @@ pub struct Handles {
     pub packet: Arc<urf::packetd::Protocol>,
     pub sessions: Option<urf::station::sessions::Sessions>,
     /// Monitor frame broadcast.
-    pub monitor_tx: broadcast::Sender<MonitorFrame>,
+    pub monitor_tx: broadcast::Sender<urf::packet::MonitorEvent>,
     pub capture: urf::monitor::Capture,
     pub calls: Option<urf::station::call::Calls>,
 }
