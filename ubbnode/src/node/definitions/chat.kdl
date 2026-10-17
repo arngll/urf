@@ -1,2 +1,2 @@
-binds "ChatCommands"
-command "ch*at" category="Services" help="Enter chat mode"
+binds "Enter"
+command "ch*at" category="Services" help="Enter chat mode" bind="enter"

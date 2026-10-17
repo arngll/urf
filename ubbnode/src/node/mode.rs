@@ -18,14 +18,13 @@ use crate::session::mode::AppModeFactory;
 use crate::session::mode::AppModeFuture;
 use crate::session::mode::EngineHandles;
 use crate::session::mode::Mode;
+use crate::session::mode::Next;
 use crate::session::mode::StationView;
 use crate::wiring::ServiceHandles;
 use urf::store::Stores;
 
 use super::node_commands::{NodeCommands, NodeHandles};
-use super::service_commands::{
-    AprsCommands, ChatCommands, CmsCommands, ConversCommands, MailCommands, WpCommands, WpHandles,
-};
+use super::service_commands::{AprsCommands, CmsCommands, Enter, WpCommands, WpHandles};
 use super::station_commands::{StationCommands, StationHandles};
 use super::sysop_commands::SysopHandles;
 use super::{TextUi, node_commands, service_commands, station_commands};
@@ -123,21 +122,21 @@ impl Wired {
         let mut parsers: Vec<Box<dyn CommandParser>> =
             vec![Box::new(station_tables), Box::new(wp), Box::new(cms)];
         if self.mail_configured {
-            parsers.push(Box::new(DefinitionsParser::<MailCommands>::new(
+            parsers.push(Box::new(DefinitionsParser::<Enter>::new(
                 service_commands::mail_definitions().clone(),
-                (),
+                Next::Bbs,
             )));
         }
         if self.chat_configured {
-            parsers.push(Box::new(DefinitionsParser::<ChatCommands>::new(
+            parsers.push(Box::new(DefinitionsParser::<Enter>::new(
                 service_commands::chat_definitions().clone(),
-                (),
+                Next::Chat,
             )));
         }
         if self.convers_configured {
-            parsers.push(Box::new(DefinitionsParser::<ConversCommands>::new(
+            parsers.push(Box::new(DefinitionsParser::<Enter>::new(
                 service_commands::convers_definitions().clone(),
-                (),
+                Next::Convers,
             )));
         }
         if let Some(aprs) = self.aprs_handles() {
@@ -186,7 +185,6 @@ mod tests {
     use crate::session::State;
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
-    use crate::session::mode::Next;
     use crate::test_helpers::spawn_station;
     use urf::types::station;
 

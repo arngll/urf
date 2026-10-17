@@ -1,2 +1,2 @@
-binds "MailCommands"
-command "bb*s" category="Mail" help="Enter the BBS"
+binds "Enter"
+command "bb*s" category="Mail" help="Enter the BBS" bind="enter"

@@ -112,7 +112,7 @@ reachable from every station but the one hosting it is not reachable.
 | The wire | `urf/src/convers/protocol.rs` — sans-IO |
 | The component that owns the conference, and one task per link | `stationd/src/convers/task.rs`, a client of the station bus |
 | A caller's mode, a client of the bus over the station socket | `ubbnode/src/session/mode/convers.rs` (`ubbnode convers`) |
-| `CONVERS` at the node prompt | `ubbnode/src/node/definitions/convers.kdl`, `ConversCommands` |
+| `CONVERS` at the node prompt | `ubbnode/src/node/definitions/convers.kdl`, `Enter` |
 | A caller from the air | `Service::Convers` in stationd's destinations table |
 | What it is told | `services.convers` |
 

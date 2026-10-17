@@ -38,9 +38,9 @@ pub(crate) const APRS_SYSOP: &str = include_str!("definitions/aprs_sysop.kdl");
 
 parsed_once! { pub(crate) fn wp_definitions() -> Binding<WpCommands> = WP; }
 parsed_once! { pub(crate) fn cms_definitions() -> Binding<CmsCommands> = CMS; }
-parsed_once! { pub(crate) fn mail_definitions() -> Binding<MailCommands> = MAIL; }
-parsed_once! { pub(crate) fn chat_definitions() -> Binding<ChatCommands> = CHAT; }
-parsed_once! { pub(crate) fn convers_definitions() -> Binding<ConversCommands> = CONVERS; }
+parsed_once! { pub(crate) fn mail_definitions() -> Binding<Enter> = MAIL; }
+parsed_once! { pub(crate) fn chat_definitions() -> Binding<Enter> = CHAT; }
+parsed_once! { pub(crate) fn convers_definitions() -> Binding<Enter> = CONVERS; }
 parsed_once! { pub(crate) fn aprs_definitions() -> Binding<AprsCommands> = APRS; }
 parsed_once! { pub(crate) fn aprs_sysop_definitions() -> Binding<AprsSysopCommands> = APRS_SYSOP; }
 
@@ -139,108 +139,36 @@ impl Commands for CmsCommands {
     }
 }
 
-// ── BBS ─────────────────────────────────────────────────────────────
+// ── BBS, CHAT, CONVERS ──────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MailCommands {
-    Enter,
-}
+pub(crate) struct Enter;
 
-impl Bound for MailCommands {
-    const NAME: &'static str = "MailCommands";
+impl Bound for Enter {
+    const NAME: &'static str = "Enter";
 
     fn signatures() -> &'static [Signature] {
-        &[Signature { operation: "bbs", params: &[], quals: &[] }]
+        &[Signature { operation: "enter", params: &[], quals: &[] }]
     }
 
     fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
         match operation {
-            "bbs" => Ok(Self::Enter),
+            "enter" => Ok(Self),
             other => Err(Diagnostic::unknown(other)),
         }
     }
 }
 
 #[async_trait]
-impl Commands for MailCommands {
-    type Context = ();
+impl Commands for Enter {
+    type Context = Next;
 
     async fn run(
         self,
-        _context: &mut Self::Context,
+        context: &mut Self::Context,
         _state: &mut State,
     ) -> Result<Evaluated, Diagnostic> {
-        Ok(Evaluated::then(Control::Transition(Next::Bbs)))
-    }
-}
-
-// ── CHAT ────────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ChatCommands {
-    Enter,
-}
-
-impl Bound for ChatCommands {
-    const NAME: &'static str = "ChatCommands";
-
-    fn signatures() -> &'static [Signature] {
-        &[Signature { operation: "chat", params: &[], quals: &[] }]
-    }
-
-    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
-        match operation {
-            "chat" => Ok(Self::Enter),
-            other => Err(Diagnostic::unknown(other)),
-        }
-    }
-}
-
-#[async_trait]
-impl Commands for ChatCommands {
-    type Context = ();
-
-    async fn run(
-        self,
-        _context: &mut Self::Context,
-        _state: &mut State,
-    ) -> Result<Evaluated, Diagnostic> {
-        Ok(Evaluated::then(Control::Transition(Next::Chat)))
-    }
-}
-
-// ── CONVERS ─────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ConversCommands {
-    Enter,
-}
-
-impl Bound for ConversCommands {
-    const NAME: &'static str = "ConversCommands";
-
-    fn signatures() -> &'static [Signature] {
-        &[Signature { operation: "convers", params: &[], quals: &[] }]
-    }
-
-    fn bind(operation: &str, _bound: &Invocation<'_>) -> Result<Self, Diagnostic> {
-        match operation {
-            "convers" => Ok(Self::Enter),
-            other => Err(Diagnostic::unknown(other)),
-        }
-    }
-}
-
-#[async_trait]
-impl Commands for ConversCommands {
-    type Context = ();
-
-    async fn run(
-        self,
-        _context: &mut Self::Context,
-        _state: &mut State,
-    ) -> Result<Evaluated, Diagnostic> {
-        Ok(Evaluated::then(Control::Transition(Next::Convers)))
+        Ok(Evaluated::then(Control::Transition(context.clone())))
     }
 }
 
