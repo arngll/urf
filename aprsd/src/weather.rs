@@ -279,9 +279,8 @@ mod tests {
             temperature: Some(72),
             ..Default::default()
         };
-        let s = format_positionless_wx(&report, 6, 15, 12, 30);
-        assert!(s.starts_with("_06151230"));
-        assert!(s.contains("180/005t072"));
+        let at: jiff::Timestamp = "2026-06-15T12:30:59Z".parse().unwrap();
+        assert_eq!(format_positionless_wx(&report, at), "_06151230180/005t072");
     }
 
     #[test]
