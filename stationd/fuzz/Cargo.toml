@@ -8,18 +8,8 @@ edition = "2024"
 cargo-fuzz = true
 
 [dependencies]
-bytes = "1"
-futures-util = "0.3"
 libfuzzer-sys = "0.4"
-nectar = "0.4"
 stationd = { path = "..", features = ["fuzz"] }
-thiserror = "2"
-tokio = { version = "1", features = ["io-util", "rt"] }
-tokio-util = { version = "0.7", features = ["codec"] }
-urf = { path = "../../urf" }
-
-[package.metadata.cargo-machete]
-ignored = ["thiserror", "urf"]
 
 [workspace]
 members = ["."]
