@@ -163,6 +163,16 @@ fn parse_telemetry(data: &[u8]) -> Result<Payload, Error> {
     Ok(Payload::Telemetry { sequence, values })
 }
 
+pub(crate) fn digits(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() {
+        return None;
+    }
+    bytes.iter().try_fold(0u32, |value, &b| {
+        let digit = char::from(b).to_digit(10)?;
+        value.checked_mul(10)?.checked_add(digit)
+    })
+}
+
 fn parse_third_party(data: &[u8]) -> Result<Payload, Error> {
     let inner: Tnc2 = String::from_utf8_lossy(data)
         .parse()

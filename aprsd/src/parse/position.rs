@@ -53,6 +53,10 @@ fn parse_lat_lon(lat_str: &[u8], lon_str: &[u8]) -> Result<Position, Error> {
 
 /// Parse latitude string: `ddmm.mmN` (8 bytes).
 /// Spaces indicate ambiguity. Returns (decimal_degrees, ambiguity_level).
+fn digit_run(s: &[u8]) -> Result<u32, Error> {
+    super::digits(s).ok_or(Error::InvalidPosition("non-digit"))
+}
+
 fn parse_lat(s: &[u8]) -> Result<(f64, Ambiguity), Error> {
     if s.len() != 8 {
         return Err(Error::InvalidPosition("lat length"));
@@ -91,22 +95,11 @@ fn parse_coordinate(
     if digits[dot] != b'.' {
         return Err(Error::InvalidPosition("decimal point"));
     }
-    let degrees = f64::from(parse_digits(&digits[..degree_digits])?);
-    let minutes = f64::from(parse_digits(&digits[degree_digits..dot])?)
-        + f64::from(parse_digits(&digits[dot + 1..dot + 3])?) / 100.0;
+    let degrees = f64::from(digit_run(&digits[..degree_digits])?);
+    let minutes = f64::from(digit_run(&digits[degree_digits..dot])?)
+        + f64::from(digit_run(&digits[dot + 1..dot + 3])?) / 100.0;
     let value = degrees + minutes / 60.0;
     Ok((if hemisphere == hemispheres[1] { -value } else { value }, ambiguity))
-}
-
-fn parse_digits(s: &[u8]) -> Result<u32, Error> {
-    let mut val = 0u32;
-    for &b in s {
-        if !b.is_ascii_digit() {
-            return Err(Error::InvalidPosition("non-digit"));
-        }
-        val = val * 10 + (b - b'0') as u32;
-    }
-    Ok(val)
 }
 
 /// Parse compressed position: 13 bytes after data type char.
@@ -211,14 +204,7 @@ fn parse_3digit(s: &[u8]) -> Option<u16> {
     if s.len() != 3 {
         return None;
     }
-    let mut val = 0u16;
-    for &b in s {
-        if !b.is_ascii_digit() {
-            return None;
-        }
-        val = val * 10 + (b - b'0') as u16;
-    }
-    Some(val)
+    u16::try_from(super::digits(s)?).ok()
 }
 
 /// Parse PHG extension: `PHGphdg` (7 bytes).

@@ -14,19 +14,13 @@ use crate::types::WeatherReport;
 /// Weather data starts with wind direction (ccc) and speed (sss), followed by
 /// optional fields identified by single-letter prefixes.
 pub fn parse_weather_fields(data: &[u8]) -> Result<WeatherReport, Error> {
-    let s = String::from_utf8_lossy(data);
     let mut report = WeatherReport::default();
     let mut pos = 0;
-    let bytes = s.as_bytes();
+    let bytes = data;
 
     // First field: wind direction ccc (3 digits) or "..." for no data
     if bytes.len() >= pos + 3 {
-        let wind_dir_str = &s[pos..pos + 3];
-        if wind_dir_str != "..."
-            && let Ok(v) = wind_dir_str.parse::<u16>()
-        {
-            report.wind_dir = Some(v);
-        }
+        report.wind_dir = super::digits(&bytes[pos..pos + 3]).and_then(|v| u16::try_from(v).ok());
         pos += 3;
     }
 
@@ -37,12 +31,7 @@ pub fn parse_weather_fields(data: &[u8]) -> Result<WeatherReport, Error> {
 
     // Wind speed sss (3 digits)
     if bytes.len() >= pos + 3 {
-        let wind_spd_str = &s[pos..pos + 3];
-        if wind_spd_str != "..."
-            && let Ok(v) = wind_spd_str.parse::<u16>()
-        {
-            report.wind_speed = Some(v);
-        }
+        report.wind_speed = super::digits(&bytes[pos..pos + 3]).and_then(|v| u16::try_from(v).ok());
         pos += 3;
     }
 
@@ -61,12 +50,7 @@ pub fn parse_weather_fields(data: &[u8]) -> Result<WeatherReport, Error> {
             b't' => {
                 // Temperature: 3 chars (may be negative e.g. "-05")
                 if bytes.len() >= pos + 3 {
-                    let t_str = &s[pos..pos + 3];
-                    if t_str != "..."
-                        && let Ok(v) = t_str.parse::<i16>()
-                    {
-                        report.temperature = Some(v);
-                    }
+                    report.temperature = temperature(&bytes[pos..pos + 3]);
                     pos += 3;
                 }
             }
@@ -143,13 +127,18 @@ fn extract_digits(bytes: &[u8], pos: &mut usize, count: usize) -> Option<u32> {
         *pos = bytes.len();
         return None;
     }
-    let s = std::str::from_utf8(&bytes[*pos..*pos + count]).ok()?;
+    let field = &bytes[*pos..*pos + count];
     *pos += count;
     // "..." or spaces means no data
-    if s.contains('.') || s.contains(' ') {
-        return None;
-    }
-    s.parse::<u32>().ok()
+    super::digits(field)
+}
+
+fn temperature(field: &[u8]) -> Option<i16> {
+    let (sign, magnitude) = match field {
+        [b'-', rest @ ..] => (-1, rest),
+        _ => (1, field),
+    };
+    i16::try_from(super::digits(magnitude)?).ok().map(|v| sign * v)
 }
 
 /// Parse positionless weather timestamp: `_MMDDhhmm` (9 bytes including `_`).
