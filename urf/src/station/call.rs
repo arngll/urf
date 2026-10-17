@@ -9,7 +9,8 @@ use tonic::transport::Channel;
 use super::Error;
 use super::forward::{address, station};
 use crate::circuit::{self};
-use crate::transport::{self, Endpoint, Established};
+use crate::session::Established;
+use crate::transport::{self, Endpoint};
 use crate::types::circuit::Received;
 use crate::types::station as callsign;
 
@@ -44,14 +45,6 @@ pub fn endpoint(endpoint: &Endpoint) -> v1::Endpoint {
         }
     };
     v1::Endpoint { endpoint: Some(endpoint) }
-}
-
-fn protocol(endpoint: &Endpoint) -> transport::Protocol {
-    match endpoint {
-        Endpoint::Ax25 { .. } => transport::Protocol::Ax25,
-        Endpoint::Netrom { .. } => transport::Protocol::Netrom,
-        Endpoint::Rose { .. } => transport::Protocol::Rose,
-    }
 }
 
 #[derive(Clone)]
@@ -92,14 +85,10 @@ impl Calls {
         let (sender, reader) = far.split();
         tokio::spawn(typed(reader, up));
         tokio::spawn(heard(down, sender));
-        let port = match &to {
-            Endpoint::Ax25 { port, .. } => port.clone(),
-            Endpoint::Netrom { .. } | Endpoint::Rose { .. } => None,
-        };
         let established = Established {
             id: transport::CircuitId(0),
-            protocol: protocol(&to),
-            port,
+            protocol: to.protocol(),
+            port: to.port(),
             circuit: near,
         };
         Ok(Placed { source, established })

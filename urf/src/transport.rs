@@ -12,8 +12,6 @@
 
 use std::collections::BTreeMap;
 
-use crate::circuit::Circuit;
-use crate::config;
 use crate::types::{port, rose, station};
 
 /// An outbound call: where it goes, and over which protocol.
@@ -66,13 +64,6 @@ impl std::fmt::Display for CircuitId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
     }
-}
-
-pub struct Established {
-    pub id: CircuitId,
-    pub protocol: Protocol,
-    pub port: Option<port::Name>,
-    pub circuit: Circuit,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
@@ -168,6 +159,23 @@ pub struct Status {
     pub circuits: Vec<CircuitStatus>,
 }
 
+impl Endpoint {
+    pub fn protocol(&self) -> Protocol {
+        match self {
+            Self::Ax25 { .. } => Protocol::Ax25,
+            Self::Netrom { .. } => Protocol::Netrom,
+            Self::Rose { .. } => Protocol::Rose,
+        }
+    }
+
+    pub fn port(&self) -> Option<port::Name> {
+        match self {
+            Self::Ax25 { port, .. } => port.clone(),
+            Self::Netrom { .. } | Self::Rose { .. } => None,
+        }
+    }
+}
+
 impl std::fmt::Display for Endpoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -235,46 +243,6 @@ pub fn endpoint_for(
     Ok(Endpoint::Ax25 { port: Some(name), dst: *remote, via: Vec::new(), src: *local })
 }
 
-/// An incoming session's addressing, passed to the [`Router`].
-#[derive(Debug)]
-pub struct Info {
-    /// The remote station (who is calling).
-    pub remote: Address,
-    /// The local station ID the remote called (node call, BBS call,
-    /// chat call, …).  The router selects the service by this.
-    pub local: Address,
-    pub user: Option<station::Id>,
-    pub authenticated: bool,
-    pub local_echo: bool,
-    pub protocol: Protocol,
-    /// The port the session arrived on, by name (`None` for circuits).
-    pub port: Option<port::Name>,
-    pub circuit: CircuitId,
-    pub service: Option<config::services::Name>,
-}
-
-/// What the router did with an arrival.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Answered {
-    Transfer,
-    Refused,
-}
-
-/// Selects the service for an incoming session.
-///
-/// The packetd calls [`route`](Router::route) when a new
-/// session is accepted, handing over the connected [`Circuit`].  The
-/// implementation decides which handler runs the session, spawns it,
-/// and owns the session for its lifetime.
-#[async_trait::async_trait]
-pub trait Router: Send + Sync + 'static {
-    /// Route an incoming session to its service.
-    ///
-    /// Awaited on packetd's task.  Implementations must not block;
-    /// spawn any long-running work as a separate task.
-    async fn route(&self, info: Info, circuit: Circuit) -> Answered;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,7 +303,8 @@ mod tests {
             src: id("N7LEM"),
         };
         assert_eq!((ax25.protocol(), ax25.port()), (Protocol::Ax25, Some(udp0)));
-        let served_here = Endpoint::Ax25 { port: None, ..ax25 };
+        let served_here =
+            Endpoint::Ax25 { port: None, dst: id("VK2DOT"), via: Vec::new(), src: id("N7LEM") };
         assert_eq!((served_here.protocol(), served_here.port()), (Protocol::Ax25, None));
         let netrom = Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") };
         assert_eq!((netrom.protocol(), netrom.port()), (Protocol::Netrom, None));

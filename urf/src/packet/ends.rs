@@ -3,46 +3,28 @@
 use packet_api::v1;
 
 use super::{Malformed, circuit};
+use crate::transport::Endpoint;
 use crate::types::circuit::{Close, Reason};
 use crate::types::{netrom, port, rose, station};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Connect {
-    Ax25 {
-        destination: station::Id,
-        source: station::Id,
-        via: Vec<station::Id>,
-        port: Option<port::Name>,
-    },
-    Netrom {
-        destination: station::Id,
-        user: station::Id,
-    },
-    Rose {
-        destination: rose::Address,
-        called: Option<station::Id>,
-        user: station::Id,
-    },
-}
-
-impl From<&Connect> for v1::ConnectRequest {
-    fn from(to: &Connect) -> Self {
+impl From<&Endpoint> for v1::ConnectRequest {
+    fn from(to: &Endpoint) -> Self {
         use v1::connect_request::Protocol;
         let protocol = match to {
-            Connect::Ax25 { destination, source, via, port } => Protocol::Ax25(v1::ax25::Connect {
-                destination: Some((*destination).into()),
-                source: Some((*source).into()),
+            Endpoint::Ax25 { port, dst, via, src } => Protocol::Ax25(v1::ax25::Connect {
+                destination: Some((*dst).into()),
+                source: Some((*src).into()),
                 via: via.iter().map(|&hop| hop.into()).collect(),
                 port: port.as_ref().map(ToString::to_string),
                 options: None,
             }),
-            Connect::Netrom { destination, user } => Protocol::Netrom(v1::netrom::Connect {
-                destination: Some((*destination).into()),
+            Endpoint::Netrom { dst, user } => Protocol::Netrom(v1::netrom::Connect {
+                destination: Some((*dst).into()),
                 user: Some((*user).into()),
                 options: None,
             }),
-            Connect::Rose { destination, called, user } => Protocol::Rose(v1::rose::Connect {
-                destination: Some((*destination).into()),
+            Endpoint::Rose { dst, user, called } => Protocol::Rose(v1::rose::Connect {
+                destination: Some((*dst).into()),
                 called: called.map(Into::into),
                 user: Some((*user).into()),
                 via: Vec::new(),

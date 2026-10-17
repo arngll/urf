@@ -5,28 +5,12 @@ use std::collections::BTreeMap;
 use packet_api::v1;
 
 use crate::packet;
-use crate::transport::{self, Address, CircuitId, Endpoint, Protocol};
+use crate::session;
+use crate::transport::{self, Address, CircuitId, Protocol};
 use crate::types::netrom::{Alias, routing};
 use crate::types::{port, station};
 
-pub(super) fn connect(endpoint: &Endpoint) -> packet::Connect {
-    match endpoint {
-        Endpoint::Ax25 { port, dst, via, src } => packet::Connect::Ax25 {
-            destination: *dst,
-            source: *src,
-            via: via.clone(),
-            port: port.clone(),
-        },
-        Endpoint::Netrom { dst, user } => {
-            packet::Connect::Netrom { destination: *dst, user: *user }
-        }
-        Endpoint::Rose { dst, user, called } => {
-            packet::Connect::Rose { destination: *dst, called: *called, user: *user }
-        }
-    }
-}
-
-pub(super) fn info(established: &packet::Established) -> transport::Info {
+pub(super) fn info(established: &packet::Established) -> session::Info {
     let (protocol, remote, local, user, port) = match &established.ends {
         packet::Ends::Ax25 { remote, local, port, .. } => (
             Protocol::Ax25,
@@ -42,7 +26,7 @@ pub(super) fn info(established: &packet::Established) -> transport::Info {
             (Protocol::Rose, Address::X121(*remote), Address::X121(*local), Some(*user), None)
         }
     };
-    transport::Info {
+    session::Info {
         remote,
         local,
         user,

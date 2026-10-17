@@ -31,8 +31,8 @@ From the bottom:
    | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, BBS message words, hierarchical addresses, positions, APRS stations, clocks, what a circuit delivers (`circuit::Received`, `Close`; urf-6ku.78) | `sessiond::types` (less `keys`, `mheard`, `user`, `wp`, `fwd_history`), `mail::ha`, `aprsd::types::Position`; since step 11 `aprsd::types::{Symbol, CourseSpeed}` and `aprsd::station::Station` |
    | `urf::config` | The station configuration and its KDL parser | `sessiond::config`, `sessiond::types::config` |
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Reader` | `sessiond::protocol::transport`; `Received` and `Close` are `urf::types::circuit` (urf-6ku.78) |
-   | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, `Connector` | `sessiond::core::transport` |
-   | `urf::session` | Routing a circuit to a session | `sessiond::core::session`; the table of live sessions, `sessiond::core::sessions`, became stationd's (urf-6ku.21) |
+   | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, the ports and the status types, at the plumbing level below `urf::packet` (urf-6ku.79) | `sessiond::core::transport` |
+   | `urf::session` | Routing a circuit to a session: `Destinations`, `Established`, `Info`, `Router` (urf-6ku.79) | `sessiond::core::session`; the table of live sessions, `sessiond::core::sessions`, became stationd's (urf-6ku.21) |
    | `urf::packet` | The packet.v1 client: circuits, listeners, binds, the monitor, and the identity and routes a station configures packetd with | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32); `urf::engine` renamed |
    | `urf::packetd` | The station's attachment to packetd over that client: `Protocol`, its listeners, and the identity it derives from the station configuration | `urf::packet::protocol` (urf-5l8.17) |
    | `urf::station` | The client of the station socket a program stationd spawns inherits on descriptor 3 ([session-manager](../stationd/design/session-manager.md) 4.4): `Tty`, `Bus`, `Call`, `Forward` and `Sessions` | urf-5l8.3 |
@@ -79,19 +79,19 @@ modules at or below its own level.  No module imports a program.
 modules in this order):
 
 1. `types` — the domain's types, which import nothing else of urf.
-2. `kdl`, `listen`, `dial`, `packet`, `retry`, `telemetry`,
-   `shutdown`, `sync` — the plumbing, and the packet.v1 client, whose
-   identity blocks the station configuration reads; `kdl` reads a
-   `dial::Address`.
+2. `kdl`, `listen`, `dial`, `transport`, `packet`, `retry`,
+   `telemetry`, `shutdown`, `sync` — the plumbing, the session
+   interface's terms and the packet.v1 client, whose identity blocks
+   the station configuration reads; `kdl` reads a `dial::Address`,
+   `packet` places a `transport::Endpoint` (urf-6ku.79).
 3. `config` — the station configuration's types and its KDL parser:
    a station's sessions address is a `listen::Listen`, its telemetry
    a `telemetry::TelemetryConfig`.
 4. `store`, `identity`, `auth`, `tls`, `serve` — the SQLite actor,
    who a caller is and logging them in, and the TCP accept loop and
    TLS.
-5. `circuit`, `transport`, `session`, `monitor`, `tty` —
-   circuits and the session interface's terms, routing a circuit to
-   a session, monitored frames and the terminal.
+5. `circuit`, `session`, `monitor`, `tty` — circuits, routing a
+   circuit to a session, monitored frames and the terminal.
 6. `chat`, `convers`, `aprs`, `mail`, `packetd` — the chat and
    CONVERS wire formats, the APRS client, mail, and the station's
    attachment to packetd.
@@ -454,7 +454,7 @@ ABTP sessions.  The table below is the layout of 2026-10-06; its
 | `config`, `identity`, `telemetry`, `shutdown`, `test_util` | `urf::…` (`test_util` under the `test-util` feature) |
 | `protocol::transport` | `urf::circuit` |
 | `protocol::{abtp, didadit}` | `ubbnode::protocol::…` |
-| `core::transport`; `core::session::{Info, Answered, Router}` | `urf::transport` |
+| `core::transport`; `core::session::{Info, Answered, Router}` | `urf::transport`; `Established`, `Info`, `Answered` and `Router` are `urf::session` (urf-6ku.79) |
 | `core::session` (the rest: `Destinations`, `Service`) | `urf::session` |
 | `core::sessions`; `core::transport::spawn_event_shim` | `urf::sessions`, since deleted: the table is stationd's (urf-6ku.21), and RHP reads `urf::circuit::Received` (urf-6ku.22) |
 | `core::{engine, events}` | `urf::packetd`; a frame's direction is `urf::packet::Direction` (step 35) |

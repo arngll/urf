@@ -9,9 +9,10 @@ use bytes::Bytes;
 use crate::internet::{Channel, Login, Offer};
 use crate::session::{Caller, Manager, Program};
 use urf::circuit::Circuit;
+use urf::session::{Answered, Info};
 use urf::session::{Destinations, Service};
 use urf::station::Protocol;
-use urf::transport::{self, Address, Answered, Info};
+use urf::transport::{self, Address};
 use urf::tty::{Charset, EchoPolicy, LineEnding, Mode};
 use urf::types::{mheard, station};
 
@@ -282,7 +283,7 @@ impl Router {
 }
 
 #[async_trait::async_trait]
-impl transport::Router for Router {
+impl urf::session::Router for Router {
     async fn route(&self, info: Info, circuit: Circuit) -> Answered {
         let (Some(id), Some(protocol)) = (caller_of(&info), protocol(info.protocol)) else {
             log::warn!("{} called {}: no callsign to run a session for", info.remote, info.local);

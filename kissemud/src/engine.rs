@@ -124,13 +124,13 @@ pub(crate) async fn call(
     _paclen: Option<Paclen>,
 ) -> Result<Circuit, Error> {
     let port = urf::types::port::Name::parse(port).map_err(|e| Error::Failed(e.to_string()))?;
-    let to = urf::packet::Connect::Ax25 {
-        destination: path.dst,
-        source: *from,
-        via: path.via.clone(),
+    let to = urf::transport::Endpoint::Ax25 {
         port: Some(port),
+        dst: path.dst,
+        via: path.via.clone(),
+        src: *from,
     };
-    let mut placed = client.connect(to).await.map_err(|e| Error::Refused(e.to_string()))?;
+    let mut placed = client.connect(&to).await.map_err(|e| Error::Refused(e.to_string()))?;
     let established = placed.established().await.map_err(|why| match why {
         urf::packet::NotEstablished::Failed(urf::packet::ConnectFailed::Ax25(
             urf::packet::failed::Ax25::Refused,

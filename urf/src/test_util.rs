@@ -159,15 +159,10 @@ impl Double {
             Box::new(move |endpoint| {
                 let calls = calls.clone();
                 Box::pin(async move {
-                    use crate::transport::{Endpoint, Protocol};
                     let (near, far) = crate::circuit::pair(16);
-                    let (protocol, port) = match &endpoint {
-                        Endpoint::Ax25 { port, .. } => (Protocol::Ax25, port.clone()),
-                        Endpoint::Netrom { .. } => (Protocol::Netrom, None),
-                        Endpoint::Rose { .. } => (Protocol::Rose, None),
-                    };
+                    let (protocol, port) = (endpoint.protocol(), endpoint.port());
                     calls.send((endpoint, far)).await.expect("the test holds the far end");
-                    Ok(crate::transport::Established {
+                    Ok(crate::session::Established {
                         id: crate::transport::CircuitId(9),
                         protocol,
                         port,

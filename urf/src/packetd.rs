@@ -17,7 +17,7 @@ use crate::config;
 use crate::packet;
 use crate::packet::MonitorEvent;
 use crate::retry::Backoff;
-use crate::session::Destinations;
+use crate::session::{self, Destinations};
 use crate::sync::RwLock;
 use crate::transport::{self, CircuitId, Endpoint};
 use crate::types::{netrom, port, station};
@@ -66,10 +66,7 @@ impl Protocol {
         Self(Inner::Scripted(scripted))
     }
 
-    pub async fn connect(
-        &self,
-        endpoint: Endpoint,
-    ) -> Result<transport::Established, ProtocolError> {
+    pub async fn connect(&self, endpoint: Endpoint) -> Result<session::Established, ProtocolError> {
         match &self.0 {
             Inner::NotConfigured => {
                 log::debug!("call to {endpoint} refused: no packetd configured");
@@ -143,7 +140,7 @@ impl Protocol {
         }
     }
 
-    pub fn listen(&self, router: Arc<dyn transport::Router>) {
+    pub fn listen(&self, router: Arc<dyn session::Router>) {
         if let Inner::Attached(attached) = &self.0 {
             let _ = attached.router.send(Some(router));
         }
@@ -154,10 +151,9 @@ impl Protocol {
 pub type Dial = Box<
     dyn Fn(
             Endpoint,
-        ) -> futures_util::future::BoxFuture<
-            'static,
-            Result<transport::Established, ProtocolError>,
-        > + Send
+        )
+            -> futures_util::future::BoxFuture<'static, Result<session::Established, ProtocolError>>
+        + Send
         + Sync,
 >;
 
@@ -183,7 +179,7 @@ pub struct Scripted {
 
 #[cfg(any(test, feature = "test-util"))]
 impl Scripted {
-    async fn connect(&self, endpoint: Endpoint) -> Result<transport::Established, ProtocolError> {
+    async fn connect(&self, endpoint: Endpoint) -> Result<session::Established, ProtocolError> {
         match &self.dial {
             Some(dial) => dial(endpoint).await,
             None => Err(ProtocolError::NotConfigured),
@@ -307,7 +303,7 @@ struct Attached {
     handle: watch::Receiver<Option<packet::Handle>>,
     ports: Arc<Ports>,
     binds: Binds,
-    router: watch::Sender<Option<Arc<dyn transport::Router>>>,
+    router: watch::Sender<Option<Arc<dyn session::Router>>>,
     _detached: tokio_util::sync::DropGuard,
 }
 
@@ -337,8 +333,8 @@ impl Attached {
             .ok_or_else(|| ProtocolError::Failed("packetd is out of reach".to_owned()))
     }
 
-    async fn connect(&self, endpoint: Endpoint) -> Result<transport::Established, ProtocolError> {
-        let mut placed = self.handle()?.connect(wire::connect(&endpoint)).await.map_err(failed)?;
+    async fn connect(&self, endpoint: Endpoint) -> Result<session::Established, ProtocolError> {
+        let mut placed = self.handle()?.connect(&endpoint).await.map_err(failed)?;
         let established = match placed.established().await {
             Ok(established) => established,
             Err(why) => {
@@ -347,7 +343,7 @@ impl Attached {
             }
         };
         let info = wire::info(&established);
-        Ok(transport::Established {
+        Ok(session::Established {
             id: CircuitId(established.number),
             protocol: info.protocol,
             port: info.port,
@@ -412,7 +408,7 @@ struct Attaching {
 }
 
 impl Attaching {
-    async fn run(self, router: watch::Receiver<Option<Arc<dyn transport::Router>>>) {
+    async fn run(self, router: watch::Receiver<Option<Arc<dyn session::Router>>>) {
         let handle = self.register().await;
         self.configure(&handle).await;
         self.offer(&handle).await;
@@ -460,8 +456,8 @@ impl Attaching {
 }
 
 async fn wanted(
-    mut router: watch::Receiver<Option<Arc<dyn transport::Router>>>,
-) -> Arc<dyn transport::Router> {
+    mut router: watch::Receiver<Option<Arc<dyn session::Router>>>,
+) -> Arc<dyn session::Router> {
     loop {
         let current = router.borrow_and_update().clone();
         if let Some(router) = current {
@@ -473,7 +469,7 @@ async fn wanted(
     }
 }
 
-async fn answer(handle: packet::Handle, on: packet::Listen, router: Arc<dyn transport::Router>) {
+async fn answer(handle: packet::Handle, on: packet::Listen, router: Arc<dyn session::Router>) {
     let mut backoff = retrying();
     let mut listener = loop {
         match handle.listen(on.clone()).await {
@@ -494,7 +490,7 @@ async fn answer(handle: packet::Handle, on: packet::Listen, router: Arc<dyn tran
     }
 }
 
-async fn take(held: packet::Held, router: &Arc<dyn transport::Router>) {
+async fn take(held: packet::Held, router: &Arc<dyn session::Router>) {
     let mut taken = match held.accept().await {
         Ok(taken) => taken,
         Err(why) => {

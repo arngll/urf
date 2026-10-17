@@ -78,7 +78,7 @@ struct Placed {
     id: u32,
     local: station::Id,
     remote: station::Id,
-    placed: Result<urf::transport::Established, String>,
+    placed: Result<urf::session::Established, String>,
 }
 
 type Events = StreamMap<u32, Pin<Box<dyn Stream<Item = Received> + Send>>>;

@@ -14,9 +14,10 @@ use super::Caller;
 use stationd::table::Table;
 use urf::circuit;
 use urf::packetd::{Protocol as Packetd, ProtocolError};
+use urf::session::Established;
 use urf::station::Protocol;
 use urf::station::sessions::Placed;
-use urf::transport::{Address, Endpoint, Established, Port};
+use urf::transport::{Address, Endpoint, Port};
 use urf::types::circuit::{Close, Reason, Received};
 use urf::types::{port, rose, station};
 
@@ -219,7 +220,7 @@ impl v1::call_server::Call for Call {
             })),
         };
         let _ = down.send(Ok(connected)).await;
-        let urf::transport::Established { circuit, port, .. } = established;
+        let Established { circuit, port, .. } = established;
         let recorded = match &self.placed {
             Some((table, number)) => table
                 .placed(*number, Placed { protocol, called, port })

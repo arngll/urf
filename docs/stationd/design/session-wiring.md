@@ -125,7 +125,7 @@ What urf does with the circuits the engine gives it, written down from
 building it, so the next reader does not rediscover them:
 
 * **A caller is the operator the engine names, else the address.**
-  `urf::transport::Info` names each end as `packet.v1` does — a
+  `urf::session::Info` names each end as `packet.v1` does — a
   station or an X.121 number — and the operator behind the circuit
   where the caller's `user` reports one; the station listens for
   whatever is dialled over ROSE, since no service addresses an X.121

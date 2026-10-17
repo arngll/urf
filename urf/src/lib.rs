@@ -7,19 +7,19 @@
 //! group; from the bottom:
 //!
 //! - [`types`] — the domain's types.
-//! - [`kdl`], [`listen`], [`dial`], [`packet`], [`retry`],
-//!   [`telemetry`], [`shutdown`] — KDL helpers, serving and dialling a
-//!   tonic service, the packet.v1 client, the wait before trying
-//!   again, tracing and signals.
+//! - [`kdl`], [`listen`], [`dial`], [`transport`], [`packet`],
+//!   [`retry`], [`telemetry`], [`shutdown`] — KDL helpers, serving and
+//!   dialling a tonic service, the session interface's terms, the
+//!   packet.v1 client, the wait before trying again, tracing and
+//!   signals.
 //! - [`config`] — the station configuration and its KDL parser.
 //! - [`store`], [`identity`], [`auth`], [`tls`], [`serve`] — the
 //!   SQLite actor with the message, profile, WP, HADR and MHEARD
 //!   stores; who a caller is, and logging them in; TLS and the TCP
 //!   accept loop.
-//! - [`circuit`], [`transport`], [`session`], [`monitor`], [`tty`] — a
-//!   circuit as a program holds it, the session interface's terms,
-//!   routing a circuit to a session, showing and keeping monitored
-//!   frames, and the terminal line discipline.
+//! - [`circuit`], [`session`], [`monitor`], [`tty`] — a circuit as a
+//!   program holds it, routing a circuit to a session, showing and
+//!   keeping monitored frames, and the terminal line discipline.
 //! - [`chat`], [`convers`], [`aprs`], [`mail`], [`packetd`] — the chat
 //!   and CONVERS wire formats; the client of aprsd; mail delivery and
 //!   filters, the BBS, and the FBB, B1/B2, ABTP and DIDADIT protocols;
@@ -50,6 +50,8 @@ pub mod shutdown;
 mod sync;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
+#[cfg(feature = "packet-api")]
+pub mod transport;
 
 #[cfg(feature = "full")]
 pub mod config;
@@ -71,8 +73,6 @@ pub mod circuit;
 pub mod monitor;
 #[cfg(feature = "full")]
 pub mod session;
-#[cfg(feature = "full")]
-pub mod transport;
 #[cfg(feature = "full")]
 pub mod tty;
 

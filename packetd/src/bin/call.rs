@@ -21,6 +21,7 @@ use bytes::Bytes;
 use clap::Parser;
 use urf::dial;
 use urf::packet;
+use urf::transport::Endpoint;
 use urf::types::circuit::Received;
 use urf::types::{arngll, port, rose, station};
 
@@ -125,7 +126,7 @@ fn ham(text: &str) -> Result<arngll::Address, arngll::Error> {
 
 /// What the operator asked for, read from the arguments together.
 enum Command {
-    Call { station_name: String, to: packet::Connect, send: Option<String>, seconds: u64 },
+    Call { station_name: String, to: Endpoint, send: Option<String>, seconds: u64 },
     Msg { station: String, port: port::Name, bound: packet::Bound, send: Outgoing },
     Recv { port: port::Name, bound: packet::Bound, seconds: u64 },
 }
@@ -226,19 +227,19 @@ impl Args {
             return Err(Refused::CallNeedsStations);
         };
         let to = match self.protocol {
-            Protocol::Ax25 => packet::Connect::Ax25 {
-                destination: id(&station_name)?,
-                source: id(&from)?,
-                via: ids(&self.digipeaters)?,
+            Protocol::Ax25 => Endpoint::Ax25 {
                 port: self.port.as_deref().map(port::Name::parse).transpose()?,
+                dst: id(&station_name)?,
+                via: ids(&self.digipeaters)?,
+                src: id(&from)?,
             },
             Protocol::Netrom | Protocol::Inp3 => {
-                packet::Connect::Netrom { destination: id(&station_name)?, user: id(&from)? }
+                Endpoint::Netrom { dst: id(&station_name)?, user: id(&from)? }
             }
-            Protocol::Rose => packet::Connect::Rose {
-                destination: rose::Address::parse(&station_name)?,
-                called: self.to_call.as_deref().map(id).transpose()?,
+            Protocol::Rose => Endpoint::Rose {
+                dst: rose::Address::parse(&station_name)?,
                 user: id(&from)?,
+                called: self.to_call.as_deref().map(id).transpose()?,
             },
             Protocol::Arngll => return Err(Refused::ArngllNotConnected),
         };
@@ -388,11 +389,11 @@ fn port_of(ends: &packet::Ends) -> Option<String> {
 async fn call(
     handle: &packet::Handle,
     station_name: &str,
-    to: packet::Connect,
+    to: Endpoint,
     send: Option<String>,
     seconds: u64,
 ) -> anyhow::Result<i32> {
-    let mut circuit = handle.connect(to).await?;
+    let mut circuit = handle.connect(&to).await?;
     match circuit.established().await {
         Ok(established) => eprintln!(
             "connected to {station_name} on circuit {} (port {:?}) over {}",

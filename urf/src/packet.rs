@@ -24,9 +24,7 @@ use tonic_types::StatusExt;
 
 pub use bind::{Bind, Bound, Datagram, Received, Relay, Sender, Sent, Ui};
 pub use circuit::{Circuit, Writer};
-pub use ends::{
-    Caller, Connect, ConnectFailed, Ends, Established, Listen, Local, NotEstablished, failed,
-};
+pub use ends::{Caller, ConnectFailed, Ends, Established, Listen, Local, NotEstablished, failed};
 pub use frame::{Frame, Hop};
 #[cfg(feature = "kdl")]
 pub use identity::Identity;
@@ -35,6 +33,7 @@ pub use listener::{Held, Listener};
 pub use monitor::{Decoded, Direction, Heard, Monitor, MonitorEvent, Observed};
 pub use wire::{ClientPid, Malformed};
 
+use crate::transport::Endpoint;
 use crate::types::port;
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -164,8 +163,8 @@ impl Handle {
         Ok(())
     }
 
-    pub async fn connect(&self, to: Connect) -> Result<Circuit, Error> {
-        let request = v1::ConnectRequest::from(&to);
+    pub async fn connect(&self, to: &Endpoint) -> Result<Circuit, Error> {
+        let request = v1::ConnectRequest::from(to);
         let reply = self
             .retrying(|mut client| {
                 let request = request.clone();
