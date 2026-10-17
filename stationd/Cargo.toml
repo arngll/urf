@@ -15,7 +15,7 @@ tower-http = { version = "0.7", features = ["compression-gzip", "compression-def
 tower = { version = "0.5", features = ["util"] }
 percent-encoding = "2"
 prometheus-client = "0.25"
-axum-extra = { version = "0.12.6", features = ["cookie"] }
+axum-extra = { version = "0.12.6", features = ["cookie", "typed-header"] }
 num_enum = "0.7"
 form_urlencoded = "1"
 bitflags = "2"

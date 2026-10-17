@@ -2,11 +2,14 @@
 
 //! Design: [authentication](/docs/stationd/design/authentication.md)
 
+use axum::RequestPartsExt;
 use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
 use axum::http::header::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use base64::Engine;
+use axum_extra::TypedHeader;
+use axum_extra::headers::Authorization;
+use axum_extra::headers::authorization::Basic;
 
 use urf::auth::AuthService;
 use urf::identity::Verified;
@@ -27,13 +30,9 @@ impl HasAuthContext for super::HttpState {
     }
 }
 
-pub(crate) fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
-    let auth = headers.get("authorization")?.to_str().ok()?;
-    let encoded = auth.strip_prefix("Basic ")?;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
-    let decoded = String::from_utf8(bytes).ok()?;
-    let (user, password) = decoded.split_once(':')?;
-    Some((user.to_string(), password.to_string()))
+async fn basic(parts: &mut axum::http::request::Parts) -> Option<Basic> {
+    let TypedHeader(Authorization(basic)) = parts.extract().await.ok()?;
+    Some(basic)
 }
 
 pub(crate) fn unauthorized_response(realm: &str, node_id: &station::Id) -> Response {
@@ -70,14 +69,17 @@ where
         state: &S,
     ) -> Result<Self, Self::Rejection> {
         let node_id = *state.node_id();
-        let Some((user, password)) = extract_basic_auth(&parts.headers) else {
+        let Some(basic) = basic(parts).await else {
             return Err(unauthorized_response("stationd config", &node_id));
         };
-        let named = if user.is_empty() { node_id.to_string() } else { user };
+        let named = match basic.username() {
+            "" => node_id.to_string(),
+            user => user.to_owned(),
+        };
         let Ok(operator) = urf::types::station::Callsign::new(&named) else {
             return Err(unauthorized_response("stationd config", &node_id));
         };
-        match state.auth().verify_password(&operator, &password).await {
+        match state.auth().verify_password(&operator, basic.password()).await {
             Verified::Authenticated { sysop: true } => Ok(Self { node_id, operator }),
             _ => Err(unauthorized_response("stationd config", &node_id)),
         }
@@ -100,9 +102,10 @@ where
     ) -> Result<Self, Self::Rejection> {
         let node_id = *state.node_id();
         let refused = || unauthorized_response("stationd", &node_id);
-        let (user, password) = extract_basic_auth(&parts.headers).ok_or_else(refused)?;
-        let operator = urf::types::station::Callsign::new(&user).map_err(|_| refused())?;
-        match state.auth().verify_password(&operator, &password).await {
+        let basic = basic(parts).await.ok_or_else(refused)?;
+        let operator =
+            urf::types::station::Callsign::new(basic.username()).map_err(|_| refused())?;
+        match state.auth().verify_password(&operator, basic.password()).await {
             Verified::Authenticated { .. } => Ok(Self { operator }),
             _ => Err(refused()),
         }
