@@ -1009,6 +1009,30 @@ channel "psk" {
     }
 
     #[test]
+    fn a_psk_number_of_the_wrong_type_is_refused_not_defaulted() {
+        let input = r#"
+server {
+    listen {
+        tcp "127.0.0.1" 50051
+    }
+}
+channel "psk" {
+    device "hw:1,0"
+    sample-rate 48000
+    framing "hdlc"
+    modulation {
+        qpsk {
+            symbol-rate 16000
+            rrc-alpha "wide"
+        }
+    }
+}
+"#;
+        let err = DaemonConfig::parse(input).unwrap_err();
+        assert_eq!(err.root_cause().to_string(), "rrc-alpha = \"wide\": expected a number");
+    }
+
+    #[test]
     fn psk_direct_baseband() {
         let input = r#"
 server {

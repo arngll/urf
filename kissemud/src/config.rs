@@ -306,6 +306,16 @@ mod tests {
         assert_eq!(error("tnc_emu_port { id \"N7LEM-7\" }"), "missing tnc_emu_port pty_path");
         assert_eq!(error("tnc_emu_port { pty_path \"/dev/tnc0\" }"), "missing tnc_emu_port id");
         assert_eq!(
+            error("tnc_emu_port { pty_path \"/dev/tnc0\"; id 5 }"),
+            "tnc_emu_port id = \"5\": expected a string"
+        );
+        assert_eq!(
+            error(
+                "tnc_emu_port { pty_path \"/dev/tnc0\"; id \"N7LEM\"; port \"vhf\"; enabled \"yes\" }"
+            ),
+            "tnc_emu_port enabled = \"yes\": expected #true or #false"
+        );
+        assert_eq!(
             error("tnc_emu_port { id \"N7LEM-7\"; pty_path \"\" }"),
             "tnc_emu_port pty_path = \"\": expected a path"
         );

@@ -298,6 +298,38 @@ mod tests {
     }
 
     #[test]
+    fn a_number_is_a_float_or_an_integer() {
+        assert_eq!(number_of("rrc-alpha", &KdlValue::Float(0.25)), Ok(0.25));
+        assert_eq!(number_of("symbol-rate", &KdlValue::Integer(16000)), Ok(16000.0));
+        assert_eq!(
+            number_of("rrc-alpha", &KdlValue::String("wide".into())),
+            Err(invalid("rrc-alpha", "wide", "expected a number"))
+        );
+        assert_eq!(
+            invalid("rrc-alpha", "wide", "expected a number").to_string(),
+            "rrc-alpha = \"wide\": expected a number"
+        );
+    }
+
+    #[test]
+    fn a_position_is_a_latitude_and_a_longitude() {
+        let read = |text: &str| kdl_position(&text.parse::<KdlDocument>().unwrap(), "position");
+        assert_eq!(
+            read("position 42.5 -72"),
+            Ok(Some(crate::types::geo::Position::new(42.5, -72.0)))
+        );
+        assert_eq!(read(""), Ok(None));
+        assert_eq!(
+            read("position 42.5"),
+            Err(invalid("position", "", "expected a latitude and a longitude"))
+        );
+        assert_eq!(
+            read("position \"north\" 3"),
+            Err(invalid("position", "north", "expected a number"))
+        );
+    }
+
+    #[test]
     fn a_tcp_address_is_a_host_and_a_port() {
         let doc: KdlDocument =
             "address tcp \"127.0.0.1\" 1883\naddress tcp \"h\"\naddress tcp \"h\" 65536"
