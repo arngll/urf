@@ -35,7 +35,7 @@ pub(crate) async fn spawn(
     for name in &engine.config().ports {
         let port = urf::types::port::Name::parse(name).context("an APRS port")?;
         let bind = packet
-            .bind(port, id, vec![PID])
+            .bind(port, urf::packet::Bound::Ax25 { address: id, pids: vec![PID] })
             .await
             .with_context(|| format!("binding {id} on {name}"))?;
         senders.insert(name.clone(), bind.sender());

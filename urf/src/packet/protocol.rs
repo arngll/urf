@@ -366,7 +366,11 @@ impl Attached {
         let mut binds = self.binds.lock().await;
         let key = (port.clone(), src);
         if !binds.contains_key(&key) {
-            let bind = self.handle()?.bind(port.clone(), src, Vec::new()).await.map_err(failed)?;
+            let bind = self
+                .handle()?
+                .bind(port.clone(), packet::Bound::Ax25 { address: src, pids: Vec::new() })
+                .await
+                .map_err(failed)?;
             binds.insert(key.clone(), bind);
         }
         let pid = packet::ClientPid::try_from(0xF0).map_err(failed)?;
@@ -377,7 +381,7 @@ impl Attached {
         if sent.is_err() {
             binds.remove(&key);
         }
-        sent.map_err(failed)
+        sent.map(|_| ()).map_err(failed)
     }
 }
 

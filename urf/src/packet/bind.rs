@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 
 use super::{ClientPid, Error, Handle};
-use crate::types::{port, station};
+use crate::types::{arngll, port, station};
 
 const UP: usize = 8;
 const RECEIVED: usize = 64;
@@ -27,12 +27,39 @@ pub struct Ui {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Relay {
+    Toward(arngll::Address),
+    From(arngll::Address),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Datagram {
+    pub source: arngll::Address,
+    pub destination: arngll::Address,
+    pub relay: Option<Relay>,
+    pub payload: Bytes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Received {
     Ui { port: port::Name, at: Option<jiff::Timestamp>, ui: Ui },
+    Arngll { port: port::Name, at: Option<jiff::Timestamp>, datagram: Datagram },
     Dropped(u64),
 }
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>>;
+#[derive(Debug, Clone)]
+pub enum Bound {
+    Ax25 { address: station::Id, pids: Vec<u8> },
+    Arngll(arngll::Address),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    Ax25,
+    Arngll { acknowledged: bool, tries: u32 },
+}
+
+type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Sent, Error>>>>>;
 type Up = Arc<Mutex<Option<mpsc::Sender<v1::DatagramUp>>>>;
 
 pub struct Bind {
@@ -52,10 +79,14 @@ struct Binding {
     handle: Handle,
     request: v1::BindRequest,
     port: port::Name,
-    pids: Vec<u32>,
+    filter: v1::datagram_open::Filter,
     up: Up,
     pending: Pending,
     received: mpsc::Sender<Received>,
+}
+
+fn gone() -> Error {
+    Error::Status(tonic::Status::unavailable("the bind is not open"))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -66,13 +97,22 @@ impl Bind {
     pub(super) async fn open(
         handle: Handle,
         port: port::Name,
-        address: station::Id,
-        pids: Vec<u8>,
+        bound: Bound,
     ) -> Result<Self, Error> {
-        let request = v1::BindRequest {
-            port: port.to_string(),
-            protocol: Some(v1::bind_request::Protocol::Ax25(address.into())),
+        let (protocol, filter) = match bound {
+            Bound::Ax25 { address, pids } => (
+                v1::bind_request::Protocol::Ax25(address.into()),
+                v1::datagram_open::Filter::Ax25(v1::ax25::ReceiveFilter {
+                    destination: None,
+                    pids: pids.into_iter().map(u32::from).collect(),
+                }),
+            ),
+            Bound::Arngll(address) => (
+                v1::bind_request::Protocol::Arngll(address.into()),
+                v1::datagram_open::Filter::Arngll(v1::arngll::ReceiveFilter { destination: None }),
+            ),
         };
+        let request = v1::BindRequest { port: port.to_string(), protocol: Some(protocol) };
         let up: Up = Arc::default();
         let pending: Pending = Arc::default();
         let (received, receiving) = mpsc::channel(RECEIVED);
@@ -80,7 +120,7 @@ impl Bind {
             handle,
             request,
             port,
-            pids: pids.into_iter().map(u32::from).collect(),
+            filter,
             up: up.clone(),
             pending: pending.clone(),
             received,
@@ -102,11 +142,27 @@ impl Bind {
         via: &[station::Id],
         pid: ClientPid,
         info: Bytes,
-    ) -> Result<(), Error> {
+    ) -> Result<Sent, Error> {
         self.sender.send_ui(destination, via, pid, info).await
     }
 
-    pub async fn send_raw(&self, frame: v1::ax25::Frame) -> Result<(), Error> {
+    pub async fn send_arngll(
+        &self,
+        destination: arngll::Address,
+        relay: Option<arngll::Address>,
+        acknowledge: Option<bool>,
+        payload: Bytes,
+    ) -> Result<Sent, Error> {
+        let send = v1::arngll::Send {
+            destination: Some(destination.into()),
+            relay: relay.map(Into::into),
+            acknowledge,
+            payload: payload.to_vec(),
+        };
+        self.sender.send(v1::datagram_send::Message::Arngll(send)).await
+    }
+
+    pub async fn send_raw(&self, frame: v1::ax25::Frame) -> Result<Sent, Error> {
         self.sender.send(v1::datagram_send::Message::Raw(frame)).await
     }
 
@@ -122,7 +178,7 @@ impl Sender {
         via: &[station::Id],
         pid: ClientPid,
         info: Bytes,
-    ) -> Result<(), Error> {
+    ) -> Result<Sent, Error> {
         let ui = v1::ax25::UiFrame {
             source: None,
             destination: Some(destination.into()),
@@ -138,18 +194,17 @@ impl Sender {
         self.send(v1::datagram_send::Message::Ui(ui)).await
     }
 
-    async fn send(&self, message: v1::datagram_send::Message) -> Result<(), Error> {
+    async fn send(&self, message: v1::datagram_send::Message) -> Result<Sent, Error> {
         let sequence = self.next.fetch_add(1, Ordering::Relaxed);
         let (sent, heard) = oneshot::channel();
         lock(&self.pending).insert(sequence, sent);
         let up = lock(&self.up).clone();
-        let gone = || Error::Status(tonic::Status::unavailable("the bind is not open"));
         let up = up.ok_or_else(gone)?;
         let send = v1::DatagramSend { sequence, message: Some(message) };
         up.send(v1::DatagramUp { message: Some(v1::datagram_up::Message::Send(send)) })
             .await
             .map_err(|_| gone())?;
-        heard.await.map_err(|_| gone())
+        heard.await.unwrap_or_else(|_| Err(gone()))
     }
 }
 
@@ -174,11 +229,7 @@ impl Binding {
 
     async fn open(&self, bind: v1::Bind) -> Result<tonic::Streaming<v1::DatagramEvent>, Error> {
         let (tx, rx) = mpsc::channel(UP);
-        let filter = v1::ax25::ReceiveFilter { destination: None, pids: self.pids.clone() };
-        let open = v1::DatagramOpen {
-            bind: Some(bind),
-            filter: Some(v1::datagram_open::Filter::Ax25(filter)),
-        };
+        let open = v1::DatagramOpen { bind: Some(bind), filter: Some(self.filter.clone()) };
         let _ =
             tx.send(v1::DatagramUp { message: Some(v1::datagram_up::Message::Open(open)) }).await;
         let events = self.handle.packet().datagram(ReceiverStream::new(rx)).await?.into_inner();
@@ -189,13 +240,21 @@ impl Binding {
     async fn run(self, mut bind: v1::Bind, mut events: tonic::Streaming<v1::DatagramEvent>) {
         let mut generation = self.handle.generation();
         loop {
-            while let Ok(Some(event)) = events.message().await {
-                if !self.dispatch(event).await {
-                    return;
+            let ended = loop {
+                match events.message().await {
+                    Ok(Some(event)) => {
+                        if !self.dispatch(event).await {
+                            return;
+                        }
+                    }
+                    Ok(None) => break None,
+                    Err(status) => break Some(status),
                 }
-            }
+            };
             *lock(&self.up) = None;
-            lock(&self.pending).clear();
+            for (_, waiting) in lock(&self.pending).drain() {
+                let _ = waiting.send(Err(ended.clone().map_or_else(gone, Error::Status)));
+            }
             let Some(again) = self.reopen(bind, generation).await else {
                 return;
             };
@@ -231,11 +290,11 @@ impl Binding {
         match event.event {
             Some(Event::Sent(sent)) => {
                 if let Some(waiting) = lock(&self.pending).remove(&sent.sequence) {
-                    let _ = waiting.send(());
+                    let _ = waiting.send(sent_of(&sent).map_err(Error::Malformed));
                 }
                 true
             }
-            Some(Event::Received(received)) => match self.ui(&received) {
+            Some(Event::Received(received)) => match self.heard(&received) {
                 Some(ui) => self.received.send(ui).await.is_ok(),
                 None => true,
             },
@@ -246,20 +305,20 @@ impl Binding {
         }
     }
 
-    fn ui(&self, received: &v1::Received) -> Option<Received> {
-        let Some(v1::received::Protocol::Ax25(frame)) = &received.protocol else {
-            return None;
-        };
-        let ui = match ui_of(frame) {
-            Ok(ui) => ui,
-            Err(why) => {
-                log::warn!("a UI frame received cannot be named: {why}");
-                return None;
-            }
-        };
+    fn heard(&self, received: &v1::Received) -> Option<Received> {
         let at =
             received.at.as_ref().and_then(|at| jiff::Timestamp::new(at.seconds, at.nanos).ok());
-        Some(Received::Ui { port: self.port.clone(), at, ui })
+        let port = self.port.clone();
+        let heard = match &received.protocol {
+            Some(v1::received::Protocol::Ax25(frame)) => {
+                ui_of(frame).map(|ui| Received::Ui { port, at, ui })
+            }
+            Some(v1::received::Protocol::Arngll(heard)) => {
+                datagram_of(heard).map(|datagram| Received::Arngll { port, at, datagram })
+            }
+            None => return None,
+        };
+        heard.inspect_err(|why| log::warn!("a datagram received cannot be named: {why}")).ok()
     }
 }
 
@@ -277,5 +336,37 @@ fn ui_of(frame: &v1::ax25::UiFrame) -> Result<Ui, super::Malformed> {
             .collect::<Result<_, super::Malformed>>()?,
         pid: u8::try_from(frame.pid).unwrap_or(0),
         info: Bytes::copy_from_slice(&frame.info),
+    })
+}
+
+fn sent_of(sent: &v1::Sent) -> Result<Sent, super::Malformed> {
+    match &sent.protocol {
+        Some(v1::sent::Protocol::Ax25(_)) => Ok(Sent::Ax25),
+        Some(v1::sent::Protocol::Arngll(arngll)) => {
+            Ok(Sent::Arngll { acknowledged: arngll.acknowledged, tries: arngll.tries })
+        }
+        None => Err(super::Malformed::absent("protocol")),
+    }
+}
+
+fn datagram_of(heard: &v1::arngll::Received) -> Result<Datagram, super::Malformed> {
+    let address = |address: Option<&v1::arngll::Address>| {
+        arngll::Address::try_from(address.ok_or_else(|| super::Malformed::absent("address"))?)
+    };
+    let relay = match (heard.relay.as_ref(), v1::arngll::Direction::try_from(heard.direction)) {
+        (None, _) => None,
+        (Some(relay), Ok(v1::arngll::Direction::TowardRelay)) => {
+            Some(Relay::Toward(address(Some(relay))?))
+        }
+        (Some(relay), Ok(v1::arngll::Direction::FromRelay)) => {
+            Some(Relay::From(address(Some(relay))?))
+        }
+        (Some(_), _) => return Err(super::Malformed::of("direction", "is not a relay's")),
+    };
+    Ok(Datagram {
+        source: address(heard.source.as_ref())?,
+        destination: address(heard.destination.as_ref())?,
+        relay,
+        payload: Bytes::copy_from_slice(&heard.payload),
     })
 }

@@ -20,7 +20,7 @@ use tokio::sync::{Mutex, watch};
 use tonic::transport::Channel;
 use tonic_types::StatusExt;
 
-pub use bind::{Bind, Received, Sender, Ui};
+pub use bind::{Bind, Bound, Datagram, Received, Relay, Sender, Sent, Ui};
 pub use circuit::{Circuit, Event, Writer};
 pub use ends::{
     Caller, Closed, Connect, ConnectFailed, Ends, Established, Listen, Local, NotEstablished,
@@ -36,7 +36,7 @@ pub use protocol::{Attachment, Listeners, Protocol, ProtocolError, dial};
 pub use protocol::{Dial, Scripted, SentUi};
 pub use wire::{ClientPid, Malformed};
 
-use crate::types::{port, station};
+use crate::types::port;
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
@@ -180,13 +180,8 @@ impl Handle {
         Listener::open(self.clone(), on).await
     }
 
-    pub async fn bind(
-        &self,
-        port: port::Name,
-        address: station::Id,
-        pids: Vec<u8>,
-    ) -> Result<Bind, Error> {
-        Bind::open(self.clone(), port, address, pids).await
+    pub async fn bind(&self, port: port::Name, bound: Bound) -> Result<Bind, Error> {
+        Bind::open(self.clone(), port, bound).await
     }
 
     pub async fn monitor(&self, ports: Vec<port::Name>) -> Result<Monitor, Error> {

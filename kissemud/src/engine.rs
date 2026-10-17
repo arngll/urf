@@ -164,11 +164,14 @@ pub(crate) async fn send_ui(
     data: &[u8],
 ) -> Result<(), Error> {
     let port = urf::types::port::Name::parse(port).map_err(|e| Error::Failed(e.to_string()))?;
-    let bind =
-        client.bind(port, *src, Vec::new()).await.map_err(|e| Error::Refused(e.to_string()))?;
+    let bind = client
+        .bind(port, urf::packet::Bound::Ax25 { address: *src, pids: Vec::new() })
+        .await
+        .map_err(|e| Error::Refused(e.to_string()))?;
     let pid = urf::packet::ClientPid::try_from(0xF0).map_err(|e| Error::Failed(e.to_string()))?;
     bind.send_ui(path.dst, &path.via, pid, data.to_vec().into())
         .await
+        .map(|_| ())
         .map_err(|e| Error::Refused(e.to_string()))
 }
 
