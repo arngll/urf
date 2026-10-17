@@ -464,7 +464,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_status_commands_are_worth_their_text() {
-        let (shared, cancel) = crate::test_helpers::spawn_station();
+        let (shared, cancel) = crate::test_util::spawn_station();
         std::mem::forget(cancel);
         let handles = WpHandles { wp: shared.stores.wp.clone() };
         let mut stack = CommandStack::new(vec![

@@ -144,7 +144,7 @@ mod tests {
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Cache;
     use crate::session::mode::Next;
-    use crate::test_helpers::spawn_station_with_config;
+    use crate::test_util::spawn_station_with_config;
     use urf::station::bus::{Attributes, Topic, Up};
     use urf::types::station;
 

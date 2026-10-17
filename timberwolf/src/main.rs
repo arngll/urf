@@ -7,8 +7,8 @@
 mod collision;
 pub(crate) mod dcd;
 mod metrics;
-mod processing;
 mod ptt;
+mod rx_thread;
 mod service;
 pub(crate) mod signal_meter;
 mod sync;
@@ -357,7 +357,7 @@ async fn main() -> Result<()> {
             let handle = std::thread::Builder::new()
                 .name(format!("{}-reader", ch.id))
                 .spawn(move || {
-                    processing::run_reader(
+                    rx_thread::run_reader(
                         channel_id,
                         sample_rate,
                         audio_in,
@@ -394,7 +394,7 @@ async fn main() -> Result<()> {
             let handle = std::thread::Builder::new()
                 .name(format!("{}-{:?}", channel_id, modulation))
                 .spawn(move || {
-                    processing::run_channel(
+                    rx_thread::run_channel(
                         channel_id,
                         modulation,
                         framings,

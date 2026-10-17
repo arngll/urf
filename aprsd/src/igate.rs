@@ -11,7 +11,7 @@ use crate::config::AprsConfig;
 use crate::config::AprsObject;
 use crate::dupe::DupeFilter;
 use crate::gate;
-use crate::message_handler::{MessageAction, MessageQueue};
+use crate::messaging::{MessageAction, MessageQueue};
 use crate::parse;
 use crate::station::StationDb;
 use crate::types::{ObjState, Payload};

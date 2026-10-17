@@ -43,4 +43,4 @@ pub mod program;
 pub mod wiring;
 
 #[cfg(test)]
-pub(crate) mod test_helpers;
+pub(crate) mod test_util;

@@ -315,7 +315,7 @@ async fn handle_rhp_ws(
             remote: Some(urf::transport::Address::Socket(peer)),
             port: None,
         };
-        crate::rhp::handler::handle_rhp_connection(socket, state.calls.clone(), caller)
+        crate::rhp::endpoint::handle_rhp_connection(socket, state.calls.clone(), caller)
     })
 }
 

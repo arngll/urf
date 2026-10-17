@@ -601,7 +601,7 @@ mod tests {
     use super::*;
     use crate::session::Proven;
     use crate::session::mock_io::MockIo;
-    use crate::test_helpers::spawn_station;
+    use crate::test_util::spawn_station;
 
     #[test]
     fn b_and_bye_in_any_case_go_back_to_the_node_and_nothing_else_does() {

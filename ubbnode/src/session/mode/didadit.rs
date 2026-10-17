@@ -179,7 +179,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_upload_names_its_bid_with_the_mail_clock() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = crate::test_util::spawn_station();
         let mode = DidaditMode::new(
             MailHandles {
                 clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(
@@ -210,7 +210,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_download_delivers_the_message_body_to_a_didadit_receiver() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = crate::test_util::spawn_station();
         let stored = ts
             .stores
             .messages

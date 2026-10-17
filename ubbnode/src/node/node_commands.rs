@@ -329,7 +329,7 @@ mod tests {
     }
 
     fn handles_with(config: urf::config::Config) -> NodeHandles {
-        let (ts, cancel) = crate::test_helpers::spawn_station_with_config(config);
+        let (ts, cancel) = crate::test_util::spawn_station_with_config(config);
         std::mem::forget(cancel);
         NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
@@ -340,7 +340,7 @@ mod tests {
             monitor_log: ts.monitor_log.clone(),
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: None,
-            mheard: crate::test_helpers::spawn_station().0.stores.mheard.clone(),
+            mheard: crate::test_util::spawn_station().0.stores.mheard.clone(),
         }
     }
 
@@ -617,7 +617,7 @@ mod tests {
                     ports: urf::config::services::Ports::Every,
                 }],
             }];
-        let (ts, cancel) = crate::test_helpers::spawn_station_with_config(config);
+        let (ts, cancel) = crate::test_util::spawn_station_with_config(config);
         std::mem::forget(cancel);
         let handles = NodeHandles {
             clock: urf::types::time::Clock::fixed(jiff::Timestamp::constant(1_700_000_000, 0)),
@@ -628,7 +628,7 @@ mod tests {
             monitor_log: ts.monitor_log.clone(),
             started_at: jiff::Timestamp::constant(1_699_996_339, 0),
             sessions: None,
-            mheard: crate::test_helpers::spawn_station().0.stores.mheard.clone(),
+            mheard: crate::test_util::spawn_station().0.stores.mheard.clone(),
         };
         let parser =
             DefinitionsParser::<NodeCommands>::new(Binding::compiled_in(DEFINITIONS), handles);

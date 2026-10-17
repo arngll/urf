@@ -26,7 +26,7 @@ fn make_ui() -> TextUi {
 }
 
 fn make_ui_with_auth() -> (TextUi, urf::auth::AuthService) {
-    let (shared, _cancel) = crate::test_helpers::spawn_station();
+    let (shared, _cancel) = crate::test_util::spawn_station();
     let mheard = shared.stores.mheard.clone();
     let (monitor_tx, _) = tokio::sync::broadcast::channel(16);
     let packet = shared.packet.clone();

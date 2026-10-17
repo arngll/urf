@@ -130,7 +130,7 @@ fn defaults_are_zero() {
 
 use super::mock_io::MockIo;
 use super::mode;
-use crate::test_helpers::spawn_station;
+use crate::test_util::spawn_station;
 
 fn make_session_parts(io: &mut MockIo) -> Session {
     let (mut ts, _cancel) = spawn_station();
@@ -266,7 +266,7 @@ async fn run_multiple_commands() {
 
 // ── BBS mode tests ──────────────────────────────────────────────
 
-use crate::test_helpers::spawn_station_with_config;
+use crate::test_util::spawn_station_with_config;
 use urf::mail::BbsConfig;
 
 fn make_bbs_config() -> BbsConfig {
@@ -510,7 +510,7 @@ async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
     let services = config.services.get_or_insert_with(Default::default);
     services.chat = Some(urf::config::ChatConfig::default());
     services.convers = Some(urf::config::ConversConfig::default());
-    let (ts, _cancel) = crate::test_helpers::spawn_station_with_config(config);
+    let (ts, _cancel) = crate::test_util::spawn_station_with_config(config);
     let (bus, mut fake) = urf::test_util::fake_bus().await;
     tokio::spawn(async move {
         while let Some(up) = fake.heard.recv().await {

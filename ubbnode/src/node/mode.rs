@@ -184,7 +184,7 @@ mod tests {
     use crate::session::State;
     use crate::session::mock_io::MockIo;
     use crate::session::mode::Leave;
-    use crate::test_helpers::spawn_station;
+    use crate::test_util::spawn_station;
     use urf::types::station;
 
     fn test_state() -> State {
@@ -272,7 +272,7 @@ mod tests {
     async fn entering_the_node_greets_with_the_connect_text_and_returning_prompts() {
         let mut config = urf::test_util::test_config();
         config.station.ctext = Some("Welcome to N7LEM\n".into());
-        let (ts, _cancel) = crate::test_helpers::spawn_station_with_config(config);
+        let (ts, _cancel) = crate::test_util::spawn_station_with_config(config);
         let services = ServiceHandles::default();
         let make =
             factory(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
@@ -300,7 +300,7 @@ mod tests {
         let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).convers =
             Some(urf::config::ConversConfig::default());
-        let (ts, _cancel) = crate::test_helpers::spawn_station_with_config(config);
+        let (ts, _cancel) = crate::test_util::spawn_station_with_config(config);
         let (bus, _fake) = urf::test_util::fake_bus().await;
         let services = ServiceHandles { bus: Some(bus), ..Default::default() };
         let make =

@@ -116,7 +116,7 @@ them in the same way):
 4. `program`, `wiring` — the program stationd runs, and the registry
    of application modes built from the stores and services.
 
-`test_helpers` is above them all, for tests.
+`test_util` is above them all, for tests.
 
 `packetd` places calls on packetd and knows nothing of the station
 socket.  A program run for a session places its calls through the

@@ -59,7 +59,7 @@ fn receive(
     }
     drop(audio_tx);
     let (frame_tx, mut frame_rx) = tokio::sync::broadcast::channel(16);
-    crate::processing::run_channel(
+    crate::rx_thread::run_channel(
         "legacy-test".into(),
         modulation.clone(),
         vec![framing],

@@ -15,7 +15,7 @@ pub mod gate;
 pub mod gps;
 pub mod igate;
 pub mod killed;
-pub mod message_handler;
+pub mod messaging;
 pub mod parse;
 pub mod station;
 pub mod types;

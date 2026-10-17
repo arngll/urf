@@ -111,7 +111,7 @@ mod tests {
 
     #[tokio::test]
     async fn factory_creates_mode_when_configured() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = crate::test_util::spawn_station();
         let stores = ts.store_handles();
         let forward = urf::mail::bbs::tests_support::forward_for(
             &stores.messages,
@@ -134,7 +134,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_prompt_ends_its_line_for_a_forwarding_partner_and_no_one_else() {
-        let (ts, _cancel) = crate::test_helpers::spawn_station();
+        let (ts, _cancel) = crate::test_util::spawn_station();
         let stores = ts.store_handles();
         let forward = urf::mail::bbs::tests_support::forward_for(
             &stores.messages,
