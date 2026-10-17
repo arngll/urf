@@ -54,7 +54,7 @@ fn due(next: &mut Option<u64>, now: u64, every: u64) -> bool {
 pub enum Action {
     /// Send a frame on RF (specified port).
     TransmitRf {
-        port: String,
+        port: port::Name,
         info: Vec<u8>,
     },
     /// Send a line to APRS-IS.
@@ -91,7 +91,7 @@ pub struct Igate {
     /// and on which port.  Used for position follow-up gating: if we
     /// gated a message from this source recently, subsequent position
     /// reports are also gated, to the same port.
-    last_msg_gated: HashMap<String, (u64, String)>,
+    last_msg_gated: HashMap<String, (u64, port::Name)>,
     /// Active APRS objects managed by this station.
     objects: Vec<Beaconed>,
     /// Counter for messages gated from IS to RF (for status beacon).
@@ -110,7 +110,7 @@ impl Igate {
     /// The igate as the `aprs` stanza configures it, hearing and
     /// sending on the ports it names, or on every port the igate
     /// offers when it names none.
-    pub fn for_service(a: &AprsConfig, offered: &[String]) -> Self {
+    pub fn for_service(a: &AprsConfig, offered: &[port::Name]) -> Self {
         let ports = if a.ports.is_empty() { offered.to_vec() } else { a.ports.clone() };
         Self::new(AprsConfig { ports, ..a.clone() })
     }
@@ -166,7 +166,7 @@ impl Igate {
     ) -> Vec<Action> {
         let mut actions = Vec::new();
 
-        if !self.hears(port.as_ref()) {
+        if !self.hears(port) {
             return actions;
         }
 
@@ -201,7 +201,7 @@ impl Igate {
                 if let MessageAction::SendAck { addressee, msg_no } = ma {
                     let ack_info = format!(":{}:ack{}", pad_addressee(&addressee), msg_no);
                     actions.push(Action::TransmitRf {
-                        port: port.to_string(),
+                        port: port.clone(),
                         info: ack_info.into_bytes(),
                     });
                 }
@@ -282,7 +282,7 @@ impl Igate {
 
         let my_id = &self.config.id;
 
-        let mut gate_port: Option<String> = None;
+        let mut gate_port: Option<port::Name> = None;
 
         // 1. Message gating
         if info.starts_with(':')
@@ -316,10 +316,10 @@ impl Igate {
             if let Some(stn) = addr_station
                 && let Some(port) = &stn.last_port
             {
-                gate_port = Some(port.to_string());
+                gate_port = Some(port.clone());
                 self.msg_gate_count = self.msg_gate_count.saturating_add(1);
                 // Record that we gated a message for this source
-                self.last_msg_gated.insert(source.to_uppercase(), (now, port.to_string()));
+                self.last_msg_gated.insert(source.to_uppercase(), (now, port.clone()));
             }
         }
 
@@ -428,8 +428,8 @@ impl Igate {
         actions
     }
 
-    fn hears(&self, port: &str) -> bool {
-        self.config.ports.is_empty() || self.config.ports.iter().any(|p| p == port)
+    fn hears(&self, port: &port::Name) -> bool {
+        self.config.ports.is_empty() || self.config.ports.contains(port)
     }
 
     fn beaconed(&self, info: &str) -> String {
@@ -1006,7 +1006,7 @@ mod tests {
         let mut igate = Igate::for_service(&station, &[]);
         let info = b"!4200.00N/07200.00W#";
         for (from, via) in [("W1AW", "WIDE2-2"), ("W2XX", "WIDE1-1"), ("W3XX", "N7LEM-9")] {
-            let sent: Vec<String> = igate
+            let sent: Vec<urf::types::port::Name> = igate
                 .process_rf_frame(
                     from,
                     "APRS",

@@ -35,7 +35,7 @@ fn station(aprs: &AprsConfig) -> String {
     let ports = if aprs.ports.is_empty() {
         "every port the engine offers".to_owned()
     } else {
-        aprs.ports.join(", ")
+        aprs.ports.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
     };
     let receiving = if aprs.rx_only { ", receive only" } else { "" };
     format!("aprs: {} on {ports}{receiving}", aprs.id)

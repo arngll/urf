@@ -411,7 +411,7 @@ pub struct AprsConfig {
     pub dest: String,
     /// The ports it hears and sends on; none means every port the
     /// engine offers.
-    pub ports: Vec<String>,
+    pub ports: Vec<urf::types::port::Name>,
     pub rx_only: bool,
     pub max_stations: usize,
     /// Where the station is, for its beacon and for ranges.
@@ -626,6 +626,14 @@ fn weather(block: &kdl::KdlDocument) -> Result<Option<AprsWeather>, Error> {
     Ok(Some(AprsWeather { address, interval }))
 }
 
+fn port_names(block: &kdl::KdlDocument) -> Result<Vec<urf::types::port::Name>, Error> {
+    let names = kdl_strings(block, "ports")?;
+    let parsed = names.iter().map(|name| {
+        urf::types::port::Name::parse(name).map_err(|e| invalid("ports", name, e.to_string()))
+    });
+    Ok(parsed.collect::<Result<_, _>>()?)
+}
+
 fn symbol_char(key: &str, value: &kdl::KdlValue) -> Result<u8, Error> {
     let text = value.as_string().ok_or_else(|| invalid(key, value, "expected a string"))?;
     match text.as_bytes() {
@@ -766,7 +774,7 @@ impl AprsConfig {
         Ok(Self {
             id,
             dest: kdl_str(block, "dest")?.unwrap_or_else(|| "APBPQR".into()),
-            ports: kdl_strings(block, "ports")?,
+            ports: port_names(block)?,
             rx_only: kdl_bool(block, "rx_only")?.unwrap_or(false),
             max_stations,
             position,

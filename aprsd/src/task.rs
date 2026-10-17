@@ -34,13 +34,12 @@ pub(crate) async fn spawn(
     let id = Id::parse(&igate.config().id).context("the APRS callsign")?;
     let dst = destination(&igate)?;
     let mut senders = BTreeMap::new();
-    for name in &igate.config().ports {
-        let port = urf::types::port::Name::parse(name).context("an APRS port")?;
+    for port in &igate.config().ports {
         let bind = packet
-            .bind(port, urf::packet::Bound::Ax25 { address: id, pids: vec![PID] })
+            .bind(port.clone(), urf::packet::Bound::Ax25 { address: id, pids: vec![PID] })
             .await
-            .with_context(|| format!("binding {id} on {name}"))?;
-        senders.insert(name.clone(), bind.sender());
+            .with_context(|| format!("binding {id} on {port}"))?;
+        senders.insert(port.clone(), bind.sender());
         crate::heard::spawn(bind, handle.clone(), cancel.clone());
     }
     let outlets = Outlets { dst, senders, aprs_is_tx, weather, mailbox: tx };
@@ -57,7 +56,7 @@ fn destination(igate: &Igate) -> anyhow::Result<Id> {
 
 struct Outlets {
     dst: Id,
-    senders: BTreeMap<String, urf::packet::Sender>,
+    senders: BTreeMap<urf::types::port::Name, urf::packet::Sender>,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     weather: Option<WeatherClient<Channel>>,
     mailbox: mpsc::Sender<Command>,

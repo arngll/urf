@@ -53,17 +53,14 @@ const LONGEST_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 async fn registered(
     channel: tonic::transport::Channel,
     mut backoff: urf::retry::Backoff,
-) -> (urf::packet::Handle, Vec<String>) {
+) -> (urf::packet::Handle, Vec<urf::types::port::Name>) {
     backoff
         .until_ok("packetd is out of reach", || {
             let channel = channel.clone();
             async move {
                 let packet = urf::packet::Handle::register(channel).await?;
                 let ports = packet.ports().await?;
-                Ok::<_, urf::packet::Error>((
-                    packet,
-                    ports.iter().map(ToString::to_string).collect(),
-                ))
+                Ok::<_, urf::packet::Error>((packet, ports))
             }
         })
         .await
