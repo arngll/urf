@@ -4,8 +4,6 @@ use urf::kdl::schema::{
     Args, Kind, Positional, SERVICE_ADDRESS, Section, Type, key, kind, some_values, values, with,
 };
 
-use super::ConfigError;
-
 const ANY_VALUES: Args = Args { positional: Positional::AtLeast(0), properties: &[] };
 
 const fn named(properties: &'static [&'static str]) -> Args {
@@ -144,8 +142,6 @@ static CONFIG: Section = Section {
     ],
 };
 
-pub(super) fn audited(input: &str) -> Result<kdl::KdlDocument, ConfigError> {
-    let doc: kdl::KdlDocument = input.parse()?;
-    urf::kdl::schema::audit(input, &doc, &CONFIG)?;
-    Ok(doc)
+pub(super) fn audited(input: &str) -> Result<kdl::KdlDocument, urf::kdl::Error> {
+    urf::kdl::audited(input, &CONFIG)
 }

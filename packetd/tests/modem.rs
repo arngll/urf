@@ -32,7 +32,7 @@ use testkit::packetd::Bins;
 
 /// A packetd station on the ether's 2m channel with short link timers.
 fn station_on(callsign: &str, modem: &Address) -> Station {
-    Station::new(callsign, modem).port_with("vhf", "2m", "t1 1000\nt2 300")
+    Station::new(callsign, modem).port_with("vhf", "2m", "t1 \"1s\"\nt2 \"300ms\"")
 }
 
 /// The ether again, where the first one was: the stations were

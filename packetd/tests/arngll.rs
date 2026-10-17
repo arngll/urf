@@ -20,7 +20,7 @@ fn secured(callsign: &str, modem: &Address, security: &str) -> Station {
     Station::new(callsign, modem).port_with(
         "vhf",
         "2m",
-        &format!("arngll {{\n    ack-timeout 1000\n    retries 2\n    {security}\n}}"),
+        &format!("arngll {{\n    ack-timeout \"1s\"\n    retries 2\n    {security}\n}}"),
     )
 }
 

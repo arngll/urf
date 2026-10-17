@@ -223,9 +223,10 @@ shown bare with `hyphenated()` for packetd; one packed ARNCE address
 that urf's `arngll::Address` shows as text); the features are
 `telemetry`, `shutdown`, `dial`, `listen`, `packet-api` and `kdl`.
 What stays apart, and why: packetd's signal flag for its synchronous
-port threads; packetd's and timberwolf's config readers, whose
-messages and duration grammars are their operators'; the two X.25
-FCS, one of them in the modem.
+port threads; timberwolf's config reader, whose messages and
+duration grammar are its operators'; the two X.25 FCS, one of them in
+the modem.  packetd's config reader has since taken urf::kdl's
+readers, error shape and duration grammar (urf-6ku.12).
 
 ## Next: what the factoring left out of place (urf-knn)
 

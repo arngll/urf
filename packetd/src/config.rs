@@ -15,47 +15,15 @@ use urf::types::arngll::HamAddr;
 use urf::types::netrom::routing::Quality;
 use urf::types::station;
 
+use urf::kdl::{
+    Error, Invalid, argument, block, bounded, invalid, kdl_bool, kdl_bounded, kdl_duration,
+    kdl_integer, kdl_node, kdl_str, nodes_named, ranged, required, string_of,
+};
+
 use crate::port;
 
 mod schema;
 mod summary;
-
-// ---------------------------------------------------------------------------
-// Error
-// ---------------------------------------------------------------------------
-
-/// Error returned when configuration cannot be parsed.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum ConfigError {
-    /// The KDL text could not be parsed.
-    #[error("KDL parse error: {0}")]
-    Kdl(#[from] kdl::KdlError),
-    #[error(transparent)]
-    Schema(#[from] urf::kdl::schema::Mismatches),
-    /// A required node is missing from the document.
-    #[error("missing required node: {0}")]
-    MissingNode(&'static str),
-    /// A required field is missing from a node.
-    #[error("missing required field '{field}' in node '{node}'")]
-    MissingField { node: String, field: &'static str },
-    /// A field's value has the wrong type (expected a string, got integer, etc.).
-    #[error("field '{field}' in node '{node}' must be {expected}")]
-    WrongType { node: String, field: &'static str, expected: &'static str },
-    /// A string field value is not valid for the domain type.
-    #[error("invalid value \"{value}\" for '{field}' in node '{node}': {reason}")]
-    InvalidValue { node: String, field: &'static str, value: String, reason: String },
-    /// An integer field value is out of range.
-    #[error("value {value} for '{field}' in node '{node}' out of range ({range})")]
-    OutOfRange { node: String, field: &'static str, value: i128, range: &'static str },
-    #[error("invalid value \"{}\" for '{}': {}", .0.value, .0.key, .0.reason)]
-    Invalid(urf::kdl::Invalid),
-}
-
-impl From<urf::kdl::Invalid> for ConfigError {
-    fn from(invalid: urf::kdl::Invalid) -> Self {
-        Self::Invalid(invalid)
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Modulation
@@ -449,50 +417,6 @@ pub(crate) struct Config {
 // Parsing helpers
 // ---------------------------------------------------------------------------
 
-/// Get a required child node from a document.
-fn require_node<'a>(
-    doc: &'a kdl::KdlDocument,
-    name: &'static str,
-) -> Result<&'a kdl::KdlNode, ConfigError> {
-    doc.get(name).ok_or(ConfigError::MissingNode(name))
-}
-
-/// Get a required string argument (first positional) from a child node of `doc`.
-fn require_str_arg<'a>(
-    doc: &'a kdl::KdlDocument,
-    parent: &str,
-    field: &'static str,
-) -> Result<&'a str, ConfigError> {
-    let node = doc
-        .get(field)
-        .ok_or_else(|| ConfigError::MissingField { node: parent.to_owned(), field })?;
-    node.get(0).and_then(|v| v.as_string()).ok_or_else(|| ConfigError::WrongType {
-        node: parent.to_owned(),
-        field,
-        expected: "a string",
-    })
-}
-
-/// The children block a `label` node must have.
-fn children<'a>(node: &'a kdl::KdlNode, label: &str) -> Result<&'a kdl::KdlDocument, ConfigError> {
-    node.children().ok_or_else(|| ConfigError::MissingField {
-        node: label.to_owned(),
-        field: "children block",
-    })
-}
-
-/// A node's first positional argument as a string, which `label`
-/// requires as `field`.
-fn first_str<'a>(
-    node: &'a kdl::KdlNode,
-    label: &str,
-    field: &'static str,
-) -> Result<&'a str, ConfigError> {
-    node.get(0)
-        .and_then(|v| v.as_string())
-        .ok_or_else(|| ConfigError::MissingField { node: label.to_owned(), field })
-}
-
 /// A refused node as the operator wrote it, without the whitespace,
 /// comments and terminator around it.
 fn as_written(node: &kdl::KdlNode) -> String {
@@ -501,237 +425,57 @@ fn as_written(node: &kdl::KdlNode) -> String {
     node.to_string()
 }
 
-/// A child node's first argument as a bool, when the child is there;
-/// one there with anything else is refused.
-fn opt_bool(
-    doc: &kdl::KdlDocument,
-    label: &str,
-    field: &'static str,
-) -> Result<Option<bool>, ConfigError> {
-    let Some(node) = doc.get(field) else {
-        return Ok(None);
-    };
-    node.get(0).and_then(kdl::KdlValue::as_bool).map(Some).ok_or_else(|| {
-        ConfigError::InvalidValue {
-            node: label.to_owned(),
-            field,
-            value: as_written(node),
-            reason: "expected #true or #false".into(),
-        }
-    })
-}
-
-/// Get an optional string argument from a child node of `doc`.
-fn opt_str_arg<'a>(doc: &'a kdl::KdlDocument, field: &str) -> Option<&'a str> {
-    doc.get(field).and_then(|n| n.get(0)).and_then(|v| v.as_string())
-}
-
-/// Get a required integer from a child node of `doc`, bounded by a range.
-fn require_int(
-    doc: &kdl::KdlDocument,
-    parent: &str,
-    field: &'static str,
-) -> Result<i128, ConfigError> {
-    let node = doc
-        .get(field)
-        .ok_or_else(|| ConfigError::MissingField { node: parent.to_owned(), field })?;
-    node.get(0).and_then(kdl::KdlValue::as_integer).ok_or_else(|| ConfigError::WrongType {
-        node: parent.to_owned(),
-        field,
-        expected: "an integer",
-    })
-}
-
 /// A port's kill timer: seconds, or `#null`, or no argument at all
 /// for a link that is never reaped for being idle.  `0` is the
 /// wire spelling of none, kept for the operators who wrote it.
-fn kill_timeout(node: &kdl::KdlNode, parent: &str) -> Result<Option<Duration>, ConfigError> {
+fn kill_timeout(node: &kdl::KdlNode) -> Result<Option<Duration>, Invalid> {
     let Some(value) = node.get(0) else {
         return Ok(None);
     };
     if value.is_null() {
         return Ok(None);
     }
-    let timeout = duration(value, parent, "kill-timeout", Bare::Seconds)?;
+    let timeout = urf::kdl::duration_value("kill-timeout", value)?;
     Ok((!timeout.is_zero()).then_some(timeout))
 }
 
-/// Get an optional integer from a child node of `doc`.
-fn opt_int(doc: &kdl::KdlDocument, field: &str) -> Option<i128> {
-    doc.get(field).and_then(|n| n.get(0)).and_then(kdl::KdlValue::as_integer)
-}
-
-/// `value` as what `convert` makes of it, or the field's out-of-range
-/// error naming `range`: every bounded number the file holds is read
-/// through here.
-fn bounded<T>(
-    value: i128,
-    parent: &str,
-    field: &'static str,
-    range: &'static str,
-    convert: impl FnOnce(i128) -> Option<T>,
-) -> Result<T, ConfigError> {
-    convert(value).ok_or(ConfigError::OutOfRange { node: parent.to_owned(), field, value, range })
-}
-
-/// A NET/ROM quality: 1 to 255.
-fn to_quality(value: i128, parent: &str, field: &'static str) -> Result<Quality, ConfigError> {
-    bounded(value, parent, field, "1..=255", |v| u8::try_from(v).ok().and_then(Quality::new))
-}
-
-fn to_u8(value: i128, parent: &str, field: &'static str) -> Result<u8, ConfigError> {
-    bounded(value, parent, field, "0..=255", |v| u8::try_from(v).ok())
-}
-
-/// A u8 that is not zero.
-fn to_nonzero_u8(value: i128, parent: &str, field: &'static str) -> Result<NonZeroU8, ConfigError> {
-    bounded(value, parent, field, "1..=255", |v| u8::try_from(v).ok().and_then(NonZeroU8::new))
-}
-
-/// A u16 that is not zero.
-fn to_nonzero_u16(
-    value: i128,
-    parent: &str,
-    field: &'static str,
-) -> Result<NonZeroU16, ConfigError> {
-    bounded(value, parent, field, "1..=65535", |v| u16::try_from(v).ok().and_then(NonZeroU16::new))
-}
-
-fn to_u16(value: i128, parent: &str, field: &'static str) -> Result<u16, ConfigError> {
-    bounded(value, parent, field, "0..=65535", |v| u16::try_from(v).ok())
-}
-
-fn to_usize(value: i128, parent: &str, field: &'static str) -> Result<usize, ConfigError> {
-    bounded(value, parent, field, "0..=usize::MAX", |v| usize::try_from(v).ok())
-}
-
-/// What a bare integer counts, for a key that has always been one.
-#[derive(Debug, Clone, Copy)]
-enum Bare {
-    Seconds,
-    Milliseconds,
-}
-
-/// A duration a key names: a bare integer in the unit the key has
-/// always counted in, or a string with units as jiff reads them,
-/// `"10m"`, `"1h30m"`, `"90s"`, `"250ms"`.
-fn duration(
-    value: &kdl::KdlValue,
-    parent: &str,
-    field: &'static str,
-    bare: Bare,
-) -> Result<Duration, ConfigError> {
-    if let Some(n) = value.as_integer() {
-        let (range, count): (&'static str, fn(u64) -> Duration) = match bare {
-            Bare::Seconds => ("0..=2^64-1 (seconds)", Duration::from_secs),
-            Bare::Milliseconds => ("0..=2^64-1 (milliseconds)", Duration::from_millis),
-        };
-        return u64::try_from(n).map(count).map_err(|_| ConfigError::OutOfRange {
-            node: parent.to_owned(),
-            field,
-            value: n,
-            range,
-        });
-    }
-    let Some(text) = value.as_string() else {
-        return Err(ConfigError::WrongType {
-            node: parent.to_owned(),
-            field,
-            expected: "an integer, or a duration with units such as \"10m\"",
-        });
-    };
-    let invalid = |reason: String| ConfigError::InvalidValue {
-        node: parent.to_owned(),
-        field,
-        value: text.to_owned(),
-        reason,
-    };
-    let signed: jiff::SignedDuration =
-        text.parse().map_err(|e: jiff::Error| invalid(e.to_string()))?;
-    Duration::try_from(signed).map_err(|_| invalid("must not be negative".into()))
-}
-
-/// The duration a child node names, when the child is there.
-fn opt_duration(
-    doc: &kdl::KdlDocument,
-    parent: &str,
-    field: &'static str,
-    bare: Bare,
-) -> Result<Option<Duration>, ConfigError> {
-    doc.get(field)
-        .and_then(|node| node.get(0))
-        .map(|value| duration(value, parent, field, bare))
-        .transpose()
-}
-
-/// The duration a child node names; the child must be there.
-fn require_duration(
-    doc: &kdl::KdlDocument,
-    parent: &str,
-    field: &'static str,
-    bare: Bare,
-) -> Result<Duration, ConfigError> {
-    let node = doc
-        .get(field)
-        .ok_or_else(|| ConfigError::MissingField { node: parent.to_owned(), field })?;
-    let value = node.get(0).ok_or_else(|| ConfigError::WrongType {
-        node: parent.to_owned(),
-        field,
-        expected: "an integer, or a duration with units such as \"10m\"",
-    })?;
-    duration(value, parent, field, bare)
-}
-
-/// The one enum value a `field` node of `parent` names as its
-/// argument.
-fn one_enum<T: std::str::FromStr>(
-    doc: &kdl::KdlDocument,
-    parent: &str,
-    field: &'static str,
-) -> Result<T, ConfigError> {
-    let node = doc
-        .get(field)
-        .ok_or_else(|| ConfigError::MissingField { node: parent.to_owned(), field })?;
+/// The one enum value a `field` node names as its argument.
+fn one_enum<T: std::str::FromStr>(doc: &kdl::KdlDocument, field: &str) -> Result<T, Error> {
+    let node = kdl_node(doc, field).ok_or_else(|| Error::Missing(field.to_owned()))?;
     let mut values = node.entries().iter().filter(|e| e.name().is_none());
     let (Some(entry), None) = (values.next(), values.next()) else {
-        return Err(ConfigError::InvalidValue {
-            node: parent.to_owned(),
+        return Err(invalid(
             field,
-            value: as_written(node),
-            reason: "one value: a port transmits one way, and hears every way its modem does"
-                .into(),
-        });
+            as_written(node),
+            "one value: a port transmits one way, and hears every way its modem does",
+        )
+        .into());
     };
-    enum_value(Some(entry.value()), parent, field)
+    Ok(enum_value(field, &string_of(field, entry.value())?)?)
 }
 
-/// The enum value a `field` node of `parent` names as its first
-/// argument, when there is the node.
+/// The enum value a `field` node names as its first argument, when
+/// there is the node.
 fn opt_enum<T: std::str::FromStr>(
     doc: &kdl::KdlDocument,
-    parent: &str,
-    field: &'static str,
-) -> Result<Option<T>, ConfigError> {
-    doc.get(field).map(|node| enum_value(node.get(0), parent, field)).transpose()
+    field: &str,
+) -> Result<Option<T>, Invalid> {
+    kdl_str(doc, field)?.map(|text| enum_value(field, &text)).transpose()
 }
 
-/// `value`, the argument of a `field` node of `parent`, as the enum
-/// value it names.
-fn enum_value<T: std::str::FromStr>(
-    value: Option<&kdl::KdlValue>,
-    parent: &str,
-    field: &'static str,
-) -> Result<T, ConfigError> {
-    let text = value.and_then(kdl::KdlValue::as_string).ok_or_else(|| ConfigError::WrongType {
-        node: parent.to_owned(),
-        field,
-        expected: "a string",
-    })?;
-    text.parse().map_err(|_| ConfigError::InvalidValue {
-        node: parent.to_owned(),
-        field,
-        value: text.to_owned(),
-        reason: "unknown value".into(),
+fn enum_value<T: std::str::FromStr>(field: &str, text: &str) -> Result<T, Invalid> {
+    text.parse().map_err(|_| invalid(field, text, "unknown value"))
+}
+
+fn quality(doc: &kdl::KdlDocument, field: &str) -> Result<Option<Quality>, Invalid> {
+    kdl_bounded(doc, field, "an integer from 1 to 255", |n| {
+        u8::try_from(n).ok().and_then(Quality::new)
+    })
+}
+
+fn nonzero_u16(doc: &kdl::KdlDocument, field: &str) -> Result<Option<NonZeroU16>, Invalid> {
+    kdl_bounded(doc, field, "an integer from 1 to 65535", |n| {
+        u16::try_from(n).ok().and_then(NonZeroU16::new)
     })
 }
 
@@ -741,7 +485,7 @@ fn enum_value<T: std::str::FromStr>(
 
 impl Config {
     /// Parse a KDL document into a typed `Config`.
-    pub(crate) fn from_kdl(doc: &kdl::KdlDocument) -> Result<Self, ConfigError> {
+    pub(crate) fn from_kdl(doc: &kdl::KdlDocument) -> Result<Self, Error> {
         let node = parse_node(doc)?;
         let sessions = parse_sessions(doc)?;
         let modems = parse_modems(doc)?;
@@ -756,105 +500,64 @@ impl Config {
     }
 
     /// Parse a KDL string into a typed `Config`.
-    pub(crate) fn parse(input: &str) -> Result<Self, ConfigError> {
+    pub(crate) fn parse(input: &str) -> Result<Self, Error> {
         Self::from_kdl(&schema::audited(input)?)
     }
 }
 
-fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, ConfigError> {
-    let Some(node) = doc.get("node") else {
+fn parse_node(doc: &kdl::KdlDocument) -> Result<NodeConfig, Error> {
+    let Some(node) = kdl_node(doc, "node") else {
         return Ok(NodeConfig { telemetry: false, max_links: crate::switch::DEFAULT_MAX_LINKS });
     };
-    let children = children(node, "node")?;
-
-    let telemetry = opt_bool(children, "node", "telemetry")?.unwrap_or(false);
-
-    let max_links = match opt_int(children, "max-links") {
-        Some(v) => to_usize(v, "node", "max-links")?,
-        None => crate::switch::DEFAULT_MAX_LINKS,
+    let children = block(node, "node")?;
+    let read = || -> Result<NodeConfig, Invalid> {
+        Ok(NodeConfig {
+            telemetry: kdl_bool(children, "telemetry")?.unwrap_or(false),
+            max_links: urf::kdl::kdl_usize(children, "max-links")?
+                .unwrap_or(crate::switch::DEFAULT_MAX_LINKS),
+        })
     };
-
-    Ok(NodeConfig { telemetry, max_links })
+    read().map_err(|e| e.under("node").into())
 }
 
 /// The one `address` node of `children`, whose first argument names
 /// its kind.  A second address is refused with `only` as the reason.
-fn address_node<'a>(
-    children: &'a kdl::KdlDocument,
-    label: &str,
-    only: &str,
-) -> Result<&'a kdl::KdlNode, ConfigError> {
-    let mut addresses = children.nodes().iter().filter(|n| n.name().value() == "address");
-    let node = addresses
-        .next()
-        .ok_or_else(|| ConfigError::MissingField { node: label.to_owned(), field: "address" })?;
+fn address_node<'a>(children: &'a kdl::KdlDocument, only: &str) -> Result<&'a kdl::KdlNode, Error> {
+    let mut addresses = nodes_named(children, "address");
+    let node = addresses.next().ok_or_else(|| Error::Missing("address".into()))?;
     if let Some(second) = addresses.next() {
-        return Err(ConfigError::InvalidValue {
-            node: label.to_owned(),
-            field: "address",
-            value: address_kind(second).to_owned(),
-            reason: only.to_owned(),
-        });
+        let kind = second.get(0).map(urf::kdl::shown).unwrap_or_default();
+        return Err(invalid("address", kind, only).into());
     }
     Ok(node)
 }
 
-/// The kind an `address` node names: its first argument.
-fn address_kind(node: &kdl::KdlNode) -> &str {
-    node.get(0).and_then(|v| v.as_string()).unwrap_or_default()
-}
-
-/// The string after the kind of an `address` node.
-fn address_value<'a>(
-    node: &'a kdl::KdlNode,
-    label: &str,
-    field: &'static str,
-    expected: &'static str,
-) -> Result<&'a str, ConfigError> {
-    node.get(1).and_then(|v| v.as_string()).ok_or_else(|| ConfigError::WrongType {
-        node: label.to_owned(),
-        field,
-        expected,
-    })
-}
-
 /// `sessions { address tcp "host" port }` or `sessions { address unix
 /// "path" }`: where the session daemon reaches this node.
-fn parse_sessions(doc: &kdl::KdlDocument) -> Result<urf::listen::Listen, ConfigError> {
-    let node = require_node(doc, "sessions")?;
-    let children = children(node, "sessions")?;
-    let address =
-        address_node(children, "sessions", "the session interface is served in one place")?;
-    match address_kind(address) {
-        "tcp" => {
-            let host = address_value(address, "sessions", "address tcp", "a host")?;
-            let port = address.get(2).and_then(kdl::KdlValue::as_integer).ok_or_else(|| {
-                ConfigError::WrongType {
-                    node: "sessions".into(),
-                    field: "address tcp",
-                    expected: "a port",
-                }
-            })?;
-            let port = to_u16(port, "sessions", "address tcp")?;
-            let ip: std::net::IpAddr = host.parse().map_err(|_| ConfigError::InvalidValue {
-                node: "sessions".into(),
-                field: "address tcp",
-                value: host.to_owned(),
-                reason: "expected an IP address".into(),
-            })?;
-            Ok(urf::listen::Listen::Tcp(std::net::SocketAddr::new(ip, port)))
+fn parse_sessions(doc: &kdl::KdlDocument) -> Result<urf::listen::Listen, Error> {
+    let node = kdl_node(doc, "sessions").ok_or_else(|| Error::Missing("sessions".into()))?;
+    let children = block(node, "sessions")?;
+    let read = || -> Result<urf::listen::Listen, Error> {
+        let address = address_node(children, "the session interface is served in one place")?;
+        match address.get(0).and_then(kdl::KdlValue::as_string).unwrap_or_default() {
+            "tcp" => {
+                let (host, port) = urf::kdl::tcp_address(address, "address tcp")?;
+                let ip: std::net::IpAddr = host
+                    .parse()
+                    .map_err(|_| invalid("address tcp", &host, "expected an IP address"))?;
+                Ok(urf::listen::Listen::Tcp(std::net::SocketAddr::new(ip, port)))
+            }
+            "unix" => {
+                let path = string_of(
+                    "address unix",
+                    address.get(1).ok_or_else(|| invalid("address unix", "", "expected a path"))?,
+                )?;
+                Ok(urf::listen::Listen::Unix(path.into()))
+            }
+            other => Err(invalid("address", other, "expected tcp or unix").into()),
         }
-        "unix" => {
-            let path = address_value(address, "sessions", "address unix", "a path")?;
-            Ok(urf::listen::Listen::Unix(path.into()))
-        }
-        other => Err(ConfigError::InvalidValue {
-            node: "sessions".into(),
-            field: "address",
-            value: other.to_owned(),
-            reason: "expected tcp or unix".into(),
-        }),
-    }
+    };
+    read().map_err(|e| e.under("sessions"))
 }
 
 /// The `mqtt` stanza: the broker the monitor's publisher speaks to.
@@ -866,53 +569,46 @@ pub(crate) struct MqttConfig {
     pub(crate) password: String,
 }
 
-fn parse_mqtt(doc: &kdl::KdlDocument) -> Result<Option<MqttConfig>, ConfigError> {
-    let Some(node) = doc.get("mqtt") else {
+fn parse_mqtt(doc: &kdl::KdlDocument) -> Result<Option<MqttConfig>, Error> {
+    let Some(node) = kdl_node(doc, "mqtt") else {
         return Ok(None);
     };
-    let children = children(node, "mqtt")?;
-    let address = address_node(children, "mqtt", "a broker is one place")?;
-    if address_kind(address) != "tcp" {
-        return Err(ConfigError::InvalidValue {
-            node: "mqtt".into(),
-            field: "address",
-            value: address_kind(address).to_owned(),
-            reason: "a broker is reached over tcp".into(),
-        });
-    }
-    let host = address_value(address, "mqtt", "address tcp", "a host")?.to_owned();
-    let port = address.get(2).and_then(kdl::KdlValue::as_integer).ok_or_else(|| {
-        ConfigError::WrongType { node: "mqtt".into(), field: "address tcp", expected: "a port" }
-    })?;
-    let port = to_u16(port, "mqtt", "address tcp")?;
-    Ok(Some(MqttConfig {
-        host,
-        port,
-        user: opt_str_arg(children, "user").unwrap_or_default().to_owned(),
-        password: opt_str_arg(children, "password").unwrap_or_default().to_owned(),
-    }))
+    let children = block(node, "mqtt")?;
+    let read = || -> Result<MqttConfig, Error> {
+        let address = address_node(children, "a broker is one place")?;
+        let kind = address.get(0).and_then(kdl::KdlValue::as_string).unwrap_or_default();
+        if kind != "tcp" {
+            return Err(invalid("address", kind, "a broker is reached over tcp").into());
+        }
+        let (host, port) = urf::kdl::tcp_address(address, "address tcp")?;
+        Ok(MqttConfig {
+            host,
+            port,
+            user: kdl_str(children, "user")?.unwrap_or_default(),
+            password: kdl_str(children, "password")?.unwrap_or_default(),
+        })
+    };
+    read().map(Some).map_err(|e| e.under("mqtt"))
 }
 
-fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>, ConfigError> {
+fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>, Error> {
     let mut modems = BTreeMap::new();
-    for node in doc.nodes().iter().filter(|n| n.name().value() == "modem") {
-        let name = first_str(node, "modem", "name (first argument)")?.to_owned();
+    for node in nodes_named(doc, "modem") {
+        let name = argument(node, "modem")?;
         let label = format!("modem \"{name}\"");
-        let children = children(node, &label)?;
-        let address = address_node(children, &label, "a modem is at one address")?;
-        let address = urf::kdl::service_address(address, &format!("{label}.address"))?;
+        let children = block(node, &label)?;
+        let read = || -> Result<urf::dial::Address, Error> {
+            let address = address_node(children, "a modem is at one address")?;
+            Ok(urf::kdl::service_address(address, "address")?)
+        };
+        let address = read().map_err(|e| e.under(&label))?;
         if modems.contains_key(&name) {
-            return Err(ConfigError::InvalidValue {
-                node: "modem".into(),
-                field: "name",
-                value: name,
-                reason: "duplicate modem name".into(),
-            });
+            return Err(invalid("modem", name, "duplicate modem name").into());
         }
         modems.insert(name.clone(), ModemConfig { name: name.into(), address });
     }
     if modems.is_empty() {
-        return Err(ConfigError::MissingNode("modem"));
+        return Err(Error::Missing("modem".into()));
     }
     Ok(modems)
 }
@@ -922,212 +618,148 @@ fn parse_modems(doc: &kdl::KdlDocument) -> Result<BTreeMap<String, ModemConfig>,
 fn check_ports_on_modems(
     modems: &BTreeMap<String, ModemConfig>,
     ports: &BTreeMap<port::Name, PortConfig>,
-) -> Result<(), ConfigError> {
+) -> Result<(), Error> {
     let mut on_channel: BTreeMap<(&str, &str), &str> = BTreeMap::new();
     for port in ports.values() {
+        let label = format!("port \"{}\"", port.name);
         if !modems.contains_key(&*port.modem) {
-            return Err(ConfigError::InvalidValue {
-                node: format!("port \"{}\"", port.name),
-                field: "modem",
-                value: port.modem.to_string(),
-                reason: format!(
+            return Err(invalid(
+                "modem",
+                &port.modem,
+                format!(
                     "no such modem; the modems are {}",
                     modems.keys().map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ")
                 ),
-            });
+            )
+            .under(&label)
+            .into());
         }
         if let Some(other) = on_channel.insert((&*port.modem, &*port.channel), &port.name) {
-            return Err(ConfigError::InvalidValue {
-                node: format!("port \"{}\"", port.name),
-                field: "channel",
-                value: port.channel.to_string(),
-                reason: format!("already port \"{other}\" on modem \"{}\"", port.modem),
-            });
+            return Err(invalid(
+                "channel",
+                &port.channel,
+                format!("already port \"{other}\" on modem \"{}\"", port.modem),
+            )
+            .under(&label)
+            .into());
         }
     }
     if let Some(unused) =
         modems.keys().find(|name| !ports.values().any(|p| p.modem == name.as_str()))
     {
-        return Err(ConfigError::InvalidValue {
-            node: "modem".into(),
-            field: "name",
-            value: unused.clone(),
-            reason: "no port is on it".into(),
-        });
+        return Err(invalid("modem", unused, "no port is on it").into());
     }
     Ok(())
 }
 
-fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<port::Name, PortConfig>, ConfigError> {
+fn parse_ports(doc: &kdl::KdlDocument) -> Result<BTreeMap<port::Name, PortConfig>, Error> {
     let mut ports = BTreeMap::new();
 
-    for (at, node) in doc.nodes().iter().filter(|n| n.name().value() == "port").enumerate() {
+    for (at, node) in nodes_named(doc, "port").enumerate() {
         // A port is numbered by where it stands in the file, so no
         // two can claim one number and none can be left out.
         // The top number is the loopback's, which no port may take.
-        let number = u16::try_from(at + 1)
-            .ok()
-            .filter(|&n| n <= port::HIGHEST)
-            .and_then(port::Id::new)
-            .ok_or(ConfigError::OutOfRange {
-                node: "port".into(),
-                field: "count",
-                value: at as i128 + 1,
-                range: "1..=65534",
-            })?;
+        let number = bounded("port", at as i128 + 1, "at most 65534 ports", |n| {
+            u16::try_from(n).ok().filter(|&n| n <= port::HIGHEST).and_then(port::Id::new)
+        })?;
         let port = parse_port(node, number)?;
         if ports.contains_key(&port.name) {
-            return Err(ConfigError::InvalidValue {
-                node: "port".into(),
-                field: "name",
-                value: port.name.to_string(),
-                reason: "duplicate port name".into(),
-            });
+            return Err(invalid("port", &port.name, "duplicate port name").into());
         }
         ports.insert(port.name.clone(), port);
     }
 
     if ports.is_empty() {
-        return Err(ConfigError::MissingNode("port"));
+        return Err(Error::Missing("port".into()));
     }
 
     Ok(ports)
 }
 
-fn parse_medium(children: &kdl::KdlDocument, port_label: &str) -> Result<Medium, ConfigError> {
-    match opt_int(children, "rate") {
+fn parse_medium(children: &kdl::KdlDocument) -> Result<Medium, Error> {
+    let rate =
+        kdl_bounded(children, "rate", "an integer from 1 to 4294967295 (bits per second)", |n| {
+            u32::try_from(n).ok().and_then(NonZeroU32::new)
+        });
+    match rate? {
         Some(_) if children.get("modulation").is_some() || children.get("framing").is_some() => {
-            Err(ConfigError::InvalidValue {
-                node: port_label.to_owned(),
-                field: "rate",
-                value: "with modulation or framing".into(),
-                reason: "a port on a wire has a rate, and a radio a modulation and framing".into(),
-            })
+            Err(invalid(
+                "rate",
+                "with modulation or framing",
+                "a port on a wire has a rate, and a radio a modulation and framing",
+            )
+            .into())
         }
-        Some(rate) => Ok(Medium::Wire {
-            rate: u32::try_from(rate).ok().and_then(NonZeroU32::new).ok_or_else(|| {
-                ConfigError::OutOfRange {
-                    node: port_label.to_owned(),
-                    field: "rate",
-                    value: rate,
-                    range: "1..=4294967295 (bits per second)",
-                }
-            })?,
-        }),
-        None => radio(children, port_label),
+        Some(rate) => Ok(Medium::Wire { rate }),
+        None => radio(children),
     }
 }
 
-fn port_name(text: &str) -> Result<port::Name, ConfigError> {
-    urf::types::port::Name::parse(text).map(|name| port::Name::from(name.to_string())).map_err(
-        |e| ConfigError::InvalidValue {
-            node: "port".to_owned(),
-            field: "name (first argument)",
-            value: text.to_owned(),
-            reason: e.to_string(),
-        },
-    )
+fn port_name(text: &str) -> Result<port::Name, Invalid> {
+    urf::types::port::Name::parse(text)
+        .map(|name| port::Name::from(name.to_string()))
+        .map_err(|e| invalid("port", text, e.to_string()))
 }
 
-fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, ConfigError> {
-    let name = port_name(first_str(node, "port", "name (first argument)")?)?;
-
-    let children = children(node, &format!("port \"{name}\""))?;
-
-    let port_label = format!("port \"{name}\"");
-
-    let modem = require_str_arg(children, &port_label, "modem")?.to_owned();
-    let channel = require_str_arg(children, &port_label, "channel")?.to_owned();
-
-    let medium = parse_medium(children, &port_label)?;
-    let ax25 = parse_ax25_params(children, &port_label)?;
-
-    let digipeat_to = parse_digipeat_to(children, &port_label)?;
-
-    let digipeat = opt_enum(children, &port_label, "digipeat")?.unwrap_or_default();
-    let digipeat_n_n = parse_digipeat_n_n(children, &port_label)?;
-    let digipeat_preempt = opt_enum(children, &port_label, "digipeat-preempt")?;
-    let netrom = parse_port_netrom(children, &port_label)?;
-    let arngll = parse_port_arngll(children, &port_label)?;
-
-    Ok(PortConfig {
-        name,
-        number,
-        modem: modem.into(),
-        channel: channel.into(),
-        medium,
-        ax25,
-        digipeat_to,
-        digipeat,
-        digipeat_n_n,
-        digipeat_preempt,
-        netrom,
-        arngll,
-    })
+fn parse_port(node: &kdl::KdlNode, number: port::Id) -> Result<PortConfig, Error> {
+    let name = port_name(&argument(node, "port")?)?;
+    let label = format!("port \"{name}\"");
+    let children = block(node, &label)?;
+    let read = || -> Result<PortConfig, Error> {
+        Ok(PortConfig {
+            number,
+            modem: required(kdl_str(children, "modem")?, "modem")?.into(),
+            channel: required(kdl_str(children, "channel")?, "channel")?.into(),
+            medium: parse_medium(children)?,
+            ax25: parse_ax25_params(children)?,
+            digipeat_to: kdl_bounded(children, "digipeat-to", "an integer from 1 to 65535", |n| {
+                u16::try_from(n).ok().and_then(port::Id::new)
+            })?,
+            digipeat: opt_enum(children, "digipeat")?.unwrap_or_default(),
+            digipeat_n_n: parse_digipeat_n_n(children)?,
+            digipeat_preempt: opt_enum(children, "digipeat-preempt")?,
+            netrom: parse_port_netrom(children)?,
+            arngll: parse_port_arngll(children)?,
+            name: name.clone(),
+        })
+    };
+    read().map_err(|e| e.under(&label))
 }
 
 /// A radio port's modulation and framing.
-fn radio(children: &kdl::KdlDocument, port_label: &str) -> Result<Medium, ConfigError> {
+fn radio(children: &kdl::KdlDocument) -> Result<Medium, Error> {
     Ok(Medium::Radio {
-        modulation: one_enum(children, port_label, "modulation")?,
-        framing: one_enum(children, port_label, "framing")?,
+        modulation: one_enum(children, "modulation")?,
+        framing: one_enum(children, "framing")?,
     })
 }
 
-fn parse_arngll_security(node: &kdl::KdlNode, parent: &str) -> Result<ArngllSecurity, ConfigError> {
+fn parse_arngll_security(node: &kdl::KdlNode) -> Result<ArngllSecurity, Error> {
     use protocol::arngll::MicLen;
-    let label = format!("{parent} security");
     let empty = kdl::KdlDocument::new();
     let children = node.children().unwrap_or(&empty);
-    let mic = match opt_int(children, "mic") {
+    let mic = match kdl_integer(children, "mic")? {
         None | Some(8) => MicLen::Octets8,
         Some(4) => MicLen::Octets4,
         Some(12) => MicLen::Octets12,
         Some(16) => MicLen::Octets16,
-        Some(other) => {
-            return Err(ConfigError::OutOfRange {
-                node: label,
-                field: "mic",
-                value: other,
-                range: "4, 8, 12 or 16 octets",
-            });
-        }
+        Some(other) => return Err(invalid("mic", other, "expected 4, 8, 12 or 16 octets").into()),
     };
-    let counter_file = opt_str_arg(children, "counter-file")
-        .ok_or_else(|| ConfigError::MissingField { node: label.clone(), field: "counter-file" })?
-        .into();
-    let (pair_keys, index_keys) = parse_arngll_keys(children, &label)?;
-    let send_key = match opt_int(children, "send-index") {
-        None => None,
-        Some(v) => {
-            let named =
-                u8::try_from(v).ok().and_then(|i| index_keys.get(&i).map(|key| (i, key.clone())));
-            Some(named.ok_or(ConfigError::OutOfRange {
-                node: label.clone(),
-                field: "send-index",
-                value: v,
-                range: "an index a key names",
-            })?)
-        }
-    };
+    let counter_file = required(kdl_str(children, "counter-file")?, "counter-file")?.into();
+    let (pair_keys, index_keys) = parse_arngll_keys(children)?;
+    let send_key = kdl_bounded(children, "send-index", "an index a key names", |n| {
+        u8::try_from(n).ok().and_then(|i| index_keys.get(&i).map(|key| (i, key.clone())))
+    })?;
     Ok(ArngllSecurity { mic, counter_file, pair_keys, index_keys, send_key })
 }
 
 /// A `key` node's first argument: an AES-128 key as 32 hexadecimal
 /// digits.
-fn parse_aes_key(
-    label: &str,
-    node: &kdl::KdlNode,
-) -> Result<protocol::arngll::security::Key, ConfigError> {
-    let text = node.get(0).and_then(|v| v.as_string()).unwrap_or_default();
-    let invalid = || ConfigError::InvalidValue {
-        node: label.to_owned(),
-        field: "key",
-        value: text.to_owned(),
-        reason: "an AES-128 key is 32 hexadecimal digits".into(),
-    };
+fn parse_aes_key(node: &kdl::KdlNode) -> Result<protocol::arngll::security::Key, Invalid> {
+    let text = argument(node, "key")?;
     let mut octets = [0u8; 16];
-    hex::decode_to_slice(text, &mut octets).map_err(|_| invalid())?;
+    hex::decode_to_slice(&text, &mut octets)
+        .map_err(|_| invalid("key", &text, "an AES-128 key is 32 hexadecimal digits"))?;
     Ok(protocol::arngll::security::Key::new(octets))
 }
 
@@ -1136,211 +768,172 @@ fn parse_aes_key(
 #[allow(clippy::type_complexity)]
 fn parse_arngll_keys(
     children: &kdl::KdlDocument,
-    label: &str,
 ) -> Result<
     (
         std::collections::HashMap<HamAddr, protocol::arngll::security::Key>,
         BTreeMap<u8, protocol::arngll::security::Key>,
     ),
-    ConfigError,
+    Invalid,
 > {
     let mut pair_keys = std::collections::HashMap::new();
     let mut index_keys = BTreeMap::new();
-    for node in children.nodes().iter().filter(|n| n.name().value() == "key") {
+    for node in nodes_named(children, "key") {
         match (node.get("peer"), node.get("index")) {
             (Some(peer), None) => {
-                let peer = peer.as_string().unwrap_or_default();
-                let addr =
-                    HamAddr::try_from_callsign(peer).map_err(|e| ConfigError::InvalidValue {
-                        node: label.to_owned(),
-                        field: "key peer",
-                        value: peer.to_owned(),
-                        reason: e.to_string(),
-                    })?;
-                pair_keys.insert(addr, parse_aes_key(label, node)?);
+                let peer = string_of("key peer", peer)?;
+                let addr = HamAddr::try_from_callsign(&peer)
+                    .map_err(|e| invalid("key peer", &peer, e.to_string()))?;
+                pair_keys.insert(addr, parse_aes_key(node)?);
             }
             (None, Some(index)) => {
-                let index =
-                    index.as_integer().and_then(|i| u8::try_from(i).ok()).ok_or_else(|| {
-                        ConfigError::InvalidValue {
-                            node: label.to_owned(),
-                            field: "key index",
-                            value: index.to_string(),
-                            reason: "an index is 0-255".into(),
-                        }
-                    })?;
-                index_keys.insert(index, parse_aes_key(label, node)?);
+                let index = urf::kdl::integer_of("key index", index)?;
+                let index = ranged("key index", index, 0, 255)?;
+                index_keys.insert(index, parse_aes_key(node)?);
             }
             _ => {
-                return Err(ConfigError::InvalidValue {
-                    node: label.to_owned(),
-                    field: "key",
-                    value: as_written(node),
-                    reason: "a key names a peer= or an index=, and not both".into(),
-                });
+                return Err(invalid(
+                    "key",
+                    as_written(node),
+                    "a key names a peer= or an index=, and not both",
+                ));
             }
         }
     }
     Ok((pair_keys, index_keys))
 }
 
-fn parse_port_arngll(doc: &kdl::KdlDocument, parent: &str) -> Result<PortArngll, ConfigError> {
-    let Some(node) = doc.get("arngll") else {
+fn parse_port_arngll(doc: &kdl::KdlDocument) -> Result<PortArngll, Error> {
+    let Some(node) = kdl_node(doc, "arngll") else {
         return Ok(PortArngll::default());
     };
-    let label = format!("{parent} arngll");
-    let mut policy = PortArngll::default();
-    if let Some(children) = node.children() {
-        if let Some(d) = opt_duration(children, &label, "ack-timeout", Bare::Milliseconds)? {
+    let read = || -> Result<PortArngll, Error> {
+        let mut policy = PortArngll::default();
+        let Some(children) = node.children() else {
+            return Ok(policy);
+        };
+        if let Some(d) = kdl_duration(children, "ack-timeout")? {
             policy.retry.ack_timeout = d;
         }
-        if let Some(v) = opt_int(children, "retries") {
-            policy.retry.retries = to_u8(v, &label, "retries")?;
+        if let Some(retries) = kdl_integer(children, "retries")? {
+            policy.retry.retries = ranged("retries", retries, 0, 255)?;
         }
-        if let Some(v) = opt_int(children, "beacon-interval") {
-            let seconds = bounded(v, &label, "beacon-interval", "1..", |v| {
-                u64::try_from(v).ok().filter(|&s| s > 0)
-            })?;
-            policy.beacon_interval = Some(Duration::from_secs(seconds));
-        }
-        if let Some(v) = opt_int(children, "protocol") {
-            policy.protocol = bounded(v, &label, "protocol", "0..=2097151", |v| {
-                u32::try_from(v).ok().filter(|&p| p <= protocol::arngll::beacon::MAX_PROTOCOL)
-            })?;
-        }
-        if let Some(name) = opt_str_arg(children, "network-name") {
-            if name.len() > 16 {
-                return Err(ConfigError::InvalidValue {
-                    node: label.clone(),
-                    field: "network-name",
-                    value: name.to_owned(),
-                    reason: "at most 16 bytes".into(),
-                });
+        if let Some(interval) = kdl_duration(children, "beacon-interval")? {
+            if interval.is_zero() {
+                return Err(invalid("beacon-interval", "0", "must be greater than zero").into());
             }
-            policy.network_name = Some(name.to_owned());
+            policy.beacon_interval = Some(interval);
         }
-        if let Some(v) = opt_int(children, "netid") {
-            policy.netid = Some(to_u16(v, &label, "netid")?);
+        if let Some(protocol) =
+            kdl_bounded(children, "protocol", "an integer from 0 to 2097151", |n| {
+                u32::try_from(n).ok().filter(|&p| p <= protocol::arngll::beacon::MAX_PROTOCOL)
+            })?
+        {
+            policy.protocol = protocol;
         }
-        if let Some(security) = children.get("security") {
-            policy.security = Some(parse_arngll_security(security, &label)?);
+        if let Some(name) = kdl_str(children, "network-name")? {
+            if name.len() > 16 {
+                return Err(invalid("network-name", name, "at most 16 bytes").into());
+            }
+            policy.network_name = Some(name);
         }
-    }
-    Ok(policy)
+        policy.netid = urf::kdl::kdl_u16(children, "netid")?;
+        if let Some(security) = kdl_node(children, "security") {
+            policy.security =
+                Some(parse_arngll_security(security).map_err(|e| e.under("security"))?);
+        }
+        Ok(policy)
+    };
+    read().map_err(|e| e.under("arngll"))
 }
 
-fn parse_port_netrom(doc: &kdl::KdlDocument, parent: &str) -> Result<PortNetrom, ConfigError> {
-    let Some(node) = doc.get("netrom") else {
+fn parse_port_netrom(doc: &kdl::KdlDocument) -> Result<PortNetrom, Error> {
+    let Some(node) = kdl_node(doc, "netrom") else {
         return Ok(PortNetrom::default());
     };
-    let label = format!("{parent} netrom");
-    let mut policy = PortNetrom::default();
-    if let Some(children) = node.children() {
-        if let Some(enabled) = opt_bool(children, &label, "enabled")? {
+    let read = || -> Result<PortNetrom, Invalid> {
+        let mut policy = PortNetrom::default();
+        let Some(children) = node.children() else {
+            return Ok(policy);
+        };
+        if let Some(enabled) = kdl_bool(children, "enabled")? {
             policy.enabled = enabled;
         }
-        if let Some(v) = opt_int(children, "quality") {
-            policy.quality = Some(to_quality(v, &label, "quality")?);
-        }
-        if let Some(normalize) = opt_bool(children, &label, "normalize")? {
+        policy.quality = quality(children, "quality")?;
+        if let Some(normalize) = kdl_bool(children, "normalize")? {
             policy.normalize = normalize;
         }
-    }
-    Ok(policy)
+        Ok(policy)
+    };
+    read().map_err(|e| e.under("netrom").into())
 }
 
-fn parse_ax25_params(doc: &kdl::KdlDocument, parent: &str) -> Result<Ax25Params, ConfigError> {
+fn parse_ax25_params(doc: &kdl::KdlDocument) -> Result<Ax25Params, Error> {
     let mut params = Ax25Params::default();
 
-    if let Some(d) = opt_duration(doc, parent, "t1", Bare::Milliseconds)? {
+    if let Some(d) = kdl_duration(doc, "t1")? {
         params.link.t1 = d;
     }
-    if let Some(d) = opt_duration(doc, parent, "t2", Bare::Milliseconds)? {
+    if let Some(d) = kdl_duration(doc, "t2")? {
         params.link.t2 = d;
     }
-    if let Some(d) = opt_duration(doc, parent, "t3", Bare::Milliseconds)? {
+    if let Some(d) = kdl_duration(doc, "t3")? {
         params.link.t3 = d;
     }
-    if let Some(v) = opt_int(doc, "n2") {
-        params.link.n2 = to_nonzero_u8(v, parent, "n2")?;
+    if let Some(n2) = kdl_bounded(doc, "n2", "an integer from 1 to 255", |n| {
+        u8::try_from(n).ok().and_then(NonZeroU8::new)
+    })? {
+        params.link.n2 = n2;
     }
-    if let Some(v) = opt_int(doc, "xid-retries") {
-        params.link.xid_retries = to_u8(v, parent, "xid-retries")?;
+    if let Some(v) = kdl_integer(doc, "xid-retries")? {
+        params.link.xid_retries = ranged("xid-retries", v, 0, 255)?;
     }
-    if let Some(v) = opt_int(doc, "max-frame-size") {
-        params.link.max_info_len = to_nonzero_u16(v, parent, "max-frame-size")?;
+    if let Some(len) = nonzero_u16(doc, "max-frame-size")? {
+        params.link.max_info_len = len;
     }
-    if let Some(v) = opt_int(doc, "window-size") {
-        // The most a link asks for by default; a v2.2 link may agree to
-        // more when it negotiates modulo 128.
-        params.link.window_size = bounded(v, parent, "window-size", "1..=7", |v| {
-            u8::try_from(v).ok().and_then(Mod8Window::new)
-        })?;
+    // The most a link asks for by default; a v2.2 link may agree to
+    // more when it negotiates modulo 128.
+    if let Some(window) = kdl_bounded(doc, "window-size", "an integer from 1 to 7", |n| {
+        u8::try_from(n).ok().and_then(Mod8Window::new)
+    })? {
+        params.link.window_size = window;
     }
-    if let Some(node) = doc.get("kill-timeout") {
-        params.kill_timeout = kill_timeout(node, parent)?;
+    if let Some(node) = kdl_node(doc, "kill-timeout") {
+        params.kill_timeout = kill_timeout(node)?;
     }
-    if let Some(d) = opt_duration(doc, parent, "frame-lifetime", Bare::Milliseconds)? {
+    if let Some(d) = kdl_duration(doc, "frame-lifetime")? {
         params.frame_lifetime = Some(d);
     }
-    if let Some(compression) = opt_bool(doc, parent, "compression")? {
+    if let Some(compression) = kdl_bool(doc, "compression")? {
         params.link.compression = compression;
     }
-    if let Some(dama_slave) = opt_bool(doc, parent, "dama-slave")? {
+    if let Some(dama_slave) = kdl_bool(doc, "dama-slave")? {
         params.dama_slave = dama_slave;
     }
 
-    validate_ax25_params(&params, parent)?;
+    validate_ax25_params(&params)?;
     Ok(params)
 }
 
 /// Domain-level validation of AX.25 parameters.
-fn validate_ax25_params(params: &Ax25Params, parent: &str) -> Result<(), ConfigError> {
-    let reject = |field: &'static str, value: String, reason: String| ConfigError::InvalidValue {
-        node: parent.to_owned(),
-        field,
-        value,
-        reason,
-    };
-
+fn validate_ax25_params(params: &Ax25Params) -> Result<(), Invalid> {
     if params.link.t1.is_zero() {
-        return Err(reject("t1", "0".into(), "must be greater than zero".into()));
+        return Err(invalid("t1", "0", "must be greater than zero"));
     }
     if params.link.t2 >= params.link.t1 {
-        return Err(reject(
+        return Err(invalid(
             "t2",
-            params.link.t2.as_millis().to_string(),
-            format!("must be less than t1 ({}ms)", params.link.t1.as_millis(),),
+            format!("{}ms", params.link.t2.as_millis()),
+            format!("must be less than t1 ({}ms)", params.link.t1.as_millis()),
         ));
     }
     if params.frame_lifetime.is_some_and(|lifetime| lifetime.is_zero()) {
-        return Err(reject("frame-lifetime", "0".into(), "must be greater than zero".into()));
+        return Err(invalid("frame-lifetime", "0", "must be greater than zero"));
     }
 
     Ok(())
 }
 
-/// The port a port's digipeated frames leave by, when it names one.
-fn parse_digipeat_to(
-    doc: &kdl::KdlDocument,
-    parent: &str,
-) -> Result<Option<port::Id>, ConfigError> {
-    opt_int(doc, "digipeat-to")
-        .map(|n| {
-            u16::try_from(n).ok().and_then(port::Id::new).ok_or(ConfigError::OutOfRange {
-                node: parent.to_owned(),
-                field: "digipeat-to",
-                value: n,
-                range: "1..=65535",
-            })
-        })
-        .transpose()
-}
-
-fn parse_digipeat_n_n(
-    doc: &kdl::KdlDocument,
-    parent: &str,
-) -> Result<Vec<protocol::ax25::n_n::Alias>, ConfigError> {
+fn parse_digipeat_n_n(doc: &kdl::KdlDocument) -> Result<Vec<protocol::ax25::n_n::Alias>, Invalid> {
     use protocol::ax25::n_n::Kind;
     let mut aliases: Vec<protocol::ax25::n_n::Alias> = Vec::new();
     for node in doc.nodes() {
@@ -1349,42 +942,30 @@ fn parse_digipeat_n_n(
             "digipeat-flood" => ("digipeat-flood", Kind::Flood),
             _ => continue,
         };
-        let (name, alias) = n_n_alias(node, parent, field, kind)?;
+        let (name, alias) = n_n_alias(node, field, kind)?;
         if aliases.iter().any(|a| a.name() == alias.name()) {
-            return Err(ConfigError::InvalidValue {
-                node: parent.to_owned(),
-                field,
-                value: name.to_owned(),
-                reason: format!("{} is named twice", alias.name()),
-            });
+            return Err(invalid(field, name, format!("{} is named twice", alias.name())));
         }
         aliases.push(alias);
     }
     Ok(aliases)
 }
 
-fn n_n_alias<'a>(
-    node: &'a kdl::KdlNode,
-    parent: &str,
-    field: &'static str,
+fn n_n_alias(
+    node: &kdl::KdlNode,
+    field: &str,
     kind: protocol::ax25::n_n::Kind,
-) -> Result<(&'a str, protocol::ax25::n_n::Alias), ConfigError> {
-    let wrong = |expected| ConfigError::WrongType { node: parent.to_owned(), field, expected };
-    let name =
-        node.get(0).and_then(kdl::KdlValue::as_string).ok_or_else(|| wrong("an alias name"))?;
-    let hops =
-        node.get("hops").and_then(kdl::KdlValue::as_integer).ok_or_else(|| wrong("hops=1..=7"))?;
-    let out_of_range =
-        || ConfigError::OutOfRange { node: parent.to_owned(), field, value: hops, range: "1..=7" };
-    let honoured = u8::try_from(hops).map_err(|_| out_of_range())?;
-    let alias = protocol::ax25::n_n::Alias::new(name, honoured, kind).map_err(|e| match e {
-        protocol::ax25::n_n::Error::Hops(_) => out_of_range(),
-        e => ConfigError::InvalidValue {
-            node: parent.to_owned(),
-            field,
-            value: name.to_owned(),
-            reason: e.to_string(),
-        },
+) -> Result<(String, protocol::ax25::n_n::Alias), Invalid> {
+    let name = argument(node, field)?;
+    let hops_key = format!("{field} hops");
+    let hops = node.get("hops").ok_or_else(|| invalid(&hops_key, "", "expected hops=1..=7"))?;
+    let hops = urf::kdl::integer_of(&hops_key, hops)?;
+    let honoured: u8 = ranged(&hops_key, hops, 1, 7)?;
+    let alias = protocol::ax25::n_n::Alias::new(&name, honoured, kind).map_err(|e| match e {
+        protocol::ax25::n_n::Error::Hops(_) => {
+            invalid(&hops_key, hops, "expected an integer from 1 to 7")
+        }
+        e => invalid(field, &name, e.to_string()),
     })?;
     Ok((name, alias))
 }
@@ -1406,70 +987,37 @@ fn n_n_alias<'a>(
 /// ```
 fn parse_peers(
     doc: &kdl::KdlDocument,
-) -> Result<BTreeMap<station::Id, protocol::ax25::Version>, ConfigError> {
-    use protocol::ax25::Version;
-
-    let Some(node) = doc.get("peers") else {
+) -> Result<BTreeMap<station::Id, protocol::ax25::Version>, Error> {
+    let Some(children) = urf::kdl::kdl_children(doc, "peers") else {
         return Ok(BTreeMap::new());
     };
-
-    let Some(children) = node.children() else {
-        return Ok(BTreeMap::new());
+    let read = || -> Result<_, Invalid> {
+        let mut peers = BTreeMap::new();
+        for entry in children.nodes() {
+            let callsign = entry.name().value();
+            let id = station::Id::try_from(callsign)
+                .map_err(|e| invalid("callsign", callsign, e.to_string()))?;
+            let mode = argument(entry, callsign)?;
+            let mode = mode
+                .parse::<protocol::ax25::Version>()
+                .map_err(|_| invalid(callsign, &mode, "expected v20, v20+, v22, or auto"))?;
+            peers.insert(id, mode);
+        }
+        Ok(peers)
     };
-
-    let mut peers = BTreeMap::new();
-    for entry in children.nodes() {
-        let callsign = entry.name().value().to_string();
-        let id =
-            station::Id::try_from(callsign.as_str()).map_err(|e| ConfigError::InvalidValue {
-                node: "peers".into(),
-                field: "callsign",
-                value: callsign.clone(),
-                reason: e.to_string(),
-            })?;
-
-        let mode_str = first_str(entry, &format!("peers {callsign}"), "mode")?;
-
-        let mode = mode_str.parse::<Version>().map_err(|_| ConfigError::InvalidValue {
-            node: "peers".into(),
-            field: "mode",
-            value: mode_str.to_string(),
-            reason: "expected v20, v20+, v22, or auto".into(),
-        })?;
-
-        peers.insert(id, mode);
-    }
-
-    Ok(peers)
+    read().map_err(|e| e.under("peers").into())
 }
 
-/// The port called `name`, which `field` in node `label` names.
+/// The port called `name`, which `field` names.
 fn port_named(
     name: &str,
-    label: &str,
-    field: &'static str,
+    field: &str,
     ports: &BTreeMap<port::Name, PortConfig>,
-) -> Result<port::Id, ConfigError> {
+) -> Result<port::Id, Invalid> {
     ports.get(name).map(|port| port.number).ok_or_else(|| {
         let known: Vec<String> = ports.keys().map(|n| format!("\"{n}\"")).collect();
-        ConfigError::InvalidValue {
-            node: label.to_owned(),
-            field,
-            value: name.to_owned(),
-            reason: format!("no such port; the ports are {}", known.join(", ")),
-        }
+        invalid(field, name, format!("no such port; the ports are {}", known.join(", ")))
     })
-}
-
-/// The port a ROSE switch puts calls through to its users on,
-/// `user-port`, if it names one.
-fn parse_user_port(
-    children: &kdl::KdlDocument,
-    ports: &BTreeMap<port::Name, PortConfig>,
-) -> Result<Option<port::Id>, ConfigError> {
-    opt_str_arg(children, "user-port")
-        .map(|name| port_named(name, "rose", "user-port", ports))
-        .transpose()
 }
 
 /// The `rose` block: `address`, `route "<prefix>" via="CALL" port=N`
@@ -1480,58 +1028,54 @@ fn parse_user_port(
 fn parse_rose(
     doc: &kdl::KdlDocument,
     ports: &BTreeMap<port::Name, PortConfig>,
-) -> Result<Option<RoseConfig>, ConfigError> {
-    let Some(node) = doc.get("rose") else {
+) -> Result<Option<RoseConfig>, Error> {
+    let Some(node) = kdl_node(doc, "rose") else {
         return Ok(None);
     };
-    let children = children(node, "rose")?;
-    let params = parse_rose_params(children)?;
-    let out_of_order = parse_out_of_order(children)?;
-    let max_calls = parse_max_calls(children)?;
-    let user_port = parse_user_port(children, ports)?;
-    Ok(Some(RoseConfig { params, max_calls, out_of_order, user_port }))
+    let children = block(node, "rose")?;
+    let read = || -> Result<RoseConfig, Invalid> {
+        Ok(RoseConfig {
+            params: parse_rose_params(children)?,
+            max_calls: parse_max_calls(children)?,
+            out_of_order: parse_out_of_order(children)?,
+            user_port: kdl_str(children, "user-port")?
+                .map(|name| port_named(&name, "user-port", ports))
+                .transpose()?,
+        })
+    };
+    read().map(Some).map_err(|e| e.under("rose").into())
 }
 
 /// How many calls a ROSE neighbor link holds at once: one to the LCI
 /// field's top, 4095, which is what it holds when unset.
-fn parse_max_calls(children: &kdl::KdlDocument) -> Result<MaxCalls, ConfigError> {
-    let Some(v) = opt_int(children, "max-calls") else {
-        return Ok(MaxCalls::default());
-    };
-    u16::try_from(v).ok().and_then(|n| MaxCalls::try_from(n).ok()).ok_or(ConfigError::OutOfRange {
-        node: "rose".into(),
-        field: "max-calls",
-        value: v,
-        range: "1..=4095",
-    })
+fn parse_max_calls(children: &kdl::KdlDocument) -> Result<MaxCalls, Invalid> {
+    Ok(kdl_bounded(children, "max-calls", "an integer from 1 to 4095", |n| {
+        u16::try_from(n).ok().and_then(|n| MaxCalls::try_from(n).ok())
+    })?
+    .unwrap_or_default())
 }
 
 /// How long a ROSE neighbor that cannot be reached is out of order:
 /// one to ten minutes, as Linux's `link_fail_timeout` bounds it, and
 /// two when unset, its default.
-fn parse_out_of_order(children: &kdl::KdlDocument) -> Result<Duration, ConfigError> {
-    let Some(period) = opt_duration(children, "rose", "out-of-order", Bare::Seconds)? else {
+fn parse_out_of_order(children: &kdl::KdlDocument) -> Result<Duration, Invalid> {
+    let Some(period) = kdl_duration(children, "out-of-order")? else {
         return Ok(crate::rose::OUT_OF_ORDER);
     };
     if (60..=600).contains(&period.as_secs()) {
         return Ok(period);
     }
-    Err(ConfigError::OutOfRange {
-        node: "rose".into(),
-        field: "out-of-order",
-        value: i128::from(period.as_secs()),
-        range: "60..=600 seconds",
-    })
+    Err(invalid("out-of-order", format!("{}s", period.as_secs()), "expected 60 to 600 seconds"))
 }
 
 /// The ROSE timers and window: the defaults, with whatever the
 /// operator set.
 fn parse_rose_params(
     children: &kdl::KdlDocument,
-) -> Result<protocol::rose::state::Params, ConfigError> {
+) -> Result<protocol::rose::state::Params, Invalid> {
     let mut params = protocol::rose::state::Params::default();
-    let secs = |field: &'static str, into: &mut Duration| -> Result<(), ConfigError> {
-        if let Some(d) = opt_duration(children, "rose", field, Bare::Seconds)? {
+    let secs = |field: &str, into: &mut Duration| -> Result<(), Invalid> {
+        if let Some(d) = kdl_duration(children, field)? {
             *into = d;
         }
         Ok(())
@@ -1540,105 +1084,81 @@ fn parse_rose_params(
     secs("t2", &mut params.t2)?;
     secs("t3", &mut params.t3)?;
     secs("hold-back", &mut params.hold_back)?;
-    if let Some(idle) = opt_duration(children, "rose", "idle", Bare::Seconds)? {
+    if let Some(idle) = kdl_duration(children, "idle")? {
         params.idle = (!idle.is_zero()).then_some(idle);
     }
-    if let Some(v) = opt_int(children, "window") {
-        params.window = protocol::rose::state::Window::new(to_u8(v, "rose", "window")?).ok_or(
-            ConfigError::OutOfRange {
-                node: "rose".into(),
-                field: "window",
-                value: v,
-                range: "1..=7",
-            },
-        )?;
+    if let Some(window) = kdl_bounded(children, "window", "an integer from 1 to 7", |n| {
+        u8::try_from(n).ok().and_then(protocol::rose::state::Window::new)
+    })? {
+        params.window = window;
     }
     Ok(params)
 }
 
-fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, ConfigError> {
-    let Some(node) = doc.get("netrom") else {
+fn parse_netrom(doc: &kdl::KdlDocument) -> Result<Option<NetromConfig>, Error> {
+    let Some(node) = kdl_node(doc, "netrom") else {
         return Ok(None);
     };
-
-    let children = children(node, "netrom")?;
-
-    let quality_val = require_int(children, "netrom", "quality")?;
-    let quality = to_quality(quality_val, "netrom", "quality")?;
-
-    let broadcast_interval =
-        require_duration(children, "netrom", "broadcast-interval", Bare::Seconds)?;
-
-    let ttl_val = require_int(children, "netrom", "ttl")?;
-    let ttl = to_u8(ttl_val, "netrom", "ttl")?;
-
-    let min_q_val = require_int(children, "netrom", "min-quality")?;
-    let min_quality = to_u8(min_q_val, "netrom", "min-quality")?;
-
-    let max_dest_val = require_int(children, "netrom", "max-destinations")?;
-    let max_destinations = to_nonzero_u16(max_dest_val, "netrom", "max-destinations")?;
-
-    let obs_val = require_int(children, "netrom", "obsolescence-init")?;
-    let obsolescence_init = to_u8(obs_val, "netrom", "obsolescence-init")?;
-
-    let ws_val = require_int(children, "netrom", "window-size")?;
-    let window =
-        u8::try_from(ws_val).ok().and_then(Window::new).ok_or(ConfigError::OutOfRange {
-            node: "netrom".into(),
-            field: "window-size",
-            value: ws_val,
-            range: "1..=127",
-        })?;
-
-    let paclen = match opt_int(children, "paclen") {
-        Some(v) => to_nonzero_u16(v, "netrom", "paclen")?,
-        None => DEFAULT_PACLEN,
+    let children = block(node, "netrom")?;
+    let read = || -> Result<NetromConfig, Error> {
+        let u8_of = |field: &str| -> Result<u8, Error> {
+            required(kdl_integer(children, field)?, field)
+                .and_then(|n| Ok(ranged(field, n, 0, 255)?))
+        };
+        Ok(NetromConfig {
+            quality: required(quality(children, "quality")?, "quality")?,
+            broadcast_interval: required(
+                kdl_duration(children, "broadcast-interval")?,
+                "broadcast-interval",
+            )?,
+            ttl: u8_of("ttl")?,
+            min_quality: u8_of("min-quality")?,
+            max_destinations: required(
+                nonzero_u16(children, "max-destinations")?,
+                "max-destinations",
+            )?,
+            obsolescence_init: u8_of("obsolescence-init")?,
+            window: required(
+                kdl_bounded(children, "window-size", "an integer from 1 to 127", |n| {
+                    u8::try_from(n).ok().and_then(Window::new)
+                })?,
+                "window-size",
+            )?,
+            paclen: nonzero_u16(children, "paclen")?.unwrap_or(DEFAULT_PACLEN),
+            n2: kdl_integer(children, "n2")?
+                .map(|n| ranged("n2", n, 0, 255))
+                .transpose()?
+                .unwrap_or(5),
+            ack_delay: kdl_duration(children, "ack-delay")?.unwrap_or(Duration::from_secs(1)),
+            inp3: kdl_node(children, "inp3")
+                .map(|inp3| parse_inp3(inp3).map_err(|e| e.under("inp3")))
+                .transpose()?,
+        })
     };
-    let n2 = match opt_int(children, "n2") {
-        Some(v) => to_u8(v, "netrom", "n2")?,
-        None => 5,
-    };
-    let ack_delay = opt_duration(children, "netrom", "ack-delay", Bare::Milliseconds)?
-        .unwrap_or(Duration::from_millis(1000));
-
-    let inp3 = children.get("inp3").map(parse_inp3).transpose()?;
-
-    Ok(Some(NetromConfig {
-        quality,
-        broadcast_interval,
-        ttl,
-        min_quality,
-        max_destinations,
-        obsolescence_init,
-        window,
-        paclen,
-        n2,
-        ack_delay,
-        inp3,
-    }))
+    read().map(Some).map_err(|e| e.under("netrom"))
 }
 
 /// The `inp3` block under `netrom`: the defaults, with whatever the
 /// operator set.
-fn parse_inp3(node: &kdl::KdlNode) -> Result<Inp3Config, ConfigError> {
+fn parse_inp3(node: &kdl::KdlNode) -> Result<Inp3Config, Invalid> {
     let mut inp3 = Inp3Config::default();
     let Some(block) = node.children() else {
         return Ok(inp3);
     };
-    let secs = |field: &'static str, into: &mut Duration| -> Result<(), ConfigError> {
-        if let Some(d) = opt_duration(block, "netrom inp3", field, Bare::Seconds)? {
+    let secs = |field: &str, into: &mut Duration| -> Result<(), Invalid> {
+        if let Some(d) = kdl_duration(block, field)? {
             *into = d;
         }
         Ok(())
     };
-    if let Some(v) = opt_int(block, "max-hops") {
-        inp3.max_hops = to_u8(v, "netrom inp3", "max-hops")?;
+    if let Some(v) = kdl_integer(block, "max-hops")? {
+        inp3.max_hops = ranged("max-hops", v, 0, 255)?;
     }
     secs("max-rtt", &mut inp3.max_rtt)?;
     secs("rtt-interval", &mut inp3.rtt_interval)?;
     secs("rtt-timeout", &mut inp3.rtt_timeout)?;
-    if let Some(v) = opt_int(block, "rtt-retries") {
-        inp3.rtt_retries = to_u8(v, "netrom inp3", "rtt-retries")?;
+    if let Some(v) = kdl_integer(block, "rtt-retries")? {
+        inp3.rtt_retries = ranged("rtt-retries", v, 0, 255)?;
     }
     secs("negative-delay", &mut inp3.negative_delay)?;
     secs("positive-delay", &mut inp3.positive_delay)?;

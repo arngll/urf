@@ -7,12 +7,12 @@ fn a_station_with_two_ports_is_numbered_in_order() {
     let modem = Address::Tcp("127.0.0.1:1234".parse().unwrap());
     let kdl = Station::new("N7LEM", &modem)
         .port("vhf", "2m")
-        .port_with("uhf", "70cm", "t1 1000\nt2 300")
+        .port_with("uhf", "70cm", "t1 \"1s\"\nt2 \"300ms\"")
         .block("netrom {\n    quality 200\n}\n")
         .to_kdl();
     assert_eq!(
         kdl,
-        "sessions {\n    address tcp \"127.0.0.1\" 0\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 1000\n    t2 300\n}\nnetrom {\n    quality 200\n}\n"
+        "sessions {\n    address tcp \"127.0.0.1\" 0\n}\n\nmodem \"tw\" {\n    address url \"http://127.0.0.1:1234\"\n}\n\nport \"vhf\" {\n    modem \"tw\"\n    channel \"2m\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n}\n\nport \"uhf\" {\n    modem \"tw\"\n    channel \"70cm\"\n    modulation \"AFSK1200\"\n    framing \"HDLC\"\n    t1 \"1s\"\n    t2 \"300ms\"\n}\nnetrom {\n    quality 200\n}\n"
     );
 }
 

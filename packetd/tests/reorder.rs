@@ -73,7 +73,7 @@ fn duplicated(dir: &LogDir) -> usize {
 
 /// The timers every port here runs: short, so a lost frame is
 /// retried within the test.
-const PORT_TIMERS: &str = "t1 1000\nt2 300\nn2 20\nframe-lifetime 500";
+const PORT_TIMERS: &str = "t1 \"1s\"\nt2 \"300ms\"\nn2 20\nframe-lifetime \"500ms\"";
 
 fn netrom_block() -> String {
     r#"

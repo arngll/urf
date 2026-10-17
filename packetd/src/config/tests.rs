@@ -94,9 +94,9 @@ port "vhf" {
     channel "2m"
     modulation "AFSK1200"
     framing "HDLC"
-    t1 3000
-    t2 1000
-    t3 30000
+    t1 "3s"
+    t2 "1s"
+    t3 "30s"
     n2 10
     max-frame-size 256
     window-size 7
@@ -105,7 +105,7 @@ port "vhf" {
         normalize #true
     }
     arngll {
-        ack-timeout 500
+        ack-timeout "500ms"
         retries 1
         beacon-interval 600
         protocol 90
@@ -214,7 +214,7 @@ port "vhf" {
 "#,
     )
     .unwrap_err();
-    assert_eq!(err.to_string(), "missing required node: modem");
+    assert_eq!(err.to_string(), "missing modem");
 }
 
 #[test]
@@ -229,7 +229,7 @@ port "vhf" {
 "#,
     ))
     .unwrap_err();
-    assert_eq!(err.to_string(), "missing required field 'modem' in node 'port \"vhf\"'");
+    assert_eq!(err.to_string(), "missing port \"vhf\" modem");
 }
 
 #[test]
@@ -253,17 +253,14 @@ port "axip" {
     .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "invalid value \"dw\" for 'modem' in node 'port \"vhf\"': no such modem; the modems are \"tw\", \"udp\""
+        "port \"vhf\" modem = \"dw\": no such modem; the modems are \"tw\", \"udp\""
     );
 }
 
 #[test]
 fn a_modem_no_port_uses_is_refused() {
     let err = Config::parse(&on_modems(VHF_ON_TW)).unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "invalid value \"udp\" for 'name' in node 'modem': no port is on it"
-    );
+    assert_eq!(err.to_string(), "modem = \"udp\": no port is on it");
 }
 
 #[test]
@@ -285,10 +282,7 @@ modem "tw" {{
 "#
     ))
     .unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "invalid value \"tw\" for 'name' in node 'modem': duplicate modem name"
-    );
+    assert_eq!(err.to_string(), "modem = \"tw\": duplicate modem name");
 }
 
 #[test]
@@ -309,7 +303,7 @@ modem "tw" {{
     .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "invalid value \"127.0.0.1 50051\" for 'modem \"tw\".address': invalid uri character"
+        "modem \"tw\" address = \"127.0.0.1 50051\": invalid uri character"
     );
 }
 
@@ -363,10 +357,7 @@ mqtt {{
 }}
 "#
     ));
-    assert_eq!(
-        err,
-        "invalid value \"unix\" for 'address' in node 'mqtt': a broker is reached over tcp"
-    );
+    assert_eq!(err, "mqtt address = \"unix\": a broker is reached over tcp");
 }
 
 const SESSIONS_TCP: &str = "address tcp \"127.0.0.1\" 50052";
@@ -418,37 +409,31 @@ fn an_address_names_its_kind() {
         urf::dial::Address::Unix("/run/timberwolf/modem.sock".into())
     );
 
-    assert_eq!(address_error("", MODEM_URL), "missing required field 'address' in node 'sessions'");
-    assert_eq!(
-        unaudited_address("tcp \"127.0.0.1\" 50052", MODEM_URL),
-        "missing required field 'address' in node 'sessions'"
-    );
-    assert_eq!(
-        address_error(SESSIONS_TCP, ""),
-        "missing required field 'address' in node 'modem \"tw\"'"
-    );
+    assert_eq!(address_error("", MODEM_URL), "missing sessions address");
+    assert_eq!(unaudited_address("tcp \"127.0.0.1\" 50052", MODEM_URL), "missing sessions address");
+    assert_eq!(address_error(SESSIONS_TCP, ""), "missing modem \"tw\" address");
     assert_eq!(
         unaudited_address("address tpc \"::1\" 60052", MODEM_URL),
-        "invalid value \"tpc\" for 'address' in node 'sessions': expected tcp or unix"
+        "sessions address = \"tpc\": expected tcp or unix"
     );
     assert_eq!(
         unaudited_address(SESSIONS_TCP, "address \"unix:/run/timberwolf/modem.sock\""),
-        "invalid value \"unix:/run/timberwolf/modem.sock\" for 'modem \"tw\".address': expected unix \"/path\" or url \"http://host:port\""
+        "modem \"tw\" address = \"unix:/run/timberwolf/modem.sock\": expected unix \"/path\" or url \"http://host:port\""
     );
     assert_eq!(
         address_error(SESSIONS_TCP, "address url \"127.0.0.1:50051\""),
-        "invalid value \"127.0.0.1:50051\" for 'modem \"tw\".address': expected http://host:port or unix:/path"
+        "modem \"tw\" address = \"127.0.0.1:50051\": expected http://host:port or unix:/path"
     );
     assert_eq!(
         address_error("address tcp \"engine\" 60052", MODEM_URL),
-        "invalid value \"engine\" for 'address tcp' in node 'sessions': expected an IP address"
+        "sessions address tcp = \"engine\": expected an IP address"
     );
     assert_eq!(
         address_error(
             "address tcp \"127.0.0.1\" 50052\n    address unix \"/run/packetd/sessions.sock\"",
             MODEM_URL
         ),
-        "invalid value \"unix\" for 'address' in node 'sessions': the session interface is served in one place"
+        "sessions address = \"unix\": the session interface is served in one place"
     );
 }
 
@@ -472,7 +457,7 @@ port \"vhf-il2p\" {{
     .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "invalid value \"2m\" for 'channel' in node 'port \"vhf-il2p\"': already port \"vhf\" on modem \"tw\""
+        "port \"vhf-il2p\" channel = \"2m\": already port \"vhf\" on modem \"tw\""
     );
 }
 
@@ -502,11 +487,11 @@ fn the_rose_channel_limit_is_one_to_the_lci_fields_top() {
     let with = |limit: &str| format!("{MINIMAL_CONFIG}rose {{\n    max-calls {limit}\n}}\n");
     assert_eq!(
         Config::parse(&with("0")).unwrap_err().to_string(),
-        "value 0 for 'max-calls' in node 'rose' out of range (1..=4095)"
+        "rose max-calls = \"0\": expected an integer from 1 to 4095"
     );
     assert_eq!(
         Config::parse(&with("4096")).unwrap_err().to_string(),
-        "value 4096 for 'max-calls' in node 'rose' out of range (1..=4095)"
+        "rose max-calls = \"4096\": expected an integer from 1 to 4095"
     );
     assert!(Config::parse(&with("50")).is_ok());
     assert!(Config::parse(&with("4095")).is_ok());
@@ -522,11 +507,11 @@ fn a_rose_neighbor_is_out_of_order_for_one_to_ten_minutes() {
     assert_eq!(period("    out-of-order \"10m\"\n"), Duration::from_secs(600));
     assert_eq!(
         refused("    out-of-order 59\n"),
-        "value 59 for 'out-of-order' in node 'rose' out of range (60..=600 seconds)"
+        "rose out-of-order = \"59s\": expected 60 to 600 seconds"
     );
     assert_eq!(
         refused("    out-of-order 601\n"),
-        "value 601 for 'out-of-order' in node 'rose' out of range (60..=600 seconds)"
+        "rose out-of-order = \"601s\": expected 60 to 600 seconds"
     );
 }
 
@@ -731,9 +716,7 @@ port "vhf" {
     framing "HDLC"
 }
 "#;
-    let err = Config::parse(input).unwrap_err();
-    let msg = err.to_string();
-    assert!(msg.contains("node"), "error should mention node: {msg}");
+    assert_eq!(Config::parse(input).unwrap_err().to_string(), "missing sessions");
 }
 
 // --- Error: duplicate port names ---
@@ -861,7 +844,7 @@ port "vhf" {
 "#;
     assert_eq!(
         Config::parse(input).unwrap_err().to_string(),
-        "invalid value \"framing \"HDLC\" \"FX25\" \"IL2P\"\" for 'framing' in node 'port \"vhf\"': one value: a port transmits one way, and hears every way its modem does"
+        "port \"vhf\" framing = \"framing \\\"HDLC\\\" \\\"FX25\\\" \\\"IL2P\\\"\": one value: a port transmits one way, and hears every way its modem does"
     );
 }
 
@@ -885,12 +868,9 @@ port "vhf" {
     framing "HDLC"
 }
 "#;
-    assert!(
-        Config::parse(input)
-            .unwrap_err()
-            .to_string()
-            .contains("'modulation' in node 'port \"vhf\"': one value"),
-    );
+    assert!(Config::parse(input).unwrap_err().to_string().contains(
+        "port \"vhf\" modulation = \"modulation \\\"AFSK1200\\\" \\\"G3RUH9600\\\"\": one value"
+    ),);
 }
 
 // --- AX.25 param validation ---
@@ -933,7 +913,7 @@ fn error_window_size_zero() {
     let err = Config::parse(&config_with_ax25("window-size 0")).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "value 0 for 'window-size' in node 'port \"vhf\"' out of range (1..=7)"
+        "port \"vhf\" window-size = \"0\": expected an integer from 1 to 7"
     );
 }
 
@@ -942,14 +922,14 @@ fn error_window_size_exceeds_mod8() {
     let err = Config::parse(&config_with_ax25("window-size 8")).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "value 8 for 'window-size' in node 'port \"vhf\"' out of range (1..=7)"
+        "port \"vhf\" window-size = \"8\": expected an integer from 1 to 7"
     );
 }
 
 #[test]
 fn error_n2_zero() {
     let err = Config::parse(&config_with_ax25("n2 0")).unwrap_err();
-    assert_eq!(err.to_string(), "value 0 for 'n2' in node 'port \"vhf\"' out of range (1..=255)");
+    assert_eq!(err.to_string(), "port \"vhf\" n2 = \"0\": expected an integer from 1 to 255");
 }
 
 #[test]
@@ -957,7 +937,7 @@ fn error_max_frame_size_zero() {
     let err = Config::parse(&config_with_ax25("max-frame-size 0")).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "value 0 for 'max-frame-size' in node 'port \"vhf\"' out of range (1..=65535)"
+        "port \"vhf\" max-frame-size = \"0\": expected an integer from 1 to 65535"
     );
 }
 
@@ -971,7 +951,7 @@ fn error_t1_zero() {
 #[test]
 fn error_t2_not_less_than_t1() {
     // t2 must be strictly less than t1.
-    let err = Config::parse(&config_with_ax25("t1 1000\nt2 1000")).unwrap_err();
+    let err = Config::parse(&config_with_ax25("t1 \"1s\"\nt2 \"1s\"")).unwrap_err();
     let msg = err.to_string();
     assert!(msg.contains("t2"), "error should mention t2: {msg}");
 }
@@ -1009,15 +989,16 @@ fn a_kill_timer_that_is_not_seconds_is_refused() {
     let refused = |bad: &str| Config::parse(&config_with_ax25(bad)).unwrap_err().to_string();
     assert_eq!(
         refused("kill-timeout \"soon\""),
-        "invalid value \"soon\" for 'kill-timeout' in node 'port \"vhf\"': failed to parse input in the \"friendly\" duration format: expected duration to start with a unit value (a decimal integer) after an optional sign, but no integer was found"
+        "port \"vhf\" kill-timeout = \"soon\": not a duration such as \"24h\" or \"90m\""
     );
-    for bad in ["kill-timeout #true", "kill-timeout 1.5"] {
-        assert_eq!(
-            refused(bad),
-            "field 'kill-timeout' in node 'port \"vhf\"' must be an integer, or a duration with units such as \"10m\"",
-            "{bad}"
-        );
-    }
+    assert_eq!(
+        refused("kill-timeout #true"),
+        "port \"vhf\" kill-timeout = \"#true\": expected a duration"
+    );
+    assert_eq!(
+        refused("kill-timeout 1.5"),
+        "port \"vhf\" kill-timeout = \"1.5\": expected a duration"
+    );
     let cfg = Config::parse(&config_with_ax25("kill-timeout 65536")).unwrap();
     assert_eq!(
         cfg.ports["vhf"].ax25.kill_timeout,
@@ -1045,7 +1026,7 @@ fn a_port_says_whether_it_offers_compression() {
 
 #[test]
 fn a_port_says_how_long_its_medium_may_hold_a_copy_of_a_frame() {
-    let cfg = Config::parse(&config_with_ax25("frame-lifetime 250")).unwrap();
+    let cfg = Config::parse(&config_with_ax25("frame-lifetime \"250ms\"")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.frame_lifetime, Some(Duration::from_millis(250)));
     let cfg = Config::parse(&config_with_ax25("")).unwrap();
     assert_eq!(cfg.ports["vhf"].ax25.frame_lifetime, None, "a radio does not hold copies");
@@ -1277,7 +1258,7 @@ modem "tw" {
 }
 "#;
     let err = Config::parse(input).unwrap_err();
-    assert_eq!(err.to_string(), "missing required node: port");
+    assert_eq!(err.to_string(), "missing port");
 }
 
 #[test]
@@ -1361,10 +1342,10 @@ fn a_duration_that_is_not_one_is_refused_by_name() {
             refused("kill-timeout \"10 fortnights\""),
         ],
         [
-            "invalid value \"soon\" for 't1' in node 'port \"vhf\"': failed to parse input in the \"friendly\" duration format: expected duration to start with a unit value (a decimal integer) after an optional sign, but no integer was found",
-            "invalid value \"-2s\" for 't1' in node 'port \"vhf\"': must not be negative",
-            "field 't1' in node 'port \"vhf\"' must be an integer, or a duration with units such as \"10m\"",
-            "invalid value \"10 fortnights\" for 'kill-timeout' in node 'port \"vhf\"': failed to parse input in the \"friendly\" duration format: expected to find unit designator suffix (e.g., `years` or `secs`) after parsing integer"
+            "port \"vhf\" t1 = \"soon\": not a duration such as \"24h\" or \"90m\"",
+            "port \"vhf\" t1 = \"-2s\": not a duration such as \"24h\" or \"90m\"",
+            "port \"vhf\" t1 = \"#true\": expected a duration",
+            "port \"vhf\" kill-timeout = \"10 fortnights\": not a duration such as \"24h\" or \"90m\"",
         ]
     );
 }
@@ -1385,11 +1366,11 @@ fn a_stanza_without_its_block_or_its_name_is_refused() {
             &MINIMAL_CONFIG
                 .replace("sessions {\n    address tcp \"127.0.0.1\" 50052\n}", "sessions")
         ),
-        "missing required field 'children block' in node 'sessions'"
+        "sessions = \"\": expected a block"
     );
     assert_eq!(
         unaudited(&MINIMAL_CONFIG.replace("port \"vhf\" {", "port {")),
-        "missing required field 'name (first argument)' in node 'port'"
+        "port = \"\": expected a value"
     );
 }
 
@@ -1397,17 +1378,17 @@ fn a_stanza_without_its_block_or_its_name_is_refused() {
 fn an_address_without_its_host_or_port_is_refused() {
     assert_eq!(
         unaudited(&MINIMAL_CONFIG.replace("address tcp \"127.0.0.1\" 50052", "address tcp")),
-        "field 'address tcp' in node 'sessions' must be a host"
+        "sessions address tcp = \"\": expected a host and a port"
     );
     assert_eq!(
         unaudited(
             &MINIMAL_CONFIG.replace("address tcp \"127.0.0.1\" 50052", "address tcp \"127.0.0.1\"")
         ),
-        "field 'address tcp' in node 'sessions' must be a port"
+        "sessions address tcp = \"\": expected a host and a port"
     );
     assert_eq!(
         unaudited(&format!("{MINIMAL_CONFIG}mqtt {{\n    address tcp \"127.0.0.1\"\n}}\n")),
-        "field 'address tcp' in node 'mqtt' must be a port"
+        "mqtt address tcp = \"\": expected a host and a port"
     );
 }
 
@@ -1415,11 +1396,11 @@ fn an_address_without_its_host_or_port_is_refused() {
 fn a_port_with_a_bad_modulation_or_timer_is_refused() {
     assert_eq!(
         refusal(&MINIMAL_CONFIG.replace("modulation \"AFSK1200\"", "modulation 1200")),
-        "field 'modulation' in node 'port \"vhf\"' must be a string"
+        "port \"vhf\" modulation = \"1200\": expected a string"
     );
     assert_eq!(
         refusal(&config_with_ax25("t1 -1")),
-        "value -1 for 't1' in node 'port \"vhf\"' out of range (0..=2^64-1 (milliseconds))"
+        "port \"vhf\" t1 = \"-1\": expected an integer from 0 to 18446744073709551615"
     );
 }
 
@@ -1429,7 +1410,7 @@ fn a_port_names_the_port_it_digipeats_to() {
     assert_eq!(cfg.ports["vhf"].digipeat_to, Some(port::Id::num(2)));
     assert_eq!(
         refusal(&config_with_ax25("digipeat-to 0")),
-        "value 0 for 'digipeat-to' in node 'port \"vhf\"' out of range (1..=65535)"
+        "port \"vhf\" digipeat-to = \"0\": expected an integer from 1 to 65535"
     );
 }
 
@@ -1443,11 +1424,11 @@ fn a_port_repeats_every_frame_ui_frames_only_or_none() {
     assert_eq!(digipeat("digipeat \"off\""), Digipeat::Off);
     assert_eq!(
         refusal(&config_with_ax25("digipeat \"sometimes\"")),
-        "invalid value \"sometimes\" for 'digipeat' in node 'port \"vhf\"': unknown value"
+        "port \"vhf\" digipeat = \"sometimes\": unknown value"
     );
     assert_eq!(
         refusal(&config_with_ax25("digipeat #false")),
-        "field 'digipeat' in node 'port \"vhf\"' must be a string"
+        "port \"vhf\" digipeat = \"#false\": expected a string"
     );
 }
 
@@ -1486,32 +1467,29 @@ fn a_port_names_its_n_n_aliases_and_the_hops_it_honours() {
 fn a_bad_n_n_alias_is_refused() {
     assert_eq!(
         unaudited(&config_with_ax25("digipeat-trace hops=2")),
-        "field 'digipeat-trace' in node 'port \"vhf\"' must be an alias name"
+        "port \"vhf\" digipeat-trace = \"\": expected a value"
     );
     for (line, refused) in [
-        (
-            "digipeat-trace \"WIDE\"",
-            "field 'digipeat-trace' in node 'port \"vhf\"' must be hops=1..=7",
-        ),
+        ("digipeat-trace \"WIDE\"", "port \"vhf\" digipeat-trace hops = \"\": expected hops=1..=7"),
         (
             "digipeat-flood \"TEMP\" hops=\"2\"",
-            "field 'digipeat-flood' in node 'port \"vhf\"' must be hops=1..=7",
+            "port \"vhf\" digipeat-flood hops = \"2\": expected an integer",
         ),
         (
             "digipeat-trace \"WIDE\" hops=8",
-            "value 8 for 'digipeat-trace' in node 'port \"vhf\"' out of range (1..=7)",
+            "port \"vhf\" digipeat-trace hops = \"8\": expected an integer from 1 to 7",
         ),
         (
             "digipeat-trace \"WIDE\" hops=300",
-            "value 300 for 'digipeat-trace' in node 'port \"vhf\"' out of range (1..=7)",
+            "port \"vhf\" digipeat-trace hops = \"300\": expected an integer from 1 to 7",
         ),
         (
             "digipeat-flood \"WIDEST\" hops=2",
-            "invalid value \"WIDEST\" for 'digipeat-flood' in node 'port \"vhf\"': WIDEST leaves no room for n: an n-N alias is at most 5 characters",
+            "port \"vhf\" digipeat-flood = \"WIDEST\": WIDEST leaves no room for n: an n-N alias is at most 5 characters",
         ),
         (
             "digipeat-trace \"WIDE\" hops=2\n    digipeat-flood \"wide\" hops=1",
-            "invalid value \"wide\" for 'digipeat-flood' in node 'port \"vhf\"': WIDE is named twice",
+            "port \"vhf\" digipeat-flood = \"wide\": WIDE is named twice",
         ),
     ] {
         assert_eq!(refusal(&config_with_ax25(line)), refused, "{line}");
@@ -1534,7 +1512,7 @@ fn a_ports_netrom_and_arngll_blocks_may_be_empty_or_turn_netrom_off() {
     assert_eq!(cfg.ports["vhf"].netrom, PortNetrom { enabled: false, ..PortNetrom::default() });
     assert_eq!(
         refusal(&config_with_ax25("arngll { network-name \"SEVENTEEN-LETTERS\"; }")),
-        "invalid value \"SEVENTEEN-LETTERS\" for 'network-name' in node 'port \"vhf\" arngll': at most 16 bytes"
+        "port \"vhf\" arngll network-name = \"SEVENTEEN-LETTERS\": at most 16 bytes"
     );
 }
 
@@ -1551,7 +1529,7 @@ fn arngll_security_takes_every_mic_length_and_refuses_others() {
     assert_eq!(length("16").send_key, None);
     assert_eq!(
         mic("5").unwrap_err().to_string(),
-        "value 5 for 'mic' in node 'port \"axip\" arngll security' out of range (4, 8, 12 or 16 octets)"
+        "port \"axip\" arngll security mic = \"5\": expected 4, 8, 12 or 16 octets"
     );
 }
 
@@ -1564,11 +1542,11 @@ fn an_arngll_key_names_a_good_peer_or_index_and_not_both() {
     };
     assert_eq!(
         with(r#"key peer="VK3XX-1-TOOLONG" "000102030405060708090a0b0c0d0e0f""#),
-        "invalid value \"VK3XX-1-TOOLONG\" for 'key peer' in node 'port \"axip\" arngll security': callsign exceeds 12 ARNCE characters"
+        "port \"axip\" arngll security key peer = \"VK3XX-1-TOOLONG\": callsign exceeds 12 ARNCE characters"
     );
     assert_eq!(
         with(r#"key index=256 "000102030405060708090a0b0c0d0e0f""#),
-        "invalid value \"256\" for 'key index' in node 'port \"axip\" arngll security': an index is 0-255"
+        "port \"axip\" arngll security key index = \"256\": expected an integer from 0 to 255"
     );
 }
 
@@ -1578,14 +1556,14 @@ fn a_peers_block_may_be_empty_and_names_good_callsigns() {
     assert_eq!(cfg.peers, BTreeMap::new());
     assert_eq!(
         refusal(&format!("{MINIMAL_CONFIG}peers {{\n    \"TOOLONG7\" \"v22\"\n}}\n")),
-        "invalid value \"TOOLONG7\" for 'callsign' in node 'peers': callsign base too long (max 6 characters): TOOLONG7"
+        "peers callsign = \"TOOLONG7\": callsign base too long (max 6 characters): TOOLONG7"
     );
 }
 
 #[test]
 fn a_rose_stanza_with_a_bad_window_is_refused() {
     let rose = |body: &str| refusal(&format!("{MINIMAL_CONFIG}rose {{\n    {body}\n}}\n"));
-    assert_eq!(rose("window 8"), "value 8 for 'window' in node 'rose' out of range (1..=7)");
+    assert_eq!(rose("window 8"), "rose window = \"8\": expected an integer from 1 to 7");
 }
 
 #[test]
@@ -1600,20 +1578,17 @@ fn the_netrom_stanza_sets_its_paclen_and_n2() {
 #[test]
 fn a_netrom_stanza_with_a_bad_quality_is_refused() {
     let with = |from: &str, to: &str| refusal(&FULL_CONFIG.replace(from, to));
-    assert_eq!(with("    quality 200\n", ""), "missing required field 'quality' in node 'netrom'");
+    assert_eq!(with("    quality 200\n", ""), "missing netrom quality");
     assert_eq!(
         with("    quality 200\n", "    quality \"high\"\n"),
-        "field 'quality' in node 'netrom' must be an integer"
+        "netrom quality = \"high\": expected an integer"
     );
-    assert_eq!(
-        with("    broadcast-interval 3600\n", ""),
-        "missing required field 'broadcast-interval' in node 'netrom'"
-    );
+    assert_eq!(with("    broadcast-interval 3600\n", ""), "missing netrom broadcast-interval");
     assert_eq!(
         unaudited(
             &FULL_CONFIG.replace("    broadcast-interval 3600\n", "    broadcast-interval\n")
         ),
-        "field 'broadcast-interval' in node 'netrom' must be an integer, or a duration with units such as \"10m\""
+        "netrom broadcast-interval = \"\": expected a duration"
     );
 }
 
@@ -1641,17 +1616,17 @@ fn an_inp3_block_may_be_empty_and_sets_its_rtt_retries() {
 fn a_refused_node_is_quoted_as_written_without_the_text_around_it() {
     assert_eq!(
         refusal(&config_with_ax25("netrom { enabled \"no\"; }")),
-        "invalid value \"enabled \"no\"\" for 'enabled' in node 'port \"vhf\" netrom': expected #true or #false"
+        "port \"vhf\" netrom enabled = \"no\": expected #true or #false"
     );
     assert_eq!(
         refusal(&port_with(
             "modulation \"AFSK1200\"\n    framing \"HDLC\"\n    arngll { security { counter-file \"c\"; key \"000102030405060708090a0b0c0d0e0f\"; } }"
         )),
-        "invalid value \"key \"000102030405060708090a0b0c0d0e0f\"\" for 'key' in node 'port \"axip\" arngll security': a key names a peer= or an index=, and not both"
+        "port \"axip\" arngll security key = \"key \\\"000102030405060708090a0b0c0d0e0f\\\"\": a key names a peer= or an index=, and not both"
     );
     assert_eq!(
         refusal(&MINIMAL_CONFIG.replace("framing \"HDLC\"\n}", "framing \"HDLC\" \"FX25\"; }")),
-        "invalid value \"framing \"HDLC\" \"FX25\"\" for 'framing' in node 'port \"vhf\"': one value: a port transmits one way, and hears every way its modem does"
+        "port \"vhf\" framing = \"framing \\\"HDLC\\\" \\\"FX25\\\"\": one value: a port transmits one way, and hears every way its modem does"
     );
 }
 
@@ -1700,7 +1675,7 @@ fn a_rose_switch_puts_calls_through_to_users_on_the_port_it_names() {
     assert_eq!(user_port("    user-port \"vhf\"\n"), Some(port::Id::num(1)));
     assert_eq!(
         Config::parse(&rose("    user-port \"uhf\"\n")).unwrap_err().to_string(),
-        "invalid value \"uhf\" for 'user-port' in node 'rose': no such port; the ports are \"vhf\""
+        "rose user-port = \"uhf\": no such port; the ports are \"vhf\""
     );
 }
 
@@ -1733,10 +1708,7 @@ port "{name}" {{
 "#
         )))
         .unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            format!("invalid value \"{name}\" for 'name (first argument)' in node 'port': {why}")
-        );
+        assert_eq!(err.to_string(), format!("port = \"{name}\": {why}"));
     }
 }
 
@@ -1806,8 +1778,8 @@ fn a_value_of_the_wrong_type_is_refused_not_ignored() {
         "node max-links = \"many\": expected an integer"
     );
     assert_eq!(
-        Config::parse(&config_with_ax25("modem 5")).unwrap_err().to_string(),
-        "port \"vhf\" modem = \"5\": expected a string"
+        Config::parse(&config_with_ax25("digipeat 5")).unwrap_err().to_string(),
+        "port \"vhf\" digipeat = \"5\": expected a string"
     );
 }
 

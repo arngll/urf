@@ -13,6 +13,64 @@ pub struct Invalid {
     pub reason: String,
 }
 
+impl Invalid {
+    pub fn under(self, block: &str) -> Self {
+        Self { key: format!("{block} {}", self.key), ..self }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    Kdl(String),
+    #[error("missing {0}")]
+    Missing(String),
+    #[error("{} = {:?}: {}", .0.key, .0.value, .0.reason)]
+    Invalid(Invalid),
+    #[error(transparent)]
+    Schema(#[from] schema::Mismatches),
+}
+
+impl Error {
+    pub fn under(self, block: &str) -> Self {
+        match self {
+            Self::Missing(key) => Self::Missing(format!("{block} {key}")),
+            Self::Invalid(invalid) => Self::Invalid(invalid.under(block)),
+            other => other,
+        }
+    }
+}
+
+pub fn required<T>(found: Option<T>, key: &str) -> Result<T, Error> {
+    found.ok_or_else(|| Error::Missing(key.to_owned()))
+}
+
+impl From<Invalid> for Error {
+    fn from(invalid: Invalid) -> Self {
+        Self::Invalid(invalid)
+    }
+}
+
+pub fn audited(input: &str, root: &'static schema::Section) -> Result<KdlDocument, Error> {
+    let doc = parsed(input)?;
+    schema::audit(input, &doc, root)?;
+    Ok(doc)
+}
+
+pub fn audited_noting(
+    input: &str,
+    root: &'static schema::Section,
+    elsewhere: schema::Elsewhere,
+) -> Result<KdlDocument, Error> {
+    let doc = parsed(input)?;
+    schema::audit_noting(input, &doc, root, elsewhere)?;
+    Ok(doc)
+}
+
+fn parsed(input: &str) -> Result<KdlDocument, Error> {
+    input.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))
+}
+
 pub fn duration_text(text: &str) -> Option<Duration> {
     let span = text.parse::<jiff::Span>().ok()?;
     span.to_duration(jiff::SpanRelativeTo::days_are_24_hours()).ok()?.try_into().ok()
@@ -80,10 +138,34 @@ pub fn kdl_integer(doc: &KdlDocument, key: &str) -> Result<Option<i128>, Invalid
 }
 
 pub fn ranged<T: TryFrom<i128>>(key: &str, n: i128, lo: i128, hi: i128) -> Result<T, Invalid> {
-    T::try_from(n)
-        .ok()
-        .filter(|_| (lo..=hi).contains(&n))
-        .ok_or_else(|| invalid(key, n, format!("expected an integer from {lo} to {hi}")))
+    bounded(key, n, &format!("an integer from {lo} to {hi}"), |n| {
+        T::try_from(n).ok().filter(|_| (lo..=hi).contains(&n))
+    })
+}
+
+pub fn bounded<T>(
+    key: &str,
+    n: i128,
+    range: &str,
+    convert: impl FnOnce(i128) -> Option<T>,
+) -> Result<T, Invalid> {
+    convert(n).ok_or_else(|| invalid(key, n, format!("expected {range}")))
+}
+
+pub fn kdl_bounded<T>(
+    doc: &KdlDocument,
+    key: &str,
+    range: &str,
+    convert: impl FnOnce(i128) -> Option<T>,
+) -> Result<Option<T>, Invalid> {
+    kdl_integer(doc, key)?.map(|n| bounded(key, n, range, convert)).transpose()
+}
+
+pub fn tcp_address(node: &KdlNode, key: &str) -> Result<(String, u16), Invalid> {
+    let (Some(host), Some(port)) = (node.get(1), node.get(2)) else {
+        return Err(invalid(key, "", "expected a host and a port"));
+    };
+    Ok((string_of(key, host)?, ranged(key, integer_of(key, port)?, 0, u16::MAX.into())?))
 }
 
 pub fn kdl_u16(doc: &KdlDocument, key: &str) -> Result<Option<u16>, Invalid> {
@@ -112,6 +194,14 @@ pub fn kdl_char(doc: &KdlDocument, key: &str) -> Result<Option<char>, Invalid> {
     }
 }
 
+pub fn argument(node: &KdlNode, key: &str) -> Result<String, Invalid> {
+    node.get(0).map_or_else(|| Err(invalid(key, "", "expected a value")), |v| string_of(key, v))
+}
+
+pub fn block<'a>(node: &'a KdlNode, key: &str) -> Result<&'a KdlDocument, Invalid> {
+    node.children().ok_or_else(|| invalid(key, "", "expected a block"))
+}
+
 /// Get the children document of a named node.
 pub fn kdl_children<'a>(doc: &'a KdlDocument, key: &str) -> Option<&'a KdlDocument> {
     kdl_node(doc, key)?.children()
@@ -132,11 +222,13 @@ pub fn kdl_duration(doc: &KdlDocument, key: &str) -> Result<Option<Duration>, In
         return Ok(Some(Duration::new(secs, nanos)));
     }
     let value = node.get(0).ok_or_else(|| invalid(key, "", "expected a duration"))?;
+    duration_value(key, value).map(Some)
+}
+
+pub fn duration_value(key: &str, value: &KdlValue) -> Result<Duration, Invalid> {
     match value {
-        KdlValue::String(s) => duration_of(key, s).map(Some),
-        KdlValue::Integer(n) => {
-            ranged::<u64>(key, *n, 0, u64::MAX.into()).map(|secs| Some(Duration::from_secs(secs)))
-        }
+        KdlValue::String(s) => duration_of(key, s),
+        KdlValue::Integer(n) => ranged::<u64>(key, *n, 0, u64::MAX.into()).map(Duration::from_secs),
         other => Err(invalid(key, shown(other), "expected a duration")),
     }
 }
@@ -187,6 +279,50 @@ mod tests {
             invalid("t1", "x", "not a duration").under("port \"vhf\""),
             invalid("port \"vhf\" t1", "x", "not a duration")
         );
+    }
+
+    #[test]
+    fn a_missing_or_wrong_value_is_named_by_the_blocks_it_is_in() {
+        assert_eq!(
+            required(None::<u8>, "quality").map_err(|e| e.under("netrom").to_string()),
+            Err("missing netrom quality".to_owned())
+        );
+        assert_eq!(required(Some(3), "quality"), Ok(3));
+        assert_eq!(
+            Error::from(invalid("mic", 5, "expected 4, 8, 12 or 16 octets"))
+                .under("security")
+                .under("arngll")
+                .to_string(),
+            "arngll security mic = \"5\": expected 4, 8, 12 or 16 octets"
+        );
+    }
+
+    #[test]
+    fn a_tcp_address_is_a_host_and_a_port() {
+        let doc: KdlDocument =
+            "address tcp \"127.0.0.1\" 1883\naddress tcp \"h\"\naddress tcp \"h\" 65536"
+                .parse()
+                .unwrap();
+        let nodes: Vec<&KdlNode> = nodes_named(&doc, "address").collect();
+        assert_eq!(tcp_address(nodes[0], "address tcp"), Ok(("127.0.0.1".to_owned(), 1883)));
+        assert_eq!(
+            tcp_address(nodes[1], "address tcp"),
+            Err(invalid("address tcp", "", "expected a host and a port"))
+        );
+        assert_eq!(
+            tcp_address(nodes[2], "address tcp"),
+            Err(invalid("address tcp", 65536, "expected an integer from 0 to 65535"))
+        );
+    }
+
+    #[test]
+    fn a_bounded_child_is_read_when_it_is_there() {
+        let doc: KdlDocument = "window 4\nwide \"x\"".parse().unwrap();
+        let window =
+            |key| kdl_bounded(&doc, key, "an integer from 1 to 7", |n| u8::try_from(n).ok());
+        assert_eq!(window("window"), Ok(Some(4)));
+        assert_eq!(window("absent"), Ok(None));
+        assert_eq!(window("wide"), Err(invalid("wide", "x", "expected an integer")));
     }
 
     #[test]

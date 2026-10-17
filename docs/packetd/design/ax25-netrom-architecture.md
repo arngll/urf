@@ -2508,9 +2508,9 @@ port "vhf" {
     modulation "AFSK1200"
     framing "HDLC" "FX25" "IL2P"  // multiple supported; first is default
     // AX.25 parameters (used when AX.25 frames are received)
-    t1 3000
-    t2 1000
-    t3 30000
+    t1 "3s"
+    t2 "1s"
+    t3 "30s"
     n2 10
     max-frame-size 256
     window-size 7
@@ -2521,7 +2521,7 @@ port "vhf" {
     dama-slave #false       // a DAMA master coordinates this channel
     compression #false      // offer LinBPQ's compression when negotiating
     arngll {
-        ack-timeout 3000     // ms to wait for a MAC-level acknowledgment
+        ack-timeout "3s"     // how long to wait for a MAC-level acknowledgment
         retries 3            // sends again while none comes
         beacon-interval 600  // seconds between beacons; none when unset
         protocol 1           // the network protocol the beacons say
@@ -2550,7 +2550,7 @@ port "axip" {
     modem "udp"
     channel "vk2rza"
     rate 64000              // bits per second: a wire has no modulation
-    frame-lifetime 2000     // ms a copy may live on the Internet path
+    frame-lifetime "2s"     // how long a copy may live on the Internet path
 }
 
 netrom {
@@ -2898,8 +2898,9 @@ packet-api.md 6.13).  Its `inp3` block: `max-hops` (4),
 `max-rtt` (90 s), `rtt-interval` (240 s), `rtt-timeout` (60 s),
 `rtt-retries` (2), `negative-delay` (10 s), `positive-delay` (300 s)
 and `rif-interval` (3600 s), the seconds as LinBPQ counts them.
-Every timer key, here and on a port, takes either a bare integer in
-the unit named with it or a string with units as jiff reads them:
+Every timer key, here and on a port, takes either a bare integer of
+seconds or a string with units as jiff reads them (urf::kdl's one
+duration grammar):
 `kill-timeout "10m"`, `t1 "2s"`, `ack-delay "250ms"`,
 `broadcast-interval "1h30m"`.  A
 port block's `netrom { enabled; quality; normalize }` is the port's
@@ -3527,7 +3528,7 @@ the caller.
 A sequence space this small cannot tell a stale copy from a fresh
 one, so the fix bounds age instead, as TCP does with its maximum
 segment lifetime.  A port whose medium may hold a copy of a frame for
-a while declares how long (`frame-lifetime`, milliseconds): an AXIP
+a while declares how long (`frame-lifetime`, a duration such as `"2s"`): an AXIP
 path, or a ring of digipeaters, rather than a radio.  A link on such a
 port sends a new frame only while the frames outstanding, the window,
 and the frames acknowledged within one lifetime come to less than the

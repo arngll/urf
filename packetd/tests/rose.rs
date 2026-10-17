@@ -152,7 +152,7 @@ impl Three {
 /// `address`, with these `route` lines.
 fn routed(callsign: &str, modem: &Address, address: &str, routes: &str) -> Station {
     Station::new(callsign, modem)
-        .port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3")
+        .port_with("vhf", "2m", "t1 \"2s\"\nt2 \"500ms\"\nt3 \"2s\"\nn2 3")
         .block("rose {\n    max-calls 50\n}\n")
         .rose(address, routes)
 }
@@ -658,7 +658,11 @@ fn a_user_calls_through_a_switch(fields: &[&str]) {
         &bins,
         &dir,
         "user",
-        &Station::new("W1AW", &ether.at).port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3"),
+        &Station::new("W1AW", &ether.at).port_with(
+            "vhf",
+            "2m",
+            "t1 \"2s\"\nt2 \"500ms\"\nt3 \"2s\"\nn2 3",
+        ),
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&a.sessions.url(), rose_listen()));
@@ -741,7 +745,7 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
         &dir,
         "b",
         &Station::new("VK2DOT", &ether.at)
-            .port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3")
+            .port_with("vhf", "2m", "t1 \"2s\"\nt2 \"500ms\"\nt3 \"2s\"\nn2 3")
             .block("rose {\n    max-calls 50\n    user-port \"vhf\"\n}\n")
             .rose("2080000002", r#"route "2080000001" via="N7LEM" port="vhf""#),
     );
@@ -749,7 +753,11 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
         &bins,
         &dir,
         "user",
-        &Station::new("W1AW", &ether.at).port_with("vhf", "2m", "t1 2000\nt2 500\nt3 2000\nn2 3"),
+        &Station::new("W1AW", &ether.at).port_with(
+            "vhf",
+            "2m",
+            "t1 \"2s\"\nt2 \"500ms\"\nt3 \"2s\"\nn2 3",
+        ),
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&user.sessions.url(), ax25_listen("W1AW")));

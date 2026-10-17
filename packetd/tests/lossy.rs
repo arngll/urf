@@ -35,7 +35,7 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
         &["--loss", "2m=0.2", "--seed", "7", "--delay", "20"],
     );
     let on_ether = |callsign: &str| {
-        Station::new(callsign, &ether.at).port_with("vhf", "2m", "t1 1000\nt2 300\nn2 20")
+        Station::new(callsign, &ether.at).port_with("vhf", "2m", "t1 \"1s\"\nt2 \"300ms\"\nn2 20")
     };
     let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
@@ -101,7 +101,7 @@ fn a_greeting_the_channel_loses_still_reaches_a_caller_the_listener_hung_up_on()
     let ether =
         Ether::start_with(&bins, &dir, "ether.log", &["2m"], &["--loss", "2m=0.3", "--seed", "1"]);
     let on_ether = |callsign: &str| {
-        Station::new(callsign, &ether.at).port_with("vhf", "2m", "t1 1000\nt2 300\nn2 20")
+        Station::new(callsign, &ether.at).port_with("vhf", "2m", "t1 \"1s\"\nt2 \"300ms\"\nn2 20")
     };
     let a = Packetd::start(&bins, &dir, "a", &on_ether("N7LEM"));
     let b = Packetd::start(&bins, &dir, "b", &on_ether("VK2DOT"));
