@@ -2,13 +2,11 @@
 
 #![allow(dead_code)]
 
-use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use testkit::{ChildGuard, connect, write_file};
+use testkit::{ChildGuard, Telnet, write_file};
 
 pub mod build;
 
@@ -26,61 +24,47 @@ pub fn station(storage: &Path) -> String {
     )
 }
 
-pub fn spawn_stationd(dir: &Path, config: &str) -> ChildGuard {
+pub const UP: &str = "stationd daemon up";
+
+pub const DEBUG: &[(&str, &str)] = &[("RUST_LOG", "debug")];
+
+pub fn spawn_stationd(config: &Path, flags: &[&str], env: &[(&str, &str)]) -> ChildGuard {
     ubbnode();
-    let config = write_file(dir, "stationd.kdl", config);
-    let child = testkit::process::spawn_with(
+    let mut args = flags.to_vec();
+    args.push(config.to_str().expect("a path in UTF-8"));
+    testkit::process::spawn_with(
         Path::new(env!("CARGO_BIN_EXE_stationd")),
-        &[config.to_str().expect("a path in UTF-8")],
-        &dir.join("stationd.log"),
-        &[("RUST_LOG", "debug")],
-    );
-    child.says("stationd daemon up", WITHIN);
+        &args,
+        &config.with_extension("log"),
+        env,
+    )
+}
+
+pub fn stationd_up(dir: &Path, config: &str, env: &[(&str, &str)]) -> ChildGuard {
+    let child = spawn_stationd(&write_file(dir, "stationd.kdl", config), &[], env);
+    child.says(UP, WITHIN);
     child
 }
 
 pub fn add_sysop(data_dir: &Path, call: &str, password: &str) {
-    let operator = urf::types::station::Callsign::of(call).expect("a callsign");
     std::fs::create_dir_all(data_dir).expect("the data directory");
     let store = urf::identity::store::Handle::open(&data_dir.join("identity.db"))
         .expect("open the identity database");
-    let hash = urf::identity::Params::new(8, 1, 1, None).unwrap();
-    urf::identity::add_sysop(&store, &mut rand::rng(), &hash, &operator, password)
-        .expect("write the row");
+    urf::identity::add_sysop(
+        &store,
+        &mut rand::rng(),
+        &urf::test_util::password_hash(),
+        &urf::test_util::who(call),
+        password,
+    )
+    .expect("write the row");
 }
 
-pub fn expect(stream: &mut TcpStream, needle: &str, timeout: Duration) -> Result<String, String> {
-    let deadline = Instant::now() + timeout;
-    let mut bytes = Vec::new();
-    let mut chunk = [0u8; 1024];
-    loop {
-        let text = String::from_utf8_lossy(&testkit::strip_telnet(&bytes)).into_owned();
-        if text.contains(needle) {
-            return Ok(text);
-        }
-        if Instant::now() >= deadline {
-            return Err(format!("no {needle:?} within {timeout:?}; got: {text:?}"));
-        }
-        stream.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
-        match stream.read(&mut chunk) {
-            Ok(0) => return Err(format!("closed before {needle:?}; got: {text:?}")),
-            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
-            Err(e) => return Err(format!("read: {e}")),
-        }
-    }
-}
-
-pub fn say(stream: &mut TcpStream, line: &str) {
-    stream.write_all(format!("{line}\r\n").as_bytes()).unwrap();
-}
-
-pub fn login(port: u16, call: &str) -> Result<TcpStream, String> {
-    let mut telnet = connect(port, WITHIN);
-    expect(&mut telnet, "user: ", WITHIN)?;
-    say(&mut telnet, call);
-    expect(&mut telnet, "N7LEM > ", WITHIN)?;
+pub fn login(port: u16, call: &str, node: &str) -> Result<Telnet, String> {
+    let mut telnet = Telnet::connect(port, WITHIN);
+    telnet.try_expect("user: ", WITHIN)?;
+    telnet.say(call);
+    telnet.try_expect(&format!("{node} > "), WITHIN)?;
     Ok(telnet)
 }
 

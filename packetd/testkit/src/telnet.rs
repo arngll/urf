@@ -17,6 +17,16 @@ pub struct Telnet {
     pending: String,
 }
 
+impl Write for Telnet {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 impl Telnet {
     /// Connect to `port`, retrying until something answers.
     pub fn connect(port: u16, timeout: Duration) -> Self {

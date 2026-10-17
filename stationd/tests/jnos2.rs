@@ -78,7 +78,7 @@ services {{
 "#,
             support::station(&data)
         );
-        children.push(support::spawn_stationd(dir.path(), &config));
+        children.push(support::stationd_up(dir.path(), &config, support::DEBUG));
         wait_for_port("stationd", telnet, Duration::from_secs(20));
         Self { dir, telnet, children, _line: line, _root: root }
     }

@@ -219,7 +219,7 @@ impl Network {
         let data = dir.path().join("data");
         std::fs::create_dir_all(&data).unwrap();
         let config = station_config(&data, &sessions, ours_telnet, setup.bbs, setup.services);
-        children.push(support::spawn_stationd(dir.path(), &config));
+        children.push(support::stationd_up(dir.path(), &config, support::DEBUG));
         wait_for_port("stationd", ours_telnet, Duration::from_secs(20));
 
         Self { dir, linbpq_telnet, ours_telnet, children }

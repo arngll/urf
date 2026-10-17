@@ -57,32 +57,12 @@ services {{
     )
 }
 
-fn sysop(data: &Path) {
-    std::fs::create_dir_all(data).unwrap();
-    let store = urf::identity::store::Handle::open(&data.join("identity.db")).unwrap();
-    urf::identity::add_sysop(
-        &store,
-        &mut rand::rng(),
-        &urf::test_util::password_hash(),
-        &urf::test_util::who("N7LEM"),
-        "s3cret",
-    )
-    .unwrap();
-}
-
 fn stationd(dir: &Path) -> (ChildGuard, Ports) {
     let [smtp, pop3, imap, nntp, ftp, finger, relay, ssh, http] = free_ports::<9>();
     let ports = Ports { smtp, pop3, imap, nntp, ftp, finger, relay, ssh, http };
     let data = dir.join("data");
-    sysop(&data);
-    let config = write_file(dir, "stationd.kdl", &config(&data, &ports));
-    let child = testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_stationd")),
-        &[config.to_str().unwrap()],
-        &dir.join("stationd.log"),
-        &[],
-    );
-    child.says("stationd daemon up", WITHIN);
+    support::add_sysop(&data, "N7LEM", "s3cret");
+    let child = support::stationd_up(dir, &config(&data, &ports), &[]);
     for port in [smtp, pop3, imap, nntp, ftp, finger, relay, ssh, http] {
         wait_for_port("stationd", port, WITHIN);
     }
@@ -271,13 +251,8 @@ services {{
 "#
         ),
     );
-    let child = testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_stationd")),
-        &[config.to_str().unwrap()],
-        &dir.path().join("stationd.log"),
-        &[],
-    );
-    child.says("stationd daemon up", WITHIN);
+    let child = support::spawn_stationd(&config, &[], &[]);
+    child.says(support::UP, WITHIN);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (telnet, smtp) =
         runtime.block_on(async { (certificate(telnet).await, certificate(smtp).await) });

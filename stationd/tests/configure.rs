@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use packet_api::v1;
 use testkit::packetd::{Bins, Ether, Packetd, Station};
-use testkit::write_file;
+
+mod support;
 
 const WITHIN: Duration = Duration::from_secs(30);
 
@@ -86,18 +86,8 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
             .netrom_route(r#"route "W1AW" port="vhf" quality=150"#)
             .rose("3100555123", ""),
     );
-    let config = write_file(
-        dir.path(),
-        "stationd.kdl",
-        &format!("{STATION}tnc {{\n    address {}\n}}\n", n7lem.sessions.kdl()),
-    );
-    let stationd = testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_stationd")),
-        &[config.to_str().unwrap()],
-        &dir.path().join("stationd.log"),
-        &[],
-    );
-    stationd.says("stationd daemon up", WITHIN);
+    let config = format!("{STATION}tnc {{\n    address {}\n}}\n", n7lem.sessions.kdl());
+    let stationd = support::stationd_up(dir.path(), &config, &[]);
 
     let wanted = v1::ConfigureRequest {
         expected_generation: None,

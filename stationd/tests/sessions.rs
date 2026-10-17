@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 mod support;
 
 use testkit::packetd::{Bins, Ether, Packetd, Station};
-use testkit::{ChildGuard, Telnet, free_ports, wait_for_port, write_file};
+use testkit::{ChildGuard, Telnet, free_ports, wait_for_port};
 
 const WITHIN: Duration = Duration::from_secs(20);
 
@@ -28,15 +28,8 @@ fn spawned(name: &str, mode: &str, attach: &str, address: &str) -> String {
 }
 
 fn stationd(dir: &Path, station: &str, services: &str) -> (ChildGuard, PathBuf) {
-    let config = write_file(dir, "stationd.kdl", &format!("{station}services {{\n{services}}}\n"));
-    let child = testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_stationd")),
-        &[config.to_str().expect("a path in UTF-8")],
-        &dir.join("stationd.log"),
-        &[],
-    );
-    child.says("stationd daemon up", WITHIN);
-    (child, config)
+    let config = format!("{station}services {{\n{services}}}\n");
+    (support::stationd_up(dir, &config, &[]), dir.join("stationd.kdl"))
 }
 
 fn in_memory() -> &'static str {

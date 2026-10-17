@@ -17,19 +17,11 @@ fn write_config(dir: &Path, contents: &str) -> std::path::PathBuf {
 }
 
 fn spawn_stationd(config: &Path) -> ChildGuard {
-    spawn_stationd_with(&[], config)
+    support::spawn_stationd(config, &[], &[])
 }
 
 fn spawn_stationd_with(flags: &[&str], config: &Path) -> ChildGuard {
-    let mut args: Vec<&str> = flags.to_vec();
-    let path = config.to_str().expect("a path in UTF-8");
-    args.push(path);
-    testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_stationd")),
-        &args,
-        &config.with_file_name("stationd.log"),
-        &[],
-    )
+    support::spawn_stationd(config, flags, &[])
 }
 
 /// The daemon boots from a daemon-only config, reports readiness,

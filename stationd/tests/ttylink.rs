@@ -5,40 +5,22 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use testkit::packetd::{Bins, Ether, Packetd, Station};
-use testkit::{ChildGuard, Telnet, free_ports, wait_for_port, write_file};
+use testkit::{ChildGuard, Telnet, free_ports, wait_for_port};
+
+mod support;
 
 const WITHIN: Duration = Duration::from_secs(20);
 
-fn sysops(data: &Path) {
-    std::fs::create_dir_all(data).unwrap();
-    let store = urf::identity::store::Handle::open(&data.join("identity.db")).unwrap();
-    for call in ["N7LEM", "KZ2X"] {
-        urf::identity::add_sysop(
-            &store,
-            &mut rand::rng(),
-            &urf::test_util::password_hash(),
-            &urf::test_util::who(call),
-            "s3cret",
-        )
-        .unwrap();
-    }
-}
-
 fn stationd(dir: &Path, tnc: &str, callers: &str, operator: u16) -> ChildGuard {
     let data = dir.join("data");
-    sysops(&data);
+    for call in ["N7LEM", "KZ2X"] {
+        support::add_sysop(&data, call, "s3cret");
+    }
     let config = format!(
         "station {{\n    id \"N7LEM\"\n    storage \"{}\"\n}}\n{tnc}ttylink {{\n{callers}    operator {{\n        address tcp \"127.0.0.1\" {operator}\n        callsign \"KZ2X\"\n        slots 1\n    }}\n}}\n",
         data.display()
     );
-    let config = write_file(dir, "stationd.kdl", &config);
-    let child = testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_stationd")),
-        &[config.to_str().unwrap()],
-        &dir.join("stationd.log"),
-        &[],
-    );
-    child.says("stationd daemon up", WITHIN);
+    let child = support::stationd_up(dir, &config, &[]);
     wait_for_port("stationd", operator, WITHIN);
     child
 }

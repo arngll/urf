@@ -101,16 +101,6 @@ services {{
     )
 }
 
-fn spawn_stationd(config: &Path) -> ChildGuard {
-    support::ubbnode();
-    testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_stationd")),
-        &[config.to_str().expect("a path in UTF-8")],
-        &config.with_extension("log"),
-        &[],
-    )
-}
-
 /// The live stations of one test: the modems, the packetd, and ubbnode on
 /// the first packetd.  Everything is killed when it is dropped.
 struct Stations {
@@ -189,7 +179,7 @@ impl Stations {
             "stationd.kdl",
             &station_config(&data_dir, engine, telnet_port),
         );
-        self.ubbnodes.push(spawn_stationd(&config));
+        self.ubbnodes.push(support::spawn_stationd(&config, &[], &[]));
         wait_for_port("stationd", telnet_port, Duration::from_secs(20));
         telnet_port
     }
@@ -218,7 +208,7 @@ impl Stations {
                 blocks,
             ),
         );
-        self.ubbnodes.push(spawn_stationd(&config));
+        self.ubbnodes.push(support::spawn_stationd(&config, &[], &[]));
         wait_for_port(&format!("stationd {callsign}"), telnet_port, Duration::from_secs(20));
         telnet_port
     }
@@ -621,10 +611,7 @@ const ABTP_PASSWORD: &str = "n7lem-at-vk2dot";
 
 /// Log in over telnet to the node `node` as `callsign` and enter the BBS.
 fn bbs(port: u16, node: &str, callsign: &str) -> Telnet {
-    let mut telnet = Telnet::connect(port, Duration::from_secs(10));
-    telnet.expect("user: ", Duration::from_secs(10));
-    telnet.say(callsign);
-    telnet.expect(&format!("{node} > "), Duration::from_secs(10));
+    let mut telnet = support::login(port, callsign, node).unwrap_or_else(|why| panic!("{why}"));
     telnet.say("BBS");
     telnet.expect(&format!("{callsign} BBS>"), Duration::from_secs(10));
     telnet

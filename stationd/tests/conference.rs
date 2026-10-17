@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use testkit::packetd::{Bins, Ether, Packetd, Station};
@@ -59,13 +58,8 @@ services {{
             n7lem.sessions.kdl()
         ),
     );
-    let stationd = testkit::process::spawn_with(
-        Path::new(env!("CARGO_BIN_EXE_stationd")),
-        &[config.to_str().unwrap()],
-        &dir.path().join("stationd.log"),
-        &[],
-    );
-    stationd.says("stationd daemon up", WITHIN);
+    let stationd = support::spawn_stationd(&config, &[], &[]);
+    stationd.says(support::UP, WITHIN);
     wait_for_port("stationd", telnet, WITHIN);
     let url = vk2dot.sessions.url();
     Conference {
@@ -109,10 +103,7 @@ impl Conference {
 }
 
 fn telnet(port: u16, command: &str) -> Telnet {
-    let mut telnet = Telnet::connect(port, WITHIN);
-    telnet.expect("user: ", WITHIN);
-    telnet.say("W1AW");
-    telnet.expect("N7LEM > ", WITHIN);
+    let mut telnet = support::login(port, "W1AW", "N7LEM").unwrap_or_else(|why| panic!("{why}"));
     telnet.say(command);
     telnet
 }
