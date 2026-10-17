@@ -1,6 +1,8 @@
 
 # Rust build artifacts
-/target/
+target/
+**/fuzz/artifacts/
+**/fuzz/coverage/
 
 # Dolt database files (added by bd init)
 .dolt/
