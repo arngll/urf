@@ -11,6 +11,8 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::{bgl_entry, buf_entry};
+
 const NUM_STATES: u32 = 64;
 
 #[repr(C)]
@@ -115,13 +117,6 @@ impl GpuViterbi {
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
 
-        let readback_buf = crate::zeroed_buffer(
-            &self.device,
-            "viterbi_readback",
-            decoded_size,
-            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        );
-
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("viterbi_bg"),
             layout: &self.bind_group_layout,
@@ -141,47 +136,11 @@ impl GpuViterbi {
         // single workgroup = 64 threads
         crate::dispatch(&mut encoder, "viterbi_pass", &self.pipeline, &bind_group, 1);
 
-        encoder.copy_buffer_to_buffer(&decoded_buf, 0, &readback_buf, 0, decoded_size);
-        self.queue.submit(Some(encoder.finish()));
-
-        // Read back results.
-        let slice = readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            tx.send(result).unwrap();
-        });
-        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU poll failed");
-        rx.recv().unwrap().unwrap();
-
-        let data = slice.get_mapped_range().expect("have data");
-        let words: &[u32] = bytemuck::cast_slice(&data);
+        let words: Vec<u32> = crate::read_back(&self.device, &self.queue, encoder, &decoded_buf);
 
         // Unpack bits from u32 words.
-        let mut bits = Vec::with_capacity(num_steps as usize);
-        for t in 0..num_steps as usize {
-            let word = words[t / 32];
-            let bit = (word >> (t % 32)) & 1;
-            bits.push(bit != 0);
-        }
-
-        drop(data);
-        readback_buf.unmap();
-
-        bits
+        (0..num_steps as usize).map(|t| (words[t / 32] >> (t % 32)) & 1 != 0).collect()
     }
-}
-
-fn bgl_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
-        count: None,
-    }
-}
-
-fn buf_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry { binding, resource: buffer.as_entire_binding() }
 }
 
 #[cfg(test)]
@@ -189,6 +148,10 @@ mod tests {
     use super::*;
 
     use twmodem::psk::viterbi::{ViterbiDecoder, encode};
+
+    fn llr(bit: bool) -> f32 {
+        if bit { -1.0 } else { 1.0 }
+    }
 
     #[test]
     #[ignore = "needs a GPU adapter; tools/gpu.sh runs it"]
@@ -199,36 +162,8 @@ mod tests {
         // Encode a known sequence, then decode on GPU.
         let data: Vec<bool> = (0..64).map(|i| (i * 7 + 3) % 5 < 2).collect();
 
-        // We need the CPU encoder from twmodem. For this test, manually
-        // construct LLR pairs matching the encoded output.
-        // For simplicity, encode with hard decisions (+/- 1.0).
-        let g1: u8 = 0o171;
-        let g2: u8 = 0o133;
-        let mut state: u8 = 0;
-        let mut llrs = Vec::new();
-
-        for &bit in &data {
-            let reg = (state << 1) | (bit as u8);
-            let out1 = (reg & g1).count_ones() & 1 != 0;
-            let out2 = (reg & g2).count_ones() & 1 != 0;
-            state = (state >> 1) | ((bit as u8) << 5);
-
-            let l0 = if out1 { -1.0f32 } else { 1.0 };
-            let l1 = if out2 { -1.0f32 } else { 1.0 };
-            llrs.push((l0, l1));
-        }
-
-        // Flush with tail bits.
-        for _ in 0..6 {
-            let reg = state << 1;
-            let out1 = (reg & g1).count_ones() & 1 != 0;
-            let out2 = (reg & g2).count_ones() & 1 != 0;
-            state >>= 1;
-
-            let l0 = if out1 { -1.0f32 } else { 1.0 };
-            let l1 = if out2 { -1.0f32 } else { 1.0 };
-            llrs.push((l0, l1));
-        }
+        let llrs: Vec<(f32, f32)> =
+            encode(&data).into_iter().map(|(a, b)| (llr(a), llr(b))).collect();
 
         let decoded = gpu.decode(&llrs);
 
@@ -243,7 +178,7 @@ mod tests {
 
     fn coded_llrs(len: usize, rng: &mut fastrand::Rng) -> Vec<(f32, f32)> {
         let data: Vec<bool> = (0..len).map(|_| rng.bool()).collect();
-        let mut soft = |bit: bool| if bit { -1.0 } else { 1.0 } + (rng.f32() - 0.5) * 3.0;
+        let mut soft = |bit: bool| llr(bit) + (rng.f32() - 0.5) * 3.0;
         encode(&data).into_iter().map(|(a, b)| (soft(a), soft(b))).collect()
     }
 

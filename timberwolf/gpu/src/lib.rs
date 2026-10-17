@@ -53,19 +53,7 @@ impl GpuCorrelator {
         assert_eq!(space_cos.len(), window_len);
         assert_eq!(space_sin.len(), window_len);
 
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
-        .ok()?;
-
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("timberwolf-gpu"),
-            ..Default::default()
-        }))
-        .ok()?;
+        let (device, queue) = device("timberwolf-correlator")?;
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("correlator"),
@@ -154,13 +142,6 @@ impl GpuCorrelator {
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         );
 
-        let readback_buf = zeroed_buffer(
-            &self.device,
-            "readback",
-            output_size,
-            wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        );
-
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("correlator_bg"),
             layout: &self.bind_group_layout,
@@ -182,24 +163,7 @@ impl GpuCorrelator {
         let workgroups = num_output.div_ceil(64);
         dispatch(&mut encoder, "correlator_pass", &self.pipeline, &bind_group, workgroups);
 
-        encoder.copy_buffer_to_buffer(&output_buf, 0, &readback_buf, 0, output_size);
-        self.queue.submit(Some(encoder.finish()));
-
-        // Read back results.
-        let slice = readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            tx.send(result).unwrap();
-        });
-        self.device.poll(wgpu::PollType::wait_indefinitely()).expect("GPU poll failed");
-        rx.recv().unwrap().unwrap();
-
-        let data = slice.get_mapped_range().expect("have data");
-        let result: Vec<f32> = bytemuck::cast_slice(&data).to_vec();
-        drop(data);
-        readback_buf.unmap();
-
-        result
+        read_back(&self.device, &self.queue, encoder, &output_buf)
     }
 }
 
