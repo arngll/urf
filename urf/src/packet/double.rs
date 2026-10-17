@@ -469,8 +469,11 @@ impl Station for Double {
 }
 
 pub async fn serve_at(double: Double) -> crate::dial::Address {
+    serve_on(double, tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap())
+}
+
+pub fn serve_on(double: Double, listener: tokio::net::TcpListener) -> crate::dial::Address {
     let double = Arc::new(double);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().into();
     let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
     tokio::spawn(

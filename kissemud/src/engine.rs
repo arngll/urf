@@ -184,6 +184,23 @@ pub(crate) async fn monitor(client: &Client, port: &str) -> Result<urf::packet::
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn the_emulator_attaches_to_a_packetd_that_starts_after_it() {
+        let reserved = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = reserved.local_addr().unwrap();
+        drop(reserved);
+        let dialling = tokio::spawn(async move { dial(&at.into()).await });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!dialling.is_finished());
+        let listener = tokio::net::TcpListener::bind(at).await.unwrap();
+        urf::packet::double::serve_on(urf::packet::double::Double::default(), listener);
+        let client = tokio::time::timeout(std::time::Duration::from_secs(10), dialling)
+            .await
+            .expect("the emulator attached once packetd started")
+            .unwrap();
+        assert_eq!(client.ports().await.unwrap(), [urf::types::port::Name::parse("vhf").unwrap()]);
+    }
+
     #[test]
     fn a_circuit_says_its_data_its_resets_and_its_close() {
         assert_eq!(
