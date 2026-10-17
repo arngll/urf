@@ -9,7 +9,7 @@ fn ieee802154_request_spreads_every_byte_before_modulation() {
         symbol_rate: 16000.0,
         rrc_alpha: 0.25,
         fec: twmodem::psk::coding::Code::None,
-        baseband: twaudio::IqMode::Direct,
+        baseband: twaudio::iq_adapter::IqMode::Direct,
     });
     let sequences: [u32; 34] = [
         0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e, 0xd9c3522e,

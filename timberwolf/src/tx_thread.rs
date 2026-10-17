@@ -85,10 +85,7 @@ fn build_encoders(
         .iter()
         .map(|modulation| {
             let iq_mode = match modulation {
-                ModulationConfig::Qpsk(psk) | ModulationConfig::Oqpsk(psk) => match psk.baseband {
-                    config::BasebandMode::Direct => IqMode::Direct,
-                    config::BasebandMode::Carrier { carrier_hz } => IqMode::Carrier { carrier_hz },
-                },
+                ModulationConfig::Qpsk(psk) | ModulationConfig::Oqpsk(psk) => psk.baseband,
                 _ => IqMode::Direct,
             };
             (

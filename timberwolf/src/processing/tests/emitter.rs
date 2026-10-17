@@ -36,12 +36,7 @@ fn a_path_of_its_own_is_a_power_detector_on_1200_and_2200_hz() {
 }
 
 fn heard(timestamp_ns: i64, sig_rms: f64, noise_rms: f64) -> Heard {
-    Heard {
-        modulation: config::Modulation::Afsk1200,
-        sig_rms,
-        noise_rms,
-        timestamp_ns,
-    }
+    Heard { modulation: config::Modulation::Afsk1200, sig_rms, noise_rms, timestamp_ns }
 }
 
 fn emitter() -> (FrameEmitter, broadcast::Receiver<modem_api::Frame>, Arc<Mutex<ChannelTelemetry>>)
@@ -87,7 +82,7 @@ fn a_different_frame_within_50_ms_of_the_last_is_a_collision_and_a_copy_is_not_e
     let (mut emitter, mut frame_rx, telemetry) = emitter();
     for (payload, at_ms) in [(&b"one"[..], 1), (b"one", 2), (b"two", 30), (b"three", 130)] {
         emitter.emit(
-            modem_api::Framing::Hdlc,
+            config::Framing::Hdlc,
             Bytes::from_static(payload),
             0,
             heard(at_ms * 1_000_000, 1.0, 1.0),

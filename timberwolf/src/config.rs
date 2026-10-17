@@ -7,8 +7,10 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use kdl::KdlDocument;
+use twaudio::iq_adapter::IqMode;
+use twmodem::psk::coding::Code;
 
 use crate::channel_access::{Access, Duplex, Persistence};
 
@@ -101,7 +103,8 @@ pub enum PttConfig {
 
 /// Modulation type tag — used for telemetry keys, proto mapping, and
 /// anywhere a simple identifier suffices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display)]
+#[strum(serialize_all = "lowercase")]
 pub enum Modulation {
     Afsk1200,
     G3ruh9600,
@@ -117,39 +120,9 @@ pub struct PskConfig {
     /// RRC roll-off factor (0.0–1.0, default 0.25).
     pub rrc_alpha: f32,
     /// FEC type.
-    pub fec: FecType,
+    pub fec: Code,
     /// Baseband mode.
-    pub baseband: BasebandMode,
-}
-
-/// FEC type for PSK modulation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FecType {
-    /// No FEC.
-    None,
-    /// Rate-1/2 K=7 convolutional code with Viterbi decoding.
-    ViterbiK7,
-    /// CCSDS LDPC TC512 (n=512, k=256, rate 1/2).
-    LdpcTc512,
-}
-
-impl From<FecType> for twmodem::psk::coding::Code {
-    fn from(value: FecType) -> Self {
-        match value {
-            FecType::None => Self::None,
-            FecType::ViterbiK7 => Self::ViterbiK7,
-            FecType::LdpcTc512 => Self::LdpcTc512,
-        }
-    }
-}
-
-/// Baseband mode for PSK channels.
-#[derive(Debug, Clone, PartialEq)]
-pub enum BasebandMode {
-    /// Stereo audio: I=left, Q=right.
-    Direct,
-    /// Single-channel audio with NCO at the given carrier frequency.
-    Carrier { carrier_hz: f32 },
+    pub baseband: IqMode,
 }
 
 /// AFSK diversity path configuration.
@@ -206,19 +179,8 @@ impl ModulationConfig {
                 },
                 symbol_rate: psk.symbol_rate,
                 rrc_alpha: psk.rrc_alpha,
-                coding: psk.fec.into(),
+                coding: psk.fec,
             },
-        }
-    }
-
-    /// Bits a second this modulation sends.
-    pub fn bit_rate(&self) -> f64 {
-        match self {
-            ModulationConfig::Afsk1200(_) => 1200.0,
-            ModulationConfig::G3ruh9600 => 9600.0,
-            ModulationConfig::Qpsk(cfg) | ModulationConfig::Oqpsk(cfg) => {
-                f64::from(cfg.symbol_rate) * 2.0
-            }
         }
     }
 
@@ -358,7 +320,7 @@ fn parse_channels(doc: &KdlDocument) -> Result<Vec<ChannelConfig>> {
             .iter_args("framing")
             .map(|v| {
                 let s = v.as_string().context("framing must be a string")?;
-                parse_framing(s)
+                s.parse().map_err(|_| anyhow!("unknown framing: '{}'", s))
             })
             .collect::<Result<Vec<_>>>()
             .with_context(|| format!("channel '{}'", id))?;
@@ -459,21 +421,19 @@ fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
         .unwrap_or(0.25);
 
     let fec = match children.get_arg("fec").and_then(|v| v.as_string()) {
-        Some("none") | None => FecType::None,
-        Some("viterbi-k7") => FecType::ViterbiK7,
-        Some("ldpc-tc512") => FecType::LdpcTc512,
-        Some(other) => bail!("unknown FEC type: '{}'", other),
+        None => Code::None,
+        Some(name) => name.parse().map_err(|_| anyhow!("unknown FEC type: '{}'", name))?,
     };
 
     let baseband = match children.get("baseband") {
-        None => BasebandMode::Direct,
+        None => IqMode::Direct,
         Some(bb_node) => {
             let mode = bb_node
                 .get(0)
                 .and_then(|v| v.as_string())
                 .context("'baseband' requires a mode argument")?;
             match mode {
-                "direct" => BasebandMode::Direct,
+                "direct" => IqMode::Direct,
                 "carrier" => {
                     let hz = bb_node
                         .get(1)
@@ -483,7 +443,7 @@ fn parse_psk_config(node: &kdl::KdlNode) -> Result<PskConfig> {
                                 .or_else(|| v.as_float().map(|f| f as f32))
                         })
                         .context("'baseband carrier' requires a frequency argument")?;
-                    BasebandMode::Carrier { carrier_hz: hz }
+                    IqMode::Carrier { carrier_hz: hz }
                 }
                 other => bail!("unknown baseband mode: '{}'", other),
             }
@@ -627,25 +587,12 @@ fn mixes_il2p_crc(framings: &[Framing]) -> bool {
         .all(|&crc| framings.contains(&Framing::Il2p(crc)))
 }
 
-fn parse_framing(s: &str) -> Result<Framing> {
-    match s {
-        "hdlc" => Ok(Framing::Hdlc),
-        "fx25" => Ok(Framing::Fx25),
-        "il2p" => Ok(Framing::Il2p(TrailingCrc::Absent)),
-        "il2pc" => Ok(Framing::Il2p(TrailingCrc::Present)),
-        "802.15.4" => Ok(Framing::Ieee802154),
-        other => bail!("unknown framing: '{}'", other),
-    }
-}
-
 mod schema;
 mod summary;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use twaudio::IqMode;
-    use twmodem::psk::coding::Code;
 
     #[test]
     fn kz2x_is_a_configuration() {

@@ -49,7 +49,7 @@ fn receive(mode: Mode, rate: f32, chunk: usize, quadrant: usize, corrupt: bool) 
             symbol_rate: rate,
             rrc_alpha: 0.25,
             fec: twmodem::psk::coding::Code::None,
-            baseband: twaudio::IqMode::Direct,
+            baseband: twaudio::iq_adapter::IqMode::Direct,
         },
         mode,
         modulation,

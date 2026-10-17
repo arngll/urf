@@ -11,7 +11,7 @@ fn encoder(fec: twmodem::psk::coding::Code, oqpsk: bool, rate: f32) -> TxEncoder
         symbol_rate: rate,
         rrc_alpha: 0.25,
         fec,
-        baseband: twaudio::IqMode::Direct,
+        baseband: twaudio::iq_adapter::IqMode::Direct,
     };
     let modulation = if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };
     let kind = modulation.modulation_type();
@@ -34,7 +34,8 @@ fn configured_ldpc_transmits_the_exact_upstream_codeword() {
     ];
     for oqpsk in [false, true] {
         for rate in [1600.0, 16000.0] {
-            let actual = encoder(twmodem::psk::coding::Code::LdpcTc512, oqpsk, rate).encode(&bits(&data));
+            let actual =
+                encoder(twmodem::psk::coding::Code::LdpcTc512, oqpsk, rate).encode(&bits(&data));
             assert_eq!(actual.len(), (640.0 * 48000.0 / rate) as usize);
             assert_eq!(actual, expected(&data, &parity, oqpsk, rate));
         }
@@ -43,7 +44,8 @@ fn configured_ldpc_transmits_the_exact_upstream_codeword() {
 
 #[test]
 fn configured_ldpc_pads_a_partial_information_block() {
-    let actual = encoder(twmodem::psk::coding::Code::LdpcTc512, false, 16000.0).encode(&[false; 17]);
+    let actual =
+        encoder(twmodem::psk::coding::Code::LdpcTc512, false, 16000.0).encode(&[false; 17]);
     assert_eq!(actual.len(), 1920);
     assert_eq!(actual, expected(&[0; 32], &[0; 32], false, 16000.0));
 }

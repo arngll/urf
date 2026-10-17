@@ -6086,6 +6086,7 @@ dependencies = [
  "opentelemetry_sdk",
  "proptest",
  "serialport",
+ "strum",
  "tempfile",
  "tokio",
  "tokio-stream",
@@ -6582,6 +6583,7 @@ dependencies = [
  "num-complex",
  "proptest",
  "pulp",
+ "strum",
  "thiserror 2.0.21",
  "twl2",
 ]

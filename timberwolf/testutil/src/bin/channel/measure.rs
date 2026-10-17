@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: ISC
 
-use super::matrix::{Case, Framing, Modem, Profile};
+use super::matrix::{Case, Modem, Profile};
 use rand_chacha::{
     ChaCha8Rng,
     rand_core::{Rng, SeedableRng},
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use twl2::il2p::TrailingCrc;
 use twmodem::channel::{Modulation, Signal, Tx, receive};
 use twmodem::framing;
 use twmodem::psk::Mode;
@@ -31,15 +30,6 @@ fn modulation(profile: Profile) -> Modulation {
     }
 }
 
-fn framing(profile: Profile) -> framing::Framing {
-    match profile.framing {
-        Framing::Hdlc => framing::Framing::Hdlc,
-        Framing::Fx25 => framing::Framing::Fx25,
-        Framing::Il2p => framing::Framing::Il2p(TrailingCrc::Absent),
-        Framing::Ieee802154 => framing::Framing::Ieee802154,
-    }
-}
-
 enum Receiver {
     Afsk(receive::Afsk),
     G3ruh(Box<receive::G3ruh>),
@@ -48,7 +38,7 @@ enum Receiver {
 
 impl Receiver {
     fn new(profile: Profile) -> Self {
-        let framings = [framing(profile)];
+        let framings = [profile.framing];
         match modulation(profile) {
             Modulation::Afsk1200 => Self::Afsk(receive::Afsk::new(
                 &twmodem::pipeline::afsk_diversity_specs(48000.0),
@@ -108,7 +98,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn burst(tx: &mut Tx, frame: &[u8], profile: Profile) -> Result<Signal, String> {
-    let framing = framing(profile);
+    let framing = profile.framing;
     let modulation = modulation(profile);
     let bits = framing::burst(
         &framing::preamble(framing, modulation, None),

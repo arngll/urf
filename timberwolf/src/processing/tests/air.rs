@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use twaudio::iq_adapter::IqMode;
 use twmodem::channel::Signal;
 
 const FRAME: &[u8] =
@@ -63,7 +64,7 @@ fn a_channel_with_an_afsk_path_of_its_own_hears_a_frame() {
 
 #[test]
 fn a_psk_channel_on_a_carrier_hears_a_frame_sent_on_that_carrier() {
-    let carrier = twaudio::IqMode::Carrier { carrier_hz: 1700.0 };
+    let carrier = twaudio::iq_adapter::IqMode::Carrier { carrier_hz: 1700.0 };
     let modulation = config::ModulationConfig::Qpsk(config::PskConfig {
         symbol_rate: 1200.0,
         rrc_alpha: 0.25,

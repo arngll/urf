@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::{
-    BasebandMode, ChannelConfig, DaemonConfig, FecType, Framing, ListenAddr, ModulationConfig,
-    Port, PskConfig, PttConfig, TrailingCrc,
+    ChannelConfig, DaemonConfig, ListenAddr, ModulationConfig, Port, PskConfig, PttConfig,
 };
 
 impl DaemonConfig {
@@ -29,7 +28,7 @@ fn listen(address: &ListenAddr) -> String {
 fn channel(channel: &ChannelConfig) -> String {
     let mut parts = vec![format!("device {} at {} Hz", channel.device, channel.sample_rate)];
     parts.extend(channel.modulations.iter().map(modulation));
-    let framings: Vec<&str> = channel.framings.iter().map(|f| framing(*f)).collect();
+    let framings: Vec<String> = channel.framings.iter().map(ToString::to_string).collect();
     parts.push(format!("framing {}", framings.join(" ")));
     parts.push(format!("ptt {}", ptt(&channel.ptt)));
     format!("channel {}: {}", channel.id, parts.join("; "))
@@ -45,26 +44,7 @@ fn modulation(modulation: &ModulationConfig) -> String {
 }
 
 fn psk(psk: &PskConfig) -> String {
-    let fec = match psk.fec {
-        FecType::None => "none",
-        FecType::ViterbiK7 => "viterbi-k7",
-        FecType::LdpcTc512 => "ldpc-tc512",
-    };
-    let baseband = match psk.baseband {
-        BasebandMode::Direct => "direct".to_owned(),
-        BasebandMode::Carrier { carrier_hz } => format!("carrier {carrier_hz} Hz"),
-    };
-    format!("{} baud fec {fec} baseband {baseband}", psk.symbol_rate)
-}
-
-fn framing(framing: Framing) -> &'static str {
-    match framing {
-        Framing::Hdlc => "hdlc",
-        Framing::Fx25 => "fx25",
-        Framing::Il2p(TrailingCrc::Absent) => "il2p",
-        Framing::Il2p(TrailingCrc::Present) => "il2pc",
-        Framing::Ieee802154 => "802.15.4",
-    }
+    format!("{} baud fec {} baseband {}", psk.symbol_rate, psk.fec, psk.baseband)
 }
 
 fn ptt(ptt: &PttConfig) -> String {

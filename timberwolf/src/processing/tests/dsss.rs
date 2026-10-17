@@ -37,7 +37,7 @@ fn receive(signal: &[f32], chunk: usize) -> Vec<Vec<u8>> {
             symbol_rate: 16000.0,
             rrc_alpha: 0.25,
             fec: twmodem::psk::coding::Code::None,
-            baseband: twaudio::IqMode::Direct,
+            baseband: twaudio::iq_adapter::IqMode::Direct,
         },
         Mode::Oqpsk,
         config::Modulation::Oqpsk,

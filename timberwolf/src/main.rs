@@ -304,7 +304,7 @@ async fn main() -> Result<()> {
             .iter()
             .map(|m| match m {
                 config::ModulationConfig::Qpsk(p) | config::ModulationConfig::Oqpsk(p)
-                    if matches!(p.baseband, config::BasebandMode::Direct) =>
+                    if matches!(p.baseband, twaudio::iq_adapter::IqMode::Direct) =>
                 {
                     2
                 }

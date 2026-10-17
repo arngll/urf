@@ -4,7 +4,8 @@ use super::constellation::{Constellation, SoftSymbol};
 use super::viterbi::{self, Stream, TAIL};
 use crate::fec::ldpc::stream;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum::Display, strum::EnumString)]
+#[strum(serialize_all = "kebab-case")]
 pub enum Code {
     None,
     ViterbiK7,

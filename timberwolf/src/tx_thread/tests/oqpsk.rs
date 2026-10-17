@@ -7,7 +7,7 @@ fn encoder(oqpsk: bool, sps: usize) -> TxEncoder {
         symbol_rate: 48000.0 / sps as f32,
         rrc_alpha: 0.25,
         fec: twmodem::psk::coding::Code::None,
-        baseband: twaudio::IqMode::Direct,
+        baseband: twaudio::iq_adapter::IqMode::Direct,
     };
     let modulation = if oqpsk { ModulationConfig::Oqpsk(psk) } else { ModulationConfig::Qpsk(psk) };
     let kind = modulation.modulation_type();

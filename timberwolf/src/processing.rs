@@ -56,7 +56,7 @@ use bytes::Bytes;
 use tokio::sync::broadcast;
 
 use twaudio::backend::AudioInput;
-use twaudio::iq_adapter::{IqAdapter, IqMode};
+use twaudio::iq_adapter::IqAdapter;
 use twmodem::afsk::Decimation;
 use twmodem::afsk::correlator::Detector;
 use twmodem::iq::Iq;
@@ -99,14 +99,14 @@ fn emit_events(
         match event {
             Event::Decoded { framing, payload, corrections } => {
                 emitter.pending_frames.push((framing, heard.modulation, corrections));
-                emitter.emit(framing.into(), payload, corrections, heard);
+                emitter.emit(framing, payload, corrections, heard);
             }
             Event::Rejected(framing) => {
                 emitter.pending_failures.push((framing, heard.modulation));
                 crate::metrics::record_failed(
                     channel_id,
-                    framing_name(framing.into()),
-                    &format!("{:?}", heard.modulation),
+                    &framing.to_string(),
+                    &heard.modulation.to_string(),
                 );
             }
         }
@@ -211,13 +211,7 @@ fn run_afsk_pipeline(
 
         emit_events(
             events,
-            Heard {
-                modulation: config::Modulation::Afsk1200,
-                proto_mod: modem_api::Modulation::Afsk1200,
-                sig_rms,
-                noise_rms,
-                timestamp_ns,
-            },
+            Heard { modulation: config::Modulation::Afsk1200, sig_rms, noise_rms, timestamp_ns },
             &channel_id,
             &mut emitter,
         );
@@ -254,13 +248,7 @@ fn run_g3ruh(
 
         emit_events(
             events,
-            Heard {
-                modulation,
-                proto_mod: modem_api::Modulation::G3ruh9600,
-                sig_rms,
-                noise_rms,
-                timestamp_ns,
-            },
+            Heard { modulation, sig_rms, noise_rms, timestamp_ns },
             &channel_id,
             &mut emitter,
         );
@@ -284,21 +272,16 @@ fn run_psk(
     let sr = sample_rate as f32;
 
     // I/Q adapter: converts real audio to complex baseband.
-    let iq_mode = match &psk_config.baseband {
-        config::BasebandMode::Direct => IqMode::Direct,
-        config::BasebandMode::Carrier { carrier_hz } => IqMode::Carrier { carrier_hz: *carrier_hz },
-    };
-    let mut iq_adapter = IqAdapter::new(iq_mode, sr);
+    let mut iq_adapter = IqAdapter::new(psk_config.baseband, sr);
 
     let mut receiver = twmodem::channel::receive::Psk::new(
         mode,
         psk_config.symbol_rate,
         sr,
         psk_config.rrc_alpha,
-        psk_config.fec.into(),
+        psk_config.fec,
         &framings,
     );
-    let proto_mod: modem_api::Modulation = mod_type.into();
     let mut emitter = FrameEmitter::new(channel_id.clone(), frame_tx, shared_telemetry.clone());
     let mut iq_buf = vec![Iq::default(); CHUNK_SIZE * 2];
 
@@ -319,31 +302,10 @@ fn run_psk(
 
         emit_events(
             events,
-            Heard { modulation: mod_type, proto_mod, sig_rms, noise_rms, timestamp_ns },
+            Heard { modulation: mod_type, sig_rms, noise_rms, timestamp_ns },
             &channel_id,
             &mut emitter,
         );
-    }
-}
-
-fn framing_name(f: modem_api::Framing) -> &'static str {
-    match f {
-        modem_api::Framing::Hdlc => "Hdlc",
-        modem_api::Framing::Fx25 => "Fx25",
-        modem_api::Framing::Il2p => "Il2p",
-        modem_api::Framing::Ieee802154 => "Ieee802154",
-        modem_api::Framing::Il2pc => "Il2pc",
-        _ => "Unknown",
-    }
-}
-
-fn modulation_name(m: modem_api::Modulation) -> &'static str {
-    match m {
-        modem_api::Modulation::Afsk1200 => "Afsk1200",
-        modem_api::Modulation::G3ruh9600 => "G3ruh9600",
-        modem_api::Modulation::Qpsk => "Qpsk",
-        modem_api::Modulation::Oqpsk => "Oqpsk",
-        _ => "Unknown",
     }
 }
 
@@ -446,7 +408,6 @@ pub fn run_reader(
 #[derive(Debug, Clone, Copy)]
 struct Heard {
     modulation: config::Modulation,
-    proto_mod: modem_api::Modulation,
     sig_rms: f64,
     noise_rms: f64,
     timestamp_ns: i64,
@@ -484,28 +445,23 @@ impl FrameEmitter {
     }
 
     /// Emit a decoded frame, deduplicating by content hash.
-    fn emit(
-        &mut self,
-        framing: modem_api::Framing,
-        data: Bytes,
-        rs_corrections: usize,
-        heard: Heard,
-    ) {
-        let Heard { proto_mod: modulation, sig_rms, noise_rms, timestamp_ns, .. } = heard;
+    fn emit(&mut self, framing: config::Framing, data: Bytes, rs_corrections: usize, heard: Heard) {
+        let Heard { modulation, sig_rms, noise_rms, timestamp_ns } = heard;
         let hash = crate::collision::simple_hash(&data);
         if !self.recent.insert(hash) {
             return;
         }
-
-        let framing_str = framing_name(framing);
-        let mod_str = modulation_name(modulation);
 
         if self.collision_det.record_frame(timestamp_ns, &data) {
             self.shared_telemetry.lock().unwrap().collisions += 1;
             crate::metrics::record_collision(&self.channel_id);
         }
 
-        crate::metrics::record_decoded(&self.channel_id, framing_str, mod_str);
+        crate::metrics::record_decoded(
+            &self.channel_id,
+            &framing.to_string(),
+            &modulation.to_string(),
+        );
 
         if self.last_frame_ns > 0 {
             let delta_ns = timestamp_ns - self.last_frame_ns;
@@ -521,8 +477,8 @@ impl FrameEmitter {
 
         let _ = self.frame_tx.send(modem_api::Frame {
             channel: self.channel_id.clone(),
-            framing: framing.into(),
-            modulation: modulation.into(),
+            framing: modem_api::Framing::from(framing).into(),
+            modulation: modem_api::Modulation::from(modulation).into(),
             payload: data,
             signal: Some(modem_api::SignalReport {
                 level: sig_rms as f32,

@@ -30,6 +30,33 @@ impl From<Framing> for modem_api::Framing {
     }
 }
 
+impl std::fmt::Display for Framing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Framing::Hdlc => "hdlc",
+            Framing::Fx25 => "fx25",
+            Framing::Il2p(TrailingCrc::Absent) => "il2p",
+            Framing::Il2p(TrailingCrc::Present) => "il2pc",
+            Framing::Ieee802154 => "ieee802154",
+        })
+    }
+}
+
+impl std::str::FromStr for Framing {
+    type Err = strum::ParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "hdlc" => Ok(Framing::Hdlc),
+            "fx25" => Ok(Framing::Fx25),
+            "il2p" => Ok(Framing::Il2p(TrailingCrc::Absent)),
+            "il2pc" => Ok(Framing::Il2p(TrailingCrc::Present)),
+            "ieee802154" => Ok(Framing::Ieee802154),
+            _ => Err(strum::ParseError::VariantNotFound),
+        }
+    }
+}
+
 impl Framing {
     /// Whether IL2P packets end with the trailing CRC, or `None` for
     /// framings other than IL2P.
@@ -337,5 +364,4 @@ mod tests {
         assert!("Hdlc".parse::<Framing>().is_err());
         assert!("".parse::<Framing>().is_err());
     }
-
 }

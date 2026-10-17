@@ -47,7 +47,7 @@ fn receive(mode: Mode, rate: f32, chunk: usize) -> Vec<Vec<u8>> {
             symbol_rate: rate,
             rrc_alpha: 0.25,
             fec: twmodem::psk::coding::Code::LdpcTc512,
-            baseband: twaudio::IqMode::Direct,
+            baseband: twaudio::iq_adapter::IqMode::Direct,
         },
         mode,
         modulation,

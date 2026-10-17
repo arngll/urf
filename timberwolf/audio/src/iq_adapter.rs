@@ -11,12 +11,21 @@
 use twmodem::iq::{Iq, iq};
 
 /// I/Q adapter configuration.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IqMode {
     /// Stereo audio: left channel = I, right channel = Q.
     Direct,
     /// Single-channel audio mixed with an NCO at the given carrier frequency.
     Carrier { carrier_hz: f32 },
+}
+
+impl std::fmt::Display for IqMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            IqMode::Direct => f.write_str("direct"),
+            IqMode::Carrier { carrier_hz } => write!(f, "carrier {carrier_hz} Hz"),
+        }
+    }
 }
 
 /// Converts between real audio samples and complex baseband.
@@ -180,5 +189,4 @@ mod tests {
         assert_eq!(IqMode::Carrier { carrier_hz: 1700.0 }.to_string(), "carrier 1700 Hz");
         assert_eq!(IqMode::Carrier { carrier_hz: 1512.5 }.to_string(), "carrier 1512.5 Hz");
     }
-
 }
