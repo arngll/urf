@@ -192,6 +192,21 @@ mod tests {
     }
 
     #[test]
+    fn a_speed_or_course_byte_below_28_is_refused() {
+        for at in 3..6 {
+            let mut packet = *b"(_fn\"Oj/";
+            packet[at] = 27;
+            assert!(
+                matches!(
+                    decode_mic_e(b"S32UVT", &packet),
+                    Err(Error::InvalidMicE("speed or course"))
+                ),
+                "byte {at}"
+            );
+        }
+    }
+
+    #[test]
     fn a_stationary_packet_has_no_course_or_speed() {
         let stationary = [b'(', b'_', b'f', 28 + 80, 28 + 4, 28, b'j', b'/'];
         let (_, _, moving, _) = decode_mic_e(b"S32UVT", &stationary).unwrap();
