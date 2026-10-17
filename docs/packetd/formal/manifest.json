@@ -51,24 +51,28 @@
   "ax25_tx_window_mod128.cfg": {"spec":"ax25_tx_window","expect":"holds"},
   "ax25_tx_window_mod4.cfg": {"spec":"ax25_tx_window","expect":"holds"},
   "ax25_tx_window_srej.cfg": {"spec":"ax25_tx_window","expect":"violates","invariant":"AcknowledgmentQueued"},
+  "circuit_lifecycle.cfg": {"spec":"circuit_lifecycle","expect":"holds"},
+  "circuit_lifecycle_abandon_late.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"NeverEstablishedOnceAbandoned"},
+  "circuit_lifecycle_abort_rewrites_cause.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"CauseKept"},
+  "circuit_lifecycle_accept_after_expiry.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"AnsweredOnce"},
+  "circuit_lifecycle_answer_first.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"AnswersAfterAccept"},
+  "circuit_lifecycle_data_after_closed.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"ClosedIsLast"},
+  "circuit_lifecycle_disc_undrained.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"GoodbyeLosesNothing"},
+  "circuit_lifecycle_liveness.cfg": {"spec":"circuit_lifecycle","expect":"holds"},
+  "circuit_lifecycle_overrun.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"NothingLostUnsaid"},
+  "circuit_lifecycle_reap_aborts.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"GoodbyeLosesNothing"},
+  "circuit_lifecycle_silent_detach.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"NothingLostUnsaid"},
+  "circuit_lifecycle_unreaped.cfg": {"spec":"circuit_lifecycle","expect":"violates","invariant":"OwnerGoneEnds"},
   "digipeat.cfg": {"spec":"digipeat","expect":"holds"},
   "digipeat_alias_before_exact.cfg": {"spec":"digipeat","expect":"violates","invariant":"ExactMatchFirst"},
-  "digipeat_alias_before_preempt.cfg": {
-    "spec": "digipeat",
-    "expect": "violates",
-    "invariant": "PreemptsBeforeAnAlias"
-  },
+  "digipeat_alias_before_preempt.cfg": {"spec":"digipeat","expect":"violates","invariant":"PreemptsBeforeAnAlias"},
   "digipeat_alias_ignores_the_setting.cfg": {"spec":"digipeat","expect":"violates","invariant":"RepeatedAsThePortAllows"},
   "digipeat_alias_past_user_access.cfg": {"spec":"digipeat","expect":"violates","invariant":"HopsBeforeAnAddressAreNotRepeated"},
   "digipeat_clears_h.cfg": {"spec":"digipeat","expect":"violates","invariant":"HBitsAreNeverCleared"},
   "digipeat_consumes_after_deciding.cfg": {"spec":"digipeat","expect":"violates","invariant":"DecisionIsFinal"},
   "digipeat_delivers_incomplete.cfg": {"spec":"digipeat","expect":"violates","invariant":"DeliveredExactly"},
+  "digipeat_drops_the_rest.cfg": {"spec":"digipeat","expect":"violates","invariant":"PreemptsTheFirstOfOurs"},
   "digipeat_first_hop_port.cfg": {"spec":"digipeat","expect":"violates","invariant":"SentByTheLastHop"},
-  "digipeat_drops_the_rest.cfg": {
-    "spec": "digipeat",
-    "expect": "violates",
-    "invariant": "PreemptsTheFirstOfOurs"
-  },
   "digipeat_floods_with_our_call.cfg": {"spec":"digipeat","expect":"violates","invariant":"InsertsOurCallWhenTracing"},
   "digipeat_forgets.cfg": {"spec":"digipeat","expect":"violates","invariant":"RemembersWhatItRepeats"},
   "digipeat_ignores_digipeat_to.cfg": {"spec":"digipeat","expect":"violates","invariant":"SentByTheHearingPort"},
@@ -78,25 +82,10 @@
   "digipeat_n_n.cfg": {"spec":"digipeat","expect":"holds"},
   "digipeat_no_user_access.cfg": {"spec":"digipeat","expect":"violates","invariant":"HopsBeforeAnAddressAreNotRepeated"},
   "digipeat_passes_any_count.cfg": {"spec":"digipeat","expect":"violates","invariant":"PassesOnlyItsAliases"},
-  "digipeat_preempt.cfg": {
-    "spec": "digipeat",
-    "expect": "holds"
-  },
-  "digipeat_preempts_an_alias.cfg": {
-    "spec": "digipeat",
-    "expect": "violates",
-    "invariant": "NeverPreemptsAnNNAlias"
-  },
-  "digipeat_preempts_any_of_ours.cfg": {
-    "spec": "digipeat",
-    "expect": "violates",
-    "invariant": "PreemptsTheFirstOfOurs"
-  },
-  "digipeat_preempts_unasked.cfg": {
-    "spec": "digipeat",
-    "expect": "violates",
-    "invariant": "PreemptsOnlyWhenItMay"
-  },
+  "digipeat_preempt.cfg": {"spec":"digipeat","expect":"holds"},
+  "digipeat_preempts_an_alias.cfg": {"spec":"digipeat","expect":"violates","invariant":"NeverPreemptsAnNNAlias"},
+  "digipeat_preempts_any_of_ours.cfg": {"spec":"digipeat","expect":"violates","invariant":"PreemptsTheFirstOfOurs"},
+  "digipeat_preempts_unasked.cfg": {"spec":"digipeat","expect":"violates","invariant":"PreemptsOnlyWhenItMay"},
   "digipeat_repeats_any_hop.cfg": {"spec":"digipeat","expect":"violates","invariant":"OnlyOurHopsAreRepeated"},
   "digipeat_repeats_connected_by_alias.cfg": {"spec":"digipeat","expect":"violates","invariant":"AliasesRepeatOnlyUI"},
   "digipeat_repeats_duplicates.cfg": {"spec":"digipeat","expect":"violates","invariant":"NoDuplicateIsRepeated"},

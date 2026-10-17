@@ -1213,7 +1213,7 @@ configured node callsign and ROSE L2 callsign.
 
 ### 6.12 The circuit, checked
 
-[circuit_lifecycle.tla](/docs/stationd/formal/circuit_lifecycle.tla)
+[circuit_lifecycle.tla](/docs/packetd/formal/circuit_lifecycle.tla)
 specifies one circuit of this interface, from a `Connect` or a held
 call to `CLOSED`, across the client, the implementation and the far
 station (owner, 2026-10-15: revised in place from the old
@@ -1261,7 +1261,7 @@ names:
 
 | Configuration | Changes | Violates |
 |---|---|---|
-| `answer_first` | UA on arrival, as packetd does today (step 9) | AnswersAfterAccept |
+| `answer_first` | UA on arrival, as packetd did before step 9 | AnswersAfterAccept |
 | `accept_after_expiry` | the hold timeout answers DM but leaves the call held | AnsweredOnce |
 | `disc_undrained` | DISC before the client's data is acknowledged | GoodbyeLosesNothing |
 | `reap_aborts` | reaping an owner aborts its circuits | GoodbyeLosesNothing |
