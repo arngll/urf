@@ -167,6 +167,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_field_that_is_no_digits_is_skipped_whatever_its_bytes() {
+        assert_eq!(
+            parse_weather_fields(b"\xc3\xa9\xff/005g010t-05h+5b1+243").unwrap(),
+            WeatherReport {
+                wind_speed: Some(5),
+                wind_gust: Some(10),
+                temperature: Some(-5),
+                ..WeatherReport::default()
+            }
+        );
+    }
+
+    #[test]
     fn test_parse_weather_complete() {
         let data = b"220/004g005t077r000p000P000h50b10243";
         let report = parse_weather_fields(data).unwrap();
