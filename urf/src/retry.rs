@@ -80,4 +80,59 @@ mod tests {
             assert!(backoff.wait() < MS * 200);
         }
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_is_made_until_it_succeeds_waiting_longer_each_time() {
+        let start = tokio::time::Instant::now();
+        let mut tries = Vec::new();
+        let mut backoff = Backoff::doubling(MS * 100, MS * 400);
+        let attached = backoff
+            .until_ok("attaching", || {
+                tries.push(start.elapsed());
+                let n = tries.len();
+                async move { if n < 4 { Err(format!("try {n}")) } else { Ok(n) } }
+            })
+            .await;
+        assert_eq!(attached, 4);
+        assert_eq!(tries, [MS * 0, MS * 100, MS * 300, MS * 700]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dial_that_succeeds_starts_the_wait_over() {
+        let start = tokio::time::Instant::now();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let dials = std::cell::RefCell::new(Vec::new());
+        let mut backoff = Backoff::doubling(MS * 100, MS * 400);
+        reconnect(
+            &mut backoff,
+            &cancel,
+            "dialing",
+            || {
+                dials.borrow_mut().push(start.elapsed());
+                let n = dials.borrow().len();
+                if n == 5 {
+                    cancel.cancel();
+                }
+                async move { if n == 3 { Ok(n) } else { Err(format!("dial {n}")) } }
+            },
+            |served| async move { assert_eq!(served, 3) },
+        )
+        .await;
+        assert_eq!(dials.into_inner(), [MS * 0, MS * 100, MS * 300, MS * 400, MS * 600]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cancelled_reconnect_dials_no_more() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        cancel.cancel();
+        let mut backoff = Backoff::doubling(MS * 100, MS * 400);
+        reconnect(
+            &mut backoff,
+            &cancel,
+            "dialing",
+            || async { panic!("dialed after cancellation") as Result<(), String> },
+            |()| async {},
+        )
+        .await;
+    }
 }
