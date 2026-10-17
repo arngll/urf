@@ -13,11 +13,26 @@ use tonic::{Request, Response, Status, Streaming};
 use tonic_types::{ErrorDetails, StatusExt};
 
 use super::*;
+use crate::types::station;
 
 type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 
 fn ax25(call: &str) -> v1::ax25::Address {
     station::Id::parse(call).unwrap().into()
+}
+
+fn ham(address: &str) -> v1::arngll::Address {
+    crate::types::arngll::Address::parse(address).unwrap().into()
+}
+
+fn arngll_heard() -> v1::received::Protocol {
+    v1::received::Protocol::Arngll(v1::arngll::Received {
+        source: Some(ham("W1AW")),
+        destination: Some(ham("N7LEM/1")),
+        relay: Some(ham("VK2DOT")),
+        direction: v1::arngll::Direction::FromRelay.into(),
+        payload: b"hello".to_vec(),
+    })
 }
 
 fn established() -> v1::Established {
@@ -54,6 +69,7 @@ pub struct Double {
     pub station: Mutex<Configured>,
     pub monitor_refused: bool,
     pub called: Option<mpsc::UnboundedSender<&'static str>>,
+    pub refuse_sends: bool,
 }
 
 impl Double {
@@ -255,22 +271,36 @@ impl Packet for Double {
         self.called("datagram");
         let mut up = request.into_inner();
         let (tx, rx) = mpsc::channel(8);
+        let refuse_sends = self.refuse_sends;
         tokio::spawn(async move {
-            let _open = up.next().await;
+            let open = up.next().await;
+            let arngll = matches!(
+                open,
+                Some(Ok(v1::DatagramUp {
+                    message: Some(v1::datagram_up::Message::Open(v1::DatagramOpen {
+                        filter: Some(v1::datagram_open::Filter::Arngll(_)),
+                        ..
+                    })),
+                }))
+            );
             let heard = v1::Received {
                 at: None,
-                protocol: Some(v1::received::Protocol::Ax25(v1::ax25::UiFrame {
-                    source: Some(ax25("W1AW")),
-                    destination: Some(ax25("APRS")),
-                    via: vec![v1::ax25::Digipeater {
-                        address: Some(ax25("WIDE2")),
-                        repeated: true,
-                    }],
-                    pid: 0xF0,
-                    command: true,
-                    poll: false,
-                    info: b"!hi".to_vec(),
-                })),
+                protocol: Some(if arngll {
+                    arngll_heard()
+                } else {
+                    v1::received::Protocol::Ax25(v1::ax25::UiFrame {
+                        source: Some(ax25("W1AW")),
+                        destination: Some(ax25("APRS")),
+                        via: vec![v1::ax25::Digipeater {
+                            address: Some(ax25("WIDE2")),
+                            repeated: true,
+                        }],
+                        pid: 0xF0,
+                        command: true,
+                        poll: false,
+                        info: b"!hi".to_vec(),
+                    })
+                }),
             };
             let _ = tx
                 .send(Ok(v1::DatagramEvent {
@@ -279,7 +309,19 @@ impl Packet for Double {
                 .await;
             while let Some(Ok(message)) = up.next().await {
                 if let Some(v1::datagram_up::Message::Send(send)) = message.message {
-                    let sent = v1::Sent { sequence: send.sequence, protocol: None };
+                    if refuse_sends {
+                        let _ = tx.send(Err(Status::invalid_argument("no route to W1AW"))).await;
+                        return;
+                    }
+                    let protocol = Some(if arngll {
+                        v1::sent::Protocol::Arngll(v1::arngll::Sent {
+                            acknowledged: true,
+                            tries: 2,
+                        })
+                    } else {
+                        v1::sent::Protocol::Ax25(v1::ax25::Sent {})
+                    });
+                    let sent = v1::Sent { sequence: send.sequence, protocol };
                     let _ = tx
                         .send(Ok(v1::DatagramEvent {
                             event: Some(v1::datagram_event::Event::Sent(sent)),

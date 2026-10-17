@@ -6,6 +6,7 @@ use bytes::Bytes;
 
 use super::double::{Double, serve};
 use super::*;
+use crate::types::station;
 use packet_api::v1;
 
 fn vhf() -> port::Name {
@@ -151,7 +152,8 @@ async fn a_held_call_is_named_and_accepted() {
 #[tokio::test]
 async fn a_bind_hears_ui_frames_and_sends_them() {
     let handle = Handle::register(serve(Double::default()).await).await.unwrap();
-    let mut bind = handle.bind(vhf(), id("N7LEM-10"), vec![0xF0]).await.unwrap();
+    let bound = Bound::Ax25 { address: id("N7LEM-10"), pids: vec![0xF0] };
+    let mut bind = handle.bind(vhf(), bound).await.unwrap();
     let heard = bind.recv().await.unwrap();
     assert_eq!(
         heard,
@@ -168,7 +170,50 @@ async fn a_bind_hears_ui_frames_and_sends_them() {
         }
     );
     let pid = ClientPid::try_from(0xF0).unwrap();
-    bind.send_ui(id("APZURF"), &[id("WIDE2-1")], pid, Bytes::from_static(b">x")).await.unwrap();
+    assert_eq!(
+        bind.send_ui(id("APZURF"), &[id("WIDE2-1")], pid, Bytes::from_static(b">x")).await.unwrap(),
+        Sent::Ax25
+    );
+}
+
+fn ham(address: &str) -> crate::types::arngll::Address {
+    crate::types::arngll::Address::parse(address).unwrap()
+}
+
+#[tokio::test]
+async fn an_arngll_bind_hears_messages_and_says_whether_one_was_acknowledged() {
+    let handle = Handle::register(serve(Double::default()).await).await.unwrap();
+    let mut bind = handle.bind(vhf(), Bound::Arngll(ham("N7LEM/1"))).await.unwrap();
+    assert_eq!(
+        bind.recv().await.unwrap(),
+        Received::Arngll {
+            port: vhf(),
+            at: None,
+            datagram: Datagram {
+                source: ham("W1AW"),
+                destination: ham("N7LEM/1"),
+                relay: Some(Relay::From(ham("VK2DOT"))),
+                payload: Bytes::from_static(b"hello"),
+            },
+        }
+    );
+    let sent = bind.send_arngll(ham("W1AW"), None, Some(true), Bytes::from_static(b"hi")).await;
+    assert_eq!(sent.unwrap(), Sent::Arngll { acknowledged: true, tries: 2 });
+}
+
+#[tokio::test]
+async fn a_send_the_node_refuses_is_refused_with_the_nodes_status() {
+    let double = Double { refuse_sends: true, ..Double::default() };
+    let handle = Handle::register(serve(double).await).await.unwrap();
+    let bind = handle.bind(vhf(), Bound::Arngll(ham("N7LEM/1"))).await.unwrap();
+    let sent = bind.send_arngll(ham("W1AW"), None, None, Bytes::from_static(b"hi")).await;
+    let Err(Error::Status(status)) = sent else {
+        panic!("refused by the node, not {sent:?}");
+    };
+    assert_eq!(
+        (status.code(), status.message()),
+        (tonic::Code::InvalidArgument, "no route to W1AW")
+    );
 }
 
 #[tokio::test]
