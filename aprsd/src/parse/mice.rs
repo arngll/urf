@@ -106,9 +106,12 @@ pub fn decode_mic_e(
 
 fn course_speed(payload: &[u8]) -> Result<CourseSpeed, Error> {
     // Decode speed/course from payload bytes 3-5
-    let sp_byte = payload[3] as u16 - 28;
-    let dc_byte = payload[4] as u16 - 28;
-    let se_byte = payload[5] as u16 - 28;
+    let offset = |at: usize| {
+        u16::from(payload[at]).checked_sub(28).ok_or(Error::InvalidMicE("speed or course"))
+    };
+    let sp_byte = offset(3)?;
+    let dc_byte = offset(4)?;
+    let se_byte = offset(5)?;
 
     let mut speed = (sp_byte * 10 + dc_byte / 10) as f64;
     if speed >= 800.0 {
