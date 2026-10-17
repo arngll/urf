@@ -4,6 +4,7 @@ pub(crate) mod beacon;
 pub(crate) mod heard;
 pub(crate) mod mail_timer;
 pub(crate) mod mheard;
+pub(crate) mod periodic;
 
 use std::sync::Arc;
 
