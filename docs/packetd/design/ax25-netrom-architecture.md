@@ -3956,7 +3956,9 @@ forwards them to the modem.
       switch knows the neighbors ROSE's routes name, from startup,
       and those the router's table holds, which the router tells it
       as it is built, before its thread starts, and whenever they
-      change (`netrom_neighbors_are`).  A router stopped for a new
+      change (`netrom_neighbors_are`); a route added to a running
+      router is not answered until the switch knows its neighbor.  A
+      router stopped for a new
       identity takes its neighbors with it: the switch knows none
       until the next router is built.
 

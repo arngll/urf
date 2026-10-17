@@ -157,7 +157,7 @@ pub(crate) enum Command {
 }
 
 pub(crate) enum RouteCommand {
-    Lock(StaticRoute),
+    Lock { route: StaticRoute, told: crossbeam_channel::Sender<()> },
     Unlock(Via<port::Id>),
     Forget { node: station::Id, reply: tokio::sync::oneshot::Sender<bool> },
 }
@@ -241,7 +241,10 @@ impl Handle {
     }
 
     pub(crate) fn lock(&self, route: StaticRoute) {
-        let _ = self.commands.send(Command::Route(RouteCommand::Lock(route)));
+        let (told, switch_told) = crossbeam_channel::bounded(1);
+        if self.commands.send(Command::Route(RouteCommand::Lock { route, told })).is_ok() {
+            let _ = switch_told.recv();
+        }
     }
 
     pub(crate) fn unlock(&self, via: Via<port::Id>) {
@@ -976,7 +979,7 @@ impl Router {
 
     fn on_route(&mut self, command: RouteCommand) {
         match command {
-            RouteCommand::Lock(route) => {
+            RouteCommand::Lock { route, told } => {
                 let via = route.via();
                 self.table.lock(via, route.quality);
                 if route.inp3 && self.inp3.is_some() {
@@ -986,6 +989,8 @@ impl Router {
                 } else {
                     self.inp3_neighbors.remove(&via);
                 }
+                self.tell_switch_neighbors();
+                let _ = told.send(());
             }
             RouteCommand::Unlock(via) => {
                 self.table.unlock(via);
