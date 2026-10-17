@@ -2,12 +2,12 @@
 
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
-use std::sync::LazyLock;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
 use crate::definitions::Binding;
+use crate::definitions::parsed_once;
 
 use crate::definitions::Diagnostic;
 
@@ -33,11 +33,7 @@ use super::{Bbs, Holding, format};
 
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
 
-pub(crate) fn definitions() -> &'static Binding<BbsSysopCommands> {
-    static PARSED: LazyLock<Binding<BbsSysopCommands>> =
-        LazyLock::new(|| Binding::compiled_in(DEFINITIONS));
-    &PARSED
-}
+parsed_once! { pub(crate) fn definitions() -> Binding<BbsSysopCommands> = DEFINITIONS; }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BbsSysopCommands {

@@ -12,10 +12,10 @@
 //! [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use crate::definitions::Binding;
+use crate::definitions::parsed_once;
 use async_trait::async_trait;
 use std::fmt::Write as _;
 use std::sync::Arc;
-use std::sync::LazyLock;
 
 use crate::command;
 use crate::command::eval::Commands;
@@ -36,11 +36,9 @@ use urf::types::port;
 /// The station's commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/station.kdl");
 
-/// The definitions, parsed once for the binary.
-pub(crate) fn definitions() -> &'static Binding<StationCommands> {
-    static PARSED: LazyLock<Binding<StationCommands>> =
-        LazyLock::new(|| Binding::compiled_in(DEFINITIONS));
-    &PARSED
+parsed_once! {
+    /// The definitions, parsed once for the binary.
+    pub(crate) fn definitions() -> Binding<StationCommands> = DEFINITIONS;
 }
 
 /// What the station's commands run against.

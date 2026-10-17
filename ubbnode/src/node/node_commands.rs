@@ -8,9 +8,9 @@
 //! Design: [command-definitions](/docs/ubbnode/design/command-definitions.md)
 
 use crate::definitions::Binding;
+use crate::definitions::parsed_once;
 use jiff::Timestamp;
 use std::num::NonZeroU16;
-use std::sync::LazyLock;
 
 use super::connect::Target;
 use crate::command::eval::Commands;
@@ -38,11 +38,9 @@ use urf::types::station;
 /// The session's own commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/node.kdl");
 
-/// The definitions, parsed once for the binary.
-pub(crate) fn definitions() -> &'static Binding<NodeCommands> {
-    static PARSED: LazyLock<Binding<NodeCommands>> =
-        LazyLock::new(|| Binding::compiled_in(DEFINITIONS));
-    &PARSED
+parsed_once! {
+    /// The definitions, parsed once for the binary.
+    pub(crate) fn definitions() -> Binding<NodeCommands> = DEFINITIONS;
 }
 
 /// What the session's commands run against.

@@ -23,10 +23,10 @@ pub(crate) use urf::mail::bbs::{
     Bbs, Composition, Holding, KillResult, Outgoing, Read, SendResult,
 };
 
-use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::definitions::Binding;
+use crate::definitions::parsed_once;
 
 use crate::definitions::Definitions;
 
@@ -60,18 +60,14 @@ const BBS: &str = include_str!("definitions/bbs.kdl");
 /// The BBS's own list: HELP, which needs the whole stack.
 const OWN: &str = include_str!("definitions/ui.kdl");
 
-/// The BBS definitions, parsed once for the binary.
-fn bbs_definitions() -> &'static Binding<BbsCommands> {
-    static PARSED: LazyLock<Binding<BbsCommands>> = LazyLock::new(|| Binding::compiled_in(BBS));
-    &PARSED
+parsed_once! {
+    /// The BBS definitions, parsed once for the binary.
+    fn bbs_definitions() -> Binding<BbsCommands> = BBS;
 }
 
-/// The BBS UI's own definitions, parsed once for the binary.
-fn own_definitions() -> &'static Definitions {
-    static PARSED: LazyLock<Definitions> = LazyLock::new(|| {
-        Definitions::parse(OWN).expect("the BBS's own definitions are checked by their test")
-    });
-    &PARSED
+parsed_once! {
+    /// The BBS UI's own definitions, parsed once for the binary.
+    fn own_definitions() -> Definitions = OWN;
 }
 
 /// What the BBS text UI does itself, bound from `definitions/ui.kdl`.

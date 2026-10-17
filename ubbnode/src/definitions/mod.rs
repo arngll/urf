@@ -359,12 +359,22 @@ impl<C> Clone for Binding<C> {
 
 impl<C: bind::Bound> Binding<C> {
     pub(crate) fn compiled_in(kdl: &str) -> Self {
-        Definitions::parse(kdl)
-            .expect("checked by their test")
-            .bound()
-            .expect("checked by their test")
+        Definitions::compiled_in(kdl).bound().expect("checked by their test")
     }
 }
+
+/// The definitions, parsed once for the binary.
+macro_rules! parsed_once {
+    ($(#[$meta:meta])* $vis:vis fn $name:ident() -> $ty:ty = $kdl:expr;) => {
+        $(#[$meta])*
+        $vis fn $name() -> &'static $ty {
+            static PARSED: std::sync::LazyLock<$ty> =
+                std::sync::LazyLock::new(|| <$ty>::compiled_in($kdl));
+            &PARSED
+        }
+    };
+}
+pub(crate) use parsed_once;
 
 impl<C> std::ops::Deref for Binding<C> {
     type Target = Definitions;
@@ -885,6 +895,10 @@ impl Definitions {
     /// The commands in `kdl`, checked: one `*` in a name, no special
     /// form as a name, no two commands answering to one word, a
     /// repeating parameter last.
+    pub(crate) fn compiled_in(kdl: &str) -> Self {
+        Self::parse(kdl).expect("checked by their test")
+    }
+
     pub(crate) fn parse(kdl: &str) -> Result<Self, Error> {
         let doc: KdlDocument = kdl.parse().map_err(|e: kdl::KdlError| Error::Kdl(e.to_string()))?;
         let mut commands = Vec::new();

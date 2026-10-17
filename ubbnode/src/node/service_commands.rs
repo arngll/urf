@@ -22,10 +22,10 @@ use crate::definitions::ValueType;
 use crate::definitions::bind::Bound;
 use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
+use crate::definitions::parsed_once;
 use crate::session::State;
 use crate::session::mode::Next;
 use async_trait::async_trait;
-use std::sync::LazyLock;
 use urf::types::station;
 
 pub(crate) const WP: &str = include_str!("definitions/wp.kdl");
@@ -36,22 +36,13 @@ pub(crate) const CONVERS: &str = include_str!("definitions/convers.kdl");
 pub(crate) const APRS: &str = include_str!("definitions/aprs.kdl");
 pub(crate) const APRS_SYSOP: &str = include_str!("definitions/aprs_sysop.kdl");
 
-macro_rules! parsed_once {
-    ($name:ident, $kdl:expr, $set:ty) => {
-        /// The definitions, parsed once for the binary.
-        pub(crate) fn $name() -> &'static Binding<$set> {
-            static PARSED: LazyLock<Binding<$set>> = LazyLock::new(|| Binding::compiled_in($kdl));
-            &PARSED
-        }
-    };
-}
-parsed_once!(wp_definitions, WP, WpCommands);
-parsed_once!(cms_definitions, CMS, CmsCommands);
-parsed_once!(mail_definitions, MAIL, MailCommands);
-parsed_once!(chat_definitions, CHAT, ChatCommands);
-parsed_once!(convers_definitions, CONVERS, ConversCommands);
-parsed_once!(aprs_definitions, APRS, AprsCommands);
-parsed_once!(aprs_sysop_definitions, APRS_SYSOP, AprsSysopCommands);
+parsed_once! { pub(crate) fn wp_definitions() -> Binding<WpCommands> = WP; }
+parsed_once! { pub(crate) fn cms_definitions() -> Binding<CmsCommands> = CMS; }
+parsed_once! { pub(crate) fn mail_definitions() -> Binding<MailCommands> = MAIL; }
+parsed_once! { pub(crate) fn chat_definitions() -> Binding<ChatCommands> = CHAT; }
+parsed_once! { pub(crate) fn convers_definitions() -> Binding<ConversCommands> = CONVERS; }
+parsed_once! { pub(crate) fn aprs_definitions() -> Binding<AprsCommands> = APRS; }
+parsed_once! { pub(crate) fn aprs_sysop_definitions() -> Binding<AprsSysopCommands> = APRS_SYSOP; }
 
 // ── WP ──────────────────────────────────────────────────────────────
 

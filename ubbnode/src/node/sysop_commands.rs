@@ -15,7 +15,7 @@
 //! behind deliberately.
 
 use crate::definitions::Binding;
-use std::sync::LazyLock;
+use crate::definitions::parsed_once;
 
 use tokio::sync::broadcast;
 
@@ -37,11 +37,9 @@ use urf::monitor::MonitorFrame;
 /// The sysop's commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
 
-/// The definitions, parsed once for the binary.
-pub(crate) fn definitions() -> &'static Binding<SysopCommands> {
-    static PARSED: LazyLock<Binding<SysopCommands>> =
-        LazyLock::new(|| Binding::compiled_in(DEFINITIONS));
-    &PARSED
+parsed_once! {
+    /// The definitions, parsed once for the binary.
+    pub(crate) fn definitions() -> Binding<SysopCommands> = DEFINITIONS;
 }
 
 /// What the sysop's commands run against.

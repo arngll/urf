@@ -13,7 +13,7 @@
 //!
 //! This is the same pattern as [`bbs::TextUi`](crate::bbs::TextUi).
 
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::broadcast;
@@ -32,13 +32,9 @@ use urf::monitor::MonitorFrame;
 /// and PASSWORD, which changes the UI's state.
 const OWN: &str = include_str!("definitions/ui.kdl");
 
-/// The text UI's own definitions, parsed once for the binary.
-fn own_definitions() -> &'static crate::definitions::Definitions {
-    static PARSED: LazyLock<crate::definitions::Definitions> = LazyLock::new(|| {
-        crate::definitions::Definitions::parse(OWN)
-            .expect("the text UI's definitions are checked by their test")
-    });
-    &PARSED
+crate::definitions::parsed_once! {
+    /// The text UI's own definitions, parsed once for the binary.
+    fn own_definitions() -> crate::definitions::Definitions = OWN;
 }
 
 /// What the text UI does itself, bound from `definitions/ui.kdl`.

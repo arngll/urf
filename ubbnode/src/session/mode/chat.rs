@@ -14,7 +14,7 @@ use urf::types::station;
 use super::relay::{self, Attached, Relay, Then};
 use super::{Leave, Mode};
 use crate::definitions::bind::{Bound, Reads, Signature};
-use crate::definitions::{Definitions, Diagnostic, Invocation, ValueType};
+use crate::definitions::{Definitions, Diagnostic, Invocation, ValueType, parsed_once};
 use crate::session::State;
 use async_trait::async_trait;
 
@@ -72,12 +72,7 @@ const SIGNATURES: &[Signature] = &[
 
 const CHAT: &str = include_str!("definitions/chat.kdl");
 
-fn definitions() -> &'static Definitions {
-    static PARSED: std::sync::OnceLock<Definitions> = std::sync::OnceLock::new();
-    PARSED.get_or_init(|| {
-        Definitions::parse(CHAT).expect("the chat definitions are checked by their test")
-    })
-}
+parsed_once! { fn definitions() -> Definitions = CHAT; }
 
 impl Bound for ChatCommands {
     const NAME: &'static str = "ChatCommands";
