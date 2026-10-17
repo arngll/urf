@@ -179,6 +179,7 @@ pub struct OqpskDemodBuilder {
     detector: Option<Detector>,
     code: coding::Code,
     preamble_period: Option<f32>,
+    tables: Option<preamble::Tables>,
 }
 
 impl OqpskDemodBuilder {
@@ -195,6 +196,7 @@ impl OqpskDemodBuilder {
             detector: None,
             code: coding::Code::None,
             preamble_period: None,
+            tables: None,
         }
     }
 
@@ -243,6 +245,19 @@ impl OqpskDemodBuilder {
     }
 
     /// Build the demodulator.
+    fn period_symbols(&self) -> f32 {
+        self.preamble_period.unwrap_or(self.code.qpsk_symbols_per_octet())
+    }
+
+    fn preamble_tables(&self) -> preamble::Tables {
+        preamble::Tables::new(self.sample_rate / self.symbol_rate, self.mode, self.period_symbols())
+    }
+
+    fn sharing(mut self, tables: preamble::Tables) -> Self {
+        self.tables = Some(tables);
+        self
+    }
+
     pub fn build(self) -> OqpskDemod {
         let sps = self.sample_rate / self.symbol_rate;
         let detector = self.detector.unwrap_or(Detector::timing(sps));
@@ -265,10 +280,11 @@ impl OqpskDemodBuilder {
                 self.costas_bw.unwrap_or(self.mode.carrier_bandwidth()),
                 self.mode.carrier_detector_gain(self.rrc_alpha),
             ),
-            preamble: preamble::Preamble::new(
+            preamble: preamble::Preamble::sharing(
                 sps,
                 self.mode,
-                self.preamble_period.unwrap_or(self.code.qpsk_symbols_per_octet()),
+                self.period_symbols(),
+                self.tables.clone().unwrap_or_else(|| self.preamble_tables()),
             ),
             ted: Recovery::new(
                 detector,

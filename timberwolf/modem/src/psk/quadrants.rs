@@ -38,7 +38,12 @@ impl Quadrants {
 
     fn of(mode: Mode, builder: impl Fn() -> OqpskDemodBuilder) -> Self {
         Self {
-            demods: (0..mode.constellation().order()).map(|_| builder().build()).collect(),
+            demods: {
+                let tables = builder().preamble_tables();
+                (0..mode.constellation().order())
+                    .map(|_| builder().sharing(tables.clone()).build())
+                    .collect()
+            },
             rotated: Vec::new(),
             restaggers: Restaggers::new(mode),
         }

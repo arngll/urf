@@ -43,6 +43,7 @@
 //! Design: [QPSK/I/Q Modem](/docs/timberwolf/design/qpsk-iq-modem.md)
 
 use std::f32::consts::{PI, TAU};
+use std::sync::Arc;
 
 use crate::iq::Iq;
 
@@ -279,21 +280,48 @@ pub(super) struct Preamble {
     repeated_for: usize,
     /// Whether the next repeating stretch is measured.
     armed: Arming,
-    search: Option<Search>,
+    search: Option<Arc<Search>>,
 }
 
-impl Preamble {
+#[derive(Clone)]
+pub(super) struct Tables(Option<Arc<Search>>);
+
+impl Tables {
     pub(super) fn new(samples_per_symbol: f32, mode: Mode, period_symbols: f32) -> Self {
-        let samples = |symbols: f32| (symbols * samples_per_symbol).round() as usize;
-        let window = Line::new(samples(WINDOW_SYMBOLS + period_symbols));
-        let products = Line::new(samples(WINDOW_SYMBOLS));
-        let period = window.len() - products.len();
-        let search = match mode {
+        let period = period_of(samples_per_symbol, period_symbols);
+        let stagger = match mode {
             Mode::Oqpsk => Some(samples_per_symbol / 2.0),
             Mode::Qpsk if samples_per_symbol < TIMED_SAMPLES_PER_SYMBOL => Some(0.0),
             Mode::Bpsk | Mode::Qpsk => None,
-        }
-        .map(|stagger| Search::new(samples_per_symbol, period, stagger));
+        };
+        Self(stagger.map(|stagger| Arc::new(Search::new(samples_per_symbol, period, stagger))))
+    }
+}
+
+fn samples(samples_per_symbol: f32, symbols: f32) -> usize {
+    (symbols * samples_per_symbol).round() as usize
+}
+
+fn period_of(samples_per_symbol: f32, period_symbols: f32) -> usize {
+    samples(samples_per_symbol, WINDOW_SYMBOLS + period_symbols)
+        - samples(samples_per_symbol, WINDOW_SYMBOLS)
+}
+
+impl Preamble {
+    #[cfg(test)]
+    pub(super) fn new(samples_per_symbol: f32, mode: Mode, period_symbols: f32) -> Self {
+        let tables = Tables::new(samples_per_symbol, mode, period_symbols);
+        Self::sharing(samples_per_symbol, mode, period_symbols, tables)
+    }
+
+    pub(super) fn sharing(
+        samples_per_symbol: f32,
+        mode: Mode,
+        period_symbols: f32,
+        Tables(search): Tables,
+    ) -> Self {
+        let window = Line::new(samples(samples_per_symbol, WINDOW_SYMBOLS + period_symbols));
+        let products = Line::new(samples(samples_per_symbol, WINDOW_SYMBOLS));
         Self {
             samples_per_symbol,
             mode,
