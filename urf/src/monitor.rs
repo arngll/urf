@@ -661,6 +661,16 @@ mod loom_models;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytes::Bytes;
+    use urf_protocol::ax25::{
+        ControlField, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
+    };
+    use urf_protocol::netrom::Opcode;
+
+    use crate::packet::{Decoded, Frame, Hop, Layer3, Observed, layer3};
+    use crate::types::netrom::Alias;
+    use crate::types::netrom::routing::Quality;
+    use crate::types::rose;
 
     #[tokio::test]
     async fn the_capture_is_one_per_station_whoever_toggles_it() {
@@ -677,111 +687,78 @@ mod tests {
         station::Id::parse(s).unwrap()
     }
 
-    fn address_bytes(call: &str, last: bool, top: bool) -> [u8; 7] {
-        let (name, ssid) = match call.split_once('-') {
-            Some((name, ssid)) => (name, ssid.parse::<u8>().unwrap()),
-            None => (call, 0),
-        };
-        let mut out = [b' ' << 1; 7];
-        for (slot, ch) in out[..6].iter_mut().zip(name.bytes()) {
-            *slot = ch << 1;
-        }
-        out[6] = 0x60 | (ssid << 1) | u8::from(last) | if top { 0x80 } else { 0 };
-        out
-    }
-
-    fn frame(src: &str, dst: &str, via: &[&str], control: u8, rest: &[u8]) -> Vec<u8> {
-        let mut out = address_bytes(dst, false, true).to_vec();
-        out.extend_from_slice(&address_bytes(src, via.is_empty(), false));
-        for (at, hop) in via.iter().enumerate() {
-            let repeated = hop.ends_with('*');
-            let mut bytes = address_bytes(hop.trim_end_matches('*'), at + 1 == via.len(), repeated);
-            if repeated {
-                bytes[6] |= 0x80;
-            }
-            out.extend_from_slice(&bytes);
-        }
-        out.push(control);
-        out.extend_from_slice(rest);
-        out
-    }
-
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_second(seconds).unwrap()
     }
 
-    fn heard(raw: &[u8]) -> DecodedFrame {
-        Decoder::default().decode(&on("vhf0", raw.to_vec())).unwrap()
-    }
-
-    fn on(port: &str, raw: Vec<u8>) -> MonitorFrame {
-        MonitorFrame {
-            port: crate::types::port::Name::parse(port).unwrap(),
-            direction: Direction::Rx,
-            raw: raw.into(),
-            timestamp: at(45296),
+    fn frame(
+        src: &str,
+        dst: &str,
+        via: &[&str],
+        control: ControlField,
+        pid: Option<u8>,
+        info: &[u8],
+    ) -> Frame {
+        Frame {
+            src: id(src),
+            dst: id(dst),
+            via: via
+                .iter()
+                .map(|hop| Hop { id: id(hop.trim_end_matches('*')), repeated: hop.ends_with('*') })
+                .collect(),
+            control,
+            pid: pid.map(Pid::from),
+            info: Bytes::copy_from_slice(info),
         }
     }
 
-    fn said(decoder: &mut Decoder, frame: &MonitorFrame) -> (String, String) {
-        let decoded = decoder.decode(frame).unwrap();
-        (decoded.frame_type, decoded.body)
+    fn ui(src: &str, dst: &str, via: &[&str], pid: u8, info: &[u8]) -> Frame {
+        let control =
+            ControlField::U { kind: UnnumberedKind::Ui, poll_final: PollFinal::Poll(Poll::NoPoll) };
+        frame(src, dst, via, control, Some(pid), info)
     }
 
-    #[test]
-    fn a_link_set_up_by_sabme_has_its_i_and_s_frames_read_modulo_128() {
-        let mut decoder = Decoder::default();
-        let info = frame("AB8PA", "AB8PB", &[], 0x06, &[0x0B, 0xF0, b'H', b'i']);
-        let rr = frame("AB8PB", "AB8PA", &[], 0x01, &[0x0E]);
-        let elsewhere = frame("AB8PA", "AB8PC", &[], 0x06, &[0x0B, 0xF0, b'H', b'i']);
-
-        assert_eq!(
-            said(&mut decoder, &on("udp0", info.clone())),
-            ("I s3 r0 pid=0B len=3".to_owned(), "3 octets".to_owned()),
-            "a link the monitor has not seen set up is read modulo 8"
-        );
-        decoder.decode(&on("udp0", frame("AB8PA", "AB8PB", &[], 0x7F, &[])));
-        assert_eq!(
-            said(&mut decoder, &on("udp0", info.clone())),
-            ("I s3 r5 p pid=F0 len=2".to_owned(), "Hi".to_owned())
-        );
-        assert_eq!(
-            said(&mut decoder, &on("udp0", rr.clone())),
-            ("RR r7".to_owned(), String::new()),
-            "either end, and no second octet read as text"
-        );
-        assert_eq!(
-            said(&mut decoder, &on("udp1", info.clone())).0,
-            "I s3 r0 pid=0B len=3",
-            "the same stations on another port are another link"
-        );
-        assert_eq!(said(&mut decoder, &on("udp0", elsewhere)).0, "I s3 r0 pid=0B len=3");
-        decoder.decode(&on("udp0", frame("AB8PB", "AB8PA", &[], 0x3F, &[])));
-        assert_eq!(
-            said(&mut decoder, &on("udp0", info)).0,
-            "I s3 r0 pid=0B len=3",
-            "a SABM sets the link up modulo 8 again"
-        );
+    fn unnumbered(kind: UnnumberedKind, poll_final: PollFinal) -> Frame {
+        frame("N7LEM", "W1AW", &[], ControlField::U { kind, poll_final }, None, &[])
     }
+
+    fn on(port: &str, frame: Frame, layer3: Option<Layer3>) -> Observed {
+        Observed {
+            port: port::Name::parse(port).unwrap(),
+            at: at(45296),
+            direction: Direction::Rx,
+            decoded: Some(Decoded { frame, layer3 }),
+        }
+    }
+
+    fn shown(frame: Frame) -> DecodedFrame {
+        DecodedFrame::read(&on("vhf0", frame, None)).unwrap()
+    }
+
+    fn said(frame: Frame, layer3: Layer3) -> String {
+        DecodedFrame::read(&on("vhf0", frame, Some(layer3))).unwrap().body
+    }
+
     #[test]
     fn an_information_frame_says_its_path_its_numbers_and_its_text() {
-        let raw = frame("N7LEM", "W1AW", &[], 0xA6, &[0xF0, b'H', b'i']);
-        let decoded = heard(&raw);
-        assert_eq!(decoded.src, id("N7LEM"));
-        assert_eq!(decoded.dst, id("W1AW"));
+        let control = ControlField::I {
+            ns: Seq::new(3, Modulus::Mod8).unwrap(),
+            nr: Seq::new(5, Modulus::Mod8).unwrap(),
+            poll: Poll::NoPoll,
+        };
+        let decoded = shown(frame("N7LEM", "W1AW", &[], control, Some(0xF0), b"Hi"));
         assert_eq!(decoded.frame_type, "I s3 r5 pid=F0 len=2");
         assert_eq!(decoded.body, "Hi");
         assert_eq!(decoded.full_text, "12:34:56 rx vhf0  N7LEM>W1AW  I s3 r5 pid=F0 len=2\n    Hi");
+        assert_eq!(
+            (decoded.port.to_string(), decoded.direction),
+            ("vhf0".to_owned(), Direction::Rx)
+        );
     }
 
     #[test]
     fn a_frame_that_goes_through_digipeaters_says_which_have_repeated_it() {
-        let raw = frame("N7LEM", "W1AW", &["RELAY*", "WIDE2-2"], 0x03, &[0xF0, b'x']);
-        let decoded = heard(&raw);
-        assert_eq!(
-            decoded.digis.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            ["RELAY*", "WIDE2-2"]
-        );
+        let decoded = shown(ui("N7LEM", "W1AW", &["RELAY*", "WIDE2-2"], 0xF0, b"x"));
         assert_eq!(
             decoded.full_text,
             "12:34:56 rx vhf0  N7LEM>W1AW via RELAY*,WIDE2-2  UI pid=F0 len=1\n    x"
@@ -789,80 +766,187 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_of_frame_reads_as_its_name() {
-        for (control, said) in [
-            (0x2F, "SABM"),
-            (0x6F, "SABME"),
-            (0x43, "DISC"),
-            (0x0F, "DM"),
-            (0x63, "UA"),
-            (0x87, "FRMR"),
-            (0xAF, "XID"),
-            (0xE3, "TEST"),
-        ] {
-            let raw = frame("N7LEM", "W1AW", &[], control, &[]);
-            assert_eq!(heard(&raw).frame_type, said, "{control:#04x}");
-        }
-        for (control, said) in
-            [(0xA1, "RR r5"), (0xA5, "RNR r5"), (0xA9, "REJ r5"), (0xAD, "SREJ r5")]
-        {
-            let raw = frame("N7LEM", "W1AW", &[], control, &[]);
-            assert_eq!(heard(&raw).frame_type, said, "{control:#04x}");
-        }
+    fn each_kind_of_frame_reads_as_its_name_with_its_poll_or_final_bit() {
+        let polled = PollFinal::Poll(Poll::Poll);
+        assert_eq!(shown(unnumbered(UnnumberedKind::Sabm, polled)).frame_type, "SABM p");
+        let answered = PollFinal::Final(urf_protocol::ax25::Final::Final);
+        assert_eq!(shown(unnumbered(UnnumberedKind::Ua, answered)).frame_type, "UA f");
+        let quiet = PollFinal::Poll(Poll::NoPoll);
+        assert_eq!(shown(unnumbered(UnnumberedKind::Disc, quiet)).frame_type, "DISC");
+        let rr = ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(5, Modulus::Mod128).unwrap(),
+            poll_final: quiet,
+        };
+        assert_eq!(shown(frame("N7LEM", "W1AW", &[], rr, None, &[])).frame_type, "RR r5");
     }
 
-    #[test]
-    fn a_poll_and_a_final_are_said_at_the_end() {
-        let polled = frame("N7LEM", "W1AW", &[], 0x3F, &[]);
-        assert_eq!(heard(&polled).frame_type, "SABM p");
-        let mut answered = frame("W1AW", "N7LEM", &[], 0x73, &[]);
-        answered[6] &= !0x80;
-        answered[13] |= 0x80;
-        assert_eq!(heard(&answered).frame_type, "UA f");
+    fn circuit(
+        opcode: Opcode,
+        tx: u8,
+        rx: u8,
+        detail: Option<layer3::netrom::Detail>,
+        info: &[u8],
+    ) -> Layer3 {
+        Layer3::Netrom(layer3::netrom::Packet {
+            origin: id("G8BPQ"),
+            destination: id("W1AW"),
+            ttl: 7,
+            body: layer3::netrom::Body::Transport(layer3::netrom::Transport {
+                index: 1,
+                id: 2,
+                tx,
+                rx,
+                opcode,
+                choke: false,
+                nak: false,
+                more: false,
+                detail,
+                info: Bytes::copy_from_slice(info),
+            }),
+        })
+    }
+
+    fn netrom_frame() -> Frame {
+        ui("VK2DOT", "NJ7P", &[], 0xCF, b"")
     }
 
     #[test]
     fn a_net_rom_circuit_says_what_it_is_doing() {
-        let mut info = vec![0u8; 0];
-        info.extend_from_slice(&address_bytes("G8BPQ", false, false));
-        info.extend_from_slice(&address_bytes("W1AW", false, false));
-        info.push(7);
-        info.extend_from_slice(&[0x01, 0x02, 0x00, 0x00, 0x01, 0x04]);
-        info.extend_from_slice(&address_bytes("KF7HVM", false, false));
-        info.extend_from_slice(&address_bytes("N7LEM", false, false));
-        let raw = frame("VK2DOT", "NJ7P", &[], 0x03, &[[0xCF].as_slice(), &info].concat());
-        let decoded = heard(&raw);
+        let request = layer3::netrom::Detail::ConnectRequest {
+            window: 4,
+            user: id("KF7HVM"),
+            node: id("N7LEM"),
+        };
         assert_eq!(
-            decoded.body,
+            said(netrom_frame(), circuit(Opcode::ConnectRequest, 0, 0, Some(request), &[4])),
             "NET/ROM G8BPQ>W1AW ttl 7\nconnect request window 4 circuit 01:02 for KF7HVM at N7LEM"
         );
+        let ack = layer3::netrom::Detail::ConnectAck { window: 4 };
+        assert_eq!(
+            said(netrom_frame(), circuit(Opcode::ConnectAck, 3, 9, Some(ack), &[4])),
+            "NET/ROM G8BPQ>W1AW ttl 7\nconnect ack window 4 circuit 01:02 yours 03:09"
+        );
+        for (opcode, line) in [
+            (Opcode::DisconnectRequest, "disconnect request circuit 01:02"),
+            (Opcode::DisconnectAck, "disconnect ack circuit 01:02"),
+            (Opcode::InformationAck, "info ack r5 circuit 01:02"),
+            (Opcode::Datagram, "datagram family 01:02"),
+            (Opcode::Reset, "reset circuit 01:02"),
+        ] {
+            assert_eq!(
+                said(netrom_frame(), circuit(opcode, 3, 5, None, &[])),
+                format!("NET/ROM G8BPQ>W1AW ttl 7\n{line}")
+            );
+        }
     }
 
     #[test]
     fn a_net_rom_information_frame_says_its_numbers_and_its_flags() {
-        let mut info = Vec::new();
-        info.extend_from_slice(&address_bytes("G8BPQ", false, false));
-        info.extend_from_slice(&address_bytes("W1AW", false, false));
-        info.push(6);
-        info.extend_from_slice(&[0x01, 0x02, 0x03, 0x05, 0x25]);
-        info.extend_from_slice(b"data");
-        let raw = frame("VK2DOT", "NJ7P", &[], 0x03, &[[0xCF].as_slice(), &info].concat());
+        let Layer3::Netrom(mut packet) = circuit(Opcode::Information, 3, 5, None, b"data") else {
+            unreachable!()
+        };
+        let layer3::netrom::Body::Transport(transport) = &mut packet.body else { unreachable!() };
+        transport.more = true;
+        packet.ttl = 6;
         assert_eq!(
-            heard(&raw).body,
+            said(netrom_frame(), Layer3::Netrom(packet.clone())),
             "NET/ROM G8BPQ>W1AW ttl 6\ninfo s3 r5 circuit 01:02 len 4 more"
+        );
+        let layer3::netrom::Body::Transport(transport) = &mut packet.body else { unreachable!() };
+        (transport.choke, transport.nak) = (true, true);
+        assert_eq!(
+            said(netrom_frame(), Layer3::Netrom(packet)),
+            "NET/ROM G8BPQ>W1AW ttl 6\ninfo s3 r5 circuit 01:02 len 4 choke nak more"
+        );
+    }
+
+    #[test]
+    fn a_refused_connection_says_busy() {
+        let Layer3::Netrom(mut packet) = circuit(Opcode::ConnectAck, 0, 0, None, &[]) else {
+            unreachable!()
+        };
+        let layer3::netrom::Body::Transport(transport) = &mut packet.body else { unreachable!() };
+        transport.choke = true;
+        assert_eq!(
+            said(netrom_frame(), Layer3::Netrom(packet)),
+            "NET/ROM G8BPQ>W1AW ttl 7\nconnect refused circuit 01:02 busy"
         );
     }
 
     #[test]
     fn a_nodes_broadcast_names_who_sent_it_and_what_it_reaches() {
-        let mut info = vec![0xFF];
-        info.extend_from_slice(b"#SEA  ");
-        info.extend_from_slice(&address_bytes("VK2DOT", false, false));
-        info.extend_from_slice(b"VK2NOD");
-        info.extend_from_slice(&address_bytes("G8BPQ", false, false));
-        info.push(180);
-        let raw = frame("N7LEM", "NODES", &[], 0x03, &[[0xCF].as_slice(), &info].concat());
-        assert_eq!(heard(&raw).body, "NODES from #SEA\nVK2DOT VK2NOD via G8BPQ quality 180");
+        let nodes = Layer3::Netrom(layer3::netrom::Packet {
+            origin: id("N7LEM"),
+            destination: id("NODES"),
+            ttl: 0,
+            body: layer3::netrom::Body::Nodes(layer3::netrom::Nodes {
+                sender: Alias::new("#SEA").unwrap(),
+                entries: vec![
+                    layer3::netrom::Entry {
+                        node: id("VK2DOT"),
+                        alias: Alias::new("VK2NOD").unwrap(),
+                        neighbor: id("G8BPQ"),
+                        quality: Quality::new(180),
+                    },
+                    layer3::netrom::Entry {
+                        node: id("KF7HVM"),
+                        alias: Alias::new("HVMBBS").unwrap(),
+                        neighbor: id("G8BPQ"),
+                        quality: None,
+                    },
+                ],
+            }),
+        });
+        assert_eq!(
+            said(ui("N7LEM", "NODES", &[], 0xCF, b""), nodes),
+            "NODES from #SEA\nVK2DOT VK2NOD via G8BPQ quality 180\nKF7HVM HVMBBS via G8BPQ quality 0"
+        );
+    }
+
+    #[test]
+    fn a_net_rom_payload_packetd_did_not_read_says_how_long_it_is() {
+        let other = Layer3::Netrom(layer3::netrom::Packet {
+            origin: id("G8BPQ"),
+            destination: id("W1AW"),
+            ttl: 7,
+            body: layer3::netrom::Body::Other(Bytes::from_static(&[1, 2, 3])),
+        });
+        assert_eq!(said(netrom_frame(), other), "NET/ROM G8BPQ>W1AW ttl 7\n3 octets");
+    }
+
+    #[test]
+    fn a_rose_packet_says_its_channel_its_kind_and_its_parties() {
+        let call = Layer3::Rose(layer3::rose::Packet {
+            lci: 5,
+            kind: layer3::rose::Kind::CallRequest,
+            calling: Some(layer3::rose::Station {
+                address: rose::Address::parse("3100123456").unwrap(),
+                callsign: Some(id("W1AW")),
+            }),
+            called: Some(layer3::rose::Station {
+                address: rose::Address::parse("3100654321").unwrap(),
+                callsign: None,
+            }),
+            cleared: None,
+            data: Bytes::from_static(b"hi"),
+        });
+        assert_eq!(
+            said(ui("NJ7P", "W1AW", &[], 0x01, b""), call),
+            "ROSE lci 5 call request from 3100123456 W1AW to 3100654321 len 2"
+        );
+        let clear = Layer3::Rose(layer3::rose::Packet {
+            lci: 5,
+            kind: layer3::rose::Kind::ClearRequest,
+            calling: None,
+            called: None,
+            cleared: Some(layer3::rose::Cleared { cause: 1, diagnostic: 0x42 }),
+            data: Bytes::new(),
+        });
+        assert_eq!(
+            said(ui("NJ7P", "W1AW", &[], 0x01, b""), clear),
+            "ROSE lci 5 clear request cause 1 diagnostic 66"
+        );
     }
 
     #[test]
@@ -872,46 +956,64 @@ mod tests {
         info.extend_from_slice(&[44, 88, 1, 1]);
         info.extend_from_slice(&[44, 88, 2, 2]);
         info.extend_from_slice(&[0x00, 0x17, 0x04, 0xD2]);
-        let raw = frame("N7LEM", "W1AW", &[], 0x03, &[[0xCC].as_slice(), &info].concat());
-        assert_eq!(heard(&raw).body, "IP 44.88.1.1>44.88.2.2 TCP len 40 port 23>1234");
+        assert_eq!(
+            shown(ui("N7LEM", "W1AW", &[], 0xCC, &info)).body,
+            "IP 44.88.1.1>44.88.2.2 TCP len 40 port 23>1234"
+        );
     }
 
     #[test]
-    fn a_frame_that_is_not_a_frame_is_not_decoded() {
-        assert!(Decoder::default().decode(&on("vhf0", vec![0x00; 10])).is_none());
-        assert!(Decoder::default().decode(&on("vhf0", Vec::new())).is_none());
+    fn an_arp_packet_says_its_operation_and_its_addresses() {
+        let mut info = vec![0, 3, 0x08, 0x00, 7, 4, 0, 1];
+        info.extend_from_slice(&[0; 7]);
+        info.extend_from_slice(&[44, 88, 1, 1]);
+        info.extend_from_slice(&[0; 7]);
+        info.extend_from_slice(&[44, 88, 2, 2]);
+        assert_eq!(
+            shown(ui("N7LEM", "W1AW", &[], 0xCD, &info)).body,
+            "ARP request 44.88.1.1, asking for 44.88.2.2"
+        );
+        assert_eq!(
+            shown(ui("N7LEM", "W1AW", &[], 0xCD, &info[..20])).body,
+            "ARP unreadable, 20 octets"
+        );
+    }
+
+    #[test]
+    fn an_observation_with_no_frame_is_not_shown() {
+        let seen = Observed { decoded: None, ..on("vhf0", netrom_frame(), None) };
+        assert_eq!(DecodedFrame::read(&seen), None);
     }
 
     #[test]
     fn what_is_sent_says_so() {
-        let raw = frame("N7LEM", "W1AW", &[], 0x03, &[0xF0, b'x']);
-        let sent = MonitorFrame { direction: Direction::Tx, ..on("udp0", raw) };
-        let decoded = Decoder::default().decode(&sent).unwrap();
-        assert_eq!(decoded.full_text, "12:34:56 tx udp0  N7LEM>W1AW  UI pid=F0 len=1\n    x");
+        let seen = Observed {
+            direction: Direction::Tx,
+            ..on("udp0", ui("N7LEM", "W1AW", &[], 0xF0, b"x"), None)
+        };
+        assert_eq!(
+            DecodedFrame::read(&seen).unwrap().full_text,
+            "12:34:56 tx udp0  N7LEM>W1AW  UI pid=F0 len=1\n    x"
+        );
     }
 
     #[test]
-    fn text_that_is_not_printable_is_shown_as_dots() {
-        let raw = frame("N7LEM", "W1AW", &[], 0x03, &[0xF0, b'a', 0x00, 0x07, b'b']);
-        assert_eq!(heard(&raw).body, "a..b");
-    }
-
-    #[test]
-    fn every_byte_outside_ascii_is_one_dot() {
-        let raw = frame("N7LEM", "W1AW", &[], 0x03, &[0xF0, b'a', 0xC3, 0xA9, 0xFF, b'b']);
-        assert_eq!(heard(&raw).body, "a...b", "an accented e is two octets and a stray byte one");
+    fn text_that_is_not_printable_is_shown_as_dots_one_per_byte() {
+        assert_eq!(shown(ui("N7LEM", "W1AW", &[], 0xF0, b"a\x00\x07b")).body, "a..b");
+        assert_eq!(
+            shown(ui("N7LEM", "W1AW", &[], 0xF0, b"a\xC3\xA9\xFFb")).body,
+            "a...b",
+            "an accented e is two octets and a stray byte one"
+        );
     }
 
     #[test]
     fn a_protocol_the_monitor_does_not_read_says_how_long_it_is() {
-        let raw = frame("N7LEM", "W1AW", &[], 0x03, &[0x08, 1, 2, 3]);
-        assert_eq!(heard(&raw).body, "3 octets");
+        assert_eq!(shown(ui("N7LEM", "W1AW", &[], 0x08, &[1, 2, 3])).body, "3 octets");
     }
+
     #[test]
-    fn a_nodes_broadcast_with_no_entries_and_an_ip_header_past_its_end_do_not_panic() {
-        let mut info = vec![0xFF];
-        info.extend_from_slice(b"NODE  ");
-        assert_eq!(nodes_lines(&info), vec!["NODES from NODE".to_owned()]);
+    fn an_ip_header_past_its_end_does_not_panic() {
         let mut ip = vec![0x4F, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2];
         assert_eq!(ip_lines(&ip), vec!["IP 10.0.0.1>10.0.0.2 TCP len 40".to_owned()]);
         ip.extend_from_slice(&[0, 80, 0, 22]);
@@ -921,28 +1023,21 @@ mod tests {
 
     mod properties {
         use super::*;
-        use proptest::collection::vec;
         use proptest::prelude::*;
 
-        fn heard_frame() -> impl Strategy<Value = Vec<u8>> {
-            let via = vec("[A-Z0-9]{1,6}\\*?", 0..3);
-            (via, any::<u8>(), vec(any::<u8>(), 0..300)).prop_map(|(via, control, rest)| {
-                let via: Vec<&str> = via.iter().map(String::as_str).collect();
-                frame("N7LEM", "W1AW", &via, control, &rest)
-            })
-        }
+        use crate::packet::testing::any_frame;
 
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(1024))]
 
             #[test]
-            fn any_frames_are_decoded_or_passed_over(
-                frames in vec(prop_oneof![vec(any::<u8>(), 0..300), heard_frame()], 1..8),
-            ) {
-                let mut decoder = Decoder::default();
-                for raw in frames {
-                    let _ = decoder.decode(&on("vhf0", raw));
-                }
+            fn any_frame_observed_is_shown(frame in any_frame(), tx in any::<bool>()) {
+                let seen = Observed {
+                    direction: if tx { Direction::Tx } else { Direction::Rx },
+                    ..on("vhf0", frame, None)
+                };
+                let shown = DecodedFrame::read(&seen).unwrap();
+                prop_assert!(shown.full_text.starts_with("12:34:56 "));
             }
         }
     }

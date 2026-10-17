@@ -51,3 +51,40 @@ fn heard(decoder: &mut Decoder, frame: &MonitorFrame) -> Option<urf::types::mhea
         locator: None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use urf::packet::{Heard, Hop};
+    use urf::types::station;
+
+    fn id(call: &str) -> station::Id {
+        station::Id::parse(call).unwrap()
+    }
+
+    #[test]
+    fn a_station_heard_is_recorded_on_its_port_with_its_path() {
+        let at = jiff::Timestamp::from_second(45296).unwrap();
+        let event = Heard {
+            port: urf::types::port::Name::parse("vhf0").unwrap(),
+            at,
+            station: id("W1AW"),
+            via: vec![
+                Hop { id: id("RELAY"), repeated: true },
+                Hop { id: id("WIDE2-1"), repeated: false },
+            ],
+        };
+        assert_eq!(
+            heard(&event),
+            urf::types::mheard::Heard {
+                id: id("W1AW"),
+                port: Some(urf::types::port::Name::parse("vhf0").unwrap()),
+                mode: urf::types::mheard::Mode::Packet,
+                timestamp: at,
+                digis: vec![id("RELAY"), id("WIDE2-1")],
+                frequency: None,
+                locator: None,
+            }
+        );
+    }
+}

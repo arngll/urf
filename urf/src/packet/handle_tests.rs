@@ -221,10 +221,16 @@ async fn the_monitor_and_the_ports_are_read_as_named() {
     let handle = Handle::register(serve(Double::default()).await).await.unwrap();
     assert_eq!(handle.ports().await.unwrap(), vec![vhf()]);
     let mut monitor = handle.monitor(Vec::new()).await.unwrap();
-    let seen = monitor.next().await;
+    let MonitorEvent::Observed(seen) = monitor.next().await else {
+        panic!("the double observes a frame first");
+    };
+    assert_eq!((seen.port, seen.direction), (vhf(), Direction::Rx));
+    let Some(Decoded { frame, layer3: None }) = seen.decoded else {
+        panic!("the double's frame is decoded, {:?}", seen.decoded);
+    };
     assert_eq!(
-        (seen.port, seen.transmitted, seen.raw),
-        (vhf(), false, Bytes::from_static(&[1, 2, 3]))
+        (frame.src, frame.dst, frame.info.as_ref()),
+        (id("W1AW"), id("APRS"), b"hi".as_slice())
     );
 }
 

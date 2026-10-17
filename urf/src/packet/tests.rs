@@ -8,8 +8,12 @@ use urf_protocol::ax25::{
     ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
 
-use super::{ClientPid, Frame, Hop, Malformed};
-use crate::types::{arngll, netrom, rose, station};
+use super::{
+    ClientPid, Decoded, Direction, Frame, Heard, Hop, Layer3, Malformed, MonitorEvent, Observed,
+    layer3,
+};
+use crate::types::{arngll, netrom, port, rose, station};
+use urf_protocol::netrom::Opcode;
 
 fn ax25(callsign: &str, ssid: u32) -> v1::ax25::Address {
     v1::ax25::Address { callsign: callsign.to_owned(), ssid }
@@ -419,8 +423,398 @@ fn a_hop_displays_with_a_star_once_it_has_repeated() {
     assert_eq!(Hop { id: id("WIDE2-1"), repeated: false }.to_string(), "WIDE2-1");
 }
 
+fn at(seconds: i64) -> prost_types::Timestamp {
+    prost_types::Timestamp { seconds, nanos: 0 }
+}
+
+fn v1_observed(frame: Option<v1::observed::Frame>) -> v1::Observed {
+    v1::Observed {
+        port: "vhf0".to_owned(),
+        at: Some(at(45296)),
+        direction: v1::Direction::Received.into(),
+        raw: Vec::new(),
+        frame,
+        layer3: None,
+    }
+}
+
+fn v1_seen(frame: v1::ax25::Frame, layer3: Option<v1::observed::Layer3>) -> v1::Observed {
+    v1::Observed { layer3, ..v1_observed(Some(v1::observed::Frame::Ax25(frame))) }
+}
+
+fn observed(seen: &v1::Observed) -> Observed {
+    Observed::try_from(seen).unwrap()
+}
+
+fn vhf0() -> port::Name {
+    port::Name::parse("vhf0").unwrap()
+}
+
+#[test]
+fn an_observation_is_the_port_the_moment_the_direction_and_what_packetd_decoded() {
+    let ui = v1_ui("W1AW", "APRS", &[("RELAY", true)], b"hi");
+    assert_eq!(
+        observed(&v1_seen(ui.clone(), None)),
+        Observed {
+            port: vhf0(),
+            at: jiff::Timestamp::from_second(45296).unwrap(),
+            direction: Direction::Rx,
+            decoded: Some(Decoded { frame: heard(&ui), layer3: None }),
+        }
+    );
+}
+
+#[test]
+fn a_frame_sent_is_observed_as_transmitted() {
+    let sent = v1::Observed {
+        direction: v1::Direction::Transmitted.into(),
+        ..v1_seen(v1_ui("W1AW", "APRS", &[], b"hi"), None)
+    };
+    assert_eq!(observed(&sent).direction, Direction::Tx);
+}
+
+#[test]
+fn an_undecodable_or_arngll_observation_carries_no_frame() {
+    let undecodable = v1_observed(Some(v1::observed::Frame::Undecodable(v1::Undecodable {})));
+    assert_eq!(observed(&undecodable).decoded, None);
+    let arngll = v1_observed(Some(v1::observed::Frame::Arngll(v1::arngll::Frame::default())));
+    assert_eq!(observed(&arngll).decoded, None);
+    assert_eq!(observed(&v1_observed(None)).decoded, None);
+}
+
+#[test]
+fn an_observation_without_a_port_a_moment_or_a_readable_frame_is_malformed() {
+    let no_port = v1::Observed { port: String::new(), ..v1_observed(None) };
+    assert_eq!(refused(Observed::try_from(&no_port)), "port: a port name is empty");
+    let no_moment = v1::Observed { at: None, ..v1_observed(None) };
+    assert_eq!(refused(Observed::try_from(&no_moment)), "at: is absent");
+    let bad_moment = v1::Observed {
+        at: Some(prost_types::Timestamp { seconds: 0, nanos: 1_000_000_000 }),
+        ..v1_observed(None)
+    };
+    assert_eq!(
+        refused(Observed::try_from(&bad_moment)),
+        "at: parameter 'subsecond nanosecond' is not in the required range of -999999999..=999999999"
+    );
+    let no_modulus = v1_seen(v1_i(v1::ax25::Modulus::Unspecified, "KZ2X", "W1AW", 0, 0, b""), None);
+    assert_eq!(refused(Observed::try_from(&no_modulus)), "modulus: is absent");
+}
+
+fn v1_nodes(sender: &str, entries: Vec<v1::netrom::NodesEntry>) -> v1::observed::Layer3 {
+    v1::observed::Layer3::Netrom(v1::netrom::Packet {
+        origin: Some(id("N7LEM").into()),
+        destination: Some(id("NODES").into()),
+        ttl: 0,
+        body: Some(v1::netrom::packet::Body::Nodes(v1::netrom::Nodes {
+            sender: Some(alias(sender)),
+            entries,
+        })),
+    })
+}
+
+fn v1_transport(transport: v1::netrom::Transport) -> v1::observed::Layer3 {
+    v1::observed::Layer3::Netrom(v1::netrom::Packet {
+        origin: Some(id("G8BPQ").into()),
+        destination: Some(id("W1AW").into()),
+        ttl: 7,
+        body: Some(v1::netrom::packet::Body::Transport(transport)),
+    })
+}
+
+fn connect_request() -> v1::netrom::Transport {
+    v1::netrom::Transport {
+        circuit_index: 1,
+        circuit_id: 2,
+        tx_sequence: 0,
+        rx_sequence: 0,
+        opcode: v1::netrom::transport::Opcode::ConnectRequest.into(),
+        choke: false,
+        nak: false,
+        more: false,
+        info: vec![4],
+        detail: Some(v1::netrom::transport::Detail::ConnectRequest(v1::netrom::ConnectRequest {
+            window: 4,
+            user: Some(id("KF7HVM").into()),
+            node: Some(id("N7LEM").into()),
+        })),
+    }
+}
+
+fn layer3(seen: v1::observed::Layer3) -> Layer3 {
+    let ui = v1_ui("N7LEM", "NODES", &[], b"");
+    observed(&v1_seen(ui, Some(seen))).decoded.unwrap().layer3.unwrap()
+}
+
+#[test]
+fn a_nodes_broadcast_is_typed_with_its_sender_and_its_entries() {
+    let entry = v1::netrom::NodesEntry {
+        node: Some(id("VK2DOT").into()),
+        alias: Some(alias("VK2NOD")),
+        neighbour: Some(id("G8BPQ").into()),
+        quality: 180,
+    };
+    let withdrawn = v1::netrom::NodesEntry { quality: 0, ..entry.clone() };
+    assert_eq!(
+        layer3(v1_nodes("#SEA", vec![entry, withdrawn])),
+        Layer3::Netrom(layer3::netrom::Packet {
+            origin: id("N7LEM"),
+            destination: id("NODES"),
+            ttl: 0,
+            body: layer3::netrom::Body::Nodes(layer3::netrom::Nodes {
+                sender: netrom::Alias::new("#SEA").unwrap(),
+                entries: vec![
+                    layer3::netrom::Entry {
+                        node: id("VK2DOT"),
+                        alias: netrom::Alias::new("VK2NOD").unwrap(),
+                        neighbor: id("G8BPQ"),
+                        quality: netrom::routing::Quality::new(180),
+                    },
+                    layer3::netrom::Entry {
+                        node: id("VK2DOT"),
+                        alias: netrom::Alias::new("VK2NOD").unwrap(),
+                        neighbor: id("G8BPQ"),
+                        quality: None,
+                    },
+                ],
+            }),
+        })
+    );
+}
+
+#[test]
+fn a_transport_frame_is_typed_with_its_circuit_its_numbers_its_flags_and_its_detail() {
+    assert_eq!(
+        layer3(v1_transport(connect_request())),
+        Layer3::Netrom(layer3::netrom::Packet {
+            origin: id("G8BPQ"),
+            destination: id("W1AW"),
+            ttl: 7,
+            body: layer3::netrom::Body::Transport(layer3::netrom::Transport {
+                index: 1,
+                id: 2,
+                tx: 0,
+                rx: 0,
+                opcode: Opcode::ConnectRequest,
+                choke: false,
+                nak: false,
+                more: false,
+                detail: Some(layer3::netrom::Detail::ConnectRequest {
+                    window: 4,
+                    user: id("KF7HVM"),
+                    node: id("N7LEM"),
+                }),
+                info: Bytes::from_static(&[4]),
+            }),
+        })
+    );
+    let info = v1::netrom::Transport {
+        tx_sequence: 3,
+        rx_sequence: 5,
+        opcode: v1::netrom::transport::Opcode::Info.into(),
+        more: true,
+        info: b"data".to_vec(),
+        detail: None,
+        ..connect_request()
+    };
+    let Layer3::Netrom(layer3::netrom::Packet {
+        body: layer3::netrom::Body::Transport(typed), ..
+    }) = layer3(v1_transport(info))
+    else {
+        panic!("a transport frame");
+    };
+    assert_eq!(
+        (typed.tx, typed.rx, typed.opcode, typed.more, typed.detail, typed.info.as_ref()),
+        (3, 5, Opcode::Information, true, None, b"data".as_slice())
+    );
+}
+
+#[test]
+fn every_opcode_crosses_and_a_transport_frame_under_none_is_malformed() {
+    use v1::netrom::transport::Opcode as V;
+    for (wire, typed) in [
+        (V::ConnectRequest, Opcode::ConnectRequest),
+        (V::ConnectAck, Opcode::ConnectAck),
+        (V::DisconnectRequest, Opcode::DisconnectRequest),
+        (V::DisconnectAck, Opcode::DisconnectAck),
+        (V::Info, Opcode::Information),
+        (V::InfoAck, Opcode::InformationAck),
+        (V::Datagram, Opcode::Datagram),
+        (V::Reset, Opcode::Reset),
+    ] {
+        let transport =
+            v1::netrom::Transport { opcode: wire.into(), detail: None, ..connect_request() };
+        let Layer3::Netrom(layer3::netrom::Packet {
+            body: layer3::netrom::Body::Transport(crossed),
+            ..
+        }) = layer3(v1_transport(transport))
+        else {
+            panic!("a transport frame");
+        };
+        assert_eq!(crossed.opcode, typed);
+    }
+    let none = v1::netrom::Transport { opcode: V::Unspecified.into(), ..connect_request() };
+    let seen = v1_seen(v1_ui("N7LEM", "NODES", &[], b""), Some(v1_transport(none)));
+    assert_eq!(refused(Observed::try_from(&seen)), "opcode: is absent");
+}
+
+#[test]
+fn a_layer_3_payload_packetd_did_not_decode_crosses_as_its_bytes() {
+    let other = v1::observed::Layer3::Netrom(v1::netrom::Packet {
+        origin: Some(id("G8BPQ").into()),
+        destination: Some(id("W1AW").into()),
+        ttl: 7,
+        body: Some(v1::netrom::packet::Body::Other(vec![1, 2, 3])),
+    });
+    let Layer3::Netrom(packet) = layer3(other) else { panic!("NET/ROM") };
+    assert_eq!(packet.body, layer3::netrom::Body::Other(Bytes::from_static(&[1, 2, 3])));
+}
+
+fn v1_rose(packet: v1::rose::Packet) -> v1::observed::Layer3 {
+    v1::observed::Layer3::Rose(packet)
+}
+
+#[test]
+fn a_rose_packet_is_typed_with_its_channel_its_kind_and_its_parties() {
+    let call = v1::rose::Packet {
+        lci: 5,
+        r#type: v1::rose::packet::Type::CallRequest.into(),
+        calling: Some(v1::rose::Station {
+            address: Some(x121("3100", "123456")),
+            callsign: Some(id("W1AW").into()),
+        }),
+        called: Some(v1::rose::Station { address: Some(x121("3100", "654321")), callsign: None }),
+        cleared: None,
+        data: b"hi".to_vec(),
+    };
+    assert_eq!(
+        layer3(v1_rose(call)),
+        Layer3::Rose(layer3::rose::Packet {
+            lci: 5,
+            kind: layer3::rose::Kind::CallRequest,
+            calling: Some(layer3::rose::Station {
+                address: rose::Address::parse("3100123456").unwrap(),
+                callsign: Some(id("W1AW")),
+            }),
+            called: Some(layer3::rose::Station {
+                address: rose::Address::parse("3100654321").unwrap(),
+                callsign: None,
+            }),
+            cleared: None,
+            data: Bytes::from_static(b"hi"),
+        })
+    );
+    let clear = v1::rose::Packet {
+        lci: 5,
+        r#type: v1::rose::packet::Type::ClearRequest.into(),
+        calling: None,
+        called: None,
+        cleared: Some(v1::rose::Cleared { cause: 1, diagnostic: 0x42, local: false }),
+        data: Vec::new(),
+    };
+    let Layer3::Rose(typed) = layer3(v1_rose(clear)) else { panic!("ROSE") };
+    assert_eq!(
+        (typed.kind, typed.cleared),
+        (
+            layer3::rose::Kind::ClearRequest,
+            Some(layer3::rose::Cleared { cause: 1, diagnostic: 0x42 })
+        )
+    );
+}
+
+#[test]
+fn every_rose_packet_type_crosses_and_one_under_none_is_malformed() {
+    use v1::rose::packet::Type as T;
+    for (wire, typed) in [
+        (T::CallRequest, layer3::rose::Kind::CallRequest),
+        (T::CallAccepted, layer3::rose::Kind::CallAccepted),
+        (T::ClearRequest, layer3::rose::Kind::ClearRequest),
+        (T::ClearConfirmation, layer3::rose::Kind::ClearConfirmation),
+        (T::Data, layer3::rose::Kind::Data),
+        (T::Rr, layer3::rose::Kind::Rr),
+        (T::Rnr, layer3::rose::Kind::Rnr),
+        (T::ResetRequest, layer3::rose::Kind::ResetRequest),
+        (T::ResetConfirmation, layer3::rose::Kind::ResetConfirmation),
+        (T::RestartRequest, layer3::rose::Kind::RestartRequest),
+        (T::RestartConfirmation, layer3::rose::Kind::RestartConfirmation),
+        (T::Diagnostic, layer3::rose::Kind::Diagnostic),
+    ] {
+        let packet = v1::rose::Packet { lci: 1, r#type: wire.into(), ..Default::default() };
+        let Layer3::Rose(crossed) = layer3(v1_rose(packet)) else { panic!("ROSE") };
+        assert_eq!(crossed.kind, typed);
+    }
+    let none = v1::rose::Packet { lci: 1, r#type: T::Unspecified.into(), ..Default::default() };
+    let seen = v1_seen(v1_ui("N7LEM", "NODES", &[], b""), Some(v1_rose(none)));
+    assert_eq!(refused(Observed::try_from(&seen)), "type: is absent");
+}
+
+fn v1_heard(station: Option<v1::heard::Station>, via: &[(&str, bool)]) -> v1::Heard {
+    v1::Heard {
+        port: "vhf0".to_owned(),
+        at: Some(at(45296)),
+        station,
+        via: via
+            .iter()
+            .map(|&(call, repeated)| v1::ax25::Digipeater {
+                address: Some(id(call).into()),
+                repeated,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn a_station_heard_is_the_port_the_moment_the_station_and_its_path() {
+    let heard = v1_heard(
+        Some(v1::heard::Station::Ax25(id("W1AW").into())),
+        &[("RELAY", true), ("WIDE2-1", false)],
+    );
+    assert_eq!(
+        Heard::try_from(&heard),
+        Ok(Heard {
+            port: vhf0(),
+            at: jiff::Timestamp::from_second(45296).unwrap(),
+            station: id("W1AW"),
+            via: vec![
+                Hop { id: id("RELAY"), repeated: true },
+                Hop { id: id("WIDE2-1"), repeated: false }
+            ],
+        })
+    );
+}
+
+#[test]
+fn a_station_heard_that_is_not_an_ax25_station_is_malformed() {
+    let arngll = v1_heard(Some(v1::heard::Station::Arngll(ham64("N7LEM"))), &[]);
+    assert_eq!(refused(Heard::try_from(&arngll)), "station: not an AX.25 station");
+    assert_eq!(refused(Heard::try_from(&v1_heard(None, &[]))), "station: is absent");
+}
+
+#[test]
+fn a_monitor_event_is_an_observation_a_station_heard_or_a_count_of_frames_lost() {
+    let seen = v1_observed(None);
+    let event = |event| v1::MonitorEvent { event: Some(event) };
+    assert_eq!(
+        MonitorEvent::try_from(&event(v1::monitor_event::Event::Observed(Box::new(seen.clone())))),
+        Ok(MonitorEvent::Observed(observed(&seen)))
+    );
+    let heard = v1_heard(Some(v1::heard::Station::Ax25(id("W1AW").into())), &[]);
+    assert_eq!(
+        MonitorEvent::try_from(&event(v1::monitor_event::Event::Heard(heard.clone()))),
+        Ok(MonitorEvent::Heard(Heard::try_from(&heard).unwrap()))
+    );
+    assert_eq!(
+        MonitorEvent::try_from(&event(v1::monitor_event::Event::Dropped(v1::Dropped { count: 3 }))),
+        Ok(MonitorEvent::Dropped(3))
+    );
+    assert_eq!(
+        refused(MonitorEvent::try_from(&v1::MonitorEvent { event: None })),
+        "event: is absent"
+    );
+}
+
 mod properties {
     use super::*;
+    use crate::packet::testing::any_frame;
 
     fn owned(pid: u32) -> bool {
         matches!(pid, 0x01 | 0x08 | 0xCF)
@@ -504,6 +898,180 @@ mod properties {
             let crossed = v1::ax25::Frame::from(&frame);
             prop_assert_eq!(Frame::try_from(&crossed), Ok(frame));
         }
+
+        #[test]
+        fn any_observation_is_typed_or_is_refused(seen in any_v1_observed()) {
+            let _ = Observed::try_from(&seen);
+        }
+
+        #[test]
+        fn any_station_heard_is_typed_or_is_refused(heard in any_v1_heard()) {
+            let _ = Heard::try_from(&heard);
+        }
+    }
+
+    fn any_v1_timestamp() -> impl Strategy<Value = prost_types::Timestamp> {
+        (any::<i64>(), any::<i32>())
+            .prop_map(|(seconds, nanos)| prost_types::Timestamp { seconds, nanos })
+    }
+
+    fn any_v1_alias() -> impl Strategy<Value = v1::netrom::Alias> {
+        any::<String>().prop_map(|alias| v1::netrom::Alias { alias })
+    }
+
+    fn any_v1_transport() -> impl Strategy<Value = v1::netrom::Transport> {
+        let detail = prop_oneof![
+            (any::<u32>(), prop::option::of(any_v1_address()), prop::option::of(any_v1_address()))
+                .prop_map(|(window, user, node)| v1::netrom::transport::Detail::ConnectRequest(
+                    v1::netrom::ConnectRequest { window, user, node }
+                )),
+            any::<u32>().prop_map(|window| v1::netrom::transport::Detail::ConnectAck(
+                v1::netrom::ConnectAck { window }
+            )),
+        ];
+        (
+            (any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>(), 0i32..10),
+            (any::<bool>(), any::<bool>(), any::<bool>()),
+            prop::collection::vec(any::<u8>(), 0..32),
+            prop::option::of(detail),
+        )
+            .prop_map(
+                |(
+                    (circuit_index, circuit_id, tx_sequence, rx_sequence, opcode),
+                    (choke, nak, more),
+                    info,
+                    detail,
+                )| {
+                    v1::netrom::Transport {
+                        circuit_index,
+                        circuit_id,
+                        tx_sequence,
+                        rx_sequence,
+                        opcode,
+                        choke,
+                        nak,
+                        more,
+                        info,
+                        detail,
+                    }
+                },
+            )
+    }
+
+    fn any_v1_netrom() -> impl Strategy<Value = v1::netrom::Packet> {
+        let entry = (
+            prop::option::of(any_v1_address()),
+            prop::option::of(any_v1_alias()),
+            prop::option::of(any_v1_address()),
+            any::<u32>(),
+        )
+            .prop_map(|(node, alias, neighbour, quality)| v1::netrom::NodesEntry {
+                node,
+                alias,
+                neighbour,
+                quality,
+            });
+        let body = prop_oneof![
+            any_v1_transport().prop_map(v1::netrom::packet::Body::Transport),
+            (prop::option::of(any_v1_alias()), prop::collection::vec(entry, 0..4)).prop_map(
+                |(sender, entries)| v1::netrom::packet::Body::Nodes(v1::netrom::Nodes {
+                    sender,
+                    entries
+                })
+            ),
+            prop::collection::vec(any::<u8>(), 0..32).prop_map(v1::netrom::packet::Body::Other),
+        ];
+        (
+            prop::option::of(any_v1_address()),
+            prop::option::of(any_v1_address()),
+            any::<u32>(),
+            prop::option::of(body),
+        )
+            .prop_map(|(origin, destination, ttl, body)| v1::netrom::Packet {
+                origin,
+                destination,
+                ttl,
+                body,
+            })
+    }
+
+    fn any_v1_rose_station() -> impl Strategy<Value = v1::rose::Station> {
+        (
+            prop::option::of((any::<String>(), any::<String>()).prop_map(|(d, n)| x121(&d, &n))),
+            prop::option::of(any_v1_address()),
+        )
+            .prop_map(|(address, callsign)| v1::rose::Station { address, callsign })
+    }
+
+    fn any_v1_rose() -> impl Strategy<Value = v1::rose::Packet> {
+        let cleared = (any::<u32>(), any::<u32>(), any::<bool>())
+            .prop_map(|(cause, diagnostic, local)| v1::rose::Cleared { cause, diagnostic, local });
+        (
+            any::<u32>(),
+            0i32..14,
+            prop::option::of(any_v1_rose_station()),
+            prop::option::of(any_v1_rose_station()),
+            prop::option::of(cleared),
+            prop::collection::vec(any::<u8>(), 0..32),
+        )
+            .prop_map(|(lci, r#type, calling, called, cleared, data)| v1::rose::Packet {
+                lci,
+                r#type,
+                calling,
+                called,
+                cleared,
+                data,
+            })
+    }
+
+    fn any_v1_observed() -> impl Strategy<Value = v1::Observed> {
+        let frame = prop_oneof![
+            any_v1_frame().prop_map(v1::observed::Frame::Ax25),
+            Just(v1::observed::Frame::Arngll(v1::arngll::Frame::default())),
+            Just(v1::observed::Frame::Undecodable(v1::Undecodable {})),
+        ];
+        let layer3 = prop_oneof![
+            any_v1_netrom().prop_map(v1::observed::Layer3::Netrom),
+            any_v1_rose().prop_map(v1::observed::Layer3::Rose),
+        ];
+        (
+            any::<String>(),
+            prop::option::of(any_v1_timestamp()),
+            0i32..4,
+            prop::collection::vec(any::<u8>(), 0..32),
+            prop::option::of(frame),
+            prop::option::of(layer3),
+        )
+            .prop_map(|(port, at, direction, raw, frame, layer3)| v1::Observed {
+                port,
+                at,
+                direction,
+                raw,
+                frame,
+                layer3,
+            })
+    }
+
+    fn any_v1_heard() -> impl Strategy<Value = v1::Heard> {
+        let station = prop_oneof![
+            any_v1_address().prop_map(v1::heard::Station::Ax25),
+            any::<String>().prop_map(|text| v1::heard::Station::Arngll(ham64(&text))),
+        ];
+        (
+            any::<String>(),
+            prop::option::of(any_v1_timestamp()),
+            prop::option::of(station),
+            prop::collection::vec((prop::option::of(any_v1_address()), any::<bool>()), 0..3),
+        )
+            .prop_map(|(port, at, station, via)| v1::Heard {
+                port,
+                at,
+                station,
+                via: via
+                    .into_iter()
+                    .map(|(address, repeated)| v1::ax25::Digipeater { address, repeated })
+                    .collect(),
+            })
     }
 
     fn any_v1_address() -> impl Strategy<Value = v1::ax25::Address> {
@@ -552,78 +1120,5 @@ mod properties {
                     }
                 },
             )
-    }
-
-    fn any_station() -> impl Strategy<Value = station::Id> {
-        ("[A-Z0-9]{1,6}", 0u8..16).prop_map(|(call, ssid)| {
-            station::Id::new(
-                station::Callsign::new(&call).unwrap(),
-                station::Ssid::from_repr(ssid).unwrap(),
-            )
-        })
-    }
-
-    fn any_control() -> impl Strategy<Value = ControlField> {
-        let modulus = prop_oneof![Just(Modulus::Mod8), Just(Modulus::Mod128)];
-        let poll_final = prop_oneof![
-            Just(PollFinal::Poll(Poll::Poll)),
-            Just(PollFinal::Poll(Poll::NoPoll)),
-            Just(PollFinal::Final(Final::Final)),
-            Just(PollFinal::Final(Final::NotFinal)),
-        ];
-        let supervisory = prop_oneof![
-            Just(SupervisoryKind::Rr),
-            Just(SupervisoryKind::Rnr),
-            Just(SupervisoryKind::Rej),
-            Just(SupervisoryKind::Srej),
-        ];
-        let unnumbered = prop_oneof![
-            Just(UnnumberedKind::Sabm),
-            Just(UnnumberedKind::Sabme),
-            Just(UnnumberedKind::Disc),
-            Just(UnnumberedKind::Dm),
-            Just(UnnumberedKind::Ua),
-            Just(UnnumberedKind::Frmr),
-            Just(UnnumberedKind::Ui),
-            Just(UnnumberedKind::Xid),
-            Just(UnnumberedKind::Test),
-        ];
-        prop_oneof![
-            (modulus.clone(), any::<u8>(), any::<u8>(), any::<bool>()).prop_map(
-                |(m, ns, nr, poll)| {
-                    ControlField::I {
-                        ns: Seq::wrapping(ns, m),
-                        nr: Seq::wrapping(nr, m),
-                        poll: Poll::from_bit(poll),
-                    }
-                }
-            ),
-            (modulus, supervisory, any::<u8>(), poll_final.clone()).prop_map(
-                |(m, kind, nr, poll_final)| {
-                    ControlField::S { kind, nr: Seq::wrapping(nr, m), poll_final }
-                }
-            ),
-            (unnumbered, poll_final)
-                .prop_map(|(kind, poll_final)| ControlField::U { kind, poll_final }),
-        ]
-    }
-
-    fn any_frame() -> impl Strategy<Value = Frame> {
-        (
-            any_station(),
-            any_station(),
-            prop::collection::vec((any_station(), any::<bool>()), 0..8),
-            any_control(),
-            prop::option::of(any::<u8>().prop_map(Pid::from)),
-            prop::collection::vec(any::<u8>(), 0..64),
-        )
-            .prop_map(|(src, dst, via, control, pid, info)| Frame {
-                src,
-                dst,
-                via: via.into_iter().map(|(id, repeated)| Hop { id, repeated }).collect(),
-                control,
-                pid,
-                info: Bytes::from(info),
-            })
     }
 }

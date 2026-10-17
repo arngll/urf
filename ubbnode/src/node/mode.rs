@@ -192,27 +192,24 @@ mod tests {
         State::new(id, Proven::Nothing, id)
     }
 
-    fn ui_frame(src: &str, dst: &str, text: &[u8]) -> Vec<u8> {
-        fn address(call: &str, last: bool) -> [u8; 7] {
-            let mut out = [b' ' << 1; 7];
-            for (slot, ch) in out[..6].iter_mut().zip(call.bytes()) {
-                *slot = ch << 1;
-            }
-            out[6] = 0x60 | u8::from(last);
-            out
+    fn ui_frame(src: &str, dst: &str, text: &[u8]) -> urf::packet::Frame {
+        use urf_protocol::ax25::{ControlField, Poll, PollFinal, UnnumberedKind};
+        urf::packet::Frame {
+            src: station::Id::parse(src).unwrap(),
+            dst: station::Id::parse(dst).unwrap(),
+            via: Vec::new(),
+            control: ControlField::U {
+                kind: UnnumberedKind::Ui,
+                poll_final: PollFinal::Poll(Poll::NoPoll),
+            },
+            pid: Some(urf_protocol::ax25::Pid::NoLayer3),
+            info: bytes::Bytes::copy_from_slice(text),
         }
-        let mut raw = address(dst, false).to_vec();
-        raw.extend_from_slice(&address(src, true));
-        raw.push(0x03);
-        raw.push(0xF0);
-        raw.extend_from_slice(text);
-        raw
     }
 
     #[tokio::test]
     async fn listen_prints_frames_heard_on_the_listed_ports_between_prompts() {
-        use urf::events::Direction;
-        use urf::monitor::MonitorFrame;
+        use urf::packet::{Decoded, Direction, MonitorEvent, Observed};
 
         let (ts, _cancel) = spawn_station();
         let monitor = ts.handles().monitor_tx.clone();
@@ -223,11 +220,13 @@ mod tests {
         let mut mode = make(&state).await.expect("node factory always succeeds");
         let mut io = MockIo::new();
         let user = io.feed();
-        let heard = |port: &str| MonitorFrame {
-            port: urf::types::port::Name::parse(port).unwrap(),
-            direction: Direction::Rx,
-            raw: bytes::Bytes::from(ui_frame("W1AW", "CQ", b"hello")),
-            timestamp: jiff::Timestamp::from_second(45296).unwrap(),
+        let heard = |port: &str| {
+            MonitorEvent::Observed(Observed {
+                port: urf::types::port::Name::parse(port).unwrap(),
+                at: jiff::Timestamp::from_second(45296).unwrap(),
+                direction: Direction::Rx,
+                decoded: Some(Decoded { frame: ui_frame("W1AW", "CQ", b"hello"), layer3: None }),
+            })
         };
         tokio::spawn(async move {
             user.send(bytes::Bytes::from("listen 1\r")).await.unwrap();

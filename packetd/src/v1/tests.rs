@@ -1440,6 +1440,108 @@ async fn the_monitor_decodes_a_nodes_broadcast() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_monitor_tells_who_was_heard_and_through_whom() {
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let mut watching = client
+        .packet
+        .monitor(v1::MonitorRequest { heard: true, frames: false, ports: Vec::new(), filter: None })
+        .await
+        .unwrap()
+        .into_inner();
+    let mut heard = protocol::ax25::Addressed::parse(
+        &protocol::ax25::Frame::ui(
+            id("APRS"),
+            id("W1AW"),
+            &[id("RELAY"), id("WIDE2-1")],
+            Pid::NoLayer3,
+            b"hi",
+        )
+        .encode(),
+    )
+    .unwrap();
+    heard.digipeat(&[id("RELAY")]);
+    engine.switch.route_frame(VHF, &heard.encode());
+    let event = tokio::time::timeout(Duration::from_secs(5), watching.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let Some(v1::monitor_event::Event::Heard(heard)) = event.event else {
+        panic!("expected Heard, got {event:?}");
+    };
+    assert_eq!(
+        (heard.port.as_str(), heard.station, heard.via),
+        (
+            "vhf",
+            Some(v1::heard::Station::Ax25(address("W1AW"))),
+            vec![
+                v1::ax25::Digipeater { address: Some(address("RELAY")), repeated: true },
+                v1::ax25::Digipeater { address: Some(address("WIDE2-1")), repeated: false },
+            ]
+        )
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_monitor_decodes_a_connect_request_with_its_window_its_user_and_its_node() {
+    use protocol::netrom::header::{
+        ConnectRequestInfo, NetworkHeader, NodeAddress, TransportHeader,
+    };
+    use urf_protocol::netrom::Opcode;
+    let engine = engine().await;
+    let mut client = registered(&engine.address).await;
+    let mut watching = client
+        .packet
+        .monitor(v1::MonitorRequest { heard: false, frames: true, ports: Vec::new(), filter: None })
+        .await
+        .unwrap()
+        .into_inner();
+    let request = ConnectRequestInfo { window: 4, user: id("KF7HVM"), node: id("N7LEM"), t1: None };
+    let netrom = protocol::netrom::frame::Frame::new(
+        NetworkHeader::new(NodeAddress::from(id("G8BPQ")), NodeAddress::from(id("W1AW")), 7),
+        &TransportHeader::new(1, 2, 0, 0, Opcode::ConnectRequest),
+        &request.encode(),
+    );
+    let frame =
+        protocol::ax25::Frame::ui(id("W1AW"), id("G8BPQ"), &[], Pid::NetRom, &netrom.encode())
+            .encode();
+    engine.switch.route_frame(VHF, &frame);
+    let event = tokio::time::timeout(Duration::from_secs(5), watching.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let Some(v1::monitor_event::Event::Observed(observed)) = event.event else {
+        panic!("expected Observed");
+    };
+    let Some(v1::observed::Layer3::Netrom(packet)) = observed.layer3 else {
+        panic!("a NET/ROM packet, got {:?}", observed.layer3);
+    };
+    assert_eq!(
+        packet.body,
+        Some(v1::netrom::packet::Body::Transport(v1::netrom::Transport {
+            circuit_index: 1,
+            circuit_id: 2,
+            tx_sequence: 0,
+            rx_sequence: 0,
+            opcode: v1::netrom::transport::Opcode::ConnectRequest.into(),
+            choke: false,
+            nak: false,
+            more: false,
+            info: request.encode(),
+            detail: Some(v1::netrom::transport::Detail::ConnectRequest(
+                v1::netrom::ConnectRequest {
+                    window: 4,
+                    user: Some(address("KF7HVM")),
+                    node: Some(address("N7LEM")),
+                }
+            )),
+        }))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_live_circuit_takes_a_new_paclen() {
     let engine = engine().await;
     let mut client = registered(&engine.address).await;

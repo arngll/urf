@@ -46,6 +46,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_wire_timestamp_is_a_moment_or_is_refused() {
+        let wire = |seconds, nanos| prost_types::Timestamp { seconds, nanos };
+        assert_eq!(timestamp(&wire(45296, 500)), Ok(Timestamp::new(45296, 500).unwrap()));
+        assert_eq!(
+            timestamp(&wire(0, 1_000_000_000)).unwrap_err().to_string(),
+            "parameter 'nanosecond' with value 1000000000 is not in the required range of 0..=999999999"
+        );
+        assert!(timestamp(&wire(i64::MAX, 0)).is_err());
+        assert_eq!(wire_timestamp(Timestamp::new(45296, 500).unwrap()), wire(45296, 500));
+    }
+
+    #[test]
     fn a_moment_is_laid_out_in_utc() {
         let at = Timestamp::constant(1_700_000_000, 0);
         assert_eq!(utc(at, "%Y%m%d%H%M%S"), "20231114221320");
