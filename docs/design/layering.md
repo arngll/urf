@@ -100,13 +100,10 @@ modules in this order):
 
 `test_util` is above them all, for tests, and `fuzz` above it, the
 fuzz targets' entry points (feature `fuzz`).  `lib.rs` declares each
-level as one group of declarations, and `urf/tests/module_levels.rs`
-checks that no module reaches a module above its level and that no
-modules reach one another in a cycle.
+level as one group of declarations.
 
 `ubbnode`'s levels, from the bottom (`ubbnode/src/lib.rs` declares
-them in the same way, and `ubbnode/tests/module_levels.rs` checks
-them):
+them in the same way):
 
 1. `definitions`, `sync` — the command definitions and their reader,
    and the atomics loom replaces; `definitions` renders a message
@@ -119,10 +116,7 @@ them):
 4. `program`, `wiring` — the program stationd runs, and the registry
    of application modes built from the stores and services.
 
-`test_helpers` is above them all, for tests.  Both checks share one
-implementation, the `module-levels` crate in `tools/module-levels`,
-which each crate's test names with its own fixtures module
-(urf-5l8.21).
+`test_helpers` is above them all, for tests.
 
 `packetd` places calls on packetd and knows nothing of the station
 socket.  A program run for a session places its calls through the
