@@ -1,23 +1,27 @@
 // SPDX-License-Identifier: ISC
 
-//! ubbnode — the node, BBS, mail and chat application, and every server
-//! in front of its stores.
+//! ubbnode — the node and BBS program stationd spawns once per
+//! session.
 //!
-//! It runs on [`urf`], which holds what every urf program shares, and
-//! takes its circuits from a packet engine and from the station daemon
-//! over the session interface.  Layering:
-//! [the crate layering](/docs/design/layering.md).  Its modules form no
-//! cycle; from the bottom:
+//! stationd starts it with the session on standard input and output,
+//! its station socket on descriptor 3 and the caller in the
+//! environment ([session-manager](/docs/stationd/design/session-manager.md)
+//! 4.2).  It runs that one session in the mode stationd names: node,
+//! BBS, chat, CONVERS, ABTP or gateway.  It opens the stores itself;
+//! places its calls, takes part on the bus and reaches forwarding and
+//! the session table through the station socket; reads the monitor
+//! and routing tables from packetd; and exits when the session ends.
+//! It runs on [`urf`].  Layering:
+//! [the crate layering](/docs/design/layering.md).  Its modules:
 //!
-//! - [`urf::types`], [`urf::store`], [`urf::mail::abtp`], [`urf::mail::didadit`], [`definitions`] — the node's
-//!   own types, its SQLite stores, the ABTP and DIDADIT protocols, and
-//!   the command definitions and reader the command language and the
-//!   chat engine share.
-//! - [`session`], [`command`] — the session
-//!   modes and the command language they read.
-//! - [`node`], [`bbs`] — the applications.
-//! - [`wiring`] — the registry of application modes the servers
-//!   share.
+//! - [`definitions`] — the command definitions and their reader, which
+//!   the command language and chat mode share.
+//! - [`command`], [`commands`], [`session`] — the command language,
+//!   the node shell's command implementations, and the session and
+//!   its modes.
+//! - [`node`], [`bbs`] — the node and the BBS.
+//! - [`program`], [`wiring`] — the program stationd runs, and the
+//!   handles and application modes a session is given.
 
 #![allow(rustdoc::private_intra_doc_links)]
 

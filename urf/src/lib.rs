@@ -3,23 +3,33 @@
 //! urf — what every urf program shares.
 //!
 //! Layering: [the crate layering](/docs/design/layering.md).  Its
-//! modules form no cycle; from the bottom:
+//! modules form no cycle, and this file declares them one level to a
+//! group; from the bottom:
 //!
 //! - [`types`] — the domain's types.
-//! - [`kdl`], [`listen`], [`dial`], [`retry`], [`telemetry`],
-//!   [`shutdown`] — KDL helpers, serving and dialling a tonic service,
-//!   the wait before trying again, tracing and signals.
+//! - [`kdl`], [`listen`], [`dial`], [`packet`], [`retry`],
+//!   [`telemetry`], [`shutdown`] — KDL helpers, serving and dialling a
+//!   tonic service, the packet.v1 client, the wait before trying
+//!   again, tracing and signals.
 //! - [`config`] — the station configuration and its KDL parser.
-//! - [`store`] — the SQLite actor every store runs on.
-//! - [`identity`], [`auth`] — who a caller is, and logging them in.
-//! - [`serve`], [`tls`] — the TCP accept loop and TLS.
-//! - [`circuit`] — a circuit as a program holds it.
-//! - [`transport`] — the session interface's terms.
-//! - [`events`] — shared types for event and monitor subsystems.
-//! - [`session`], [`sessions`] — routing a circuit to a session, and
-//!   the table of live sessions.
-//! - [`monitor`] — decoding and keeping monitored frames.
-//! - [`tty`] — the terminal line discipline.
+//! - [`store`], [`identity`], [`auth`], [`tls`], [`serve`] — the
+//!   SQLite actor with the message, profile, WP, HADR and MHEARD
+//!   stores; who a caller is, and logging them in; TLS and the TCP
+//!   accept loop.
+//! - [`circuit`], [`transport`], [`events`], [`session`], [`sessions`],
+//!   [`monitor`], [`tty`] — a circuit as a program holds it, the
+//!   session interface's terms, a frame's direction, routing a circuit
+//!   to a session, the table of live sessions, decoding and keeping
+//!   monitored frames, and the terminal line discipline.
+//! - [`chat`], [`convers`], [`aprs`], [`mail`], [`packetd`] — the chat
+//!   and CONVERS wire formats; the client of aprsd; mail delivery and
+//!   filters, the BBS, and the FBB, B1/B2, ABTP and DIDADIT protocols;
+//!   and the station's attachment to packetd.
+//! - [`station`] — the client of the station socket stationd gives
+//!   each program it spawns.
+//! - `test_util` — fixtures for tests in any crate (feature
+//!   `test-util`), and `fuzz` above it, the fuzz targets' entry points
+//!   (feature `fuzz`).
 
 #![allow(rustdoc::private_intra_doc_links)]
 
