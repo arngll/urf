@@ -229,6 +229,7 @@ impl Inner {
             return;
         };
         stop(running.take(), "router", router::Handle::shutdown);
+        switch.netrom_neighbors_are(BTreeSet::new());
         let Some(node) = node else {
             return;
         };
