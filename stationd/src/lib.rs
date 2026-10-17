@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+pub mod files;
 pub mod finger;
 pub mod ftp;
 pub mod imap;
