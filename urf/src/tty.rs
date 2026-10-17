@@ -85,7 +85,7 @@ pub enum LineEnding {
 }
 
 impl LineEnding {
-    fn as_bytes(self) -> &'static [u8] {
+    pub fn as_bytes(self) -> &'static [u8] {
         match self {
             Self::CrLf => b"\r\n",
             Self::Cr => b"\r",

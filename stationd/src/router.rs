@@ -35,14 +35,6 @@ impl Origin {
         };
         urf::tty::Config { echo, line_ending, mode: Mode::Cooked, charset: Charset::Ascii }
     }
-
-    fn line_ending(self) -> &'static [u8] {
-        match self {
-            Self::Radio => b"\r",
-            Self::Telnet { .. } | Self::Ssh => b"\r\n",
-            Self::Web => b"\n",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,7 +174,7 @@ impl Router {
         );
         if arrival.wanted == Wanted::Session {
             let mut line = format!("{} is not allowed here.", arrival.caller.id).into_bytes();
-            line.extend_from_slice(arrival.origin.line_ending());
+            line.extend_from_slice(arrival.origin.terminal().line_ending.as_bytes());
             let _ = circuit.send(Bytes::from(line)).await;
         }
         circuit.disconnect();
