@@ -326,6 +326,28 @@ mod tests {
         );
     }
     #[test]
+    fn an_endpoint_names_its_protocol_and_the_port_it_goes_out_on() {
+        let udp0 = crate::types::port::Name::parse("udp0").unwrap();
+        let ax25 = Endpoint::Ax25 {
+            port: Some(udp0.clone()),
+            dst: id("VK2DOT"),
+            via: Vec::new(),
+            src: id("N7LEM"),
+        };
+        assert_eq!((ax25.protocol(), ax25.port()), (Protocol::Ax25, Some(udp0)));
+        let served_here = Endpoint::Ax25 { port: None, ..ax25 };
+        assert_eq!((served_here.protocol(), served_here.port()), (Protocol::Ax25, None));
+        let netrom = Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") };
+        assert_eq!((netrom.protocol(), netrom.port()), (Protocol::Netrom, None));
+        let rose = Endpoint::Rose {
+            dst: rose::Address::parse("2043651001").unwrap(),
+            user: id("N7LEM"),
+            called: None,
+        };
+        assert_eq!((rose.protocol(), rose.port()), (Protocol::Rose, None));
+    }
+
+    #[test]
     fn a_protocol_is_shown_the_way_operators_write_it() {
         assert_eq!(Protocol::Ax25.to_string(), "AX.25");
         assert_eq!(Protocol::Netrom.to_string(), "NET/ROM");

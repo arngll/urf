@@ -6,6 +6,7 @@ use bytes::Bytes;
 
 use super::double::{Double, serve};
 use super::*;
+use crate::transport::Endpoint;
 use crate::types::circuit::{self, Close};
 use crate::types::station;
 use packet_api::v1;
@@ -22,19 +23,14 @@ fn w1aw() -> Ends {
     Ends::Ax25 { remote: id("W1AW"), local: id("N7LEM"), via: Vec::new(), port: Some(vhf()) }
 }
 
-fn call() -> Connect {
-    Connect::Ax25 {
-        destination: id("W1AW"),
-        source: id("N7LEM"),
-        via: Vec::new(),
-        port: Some(vhf()),
-    }
+fn call() -> Endpoint {
+    Endpoint::Ax25 { port: Some(vhf()), dst: id("W1AW"), via: Vec::new(), src: id("N7LEM") }
 }
 
 #[tokio::test]
 async fn a_call_placed_comes_up_moves_data_and_closes_when_disconnected() {
     let handle = Handle::register(serve(Double::default()).await).await.unwrap();
-    let mut circuit = handle.connect(call()).await.unwrap();
+    let mut circuit = handle.connect(&call()).await.unwrap();
     assert_eq!(circuit.established().await, Ok(Established { number: 7, ends: w1aw() }));
     circuit.send(Bytes::from_static(b"hi")).await.unwrap();
     assert_eq!(circuit.recv().await, circuit::Received::Data(Bytes::from_static(b"hi")));
@@ -44,7 +40,7 @@ async fn a_call_placed_comes_up_moves_data_and_closes_when_disconnected() {
 async fn outcome(answer: v1::circuit_event::Event) -> Result<Established, NotEstablished> {
     let double = Double { outcome: Some(answer), ..Double::default() };
     let handle = Handle::register(serve(double).await).await.unwrap();
-    let mut circuit = handle.connect(call()).await.unwrap();
+    let mut circuit = handle.connect(&call()).await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(5), circuit.established())
         .await
         .expect("the outcome, not a wait")
@@ -240,7 +236,7 @@ async fn a_client_packetd_does_not_know_registers_again_and_carries_on() {
     let double = Double { forget_next_call: Mutex::new(true), ..Double::default() };
     let handle = Handle::register(serve(double).await).await.unwrap();
     let generation = handle.generation();
-    let mut circuit = handle.connect(call()).await.unwrap();
+    let mut circuit = handle.connect(&call()).await.unwrap();
     assert!(circuit.established().await.is_ok());
     assert_eq!(handle.generation(), generation);
 }
@@ -251,7 +247,7 @@ async fn a_client_of_a_restarted_packetd_registers_anew() {
         Double { forget_next_call: Mutex::new(true), stale: Mutex::new(true), ..Double::default() };
     let handle = Handle::register(serve(double).await).await.unwrap();
     let mut changed = handle.instance();
-    handle.connect(call()).await.unwrap();
+    handle.connect(&call()).await.unwrap();
     assert!(changed.has_changed().unwrap());
     assert_eq!(*changed.borrow_and_update(), 1);
 }

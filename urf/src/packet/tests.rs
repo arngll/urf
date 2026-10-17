@@ -12,6 +12,7 @@ use super::{
     ClientPid, Decoded, Direction, Frame, Heard, Hop, Layer3, Malformed, MonitorEvent, Observed,
     layer3,
 };
+use crate::transport::Endpoint;
 use crate::types::circuit::{Close, Reason};
 use crate::types::{arngll, netrom, port, rose, station};
 use urf_protocol::netrom::Opcode;
@@ -870,6 +871,67 @@ fn a_close_from_packetd_is_a_reason_and_a_detail() {
     ] {
         assert_eq!(Close::from(&closed), expected, "{closed:?}");
     }
+}
+
+#[test]
+fn an_endpoint_crosses_as_a_stream_connect_request_for_its_protocol() {
+    use v1::connect_request::Protocol;
+    let stream = v1::SocketType::Stream.into();
+    let ax25 = Endpoint::Ax25 {
+        port: Some(vhf0()),
+        dst: id("W1AW"),
+        via: vec![id("RELAY")],
+        src: id("N7LEM-2"),
+    };
+    assert_eq!(
+        v1::ConnectRequest::from(&ax25),
+        v1::ConnectRequest {
+            r#type: stream,
+            protocol: Some(Protocol::Ax25(v1::ax25::Connect {
+                destination: Some(id("W1AW").into()),
+                source: Some(id("N7LEM-2").into()),
+                via: vec![id("RELAY").into()],
+                port: Some("vhf0".to_owned()),
+                options: None,
+            })),
+        }
+    );
+    let served_here =
+        Endpoint::Ax25 { port: None, dst: id("W1AW"), via: vec![id("RELAY")], src: id("N7LEM-2") };
+    let Some(Protocol::Ax25(connect)) = v1::ConnectRequest::from(&served_here).protocol else {
+        panic!("AX.25");
+    };
+    assert_eq!(connect.port, None);
+    let netrom = Endpoint::Netrom { dst: id("VK2DOT"), user: id("N7LEM") };
+    assert_eq!(
+        v1::ConnectRequest::from(&netrom),
+        v1::ConnectRequest {
+            r#type: stream,
+            protocol: Some(Protocol::Netrom(v1::netrom::Connect {
+                destination: Some(id("VK2DOT").into()),
+                user: Some(id("N7LEM").into()),
+                options: None,
+            })),
+        }
+    );
+    let rose = Endpoint::Rose {
+        dst: rose::Address::parse("3100555123").unwrap(),
+        user: id("N7LEM"),
+        called: Some(id("VK2DOT-9")),
+    };
+    assert_eq!(
+        v1::ConnectRequest::from(&rose),
+        v1::ConnectRequest {
+            r#type: stream,
+            protocol: Some(Protocol::Rose(v1::rose::Connect {
+                destination: Some(x121("3100", "555123")),
+                called: Some(id("VK2DOT-9").into()),
+                user: Some(id("N7LEM").into()),
+                via: Vec::new(),
+                options: None,
+            })),
+        }
+    );
 }
 
 mod properties {
