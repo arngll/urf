@@ -2518,7 +2518,7 @@ config load time (parse, don't validate).
 Every port has a `number`, from 1 to 65535 and unique among the
 ports.  It is the operator's, so adding a port renumbers nothing; it
 is the `port::Num` the switch routes by.  `packet.v1` names a port by
-its name alone (T8), and the server turns a name into the `port::Num`
+its name alone (TY8), and the server turns a name into the `port::Num`
 at the boundary; one no port has is
 refused as an invalid argument that names it.
 
@@ -2610,8 +2610,8 @@ netrom {
 The file names no callsign, alias, HAM-64 or X.121 address and no
 route: those are the station's identity and static routes, which a
 client sets with `Configure` and the `Route*` RPCs
-([packet-api.md](packet-api.md) 6.11, 6.13), and `packetctl` applies
-them from a file of its own (6.14).  A port answers as the callsign
+([packet-api.md](packet-api.md), "Identity" and "Routes"), and
+`packetctl` applies them from a file of its own.  A port answers as the callsign
 the identity gives it, or the NET/ROM node's, or the ROSE L2
 callsign's; its digipeat aliases are the identity's for it; and its
 ARNGLL frames, acknowledgments and beacons are from the identity's
@@ -2922,7 +2922,7 @@ daemon's node does.  A station whose node answers at a callsign other
 than the station's configures that callsign as the NET/ROM node's
 and gives its NET/ROM ports the same, so that the station's own
 callsign is never the one advertised.  The node's callsign and alias
-are the identity's `netrom.Node` (packet-api.md 6.11): the station ID
+are the identity's `netrom.Node` (packet-api.md, "Identity"): the station ID
 the node's circuits and broadcasts name and that a circuit to it is
 dialled at.  A far end decides what an arriving AX.25 link is for by
 the callsign that sent it, and LinBPQ takes a link from a station it
@@ -2936,7 +2936,7 @@ would take a link.  The `netrom` block holds `quality`, `broadcast-interval`, `t
 `max-destinations`, `obsolescence-init`, `window-size` (1 to 127),
 optional `paclen` (236), `n2` (5) and `ack-delay` (1000 ms).  Its
 configured neighbors, locked, are static routes (`RouteAdd`,
-packet-api.md 6.13).  Its `inp3` block: `max-hops` (4),
+packet-api.md, "Neighbors").  Its `inp3` block: `max-hops` (4),
 `max-rtt` (90 s), `rtt-interval` (240 s), `rtt-timeout` (60 s),
 `rtt-retries` (2), `negative-delay` (10 s), `positive-delay` (300 s)
 and `rif-interval` (3600 s), the seconds as LinBPQ counts them.
@@ -3178,7 +3178,7 @@ rose {
 The node's X.121 address, the addresses it covers besides (W2VY's
 COVERAGE, whose exchanges are six-digit national numbers) and its L2
 callsign are the identity's `rose.Node`; its static routes, prefix,
-digits, neighbour and port, are `RouteAdd`'s (packet-api.md 6.13).
+digits, neighbor and port, are `RouteAdd`'s (packet-api.md, "Routes").
 
 ### Data Flow
 
@@ -4343,6 +4343,175 @@ it, the client lapses and its grace period begins.  The server binds
 its socket before it starts, so an address it cannot listen on stops
 the daemon rather than leaving it running with nobody able to reach
 it; the server ends with the runtime on shutdown.
+
+### Packet API Policy
+
+[packet-api.md](packet-api.md) says what a client may rely on, and
+leaves the rest to its provider.  This section is the rest as packetd
+decides it.  Its rule labels are cited from packet-api.md's rationale,
+and share one set of labels with packet-api.md.
+
+**Defaults.**  The grace period is 30 s and the retention period five
+minutes.  An AX.25 call rings for 5 s, a NET/ROM call for 30 s and a
+ROSE call for 60 s unless `Bind` asks for longer, each of them shorter
+than a usual caller's retry span: T1 times N2, NET/ROM's connect
+timeout, and the 200 s of Linux's ROSE T1.  A stream's window is 16 KiB
+and it queues at most eight messages beyond it.  Keepalive pings go
+every 20 s, and one unanswered for 10 s loses the connection.
+
+**How packets are cut.**  A packet larger than a frame is cut to the
+circuit's paclen or smaller.  Below paclen, packetd is free to follow
+the channel, as the modem's signal reports and carrier detect describe
+it.  An unconnected packet is never cut.
+
+**Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
+destination, by the first of these rules that applies:
+
+- **DP1.  A layer 3 link.**  The destination is the identity's NET/ROM
+  node callsign or ROSE L2 callsign, and the caller is a neighbor,
+  configured or learned from NODES or INP3.  packetd answers UA itself
+  and rings nobody; the link is its own, for layer 3.
+- **DP2.  An endpoint.**  An AX.25 endpoint matches the destination, the
+  most specific first (AN8), and the call rings there.
+- **DP3.  Answered for, with no endpoint.**  The destination is in the
+  identity, or held by an AX.25 endpoint on another port.  The call is
+  refused at once with DM.
+- **DP4.  Anything else is not ours.**  The frame is ignored.  No DM is
+  sent, since on a shared channel most calls are between other
+  stations.
+
+Before any of these, a frame of any kind whose next unrepeated
+digipeater is one of the port's digipeat addresses is repeated rather
+than received, in the link mode LM1 gives it.  The identity's NET/ROM
+alias is a name in NODES and not an AX.25 address, so a SABM to it falls
+under DP4 unless an endpoint names it.
+
+A NET/ROM CONNECT REQUEST and a ROSE CALL REQUEST follow the same order
+without the first rule.  One for an endpoint rings there.  One for an
+address the identity holds, with no endpoint, is refused at once, with
+the choked CONNECT ACK or a CLEAR REQUEST.  One for any other address is
+not for this station, and is forwarded if there is a route for it.  A UI
+frame goes to the AX.25 endpoint that matches its destination, or to
+none, and in either case to the monitor.
+
+**DP5.  I frames go by PID**, on every link and whoever answered it:
+0xCF to NET/ROM, 0x01 to ROSE, 0x08 to be reassembled and then
+dispatched by the PID within, and anything else to the link's text
+circuit.  A link carries at most one text circuit, and any number of
+layer 3 circuits.
+
+**DP6.  Text on a layer 3 link.**  A link accepted under DP1 has no text
+circuit.  The first I frame on it with a text PID rings the AX.25
+endpoint for that callsign, if there is one, as a call that rides the
+link.  `Answer` sends nothing, as the link is already up.  If the call
+is rejected or unanswered, or there is no endpoint, the text is
+discarded, and `Objects` counts what was.  The link stays up for layer
+3, and the next text on it rings again.
+
+**DP7.  Layer 3 on a text link.**  NET/ROM or ROSE frames that arrive on
+a link accepted under DP2 go to layer 3, and the text circuit is
+untouched.
+
+**DP8.  A shared link ends when nothing uses it.**  A text circuit that
+disconnects while layer 3 still uses its link closes once its data is
+acknowledged, and no DISC is sent; one that is aborted, or whose client
+goes, leaves the link up as well.  Layer 3 uses a link while a NET/ROM
+or ROSE circuit's traffic rides it, or while routing keeps it up, as it
+does a link accepted under DP1 and one that INP3 measures.  packetd
+sends DISC when neither a text circuit nor layer 3 uses the link.  A far
+end's DISC or DM ends the link and its text circuit.  NET/ROM circuits
+riding it are rerouted where a route remains, and end with `PORT_DOWN`
+where none does, as ROSE circuits do.
+
+**DP9.  Links out.**  packetd's own links to its neighbors, and the
+NET/ROM and ROSE frames it originates, are from the identity's node
+callsign and ROSE L2 callsign.
+
+**RG1.  Every call is routed**, by the first of these that gives a
+route:
+
+1. the route the request gives;
+2. the loopback route of a name bound at this station;
+3. a configured neighbor or route for the destination;
+4. for NET/ROM, a route learned from NODES or INP3;
+5. for AX.25, the port whose callsign is the call's source, the lowest
+   numbered if there are several.
+
+**RG2.  Loopback.**  Binding a name adds its loopback route and closing
+the endpoint removes it.  A call that takes it connects without going on
+the air.  The request's own route comes first, so that a call to a local
+name through a digipeater goes out and comes back.
+
+**RG3.  NET/ROM aliases.**  An alias resolves to the node advertising it
+whose route is best, and among equals to the lowest callsign.  When the
+request names a first neighbor, only nodes reachable through it are
+considered.
+
+**LM1.  A frame's link mode** is, in this order, the one it was given,
+by its circuit or by the request that sent it; that of the configured
+neighbor it goes to next, meaning its first unrepeated digipeater, or
+else its destination; and the port's default.  A frame being repeated
+was given none: the mode it arrived in does not count, so it may go on in
+a different mode.
+
+**LM2.  What is learned chooses no mode.**  The mode a station was heard
+in informs routing and shaping, and `NeighborStat` shows it.  Choosing
+by it would entrench whatever the stations around us happen to use.
+
+**LM3 and LM4** are packet-api.md's: a port offers a set of modes, and a
+circuit keeps the mode it was set up in.  A call that would ride a link
+already up takes that link's mode, and naming another fails with
+`ALREADY_LINKED`.
+
+**The neighbor table.**  packetd learns neighbors from what it hears and
+keeps, for each one learned or configured, what it has observed: the
+mode heard, the frames and bytes carried, and over a recent window the
+signal level, the signal-to-noise ratio, the Reed-Solomon corrections
+and the retries.  It routes and shapes traffic by that picture, within
+LM2.
+
+#### The circuit specification
+
+[circuit_lifecycle.tla](/docs/packetd/formal/circuit_lifecycle.tla)
+specifies one call, from a `Dial` or a ringing call until it has closed,
+across the client, packetd and the far station.  The specification holds
+no prose; this is its explanation, and the two change together.
+
+Data is counted, not named.  The client writes whole pieces, which
+packetd accepts at once (`written`), and the far end acknowledges them
+in order (`farGot`).  What the far end sends waits in packetd, at most
+`Window` pieces of it (`buf`), until a stream has room for it.  A stream
+that ends takes the data on it with it, and that count is what the next
+`Attach` reports as lost.  The client may lose contact and resume, or
+the grace period may end and the client be reaped.  An abandoned AX.25
+call follows SDL C4.2: the link goes on asking, and DISC answers a UA.
+
+The invariants are these:
+
+* **AnswersAfterAnswer** (AN2, AN3).  No UA goes to a ringing call before
+  a client answers it.
+* **AnsweredOnce** (AN3, AN4).  A ringing call is answered or rejected
+  once: by the client, by the answer time running out, or by its owner's
+  reaping.
+* **GoodbyeLosesNothing** (LC2).  A circuit closed by an orderly
+  disconnect, the client's own or its owner's reaping, has had
+  everything the client wrote acknowledged by the far end.
+* **NothingLostUnsaid** (ST3, ST4, ST6).  A client that reads `Closed`
+  has read everything the far end sent, or been told exactly how much it
+  missed.
+* **ClosedIsLast** (LC8).  Nothing follows `Closed` on a stream.
+* **NeverConnectedOnceAbandoned** (LC4).  A client that abandoned a
+  dialed call never reads `Connected`.
+* **CauseKept** (LC7).  A closed circuit's cause does not change.
+* **Owned** (OW1).  Every established link belongs to a live client's
+  circuit, or is being torn down by packetd.
+* **OwnerGoneEnds**, under fairness for the timers.  Once its client is
+  reaped, each of its calls and circuits ends and its link comes down.
+* **UnownedEnds** (OW1), under fairness for the timers.  Every link
+  without an owner is eventually closed.
+
+Each negative configuration changes one thing and must violate what its
+manifest names.
 
 ### PID Multiplexing and Head-of-Line Blocking
 
