@@ -46,12 +46,19 @@ pub fn app_modes(
         }
         None => {}
     }
-    if let Some(bus) = services.chat(&station.config) {
-        modes.register(Kind::Chat, chat_mode_factory(bus, station, stores.profiles.clone()));
+    if let Some(conferences) = services.chat(&station.config) {
+        modes
+            .register(Kind::Chat, chat_mode_factory(conferences, station, stores.profiles.clone()));
     }
-    if let Some(bus) = services.convers(&station.config) {
-        modes.register(Kind::Convers, convers_mode_factory(bus.clone(), station, Entry::Node));
-        modes.register(Kind::ConversAddress, convers_mode_factory(bus, station, Entry::Address));
+    if let Some(conferences) = services.convers(&station.config) {
+        modes.register(
+            Kind::Convers,
+            convers_mode_factory(conferences.clone(), station, Entry::Node),
+        );
+        modes.register(
+            Kind::ConversAddress,
+            convers_mode_factory(conferences, station, Entry::Address),
+        );
     }
     modes
 }
@@ -59,7 +66,7 @@ pub fn app_modes(
 use session::mode::convers::Entry;
 
 fn convers_mode_factory(
-    bus: urf::station::bus::Conferences,
+    conferences: urf::station::conference::Conferences,
     station: &StationView,
     entry: Entry,
 ) -> AppModeFactory {
@@ -67,13 +74,13 @@ fn convers_mode_factory(
 
     let config = station.config.clone();
     Box::new(move |state| -> AppModeFuture {
-        let bus = bus.clone();
+        let conferences = conferences.clone();
         let caller = state.id;
         let conference = Conference::of(&config);
         Box::pin(async move {
             let conference =
                 conference.ok_or_else(|| format!("{} is not available.\n", Kind::Convers))?;
-            let mode = ConversMode::join(bus, caller, conference, entry)
+            let mode = ConversMode::join(conferences, caller, conference, entry)
                 .await
                 .map_err(unavailable(Kind::Convers))?;
             Ok(Box::new(mode) as Box<dyn session::mode::Mode>)
@@ -101,7 +108,7 @@ fn greeting(config: &urf::config::Config, id: &urf::types::station::Id) -> Strin
 }
 
 fn chat_mode_factory(
-    bus: urf::station::bus::Conferences,
+    conferences: urf::station::conference::Conferences,
     station: &StationView,
     profiles: urf::store::profile::Handle,
 ) -> AppModeFactory {
@@ -109,14 +116,15 @@ fn chat_mode_factory(
 
     let config = station.config.clone();
     Box::new(move |state| -> AppModeFuture {
-        let bus = bus.clone();
+        let conferences = conferences.clone();
         let profiles = profiles.clone();
         let id = state.id;
         let greeting = greeting(&config, &id);
         Box::pin(async move {
             let (name, qth) = name_and_qth(&profiles, &id);
-            let attributes = urf::station::bus::Attributes { name, qth, personal: String::new() };
-            let mode = ChatMode::join(bus, Joining { caller: id, attributes, greeting })
+            let attributes =
+                urf::station::conference::Attributes { name, qth, personal: String::new() };
+            let mode = ChatMode::join(conferences, Joining { caller: id, attributes, greeting })
                 .await
                 .map_err(unavailable(Kind::Chat))?;
             Ok(Box::new(mode) as Box<dyn session::mode::Mode>)
@@ -145,7 +153,7 @@ mod tests {
     use crate::session::mode::Cache;
     use crate::session::mode::Next;
     use crate::test_util::spawn_station_with_config;
-    use urf::station::bus::{Attributes, Topic};
+    use urf::station::conference::{Attributes, Topic};
     use urf::test_util::Asked;
     use urf::types::station;
 

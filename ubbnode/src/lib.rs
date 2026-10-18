@@ -8,7 +8,7 @@
 //! environment ([session-manager](/docs/stationd/design/session-manager.md)
 //! 4.2).  It runs that one session in the mode stationd names: node,
 //! BBS, chat, CONVERS, ABTP or gateway.  It opens the stores itself;
-//! places its calls, takes part on the bus and reaches forwarding and
+//! places its calls, takes part in the conferences and reaches forwarding and
 //! the session table through the station socket; reads the monitor
 //! and routing tables from packetd; and exits when the session ends.
 //! It runs on [`urf`].  Layering:

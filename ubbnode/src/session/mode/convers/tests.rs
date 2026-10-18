@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use urf::convers::protocol::Channel;
-use urf::station::bus::{Attributes, Event, Kind, Topic};
+use urf::station::conference::{Attributes, Event, Kind, Topic};
 use urf::test_util::Asked;
 use urf::types::station;
 

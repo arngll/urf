@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 
-use urf::station::bus::{Address, Attributes, Conference, Down, Event, Kind, Member, Node, Topic};
+use urf::station::conference::{
+    Address, Attributes, Conference, Down, Event, Kind, Member, Node, Topic,
+};
 use urf::types::station;
 use urf::types::time::Clock;
 
@@ -522,7 +524,7 @@ impl Publisher {
     }
 
     pub(crate) fn send(&self, sent: &Sent) {
-        let _ = self.frames.send(urf::station::bus::frames(&sent.to, &sent.down));
+        let _ = self.frames.send(urf::station::conference::frames(&sent.to, &sent.down));
     }
 }
 

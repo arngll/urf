@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use bytes::Bytes;
-use urf::station::bus::{Address, Attributes, Conference, Kind, Topic};
+use urf::station::conference::{Address, Attributes, Conference, Kind, Topic};
 use urf::test_util::Asked;
 use urf::types::station;
 
@@ -179,7 +179,7 @@ async fn slash_h_replays_the_lines_said_within_the_minutes_asked() {
 
 #[tokio::test]
 async fn slash_k_p_and_f_show_the_known_nodes_the_links_and_force_them_up() {
-    use urf::station::bus::{ChatLink, KnownNode};
+    use urf::station::conference::{ChatLink, KnownNode};
     use urf::types::netrom::Alias;
     let (conferences, mut fake) = urf::test_util::fake_conferences().await;
     fake.nodes(vec![

@@ -6,7 +6,7 @@ use super::*;
 use stationd::table::Entry;
 use tonic::Code;
 use urf::chat::message::Topic as Room;
-use urf::station::bus::{Attributes, Conference, Event, Kind, Member, Node, Topic};
+use urf::station::conference::{Attributes, Conference, Event, Kind, Member, Node, Topic};
 use urf::types::station;
 use urf::types::time::Clock;
 

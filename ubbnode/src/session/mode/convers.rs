@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use urf::convers::protocol::Channel;
-use urf::station::bus::{Attributes, Down, Event, Kind, Member, Node, Topic};
+use urf::station::conference::{Attributes, Down, Event, Kind, Member, Node, Topic};
 use urf::tty::Tty;
 use urf::types::station;
 
@@ -158,7 +158,7 @@ pub(crate) struct ConversMode {
 
 impl ConversMode {
     pub(crate) async fn join(
-        conferences: urf::station::bus::Conferences,
+        conferences: urf::station::conference::Conferences,
         caller: station::Id,
         conference: Conference,
         entry: Entry,

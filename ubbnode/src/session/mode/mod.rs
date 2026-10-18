@@ -341,7 +341,7 @@ pub struct Handles {
 #[derive(Clone, Default)]
 pub struct ServiceHandles {
     pub forward: Option<urf::mail::forward::Handle>,
-    pub conferences: Option<urf::station::bus::Conferences>,
+    pub conferences: Option<urf::station::conference::Conferences>,
     pub aprs: Option<urf::aprs::client::Client>,
     pub bbs_config: Option<urf::mail::BbsConfig>,
 }
@@ -356,7 +356,7 @@ impl ServiceHandles {
     pub(crate) fn chat(
         &self,
         config: &urf::config::Config,
-    ) -> Option<urf::station::bus::Conferences> {
+    ) -> Option<urf::station::conference::Conferences> {
         config.services.as_ref()?.chat.as_ref()?;
         self.conferences.clone()
     }
@@ -364,7 +364,7 @@ impl ServiceHandles {
     pub(crate) fn convers(
         &self,
         config: &urf::config::Config,
-    ) -> Option<urf::station::bus::Conferences> {
+    ) -> Option<urf::station::conference::Conferences> {
         config.services.as_ref()?.convers.as_ref()?;
         self.conferences.clone()
     }

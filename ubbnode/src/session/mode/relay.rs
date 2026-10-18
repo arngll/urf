@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::station::bus::{Attributes, Conferences, Down, Member, Node, Subscription, Topic};
+use urf::station::conference::{Attributes, Conferences, Down, Member, Node, Subscription, Topic};
 use urf::tty::Tty;
 use urf::types::station;
 

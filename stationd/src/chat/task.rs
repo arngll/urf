@@ -44,7 +44,7 @@ use crate::hub::{Here, Hub, Published, Publisher, Request, Service};
 use urf::chat::message::Topic as Room;
 use urf::chat::protocol::{Ending, LinkMessage, Outbound};
 use urf::retry::Backoff;
-use urf::station::bus::{
+use urf::station::conference::{
     ChatLink, Conference, Down, Event, KnownNode, Member, Node as Where, Topic,
 };
 use urf::types::station;

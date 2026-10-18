@@ -22,7 +22,7 @@ use urf::config::ConversConfig;
 use urf::convers::protocol::Host;
 use urf::packetd::ProtocolError;
 use urf::retry::Backoff;
-use urf::station::bus::{Conference as Which, Down, Event, Member, Node as Where, Topic};
+use urf::station::conference::{Conference as Which, Down, Event, Member, Node as Where, Topic};
 use urf::transport::Endpoint;
 use urf::types::circuit::Received;
 use urf::types::station;
@@ -485,7 +485,7 @@ mod tests {
     }
 
     async fn member(convers: &Handle, publisher: &Publisher, call: &str) -> Listener {
-        let attributes = urf::station::bus::Attributes::default();
+        let attributes = urf::station::conference::Attributes::default();
         let topic = Topic::Convers(Channel(0));
         listening::member(convers.service(), publisher, &topic, call, attributes).await
     }
@@ -517,7 +517,7 @@ mod tests {
             .send(Request::Say {
                 client: kz2x.client,
                 topic: Topic::Convers(Channel(0)),
-                kind: urf::station::bus::Kind::Line,
+                kind: urf::station::conference::Kind::Line,
                 text: "hello the link".into(),
                 to: None,
             })

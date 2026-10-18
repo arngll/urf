@@ -8,7 +8,7 @@ use tonic::{Request, Response, Status};
 use super::discipline::Discipline;
 use crate::hub::{ClientId, Request as Asked, Service};
 use stationd::table::{NotTold, Table};
-use urf::station::bus::{self as conference, Conference as Which};
+use urf::station::conference::{self as conference, Conference as Which};
 use urf::station::tty::{self as wire, Written};
 use urf::tty::Change;
 

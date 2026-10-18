@@ -523,7 +523,7 @@ CONVERS.
 **Events.**  stationd binds one ZeroMQ `PUB` socket, an `ipc://`
 endpoint in the station's data directory.  Each event is two frames:
 the topic, then a `station.v1.Down`.  A participant subscribes, with
-`urf::station::bus::Subscription`, to its conference's prefix
+`urf::station::conference::Subscription`, to its conference's prefix
 (`chat/` or `convers/`) and to its own `to/<CALLSIGN>/`, and keeps
 what concerns the topic it is on.
 

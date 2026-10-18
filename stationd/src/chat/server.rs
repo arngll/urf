@@ -23,7 +23,7 @@ use crate::chat::types::*;
 use urf::chat::message::{Message, MessageBody, Topic as Room};
 use urf::chat::protocol::{self, Ending, Frame, FrameType, LinkMessage, Outbound};
 use urf::config::services::Address;
-use urf::station::bus::{
+use urf::station::conference::{
     Attributes, ChatLink, Event, Kind, KnownNode, Member, Node as Where, Topic,
 };
 use urf::types::netrom;
@@ -196,7 +196,7 @@ impl Server {
     }
 
     // ========================================================================
-    // What the bus tells us of the members here
+    // What the hub tells us of the members here
     // ========================================================================
 
     fn here(&self, who: &station::Id) -> (station::Id, station::Id) {

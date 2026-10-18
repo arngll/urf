@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use urf::convers::protocol::{Change, Channel, Host, Name};
-use urf::station::bus::{Attributes, Event, Kind, Member as Seen, Node as Where, Topic};
+use urf::station::conference::{Attributes, Event, Kind, Member as Seen, Node as Where, Topic};
 use urf::types::time::Clock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

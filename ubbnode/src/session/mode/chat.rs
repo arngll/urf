@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use urf::chat::message::Topic as Room;
-use urf::station::bus::{
+use urf::station::conference::{
     Attributes, ChatLink, Conference, Down, Event, Kind, KnownNode, Member, Node, Topic,
 };
 use urf::tty::Tty;
@@ -170,7 +170,7 @@ fn arrived_or_left(member: &Member, what: &str) -> String {
 
 impl ChatMode {
     pub(crate) async fn join(
-        conferences: urf::station::bus::Conferences,
+        conferences: urf::station::conference::Conferences,
         joining: Joining,
     ) -> Result<Self, urf::station::Error> {
         let room = Room::default();

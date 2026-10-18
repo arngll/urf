@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use urf::station::bus::{Attributes, Down, Event, Kind, Member, Node, Topic};
+use urf::station::conference::{Attributes, Down, Event, Kind, Member, Node, Topic};
 use urf::test_util::Asked;
 
 use crate::session::mock_io::Written;

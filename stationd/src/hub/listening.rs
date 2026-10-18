@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use urf::station::bus::{Attributes, Conference, Down, Event, Subscription, Topic};
+use urf::station::conference::{Attributes, Conference, Down, Event, Subscription, Topic};
 use urf::types::station;
 
 use super::{ClientId, Publisher, Request, Service};

@@ -358,41 +358,41 @@ pub use tonic::Status;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
     Join {
-        topic: crate::station::bus::Topic,
-        attributes: crate::station::bus::Attributes,
+        topic: crate::station::conference::Topic,
+        attributes: crate::station::conference::Attributes,
     },
     Leave {
-        topic: crate::station::bus::Topic,
+        topic: crate::station::conference::Topic,
     },
     Say {
-        topic: crate::station::bus::Topic,
-        kind: crate::station::bus::Kind,
+        topic: crate::station::conference::Topic,
+        kind: crate::station::conference::Kind,
         text: String,
         to: Option<String>,
     },
     Update {
-        topic: crate::station::bus::Topic,
-        attributes: crate::station::bus::Attributes,
+        topic: crate::station::conference::Topic,
+        attributes: crate::station::conference::Attributes,
     },
     Rename {
         name: String,
     },
     Invite {
         to: String,
-        topic: crate::station::bus::Topic,
+        topic: crate::station::conference::Topic,
     },
     SetTopic {
-        topic: crate::station::bus::Topic,
+        topic: crate::station::conference::Topic,
         text: String,
     },
     Members {
-        topic: crate::station::bus::Topic,
+        topic: crate::station::conference::Topic,
     },
     History {
-        topic: crate::station::bus::Topic,
+        topic: crate::station::conference::Topic,
     },
     Topics {
-        conference: crate::station::bus::Conference,
+        conference: crate::station::conference::Conference,
     },
     Nodes,
     Links,
@@ -401,11 +401,11 @@ pub enum Asked {
 
 #[derive(Default)]
 struct Answers {
-    members: Vec<crate::station::bus::Member>,
-    topics: Vec<(crate::station::bus::Topic, Vec<crate::station::bus::Member>)>,
-    history: Vec<crate::station::bus::Down>,
-    nodes: Vec<crate::station::bus::KnownNode>,
-    links: Vec<crate::station::bus::ChatLink>,
+    members: Vec<crate::station::conference::Member>,
+    topics: Vec<(crate::station::conference::Topic, Vec<crate::station::conference::Member>)>,
+    history: Vec<crate::station::conference::Down>,
+    nodes: Vec<crate::station::conference::KnownNode>,
+    links: Vec<crate::station::conference::ChatLink>,
 }
 
 type Shared = std::sync::Arc<std::sync::Mutex<Answers>>;
@@ -424,30 +424,34 @@ pub struct FakeConferences {
 const SUBSCRIPTIONS: usize = 2;
 
 impl FakeConferences {
-    pub fn members(&self, members: Vec<crate::station::bus::Member>) {
+    pub fn members(&self, members: Vec<crate::station::conference::Member>) {
         answers(&self.answers).members = members;
     }
 
     pub fn topics(
         &self,
-        topics: Vec<(crate::station::bus::Topic, Vec<crate::station::bus::Member>)>,
+        topics: Vec<(crate::station::conference::Topic, Vec<crate::station::conference::Member>)>,
     ) {
         answers(&self.answers).topics = topics;
     }
 
-    pub fn history(&self, history: Vec<crate::station::bus::Down>) {
+    pub fn history(&self, history: Vec<crate::station::conference::Down>) {
         answers(&self.answers).history = history;
     }
 
-    pub fn nodes(&self, nodes: Vec<crate::station::bus::KnownNode>) {
+    pub fn nodes(&self, nodes: Vec<crate::station::conference::KnownNode>) {
         answers(&self.answers).nodes = nodes;
     }
 
-    pub fn links(&self, links: Vec<crate::station::bus::ChatLink>) {
+    pub fn links(&self, links: Vec<crate::station::conference::ChatLink>) {
         answers(&self.answers).links = links;
     }
 
-    pub fn tell(&mut self, to: &crate::station::bus::Address, down: &crate::station::bus::Down) {
+    pub fn tell(
+        &mut self,
+        to: &crate::station::conference::Address,
+        down: &crate::station::conference::Down,
+    ) {
         while self.subscriptions < SUBSCRIPTIONS {
             let subscribed =
                 self.publisher.recv_bytes(0).expect("a subscriber within five seconds");
@@ -456,12 +460,12 @@ impl FakeConferences {
             }
         }
         self.publisher
-            .send_multipart(crate::station::bus::frames(to, down), 0)
+            .send_multipart(crate::station::conference::frames(to, down), 0)
             .expect("the fake publishes");
     }
 
-    pub fn publish(&mut self, down: &crate::station::bus::Down) {
-        let to = crate::station::bus::Address::Topic(down.event.topic().clone());
+    pub fn publish(&mut self, down: &crate::station::conference::Down) {
+        let to = crate::station::conference::Address::Topic(down.event.topic().clone());
         self.tell(&to, down);
     }
 }
@@ -474,7 +478,7 @@ struct Conferring {
 
 fn topic_of(
     topic: Option<station_api::v1::Topic>,
-) -> Result<crate::station::bus::Topic, tonic::Status> {
+) -> Result<crate::station::conference::Topic, tonic::Status> {
     let topic = topic.ok_or_else(|| tonic::Status::invalid_argument("topic"))?;
     topic
         .try_into()
@@ -489,7 +493,7 @@ impl Conferring {
 
     fn joined(
         &self,
-        topic: &crate::station::bus::Topic,
+        topic: &crate::station::conference::Topic,
     ) -> tonic::Response<station_api::v1::Joined> {
         let members = answers(&self.answers).members.iter().map(Into::into).collect();
         tonic::Response::new(station_api::v1::Joined { topic: Some(topic.into()), members })
@@ -644,7 +648,7 @@ impl station_api::v1::conferences_server::Conferences for Conferring {
 
 const SUBSCRIBED_WITHIN: i32 = 5000;
 
-pub async fn fake_conferences() -> (crate::station::bus::Conferences, FakeConferences) {
+pub async fn fake_conferences() -> (crate::station::conference::Conferences, FakeConferences) {
     let publisher = zmq::Context::new().socket(zmq::XPUB).expect("an XPUB socket");
     publisher.set_rcvtimeo(SUBSCRIBED_WITHIN).expect("a receive timeout");
     publisher.bind("tcp://127.0.0.1:*").expect("a loopback port");

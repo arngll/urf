@@ -13,7 +13,7 @@ use urf::chat::message::Topic;
 use urf::monitor::DecodedFrame;
 use urf::packet::Direction;
 use urf::packetd::ProtocolError;
-use urf::station::bus::{Down, Event};
+use urf::station::conference::{Down, Event};
 use urf::station::sessions::Session;
 use urf::transport::Status;
 use urf::types::aprs::Station;
@@ -706,16 +706,16 @@ mod tests {
     fn chat_messages_are_shown_oldest_first() {
         let said = |minute: i64, text: &str| Down {
             at: Timestamp::constant(1_700_000_000 + minute * 60, 0),
-            origin: urf::station::bus::Node::Here,
+            origin: urf::station::conference::Node::Here,
             sequence: 1,
             event: Event::Said {
-                topic: urf::station::bus::Topic::Chat(Topic::new("DX")),
-                from: urf::station::bus::Member {
+                topic: urf::station::conference::Topic::Chat(Topic::new("DX")),
+                from: urf::station::conference::Member {
                     callsign: "N7LEM".into(),
-                    node: urf::station::bus::Node::Here,
-                    attributes: urf::station::bus::Attributes::default(),
+                    node: urf::station::conference::Node::Here,
+                    attributes: urf::station::conference::Attributes::default(),
                 },
-                kind: urf::station::bus::Kind::Line,
+                kind: urf::station::conference::Kind::Line,
                 text: text.into(),
                 to: None,
             },
