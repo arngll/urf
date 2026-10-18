@@ -41,12 +41,13 @@ fn general() -> Topic {
 }
 
 fn test_config() -> Config {
-    Config { node_id: station::Id::parse("N7LEM").unwrap(), links: vec![] }
+    Config { node_id: station::Id::parse("N7LEM").unwrap(), alias: None, links: vec![] }
 }
 
 fn test_config_with_link() -> Config {
     Config {
         node_id: station::Id::parse("N7LEM").unwrap(),
+        alias: None,
         links: vec![LinkCfg {
             id: station::Id::parse("VK2DOT").unwrap(),
             alias: Some(netrom::Alias::parse("RAZOR").unwrap()),
@@ -838,4 +839,28 @@ async fn a_repeated_message_is_a_duplicate_only_within_its_ttl() {
     assert!(server.is_duplicate(&id("W1AW"), "Hello"), "still within the ttl");
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
     assert!(!server.is_duplicate(&id("W1AW"), "Hello"), "the ttl has passed");
+}
+
+#[test]
+fn the_known_nodes_begin_with_this_one_and_the_circuits_are_the_configured_links() {
+    let mut config = test_config_with_link();
+    config.alias = Some(netrom::Alias::parse("LEM").unwrap());
+    let server = Server::new(config);
+    assert_eq!(
+        server.known_nodes(),
+        [KnownNode {
+            id: id("N7LEM"),
+            alias: Some(netrom::Alias::parse("LEM").unwrap()),
+            version: Some(VERSION.to_owned()),
+            local: true,
+        }]
+    );
+    assert_eq!(
+        server.circuits(),
+        [ChatLink {
+            id: id("VK2DOT"),
+            alias: Some(netrom::Alias::parse("RAZOR").unwrap()),
+            state: "Connecting".into(),
+        }]
+    );
 }

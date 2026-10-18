@@ -7,8 +7,11 @@
 use std::fmt::Write as _;
 
 use urf::chat::message::Topic as Room;
-use urf::station::bus::{Attributes, Conference, Down, Event, Kind, Member, Node, Topic};
+use urf::station::bus::{
+    Attributes, ChatLink, Conference, Down, Event, Kind, KnownNode, Member, Node, Topic,
+};
 use urf::tty::Tty;
+use urf::types::netrom;
 use urf::types::station;
 
 use super::relay::{self, Attached, Relay, Then};
@@ -29,7 +32,10 @@ pub(crate) enum ChatCommands {
     Alert,
     ShowNames,
     Time,
+    Known,
+    Ports,
     History(u32),
+    Force,
     Help,
     Bye,
     Quit,
@@ -60,11 +66,14 @@ const SIGNATURES: &[Signature] = &[
     Signature { operation: "alert", params: &[], quals: &[] },
     Signature { operation: "shownames", params: &[], quals: &[] },
     Signature { operation: "time", params: &[], quals: &[] },
+    Signature { operation: "known", params: &[], quals: &[] },
+    Signature { operation: "ports", params: &[], quals: &[] },
     Signature {
         operation: "history",
         params: &[Reads::optional("minutes", ValueType::Int)],
         quals: &[],
     },
+    Signature { operation: "force", params: &[], quals: &[] },
     Signature { operation: "help", params: &[], quals: &[] },
     Signature { operation: "bye", params: &[], quals: &[] },
     Signature { operation: "quit", params: &[], quals: &[] },
@@ -94,7 +103,10 @@ impl Bound for ChatCommands {
             "alert" => Self::Alert,
             "shownames" => Self::ShowNames,
             "time" => Self::Time,
+            "known" => Self::Known,
+            "ports" => Self::Ports,
             "history" => Self::History(bound.int_as("minutes")?),
+            "force" => Self::Force,
             "help" => Self::Help,
             "bye" => Self::Bye,
             "quit" => Self::Quit,
@@ -263,7 +275,20 @@ impl ChatMode {
             ChatCommands::Alert => toggle(&mut self.display.bells, "Bells"),
             ChatCommands::ShowNames => toggle(&mut self.display.names, "Show Names"),
             ChatCommands::Time => toggle(&mut self.display.times, "Show Time"),
+            ChatCommands::Known => {
+                let nodes = self.attached.conferences().nodes().await;
+                known_nodes(&self.attached.told(nodes))
+            }
+            ChatCommands::Ports => {
+                let links = self.attached.conferences().links().await;
+                ports(&self.attached.told(links))
+            }
             ChatCommands::History(minutes) => self.history(minutes).await,
+            ChatCommands::Force => {
+                let relinked = self.attached.conferences().relink().await;
+                self.attached.told(relinked);
+                "Link reconnect forced\n".to_owned()
+            }
             ChatCommands::Help => help(),
             ChatCommands::Bye => {
                 let topic = self.topic();
@@ -366,6 +391,31 @@ impl Relay for ChatMode {
             Event::Arrived { .. } | Event::Departed { .. } | Event::Changed { .. } => None,
         }
     }
+}
+
+fn known_nodes(nodes: &[KnownNode]) -> String {
+    let mut shown = String::from("Known nodes:\n");
+    for node in nodes {
+        let label = netrom::label(&node.id, node.alias.as_ref());
+        let _ = match (&node.version, node.local) {
+            (_, true) => writeln!(shown, "  {label} *local*"),
+            (Some(version), false) => writeln!(shown, "  {label} v{version}"),
+            (None, false) => writeln!(shown, "  {label} v?"),
+        };
+    }
+    shown
+}
+
+fn ports(links: &[ChatLink]) -> String {
+    let mut shown = String::from("Chat links:\n");
+    if links.is_empty() {
+        shown.push_str("  (none configured)\n");
+    }
+    for link in links {
+        let _ =
+            writeln!(shown, "  {} — {}", netrom::label(&link.id, link.alias.as_ref()), link.state);
+    }
+    shown
 }
 
 fn active_topics(topics: &[(Topic, Vec<Member>)]) -> String {

@@ -80,12 +80,15 @@ async fn a_session_says_what_it_is_doing_and_a_sysop_tells_another_session_somet
 async fn a_station_socket_joins_and_speaks_as_its_sessions_caller() {
     let publisher = crate::hub::listening::publisher();
     let cancel = tokio_util::sync::CancellationToken::new();
-    let config =
-        crate::chat::Config { node_id: station::Id::parse("N7LEM").unwrap(), links: Vec::new() };
+    let config = crate::chat::Config {
+        node_id: station::Id::parse("N7LEM").unwrap(),
+        alias: None,
+        links: Vec::new(),
+    };
     let chat =
         crate::chat::spawn(config, None, publisher.clone(), Clock::fixed(NOW), cancel.clone());
     let conferencing = Conferencing {
-        chat: Some(chat.service().clone()),
+        chat: Some(chat.clone()),
         convers: None,
         endpoint: publisher.endpoint().to_owned(),
     };

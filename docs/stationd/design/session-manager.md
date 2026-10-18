@@ -560,6 +560,9 @@ notice the component itself publishes.
 | `Members{topic}` → `Joined` | who is on the topic now |
 | `History{topic}` → `HistoryReply` | chat: the room's past lines |
 | `Topics{conference}` → `TopicList` | chat: every topic and who is on each (`/T` alone) |
+| `Nodes` → `NodeList` | chat: this node and every node known over the links (`/K`, BPQ's `show_nodes`) |
+| `Links` → `LinkList` | chat: each configured link and its state (`/P`, BPQ's `show_circuits`) |
+| `Relink` | chat: wake every link waiting to dial again (`/F`, BPQ's `makelinks`) |
 
 `to`, in `Say` and `Said`, names a member of the conference (chat or
 CONVERS), not of one topic, as CONVERS `UMSG` and BPQ's private

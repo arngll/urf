@@ -118,7 +118,7 @@ impl v1::sessions_server::Sessions for Sessions {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Conferencing {
-    pub(crate) chat: Option<crate::hub::Service>,
+    pub(crate) chat: Option<crate::chat::Handle>,
     pub(crate) convers: Option<crate::hub::Service>,
     pub(crate) endpoint: String,
 }
@@ -148,7 +148,7 @@ fn joined(topic: &conference::Topic, members: &[conference::Member]) -> v1::Join
 impl Conferences {
     fn service(&self, which: Which) -> Result<&Service, Status> {
         match which {
-            Which::Chat => self.conferencing.chat.as_ref(),
+            Which::Chat => self.conferencing.chat.as_ref().map(crate::chat::Handle::service),
             Which::Convers => self.conferencing.convers.as_ref(),
         }
         .ok_or_else(|| unavailable(which))
@@ -173,6 +173,12 @@ impl Conferences {
         let (service, client) = self.seat(which).await?;
         service.send(request(client)).await;
         Ok(Response::new(v1::Done {}))
+    }
+}
+
+impl Conferences {
+    fn chat(&self) -> Result<&crate::chat::Handle, Status> {
+        self.conferencing.chat.as_ref().ok_or_else(|| unavailable(Which::Chat))
     }
 }
 
@@ -292,6 +298,21 @@ impl v1::conferences_server::Conferences for Conferences {
         let topics = self.service(which)?.topics().await;
         let topics = topics.iter().map(|(topic, members)| joined(topic, members)).collect();
         Ok(Response::new(v1::TopicList { conference: request.conference, topics }))
+    }
+
+    async fn nodes(&self, _: Request<v1::NodesRequest>) -> Result<Response<v1::NodeList>, Status> {
+        let nodes = self.chat()?.known_nodes().await;
+        Ok(Response::new(v1::NodeList { nodes: nodes.iter().map(Into::into).collect() }))
+    }
+
+    async fn links(&self, _: Request<v1::LinksRequest>) -> Result<Response<v1::LinkList>, Status> {
+        let links = self.chat()?.circuits().await;
+        Ok(Response::new(v1::LinkList { links: links.iter().map(Into::into).collect() }))
+    }
+
+    async fn relink(&self, _: Request<v1::RelinkRequest>) -> Result<Response<v1::Done>, Status> {
+        self.chat()?.relink();
+        Ok(Response::new(v1::Done {}))
     }
 }
 

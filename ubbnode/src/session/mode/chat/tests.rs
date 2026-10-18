@@ -176,3 +176,53 @@ async fn slash_h_replays_the_lines_said_within_the_minutes_asked() {
     feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
     assert_eq!(running.await.unwrap().0, Some(Leave::Back));
 }
+
+#[tokio::test]
+async fn slash_k_p_and_f_show_the_known_nodes_the_links_and_force_them_up() {
+    use urf::station::bus::{ChatLink, KnownNode};
+    use urf::types::netrom::Alias;
+    let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+    fake.nodes(vec![
+        KnownNode {
+            id: id("N7LEM"),
+            alias: Some(Alias::parse("LEM").unwrap()),
+            version: Some("unode-0.1.0".into()),
+            local: true,
+        },
+        KnownNode { id: id("VK2DOT"), alias: None, version: None, local: false },
+    ]);
+    fake.links(vec![ChatLink {
+        id: id("VK2DOT"),
+        alias: Some(Alias::parse("RAZOR").unwrap()),
+        state: "Linked".into(),
+    }]);
+    let joining = Joining { caller: id("W1AW"), attributes: hiram(), greeting: String::new() };
+    let mut mode = ChatMode::join(conferences, joining).await.unwrap();
+    asked(&mut fake).await;
+    let mut io = MockIo::new();
+    let feed = io.feed();
+    let written = io.output_handle();
+    let mut tty = io.take_tty();
+    let running = tokio::spawn(async move {
+        let mut state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
+        let left = mode.run(&mut tty, &mut state).await;
+        (left, mode)
+    });
+
+    feed.send(Bytes::from_static(b"/K\r")).await.unwrap();
+    assert_eq!(asked(&mut fake).await, Asked::Nodes);
+    shown(&written, "v?\n").await;
+    feed.send(Bytes::from_static(b"/P\r")).await.unwrap();
+    assert_eq!(asked(&mut fake).await, Asked::Links);
+    shown(&written, "Linked\n").await;
+    feed.send(Bytes::from_static(b"/F\r")).await.unwrap();
+    assert_eq!(asked(&mut fake).await, Asked::Relink);
+    let all = shown(&written, "forced\n").await;
+    assert_eq!(
+        all,
+        "Users:\nKnown nodes:\n  N7LEM (LEM) *local*\n  VK2DOT v?\n\
+         Chat links:\n  VK2DOT (RAZOR) — Linked\nLink reconnect forced\n"
+    );
+    feed.send(Bytes::from_static(b"/B\r")).await.unwrap();
+    assert_eq!(running.await.unwrap().0, Some(Leave::Back));
+}

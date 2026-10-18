@@ -73,6 +73,7 @@ async fn a_line_said_here_crosses_the_chat_link_and_a_line_from_the_peer_is_hear
     let publisher = listening::publisher();
     let config = Config {
         node_id: id("N7LEM"),
+        alias: None,
         links: vec![super::super::server::LinkCfg { id: id("VK2DOT"), alias: None }],
     };
     let cancel = tokio_util::sync::CancellationToken::new();

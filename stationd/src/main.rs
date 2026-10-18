@@ -164,7 +164,7 @@ async fn main() -> anyhow::Result<()> {
     ))?;
     let components = components(sc, packetd.clone(), &publisher, &cancel);
     let conferencing = session::Conferencing {
-        chat: components.chat.as_ref().map(|chat| chat.service().clone()),
+        chat: components.chat.clone(),
         convers: components.convers.as_ref().map(|convers| convers.service().clone()),
         endpoint: publisher.endpoint().to_owned(),
     };

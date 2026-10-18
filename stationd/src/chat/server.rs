@@ -23,7 +23,9 @@ use crate::chat::types::*;
 use urf::chat::message::{Message, MessageBody, Topic as Room};
 use urf::chat::protocol::{self, Ending, Frame, FrameType, LinkMessage, Outbound};
 use urf::config::services::Address;
-use urf::station::bus::{Attributes, Event, Kind, Member, Node as Where, Topic};
+use urf::station::bus::{
+    Attributes, ChatLink, Event, Kind, KnownNode, Member, Node as Where, Topic,
+};
 use urf::types::netrom;
 use urf::types::station;
 
@@ -40,6 +42,7 @@ const DUP_TTL_SECS: u64 = 5;
 #[derive(Debug, Clone)]
 pub(crate) struct Config {
     pub node_id: station::Id,
+    pub alias: Option<netrom::Alias>,
     pub links: Vec<LinkCfg>,
 }
 
@@ -53,6 +56,7 @@ impl Config {
         });
         Some(Self {
             node_id: call.unwrap_or(config.station.id),
+            alias: config.node_alias().copied(),
             links: chat.links.iter().map(|l| LinkCfg { id: l.remote, alias: l.alias }).collect(),
         })
     }
@@ -132,6 +136,32 @@ impl Server {
 
     pub(crate) fn users(&self) -> Vec<User> {
         self.users.values().cloned().collect()
+    }
+
+    pub(crate) fn known_nodes(&self) -> Vec<KnownNode> {
+        let here = KnownNode {
+            id: self.config.node_id,
+            alias: self.config.alias,
+            version: Some(VERSION.to_owned()),
+            local: true,
+        };
+        let heard = self.nodes.values().map(|node| KnownNode {
+            id: node.id,
+            alias: node.alias,
+            version: node.version.clone(),
+            local: false,
+        });
+        std::iter::once(here).chain(heard).collect()
+    }
+
+    pub(crate) fn circuits(&self) -> Vec<ChatLink> {
+        self.links
+            .iter()
+            .map(|link| {
+                let cfg = &self.config.links[link.config_index];
+                ChatLink { id: cfg.id, alias: cfg.alias, state: link.life.name().to_owned() }
+            })
+            .collect()
     }
 
     pub(crate) fn link_states(&self) -> Vec<(station::Id, Life)> {

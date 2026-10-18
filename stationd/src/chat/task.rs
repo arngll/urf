@@ -44,7 +44,9 @@ use crate::hub::{Here, Hub, Published, Publisher, Request, Service};
 use urf::chat::message::Topic as Room;
 use urf::chat::protocol::{Ending, LinkMessage, Outbound};
 use urf::retry::Backoff;
-use urf::station::bus::{Conference, Down, Event, Member, Node as Where, Topic};
+use urf::station::bus::{
+    ChatLink, Conference, Down, Event, KnownNode, Member, Node as Where, Topic,
+};
 use urf::types::station;
 use urf::types::time::Clock;
 
@@ -87,6 +89,8 @@ enum Command {
     Users { reply: oneshot::Sender<Vec<User>> },
     Links { reply: oneshot::Sender<Vec<(station::Id, Life)>> },
     Topics { reply: oneshot::Sender<Vec<(Room, usize)>> },
+    KnownNodes { reply: oneshot::Sender<Vec<KnownNode>> },
+    Circuits { reply: oneshot::Sender<Vec<ChatLink>> },
     History { room: Room, limit: usize, reply: oneshot::Sender<Vec<Down>> },
 }
 
@@ -97,6 +101,7 @@ pub(crate) struct Handle {
     cmd_tx: mpsc::Sender<Command>,
     links: Arc<HashMap<station::Id, mpsc::Sender<Circuit>>>,
     service: Service,
+    relink: Arc<tokio::sync::Notify>,
 }
 
 impl Handle {
@@ -135,6 +140,18 @@ impl Handle {
         self.ask(|reply| Command::Links { reply }).await.unwrap_or_default()
     }
 
+    pub(crate) async fn known_nodes(&self) -> Vec<KnownNode> {
+        self.ask(|reply| Command::KnownNodes { reply }).await.unwrap_or_default()
+    }
+
+    pub(crate) async fn circuits(&self) -> Vec<ChatLink> {
+        self.ask(|reply| Command::Circuits { reply }).await.unwrap_or_default()
+    }
+
+    pub(crate) fn relink(&self) {
+        self.relink.notify_waiters();
+    }
+
     pub(crate) async fn topics(&self) -> Vec<(Room, usize)> {
         self.ask(|reply| Command::Topics { reply }).await.unwrap_or_default()
     }
@@ -168,6 +185,7 @@ pub(crate) fn spawn(
         })
         .unzip();
     let local = server.node_id();
+    let relink = Arc::new(tokio::sync::Notify::new());
     for (link_id, dst, answered) in answered {
         let task = LinkTask {
             link_id,
@@ -176,6 +194,7 @@ pub(crate) fn spawn(
             packet: packet.clone(),
             cmd_tx: cmd_tx.clone(),
             cancel: cancel.clone(),
+            relink: Arc::clone(&relink),
             answered,
             backoff: Backoff::doubling(RETRY_BASE, RETRY_CAP),
             looped: Backoff::doubling(LOOPED_FIRST, LOOPED_AT_MOST),
@@ -187,7 +206,7 @@ pub(crate) fn spawn(
     let hub = Hub::new(Conference::Chat, clock.clone(), HISTORY);
     let component = Chat { server, hub, publisher, clock };
     tokio::spawn(component.run(cmd_rx, asked, cancel));
-    Handle { cmd_tx, links: Arc::new(links), service: Service::new(requests) }
+    Handle { cmd_tx, links: Arc::new(links), service: Service::new(requests), relink }
 }
 
 struct Chat {
@@ -306,6 +325,12 @@ impl Chat {
             Command::Topics { reply } => {
                 let _ = reply.send(server.topics());
             }
+            Command::KnownNodes { reply } => {
+                let _ = reply.send(server.known_nodes());
+            }
+            Command::Circuits { reply } => {
+                let _ = reply.send(server.circuits());
+            }
             Command::History { room, limit, reply } => {
                 let lines = self.hub.history(&Topic::Chat(room));
                 let _ = reply.send(lines[lines.len().saturating_sub(limit)..].to_vec());
@@ -321,6 +346,7 @@ struct LinkTask {
     packet: Option<Arc<urf::packetd::Protocol>>,
     cmd_tx: mpsc::Sender<Command>,
     cancel: tokio_util::sync::CancellationToken,
+    relink: Arc<tokio::sync::Notify>,
     answered: mpsc::Receiver<Circuit>,
     backoff: Backoff,
     looped: Backoff,
@@ -518,6 +544,8 @@ impl LinkTask {
             () = self.cancel.cancelled() => None,
 
             Some(circuit) = self.answered.recv() => Some(circuit),
+
+            () = self.relink.notified() => None,
 
             () = tokio::time::sleep_until(deadline) => None,
         }

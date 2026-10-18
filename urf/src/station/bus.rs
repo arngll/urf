@@ -399,6 +399,78 @@ pub fn frames(address: &Address, down: &Down) -> [Vec<u8>; 2] {
     [address.frame().into_bytes(), v1::Down::from(down).encode_to_vec()]
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownNode {
+    pub id: crate::types::station::Id,
+    pub alias: Option<crate::types::netrom::Alias>,
+    pub version: Option<String>,
+    pub local: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatLink {
+    pub id: crate::types::station::Id,
+    pub alias: Option<crate::types::netrom::Alias>,
+    pub state: String,
+}
+
+fn station_id(id: &str) -> Result<crate::types::station::Id, Error> {
+    crate::types::station::Id::parse(id).map_err(malformed("node"))
+}
+
+fn alias(alias: &str) -> Result<Option<crate::types::netrom::Alias>, Error> {
+    if alias.is_empty() {
+        return Ok(None);
+    }
+    crate::types::netrom::Alias::parse(alias).map(Some).map_err(malformed("alias"))
+}
+
+fn alias_text(alias: Option<&crate::types::netrom::Alias>) -> String {
+    alias.map(ToString::to_string).unwrap_or_default()
+}
+
+impl TryFrom<v1::KnownNode> for KnownNode {
+    type Error = Error;
+
+    fn try_from(node: v1::KnownNode) -> Result<Self, Error> {
+        Ok(Self {
+            id: station_id(&node.id)?,
+            alias: alias(&node.alias)?,
+            version: node.version,
+            local: node.local,
+        })
+    }
+}
+
+impl From<&KnownNode> for v1::KnownNode {
+    fn from(node: &KnownNode) -> Self {
+        Self {
+            id: node.id.to_string(),
+            alias: alias_text(node.alias.as_ref()),
+            version: node.version.clone(),
+            local: node.local,
+        }
+    }
+}
+
+impl TryFrom<v1::ChatLink> for ChatLink {
+    type Error = Error;
+
+    fn try_from(link: v1::ChatLink) -> Result<Self, Error> {
+        Ok(Self { id: station_id(&link.id)?, alias: alias(&link.alias)?, state: link.state })
+    }
+}
+
+impl From<&ChatLink> for v1::ChatLink {
+    fn from(link: &ChatLink) -> Self {
+        Self {
+            id: link.id.to_string(),
+            alias: alias_text(link.alias.as_ref()),
+            state: link.state.clone(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Conferences {
     client: v1::conferences_client::ConferencesClient<Channel>,
@@ -494,6 +566,21 @@ impl Conferences {
         let request = v1::TopicsRequest { conference: v1::Conference::from(conference).into() };
         let list = self.client.topics(request).await?.into_inner();
         list.topics.into_iter().map(joined_of).collect()
+    }
+
+    pub async fn nodes(&mut self) -> Result<Vec<KnownNode>, Error> {
+        let list = self.client.nodes(v1::NodesRequest {}).await?.into_inner();
+        list.nodes.into_iter().map(KnownNode::try_from).collect()
+    }
+
+    pub async fn links(&mut self) -> Result<Vec<ChatLink>, Error> {
+        let list = self.client.links(v1::LinksRequest {}).await?.into_inner();
+        list.links.into_iter().map(ChatLink::try_from).collect()
+    }
+
+    pub async fn relink(&mut self) -> Result<(), Error> {
+        self.client.relink(v1::RelinkRequest {}).await?;
+        Ok(())
     }
 }
 

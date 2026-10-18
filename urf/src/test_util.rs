@@ -394,6 +394,9 @@ pub enum Asked {
     Topics {
         conference: crate::station::bus::Conference,
     },
+    Nodes,
+    Links,
+    Relink,
 }
 
 #[derive(Default)]
@@ -401,6 +404,8 @@ struct Answers {
     members: Vec<crate::station::bus::Member>,
     topics: Vec<(crate::station::bus::Topic, Vec<crate::station::bus::Member>)>,
     history: Vec<crate::station::bus::Down>,
+    nodes: Vec<crate::station::bus::KnownNode>,
+    links: Vec<crate::station::bus::ChatLink>,
 }
 
 type Shared = std::sync::Arc<std::sync::Mutex<Answers>>;
@@ -432,6 +437,14 @@ impl FakeConferences {
 
     pub fn history(&self, history: Vec<crate::station::bus::Down>) {
         answers(&self.answers).history = history;
+    }
+
+    pub fn nodes(&self, nodes: Vec<crate::station::bus::KnownNode>) {
+        answers(&self.answers).nodes = nodes;
+    }
+
+    pub fn links(&self, links: Vec<crate::station::bus::ChatLink>) {
+        answers(&self.answers).links = links;
     }
 
     pub fn tell(&mut self, to: &crate::station::bus::Address, down: &crate::station::bus::Down) {
@@ -601,6 +614,31 @@ impl station_api::v1::conferences_server::Conferences for Conferring {
             conference: request.conference,
             topics,
         }))
+    }
+
+    async fn nodes(
+        &self,
+        _: tonic::Request<station_api::v1::NodesRequest>,
+    ) -> Result<tonic::Response<station_api::v1::NodeList>, tonic::Status> {
+        let _ = self.asked.send(Asked::Nodes);
+        let nodes = answers(&self.answers).nodes.iter().map(Into::into).collect();
+        Ok(tonic::Response::new(station_api::v1::NodeList { nodes }))
+    }
+
+    async fn links(
+        &self,
+        _: tonic::Request<station_api::v1::LinksRequest>,
+    ) -> Result<tonic::Response<station_api::v1::LinkList>, tonic::Status> {
+        let _ = self.asked.send(Asked::Links);
+        let links = answers(&self.answers).links.iter().map(Into::into).collect();
+        Ok(tonic::Response::new(station_api::v1::LinkList { links }))
+    }
+
+    async fn relink(
+        &self,
+        _: tonic::Request<station_api::v1::RelinkRequest>,
+    ) -> Result<tonic::Response<station_api::v1::Done>, tonic::Status> {
+        Ok(self.heard(Asked::Relink))
     }
 }
 

@@ -78,6 +78,24 @@ fn every_conference_request_and_reply_round_trips() {
     round_trip(&v1::HistoryReply { said: Vec::new() });
     round_trip(&v1::TopicsRequest { conference: v1::Conference::Chat.into() });
     round_trip(&v1::Done {});
+    round_trip(&v1::NodesRequest {});
+    round_trip(&v1::NodeList {
+        nodes: vec![v1::KnownNode {
+            id: "N7LEM".into(),
+            alias: "LEM".into(),
+            version: Some("unode-0.1.0".into()),
+            local: true,
+        }],
+    });
+    round_trip(&v1::LinksRequest {});
+    round_trip(&v1::LinkList {
+        links: vec![v1::ChatLink {
+            id: "VK2DOT".into(),
+            alias: "RAZOR".into(),
+            state: "Linked".into(),
+        }],
+    });
+    round_trip(&v1::RelinkRequest {});
     let joined = v1::Joined { topic: Some(room("hf")), members: vec![member(), member()] };
     round_trip(&joined);
     round_trip(&v1::TopicList { conference: v1::Conference::Chat.into(), topics: vec![joined] });

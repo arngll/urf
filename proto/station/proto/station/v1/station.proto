@@ -90,6 +90,9 @@ service Conferences {
   rpc Members(MembersRequest) returns (Joined);
   rpc History(HistoryRequest) returns (HistoryReply);
   rpc Topics(TopicsRequest) returns (TopicList);
+  rpc Nodes(NodesRequest) returns (NodeList);
+  rpc Links(LinksRequest) returns (LinkList);
+  rpc Relink(RelinkRequest) returns (Done);
 }
 
 message Done {}
@@ -191,6 +194,33 @@ message HistoryRequest {
 message TopicsRequest {
   Conference conference = 1;
 }
+
+message NodesRequest {}
+
+message KnownNode {
+  string id = 1;
+  string alias = 2;
+  optional string version = 3;
+  bool local = 4;
+}
+
+message NodeList {
+  repeated KnownNode nodes = 1;
+}
+
+message LinksRequest {}
+
+message ChatLink {
+  string id = 1;
+  string alias = 2;
+  string state = 3;
+}
+
+message LinkList {
+  repeated ChatLink links = 1;
+}
+
+message RelinkRequest {}
 
 message Down {
   google.protobuf.Timestamp at = 1;

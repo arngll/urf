@@ -31,7 +31,7 @@ fn station(at: usize) -> Station {
         .filter(|other| *other != at)
         .map(|other| LinkCfg { id: id(NODES[other]), alias: None })
         .collect();
-    let mut server = Server::new(Config { node_id: id(NODES[at]), links });
+    let mut server = Server::new(Config { node_id: id(NODES[at]), alias: None, links });
     let links = (0..NODES.len() - 1).map(|_| link_queue().1).collect();
     server.arrived(&id(USERS[at]), &named(USERS[at], ""), Room::default());
     Station { server, links }
