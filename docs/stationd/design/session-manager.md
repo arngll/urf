@@ -635,8 +635,8 @@ any of the station's own callsigns: the station callsign,
 service answers at.  It refuses a caller who has not proved they may
 transmit (`router.rs`'s `may_transmit_unproved`) the same way.  The
 station socket is where this is enforced because packetd cannot be
-the place: packet.v1 lets any client use any callsign (packet-api.md
-6.9), stationd and its children are packet.v1 clients alike, and
+the place: packet.v1 lets any client use any callsign (packet-api.md,
+BN2), stationd and its children are packet.v1 clients alike, and
 packet.v1 stays as it is.  Since stationd places every call, the
 earlier `IN_USE` problem (a child calling from an address stationd's
 listener holds) does not arise.  Children run as stationd's user and

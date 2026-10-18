@@ -10,24 +10,24 @@ import "packet/v1/rose.proto";
 import "packet/v1/arngll.proto";
 
 service Packet {
-  // Clients (6.3)
+  // Clients
   rpc Register   (RegisterRequest)   returns (RegisterReply);
   rpc Unregister (UnregisterRequest) returns (UnregisterReply);
 
-  // Circuits (6.4)
+  // Circuits
   rpc Connect    (ConnectRequest)    returns (ConnectReply);
   rpc Attach     (stream AttachUp)   returns (stream CircuitEvent);
   rpc SetOptions (SetOptionsRequest) returns (SetOptionsReply);
   rpc Disconnect (DisconnectRequest) returns (DisconnectReply);
   rpc Abort      (AbortRequest)      returns (AbortReply);
 
-  // Listeners (6.7)
+  // Listeners
   rpc Listen (ListenRequest) returns (ListenReply);
   rpc Calls  (CallsRequest)  returns (stream CallsEvent);
   rpc Accept (AcceptRequest) returns (AcceptReply);
   rpc Refuse (RefuseRequest) returns (RefuseReply);
 
-  // Binds (6.8)
+  // Binds
   rpc Bind     (BindRequest)       returns (BindReply);
   rpc Datagram (stream DatagramUp) returns (stream DatagramEvent);
 
@@ -39,24 +39,24 @@ service Packet {
 }
 
 service Station {
-  rpc Configure     (ConfigureRequest)     returns (ConfigureReply);  // 6.11
+  rpc Configure     (ConfigureRequest)     returns (ConfigureReply);  // Identity
   rpc Configuration (ConfigurationRequest) returns (ConfigureReply);
   rpc Info    (InfoRequest)    returns (InfoReply);
   rpc Ports   (PortsRequest)   returns (PortsReply);
-  rpc RouteAdd    (RouteAddRequest)    returns (RouteAddReply);     // 6.13
+  rpc RouteAdd    (RouteAddRequest)    returns (RouteAddReply);     // Routes
   rpc RouteRemove (RouteRemoveRequest) returns (RouteRemoveReply);
   rpc RouteStat   (RouteStatRequest)   returns (RouteStatReply);
   rpc Objects (ObjectsRequest) returns (ObjectsReply);
 }
 
-// ---- Descriptors (6.1) ----------------------------------------------
+// ---- Descriptors ----------------------------------------------------
 
 message Client   { bytes descriptor = 1; }  // 1-64 bytes, opaque
 message Circuit  { bytes descriptor = 1; }
 message Listener { bytes descriptor = 1; }
 message Bind     { bytes descriptor = 1; }
 
-enum ErrorReason {                // google.rpc.ErrorInfo.reason (E1)
+enum ErrorReason {                // google.rpc.ErrorInfo.reason (ER1)
   ERROR_REASON_UNSPECIFIED = 0;
   ERROR_REASON_MALFORMED = 1;
   ERROR_REASON_SOURCE_NOT_BOUND = 2;
@@ -81,14 +81,14 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (E1)
 // ---- Clients --------------------------------------------------------
 
 message RegisterRequest {
-  optional Client resume = 1;     // C3
+  optional Client resume = 1;     // CL3
 }
 
 message RegisterReply {
   Client client = 1;
-  bytes instance = 2;             // 16 bytes (R1)
-  google.protobuf.Duration grace = 3;      // 5.3
-  google.protobuf.Duration retention = 4;  // L7
+  bytes instance = 2;             // 16 bytes (IN1)
+  google.protobuf.Duration grace = 3;      // Clients
+  google.protobuf.Duration retention = 4;  // LC7
   bool resumed = 5;
 }
 
@@ -129,8 +129,8 @@ message ConnectRequest {
 }
 
 message ConnectReply {
-  Circuit circuit = 1;            // CONNECTING (L1)
-  uint64 number = 2;              // D5
+  Circuit circuit = 1;            // CONNECTING (LC1)
+  uint64 number = 2;              // DS5
 }
 
 message Options {
@@ -150,7 +150,7 @@ message SetOptionsReply {
   Options effective = 1;
 }
 
-// What the implementation found (L6).
+// What the implementation found (LC6).
 message Found {
   oneof found {
     State state = 1;
@@ -169,7 +169,7 @@ message AbortReply        { Found found = 1; }
 
 message Attach {
   Circuit circuit = 1;
-  uint64 read = 2;                // bytes read from this circuit before (F6)
+  uint64 read = 2;                // bytes read from this circuit before (ST6)
 }
 
 message Disconnect {}
@@ -177,18 +177,18 @@ message Abort {}
 
 message AttachUp {
   oneof message {
-    Attach attach = 1;            // first, and only first (F1)
+    Attach attach = 1;            // first, and only first (ST1)
     bytes data = 2;
     Options options = 3;
-    Disconnect disconnect = 4;    // L5
-    Abort abort = 5;              // L5
+    Disconnect disconnect = 4;    // LC5
+    Abort abort = 5;              // LC5
   }
 }
 
 message Attached {
   State state = 1;
   optional Established established = 2;
-  uint64 accepted = 3;            // bytes of client data accepted (F6)
+  uint64 accepted = 3;            // bytes of client data accepted (ST6)
 }
 
 message Established {
@@ -209,16 +209,16 @@ message Local {
     REASON_NO_SUCH_PORT = 2;
     REASON_NO_ROOM = 3;
     REASON_ALREADY_LINKED = 4;    // the implementation already has that link, with a circuit on it
-    REASON_ABORTED = 5;           // L3
-    REASON_IDLE = 6;              // 6.5
-    REASON_OWNER_GONE = 7;        // 6.5
+    REASON_ABORTED = 5;           // LC3
+    REASON_IDLE = 6;              // Object Lifetimes
+    REASON_OWNER_GONE = 7;        // Object Lifetimes
     REASON_PORT_DOWN = 8;
     REASON_STOPPING = 9;
-    REASON_HOLD_EXPIRED = 10;     // A4
-    REASON_REFUSED_BY_US = 11;    // A3
-    REASON_LISTENER_CLOSED = 12;  // A6
-    REASON_DETACHED = 13;         // F6, in Loss only
-    REASON_RESTARTED = 14;      // R2, client-side only
+    REASON_HOLD_EXPIRED = 10;     // AN4
+    REASON_REFUSED_BY_US = 11;    // AN3
+    REASON_LISTENER_CLOSED = 12;  // AN6
+    REASON_DETACHED = 13;         // ST6, in Loss only
+    REASON_RESTARTED = 14;      // IN2, client-side only
   }
   Reason reason = 1;
 }
@@ -268,7 +268,7 @@ message Outstanding {
 
 message CircuitEvent {
   oneof event {
-    Attached attached = 1;        // first (F1)
+    Attached attached = 1;        // first (ST1)
     Established established = 2;
     ConnectFailed connect_failed = 3;
     bytes data = 4;
@@ -276,7 +276,7 @@ message CircuitEvent {
     Loss loss = 6;
     Outstanding outstanding = 7;
     Options options = 8;          // effective options after a change
-    Closed closed = 9;            // last (L8)
+    Closed closed = 9;            // last (LC8)
   }
 }
 
@@ -290,7 +290,7 @@ message ListenRequest {
     rose.Listen rose = 4;
   }
   optional uint32 backlog = 5;              // held calls, 1-1024
-  optional google.protobuf.Duration hold = 6;  // A4, within the implementation's bounds
+  optional google.protobuf.Duration hold = 6;  // AN4, within the implementation's bounds
 }
 
 message ListenReply {
@@ -316,7 +316,7 @@ message Held {
 
 message Expired { Circuit circuit = 1; }
 message Refused { Caller caller = 1; }
-message Dropped { uint64 count = 1; }       // F8
+message Dropped { uint64 count = 1; }       // ST8
 
 message CallsRequest { Listener listener = 1; }
 
@@ -324,7 +324,7 @@ message CallsEvent {
   oneof event {
     Held held = 1;
     Expired expired = 2;
-    Refused refused = 3;          // A5
+    Refused refused = 3;          // AN5
     Dropped dropped = 4;          // of Refused notices only
   }
 }
@@ -354,7 +354,7 @@ message RefuseReply {}
 // ---- Binds ----------------------------------------------------------
 
 message BindRequest {
-  string port = 1;                // T8
+  string port = 1;                // TY8
   oneof protocol {
     ax25.Address ax25 = 2;
     arngll.Address arngll = 3;
@@ -378,7 +378,7 @@ message DatagramSend {
   uint64 sequence = 1;            // the client's, echoed in Sent
   oneof message {
     ax25.UiFrame ui = 2;          // source is the bound address
-    ax25.Frame raw = 3;           // B3
+    ax25.Frame raw = 3;           // BN3
     arngll.Send arngll = 4;
   }
 }
@@ -427,7 +427,7 @@ message CloseRequest {
 }
 
 message CloseReply {
-  Found found = 1;                // L6
+  Found found = 1;                // LC6
 }
 
 // ---- Monitor --------------------------------------------------------
@@ -513,9 +513,9 @@ message MonitorEvent {
 
 // ---- Station --------------------------------------------------------
 
-// The station identity (6.11).  Each part unset runs none of it.
+// The station identity.  Each part unset runs none of it.
 message ConfigureRequest {
-  optional uint64 expected_generation = 1;   // I1
+  optional uint64 expected_generation = 1;   // SI1
   optional netrom.Node netrom = 2;
   optional rose.Node rose = 3;
   optional arngll.Address arngll = 4;
@@ -523,9 +523,9 @@ message ConfigureRequest {
 }
 
 message PortIdentity {
-  string port = 1;                           // T8
-  repeated ax25.Address digipeat = 2;        // addresses repeated for (S4)
-  optional ax25.Address callsign = 3;        // unset: the node's (6.11)
+  string port = 1;                           // TY8
+  repeated ax25.Address digipeat = 2;        // addresses repeated for (DP4)
+  optional ax25.Address callsign = 3;        // unset: the node's (Identity)
 }
 
 message ConfigurationRequest {}
@@ -538,27 +538,27 @@ message ConfigureReply {
 message InfoRequest {}
 
 message InfoReply {
-  bytes instance = 1;             // R1
+  bytes instance = 1;             // IN1
   string software = 2;            // product name and version, for logs
   bool ax25 = 3;                  // the protocols offered
   bool netrom = 4;
   bool rose = 5;
   bool arngll = 6;
-  uint32 max_queued = 7;          // F7
-  google.protobuf.Duration keepalive = 8;  // F9
+  uint32 max_queued = 7;          // ST7
+  google.protobuf.Duration keepalive = 8;  // ST9
 }
 
 message PortsRequest {}
 
 message Port {
-  string name = 1;                // T8
+  string name = 1;                // TY8
 }
 
 message PortsReply {
   repeated Port ports = 1;        // in the implementation's configured order
 }
 
-// Static routes and the tables (6.13).
+// Static routes and the tables.
 message RouteAddRequest {
   oneof protocol {
     netrom.Route netrom = 1;
@@ -588,7 +588,7 @@ message RouteStatReply {
 
 message ObjectsRequest {}
 
-// Netstat for the station: every object, any client's (D5).
+// Netstat for the station: every object, any client's (DS5).
 message ObjectsReply {
   repeated ListenerStatus listeners = 1;
   repeated CircuitStatus circuits = 2;

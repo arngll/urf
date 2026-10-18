@@ -5,8 +5,8 @@ package packet.v1.ax25;
 import "google/protobuf/duration.proto";
 
 message Address {
-  string callsign = 1;  // T2
-  uint32 ssid = 2;      // T3
+  string callsign = 1;  // TY2
+  uint32 ssid = 2;      // TY3
 }
 
 // A digipeater in a frame's path, and whether it has repeated the
@@ -38,8 +38,8 @@ message Options {
   optional google.protobuf.Duration t1 = 6;    // 1 s-300 s
   optional google.protobuf.Duration t2 = 7;    // 0-T1
   optional google.protobuf.Duration t3 = 8;    // 0 = off
-  optional google.protobuf.Duration idle = 9;  // 0 = off (6.5)
-  optional uint32 pid = 10;        // T7; the circuit's PID, default 0xF0
+  optional google.protobuf.Duration idle = 9;  // 0 = off (Object Lifetimes)
+  optional uint32 pid = 10;        // TY7; the circuit's PID, default 0xF0
   optional bool outstanding = 11;  // send Outstanding as counts change
 }
 
@@ -55,14 +55,14 @@ message Effective {
 
 message Connect {
   Address destination = 1;
-  Address source = 2;              // held under 6.9
+  Address source = 2;              // HO1
   repeated Address via = 3;        // 0-8, in order; part of the address
-  optional string port = 4;        // T8; unset lets the implementation choose
+  optional string port = 4;        // TY8; unset lets the implementation choose
   Options options = 5;
 }
 
 message Listen {
-  optional Address address = 1;    // unset: a wildcard (A8)
+  optional Address address = 1;    // unset: a wildcard (AN8)
   repeated string ports = 2;       // empty: every port
   Options options = 3;             // inherited by accepted circuits
 }
@@ -73,7 +73,7 @@ message Caller {
   repeated Address via = 3;        // the reply path, already reversed
   string port = 4;
   Version version = 5;             // SABM: 2.0; SABME: 2.2
-  bool on_layer3_link = 6;         // text on a layer 3 link (6.11, I5)
+  bool on_layer3_link = 6;         // text on a layer 3 link (DP6)
 }
 
 message Established {
@@ -151,7 +151,7 @@ message UiFrame {
   Address source = 1;              // on a send, the bound address
   Address destination = 2;
   repeated Digipeater via = 3;     // on a send, repeated is false
-  uint32 pid = 4;                  // T7
+  uint32 pid = 4;                  // TY7
   bool command = 5;                // C bits: command (true) or response
   bool poll = 6;                   // P/F bit
   bytes info = 7;

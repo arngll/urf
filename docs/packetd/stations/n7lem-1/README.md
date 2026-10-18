@@ -18,4 +18,4 @@ It starts in this order:
 3. `packetctl --config packetctl.kdl apply`, which sends packetd the
    identity and exits.  Until it runs, packetd repeats nothing.
 
-packet-api.md 6.14 describes a station with no node.
+[packetctl.md](../../packetctl.md) describes a station with no node.

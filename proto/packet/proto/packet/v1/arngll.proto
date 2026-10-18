@@ -3,7 +3,7 @@ syntax = "proto3";
 package packet.v1.arngll;
 
 message Address {
-  string address = 1;   // T6
+  string address = 1;   // TY6
 }
 
 message ReceiveFilter {

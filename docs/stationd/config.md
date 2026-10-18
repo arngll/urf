@@ -176,7 +176,7 @@ NET/ROM (usrv-6so.227).
 | `netrom.route` | neighbour, `port=`, `quality=`, `inp3=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbour locked at that quality (0 to 255), measured by INP3 when `inp3` is `#true`. |
 
 stationd gives packetd the station's identity and static routes with
-`Configure` and the `Route*` operations (packet-api.md 6.11, 6.13),
+`Configure` and the `Route*` operations (packet-api.md, "The Station"),
 at boot and again after packetd restarts, when the configuration
 names any of `netrom`, `rose`, `arngll` or `port`: the NET/ROM node
 is `netrom.id` and `netrom.alias`, and the

@@ -6,17 +6,17 @@ import "google/protobuf/duration.proto";
 import "packet/v1/ax25.proto";
 
 message Address {
-  string dnic = 1;     // T5: 4 digits
-  string number = 2;   // T5: 6 digits
+  string dnic = 1;     // TY5: 4 digits
+  string number = 2;   // TY5: 6 digits
 }
 
-// The ROSE node this station is (6.11).
+// The ROSE node this station is.
 message Node {
   packet.v1.ax25.Address callsign = 1;  // its L2 links (SIOCRSSL2CALL in Linux)
   repeated Address addresses = 2;       // the X.121 addresses it answers for
 }
 
-// A static route: calls for the prefix go to the neighbour (6.13, RT1).
+// A static route: calls for the prefix go to the neighbour (RT1).
 message Route {
   Address prefix = 1;
   uint32 digits = 2;    // 0-10: how many of the prefix's digits match

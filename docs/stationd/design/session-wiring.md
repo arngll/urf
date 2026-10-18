@@ -150,7 +150,7 @@ building it, so the next reader does not rediscover them:
   and expects NET/ROM on it, so a node whose only callsign is its
   NET/ROM one cannot reach LinBPQ's node prompt over AX.25 at all.
   The engine places a call from any callsign another client does not
-  hold (packet-api.md 6.9) and delivers the answers to the link it
+  hold (packet-api.md, HO1) and delivers the answers to the link it
   holds.
 * **The node's own alias is the `netrom` block's.**  A NET/ROM
   listener advertises the aliases the services configure, each with

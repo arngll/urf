@@ -1,7 +1,7 @@
 # packetctl
 
 packetctl sets packetd's station identity and static routes over
-`packet.v1` (packet-api.md 6.11, 6.13, 6.14).  It reads them from a
+`packet.v1` (packet-api.md, "The Station").  It reads them from a
 KDL file of its own, `/etc/urf/packetctl.kdl` unless `--config`
 names another.  packetd's own configuration holds no callsign, alias,
 address or route.
@@ -11,6 +11,17 @@ address or route.
 statements are the station configuration's (`docs/stationd/config.md`),
 read by the same parser, `urf::packet::identity::parse`; the node's
 `alias` is in the `netrom` block in both.
+
+## A station with no node
+
+A pure digipeater, a NET/ROM or ROSE switch, or an ARNGLL relay needs
+no program but packetd: no session daemon and no application.
+packetctl supplies the identity and routes such a station needs.  Its
+start-up runs packetd, then `packetctl apply`.  On a full node,
+stationd applies the identity and routes it derives from the station
+configuration (`urf::packetd::identity`), by the same `urf::packet`
+operations, when it attaches to packetd and again after packetd
+restarts.
 
 ## Commands
 
