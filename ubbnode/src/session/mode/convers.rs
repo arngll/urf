@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use urf::convers::protocol::Channel;
-use urf::station::bus::{Attributes, Down, Event, Kind, Member, Node, Topic, Up};
+use urf::station::bus::{Attributes, Down, Event, Kind, Member, Node, Topic};
 use urf::tty::Tty;
 use urf::types::station;
 
@@ -121,9 +121,6 @@ fn help() -> String {
     out
 }
 
-pub(crate) const BEHIND: &str =
-    "*** You were disconnected from the conference for falling behind.\n";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Entry {
     Node,
@@ -156,13 +153,12 @@ pub(crate) struct ConversMode {
     conference: Conference,
     channel: Channel,
     attributes: Attributes,
-    asked_who: bool,
     greeting: Option<String>,
 }
 
 impl ConversMode {
     pub(crate) async fn join(
-        bus: urf::station::bus::Bus,
+        conferences: urf::station::bus::Conferences,
         caller: station::Id,
         conference: Conference,
         entry: Entry,
@@ -179,16 +175,10 @@ impl ConversMode {
             ),
         };
         let attributes = Attributes { name, ..Attributes::default() };
-        let join = Up::Join { topic: Topic::Convers(channel), attributes: attributes.clone() };
-        let attached = Attached::join(bus, caller, super::Kind::Convers, &join).await?;
-        Ok(Self {
-            attached,
-            conference,
-            channel,
-            attributes,
-            asked_who: false,
-            greeting: Some(greeting),
-        })
+        let topic = Topic::Convers(channel);
+        let (attached, _) =
+            Attached::join(conferences, caller, super::Kind::Convers, &topic, &attributes).await?;
+        Ok(Self { attached, conference, channel, attributes, greeting: Some(greeting) })
     }
 
     fn topic(&self) -> Topic {
@@ -219,11 +209,10 @@ impl ConversMode {
         if to == self.channel {
             return format!("*** Already on channel {to}.\n");
         }
-        self.attached.say(Up::Leave { topic: self.topic() }).await;
         self.channel = to;
-        self.attached
-            .say(Up::Join { topic: self.topic(), attributes: self.attributes.clone() })
-            .await;
+        let (topic, attributes) = (self.topic(), self.attributes.clone());
+        let entered = self.attached.enter(&topic, &attributes).await;
+        self.attached.told(entered);
         format!("*** Now on channel {to}.\n")
     }
 
@@ -232,10 +221,9 @@ impl ConversMode {
             return Then::Show(Some("*** Tell me who you are first: /name <yours>.\n".to_owned()));
         }
         if !line.is_empty() {
-            let text = line.to_owned();
-            self.attached
-                .say(Up::Say { topic: self.topic(), kind: Kind::Line, text, to: None })
-                .await;
+            let topic = self.topic();
+            let said = self.attached.conferences().say(&topic, Kind::Line, line, None).await;
+            self.attached.told(said);
         }
         Then::Show(None)
     }
@@ -248,18 +236,21 @@ impl ConversMode {
             ConversCommands::Name(name) => {
                 let name = name.trim().to_owned();
                 self.attributes.name.clone_from(&name);
-                self.attached.say(Up::Rename { name: name.clone() }).await;
+                let renamed = self.attached.conferences().rename(&name).await;
+                self.attached.told(renamed);
                 format!("*** You are {name} on channel {}.\n", self.channel)
             }
             ConversCommands::Help => help(),
             ConversCommands::Bye => {
-                self.attached.leave(Up::Leave { topic: self.topic() }).await;
+                let topic = self.topic();
+                self.attached.leave(&topic).await;
                 return Then::Leave(Some(Leave::Back));
             }
             ConversCommands::Who => {
-                self.asked_who = true;
-                self.attached.say(Up::Members { topic: self.topic() }).await;
-                return Then::Show(None);
+                let topic = self.topic();
+                let members = self.attached.conferences().members(&topic).await;
+                let members = self.attached.told(members);
+                self.who(&members)
             }
             ConversCommands::Version => {
                 format!("*** {} running convers {REVISION}.\n", self.conference.host)
@@ -267,24 +258,23 @@ impl ConversMode {
             ConversCommands::Channel(which) => self.move_to(which.as_deref()).await,
             ConversCommands::Personal(text) => {
                 self.attributes.personal = text;
-                let attributes = self.attributes.clone();
-                self.attached.say(Up::Update { topic: self.topic(), attributes }).await;
+                let (topic, attributes) = (self.topic(), self.attributes.clone());
+                let updated = self.attached.conferences().update(&topic, &attributes).await;
+                self.attached.told(updated);
                 "*** Noted.\n".to_owned()
             }
             ConversCommands::Message { who, text } => {
-                let say = Up::Say {
-                    topic: self.topic(),
-                    kind: Kind::Line,
-                    text: text.clone(),
-                    to: Some(who.clone()),
-                };
-                self.attached.say(say).await;
+                let topic = self.topic();
+                let said =
+                    self.attached.conferences().say(&topic, Kind::Line, &text, Some(&who)).await;
+                self.attached.told(said);
                 format!("*** To {who}: {text}\n")
             }
             ConversCommands::Invite { who, channel } => {
                 let channel = channel.unwrap_or(self.channel);
-                let invite = Up::Invite { to: who.clone(), topic: Topic::Convers(channel) };
-                self.attached.say(invite).await;
+                let invited =
+                    self.attached.conferences().invite(&who, &Topic::Convers(channel)).await;
+                self.attached.told(invited);
                 format!("*** Invited {who} to channel {channel}.\n")
             }
         };
@@ -323,15 +313,14 @@ impl ConversMode {
 }
 
 impl Relay for ConversMode {
-    const BEHIND: &'static str = BEHIND;
-
     fn attached(&mut self) -> &mut Attached {
         &mut self.attached
     }
 
-    fn rejoin(&mut self) -> Up {
-        self.asked_who = true;
-        Up::Join { topic: self.topic(), attributes: self.attributes.clone() }
+    async fn rejoin(&mut self) -> Result<Option<String>, urf::station::Error> {
+        let (topic, attributes) = (self.topic(), self.attributes.clone());
+        let members = self.attached.enter(&topic, &attributes).await?;
+        Ok(Some(self.who(&members)))
     }
 
     async fn typed(&mut self, line: &str) -> Then {
@@ -363,14 +352,11 @@ impl Relay for ConversMode {
                 .answers_to_me(to)
                 .then(|| format!("*** {} invites you to channel {channel}.\n", Self::named(from)));
         }
-        if event.topic() != Some(&self.topic()) {
+        if *event.topic() != self.topic() {
             return None;
         }
         let channel = self.channel;
         match event {
-            Event::Joined { members, .. } => {
-                std::mem::take(&mut self.asked_who).then(|| self.who(members))
-            }
             Event::Arrived { member, .. } if !self.attached.mine(member) => {
                 Some(format!("*** {} has joined channel {channel}.\n", Self::named(member)))
             }
@@ -388,8 +374,7 @@ impl Relay for ConversMode {
             Event::Arrived { .. }
             | Event::Departed { .. }
             | Event::Changed { .. }
-            | Event::Invited { .. }
-            | Event::Topics { .. } => None,
+            | Event::Invited { .. } => None,
         }
     }
 }

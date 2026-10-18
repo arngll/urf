@@ -40,7 +40,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::server::{Config, Server};
 use super::types::{Life, LinkId, User};
 use crate::backlog::{self, Limits, Overrun};
-use crate::bus::{Bus, Component, Published};
+use crate::hub::{Here, Hub, Published, Publisher, Request, Service};
 use urf::chat::message::Topic as Room;
 use urf::chat::protocol::{Ending, LinkMessage, Outbound};
 use urf::retry::Backoff;
@@ -90,13 +90,20 @@ enum Command {
     History { room: Room, limit: usize, reply: oneshot::Sender<Vec<Down>> },
 }
 
+const REQUESTS: usize = 64;
+
 #[derive(Debug, Clone)]
 pub(crate) struct Handle {
     cmd_tx: mpsc::Sender<Command>,
     links: Arc<HashMap<station::Id, mpsc::Sender<Circuit>>>,
+    service: Service,
 }
 
 impl Handle {
+    pub(crate) fn service(&self) -> &Service {
+        &self.service
+    }
+
     pub(crate) async fn answer(
         &self,
         caller: &station::Id,
@@ -146,11 +153,12 @@ impl Handle {
 pub(crate) fn spawn(
     config: Config,
     packet: Option<Arc<urf::packetd::Protocol>>,
-    bus: &Bus,
+    publisher: Publisher,
     clock: Clock,
     cancel: tokio_util::sync::CancellationToken,
 ) -> Handle {
     let (cmd_tx, cmd_rx) = mpsc::channel(CMD_CHANNEL_CAPACITY);
+    let (requests, asked) = mpsc::channel(REQUESTS);
     let server = Server::new(config);
     let (links, answered): (HashMap<_, _>, Vec<_>) = server
         .links()
@@ -176,14 +184,16 @@ pub(crate) fn spawn(
         };
         tokio::spawn(task.run());
     }
-    let component = Chat { server, bus: bus.component(Conference::Chat, HISTORY), clock };
-    tokio::spawn(component.run(cmd_rx, cancel));
-    Handle { cmd_tx, links: Arc::new(links) }
+    let hub = Hub::new(Conference::Chat, clock.clone(), HISTORY);
+    let component = Chat { server, hub, publisher, clock };
+    tokio::spawn(component.run(cmd_rx, asked, cancel));
+    Handle { cmd_tx, links: Arc::new(links), service: Service::new(requests) }
 }
 
 struct Chat {
     server: Server,
-    bus: Component,
+    hub: Hub,
+    publisher: Publisher,
     clock: Clock,
 }
 
@@ -191,6 +201,7 @@ impl Chat {
     async fn run(
         mut self,
         mut cmd_rx: mpsc::Receiver<Command>,
+        mut asked: mpsc::Receiver<Request>,
         cancel: tokio_util::sync::CancellationToken,
     ) {
         let mut timer = tokio::time::interval(TIMER_INTERVAL);
@@ -200,18 +211,37 @@ impl Chat {
                 biased;
                 () = cancel.cancelled() => break,
                 Some(cmd) = cmd_rx.recv() => self.command(cmd),
-                Some(heard) = self.bus.recv() => self.heard(heard),
+                Some(request) = asked.recv() => self.serve(request),
                 _ = timer.tick() => self.server.timer_tick(),
             }
-            self.publish().await;
+            self.publish();
         }
         log::info!("Chat task shutting down");
     }
 
-    async fn publish(&mut self) {
+    fn publish(&mut self) {
         for (node, event) in self.server.take_published() {
             let published = Published { at: self.clock.now(), node: node.to_string(), event };
-            self.bus.publish(published).await;
+            self.hub.heard(published);
+        }
+        for sent in self.hub.take_sent() {
+            self.publisher.send(&sent);
+        }
+    }
+
+    fn serve(&mut self, request: Request) {
+        for here in self.hub.serve(request) {
+            match here {
+                Here::Down(down) => self.heard(down),
+                Here::Moved(arrived) => self.moved(&arrived),
+            }
+        }
+    }
+
+    fn moved(&mut self, arrived: &Down) {
+        let Event::Arrived { topic: Topic::Chat(room), member } = &arrived.event else { return };
+        if let Ok(who) = station::Id::parse(&member.callsign) {
+            self.server.moved(&who, room.clone());
         }
     }
 
@@ -247,14 +277,7 @@ impl Chat {
     }
 
     fn departed(&mut self, who: &station::Id, room: &Room) {
-        let within = |topic: &Topic| match topic {
-            Topic::Chat(to) => Some(to.clone()),
-            Topic::Convers(_) => None,
-        };
-        match self.bus.moved_to(&who.to_string(), within) {
-            Some(to) => self.server.moved(who, to),
-            None => self.server.departed_here(who, room),
-        }
+        self.server.departed_here(who, room);
     }
 
     fn command(&mut self, cmd: Command) {
@@ -284,7 +307,8 @@ impl Chat {
                 let _ = reply.send(server.topics());
             }
             Command::History { room, limit, reply } => {
-                let _ = reply.send(self.bus.history(&Topic::Chat(room), limit));
+                let lines = self.hub.history(&Topic::Chat(room));
+                let _ = reply.send(lines[lines.len().saturating_sub(limit)..].to_vec());
             }
         }
     }

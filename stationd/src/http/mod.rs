@@ -62,7 +62,6 @@ pub(crate) struct HttpState {
     pub(crate) aprs: Option<urf::aprs::client::Client>,
     pub(crate) bbs: Option<urf::mail::BbsConfig>,
     pub(crate) chat: Option<crate::chat::Handle>,
-    pub(crate) bus: Option<crate::bus::Bus>,
     pub(crate) forward: Option<urf::mail::forward::Handle>,
     pub(crate) offers: async_channel::Sender<crate::internet::Offer>,
     pub(crate) auth: urf::auth::AuthService,

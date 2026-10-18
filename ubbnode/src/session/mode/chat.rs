@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use urf::chat::message::Topic as Room;
-use urf::station::bus::{Attributes, Conference, Down, Event, Kind, Member, Node, Topic, Up};
+use urf::station::bus::{Attributes, Conference, Down, Event, Kind, Member, Node, Topic};
 use urf::tty::Tty;
 use urf::types::station;
 
@@ -111,17 +111,6 @@ struct Display {
     times: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Asked {
-    Nothing,
-    Users,
-    Joining,
-}
-
-const GREETING: std::time::Duration = std::time::Duration::from_secs(10);
-
-pub(crate) const BEHIND: &str = "*** You were disconnected from chat for falling behind.\n";
-
 pub(crate) struct Joining {
     pub(crate) caller: station::Id,
     pub(crate) attributes: Attributes,
@@ -133,8 +122,6 @@ pub(crate) struct ChatMode {
     room: Room,
     attributes: Attributes,
     display: Display,
-    asked: Asked,
-    history: Option<(jiff::Timestamp, jiff::Timestamp)>,
     greeting: Option<String>,
 }
 
@@ -171,21 +158,26 @@ fn arrived_or_left(member: &Member, what: &str) -> String {
 
 impl ChatMode {
     pub(crate) async fn join(
-        bus: urf::station::bus::Bus,
+        conferences: urf::station::bus::Conferences,
         joining: Joining,
     ) -> Result<Self, urf::station::Error> {
         let room = Room::default();
-        let join =
-            Up::Join { topic: Topic::Chat(room.clone()), attributes: joining.attributes.clone() };
-        let attached = Attached::join(bus, joining.caller, super::Kind::Chat, &join).await?;
+        let topic = Topic::Chat(room.clone());
+        let (attached, members) = Attached::join(
+            conferences,
+            joining.caller,
+            super::Kind::Chat,
+            &topic,
+            &joining.attributes,
+        )
+        .await?;
+        let greeting = format!("{}Users:\n{}", joining.greeting, listing(&members));
         Ok(Self {
             attached,
             room,
             attributes: joining.attributes,
             display: Display::default(),
-            asked: Asked::Joining,
-            history: None,
-            greeting: Some(joining.greeting),
+            greeting: Some(greeting),
         })
     }
 
@@ -193,46 +185,64 @@ impl ChatMode {
         Topic::Chat(self.room.clone())
     }
 
-    async fn update(&self) {
-        self.attached
-            .say(Up::Update { topic: self.topic(), attributes: self.attributes.clone() })
-            .await;
+    async fn update(&mut self) {
+        let (topic, attributes) = (self.topic(), self.attributes.clone());
+        let updated = self.attached.conferences().update(&topic, &attributes).await;
+        self.attached.told(updated);
+    }
+
+    async fn users(&mut self) -> String {
+        let topic = self.topic();
+        let members = self.attached.conferences().members(&topic).await;
+        let members = self.attached.told(members);
+        format!("Users in topic {}:\n{}", self.room, listing(&members))
     }
 
     async fn moved(&mut self, new: String) -> String {
         let room = Room::new(new);
-        if room != self.room {
-            self.attached.say(Up::Leave { topic: self.topic() }).await;
-            self.room = room;
-            self.attached
-                .say(Up::Join { topic: self.topic(), attributes: self.attributes.clone() })
-                .await;
-            self.asked = Asked::Users;
+        if room == self.room {
+            return format!("Topic changed to: {}\n", self.room);
         }
-        format!("Topic changed to: {}\n", self.room)
+        self.room = room;
+        let (topic, attributes) = (self.topic(), self.attributes.clone());
+        let members = self.attached.enter(&topic, &attributes).await;
+        let members = self.attached.told(members);
+        format!(
+            "Topic changed to: {}\nUsers in topic {}:\n{}",
+            self.room,
+            self.room,
+            listing(&members)
+        )
+    }
+
+    async fn history(&mut self, minutes: u32) -> String {
+        let since =
+            jiff::Timestamp::now() - jiff::SignedDuration::from_secs(i64::from(minutes) * 60);
+        let topic = self.topic();
+        let said = self.attached.conferences().history(&topic).await;
+        let said = self.attached.told(said);
+        let mut shown = format!("History (last {minutes} min):\n");
+        for down in said.iter().filter(|down| down.at >= since) {
+            if let Event::Said { from, kind, text, to, .. } = &down.event {
+                shown.extend(self.said(down, from, *kind, text, to.as_deref()));
+            }
+        }
+        shown
     }
 
     async fn command(&mut self, command: ChatCommands) -> Then {
         let shown = match command {
             ChatCommands::Topic(new) if new.is_empty() => {
-                self.attached.say(Up::Topics { conference: Conference::Chat }).await;
-                return Then::Show(None);
+                let topics = self.attached.conferences().topics(Conference::Chat).await;
+                active_topics(&self.attached.told(topics))
             }
             ChatCommands::Topic(new) => self.moved(new).await,
-            ChatCommands::Users => {
-                self.asked = Asked::Users;
-                self.attached.say(Up::Members { topic: self.topic() }).await;
-                return Then::Show(None);
-            }
+            ChatCommands::Users => self.users().await,
             ChatCommands::Send(to, text) => {
-                let to = to.to_string();
-                let say = Up::Say {
-                    topic: self.topic(),
-                    kind: Kind::Line,
-                    text: text.clone(),
-                    to: Some(to.clone()),
-                };
-                self.attached.say(say).await;
+                let (to, topic) = (to.to_string(), self.topic());
+                let said =
+                    self.attached.conferences().say(&topic, Kind::Line, &text, Some(&to)).await;
+                self.attached.told(said);
                 format!("Private to {to}: {text}\n")
             }
             ChatCommands::Name(name) if name.is_empty() => {
@@ -253,16 +263,11 @@ impl ChatMode {
             ChatCommands::Alert => toggle(&mut self.display.bells, "Bells"),
             ChatCommands::ShowNames => toggle(&mut self.display.names, "Show Names"),
             ChatCommands::Time => toggle(&mut self.display.times, "Show Time"),
-            ChatCommands::History(minutes) => {
-                let now = jiff::Timestamp::now();
-                let since = now - jiff::SignedDuration::from_secs(i64::from(minutes) * 60);
-                self.history = Some((since, now));
-                self.attached.say(Up::History { topic: self.topic() }).await;
-                format!("History (last {minutes} min):\n")
-            }
+            ChatCommands::History(minutes) => self.history(minutes).await,
             ChatCommands::Help => help(),
             ChatCommands::Bye => {
-                self.attached.leave(Up::Leave { topic: self.topic() }).await;
+                let topic = self.topic();
+                self.attached.leave(&topic).await;
                 return Then::Leave(Some(Leave::Back));
             }
             ChatCommands::Quit => return Then::Leave(None),
@@ -286,10 +291,6 @@ impl ChatMode {
         out
     }
 
-    fn replayed_too_early(&self, down: &Down) -> bool {
-        self.history.is_some_and(|(since, asked)| down.at < asked && down.at < since)
-    }
-
     fn said(
         &self,
         down: &Down,
@@ -298,9 +299,6 @@ impl ChatMode {
         text: &str,
         to: Option<&str>,
     ) -> Option<String> {
-        if self.replayed_too_early(down) {
-            return None;
-        }
         let shown = self.display.echo || !self.attached.mine(from);
         match (kind, to) {
             (_, Some(_)) if self.attached.mine(from) => None,
@@ -311,46 +309,17 @@ impl ChatMode {
             (Kind::Action | Kind::Line, None) => None,
         }
     }
-
-    fn members(&mut self, members: &[Member]) -> Option<String> {
-        match std::mem::replace(&mut self.asked, Asked::Nothing) {
-            Asked::Users => Some(format!("Users in topic {}:\n{}", self.room, listing(members))),
-            Asked::Joining => {
-                let greeting = self.greeting.take().unwrap_or_default();
-                Some(format!("{greeting}Users:\n{}", listing(members)))
-            }
-            Asked::Nothing => None,
-        }
-    }
-
-    async fn greet(&mut self, tty: &mut Tty) -> Option<Leave> {
-        while self.greeting.is_some() {
-            let shown = match tokio::time::timeout(GREETING, self.attached.heard()).await {
-                Ok(Ok(down)) => self.heard(&down),
-                Ok(Err(gone)) => return relay::gone(tty, gone, BEHIND).await,
-                Err(_) => self.greeting.take(),
-            };
-            if let Some(text) = shown
-                && tty.send(&text).await.is_err()
-            {
-                return None;
-            }
-        }
-        None
-    }
 }
 
 impl Relay for ChatMode {
-    const BEHIND: &'static str = BEHIND;
-
     fn attached(&mut self) -> &mut Attached {
         &mut self.attached
     }
 
-    fn rejoin(&mut self) -> Up {
-        self.asked = Asked::Users;
-        self.greeting = None;
-        Up::Join { topic: self.topic(), attributes: self.attributes.clone() }
+    async fn rejoin(&mut self) -> Result<Option<String>, urf::station::Error> {
+        let (topic, attributes) = (self.topic(), self.attributes.clone());
+        let members = self.attached.enter(&topic, &attributes).await?;
+        Ok(Some(format!("Users in topic {}:\n{}", self.room, listing(&members))))
     }
 
     async fn typed(&mut self, line: &str) -> Then {
@@ -359,10 +328,9 @@ impl Relay for ChatMode {
             return Then::Show(None);
         }
         let Some(command) = line.strip_prefix('/') else {
-            let text = line.to_owned();
-            self.attached
-                .say(Up::Say { topic: self.topic(), kind: Kind::Line, text, to: None })
-                .await;
+            let topic = self.topic();
+            let said = self.attached.conferences().say(&topic, Kind::Line, line, None).await;
+            self.attached.told(said);
             return Then::Show(None);
         };
         let bound = match definitions().resolve(command) {
@@ -376,14 +344,10 @@ impl Relay for ChatMode {
     }
 
     fn heard(&mut self, down: &Down) -> Option<String> {
-        if let Event::Topics { topics, .. } = &down.event {
-            return Some(active_topics(topics));
-        }
-        if down.event.topic() != Some(&self.topic()) {
+        if *down.event.topic() != self.topic() {
             return None;
         }
         match &down.event {
-            Event::Joined { members, .. } => self.members(members),
             Event::Arrived { member, .. } if !self.attached.mine(member) => {
                 Some(arrived_or_left(member, "joined"))
             }
@@ -399,10 +363,7 @@ impl Relay for ChatMode {
             Event::Invited { from, .. } => {
                 Some(format!("*** {} invites you to {}\n", from.callsign, self.room))
             }
-            Event::Arrived { .. }
-            | Event::Departed { .. }
-            | Event::Changed { .. }
-            | Event::Topics { .. } => None,
+            Event::Arrived { .. } | Event::Departed { .. } | Event::Changed { .. } => None,
         }
     }
 }
@@ -426,10 +387,12 @@ fn active_topics(topics: &[(Topic, Vec<Member>)]) -> String {
 #[async_trait]
 impl Mode for ChatMode {
     async fn run(&mut self, tty: &mut Tty, state: &mut State) -> Option<Leave> {
-        if let Err(left) = relay::renew(self, tty).await {
-            return Some(left);
+        if let Some(greeting) = self.greeting.take()
+            && tty.send(&greeting).await.is_err()
+        {
+            return None;
         }
-        if let Some(left) = self.greet(tty).await {
+        if let Err(left) = relay::renew(self, tty).await {
             return Some(left);
         }
         relay::relay(self, tty, state).await

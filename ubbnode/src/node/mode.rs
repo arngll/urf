@@ -301,8 +301,8 @@ mod tests {
         config.services.get_or_insert_with(Default::default).convers =
             Some(urf::config::ConversConfig::default());
         let (ts, _cancel) = crate::test_util::spawn_station_with_config(config);
-        let (bus, _fake) = urf::test_util::fake_bus().await;
-        let services = ServiceHandles { bus: Some(bus), ..Default::default() };
+        let (conferences, _fake) = urf::test_util::fake_conferences().await;
+        let services = ServiceHandles { conferences: Some(conferences), ..Default::default() };
         let make =
             factory(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
         let mut state = test_state();

@@ -12,8 +12,8 @@ daemon.  Paths below are as the tree was when it was written:
 **Status (2026-10-16).**  The plan in section 5 has landed, one bead
 each under urf-5l8: the stores across processes (urf-5l8.1), shared
 code in `urf` (.2), `proto/station` (.3), the session manager (.4),
-packetd's configuration (.5), `Call` (.6), the bus and the chat and
-CONVERS components (.7), the station's services (.8), the Internet
+packetd's configuration (.5), `Call` (.6), the chat and CONVERS
+components (.7, reworked as publish/subscribe in .20), the station's services (.8), the Internet
 servers (.9), ubbnode as a per-session program (.10), the live tests
 (.11), the ttylink operator port (.12) and these documents (.13).
 
@@ -403,7 +403,7 @@ environment (4.6).  It:
   lines in cooked mode and bytes in raw mode from stationd's
   discipline, and setting mode and echo through `Tty` (4.1.1);
 - places outgoing calls through the station socket (4.5);
-- takes part in chat and CONVERS on the bus (4.4.1), and reaches
+- takes part in chat and CONVERS through `Conferences` (4.4.1), and reaches
   forwarding and the session table through the station socket;
 - subscribes to packetd's `Monitor` for the MONITOR command, and reads
   NODES, ROUTES, LINKS and PORTS from packetd, through `urf::packetd`;
@@ -421,16 +421,16 @@ Decided (owner, 2026-10-16): chat and CONVERS talk to remote systems,
 so their link side is stationd's.  The users taking part
 interactively run programs separate from stationd: ubbnode in its
 chat or CONVERS mode.  stationd's chat and CONVERS components reach
-those programs over a local publish/subscribe bus (4.4.1), not by a
-per-session call.  Everything else in classes (b) and (c) is
+those programs by publish/subscribe (4.4.1), not by a per-session
+call.  Everything else in classes (b) and (c) is
 stationd's.
 
 | What | Where | Reached by a session through |
 |---|---|---|
 | session table | stationd | station socket, `Sessions` |
-| the bus, and on it the chat rooms and CONVERS channels | stationd | station socket, `Bus` |
-| chat links to other nodes: RTL handshake, keepalives, gossip relay, duplicate suppression | stationd's chat component, a bus client | — |
-| CONVERS host links | stationd's CONVERS component, a bus client | — |
+| the chat rooms and CONVERS channels | stationd | station socket, `Conferences`, and the `PUB` socket |
+| chat links to other nodes: RTL handshake, keepalives, gossip relay, duplicate suppression | stationd's chat component | — |
+| CONVERS host links | stationd's CONVERS component | — |
 | forwarding schedule, outbound forward sessions, connect scripts, housekeeping | stationd | station socket, `Forward` |
 | outgoing calls for a session | stationd | station socket, `Call` |
 | beacons, mail beacons, MHEARD updater, heard trimming, WP housekeeping, ISP gateway, UPnP | stationd | — |
@@ -451,7 +451,7 @@ packet.v1 circuits.
 link protocols, the gossip relay and duplicate suppression go to
 stationd's components.  The user's side, reading slash commands and
 formatting what is heard, goes to ubbnode's chat and CONVERS modes.
-Who is in which room or channel is the bus's presence (4.4.1).
+Who is in which room or channel is the component's (4.4.1).
 
 Code placement (decided, owner, 2026-10-16): what both stationd and
 ubbnode use is in `urf`, since programs never depend on programs
@@ -459,7 +459,7 @@ ubbnode use is in `urf`, since programs never depend on programs
 record types (`urf::store::{message, profile, wp, hadr, mheard}`);
 mail filters and delivery, the FBB, B1/B2, ABTP and DIDADIT
 protocols and the sessions that answer them (`urf::mail`); and the
-chat and CONVERS wire formats the bus messages carry.  What only
+chat and CONVERS wire formats and the conference events.  What only
 stationd uses moves to stationd: the components, the forwarding
 schedule (`stationd::mail::forwarding`), mail routing, R: lines,
 RFC 822 mail, White Pages, connect scripts, the outbound forward
@@ -480,7 +480,7 @@ child speaks only as its own session's caller, and stationd closes it
 when the session ends.  The services:
 
 - **`Tty`**: the line discipline's control (4.1.1).
-- **`Bus`**: chat and CONVERS (4.4.1).
+- **`Conferences`**: chat and CONVERS (4.4.1).
 - **`Call`**: an outgoing call for this session (4.5).
 - **`Forward`**: the requests of `forward/service.rs`'s
   `ForwardCommand` that need the schedule: `ReceiveMessage`,
@@ -498,136 +498,117 @@ when the session ends.  The services:
   outside the child's own output; only a sysop's session may.  There
   is no other table: `urf::sessions` is gone (urf-6ku.21, urf-6ku.22).
 
-#### 4.4.1 The bus
+#### 4.4.1 Conferences
 
-The bus is a task in stationd.  Its clients are the processes stationd
-spawned, each through `Bus` on its own station socket, and stationd's
-chat and CONVERS components in-process.  It has no socket of its own:
-every participant is a session stationd spawned, so the station
-socket already says who is speaking, which a shared socket among
-processes of one user could not.
+Decided (owner, 2026-10-18): chat and CONVERS are publish/subscribe,
+as ZeroMQ is.  A participant subscribes to its conference's events
+and says what it does with an RPC to stationd; stationd's chat or
+CONVERS component, which owns the rooms or channels, their members,
+the links and the history, publishes what follows, and each
+participant filters what it hears.  A private line goes to its
+addressee alone; everything else is published.  Peer nodes are not
+participants: a component speaks to them directly on its links.
 
 **Topics.**  A topic is a name: `chat/<room>` for a chat room and
-`convers/<channel>` for a CONVERS channel, its number in decimal.  The
-chat component subscribes to every `chat/` topic and the CONVERS
-component to every `convers/` topic.  A topic exists while anyone is
-joined to it.
+`convers/<channel>` for a CONVERS channel, its number in decimal.
+A topic exists while anyone is joined to it.  A station has one
+more, `to/<CALLSIGN>/`, which carries the private lines and the
+invitations meant for that callsign alone.
 
 **A member** is a callsign, the node it is on (this station, or the
 remote node a link reported it from), and its attributes: the name
 and QTH from the profile store for chat, and the personal text for
 CONVERS.
 
-**Messages.**  `Bus` is one bidirectional stream per process.  Up,
-from a participant:
+**Events.**  stationd binds one ZeroMQ `PUB` socket, an `ipc://`
+endpoint in the station's data directory.  Each event is two frames:
+the topic, then a `station.v1.Down`.  A participant subscribes, with
+`urf::station::bus::Subscription`, to its conference's prefix
+(`chat/` or `convers/`) and to its own `to/<CALLSIGN>/`, and keeps
+what concerns the topic it is on.
 
-| Message | Meaning |
+| Event | Meaning |
 |---|---|
-| `Join{topic, attributes}` | join the topic as this session's caller |
+| `Arrived{topic, member}` | someone joined |
+| `Departed{topic, member}` | someone left, or their session or link ended |
+| `Said{topic, from, kind, text, to}` | a line, to the topic, or to one member under `to/` |
+| `Changed{topic, member}` | someone's attributes or name changed |
+| `Invited{topic, from, to}` | CONVERS: an invitation, under `to/` |
+| `TopicSet{topic, by, text}` | CONVERS: a channel's topic |
+
+Every event also carries:
+
+- `at`: when stationd heard it, or the time a link reported for it;
+- `origin`: said here, or heard over a link, naming that link's node;
+- `sequence`: its place in the topic's one order.
+
+`kind` tells a line said from a line acted (an action) and from a
+notice the component itself publishes.
+
+**Requests.**  `Conferences` on the station socket:
+
+| RPC | Meaning |
+|---|---|
+| `Endpoint` | the `PUB` socket's endpoint, to subscribe to |
+| `Join{topic, attributes}` → `Joined` | join the topic as this session's caller; the reply is who is on it.  A join while on another topic of the conference is a move |
 | `Leave{topic}` | leave it |
 | `Say{topic, kind, text, to}` | say a line to the topic, or to one member of the conference when `to` is set |
 | `Update{topic, attributes}` | change one's attributes |
 | `Rename{name}` | CONVERS: take another name (`/name`) |
 | `Invite{to, topic}` | CONVERS: invite a member to a channel |
 | `SetTopic{topic, text}` | CONVERS: set a channel's topic |
-| `Members{topic}` | ask for the topic's members again |
-| `History{topic}` | chat: ask for the room's past lines |
-| `Topics{conference}` | chat: ask for every topic and who is on each (`/T` alone) |
-
-Down, to every member of the topic, in one order per topic:
-
-| Message | Meaning |
-|---|---|
-| `Joined{topic, members}` | to the joiner only, and in answer to `Members`: who is on the topic now |
-| `Arrived{topic, member}` | someone joined |
-| `Departed{topic, member}` | someone left, or their session or link ended |
-| `Said{topic, from, kind, text, to}` | a line, to the topic or to one member |
-| `Changed{topic, member}` | someone's attributes or name changed |
-| `Invited{topic, from, to}` | CONVERS: an invitation |
-| `TopicSet{topic, by, text}` | CONVERS: a channel's topic |
-| `TopicList{conference, topics}` | to the asker only, in answer to `Topics`: each topic with its members, as `Joined` carries them; it belongs to no topic and its sequence is 0 |
-
-Every message down also carries:
-
-- `at`: when stationd heard it, or the time a link reported for it;
-- `origin`: said here, or heard over a link, naming that link's node;
-- `sequence`: its place in the topic's one order, so a participant
-  sees a gap and orders replayed history against what it hears live.
-
-`kind` tells a line said from a line acted (an action) and from a
-notice the component itself publishes.
+| `Members{topic}` → `Joined` | who is on the topic now |
+| `History{topic}` → `HistoryReply` | chat: the room's past lines |
+| `Topics{conference}` → `TopicList` | chat: every topic and who is on each (`/T` alone) |
 
 `to`, in `Say` and `Said`, names a member of the conference (chat or
 CONVERS), not of one topic, as CONVERS `UMSG` and BPQ's private
 messages reach a user wherever they are.
 
 stationd stamps `from` and the member in `Join` with the session's
-caller, so a participant cannot speak as anyone else.  The
-components publish for remote members with the remote node named,
-and hear everything said locally, which they relay on their links.
+caller, so a participant cannot speak as anyone else.  When a
+session's station socket closes, the component publishes `Departed`
+for each topic its caller was on.
 
-The bus carries what was said and who said it, not how it is shown.
-Each UI is a ubbnode mode (`ubbnode chat`, `ubbnode convers`), which
-formats what it hears as its conference does: BPQ's `KZ2X:` style,
-CONVERS's `<kz2x>:`, bells and join notices.  A mode keeps only its
-display state (verbose, sounds); what other stations see of a
-member is the component's.
+What is published carries what was said and who said it, not how it
+is shown.  Each UI is a ubbnode mode (`ubbnode chat`, `ubbnode
+convers`), which formats what it hears as its conference does: BPQ's
+`KZ2X:` style, CONVERS's `<kz2x>:`, bells and join notices.  A mode
+keeps only its display state (verbose, sounds); what other stations
+see of a member is the component's.
 
-**Joining, leaving, saying, hearing.**  A participant joins with
-`Join` and learns the topic's members from `Joined`; it says with
-`Say` and hears every `Said`, `Arrived`, `Departed` and `Changed` on
-its topics, its own `Said` included, so every member sees one order.
-Changing chat topic or CONVERS channel is `Leave` then `Join`.  When
-a participant's stream or session ends, the bus publishes `Departed`
-for each topic it was on.
+**A subscriber that falls behind** loses events: the `PUB` socket
+drops what a subscriber's queue, 1000 messages, cannot hold, and
+nothing is told of it.  A subscriber connects a moment after it
+subscribes, and what is published before it is connected is not
+heard; `Join` answers with the members for that reason.
 
-**A reader that falls behind.**  The bus drops nothing.  Each
-reader's queue has a limit; while a reader's queue stays at or over
-its limit for longer than a configured period, or reaches a hard
-cap, the bus ends that reader's `Bus` stream with
-`RESOURCE_EXHAUSTED` and publishes `Departed` for it on every topic,
-so a slow RF user cannot hold up a room and no reader ever sees a
-gap.  The rule is the same for every reader, the chat and CONVERS
-components' links included.  The mode tells its caller it was
-disconnected for falling behind.  A caller who enters the mode again
-is attached anew: the mode, which keeps its room or channel, its
-attributes and its display state, opens a new `Bus` stream, joins
-again and lists who is there (urf-5l8.19).
-
-**History.**  The bus keeps none.  The chat component keeps each
-room's recent lines, those said here and those heard over its links,
-and the CONVERS component each channel's; a joiner who asks
-(`History`) gets them as `Said` messages to that member only, with
-their original `at`, `origin` and `sequence`.  Both components keep
-it the same way: the component's own end of the bus
-(`bus::Component`, owned by the component's task) remembers each
-line it publishes or hears, up to the number the component sets, and
-answers `History` itself.
+**History.**  The chat component keeps each room's recent lines,
+those said here and those heard over its links, and the CONVERS
+component each channel's; `History` answers with them, with their
+original `at`, `origin` and `sequence`.  A private line is not kept.
 
 **Two conferences.**  Chat and CONVERS are two components with two
 topic spaces and no bridge: a chat member and a CONVERS member never
 see each other.
 
-**As built** (urf-5l8.7).  `Arrived` goes to every member of the
-topic but the joiner, who has `Joined` instead; `Joined`, whether
-for a join or in answer to `Members`, carries the sequence of the
-topic's latest message.  `Departed` goes to the members who remain.
-A private `Said` goes to every member of the conference whose
-callsign or name is `to`, and to the speaker.  `Rename` changes the
-member's name on every CONVERS channel it is on.  A reader's limit
-is 64 messages, its hard cap 1024, and the period 60 seconds, for
-the bus's readers and the components' links alike; these are
-stationd's constants, not yet the station configuration's.  Each
-component keeps the last 1440 lines of each room or channel.  A
-component takes a member's `Leave` followed at once by its `Join` as
-one move on its links (BPQ's topic frame, CONVERS's channel change).
-On the links, a `Notice` is not relayed and an action goes as a
-line.  A caller at the chat or CONVERS address whose callsign is one
-of that component's configured links is a link, handed to the
-component; anyone else gets `ubbnode chat` or `ubbnode convers`.  A
-member at another CONVERS host goes on the bus under its conference
-name; a member here who gives no name is known to the other hosts
-by its callsign in lower case.
+**As built** (urf-5l8.20).  Each component's task owns a
+`stationd::hub::Hub`: its members, rooms or channels, sequences and
+history, a pure state machine that answers each request and returns
+what to publish.  `hub::Publisher` owns the `PUB` socket on a thread
+of its own.  A private `Said` goes to `to/` of every member of the
+conference whose callsign or name is `to`, and of the speaker.
+`Rename` changes the member's name on every CONVERS channel it is
+on.  Each component keeps the last 1440 lines of each room or
+channel.  A component takes a member's move as one move on its links
+(BPQ's topic frame, CONVERS's channel change).  On the links, a
+`Notice` is not relayed and an action goes as a line.  A caller at
+the chat or CONVERS address whose callsign is one of that
+component's configured links is a link, handed to the component;
+anyone else gets `ubbnode chat` or `ubbnode convers`.  A member at
+another CONVERS host is published under its conference name; a
+member here who gives no name is known to the other hosts by its
+callsign in lower case.
 
 ### 4.5 Outgoing calls
 
@@ -800,7 +781,7 @@ what is true when it closes.
    DIDADIT protocols, and the chat and CONVERS wire formats.
    Criterion: ubbnode and stationd build against them in `urf`, and
    their tests pass there.
-3. **`proto/station`**: `station.v1` with `Tty`, `Bus`, `Call`,
+3. **`proto/station`**: `station.v1` with `Tty`, `Conferences`, `Call`,
    `Forward` and `Sessions`, and a client handle in `urf` over an
    inherited descriptor 3.  Criterion: the proto round-trip tests
    pass.
@@ -829,14 +810,14 @@ what is true when it closes.
    source callsign for an RF, a telnet and an SSH caller, and
    `PERMISSION_DENIED` for a caller logged in as the station callsign
    and for one who has not proved they may transmit.
-7. **The bus and the chat and CONVERS components.**  The bus as 4.4.1
-   says; the components hold the links and relay to and from the
-   bus.  Criterion: tests with two `Bus` clients assert the exact
-   `Joined`, `Arrived`, `Said` and `Departed` sequences, that a reader
-   held at its limit past the period is disconnected and departs,
-   that `from` is the session's caller whatever the client sends, and
-   that a line said locally is relayed on a chat link and a CONVERS
-   link to a simulated peer, and a line from the peer is heard.
+7. **The chat and CONVERS components.**  Conferences as 4.4.1 says;
+   the components hold the links and relay to and from their members.
+   Criterion: the hub's tests assert the exact `Arrived`, `Said` and
+   `Departed` it publishes and where, that `from` is the session's
+   caller whatever the client sends, and that a private line goes to
+   its addressee and the speaker alone; and a line said locally is
+   relayed on a chat link and a CONVERS link to a simulated peer, and
+   a line from the peer is heard by subscribers.
 8. **stationd hosts the other services**: the forwarding schedule and
    outbound forwarding, `Forward` and `Sessions`, beacons, mail
    beacons, MHEARD, heard trimming, WP housekeeping, the ISP gateway
@@ -852,7 +833,7 @@ what is true when it closes.
     environment, opens the stores, runs one `Session` with no
     `urf::tty` of its own, sets raw, cooked and echo through `Tty`
     (BBS binary transfer, DIDADIT, ABTP, password entry), places
-    `CONNECT` through `Call`, and uses `Bus`, `Forward` and
+    `CONNECT` through `Call`, and uses `Conferences`, `Forward` and
     `Sessions`.  Everything 4.2 lists as leaving it is deleted.
     Criterion: ubbnode's unit tests pass, and a test runs the binary
     over a socket pair with a fixed environment and a test `station.v1`
@@ -885,7 +866,7 @@ The owner's answers to this document's open questions, 2026-10-16:
 
 1. **Shared state and services.**  The link side of chat and CONVERS
    is stationd's; the users run separate programs that reach
-   stationd's components over a local publish/subscribe bus;
+   stationd's components by publish/subscribe;
    everything else in (b) and (c) is stationd's (4.3, 4.4.1).
 2. **The station's own callsign.**  Forbidden: a program run for a
    user never connects out as the station's callsign.  Enforced at
@@ -907,19 +888,18 @@ The owner's answers to what section 7 left open, 2026-10-16:
 8. **History.**  The chat component keeps each room's history, lines
    heard over links included, and the CONVERS component keeps each
    channel's; each answers a joiner's request with `Said` messages to
-   that member only; the bus keeps none (4.4.1).
+   that member only (4.4.1).
 9. **`Call` through stationd** is accepted (4.5).
-10. **The bus's metadata.**  Every message down carries `at`,
-    `origin`, `sequence` and `kind`; a private line's `to` names a
-    member of the conference; CONVERS's rename, invite and channel
-    topic and the `Members`, `History` and `Topics` requests are bus messages;
-    each UI is a ubbnode mode that formats what the bus carries
-    (4.4.1).
+10. **The events' metadata.**  Every event carries `at`, `origin`,
+    `sequence` and `kind`; a private line's `to` names a member of the
+    conference; CONVERS's rename, invite and channel topic and the
+    `Members`, `History` and `Topics` requests are RPCs; each UI is a
+    ubbnode mode that formats what is published (4.4.1).
 11. **No bridge.**  Chat and CONVERS are two components in stationd
     with separate topic spaces and no bridge between them (4.4.1).
-12. **A reader that falls behind** is disconnected once its queue
-    stays at its limit past a configured period; the bus never drops
-    a message (4.4.1).
+12. **A subscriber that falls behind** loses what its queue cannot
+    hold (owner, 2026-10-18, choosing ZeroMQ `PUB`/`SUB`; until then
+    such a reader was disconnected and nothing was dropped) (4.4.1).
 
 ## 7. Still open
 

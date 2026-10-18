@@ -78,8 +78,24 @@ message DrainRequest {
 
 message DrainReply {}
 
-service Bus {
-  rpc Attach(stream Up) returns (stream Down);
+service Conferences {
+  rpc Endpoint(EndpointRequest) returns (EndpointReply);
+  rpc Join(JoinRequest) returns (Joined);
+  rpc Leave(LeaveRequest) returns (Done);
+  rpc Say(SayRequest) returns (Done);
+  rpc Update(UpdateRequest) returns (Done);
+  rpc Rename(RenameRequest) returns (Done);
+  rpc Invite(InviteRequest) returns (Done);
+  rpc SetTopic(SetTopicRequest) returns (Done);
+  rpc Members(MembersRequest) returns (Joined);
+  rpc History(HistoryRequest) returns (HistoryReply);
+  rpc Topics(TopicsRequest) returns (TopicList);
+}
+
+message Done {}
+
+message HistoryReply {
+  repeated Down said = 1;
 }
 
 enum Conference {
@@ -123,65 +139,56 @@ enum Kind {
   KIND_NOTICE = 3;
 }
 
-message Up {
-  oneof message {
-    Join join = 1;
-    Leave leave = 2;
-    Say say = 3;
-    Update update = 4;
-    Rename rename = 5;
-    Invite invite = 6;
-    SetTopic set_topic = 7;
-    Members members = 8;
-    History history = 9;
-    Topics topics = 10;
-  }
+message EndpointRequest {}
+
+message EndpointReply {
+  string address = 1;
 }
 
-message Join {
+message JoinRequest {
   Topic topic = 1;
   Attributes attributes = 2;
 }
 
-message Leave {
+message LeaveRequest {
   Topic topic = 1;
 }
 
-message Say {
+message SayRequest {
   Topic topic = 1;
   Kind kind = 2;
   string text = 3;
   optional string to = 4;
 }
 
-message Update {
+message UpdateRequest {
   Topic topic = 1;
   Attributes attributes = 2;
 }
 
-message Rename {
+message RenameRequest {
   string name = 1;
 }
 
-message Invite {
+message InviteRequest {
   string to = 1;
   Topic topic = 2;
 }
 
-message SetTopic {
+message SetTopicRequest {
   Topic topic = 1;
   string text = 2;
 }
 
-message Members {
+message MembersRequest {
   Topic topic = 1;
 }
 
-message History {
+message HistoryRequest {
   Topic topic = 1;
 }
 
-message Topics {
+message TopicsRequest {
   Conference conference = 1;
 }
 
@@ -190,14 +197,12 @@ message Down {
   Node origin = 2;
   uint64 sequence = 3;
   oneof message {
-    Joined joined = 4;
     Arrived arrived = 5;
     Departed departed = 6;
     Said said = 7;
     Changed changed = 8;
     Invited invited = 9;
     TopicSet topic_set = 10;
-    TopicList topic_list = 11;
   }
 }
 

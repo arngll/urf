@@ -35,12 +35,6 @@ pub enum Error {
     Malformed(&'static str),
 }
 
-impl Error {
-    pub fn fell_behind(&self) -> bool {
-        matches!(self, Self::Status(status) if status.code() == tonic::Code::ResourceExhausted)
-    }
-}
-
 impl From<Protocol> for v1::Protocol {
     fn from(protocol: Protocol) -> Self {
         match protocol {
@@ -110,8 +104,8 @@ impl Socket {
         tty::Tty::new(self.channel.clone())
     }
 
-    pub fn bus(&self) -> bus::Bus {
-        bus::Bus::new(self.channel.clone())
+    pub fn conferences(&self) -> bus::Conferences {
+        bus::Conferences::new(self.channel.clone())
     }
 
     pub fn calls(&self) -> call::Calls {

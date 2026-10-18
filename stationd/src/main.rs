@@ -3,11 +3,11 @@
 //! Design: [session-daemon](/docs/stationd/design/session-daemon.md)
 
 mod backlog;
-mod bus;
 mod chat;
 mod convers;
 mod forward;
 mod http;
+mod hub;
 mod internet;
 mod isp;
 mod mail;
@@ -32,9 +32,8 @@ use urf::config::summary::summary;
 use urf::config::{Command, Invocation};
 
 const GRACE: Duration = Duration::from_secs(5);
-const BUS: backlog::Limits =
-    backlog::Limits { limit: 64, cap: 1024, period: Duration::from_secs(60) };
 const MONITOR: usize = 64;
+const CONFERENCES: &str = "conferences.sock";
 
 fn engine_state(sc: &urf::config::Config) -> String {
     match &sc.tnc {
@@ -89,15 +88,22 @@ fn own_callsigns(
 fn components(
     sc: &urf::config::Config,
     packetd: Option<Arc<urf::packetd::Protocol>>,
-    bus: &bus::Bus,
+    publisher: &hub::Publisher,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> router::Components {
     let clock = urf::types::time::Clock::system();
     let chat = chat::Config::from_station_config(sc).map(|config| {
-        chat::spawn(config, packetd.clone(), bus, clock.clone(), cancel.child_token())
+        chat::spawn(config, packetd.clone(), publisher.clone(), clock.clone(), cancel.child_token())
     });
     let convers = sc.services.as_ref().and_then(|s| s.convers.as_ref()).map(|config| {
-        convers::spawn(config, &sc.station.id, packetd, bus, clock.clone(), cancel.child_token())
+        convers::spawn(
+            config,
+            &sc.station.id,
+            packetd,
+            publisher.clone(),
+            clock.clone(),
+            cancel.child_token(),
+        )
     });
     router::Components { chat, convers }
 }
@@ -151,17 +157,26 @@ async fn main() -> anyhow::Result<()> {
     };
     let (forward, running) = services::start(&station, &cancel);
     let calls = session::call::Calls::new(packetd.clone(), own_callsigns(sc, &destinations));
-    let bus = bus::Bus::spawn(urf::types::time::Clock::system(), BUS);
+    std::fs::create_dir_all(&sc.storage.data_dir)?;
+    let publisher = hub::Publisher::bind(&format!(
+        "ipc://{}",
+        sc.storage.data_dir.join(CONFERENCES).display()
+    ))?;
+    let components = components(sc, packetd.clone(), &publisher, &cancel);
+    let conferencing = session::Conferencing {
+        chat: components.chat.as_ref().map(|chat| chat.service().clone()),
+        convers: components.convers.as_ref().map(|convers| convers.service().clone()),
+        endpoint: publisher.endpoint().to_owned(),
+    };
     let manager = session::Manager::new(
         config_path,
         table.clone(),
         calls.clone(),
-        bus.clone(),
+        conferencing,
         Some(forward.clone()),
         auth.clone(),
         GRACE,
     );
-    let components = components(sc, packetd.clone(), &bus, &cancel);
     let chat = components.chat.clone();
     let router = Arc::new(router::Router::new(
         destinations.clone(),
@@ -213,7 +228,6 @@ async fn main() -> anyhow::Result<()> {
             aprs: aprs.clone(),
             bbs: bbs.clone(),
             chat: chat.clone(),
-            bus: Some(bus.clone()),
             forward: servers.forward.clone(),
             offers: offers.clone(),
             auth: auth.clone(),

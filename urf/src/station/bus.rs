@@ -2,7 +2,6 @@
 
 use jiff::Timestamp;
 use station_api::v1;
-use tokio::sync::mpsc;
 use tonic::transport::Channel;
 
 use super::Error;
@@ -73,43 +72,49 @@ pub enum Kind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Up {
-    Join { topic: Topic, attributes: Attributes },
-    Leave { topic: Topic },
-    Say { topic: Topic, kind: Kind, text: String, to: Option<String> },
-    Update { topic: Topic, attributes: Attributes },
-    Rename { name: String },
-    Invite { to: String, topic: Topic },
-    SetTopic { topic: Topic, text: String },
-    Members { topic: Topic },
-    History { topic: Topic },
-    Topics { conference: Conference },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    Joined { topic: Topic, members: Vec<Member> },
     Arrived { topic: Topic, member: Member },
     Departed { topic: Topic, member: Member },
     Said { topic: Topic, from: Member, kind: Kind, text: String, to: Option<String> },
     Changed { topic: Topic, member: Member },
     Invited { topic: Topic, from: Member, to: String },
     TopicSet { topic: Topic, by: Member, text: String },
-    Topics { conference: Conference, topics: Vec<(Topic, Vec<Member>)> },
 }
 
 impl Event {
-    pub fn topic(&self) -> Option<&Topic> {
-        Some(match self {
-            Self::Joined { topic, .. }
-            | Self::Arrived { topic, .. }
+    pub fn topic(&self) -> &Topic {
+        match self {
+            Self::Arrived { topic, .. }
             | Self::Departed { topic, .. }
             | Self::Said { topic, .. }
             | Self::Changed { topic, .. }
             | Self::Invited { topic, .. }
             | Self::TopicSet { topic, .. } => topic,
-            Self::Topics { .. } => return None,
-        })
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Address {
+    Topic(Topic),
+    Station(String),
+}
+
+impl Address {
+    pub fn frame(&self) -> String {
+        match self {
+            Self::Topic(topic) => topic.to_string(),
+            Self::Station(call) => format!("to/{}/", call.to_ascii_uppercase()),
+        }
+    }
+}
+
+impl Conference {
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Chat => "chat/",
+            Self::Convers => "convers/",
+        }
     }
 }
 
@@ -260,72 +265,6 @@ impl From<Kind> for v1::Kind {
     }
 }
 
-impl TryFrom<v1::Up> for Up {
-    type Error = Error;
-
-    fn try_from(up: v1::Up) -> Result<Self, Error> {
-        use v1::up::Message as M;
-        Ok(match up.message.ok_or(Error::Malformed("message"))? {
-            M::Join(join) => Self::Join {
-                topic: topic(join.topic)?,
-                attributes: join.attributes.unwrap_or_default().into(),
-            },
-            M::Leave(leave) => Self::Leave { topic: topic(leave.topic)? },
-            M::Say(say) => Self::Say {
-                kind: say.kind().try_into()?,
-                topic: topic(say.topic)?,
-                text: say.text,
-                to: say.to,
-            },
-            M::Update(update) => Self::Update {
-                topic: topic(update.topic)?,
-                attributes: update.attributes.unwrap_or_default().into(),
-            },
-            M::Rename(rename) => Self::Rename { name: rename.name },
-            M::Invite(invite) => Self::Invite { to: invite.to, topic: topic(invite.topic)? },
-            M::SetTopic(set) => Self::SetTopic { topic: topic(set.topic)?, text: set.text },
-            M::Members(members) => Self::Members { topic: topic(members.topic)? },
-            M::History(history) => Self::History { topic: topic(history.topic)? },
-            M::Topics(topics) => Self::Topics { conference: topics.conference().try_into()? },
-        })
-    }
-}
-
-impl From<&Up> for v1::Up {
-    fn from(up: &Up) -> Self {
-        use v1::up::Message as M;
-        let message = match up {
-            Up::Join { topic, attributes } => {
-                M::Join(v1::Join { topic: Some(topic.into()), attributes: Some(attributes.into()) })
-            }
-            Up::Leave { topic } => M::Leave(v1::Leave { topic: Some(topic.into()) }),
-            Up::Say { topic, kind, text, to } => M::Say(v1::Say {
-                topic: Some(topic.into()),
-                kind: v1::Kind::from(*kind).into(),
-                text: text.clone(),
-                to: to.clone(),
-            }),
-            Up::Update { topic, attributes } => M::Update(v1::Update {
-                topic: Some(topic.into()),
-                attributes: Some(attributes.into()),
-            }),
-            Up::Rename { name } => M::Rename(v1::Rename { name: name.clone() }),
-            Up::Invite { to, topic } => {
-                M::Invite(v1::Invite { to: to.clone(), topic: Some(topic.into()) })
-            }
-            Up::SetTopic { topic, text } => {
-                M::SetTopic(v1::SetTopic { topic: Some(topic.into()), text: text.clone() })
-            }
-            Up::Members { topic } => M::Members(v1::Members { topic: Some(topic.into()) }),
-            Up::History { topic } => M::History(v1::History { topic: Some(topic.into()) }),
-            Up::Topics { conference } => {
-                M::Topics(v1::Topics { conference: v1::Conference::from(*conference).into() })
-            }
-        };
-        Self { message: Some(message) }
-    }
-}
-
 impl TryFrom<v1::Down> for Down {
     type Error = Error;
 
@@ -334,10 +273,6 @@ impl TryFrom<v1::Down> for Down {
         let at = down.at.ok_or(Error::Malformed("time"))?;
         let at = Timestamp::new(at.seconds, at.nanos).map_err(malformed("time"))?;
         let event = match down.message.ok_or(Error::Malformed("message"))? {
-            M::Joined(joined) => {
-                let (topic, members) = joined_of(joined)?;
-                Event::Joined { topic, members }
-            }
             M::Arrived(arrived) => {
                 Event::Arrived { topic: topic(arrived.topic)?, member: member(arrived.member)? }
             }
@@ -362,10 +297,6 @@ impl TryFrom<v1::Down> for Down {
             M::TopicSet(set) => {
                 Event::TopicSet { topic: topic(set.topic)?, by: member(set.by)?, text: set.text }
             }
-            M::TopicList(list) => Event::Topics {
-                conference: list.conference().try_into()?,
-                topics: list.topics.into_iter().map(joined_of).collect::<Result<_, _>>()?,
-            },
         };
         Ok(Self {
             at,
@@ -381,16 +312,11 @@ fn joined_of(joined: v1::Joined) -> Result<(Topic, Vec<Member>), Error> {
     Ok((topic(joined.topic)?, members))
 }
 
-fn joined(topic: &Topic, members: &[Member]) -> v1::Joined {
-    v1::Joined { topic: Some(topic.into()), members: members.iter().map(Into::into).collect() }
-}
-
 impl From<&Down> for v1::Down {
     fn from(down: &Down) -> Self {
         use v1::down::Message as M;
-        let topic = down.event.topic().map(Into::into);
+        let topic = Some(down.event.topic().into());
         let message = match &down.event {
-            Event::Joined { topic, members } => M::Joined(joined(topic, members)),
             Event::Arrived { member, .. } => {
                 M::Arrived(v1::Arrived { topic, member: Some(member.into()) })
             }
@@ -413,10 +339,6 @@ impl From<&Down> for v1::Down {
             Event::TopicSet { by, text, .. } => {
                 M::TopicSet(v1::TopicSet { topic, by: Some(by.into()), text: text.clone() })
             }
-            Event::Topics { conference, topics } => M::TopicList(v1::TopicList {
-                conference: v1::Conference::from(*conference).into(),
-                topics: topics.iter().map(|(topic, members)| joined(topic, members)).collect(),
-            }),
         };
         Self {
             at: Some(prost_types::Timestamp {
@@ -430,46 +352,148 @@ impl From<&Down> for v1::Down {
     }
 }
 
-const SAYING: usize = 16;
-
-pub struct Speaker {
-    up: mpsc::Sender<v1::Up>,
+pub struct Subscription {
+    downs: tokio::sync::mpsc::Receiver<Down>,
 }
 
-impl Speaker {
-    pub async fn send(&self, up: &Up) -> Result<(), Error> {
-        self.up.send(up.into()).await.map_err(|_| Error::Malformed("bus stream"))
+const HEARD: usize = 256;
+const LISTENING: i32 = 500;
+
+impl Subscription {
+    pub fn open(endpoint: &str, conference: Conference, me: &str) -> Result<Self, Error> {
+        let context = zmq::Context::new();
+        let socket = context.socket(zmq::SUB).map_err(malformed("subscription"))?;
+        socket.set_rcvtimeo(LISTENING).map_err(malformed("subscription"))?;
+        socket.connect(endpoint).map_err(malformed("subscription"))?;
+        socket.set_subscribe(conference.prefix().as_bytes()).map_err(malformed("subscription"))?;
+        let private = Address::Station(me.to_owned()).frame();
+        socket.set_subscribe(private.as_bytes()).map_err(malformed("subscription"))?;
+        let (heard, downs) = tokio::sync::mpsc::channel(HEARD);
+        std::thread::spawn(move || listen(&socket, &heard));
+        Ok(Self { downs })
+    }
+
+    pub async fn next(&mut self) -> Option<Down> {
+        self.downs.recv().await
     }
 }
 
-pub struct Listener {
-    down: tonic::Streaming<v1::Down>,
-}
-
-impl Listener {
-    pub async fn next(&mut self) -> Result<Option<Down>, Error> {
-        match self.down.message().await? {
-            Some(down) => Ok(Some(down.try_into()?)),
-            None => Ok(None),
+fn listen(socket: &zmq::Socket, heard: &tokio::sync::mpsc::Sender<Down>) {
+    use prost::Message as _;
+    while !heard.is_closed() {
+        let Ok(frames) = socket.recv_multipart(0) else { continue };
+        let Some(body) = frames.get(1) else { continue };
+        let Some(down) =
+            v1::Down::decode(body.as_slice()).ok().and_then(|down| Down::try_from(down).ok())
+        else {
+            continue;
+        };
+        if heard.blocking_send(down).is_err() {
+            return;
         }
     }
 }
 
-#[derive(Clone)]
-pub struct Bus {
-    client: v1::bus_client::BusClient<Channel>,
+pub fn frames(address: &Address, down: &Down) -> [Vec<u8>; 2] {
+    use prost::Message as _;
+    [address.frame().into_bytes(), v1::Down::from(down).encode_to_vec()]
 }
 
-impl Bus {
+#[derive(Clone)]
+pub struct Conferences {
+    client: v1::conferences_client::ConferencesClient<Channel>,
+}
+
+impl Conferences {
     pub(super) fn new(channel: Channel) -> Self {
-        Self { client: v1::bus_client::BusClient::new(channel) }
+        Self { client: v1::conferences_client::ConferencesClient::new(channel) }
     }
 
-    pub async fn attach(&mut self) -> Result<(Speaker, Listener), Error> {
-        let (up, said) = mpsc::channel(SAYING);
-        let stream = tokio_stream::wrappers::ReceiverStream::new(said);
-        let down = self.client.attach(stream).await?.into_inner();
-        Ok((Speaker { up }, Listener { down }))
+    pub async fn subscribe(
+        &mut self,
+        conference: Conference,
+        me: &str,
+    ) -> Result<Subscription, Error> {
+        let endpoint = self.client.endpoint(v1::EndpointRequest {}).await?.into_inner().address;
+        Subscription::open(&endpoint, conference, me)
+    }
+
+    pub async fn join(
+        &mut self,
+        topic: &Topic,
+        attributes: &Attributes,
+    ) -> Result<Vec<Member>, Error> {
+        let request =
+            v1::JoinRequest { topic: Some(topic.into()), attributes: Some(attributes.into()) };
+        let joined = self.client.join(request).await?.into_inner();
+        Ok(joined_of(joined)?.1)
+    }
+
+    pub async fn leave(&mut self, topic: &Topic) -> Result<(), Error> {
+        self.client.leave(v1::LeaveRequest { topic: Some(topic.into()) }).await?;
+        Ok(())
+    }
+
+    pub async fn say(
+        &mut self,
+        topic: &Topic,
+        kind: Kind,
+        text: &str,
+        to: Option<&str>,
+    ) -> Result<(), Error> {
+        let request = v1::SayRequest {
+            topic: Some(topic.into()),
+            kind: v1::Kind::from(kind).into(),
+            text: text.to_owned(),
+            to: to.map(str::to_owned),
+        };
+        self.client.say(request).await?;
+        Ok(())
+    }
+
+    pub async fn update(&mut self, topic: &Topic, attributes: &Attributes) -> Result<(), Error> {
+        let request =
+            v1::UpdateRequest { topic: Some(topic.into()), attributes: Some(attributes.into()) };
+        self.client.update(request).await?;
+        Ok(())
+    }
+
+    pub async fn rename(&mut self, name: &str) -> Result<(), Error> {
+        self.client.rename(v1::RenameRequest { name: name.to_owned() }).await?;
+        Ok(())
+    }
+
+    pub async fn invite(&mut self, to: &str, topic: &Topic) -> Result<(), Error> {
+        let request = v1::InviteRequest { to: to.to_owned(), topic: Some(topic.into()) };
+        self.client.invite(request).await?;
+        Ok(())
+    }
+
+    pub async fn set_topic(&mut self, topic: &Topic, text: &str) -> Result<(), Error> {
+        let request = v1::SetTopicRequest { topic: Some(topic.into()), text: text.to_owned() };
+        self.client.set_topic(request).await?;
+        Ok(())
+    }
+
+    pub async fn members(&mut self, topic: &Topic) -> Result<Vec<Member>, Error> {
+        let request = v1::MembersRequest { topic: Some(topic.into()) };
+        let joined = self.client.members(request).await?.into_inner();
+        Ok(joined_of(joined)?.1)
+    }
+
+    pub async fn history(&mut self, topic: &Topic) -> Result<Vec<Down>, Error> {
+        let request = v1::HistoryRequest { topic: Some(topic.into()) };
+        let reply = self.client.history(request).await?.into_inner();
+        reply.said.into_iter().map(Down::try_from).collect()
+    }
+
+    pub async fn topics(
+        &mut self,
+        conference: Conference,
+    ) -> Result<Vec<(Topic, Vec<Member>)>, Error> {
+        let request = v1::TopicsRequest { conference: v1::Conference::from(conference).into() };
+        let list = self.client.topics(request).await?.into_inner();
+        list.topics.into_iter().map(joined_of).collect()
     }
 }
 
@@ -478,9 +502,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_topics_request_and_its_listing_cross_the_wire_unchanged() {
-        let up = Up::Topics { conference: Conference::Chat };
-        assert_eq!(Up::try_from(v1::Up::from(&up)).unwrap(), up);
+    fn a_said_line_crosses_the_wire_unchanged() {
         let member = Member {
             callsign: "KZ2X".into(),
             node: Node::Here,
@@ -489,10 +511,13 @@ mod tests {
         let down = Down {
             at: Timestamp::constant(1_760_000_000, 0),
             origin: Node::Here,
-            sequence: 0,
-            event: Event::Topics {
-                conference: Conference::Chat,
-                topics: vec![(Topic::Chat(Room::new("General")), vec![member])],
+            sequence: 3,
+            event: Event::Said {
+                topic: Topic::Chat(Room::new("General")),
+                from: member,
+                kind: Kind::Line,
+                text: "hello".into(),
+                to: None,
             },
         };
         assert_eq!(Down::try_from(v1::Down::from(&down)).unwrap(), down);

@@ -6,7 +6,9 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 
 use super::discipline::Discipline;
+use crate::hub::{ClientId, Request as Asked, Service};
 use stationd::table::{NotTold, Table};
+use urf::station::bus::{self as conference, Conference as Which};
 use urf::station::tty::{self as wire, Written};
 use urf::tty::Change;
 
@@ -114,47 +116,182 @@ impl v1::sessions_server::Sessions for Sessions {
     }
 }
 
-pub(super) struct Bus {
-    pub(super) bus: crate::bus::Bus,
-    pub(super) caller: urf::types::station::Id,
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Conferencing {
+    pub(crate) chat: Option<crate::hub::Service>,
+    pub(crate) convers: Option<crate::hub::Service>,
+    pub(crate) endpoint: String,
 }
 
-type Heard = std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<v1::Down, Status>> + Send>>;
+pub(super) struct Conferences {
+    pub(super) conferencing: Conferencing,
+    pub(super) caller: urf::types::station::Id,
+    pub(super) seats: tokio::sync::Mutex<std::collections::BTreeMap<Which, ClientId>>,
+}
 
-async fn said(mut up: tonic::Streaming<v1::Up>, speaker: crate::bus::Speaker) {
-    while let Ok(Some(up)) = up.message().await {
-        match urf::station::bus::Up::try_from(up) {
-            Ok(up) => speaker.say(up),
-            Err(e) => log::info!("a bus message refused: {e}"),
+fn unavailable(which: Which) -> Status {
+    Status::unavailable(format!("this station runs no {which:?} conference"))
+}
+
+fn malformed(e: urf::station::Error) -> Status {
+    Status::invalid_argument(e.to_string())
+}
+
+fn topic(topic: Option<v1::Topic>) -> Result<conference::Topic, Status> {
+    topic.ok_or_else(|| Status::invalid_argument("topic is unset"))?.try_into().map_err(malformed)
+}
+
+fn joined(topic: &conference::Topic, members: &[conference::Member]) -> v1::Joined {
+    v1::Joined { topic: Some(topic.into()), members: members.iter().map(Into::into).collect() }
+}
+
+impl Conferences {
+    fn service(&self, which: Which) -> Result<&Service, Status> {
+        match which {
+            Which::Chat => self.conferencing.chat.as_ref(),
+            Which::Convers => self.conferencing.convers.as_ref(),
+        }
+        .ok_or_else(|| unavailable(which))
+    }
+
+    async fn seat(&self, which: Which) -> Result<(&Service, ClientId), Status> {
+        let service = self.service(which)?;
+        let mut seats = self.seats.lock().await;
+        if let Some(client) = seats.get(&which) {
+            return Ok((service, *client));
+        }
+        let client = service.seat(self.caller).await.ok_or_else(|| unavailable(which))?;
+        seats.insert(which, client);
+        Ok((service, client))
+    }
+
+    async fn request(
+        &self,
+        which: Which,
+        request: impl FnOnce(ClientId) -> Asked,
+    ) -> Result<Response<v1::Done>, Status> {
+        let (service, client) = self.seat(which).await?;
+        service.send(request(client)).await;
+        Ok(Response::new(v1::Done {}))
+    }
+}
+
+impl Drop for Conferences {
+    fn drop(&mut self) {
+        for (which, client) in std::mem::take(self.seats.get_mut()) {
+            if let Ok(service) = self.service(which) {
+                service.unseat(client);
+            }
         }
     }
 }
 
-fn heard(receiver: crate::bus::Receiver) -> Heard {
-    Box::pin(futures_util::stream::unfold(receiver, |mut receiver| async move {
-        let next = match receiver.recv().await? {
-            Ok(down) => Ok(v1::Down::from(&down)),
-            Err(overrun) => Err(Status::resource_exhausted(overrun.to_string())),
-        };
-        Some((next, receiver))
-    }))
-}
-
 #[tonic::async_trait]
-impl v1::bus_server::Bus for Bus {
-    type AttachStream = Heard;
-
-    async fn attach(
+impl v1::conferences_server::Conferences for Conferences {
+    async fn endpoint(
         &self,
-        request: Request<tonic::Streaming<v1::Up>>,
-    ) -> Result<Response<Heard>, Status> {
-        let (speaker, receiver) = self
-            .bus
-            .attach(self.caller)
+        _: Request<v1::EndpointRequest>,
+    ) -> Result<Response<v1::EndpointReply>, Status> {
+        Ok(Response::new(v1::EndpointReply { address: self.conferencing.endpoint.clone() }))
+    }
+
+    async fn join(
+        &self,
+        request: Request<v1::JoinRequest>,
+    ) -> Result<Response<v1::Joined>, Status> {
+        let request = request.into_inner();
+        let topic = topic(request.topic)?;
+        let attributes = request.attributes.unwrap_or_default().into();
+        let (service, client) = self.seat(topic.conference()).await?;
+        let members = service
+            .join(client, topic.clone(), attributes)
             .await
-            .ok_or_else(|| Status::unavailable("the bus is gone"))?;
-        tokio::spawn(said(request.into_inner(), speaker));
-        Ok(Response::new(heard(receiver)))
+            .ok_or_else(|| Status::failed_precondition("not joined"))?;
+        Ok(Response::new(joined(&topic, &members)))
+    }
+
+    async fn leave(
+        &self,
+        request: Request<v1::LeaveRequest>,
+    ) -> Result<Response<v1::Done>, Status> {
+        let topic = topic(request.into_inner().topic)?;
+        self.request(topic.conference(), |client| Asked::Leave { client, topic }).await
+    }
+
+    async fn say(&self, request: Request<v1::SayRequest>) -> Result<Response<v1::Done>, Status> {
+        let request = request.into_inner();
+        let kind = request.kind().try_into().map_err(malformed)?;
+        let topic = topic(request.topic)?;
+        let (text, to) = (request.text, request.to);
+        self.request(topic.conference(), |client| Asked::Say { client, topic, kind, text, to })
+            .await
+    }
+
+    async fn update(
+        &self,
+        request: Request<v1::UpdateRequest>,
+    ) -> Result<Response<v1::Done>, Status> {
+        let request = request.into_inner();
+        let topic = topic(request.topic)?;
+        let attributes = request.attributes.unwrap_or_default().into();
+        self.request(topic.conference(), |client| Asked::Update { client, topic, attributes }).await
+    }
+
+    async fn rename(
+        &self,
+        request: Request<v1::RenameRequest>,
+    ) -> Result<Response<v1::Done>, Status> {
+        let name = request.into_inner().name;
+        self.request(Which::Convers, |client| Asked::Rename { client, name }).await
+    }
+
+    async fn invite(
+        &self,
+        request: Request<v1::InviteRequest>,
+    ) -> Result<Response<v1::Done>, Status> {
+        let request = request.into_inner();
+        let topic = topic(request.topic)?;
+        let to = request.to;
+        self.request(topic.conference(), |client| Asked::Invite { client, to, topic }).await
+    }
+
+    async fn set_topic(
+        &self,
+        request: Request<v1::SetTopicRequest>,
+    ) -> Result<Response<v1::Done>, Status> {
+        let request = request.into_inner();
+        let topic = topic(request.topic)?;
+        let text = request.text;
+        self.request(topic.conference(), |client| Asked::SetTopic { client, topic, text }).await
+    }
+
+    async fn members(
+        &self,
+        request: Request<v1::MembersRequest>,
+    ) -> Result<Response<v1::Joined>, Status> {
+        let topic = topic(request.into_inner().topic)?;
+        let members = self.service(topic.conference())?.members(topic.clone()).await;
+        Ok(Response::new(joined(&topic, &members)))
+    }
+
+    async fn history(
+        &self,
+        request: Request<v1::HistoryRequest>,
+    ) -> Result<Response<v1::HistoryReply>, Status> {
+        let topic = topic(request.into_inner().topic)?;
+        let said = self.service(topic.conference())?.history(topic).await;
+        Ok(Response::new(v1::HistoryReply { said: said.iter().map(Into::into).collect() }))
+    }
+
+    async fn topics(
+        &self,
+        request: Request<v1::TopicsRequest>,
+    ) -> Result<Response<v1::TopicList>, Status> {
+        let request = request.into_inner();
+        let which: Which = request.conference().try_into().map_err(malformed)?;
+        let topics = self.service(which)?.topics().await;
+        let topics = topics.iter().map(|(topic, members)| joined(topic, members)).collect();
+        Ok(Response::new(v1::TopicList { conference: request.conference, topics }))
     }
 }
 
@@ -162,17 +299,17 @@ pub(super) struct Services {
     pub(super) discipline: Option<Discipline>,
     pub(super) sessions: Sessions,
     pub(super) call: super::call::Call,
-    pub(super) bus: Bus,
+    pub(super) conferences: Conferences,
     pub(super) forward: Option<super::forward::Forward>,
 }
 
 pub(super) fn serve(socket: UnixStream, services: Services, ended: CancellationToken) {
-    let Services { discipline, sessions, call, bus, forward } = services;
+    let Services { discipline, sessions, call, conferences, forward } = services;
     let server = tonic::transport::Server::builder()
         .add_service(v1::tty_server::TtyServer::new(Tty { discipline }))
         .add_service(v1::sessions_server::SessionsServer::new(sessions))
         .add_service(v1::call_server::CallServer::new(call))
-        .add_service(v1::bus_server::BusServer::new(bus))
+        .add_service(v1::conferences_server::ConferencesServer::new(conferences))
         .add_optional_service(forward.map(v1::forward_server::ForwardServer::new));
     tokio::spawn(async move {
         let incoming = tokio_stream::StreamExt::chain(

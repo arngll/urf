@@ -3,11 +3,10 @@
 use std::time::Duration;
 
 use super::*;
-use crate::backlog::Limits;
 use stationd::table::Entry;
 use tonic::Code;
 use urf::chat::message::Topic as Room;
-use urf::station::bus::{Attributes, Event, Kind, Member, Node, Topic, Up};
+use urf::station::bus::{Attributes, Conference, Event, Kind, Member, Node, Topic};
 use urf::types::station;
 use urf::types::time::Clock;
 
@@ -78,35 +77,49 @@ async fn a_session_says_what_it_is_doing_and_a_sysop_tells_another_session_somet
 }
 
 #[tokio::test]
-async fn a_bus_stream_speaks_as_its_sessions_caller() {
-    let limits = Limits { limit: 64, cap: 1024, period: Duration::from_secs(60) };
-    let bus = crate::bus::Bus::spawn(Clock::fixed(NOW), limits);
-    let service = Bus { bus: bus.clone(), caller: station::Id::parse("KZ2X").unwrap() };
+async fn a_station_socket_joins_and_speaks_as_its_sessions_caller() {
+    let publisher = crate::hub::listening::publisher();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let config =
+        crate::chat::Config { node_id: station::Id::parse("N7LEM").unwrap(), links: Vec::new() };
+    let chat =
+        crate::chat::spawn(config, None, publisher.clone(), Clock::fixed(NOW), cancel.clone());
+    let conferencing = Conferencing {
+        chat: Some(chat.service().clone()),
+        convers: None,
+        endpoint: publisher.endpoint().to_owned(),
+    };
+    let service = Conferences {
+        conferencing,
+        caller: station::Id::parse("KZ2X").unwrap(),
+        seats: tokio::sync::Mutex::default(),
+    };
     let socket = urf::test_util::station_socket(
-        tonic::transport::Server::builder().add_service(v1::bus_server::BusServer::new(service)),
+        tonic::transport::Server::builder()
+            .add_service(v1::conferences_server::ConferencesServer::new(service)),
     )
     .await;
-    let (speaker, mut listener) = socket.bus().attach().await.unwrap();
+    let mut conferences = socket.conferences();
+    let mut heard = conferences.subscribe(Conference::Chat, "KZ2X").await.unwrap();
     let general = Topic::Chat(Room::default());
     let attributes = Attributes { name: "W1AW".into(), ..Attributes::default() };
-    speaker
-        .send(&Up::Join { topic: general.clone(), attributes: attributes.clone() })
-        .await
-        .unwrap();
-    speaker
-        .send(&Up::Say { topic: general.clone(), kind: Kind::Line, text: "hi".into(), to: None })
-        .await
-        .unwrap();
+    let members = conferences.join(&general, &attributes).await.unwrap();
     let kz2x = Member { callsign: "KZ2X".into(), node: Node::Here, attributes };
-    let joined = listener.next().await.unwrap().unwrap();
-    assert_eq!(joined.event, Event::Joined { topic: general.clone(), members: vec![kz2x.clone()] });
-    let said = listener.next().await.unwrap().unwrap();
+    assert_eq!(members, std::slice::from_ref(&kz2x));
+    let said = loop {
+        conferences.say(&general, Kind::Line, "hi", None).await.unwrap();
+        let heard = tokio::time::timeout(Duration::from_millis(50), heard.next()).await;
+        if let Ok(Some(down)) = heard
+            && matches!(down.event, Event::Said { .. })
+        {
+            break down;
+        }
+    };
     assert_eq!(
-        (said.at, said.origin, said.sequence, said.event),
+        (said.at, said.origin, said.event),
         (
             NOW,
             Node::Here,
-            2,
             Event::Said {
                 topic: general.clone(),
                 from: kz2x,
@@ -116,23 +129,5 @@ async fn a_bus_stream_speaks_as_its_sessions_caller() {
             }
         )
     );
-}
-
-#[tokio::test]
-async fn a_reader_the_bus_cut_off_is_told_resource_exhausted() {
-    use tokio_stream::StreamExt;
-    let (writer, reader) =
-        crate::backlog::backlog(Limits { limit: 1, cap: 1, period: Duration::from_secs(60) });
-    let down = urf::station::bus::Down {
-        at: NOW,
-        origin: Node::Here,
-        sequence: 1,
-        event: Event::Joined { topic: Topic::Chat(Room::default()), members: Vec::new() },
-    };
-    assert!(writer.push(down).is_err());
-    let mut stream = heard(reader);
-    let Some(Err(status)) = stream.next().await else { panic!("an error") };
-    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
-    drop(writer);
-    assert!(stream.next().await.is_none());
+    cancel.cancel();
 }

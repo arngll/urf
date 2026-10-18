@@ -59,7 +59,7 @@ pub fn app_modes(
 use session::mode::convers::Entry;
 
 fn convers_mode_factory(
-    bus: urf::station::bus::Bus,
+    bus: urf::station::bus::Conferences,
     station: &StationView,
     entry: Entry,
 ) -> AppModeFactory {
@@ -101,7 +101,7 @@ fn greeting(config: &urf::config::Config, id: &urf::types::station::Id) -> Strin
 }
 
 fn chat_mode_factory(
-    bus: urf::station::bus::Bus,
+    bus: urf::station::bus::Conferences,
     station: &StationView,
     profiles: urf::store::profile::Handle,
 ) -> AppModeFactory {
@@ -145,7 +145,8 @@ mod tests {
     use crate::session::mode::Cache;
     use crate::session::mode::Next;
     use crate::test_util::spawn_station_with_config;
-    use urf::station::bus::{Attributes, Topic, Up};
+    use urf::station::bus::{Attributes, Topic};
+    use urf::test_util::Asked;
     use urf::types::station;
 
     fn id(text: &str) -> station::Id {
@@ -153,7 +154,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_chat_user_joins_the_bus_with_the_name_and_qth_of_their_profile() {
+    async fn a_chat_user_joins_chat_with_the_name_and_qth_of_their_profile() {
         let mut config = urf::test_util::test_config();
         config.services.get_or_insert_with(Default::default).chat =
             Some(urf::config::ChatConfig::default());
@@ -163,8 +164,9 @@ mod tests {
         profile.name = "Hiram".to_string();
         profile.qth = "Hartford".to_string();
         ts.stores.profiles.put(profile).unwrap();
-        let (bus, mut fake) = urf::test_util::fake_bus().await;
-        let services = ServiceHandles { bus: Some(bus), ..ServiceHandles::default() };
+        let (conferences, mut fake) = urf::test_util::fake_conferences().await;
+        let services =
+            ServiceHandles { conferences: Some(conferences), ..ServiceHandles::default() };
         let modes =
             app_modes(&ts.station_view(), &ts.handles(), &ts.store_handles(), &services, &ts.auth);
         let mut cache = Cache::new();
@@ -172,8 +174,8 @@ mod tests {
         let mut io = MockIo::new();
         cache.get_or_create(&Next::Chat, &ts.maker(), &modes, &state, io.tty()).await;
         assert_eq!(
-            fake.heard.recv().await,
-            Some(Up::Join {
+            fake.asked.recv().await,
+            Some(Asked::Join {
                 topic: Topic::Chat(urf::chat::message::Topic::default()),
                 attributes: Attributes {
                     name: "Hiram".into(),

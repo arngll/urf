@@ -355,79 +355,273 @@ pub fn forward_for(messages: &crate::store::message::Handle) -> crate::mail::for
 
 pub use tonic::Status;
 
-type Teller = tokio::sync::mpsc::UnboundedSender<Result<crate::station::bus::Down, tonic::Status>>;
-
-pub struct FakeBus {
-    pub heard: tokio::sync::mpsc::UnboundedReceiver<crate::station::bus::Up>,
-    pub tell: Teller,
-    again: tokio::sync::mpsc::UnboundedReceiver<Teller>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    Join {
+        topic: crate::station::bus::Topic,
+        attributes: crate::station::bus::Attributes,
+    },
+    Leave {
+        topic: crate::station::bus::Topic,
+    },
+    Say {
+        topic: crate::station::bus::Topic,
+        kind: crate::station::bus::Kind,
+        text: String,
+        to: Option<String>,
+    },
+    Update {
+        topic: crate::station::bus::Topic,
+        attributes: crate::station::bus::Attributes,
+    },
+    Rename {
+        name: String,
+    },
+    Invite {
+        to: String,
+        topic: crate::station::bus::Topic,
+    },
+    SetTopic {
+        topic: crate::station::bus::Topic,
+        text: String,
+    },
+    Members {
+        topic: crate::station::bus::Topic,
+    },
+    History {
+        topic: crate::station::bus::Topic,
+    },
+    Topics {
+        conference: crate::station::bus::Conference,
+    },
 }
 
-impl FakeBus {
-    pub async fn attached_again(&mut self) {
-        let again = tokio::time::timeout(std::time::Duration::from_secs(5), self.again.recv());
-        self.tell = again
-            .await
-            .expect("attached again within five seconds")
-            .expect("the fake bus is serving");
+#[derive(Default)]
+struct Answers {
+    members: Vec<crate::station::bus::Member>,
+    topics: Vec<(crate::station::bus::Topic, Vec<crate::station::bus::Member>)>,
+    history: Vec<crate::station::bus::Down>,
+}
+
+type Shared = std::sync::Arc<std::sync::Mutex<Answers>>;
+
+fn answers(shared: &Shared) -> std::sync::MutexGuard<'_, Answers> {
+    shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub struct FakeConferences {
+    pub asked: tokio::sync::mpsc::UnboundedReceiver<Asked>,
+    answers: Shared,
+    publisher: zmq::Socket,
+    subscriptions: usize,
+}
+
+const SUBSCRIPTIONS: usize = 2;
+
+impl FakeConferences {
+    pub fn members(&self, members: Vec<crate::station::bus::Member>) {
+        answers(&self.answers).members = members;
+    }
+
+    pub fn topics(
+        &self,
+        topics: Vec<(crate::station::bus::Topic, Vec<crate::station::bus::Member>)>,
+    ) {
+        answers(&self.answers).topics = topics;
+    }
+
+    pub fn history(&self, history: Vec<crate::station::bus::Down>) {
+        answers(&self.answers).history = history;
+    }
+
+    pub fn tell(&mut self, to: &crate::station::bus::Address, down: &crate::station::bus::Down) {
+        while self.subscriptions < SUBSCRIPTIONS {
+            let subscribed =
+                self.publisher.recv_bytes(0).expect("a subscriber within five seconds");
+            if subscribed.first() == Some(&1) {
+                self.subscriptions += 1;
+            }
+        }
+        self.publisher
+            .send_multipart(crate::station::bus::frames(to, down), 0)
+            .expect("the fake publishes");
+    }
+
+    pub fn publish(&mut self, down: &crate::station::bus::Down) {
+        let to = crate::station::bus::Address::Topic(down.event.topic().clone());
+        self.tell(&to, down);
     }
 }
 
-struct Attachable {
-    heard: tokio::sync::mpsc::UnboundedSender<crate::station::bus::Up>,
-    told: std::sync::Mutex<
-        Option<
-            tokio::sync::mpsc::UnboundedReceiver<Result<crate::station::bus::Down, tonic::Status>>,
-        >,
-    >,
-    again: tokio::sync::mpsc::UnboundedSender<Teller>,
+struct Conferring {
+    asked: tokio::sync::mpsc::UnboundedSender<Asked>,
+    answers: Shared,
+    endpoint: String,
 }
 
-type Told = std::pin::Pin<
-    Box<dyn tokio_stream::Stream<Item = Result<station_api::v1::Down, tonic::Status>> + Send>,
->;
+fn topic_of(
+    topic: Option<station_api::v1::Topic>,
+) -> Result<crate::station::bus::Topic, tonic::Status> {
+    let topic = topic.ok_or_else(|| tonic::Status::invalid_argument("topic"))?;
+    topic
+        .try_into()
+        .map_err(|e: crate::station::Error| tonic::Status::invalid_argument(e.to_string()))
+}
+
+impl Conferring {
+    fn heard(&self, asked: Asked) -> tonic::Response<station_api::v1::Done> {
+        let _ = self.asked.send(asked);
+        tonic::Response::new(station_api::v1::Done {})
+    }
+
+    fn joined(
+        &self,
+        topic: &crate::station::bus::Topic,
+    ) -> tonic::Response<station_api::v1::Joined> {
+        let members = answers(&self.answers).members.iter().map(Into::into).collect();
+        tonic::Response::new(station_api::v1::Joined { topic: Some(topic.into()), members })
+    }
+}
 
 #[tonic::async_trait]
-impl station_api::v1::bus_server::Bus for Attachable {
-    type AttachStream = Told;
-
-    async fn attach(
+impl station_api::v1::conferences_server::Conferences for Conferring {
+    async fn endpoint(
         &self,
-        request: tonic::Request<tonic::Streaming<station_api::v1::Up>>,
-    ) -> Result<tonic::Response<Told>, tonic::Status> {
-        use tokio_stream::StreamExt;
-        let mut up = request.into_inner();
-        let heard = self.heard.clone();
-        tokio::spawn(async move {
-            while let Some(Ok(message)) = up.next().await {
-                if let Ok(message) = crate::station::bus::Up::try_from(message) {
-                    let _ = heard.send(message);
-                }
-            }
-        });
-        let first = self.told.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-        let told = first.unwrap_or_else(|| {
-            let (tell, told) = tokio::sync::mpsc::unbounded_channel();
-            let _ = self.again.send(tell);
-            told
-        });
-        let told = tokio_stream::wrappers::UnboundedReceiverStream::new(told)
-            .map(|down| down.map(|down| station_api::v1::Down::from(&down)));
-        Ok(tonic::Response::new(Box::pin(told)))
+        _: tonic::Request<station_api::v1::EndpointRequest>,
+    ) -> Result<tonic::Response<station_api::v1::EndpointReply>, tonic::Status> {
+        let address = self.endpoint.clone();
+        Ok(tonic::Response::new(station_api::v1::EndpointReply { address }))
+    }
+
+    async fn join(
+        &self,
+        request: tonic::Request<station_api::v1::JoinRequest>,
+    ) -> Result<tonic::Response<station_api::v1::Joined>, tonic::Status> {
+        let request = request.into_inner();
+        let topic = topic_of(request.topic)?;
+        let attributes = request.attributes.unwrap_or_default().into();
+        let _ = self.asked.send(Asked::Join { topic: topic.clone(), attributes });
+        Ok(self.joined(&topic))
+    }
+
+    async fn leave(
+        &self,
+        request: tonic::Request<station_api::v1::LeaveRequest>,
+    ) -> Result<tonic::Response<station_api::v1::Done>, tonic::Status> {
+        let topic = topic_of(request.into_inner().topic)?;
+        Ok(self.heard(Asked::Leave { topic }))
+    }
+
+    async fn say(
+        &self,
+        request: tonic::Request<station_api::v1::SayRequest>,
+    ) -> Result<tonic::Response<station_api::v1::Done>, tonic::Status> {
+        let request = request.into_inner();
+        let kind = request
+            .kind()
+            .try_into()
+            .map_err(|e: crate::station::Error| tonic::Status::invalid_argument(e.to_string()))?;
+        let topic = topic_of(request.topic)?;
+        Ok(self.heard(Asked::Say { topic, kind, text: request.text, to: request.to }))
+    }
+
+    async fn update(
+        &self,
+        request: tonic::Request<station_api::v1::UpdateRequest>,
+    ) -> Result<tonic::Response<station_api::v1::Done>, tonic::Status> {
+        let request = request.into_inner();
+        let topic = topic_of(request.topic)?;
+        let attributes = request.attributes.unwrap_or_default().into();
+        Ok(self.heard(Asked::Update { topic, attributes }))
+    }
+
+    async fn rename(
+        &self,
+        request: tonic::Request<station_api::v1::RenameRequest>,
+    ) -> Result<tonic::Response<station_api::v1::Done>, tonic::Status> {
+        Ok(self.heard(Asked::Rename { name: request.into_inner().name }))
+    }
+
+    async fn invite(
+        &self,
+        request: tonic::Request<station_api::v1::InviteRequest>,
+    ) -> Result<tonic::Response<station_api::v1::Done>, tonic::Status> {
+        let request = request.into_inner();
+        let topic = topic_of(request.topic)?;
+        Ok(self.heard(Asked::Invite { to: request.to, topic }))
+    }
+
+    async fn set_topic(
+        &self,
+        request: tonic::Request<station_api::v1::SetTopicRequest>,
+    ) -> Result<tonic::Response<station_api::v1::Done>, tonic::Status> {
+        let request = request.into_inner();
+        let topic = topic_of(request.topic)?;
+        Ok(self.heard(Asked::SetTopic { topic, text: request.text }))
+    }
+
+    async fn members(
+        &self,
+        request: tonic::Request<station_api::v1::MembersRequest>,
+    ) -> Result<tonic::Response<station_api::v1::Joined>, tonic::Status> {
+        let topic = topic_of(request.into_inner().topic)?;
+        let _ = self.asked.send(Asked::Members { topic: topic.clone() });
+        Ok(self.joined(&topic))
+    }
+
+    async fn history(
+        &self,
+        request: tonic::Request<station_api::v1::HistoryRequest>,
+    ) -> Result<tonic::Response<station_api::v1::HistoryReply>, tonic::Status> {
+        let topic = topic_of(request.into_inner().topic)?;
+        let _ = self.asked.send(Asked::History { topic });
+        let said = answers(&self.answers).history.iter().map(Into::into).collect();
+        Ok(tonic::Response::new(station_api::v1::HistoryReply { said }))
+    }
+
+    async fn topics(
+        &self,
+        request: tonic::Request<station_api::v1::TopicsRequest>,
+    ) -> Result<tonic::Response<station_api::v1::TopicList>, tonic::Status> {
+        let request = request.into_inner();
+        let conference = request
+            .conference()
+            .try_into()
+            .map_err(|e: crate::station::Error| tonic::Status::invalid_argument(e.to_string()))?;
+        let _ = self.asked.send(Asked::Topics { conference });
+        let topics = answers(&self.answers)
+            .topics
+            .iter()
+            .map(|(topic, members)| station_api::v1::Joined {
+                topic: Some(topic.into()),
+                members: members.iter().map(Into::into).collect(),
+            })
+            .collect();
+        Ok(tonic::Response::new(station_api::v1::TopicList {
+            conference: request.conference,
+            topics,
+        }))
     }
 }
 
-pub async fn fake_bus() -> (crate::station::bus::Bus, FakeBus) {
-    let (heard, heard_rx) = tokio::sync::mpsc::unbounded_channel();
-    let (tell, told) = tokio::sync::mpsc::unbounded_channel();
-    let (again, again_rx) = tokio::sync::mpsc::unbounded_channel();
-    let service = Attachable { heard, told: std::sync::Mutex::new(Some(told)), again };
+const SUBSCRIBED_WITHIN: i32 = 5000;
+
+pub async fn fake_conferences() -> (crate::station::bus::Conferences, FakeConferences) {
+    let publisher = zmq::Context::new().socket(zmq::XPUB).expect("an XPUB socket");
+    publisher.set_rcvtimeo(SUBSCRIBED_WITHIN).expect("a receive timeout");
+    publisher.bind("tcp://127.0.0.1:*").expect("a loopback port");
+    let endpoint =
+        publisher.get_last_endpoint().expect("the bound endpoint").expect("a UTF-8 endpoint");
+    let (asked, asked_rx) = tokio::sync::mpsc::unbounded_channel();
+    let shared = Shared::default();
+    let service = Conferring { asked, answers: shared.clone(), endpoint };
     let socket = station_socket(
         tonic::transport::Server::builder()
-            .add_service(station_api::v1::bus_server::BusServer::new(service)),
+            .add_service(station_api::v1::conferences_server::ConferencesServer::new(service)),
     )
     .await;
-    (socket.bus(), FakeBus { heard: heard_rx, tell, again: again_rx })
+    let fake = FakeConferences { asked: asked_rx, answers: shared, publisher, subscriptions: 0 };
+    (socket.conferences(), fake)
 }
 
 struct Answering(tokio::sync::mpsc::Sender<crate::circuit::Circuit>);

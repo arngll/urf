@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use urf::station::bus::{Attributes, Down, Event, Kind, Member, Node, Topic, Up};
+use urf::station::bus::{Attributes, Down, Event, Kind, Member, Node, Topic};
+use urf::test_util::Asked;
 
 use crate::session::mock_io::Written;
 
@@ -28,8 +29,8 @@ pub(crate) fn said(topic: &Topic, from: Member, text: &str, to: Option<&str>) ->
     }
 }
 
-pub(crate) async fn heard(bus: &mut urf::test_util::FakeBus) -> Up {
-    tokio::time::timeout(Duration::from_secs(5), bus.heard.recv())
+pub(crate) async fn asked(fake: &mut urf::test_util::FakeConferences) -> Asked {
+    tokio::time::timeout(Duration::from_secs(5), fake.asked.recv())
         .await
         .expect("the mode says something within five seconds")
         .expect("the mode is attached")

@@ -57,34 +57,36 @@ fn a_chat_topic_is_a_room_and_a_convers_topic_is_a_channel_number() {
 }
 
 #[test]
-fn every_message_up_the_bus_round_trips() {
-    use v1::up::Message as M;
+fn every_conference_request_and_reply_round_trips() {
     let attributes = member().attributes;
-    for message in [
-        M::Join(v1::Join { topic: Some(room("hf")), attributes: attributes.clone() }),
-        M::Leave(v1::Leave { topic: Some(room("hf")) }),
-        M::Say(v1::Say {
-            topic: Some(room("hf")),
-            kind: v1::Kind::Action.into(),
-            text: "waves".into(),
-            to: Some("N7LEM".into()),
-        }),
-        M::Update(v1::Update { topic: Some(room("hf")), attributes }),
-        M::Rename(v1::Rename { name: "dan".into() }),
-        M::Invite(v1::Invite { to: "N7LEM".into(), topic: Some(room("hf")) }),
-        M::SetTopic(v1::SetTopic { topic: Some(room("hf")), text: "ragchew".into() }),
-        M::Members(v1::Members { topic: Some(room("hf")) }),
-        M::History(v1::History { topic: Some(room("hf")) }),
-    ] {
-        round_trip(&v1::Up { message: Some(message) });
-    }
+    round_trip(&v1::EndpointRequest {});
+    round_trip(&v1::EndpointReply { address: "ipc:///var/lib/urf/conferences.sock".into() });
+    round_trip(&v1::JoinRequest { topic: Some(room("hf")), attributes: attributes.clone() });
+    round_trip(&v1::LeaveRequest { topic: Some(room("hf")) });
+    round_trip(&v1::SayRequest {
+        topic: Some(room("hf")),
+        kind: v1::Kind::Action.into(),
+        text: "waves".into(),
+        to: Some("N7LEM".into()),
+    });
+    round_trip(&v1::UpdateRequest { topic: Some(room("hf")), attributes });
+    round_trip(&v1::RenameRequest { name: "dan".into() });
+    round_trip(&v1::InviteRequest { to: "N7LEM".into(), topic: Some(room("hf")) });
+    round_trip(&v1::SetTopicRequest { topic: Some(room("hf")), text: "ragchew".into() });
+    round_trip(&v1::MembersRequest { topic: Some(room("hf")) });
+    round_trip(&v1::HistoryRequest { topic: Some(room("hf")) });
+    round_trip(&v1::HistoryReply { said: Vec::new() });
+    round_trip(&v1::TopicsRequest { conference: v1::Conference::Chat.into() });
+    round_trip(&v1::Done {});
+    let joined = v1::Joined { topic: Some(room("hf")), members: vec![member(), member()] };
+    round_trip(&joined);
+    round_trip(&v1::TopicList { conference: v1::Conference::Chat.into(), topics: vec![joined] });
 }
 
 #[test]
-fn every_message_down_the_bus_carries_its_time_origin_and_sequence() {
+fn every_event_published_carries_its_time_origin_and_sequence() {
     use v1::down::Message as M;
     for message in [
-        M::Joined(v1::Joined { topic: Some(room("hf")), members: vec![member(), member()] }),
         M::Arrived(v1::Arrived { topic: Some(room("hf")), member: Some(member()) }),
         M::Departed(v1::Departed { topic: Some(room("hf")), member: Some(member()) }),
         M::Said(v1::Said {
@@ -312,7 +314,7 @@ fn a_session_names_its_caller_protocol_service_pid_arrival_doing_and_placed_call
 #[test]
 fn the_services_are_named_in_their_package() {
     assert_eq!(v1::tty_server::SERVICE_NAME, "station.v1.Tty");
-    assert_eq!(v1::bus_server::SERVICE_NAME, "station.v1.Bus");
+    assert_eq!(v1::conferences_server::SERVICE_NAME, "station.v1.Conferences");
     assert_eq!(v1::call_server::SERVICE_NAME, "station.v1.Call");
     assert_eq!(v1::forward_server::SERVICE_NAME, "station.v1.Forward");
     assert_eq!(v1::sessions_server::SERVICE_NAME, "station.v1.Sessions");

@@ -24,9 +24,9 @@
 //! fallback.
 
 mod abtp;
-#[cfg(test)]
-pub(crate) mod bus_tests;
 pub(crate) mod chat;
+#[cfg(test)]
+pub(crate) mod conference_tests;
 pub(crate) mod convers;
 pub(crate) mod didadit;
 mod fbb_relay;
@@ -341,7 +341,7 @@ pub struct Handles {
 #[derive(Clone, Default)]
 pub struct ServiceHandles {
     pub forward: Option<urf::mail::forward::Handle>,
-    pub bus: Option<urf::station::bus::Bus>,
+    pub conferences: Option<urf::station::bus::Conferences>,
     pub aprs: Option<urf::aprs::client::Client>,
     pub bbs_config: Option<urf::mail::BbsConfig>,
 }
@@ -353,14 +353,20 @@ impl ServiceHandles {
         self.forward.clone().zip(self.bbs_config.clone())
     }
 
-    pub(crate) fn chat(&self, config: &urf::config::Config) -> Option<urf::station::bus::Bus> {
+    pub(crate) fn chat(
+        &self,
+        config: &urf::config::Config,
+    ) -> Option<urf::station::bus::Conferences> {
         config.services.as_ref()?.chat.as_ref()?;
-        self.bus.clone()
+        self.conferences.clone()
     }
 
-    pub(crate) fn convers(&self, config: &urf::config::Config) -> Option<urf::station::bus::Bus> {
+    pub(crate) fn convers(
+        &self,
+        config: &urf::config::Config,
+    ) -> Option<urf::station::bus::Conferences> {
         config.services.as_ref()?.convers.as_ref()?;
-        self.bus.clone()
+        self.conferences.clone()
     }
 }
 

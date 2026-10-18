@@ -22,7 +22,7 @@ explicitly not a goal.
 | Device | timberwolf | Softmodem; gRPC frame source/sink.  The device model — no legacy hardware TNCs. |
 | Device | AXUDP daemon (possible) | Same shape as timberwolf: a gRPC frame source/sink tunneling AX.25 over UDP.  ukza attaches to any frame transport, RF and IP alike. |
 | Protocol | ukza | Solely the protocols: AX.25, NET/ROM, ROSE, ARNGLL, INP3.  State restricted to the protocol state machines. |
-| Session | stationd (the station daemon) | Handles logical sessions for both RF and Internet protocols: implements telnet and SSH, takes incoming RF sessions from packetd; owns the session and its semantics — endpoints, registry, auth; routes each caller by destination and spawns a program for the session.  Hosts what is long-running: the bus and the chat and CONVERS links, forwarding, beacons, and the station's HTTP/HTTPS (web app + terminal) and other Internet servers. |
+| Session | stationd (the station daemon) | Handles logical sessions for both RF and Internet protocols: implements telnet and SSH, takes incoming RF sessions from packetd; owns the session and its semantics — endpoints, registry, auth; routes each caller by destination and spawns a program for the session.  Hosts what is long-running: the chat and CONVERS conferences and their links, forwarding, beacons, and the station's HTTP/HTTPS (web app + terminal) and other Internet servers. |
 | Application | ubbnode | The node/BBS program, spawned by stationd for each session like any other program.  It holds the session on standard input and output and reaches the station's services through the station socket. |
 
 ## The session interface

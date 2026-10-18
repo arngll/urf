@@ -16,10 +16,10 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::conference::{Conference, Id, Say};
 use crate::backlog::{self, Limits, Overrun};
-use crate::bus::{Bus, Component, Published};
+use crate::hub::{Here, Hub, Published, Publisher, Request, Service};
 use urf::circuit::{Circuit, lines};
 use urf::config::ConversConfig;
-use urf::convers::protocol::{Channel, Host};
+use urf::convers::protocol::Host;
 use urf::packetd::ProtocolError;
 use urf::retry::Backoff;
 use urf::station::bus::{Conference as Which, Down, Event, Member, Node as Where, Topic};
@@ -39,6 +39,8 @@ const LOOPED_AT_MOST: std::time::Duration = std::time::Duration::from_secs(600);
 const STAYED_UP: jiff::SignedDuration = jiff::SignedDuration::from_secs(600);
 
 const HISTORY: usize = 1440;
+
+const REQUESTS: usize = 64;
 
 const LINK: Limits = Limits { limit: 64, cap: 1024, period: std::time::Duration::from_secs(60) };
 
@@ -85,9 +87,13 @@ enum Command {
 pub(crate) struct Handle {
     answered: mpsc::Sender<Circuit>,
     partners: Arc<Vec<station::Id>>,
+    service: Service,
 }
 
 impl Handle {
+    pub(crate) fn service(&self) -> &Service {
+        &self.service
+    }
     pub(crate) async fn answer(
         &self,
         caller: &station::Id,
@@ -104,10 +110,11 @@ pub(crate) fn spawn(
     config: &ConversConfig,
     local: &station::Id,
     packet: Option<Arc<urf::packetd::Protocol>>,
-    bus: &Bus,
+    publisher: Publisher,
     clock: Clock,
     cancel: tokio_util::sync::CancellationToken,
 ) -> Handle {
+    let (requests, asked) = mpsc::channel(REQUESTS);
     let host =
         config.host.clone().unwrap_or_else(|| local.operator().to_string().to_ascii_lowercase());
     let conference = Conference::new(&host, clock.clone());
@@ -126,15 +133,16 @@ pub(crate) fn spawn(
     }
     let task = Convers {
         conference,
-        bus: bus.component(Which::Convers, HISTORY),
+        hub: Hub::new(Which::Convers, clock.clone(), HISTORY),
+        publisher,
         clock,
         reach: BTreeMap::new(),
         next: Id(config.links.len() as u64 + 1),
         cmd_tx: cmd_tx.clone(),
     };
     let (answered, calls) = mpsc::channel(1);
-    tokio::spawn(task.run(cmd_rx, calls, cancel));
-    Handle { answered, partners: Arc::new(config.links.clone()) }
+    tokio::spawn(task.run(cmd_rx, calls, asked, cancel));
+    Handle { answered, partners: Arc::new(config.links.clone()), service: Service::new(requests) }
 }
 
 enum Reach {
@@ -144,7 +152,8 @@ enum Reach {
 
 struct Convers {
     conference: Conference,
-    bus: Component,
+    hub: Hub,
+    publisher: Publisher,
     clock: Clock,
     reach: BTreeMap<Id, Reach>,
     next: Id,
@@ -156,6 +165,7 @@ impl Convers {
         mut self,
         mut cmd_rx: mpsc::Receiver<Command>,
         mut calls: mpsc::Receiver<Circuit>,
+        mut asked: mpsc::Receiver<Request>,
         cancel: tokio_util::sync::CancellationToken,
     ) {
         loop {
@@ -164,10 +174,13 @@ impl Convers {
                 () = cancel.cancelled() => break,
                 Some(command) = cmd_rx.recv() => self.command(command),
                 Some(circuit) = calls.recv() => self.answered(circuit),
-                Some(heard) = self.bus.recv() => self.heard(heard),
+                Some(request) = asked.recv() => self.serve(request),
                 else => break,
             };
-            self.deliver(said).await;
+            self.deliver(said);
+            for sent in self.hub.take_sent() {
+                self.publisher.send(&sent);
+            }
         }
         log::info!("the conference is closing");
     }
@@ -200,6 +213,26 @@ impl Convers {
         }
     }
 
+    fn serve(&mut self, request: Request) -> (Vec<Say>, Option<Id>) {
+        let mut said = Vec::new();
+        for here in self.hub.serve(request) {
+            said.extend(match here {
+                Here::Down(down) => self.heard(down).0,
+                Here::Moved(arrived) => self.moved(&arrived),
+            });
+        }
+        (said, None)
+    }
+
+    fn moved(&mut self, arrived: &Down) -> Vec<Say> {
+        match &arrived.event {
+            Event::Arrived { topic: Topic::Convers(to), member } => {
+                self.conference.moved(&member.callsign, *to)
+            }
+            _ => Vec::new(),
+        }
+    }
+
     fn heard(&mut self, down: Down) -> (Vec<Say>, Option<Id>) {
         let here = |member: &Member| (member.node == Where::Here).then(|| member.callsign.clone());
         let said = match &down.event {
@@ -208,7 +241,7 @@ impl Convers {
                 None => Vec::new(),
             },
             Event::Departed { topic: Topic::Convers(from), member } => match here(member) {
-                Some(callsign) => self.departed(&callsign, *from),
+                Some(callsign) => self.conference.left(&callsign, *from),
                 None => Vec::new(),
             },
             Event::Changed { member, .. } => match here(member) {
@@ -228,24 +261,13 @@ impl Convers {
         (said, None)
     }
 
-    fn departed(&mut self, callsign: &str, from: Channel) -> Vec<Say> {
-        let within = |topic: &Topic| match topic {
-            Topic::Convers(to) => Some(*to),
-            Topic::Chat(_) => None,
-        };
-        match self.bus.moved_to(callsign, within) {
-            Some(to) => self.conference.moved(callsign, to),
-            None => self.conference.left(callsign, from),
-        }
-    }
-
-    async fn deliver(&mut self, (said, from): (Vec<Say>, Option<Id>)) {
+    fn deliver(&mut self, (said, from): (Vec<Say>, Option<Id>)) {
         for one in said {
             match one {
                 Say::Bus(node, event) => {
                     let published =
                         Published { at: self.clock.now(), node: node.to_string(), event };
-                    self.bus.publish(published).await;
+                    self.hub.heard(published);
                 }
                 Say::Hosts(message) => {
                     let line = Bytes::from(message.encode());
@@ -428,9 +450,11 @@ mod tests {
         assert_eq!(up_for(&mut relink, &at, 5, Ended::Looped), Duration::from_secs(120));
     }
 
+    use crate::hub::listening::{self, Listener};
+    use urf::convers::protocol::Channel;
+
     const NOW: Timestamp = Timestamp::constant(1_760_000_000, 0);
     const WITHIN: Duration = Duration::from_secs(5);
-    const ROOMY: Limits = Limits { limit: 1000, cap: 10_000, period: Duration::from_secs(3600) };
 
     fn id(text: &str) -> station::Id {
         station::Id::parse(text).unwrap()
@@ -460,41 +484,25 @@ mod tests {
         }
     }
 
-    async fn said(receiver: &mut crate::bus::Receiver) -> Down {
-        loop {
-            let down =
-                tokio::time::timeout(WITHIN, receiver.recv()).await.unwrap().unwrap().unwrap();
-            if matches!(down.event, Event::Said { .. }) {
-                return down;
-            }
-        }
-    }
-
-    async fn member(bus: &Bus, call: &str) -> (crate::bus::Speaker, crate::bus::Receiver) {
-        let (speaker, mut receiver) = bus.attach(id(call)).await.unwrap();
+    async fn member(convers: &Handle, publisher: &Publisher, call: &str) -> Listener {
         let attributes = urf::station::bus::Attributes::default();
-        speaker.say(urf::station::bus::Up::Join { topic: Topic::Convers(Channel(0)), attributes });
-        loop {
-            let down =
-                tokio::time::timeout(WITHIN, receiver.recv()).await.unwrap().unwrap().unwrap();
-            if matches!(down.event, Event::Joined { .. }) {
-                return (speaker, receiver);
-            }
-        }
+        let topic = Topic::Convers(Channel(0));
+        listening::member(convers.service(), publisher, &topic, call, attributes).await
     }
 
     #[tokio::test]
     async fn a_line_said_here_crosses_the_convers_link_and_a_line_from_the_peer_is_heard_by_all() {
-        let bus = Bus::spawn(Clock::fixed(NOW), ROOMY);
+        let publisher = listening::publisher();
         let config = ConversConfig {
             host: Some("kz2x".into()),
             links: vec![id("VK2DOT")],
             ..ConversConfig::default()
         };
         let cancel = tokio_util::sync::CancellationToken::new();
-        let convers = spawn(&config, &id("KZ2X"), None, &bus, Clock::fixed(NOW), cancel.clone());
-        let (kz2x, mut to_kz2x) = member(&bus, "KZ2X").await;
-        let (_w1aw, mut to_w1aw) = member(&bus, "W1AW").await;
+        let convers =
+            spawn(&config, &id("KZ2X"), None, publisher.clone(), Clock::fixed(NOW), cancel.clone());
+        let mut kz2x = member(&convers, &publisher, "KZ2X").await;
+        let mut w1aw = member(&convers, &publisher, "W1AW").await;
 
         let (near, mut far) = urf::circuit::pair(64);
         assert!(convers.answer(&id("VK2DOT"), near).await.is_ok());
@@ -504,19 +512,23 @@ mod tests {
         until(&mut far, &mut held, b"/\xff\x80USER w1aw kz2x 1760000000 -1 0").await;
         far.send(Bytes::from_static(b"/\xff\x80USER VK2DOT vk2dot 0 -1 0\r")).await.unwrap();
 
-        kz2x.say(urf::station::bus::Up::Say {
-            topic: Topic::Convers(Channel(0)),
-            kind: urf::station::bus::Kind::Line,
-            text: "hello the link".into(),
-            to: None,
-        });
+        convers
+            .service()
+            .send(Request::Say {
+                client: kz2x.client,
+                topic: Topic::Convers(Channel(0)),
+                kind: urf::station::bus::Kind::Line,
+                text: "hello the link".into(),
+                to: None,
+            })
+            .await;
         until(&mut far, &mut held, b"/\xff\x80CMSG kz2x 0 hello the link").await;
         far.send(Bytes::from_static(b"/\xff\x80CMSG VK2DOT 0 hello from afar\r")).await.unwrap();
 
-        for receiver in [&mut to_kz2x, &mut to_w1aw] {
-            let Event::Said { text, .. } = said(receiver).await.event else { panic!("a line") };
+        for listener in [&mut kz2x, &mut w1aw] {
+            let Event::Said { text, .. } = listener.said().await.event else { panic!("a line") };
             assert_eq!(text, "hello the link");
-            let down = said(receiver).await;
+            let down = listener.said().await;
             assert_eq!(down.origin, Where::Remote("vk2dot".into()));
             let Event::Said { from, text, .. } = down.event else { panic!("a line") };
             assert_eq!((from.callsign.as_str(), text.as_str()), ("VK2DOT", "hello from afar"));

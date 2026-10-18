@@ -145,6 +145,7 @@ weather-api = { path = "proto/weather", package = "weather" }
 webpki-roots = "1"
 wildmatch = "2.6.1"
 winnow = "1"
+zmq = "0.10"
 
 [profile.dev.package."*"]
 opt-level = 2

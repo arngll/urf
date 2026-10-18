@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use urf::station::bus::{Bus, Down, Listener, Member, Node, Speaker, Up};
+use urf::station::bus::{Attributes, Conferences, Down, Member, Node, Subscription, Topic};
 use urf::tty::Tty;
 use urf::types::station;
 
@@ -12,46 +12,40 @@ pub(super) enum Then {
     Leave(Option<Leave>),
 }
 
-pub(super) enum Gone {
-    Behind,
-    Ended,
-}
-
 pub(super) struct Attached {
-    bus: Bus,
-    link: Option<Link>,
-    left: bool,
+    conferences: Conferences,
+    subscription: Option<Subscription>,
+    joined: bool,
     caller: station::Id,
     kind: Kind,
 }
 
-struct Link {
-    speaker: Speaker,
-    listener: Listener,
-}
-
 impl Attached {
     pub(super) async fn join(
-        bus: Bus,
+        conferences: Conferences,
         caller: station::Id,
         kind: Kind,
-        join: &Up,
-    ) -> Result<Self, urf::station::Error> {
-        let mut attached = Self { bus, link: None, left: false, caller, kind };
-        attached.rejoin(join).await?;
-        Ok(attached)
+        topic: &Topic,
+        attributes: &Attributes,
+    ) -> Result<(Self, Vec<Member>), urf::station::Error> {
+        let mut attached = Self { conferences, subscription: None, joined: false, caller, kind };
+        let members = attached.enter(topic, attributes).await?;
+        Ok((attached, members))
     }
 
-    async fn rejoin(&mut self, join: &Up) -> Result<(), urf::station::Error> {
-        if let Some(link) = &self.link {
-            link.speaker.send(join).await?;
-        } else {
-            let (speaker, listener) = self.bus.attach().await?;
-            speaker.send(join).await?;
-            self.link = Some(Link { speaker, listener });
+    pub(super) async fn enter(
+        &mut self,
+        topic: &Topic,
+        attributes: &Attributes,
+    ) -> Result<Vec<Member>, urf::station::Error> {
+        if self.subscription.is_none() {
+            let me = self.caller.to_string();
+            let subscription = self.conferences.subscribe(topic.conference(), &me).await?;
+            self.subscription = Some(subscription);
         }
-        self.left = false;
-        Ok(())
+        let members = self.conferences.join(topic, attributes).await?;
+        self.joined = true;
+        Ok(members)
     }
 
     pub(super) fn caller(&self) -> &station::Id {
@@ -62,63 +56,60 @@ impl Attached {
         member.node == Node::Here && member.callsign.eq_ignore_ascii_case(&self.caller.to_string())
     }
 
-    pub(super) async fn say(&self, up: Up) {
-        let said = match &self.link {
-            Some(link) => link.speaker.send(&up).await,
-            None => Err(urf::station::Error::Malformed("bus stream")),
-        };
-        if let Err(e) = said {
+    pub(super) fn conferences(&mut self) -> &mut Conferences {
+        &mut self.conferences
+    }
+
+    pub(super) fn told<T: Default>(&self, told: Result<T, urf::station::Error>) -> T {
+        told.unwrap_or_else(|e| {
             log::info!("{} {}: {e}", self.kind, self.caller);
+            T::default()
+        })
+    }
+
+    pub(super) async fn leave(&mut self, topic: &Topic) {
+        let left = self.conferences.leave(topic).await;
+        self.told(left);
+        self.joined = false;
+    }
+
+    pub(super) async fn heard(&mut self) -> Option<Down> {
+        let down = self.subscription.as_mut()?.next().await;
+        if down.is_none() {
+            self.subscription = None;
         }
-    }
-
-    pub(super) async fn leave(&mut self, leave: Up) {
-        self.say(leave).await;
-        self.left = true;
-    }
-
-    pub(super) async fn heard(&mut self) -> Result<Down, Gone> {
-        let Some(link) = &mut self.link else { return Err(Gone::Ended) };
-        let gone = match link.listener.next().await {
-            Ok(Some(down)) => return Ok(down),
-            Err(e) if e.fell_behind() => Gone::Behind,
-            Ok(None) | Err(_) => Gone::Ended,
-        };
-        self.link = None;
-        Err(gone)
+        down
     }
 }
 
 pub(super) trait Relay: Send {
-    const BEHIND: &'static str;
-
     fn attached(&mut self) -> &mut Attached;
 
-    fn rejoin(&mut self) -> Up;
+    async fn rejoin(&mut self) -> Result<Option<String>, urf::station::Error>;
 
     async fn typed(&mut self, line: &str) -> Then;
 
     fn heard(&mut self, down: &Down) -> Option<String>;
 }
 
-pub(super) async fn gone(tty: &mut Tty, gone: Gone, behind: &str) -> Option<Leave> {
-    if let Gone::Behind = gone {
-        let _ = tty.send(behind).await;
-    }
-    Some(Leave::Back)
-}
-
 pub(super) async fn renew<M: Relay>(mode: &mut M, tty: &mut Tty) -> Result<(), Leave> {
-    if mode.attached().link.is_some() && !mode.attached().left {
+    let attached = mode.attached();
+    if attached.subscription.is_some() && attached.joined {
         return Ok(());
     }
-    let join = mode.rejoin();
-    let attached = mode.attached();
-    if let Err(e) = attached.rejoin(&join).await {
-        let _ = tty.send(&unavailable(attached.kind)(e)).await;
-        return Err(Leave::Back);
+    let kind = attached.kind;
+    match mode.rejoin().await {
+        Ok(shown) => {
+            if let Some(shown) = shown {
+                let _ = tty.send(&shown).await;
+            }
+            Ok(())
+        }
+        Err(e) => {
+            let _ = tty.send(&unavailable(kind)(e)).await;
+            Err(Leave::Back)
+        }
     }
-    Ok(())
 }
 
 pub(super) async fn relay<M: Relay>(
@@ -138,8 +129,8 @@ pub(super) async fn relay<M: Relay>(
                 }
             }
             heard = mode.attached().heard() => match heard {
-                Ok(down) => mode.heard(&down),
-                Err(left) => return gone(tty, left, M::BEHIND).await,
+                Some(down) => mode.heard(&down),
+                None => return Some(Leave::Back),
             },
             () = tokio::time::sleep_until(idle_deadline) => {
                 tty.timed_out().await;

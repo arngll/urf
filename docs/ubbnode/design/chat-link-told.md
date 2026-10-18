@@ -247,7 +247,8 @@ matters.
 ## Local users
 
 Chat is stationd's chat component, and each local user is a `ubbnode
-chat` process on the station bus
+chat` process that subscribes to what the component publishes and
+asks it through `Conferences`
 ([session-manager.md](../../stationd/design/session-manager.md) 4.4.1).
 Users connected to the local node do not go through the link protocol:
 each topic is a publish-subscribe channel in the node, a local user subscribes to the topics it is in, and what

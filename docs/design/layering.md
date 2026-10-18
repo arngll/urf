@@ -35,7 +35,7 @@ From the bottom:
    | `urf::session` | Routing a circuit to a session: `Destinations`, `Established`, `Info`, `Router` (urf-6ku.79) | `sessiond::core::session`; the table of live sessions, `sessiond::core::sessions`, became stationd's (urf-6ku.21) |
    | `urf::packet` | The packet.v1 client: circuits, listeners, binds, the monitor, and the identity and routes a station configures packetd with | `sessiond::core::{engine, events}`; `core::backoff` gave way to `urf::retry` (steps 28 and 32); `urf::engine` renamed |
    | `urf::packetd` | The station's attachment to packetd over that client: `Protocol`, its listeners, and the identity it derives from the station configuration | `urf::packet::protocol` (urf-5l8.17) |
-   | `urf::station` | The client of the station socket a program stationd spawns inherits on descriptor 3 ([session-manager](../stationd/design/session-manager.md) 4.4): `Tty`, `Bus`, `Call`, `Forward` and `Sessions` | urf-5l8.3 |
+   | `urf::station` | The client of the station socket a program stationd spawns inherits on descriptor 3 ([session-manager](../stationd/design/session-manager.md) 4.4): `Tty`, `Conferences`, `Call`, `Forward` and `Sessions` | urf-5l8.3 |
    | `urf::mail`, `urf::chat`, `urf::convers`, `urf::aprs` | What stationd and ubbnode both use of mail: filters, delivery, the BBS and the forward task's handle, with the FBB, B1/B2, ABTP and DIDADIT protocols and the sessions that answer them; the chat and CONVERS wire formats; the APRS client | ubbnode (urf-5l8.2, urf-5l8.9); routing, R: lines, RFC 822, White Pages, connect scripts and the outbound forward sessions went to stationd (urf-6ku.1) |
    | `urf::monitor` | Showing and keeping monitored frames | `sessiond::core::monitor`, less its decoder (step 35) and the MHEARD updater |
    | `urf::tty` | The terminal line discipline | `sessiond::apps::tty` |
@@ -60,8 +60,8 @@ From the bottom:
    - **`stationd`** — the station daemon and session manager
      ([session-manager](../stationd/design/session-manager.md)): it
      listens on packetd and on TCP, routes each caller by destination,
-     and spawns one process per session; it hosts the bus and the chat
-     and CONVERS components, forwarding and the station's other
+     and spawns one process per session; it hosts the chat and CONVERS
+     components and publishes their events, forwarding and the station's other
      services, every Internet server, and the ttylink operator port.
    - **`ubbnode`** — the per-session program: the node, BBS, chat,
      CONVERS, ABTP and gateway modes, each run for one session on

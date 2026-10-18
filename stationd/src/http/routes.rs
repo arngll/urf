@@ -236,9 +236,10 @@ async fn handle_chat_send(
     let text = form.text.trim().to_owned();
     let room = Topic::new(form.topic.clone());
     if !text.is_empty()
-        && let Some(bus) = &state.bus
+        && let Some(chat) = &state.chat
     {
-        crate::bus::post(bus, urf::types::station::Id::from(auth.operator), room, text).await;
+        let caller = urf::types::station::Id::from(auth.operator);
+        chat.service().post(caller, urf::station::bus::Topic::Chat(room), text).await;
     }
     let back = super::link("/chat/messages", &[("topic", &form.topic)]);
     axum::response::Redirect::to(&back).into_response()
@@ -533,7 +534,6 @@ mod tests {
             aprs: None,
             bbs: None,
             chat: None,
-            bus: None,
             forward: None,
             offers: async_channel::bounded(1).0,
             auth: ts.auth.clone(),

@@ -505,22 +505,18 @@ async fn session_survives_gateway_abort_then_commands() {
 }
 
 async fn talking_session(io: &mut MockIo, initial: mode::Next) -> Session {
-    use urf::station::bus::{Event, Up};
     let mut config = urf::test_util::test_config();
     let services = config.services.get_or_insert_with(Default::default);
     services.chat = Some(urf::config::ChatConfig::default());
     services.convers = Some(urf::config::ConversConfig::default());
     let (ts, _cancel) = crate::test_util::spawn_station_with_config(config);
-    let (bus, mut fake) = urf::test_util::fake_bus().await;
+    let (conferences, fake) = urf::test_util::fake_conferences().await;
+    fake.members(vec![mode::conference_tests::here("W1AW", "")]);
     tokio::spawn(async move {
-        while let Some(up) = fake.heard.recv().await {
-            if let Up::Join { topic, .. } = up {
-                let members = vec![mode::bus_tests::here("W1AW", "")];
-                let _ = fake.tell.send(Ok(mode::bus_tests::down(Event::Joined { topic, members })));
-            }
-        }
+        let mut fake = fake;
+        while fake.asked.recv().await.is_some() {}
     });
-    let services = mode::ServiceHandles { bus: Some(bus), ..Default::default() };
+    let services = mode::ServiceHandles { conferences: Some(conferences), ..Default::default() };
     let modes = ts.app_modes_with(&services);
     let state = State::new(id("W1AW"), Proven::Nothing, id("N7LEM"));
     Session::new(io.take_tty(), state, ts.maker(), modes, initial)

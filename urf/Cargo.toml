@@ -83,6 +83,8 @@ full = [
     "dep:unicode-width",
     "dep:maidenhead",
     "dep:station-api",
+    "dep:zmq",
+    "dep:prost",
     "dep:prost-types",
     "dep:md-5",
     "dep:hex",
@@ -120,6 +122,7 @@ opentelemetry-otlp = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
 packet-api = { workspace = true, optional = true }
 proptest = { workspace = true, optional = true }
+prost = { workspace = true, optional = true }
 prost-types = { workspace = true, optional = true }
 tonic-types = { workspace = true, optional = true }
 aprs-api = { workspace = true, optional = true }
@@ -151,6 +154,7 @@ urf-protocol.workspace = true
 winnow.workspace = true
 maidenhead = { version = "0.2", optional = true }
 station-api = { workspace = true, optional = true }
+zmq = { workspace = true, optional = true }
 md-5 = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 cobs = { workspace = true, optional = true }

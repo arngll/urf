@@ -114,26 +114,26 @@ reachable from every station but the one hosting it is not reachable.
 | --- | --- |
 | The conference: who is on which channel, here and elsewhere | `stationd/src/convers/conference.rs` — sans-IO |
 | The wire | `urf/src/convers/protocol.rs` — sans-IO |
-| The component that owns the conference, and one task per link | `stationd/src/convers/task.rs`, a client of the station bus |
-| A caller's mode, a client of the bus over the station socket | `ubbnode/src/session/mode/convers.rs` (`ubbnode convers`) |
+| The component that owns the conference, and one task per link | `stationd/src/convers/task.rs`, which owns a `stationd::hub::Hub` |
+| A caller's mode, which subscribes and asks through `Conferences` on the station socket | `ubbnode/src/session/mode/convers.rs` (`ubbnode convers`) |
 | `CONVERS` at the node prompt | `ubbnode/src/node/definitions/convers.kdl`, `Enter` |
 | A caller from the air | `Service::Convers` in stationd's destinations table |
 | What it is told | `services.convers` |
 
 The component in stationd owns the conference and every link, so
 nothing is shared and there are no locks.  A caller is a `ubbnode
-convers` process of their own, which joins `convers/<channel>` on
-the bus ([session-manager.md](../../stationd/design/session-manager.md)
-4.4.1) and formats what it hears; the component hears everything said
-on the bus and relays it on its links, and publishes what the links
+convers` process of their own, which subscribes to `convers/`,
+joins `convers/<channel>` through `Conferences`
+([session-manager.md](../../stationd/design/session-manager.md)
+4.4.1) and formats what it hears; the component hears everything its
+members say and relays it on its links, and publishes what the links
 say.  `Conference` returns what it wants said and the component says
 it, which is what keeps the conference itself free of IO.
 
-A caller leaves with `/bye`: the mode leaves the bus topic and
-returns the caller to the node prompt, and the bus tells the others
-`Departed`.  A caller whose queue stays at its limit is disconnected
-by the bus and told so; entering CONVERS again joins their channel
-anew under their name and shows `/who`.
+A caller leaves with `/bye`: the mode leaves the channel and returns
+the caller to the node prompt, and the component publishes
+`Departed`.  Entering CONVERS again joins their channel anew under
+their name and shows `/who`.
 
 A link is told apart from a caller by the mark on the lines it sends,
 which is the only way in for either: a circuit is a person until it

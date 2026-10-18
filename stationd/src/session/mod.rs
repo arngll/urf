@@ -24,6 +24,8 @@ mod forward;
 mod relay;
 mod socket;
 
+pub(crate) use socket::Conferencing;
+
 pub(crate) use discipline::{Attachment, attach};
 
 const STATION_SOCKET: RawFd = urf::station::DESCRIPTOR;
@@ -51,7 +53,7 @@ pub(crate) struct Manager {
     config: PathBuf,
     table: Table,
     calls: call::Calls,
-    bus: crate::bus::Bus,
+    conferencing: socket::Conferencing,
     forward: Option<urf::mail::forward::Handle>,
     auth: urf::auth::AuthService,
     grace: Duration,
@@ -84,12 +86,12 @@ impl Manager {
         config: PathBuf,
         table: Table,
         calls: call::Calls,
-        bus: crate::bus::Bus,
+        conferencing: socket::Conferencing,
         forward: Option<urf::mail::forward::Handle>,
         auth: urf::auth::AuthService,
         grace: Duration,
     ) -> Self {
-        Self { config, table, calls, bus, forward, auth, grace }
+        Self { config, table, calls, conferencing, forward, auth, grace }
     }
 
     fn sysop(&self, caller: &Caller) -> bool {
@@ -193,7 +195,11 @@ impl Manager {
                         caller: caller.clone(),
                         placed: seat.as_ref().map(|seat| (self.table.clone(), seat.number())),
                     },
-                    bus: socket::Bus { bus: self.bus.clone(), caller: caller.id },
+                    conferences: socket::Conferences {
+                        conferencing: self.conferencing.clone(),
+                        caller: caller.id,
+                        seats: tokio::sync::Mutex::default(),
+                    },
                     forward: self.forward.clone().map(|handle| forward::Forward { handle }),
                 };
                 socket::serve(station, services, ended.clone());

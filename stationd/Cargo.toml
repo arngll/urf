@@ -9,6 +9,7 @@ rust-version.workspace = true
 fuzz = []
 
 [dependencies]
+zmq.workspace = true
 axum = { workspace = true, features = ["ws", "multipart"] }
 maud = { workspace = true, features = ["axum"] }
 tower-http = { workspace = true, features = ["compression-gzip", "compression-deflate", "fs", "set-header", "trace"] }
