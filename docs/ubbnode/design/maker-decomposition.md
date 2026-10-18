@@ -148,7 +148,7 @@ continue to pass unchanged.
 
 ## Non-goals
 
-- Decomposing the Node controller's own deps (that's node-mvc.md).
+- Decomposing the Node controller's own deps (that's [composable-commands.md](composable-commands.md)).
 - Moving sub-structs to core (they reference apps-layer types).
 - Making sub-struct fields private with getters (the types themselves
   provide safety; getters add ceremony without architectural benefit

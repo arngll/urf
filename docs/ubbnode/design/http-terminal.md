@@ -253,7 +253,7 @@ paths.
 
 - [session-modes.md](session-modes.md) — defines `Session<T>`,
   `Mode`, `Io`, `ModeMaker`, `ModeCache`.
-- [node-mvc.md](composable-commands.md) — defines the Node controller that
+- [composable-commands.md](composable-commands.md) — defines the Node controller that
   `NodeMode` wraps.
 - [architecture.md](/docs/design/layering.md) — overall system architecture.
 
