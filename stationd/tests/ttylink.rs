@@ -117,7 +117,7 @@ async fn a_telnet_caller_talks_to_the_operator_who_logged_in_over_ssh() {
     })
     .await
     .unwrap();
-    notice_from(&operator.hears("\r\n").await, "\x07*** TTY-Link call from W1AW by telnet at ");
+    notice_from(&operator.hears("\r\n").await, "\x07*** TTY-Link call from W1AW by Telnet at ");
     caller.say("hello");
     assert_eq!(operator.hears("hello\r\n").await, "hello\r\n");
     operator.types("hi\r").await;
