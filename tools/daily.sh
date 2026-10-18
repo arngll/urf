@@ -39,7 +39,7 @@ date=${DAILY_DATE:-$(date -u +%Y-%m-%d)}
 # name:default-seconds.  fuzz: tools/fuzz.json's budgets add up to
 # some 31,200 s; interop: an hour, and the first build of LinBPQ and
 # JNOS2.
-all="test:7200 interop:7200 kani:7200 loom:3600 tla:7200 sim:3600
+all="test:7200 interop:7200 kani:7200 loom:3600 tla:7200 tla-traces:7200 sim:3600
 proptests:3600 gpu:1800 mutants:28800 coverage:7200 metrics:1800 fuzz:36000
 decode:3600 channel:3600 channel-every-phase:7200 il2p:1800 rs:1800 bench:1800"
 

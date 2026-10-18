@@ -69,6 +69,7 @@ that no longer exists is rebased by the daily run, not by hand.
 | `coverage.sh` | coverage ratchets against a baseline | all three |
 | `metrics.sh` | function size and complexity ratchet | all three |
 | `tla.sh` | TLC passes every model's configurations; `--traces`, the paired AX.25 tests' traces of the code match `ax25_connected.tla` | all three |
+| `tla-traces.sh` | `tla.sh --traces`, so the daily batch runs it as a gate of its own (urf-ng4) | new |
 | `interop.sh` | live tests against LinBPQ and JNOS2, and between the workspace's daemons | ukza, usrv |
 | `fuzz.sh` | every fuzz target runs its time box clean | ukza, timberwolf |
 | `kani.sh` | the Kani proofs listed in `kani.json` hold | ukza |
