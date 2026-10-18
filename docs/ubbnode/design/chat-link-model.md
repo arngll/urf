@@ -6,7 +6,7 @@ coming up and going down, users joining and leaving and changing
 topic, the gossip of user, topic and node presence between nodes, and
 the relay of what users say with duplicate suppression. It is written
 from LinBPQ's chat server, which `services.chat` interoperates with,
-not from `chat::Engine`, so the code can be checked against it. The
+not from `chat::Server`, so the code can be checked against it. The
 code is stationd's chat component (`stationd/src/chat/`, urf-5l8.7),
 which was ubbnode's; its behavior appears only as seeded variants. The specification and its
 configurations have an SPDX line only; this document is their prose.
@@ -112,7 +112,7 @@ expiries, dials, and user moves (joins, leaves and topic changes).
 - `ReadOk(n, c)`, `ReadDisc(n, c)`: the caller reads `OK`, and drops
   the link if the node became known meanwhile, or links and sends its
   state; or it reads the refusal. With `BreakLoops`, the caller
-  sends its whole state, as the engine's `linked` and LinBPQ's
+  sends its whole state, as the server's `linked` and LinBPQ's
   `state_tell` on `OK` do (3766-3780), and then reads the callee's
   state, which follows the `OK` on the circuit, a frame at a time with
   `ReadFrame`.
@@ -382,7 +382,7 @@ carries the user's name and QTH (`user_xmit`).
 
 ## Reading a new link's state
 
-The engine sends a new link's state as separate `J`, `T` and `N`
+The server sends a new link's state as separate `J`, `T` and `N`
 frames: the callee sends `OK` and then the frames of its comparison
 (`handle_rtl`, `linked`, `tell_links`), and the caller, on reading
 `OK`, sends the frames of its own (`handle_ok`, `linked`). Each end
@@ -406,7 +406,7 @@ comparison's order, and `ReadFrame` reads each in its own step and
 ends it with the comparison, so it has every interleaving above. The
 `OK` is a frame of its own ahead of the callee's state; the caller
 sends no handshake ahead of its own. Within each group (node links,
-then a join and a topic frame for each user) the engine sends in
+then a join and a topic frame for each user) the server sends in
 callsign order, and the model in one fixed order of its own; the order
 within a group is not explored. The keepalive the callee sends after its state
 is out of scope, as are all keepalives.
@@ -452,19 +452,22 @@ links when no users are left (3268-3291); the join and leave storm
 timers (1331-1344, 1374-1377, 1405-1407), since the model has no
 clock; name and QTH (`id_user`); private messages (`id_send`,
 usrv-6so.189.49); history, character sets, aliases, versions, and the
-corrupt-frame check; CONVERS.
+corrupt-frame check; CONVERS.  Delivery to the users here is taken to
+be reliable, though a ZeroMQ subscriber that falls behind loses what
+its queue cannot hold ([session-manager.md](../../stationd/design/session-manager.md)
+4.4.1).
 
 ## The code
 
 | Model | stationd |
 |---|---|
-| `Dial` | `LinkTask::dial` asks `Engine::may_dial` (`Command::MayDial`), which refuses while the link's node is known, then `connect_link`, and `Engine::link_connected` sends `*RTL` |
-| `Answer`, `Replace`, `Decline` | stationd's `Router` and the chat `Handle::answer` hand a circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Engine::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Engine::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
+| `Dial` | `LinkTask::dial` asks `Server::may_dial` (`Command::MayDial`), which refuses while the link's node is known, then `connect_link`, and `Server::link_connected` sends `*RTL` |
+| `Answer`, `Replace`, `Decline` | stationd's `Router` and the chat `Handle::answer` hand a circuit from a configured link's node to its link task; while the task's own call waits for `OK`, `Server::may_replace` (`Command::MayReplace`) says whether it yields, and the task declines the new circuit if not; otherwise it replaces its circuit, and `Server::link_answered` runs `link_disconnected` (`link_drop`) on a link that was not idle, then `handle_rtl` refuses a known node (`close_link`) or answers `OK`, `linked` and a keepalive |
 | `ReadOk` | `handle_ok`: `hang_up` if the node became known, else `linked`, which clears the link's `told` (`Link::told`, a `Told` of nodes and `Joined` users) and calls `tell_links` |
 | `ReadFrame` | `process_control_frame` (the drop of a frame from our own node or one not known), `handle_data_frame`, `handle_join_frame`, `handle_leave_frame`, `handle_topic_frame`, `handle_node_link_frame` (with `heard_again`, which picks the later link by `edge`, `break_loop` for a node heard of on a second link, and, when the later link is not the one the node link came on, `forget` of that link and `hear` of the node on the one it came on), `handle_node_unlink_frame`, then `tell_links` after every frame, which compares, for every linked link, `due` with the link's `told` and sends the `difference` (`node_link_frame`, `join_frames`, topics, leaves, unlinks); `cn` is `Node::refs`, a user's circuit is `User::via`, and `told[n][c]` is `Link::told` |
-| `UserJoin`, `UserLeave` | `user_login`, `user_logout`, each `show` and `tell_links` |
-| `ChangeTopic` | `cmd_topic` and `tell_links` |
-| `Say` | `user_input`, `show`, `text_tell_topic`, `send_to_links_where` with `interested` |
+| `UserJoin`, `UserLeave` | `Server::arrived` and `Server::departed_here`, each with `tell_links`, from the `Arrived` and `Departed` that `stationd::hub::Hub` returns for a member here |
+| `ChangeTopic` | a `Join` while in another room, which the hub returns as `Here::Moved`, then `Server::moved` and `tell_links` |
+| `Say` | `Hub::say`, which publishes the line to the room's subscribers (`Show`), then `Server::said` and `send_to_links_where` with `interested`; a line from a link is published the same way by `Hub::heard` |
 | `LoseLink`, `LoseEnd`, `ReadClose`, `LinkDrop` | `LinkTask::bridge`, `Command::LinkDisconnected`, `link_disconnected`, `link_drop` (which forgets every user and node reference heard on the lost link, clears its `told`, and calls `tell_links`); a frame from a link that is not linked is not read (`link_message_received`) |
 | `ExpireDup` | `dup_cache` and `DUP_TTL_SECS`, read for a message from a link |
 
