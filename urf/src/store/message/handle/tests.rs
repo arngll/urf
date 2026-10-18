@@ -324,6 +324,19 @@ fn enqueue_and_pending() {
 }
 
 #[test]
+fn what_is_pending_for_a_remote_is_in_message_order() {
+    let store = test_store();
+    let first =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "one").unwrap();
+    let second =
+        store.create_message(make_message("VK2DOT", message::Type::Personal), "two").unwrap();
+    let r1 = remote("W1AW");
+    store.enqueue_for_remotes(second, vec![r1], at(500)).unwrap();
+    store.enqueue_for_remotes(first, vec![r1], at(501)).unwrap();
+    assert_eq!(store.pending_for_remote(&r1).unwrap(), vec![first, second]);
+}
+
+#[test]
 fn confirm_sent_last_sets_forwarded_at() {
     let store = test_store();
     let id =

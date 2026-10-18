@@ -718,7 +718,7 @@ fn do_kill_by_ids(tx: &Transaction<'_>, ids: &[message::Id]) -> Result<(), Store
 
 fn purge_killed_within(tx: &Transaction<'_>) -> Result<Vec<message::Id>, StoreError> {
     let ids: Vec<message::Id> = {
-        let mut stmt = tx.prepare_cached("SELECT id FROM message_headers WHERE killed = 1")?;
+        let mut stmt = tx.prepare_cached("SELECT id FROM message_headers WHERE killed = 1 ORDER BY id")?;
         stmt.query_map([], |row| Ok(message::Id(row.get(0)?)))?.collect::<Result<Vec<_>, _>>()?
     };
 
@@ -956,7 +956,8 @@ fn do_pending_for_remote(
              WHERE sq.remote_id = ?1 \
                AND mh.killed = 0 \
                AND mh.held = 0 \
-               AND mh.delivered = 0",
+               AND mh.delivered = 0 \
+             ORDER BY sq.msg_id",
     )?;
 
     let rows = stmt.query_map(params![remote.to_string()], |row| Ok(message::Id(row.get(0)?)))?;

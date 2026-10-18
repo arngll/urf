@@ -274,7 +274,7 @@ fn do_select_partner(
     // Score all partners: score = (avg_rtt + hops * 100) / success_rate (lower is better).
     let mut stmt = conn.prepare_cached(
         "SELECT partner_call, avg_rtt_ms, success_count, fail_count, hops, total_bytes \
-             FROM partner_stats WHERE dst = ?1",
+             FROM partner_stats WHERE dst = ?1 ORDER BY partner_call",
     )?;
 
     let partners: Vec<PartnerStats> = stmt
@@ -664,6 +664,21 @@ mod tests {
             .unwrap();
 
         assert!(store.select_partner("N7LEM", ts(200), RESELECT).unwrap().is_none());
+    }
+
+    #[test]
+    fn partners_that_tie_are_chosen_between_by_callsign() {
+        let store = open_store();
+        for call in ["W1AW", "KZ2X"] {
+            for at in [100, 101] {
+                let delivered = Outcome::Delivered { rtt: Duration::from_millis(100), bytes: 100 };
+                store.record_fwd("N7LEM", &partner(call), delivered, ts(at)).unwrap();
+            }
+        }
+        assert_eq!(
+            store.select_partner("N7LEM", ts(200), RESELECT).unwrap(),
+            Some(partner("KZ2X"))
+        );
     }
 
     #[test]
