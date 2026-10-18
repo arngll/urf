@@ -398,7 +398,7 @@ pass-through wrapping them (`StationHandle::method()` and
 
 ## Relation to other work
 
-- **Node MVC** (`docs/design/node-mvc.md`): this design is the
+- **Node MVC**, which no document survives: this design is the
   natural successor.  Node MVC separated the controller from
   the view; composable commands decompose the controller itself
   and make dispatch structural.
