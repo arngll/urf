@@ -19,10 +19,13 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
 use urf::types::station::Pattern;
 use urf::wire::arngll::{self, Arngll};
-use urf::wire::calls::{Ax25, Bind, Bound, Endpoint, ListenEvent, Netrom, Ringing, Rose};
+use urf::wire::calls::{
+    self, Ax25, Bind, Bound, Call, Endpoint, ListenEvent, Netrom, Outcome, Reject, Rose,
+};
 use urf::wire::station::{Configuration, Configure, Registered};
 use urf::wire::{Found, Local, Malformed, netrom, optional, required, rose, status};
 
+use super::calls::Table;
 use super::clients::{self, Contact};
 use super::descriptor::{Descriptor, Minter};
 use super::endpoint;
@@ -91,6 +94,28 @@ binds! {
     Arngll in arngll: arngll::ListenEvent,
 }
 
+trait Rung: Rings + Binds<Event = ListenEvent<Self>> {
+    fn calls(inner: &Inner) -> &Arc<Table<Self>>;
+}
+
+macro_rules! rung {
+    ($($protocol:ident in $table:ident),+ $(,)?) => {$(
+        impl Rung for $protocol {
+            fn calls(inner: &Inner) -> &Arc<Table<Self>> {
+                &inner.$table
+            }
+        }
+    )+};
+}
+
+rung!(Ax25 in ax25, Netrom in netrom, Rose in rose);
+
+pub(crate) struct Timers {
+    pub(crate) grace: Arc<dyn Timer>,
+    pub(crate) answer: Arc<dyn Timer>,
+    pub(crate) retention: Arc<dyn Timer>,
+}
+
 struct Answers {
     address: Address,
     ports: Ports,
@@ -102,7 +127,11 @@ struct Inner {
     stack: Arc<Stack>,
     clients: clients::Handle,
     answer_timer: Arc<dyn Timer>,
+    retention_timer: Arc<dyn Timer>,
     live: Mutex<Live>,
+    ax25: Arc<Table<Ax25>>,
+    netrom: Arc<Table<Netrom>>,
+    rose: Arc<Table<Rose>>,
 }
 
 #[derive(Clone)]
@@ -182,12 +211,20 @@ impl Service {
     pub(crate) fn start(
         switch: switch::Handle,
         stack: Arc<Stack>,
-        grace_timer: Arc<dyn Timer>,
-        answer_timer: Arc<dyn Timer>,
+        timers: Timers,
     ) -> Result<Self, getrandom::Error> {
-        let (clients, mut reaped) = clients::start(Minter::random()?, GRACE, grace_timer);
-        let live = Mutex::new(Live::default());
-        let service = Self(Arc::new(Inner { switch, stack, clients, answer_timer, live }));
+        let (clients, mut reaped) = clients::start(Minter::random()?, GRACE, timers.grace);
+        let service = Self(Arc::new(Inner {
+            switch,
+            stack,
+            answer_timer: timers.answer,
+            retention_timer: timers.retention,
+            live: Mutex::new(Live::default()),
+            ax25: Arc::new(Table::new(clients.clone())),
+            netrom: Arc::new(Table::new(clients.clone())),
+            rose: Arc::new(Table::new(clients.clone())),
+            clients,
+        }));
         let inner = Arc::downgrade(&service.0);
         tokio::spawn(async move {
             while let Some(client) = reaped.recv().await {
@@ -221,9 +258,8 @@ impl Service {
         (backlog, answer_time): (Option<NonZeroUsize>, Option<Duration>),
     ) -> Result<(Bound<P>, listener::Id), Status>
     where
-        P: Rings + Binds<Event = ListenEvent<P>>,
+        P: Rung,
         Endpoint<P>: Descriptor,
-        Ringing<P>: Descriptor,
     {
         let Answers { address, ports, names } = answers;
         let backlog = backlog.unwrap_or(BACKLOG);
@@ -238,7 +274,9 @@ impl Service {
             backlog,
             answer_time,
             timer: Arc::clone(&self.0.answer_timer),
-            clients: self.0.clients.clone(),
+            retention: RETENTION,
+            retention_timer: Arc::clone(&self.0.retention_timer),
+            table: Arc::clone(P::calls(&self.0)),
             switch: self.0.switch.clone(),
         });
         P::endpoints(live).put(issued, Open { endpoint, names, listener: Some(listener) });
@@ -364,14 +402,34 @@ impl Service {
         let closed = contact.ours(named).and_then(|number| {
             self.close_numbered::<P>(&mut self.live(), number, Local::EndpointClosed)
         });
-        match closed {
-            Ok(()) => Ok(Found::Live),
-            Err(Refused::Forgotten) => Ok(Found::Forgotten),
-            Err(Refused::StaleInstance) => Ok(Found::StaleInstance),
-            Err(refused @ (Refused::NotRegistered | Refused::UnknownDescriptor)) => {
-                Err(refused.into())
-            }
+        found(closed.map(|()| Found::Live))
+    }
+
+    async fn answer_ringing<P: Rung>(
+        &self,
+        contact: &Contact,
+        calls::Answer { ringing, options }: calls::Answer<P>,
+    ) -> Result<Outcome<P>, Status> {
+        let call = P::calls(&self.0).ringing(contact.ours(&ringing)?)?;
+        if !options.is_empty() {
+            return Err(later());
         }
+        Ok(call.answer().await?)
+    }
+
+    async fn reject_call<P: Rung>(
+        &self,
+        contact: &Contact,
+        Reject { call, clear }: Reject<P>,
+    ) -> Result<Found, Status> {
+        let Call::Ringing(ringing) = call else {
+            return Err(later());
+        };
+        let named = contact.ours(&ringing).and_then(|number| P::calls(&self.0).ringing(number));
+        found(match named {
+            Ok(call) => call.reject(clear.map(P::clear)).await,
+            Err(refused) => Err(refused),
+        })
     }
 
     fn reap(&self, client: Number) {
@@ -379,6 +437,9 @@ impl Service {
         self.reap_bound::<Netrom>(client);
         self.reap_bound::<Rose>(client);
         self.reap_bound::<Arngll>(client);
+        self.0.ax25.reap(client);
+        self.0.netrom.reap(client);
+        self.0.rose.reap(client);
     }
 
     fn reap_bound<P: Binds>(&self, client: Number)
@@ -414,6 +475,15 @@ impl Service {
 
 fn backlog(asked: Option<urf::wire::Bounded<1, 1024>>) -> Option<NonZeroUsize> {
     asked.and_then(|asked| usize::try_from(asked.get()).ok()).and_then(NonZeroUsize::new)
+}
+
+fn found(ended: Result<Found, Refused>) -> Result<Found, Status> {
+    match ended {
+        Ok(found) => Ok(found),
+        Err(Refused::Forgotten) => Ok(Found::Forgotten),
+        Err(Refused::StaleInstance) => Ok(Found::StaleInstance),
+        Err(refused @ (Refused::NotRegistered | Refused::UnknownDescriptor)) => Err(refused.into()),
+    }
 }
 
 fn within<T, M>(message: M, field: &str) -> Result<T, Malformed>
@@ -493,16 +563,39 @@ impl Packet for Service {
 
     async fn answer(
         &self,
-        _request: Request<v1::AnswerRequest>,
+        request: Request<v1::AnswerRequest>,
     ) -> Result<Response<v1::AnswerReply>, Status> {
-        Err(later())
+        use v1::answer_reply::Protocol as Answered;
+        use v1::answer_request::Protocol as Asked;
+        let contact = self.contact(&request)?;
+        let asked = request.into_inner().protocol.ok_or_else(|| Malformed::absent("protocol"))?;
+        let answered = match asked {
+            Asked::Ax25(of) => Answered::Ax25(
+                self.answer_ringing::<Ax25>(&contact, within(of, "ax25")?).await?.into(),
+            ),
+            Asked::Netrom(of) => Answered::Netrom(
+                self.answer_ringing::<Netrom>(&contact, within(of, "netrom")?).await?.into(),
+            ),
+            Asked::Rose(of) => Answered::Rose(
+                self.answer_ringing::<Rose>(&contact, within(of, "rose")?).await?.into(),
+            ),
+        };
+        Ok(Response::new(v1::AnswerReply { protocol: Some(answered) }))
     }
 
     async fn reject(
         &self,
-        _request: Request<v1::RejectRequest>,
+        request: Request<v1::RejectRequest>,
     ) -> Result<Response<v1::RejectReply>, Status> {
-        Err(later())
+        use v1::reject_request::Protocol as Asked;
+        let contact = self.contact(&request)?;
+        let asked = request.into_inner().protocol.ok_or_else(|| Malformed::absent("protocol"))?;
+        let found = match asked {
+            Asked::Ax25(of) => self.reject_call::<Ax25>(&contact, within(of, "ax25")?).await,
+            Asked::Netrom(of) => self.reject_call::<Netrom>(&contact, within(of, "netrom")?).await,
+            Asked::Rose(of) => self.reject_call::<Rose>(&contact, within(of, "rose")?).await,
+        }?;
+        Ok(Response::new(v1::RejectReply { found: found.into() }))
     }
 
     async fn send_pkt(

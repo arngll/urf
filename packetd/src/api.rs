@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+mod calls;
 mod clients;
 mod descriptor;
 mod endpoint;
 mod identity;
 mod names;
 mod outbox;
+mod ringing;
 mod rings;
 mod service;
 mod shelf;

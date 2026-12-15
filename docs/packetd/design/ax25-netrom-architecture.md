@@ -4408,7 +4408,11 @@ every 20 s, and one unanswered for 10 s loses the connection.
 **How packets are cut.**  A packet larger than a frame is cut to the
 circuit's paclen or smaller.  Below paclen, packetd is free to follow
 the channel, as the modem's signal reports and carrier detect describe
-it.  An unconnected packet is never cut.
+it.  An unconnected packet is never cut.  Neither NET/ROM nor ROSE bounds
+how many frames a packet may take, so packetd does: the largest packet
+on either is 32,639 bytes, which is what an AX.25 link at modulo 128 and
+N1 256 carries in 128 segments, so that a client can write the same
+packets on any of them.
 
 **Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
 destination, by the first of these rules that applies:
@@ -4489,7 +4493,10 @@ rejected or abandoned, as one off the air is, without anything going on
 the air.  The request's own route comes first, so that a call to a local
 name through a digipeater goes out and comes back.  The loopback
 is reported as a wire, the port `local`, with a bit rate of 0, since it
-has none, and a largest frame of 65,535 bytes.
+has none, and a largest frame of 65,535 bytes.  No protocol runs on it,
+so an AX.25 circuit over it reports no version or modulus, a window of
+0, and its largest packet, 32,639 bytes, as its N1 and paclen; a ROSE
+circuit reports channel 0.
 
 **RG3.  NET/ROM aliases.**  An alias resolves to the node advertising it
 whose route is best, and among equals to the lowest callsign.  When the

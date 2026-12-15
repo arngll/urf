@@ -518,7 +518,9 @@ Only ROSE can carry a reason to the far end.  (AN3)
 Answering can race other events.  If the answer time has already run
 out, or the caller has given up, or the endpoint has been closed,
 `Answer` returns `Failed` with the reason.  Either way a call is
-answered or rejected exactly once.  (AN3)
+answered or rejected exactly once.  The provider remembers how a call
+ended for the retention period, so that a client that lost the reply to
+an `Answer` can send it again, and is given the same circuit.  (AN3)
 
 A call that nobody answers must not ring forever.  Each endpoint has
 an **answer time**; when a ringing call outlasts it, the provider
@@ -1070,7 +1072,7 @@ circuit that exists, and then ends, ends with a reason:
 | `NO_ROUTE` | Had no route to its destination |
 | `NO_ROOM` | Needed something further of which the provider had none left, such as a link to its first neighbor |
 | `ALREADY_LINKED` | Needed a link that exists already, or that exists in another mode |
-| `ABANDONED` | Was dialed, and its client rejected it before it connected |
+| `ABANDONED` | Was given up before it connected, by the client that dialed it or rejected it, or by a caller whose protocol gives no reason |
 | `UNANSWERED` | Rang until its answer time ran out |
 | `ENDPOINT_CLOSED` | Was ringing when its endpoint closed |
 | `ABORTED` | Was aborted by its client |

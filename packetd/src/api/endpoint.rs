@@ -8,12 +8,13 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use urf::wire::Local;
-use urf::wire::calls::{ListenEvent, Ring, Ringing};
+use urf::wire::calls::{ListenEvent, Protocol, Ring};
 
-use super::descriptor::Descriptor;
+use super::Number;
+use super::calls::Table;
 use super::outbox::{Opened, Outbox};
-use super::rings::{self, Over, Rings, Waiting};
-use super::{Number, clients};
+use super::ringing::{self, Call, Ended, Waiting};
+use super::rings::Rings;
 use crate::acks::Timer;
 use crate::listener::{Calls, Incoming};
 use crate::switch;
@@ -35,20 +36,19 @@ impl<E> Handle<E> {
     }
 }
 
-pub(crate) struct Setup {
+pub(crate) struct Setup<P: Protocol> {
     pub(crate) owner: Number,
     pub(crate) calls: Calls,
     pub(crate) backlog: NonZeroUsize,
     pub(crate) answer_time: Duration,
     pub(crate) timer: Arc<dyn Timer>,
-    pub(crate) clients: clients::Handle,
+    pub(crate) retention: Duration,
+    pub(crate) retention_timer: Arc<dyn Timer>,
+    pub(crate) table: Arc<Table<P>>,
     pub(crate) switch: switch::Handle,
 }
 
-pub(crate) fn answering<P: Rings>(setup: Setup) -> Handle<ListenEvent<P>>
-where
-    Ringing<P>: Descriptor,
-{
+pub(crate) fn answering<P: Rings>(setup: Setup<P>) -> Handle<ListenEvent<P>> {
     let (commands, mailbox) = mpsc::unbounded_channel();
     let task = Task::<P> {
         setup,
@@ -67,17 +67,14 @@ struct Rung<P: Rings> {
 }
 
 struct Task<P: Rings> {
-    setup: Setup,
+    setup: Setup<P>,
     outbox: Outbox<ListenEvent<P>>,
-    rings: JoinSet<(Number, Over<P::Ended>)>,
+    rings: JoinSet<(Number, Ended<P>)>,
     ringing: BTreeMap<Number, Rung<P>>,
     closing: Option<Local>,
 }
 
-impl<P: Rings> Task<P>
-where
-    Ringing<P>: Descriptor,
-{
+impl<P: Rings> Task<P> {
     async fn run(mut self, mut mailbox: mpsc::UnboundedReceiver<Command<ListenEvent<P>>>) {
         while self.closing.is_none() || !self.rings.is_empty() || !self.outbox.is_done() {
             let open = self.closing.is_none();
@@ -88,7 +85,7 @@ where
                     Some(Command::Close(why)) => self.close(why),
                     None => self.close(Local::Stopping),
                 },
-                Some(Ok((number, over))) = self.rings.join_next() => self.over(number, over),
+                Some(Ok((number, ended))) = self.rings.join_next() => self.over(number, ended),
                 Some(call) = self.setup.calls.take(), if open => self.arrived(call),
                 () = self.outbox.send() => {}
             }
@@ -120,26 +117,32 @@ where
         if self.ringing.len() >= self.setup.backlog.get() {
             return self.outbox.offer(ListenEvent::Refused(caller));
         }
-        let Ok(names) = self.setup.clients.issue(self.setup.owner) else {
+        let (owner, table) = (self.setup.owner, Arc::clone(&self.setup.table));
+        let (handle, mailbox) = ringing::mailbox();
+        let Ok((ringing, number)) = table.ring(owner, handle) else {
             return;
         };
-        let ring = Ring { ringing: self.setup.clients.name(names), number: names.number.0, caller };
+        let ring = Ring { ringing, number: number.0, caller: caller.clone() };
+        let call = Call { owner, caller, waiting, mailbox, table, switch: switch.clone() };
         let (end, ended) = oneshot::channel();
         let (timer, answer_time) = (Arc::clone(&self.setup.timer), self.setup.answer_time);
-        self.rings.spawn(async move {
-            (names.number, rings::ring::<P>(waiting, timer.elapse(answer_time), ended).await)
-        });
+        self.rings
+            .spawn(async move { (number, call.ring(timer.elapse(answer_time), ended).await) });
         self.outbox.keep(ListenEvent::Ring(ring.clone()));
-        self.ringing.insert(names.number, Rung { ring, end: Some(end) });
+        self.ringing.insert(number, Rung { ring, end: Some(end) });
     }
 
-    fn over(&mut self, number: Number, over: Over<P::Ended>) {
-        let Some(Rung { ring, .. }) = self.ringing.remove(&number) else {
-            return;
-        };
-        self.outbox.keep(match over {
-            Over::Unanswered => ListenEvent::Unanswered(ring.ringing),
-            Over::Abandoned(why) => ListenEvent::Abandoned(ring.ringing, why),
+    fn over(&mut self, number: Number, ended: Ended<P>) {
+        if let Some(Rung { ring, .. }) = self.ringing.remove(&number)
+            && let Some(event) = ended.event(ring.ringing)
+        {
+            self.outbox.keep(event);
+        }
+        let (timer, retention) = (Arc::clone(&self.setup.retention_timer), self.setup.retention);
+        let table = Arc::clone(&self.setup.table);
+        tokio::spawn(async move {
+            ended.remembered(timer.elapse(retention)).await;
+            table.forget_ringing(number);
         });
     }
 }
