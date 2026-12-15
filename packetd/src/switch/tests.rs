@@ -1129,6 +1129,89 @@ fn a_call_to_an_address_we_answer_at_is_served_here_and_never_transmitted() {
     assert_eq!(port, port::LOCAL, "it arrived on the loopback");
 }
 
+fn listening(
+    handle: &Handle,
+    kind: crate::listener::Kind,
+    ports: crate::listener::Ports,
+) -> crate::listener::Calls {
+    let name = crate::listener::Address::Station(id("NJ7P-7"));
+    handle.listeners().register(kind, name, ports, std::num::NonZeroUsize::new(4).unwrap()).1
+}
+
+fn from_n7lem(kind: Unnumbered) -> Bytes {
+    Frame::command_u(id("NJ7P-7"), id("N7LEM"), kind, urf_protocol::ax25::Poll::Poll).encode()
+}
+
+fn dm_to_n7lem() -> Frame {
+    Frame::response_u(id("N7LEM"), id("NJ7P-7"), Unnumbered::Dm, Final::Final)
+}
+
+#[test]
+fn a_call_to_a_name_bound_on_another_port_is_refused() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let elsewhere = crate::listener::Ports::named([port::num(9)]);
+    let calls = listening(&handle, crate::listener::Kind::Ax25, elsewhere);
+    handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
+    assert_eq!(Frame::parse(&port_rx.try_recv().unwrap()).unwrap(), dm_to_n7lem());
+    assert!(port_rx.try_recv().is_err());
+    assert!(calls.try_take().is_none());
+    assert!(mgmt_rx.try_recv().is_err());
+}
+
+#[test]
+fn a_call_to_a_name_bound_in_another_protocol_is_ignored() {
+    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let every = crate::listener::Ports::Every;
+    let calls = listening(&handle, crate::listener::Kind::Netrom, every);
+    handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
+    assert!(port_rx.try_recv().is_err());
+    assert!(calls.try_take().is_none());
+    assert!(mgmt_rx.try_recv().is_err());
+}
+
+#[test]
+fn a_call_held_carries_the_path_back_and_the_version_asked_for() {
+    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
+    let mut sabme = Frame::command_u(
+        id("NJ7P-7"),
+        id("N7LEM"),
+        Unnumbered::Sabme,
+        urf_protocol::ax25::Poll::Poll,
+    );
+    sabme.along(&[(id("W7AAA"), true), (id("W7BBB"), true)]);
+    handle.route_frame(VHF, &sabme.encode());
+    let Some(crate::listener::Incoming::Held { via, version, .. }) = calls.try_take() else {
+        panic!("the call is offered held");
+    };
+    assert_eq!(via, [id("W7BBB"), id("W7AAA")]);
+    assert_eq!(version, protocol::ax25::Version::V22);
+}
+
+#[tokio::test]
+async fn a_caller_that_disconnects_while_held_abandons_the_call_and_may_call_again() {
+    let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
+    handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
+    let Some(crate::listener::Incoming::Held { held: mut first, .. }) = calls.try_take() else {
+        panic!("the call is offered held");
+    };
+    handle.route_frame(VHF, &from_n7lem(Unnumbered::Disc));
+    assert_eq!(first.abandoned().await, crate::session::Closed::Normal);
+    assert_eq!(Frame::parse(&port_rx.try_recv().unwrap()).unwrap(), dm_to_n7lem());
+
+    handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
+    let Some(crate::listener::Incoming::Held { held: second, .. }) = calls.try_take() else {
+        panic!("the second call is offered held");
+    };
+    drop(first);
+    assert!(port_rx.try_recv().is_err(), "the abandoned call is answered once");
+    handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
+    assert!(calls.try_take().is_none(), "the second call is still held");
+    drop(second);
+    assert_eq!(Frame::parse(&port_rx.try_recv().unwrap()).unwrap(), dm_to_n7lem());
+}
+
 #[test]
 fn calling_out_builds_a_link_that_places_the_call() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);

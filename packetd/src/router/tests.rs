@@ -423,7 +423,7 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset() {
     let (attachment, session) = session::attach();
     router.links.adopt(via, session, || None);
     router.on_local(
-        small,
+        Via { id: call("VK2AAA"), port: small },
         &Frame::new(
             NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
             &TransportHeader::new(5, 9, 0, 0, Opcode::Information),
@@ -550,7 +550,7 @@ fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused
         t1: None,
     };
     router.on_local(
-        small,
+        Via { id: call("VK2AAA"), port: small },
         &Frame::new(
             NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
             &TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
@@ -900,6 +900,49 @@ fn a_configured_inp3_neighbor_is_called_with_two_tries_at_start_and_30_s_after_i
     assert_eq!(calls_placed(&c), vec![two]);
 }
 
+#[tokio::test]
+async fn a_node_that_disconnects_a_circuit_held_abandons_it() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let (_listener, calls) = router.switch.listeners().register(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(call("NJ7P-2")),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
+    let (_attachment, session) = session::attach();
+    let neighbor = Via { id: call("VK2BBB"), port: small };
+    router.links.adopt(neighbor, session, || None);
+    let request = protocol::netrom::header::ConnectRequestInfo {
+        window: 4,
+        user: call("VK2AAA-3"),
+        node: call("VK2AAA"),
+        t1: None,
+    };
+    let from_vk2aaa = |transport: TransportHeader, info: &[u8]| {
+        Frame::new(
+            NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-2").into(), 7),
+            &transport,
+            info,
+        )
+    };
+    let asking = TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest);
+    router.on_local(neighbor, &from_vk2aaa(asking, &request.encode()));
+    let Some(crate::listener::Incoming::Circuit {
+        window,
+        neighbor: through,
+        session: crate::listener::Answer::Held(mut held),
+        ..
+    }) = calls.try_take()
+    else {
+        panic!("a NET/ROM call is offered held");
+    };
+    assert_eq!((window, through), (4, call("VK2BBB")));
+    let leaving = TransportHeader::new(1, 1, 5, 9, Opcode::DisconnectRequest);
+    router.on_local(neighbor, &from_vk2aaa(leaving, b""));
+    assert_eq!(held.abandoned().await, session::Closed::Normal);
+}
+
 #[test]
 fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
     let (mut router, small, _large, _frames) = test_router();
@@ -920,7 +963,7 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
     };
     for (dialled, index, id) in [("NJ7P-2", 5, 9), ("NJ7P-3", 6, 10)] {
         router.on_local(
-            small,
+            Via { id: call("VK2AAA"), port: small },
             &Frame::new(
                 NetworkHeader::new(call("VK2AAA").into(), call(dialled).into(), 7),
                 &TransportHeader::new(index, id, 0, 0, Opcode::ConnectRequest),

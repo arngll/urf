@@ -238,6 +238,24 @@ fn a_refusal_from_a_call_held_before_is_not_given() {
     assert!(holding.next().is_none());
 }
 
+#[tokio::test]
+async fn whoever_holds_a_call_is_told_when_its_caller_gives_up() {
+    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut held = holding.hold(1, "one");
+    assert_eq!(holding.abandon(1, session::Closed::Normal), Some("one"));
+    assert_eq!(held.abandoned().await, session::Closed::Normal);
+    drop(held);
+    assert!(holding.next().is_none(), "a call its caller ended is not refused as well");
+}
+
+#[tokio::test]
+async fn a_call_held_when_its_protocol_stops_is_told_so() {
+    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut held = holding.hold(1, "one");
+    drop(holding);
+    assert_eq!(held.abandoned().await, session::Closed::DaemonShutdown);
+}
+
 struct Countdown {
     left: u8,
     picked: std::cell::RefCell<Vec<Duration>>,

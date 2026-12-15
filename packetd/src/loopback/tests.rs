@@ -103,6 +103,8 @@ fn a_caller_gone_before_the_call_is_joined_leaves_the_callee_told_nothing() {
     hand_over(&listeners, ours, id("NJ7P-1"), |session| Incoming::Link {
         key: (id("NJ7P"), id("NJ7P-1")),
         port: port::LOCAL,
+        via: vec![],
+        version: protocol::ax25::Version::V20,
         session,
         on_layer3_link: false,
     });

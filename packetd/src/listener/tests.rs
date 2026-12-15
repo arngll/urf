@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::session;
+use protocol::ax25::Version;
 use urf::types::station::testing::id;
 
 impl Calls {
@@ -34,7 +35,14 @@ fn backlog(n: usize) -> NonZeroUsize {
 
 fn call_to(dialled: &str, port: port::Num) -> Incoming {
     let (_attachment, session) = session::attach();
-    Incoming::Link { key: (id("N7LEM"), id(dialled)), port, session, on_layer3_link: false }
+    Incoming::Link {
+        key: (id("N7LEM"), id(dialled)),
+        port,
+        via: vec![],
+        version: Version::V20,
+        session,
+        on_layer3_link: false,
+    }
 }
 
 fn key_of(call: &Incoming) -> (station::Id, station::Id) {
@@ -91,6 +99,8 @@ fn circuit_to(dialled: &str, by_inp3: bool) -> Incoming {
         node: id("N7LEM"),
         user: id("N7LEM-5"),
         dialled: id(dialled),
+        window: 4,
+        neighbor: id("N7LEM"),
         by_inp3,
         session: Answer::Up(session),
     }
@@ -225,6 +235,8 @@ fn a_call_waiting_when_its_listener_is_removed_is_refused_though_an_accept_holds
     let call = Incoming::Link {
         key: (id("N7LEM"), id("NJ7P")),
         port: port::num(1),
+        via: vec![],
+        version: Version::V20,
         session,
         on_layer3_link: false,
     };
@@ -259,6 +271,8 @@ fn a_rose_call_taken_names_the_callsign_called_at_the_address() {
         callsign: id("NJ7P-3"),
         calling: x121("5050123456"),
         user: id("VK2DOT"),
+        via: vec![],
+        neighbor: id("VK2DOT"),
         session: Answer::Up(session),
     }
     .taken();
@@ -271,4 +285,101 @@ fn a_rose_call_taken_names_the_callsign_called_at_the_address() {
             Some(id("VK2DOT"))
         )
     );
+}
+
+fn open(callsign: &str) -> Address {
+    Address::Callsign(id(callsign).callsign())
+}
+
+fn rose_call(called: &str, callsign: &str) -> Incoming {
+    let (_attachment, session) = session::attach();
+    Incoming::Rose {
+        port: port::num(1),
+        called: x121(called),
+        callsign: id(callsign),
+        calling: x121("5050-294455"),
+        user: id("VK2DOT"),
+        via: vec![],
+        neighbor: id("VK2DOT"),
+        session: Answer::Up(session),
+    }
+}
+
+fn x121(address: &str) -> rose::Address {
+    rose::Address::parse_str(address).unwrap()
+}
+
+#[test]
+fn an_open_ssid_answers_every_ssid_of_its_callsign_and_no_other_callsign() {
+    let listeners = Listeners::new();
+    let (_id, calls) = listeners.register(Kind::Ax25, open("NJ7P"), Ports::Every, backlog(4));
+    assert!(listeners.answers(id("NJ7P-9"), port::num(1)));
+    assert!(!listeners.answers(id("NJ7Q-9"), port::num(1)));
+    assert!(listeners.offer(call_to("NJ7P-9", port::num(1))).is_ok());
+    assert_eq!(calls.try_take().map(|c| key_of(&c).1), Some(id("NJ7P-9")));
+    assert!(listeners.answers_at(Kind::Ax25, Called::Station(id("NJ7P-9"))));
+}
+
+#[test]
+fn a_named_ssid_is_offered_the_call_before_an_open_one_though_the_open_one_names_the_port() {
+    let listeners = Listeners::new();
+    let on_two = Ports::named([port::num(2)]);
+    let (_open, open) = listeners.register(Kind::Ax25, open("NJ7P"), on_two, backlog(4));
+    let (_named, named) =
+        listeners.register(Kind::Ax25, Address::Station(id("NJ7P-7")), Ports::Every, backlog(4));
+    assert!(listeners.offer(call_to("NJ7P-7", port::num(2))).is_ok());
+    assert!(named.try_take().is_some());
+    assert!(listeners.offer(call_to("NJ7P-8", port::num(2))).is_ok());
+    assert!(open.try_take().is_some());
+}
+
+#[test]
+fn a_full_backlog_refuses_and_does_not_pass_the_call_to_a_less_specific_listener() {
+    let listeners = Listeners::new();
+    let (_open, open) = listeners.register(Kind::Ax25, open("NJ7P"), Ports::Every, backlog(4));
+    let (_named, _calls) =
+        listeners.register(Kind::Ax25, Address::Station(id("NJ7P-7")), Ports::Every, backlog(1));
+    assert!(listeners.offer(call_to("NJ7P-7", port::num(1))).is_ok());
+    assert!(listeners.offer(call_to("NJ7P-7", port::num(1))).is_err());
+    assert!(open.try_take().is_none());
+}
+
+#[test]
+fn a_call_over_the_loopback_reaches_a_listener_on_any_port() {
+    let listeners = Listeners::new();
+    let on_two = Ports::named([port::num(2)]);
+    let (_id, calls) =
+        listeners.register(Kind::Ax25, Address::Station(id("NJ7P")), on_two, backlog(4));
+    assert!(listeners.offer(call_to("NJ7P", port::LOCAL)).is_ok());
+    assert_eq!(calls.try_take().map(|c| port_of(&c)), Some(port::LOCAL));
+}
+
+#[test]
+fn a_listener_whose_queue_is_gone_takes_no_call_from_another() {
+    let listeners = Listeners::new();
+    let name = Address::Station(id("NJ7P"));
+    drop(listeners.register(Kind::Ax25, name, Ports::Every, backlog(4)));
+    let (_id, calls) = listeners.register(Kind::Ax25, name, Ports::Every, backlog(4));
+    assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
+    assert!(calls.try_take().is_some());
+}
+
+#[test]
+fn a_rose_name_is_its_address_and_its_callsign() {
+    let listeners = Listeners::new();
+    let name = Address::Rose { address: x121("3100-201555"), callsign: id("NJ7P-3") };
+    let (_id, calls) = listeners.register(Kind::Rose, name, Ports::Every, backlog(4));
+    assert!(listeners.offer(rose_call("3100-201555", "NJ7P-4")).is_err());
+    assert!(listeners.offer(rose_call("3100-201556", "NJ7P-3")).is_err());
+    assert!(calls.try_take().is_none());
+    assert!(listeners.offer(rose_call("3100-201555", "NJ7P-3")).is_ok());
+    assert!(calls.try_take().is_some());
+}
+
+#[test]
+fn a_name_is_answered_for_in_its_own_protocol_alone() {
+    let listeners = Listeners::new();
+    listeners.register(Kind::Netrom, Address::Station(id("NJ7P-2")), Ports::Every, backlog(4));
+    assert!(listeners.answers_at(Kind::Netrom, Called::Station(id("NJ7P-2"))));
+    assert!(!listeners.answers_at(Kind::Ax25, Called::Station(id("NJ7P-2"))));
 }

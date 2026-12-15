@@ -1824,9 +1824,10 @@ fn a_link_a_peer_opened_offers_the_connection_when_it_comes_up() {
     deliver(&mut lt, &frame_tx, &sabm_frame());
     port_rx.try_recv().expect("UA for the SABM");
     let call = calls.try_take().expect("the link offers the connection");
-    let crate::listener::Incoming::Link { key, mut session, .. } = call else {
+    let crate::listener::Incoming::Link { key, mut session, via, version, .. } = call else {
         panic!("a link, not a circuit");
     };
+    assert_eq!((via, version), (vec![], protocol::ax25::Version::V20));
     assert_eq!(key, (id("N7LEM"), id("NJ7P")));
     assert_eq!(session.try_recv(), Some(Received::Connected));
     assert_eq!(session.try_recv(), None);

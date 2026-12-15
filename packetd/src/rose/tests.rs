@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use protocol::rose::facility::{Facilities, Failed, Party};
 
-use super::{Address, Cause, Lci, Packet, PacketBody, refused_here, station};
+use super::{Address, Cause, Lci, Packet, PacketBody, cleared_here, refused_here, station};
 use crate::neighbor::Linked as _;
 use crate::served::Thread as _;
 use urf::types::station::testing::id;
@@ -105,6 +105,7 @@ const HERE: &str = "2043651001";
 /// VK2DOT's address: a neighbor's in the thread tests, beyond R in the
 /// switching tests.
 const THERE: &str = "2043651002";
+const ELSEWHERE: &str = "2043651009";
 const HEARD_WITHIN: Duration = Duration::from_secs(5);
 
 fn address(digits: &str) -> Address {
@@ -1329,9 +1330,17 @@ fn user_port_switch() -> (super::Rose, Neighbor, crossbeam_channel::Receiver<cra
 
 /// VK2DOT at `from` calls W1AW at `to`, on channel 1.
 fn call_for_a_user(from: &str, to: &str) -> Packet {
+    call_for(from, to, "W1AW")
+}
+
+fn call_for(from: &str, to: &str, user: &str) -> Packet {
+    call_through(from, to, user, &[])
+}
+
+fn call_through(from: &str, to: &str, user: &str, digis: &[&str]) -> Packet {
     let facilities = Facilities {
-        called: Party { address: address(to), call: id("W1AW"), digis: vec![] },
-        calling: Party { address: address(from), call: id("VK2DOT"), digis: vec![] },
+        called: Party { address: address(to), call: id(user), digis: vec![] },
+        calling: Party { address: address(from), call: id("VK2DOT"), digis: ids(digis) },
         rand: None,
         failed: None,
     };
@@ -1470,14 +1479,15 @@ fn a_call_for_an_address_this_switch_covers_is_its_own() {
     assert_eq!(key.0, ids(&["W1AW"])[0]);
 }
 
-/// With no user port, a call no listener takes is refused as before.
+/// With no user port, a call no listener takes is refused.
 #[test]
 fn with_no_user_port_a_call_no_listener_takes_is_refused() {
     let (mut rose, r, mgmt_rx) = user_port_switch();
     rose.user_port = None;
     r.sends(&mut rose, &call_for_a_user(THERE, HERE));
     settle(&mut rose);
-    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::NotObtainable, &here())]);
+    let refused = cleared_here(lci(1), Cause::NetworkCongestion, 120, &here());
+    assert_eq!(r.heard(), vec![refused]);
     assert!(mgmt_rx.try_recv().is_err(), "no link placed");
 }
 
@@ -1489,17 +1499,61 @@ impl super::Rose {
     }
 }
 
-/// A held call refused is cleared, the number busy, and nothing was
+/// A held call refused is cleared, the network congested, and nothing was
 /// accepted first.
 #[test]
-fn a_held_call_refused_is_cleared_number_busy() {
+fn a_held_call_refused_is_cleared_as_one_nobody_listens_for() {
     let (neighbored, held) = Neighbored::call_held();
     drop(held);
     assert_eq!(
         neighbored.vk2dot.next_heard(),
-        Packet { lci: lci(1), body: clear_request(Cause::NumberBusy) }
+        Packet {
+            lci: lci(1),
+            body: PacketBody::ClearRequest {
+                cause: Cause::NetworkCongestion,
+                diagnostic: 120,
+                facilities: bytes::Bytes::new(),
+            },
+        }
     );
     neighbored.stop();
+}
+
+#[tokio::test]
+async fn a_caller_that_clears_a_held_call_abandons_it_with_its_cause() {
+    let (neighbored, mut held) = Neighbored::call_held();
+    neighbored.vk2dot_sends(PacketBody::ClearRequest {
+        cause: Cause::OutOfOrder,
+        diagnostic: 0x42,
+        facilities: bytes::Bytes::new(),
+    });
+    assert_eq!(
+        held.abandoned().await,
+        crate::session::Closed::Cleared { cause: 0x09, diagnostic: 0x42 }
+    );
+    drop(held);
+    neighbored.stop();
+}
+
+#[test]
+fn a_name_bound_at_another_address_is_called_there() {
+    let (mut rose, r, _mgmt_rx) = user_port_switch();
+    let bound =
+        crate::listener::Address::Rose { address: address(ELSEWHERE), callsign: id("NJ7P-5") };
+    let (_listener, calls) = rose.switch.listeners().register(
+        crate::listener::Kind::Rose,
+        bound,
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
+    r.sends(&mut rose, &call_through(THERE, ELSEWHERE, "NJ7P-5", &["W7AAA", "W7BBB"]));
+    let Some(crate::listener::Incoming::Rose { called, callsign, via, neighbor, .. }) =
+        calls.try_take()
+    else {
+        panic!("the call is offered");
+    };
+    assert_eq!((called, callsign), (address(ELSEWHERE), id("NJ7P-5")));
+    assert_eq!((via, neighbor), (ids(&["W7BBB", "W7AAA"]), r.via.id));
 }
 
 /// A call the far end clears tells its session the clear's own cause
