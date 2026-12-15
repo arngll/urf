@@ -1,38 +1,32 @@
 # proto/packet
 
-The gRPC programming interface for interacting with the packet
-protocol server.  
+The definitions of `packet.v1`, the interface to a packet radio
+provider, and the Rust types generated from them.
+[packet-api.md](/docs/packetd/design/packet-api.md) describes the
+interface, and
+[packet-api-rationale.md](/docs/packetd/design/packet-api-rationale.md)
+says why it is as it is.
 
-The packet protocol server, `packetd`, implements the packet
-protocols themselves: AX.25, NET/ROM, INP3, ROSE, and ARNGLL.
-This crate provides the programming interface for interacting
-with those protocols.  The API is modeled losely on BSD sockets,
-with some tweak; the RF protocols are message oriented, for
-example, so the raw "read" and "write" are gone.
+The published interface is the `.proto` files in `proto/packet/v1`.
+`packet.proto` and `common.proto` are written by hand.  Each protocol's
+file is generated, because protobuf has no generics and each protocol
+has descriptors, streams and replies of its own:
 
-Similarly, we pass some metadata with each RPC; there is no file
-descriptor, so a "channel" identifier is an explicit argument.
-And there is no routing socket or similar interface for getting
-stack state, so we provide explicit RPCs for such things.
+* `generic/<protocol>.proto` holds what is particular to the protocol:
+  its addresses, options, outcomes and frames.
+* `generic/endpoint.proto.in` and `generic/call.proto.in` hold what
+  every protocol, or every protocol with calls, has in the same shape.
+  A line that begins with a part's name in brackets is only for the
+  protocols that have that part.
 
-The major API entry points are:
+After a change to anything in `generic`, write the protocols' files
+again and check them in:
 
-* `Listen`: create a `Listener` object that looks for incoming
-  connections for an address (AX.25 station identifier, NET/ROM
-  alias, ROSE X.121 identifier, etc).
-* `Accept` takes a `Listener` identifier and returns connections,
-  when they are available.
-* `Connect` opens an outbound circuit to a remote station.
+```
+PACKET_GENERATE=1 cargo test -p packet --test generated
+```
 
-Routing decisions are largely the up to `packetd`, which
-maintains protocol-specific routing tables, though of course
-AX.25 allows for source-routing by specifying explicit station
-hops.
+The same test without the variable fails when a file is out of date.
 
-Once established, a connection provides a stream of messages,
-and messages sent to a connection are encoded and transmitted by
-sending to a configured "modem".
-
-## Design Document
-
-[docs/design/packet-proto-api]
+`v0` holds the definitions that `packet.v1` replaces.  It goes when the
+last program has moved.

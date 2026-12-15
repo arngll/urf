@@ -1,0 +1,498 @@
+// SPDX-License-Identifier: ISC
+syntax = "proto3";
+package packet.v1.ax25;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "packet/v1/common.proto";
+
+message Address {
+  string callsign = 1;  // TY2
+  uint32 ssid = 2;      // TY3
+}
+
+message Pattern {
+  string callsign = 1;       // TY2
+  optional uint32 ssid = 2;  // TY3
+}
+
+// A digipeater in a frame's path, and whether it has repeated the
+// frame (the H bit).
+message Digipeater {
+  Address address = 1;
+  bool repeated = 2;
+}
+
+enum Version {
+  VERSION_UNSPECIFIED = 0;
+  VERSION_2_0 = 1;      // SABM, modulo 8
+  VERSION_2_2 = 2;      // SABME and XID, modulo 128 if the far end agrees
+}
+
+enum Modulus {
+  MODULUS_UNSPECIFIED = 0;
+  MODULUS_8 = 1;
+  MODULUS_128 = 2;
+}
+
+message Option {
+  oneof value {
+    uint32 paclen = 1;      // 1-65535: longest piece of a write
+    Version version = 2;    // the highest to attempt
+    uint32 window = 3;      // k: 1-7 at modulo 8, 1-127 at 128
+    uint32 n1 = 4;          // longest I field, 1-2048
+    uint32 n2 = 5;          // retries, 1-31
+    google.protobuf.Duration t1 = 6;    // 1 s-300 s
+    google.protobuf.Duration t2 = 7;    // 0-T1
+    google.protobuf.Duration t3 = 8;    // 0 = off
+    google.protobuf.Duration idle = 9;  // 0 = off (Object Lifetimes)
+    uint32 pid = 10;        // TY7; the circuit's PID, default 0xF0
+    bool compression = 11;
+  }
+}
+
+// What a link settled on, by XID or by default.
+message Effective {
+  Version version = 1;
+  Modulus modulus = 2;
+  uint32 window = 3;
+  uint32 n1 = 4;
+  uint32 paclen = 5;
+  uint32 pid = 6;
+  bool compression = 7;
+}
+
+message Name {
+  Pattern station = 1;
+  repeated string ports = 2;       // empty: every port
+}
+
+message Dial {
+  Address destination = 1;
+  Address source = 2;              // HO1
+  repeated Address via = 3;        // 0-8, in order; part of the address
+  optional string port = 4;        // TY8
+  optional packet.v1.LinkMode mode = 5;
+  repeated Option options = 6;
+}
+
+message Progress {
+  oneof progress {
+    packet.v1.Attempt attempt = 1;
+    Effective negotiated = 2;
+    Address repeated_by = 3;
+  }
+}
+
+message NeighborLinked {
+  Address neighbor = 1;
+  packet.v1.Link link = 2;
+}
+
+message Caller {
+  Address remote = 1;
+  Address local = 2;
+  repeated Address via = 3;        // the reply path, already reversed
+  packet.v1.Link link = 4;
+  Version version = 5;             // SABM: 2.0; SABME: 2.2
+  bool on_layer3_link = 6;         // text on a layer 3 link (DP6)
+}
+
+message Established {
+  Address remote = 1;
+  Address local = 2;
+  repeated Address via = 3;
+  Effective effective = 4;
+  uint32 largest_packet = 5;
+  packet.v1.Link link = 6;
+}
+
+message NotConnected {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_REFUSED = 1;            // DM in answer to SABM(E)
+    REASON_TIMED_OUT = 2;          // N2 SABM(E)s unanswered
+    REASON_FRAME_REJECT = 3;       // FRMR during setup
+  }
+  Reason reason = 1;
+}
+
+message Ended {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_DISCONNECTED = 1;       // the far end sent DISC
+    REASON_RESET = 2;              // the far end sent DM while connected
+    REASON_TIMED_OUT = 3;          // N2 polls unanswered
+    REASON_FRAME_REJECT = 4;       // FRMR the link could not recover from
+    REASON_SHUTDOWN = 5;           // our disconnect finished: UA to our DISC
+    REASON_SHUTDOWN_UNACKNOWLEDGED = 6;  // our DISC went unanswered
+  }
+  Reason reason = 1;
+}
+
+message Restarted {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_REMOTE = 1;             // SABM(E) on a link that was up
+    REASON_FRAME_REJECT = 2;       // FRMR, recovered by re-establishing
+  }
+  Reason reason = 1;
+}
+
+message Lost {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_REASSEMBLY = 1;         // v2.2 segments that do not make a whole
+    REASON_DECOMPRESSION = 2;      // a compressed batch did not inflate
+    REASON_BOUND_EXCEEDED = 3;     // a batch inflated past the bound
+    REASON_INTERLEAVED = 4;        // a compressed batch cut off
+  }
+  Reason reason = 1;
+}
+
+message Discarded {
+  uint64 count = 1;
+  uint64 bytes = 2;
+}
+
+message Send {
+  string port = 1;                 // TY8
+  Address source = 2;
+  Address destination = 3;
+  repeated Address via = 4;
+  uint32 pid = 5;                  // TY7
+  bytes info = 6;
+  optional packet.v1.LinkMode mode = 7;
+}
+
+message SendRaw {
+  string port = 1;                 // TY8
+  Frame frame = 2;                 // BN3
+  optional packet.v1.LinkMode mode = 3;
+}
+
+message Sent {}                    // handed to the port
+
+message Received {
+  string port = 1;
+  google.protobuf.Timestamp at = 2;
+  Address source = 3;
+  Address destination = 4;
+  repeated Digipeater via = 5;
+  uint32 pid = 6;                  // TY7
+  bool command = 7;                // C bits: command (true) or response
+  bool poll = 8;                   // P/F bit
+  bytes info = 9;
+  optional packet.v1.Reception reception = 10;
+}
+
+// ---- Frames: the monitor, and raw sends ----
+
+enum FrameKind {
+  FRAME_KIND_UNSPECIFIED = 0;
+  FRAME_KIND_I = 1;
+  FRAME_KIND_S = 2;
+  FRAME_KIND_UI = 3;
+  FRAME_KIND_OTHER_U = 4;
+}
+
+message FrameFilter {
+  repeated Pattern sources = 1;
+  repeated Pattern destinations = 2;
+  repeated uint32 pids = 3;        // empty: every PID
+  repeated FrameKind kinds = 4;
+}
+
+message FrameControl {
+  oneof kind {
+    Information i = 1;
+    Supervisory s = 2;
+    Unnumbered u = 3;
+  }
+}
+
+message Information {
+  uint32 ns = 1;
+  uint32 nr = 2;
+  bool poll = 3;
+}
+
+message Supervisory {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_RR = 1;
+    KIND_RNR = 2;
+    KIND_REJ = 3;
+    KIND_SREJ = 4;
+  }
+  Kind kind = 1;
+  uint32 nr = 2;
+  bool poll_final = 3;
+}
+
+message Unnumbered {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_SABM = 1;
+    KIND_SABME = 2;
+    KIND_DISC = 3;
+    KIND_DM = 4;
+    KIND_UA = 5;
+    KIND_FRMR = 6;
+    KIND_UI = 7;
+    KIND_XID = 8;
+    KIND_TEST = 9;
+  }
+  Kind kind = 1;
+  bool poll_final = 2;
+}
+
+message Frame {
+  Address destination = 1;
+  Address source = 2;
+  repeated Digipeater via = 3;
+  bool command = 4;
+  FrameControl control = 5;
+  optional Modulus modulus = 6;    // the numbering of I and S frames
+  optional uint32 pid = 7;         // I and UI frames
+  bytes info = 8;                  // the information field, if any
+}
+
+service Ax25 {
+  rpc Listen (ListenRequest) returns (stream ListenEvent);
+  rpc Dial   (DialRequest)   returns (stream DialEvent);
+  rpc Attach (stream AttachRequest) returns (stream AttachEvent);
+}
+
+message Endpoint { bytes descriptor = 1; }
+
+message Bind {
+  Name name = 1;
+  optional uint32 backlog = 2;                    // AN5
+  optional google.protobuf.Duration answer_time = 3;  // AN4
+}
+
+message Bound {
+  Endpoint endpoint = 1;
+  uint64 number = 2;                       // DS5
+  uint32 backlog = 3;                      // as granted
+  google.protobuf.Duration answer_time = 4;  // as granted
+}
+
+message EndpointStatus {
+  uint64 number = 1;                       // DS5
+  optional Endpoint endpoint = 2;
+  Name name = 3;
+  uint32 backlog = 4;
+  google.protobuf.Duration answer_time = 5;
+  uint32 ringing = 6;
+}
+
+message ListenRequest { Endpoint endpoint = 1; }
+
+message ListenEvent {
+  oneof event {
+    packet.v1.Dropped dropped = 1;         // ST8
+    packet.v1.Port port_changed = 2;
+    Received received = 3;
+    Ring ring = 4;
+    Unanswered unanswered = 5;             // AN4
+    Abandoned abandoned = 6;
+    Refused refused = 7;                   // AN5
+  }
+}
+
+message Dialed  { bytes descriptor = 1; }
+message Ringing { bytes descriptor = 1; }
+message Circuit { bytes descriptor = 1; }
+
+message Ring {
+  Ringing ringing = 1;
+  uint64 number = 2;                       // DS5
+  Caller caller = 3;
+}
+
+message Unanswered { Ringing ringing = 1; }
+message Refused { Caller caller = 1; }
+
+message Abandoned {
+  Ringing ringing = 1;
+  oneof cause {
+    packet.v1.Local local = 2;
+    Ended ax25 = 3;
+  }
+}
+
+message Answer {
+  Ringing ringing = 1;
+  repeated Option options = 2;
+}
+
+message Answered {
+  oneof outcome {
+    Connected connected = 1;
+    Failed failed = 2;
+  }
+}
+
+message Reject {
+  oneof call {
+    Ringing ringing = 1;
+    Dialed dialed = 2;
+  }
+}
+
+message DialRequest {
+  bytes request_id = 1;                    // DL2
+  Dial dial = 2;
+}
+
+message Dialing {
+  Dialed dialed = 1;
+  uint64 number = 2;                       // DS5
+}
+
+message Connected {
+  Circuit circuit = 1;
+  uint64 number = 2;                       // DS5
+  Established established = 3;
+}
+
+message Failed {
+  oneof cause {
+    packet.v1.Local local = 1;
+    NotConnected ax25 = 2;
+  }
+}
+
+message DialEvent {
+  oneof event {
+    Dialing dialing = 1;
+    Progress progress = 2;
+    Connected connected = 3;
+    Failed failed = 4;
+  }
+}
+
+message Attach {
+  Circuit circuit = 1;
+  uint64 read = 2;                // bytes read from this circuit before (ST6)
+  uint64 last_event = 3;          // ST1
+}
+
+message Disconnect {
+}
+
+message Abort {
+}
+
+message Control {
+  oneof request {
+    Option set_option = 1;
+    OptionName get_option = 2;
+    Disconnect disconnect = 3;             // LC5
+    Abort abort = 4;                       // LC5
+  }
+}
+
+message AttachRequest {
+  oneof message {
+    Attach attach = 1;            // first, and only first (ST1)
+    bytes data = 2;
+    Control control = 3;
+  }
+}
+
+message Attached {
+  uint64 accepted = 1;            // bytes of client data accepted (ST6)
+}
+
+message Disconnecting {}
+message Aborted {}
+
+message ControlResponse {
+  oneof response {
+    Option option = 1;
+    packet.v1.OptionRefused refused = 2;
+    Disconnecting disconnecting = 3;
+    Aborted aborted = 4;
+  }
+}
+
+message Reset {
+  uint64 event = 1;               // ST1
+  Restarted cause = 2;
+}
+
+message Loss {
+  uint64 event = 1;               // ST1
+  oneof cause {
+    packet.v1.Local local = 2;    // DETACHED
+    Lost ax25 = 3;
+  }
+  optional uint64 bytes = 4;      // known for DETACHED only
+}
+
+message Closed {
+  uint64 event = 1;               // ST1
+  oneof cause {
+    packet.v1.Local local = 2;
+    Ended ax25 = 3;
+  }
+}
+
+message AttachEvent {
+  oneof event {
+    Attached attached = 1;        // first (ST1)
+    bytes data = 2;
+    ControlResponse response = 3;
+    Reset reset = 4;
+    Loss loss = 5;
+    Closed closed = 6;            // last (LC8)
+  }
+}
+
+message Offered {
+  uint32 largest_packet = 1;
+  repeated OptionName live_options = 2;
+}
+
+message DialedStatus {
+  uint64 number = 1;                       // DS5
+  optional Dialed dialed = 2;
+  Dial dial = 3;
+  google.protobuf.Timestamp since = 4;
+}
+
+message RingingStatus {
+  uint64 number = 1;                       // DS5
+  optional Ringing ringing = 2;
+  Caller caller = 3;
+  google.protobuf.Timestamp since = 4;
+}
+
+message CircuitStatus {
+  uint64 number = 1;                       // DS5
+  optional Circuit circuit = 2;
+  bool inbound = 3;
+  bool attached = 4;
+  packet.v1.CircuitState state = 5;
+  google.protobuf.Timestamp since = 6;
+  Established established = 7;
+  packet.v1.Figures figures = 8;
+}
+
+enum OptionName {
+  OPTION_NAME_UNSPECIFIED = 0;
+  OPTION_NAME_PACLEN = 1;
+  OPTION_NAME_VERSION = 2;
+  OPTION_NAME_WINDOW = 3;
+  OPTION_NAME_N1 = 4;
+  OPTION_NAME_N2 = 5;
+  OPTION_NAME_T1 = 6;
+  OPTION_NAME_T2 = 7;
+  OPTION_NAME_T3 = 8;
+  OPTION_NAME_IDLE = 9;
+  OPTION_NAME_PID = 10;
+  OPTION_NAME_COMPRESSION = 11;
+}

@@ -3,6 +3,7 @@
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=proto/packet/v1");
     println!("cargo:rerun-if-changed=v0/packet/v1");
     // Prohibit building a transport, which generates a `connect` method
     // that conflicts with the `Connect` RPC.  Each client must build its
@@ -14,5 +15,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed(".packet.v1.MonitorEvent.event.observed")
         .out_dir(v0)
         .compile_protos(&["v0/packet/v1/packet.proto"], &["v0"])?;
+    let mut named = tonic_prost_build::Config::new();
+    named.enable_type_names();
+    tonic_prost_build::configure()
+        .boxed(".packet.v1.MonitorEvent.event.observed")
+        .bytes(".packet.v1")
+        .compile_with_config(named, &["proto/packet/v1/packet.proto"], &["proto"])?;
     Ok(())
 }

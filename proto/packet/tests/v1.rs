@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: ISC
+
+use packet::v1::{self, arngll, ax25, netrom, rose};
+use prost::{Message, Name};
+
+const DESCRIPTOR: &[u8] = &[1, 2, 3];
+
+#[test]
+fn a_descriptor_is_a_message_of_its_kind_and_protocol() {
+    let named = [
+        ax25::Endpoint::full_name(),
+        ax25::Dialed::full_name(),
+        ax25::Ringing::full_name(),
+        ax25::Circuit::full_name(),
+        netrom::Circuit::full_name(),
+        rose::Circuit::full_name(),
+        arngll::Endpoint::full_name(),
+    ];
+    assert_eq!(
+        named,
+        [
+            "packet.v1.ax25.Endpoint",
+            "packet.v1.ax25.Dialed",
+            "packet.v1.ax25.Ringing",
+            "packet.v1.ax25.Circuit",
+            "packet.v1.netrom.Circuit",
+            "packet.v1.rose.Circuit",
+            "packet.v1.arngll.Endpoint",
+        ]
+    );
+    assert_eq!(rose::Ringing { descriptor: DESCRIPTOR.into() }.encode_to_vec(), [0x0a, 3, 1, 2, 3]);
+}
+
+#[test]
+fn each_protocol_has_a_service_of_its_own_for_its_streams() {
+    assert_eq!(ax25::ax25_server::SERVICE_NAME, "packet.v1.ax25.Ax25");
+    assert_eq!(netrom::netrom_server::SERVICE_NAME, "packet.v1.netrom.Netrom");
+    assert_eq!(rose::rose_server::SERVICE_NAME, "packet.v1.rose.Rose");
+    assert_eq!(arngll::arngll_server::SERVICE_NAME, "packet.v1.arngll.Arngll");
+    assert_eq!(v1::packet_server::SERVICE_NAME, "packet.v1.Packet");
+    assert_eq!(v1::station_server::SERVICE_NAME, "packet.v1.Station");
+}
+
+#[test]
+fn a_rose_reject_carries_its_descriptor_and_cause_in_one_arm() {
+    let reject = v1::RejectRequest {
+        protocol: Some(v1::reject_request::Protocol::Rose(rose::Reject {
+            call: Some(rose::reject::Call::Ringing(rose::Ringing {
+                descriptor: DESCRIPTOR.into(),
+            })),
+            clear: Some(rose::Clear { cause: 1, diagnostic: 2 }),
+        })),
+    };
+    assert_eq!(
+        reject.encode_to_vec(),
+        [0x1a, 13, 0x0a, 5, 0x0a, 3, 1, 2, 3, 0x1a, 4, 0x08, 1, 0x10, 2]
+    );
+}
+
+#[test]
+fn a_closed_event_has_its_number_and_the_protocols_own_reason() {
+    let closed = ax25::AttachEvent::decode([0x32, 6, 0x08, 7, 0x1a, 2, 0x08, 1].as_slice());
+    assert_eq!(
+        closed,
+        Ok(ax25::AttachEvent {
+            event: Some(ax25::attach_event::Event::Closed(ax25::Closed {
+                event: 7,
+                cause: Some(ax25::closed::Cause::Ax25(ax25::Ended {
+                    reason: ax25::ended::Reason::Disconnected.into(),
+                })),
+            })),
+        })
+    );
+}
+
+#[test]
+fn an_option_is_named_by_its_own_field_number() {
+    let paclen = ax25::Option { value: Some(ax25::option::Value::Paclen(128)) };
+    assert_eq!(paclen.encode_to_vec(), [0x08, 0x80, 1]);
+    assert_eq!(ax25::OptionName::Paclen as i32, 1);
+    assert_eq!(ax25::OptionName::Compression as i32, 11);
+    assert_eq!(netrom::OptionName::Paclen as i32, 6);
+    assert_eq!(rose::OptionName::T3 as i32, 3);
+}
+
+#[test]
+fn only_rose_data_has_a_q_bit() {
+    let qualified = rose::AttachRequest {
+        message: Some(rose::attach_request::Message::Qualified(b"x"[..].into())),
+    };
+    assert_eq!(qualified.encode_to_vec(), [0x22, 1, b'x']);
+    assert_eq!(
+        ax25::AttachRequest::decode([0x22, 1, b'x'].as_slice()),
+        Ok(ax25::AttachRequest { message: None })
+    );
+}
+
+#[test]
+fn an_error_reason_is_named_as_error_info_names_it() {
+    assert_eq!(v1::ErrorReason::StaleInstance.as_str_name(), "ERROR_REASON_STALE_INSTANCE");
+    assert_eq!(v1::ErrorReason::NeighborInUse.as_str_name(), "ERROR_REASON_NEIGHBOR_IN_USE");
+}

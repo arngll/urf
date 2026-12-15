@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: ISC
+syntax = "proto3";
+package packet.v1.rose;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "packet/v1/ax25.proto";
+import "packet/v1/common.proto";
+
+message Address {
+  string dnic = 1;     // TY5: 4 digits
+  string number = 2;   // TY5: 6 digits
+}
+
+// The ROSE node this station is.
+message Node {
+  packet.v1.ax25.Address callsign = 1;  // its L2 links (SIOCRSSL2CALL in Linux)
+  repeated Address addresses = 2;       // the X.121 addresses it answers for
+}
+
+// A static route: calls for the prefix go to the neighbor (RT1).
+message Route {
+  Address prefix = 1;
+  uint32 digits = 2;    // 0-10: how many of the prefix's digits match
+  packet.v1.ax25.Address neighbor = 3;
+  string port = 4;
+}
+
+// The calling or called station: the X.121 address and the callsign,
+// as a ROSE CALL REQUEST's facilities carry them.
+message Station {
+  Address address = 1;
+  packet.v1.ax25.Address callsign = 2;
+}
+
+message Option {
+  oneof value {
+    google.protobuf.Duration t1 = 1;    // call request timeout
+    google.protobuf.Duration t2 = 2;    // reset request timeout
+    google.protobuf.Duration t3 = 3;    // clear request timeout
+    google.protobuf.Duration idle = 4;  // 0 = off
+    uint32 paclen = 5;
+  }
+}
+
+message Name {
+  Address address = 1;
+  packet.v1.ax25.Address callsign = 2;
+}
+
+message Dial {
+  Address destination = 1;
+  // The callsign called at that address.  Unset calls the user's own.
+  optional packet.v1.ax25.Address called = 2;
+  packet.v1.ax25.Address user = 3;   // the operator the call is for
+  repeated packet.v1.ax25.Address via = 4;  // digipeater facility, 0-6
+  repeated Option options = 5;
+}
+
+message Progress {
+  oneof progress {
+    packet.v1.ax25.NeighborLinked linked = 1;
+  }
+}
+
+message Caller {
+  Station remote = 1;
+  Station local = 2;
+  repeated packet.v1.ax25.Address via = 3;
+  packet.v1.ax25.NeighborLinked through = 4;
+}
+
+message Established {
+  Station remote = 1;
+  Station local = 2;
+  uint32 lci = 3;
+  uint32 largest_packet = 4;
+  packet.v1.ax25.NeighborLinked through = 5;
+}
+
+// A CLEAR REQUEST or CLEAR INDICATION: ISO 8208's cause and
+// diagnostic.
+message Cleared {
+  uint32 cause = 1;        // 0-255, ISO 8208 table 6
+  uint32 diagnostic = 2;   // 0-255, ISO 8208 annex E
+  bool local = 3;          // we cleared it: timeout or our disconnect
+  optional Station failed_at = 4;
+}
+
+message Restarted {
+  uint32 cause = 1;
+  uint32 diagnostic = 2;
+}
+
+message Lost {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_REASSEMBLY = 1;
+  }
+  Reason reason = 1;
+}
+
+message Clear {
+  uint32 cause = 1;        // sent in the CLEAR REQUEST
+  uint32 diagnostic = 2;
+}
+
+service Rose {
+  rpc Listen (ListenRequest) returns (stream ListenEvent);
+  rpc Dial   (DialRequest)   returns (stream DialEvent);
+  rpc Attach (stream AttachRequest) returns (stream AttachEvent);
+}
+
+message Endpoint { bytes descriptor = 1; }
+
+message Bind {
+  Name name = 1;
+  optional uint32 backlog = 2;                    // AN5
+  optional google.protobuf.Duration answer_time = 3;  // AN4
+}
+
+message Bound {
+  Endpoint endpoint = 1;
+  uint64 number = 2;                       // DS5
+  uint32 backlog = 3;                      // as granted
+  google.protobuf.Duration answer_time = 4;  // as granted
+}
+
+message EndpointStatus {
+  uint64 number = 1;                       // DS5
+  optional Endpoint endpoint = 2;
+  Name name = 3;
+  uint32 backlog = 4;
+  google.protobuf.Duration answer_time = 5;
+  uint32 ringing = 6;
+}
+
+message ListenRequest { Endpoint endpoint = 1; }
+
+message ListenEvent {
+  oneof event {
+    packet.v1.Dropped dropped = 1;         // ST8
+    packet.v1.Port port_changed = 2;
+    Ring ring = 4;
+    Unanswered unanswered = 5;             // AN4
+    Abandoned abandoned = 6;
+    Refused refused = 7;                   // AN5
+  }
+}
+
+message Dialed  { bytes descriptor = 1; }
+message Ringing { bytes descriptor = 1; }
+message Circuit { bytes descriptor = 1; }
+
+message Ring {
+  Ringing ringing = 1;
+  uint64 number = 2;                       // DS5
+  Caller caller = 3;
+}
+
+message Unanswered { Ringing ringing = 1; }
+message Refused { Caller caller = 1; }
+
+message Abandoned {
+  Ringing ringing = 1;
+  oneof cause {
+    packet.v1.Local local = 2;
+    Cleared rose = 3;
+  }
+}
+
+message Answer {
+  Ringing ringing = 1;
+  repeated Option options = 2;
+}
+
+message Answered {
+  oneof outcome {
+    Connected connected = 1;
+    Failed failed = 2;
+  }
+}
+
+message Reject {
+  oneof call {
+    Ringing ringing = 1;
+    Dialed dialed = 2;
+  }
+  optional Clear clear = 3;
+}
+
+message DialRequest {
+  bytes request_id = 1;                    // DL2
+  Dial dial = 2;
+}
+
+message Dialing {
+  Dialed dialed = 1;
+  uint64 number = 2;                       // DS5
+}
+
+message Connected {
+  Circuit circuit = 1;
+  uint64 number = 2;                       // DS5
+  Established established = 3;
+}
+
+message Failed {
+  oneof cause {
+    packet.v1.Local local = 1;
+    Cleared rose = 2;
+  }
+}
+
+message DialEvent {
+  oneof event {
+    Dialing dialing = 1;
+    Progress progress = 2;
+    Connected connected = 3;
+    Failed failed = 4;
+  }
+}
+
+message Attach {
+  Circuit circuit = 1;
+  uint64 read = 2;                // bytes read from this circuit before (ST6)
+  uint64 last_event = 3;          // ST1
+}
+
+message Disconnect {
+  optional Clear clear = 1;
+}
+
+message Abort {
+  optional Clear clear = 1;
+}
+
+message Control {
+  oneof request {
+    Option set_option = 1;
+    OptionName get_option = 2;
+    Disconnect disconnect = 3;             // LC5
+    Abort abort = 4;                       // LC5
+  }
+}
+
+message AttachRequest {
+  oneof message {
+    Attach attach = 1;            // first, and only first (ST1)
+    bytes data = 2;
+    Control control = 3;
+    bytes qualified = 4;
+  }
+}
+
+message Attached {
+  uint64 accepted = 1;            // bytes of client data accepted (ST6)
+}
+
+message Disconnecting {}
+message Aborted {}
+
+message ControlResponse {
+  oneof response {
+    Option option = 1;
+    packet.v1.OptionRefused refused = 2;
+    Disconnecting disconnecting = 3;
+    Aborted aborted = 4;
+  }
+}
+
+message Reset {
+  uint64 event = 1;               // ST1
+  Restarted cause = 2;
+}
+
+message Loss {
+  uint64 event = 1;               // ST1
+  oneof cause {
+    packet.v1.Local local = 2;    // DETACHED
+    Lost rose = 3;
+  }
+  optional uint64 bytes = 4;      // known for DETACHED only
+}
+
+message Closed {
+  uint64 event = 1;               // ST1
+  oneof cause {
+    packet.v1.Local local = 2;
+    Cleared rose = 3;
+  }
+}
+
+message AttachEvent {
+  oneof event {
+    Attached attached = 1;        // first (ST1)
+    bytes data = 2;
+    ControlResponse response = 3;
+    Reset reset = 4;
+    Loss loss = 5;
+    Closed closed = 6;            // last (LC8)
+    bytes qualified = 7;
+  }
+}
+
+message Offered {
+  uint32 largest_packet = 1;
+  repeated OptionName live_options = 2;
+}
+
+message DialedStatus {
+  uint64 number = 1;                       // DS5
+  optional Dialed dialed = 2;
+  Dial dial = 3;
+  google.protobuf.Timestamp since = 4;
+}
+
+message RingingStatus {
+  uint64 number = 1;                       // DS5
+  optional Ringing ringing = 2;
+  Caller caller = 3;
+  google.protobuf.Timestamp since = 4;
+}
+
+message CircuitStatus {
+  uint64 number = 1;                       // DS5
+  optional Circuit circuit = 2;
+  bool inbound = 3;
+  bool attached = 4;
+  packet.v1.CircuitState state = 5;
+  google.protobuf.Timestamp since = 6;
+  Established established = 7;
+  packet.v1.Figures figures = 8;
+}
+
+enum OptionName {
+  OPTION_NAME_UNSPECIFIED = 0;
+  OPTION_NAME_T1 = 1;
+  OPTION_NAME_T2 = 2;
+  OPTION_NAME_T3 = 3;
+  OPTION_NAME_IDLE = 4;
+  OPTION_NAME_PACLEN = 5;
+}
