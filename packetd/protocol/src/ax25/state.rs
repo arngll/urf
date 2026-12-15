@@ -296,7 +296,7 @@ impl Timers {
     pub const NONE: Self = Self { t1: None, t2: None, t3: None, lifetime: None };
 
     /// Start `timer` for `after`, or start it over.
-    pub fn start(timer: TimerId, after: Duration) -> Self {
+    pub fn start(timer: TimerId, after: impl Into<Option<Duration>>) -> Self {
         Self::NONE.and_start(timer, after)
     }
 
@@ -307,8 +307,8 @@ impl Timers {
 
     /// These changes, and `timer` started for `after`.
     #[must_use]
-    pub fn and_start(self, timer: TimerId, after: Duration) -> Self {
-        self.with(timer, TimerChange::Start(after))
+    pub fn and_start(self, timer: TimerId, after: impl Into<Option<Duration>>) -> Self {
+        self.with(timer, after.into().map_or(TimerChange::Stop, TimerChange::Start))
     }
 
     /// These changes, and `timer` stopped.
@@ -587,7 +587,7 @@ impl From<Configured> for NegotiatedParams {
             max_info_len: configured.max_info_len.get(),
             ack_timeout: configured.t1,
             resp_delay: configured.t2,
-            idle_timeout: configured.t3,
+            idle_timeout: Some(configured.t3),
             max_retries: configured.n2.get(),
             xid_max_retries: configured.xid_retries,
             reject_mode: RejectMode::Rej,
@@ -635,7 +635,7 @@ pub struct NegotiatedParams {
     /// T2: response delay (delayed acknowledgment) timeout.
     pub(crate) resp_delay: Duration,
     /// T3: idle link supervision timeout.
-    pub(crate) idle_timeout: Duration,
+    pub(crate) idle_timeout: Option<Duration>,
     /// N2: maximum retry count.
     pub(crate) max_retries: u8,
     /// How many times an unanswered XID command goes again.
@@ -722,6 +722,42 @@ impl NegotiatedParams {
     #[must_use]
     pub(crate) fn at(self, modulus: Modulus) -> Self {
         Self { window_size: self.window_size.at(modulus), ..self }
+    }
+
+    #[must_use]
+    pub fn with_window(self, window: crate::seq::Window<127>) -> Self {
+        let window_size = WindowSize::new(window.get(), self.modulus());
+        Self { window_size: window_size.unwrap_or(WindowSize::Mod128(window)), ..self }
+    }
+
+    #[must_use]
+    pub fn with_max_info_len(self, max_info_len: NonZeroU16) -> Self {
+        Self { max_info_len: max_info_len.get(), ..self }
+    }
+
+    #[must_use]
+    pub fn with_max_retries(self, max_retries: NonZeroU8) -> Self {
+        Self { max_retries: max_retries.get(), ..self }
+    }
+
+    #[must_use]
+    pub fn with_ack_timeout(self, ack_timeout: Duration) -> Self {
+        Self { ack_timeout, resp_delay: self.resp_delay.min(ack_timeout), ..self }
+    }
+
+    #[must_use]
+    pub fn with_resp_delay(self, resp_delay: Duration) -> Self {
+        Self { resp_delay, ..self }
+    }
+
+    #[must_use]
+    pub fn with_idle_timeout(self, idle_timeout: Option<Duration>) -> Self {
+        Self { idle_timeout, ..self }
+    }
+
+    #[must_use]
+    pub fn offering_compression(self, offered: bool) -> Self {
+        Self { compression: Compression::offered(offered), ..self }
     }
 
     /// The same parameters with compression agreed or not, as XID
@@ -2319,6 +2355,24 @@ impl LinkContext {
     /// offered (6.3.2) and N1 sizes the longest frame.
     pub(crate) fn settle(&mut self, agreed: NegotiatedParams) {
         self.params = self.params.settled(agreed);
+        self.retime();
+    }
+
+    pub fn ask(&mut self, asked: impl Fn(NegotiatedParams) -> NegotiatedParams) {
+        let agreed = self.params;
+        self.configured = asked(self.configured);
+        let asked = asked(agreed);
+        let window_size = if asked.window_size.get() < agreed.window_size.get() {
+            asked.window_size.at(agreed.modulus())
+        } else {
+            agreed.window_size
+        };
+        self.params = NegotiatedParams {
+            window_size,
+            max_info_len: asked.max_info_len.min(agreed.max_info_len),
+            compression: agreed.compression,
+            ..asked
+        };
         self.retime();
     }
 

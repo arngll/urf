@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use urf::types::rose;
 use urf::types::station;
+use urf::wire::{ax25, netrom};
 use urf_protocol::ax25::Modulus;
 
 use crate::port;
@@ -61,9 +62,9 @@ impl Kind {
     }
 }
 
-pub(crate) enum Answer {
+pub(crate) enum Answer<S> {
     Up(Session),
-    Held(Held),
+    Held(Held<S>),
 }
 
 /// A call that arrived for a listener and is waiting to be taken.
@@ -74,7 +75,7 @@ pub(crate) enum Incoming {
         port: port::Num,
         via: Vec<station::Id>,
         modulus: Modulus,
-        held: Held,
+        held: Held<ax25::Setting>,
     },
     /// An AX.25 link a peer opened, offered when its first text frame
     /// arrived.
@@ -110,7 +111,7 @@ pub(crate) enum Incoming {
         /// an INP3 listener answers.
         by_inp3: bool,
         /// The session's end of the circuit.
-        held: Held,
+        held: Held<netrom::Setting>,
     },
     /// A ROSE virtual call to this node's X.121 address, offered
     /// before it is accepted: taking it is accepting.
@@ -127,7 +128,7 @@ pub(crate) enum Incoming {
         via: Vec<station::Id>,
         neighbor: station::Id,
         /// The session's end of the call.
-        held: Held,
+        held: Held<urf::wire::rose::Setting>,
     },
 }
 
@@ -153,7 +154,7 @@ pub(crate) struct Taken {
     pub(crate) called: Option<station::Id>,
     pub(crate) on_layer3_link: bool,
     /// The session's end of it.
-    pub(crate) session: Answer,
+    pub(crate) session: Answer<()>,
 }
 
 impl Incoming {
@@ -181,7 +182,7 @@ impl Incoming {
                 user: None,
                 called: None,
                 on_layer3_link: false,
-                session: Answer::Held(held),
+                session: Answer::Held(held.without_settings()),
             },
             Self::Link { key, session, on_layer3_link, .. } => Taken {
                 protocol,
@@ -201,7 +202,7 @@ impl Incoming {
                 user: Some(user),
                 called: None,
                 on_layer3_link: false,
-                session: Answer::Held(held),
+                session: Answer::Held(held.without_settings()),
             },
             // A ROSE call: the calling node is the remote, what it
             // dialled is ours, and the operator is from the
@@ -213,7 +214,7 @@ impl Incoming {
                 user: Some(user),
                 called: Some(callsign),
                 on_layer3_link: false,
-                session: Answer::Held(held),
+                session: Answer::Held(held.without_settings()),
             },
         }
     }

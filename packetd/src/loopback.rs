@@ -56,12 +56,12 @@ pub(crate) fn serve(listeners: &Listeners, key: (station::Id, station::Id)) -> s
 /// circuit goes, so it hands that end over rather than being given one
 /// back.  Nobody listening means the caller is told
 /// [`Closed::NoRoute`] and no thread is left behind.
-pub(crate) fn hand_over(
+pub(crate) fn hand_over<S: Send + 'static>(
     listeners: &Listeners,
     ours: Attachment,
     dialled: impl std::fmt::Display,
     refused: Closed,
-    call: impl FnOnce(Held) -> Incoming,
+    call: impl FnOnce(Held<S>) -> Incoming,
 ) {
     let named = dialled.to_string();
     let (decide, decided) = crossbeam_channel::bounded(1);
@@ -96,14 +96,14 @@ enum Rung {
     GivenUp,
 }
 
-fn ring(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision>) -> Rung {
+fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>) -> Rung {
     let mut written = Vec::new();
     let full = crossbeam_channel::never();
     loop {
         let requests = if written.len() < session::DOWN_CAPACITY { ours.requests() } else { &full };
         crossbeam_channel::select! {
             recv(decided) -> decision => return match decision {
-                Ok(Decision::Accept(reply)) => Rung::Accepted(reply, written),
+                Ok(Decision::Accept(reply, _)) => Rung::Accepted(reply, written),
                 Ok(Decision::Refuse(clear)) => Rung::Refused(clear),
                 Err(crossbeam_channel::RecvError) => Rung::Refused(None),
             },

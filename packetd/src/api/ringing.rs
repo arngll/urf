@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tokio::sync::{mpsc, oneshot};
 use urf::wire::calls::{Cause, Connected, ListenEvent, Outcome, Protocol, Ringing};
-use urf::wire::{Found, Local};
+use urf::wire::{Found, Local, Settings};
 
 use super::calls::{Table, Up};
 use super::rings::Rings;
@@ -16,14 +16,14 @@ use crate::switch::{self, Discarded};
 
 const HEARD_MOST: usize = session::UP_CAPACITY;
 
-pub(crate) struct Waiting {
-    answer: Option<Answer>,
+pub(crate) struct Waiting<S> {
+    answer: Option<Answer<S>>,
     heard: VecDeque<Received>,
     discarded: Option<Arc<Discarded>>,
 }
 
-impl Waiting {
-    pub(crate) fn new(answer: Answer, discarded: Option<Arc<Discarded>>) -> Self {
+impl<S: Send + 'static> Waiting<S> {
+    pub(crate) fn new(answer: Answer<S>, discarded: Option<Arc<Discarded>>) -> Self {
         Self { answer: Some(answer), heard: VecDeque::new(), discarded }
     }
 
@@ -44,10 +44,13 @@ impl Waiting {
         }
     }
 
-    async fn accept(mut self) -> Result<(session::Established, Up), session::Closed> {
+    async fn accept(
+        mut self,
+        settings: Settings<S>,
+    ) -> Result<(session::Established, Up), session::Closed> {
         let mut heard = std::mem::take(&mut self.heard);
         let mut session = match self.answer.take() {
-            Some(Answer::Held(held)) => held.accept().await?,
+            Some(Answer::Held(held)) => held.accept(settings).await?,
             Some(Answer::Up(session)) => session,
             None => return Err(session::Closed::DaemonShutdown),
         };
@@ -74,7 +77,7 @@ impl Waiting {
     }
 }
 
-impl Drop for Waiting {
+impl<S> Drop for Waiting<S> {
     fn drop(&mut self) {
         let (Some(Answer::Up(mut session)), Some(discarded)) =
             (self.answer.take(), self.discarded.take())
@@ -91,8 +94,10 @@ impl Drop for Waiting {
     }
 }
 
+type Answered<P> = Result<Outcome<P>, Refused>;
+
 enum Command<P: Protocol> {
-    Answer(oneshot::Sender<Outcome<P>>),
+    Answer(Settings<P::Setting>, oneshot::Sender<Answered<P>>),
     Reject(Option<Clear>, oneshot::Sender<Found>),
 }
 
@@ -121,8 +126,11 @@ impl<P: Protocol> Handle<P> {
         replied.await.map_err(|_| Refused::Forgotten)
     }
 
-    pub(crate) async fn answer(&self) -> Result<Outcome<P>, Refused> {
-        self.ask(Command::Answer).await
+    pub(crate) async fn answer(
+        &self,
+        settings: Settings<P::Setting>,
+    ) -> Result<Outcome<P>, Refused> {
+        self.ask(|reply| Command::Answer(settings, reply)).await?
     }
 
     pub(crate) async fn reject(&self, clear: Option<Clear>) -> Result<Found, Refused> {
@@ -157,14 +165,14 @@ impl<P: Rings> Over<P> {
 }
 
 enum Reply<P: Protocol> {
-    Answer(oneshot::Sender<Outcome<P>>),
+    Answer(oneshot::Sender<Answered<P>>),
     Reject(oneshot::Sender<Found>),
 }
 
 pub(crate) struct Call<P: Rings> {
     pub(crate) owner: Number,
     pub(crate) caller: P::Caller,
-    pub(crate) waiting: Waiting,
+    pub(crate) waiting: Waiting<P::Setting>,
     pub(crate) mailbox: Mailbox<P>,
     pub(crate) table: Arc<Table<P>>,
     pub(crate) switch: switch::Handle,
@@ -180,23 +188,34 @@ impl<P: Rings> Call<P> {
     pub(crate) async fn ring(
         mut self,
         answer_time: impl Future<Output = ()>,
-        end: oneshot::Receiver<Local>,
+        mut end: oneshot::Receiver<Local>,
     ) -> Ended<P> {
-        let asked = tokio::select! {
-            biased;
-            why = self.waiting.abandoned() => Err(Over::Abandoned(P::ended(why))),
-            why = end => {
-                Err(Over::Abandoned(Cause::Local(why.unwrap_or(Local::Stopping))))
+        let mut answer_time = std::pin::pin!(answer_time);
+        let asked = loop {
+            let command = tokio::select! {
+                biased;
+                why = self.waiting.abandoned() => break Err(Over::Abandoned(P::ended(why))),
+                why = &mut end => {
+                    break Err(Over::Abandoned(Cause::Local(why.unwrap_or(Local::Stopping))));
+                }
+                Some(command) = self.mailbox.0.recv() => command,
+                () = &mut answer_time => break Err(Over::Unanswered),
+            };
+            match command {
+                Command::Answer(settings, reply) => match P::takes(&self.caller, &settings) {
+                    Ok(()) => break Ok(Command::Answer(settings, reply)),
+                    Err(refused) => drop(reply.send(Err(refused))),
+                },
+                command @ Command::Reject(..) => break Ok(command),
             }
-            Some(command) = self.mailbox.0.recv() => Ok(command),
-            () = answer_time => Err(Over::Unanswered),
         };
         let Self { owner, caller, waiting, mailbox, table, switch } = self;
         let (over, reply) = match asked {
-            Ok(Command::Answer(reply)) => {
-                let over = match waiting.accept().await {
+            Ok(Command::Answer(settings, reply)) => {
+                let over = match waiting.accept(settings.clone()).await {
                     Ok((up, held)) => {
-                        let established = P::established(&caller, &up, |port| switch.link_on(port));
+                        let established =
+                            P::established(&caller, &up, &settings, |port| switch.link_on(port));
                         table
                             .connect(owner, established, held)
                             .map_or(Over::Abandoned(Cause::Local(Local::OwnerGone)), Over::Answered)
@@ -227,7 +246,7 @@ impl<P: Rings> Ended<P> {
     pub(crate) async fn remembered(self, retention: impl Future<Output = ()>) {
         let Self { over, reply, mut mailbox } = self;
         match reply {
-            Some(Reply::Answer(reply)) => drop(reply.send(over.outcome())),
+            Some(Reply::Answer(reply)) => drop(reply.send(Ok(over.outcome()))),
             Some(Reply::Reject(reply)) => drop(reply.send(Found::Live)),
             None => {}
         }
@@ -236,7 +255,7 @@ impl<P: Rings> Ended<P> {
             tokio::select! {
                 () = &mut retention => return,
                 Some(command) = mailbox.0.recv() => match command {
-                    Command::Answer(reply) => drop(reply.send(over.outcome())),
+                    Command::Answer(_, reply) => drop(reply.send(Ok(over.outcome()))),
                     Command::Reject(_, reply) => drop(reply.send(over.found())),
                 },
             }

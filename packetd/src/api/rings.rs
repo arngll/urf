@@ -8,6 +8,7 @@ use urf::wire::link::Link;
 use urf::wire::{Local, Via, ax25, netrom, rose};
 use urf_protocol::ax25::Modulus;
 
+use super::Refused;
 use super::descriptor::Spoken;
 use crate::listener::{Answer, Incoming, Kind};
 use crate::port;
@@ -17,15 +18,23 @@ pub(crate) trait Rings: Protocol + Spoken {
     const KIND: Kind;
     const ANSWER_TIME: Duration;
 
-    fn caller(call: Incoming, link: impl Fn(port::Num) -> Link) -> Option<(Self::Caller, Answer)>;
+    fn caller(
+        call: Incoming,
+        link: impl Fn(port::Num) -> Link,
+    ) -> Option<(Self::Caller, Answer<Self::Setting>)>;
 
     fn rides_layer3(_caller: &Self::Caller) -> bool {
         false
     }
 
+    fn takes(_caller: &Self::Caller, settings: &[Self::Setting]) -> Result<(), Refused> {
+        if settings.is_empty() { Ok(()) } else { Err(Refused::Unserved) }
+    }
+
     fn established(
         caller: &Self::Caller,
         up: &session::Established,
+        settings: &[Self::Setting],
         link: impl Fn(port::Num) -> Link,
     ) -> Self::Established;
 
@@ -71,7 +80,10 @@ impl Rings for Ax25 {
     const KIND: Kind = Kind::Ax25;
     const ANSWER_TIME: Duration = Duration::from_secs(5);
 
-    fn caller(call: Incoming, link: impl Fn(port::Num) -> Link) -> Option<(ax25::Caller, Answer)> {
+    fn caller(
+        call: Incoming,
+        link: impl Fn(port::Num) -> Link,
+    ) -> Option<(ax25::Caller, Answer<ax25::Setting>)> {
         let (key, port, via, modulus, on_layer3_link, session) = match call {
             Incoming::Held { key, port, via, modulus, held } => {
                 (key, port, via, modulus, false, Answer::Held(held))
@@ -96,12 +108,26 @@ impl Rings for Ax25 {
         caller.on_layer3_link
     }
 
+    fn takes(caller: &ax25::Caller, settings: &[ax25::Setting]) -> Result<(), Refused> {
+        use ax25::Setting as S;
+        let live = |setting: &S| !matches!(setting, S::Version(_) | S::Compression(_));
+        let ours = |setting: &S| matches!(setting, S::Paclen(_) | S::Pid(_));
+        if !caller.on_layer3_link || settings.iter().all(ours) {
+            Ok(())
+        } else if settings.iter().all(live) {
+            Err(Refused::Unserved)
+        } else {
+            Err(Refused::NotLive)
+        }
+    }
+
     fn established(
         caller: &ax25::Caller,
         up: &session::Established,
+        settings: &[ax25::Setting],
         _link: impl Fn(port::Num) -> Link,
     ) -> ax25::Established {
-        let (effective, largest_packet) = match up {
+        let (mut effective, largest_packet) = match up {
             session::Established::Ax25(up) => {
                 let n1 = u32::from(up.n1);
                 let effective = ax25::Effective {
@@ -130,6 +156,13 @@ impl Rings for Ax25 {
                 (effective, LARGEST_PACKET)
             }
         };
+        for setting in settings {
+            match setting {
+                ax25::Setting::Paclen(asked) => effective.paclen = asked.get().min(effective.n1),
+                ax25::Setting::Pid(pid) => effective.pid = (*pid).into(),
+                _ => {}
+            }
+        }
         ax25::Established {
             remote: caller.remote,
             local: caller.local,
@@ -178,7 +211,7 @@ impl Rings for Netrom {
     fn caller(
         call: Incoming,
         link: impl Fn(port::Num) -> Link,
-    ) -> Option<(netrom::Caller, Answer)> {
+    ) -> Option<(netrom::Caller, Answer<netrom::Setting>)> {
         let Incoming::Circuit { port, node, user, dialled, window, neighbor, held, .. } = call
         else {
             return None;
@@ -195,6 +228,7 @@ impl Rings for Netrom {
     fn established(
         caller: &netrom::Caller,
         up: &session::Established,
+        _settings: &[netrom::Setting],
         link: impl Fn(port::Num) -> Link,
     ) -> netrom::Established {
         let (window, through) = match up {
@@ -249,7 +283,10 @@ impl Rings for Rose {
     const KIND: Kind = Kind::Rose;
     const ANSWER_TIME: Duration = Duration::from_secs(60);
 
-    fn caller(call: Incoming, link: impl Fn(port::Num) -> Link) -> Option<(rose::Caller, Answer)> {
+    fn caller(
+        call: Incoming,
+        link: impl Fn(port::Num) -> Link,
+    ) -> Option<(rose::Caller, Answer<rose::Setting>)> {
         let Incoming::Rose { port, called, callsign, calling, user, via, neighbor, held } = call
         else {
             return None;
@@ -266,6 +303,7 @@ impl Rings for Rose {
     fn established(
         caller: &rose::Caller,
         up: &session::Established,
+        _settings: &[rose::Setting],
         link: impl Fn(port::Num) -> Link,
     ) -> rose::Established {
         let (lci, through) = match up {

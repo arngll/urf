@@ -8,7 +8,7 @@
 //! callers interact through typed methods on [`Handle`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,10 +17,13 @@ use crossbeam_channel::Sender;
 use tracing::warn;
 
 use protocol::ax25::link::Link;
-use protocol::ax25::state::LinkContext;
+use protocol::ax25::state::{LinkContext, NegotiatedParams};
 use protocol::netrom::routing::Via;
 use protocol::rose::access::is_address_field;
+use protocol::seq::Window;
 use urf::types::station;
+use urf::wire::Settings;
+use urf::wire::ax25::{self, Setting};
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
@@ -218,6 +221,8 @@ impl Discarded {
 pub(crate) enum CallRefused {
     /// The switch has no room for another link.
     AtCapacity,
+    #[cfg_attr(not(test), expect(dead_code))]
+    AlreadyLinked,
 }
 
 /// Per-link entry in the switch's routing table.
@@ -385,22 +390,22 @@ struct Held {
 }
 
 impl Held {
-    fn accept(mut self) -> Option<crate::session::Session> {
+    fn accept(mut self, settings: Settings<Setting>) -> Option<crate::session::Session> {
         let (frame, origin) = self.call.take()?;
         self.switch.unhold(&self.key, self.serial)?;
         let mac = Arc::clone(self.switch.mac(self.port)?);
         let (attachment, session) = crate::session::attach();
         if let Some(negotiated) = self.switch.called(&self.key) {
-            negotiated.attach(Served::Called(attachment, Box::new(frame)));
+            negotiated.attach(Served::Called(attachment, Box::new(frame), settings));
             return Some(session);
         }
         match self.switch.open_inbound(
             self.port,
-            &mac,
             self.key,
             frame,
             origin,
             Served::Session(attachment),
+            &settings,
         ) {
             None => Some(session),
             Some(frame) => {
@@ -512,7 +517,7 @@ pub(crate) enum Served {
     Router(crate::session::Attachment),
     /// ROSE, which placed the link to a ROSE neighbor.
     Rose(crate::session::Attachment),
-    Called(crate::session::Attachment, Box<protocol::ax25::Addressed>),
+    Called(crate::session::Attachment, Box<protocol::ax25::Addressed>, Settings<Setting>),
 }
 
 /// Parameters in [`Command::NewLink`] for link thread construction.
@@ -526,7 +531,55 @@ pub(crate) struct LinkParams {
     pub(crate) call_tries: Option<std::num::NonZeroU8>,
 }
 
+pub(crate) fn tuned(params: NegotiatedParams, settings: &[Setting]) -> NegotiatedParams {
+    let longest = params.max_info_len();
+    settings.iter().fold(params, |params, setting| match *setting {
+        Setting::Window(k) => params
+            .with_window(u8::try_from(k.get()).ok().and_then(Window::new).unwrap_or(Window::MAX)),
+        Setting::N1(n1) => {
+            let n1 = u16::try_from(n1.get()).unwrap_or(u16::MAX).min(longest);
+            params.with_max_info_len(NonZeroU16::new(n1).unwrap_or(NonZeroU16::MIN))
+        }
+        Setting::N2(n2) => params.with_max_retries(
+            u8::try_from(n2.get()).ok().and_then(NonZeroU8::new).unwrap_or(NonZeroU8::MAX),
+        ),
+        Setting::T1(t1) => params.with_ack_timeout(t1),
+        Setting::T2(t2) => params.with_resp_delay(t2),
+        Setting::T3(t3) => params.with_idle_timeout(t3),
+        Setting::Compression(offered) => params.offering_compression(offered),
+        Setting::Paclen(_) | Setting::Version(_) | Setting::Idle(_) | Setting::Pid(_) => params,
+    })
+}
+
+pub(crate) fn idle_for(
+    kill_timeout: Option<std::time::Duration>,
+    settings: &[Setting],
+) -> Option<std::time::Duration> {
+    settings.iter().fold(kill_timeout, |idle, setting| match setting {
+        Setting::Idle(asked) => *asked,
+        _ => idle,
+    })
+}
+
 impl LinkParams {
+    fn answering(self, settings: &[Setting]) -> Self {
+        Self {
+            params: tuned(self.params, settings),
+            kill_timeout: idle_for(self.kill_timeout, settings),
+            ..self
+        }
+    }
+
+    fn dialing(self, settings: &[Setting]) -> Self {
+        use protocol::ax25::Version as Speaks;
+        let version = settings.iter().fold(self.version, |version, setting| match setting {
+            Setting::Version(ax25::Version::V2_0) => Speaks::V20,
+            Setting::Version(ax25::Version::V2_2) if !version.speaks_v22() => Speaks::Auto,
+            _ => version,
+        });
+        Self { version, ..self }.answering(settings)
+    }
+
     /// The context a link with `key` runs in.
     pub(crate) fn context(&self, key: &LinkKey) -> LinkContext {
         let ctx = LinkContext::new(key.1, key.0, self.params, self.baud_rate)
@@ -1161,11 +1214,11 @@ impl Handle {
         }
         let refused = self.open_inbound(
             port_id,
-            mac,
             key,
             frame,
             Origin::Access { route: route.clone() },
             Served::Session(attachment),
+            &Settings::default(),
         );
         if let Some(frame) = refused {
             self.refuse_along(port_id, mac, key, frame, route);
@@ -1470,8 +1523,8 @@ impl Handle {
         let call = Some((frame, origin));
         let call = Held { switch: self.clone(), port: port_id, key, serial, call };
         let (held, abandoning) = crate::served::Held::new(move |decision| {
-            if let crate::served::Decision::Accept(reply) = decision {
-                reply.send(call.accept());
+            if let crate::served::Decision::Accept(reply, settings) = decision {
+                reply.send(call.accept(settings));
             }
         });
         self.shared
@@ -1552,7 +1605,10 @@ impl Handle {
         // The way the request came is the way our frames go back.
         let via = frame.digipeaters();
         let origin = Origin::Inbound { via, admitted };
-        if let Some(frame) = self.open_inbound(port_id, mac, key, frame, origin, Served::Nobody) {
+        let as_configured = Settings::default();
+        if let Some(frame) =
+            self.open_inbound(port_id, key, frame, origin, Served::Nobody, &as_configured)
+        {
             self.answer_disconnected(port_id, mac, key, frame);
         }
     }
@@ -1564,12 +1620,13 @@ impl Handle {
     fn open_inbound(
         &self,
         port_id: port::Num,
-        mac: &port::Mac,
         key: LinkKey,
         frame: protocol::ax25::Addressed,
         origin: Origin,
         served: Served,
+        settings: &[Setting],
     ) -> Option<protocol::ax25::Addressed> {
+        let mac = &self.shared.ports[&port_id];
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx.clone());
         let awaits_call = origin.admitted_by_a_text_service() && calls_at(&frame).is_none();
@@ -1599,7 +1656,7 @@ impl Handle {
             key,
             port: port_id,
             inbox: Inbox { frames: link_rx, attach: attach_rx, control: control_rx },
-            link_params: Box::new(Self::link_params_for(mac, &key)),
+            link_params: Box::new(Self::link_params_for(mac, &key).answering(settings)),
             origin,
             served,
         });
@@ -1712,7 +1769,7 @@ impl Handle {
         serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let key = (remote, local.id());
-        self.place_on(local.port(), key, Route::through(via), None, serve)
+        self.place_on(local.port(), key, Route::through(via), |params| params, serve)
     }
 
     pub(crate) fn place_trying(
@@ -1723,7 +1780,8 @@ impl Handle {
         serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let key = (remote, local.id());
-        self.place_on(local.port(), key, Route::through(Vec::new()), tries, serve)
+        let tried = |params| LinkParams { call_tries: tries, ..params };
+        self.place_on(local.port(), key, Route::through(Vec::new()), tried, serve)
     }
 
     /// Place a link on `port` to a user as `local`, a station that is
@@ -1737,7 +1795,22 @@ impl Handle {
         local: station::Id,
         route: Route,
     ) -> Result<session::Session, CallRefused> {
-        self.place_on(port, (remote, local), route, None, Served::Session)
+        self.place_on(port, (remote, local), route, |params| params, Served::Session)
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn dial(
+        &self,
+        port: port::Num,
+        key: LinkKey,
+        via: Vec<station::Id>,
+        settings: &[Setting],
+    ) -> Result<session::Session, CallRefused> {
+        if self.is_held(&key) || self.lookup_link(&key).is_some() {
+            return Err(CallRefused::AlreadyLinked);
+        }
+        let asked = |params: LinkParams| params.dialing(settings);
+        self.place_on(port, key, Route::through(via), asked, Served::Session)
     }
 
     /// Place the link `key` on `port_id` by `route`, as
@@ -1747,7 +1820,7 @@ impl Handle {
         port_id: port::Num,
         key: LinkKey,
         route: Route,
-        call_tries: Option<std::num::NonZeroU8>,
+        tune: impl FnOnce(LinkParams) -> LinkParams,
         serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let mac = &self.shared.ports[&port_id];
@@ -1766,7 +1839,7 @@ impl Handle {
             key,
             port: port_id,
             inbox: Inbox { frames: link_rx, attach: attach_rx, control: control_rx },
-            link_params: Box::new(LinkParams { call_tries, ..Self::link_params_for(mac, &key) }),
+            link_params: Box::new(tune(Self::link_params_for(mac, &key))),
             origin: Origin::Outbound { route },
             served: serve(attachment),
         });

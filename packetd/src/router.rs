@@ -379,7 +379,7 @@ pub(crate) struct Router {
     links: Links<Option<Probe>>,
     served: BTreeMap<CircuitId, Served>,
     answered_at: BTreeMap<CircuitId, station::Id>,
-    holding: served::Holding<CircuitId>,
+    holding: served::Holding<CircuitId, (), urf::wire::netrom::Setting>,
     timers: Timers<Timer>,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
@@ -1192,7 +1192,7 @@ impl Router {
     fn poll_answers(&mut self) {
         while let Some(answer) = self.holding.next() {
             match answer {
-                served::Answer::Accept(id, (), reply) => reply.send(self.accept_held(id)),
+                served::Answer::Accept(id, (), reply, _) => reply.send(self.accept_held(id)),
                 served::Answer::Refuse(id, (), _) => {
                     self.answered_at.remove(&id);
                     self.drive(id, Circuit::refuse);

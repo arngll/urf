@@ -16,6 +16,8 @@ use bytes::Bytes;
 use crossbeam_channel::Receiver;
 use urf_protocol::ax25::Pid;
 
+use urf::wire::Settings;
+
 use crate::session::{self, Attachment, Clear, Received, Request, Session};
 
 /// How often the links are polled when nothing else happens.
@@ -339,8 +341,8 @@ pub(crate) fn pick<T, C, K: Copy>(
 #[cfg(test)]
 mod picking_tests;
 
-enum Answered<K> {
-    Accept(K, u64, Reply),
+enum Answered<K, S> {
+    Accept(K, u64, Reply, Settings<S>),
     Refuse(K, u64, Option<Clear>),
 }
 
@@ -352,15 +354,15 @@ impl Reply {
     }
 }
 
-pub(crate) enum Decision {
-    Accept(Reply),
+pub(crate) enum Decision<S> {
+    Accept(Reply, Settings<S>),
     Refuse(Option<Clear>),
 }
 
-type Answering = Box<dyn FnOnce(Decision) + Send>;
+type Answering<S> = Box<dyn FnOnce(Decision<S>) + Send>;
 
-pub(crate) struct Held {
-    answering: Option<Answering>,
+pub(crate) struct Held<S> {
+    answering: Option<Answering<S>>,
     abandoned: tokio::sync::oneshot::Receiver<session::Closed>,
 }
 
@@ -372,8 +374,8 @@ impl Abandoning {
     }
 }
 
-impl Held {
-    pub(crate) fn new(answer: impl FnOnce(Decision) + Send + 'static) -> (Self, Abandoning) {
+impl<S: Send + 'static> Held<S> {
+    pub(crate) fn new(answer: impl FnOnce(Decision<S>) + Send + 'static) -> (Self, Abandoning) {
         let (abandoning, abandoned) = tokio::sync::oneshot::channel();
         (Self { answering: Some(Box::new(answer)), abandoned }, Abandoning(abandoning))
     }
@@ -383,8 +385,11 @@ impl Held {
         (&mut self.abandoned).await.unwrap_or(session::Closed::DaemonShutdown)
     }
 
-    pub(crate) async fn accept(mut self) -> Result<Session, session::Closed> {
-        match self.accepted().await {
+    pub(crate) async fn accept(
+        mut self,
+        settings: Settings<S>,
+    ) -> Result<Session, session::Closed> {
+        match self.accepted(settings).await {
             Ok(Some(session)) => Ok(session),
             Ok(None) | Err(_) => Err((&mut self.abandoned).await.unwrap_or(session::Closed::Busy)),
         }
@@ -399,19 +404,35 @@ impl Held {
 
     #[cfg(test)]
     pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<Session>> {
-        self.accepted()
+        self.accepted(Settings::default())
     }
 
-    fn accepted(&mut self) -> tokio::sync::oneshot::Receiver<Option<Session>> {
+    pub(crate) fn without_settings(mut self) -> Held<()> {
+        let answering = self.answering.take().map(|answer| -> Answering<()> {
+            Box::new(move |decision| {
+                answer(match decision {
+                    Decision::Accept(reply, _) => Decision::Accept(reply, Settings::default()),
+                    Decision::Refuse(clear) => Decision::Refuse(clear),
+                });
+            })
+        });
+        let (_, none) = tokio::sync::oneshot::channel();
+        Held { answering, abandoned: std::mem::replace(&mut self.abandoned, none) }
+    }
+
+    fn accepted(
+        &mut self,
+        settings: Settings<S>,
+    ) -> tokio::sync::oneshot::Receiver<Option<Session>> {
         let (reply, session) = tokio::sync::oneshot::channel();
         if let Some(answer) = self.answering.take() {
-            answer(Decision::Accept(Reply(reply)));
+            answer(Decision::Accept(Reply(reply), settings));
         }
         session
     }
 }
 
-impl Drop for Held {
+impl<S> Drop for Held<S> {
     fn drop(&mut self) {
         if let Some(answer) = self.answering.take() {
             answer(Decision::Refuse(None));
@@ -419,30 +440,32 @@ impl Drop for Held {
     }
 }
 
-pub(crate) enum Answer<K, V> {
-    Accept(K, V, Reply),
+pub(crate) enum Answer<K, V, S> {
+    Accept(K, V, Reply, #[expect(dead_code)] Settings<S>),
     Refuse(K, V, Option<Clear>),
 }
 
-pub(crate) struct Holding<K: Copy, V = ()> {
-    answers: (crossbeam_channel::Sender<Answered<K>>, crossbeam_channel::Receiver<Answered<K>>),
+type Channel<T> = (crossbeam_channel::Sender<T>, crossbeam_channel::Receiver<T>);
+
+pub(crate) struct Holding<K: Copy, V, S> {
+    answers: Channel<Answered<K, S>>,
     serial: u64,
     held: BTreeMap<K, (u64, V, Abandoning)>,
 }
 
-impl<K: Copy, V> Default for Holding<K, V> {
+impl<K: Copy, V, S> Default for Holding<K, V, S> {
     fn default() -> Self {
         Self { answers: crossbeam_channel::unbounded(), serial: 0, held: BTreeMap::new() }
     }
 }
 
-impl<K: Copy + Ord + Send + 'static, V> Holding<K, V> {
-    pub(crate) fn hold(&mut self, key: K, value: V) -> Held {
+impl<K: Copy + Ord + Send + 'static, V, S: Send + 'static> Holding<K, V, S> {
+    pub(crate) fn hold(&mut self, key: K, value: V) -> Held<S> {
         self.serial += 1;
         let (answers, serial) = (self.answers.0.clone(), self.serial);
         let (held, abandoning) = Held::new(move |decision| {
             let _ = answers.send(match decision {
-                Decision::Accept(reply) => Answered::Accept(key, serial, reply),
+                Decision::Accept(reply, settings) => Answered::Accept(key, serial, reply, settings),
                 Decision::Refuse(clear) => Answered::Refuse(key, serial, clear),
             });
         });
@@ -467,11 +490,11 @@ impl<K: Copy + Ord + Send + 'static, V> Holding<K, V> {
         self.release(key)
     }
 
-    pub(crate) fn next(&mut self) -> Option<Answer<K, V>> {
+    pub(crate) fn next(&mut self) -> Option<Answer<K, V, S>> {
         while let Ok(answered) = self.answers.1.try_recv() {
             match answered {
-                Answered::Accept(key, serial, reply) => match self.take(key, serial) {
-                    Some(value) => return Some(Answer::Accept(key, value, reply)),
+                Answered::Accept(key, serial, reply, settings) => match self.take(key, serial) {
+                    Some(value) => return Some(Answer::Accept(key, value, reply, settings)),
                     None => reply.send(None),
                 },
                 Answered::Refuse(key, serial, clear) => {

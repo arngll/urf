@@ -324,7 +324,9 @@ impl LinkThread {
                     self.call_if_settling();
                 }
             }
-            switch::Served::Called(session, frame) => {
+            switch::Served::Called(session, frame, settings) => {
+                self.ctx.ask(|params| switch::tuned(params, &settings));
+                self.timing.kill_timeout = switch::idle_for(self.timing.kill_timeout, &settings);
                 self.attach(session);
                 self.handle_frame(*frame);
             }

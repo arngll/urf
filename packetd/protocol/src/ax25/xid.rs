@@ -451,7 +451,7 @@ impl XidParams {
             max_info_len: self.i_field_length_rx.min(peer.credible_receive_limit()),
             ack_timeout: Duration::from_millis(u64::from(self.ack_timer_ms.max(peer.ack_timer_ms))),
             resp_delay: Duration::from_millis(500),
-            idle_timeout: Duration::from_secs(180),
+            idle_timeout: Some(Duration::from_secs(180)),
             max_retries: self.retries.max(peer.retries),
             xid_max_retries: NegotiatedParams::DEFAULT_XID_MAX_RETRIES,
             reject_mode,

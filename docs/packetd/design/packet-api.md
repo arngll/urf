@@ -1094,7 +1094,9 @@ rules they cannot express are noted here.
 digipeaters, and the provider follows it as given; the path on a
 `Ring` is the reply path, already reversed.  What a link settles on
 may differ from what was asked, since XID negotiation can lower values
-and a version 2.0 far end refuses SABME.  A window above 7 cannot be
+and a version 2.0 far end refuses SABME.  A call that is answered has
+the version its caller asked for, with a SABM or a SABME, and the
+version option does not change it.  A window above 7 cannot be
 asked for together with version 2.0.  A link's data can be compressed
 where both ends offer it when the link is set up, so `compression` is an
 option that cannot change on a live circuit.  Data that cannot be

@@ -4492,6 +4492,20 @@ route:
 5. for AX.25, the port whose callsign is the call's source, the lowest
    numbered if there are several.
 
+A destination configured as a neighbor on several ports is called on the
+lowest numbered, by the path configured there.  Digipeaters given
+without a port are looked up by the first of them, and where it is no
+configured neighbor the call goes by the last rule, with the path as
+given.  The port `local` is the loopback, which has no digipeaters.
+
+**Options.**  What a client asks of an AX.25 link replaces, for that
+link, what its port is configured with, and the link is set up and
+negotiated from there.  N1 is never more than the port's own, which is
+the longest I field the port carries, and T2 is never longer than T1.
+A window is cut to what the link's modulus can count.  The options of an
+`Answer` come after any XID the caller sent first, so they can lower
+what it settled and not raise it.
+
 **RG2.  Loopback.**  Binding a name adds its loopback route and closing
 the endpoint removes it.  A call that takes it rings, and is answered,
 rejected or abandoned, as one off the air is, without anything going on

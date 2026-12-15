@@ -78,7 +78,7 @@ pub(crate) struct Opened {
     pub(crate) number: Number,
     pub(crate) protocol: Kind,
     pub(crate) established: v1::Established,
-    pub(crate) session: Option<crate::listener::Answer>,
+    pub(crate) session: Option<crate::listener::Answer<()>>,
     pub(crate) paclen: Option<NonZeroU16>,
     pub(crate) outstanding: bool,
     pub(crate) failed: Option<v1::ConnectFailed>,
@@ -175,7 +175,7 @@ struct Task {
     shown: watch::Sender<Snapshot>,
     reader: Option<session::Reader>,
     writer: Option<session::Writer>,
-    held: Option<crate::served::Held>,
+    held: Option<crate::served::Held<()>>,
     paclen: Option<NonZeroU16>,
     attachment: Option<Events>,
     pending: VecDeque<v1::CircuitEvent>,
@@ -363,7 +363,7 @@ impl Task {
             return Err(self.state);
         }
         if let Some(held) = self.held.take() {
-            let Ok(session) = held.accept().await else {
+            let Ok(session) = held.accept(urf::wire::Settings::default()).await else {
                 self.close(closed_local(v1::local::Reason::NoRoom));
                 return Err(State::Closed);
             };

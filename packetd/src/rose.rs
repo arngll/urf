@@ -342,7 +342,7 @@ pub(crate) struct Rose {
     users: crossbeam_channel::Receiver<switch::UserLink>,
     /// Users' links spliced to their calls, until both sides end.
     splices: Vec<Splice>,
-    holding: served::Holding<CallKey, session::Session>,
+    holding: served::Holding<CallKey, session::Session, urf::wire::rose::Setting>,
     commands: crossbeam_channel::Receiver<Command>,
     links: Links<Neighbor>,
     calls: BTreeMap<CallKey, Served>,
@@ -417,7 +417,7 @@ impl Rose {
     fn poll_answers(&mut self) {
         while let Some(answer) = self.holding.next() {
             match answer {
-                served::Answer::Accept(key, session, reply) => {
+                served::Answer::Accept(key, session, reply, _) => {
                     reply.send(self.accept_held(key, session));
                 }
                 served::Answer::Refuse(key, _, clear) => {

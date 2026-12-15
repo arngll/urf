@@ -9,6 +9,7 @@ mod names;
 mod outbox;
 mod ringing;
 mod rings;
+mod route;
 mod service;
 mod shelf;
 
@@ -27,6 +28,8 @@ pub(crate) enum Refused {
     UnknownDescriptor,
     StaleInstance,
     Forgotten,
+    NotLive,
+    Unserved,
 }
 
 impl From<Refused> for tonic::Status {
@@ -39,6 +42,10 @@ impl From<Refused> for tonic::Status {
                 (ErrorReason::StaleInstance, "a descriptor of an earlier instance")
             }
             Refused::Forgotten => (ErrorReason::Forgotten, "the object is no longer remembered"),
+            Refused::NotLive => {
+                (ErrorReason::NotLive, "only a link's setup can settle an option given")
+            }
+            Refused::Unserved => return tonic::Status::unimplemented("not served yet"),
         };
         urf::wire::status::refused(reason, why)
     }

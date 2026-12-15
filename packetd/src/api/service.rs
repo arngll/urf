@@ -411,10 +411,7 @@ impl Service {
         calls::Answer { ringing, options }: calls::Answer<P>,
     ) -> Result<Outcome<P>, Status> {
         let call = P::calls(&self.0).ringing(contact.ours(&ringing)?)?;
-        if !options.is_empty() {
-            return Err(later());
-        }
-        Ok(call.answer().await?)
+        Ok(call.answer(options).await?)
     }
 
     async fn reject_call<P: Rung>(
@@ -482,7 +479,7 @@ fn found(ended: Result<Found, Refused>) -> Result<Found, Status> {
         Ok(found) => Ok(found),
         Err(Refused::Forgotten) => Ok(Found::Forgotten),
         Err(Refused::StaleInstance) => Ok(Found::StaleInstance),
-        Err(refused @ (Refused::NotRegistered | Refused::UnknownDescriptor)) => Err(refused.into()),
+        Err(refused) => Err(refused.into()),
     }
 }
 
