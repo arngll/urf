@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use packet_api::v1;
+use packet_api::v0 as v1;
 use tokio::sync::{mpsc, oneshot, watch};
 use tonic::Status;
 use urf_protocol::ax25::Pid;

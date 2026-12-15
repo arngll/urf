@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use packet::v1::{self, arngll, ax25, netrom, rose};
+use packet::v0::{self as v1, arngll, ax25, netrom, rose};
 use prost::Message;
 
 #[test]

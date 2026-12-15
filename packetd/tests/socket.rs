@@ -85,15 +85,15 @@ fn the_session_interface_is_served_on_a_socket_path() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let ports = runtime.block_on(async {
         let mut client = client_at(&a.sessions.url()).await;
-        client.station.ports(packet_api::v1::PortsRequest {}).await.unwrap().into_inner().ports
+        client.station.ports(packet_api::v0::PortsRequest {}).await.unwrap().into_inner().ports
     });
     assert_eq!(
         ports,
         [
-            packet_api::v1::Port { name: "vhf".into() },
+            packet_api::v0::Port { name: "vhf".into() },
             // The loopback, where a call to an address this station
             // answers at is served.
-            packet_api::v1::Port { name: "LOCAL".into() },
+            packet_api::v0::Port { name: "LOCAL".into() },
         ]
     );
 }

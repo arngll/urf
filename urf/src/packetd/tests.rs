@@ -99,14 +99,14 @@ async fn a_call_placed_is_named_by_what_packetd_said_and_moves_data() {
 
 #[tokio::test]
 async fn a_refused_call_fails_saying_busy() {
-    let refused = packet_api::v1::ConnectFailed {
-        cause: Some(packet_api::v1::connect_failed::Cause::Ax25(
-            packet_api::v1::ax25::ConnectFailed {
-                reason: packet_api::v1::ax25::connect_failed::Reason::Refused.into(),
+    let refused = packet_api::v0::ConnectFailed {
+        cause: Some(packet_api::v0::connect_failed::Cause::Ax25(
+            packet_api::v0::ax25::ConnectFailed {
+                reason: packet_api::v0::ax25::connect_failed::Reason::Refused.into(),
             },
         )),
     };
-    let outcome = Some(packet_api::v1::circuit_event::Event::ConnectFailed(refused));
+    let outcome = Some(packet_api::v0::circuit_event::Event::ConnectFailed(refused));
     let protocol = attached(Double { outcome, ..Double::default() }).await;
     ready(&protocol).await;
     let endpoint =

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use packet_api::v1;
+use packet_api::v0 as v1;
 
 use crate::packet;
 use crate::session;

@@ -29,7 +29,7 @@ fn station_with(callsign: &str, modem: &Address, extra: &str) -> Station {
 /// Whether the caller's line is on the wire as an I-frame read at
 /// `modulus`.  `call` ends what it sends with a carriage return, as a
 /// station types it.
-fn text_at(seen: &[packet_api::v1::Observed], modulus: Modulus) -> bool {
+fn text_at(seen: &[packet_api::v0::Observed], modulus: Modulus) -> bool {
     parsed(seen, modulus).iter().any(|f| {
         matches!(f.control(), ControlField::I { .. })
             && f.pid() == Some(urf_protocol::ax25::Pid::NoLayer3)
@@ -38,7 +38,7 @@ fn text_at(seen: &[packet_api::v1::Observed], modulus: Modulus) -> bool {
 }
 
 /// The information of every XID frame the monitor saw.
-fn xids(seen: &[packet_api::v1::Observed]) -> std::vec::Vec<bytes::Bytes> {
+fn xids(seen: &[packet_api::v0::Observed]) -> std::vec::Vec<bytes::Bytes> {
     parsed(seen, Modulus::Mod8)
         .iter()
         .filter(|f| matches!(f.control(), ControlField::U { kind: UnnumberedKind::Xid, .. }))
@@ -51,7 +51,7 @@ fn xids(seen: &[packet_api::v1::Observed]) -> std::vec::Vec<bytes::Bytes> {
 fn call_between(
     a_extra: &str,
     b_extra: &str,
-) -> (std::vec::Vec<packet_api::v1::Observed>, String, String) {
+) -> (std::vec::Vec<packet_api::v0::Observed>, String, String) {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);

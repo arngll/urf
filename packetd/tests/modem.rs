@@ -165,7 +165,7 @@ fn a_link_comes_down_when_its_modem_comes_back() {
         let restarted = Instant::now();
         let closed = tokio::time::timeout(Duration::from_secs(60), async {
             while let Some(Ok(event)) = taken.circuit.next().await {
-                if let Some(packet_api::v1::circuit_event::Event::Closed(closed)) = event.event {
+                if let Some(packet_api::v0::circuit_event::Event::Closed(closed)) = event.event {
                     return Some(closed);
                 }
             }

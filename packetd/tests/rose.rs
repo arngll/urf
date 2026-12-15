@@ -19,8 +19,8 @@ use support::{
 };
 
 struct HeldCall {
-    events: tonic::Streaming<packet_api::v1::CircuitEvent>,
-    to_engine: tokio::sync::mpsc::Sender<packet_api::v1::AttachUp>,
+    events: tonic::Streaming<packet_api::v0::CircuitEvent>,
+    to_engine: tokio::sync::mpsc::Sender<packet_api::v0::AttachUp>,
     _client: support::Client,
 }
 
@@ -28,9 +28,9 @@ impl HeldCall {
     async fn let_go(mut self) {
         let _ = self
             .to_engine
-            .send(packet_api::v1::AttachUp {
-                message: Some(packet_api::v1::attach_up::Message::Disconnect(
-                    packet_api::v1::Disconnect {},
+            .send(packet_api::v0::AttachUp {
+                message: Some(packet_api::v0::attach_up::Message::Disconnect(
+                    packet_api::v0::Disconnect {},
                 )),
             })
             .await;
@@ -49,8 +49,8 @@ async fn place_rose_call(sessions: &str, dst: &str, user: &str, called: &str) ->
     let address = urf::types::rose::Address::parse_str(dst).unwrap();
     let (events, to_engine, client) = support::connected(
         sessions,
-        packet_api::v1::connect_request::Protocol::Rose(packet_api::v1::rose::Connect {
-            destination: Some(packet_api::v1::rose::Address::from(address)),
+        packet_api::v0::connect_request::Protocol::Rose(packet_api::v0::rose::Connect {
+            destination: Some(packet_api::v0::rose::Address::from(address)),
             called: Some(station(called)),
             user: Some(station(user)),
             via: vec![],

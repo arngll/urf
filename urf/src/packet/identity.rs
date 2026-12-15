@@ -2,7 +2,7 @@
 
 pub(crate) mod parse;
 
-use packet_api::v1;
+use packet_api::v0 as v1;
 use v1::route_add_request::Protocol as Add;
 use v1::route_remove_request::Protocol as Remove;
 

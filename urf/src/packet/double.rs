@@ -4,9 +4,9 @@ use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use packet_api::v1;
-use packet_api::v1::packet_server::{Packet, PacketServer};
-use packet_api::v1::station_server::{Station, StationServer};
+use packet_api::v0 as v1;
+use packet_api::v0::packet_server::{Packet, PacketServer};
+use packet_api::v0::station_server::{Station, StationServer};
 use tokio::sync::mpsc;
 use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status, Streaming};

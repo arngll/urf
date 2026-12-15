@@ -5,8 +5,8 @@ use std::time::Duration;
 mod support;
 use support::{Ether, Packetd, Station, bins, log_dir, station, tail, watch};
 
-fn repeated_by_the_digipeater(seen: &packet_api::v1::Observed) -> bool {
-    let Some(packet_api::v1::observed::Frame::Ax25(frame)) = &seen.frame else {
+fn repeated_by_the_digipeater(seen: &packet_api::v0::Observed) -> bool {
+    let Some(packet_api::v0::observed::Frame::Ax25(frame)) = &seen.frame else {
         return false;
     };
     frame.source == Some(station("VK2DOT"))

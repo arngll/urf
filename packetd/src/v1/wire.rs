@@ -2,7 +2,7 @@
 
 use std::num::NonZeroU16;
 
-use packet_api::v1;
+use packet_api::v0 as v1;
 use tonic::Status;
 use tonic_types::{ErrorDetails, StatusExt};
 use urf::types::station;

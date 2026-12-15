@@ -504,8 +504,8 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     let mut taken = runtime.block_on(inbound).unwrap();
     let (established, answer) = runtime.block_on(async {
         let (to_bpq, mut from_bpq) = taken
-            .connect(packet_api::v1::connect_request::Protocol::Ax25(
-                packet_api::v1::ax25::Connect {
+            .connect(packet_api::v0::connect_request::Protocol::Ax25(
+                packet_api::v0::ax25::Connect {
                     destination: Some(station("G8BPQ-1")),
                     source: Some(station("N7LEM")),
                     via: vec![],
@@ -516,8 +516,8 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
             .await;
         let established = from_bpq.message().await.unwrap().and_then(|first| first.event);
         to_bpq
-            .send(packet_api::v1::AttachUp {
-                message: Some(packet_api::v1::attach_up::Message::Data(b"PORTS\r".to_vec())),
+            .send(packet_api::v0::AttachUp {
+                message: Some(packet_api::v0::attach_up::Message::Data(b"PORTS\r".to_vec())),
             })
             .await
             .unwrap();
@@ -534,9 +534,9 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
             }
         }
         to_bpq
-            .send(packet_api::v1::AttachUp {
-                message: Some(packet_api::v1::attach_up::Message::Disconnect(
-                    packet_api::v1::Disconnect {},
+            .send(packet_api::v0::AttachUp {
+                message: Some(packet_api::v0::attach_up::Message::Disconnect(
+                    packet_api::v0::Disconnect {},
                 )),
             })
             .await
@@ -549,7 +549,7 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
         (established, answer)
     });
     assert!(
-        matches!(established, Some(packet_api::v1::circuit_event::Event::Established(_))),
+        matches!(established, Some(packet_api::v0::circuit_event::Event::Established(_))),
         "the outbound link did not come up beside the inbound one: {established:?}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))
@@ -711,7 +711,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
             async || {
                 let routes = client
                     .station
-                    .route_stat(packet_api::v1::RouteStatRequest {})
+                    .route_stat(packet_api::v0::RouteStatRequest {})
                     .await
                     .unwrap()
                     .into_inner();

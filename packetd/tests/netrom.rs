@@ -85,7 +85,7 @@ fn nodes() -> Nodes {
             async || {
                 let routes = on_b
                     .station
-                    .route_stat(packet_api::v1::RouteStatRequest {})
+                    .route_stat(packet_api::v0::RouteStatRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -272,7 +272,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
             async || {
                 let routes = on_c
                     .station
-                    .route_stat(packet_api::v1::RouteStatRequest {})
+                    .route_stat(packet_api::v0::RouteStatRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -285,7 +285,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
         assert_eq!(to_a.neighbour, Some(station("VK2DOT")));
         assert_eq!(to_a.port, "uhf", "C reaches its neighbor on its own port");
         assert!(
-            matches!(to_a.learned, Some(packet_api::v1::netrom::destination::Learned::Nodes(_))),
+            matches!(to_a.learned, Some(packet_api::v0::netrom::destination::Learned::Nodes(_))),
             "NODES says how good a route is, not how long it is"
         );
         assert_eq!(to_a.alias.map(|a| a.alias), Some("NODEA".into()));

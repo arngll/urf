@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use packet_api::v1;
+use packet_api::v0 as v1;
 use protocol::rose::route::Mask;
 use tonic::Status;
 use urf::types::arngll::HamAddr;

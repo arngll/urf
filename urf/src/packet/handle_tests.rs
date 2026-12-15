@@ -9,7 +9,7 @@ use super::*;
 use crate::transport::Endpoint;
 use crate::types::circuit::{self, Close};
 use crate::types::station;
-use packet_api::v1;
+use packet_api::v0 as v1;
 
 fn vhf() -> port::Name {
     port::Name::parse("vhf").unwrap()
@@ -271,13 +271,13 @@ async fn a_call_established_with_ends_urf_cannot_read_fails_rather_than_waits() 
     );
 }
 
-fn ax25(call: &str) -> packet_api::v1::ax25::Address {
+fn ax25(call: &str) -> packet_api::v0::ax25::Address {
     id(call).into()
 }
 
-fn node(call: &str) -> packet_api::v1::ConfigureRequest {
-    packet_api::v1::ConfigureRequest {
-        netrom: Some(packet_api::v1::netrom::Node { callsign: Some(ax25(call)), alias: None }),
+fn node(call: &str) -> packet_api::v0::ConfigureRequest {
+    packet_api::v0::ConfigureRequest {
+        netrom: Some(packet_api::v0::netrom::Node { callsign: Some(ax25(call)), alias: None }),
         ..Default::default()
     }
 }
@@ -297,17 +297,17 @@ async fn a_configure_expecting_a_generation_that_passed_is_refused() {
     handle.configure(node("KZ2X-1")).await.unwrap();
     handle.configure(node("KZ2X-2")).await.unwrap();
     let stale = handle
-        .configure(packet_api::v1::ConfigureRequest {
+        .configure(packet_api::v0::ConfigureRequest {
             expected_generation: Some(1),
             ..node("KZ2X-3")
         })
         .await
         .unwrap_err();
-    assert_eq!(stale.reason(), Some(packet_api::v1::ErrorReason::ConfigurationChanged));
+    assert_eq!(stale.reason(), Some(packet_api::v0::ErrorReason::ConfigurationChanged));
 }
 
-fn netrom_route(neighbour: &str) -> packet_api::v1::netrom::Route {
-    packet_api::v1::netrom::Route {
+fn netrom_route(neighbour: &str) -> packet_api::v0::netrom::Route {
+    packet_api::v0::netrom::Route {
         neighbour: Some(ax25(neighbour)),
         port: "vhf".into(),
         quality: 192,
@@ -317,10 +317,10 @@ fn netrom_route(neighbour: &str) -> packet_api::v1::netrom::Route {
 
 #[tokio::test]
 async fn a_static_route_added_is_in_the_tables_until_removed() {
-    use packet_api::v1::{route_add_request, route_remove_request};
+    use packet_api::v0::{route_add_request, route_remove_request};
     let handle = Handle::register(serve(Double::default()).await).await.unwrap();
     handle
-        .route_add(packet_api::v1::RouteAddRequest {
+        .route_add(packet_api::v0::RouteAddRequest {
             protocol: Some(route_add_request::Protocol::Netrom(netrom_route("W2XYZ"))),
         })
         .await
@@ -328,7 +328,7 @@ async fn a_static_route_added_is_in_the_tables_until_removed() {
     let tables = handle.route_stat().await.unwrap();
     assert_eq!(
         tables.neighbours,
-        vec![packet_api::v1::netrom::Neighbour {
+        vec![packet_api::v0::netrom::Neighbour {
             node: Some(ax25("W2XYZ")),
             port: "vhf".into(),
             quality: 192,
@@ -336,11 +336,11 @@ async fn a_static_route_added_is_in_the_tables_until_removed() {
             inp3: true,
         }]
     );
-    let remove = || packet_api::v1::RouteRemoveRequest {
+    let remove = || packet_api::v0::RouteRemoveRequest {
         protocol: Some(route_remove_request::Protocol::Netrom(netrom_route("W2XYZ"))),
     };
     handle.route_remove(remove()).await.unwrap();
     assert_eq!(handle.route_stat().await.unwrap().neighbours, vec![]);
     let gone = handle.route_remove(remove()).await.unwrap_err();
-    assert_eq!(gone.reason(), Some(packet_api::v1::ErrorReason::RouteNotFound));
+    assert_eq!(gone.reason(), Some(packet_api::v0::ErrorReason::RouteNotFound));
 }

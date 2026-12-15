@@ -472,7 +472,7 @@ async fn answer(handle: packet::Handle, on: packet::Listen, router: Arc<dyn sess
             Ok(listener) => break listener,
             Err(why) => {
                 log::warn!("packetd will not listen for {on:?}: {why}");
-                if why.reason() == Some(packet_api::v1::ErrorReason::ProtocolNotOffered) {
+                if why.reason() == Some(packet_api::v0::ErrorReason::ProtocolNotOffered) {
                     return;
                 }
                 tokio::time::sleep(backoff.wait()).await;

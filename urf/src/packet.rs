@@ -15,9 +15,9 @@ mod wire;
 
 use std::sync::Arc;
 
-use packet_api::v1;
-use packet_api::v1::packet_client::PacketClient;
-use packet_api::v1::station_client::StationClient;
+use packet_api::v0 as v1;
+use packet_api::v0::packet_client::PacketClient;
+use packet_api::v0::station_client::StationClient;
 use tokio::sync::{Mutex, watch};
 use tonic::transport::Channel;
 use tonic_types::StatusExt;

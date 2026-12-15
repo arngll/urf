@@ -4,7 +4,7 @@ mod plan;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use packet_api::v1;
+use packet_api::v0 as v1;
 use urf::packet;
 use urf::packet::identity::File;
 use urf::types::{port, rose, station};

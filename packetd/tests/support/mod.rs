@@ -8,9 +8,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use packet_api::v1;
-use packet_api::v1::packet_client::PacketClient;
-use packet_api::v1::station_client::StationClient;
+use packet_api::v0 as v1;
+use packet_api::v0::packet_client::PacketClient;
+use packet_api::v0::station_client::StationClient;
 use protocol::ax25::{CommandResponse, Frame};
 use tokio_stream::StreamExt;
 use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};

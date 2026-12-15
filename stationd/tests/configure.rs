@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use packet_api::v1;
+use packet_api::v0 as v1;
 use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
 
 mod support;

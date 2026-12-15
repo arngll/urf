@@ -12,9 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use bytes::Bytes;
-use packet_api::v1;
-use packet_api::v1::packet_server::Packet;
-use packet_api::v1::station_server::Station;
+use packet_api::v0 as v1;
+use packet_api::v0::packet_server::Packet;
+use packet_api::v0::station_server::Station;
 use tokio::sync::mpsc;
 use tokio_stream::{Stream, StreamExt};
 use tonic::transport::server::Connected;

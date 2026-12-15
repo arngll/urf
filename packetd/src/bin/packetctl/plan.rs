@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use packet_api::v1;
+use packet_api::v0 as v1;
 use v1::route_add_request::Protocol as Add;
 
 pub(crate) fn call(address: Option<&v1::ax25::Address>) -> String {

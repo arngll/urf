@@ -151,7 +151,7 @@ async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Durati
         async || {
             let routes = client
                 .station
-                .route_stat(packet_api::v1::RouteStatRequest {})
+                .route_stat(packet_api::v0::RouteStatRequest {})
                 .await
                 .unwrap()
                 .into_inner();

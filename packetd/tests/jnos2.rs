@@ -124,8 +124,8 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
 /// An AX.25 call placed through the session interface and held, for a
 /// conversation of more than one line.
 struct Dialed {
-    circuit: tonic::Streaming<packet_api::v1::CircuitEvent>,
-    to_engine: tokio::sync::mpsc::Sender<packet_api::v1::AttachUp>,
+    circuit: tonic::Streaming<packet_api::v0::CircuitEvent>,
+    to_engine: tokio::sync::mpsc::Sender<packet_api::v0::AttachUp>,
     heard: String,
     _client: support::Client,
 }
@@ -135,7 +135,7 @@ impl Dialed {
     async fn to(sessions: &str, dst: &str, src: &str) -> Self {
         let (circuit, to_engine, client) = support::connected(
             sessions,
-            packet_api::v1::connect_request::Protocol::Ax25(packet_api::v1::ax25::Connect {
+            packet_api::v0::connect_request::Protocol::Ax25(packet_api::v0::ax25::Connect {
                 destination: Some(station(dst)),
                 source: Some(station(src)),
                 via: vec![],
@@ -150,8 +150,8 @@ impl Dialed {
     /// A line, as an operator types it.
     async fn say(&self, line: &str) {
         self.to_engine
-            .send(packet_api::v1::AttachUp {
-                message: Some(packet_api::v1::attach_up::Message::Data(
+            .send(packet_api::v0::AttachUp {
+                message: Some(packet_api::v0::attach_up::Message::Data(
                     format!("{line}\r").into_bytes(),
                 )),
             })
@@ -177,9 +177,9 @@ impl Dialed {
 
     async fn hang_up(mut self) {
         self.to_engine
-            .send(packet_api::v1::AttachUp {
-                message: Some(packet_api::v1::attach_up::Message::Disconnect(
-                    packet_api::v1::Disconnect {},
+            .send(packet_api::v0::AttachUp {
+                message: Some(packet_api::v0::attach_up::Message::Disconnect(
+                    packet_api::v0::Disconnect {},
                 )),
             })
             .await
@@ -200,8 +200,8 @@ async fn say_then_hear(listening: support::Listening, greeting: String, hears: S
     let mut taken = listening.accept().await;
     taken
         .to_engine
-        .send(packet_api::v1::AttachUp {
-            message: Some(packet_api::v1::attach_up::Message::Data(greeting.into_bytes())),
+        .send(packet_api::v0::AttachUp {
+            message: Some(packet_api::v0::attach_up::Message::Data(greeting.into_bytes())),
         })
         .await
         .unwrap();
@@ -224,7 +224,7 @@ async fn say_then_hear(listening: support::Listening, greeting: String, hears: S
 /// seconds, parsed at `modulus`, the link's.
 fn drain(
     runtime: &tokio::runtime::Runtime,
-    frames: &mut tokio::sync::mpsc::Receiver<packet_api::v1::Observed>,
+    frames: &mut tokio::sync::mpsc::Receiver<packet_api::v0::Observed>,
     modulus: Modulus,
 ) -> Vec<Frame> {
     let mut seen = Vec::new();
@@ -488,7 +488,7 @@ async fn routed(sessions: &str, node: &str) {
         async || {
             let routes = client
                 .station
-                .route_stat(packet_api::v1::RouteStatRequest {})
+                .route_stat(packet_api::v0::RouteStatRequest {})
                 .await
                 .unwrap()
                 .into_inner();

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use packet_api::v1;
+use packet_api::v0 as v1;
 
 use super::{Error, Frame, Handle, Hop, Layer3};
 use crate::types::{port, station};

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-use packet_api::v1;
+use packet_api::v0 as v1;
 
 use super::{Malformed, circuit};
 use crate::transport::Endpoint;

@@ -42,16 +42,16 @@ fn forget_deadline() -> Duration {
 
 /// A node with these `routes`, running INP3 at the test's pace; its
 /// ports are the caller's to add.
-fn hops(d: &packet_api::v1::netrom::Destination) -> Option<u32> {
+fn hops(d: &packet_api::v0::netrom::Destination) -> Option<u32> {
     match d.learned {
-        Some(packet_api::v1::netrom::destination::Learned::Inp3(ref inp3)) => Some(inp3.hops),
+        Some(packet_api::v0::netrom::destination::Learned::Inp3(ref inp3)) => Some(inp3.hops),
         _ => None,
     }
 }
 
-fn trip(d: &packet_api::v1::netrom::Destination) -> Option<std::time::Duration> {
+fn trip(d: &packet_api::v0::netrom::Destination) -> Option<std::time::Duration> {
     match d.learned {
-        Some(packet_api::v1::netrom::destination::Learned::Inp3(ref inp3)) => inp3.trip.map(|t| {
+        Some(packet_api::v0::netrom::destination::Learned::Inp3(ref inp3)) => inp3.trip.map(|t| {
             std::time::Duration::from_secs(t.seconds as u64)
                 + std::time::Duration::from_nanos(t.nanos as u64)
         }),
@@ -153,7 +153,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             async || {
                 let routes = on_c
                     .station
-                    .route_stat(packet_api::v1::RouteStatRequest {})
+                    .route_stat(packet_api::v0::RouteStatRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -191,7 +191,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             async || {
                 let routes = on_a
                     .station
-                    .route_stat(packet_api::v1::RouteStatRequest {})
+                    .route_stat(packet_api::v0::RouteStatRequest {})
                     .await
                     .unwrap()
                     .into_inner();
@@ -216,7 +216,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         assert_eq!(taken.user(), Some(station("VK3XX-5")), "the operator behind the circuit");
         taken.say("hello from NODEA").await;
         taken.read_to_end().await;
-        matches!(taken.established.protocol, Some(packet_api::v1::established::Protocol::Netrom(_)))
+        matches!(taken.established.protocol, Some(packet_api::v0::established::Protocol::Netrom(_)))
     });
     let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
@@ -257,7 +257,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         loop {
             let routes = on_c
                 .station
-                .route_stat(packet_api::v1::RouteStatRequest {})
+                .route_stat(packet_api::v0::RouteStatRequest {})
                 .await
                 .unwrap()
                 .into_inner();
