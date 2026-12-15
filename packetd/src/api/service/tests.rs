@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
+use packet_api::v1::station_server::Station as _;
 use protocol::ax25::{Frame, Unnumbered};
 use tokio::sync::oneshot;
 use tokio_stream::StreamExt;
@@ -14,6 +15,7 @@ use urf::types::station;
 use urf::types::station::testing::id;
 use urf::wire::calls::{Cause, Protocol, Ring};
 use urf::wire::link::{Framing, Link, Medium, Mode, Modulation};
+use urf::wire::station as station_wire;
 use urf::wire::station::Client;
 use urf::wire::{Bounded, Via, ax25};
 use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, UnnumberedKind};
@@ -61,16 +63,19 @@ fn station_with(netrom: bool, rose: bool) -> Station {
         (VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", vhf_tx))),
         (UHF, Arc::new(port::Mac::station_for_tests("uhf", "NJ7P", uhf_tx))),
     ]);
-    let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), management_tx);
+    let (netrom_tx, netrom_tap) = crossbeam_channel::bounded(1024);
+    let (rose_tx, rose_tap) = crossbeam_channel::bounded(1024);
+    let taps = switch::Taps { netrom: netrom.then_some(netrom_tx), rose: rose.then_some(rose_tx) };
+    let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), management_tx).with_taps(taps);
     let managed = switch.clone();
     std::thread::spawn(move || switch::run_management(&management, managed));
-    let (_netrom_tap, netrom_tap) = crossbeam_channel::bounded(1);
-    let (_rose_tap, rose_tap) = crossbeam_channel::bounded(1);
-    let stack = Arc::new(Stack::new(
-        switch.clone(),
-        netrom.then(|| crate::stack::tests::netrom(netrom_tap)),
-        rose.then(|| crate::stack::tests::rose(rose_tap)),
-    ));
+    let netrom = netrom.then(|| {
+        let mut netrom = stack::tests::netrom(netrom_tap);
+        netrom.config.broadcast_interval = Duration::from_millis(20);
+        netrom
+    });
+    let stack =
+        Arc::new(Stack::new(switch.clone(), netrom, rose.then(|| stack::tests::rose(rose_tap))));
     let (grace_timer, graces) = mpsc::unbounded_channel();
     let (answer_timer, answers) = mpsc::unbounded_channel();
     let service = Service::start(
@@ -615,6 +620,107 @@ async fn an_alias_is_advertised_for_one_callsign_and_never_the_nodes_own() {
     station.stack.configure(None, identity).unwrap();
     let refused = station.bind_netrom(&client, "KZ2X-9", &["OZARK"]).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::AliasInUse);
+}
+
+fn identity() -> station_wire::Identity {
+    station_wire::Identity {
+        netrom: Some(netrom::Node { callsign: id("NJ7P"), alias: Alias::new("OZARK") }),
+        rose: Some(rose::Node {
+            callsign: id("NJ7P-1"),
+            address: X121::parse_str("2043651001").unwrap(),
+            coverage: vec![X121::parse_str("2043651002").unwrap()],
+        }),
+        arngll: Some(urf::types::arngll::Address::parse("NJ7P").unwrap()),
+        ports: vec![station_wire::PortIdentity {
+            port: port::Name::parse("vhf").unwrap(),
+            digipeat: vec![id("RELAY")],
+            callsign: Some(id("NJ7P")),
+        }],
+    }
+}
+
+impl Station {
+    async fn configure(
+        &self,
+        client: &Client,
+        identity: station_wire::Identity,
+        expected_generation: Option<u64>,
+    ) -> Result<u64, Status> {
+        let asked = Configure { identity, expected_generation };
+        let reply = self.service.configure(from(client, asked.into())).await?;
+        Ok(reply.into_inner().generation)
+    }
+}
+
+#[tokio::test]
+async fn the_identity_is_replaced_whole_and_read_back_as_it_was_stated() {
+    let station = station_with(true, true);
+    let client = station.registered().await;
+    assert_eq!(station.configure(&client, identity(), None).await.unwrap(), 1);
+    assert_eq!(station.configure(&client, identity(), None).await.unwrap(), 1);
+    let read = station.service.configuration(from(&client, v1::ConfigurationRequest {}));
+    let read = Configuration::try_from(read.await.unwrap().into_inner()).unwrap();
+    assert_eq!(read, Configuration { generation: 1, identity: identity() });
+
+    let nothing = station_wire::Identity::default;
+    assert_eq!(station.configure(&client, nothing(), Some(1)).await.unwrap(), 2);
+    let refused = station.configure(&client, identity(), Some(1)).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::ConfigurationChanged);
+    let read = station.service.configuration(from(&client, v1::ConfigurationRequest {}));
+    let read = Configuration::try_from(read.await.unwrap().into_inner()).unwrap();
+    assert_eq!(read, Configuration { generation: 2, identity: nothing() });
+}
+
+#[tokio::test]
+async fn an_identity_the_station_cannot_take_changes_nothing() {
+    let station = station_with(false, true);
+    let client = station.registered().await;
+    let refused = station.configure(&client, identity(), None).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::ProtocolNotOffered);
+
+    let with_ports = |names: &[&str]| station_wire::Identity {
+        ports: names
+            .iter()
+            .map(|name| station_wire::PortIdentity {
+                port: port::Name::parse(name).unwrap(),
+                digipeat: vec![],
+                callsign: None,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let refused = station.configure(&client, with_ports(&["vhf", "hf"]), None).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::NoSuchPort);
+    assert_eq!(refused.message(), "identity.ports[1].port: there is no port hf");
+    let refused = station.configure(&client, with_ports(&["vhf", "vhf"]), None).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::Malformed);
+    assert_eq!(refused.message(), "identity.ports[1].port: vhf is named twice");
+    assert_eq!(station.configure(&client, with_ports(&["vhf"]), Some(0)).await.unwrap(), 1);
+}
+
+#[tokio::test]
+async fn an_alias_bound_before_the_node_is_named_is_advertised_once_it_runs() {
+    let station = station_with(true, true);
+    let client = station.registered().await;
+    station.bind_netrom(&client, "NJ7P", &[]).await.unwrap();
+    station.bind_netrom(&client, "KZ2X-7", &["CHAT"]).await.unwrap();
+    station.configure(&client, identity(), None).await.unwrap();
+    let advertised = tokio::time::timeout(SOON, async {
+        loop {
+            let nodes = station
+                .vhf
+                .try_iter()
+                .map(|bytes| Frame::parse(&bytes).unwrap())
+                .find(|frame| *frame.dst_id() == id("NODES") && frame.info().len() > 7);
+            if let Some(nodes) = nodes {
+                return nodes.info().slice(1..20);
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+    let advertised = advertised.await.unwrap();
+    assert_eq!(advertised.slice(..6), "OZARK ");
+    assert_eq!(advertised.slice(13..), "CHAT  ");
 }
 
 #[tokio::test]

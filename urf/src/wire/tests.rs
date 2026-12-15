@@ -67,6 +67,15 @@ fn named(field: &str, why: &str) -> (String, String) {
 }
 
 #[test]
+fn a_rose_node_answers_for_an_address() {
+    let node = v1::rose::Node {
+        callsign: Some(crate::types::station::testing::id("NJ7P").into()),
+        addresses: vec![],
+    };
+    assert_eq!(refused::<rose::Node, _>(node), named("addresses", "is absent"));
+}
+
+#[test]
 fn a_dial_request_is_the_call_it_describes_both_ways() {
     let request = DialRequest::<Ax25> {
         request_id: RequestId::new(Bytes::from_static(b"call 1")).unwrap(),

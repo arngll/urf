@@ -880,8 +880,8 @@ pub(super) fn any_registered() -> impl Strategy<Value = Registered> {
 fn identity() -> impl Strategy<Value = Identity> {
     let netrom = (any_id(), prop::option::of(node_alias()))
         .prop_map(|(callsign, alias)| netrom::Node { callsign, alias });
-    let rose = (any_id(), few(rose_address()))
-        .prop_map(|(callsign, addresses)| rose::Node { callsign, addresses });
+    let rose = (any_id(), rose_address(), few(rose_address()))
+        .prop_map(|(callsign, address, coverage)| rose::Node { callsign, address, coverage });
     let port = (port_name(), few(any_id()), prop::option::of(any_id()))
         .prop_map(|(port, digipeat, callsign)| PortIdentity { port, digipeat, callsign });
     (prop::option::of(netrom), prop::option::of(rose), prop::option::of(ham_address()), few(port))
