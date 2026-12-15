@@ -65,7 +65,7 @@ use urf_protocol::netrom::Opcode;
 use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::identity::StaticRoute;
-use crate::listener::Incoming;
+use crate::listener::{Called, Incoming, Kind};
 use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Served, Serving};
@@ -615,11 +615,11 @@ impl Router {
 
     fn route(&mut self, via: Via<port::Num>, frame: Frame) {
         if self.answers_at(frame.network.destination().id()) {
-            self.on_local(via.port, &frame);
+            self.on_local(via, &frame);
             return;
         }
         match self.table.route(frame) {
-            Routed::Local(frame) => self.on_local(via.port, &frame),
+            Routed::Local(frame) => self.on_local(via, &frame),
             Routed::Forward { via: next, frame } => {
                 self.send_via(next, Bytes::from(frame.encode()));
             }
@@ -826,27 +826,27 @@ impl Router {
     }
 
     /// A frame for this node: to its circuit.
-    fn on_local(&mut self, port: port::Num, frame: &Frame) {
+    fn on_local(&mut self, via: Via<port::Num>, frame: &Frame) {
         let origin = frame.network.origin().id();
         let dialled = frame.network.destination().id();
-        let Some((transport, info)) = transport_of(port, origin, frame) else {
+        let Some((transport, info)) = transport_of(via.port, origin, frame) else {
             return;
         };
         let demuxed =
             self.circuits.on_frame(self.now, origin, dialled, &transport, info, &self.params);
-        self.demuxed(port, origin, dialled, demuxed);
+        self.demuxed(via, origin, dialled, demuxed);
     }
 
-    /// What a frame from `origin`, heard on `port` for `dialled`, found.
+    /// What a frame from `origin`, heard from `via` for `dialled`, found.
     fn demuxed(
         &mut self,
-        port: port::Num,
+        via: Via<port::Num>,
         origin: station::Id,
         dialled: station::Id,
         demuxed: Demuxed,
     ) {
         match demuxed {
-            Demuxed::Asked(id, asked) => self.asked(id, port, dialled, asked),
+            Demuxed::Asked(id, asked) => self.asked(id, via, dialled, asked),
             Demuxed::On { circuit, local_node, effects } => {
                 self.apply(circuit, local_node, origin, effects);
             }
@@ -854,13 +854,13 @@ impl Router {
         }
     }
 
-    /// A node's request for a circuit, heard on `port` for `dialled`:
+    /// A node's request for a circuit, heard from `via` for `dialled`:
     /// offered to the listeners.
-    fn asked(&mut self, id: CircuitId, port: port::Num, dialled: station::Id, asked: Asked) {
-        let Asked { node, user, window } = asked;
+    fn asked(&mut self, id: CircuitId, via: Via<port::Num>, dialled: station::Id, asked: Asked) {
+        let Asked { node, user, window } = &asked;
         info!(circuit = %id, %node, %user, %window, %dialled, "circuit asked for");
-        let by_inp3 = matches!(self.table.hop(node), Some(Hop::Inp3(_)));
-        self.offer(id, port, node, user, dialled, by_inp3);
+        let by_inp3 = matches!(self.table.hop(*node), Some(Hop::Inp3(_)));
+        self.offer(id, via, dialled, asked, by_inp3);
     }
 
     /// A frame from `origin` named `named`, no circuit of ours: it is
@@ -928,17 +928,20 @@ impl Router {
                 // knows everything the station is called, including a
                 // service that answers on no advertised alias.
                 if self.table.is_local(node)
-                    || self.switch.answers_at(crate::listener::Address::Station(node))
+                    || self.switch.listeners().answers_at(Kind::Netrom, Called::Station(node))
                 {
                     let _ = routing.send(Ok(Routing::Netrom));
                     let me = self.node;
                     info!(%node, %user, "a circuit to ourselves, over the loopback");
+                    let window = self.params.window.get();
                     crate::loopback::hand_over(self.switch.listeners(), session, node, |s| {
                         crate::listener::Incoming::Circuit {
                             port: port::LOCAL,
                             node: me,
                             user,
                             dialled: node,
+                            window,
+                            neighbor: me,
                             by_inp3: false,
                             session: crate::listener::Answer::Up(s),
                         }
@@ -1091,15 +1094,14 @@ impl Router {
                     info!(circuit = %id, %remote, %why, "circuit closed");
                     self.timers.cancel(Timer::T1(id));
                     self.timers.cancel(Timer::T2(id));
-                    self.session_closed(
-                        id,
-                        match why {
-                            transport::Closed::Timeout => session::Closed::Timeout,
-                            transport::Closed::Refused
-                            | transport::Closed::Peer
-                            | transport::Closed::Local => session::Closed::Normal,
-                        },
-                    );
+                    let why = match why {
+                        transport::Closed::Timeout => session::Closed::Timeout,
+                        transport::Closed::Refused
+                        | transport::Closed::Peer
+                        | transport::Closed::Local => session::Closed::Normal,
+                    };
+                    self.holding.abandon(id, why);
+                    self.session_closed(id, why);
                 }
             }
         }
@@ -1123,15 +1125,23 @@ impl Router {
     fn offer(
         &mut self,
         id: CircuitId,
-        port: port::Num,
-        node: station::Id,
-        user: station::Id,
+        via: Via<port::Num>,
         dialled: station::Id,
+        Asked { node, user, window }: Asked,
         by_inp3: bool,
     ) {
         let held = self.holding.hold(id, ());
         let session = crate::listener::Answer::Held(held);
-        let call = Incoming::Circuit { port, node, user, dialled, by_inp3, session };
+        let call = Incoming::Circuit {
+            port: via.port,
+            node,
+            user,
+            dialled,
+            window: window.get(),
+            neighbor: via.id,
+            by_inp3,
+            session,
+        };
         if self.switch.listeners().offer(call).is_ok() {
             self.answered_at.insert(id, dialled);
         } else {
@@ -1269,7 +1279,7 @@ impl Router {
     /// that hears them places circuits there, so a node nothing
     /// answers at announces nothing (usrv-6so.227).
     fn answered(&self) -> bool {
-        self.switch.listeners().answers_at(crate::listener::Address::Station(self.node))
+        self.switch.listeners().answers_at(Kind::Netrom, Called::Station(self.node))
     }
 
     /// NODES on every port that does NET/ROM.

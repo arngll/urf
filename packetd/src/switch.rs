@@ -26,8 +26,9 @@ use urf_protocol::ax25::UnnumberedKind;
 
 use crate::listener::Listeners;
 use crate::port;
+use crate::served::Abandoning;
 use crate::session;
-use crate::sync::{Mutex, RwLock};
+use crate::sync::{AtomicU64, Mutex, RwLock};
 
 /// Whether this frame is asking to open a link.
 ///
@@ -313,6 +314,10 @@ impl Route {
         Self { hops: repeated.chain(ahead).collect() }
     }
 
+    pub(crate) fn ahead(&self) -> Vec<station::Id> {
+        self.hops.iter().filter(|(_, repeated)| !repeated).map(|(id, _)| *id).collect()
+    }
+
     /// Address `frame` by this route, unless it names its own
     /// digipeaters.
     pub(crate) fn address(&self, frame: &mut protocol::ax25::Frame) {
@@ -360,13 +365,14 @@ struct Held {
     switch: Handle,
     port: port::Num,
     key: LinkKey,
+    serial: u64,
     call: Option<(protocol::ax25::Addressed, Origin)>,
 }
 
 impl Held {
     fn accept(mut self) -> Option<crate::session::Session> {
         let (frame, origin) = self.call.take()?;
-        self.switch.unhold(&self.key);
+        self.switch.unhold(&self.key, self.serial)?;
         let mac = Arc::clone(self.switch.mac(self.port)?);
         let (attachment, session) = crate::session::attach();
         match self.switch.open_inbound(
@@ -391,7 +397,9 @@ impl Drop for Held {
         let Some((frame, _)) = self.call.take() else {
             return;
         };
-        self.switch.unhold(&self.key);
+        if self.switch.unhold(&self.key, self.serial).is_none() {
+            return;
+        }
         if let Some(mac) = self.switch.mac(self.port).cloned() {
             self.switch.answer_disconnected(self.port, &mac, self.key, frame);
         }
@@ -399,8 +407,19 @@ impl Drop for Held {
 }
 
 impl Handle {
-    fn unhold(&self, key: &LinkKey) {
-        self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
+    fn unhold(&self, key: &LinkKey, serial: u64) -> Option<Abandoning> {
+        let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held.get(key)?.0 != serial {
+            return None;
+        }
+        held.remove(key).map(|(_, abandoning)| abandoning)
+    }
+
+    fn abandoned(&self, key: &LinkKey) {
+        let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, abandoning)) = held.remove(key) {
+            abandoning.abandon(crate::session::Closed::Normal);
+        }
     }
 }
 
@@ -577,7 +596,8 @@ struct Shared {
     /// The stations this node knows as neighbors, which a link from
     /// is admitted for the network layer rather than greeted.
     neighbors: Arc<RwLock<Neighbors>>,
-    held: Arc<RwLock<BTreeSet<LinkKey>>>,
+    held: Arc<RwLock<BTreeMap<LinkKey, (u64, Abandoning)>>>,
+    holds: Arc<AtomicU64>,
     discarded: Arc<Discarded>,
 }
 
@@ -599,7 +619,8 @@ impl Handle {
                 monitor: crate::monitor::Subscribers::default(),
                 acks: Arc::new(crate::acks::Awaited::default()),
                 neighbors: Arc::new(RwLock::new(Neighbors::default())),
-                held: Arc::new(RwLock::new(BTreeSet::new())),
+                held: Arc::new(RwLock::new(BTreeMap::new())),
+                holds: Arc::new(AtomicU64::new(0)),
                 discarded: Arc::new(Discarded::default()),
                 rose_users: None,
             }),
@@ -803,27 +824,20 @@ impl Handle {
         named || self.shared.listeners.answers(id, port)
     }
 
-    /// Whether this station answers at `dialled`, whatever protocol
-    /// dialled it: a port's own callsign or digipeat alias, or an
-    /// address some listener of any kind is registered for.
+    /// Whether this station answers AX.25 at `dialled`:
+    /// a port's own callsign or digipeat alias, or an
+    /// address some listener is registered for.
     ///
-    /// The one place that question is asked.  Every protocol's connect
-    /// path asks it of its destination before it asks a route, because
+    /// The connect path asks it of its destination before it asks a route, because
     /// a call to an address we answer at belongs on the loopback:
     /// putting it on the air would be calling ourselves.
-    pub(crate) fn answers_at(&self, dialled: crate::listener::Address) -> bool {
-        use crate::listener::Address;
-        match dialled {
-            // A port answers as the station, and to what it digipeats
-            // as; anything else the station is called, whatever the
-            // protocol, is a listener.
-            Address::Station(id) => {
-                self.port_answering(id).is_some() || self.shared.listeners.answers_at(dialled)
-            }
-            Address::X121(_) => self.shared.listeners.answers_at(dialled),
-            // Answering whatever is dialled is not being called it.
-            Address::Any => false,
-        }
+    pub(crate) fn answers_at(&self, dialled: station::Id) -> bool {
+        self.port_answering(dialled).is_some() || self.bound_at(dialled)
+    }
+
+    fn bound_at(&self, dialled: station::Id) -> bool {
+        let called = crate::listener::Called::Station(dialled);
+        self.shared.listeners.answers_at(crate::listener::Kind::Ax25, called)
     }
 
     /// The identity the port `port` answers as, to place a link to a
@@ -943,6 +957,8 @@ impl Handle {
             Some(port_id)
         } else if let Some(owner) = self.port_answering(*frame.dst_id()) {
             Some(owner)
+        } else if self.bound_at(*frame.dst_id()) {
+            Some(port_id)
         } else {
             link = self.lookup_link(&key);
             link.as_ref().map(|_| port_id)
@@ -1354,6 +1370,9 @@ impl Handle {
                 port = %mac.name(), remote = %key.0, local = %key.1,
                 "frame for a link that does not exist"
             );
+            if matches!(frame.unnumbered(), Some(UnnumberedKind::Disc)) {
+                self.abandoned(&key);
+            }
             self.answer_disconnected(port_id, mac, key, frame);
             return;
         }
@@ -1369,7 +1388,7 @@ impl Handle {
     }
 
     fn is_held(&self, key: &LinkKey) -> bool {
-        self.shared.held.read().unwrap_or_else(std::sync::PoisonError::into_inner).contains(key)
+        self.shared.held.read().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(key)
     }
 
     fn hold(
@@ -1380,17 +1399,30 @@ impl Handle {
         frame: protocol::ax25::Addressed,
     ) {
         let via = frame.digipeaters();
+        let back = via.iter().rev().copied().collect();
+        let version = match frame.unnumbered() {
+            Some(UnnumberedKind::Sabm) => protocol::ax25::Version::V20,
+            _ => protocol::ax25::Version::V22,
+        };
         let origin = Origin::Inbound { via, admitted: Admitted::TextService };
-        self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key);
-        let call = Held { switch: self.clone(), port: port_id, key, call: Some((frame, origin)) };
-        let held = crate::served::Held::new(move |reply| {
+        let serial = self.shared.holds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let call = Some((frame, origin));
+        let call = Held { switch: self.clone(), port: port_id, key, serial, call };
+        let (held, abandoning) = crate::served::Held::new(move |reply| {
             if let Some(reply) = reply {
                 reply.send(call.accept());
             }
         });
+        self.shared
+            .held
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key, (serial, abandoning));
         if let Err(refused) = self.shared.listeners.offer(crate::listener::Incoming::Held {
             key,
             port: port_id,
+            via: back,
+            version,
             held,
         }) {
             tracing::debug!(port = %mac.name(), remote = %key.0, local = %key.1, "no listener took the call");
@@ -1596,7 +1628,7 @@ impl Handle {
         local: Identity,
         via: Vec<station::Id>,
     ) -> Result<session::Session, CallRefused> {
-        if self.answers_at(crate::listener::Address::Station(remote)) {
+        if self.answers_at(remote) {
             return Ok(crate::loopback::serve(self.listeners(), (local.id(), remote)));
         }
         self.place(remote, local, via, Served::Session)

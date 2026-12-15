@@ -41,6 +41,8 @@ pub(crate) fn serve(listeners: &Listeners, key: (station::Id, station::Id)) -> s
     hand_over(listeners, ours, key.1, |session| Incoming::Link {
         key,
         port: port::LOCAL,
+        via: vec![],
+        version: protocol::ax25::Version::V22,
         session,
         on_layer3_link: false,
     });

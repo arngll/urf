@@ -350,11 +350,29 @@ impl Reply {
 
 type Answering = Box<dyn FnOnce(Option<Reply>) + Send>;
 
-pub(crate) struct Held(Option<Answering>);
+pub(crate) struct Held {
+    answering: Option<Answering>,
+    #[cfg_attr(not(test), expect(dead_code))]
+    abandoned: tokio::sync::oneshot::Receiver<session::Closed>,
+}
+
+pub(crate) struct Abandoning(tokio::sync::oneshot::Sender<session::Closed>);
+
+impl Abandoning {
+    pub(crate) fn abandon(self, why: session::Closed) {
+        let _ = self.0.send(why);
+    }
+}
 
 impl Held {
-    pub(crate) fn new(answer: impl FnOnce(Option<Reply>) + Send + 'static) -> Self {
-        Self(Some(Box::new(answer)))
+    pub(crate) fn new(answer: impl FnOnce(Option<Reply>) + Send + 'static) -> (Self, Abandoning) {
+        let (abandoning, abandoned) = tokio::sync::oneshot::channel();
+        (Self { answering: Some(Box::new(answer)), abandoned }, Abandoning(abandoning))
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn abandoned(&mut self) -> session::Closed {
+        (&mut self.abandoned).await.unwrap_or(session::Closed::DaemonShutdown)
     }
 
     pub(crate) async fn accept(self) -> Option<Session> {
@@ -363,7 +381,7 @@ impl Held {
 
     pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<Session>> {
         let (reply, session) = tokio::sync::oneshot::channel();
-        if let Some(answer) = self.0.take() {
+        if let Some(answer) = self.answering.take() {
             answer(Some(Reply(reply)));
         }
         session
@@ -372,7 +390,7 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        if let Some(answer) = self.0.take() {
+        if let Some(answer) = self.answering.take() {
             answer(None);
         }
     }
@@ -386,7 +404,7 @@ pub(crate) enum Answer<K, V> {
 pub(crate) struct Holding<K: Copy, V = ()> {
     answers: (crossbeam_channel::Sender<Answered<K>>, crossbeam_channel::Receiver<Answered<K>>),
     serial: u64,
-    held: BTreeMap<K, (u64, V)>,
+    held: BTreeMap<K, (u64, V, Abandoning)>,
 }
 
 impl<K: Copy, V> Default for Holding<K, V> {
@@ -398,22 +416,29 @@ impl<K: Copy, V> Default for Holding<K, V> {
 impl<K: Copy + Ord + Send + 'static, V> Holding<K, V> {
     pub(crate) fn hold(&mut self, key: K, value: V) -> Held {
         self.serial += 1;
-        self.held.insert(key, (self.serial, value));
         let (answers, serial) = (self.answers.0.clone(), self.serial);
-        Held::new(move |reply| {
+        let (held, abandoning) = Held::new(move |reply| {
             let _ = answers.send(match reply {
                 Some(reply) => Answered::Accept(key, serial, reply),
                 None => Answered::Refuse(key, serial),
             });
-        })
+        });
+        self.held.insert(key, (serial, value, abandoning));
+        held
+    }
+
+    pub(crate) fn abandon(&mut self, key: K, why: session::Closed) -> Option<V> {
+        let (_, value, abandoning) = self.held.remove(&key)?;
+        abandoning.abandon(why);
+        Some(value)
     }
 
     pub(crate) fn release(&mut self, key: K) -> Option<V> {
-        self.held.remove(&key).map(|(_, value)| value)
+        self.held.remove(&key).map(|(_, value, _)| value)
     }
 
     fn take(&mut self, key: K, serial: u64) -> Option<V> {
-        if self.held.get(&key).is_none_or(|(held, _)| *held != serial) {
+        if self.held.get(&key).is_none_or(|(held, ..)| *held != serial) {
             return None;
         }
         self.release(key)

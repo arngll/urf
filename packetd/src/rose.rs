@@ -415,7 +415,7 @@ impl Rose {
                     reply.send(self.accept_held(key, session));
                 }
                 served::Answer::Refuse(key, _) => {
-                    self.drive(key, |c| c.clear(Cause::NumberBusy, 0));
+                    self.drive(key, |c| c.clear(Cause::NetworkCongestion, NOBODY_LISTENS));
                 }
             }
         }
@@ -884,7 +884,8 @@ impl Rose {
                 return;
             }
         };
-        if !self.takes_calls_for(facilities.called.address) {
+        let bound = self.serves(facilities.called.address, facilities.called.call);
+        if !bound && !self.takes_calls_for(facilities.called.address) {
             self.switch_call(key, dest, src, &facilities, raw);
             return;
         }
@@ -896,6 +897,8 @@ impl Rose {
             callsign: facilities.called.call,
             calling: facilities.calling.address,
             user: facilities.calling.call,
+            via: facilities.calling.digis.iter().rev().copied().collect(),
+            neighbor: via.id,
             session: crate::listener::Answer::Held(held),
         });
         if offered.is_ok() {
@@ -916,7 +919,10 @@ impl Rose {
             self.put_through_to_user(key, port, facilities);
         } else {
             info!(neighbor = %key.0.id, lci = %key.1, "ROSE: nobody listens; cleared");
-            self.refuse(key, Cause::NotObtainable);
+            let at = Failed { call: self.node, address: self.address };
+            let cleared = cleared_here(key.1, Cause::NetworkCongestion, NOBODY_LISTENS, &at);
+            self.send_on(key.0, cleared);
+            self.held.insert(key, Held::Clearing);
         }
     }
 
@@ -1235,7 +1241,7 @@ impl Rose {
     fn place(&mut self, placing: Placing, attachment: Attachment) {
         let dst = placing.called.address;
         let user = placing.calling;
-        if self.serves(dst) {
+        if dst == self.address || self.serves(dst, placing.called.call) {
             self.over_the_loopback(dst, placing.called.call, user, attachment);
             return;
         }
@@ -1276,12 +1282,13 @@ impl Rose {
         self.apply(key, effects);
     }
 
-    /// Whether `dst` is served here.  There is no route to ourselves,
+    /// Whether `callsign` at `dst` is served here.  There is no route to ourselves,
     /// and a call that found one would go out only to come straight
     /// back.  This node's own address is its own to know; anything else
     /// it is called, the switch knows.
-    fn serves(&self, dst: Address) -> bool {
-        dst == self.address || self.switch.answers_at(crate::listener::Address::X121(dst))
+    fn serves(&self, dst: Address, callsign: station::Id) -> bool {
+        let called = crate::listener::Called::Rose { address: dst, callsign };
+        self.switch.listeners().answers_at(crate::listener::Kind::Rose, called)
     }
 
     /// Hand a call from `user` to `dst`, an address served here, to the
@@ -1294,14 +1301,16 @@ impl Rose {
         attachment: Attachment,
     ) {
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
-        let here = self.address;
+        let (here, node) = (self.address, self.node);
         crate::loopback::hand_over(self.switch.listeners(), attachment, dst, |session| {
             crate::listener::Incoming::Rose {
                 port: crate::port::LOCAL,
-                called: here,
+                called: dst,
                 callsign,
                 calling: here,
                 user,
+                via: vec![],
+                neighbor: node,
                 session: crate::listener::Answer::Up(session),
             }
         });
@@ -1392,6 +1401,7 @@ impl Rose {
     fn end_call(&mut self, key: CallKey, why: session::Closed) {
         self.timers.cancel(Timer::Call(key));
         self.timers.cancel(Timer::Idle(key));
+        self.holding.abandon(key, why);
         self.session_closed(key, why);
     }
 
@@ -1596,13 +1606,15 @@ fn clear(lci: Lci, cause: Cause, diagnostic: u8) -> Packet {
 /// it is this node refusing it.  A caller that hears it knows how far
 /// the call got, which a cause alone does not say.
 fn refused_here(lci: Lci, cause: Cause, at: &Failed) -> Packet {
+    cleared_here(lci, cause, 0, at)
+}
+
+const NOBODY_LISTENS: u8 = 120;
+
+fn cleared_here(lci: Lci, cause: Cause, diagnostic: u8, at: &Failed) -> Packet {
     Packet {
         lci,
-        body: PacketBody::ClearRequest {
-            cause,
-            diagnostic: 0,
-            facilities: Bytes::from(at.encode()),
-        },
+        body: PacketBody::ClearRequest { cause, diagnostic, facilities: Bytes::from(at.encode()) },
     }
 }
 

@@ -72,9 +72,7 @@ impl Service {
         match (self.switch.identity(src, named), named) {
             (Some(ours), _) => Some(ours),
             (None, Some(port)) => self.switch.operator(src, port),
-            (None, None) if self.switch.answers_at(Address::Station(dst)) => {
-                Some(switch::Identity::on_loopback(src))
-            }
+            (None, None) if self.switch.answers_at(dst) => Some(switch::Identity::on_loopback(src)),
             (None, None) => None,
         }
     }

@@ -1120,6 +1120,8 @@ impl LinkThread {
         let call = crate::listener::Incoming::Link {
             key: self.key,
             port: self.port_id,
+            via: self.origin.route().ahead(),
+            version: self.speaks(),
             session,
             on_layer3_link: self.layer3_uses(),
         };
@@ -1153,6 +1155,13 @@ impl LinkThread {
             // Nobody is listening for the address the peer dialled,
             // and what the link is for is not settled yet.
             Err(_) => false,
+        }
+    }
+
+    fn speaks(&self) -> protocol::ax25::Version {
+        match self.ctx.modulus() {
+            Modulus::Mod8 => protocol::ax25::Version::V20,
+            Modulus::Mod128 => protocol::ax25::Version::V22,
         }
     }
 

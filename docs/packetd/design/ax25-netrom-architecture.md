@@ -3007,12 +3007,13 @@ with an alternative left, which is asked of that alternative.
 
 **Calls.**  A call is `(Via, Lci)` to a `rose::state::Call` and the
 session it serves.  A CALL REQUEST on a free channel for this node's
-X.121 address is offered to the ROSE listeners as `Incoming::Rose`
-(the called and calling addresses and the calling operator from the
-facilities) before it is accepted: taken, CALL ACCEPTED goes and the
-session is told `Connected`; not, or for another address, CLEAR
-REQUEST goes (not obtainable), and one for another address is
-switched (`rose::route`, above).  A
+X.121 address, or for an address and callsign a listener names, is
+offered to the ROSE listeners as `Incoming::Rose` (the called and
+calling addresses and the calling operator from the facilities) before
+it is accepted: taken, CALL ACCEPTED goes and the session is told
+`Connected`; not, CLEAR REQUEST goes, with the network congestion cause
+and diagnostic 120 that Linux gives a call nobody listens for.  One for
+any other address is switched (`rose::route`, above).  A
 call placed through `Handle::connect` takes the first neighbor the
 routes give for the address that can take it (`next_leg`), a free
 channel from the neighbor's allocator, keeps the rest as its
@@ -4222,9 +4223,18 @@ call.  A NET/ROM call is held the same way: the router keeps the
 circuit awaiting accept and offers it, and `Accept` sends the CONNECT
 ACK, a refusal or the hold running out the choked one, and so is a
 ROSE call, its CALL ACCEPTED going on `Accept` and a refusal clearing
-it NUMBER BUSY.  Both are a `served::Held`, handed out by the
-thread's `served::Holding`, and so is the switch's AX.25 hold, which
-it makes with `served::Held::new` around its `switch::Held`.
+it as one nobody listens for.  Both are a `served::Held`, handed out by
+the thread's `served::Holding`, and so is the switch's AX.25 hold, which
+it makes with `served::Held::new` around its `switch::Held`.  A caller
+that disconnects or clears a call while it is held has abandoned it,
+and whoever holds it is told (`Held::abandoned`).
+
+A call is offered to one listener, the most specific that names what
+was dialed, in the call's own protocol: one that names an SSID before
+one that leaves it open, and then one that names the port before one on
+every port.  A listener whose backlog is full refuses the call, which is
+not passed to a less specific one.  A call over the loopback is matched
+whatever ports its listener names.
 Each address a listener or bind names is held for its client
 (`Holds`), so a second client asking for it is refused as in use.
 

@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use protocol::ax25::Version;
 use urf::types::rose;
 use urf::types::station;
 
@@ -53,16 +54,26 @@ pub(crate) enum Kind {
     Rose,
 }
 
+impl Kind {
+    fn serves(self, other: Self) -> bool {
+        let netrom = |kind| matches!(kind, Self::Netrom | Self::Inp3);
+        self == other || (netrom(self) && netrom(other))
+    }
+}
+
 pub(crate) enum Answer {
     Up(Session),
     Held(Held),
 }
 
 /// A call that arrived for a listener and is waiting to be taken.
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum Incoming {
     Held {
         key: (station::Id, station::Id),
         port: port::Num,
+        via: Vec<station::Id>,
+        version: Version,
         held: Held,
     },
     /// An AX.25 link a peer opened, offered when its first text frame
@@ -76,6 +87,8 @@ pub(crate) enum Incoming {
         key: (station::Id, station::Id),
         /// The port it arrived on.
         port: port::Num,
+        via: Vec<station::Id>,
+        version: Version,
         /// The session's end of the link, already connected.
         session: Session,
         on_layer3_link: bool,
@@ -91,6 +104,8 @@ pub(crate) enum Incoming {
         user: station::Id,
         /// What was dialled: our node, or an application it advertises.
         dialled: station::Id,
+        window: u8,
+        neighbor: station::Id,
         /// Whether the route to the node is INP3's word, which is what
         /// an INP3 listener answers.
         by_inp3: bool,
@@ -109,6 +124,8 @@ pub(crate) enum Incoming {
         calling: rose::Address,
         /// The operator calling, from the facilities.
         user: station::Id,
+        via: Vec<station::Id>,
+        neighbor: station::Id,
         /// The session's end of the call.
         session: Answer,
     },
@@ -202,11 +219,13 @@ impl Incoming {
     }
 
     /// The address the caller dialled.
-    fn dialled(&self) -> Address {
+    fn dialled(&self) -> Called {
         match self {
-            Self::Link { key, .. } | Self::Held { key, .. } => Address::Station(key.1),
-            Self::Circuit { dialled, .. } => Address::Station(*dialled),
-            Self::Rose { called, .. } => Address::X121(*called),
+            Self::Link { key, .. } | Self::Held { key, .. } => Called::Station(key.1),
+            Self::Circuit { dialled, .. } => Called::Station(*dialled),
+            Self::Rose { called, callsign, .. } => {
+                Called::Rose { address: *called, callsign: *callsign }
+            }
         }
     }
 
@@ -214,7 +233,9 @@ impl Incoming {
     /// the links, which any listener of its kind answers.
     fn matched_on(&self) -> Option<port::Num> {
         match self {
-            Self::Link { port, .. } | Self::Held { port, .. } => Some(*port),
+            Self::Link { port, .. } | Self::Held { port, .. } => {
+                (*port != port::LOCAL).then_some(*port)
+            }
             Self::Circuit { .. } | Self::Rose { .. } => None,
         }
     }
@@ -259,12 +280,18 @@ impl Calls {
 }
 
 /// An address a listener answers, or a circuit's end.
+#[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Address {
     /// One callsign.
     Station(station::Id),
+    Callsign(station::Callsign),
     /// One X.121 address (ROSE).
     X121(rose::Address),
+    Rose {
+        address: rose::Address,
+        callsign: station::Id,
+    },
     /// Whatever is dialled: how a station that serves everything says
     /// so once instead of enumerating.
     Any,
@@ -272,12 +299,27 @@ pub(crate) enum Address {
 
 impl Address {
     /// Whether a listener with this address answers `dialled`.
-    fn answers(self, dialled: Address) -> bool {
-        match self {
-            Self::Any => true,
-            own => own == dialled,
+    fn answers(self, dialled: Called) -> bool {
+        matches!(self, Self::Any) || self.is_called(dialled)
+    }
+
+    fn is_called(self, dialled: Called) -> bool {
+        match (self, dialled) {
+            (Self::Station(own), Called::Station(id)) => own == id,
+            (Self::Callsign(own), Called::Station(id)) => own == id.callsign(),
+            (Self::X121(own), Called::Rose { address, .. }) => own == address,
+            (Self::Rose { address: at, callsign: own }, Called::Rose { address, callsign }) => {
+                (at, own) == (address, callsign)
+            }
+            _ => false,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Called {
+    Station(station::Id),
+    Rose { address: rose::Address, callsign: station::Id },
 }
 
 /// The ports a listener answers on.
@@ -359,72 +401,53 @@ impl Listeners {
     /// refused while refusing still costs nothing.
     pub(crate) fn answers(&self, dialled: station::Id, port: port::Num) -> bool {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.values().any(|l| l.matches(Kind::Ax25, Address::Station(dialled), Some(port)))
+        table.values().any(|l| l.matches(Kind::Ax25, Called::Station(dialled), Some(port)))
     }
 
-    /// Whether any listener, of any kind, holds `dialled` as an
-    /// address this station answers at.
-    ///
-    /// Every protocol registers here under the same [`Address`], so
-    /// this is the one place that knows what the station is called,
-    /// whatever called it: a NET/ROM endpoint is ours to an AX.25
-    /// caller, and an X.121 address is ours to a ROSE one.
+    /// Whether any listener of `kind` holds `dialled` as an address
+    /// this station answers at.
     ///
     /// Not "would this call be answered" but "is this one of ours", so
     /// a listener that answers whatever is dialled does not make every
     /// address ours: it says what the station serves, not what it is
     /// called.  Only a listener naming the address counts.
-    pub(crate) fn answers_at(&self, dialled: Address) -> bool {
+    pub(crate) fn answers_at(&self, kind: Kind, dialled: Called) -> bool {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.values().any(|l| l.address == dialled)
+        table.values().any(|l| l.kind.serves(kind) && l.address.is_called(dialled))
     }
 
     /// Hand a connected call to whoever is listening for it.
     ///
     /// The listeners of the call's own kind are asked before those of
     /// the other kind that serves it, and within a kind the most
-    /// specific first: one that names the address before one that
+    /// specific is offered it: one that names the address before one that
     /// answers anything, and one that names the port before one on
     /// every port, so a wildcard never shadows a service registered
     /// for one callsign.  Returns the call back when nobody is
-    /// listening or every listener that would take it has a full
+    /// listening or the listener has a full
     /// backlog, so the caller can refuse it rather than leave the peer
     /// connected to nothing.
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), Incoming> {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (first, then) = call.kinds();
-        let answering_of = |kind: Kind| {
-            let mut answering: Vec<&Registered> = table
+        let most_specific = |kind: Kind| {
+            table
                 .values()
+                .filter(|l| !l.waiting.is_closed())
                 .filter(|l| l.matches(kind, call.dialled(), call.matched_on()))
-                .collect();
-            answering.sort_by_key(|l| std::cmp::Reverse(l.specificity()));
-            answering
+                .min_by_key(|l| std::cmp::Reverse(l.specificity()))
         };
-        let mut answering = answering_of(first);
-        if let Some(then) = then {
-            answering.extend(answering_of(then));
-        }
-        let mut call = call;
-        for listener in answering {
-            match listener.waiting.try_send(call) {
-                Ok(()) => return Ok(()),
-                // A full backlog is this listener refusing; another
-                // listener may still want it.
-                Err(async_channel::TrySendError::Full(returned))
-                | Err(async_channel::TrySendError::Closed(returned)) => {
-                    call = returned;
-                }
-            }
-        }
-        Err(call)
+        let Some(listener) = most_specific(first).or_else(|| then.and_then(most_specific)) else {
+            return Err(call);
+        };
+        listener.waiting.try_send(call).map_err(async_channel::TrySendError::into_inner)
     }
 }
 
 impl Registered {
     /// Whether this listener answers a call of `kind` to `dialled` on
     /// `port`.
-    fn matches(&self, kind: Kind, dialled: Address, port: Option<port::Num>) -> bool {
+    fn matches(&self, kind: Kind, dialled: Called, port: Option<port::Num>) -> bool {
         self.kind == kind
             && self.address.answers(dialled)
             && port.is_none_or(|port| self.ports.answer_on(port))
@@ -432,16 +455,13 @@ impl Registered {
 
     /// How much this listener says: a named address counts for more
     /// than named ports, and either for more than neither.
-    fn specificity(&self) -> u8 {
+    fn specificity(&self) -> (u8, bool) {
         let address = match self.address {
-            Address::Station(_) | Address::X121(_) => 2,
+            Address::Station(_) | Address::Rose { .. } => 2,
+            Address::Callsign(_) | Address::X121(_) => 1,
             Address::Any => 0,
         };
-        let ports = match self.ports {
-            Ports::Only(_) => 1,
-            Ports::Every => 0,
-        };
-        address + ports
+        (address, matches!(self.ports, Ports::Only(_)))
     }
 }
 
