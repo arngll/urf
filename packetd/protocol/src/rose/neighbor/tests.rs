@@ -2,13 +2,6 @@
 
 use super::*;
 
-impl Neighbor {
-    /// Whether the link has been restarted and takes packets.
-    pub(crate) fn is_restarted(&self) -> bool {
-        self.restarted
-    }
-}
-
 fn call_accepted(n: u16) -> Packet {
     Packet { lci: Lci::try_from(n).unwrap(), body: PacketBody::CallAccepted }
 }

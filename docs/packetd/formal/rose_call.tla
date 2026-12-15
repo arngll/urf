@@ -6,9 +6,9 @@
 \* clear, goodbye, send, room, on_packet, timer_expired, idle_expired,
 \* redirect.
 \* The states are Linux's six.  Sequence numbers are naturals
-\* here and go on the wire mod 8; the far end sends in order and
+\* here and go on the wire mod 8; the far end's frames are in order and
 \* its acknowledgments name something we sent or the next number,
-\* since what does not is answered with a reset, which is modeled
+\* since what does not is answered with a reset, each modeled
 \* as an event of its own.
 \*
 \* What is checked is safety: the window holds; a piece waits
@@ -300,6 +300,20 @@ BadNr ==
     /\ UNCHANGED <<va, goodbye, vr>>
     /\ idle' = FALSE
 
+OutOfTurn ==
+    /\ state = "DataTransfer"
+    /\ Tick
+    /\ state' = "AwaitingResetConfirmation"
+    /\ \E nr \in va..vs :
+        /\ va' = nr /\ vs' = nr
+        /\ outbox' = outbox + Requeued(vs - nr)
+    /\ ack_pending' = FALSE /\ peer_busy' = FALSE /\ own_busy' = FALSE
+    /\ timer' = TRUE
+    /\ rejects' = 0
+    /\ vl' = vr
+    /\ UNCHANGED <<goodbye, vr>>
+    /\ idle' = FALSE
+
 \* A REJ naming something we sent, or the next number: what is not
 \* acknowledged goes again, at once as far as the window allows.  At
 \* most MaxRejects times in a row with nothing acknowledged since:
@@ -417,6 +431,7 @@ Next ==
           \/ PeerData
           \/ PeerRej
           \/ BadNr
+          \/ OutOfTurn
           \/ PeerReset
           \/ PeerResetConfirm
           \/ TimerExpired

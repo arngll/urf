@@ -32,7 +32,7 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -66,6 +66,8 @@ const LINK_HIGH_WATER: usize = 64;
 /// How many pieces a call holds for its window before its session's
 /// requests are left waiting.
 const CALL_QUEUE: usize = 8;
+
+const UNASSIGNED_CHANNEL: u8 = 36;
 
 // ---------------------------------------------------------------------------
 // The handle
@@ -235,6 +237,12 @@ impl Clearing {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Clearing,
+    Crossed,
+}
+
 /// A switched call not yet accepted: where it is for, the facilities
 /// its CALL REQUEST said, and the neighbors left to try, in order.
 #[derive(Debug, Clone)]
@@ -338,7 +346,7 @@ pub(crate) struct Rose {
     /// clear was out on it, held until the neighbor confirms it, as
     /// Linux holds the half route: the confirmation would end a call
     /// placed on the channel since.
-    held: BTreeSet<CallKey>,
+    held: BTreeMap<CallKey, Held>,
     /// How many calls this node has placed, modulo 256: the high half
     /// of the next call id.
     placed: u8,
@@ -371,7 +379,7 @@ impl Rose {
             links: Links::new(Owner::Rose),
             calls: BTreeMap::new(),
             transits: BTreeMap::new(),
-            held: BTreeSet::new(),
+            held: BTreeMap::new(),
             placed: 0,
             random: setup.random,
             timers: Timers::default(),
@@ -784,39 +792,69 @@ impl Rose {
     /// A packet on a channel with no call: held for a clear
     /// confirmation, or free.
     fn for_no_call(&mut self, key: CallKey, packet: Packet) {
-        if self.held.contains(&key) {
-            self.on_held(key, &packet.body);
-        } else {
-            self.for_free_channel(key, packet);
-        }
+        let Some(packet) = self.on_held(key, packet) else {
+            return;
+        };
+        self.for_free_channel(key, packet);
     }
 
     /// A packet on a channel held for the confirmation of this node's
-    /// clear: the confirmation frees it, and the rest is dropped, as
-    /// X.25 has a DCE awaiting a clear confirmation drop it.
-    fn on_held(&mut self, key: CallKey, body: &PacketBody) {
-        if let PacketBody::ClearConfirmation = body {
-            debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a held channel's clear confirmed");
-            self.held.remove(&key);
-        } else {
-            debug!(neighbor = %key.0.id, lci = %key.1, ?body,
-                "ROSE: a packet on a channel held for a clear confirmation; dropped");
+    /// clear: the confirmation frees it, a clear crossing ours is
+    /// confirmed once, after which a call request frees it too, and the
+    /// rest is dropped, as X.25 has a DCE awaiting a clear confirmation
+    /// drop it.
+    fn on_held(&mut self, key: CallKey, packet: Packet) -> Option<Packet> {
+        let Some(held) = self.held.get_mut(&key) else {
+            return Some(packet);
+        };
+        match (*held, &packet.body) {
+            (_, PacketBody::ClearConfirmation) => {
+                debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a held channel's clear confirmed");
+                self.held.remove(&key);
+                None
+            }
+            (Held::Clearing, PacketBody::ClearRequest { .. }) => {
+                debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a clear crossing ours; confirmed");
+                *held = Held::Crossed;
+                self.send_on(key.0, confirmation(key.1));
+                None
+            }
+            (Held::Crossed, PacketBody::CallRequest { .. }) => {
+                self.held.remove(&key);
+                Some(packet)
+            }
+            (_, body) => {
+                debug!(neighbor = %key.0.id, lci = %key.1, ?body,
+                    "ROSE: a packet on a channel held for a clear confirmation; dropped");
+                None
+            }
         }
     }
 
     /// A packet on a channel free of calls and clears: a call request
-    /// places one, a clear is confirmed as X.25 has a DCE in the ready
-    /// state confirm one (Linux drops it: rose_route_frame passes on
-    /// only a call request no route owns), and the rest is noted.
+    /// places one, a clear is dropped (Linux drops it too:
+    /// rose_unknown_lci), and the rest is cleared as unassigned.
     fn for_free_channel(&mut self, key: CallKey, packet: Packet) {
         match packet.body {
             PacketBody::CallRequest { dest, src, facilities } => {
                 self.on_call_request(key, dest, src, facilities)
             }
-            PacketBody::ClearRequest { .. } => self.send_on(key.0, confirmation(key.1)),
-            other => {
-                debug!(neighbor = %key.0.id, lci = %key.1, ?other, "ROSE: packet for no call")
+            body @ (PacketBody::ClearRequest { .. } | PacketBody::ClearConfirmation) => {
+                debug!(neighbor = %key.0.id, lci = %key.1, ?body, "ROSE: a clear for no call; dropped")
             }
+            body => {
+                debug!(neighbor = %key.0.id, lci = %key.1, ?body, "ROSE: packet for no call");
+                self.clear_unassigned(key);
+            }
+        }
+    }
+
+    fn clear_unassigned(&mut self, key: CallKey) {
+        if self.links.own(key.0).is_some_and(Neighbor::is_restarted) {
+            self.send_on(key.0, clear(key.1, Cause::LocalProcedure, UNASSIGNED_CHANNEL));
+            self.held.insert(key, Held::Clearing);
+        } else {
+            self.restart(key.0);
         }
     }
 
@@ -831,7 +869,7 @@ impl Rose {
     /// neighbor confirms.
     fn refuse(&mut self, key: CallKey, cause: Cause) {
         self.send_on(key.0, self.refusal(key.1, cause));
-        self.held.insert(key);
+        self.held.insert(key, Held::Clearing);
     }
 
     /// A CALL REQUEST on a free channel: for us, offered to the
@@ -1062,7 +1100,7 @@ impl Rose {
             let key = (via, lci);
             self.calls.contains_key(&key)
                 || self.transits.contains_key(&key)
-                || self.held.contains(&key)
+                || self.held.contains_key(&key)
         };
         self.links.own(via).and_then(|n| n.new_lci(in_use))
     }
@@ -1080,7 +1118,7 @@ impl Rose {
     fn forget_side(&mut self, key: CallKey) -> bool {
         let clearing = self.transits.remove(&key).is_some_and(|t| t.clearing.out());
         if clearing {
-            self.held.insert(key);
+            self.held.insert(key, Held::Clearing);
         }
         clearing
     }
@@ -1379,6 +1417,13 @@ impl Rose {
         self.links.open(via, &self.switch, || Neighbor::new(max_calls))
     }
 
+    fn restart(&mut self, via: Via<port::Num>) {
+        if let Some(neighbor) = self.links.own_mut(via) {
+            let effects = neighbor.restart();
+            self.apply_link(via, effects);
+        }
+    }
+
     /// What a neighbor's restart machine produced.
     fn apply_link(&mut self, via: Via<port::Num>, effects: protocol::rose::neighbor::Effects) {
         self.timers.change(Timer::T0(via), effects.t0, self.now);
@@ -1412,7 +1457,7 @@ impl Rose {
     /// switched across it is held, refused unless a clear is out on it
     /// already.
     fn calls_lost(&mut self, via: Via<port::Num>) {
-        self.held.retain(|key| key.0 != via);
+        self.held.retain(|key, _| key.0 != via);
         let switched: Vec<CallKey> = self.transits.keys().filter(|k| k.0 == via).copied().collect();
         for key in switched {
             self.transit_lost(key);
@@ -1459,12 +1504,12 @@ impl Rose {
         self.closings.close_all();
         for (key, served) in std::mem::take(&mut self.calls) {
             served.session.send_closed(session::Closed::DaemonShutdown);
-            self.send_on(key.0, clear(key.1, Cause::DteOriginated));
+            self.send_on(key.0, clear(key.1, Cause::DteOriginated, 0));
         }
         for (key, transit) in std::mem::take(&mut self.transits) {
             if key < transit.other {
-                self.send_on(key.0, clear(key.1, Cause::DteOriginated));
-                self.send_on(transit.other.0, clear(transit.other.1, Cause::DteOriginated));
+                self.send_on(key.0, clear(key.1, Cause::DteOriginated, 0));
+                self.send_on(transit.other.0, clear(transit.other.1, Cause::DteOriginated, 0));
             }
         }
         self.links.clear();
@@ -1543,11 +1588,8 @@ fn confirmation(lci: Lci) -> Packet {
 }
 
 /// A CLEAR REQUEST on `lci` for `cause`.
-fn clear(lci: Lci, cause: Cause) -> Packet {
-    Packet {
-        lci,
-        body: PacketBody::ClearRequest { cause, diagnostic: 0, facilities: Bytes::new() },
-    }
+fn clear(lci: Lci, cause: Cause, diagnostic: u8) -> Packet {
+    Packet { lci, body: PacketBody::ClearRequest { cause, diagnostic, facilities: Bytes::new() } }
 }
 
 /// A CLEAR REQUEST that says where the call failed: this node, since
@@ -1573,10 +1615,7 @@ impl Linked<Neighbor> for Rose {
     fn link_up(&mut self, via: Via<port::Num>) {
         info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor up");
         self.out_of_order.remove(&via);
-        if let Some(neighbor) = self.links.own_mut(via) {
-            let effects = neighbor.restart();
-            self.apply_link(via, effects);
-        }
+        self.restart(via);
         self.flush(via);
     }
 

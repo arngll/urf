@@ -9,8 +9,8 @@
 //! T1; one placed to us is answered at once with CALL ACCEPTED into
 //! Data Transfer (3), or held in Deferred Call Acceptance (5) until
 //! the session decides.  Data Transfer is modulo 8 with a window,
-//! no resequencing: a frame out of turn is not taken, and an N(R)
-//! that acknowledges nothing we sent is answered with a reset,
+//! no resequencing: a frame out of turn is not taken, and it, or an
+//! N(R) that acknowledges nothing we sent, is answered with a reset,
 //! Awaiting Reset Confirmation (4) on T2.  A clear, ours for any
 //! reason or the far end's, ends in Awaiting Clear Confirmation (2)
 //! on T3 or at once.  One timer runs at a time, the state's own (T1,
@@ -512,11 +512,14 @@ impl Call {
                     self.reset(out);
                     return;
                 }
-                if *ns == self.vr {
-                    out.timers.idle = self.idle_start();
-                    self.vr = self.vr.next();
-                    out.tell(Indication::Data { data: data.clone(), qualified: *q, more: *more });
+                if *ns != self.vr {
+                    self.enquiry_response(out);
+                    self.reset(out);
+                    return;
                 }
+                out.timers.idle = self.idle_start();
+                self.vr = self.vr.next();
+                out.tell(Indication::Data { data: data.clone(), qualified: *q, more: *more });
                 // The window full is acknowledged now; else the
                 // acknowledgment waits for data to ride on.
                 if self.vr.distance_from(self.vl) == self.params.window.get() {
@@ -621,7 +624,8 @@ impl Call {
         self.outbox = again;
     }
 
-    /// An N(R) that acknowledges nothing: RESET REQUEST, T2.
+    /// An N(R) that acknowledges nothing, or an N(S) out of sequence:
+    /// RESET REQUEST, T2.
     fn reset(&mut self, out: &mut Effects) {
         out.transmit.push(
             self.packet(PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 }),

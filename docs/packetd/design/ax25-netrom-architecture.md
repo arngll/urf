@@ -2261,10 +2261,13 @@ the session has not yet taken).  `request` places a call;
 state's one timer (T1, T2, T3 or the 5 s acknowledgment hold-back)
 and the optional idle timer are `timer_expired` and
 `idle_expired`.  No resequencing: a frame out of turn is not taken,
-and nothing sends it again, since an RR only acknowledges and PLP
-does not retransmit (`rose_in.c`, state 3): the call stalls there
-until the idle timer clears it or a reset.  An N(R) that
-acknowledges nothing we sent resets the call, and a reset either
+and since PLP does not retransmit and an RR only acknowledges,
+nothing but a reset would send the missing one again.  So a frame
+out of turn, as X.25 has it for a P(S) that is not the one expected,
+resets the call, and what came in sequence is acknowledged first, RR
+or RNR, so that the far end does not send that again (mod-orphan's
+`rose_in.c`, state 3).  An N(R) that
+acknowledges nothing we sent resets the call too, and a reset either
 way zeroes the numbers and sends what was unacknowledged again
 (`rose_requeue_frames`).  So a reset may repeat a piece, and never
 loses one: what the far end took and had not yet acknowledged when
@@ -2423,8 +2426,31 @@ X.25 has a DCE awaiting a clear confirmation drop what else arrives,
 and so does this node on a held channel, and for a CALL REQUEST
 or a second CLEAR REQUEST on a clearing one: no channel has two
 clears out at once, and losing a neighbor's calls sends none to a
-partner with one out already.  A transit has no timer of its own,
-as Linux has none: the ends' timers and the links and restarts
+partner with one out already.  The exception is a CLEAR REQUEST that
+crosses this node's own on a held channel.  Either clear may be all
+the neighbor will say of it, since a Linux switch drops a clear that
+reaches the half route it is itself clearing, so the crossing clear
+is confirmed, once.  The channel is still not given to a call this
+node places, for the neighbor may yet confirm the clear it was sent;
+but a CALL REQUEST from the neighbor is taken there, because a link
+delivers in order and a neighbor that calls on the channel has done
+with the clear.
+
+A packet on a channel with no call, pairing or clear means the
+neighbor holds a call this node does not.  It is answered as X.25
+answers one on an unassigned logical channel, with CLEAR REQUEST,
+local procedure error, diagnostic 36, and the channel is held for the
+confirmation like any other this node clears.  On a link not yet
+restarted the answer is the RESTART REQUEST, which clears every such
+call at once.  A CLEAR CONFIRMATION there needs no answer, and a
+CLEAR REQUEST is given none, though X.25 would confirm it: a Linux
+neighbor that does not route, before mod-orphan's 7d6fb7e, answers any
+packet on a channel it does not know with a CLEAR REQUEST, a
+confirmation included, and the two would go on for as long as the
+link lasted.  The neighbor that did have a call to clear frees the
+channel when its T3 runs out.
+
+A transit has no timer of its own, as Linux has none: the ends' timers and the links and restarts
 bound it, a held channel included.  What a far end's clear means
 to the session follows its cause: out of order is a link failure,
 not obtainable is no route, a busy number or a congested network
@@ -2439,7 +2465,9 @@ pairing is symmetric, joins two different neighbors and never doubles
 a channel; a call not yet accepted is paired and its alternatives
 name neither end; every CLEAR REQUEST not yet answered is on a
 channel clearing or held, so none is paired again before its
-confirmation, and no channel has two out; a neighbor whose calls are
+confirmation, and no channel has two out; a channel whose clears
+crossed is confirmed once, and taken again only by the neighbor's own
+call until our clear is answered; a neighbor whose calls are
 lost, its link gone or its interface restarted, is left no pairing,
 and the partner of each has a clear out by the end of the step or its
 call sent to an alternative; a pairing ends only when a CLEAR
@@ -2461,7 +2489,8 @@ acknowledgment is owed, and the idle timer exactly in Data Transfer
 when one is set; data goes only in Data Transfer; a closed
 call has no timer and nothing queued; a reset loses nothing the
 session wrote, where with the requeue taken out
-(`rose_call_unrequeued.cfg`) TLC finds a reset that does; and a
+(`rose_call_unrequeued.cfg`) TLC finds a reset that does; a frame out
+of turn is acknowledged up to the last in turn and resets the call; and a
 goodbye waits only while a call is placed or up, taking nothing further from
 the session, so what it waits on only shrinks and the CLEAR REQUEST
 is reached.

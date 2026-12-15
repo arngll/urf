@@ -92,6 +92,11 @@ impl Neighbor {
         Self { max_calls, ..Self::default() }
     }
 
+    /// Whether the link has been restarted and takes packets.
+    pub fn is_restarted(&self) -> bool {
+        self.restarted
+    }
+
     /// How many packets wait for the link to be restarted.
     pub fn waiting(&self) -> usize {
         self.waiting.len()
