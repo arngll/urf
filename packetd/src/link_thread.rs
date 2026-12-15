@@ -324,6 +324,10 @@ impl LinkThread {
                     self.call_if_settling();
                 }
             }
+            switch::Served::Called(session, frame) => {
+                self.attach(session);
+                self.handle_frame(*frame);
+            }
             switch::Served::Router(router) => {
                 self.attach_owner(Owner::Netrom, router);
                 self.call_if_settling();
@@ -502,6 +506,9 @@ impl LinkThread {
                     port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                     "modem came back; disconnecting its links"
                 );
+                self.handle_event(Event::DisconnectRequest);
+            }
+            Woke::Control(Ok(switch::Control::Uncalled)) => {
                 self.handle_event(Event::DisconnectRequest);
             }
             Woke::Control(Ok(switch::Control::Polled)) => self.handle_event(Event::Polled),

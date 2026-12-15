@@ -757,7 +757,12 @@ command as it does for a SABM(E), and the link waits in `XidAnswered`,
 with what was agreed in its context, for the SABM(E) that opens it at
 the modulus it asks for (ukza-831.96.41).  That is LinBPQ's own shape,
 a link in its state 1 until the SABM comes (`L2Code.c`,
-`ProcessXIDCommand`).  Nothing of ours is out, so nothing times it; the
+`ProcessXIDCommand`).  An XID is a question and not a call, so nothing
+rings for one.  Where a text service is what admitted it, the SABM(E)
+that follows is held by the switch and rings as any other does: the link
+gets it, with the session that will serve it, when the call is accepted;
+it is answered with DM when the call is refused, and the link that was
+waiting goes.  Nothing of ours is out, so nothing times it; the
 port's kill timeout reaps one whose SABM(E) never comes, and sends
 nothing, there being no link to take down.  An XID that cannot be read
 is answered with what this station can do and settles nothing.  Our

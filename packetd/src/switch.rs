@@ -47,6 +47,14 @@ fn is_connection_request(frame: &protocol::ax25::Addressed) -> bool {
     }
 }
 
+fn calls_at(frame: &protocol::ax25::Addressed) -> Option<Modulus> {
+    match frame.unnumbered() {
+        Some(UnnumberedKind::Sabm) => Some(Modulus::Mod8),
+        Some(UnnumberedKind::Sabme) => Some(Modulus::Mod128),
+        _ => None,
+    }
+}
+
 /// Whether `frame` asks for a v2.2 link.
 fn asks_for_v22(frame: &protocol::ax25::Addressed) -> bool {
     matches!(frame.unnumbered(), Some(UnnumberedKind::Sabme))
@@ -222,6 +230,7 @@ pub(crate) struct LinkEntry {
     attach: Sender<Served>,
     control: Sender<Control>,
     modulus: Modulus,
+    awaits_call: bool,
 }
 
 /// What the switch tells a link thread besides frames and attachments.
@@ -233,6 +242,7 @@ pub(crate) enum Control {
     /// A DAMA master polled the port on another of its links: what
     /// this one holds may go (ukza-aqi.23).
     Polled,
+    Uncalled,
 }
 
 /// What a link's thread receives on: frames the switch routes to it,
@@ -259,6 +269,10 @@ impl LinkEntry {
         let _ = self.control.try_send(Control::Disconnect);
     }
 
+    fn uncalled(&self) {
+        let _ = self.control.try_send(Control::Uncalled);
+    }
+
     /// An entry for a link fed by `tx`, and the receiver its thread
     /// takes attachments on.
     pub(crate) fn new(
@@ -267,7 +281,8 @@ impl LinkEntry {
     ) -> (Self, crossbeam_channel::Receiver<Served>, crossbeam_channel::Receiver<Control>) {
         let (attach, attach_rx) = crossbeam_channel::bounded(4);
         let (control, control_rx) = crossbeam_channel::bounded(1);
-        (Self { port, tx, attach, control, modulus: Modulus::Mod8 }, attach_rx, control_rx)
+        let entry = Self { port, tx, attach, control, modulus: Modulus::Mod8, awaits_call: false };
+        (entry, attach_rx, control_rx)
     }
 }
 
@@ -375,6 +390,10 @@ impl Held {
         self.switch.unhold(&self.key, self.serial)?;
         let mac = Arc::clone(self.switch.mac(self.port)?);
         let (attachment, session) = crate::session::attach();
+        if let Some(negotiated) = self.switch.called(&self.key) {
+            negotiated.attach(Served::Called(attachment, Box::new(frame)));
+            return Some(session);
+        }
         match self.switch.open_inbound(
             self.port,
             &mac,
@@ -403,10 +422,25 @@ impl Drop for Held {
         if let Some(mac) = self.switch.mac(self.port).cloned() {
             self.switch.answer_disconnected(self.port, &mac, self.key, frame);
         }
+        if let Some(negotiated) = self.switch.called(&self.key) {
+            negotiated.uncalled();
+        }
     }
 }
 
 impl Handle {
+    fn awaits_call(&self, key: &LinkKey) -> bool {
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.get(key).is_some_and(|entry| entry.awaits_call)
+    }
+
+    fn called(&self, key: &LinkKey) -> Option<LinkEntry> {
+        let mut table =
+            self.shared.links.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = table.get_mut(key)?;
+        std::mem::take(&mut entry.awaits_call).then(|| entry.clone())
+    }
+
     fn unhold(&self, key: &LinkKey, serial: u64) -> Option<Abandoning> {
         let mut held = self.shared.held.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         if held.get(key)?.0 != serial {
@@ -478,6 +512,7 @@ pub(crate) enum Served {
     Router(crate::session::Attachment),
     /// ROSE, which placed the link to a ROSE neighbor.
     Rose(crate::session::Attachment),
+    Called(crate::session::Attachment, Box<protocol::ax25::Addressed>),
 }
 
 /// Parameters in [`Command::NewLink`] for link thread construction.
@@ -1372,6 +1407,18 @@ impl Handle {
 
         // Fast path: existing link, looked up once by the router.
         if let Some(tx) = link {
+            if matches!(frame.unnumbered(), Some(UnnumberedKind::Disc)) {
+                self.abandoned(&key);
+            }
+            if let Some(modulus) = calls_at(&frame)
+                && self.awaits_call(&key)
+                && !Self::refuses_v22(mac, &key, &frame)
+            {
+                if !self.is_held(&key) {
+                    self.hold(port_id, mac, key, frame, modulus);
+                }
+                return;
+            }
             if let Err(e) = tx.try_send(frame) {
                 warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
             }
@@ -1395,10 +1442,12 @@ impl Handle {
         if self.is_held(&key) {
             return;
         }
-        match self.admits(port_id, mac, &key, &frame) {
-            Some(Admitted::TextService) => self.hold(port_id, mac, key, frame),
-            Some(admitted) => self.open_link(port_id, mac, key, frame, admitted),
-            None => self.answer_disconnected(port_id, mac, key, frame),
+        match (self.admits(port_id, mac, &key, &frame), calls_at(&frame)) {
+            (Some(Admitted::TextService), Some(modulus)) => {
+                self.hold(port_id, mac, key, frame, modulus);
+            }
+            (Some(admitted), _) => self.open_link(port_id, mac, key, frame, admitted),
+            (None, _) => self.answer_disconnected(port_id, mac, key, frame),
         }
     }
 
@@ -1412,13 +1461,10 @@ impl Handle {
         mac: &port::Mac,
         key: LinkKey,
         frame: protocol::ax25::Addressed,
+        modulus: Modulus,
     ) {
         let via = frame.digipeaters();
         let back = via.iter().rev().copied().collect();
-        let modulus = match frame.unnumbered() {
-            Some(UnnumberedKind::Sabm) => Modulus::Mod8,
-            _ => Modulus::Mod128,
-        };
         let origin = Origin::Inbound { via, admitted: Admitted::TextService };
         let serial = self.shared.holds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let call = Some((frame, origin));
@@ -1526,6 +1572,8 @@ impl Handle {
     ) -> Option<protocol::ax25::Addressed> {
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx.clone());
+        let awaits_call = origin.admitted_by_a_text_service() && calls_at(&frame).is_none();
+        let entry = LinkEntry { awaits_call, ..entry };
 
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Existing(existing) => {
