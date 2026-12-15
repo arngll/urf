@@ -718,7 +718,8 @@ fn do_kill_by_ids(tx: &Transaction<'_>, ids: &[message::Id]) -> Result<(), Store
 
 fn purge_killed_within(tx: &Transaction<'_>) -> Result<Vec<message::Id>, StoreError> {
     let ids: Vec<message::Id> = {
-        let mut stmt = tx.prepare_cached("SELECT id FROM message_headers WHERE killed = 1 ORDER BY id")?;
+        let mut stmt =
+            tx.prepare_cached("SELECT id FROM message_headers WHERE killed = 1 ORDER BY id")?;
         stmt.query_map([], |row| Ok(message::Id(row.get(0)?)))?.collect::<Result<Vec<_>, _>>()?
     };
 
