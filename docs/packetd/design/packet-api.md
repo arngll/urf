@@ -557,7 +557,8 @@ and a framing.  A NET/ROM call names its
 destination, either a node's callsign or an alias, its source user,
 and optionally the neighbor through which to send it.  A ROSE call
 names a destination address, optionally the callsign to call there,
-the source user, and optionally a digipeater path for its first leg.
+the source user, and optionally the digipeaters through which the
+switch at that address is to reach the station called.
 Any of them may carry options for the circuit, each at most once.
 Every `Dial` also
 carries a request ID of one to sixty-four bytes that the client

@@ -2321,15 +2321,21 @@ ends it as `Refused` (in state 1) or `Peer`, and its confirmation
 of ours, or its CLEAR REQUEST crossing ours, as `Local`, or as
 `Timeout` when ours went because T1 or T2 ran out, so that a user
 whose call through the switch was never accepted is told it timed
-out.  Defaults are Linux's: T1 200 s, T2 and T3
-180 s, hold-back 5 s, window 7, no idle timeout.
+out.  A call the idle timer clears ends as `Closed::Idle`.  Defaults are
+Linux's: T1 200 s, T2 and T3
+180 s, hold-back 5 s, window 7, no idle timeout, and a paclen of 253
+bytes, which with the three of the packet header fills an information
+field of 256.  What the session writes goes in one DATA packet when it is
+no longer than paclen, and otherwise in several, all but the last with
+the M bit set, as Linux cuts it when built with `M_BIT`.
 
 The session's goodbye is `goodbye`, not `clear`, and it waits: the
 CLEAR REQUEST goes when the far end has acknowledged everything the
 session wrote, queued and sent alike, a reset awaiting confirmation
 no different from Data Transfer, a call not yet accepted waiting
 first for CALL ACCEPTED, and nothing the session writes after it is
-taken, or the clear would wait for ever.  X.25 clears an
+taken, or the clear would wait for ever.  It carries the cause and
+diagnostic the session gives, or DTE originated.  X.25 clears an
 SVC abruptly and says undelivered data may go with it, which is what
 the D bit is for and what Linux and FPAC do; the session interface
 promises the other thing, that a goodbye follows what was written, as
@@ -4528,6 +4534,14 @@ the round trip measured, and what the connect request tells the far end;
 backed off, it goes no higher than ten minutes or the T1 asked for,
 whichever is longer.  Paclen is never more than the node's own, which is
 what one frame carries.
+
+On a ROSE call, T1, T2, T3 and the idle timeout replace the node's own,
+and paclen is never more than the node's.  An `Answer` gives them as the
+call is accepted, so T1, which times a CALL REQUEST, has nothing left to
+do there.  The digipeaters a ROSE call names are for the switch at the
+called address to reach the station through.  They go in the CALL REQUEST
+and take no part in routing it, so a call to a name bound here rings here
+whatever they are.
 
 **RG2.  Loopback.**  Binding a name adds its loopback route and closing
 the endpoint removes it.  A call that takes it rings, and is answered,

@@ -25,6 +25,7 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use crate::timers::TimerChange;
@@ -57,7 +58,10 @@ pub struct Params {
     pub idle: Option<Duration>,
     /// Frames unacknowledged at once.
     pub window: Window,
+    pub paclen: NonZeroUsize,
 }
+
+const PACLEN: NonZeroUsize = NonZeroUsize::new(253).unwrap();
 
 /// How many frames a call may have unacknowledged at once: one to
 /// seven, the modulus leaving no room for an eighth.
@@ -72,6 +76,7 @@ impl Default for Params {
             hold_back: Duration::from_secs(5),
             idle: None,
             window: Window::MAX,
+            paclen: PACLEN,
         }
     }
 }
@@ -126,6 +131,26 @@ pub enum Closed {
     Local,
     /// T3 ran out on our clear, or T1 or T2 on what came before it.
     Timeout,
+    Idle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Piece {
+    data: Bytes,
+    qualified: bool,
+    more: bool,
+}
+
+fn pieces(mut data: Bytes, qualified: bool, paclen: NonZeroUsize) -> impl Iterator<Item = Piece> {
+    let mut last = false;
+    std::iter::from_fn(move || {
+        if last {
+            return None;
+        }
+        last = data.len() <= paclen.get();
+        let data = data.split_to(data.len().min(paclen.get()));
+        Some(Piece { data, qualified, more: !last })
+    })
 }
 
 fn failed_at(facilities: &[u8]) -> Option<Failed> {
@@ -143,6 +168,7 @@ impl fmt::Display for Closed {
             }
             Self::Local => f.write_str("cleared"),
             Self::Timeout => f.write_str("timed out"),
+            Self::Idle => f.write_str("idle"),
         }
     }
 }
@@ -190,14 +216,13 @@ impl Effects {
 /// busy, the session's goodbye pending); none is a state of another,
 /// so they are not an enum.
 #[derive(Debug)]
-#[allow(clippy::struct_excessive_bools)]
 pub struct Call {
     lci: Lci,
     state: State,
     params: Params,
     facilities: Facilities,
     /// What is out: V(A) to V(S) and the pieces between them.
-    window: Unacknowledged<Mod8, (Bytes, bool)>,
+    window: Unacknowledged<Mod8, Piece>,
     /// V(R), and V(L): the last N(R) we sent.
     vr: Seq<Mod8>,
     vl: Seq<Mod8>,
@@ -208,12 +233,13 @@ pub struct Call {
     /// REJ-driven resends in a row with nothing acknowledged since.
     rejects: u8,
     /// Data the window has not yet taken.
-    outbox: VecDeque<(Bytes, bool)>,
+    outbox: VecDeque<Piece>,
     /// The session has said goodbye and the CLEAR REQUEST is waiting
     /// on what it wrote; see `goodbye`.
-    goodbye: bool,
+    goodbye: Option<(Cause, u8)>,
     /// How the call ends once the far end answers our CLEAR REQUEST:
-    /// `Local`, or `Timeout` when T1 or T2 running out sent it.
+    /// `Local`, `Timeout` when T1 or T2 running out sent it, or `Idle`
+    /// when the idle timer did.
     clearing: Closed,
 }
 
@@ -287,9 +313,13 @@ impl Call {
             own_busy: false,
             taken_while_busy: 0,
             outbox: VecDeque::new(),
-            goodbye: false,
+            goodbye: None,
             clearing: Closed::Local,
         }
+    }
+
+    pub fn run_as(&mut self, params: Params) {
+        self.params = params;
     }
 
     /// The channel this call is on.
@@ -345,16 +375,16 @@ impl Call {
     /// where the operator set one, and the restart when the link comes
     /// back.  A call refused while the goodbye waits tells the session
     /// so, and nothing it wrote was delivered.
-    pub fn goodbye(&mut self) -> Effects {
+    pub fn goodbye(&mut self, cause: Cause, diagnostic: u8) -> Effects {
         if matches!(
             self.state,
             State::AwaitingCallAccepted | State::DataTransfer | State::AwaitingResetConfirmation
         ) && self.owed() > 0
         {
-            self.goodbye = true;
+            self.goodbye = Some((cause, diagnostic));
             return Effects::default();
         }
-        self.clear(Cause::DteOriginated, 0)
+        self.clear(cause, diagnostic)
     }
 
     /// What the far end has yet to acknowledge, queued and sent alike.
@@ -387,17 +417,18 @@ impl Call {
         out.timers.idle = Some(TimerChange::Stop);
     }
 
-    /// Data to send, in one packet when it fits: queued, and sent
+    /// Data to send, in one packet when it fits and in several, all
+    /// but the last marked M, when it does not: queued, and sent
     /// while the window has room and the far end is not busy.
     pub fn send(&mut self, data: Bytes, qualified: bool) -> Effects {
         let mut out = Effects::default();
-        if self.goodbye
+        if self.goodbye.is_some()
             || self.state == State::Ready
             || self.state == State::AwaitingClearConfirmation
         {
             return out;
         }
-        self.outbox.push_back((data, qualified));
+        self.outbox.extend(pieces(data, qualified, self.params.paclen));
         self.kick(&mut out);
         out
     }
@@ -488,8 +519,10 @@ impl Call {
             }
         }
         self.kick(&mut out);
-        if self.goodbye && self.owed() == 0 {
-            self.clear_now(Cause::DteOriginated, 0, &mut out);
+        if let Some((cause, diagnostic)) = self.goodbye
+            && self.owed() == 0
+        {
+            self.clear_now(cause, diagnostic, &mut out);
         }
         out
     }
@@ -613,7 +646,11 @@ impl Call {
 
     /// The idle timer ran out: the call is cleared.
     pub fn idle_expired(&mut self) -> Effects {
-        self.clear(Cause::DteOriginated, 0)
+        let out = self.clear(Cause::DteOriginated, 0);
+        if !out.transmit.is_empty() {
+            self.clearing = Closed::Idle;
+        }
+        out
     }
 
     // --- the SDL's boxes ---
@@ -628,20 +665,20 @@ impl Call {
         {
             return;
         }
-        while let Some((data, qualified)) = self.outbox.pop_front() {
-            let ns = match self.window.send((data.clone(), qualified)) {
+        while let Some(piece) = self.outbox.pop_front() {
+            let ns = match self.window.send(piece.clone()) {
                 Ok(ns) => ns,
-                Err((data, qualified)) => {
-                    self.outbox.push_front((data, qualified));
+                Err(piece) => {
+                    self.outbox.push_front(piece);
                     break;
                 }
             };
             out.transmit.push(self.packet(PacketBody::Data {
                 ns,
                 nr: self.vr,
-                q: qualified,
-                more: false,
-                data,
+                q: piece.qualified,
+                more: piece.more,
+                data: piece.data,
             }));
         }
         out.timers.idle = self.idle_start();
@@ -711,7 +748,7 @@ impl Call {
     fn clear_queues(&mut self) {
         self.outbox.clear();
         self.window.restart();
-        self.goodbye = false;
+        self.goodbye = None;
     }
 
     fn zero(&mut self) {

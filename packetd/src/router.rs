@@ -586,7 +586,7 @@ impl served::Thread for Router {
             Picked::Session(id, Ok(Request::Data { data, .. })) => {
                 self.drive(id, |c| c.send(now, data));
             }
-            Picked::Session(id, Ok(Request::Disconnect)) => {
+            Picked::Session(id, Ok(Request::Disconnect(_))) => {
                 self.drive(id, Circuit::disconnect);
             }
             Picked::Session(id, Err(session::Gone)) => self.session_gone(id),

@@ -173,8 +173,14 @@ impl Service {
             .transpose()?
             .unwrap_or(user);
         let established = wire::rose_placed(dst, called, thread.address(), user);
-        let session =
-            thread.connect(dst, user, called).map_err(|rose::NoRose| v1::local::Reason::Stopping);
+        let dial = urf::wire::rose::Dial {
+            destination: dst,
+            called: Some(called),
+            user,
+            via: urf::wire::rose::Path::DIRECT,
+            options: urf::wire::Settings::default(),
+        };
+        let session = thread.connect(dial).map_err(|rose::NoRose| v1::local::Reason::Stopping);
         Ok(Placing {
             protocol: Kind::Rose,
             established,

@@ -68,7 +68,7 @@ pub(crate) enum Request {
     /// Put this on the wire.
     Data { pid: Pid, data: Bytes, paclen: Option<NonZeroU16> },
     /// Take the link down.
-    Disconnect,
+    Disconnect(Option<Clear>),
 }
 
 /// What a link tells its session.
@@ -410,14 +410,19 @@ impl Writer {
         match self.down.try_send(Request::Data { pid, data, paclen: self.paclen }) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(Request::Data { data, .. })) => Err(NotTaken::Full(data)),
-            Err(TrySendError::Full(Request::Disconnect)) => unreachable!("data was offered"),
+            Err(TrySendError::Full(Request::Disconnect(_))) => unreachable!("data was offered"),
             Err(TrySendError::Disconnected(_)) => Err(NotTaken::Gone),
         }
     }
 
     /// Ask the link to come down.
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
-        self.down.send(Request::Disconnect).map_err(|_| Gone)
+        self.down.send(Request::Disconnect(None)).map_err(|_| Gone)
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn clear(&self, clear: Clear) -> Result<(), Gone> {
+        self.down.send(Request::Disconnect(Some(clear))).map_err(|_| Gone)
     }
 }
 

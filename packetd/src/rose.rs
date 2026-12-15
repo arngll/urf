@@ -33,6 +33,7 @@
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md), rose.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -46,6 +47,7 @@ use protocol::rose::state::{self, Call, Closed, Indication};
 use tracing::{debug, info, warn};
 use urf::types::rose::Address;
 use urf::types::station;
+use urf::wire::rose::{Dial, Setting};
 
 use crate::listener::Incoming;
 use crate::neighbor::{Linked, Links};
@@ -69,6 +71,8 @@ const CALL_QUEUE: usize = 8;
 
 const UNASSIGNED_CHANNEL: u8 = 36;
 
+const GOODBYE: Clear = Clear { cause: 0, diagnostic: 0 };
+
 // ---------------------------------------------------------------------------
 // The handle
 // ---------------------------------------------------------------------------
@@ -81,7 +85,7 @@ pub(crate) struct Handle {
 }
 
 pub(crate) enum Command {
-    Connect { dst: Address, user: station::Id, called: station::Id, session: Attachment },
+    Connect { dial: Box<Dial>, session: Attachment },
     Routes(Routes<Via<port::Num>>),
     Shutdown,
 }
@@ -95,17 +99,12 @@ impl Handle {
         self.address
     }
 
-    /// Place a call to `dst` for `user`.  The session hears
+    /// Place the call `dial` asks for.  The session hears
     /// `Connected`, or `Closed` with why not.
-    pub(crate) fn connect(
-        &self,
-        dst: Address,
-        user: station::Id,
-        called: station::Id,
-    ) -> Result<session::Session, NoRose> {
+    pub(crate) fn connect(&self, dial: Dial) -> Result<session::Session, NoRose> {
         let (attachment, session) = session::attach();
         self.commands
-            .send(Command::Connect { dst, user, called, session: attachment })
+            .send(Command::Connect { dial: Box::new(dial), session: attachment })
             .map_err(|_| NoRose)?;
         Ok(session)
     }
@@ -200,6 +199,7 @@ struct Placing {
     calling_digis: Vec<station::Id>,
     /// The station a user's link called, for a user's call.
     user_called: Option<station::Id>,
+    params: state::Params,
 }
 
 pub(crate) type CallKey = (Via<port::Num>, Lci);
@@ -315,7 +315,8 @@ impl Serving<CallKey> for Rose {
             debug!(lci = %key.1, "ROSE: session let go; clearing once what it wrote is acknowledged");
         }
         served.session.discard();
-        self.drive(key, Call::goodbye);
+        let Clear { cause, diagnostic } = GOODBYE;
+        self.drive(key, |c| c.goodbye(Cause::from(cause), diagnostic));
     }
 
     fn not_told(&self, key: CallKey) {
@@ -417,8 +418,8 @@ impl Rose {
     fn poll_answers(&mut self) {
         while let Some(answer) = self.holding.next() {
             match answer {
-                served::Answer::Accept(key, session, reply, _) => {
-                    reply.send(self.accept_held(key, session));
+                served::Answer::Accept(key, session, reply, settings) => {
+                    reply.send(self.accept_held(key, session, &settings));
                 }
                 served::Answer::Refuse(key, _, clear) => {
                     let Clear { cause, diagnostic } = clear.unwrap_or(UNWANTED);
@@ -428,14 +429,23 @@ impl Rose {
         }
     }
 
-    fn accept_held(&mut self, key: CallKey, session: session::Session) -> Option<session::Session> {
+    fn accept_held(
+        &mut self,
+        key: CallKey,
+        session: session::Session,
+        settings: &[Setting],
+    ) -> Option<session::Session> {
         let deferred = self.calls.get(&key).is_some_and(|s| {
             s.call.state() == protocol::rose::state::State::DeferredCallAcceptance
         });
         if !deferred {
             return None;
         }
-        self.drive(key, Call::accept);
+        let params = tuned(self.params, settings);
+        self.drive(key, |c| {
+            c.run_as(params);
+            c.accept()
+        });
         self.tell(key, up(key));
         Some(session)
     }
@@ -476,15 +486,14 @@ impl served::Thread for Rose {
                 self.shutdown();
                 return false;
             }
-            Picked::Command(Command::Connect { dst, user, called, session }) => {
-                self.connect(dst, user, called, session);
-            }
+            Picked::Command(Command::Connect { dial, session }) => self.connect(*dial, session),
             Picked::Command(Command::Routes(routes)) => self.routes = routes,
             Picked::Session(key, Ok(Request::Data { data, .. })) => {
                 self.drive(key, |c| c.send(data, false));
             }
-            Picked::Session(key, Ok(Request::Disconnect)) => {
-                self.drive(key, Call::goodbye);
+            Picked::Session(key, Ok(Request::Disconnect(clear))) => {
+                let Clear { cause, diagnostic } = clear.unwrap_or(GOODBYE);
+                self.drive(key, |c| c.goodbye(Cause::from(cause), diagnostic));
             }
             Picked::Session(key, Err(session::Gone)) => self.session_gone(key),
             Picked::Nothing => {}
@@ -1174,21 +1183,21 @@ impl Rose {
         }
     }
 
-    /// Place a call for the session server: to `called` at `dst`,
-    /// from this node under `user`.
-    fn connect(
-        &mut self,
-        dst: Address,
-        user: station::Id,
-        called: station::Id,
-        attachment: Attachment,
-    ) {
+    /// Place a call for the session server, from this node under the
+    /// `user` it names.
+    fn connect(&mut self, dial: Dial, attachment: Attachment) {
+        let Dial { destination, called, user, via, options } = dial;
         self.place(
             Placing {
-                called: Party { address: dst, call: called, digis: vec![] },
+                called: Party {
+                    address: destination,
+                    call: called.unwrap_or(user),
+                    digis: via.into_vec(),
+                },
                 calling: user,
                 calling_digis: vec![],
                 user_called: None,
+                params: tuned(self.params, &options),
             },
             attachment,
         );
@@ -1238,6 +1247,7 @@ impl Rose {
                     calling: user_call,
                     calling_digis: user.digis,
                     user_called: Some(called),
+                    params: self.params,
                 },
                 attachment,
             );
@@ -1276,7 +1286,7 @@ impl Rose {
             failed: None,
         };
         info!(dst = %dst.hyphenated(), %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
-        let (call, effects) = Call::request(lci, facilities, self.params);
+        let (call, effects) = Call::request(lci, facilities, placing.params);
         let key = (via, lci);
         self.calls.insert(
             key,
@@ -1393,6 +1403,7 @@ impl Rose {
     fn call_closed(&mut self, key: CallKey, why: Closed) {
         let to_session = match why {
             Closed::Timeout => session::Closed::Timeout,
+            Closed::Idle => session::Closed::Idle,
             Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0, .. } => {
                 session::Closed::Normal
             }
@@ -1405,7 +1416,7 @@ impl Rose {
         match why {
             Closed::Refused { cause, .. } => self.tell_the_user_why(key, cause),
             Closed::Timeout => self.tell_the_user_why(key, "timed out"),
-            Closed::Peer { .. } | Closed::Local => {}
+            Closed::Peer { .. } | Closed::Local | Closed::Idle => {}
         }
         self.end_call(key, to_session);
     }
@@ -1588,6 +1599,22 @@ fn closed_for(cause: Cause) -> session::Closed {
         | Cause::ShipAbsent
         | Cause::Other(_) => session::Closed::Normal,
     }
+}
+
+fn tuned(mut params: state::Params, settings: &[Setting]) -> state::Params {
+    for setting in settings {
+        match *setting {
+            Setting::T1(t1) => params.t1 = t1,
+            Setting::T2(t2) => params.t2 = t2,
+            Setting::T3(t3) => params.t3 = t3,
+            Setting::Idle(idle) => params.idle = idle,
+            Setting::Paclen(paclen) => {
+                let paclen = usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
+                params.paclen = paclen.map_or(params.paclen, |paclen| paclen.min(params.paclen));
+            }
+        }
+    }
+    params
 }
 
 fn up((through, lci): CallKey) -> Received {

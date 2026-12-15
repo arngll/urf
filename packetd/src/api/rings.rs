@@ -27,8 +27,8 @@ pub(crate) trait Rings: Protocol + Spoken {
         false
     }
 
-    fn takes(_caller: &Self::Caller, settings: &[Self::Setting]) -> Result<(), Refused> {
-        if settings.is_empty() { Ok(()) } else { Err(Refused::Unserved) }
+    fn takes(_caller: &Self::Caller, _settings: &[Self::Setting]) -> Result<(), Refused> {
+        Ok(())
     }
 
     fn established(
@@ -224,10 +224,6 @@ impl Rings for Netrom {
             through: ax25::NeighborLinked { neighbor, link: link(port) },
         };
         Some((caller, Answer::Held(held)))
-    }
-
-    fn takes(_caller: &netrom::Caller, _settings: &[netrom::Setting]) -> Result<(), Refused> {
-        Ok(())
     }
 
     fn established(

@@ -82,8 +82,8 @@ pub(crate) fn hand_over<S: Send + 'static>(
                 join(ours, theirs, written, &named);
             }
             Rung::Refused(clear) => ours.send_closed(clear.map_or(refused, Closed::from)),
-            Rung::GivenUp => {
-                abandoning.abandon(Closed::Normal);
+            Rung::GivenUp(clear) => {
+                abandoning.abandon(clear.map_or(Closed::Normal, Closed::from));
                 ours.send_closed(Closed::Normal);
             }
         })
@@ -93,7 +93,7 @@ pub(crate) fn hand_over<S: Send + 'static>(
 enum Rung {
     Accepted(Reply, Vec<Request>),
     Refused(Option<Clear>),
-    GivenUp,
+    GivenUp(Option<Clear>),
 }
 
 fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>) -> Rung {
@@ -109,9 +109,8 @@ fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>
             },
             recv(requests) -> request => match request {
                 Ok(request @ Request::Data { .. }) => written.push(request),
-                Ok(Request::Disconnect) | Err(crossbeam_channel::RecvError) => {
-                    return Rung::GivenUp;
-                }
+                Ok(Request::Disconnect(clear)) => return Rung::GivenUp(clear),
+                Err(crossbeam_channel::RecvError) => return Rung::GivenUp(None),
             },
         }
     }
@@ -161,7 +160,7 @@ fn carry(request: Result<Request, crossbeam_channel::RecvError>, to: &Attachment
                 Carried::Done(Closed::Normal)
             }
         }
-        Ok(Request::Disconnect) => Carried::Done(Closed::Normal),
+        Ok(Request::Disconnect(clear)) => Carried::Done(clear.map_or(Closed::Normal, Closed::from)),
         // The session dropped its end without saying goodbye.
         Err(crossbeam_channel::RecvError) => Carried::Done(Closed::Normal),
     }

@@ -647,7 +647,7 @@ impl LinkThread {
                 // entitled to assume we keep what we take.
                 self.queued.held = Some(Held::whole(Written { pid, data, paclen }));
             }
-            session::Request::Disconnect => self.hang_up(),
+            session::Request::Disconnect(_) => self.hang_up(),
         }
     }
 
