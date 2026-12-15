@@ -129,6 +129,14 @@ fn clear_request(cause: Cause) -> PacketBody {
     PacketBody::ClearRequest { cause, diagnostic: 0, facilities: bytes::Bytes::new() }
 }
 
+fn unassigned_channel() -> PacketBody {
+    PacketBody::ClearRequest {
+        cause: Cause::LocalProcedure,
+        diagnostic: 36,
+        facilities: bytes::Bytes::new(),
+    }
+}
+
 /// A neighbor this node has a link with: where it is, and the far end
 /// of that link, which reads what the ROSE thread sends it.
 struct Neighbor {
@@ -306,7 +314,7 @@ impl Neighbored {
 }
 
 /// A session that goes without hanging up clears its call, and
-/// VK2DOT's confirmation ends it.  VK2DOT's next clear on the channel
+/// VK2DOT's confirmation ends it.  VK2DOT's next data on the channel
 /// comes after the confirmation, so its answer is heard only once the
 /// thread has taken the confirmation.
 #[test]
@@ -318,11 +326,8 @@ fn a_session_that_goes_clears_its_call_and_the_confirmation_ends_it() {
         Packet { lci: lci(1), body: clear_request(Cause::DteOriginated) }
     );
     neighbored.vk2dot_sends(PacketBody::ClearConfirmation);
-    neighbored.vk2dot_sends(clear_request(Cause::DteOriginated));
-    assert_eq!(
-        neighbored.vk2dot.next_heard(),
-        Packet { lci: lci(1), body: PacketBody::ClearConfirmation }
-    );
+    neighbored.vk2dot_sends(data(0, 0, b"73"));
+    assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), unassigned_channel()));
     let link = neighbored.stop();
     assert_eq!(
         link.requests().try_recv(),
@@ -475,6 +480,113 @@ fn a_clear_already_out_is_not_sent_again_when_the_link_goes() {
     let third = call_request(lci(6), "2080123456", "W1AW");
     l.sends(&mut rose, &third);
     assert_eq!(r.heard(), vec![switched(&third, lci(1))]);
+}
+
+#[test]
+fn a_packet_on_a_free_channel_is_cleared_as_unassigned() {
+    let nr = urf_protocol::seq::Seq::zero(protocol::seq::Mod8);
+    for body in [
+        PacketBody::CallAccepted,
+        data(0, 0, b"73"),
+        PacketBody::Rr { nr },
+        PacketBody::Rnr { nr },
+        PacketBody::Rej { nr },
+        PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
+        PacketBody::ResetConfirmation,
+    ] {
+        let (mut rose, _l, r) = switching();
+        r.sends(&mut rose, &on(lci(9), body));
+        let [answer] = &r.heard()[..] else {
+            panic!("one CLEAR REQUEST");
+        };
+        assert_eq!(*answer, on(lci(9), unassigned_channel()));
+        assert_eq!(answer.encode()[..5], [0x10, 0x09, 0x13, 0x13, 0x24]);
+
+        r.sends(&mut rose, &on(lci(9), data(1, 0, b"73")));
+        assert_eq!(r.heard(), vec![], "one clear is out already");
+        r.sends(&mut rose, &on(lci(9), PacketBody::ClearConfirmation));
+        assert_eq!(r.heard(), vec![]);
+        assert_eq!(rose.pairings(), 0);
+    }
+}
+
+#[test]
+fn a_clear_or_its_confirmation_on_a_free_channel_is_not_answered() {
+    let (mut rose, _l, r) = switching();
+    r.sends(&mut rose, &on(lci(9), clear_request(Cause::DteOriginated)));
+    r.sends(&mut rose, &on(lci(9), PacketBody::ClearConfirmation));
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(rose.pairings(), 0);
+}
+
+#[test]
+fn a_neighbor_that_answers_every_packet_with_a_clear_is_answered_once() {
+    let (mut rose, _l, r) = switching();
+    r.sends(&mut rose, &on(lci(9), data(0, 0, b"73")));
+    let mut answers = 0;
+    for _ in 0..10 {
+        for _ in r.heard() {
+            answers += 1;
+            r.sends(&mut rose, &on(lci(9), clear_request(Cause::NotObtainable)));
+        }
+    }
+    assert_eq!(answers, 2, "the clear, and one confirmation of the neighbor's");
+}
+
+#[test]
+fn a_packet_for_a_call_before_the_link_is_restarted_asks_for_a_restart() {
+    let (mut rose, _switch) = rose_at(HERE);
+    let (r, session) = Neighbor::new("N0R");
+    rose.on_tapped(r.tapped(Some(session), &on(lci(9), data(0, 0, b"73"))));
+    assert_eq!(r.heard(), vec![restart_request()]);
+    r.sends(&mut rose, &Packet { lci: Lci::ZERO, body: PacketBody::RestartConfirmation });
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(rose.pairings(), 0);
+}
+
+#[test]
+fn a_clear_crossing_ours_on_a_held_channel_is_confirmed_once() {
+    let (mut rose, l, r) = switching();
+    let first = call_request(lci(7), "2080123456", "N7LEM");
+    l.sends(&mut rose, &first);
+    assert_eq!(r.heard(), vec![switched(&first, lci(1))]);
+    rose.link_lost(l.via);
+    assert_eq!(r.heard(), vec![refused_here(lci(1), Cause::OutOfOrder, &here())]);
+
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![]);
+
+    let l = Neighbor::linked(&mut rose, "N0L");
+    let second = call_request(lci(7), "2080123456", "KE7XO");
+    l.sends(&mut rose, &second);
+    assert_eq!(r.heard(), vec![switched(&second, lci(2))], "R may yet confirm our clear");
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    let third = call_request(lci(6), "2080123456", "W1AW");
+    l.sends(&mut rose, &third);
+    assert_eq!(r.heard(), vec![switched(&third, lci(1))]);
+}
+
+#[test]
+fn a_call_on_a_channel_whose_clears_crossed_is_taken() {
+    let (mut rose, l, r) = switching();
+    let all = protocol::rose::route::Mask::new(10).expect("a mask");
+    rose.routes.add(address("2080123456"), all, l.via);
+    r.sends(&mut rose, &on(lci(9), data(0, 0, b"73")));
+    assert_eq!(r.heard(), vec![on(lci(9), unassigned_channel())]);
+    r.sends(&mut rose, &on(lci(9), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![on(lci(9), PacketBody::ClearConfirmation)]);
+
+    let PacketBody::CallRequest { facilities, .. } = call_request(lci(9), THERE, "VK2DOT").body
+    else {
+        panic!("a CALL REQUEST");
+    };
+    let call =
+        PacketBody::CallRequest { dest: address("2080123456"), src: address(THERE), facilities };
+    r.sends(&mut rose, &on(lci(9), call.clone()));
+    assert_eq!(r.heard(), vec![]);
+    assert_eq!(l.heard(), vec![on(lci(1), call)]);
 }
 
 /// A switched call that comes back on its own paired channel is a

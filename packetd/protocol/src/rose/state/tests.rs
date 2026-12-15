@@ -468,7 +468,7 @@ fn the_window_holds_and_the_far_ends_rnr_stops_sending() {
 
 #[test]
 fn a_frame_out_of_turn_is_not_taken_and_a_bad_nr_resets_the_call() {
-    let (mut a, mut b) = connected();
+    let (_a, mut b) = connected();
     let ahead = Packet {
         lci: lci(1),
         body: PacketBody::Data {
@@ -481,8 +481,9 @@ fn a_frame_out_of_turn_is_not_taken_and_a_bad_nr_resets_the_call() {
     };
     let out = b.on_packet(&ahead);
     assert!(out.indications.is_empty());
-    assert_eq!(b.vr.value(), 0);
+    assert_eq!(b.state(), State::AwaitingResetConfirmation);
 
+    let (mut a, mut b) = connected();
     // An N(R) that acknowledges nothing A sent: reset, confirmed by
     // B, and both are back at zero.
     let bad = Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } };
@@ -1272,4 +1273,78 @@ fn the_far_ends_clear_before_the_session_takes_the_call_ends_it() {
         }
     );
     assert!(b.is_closed());
+}
+
+#[test]
+fn data_out_of_sequence_is_acknowledged_and_resets_the_call() {
+    let (_a, mut b) = connected();
+    let taken = b.on_packet(&data_packet(0, 0));
+    assert_eq!(taken.transmit, vec![]);
+    let resetting = b.on_packet(&data_packet(2, 0));
+    assert_eq!(
+        resetting,
+        Effects {
+            transmit: vec![
+                Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(1) } },
+                Packet {
+                    lci: lci(1),
+                    body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
+                },
+            ],
+            timers: Timers {
+                timer: Some(TimerChange::Start(Duration::from_secs(180))),
+                idle: Some(TimerChange::Stop)
+            },
+            indications: vec![],
+        }
+    );
+    assert_eq!(b.state(), State::AwaitingResetConfirmation);
+}
+
+#[test]
+fn data_out_of_sequence_while_the_session_has_no_room_is_answered_rnr() {
+    let (_a, mut b) = connected();
+    let _ = b.on_packet(&data_packet(0, 0));
+    let _ = b.room(false);
+    let resetting = b.on_packet(&data_packet(2, 0));
+    assert_eq!(
+        resetting.transmit,
+        vec![
+            Packet { lci: lci(1), body: PacketBody::Rnr { nr: seq(1) } },
+            Packet {
+                lci: lci(1),
+                body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_piece_lost_on_the_way_is_sent_again_and_every_piece_arrives_once_in_order() {
+    let (mut a, mut b) = connected();
+    let pieces: [&'static [u8]; 6] = [b"d0", b"d1", b"d2", b"d3", b"d4", b"d5"];
+    let mut sent = Effects::default();
+    for piece in pieces {
+        sent.transmit.extend(a.send(Bytes::from_static(piece), false).transmit);
+    }
+    let lost = sent.transmit.remove(2);
+    assert!(matches!(lost.body, PacketBody::Data { ns, .. } if ns == seq(2)));
+
+    let mut to_a = deliver(&sent, &mut b);
+    let mut heard = std::mem::take(&mut to_a.indications);
+    while !to_a.transmit.is_empty() {
+        let to_b = deliver(&to_a, &mut a);
+        to_a = deliver(&to_b, &mut b);
+        heard.append(&mut to_a.indications);
+    }
+    let wanted: Vec<Indication> = pieces
+        .iter()
+        .map(|piece| Indication::Data {
+            data: Bytes::from_static(piece),
+            qualified: false,
+            more: false,
+        })
+        .collect();
+    assert_eq!(heard, wanted);
+    assert_eq!((a.state(), b.state()), (State::DataTransfer, State::DataTransfer));
 }
