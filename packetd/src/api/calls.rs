@@ -2,18 +2,18 @@
 
 use std::collections::VecDeque;
 
-use urf::wire::calls::{Circuit, Connected, Protocol, Ringing};
+use urf::wire::calls::{Circuit, Connected, Dialed, Protocol, Ringing};
 
 use super::descriptor::{Descriptor, Spoken};
-use super::ringing;
 use super::shelf::Shelf;
-use super::{Number, Refused, clients};
+use super::{Number, Refused, clients, dialing, ringing};
 use crate::session::{Received, Session};
 use crate::sync::{Mutex, MutexGuard};
 
 pub(crate) struct Table<P: Protocol> {
     clients: clients::Handle,
     ringing: Mutex<Shelf<Ringing<P>, ringing::Handle<P>>>,
+    dialed: Mutex<Shelf<Dialed<P>, dialing::Handle<P>>>,
     circuits: Mutex<Shelf<Circuit<P>, Up>>,
 }
 
@@ -29,7 +29,12 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl<P: Protocol + Spoken> Table<P> {
     pub(crate) fn new(clients: clients::Handle) -> Self {
-        Self { clients, ringing: Mutex::default(), circuits: Mutex::default() }
+        Self {
+            clients,
+            ringing: Mutex::default(),
+            dialed: Mutex::default(),
+            circuits: Mutex::default(),
+        }
     }
 
     fn hold<D: Descriptor, T>(
@@ -60,6 +65,22 @@ impl<P: Protocol + Spoken> Table<P> {
         let _ = locked(&self.ringing).take(number);
     }
 
+    pub(crate) fn dial(
+        &self,
+        owner: Number,
+        call: dialing::Handle<P>,
+    ) -> Result<(Dialed<P>, Number), Refused> {
+        self.hold(&self.dialed, owner, call)
+    }
+
+    pub(crate) fn dialed(&self, number: Number) -> Result<dialing::Handle<P>, Refused> {
+        locked(&self.dialed).get(number).cloned()
+    }
+
+    pub(crate) fn forget_dialed(&self, number: Number) {
+        let _ = locked(&self.dialed).take(number);
+    }
+
     pub(crate) fn connect(
         &self,
         owner: Number,
@@ -71,10 +92,7 @@ impl<P: Protocol + Spoken> Table<P> {
     }
 
     pub(crate) fn reap(&self, client: Number) {
-        let mut circuits = locked(&self.circuits);
-        let theirs: Vec<Number> = circuits.of(client).map(|(number, _)| number).collect();
-        for number in theirs {
-            let _ = circuits.take(number);
-        }
+        locked(&self.dialed).reap(client);
+        locked(&self.circuits).reap(client);
     }
 }

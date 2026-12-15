@@ -17,6 +17,17 @@ pub(crate) enum Name {
     Arngll { port: port::Num, address: HamAddr },
 }
 
+impl Name {
+    fn with_any_ssid(self) -> Option<Self> {
+        let any = |station: Pattern| Pattern { ssid: None, ..station };
+        match self {
+            Self::Ax25 { port, station } => Some(Self::Ax25 { port, station: any(station) }),
+            Self::Netrom(station) => Some(Self::Netrom(any(station))),
+            Self::Rose(_) | Self::Arngll { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct InUse;
 
@@ -32,6 +43,11 @@ impl Names {
             self.0.entry(*name).or_insert((client, 0)).1 += 1;
         }
         Ok(())
+    }
+
+    pub(crate) fn free_for(&self, client: Number, name: Name) -> Result<(), InUse> {
+        let holder = self.0.get(&name).or_else(|| self.0.get(&name.with_any_ssid()?));
+        if holder.is_some_and(|(owner, _)| *owner != client) { Err(InUse) } else { Ok(()) }
     }
 
     pub(crate) fn release(&mut self, names: &[Name]) {

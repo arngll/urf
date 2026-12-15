@@ -4509,6 +4509,21 @@ where none does, as ROSE circuits do.
 NET/ROM and ROSE frames it originates, are from the identity's node
 callsign and ROSE L2 callsign.
 
+**BN2.  Where a call comes from.**  An address belongs to the client
+whose endpoint is the most specific for it.  While one client holds
+`KZ2X` with any SSID, a call from `KZ2X-7` is refused to another with
+`IN_USE`, until the other binds `KZ2X-7` for itself.  An AX.25 source is
+looked up on the port the call goes out on, and the user of a ROSE call
+at the station's own X.121 address.
+
+**DL1, DL2.  A dialed call's stream.**  `Dial` answers once the call has
+been placed, has failed for a reason of the station's own such as having
+no route, or has been refused as a request.  A refused request makes no
+call and leaves its request ID free.  A request ID is the client's
+across all three protocols.  The stream queues every report of the
+call's progress for a client that is slow to read; the call's retries
+bound how many there are.
+
 **RG1.  Every call is routed**, by the first of these that gives a
 route:
 

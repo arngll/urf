@@ -353,6 +353,10 @@ impl Session {
         self.up.close();
     }
 
+    pub(crate) fn hang_up(self, clear: Option<Clear>) {
+        let _ = self.down.try_send(Request::Disconnect(clear));
+    }
+
     pub(crate) fn read_now(&mut self) -> Option<Received> {
         self.up.try_recv().ok()
     }

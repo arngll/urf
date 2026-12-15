@@ -3,6 +3,7 @@
 mod calls;
 mod clients;
 mod descriptor;
+mod dialing;
 mod endpoint;
 mod identity;
 mod names;
@@ -13,7 +14,7 @@ mod route;
 mod service;
 mod shelf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Number(pub(crate) u64);
 
 impl std::fmt::Display for Number {

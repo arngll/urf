@@ -47,7 +47,7 @@ pub(crate) trait Rings: Protocol + Spoken {
 
 const LARGEST_PACKET: u32 = 32_639;
 
-fn local(why: session::Closed) -> Option<Local> {
+pub(crate) fn local(why: session::Closed) -> Option<Local> {
     match why {
         session::Closed::LinkFailure => Some(Local::PortDown),
         session::Closed::Idle => Some(Local::Idle),
@@ -63,6 +63,31 @@ fn local(why: session::Closed) -> Option<Local> {
         | session::Closed::Busy
         | session::Closed::Cleared { .. } => None,
     }
+}
+
+pub(crate) fn effective(up: &session::Effective, settings: &[ax25::Setting]) -> ax25::Effective {
+    let n1 = u32::from(up.n1);
+    let effective = ax25::Effective {
+        version: Some(version(up.modulus)),
+        modulus: Some(up.modulus),
+        window: u32::from(up.window),
+        n1,
+        paclen: n1,
+        pid: ax25::ClientPid::TEXT.into(),
+        compression: up.compression,
+    };
+    with_ours(effective, settings)
+}
+
+fn with_ours(mut effective: ax25::Effective, settings: &[ax25::Setting]) -> ax25::Effective {
+    for setting in settings {
+        match setting {
+            ax25::Setting::Paclen(asked) => effective.paclen = asked.get().min(effective.n1),
+            ax25::Setting::Pid(pid) => effective.pid = (*pid).into(),
+            _ => {}
+        }
+    }
+    effective
 }
 
 fn path<const MOST: usize>(mut hops: Vec<station::Id>) -> Via<MOST> {
@@ -128,19 +153,10 @@ impl Rings for Ax25 {
         settings: &[ax25::Setting],
         _link: impl Fn(port::Num) -> Link,
     ) -> ax25::Established {
-        let (mut effective, largest_packet) = match up {
+        let (effective, largest_packet) = match up {
             session::Established::Ax25(up) => {
-                let n1 = u32::from(up.n1);
-                let effective = ax25::Effective {
-                    version: Some(version(up.modulus)),
-                    modulus: Some(up.modulus),
-                    window: u32::from(up.window),
-                    n1,
-                    paclen: n1,
-                    pid: ax25::ClientPid::TEXT.into(),
-                    compression: up.compression,
-                };
-                (effective, u32::try_from(up.largest_packet).unwrap_or(u32::MAX))
+                let largest_packet = u32::try_from(up.largest_packet).unwrap_or(u32::MAX);
+                (effective(up, settings), largest_packet)
             }
             session::Established::Netrom { .. }
             | session::Established::Rose { .. }
@@ -154,16 +170,9 @@ impl Rings for Ax25 {
                     pid: ax25::ClientPid::TEXT.into(),
                     compression: false,
                 };
-                (effective, LARGEST_PACKET)
+                (with_ours(effective, settings), LARGEST_PACKET)
             }
         };
-        for setting in settings {
-            match setting {
-                ax25::Setting::Paclen(asked) => effective.paclen = asked.get().min(effective.n1),
-                ax25::Setting::Pid(pid) => effective.pid = (*pid).into(),
-                _ => {}
-            }
-        }
         ax25::Established {
             remote: caller.remote,
             local: caller.local,

@@ -30,6 +30,10 @@ impl<D: Descriptor, T> Shelf<D, T> {
         self.held.remove(&number).map(|(_, held)| held).ok_or(Refused::Forgotten)
     }
 
+    pub(crate) fn reap(&mut self, client: Number) {
+        self.held.retain(|_, (owner, _)| *owner != client);
+    }
+
     pub(crate) fn of(&self, client: Number) -> impl Iterator<Item = (Number, &T)> {
         self.all().filter(move |(names, _)| names.owner == client).map(|(n, held)| (n.number, held))
     }

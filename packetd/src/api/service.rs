@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::stream;
+use futures_util::{StreamExt, stream};
 use packet_api::v1;
 use packet_api::v1::ErrorReason;
 use packet_api::v1::packet_server::Packet;
@@ -15,12 +15,14 @@ use packet_api::v1::{
 };
 use tokio::sync::mpsc;
 use tokio_stream::Stream;
+use tokio_stream::wrappers::{ReceiverStream, UnboundedReceiverStream};
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
 use urf::types::station::Pattern;
 use urf::wire::arngll::{self, Arngll};
 use urf::wire::calls::{
-    self, Ax25, Bind, Bound, Call, Endpoint, ListenEvent, Netrom, Outcome, Reject, Rose,
+    self, Ax25, Bind, Bound, Call, DialEvent, DialRequest, Endpoint, ListenEvent, Netrom, Outcome,
+    Reject, Rose,
 };
 use urf::wire::station::{Configuration, Configure, Registered};
 use urf::wire::{Found, Local, Malformed, netrom, optional, required, rose, status};
@@ -28,6 +30,7 @@ use urf::wire::{Found, Local, Malformed, netrom, optional, required, rose, statu
 use super::calls::Table;
 use super::clients::{self, Contact};
 use super::descriptor::{Descriptor, Minter};
+use super::dialing::{self, Dials, Following, Placing, Requests};
 use super::endpoint;
 use super::identity;
 use super::names::{InUse, Name, Names};
@@ -94,7 +97,7 @@ binds! {
     Arngll in arngll: arngll::ListenEvent,
 }
 
-trait Rung: Rings + Binds<Event = ListenEvent<Self>> {
+trait Rung: Dials + Binds<Event = ListenEvent<Self>> {
     fn calls(inner: &Inner) -> &Arc<Table<Self>>;
 }
 
@@ -132,6 +135,7 @@ struct Inner {
     ax25: Arc<Table<Ax25>>,
     netrom: Arc<Table<Netrom>>,
     rose: Arc<Table<Rose>>,
+    requests: Arc<Requests>,
 }
 
 #[derive(Clone)]
@@ -185,13 +189,12 @@ fn pattern(station: Pattern) -> Address {
     }
 }
 
-fn listening<E, W>(
+fn followed<E, W>(
     contact: Contact,
     replacing: CancellationToken,
-    events: mpsc::Receiver<E>,
+    events: impl Stream<Item = E> + Send + Unpin + 'static,
 ) -> Events<W>
 where
-    E: Send + 'static,
     W: From<E> + Send + 'static,
 {
     let reading = Some((contact, replacing, events));
@@ -200,7 +203,7 @@ where
         tokio::select! {
             biased;
             () = replacing.cancelled() => Some((Err(replaced()), None)),
-            event = events.recv() => {
+            event = events.next() => {
                 event.map(|event| (Ok(event.into()), Some((contact, replacing, events))))
             }
         }
@@ -223,6 +226,7 @@ impl Service {
             ax25: Arc::new(Table::new(clients.clone())),
             netrom: Arc::new(Table::new(clients.clone())),
             rose: Arc::new(Table::new(clients.clone())),
+            requests: Arc::default(),
             clients,
         }));
         let inner = Arc::downgrade(&service.0);
@@ -419,14 +423,62 @@ impl Service {
         contact: &Contact,
         Reject { call, clear }: Reject<P>,
     ) -> Result<Found, Status> {
-        let Call::Ringing(ringing) = call else {
-            return Err(later());
-        };
-        let named = contact.ours(&ringing).and_then(|number| P::calls(&self.0).ringing(number));
-        found(match named {
-            Ok(call) => call.reject(clear.map(P::clear)).await,
-            Err(refused) => Err(refused),
+        let (calls, clear) = (P::calls(&self.0), clear.map(P::clear));
+        found(match call {
+            Call::Ringing(of) => match contact.ours(&of).and_then(|n| calls.ringing(n)) {
+                Ok(call) => call.reject(clear).await,
+                Err(refused) => Err(refused),
+            },
+            Call::Dialed(of) => match contact.ours(&of).and_then(|n| calls.dialed(n)) {
+                Ok(call) => call.reject(clear).await,
+                Err(refused) => Err(refused),
+            },
         })
+    }
+
+    async fn dial_call<P, W>(
+        &self,
+        contact: Contact,
+        DialRequest { request_id, dial }: DialRequest<P>,
+        place: impl FnOnce(&Self, Number, &P::Dial) -> Result<Placing<P>, Status>,
+    ) -> Result<Response<Events<W>>, Status>
+    where
+        P: Rung,
+        W: From<DialEvent<P>> + Send + 'static,
+    {
+        let (events, received) = mpsc::unbounded_channel();
+        let replacing = contact.stream();
+        let following = Following { events, replaced: replacing.clone() };
+        let request = (contact.client(), request_id);
+        let table = P::calls(&self.0);
+        let followed_up = {
+            let mut requests = self.0.requests.held();
+            let call = if let Some(&number) = requests.get(&request) {
+                let call = table.dialed(number).ok().filter(|call| call.asks_for(&dial));
+                call.ok_or_else(|| {
+                    Malformed::new("request_id", "names a call of other parameters")
+                })?
+            } else {
+                let placing = place(self, contact.client(), &dial)?;
+                let setup = dialing::Setup {
+                    request: request.clone(),
+                    dial,
+                    placing,
+                    table: Arc::clone(table),
+                    requests: Arc::clone(&self.0.requests),
+                    switch: self.0.switch.clone(),
+                };
+                let timer = Arc::clone(&self.0.retention_timer);
+                let retention = async move { timer.elapse(RETENTION).await };
+                let (number, call) = dialing::start(setup, retention)?;
+                requests.insert(request, number);
+                call
+            };
+            call.follow(following)
+        };
+        followed_up.await.map_err(|_| stopping())??;
+        let received = UnboundedReceiverStream::new(received);
+        Ok(Response::new(followed(contact, replacing, received)))
     }
 
     fn reap(&self, client: Number) {
@@ -437,6 +489,7 @@ impl Service {
         self.0.ax25.reap(client);
         self.0.netrom.reap(client);
         self.0.rose.reap(client);
+        self.0.requests.reap(client);
     }
 
     fn reap_bound<P: Binds>(&self, client: Number)
@@ -466,7 +519,7 @@ impl Service {
         let replacing = contact.stream();
         let opened = Opened { events, replaced: replacing.clone() };
         P::endpoints(&mut self.live()).get(number)?.endpoint.listen(opened);
-        Ok(Response::new(listening(contact, replacing, received)))
+        Ok(Response::new(followed(contact, replacing, ReceiverStream::new(received))))
     }
 }
 
@@ -716,7 +769,7 @@ impl Station for Service {
 }
 
 macro_rules! calls_served {
-    ($($P:ident = $wire:ident :: $server:ident),+ $(,)?) => {$(
+    ($($P:ident = $wire:ident :: $server:ident by $place:ident),+ $(,)?) => {$(
         #[tonic::async_trait]
         impl $server::$P for Service {
             type ListenStream = Events<v1::$wire::ListenEvent>;
@@ -733,9 +786,11 @@ macro_rules! calls_served {
 
             async fn dial(
                 &self,
-                _request: Request<v1::$wire::DialRequest>,
+                request: Request<v1::$wire::DialRequest>,
             ) -> Result<Response<Self::DialStream>, Status> {
-                Err(later())
+                let contact = self.contact(&request)?;
+                let asked = DialRequest::<$P>::try_from(request.into_inner())?;
+                self.dial_call(contact, asked, Self::$place).await
             }
 
             type AttachStream = Events<v1::$wire::AttachEvent>;
@@ -751,9 +806,9 @@ macro_rules! calls_served {
 }
 
 calls_served! {
-    Ax25 = ax25::ax25_server,
-    Netrom = netrom::netrom_server,
-    Rose = rose::rose_server,
+    Ax25 = ax25::ax25_server by place_ax25,
+    Netrom = netrom::netrom_server by place_netrom,
+    Rose = rose::rose_server by place_rose,
 }
 
 #[tonic::async_trait]
@@ -768,6 +823,8 @@ impl arngll_server::Arngll for Service {
         self.listen_on::<Arngll, _, _>(contact, request.into_inner().endpoint)
     }
 }
+
+mod placing;
 
 #[cfg(test)]
 mod tests;

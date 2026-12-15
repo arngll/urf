@@ -143,13 +143,19 @@ pub(crate) enum NotPlaced {
     SeveralPorts,
 }
 
-type Placed = tokio::sync::oneshot::Receiver<Result<station::Id, NotPlaced>>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Reached {
+    pub(crate) node: station::Id,
+    pub(crate) window: transport::Window,
+}
+
+type Placed = tokio::sync::oneshot::Receiver<Result<Reached, NotPlaced>>;
 
 pub(crate) enum Command {
     Connect {
         call: Call,
         session: Attachment,
-        placed: tokio::sync::oneshot::Sender<Result<station::Id, NotPlaced>>,
+        placed: tokio::sync::oneshot::Sender<Result<Reached, NotPlaced>>,
     },
     Advertise {
         callsign: station::Id,
@@ -958,20 +964,21 @@ impl Router {
         }
     }
 
-    fn connect(&mut self, call: &Call, session: Attachment) -> Result<station::Id, NotPlaced> {
+    fn connect(&mut self, call: &Call, session: Attachment) -> Result<Reached, NotPlaced> {
         let first_hop = call.through.map(|hop| self.first_hop(hop)).transpose()?;
         let node = self.node_called(call.called, first_hop)?;
         let user = call.user;
+        let params = tuned(&self.params, &call.settings);
+        let reached = Reached { node, window: params.window };
         if first_hop.is_none() && self.is_here(node) {
             info!(%node, %user, "a circuit to ourselves, over the loopback");
-            self.hand_over(node, user, session);
-            return Ok(node);
+            self.hand_over(reached, user, session);
+            return Ok(reached);
         }
         if first_hop.is_none() && self.table.hop(node).is_none() {
             info!(%node, %user, "no route for a circuit");
             return Err(NotPlaced::NoRoute);
         }
-        let params = tuned(&self.params, &call.settings);
         let Ok((id, effects)) = self.circuits.connect(node, user, self.node, params) else {
             warn!(%node, %user, "every NET/ROM circuit name is in use");
             return Err(NotPlaced::Full);
@@ -988,7 +995,7 @@ impl Router {
             served.progress(Progress::Linked(via));
         }
         self.apply(id, self.node, node, effects);
-        Ok(node)
+        Ok(reached)
     }
 
     fn first_hop(&self, hop: FirstHop) -> Result<Via<port::Num>, NotPlaced> {
@@ -1028,8 +1035,8 @@ impl Router {
             || self.switch.listeners().answers_at(Kind::Netrom, Called::Station(node))
     }
 
-    fn hand_over(&self, node: station::Id, user: station::Id, session: Attachment) {
-        let (me, window) = (self.node, self.params.window.get());
+    fn hand_over(&self, Reached { node, window }: Reached, user: station::Id, session: Attachment) {
+        let (me, window) = (self.node, window.get());
         let refused = session::Closed::Normal;
         crate::loopback::hand_over(self.switch.listeners(), session, node, refused, |held| {
             Incoming::Circuit {
