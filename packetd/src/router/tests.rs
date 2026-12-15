@@ -288,7 +288,7 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
 
     assert_eq!(
         routed.blocking_recv().expect("the caller is answered"),
-        Ok(call("NJ7P-2")),
+        Ok(Reached { node: call("NJ7P-2"), window: router.params.window }),
         "the node the circuit goes to"
     );
 
@@ -1080,7 +1080,7 @@ fn places(router: &mut Router, call: Call) -> (Result<station::Id, NotPlaced>, s
     let (attachment, session) = session::attach();
     let (place, mut placed) = tokio::sync::oneshot::channel();
     router.on_command(Command::Connect { call, session: attachment, placed: place });
-    (placed.try_recv().expect("answered"), session)
+    (placed.try_recv().expect("answered").map(|reached| reached.node), session)
 }
 
 fn to_alias(alias: &str, through: Option<FirstHop>) -> Call {
