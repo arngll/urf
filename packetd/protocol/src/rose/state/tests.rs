@@ -128,10 +128,13 @@ fn cleared_by_a(a: &mut Call, b: &mut Call) {
     );
     assert!(b.is_closed());
     let done = deliver(&confirmed, a);
-    assert_eq!(done.indications, vec![Indication::Closed(Closed::Local)]);
+    assert_eq!(done.indications, vec![Indication::Closed(CLEARED)]);
     assert_eq!(done.timers.timer, Some(TimerChange::Stop));
     assert!(a.is_closed());
 }
+
+const CLEARED: Closed = Closed::Local { cause: Cause::DteOriginated, diagnostic: 0 };
+const RESET: Indication = Indication::Reset { cause: Cause::DteOriginated, diagnostic: 0 };
 
 #[test]
 fn a_call_is_placed_taken_spoken_on_and_cleared() {
@@ -488,7 +491,7 @@ fn a_frame_out_of_turn_is_not_taken_and_a_bad_nr_resets_the_call() {
         },
     };
     let out = b.on_packet(&ahead);
-    assert!(out.indications.is_empty());
+    assert_eq!(out.indications, vec![RESET]);
     assert_eq!(b.state(), State::AwaitingResetConfirmation);
 
     let (mut a, mut b) = connected();
@@ -557,7 +560,7 @@ fn the_far_ends_reset_sends_again_from_zero_what_was_not_acknowledged() {
 
     let reset = a.on_packet(&Packet {
         lci: lci(1),
-        body: PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 },
+        body: PacketBody::ResetRequest { cause: Cause::NetworkCongestion, diagnostic: 7 },
     });
     assert_eq!(
         reset,
@@ -579,7 +582,7 @@ fn the_far_ends_reset_sends_again_from_zero_what_was_not_acknowledged() {
                 timer: Some(TimerChange::Stop),
                 idle: Some(TimerChange::Start(Duration::from_secs(60)))
             },
-            indications: vec![],
+            indications: vec![Indication::Reset { cause: Cause::NetworkCongestion, diagnostic: 7 }],
         }
     );
     assert_eq!(a.state(), State::DataTransfer);
@@ -602,6 +605,7 @@ fn a_reset_repeats_what_the_far_end_took_and_had_not_acknowledged() {
 
     let resetting = b.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(b.state(), State::AwaitingResetConfirmation);
+    assert_eq!(resetting.indications, vec![RESET]);
     let requeued = deliver(&resetting, &mut a);
     let again = deliver(&requeued, &mut b);
     assert_eq!(
@@ -778,7 +782,7 @@ fn a_clear_crossing_ours_is_confirmed_and_ends_the_call() {
         Effects {
             transmit: vec![Packet { lci: lci(1), body: PacketBody::ClearConfirmation }],
             timers: Timers { timer: Some(TimerChange::Stop), idle: Some(TimerChange::Stop) },
-            indications: vec![Indication::Closed(Closed::Local)],
+            indications: vec![Indication::Closed(CLEARED)],
         }
     );
     assert_eq!(crossed.transmit[0].encode(), [0x10, 0x01, 0x17]);
@@ -869,7 +873,7 @@ fn why_a_call_closed_reads_as_text() {
         Closed::Peer { cause: Cause::NetworkCongestion, diagnostic: 33, failed: None }.to_string(),
         "cleared by the far end (NetworkCongestion, diagnostic 33)"
     );
-    assert_eq!(Closed::Local.to_string(), "cleared");
+    assert_eq!(CLEARED.to_string(), "cleared (DteOriginated, diagnostic 0)");
     assert_eq!(Closed::Timeout.to_string(), "timed out");
     assert_eq!(Closed::Idle.to_string(), "idle");
 }
@@ -978,7 +982,7 @@ mod paired {
                         .delivered
                         .push(u32::from_be_bytes(data[..].try_into().expect("four bytes"))),
                     Indication::Closed(why) => self.closed = Some(why),
-                    Indication::Connected => {}
+                    Indication::Connected | Indication::Reset { .. } => {}
                 }
             }
             effects.transmit
@@ -1175,7 +1179,7 @@ mod paired {
             pair.to_b.extend(goodbye);
             pair.settle()?;
             let b = pair.b.as_ref().expect("B answered");
-            prop_assert_eq!(pair.a.closed, Some(Closed::Local));
+            prop_assert_eq!(pair.a.closed, Some(CLEARED));
             prop_assert_eq!(
                 b.closed,
                 Some(Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0, failed: None })
@@ -1219,7 +1223,7 @@ fn data_whose_n_r_acknowledges_nothing_sent_resets_the_call() {
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
                 idle: Some(TimerChange::Stop)
             },
-            indications: vec![],
+            indications: vec![RESET],
         }
     );
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
@@ -1310,7 +1314,7 @@ fn data_out_of_sequence_is_acknowledged_and_resets_the_call() {
                 timer: Some(TimerChange::Start(Duration::from_secs(180))),
                 idle: Some(TimerChange::Stop)
             },
-            indications: vec![],
+            indications: vec![RESET],
         }
     );
     assert_eq!(b.state(), State::AwaitingResetConfirmation);
@@ -1352,7 +1356,7 @@ fn a_piece_lost_on_the_way_is_sent_again_and_every_piece_arrives_once_in_order()
         to_a = deliver(&to_b, &mut b);
         heard.append(&mut to_a.indications);
     }
-    let wanted: Vec<Indication> = pieces
+    let mut wanted: Vec<Indication> = pieces
         .iter()
         .map(|piece| Indication::Data {
             data: Bytes::from_static(piece),
@@ -1360,6 +1364,7 @@ fn a_piece_lost_on_the_way_is_sent_again_and_every_piece_arrives_once_in_order()
             more: false,
         })
         .collect();
+    wanted.insert(2, RESET);
     assert_eq!(heard, wanted);
     assert_eq!((a.state(), b.state()), (State::DataTransfer, State::DataTransfer));
 }
@@ -1449,4 +1454,17 @@ fn a_call_cleared_for_idleness_ends_as_idle() {
     let confirmed = deliver(&cleared, &mut b);
     let ended = deliver(&confirmed, &mut a);
     assert_eq!(ended.indications, vec![Indication::Closed(Closed::Idle)]);
+}
+
+#[test]
+fn a_clear_the_far_end_never_confirms_ends_the_call_as_what_it_was_cleared_for() {
+    let params = Params { idle: Some(Duration::from_secs(60)), ..Params::default() };
+    let (mut idle, _) = connected_with(params);
+    let _ = idle.idle_expired();
+    assert_eq!(idle.timer_expired().indications, vec![Indication::Closed(Closed::Idle)]);
+
+    let (mut ours, _) = connected();
+    let _ = ours.clear(Cause::NumberBusy, 7);
+    let closed = Closed::Local { cause: Cause::NumberBusy, diagnostic: 7 };
+    assert_eq!(ours.timer_expired().indications, vec![Indication::Closed(closed)]);
 }

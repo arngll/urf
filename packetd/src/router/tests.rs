@@ -423,7 +423,9 @@ fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
             .into_iter()
             .map(|request| match request {
                 Request::Data { data, .. } => data[0],
-                Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
+                Request::Qualified { .. } | Request::Disconnect(_) => {
+                    panic!("not a frame for its neighbor")
+                }
             })
             .collect()
     };
@@ -450,7 +452,9 @@ fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
         let before = taken.len();
         taken.extend(attachment.all_asked().into_iter().map(|request| match request {
             Request::Data { data, .. } => data[0],
-            Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
+            Request::Qualified { .. } | Request::Disconnect(_) => {
+                panic!("not a frame for its neighbor")
+            }
         }));
         if taken.len() == before {
             break;
@@ -547,7 +551,9 @@ fn raw_sent(attachment: &Attachment) -> Vec<Bytes> {
         .into_iter()
         .map(|request| match request {
             Request::Data { data, .. } => data,
-            Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
+            Request::Qualified { .. } | Request::Disconnect(_) => {
+                panic!("not a frame for its neighbor")
+            }
         })
         .collect()
 }
@@ -558,7 +564,9 @@ fn netrom_frames_sent(attachment: &Attachment) -> Vec<Frame> {
         .into_iter()
         .map(|request| match request {
             Request::Data { data, .. } => Frame::parse(&data).expect("a NET/ROM frame"),
-            Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
+            Request::Qualified { .. } | Request::Disconnect(_) => {
+                panic!("not a frame for its neighbor")
+            }
         })
         .collect()
 }
@@ -677,7 +685,7 @@ fn netrom_frames(link: &session::Attachment) -> Vec<Bytes> {
         .into_iter()
         .filter_map(|request| match request {
             Request::Data { data, .. } => Some(data),
-            Request::Disconnect(_) => None,
+            Request::Qualified { .. } | Request::Disconnect(_) => None,
         })
         .collect()
 }
@@ -864,6 +872,7 @@ fn carry(
         match request {
             Request::Data { data, .. } if lose(to.call(), &data) => {}
             Request::Data { data, .. } => to.hears(from.call(), data, now),
+            Request::Qualified { data, .. } => panic!("AX.25 has no Q bit: {data:?}"),
             Request::Disconnect(_) => {
                 from.link_gone(to.call());
                 to.link_gone(from.call());
@@ -1245,6 +1254,41 @@ fn a_session_that_aborts_its_circuit_is_closed_at_once_and_the_far_end_asked_to_
     router.on_local(via, &says(Opcode::DisconnectAck));
     assert!(router.served.is_empty());
     assert!(router.circuits.get(circuit).is_none());
+}
+
+#[test]
+fn a_circuit_reads_whole_packets_and_one_the_far_end_resets_says_so() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (_to_a, link) = session::attach();
+    router.links.adopt(via, link, || None);
+    let (_, mut caller) = places(&mut router, calling(via.id, id("N7LEM")));
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    let says = |tx, opcode, more, info: &[u8]| {
+        let header = TransportHeader::new(circuit.index, circuit.id, tx, 0, opcode);
+        Frame::new(
+            NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7),
+            &header.with_flags(more, false, false),
+            info,
+        )
+    };
+    let ack = TransportHeader::new(circuit.index, circuit.id, 5, 9, Opcode::ConnectAck);
+    let network = NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7);
+    router.on_local(via, &Frame::new(network, &ack, &[2]));
+    while caller.try_recv().is_some() {}
+
+    router.on_local(via, &says(0, Opcode::Information, true, b"in two "));
+    assert_eq!(caller.try_recv(), None);
+    router.on_local(via, &says(1, Opcode::Information, false, b"pieces"));
+    let whole = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"in two pieces") };
+    assert_eq!(caller.try_recv(), Some(whole));
+
+    router.on_local(via, &says(2, Opcode::Information, true, b"cut "));
+    let reset = TransportHeader::new(5, 9, 0, 0, Opcode::Reset);
+    let network = NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7);
+    router.on_local(via, &Frame::new(network, &reset, &[]));
+    assert_eq!(caller.try_recv(), Some(Received::Lost(session::Loss::Reassembly)));
+    assert_eq!(caller.try_recv(), Some(Received::Closed(session::Closed::Reset)));
 }
 
 #[test]

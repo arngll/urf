@@ -558,6 +558,7 @@ impl End {
                 let bytes: [u8; 4] = data[..].try_into().expect("a piece is four bytes");
                 self.heard.push(u32::from_be_bytes(bytes));
             }
+            Received::Qualified(data) => panic!("AX.25 has no Q bit: {data:?}"),
             Received::Reset(_) => self.reset = true,
             Received::Lost(why) => panic!("the link lost what the peer sent: {why:?}"),
             Received::Closed(why) => {

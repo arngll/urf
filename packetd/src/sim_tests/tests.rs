@@ -210,7 +210,7 @@ fn the_first_circuit_seeds_hold() {
 /// Over air that loses, repeats and delays frames but takes no modem
 /// away, a call ends as its caller ends it, whatever it is: each end
 /// heard all the other wrote, and both were told the call ended
-/// normally.
+/// normally, the caller of a ROSE call that it cleared it.
 #[test]
 fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
     for seed in 0..16 {
@@ -219,14 +219,21 @@ fn without_a_modem_reset_every_call_ends_as_its_caller_ends_it() {
             let protocol = plan.protocol;
             assert_eq!(outcome.heard[1], outcome.written[0], "seed {seed}, {protocol:?}");
             assert_eq!(outcome.heard[0], outcome.written[1], "seed {seed}, {protocol:?}");
+            let caller = match protocol {
+                Protocol::Rose | Protocol::RoseTransit => CLEARED,
+                _ => session::Closed::Normal,
+            };
             assert_eq!(
                 outcome.closed,
-                [Some(session::Closed::Normal), Some(session::Closed::Normal)],
+                [Some(caller), Some(session::Closed::Normal)],
                 "seed {seed}, {protocol:?}"
             );
         }
     }
 }
+
+const CLEARED: session::Closed =
+    session::Closed::Cleared { cause: 0, diagnostic: 0, failed_at: None, local: true };
 
 /// [`clean`], the call a ROSE call between the stations' switches.
 fn clean_rose(pieces: u32) -> Plan {
@@ -243,7 +250,7 @@ fn a_clean_channel_carries_a_rose_call_everything_both_ways_and_leaves_nothing_b
     let outcome = run(7, clean_rose(50));
     assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
     assert_eq!(outcome.heard[0], (1_000_000..1_000_050).collect::<Vec<u32>>());
-    assert_eq!(outcome.closed, [Some(session::Closed::Normal), Some(session::Closed::Normal)]);
+    assert_eq!(outcome.closed, [Some(CLEARED), Some(session::Closed::Normal)]);
     assert_eq!(outcome.left, vec![(0, 0), (0, 0)]);
     assert_eq!(check(7, &outcome), Ok(()));
 }
@@ -324,7 +331,7 @@ fn a_clean_channel_carries_a_switched_rose_call_and_leaves_nothing_behind() {
     let outcome = run(7, clean_rose_transit(50));
     assert_eq!(outcome.heard[1], (0..50).collect::<Vec<u32>>());
     assert_eq!(outcome.heard[0], (1_000_000..1_000_050).collect::<Vec<u32>>());
-    assert_eq!(outcome.closed, [Some(session::Closed::Normal), Some(session::Closed::Normal)]);
+    assert_eq!(outcome.closed, [Some(CLEARED), Some(session::Closed::Normal)]);
     assert_eq!(outcome.left, vec![(0, 0), (0, 0), (0, 0)]);
     assert_eq!(outcome.pairings, 0);
     assert_eq!(check(7, &outcome), Ok(()));

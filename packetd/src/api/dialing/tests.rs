@@ -31,7 +31,7 @@ fn a_call_that_never_connected_says_why_in_its_protocols_terms() {
         let cause = rose::Cause { cause, diagnostic };
         Cause::Protocol(rose::Cleared { cause, local, failed_at: None })
     };
-    let busy = Closed::Cleared { cause: 1, diagnostic: 7, failed_at: None };
+    let busy = Closed::Cleared { cause: 1, diagnostic: 7, failed_at: None, local: false };
     assert_eq!(Rose::failed(busy), cleared(1, 7, false));
     assert_eq!(Rose::failed(Closed::Timeout), cleared(0, 0, true));
     assert_eq!(Rose::failed(Closed::Busy), Cause::Local(Local::NoRoom));

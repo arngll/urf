@@ -778,6 +778,7 @@ fn a_call_cleared_while_data_is_kept_hands_it_out_before_closed() {
         cause: 0x01,
         diagnostic: 0,
         failed_at: None,
+        local: false,
     }));
     assert_eq!(heard, wanted);
 }
@@ -1001,6 +1002,7 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
                 cause: 0x09,
                 diagnostic: 0,
                 failed_at: None,
+                local: false,
             }),
         ]
     );
@@ -1593,6 +1595,7 @@ fn a_call_over_the_loopback_refused_is_cleared_as_one_off_the_air_is() {
             cause: 0x05,
             diagnostic: 120,
             failed_at: None,
+            local: false,
         }))
     );
 }
@@ -1607,7 +1610,12 @@ async fn a_caller_that_clears_a_held_call_abandons_it_with_its_cause() {
     });
     assert_eq!(
         held.abandoned().await,
-        crate::session::Closed::Cleared { cause: 0x09, diagnostic: 0x42, failed_at: None }
+        crate::session::Closed::Cleared {
+            cause: 0x09,
+            diagnostic: 0x42,
+            failed_at: None,
+            local: false,
+        }
     );
     drop(held);
     neighbored.stop();
@@ -1651,7 +1659,12 @@ fn a_call_the_far_end_clears_tells_its_session_the_cause_and_diagnostic() {
     });
     assert_eq!(
         closed,
-        Some(crate::session::Closed::Cleared { cause: 0x09, diagnostic: 0x42, failed_at: None })
+        Some(crate::session::Closed::Cleared {
+            cause: 0x09,
+            diagnostic: 0x42,
+            failed_at: None,
+            local: false,
+        })
     );
     neighbored.stop();
 }
@@ -1675,6 +1688,7 @@ fn a_clear_that_says_where_the_call_failed_tells_its_session() {
                 cause: 0x01,
                 diagnostic: 0x42,
                 failed_at: Some(at),
+                local: false,
             }),
         ]
     );
@@ -1785,6 +1799,80 @@ fn a_call_given_up_is_cleared_with_the_cause_its_session_gives() {
     let cause = Cause::from(0x11);
     let clear = PacketBody::ClearRequest { cause, diagnostic: 3, facilities: bytes::Bytes::new() };
     assert_eq!(r.heard(), vec![on(lci(1), clear)]);
+}
+
+#[test]
+fn a_call_reads_whole_packets_with_their_q_bit_and_a_reset_with_its_cause() {
+    use crate::session::{Clear, Loss, Received, Reset};
+    let (mut rose, _l, r) = switching();
+    let (mut reader, _writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = told(&mut reader);
+    let piece = |ns: u8, q, more, data: &'static [u8]| {
+        let zero = urf_protocol::seq::Seq::zero(protocol::seq::Mod8);
+        let ns = (0..ns).fold(zero, |seq, _| seq.next());
+        let data = bytes::Bytes::from_static(data);
+        on(lci(1), PacketBody::Data { ns, nr: zero, q, more, data })
+    };
+    r.sends(&mut rose, &piece(0, true, true, b"qual"));
+    assert_eq!(told(&mut reader), vec![]);
+    r.sends(&mut rose, &piece(1, true, false, b"ified"));
+    let qualified = Received::Qualified(bytes::Bytes::from_static(b"qualified"));
+    assert_eq!(told(&mut reader), vec![qualified]);
+
+    r.sends(&mut rose, &piece(2, false, true, b"cut "));
+    let (cause, diagnostic) = (Cause::NetworkCongestion, 7);
+    r.sends(&mut rose, &on(lci(1), PacketBody::ResetRequest { cause, diagnostic }));
+    let reset = Reset::Rose(Clear { cause: u8::from(cause), diagnostic });
+    assert_eq!(told(&mut reader), vec![Received::Lost(Loss::Reassembly), Received::Reset(reset)]);
+    r.sends(&mut rose, &piece(0, false, false, b"next"));
+    let next = bytes::Bytes::from_static(b"next");
+    assert_eq!(told(&mut reader), vec![data_received(next)]);
+}
+
+fn data_received(data: bytes::Bytes) -> crate::session::Received {
+    crate::session::Received::Data { pid: urf_protocol::ax25::Pid::NoLayer3, data }
+}
+
+#[test]
+fn qualified_data_goes_with_the_q_bit_on_every_piece() {
+    let (mut rose, _l, r) = switching();
+    let (_reader, _writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = r.heard();
+    let data = bytes::Bytes::from(vec![b'q'; 254]);
+    let (key, now) = ((r.via, lci(1)), rose.now);
+    let asks = crate::session::Request::Qualified { data, paclen: None };
+    assert!(rose.step(Picked::Session(key, Ok(asks)), now));
+    let sent: Vec<(bool, bool, usize)> = r
+        .heard()
+        .into_iter()
+        .map(|packet| match packet.body {
+            PacketBody::Data { q, more, data, .. } => (q, more, data.len()),
+            other => panic!("data, not {other:?}"),
+        })
+        .collect();
+    assert_eq!(sent, vec![(true, true, 253), (true, false, 1)]);
+}
+
+#[test]
+fn a_call_this_end_clears_says_so_with_the_cause_it_gave() {
+    let (mut rose, _l, r) = switching();
+    let (mut reader, writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = told(&mut reader);
+    writer.clear(crate::session::Clear { cause: 0x11, diagnostic: 3 }).unwrap();
+    let (key, now) = ((r.via, lci(1)), rose.now);
+    let asked = rose.calls[&key].session.attachment().expect("served").asked().unwrap();
+    assert!(rose.step(Picked::Session(key, Ok(asked)), now));
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    let closed = crate::session::Closed::Cleared {
+        cause: 0x11,
+        diagnostic: 3,
+        failed_at: None,
+        local: true,
+    };
+    assert_eq!(told(&mut reader), vec![crate::session::Received::Closed(closed)]);
 }
 
 #[test]

@@ -1392,6 +1392,56 @@ fn a_frame_outside_a_batch_is_read_after_the_lost_batch() {
     assert!(matches!(peer.lt.link, Link::Connected(_)));
 }
 
+#[test]
+fn a_batch_or_a_unit_cut_off_by_a_reset_or_a_close_is_lost_before_it() {
+    let sabme = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabme, Poll::Poll);
+    let batch = || (Pid::CompressedMore, Bytes::from_static(b"frag"));
+    let first_of_three = || (Pid::SegmentationFragment, Bytes::from_static(&[0x82, 0xF0, b'a']));
+    for (cut, loss) in
+        [(batch(), session::Loss::Interleaved), (first_of_three(), session::Loss::Reassembly)]
+    {
+        let mut peer = Peer::connected(true);
+        assert_eq!(peer.sends(std::slice::from_ref(&cut)), vec![]);
+        deliver(&mut peer.lt, &peer.frame_tx, &sabme);
+        let told: Vec<_> = std::iter::from_fn(|| peer.session.try_recv()).collect();
+        assert_eq!(told, vec![Received::Lost(loss), Received::Reset(Reset::Remote)]);
+
+        let mut peer = Peer::connected(true);
+        assert_eq!(peer.sends(&[cut]), vec![]);
+        deliver(&mut peer.lt, &peer.frame_tx, &disc_frame());
+        let told: Vec<_> = std::iter::from_fn(|| peer.session.try_recv()).collect();
+        assert_eq!(told, vec![Received::Lost(loss), Received::Closed(Closed::Normal)]);
+    }
+}
+
+#[test]
+fn a_link_reaped_for_idleness_says_so() {
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    let kill = test_link_params().kill_timeout.expect("the test links reap");
+    lt.reap_if_idle_at(Instant::now() + kill + Duration::from_secs(1));
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(&mut lt, &frame_tx, &ua);
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Idle)));
+}
+
+#[test]
+fn a_link_started_over_after_a_frmr_says_so() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"taken")).unwrap();
+    lt.process_requests();
+    assert_eq!(i_frame_info(&port_rx), b"taken");
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rr, 1));
+    let frmr = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Frmr, Final::Final);
+    deliver(&mut lt, &frame_tx, &frmr);
+    let attempt = Received::Progress(session::Progress::Attempt { number: 1, of: 11 });
+    assert_eq!(session.try_recv(), Some(attempt));
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(&mut lt, &frame_tx, &ua);
+    assert_eq!(session.try_recv(), Some(Received::Reset(Reset::FrameReject)));
+}
+
 /// TLA+ Trace 4: Disconnect clears compress session state.
 ///
 /// The session state must be cleared — no stale data.

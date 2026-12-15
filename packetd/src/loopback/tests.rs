@@ -90,7 +90,7 @@ fn a_call_refused_is_never_connected_and_carries_the_cause_given() {
 
     let (mut caller, _to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
     ringing(&calls).refuse(Some(Clear { cause: 0x01, diagnostic: 7 }));
-    let cleared = Closed::Cleared { cause: 0x01, diagnostic: 7, failed_at: None };
+    let cleared = Closed::Cleared { cause: 0x01, diagnostic: 7, failed_at: None, local: false };
     assert_eq!(told(&mut caller), Some(Received::Closed(cleared)));
 }
 
@@ -113,7 +113,7 @@ fn a_call_cleared_with_a_cause_tells_the_far_end_the_cause() {
     let (_caller, to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
     let mut held = ringing(&calls);
     to_callee.clear(Clear { cause: 0x11, diagnostic: 3 }).unwrap();
-    let cleared = Closed::Cleared { cause: 0x11, diagnostic: 3, failed_at: None };
+    let cleared = Closed::Cleared { cause: 0x11, diagnostic: 3, failed_at: None, local: false };
     assert_eq!(gives_up(&mut held), cleared);
 
     let ((_caller, to_callee), (mut callee, _to_caller)) = connected();
@@ -205,7 +205,7 @@ fn an_end_that_aborts_takes_the_other_down_however_little_it_reads() {
     to_callee.abort(Some(Clear { cause: 0x11, diagnostic: 3 }));
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
     let last = std::iter::from_fn(|| told(&mut callee)).last();
-    let cleared = Closed::Cleared { cause: 0x11, diagnostic: 3, failed_at: None };
+    let cleared = Closed::Cleared { cause: 0x11, diagnostic: 3, failed_at: None, local: false };
     assert_eq!(last, Some(Received::Closed(cleared)));
 }
 

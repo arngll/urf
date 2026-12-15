@@ -1848,7 +1848,7 @@ fn a_reset_closes_the_circuit_whose_far_end_it_names() {
         panic!("our circuit");
     };
     assert_eq!(closed, ours);
-    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Peer)]);
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Reset)]);
     assert_eq!(effects.transmit, vec![]);
     assert_eq!(circuits.len(), 0);
 }
@@ -1882,7 +1882,7 @@ fn a_reset_naming_the_pair_in_either_place_closes_the_circuit() {
             panic!("our circuit: {header:?}");
         };
         assert_eq!(closed, ours);
-        assert_eq!(effects.indications, vec![Indication::Closed(Closed::Peer)]);
+        assert_eq!(effects.indications, vec![Indication::Closed(Closed::Reset)]);
         assert_eq!(effects.transmit, vec![]);
         assert_eq!(circuits.len(), 0);
     }
