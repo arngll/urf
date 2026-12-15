@@ -29,7 +29,8 @@ use urf::types::station;
 
 use crate::listener::{Incoming, Listeners};
 use crate::port;
-use crate::session::{self, Attachment, Closed, Established, Received, Request};
+use crate::served::{Decision, Held, Reply};
+use crate::session::{self, Attachment, Clear, Closed, Established, Received, Request};
 
 /// Serve a call to one of this station's own addresses.
 ///
@@ -38,13 +39,12 @@ use crate::session::{self, Attachment, Closed, Established, Received, Request};
 /// session is told [`Closed::NoRoute`] and no thread is left behind.
 pub(crate) fn serve(listeners: &Listeners, key: (station::Id, station::Id)) -> session::Session {
     let (ours, caller) = session::attach();
-    hand_over(listeners, ours, key.1, |session| Incoming::Link {
+    hand_over(listeners, ours, key.1, Closed::Normal, |held| Incoming::Held {
         key,
         port: port::LOCAL,
         via: vec![],
         modulus: urf_protocol::ax25::Modulus::Mod128,
-        session,
-        on_layer3_link: false,
+        held,
     });
     caller
 }
@@ -60,26 +60,71 @@ pub(crate) fn hand_over(
     listeners: &Listeners,
     ours: Attachment,
     dialled: impl std::fmt::Display,
-    call: impl FnOnce(session::Session) -> Incoming,
+    refused: Closed,
+    call: impl FnOnce(Held) -> Incoming,
 ) {
     let named = dialled.to_string();
-    let (theirs, callee) = session::attach();
-    if listeners.offer(call(callee)).is_err() {
+    let (decide, decided) = crossbeam_channel::bounded(1);
+    let (held, abandoning) = Held::new(move |decision| {
+        let _ = decide.send(decision);
+    });
+    if listeners.offer(call(held)).is_err() {
         info!(dialled = %named, "nobody answers there");
         ours.send_closed(Closed::NoRoute);
         return;
     }
     std::thread::Builder::new()
         .name(format!("loopback {named}"))
-        .spawn(move || join(ours, theirs, &named))
+        .spawn(move || match ring(&ours, &decided) {
+            Rung::Accepted(reply, written) => {
+                let (theirs, callee) = session::attach();
+                reply.send(Some(callee));
+                join(ours, theirs, written, &named);
+            }
+            Rung::Refused(clear) => ours.send_closed(clear.map_or(refused, Closed::from)),
+            Rung::GivenUp => {
+                abandoning.abandon(Closed::Normal);
+                ours.send_closed(Closed::Normal);
+            }
+        })
         .expect("a thread for the loopback");
 }
 
+enum Rung {
+    Accepted(Reply, Vec<Request>),
+    Refused(Option<Clear>),
+    GivenUp,
+}
+
+fn ring(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision>) -> Rung {
+    let mut written = Vec::new();
+    let full = crossbeam_channel::never();
+    loop {
+        let requests = if written.len() < session::DOWN_CAPACITY { ours.requests() } else { &full };
+        crossbeam_channel::select! {
+            recv(decided) -> decision => return match decision {
+                Ok(Decision::Accept(reply)) => Rung::Accepted(reply, written),
+                Ok(Decision::Refuse(clear)) => Rung::Refused(clear),
+                Err(crossbeam_channel::RecvError) => Rung::Refused(None),
+            },
+            recv(requests) -> request => match request {
+                Ok(request @ Request::Data { .. }) => written.push(request),
+                Ok(Request::Disconnect) | Err(crossbeam_channel::RecvError) => {
+                    return Rung::GivenUp;
+                }
+            },
+        }
+    }
+}
+
 /// Pass what each end writes to the other until one of them goes.
-fn join(a: Attachment, b: Attachment, dialled: &str) {
+fn join(a: Attachment, b: Attachment, written: Vec<Request>, dialled: &str) {
     let up = || Received::Connected(Established::Loopback);
     if !(tell(&a, up()) && tell(&b, up())) {
         return;
+    }
+    for request in written {
+        carry(Ok(request), &b);
     }
     let (why_a, why_b) = loop {
         crossbeam_channel::select! {

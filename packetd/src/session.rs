@@ -169,6 +169,18 @@ pub(crate) enum Closed {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Clear {
+    pub(crate) cause: u8,
+    pub(crate) diagnostic: u8,
+}
+
+impl From<Clear> for Closed {
+    fn from(Clear { cause, diagnostic }: Clear) -> Self {
+        Self::Cleared { cause, diagnostic, failed_at: None }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Outstanding {
     pub(crate) unsent: usize,

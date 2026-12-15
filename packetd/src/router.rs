@@ -935,8 +935,13 @@ impl Router {
                     let me = self.node;
                     info!(%node, %user, "a circuit to ourselves, over the loopback");
                     let window = self.params.window.get();
-                    crate::loopback::hand_over(self.switch.listeners(), session, node, |s| {
-                        crate::listener::Incoming::Circuit {
+                    let refused = session::Closed::Normal;
+                    crate::loopback::hand_over(
+                        self.switch.listeners(),
+                        session,
+                        node,
+                        refused,
+                        |held| crate::listener::Incoming::Circuit {
                             port: port::LOCAL,
                             node: me,
                             user,
@@ -944,9 +949,9 @@ impl Router {
                             window,
                             neighbor: me,
                             by_inp3: false,
-                            session: crate::listener::Answer::Up(s),
-                        }
-                    });
+                            held,
+                        },
+                    );
                     return;
                 }
                 let Some(hop) = self.table.hop(node) else {
@@ -1165,7 +1170,6 @@ impl Router {
         by_inp3: bool,
     ) {
         let held = self.holding.hold(id, ());
-        let session = crate::listener::Answer::Held(held);
         let call = Incoming::Circuit {
             port: via.port,
             node,
@@ -1174,7 +1178,7 @@ impl Router {
             window: window.get(),
             neighbor: via.id,
             by_inp3,
-            session,
+            held,
         };
         if self.switch.listeners().offer(call).is_ok() {
             self.answered_at.insert(id, dialled);
@@ -1189,7 +1193,7 @@ impl Router {
         while let Some(answer) = self.holding.next() {
             match answer {
                 served::Answer::Accept(id, (), reply) => reply.send(self.accept_held(id)),
-                served::Answer::Refuse(id, ()) => {
+                served::Answer::Refuse(id, (), _) => {
                     self.answered_at.remove(&id);
                     self.drive(id, Circuit::refuse);
                 }

@@ -16,7 +16,7 @@ use bytes::Bytes;
 use crossbeam_channel::Receiver;
 use urf_protocol::ax25::Pid;
 
-use crate::session::{self, Attachment, Received, Request, Session};
+use crate::session::{self, Attachment, Clear, Received, Request, Session};
 
 /// How often the links are polled when nothing else happens.
 pub(crate) const POLL: Duration = Duration::from_millis(200);
@@ -341,7 +341,7 @@ mod picking_tests;
 
 enum Answered<K> {
     Accept(K, u64, Reply),
-    Refuse(K, u64),
+    Refuse(K, u64, Option<Clear>),
 }
 
 pub(crate) struct Reply(tokio::sync::oneshot::Sender<Option<Session>>);
@@ -352,11 +352,15 @@ impl Reply {
     }
 }
 
-type Answering = Box<dyn FnOnce(Option<Reply>) + Send>;
+pub(crate) enum Decision {
+    Accept(Reply),
+    Refuse(Option<Clear>),
+}
+
+type Answering = Box<dyn FnOnce(Decision) + Send>;
 
 pub(crate) struct Held {
     answering: Option<Answering>,
-    #[cfg_attr(not(test), expect(dead_code))]
     abandoned: tokio::sync::oneshot::Receiver<session::Closed>,
 }
 
@@ -369,7 +373,7 @@ impl Abandoning {
 }
 
 impl Held {
-    pub(crate) fn new(answer: impl FnOnce(Option<Reply>) + Send + 'static) -> (Self, Abandoning) {
+    pub(crate) fn new(answer: impl FnOnce(Decision) + Send + 'static) -> (Self, Abandoning) {
         let (abandoning, abandoned) = tokio::sync::oneshot::channel();
         (Self { answering: Some(Box::new(answer)), abandoned }, Abandoning(abandoning))
     }
@@ -379,14 +383,29 @@ impl Held {
         (&mut self.abandoned).await.unwrap_or(session::Closed::DaemonShutdown)
     }
 
-    pub(crate) async fn accept(self) -> Option<Session> {
-        self.answer().await.ok().flatten()
+    pub(crate) async fn accept(mut self) -> Result<Session, session::Closed> {
+        match self.accepted().await {
+            Ok(Some(session)) => Ok(session),
+            Ok(None) | Err(_) => Err((&mut self.abandoned).await.unwrap_or(session::Closed::Busy)),
+        }
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn refuse(mut self, clear: Option<Clear>) {
+        if let Some(answer) = self.answering.take() {
+            answer(Decision::Refuse(clear));
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<Session>> {
+        self.accepted()
+    }
+
+    fn accepted(&mut self) -> tokio::sync::oneshot::Receiver<Option<Session>> {
         let (reply, session) = tokio::sync::oneshot::channel();
         if let Some(answer) = self.answering.take() {
-            answer(Some(Reply(reply)));
+            answer(Decision::Accept(Reply(reply)));
         }
         session
     }
@@ -395,14 +414,14 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         if let Some(answer) = self.answering.take() {
-            answer(None);
+            answer(Decision::Refuse(None));
         }
     }
 }
 
 pub(crate) enum Answer<K, V> {
     Accept(K, V, Reply),
-    Refuse(K, V),
+    Refuse(K, V, Option<Clear>),
 }
 
 pub(crate) struct Holding<K: Copy, V = ()> {
@@ -421,10 +440,10 @@ impl<K: Copy + Ord + Send + 'static, V> Holding<K, V> {
     pub(crate) fn hold(&mut self, key: K, value: V) -> Held {
         self.serial += 1;
         let (answers, serial) = (self.answers.0.clone(), self.serial);
-        let (held, abandoning) = Held::new(move |reply| {
-            let _ = answers.send(match reply {
-                Some(reply) => Answered::Accept(key, serial, reply),
-                None => Answered::Refuse(key, serial),
+        let (held, abandoning) = Held::new(move |decision| {
+            let _ = answers.send(match decision {
+                Decision::Accept(reply) => Answered::Accept(key, serial, reply),
+                Decision::Refuse(clear) => Answered::Refuse(key, serial, clear),
             });
         });
         self.held.insert(key, (serial, value, abandoning));
@@ -455,9 +474,9 @@ impl<K: Copy + Ord + Send + 'static, V> Holding<K, V> {
                     Some(value) => return Some(Answer::Accept(key, value, reply)),
                     None => reply.send(None),
                 },
-                Answered::Refuse(key, serial) => {
+                Answered::Refuse(key, serial, clear) => {
                     if let Some(value) = self.take(key, serial) {
-                        return Some(Answer::Refuse(key, value));
+                        return Some(Answer::Refuse(key, value, clear));
                     }
                 }
             }

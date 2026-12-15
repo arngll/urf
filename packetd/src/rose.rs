@@ -51,7 +51,7 @@ use crate::listener::Incoming;
 use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Serving};
-use crate::session::{self, Attachment, Established, Progress, Received, Request};
+use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
 
@@ -420,8 +420,9 @@ impl Rose {
                 served::Answer::Accept(key, session, reply) => {
                     reply.send(self.accept_held(key, session));
                 }
-                served::Answer::Refuse(key, _) => {
-                    self.drive(key, |c| c.clear(Cause::NetworkCongestion, NOBODY_LISTENS));
+                served::Answer::Refuse(key, _, clear) => {
+                    let Clear { cause, diagnostic } = clear.unwrap_or(UNWANTED);
+                    self.drive(key, |c| c.clear(Cause::from(cause), diagnostic));
                 }
             }
         }
@@ -906,7 +907,7 @@ impl Rose {
             user: facilities.calling.call,
             via: facilities.calling.digis.iter().rev().copied().collect(),
             neighbor: via.id,
-            session: crate::listener::Answer::Held(held),
+            held,
         });
         if offered.is_ok() {
             info!(neighbor = %via.id, %lci, calling = %facilities.calling.address.hyphenated(),
@@ -1310,8 +1311,12 @@ impl Rose {
     ) {
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
         let (here, node) = (self.address, self.node);
-        crate::loopback::hand_over(self.switch.listeners(), attachment, dst, |session| {
-            crate::listener::Incoming::Rose {
+        crate::loopback::hand_over(
+            self.switch.listeners(),
+            attachment,
+            dst,
+            UNWANTED.into(),
+            |held| crate::listener::Incoming::Rose {
                 port: crate::port::LOCAL,
                 called: dst,
                 callsign,
@@ -1319,9 +1324,9 @@ impl Rose {
                 user,
                 via: vec![],
                 neighbor: node,
-                session: crate::listener::Answer::Up(session),
-            }
-        });
+                held,
+            },
+        );
     }
 
     /// The id of a call this node places, which a switch it loops back
@@ -1633,6 +1638,7 @@ fn refused_here(lci: Lci, cause: Cause, at: &Failed) -> Packet {
 }
 
 const NOBODY_LISTENS: u8 = 120;
+const UNWANTED: Clear = Clear { cause: 0x05, diagnostic: NOBODY_LISTENS };
 
 fn cleared_here(lci: Lci, cause: Cause, diagnostic: u8, at: &Failed) -> Packet {
     Packet {

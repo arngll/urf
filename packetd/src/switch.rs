@@ -1423,8 +1423,8 @@ impl Handle {
         let serial = self.shared.holds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let call = Some((frame, origin));
         let call = Held { switch: self.clone(), port: port_id, key, serial, call };
-        let (held, abandoning) = crate::served::Held::new(move |reply| {
-            if let Some(reply) = reply {
+        let (held, abandoning) = crate::served::Held::new(move |decision| {
+            if let crate::served::Decision::Accept(reply) = decision {
                 reply.send(call.accept());
             }
         });

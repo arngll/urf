@@ -107,7 +107,7 @@ impl Rings for Netrom {
         call: Incoming,
         link: impl Fn(port::Num) -> Link,
     ) -> Option<(netrom::Caller, Answer)> {
-        let Incoming::Circuit { port, node, user, dialled, window, neighbor, session, .. } = call
+        let Incoming::Circuit { port, node, user, dialled, window, neighbor, held, .. } = call
         else {
             return None;
         };
@@ -117,7 +117,7 @@ impl Rings for Netrom {
             window: u32::from(window),
             through: ax25::NeighborLinked { neighbor, link: link(port) },
         };
-        Some((caller, session))
+        Some((caller, Answer::Held(held)))
     }
 
     fn ended(why: session::Closed) -> Cause<netrom::Ended> {
@@ -138,7 +138,7 @@ impl Rings for Rose {
     const ANSWER_TIME: Duration = Duration::from_secs(60);
 
     fn caller(call: Incoming, link: impl Fn(port::Num) -> Link) -> Option<(rose::Caller, Answer)> {
-        let Incoming::Rose { port, called, callsign, calling, user, via, neighbor, session } = call
+        let Incoming::Rose { port, called, callsign, calling, user, via, neighbor, held } = call
         else {
             return None;
         };
@@ -148,7 +148,7 @@ impl Rings for Rose {
             via: path(via),
             through: ax25::NeighborLinked { neighbor, link: link(port) },
         };
-        Some((caller, session))
+        Some((caller, Answer::Held(held)))
     }
 
     fn ended(why: session::Closed) -> Cause<rose::Cleared> {

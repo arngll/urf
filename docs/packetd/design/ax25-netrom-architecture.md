@@ -4254,11 +4254,15 @@ call.  A NET/ROM call is held the same way: the router keeps the
 circuit awaiting accept and offers it, and `Accept` sends the CONNECT
 ACK, a refusal or the hold running out the choked one, and so is a
 ROSE call, its CALL ACCEPTED going on `Accept` and a refusal clearing
-it as one nobody listens for.  Both are a `served::Held`, handed out by
+it with the cause and diagnostic given, or as one nobody listens for
+when none is.  Both are a `served::Held`, handed out by
 the thread's `served::Holding`, and so is the switch's AX.25 hold, which
 it makes with `served::Held::new` around its `switch::Held`.  A caller
 that disconnects or clears a call while it is held has abandoned it,
-and whoever holds it is told (`Held::abandoned`).
+and whoever holds it is told (`Held::abandoned`), as is one that accepts
+it too late (`Held::accept`).  A call over the loopback is held in the
+same way: its caller is told `Connected` when it is accepted, and what
+the caller wrote before then is the first the callee reads.
 
 A call is offered to one listener, the most specific that names what
 was dialed, in the call's own protocol: one that names an SSID before
@@ -4480,7 +4484,8 @@ route:
    numbered if there are several.
 
 **RG2.  Loopback.**  Binding a name adds its loopback route and closing
-the endpoint removes it.  A call that takes it connects without going on
+the endpoint removes it.  A call that takes it rings, and is answered,
+rejected or abandoned, as one off the air is, without anything going on
 the air.  The request's own route comes first, so that a call to a local
 name through a digipeater goes out and comes back.  The loopback
 is reported as a wire, the port `local`, with a bit rate of 0, since it

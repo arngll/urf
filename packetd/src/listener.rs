@@ -110,7 +110,7 @@ pub(crate) enum Incoming {
         /// an INP3 listener answers.
         by_inp3: bool,
         /// The session's end of the circuit.
-        session: Answer,
+        held: Held,
     },
     /// A ROSE virtual call to this node's X.121 address, offered
     /// before it is accepted: taking it is accepting.
@@ -127,7 +127,7 @@ pub(crate) enum Incoming {
         via: Vec<station::Id>,
         neighbor: station::Id,
         /// The session's end of the call.
-        session: Answer,
+        held: Held,
     },
 }
 
@@ -194,26 +194,26 @@ impl Incoming {
             },
             // The remote is the node that asked, and what it dialled
             // is ours.
-            Self::Circuit { node, user, dialled, session, .. } => Taken {
+            Self::Circuit { node, user, dialled, held, .. } => Taken {
                 protocol,
                 remote: Address::Station(node),
                 local: Address::Station(dialled),
                 user: Some(user),
                 called: None,
                 on_layer3_link: false,
-                session,
+                session: Answer::Held(held),
             },
             // A ROSE call: the calling node is the remote, what it
             // dialled is ours, and the operator is from the
             // facilities.
-            Self::Rose { called, callsign, calling, user, session, .. } => Taken {
+            Self::Rose { called, callsign, calling, user, held, .. } => Taken {
                 protocol,
                 remote: Address::X121(calling),
                 local: Address::X121(called),
                 user: Some(user),
                 called: Some(callsign),
                 on_layer3_link: false,
-                session,
+                session: Answer::Held(held),
             },
         }
     }
