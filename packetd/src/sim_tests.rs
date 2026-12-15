@@ -725,7 +725,16 @@ impl Run {
                 };
                 netrom.connect(call).expect("the router runs").0
             }
-            Layer::Rose(rose, _) => rose.connect(x121("NJ7P"), n7lem, nj7p).expect("ROSE runs"),
+            Layer::Rose(rose, _) => {
+                let dial = urf::wire::rose::Dial {
+                    destination: x121("NJ7P"),
+                    called: Some(nj7p),
+                    user: n7lem,
+                    via: urf::wire::rose::Path::DIRECT,
+                    options: urf::wire::Settings::default(),
+                };
+                rose.connect(dial).expect("ROSE runs")
+            }
             Layer::Links => {
                 let caller = &self.stations[0].switch;
                 let me = caller.identity(n7lem, Some(PORT)).expect("N7LEM is on its port");

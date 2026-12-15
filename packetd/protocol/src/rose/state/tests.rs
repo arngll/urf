@@ -167,7 +167,7 @@ fn a_goodbye_waits_for_what_the_session_wrote_to_be_acknowledged() {
     );
 
     // The session hangs up with the far end yet to acknowledge it.
-    let goodbye = a.goodbye();
+    let goodbye = a.goodbye(Cause::DteOriginated, 0);
     assert!(goodbye.transmit.is_empty(), "the CLEAR REQUEST waits: {goodbye:?}");
     assert_eq!(a.state(), State::DataTransfer);
 
@@ -262,7 +262,7 @@ fn a_goodbye_waits_for_the_window_to_hand_over_what_it_holds() {
     let second = a.send(Bytes::from_static(b"two"), false);
     assert!(second.transmit.is_empty(), "the second waits its turn");
 
-    let goodbye = a.goodbye();
+    let goodbye = a.goodbye(Cause::DteOriginated, 0);
     assert!(goodbye.transmit.is_empty(), "{goodbye:?}");
 
     // The first is acknowledged, so the second goes, and only when
@@ -310,7 +310,7 @@ fn a_goodbye_during_a_reset_waits_for_what_the_session_wrote() {
     let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 
-    assert_eq!(a.goodbye(), Effects::default());
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), Effects::default());
     assert_eq!(a.state(), State::AwaitingResetConfirmation);
 
     let again = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ResetConfirmation });
@@ -350,7 +350,7 @@ fn a_goodbye_before_the_call_is_accepted_waits_for_what_the_session_wrote() {
     let (mut a, _) = Call::request(lci(1), facilities(), Params::default());
     let written = a.send(Bytes::from_static(b"73"), false);
     assert_eq!(written, Effects::default(), "queued until the call is up");
-    let goodbye = a.goodbye();
+    let goodbye = a.goodbye(Cause::DteOriginated, 0);
     assert_eq!(goodbye, Effects::default(), "the CLEAR REQUEST waits");
     assert_eq!(a.state(), State::AwaitingCallAccepted);
 
@@ -391,7 +391,7 @@ fn a_goodbye_before_the_call_is_accepted_waits_for_what_the_session_wrote() {
 fn a_goodbye_waiting_for_call_accepted_ends_on_t1_or_a_refusal() {
     let (mut a, _) = Call::request(lci(1), facilities(), Params::default());
     let _ = a.send(Bytes::from_static(b"73"), false);
-    let _ = a.goodbye();
+    let _ = a.goodbye(Cause::DteOriginated, 0);
     let expired = a.timer_expired();
     assert_eq!(
         expired.transmit,
@@ -408,7 +408,7 @@ fn a_goodbye_waiting_for_call_accepted_ends_on_t1_or_a_refusal() {
 
     let (mut b, _) = Call::request(lci(2), facilities(), Params::default());
     let _ = b.send(Bytes::from_static(b"73"), false);
-    let _ = b.goodbye();
+    let _ = b.goodbye(Cause::DteOriginated, 0);
     let refused = b.on_packet(&Packet {
         lci: lci(2),
         body: PacketBody::ClearRequest {
@@ -432,7 +432,7 @@ fn a_goodbye_waiting_for_call_accepted_ends_on_t1_or_a_refusal() {
 #[test]
 fn a_goodbye_with_nothing_owed_clears_at_once() {
     let (mut a, _b) = connected();
-    let clearing = a.goodbye();
+    let clearing = a.goodbye(Cause::DteOriginated, 0);
     assert_eq!(
         clearing.transmit[0].body,
         PacketBody::ClearRequest {
@@ -849,7 +849,7 @@ fn a_clear_on_a_call_clearing_or_gone_does_nothing() {
     let (mut a, _b) = connected();
     let _ = a.clear(Cause::DteOriginated, 0);
     assert_eq!(a.clear(Cause::AccessBarred, 0), Effects::default());
-    assert_eq!(a.goodbye(), Effects::default());
+    assert_eq!(a.goodbye(Cause::DteOriginated, 0), Effects::default());
     assert_eq!(a.state(), State::AwaitingClearConfirmation);
 
     let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::ClearConfirmation });
@@ -871,6 +871,7 @@ fn why_a_call_closed_reads_as_text() {
     );
     assert_eq!(Closed::Local.to_string(), "cleared");
     assert_eq!(Closed::Timeout.to_string(), "timed out");
+    assert_eq!(Closed::Idle.to_string(), "idle");
 }
 
 /// The far end hears of our room only when it changes, and only in
@@ -1170,7 +1171,7 @@ mod paired {
             prop_assert_eq!(pair.a.call.state(), State::DataTransfer);
             prop_assert_eq!(b.call.state(), State::DataTransfer);
 
-            let goodbye = pair.a.act(Call::goodbye);
+            let goodbye = pair.a.act(|call| call.goodbye(Cause::DteOriginated, 0));
             pair.to_b.extend(goodbye);
             pair.settle()?;
             let b = pair.b.as_ref().expect("B answered");
@@ -1404,4 +1405,48 @@ fn room_again_starts_the_limit_over() {
         let _ = b.room(true);
     }
     assert_eq!(b.state(), State::DataTransfer);
+}
+
+fn data_sent(effects: &Effects) -> Vec<(Bytes, bool, bool)> {
+    let data = effects.transmit.iter().filter_map(|packet| match &packet.body {
+        PacketBody::Data { data, q, more, .. } => Some((data.clone(), *q, *more)),
+        _ => None,
+    });
+    data.collect()
+}
+
+#[test]
+fn a_write_longer_than_paclen_goes_in_pieces_marked_m_but_for_the_last() {
+    let params = Params { paclen: NonZeroUsize::new(4).unwrap(), ..Params::default() };
+    let piece = |data: &'static [u8], q, more| (Bytes::from_static(data), q, more);
+    let (mut a, _b) = connected_with(params);
+    let sent = a.send(Bytes::from_static(b"CQ CQ DE"), false);
+    assert_eq!(data_sent(&sent), vec![piece(b"CQ C", false, true), piece(b"Q DE", false, false)]);
+    let sent = a.send(Bytes::from_static(b"N7LEM"), true);
+    assert_eq!(data_sent(&sent), vec![piece(b"N7LE", true, true), piece(b"M", true, false)]);
+    let sent = a.send(Bytes::from_static(b"K"), false);
+    assert_eq!(data_sent(&sent), vec![piece(b"K", false, false)]);
+}
+
+#[test]
+fn a_goodbye_that_waits_goes_with_its_own_cause() {
+    let (mut a, mut b) = connected();
+    let sent = a.send(Bytes::from_static(b"73"), false);
+    assert_eq!(a.goodbye(Cause::NumberBusy, 7), Effects::default());
+    let _ = deliver(&sent, &mut b);
+    let acknowledged = b.timer_expired();
+    let cleared = deliver(&acknowledged, &mut a);
+    let cause = Cause::NumberBusy;
+    let body = PacketBody::ClearRequest { cause, diagnostic: 7, facilities: Bytes::new() };
+    assert_eq!(cleared.transmit, vec![Packet { lci: lci(1), body }]);
+}
+
+#[test]
+fn a_call_cleared_for_idleness_ends_as_idle() {
+    let params = Params { idle: Some(Duration::from_secs(60)), ..Params::default() };
+    let (mut a, mut b) = connected_with(params);
+    let cleared = a.idle_expired();
+    let confirmed = deliver(&cleared, &mut b);
+    let ended = deliver(&confirmed, &mut a);
+    assert_eq!(ended.indications, vec![Indication::Closed(Closed::Idle)]);
 }

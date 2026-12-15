@@ -108,6 +108,20 @@ fn a_caller_that_hangs_up_or_goes_abandons_the_call_it_rings() {
 }
 
 #[test]
+fn a_call_cleared_with_a_cause_tells_the_far_end_the_cause() {
+    let (listeners, calls) = answering_at_nj7p_1();
+    let (_caller, to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let mut held = ringing(&calls);
+    to_callee.clear(Clear { cause: 0x11, diagnostic: 3 }).unwrap();
+    let cleared = Closed::Cleared { cause: 0x11, diagnostic: 3, failed_at: None };
+    assert_eq!(gives_up(&mut held), cleared);
+
+    let ((_caller, to_callee), (mut callee, _to_caller)) = connected();
+    to_callee.clear(Clear { cause: 0x11, diagnostic: 3 }).unwrap();
+    assert_eq!(told(&mut callee), Some(Received::Closed(cleared)));
+}
+
+#[test]
 fn what_each_end_writes_reaches_the_other() {
     let ((mut caller, to_callee), (mut callee, to_caller)) = connected();
 

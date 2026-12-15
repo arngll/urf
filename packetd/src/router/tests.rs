@@ -423,7 +423,7 @@ fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
             .try_iter()
             .map(|request| match request {
                 Request::Data { data, .. } => data[0],
-                Request::Disconnect => panic!("the router hung up on its neighbor"),
+                Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
             })
             .collect()
     };
@@ -450,7 +450,7 @@ fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
         let before = taken.len();
         taken.extend(attachment.requests().try_iter().map(|request| match request {
             Request::Data { data, .. } => data[0],
-            Request::Disconnect => panic!("the router hung up on its neighbor"),
+            Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
         }));
         if taken.len() == before {
             break;
@@ -547,7 +547,7 @@ fn raw_sent(attachment: &Attachment) -> Vec<Bytes> {
         .try_iter()
         .map(|request| match request {
             Request::Data { data, .. } => data,
-            Request::Disconnect => panic!("the router hung up on its neighbor"),
+            Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
         })
         .collect()
 }
@@ -558,7 +558,7 @@ fn netrom_frames_sent(attachment: &Attachment) -> Vec<Frame> {
         .try_iter()
         .map(|request| match request {
             Request::Data { data, .. } => Frame::parse(&data).expect("a NET/ROM frame"),
-            Request::Disconnect => panic!("the router hung up on its neighbor"),
+            Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
         })
         .collect()
 }
@@ -677,7 +677,7 @@ fn netrom_frames(link: &session::Attachment) -> Vec<Bytes> {
         .try_iter()
         .filter_map(|request| match request {
             Request::Data { data, .. } => Some(data),
-            Request::Disconnect => None,
+            Request::Disconnect(_) => None,
         })
         .collect()
 }
@@ -865,7 +865,7 @@ fn carry(
         match request {
             Request::Data { data, .. } if lose(to.call(), &data) => {}
             Request::Data { data, .. } => to.hears(from.call(), data, now),
-            Request::Disconnect => {
+            Request::Disconnect(_) => {
                 from.link_gone(to.call());
                 to.link_gone(from.call());
             }

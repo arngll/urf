@@ -242,7 +242,7 @@ fn closing_a_link_asks_it_to_come_down_and_forgets_it() {
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     links.close(via());
-    assert_eq!(attachment.requests().try_recv(), Ok(Request::Disconnect));
+    assert_eq!(attachment.requests().try_recv(), Ok(Request::Disconnect(None)));
     assert_eq!(links.own(via()), None);
     links.close(via());
     assert_eq!(attachment.requests().try_recv().ok(), None);

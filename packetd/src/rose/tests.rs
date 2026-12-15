@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: ISC
 
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use protocol::rose::facility::{Facilities, Failed, Party};
 
-use super::{Address, Cause, Lci, Packet, PacketBody, cleared_here, refused_here, station};
+use super::{
+    Address, Cause, Dial, Lci, Packet, PacketBody, Picked, Setting, cleared_here, refused_here,
+    station,
+};
 use crate::neighbor::Linked as _;
 use crate::served::Thread as _;
 use urf::types::station::testing::id;
@@ -63,7 +67,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
 
     let (attachment, mut caller) = crate::session::attach();
     let user = id("N7LEM");
-    rose.connect(Address::parse_str(here).expect("an address"), user, id("NJ7P-3"), attachment);
+    rose.connect(dial(here, user, id("NJ7P-3")), attachment);
 
     let crate::listener::Incoming::Rose { port, called, held, .. } =
         calls.try_take().expect("offered to the listener for our address")
@@ -111,6 +115,16 @@ const HERE: &str = "2043651001";
 const THERE: &str = "2043651002";
 const ELSEWHERE: &str = "2043651009";
 const HEARD_WITHIN: Duration = Duration::from_secs(5);
+
+fn dial(to: &str, user: station::Id, called: station::Id) -> Dial {
+    Dial {
+        destination: address(to),
+        called: Some(called),
+        user,
+        via: urf::wire::rose::Path::DIRECT,
+        options: urf::wire::Settings::default(),
+    }
+}
 
 fn address(digits: &str) -> Address {
     Address::parse_str(digits).expect("an address")
@@ -707,7 +721,7 @@ fn link_up() -> crate::session::Received {
 
 fn place_call(rose: &mut super::Rose) -> (crate::session::Reader, crate::session::Writer) {
     let (attachment, session) = crate::session::attach();
-    rose.connect(address(THERE), id("N7LEM"), id("VK2DOT"), attachment);
+    rose.connect(dial(THERE, id("N7LEM"), id("VK2DOT")), attachment);
     session.split()
 }
 
@@ -1265,7 +1279,10 @@ fn a_user_whose_call_is_refused_is_told_why_before_its_link_goes() {
     settle(&mut rose);
     assert_eq!(
         asked_of_the_link(&link),
-        vec![text("*** Failure with VE7APU: number busy\r"), crate::session::Request::Disconnect]
+        vec![
+            text("*** Failure with VE7APU: number busy\r"),
+            crate::session::Request::Disconnect(None)
+        ]
     );
 }
 
@@ -1279,7 +1296,7 @@ fn a_user_calling_an_address_no_route_reaches_is_told_so() {
         asked_of_the_link(&link),
         vec![
             text("*** Failure with VE7APU: not obtainable\r"),
-            crate::session::Request::Disconnect
+            crate::session::Request::Disconnect(None)
         ]
     );
 }
@@ -1568,7 +1585,7 @@ fn a_call_over_the_loopback_refused_is_cleared_as_one_off_the_air_is() {
         std::num::NonZeroUsize::new(4).unwrap(),
     );
     let (attachment, mut caller) = crate::session::attach();
-    rose.connect(address(HERE), id("N7LEM"), id("NJ7P-3"), attachment);
+    rose.connect(dial(HERE, id("N7LEM"), id("NJ7P-3")), attachment);
     drop(calls.try_take().expect("offered"));
     assert_eq!(
         testkit::polled(HEARD_WITHIN, || caller.try_recv()),
@@ -1673,4 +1690,119 @@ fn a_call_waiting_on_its_neighbors_link_is_told_when_the_link_comes_up() {
     assert_eq!(told(&mut reader), vec![]);
     rose.link_up(via);
     assert_eq!(told(&mut reader), vec![linked(via)]);
+}
+
+fn asked_for() -> urf::wire::Settings<Setting> {
+    let settings = vec![
+        Setting::T1(Duration::from_secs(10)),
+        Setting::T2(Duration::from_secs(20)),
+        Setting::T3(Duration::from_secs(30)),
+        Setting::Idle(Some(Duration::from_secs(60))),
+        Setting::Paclen(urf::wire::Bounded::new(4).unwrap()),
+    ];
+    urf::wire::Settings::new(settings).unwrap()
+}
+
+fn dialed(rose: &mut super::Rose, dial: Dial) -> (crate::session::Reader, crate::session::Writer) {
+    let (attachment, session) = crate::session::attach();
+    rose.connect(dial, attachment);
+    session.split()
+}
+
+#[test]
+fn a_call_names_its_digipeaters_and_calls_its_own_user_when_it_names_nobody() {
+    let (mut rose, _l, r) = switching();
+    let digis = ids(&["W7AAA", "W7BBB"]);
+    let via = urf::wire::rose::Path::new(digis.clone()).unwrap();
+    let call = Dial { called: None, via, ..dial(THERE, id("N7LEM"), id("VK2DOT")) };
+    let _session = dialed(&mut rose, call);
+    let heard = r.heard();
+    let [Packet { body: PacketBody::CallRequest { dest, src, facilities }, .. }] = &heard[..]
+    else {
+        panic!("a CALL REQUEST, not {heard:?}");
+    };
+    assert_eq!((*dest, *src), (address(THERE), address(HERE)));
+    let (facilities, _) = Facilities::parse(facilities).expect("our own facilities");
+    let called = Party { address: address(THERE), call: id("N7LEM"), digis };
+    assert_eq!(facilities.called, called);
+    let calling = Party { address: address(HERE), call: id("N7LEM"), digis: vec![] };
+    assert_eq!(facilities.calling, calling);
+}
+
+#[test]
+fn a_call_is_run_by_the_options_it_is_asked_for_with() {
+    let usual = protocol::rose::state::Params::default();
+    let expected = protocol::rose::state::Params {
+        t1: Duration::from_secs(10),
+        t2: Duration::from_secs(20),
+        t3: Duration::from_secs(30),
+        idle: Some(Duration::from_secs(60)),
+        paclen: NonZeroUsize::new(4).unwrap(),
+        ..usual
+    };
+    assert_eq!(super::tuned(usual, &asked_for()), expected);
+    let long = Setting::Paclen(urf::wire::Bounded::new(1000).unwrap());
+    assert_eq!(super::tuned(usual, &[long]), usual, "never more than a frame carries");
+}
+
+#[test]
+fn a_call_nobody_answers_within_the_t1_it_asks_for_is_cleared() {
+    let (mut rose, _l, r) = switching();
+    let call = Dial { options: asked_for(), ..dial(THERE, id("N7LEM"), id("VK2DOT")) };
+    let _session = dialed(&mut rose, call);
+    assert_eq!(r.heard().len(), 1);
+    rose.now += Duration::from_secs(10);
+    rose.fire_timers();
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+}
+
+#[test]
+fn an_idle_call_is_cleared_and_its_session_told_it_was_idle() {
+    let (mut rose, _l, r) = switching();
+    let call = Dial { options: asked_for(), ..dial(THERE, id("N7LEM"), id("VK2DOT")) };
+    let (mut reader, _writer) = dialed(&mut rose, call);
+    let _ = r.heard();
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = told(&mut reader);
+    rose.now += Duration::from_secs(60);
+    rose.fire_timers();
+    assert_eq!(r.heard(), vec![on(lci(1), clear_request(Cause::DteOriginated))]);
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    rose.tend();
+    let closed = crate::session::Received::Closed(crate::session::Closed::Idle);
+    assert_eq!(told(&mut reader), vec![closed]);
+}
+
+#[test]
+fn a_call_given_up_is_cleared_with_the_cause_its_session_gives() {
+    let (mut rose, _l, r) = switching();
+    let (_reader, writer) = place_call(&mut rose);
+    let _ = r.heard();
+    writer.clear(crate::session::Clear { cause: 0x11, diagnostic: 3 }).unwrap();
+    let (key, now) = ((r.via, lci(1)), rose.now);
+    let asked = rose.calls[&key].session.attachment().requests().try_recv().unwrap();
+    assert!(rose.step(Picked::Session(key, Ok(asked)), now));
+    let cause = Cause::from(0x11);
+    let clear = PacketBody::ClearRequest { cause, diagnostic: 3, facilities: bytes::Bytes::new() };
+    assert_eq!(r.heard(), vec![on(lci(1), clear)]);
+}
+
+#[test]
+fn a_held_call_is_answered_with_the_options_its_answer_gives() {
+    let (neighbored, held) = Neighbored::call_held();
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let session = runtime.block_on(held.accept(asked_for())).expect("accepted");
+    assert_eq!(
+        neighbored.vk2dot.next_heard(),
+        Packet { lci: lci(1), body: PacketBody::CallAccepted }
+    );
+    let (_reader, writer) = session.split();
+    writer.send(urf_protocol::ax25::Pid::NoLayer3, bytes::Bytes::from_static(b"CQ CQ")).unwrap();
+    let PacketBody::Data { ns, nr, q, data: first, .. } = data(0, 0, b"CQ C") else {
+        unreachable!("DATA");
+    };
+    let first = PacketBody::Data { ns, nr, q, more: true, data: first };
+    assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), first));
+    assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), data(1, 0, b"Q")));
+    neighbored.stop();
 }

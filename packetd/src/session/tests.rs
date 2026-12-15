@@ -23,7 +23,7 @@ impl Session {
 
     /// Ask the link to come down.
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
-        self.down.send(Request::Disconnect).map_err(|_| Gone)
+        self.down.send(Request::Disconnect(None)).map_err(|_| Gone)
     }
 }
 
@@ -33,7 +33,7 @@ impl Writer {
     /// must never wait on a link.
     pub(crate) fn try_disconnect(&self) -> bool {
         !matches!(
-            self.down.try_send(Request::Disconnect),
+            self.down.try_send(Request::Disconnect(None)),
             Err(crossbeam_channel::TrySendError::Full(_))
         )
     }

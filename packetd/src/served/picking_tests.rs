@@ -28,10 +28,10 @@ fn the_session_that_spoke_is_the_one_named_and_what_it_said_comes_too() {
     );
     assert!(requests[1].1.is_empty(), "taken, not left to be read again");
 
-    three_tx.send(Request::Disconnect).unwrap();
+    three_tx.send(Request::Disconnect(None)).unwrap();
     assert!(matches!(
         pick(&tap, &commands, &requests, wait),
-        Picked::Session("three", Ok(Request::Disconnect))
+        Picked::Session("three", Ok(Request::Disconnect(None)))
     ));
 
     drop(one_tx);
