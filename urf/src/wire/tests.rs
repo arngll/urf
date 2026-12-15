@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: ISC
+
+mod properties;
+mod strategy;
+
+use std::time::Duration;
+
+use bytes::Bytes;
+use packet_api::v1::{self, ErrorReason};
+use tonic::{Code, Status};
+use tonic_types::StatusExt;
+use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, Seq};
+
+use super::ax25::{self, ClientPid, Path, Version};
+use super::calls::{
+    AttachEvent, AttachRequest, Ax25, Bind, Cause, Circuit, Control, DialRequest, Event,
+    ListenEvent, Netrom, Outcome, Reject, RequestId, Rose, Unfit,
+};
+use super::link::{Framing, Medium, Mode, Modulation};
+use super::monitor::{Seen, Watch};
+use super::station::{Client, Configure};
+use super::{Bounded, Local, Malformed, OptionRefused, Settings, State, netrom, rose, status};
+use crate::packet::Frame;
+use crate::types::netrom::Alias;
+use crate::types::station::testing::id;
+use crate::types::{port, station};
+
+fn wire_id(callsign: &str, ssid: u32) -> v1::ax25::Address {
+    v1::ax25::Address { callsign: callsign.to_owned(), ssid }
+}
+
+fn secs(seconds: i64) -> prost_types::Duration {
+    prost_types::Duration { seconds, nanos: 0 }
+}
+
+fn option(value: v1::ax25::option::Value) -> v1::ax25::Option {
+    v1::ax25::Option { value: Some(value) }
+}
+
+fn wire_dial() -> v1::ax25::Dial {
+    v1::ax25::Dial {
+        destination: Some(wire_id("W1AW", 0)),
+        source: Some(wire_id("KZ2X", 7)),
+        via: vec![wire_id("K1ABC", 1)],
+        port: Some("vhf".to_owned()),
+        mode: Some(v1::LinkMode {
+            modulation: v1::Modulation::G3ruh9600.into(),
+            framing: v1::Framing::Il2pc.into(),
+        }),
+        options: vec![
+            option(v1::ax25::option::Value::Window(4)),
+            option(v1::ax25::option::Value::T3(secs(0))),
+        ],
+    }
+}
+
+fn refused<T, M>(message: M) -> (String, String)
+where
+    T: std::fmt::Debug + TryFrom<M, Error = Malformed>,
+{
+    let malformed = T::try_from(message).unwrap_err();
+    (malformed.field().to_owned(), malformed.why().to_owned())
+}
+
+fn named(field: &str, why: &str) -> (String, String) {
+    (field.to_owned(), why.to_owned())
+}
+
+#[test]
+fn a_dial_request_is_the_call_it_describes_both_ways() {
+    let request = DialRequest::<Ax25> {
+        request_id: RequestId::new(Bytes::from_static(b"call 1")).unwrap(),
+        dial: ax25::Dial {
+            destination: id("W1AW"),
+            source: id("KZ2X-7"),
+            via: Path::new(vec![id("K1ABC-1")]).unwrap(),
+            port: Some(port::Name::parse("vhf").unwrap()),
+            mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2pc }),
+            options: Settings::new(vec![
+                ax25::Setting::Window(Bounded::new(4).unwrap()),
+                ax25::Setting::T3(None),
+            ])
+            .unwrap(),
+        },
+    };
+    let message = v1::ax25::DialRequest {
+        request_id: Bytes::from_static(b"call 1"),
+        dial: Some(wire_dial()),
+    };
+    assert_eq!(v1::ax25::DialRequest::from(request.clone()), message);
+    assert_eq!(DialRequest::try_from(message), Ok(request));
+}
+
+#[test]
+fn every_malformed_field_of_a_dial_is_named() {
+    use v1::ax25::option::Value as V;
+    let with = |change: &dyn Fn(&mut v1::ax25::Dial)| {
+        let mut dial = wire_dial();
+        change(&mut dial);
+        let request =
+            v1::ax25::DialRequest { request_id: Bytes::from_static(b"1"), dial: Some(dial) };
+        refused::<DialRequest<Ax25>, _>(request)
+    };
+    assert_eq!(with(&|d| d.destination = None), named("dial.destination", "is absent"));
+    assert_eq!(
+        with(&|d| d.destination = Some(wire_id("W1AW", 16))),
+        named("dial.destination.ssid", "16 is not 0 to 15")
+    );
+    assert_eq!(
+        with(&|d| d.via.push(wire_id("K1ABC", 99))),
+        named("dial.via[1].ssid", "99 is not 0 to 15")
+    );
+    assert_eq!(
+        with(&|d| d.via = vec![wire_id("K1ABC", 1); 9]),
+        named("dial.via", "9 is more than 8")
+    );
+    assert_eq!(with(&|d| d.port = Some(String::new())), named("dial.port", "a port name is empty"));
+    assert_eq!(
+        with(&|d| d.mode = Some(v1::LinkMode::default())),
+        named("dial.mode.modulation", "is absent")
+    );
+    let options =
+        |values: Vec<V>| with(&move |d| d.options = values.iter().cloned().map(option).collect());
+    assert_eq!(options(vec![V::Window(0)]), named("dial.options[0].window", "0 is not 1 to 127"));
+    assert_eq!(options(vec![V::N1(2049)]), named("dial.options[0].n1", "2049 is not 1 to 2048"));
+    assert_eq!(
+        options(vec![V::T1(secs(301))]),
+        named("dial.options[0].t1", "301s is not 1s to 300s")
+    );
+    assert_eq!(
+        options(vec![V::Pid(0xCF)]),
+        named("dial.options[0].pid", "0xCF is the provider's (NET/ROM)")
+    );
+    assert_eq!(
+        options(vec![V::Window(2), V::Window(3)]),
+        named("dial.options", "Window is given twice")
+    );
+    assert_eq!(
+        options(vec![V::Version(v1::ax25::Version::Version20.into()), V::Window(8)]),
+        named("dial.options", "a window above 7 with version 2.0")
+    );
+    assert_eq!(
+        options(vec![V::T2(secs(11)), V::T1(secs(10))]),
+        named("dial.options", "T2 is longer than T1")
+    );
+}
+
+#[test]
+fn a_request_id_is_one_to_sixty_four_bytes() {
+    assert_eq!(RequestId::new(Bytes::new()), None);
+    assert!(RequestId::new(Bytes::from(vec![0; 64])).is_some());
+    let long =
+        v1::ax25::DialRequest { request_id: Bytes::from(vec![0; 65]), dial: Some(wire_dial()) };
+    assert_eq!(
+        refused::<DialRequest<Ax25>, _>(long),
+        named("request_id", "65 bytes is not 1 to 64")
+    );
+}
+
+#[test]
+fn lower_case_is_folded_and_not_refused() {
+    assert_eq!(station::Id::try_from(wire_id("kz2x", 7)), Ok(id("KZ2X-7")));
+    let alias = v1::netrom::Alias { alias: "bbs   ".to_owned() };
+    assert_eq!(Alias::try_from(alias), Ok(Alias::new("BBS").unwrap()));
+}
+
+#[test]
+fn a_mode_a_client_does_not_know_is_unknown_in_an_event_and_refused_in_a_request() {
+    let unknown = v1::LinkMode { modulation: 99, framing: v1::Framing::Hdlc.into() };
+    let linked = v1::Link {
+        port: "vhf".to_owned(),
+        medium: Some(v1::link::Medium::Radio(unknown)),
+        bit_rate: 1200,
+        largest_frame: 330,
+    };
+    let link = super::link::Link::try_from(linked).unwrap();
+    assert_eq!(link.medium, Medium::Radio(None));
+    let dial = v1::ax25::Dial { mode: Some(unknown), ..wire_dial() };
+    assert_eq!(refused::<ax25::Dial, _>(dial), named("mode.modulation", "is absent"));
+}
+
+#[test]
+fn a_reason_a_client_does_not_know_is_unknown() {
+    assert_eq!(Local::from(1), Local::NoRoute);
+    assert_eq!(Local::from(0), Local::Unknown);
+    assert_eq!(Local::from(99), Local::Unknown);
+    assert_eq!(i32::from(Local::Detached), 12);
+    assert_eq!(State::from(2), State::Disconnecting);
+    assert_eq!(OptionRefused::from(2), OptionRefused::NotLive);
+    assert_eq!(ax25::NotConnected::from(1).to_string(), "busy");
+    assert_eq!(netrom::Ended::from(3).to_string(), "reset");
+}
+
+#[test]
+fn an_endpoint_with_an_open_ssid_advertises_nothing() {
+    let name = |ssid, advertise| v1::netrom::Bind {
+        name: Some(v1::netrom::Name {
+            station: Some(v1::ax25::Pattern { callsign: "KZ2X".to_owned(), ssid }),
+            advertise,
+        }),
+        backlog: None,
+        answer_time: None,
+    };
+    let bbs = v1::netrom::Advertisement {
+        alias: Some(v1::netrom::Alias { alias: "BBS".to_owned() }),
+        quality: 200,
+    };
+    assert_eq!(
+        Bind::<Netrom>::try_from(name(None, vec![])).unwrap().name,
+        netrom::Name::AnySsid(station::Callsign::new("KZ2X").unwrap())
+    );
+    assert!(Bind::<Netrom>::try_from(name(Some(1), vec![bbs.clone()])).is_ok());
+    assert_eq!(
+        refused::<Bind<Netrom>, _>(name(None, vec![bbs])),
+        named("name.advertise", "the SSID is open")
+    );
+}
+
+#[test]
+fn a_backlog_is_one_to_a_thousand_and_twenty_four() {
+    let bind = |backlog| v1::ax25::Bind {
+        name: Some(v1::ax25::Name {
+            station: Some(v1::ax25::Pattern { callsign: "KZ2X".to_owned(), ssid: None }),
+            ports: vec![],
+        }),
+        backlog: Some(backlog),
+        answer_time: None,
+    };
+    assert_eq!(refused::<Bind<Ax25>, _>(bind(0)), named("backlog", "0 is not 1 to 1024"));
+    assert!(Bind::<Ax25>::try_from(bind(1024)).is_ok());
+    assert_eq!(refused::<Bind<Ax25>, _>(bind(1025)), named("backlog", "1025 is not 1 to 1024"));
+}
+
+#[test]
+fn a_live_option_out_of_range_is_told_apart_from_a_malformed_request() {
+    use v1::ax25::control::Request as R;
+    let control = |request| v1::ax25::AttachRequest {
+        message: Some(v1::ax25::attach_request::Message::Control(v1::ax25::Control {
+            request: Some(request),
+        })),
+    };
+    assert_eq!(
+        AttachRequest::<Ax25>::try_from(control(R::SetOption(option(
+            v1::ax25::option::Value::Paclen(0)
+        )))),
+        Err(Unfit::OutOfRange(Malformed::new("control.set_option.paclen", "0 is not 1 to 65535")))
+    );
+    assert_eq!(
+        AttachRequest::<Ax25>::try_from(control(R::SetOption(v1::ax25::Option { value: None }))),
+        Err(Unfit::Malformed(Malformed::absent("control.set_option.value")))
+    );
+    assert_eq!(
+        AttachRequest::<Ax25>::try_from(control(R::GetOption(0))),
+        Err(Unfit::Malformed(Malformed::new("control.get_option", "names no option")))
+    );
+    assert_eq!(
+        AttachRequest::<Ax25>::try_from(control(R::GetOption(v1::ax25::OptionName::Paclen.into()))),
+        Ok(AttachRequest::Control(Control::Get(v1::ax25::OptionName::Paclen)))
+    );
+}
+
+#[test]
+fn a_rose_clear_carries_its_cause_and_diagnostic() {
+    let ringing = v1::rose::Ringing { descriptor: Bytes::from_static(b"r") };
+    let reject = |cause| v1::rose::Reject {
+        call: Some(v1::rose::reject::Call::Ringing(ringing.clone())),
+        clear: Some(v1::rose::Clear { cause, diagnostic: 120 }),
+    };
+    assert_eq!(
+        Reject::<Rose>::try_from(reject(5)).unwrap().clear,
+        Some(rose::Cause { cause: 5, diagnostic: 120 })
+    );
+    assert_eq!(
+        refused::<Reject<Rose>, _>(reject(256)),
+        named("clear.cause", "256 is not 0 to 255")
+    );
+}
+
+#[test]
+fn a_numbered_event_keeps_its_number_and_cause() {
+    let closed = v1::ax25::AttachEvent {
+        event: Some(v1::ax25::attach_event::Event::Closed(v1::ax25::Closed {
+            event: 3,
+            cause: Some(v1::ax25::closed::Cause::Ax25(v1::ax25::Ended { reason: 1 })),
+        })),
+    };
+    assert_eq!(
+        AttachEvent::<Ax25>::try_from(closed),
+        Ok(AttachEvent::Event(3, Event::Closed(Cause::Protocol(ax25::Ended::Disconnected))))
+    );
+    let causeless = v1::ax25::AttachEvent {
+        event: Some(v1::ax25::attach_event::Event::Closed(v1::ax25::Closed {
+            event: 3,
+            cause: None,
+        })),
+    };
+    assert_eq!(refused::<AttachEvent<Ax25>, _>(causeless), named("closed.cause", "is absent"));
+}
+
+#[test]
+fn a_failed_answer_says_whose_reason_it_is() {
+    let failed = Outcome::<Netrom>::Failed(Cause::Local(Local::Unanswered));
+    assert_eq!(
+        v1::netrom::Answered::from(failed),
+        v1::netrom::Answered {
+            outcome: Some(v1::netrom::answered::Outcome::Failed(v1::netrom::Failed {
+                cause: Some(v1::netrom::failed::Cause::Local(v1::Local { reason: 5 })),
+            })),
+        }
+    );
+}
+
+fn information(modulus: Option<i32>, command: bool) -> v1::ax25::Frame {
+    v1::ax25::Frame {
+        destination: Some(wire_id("W1AW", 0)),
+        source: Some(wire_id("KZ2X", 7)),
+        via: vec![],
+        command,
+        control: Some(v1::ax25::FrameControl {
+            kind: Some(v1::ax25::frame_control::Kind::I(v1::ax25::Information {
+                ns: 2,
+                nr: 5,
+                poll: true,
+            })),
+        }),
+        modulus,
+        pid: Some(0xF0),
+        info: Bytes::from_static(b"hi"),
+    }
+}
+
+#[test]
+fn a_raw_frame_gives_its_modulus_and_a_monitored_one_may_not() {
+    let modulus8 = Some(v1::ax25::Modulus::Modulus8.into());
+    let frame = Frame {
+        src: id("KZ2X-7"),
+        dst: id("W1AW"),
+        via: vec![],
+        control: ControlField::I {
+            ns: Seq::new(2, Modulus::Mod8).unwrap(),
+            nr: Seq::new(5, Modulus::Mod8).unwrap(),
+            poll: Poll::Poll,
+        },
+        pid: Some(Pid::from(0xF0)),
+        info: Bytes::from_static(b"hi"),
+    };
+    assert_eq!(Frame::try_from(information(modulus8, true)), Ok(frame.clone()));
+    assert_eq!(refused::<Frame, _>(information(None, true)), named("modulus", "is absent"));
+    assert_eq!(
+        refused::<Frame, _>(information(modulus8, false)),
+        named("command", "an I frame is a command")
+    );
+    let seen = Seen { frame, modulus_known: false };
+    assert_eq!(Seen::try_from(information(None, true)), Ok(seen.clone()));
+    assert_eq!(v1::ax25::Frame::from(seen), information(None, true));
+}
+
+#[test]
+fn a_monitor_request_asks_for_something() {
+    assert_eq!(
+        refused::<Watch, _>(v1::MonitorRequest::default()),
+        named("frames", "neither frames nor stations heard")
+    );
+}
+
+#[test]
+fn a_listen_event_names_the_call_it_is_about() {
+    let unanswered = v1::rose::ListenEvent {
+        event: Some(v1::rose::listen_event::Event::Unanswered(v1::rose::Unanswered {
+            ringing: None,
+        })),
+    };
+    assert_eq!(
+        refused::<ListenEvent<Rose>, _>(unanswered),
+        named("unanswered.ringing", "is absent")
+    );
+}
+
+#[test]
+fn an_identity_names_the_field_that_is_wrong_in_it() {
+    let request = v1::ConfigureRequest {
+        identity: Some(v1::Identity {
+            ports: vec![
+                v1::PortIdentity { port: "vhf".to_owned(), ..Default::default() },
+                v1::PortIdentity {
+                    port: "uhf".to_owned(),
+                    digipeat: vec![wire_id("KZ2X", 0), wire_id("", 0)],
+                    callsign: None,
+                },
+            ],
+            ..Default::default()
+        }),
+        expected_generation: None,
+    };
+    assert_eq!(
+        Configure::try_from(request).unwrap_err().field(),
+        "identity.ports[1].digipeat[1].callsign"
+    );
+}
+
+#[test]
+fn descriptors_are_not_shown() {
+    let circuit = Circuit::<Ax25>::new(Bytes::from_static(b"secret"));
+    assert_eq!(format!("{circuit:?}"), "Circuit");
+    let client = Client::new(Bytes::from_static(b"secret")).unwrap();
+    assert_eq!(format!("{client:?}"), "Client");
+}
+
+#[test]
+fn the_providers_pids_are_not_a_clients() {
+    for (pid, owner) in [(0x01, "ROSE"), (0x08, "segmentation"), (0xCF, "NET/ROM")] {
+        assert_eq!(
+            ClientPid::try_from(pid),
+            Err(Malformed::new("pid", format!("{pid:#04X} is the provider's ({owner})")))
+        );
+    }
+    assert_eq!(ClientPid::try_from(0xF0), Ok(ClientPid::TEXT));
+}
+
+#[test]
+fn a_version_is_not_assumed() {
+    let effective = v1::ax25::Effective { version: 0, ..Default::default() };
+    assert_eq!(ax25::Effective::try_from(effective).unwrap().version, None);
+    let asked = option(v1::ax25::option::Value::Version(0));
+    assert_eq!(refused::<ax25::Setting, _>(asked), named("version", "is absent"));
+    assert_eq!(Version::V2_2.to_string(), "2.2");
+}
+
+#[test]
+fn a_negative_duration_is_refused() {
+    let t1 = option(v1::ax25::option::Value::T1(secs(-1)));
+    assert_eq!(refused::<ax25::Setting, _>(t1).0, "t1");
+    let bound = v1::ax25::Bound {
+        endpoint: Some(v1::ax25::Endpoint { descriptor: Bytes::from_static(b"e") }),
+        number: 1,
+        backlog: 16,
+        answer_time: Some(secs(20)),
+    };
+    let bound = super::calls::Bound::<Ax25>::try_from(bound).unwrap();
+    assert_eq!(bound.answer_time, Duration::from_secs(20));
+}
+
+#[test]
+fn a_malformed_request_is_a_status_that_names_the_field() {
+    let status = Status::from(Malformed::new("dial.via", "9 is more than 8"));
+    assert_eq!(status.code(), Code::InvalidArgument);
+    assert_eq!(status.message(), "dial.via: 9 is more than 8");
+    assert_eq!(status::reason(&status), Some(ErrorReason::Malformed));
+    let violations = status.get_details_bad_request().unwrap().field_violations;
+    assert_eq!(violations.len(), 1);
+    assert_eq!(violations[0].field, "dial.via");
+    assert_eq!(violations[0].description, "9 is more than 8");
+}
+
+#[test]
+fn each_reason_has_the_status_the_interface_gives_it() {
+    let expected = [
+        (ErrorReason::Malformed, "MALFORMED", Code::InvalidArgument),
+        (ErrorReason::NoSuchPort, "NO_SUCH_PORT", Code::InvalidArgument),
+        (ErrorReason::SourceNotBound, "SOURCE_NOT_BOUND", Code::InvalidArgument),
+        (ErrorReason::ModeNotOffered, "MODE_NOT_OFFERED", Code::InvalidArgument),
+        (ErrorReason::NotLive, "NOT_LIVE", Code::InvalidArgument),
+        (ErrorReason::NotAttachedFirst, "NOT_ATTACHED_FIRST", Code::InvalidArgument),
+        (ErrorReason::NotRegistered, "NOT_REGISTERED", Code::FailedPrecondition),
+        (ErrorReason::StaleInstance, "STALE_INSTANCE", Code::FailedPrecondition),
+        (ErrorReason::NotConfigured, "NOT_CONFIGURED", Code::FailedPrecondition),
+        (ErrorReason::NeighborInUse, "NEIGHBOR_IN_USE", Code::FailedPrecondition),
+        (ErrorReason::UnknownDescriptor, "UNKNOWN_DESCRIPTOR", Code::NotFound),
+        (ErrorReason::Forgotten, "FORGOTTEN", Code::NotFound),
+        (ErrorReason::NeighborNotFound, "NEIGHBOR_NOT_FOUND", Code::NotFound),
+        (ErrorReason::RouteNotFound, "ROUTE_NOT_FOUND", Code::NotFound),
+        (ErrorReason::InUse, "IN_USE", Code::AlreadyExists),
+        (ErrorReason::AliasInUse, "ALIAS_IN_USE", Code::AlreadyExists),
+        (ErrorReason::ProtocolNotOffered, "PROTOCOL_NOT_OFFERED", Code::Unimplemented),
+        (ErrorReason::NoRoom, "NO_ROOM", Code::ResourceExhausted),
+        (ErrorReason::Stopping, "STOPPING", Code::Unavailable),
+        (ErrorReason::Replaced, "REPLACED", Code::Aborted),
+        (ErrorReason::ConfigurationChanged, "CONFIGURATION_CHANGED", Code::Aborted),
+    ];
+    for (reason, name, code) in expected {
+        let status = status::refused(reason, "why");
+        let info = status.get_details_error_info().unwrap();
+        assert_eq!(
+            (info.reason.as_str(), info.domain.as_str(), status.code(), status.message()),
+            (name, "packet.v1", code, "why")
+        );
+        assert_eq!(status::reason(&status), Some(reason));
+    }
+}
+
+#[test]
+fn a_reason_of_another_domain_is_not_read_as_ours() {
+    let details = tonic_types::ErrorDetails::with_error_info(
+        "IN_USE",
+        "other.v1",
+        std::collections::HashMap::new(),
+    );
+    let status = Status::with_error_details(Code::AlreadyExists, "", details);
+    assert_eq!(status::reason(&status), None);
+}
