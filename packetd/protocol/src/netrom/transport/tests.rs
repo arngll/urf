@@ -877,6 +877,36 @@ fn a_disconnect_waits_for_what_the_far_end_choked() {
 }
 
 #[test]
+fn an_abort_asks_to_disconnect_at_once_and_drops_what_was_not_acknowledged() {
+    let mut c = connected(params());
+    let _ = c.room(false);
+    for n in 0..130 {
+        let (header, piece) = info(n, 0, b"x");
+        let _ = c.on_frame(t0(), &header, piece);
+    }
+    let _ = c.send(t0(), Bytes::from_static(b"greeting"));
+    let _ = c.on_frame(t0(), &iack(0).with_flags(false, false, true), Bytes::new());
+    let _ = c.send(t0(), Bytes::from_static(b"held back by the choke"));
+    assert_eq!((c.outstanding(), c.queued()), (1, 1));
+
+    let effects = c.abort();
+    assert_eq!(data(&effects), vec![&b"x"[..]; 3]);
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]);
+    assert_eq!(effects.timers.t1, Some(TimerChange::Start(RTO)));
+    let effects = c.t1_expired(t0());
+    assert_eq!(sent(&effects), vec![(0, 0, Opcode::DisconnectRequest, &b""[..])]);
+    let effects = c.on_frame(t0(), &hdr(LOCAL, 0, 0, Opcode::DisconnectAck), Bytes::new());
+    assert_eq!(effects.indications, vec![Indication::Closed(Closed::Local)]);
+}
+
+#[test]
+fn an_abort_gives_up_a_circuit_still_being_made_whatever_waits_to_go_on_it() {
+    let (mut c, _) = Circuit::connect(LOCAL, id("N7LEM"), id("NJ7P-5"), id("NJ7P"), params());
+    let _ = c.send(t0(), Bytes::from_static(b"early"));
+    assert_eq!(c.abort().indications, vec![Indication::Closed(Closed::Local)]);
+}
+
+#[test]
 fn nothing_the_session_writes_after_its_goodbye_is_taken() {
     let mut c = connected(params());
     let _ = c.send(t0(), Bytes::from_static(b"greeting"));

@@ -87,7 +87,7 @@ impl LinkThread {
                 return;
             }
             match rx.try_recv() {
-                Ok(request) => self.handle_request(request),
+                Ok(asked) => self.handle_request(asked.into()),
                 Err(crossbeam_channel::TryRecvError::Empty) => return,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     self.on_woke(Woke::Session(Err(crossbeam_channel::RecvError)));
@@ -1404,37 +1404,6 @@ fn tla_trace4_disconnect_clears_compress_session() {
     assert!(!peer.lt.compression.is_accumulating());
 }
 
-#[test]
-fn a_bare_sabm_after_a_compressing_link_came_down_is_sent_nothing_compressed() {
-    let mut params = test_link_params();
-    params.params = NegotiatedParams::from(protocol::ax25::state::Configured {
-        compression: true,
-        ..Default::default()
-    });
-    let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread_speaking(params);
-    let (attachment, session) = session::attach();
-    lt.attach(attachment);
-    let mut xid =
-        Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Xid, Poll::Poll).encode().to_vec();
-    xid.extend_from_slice(&[0x82, 0x80, 0x00, 0x02, 0x10, 0x00]);
-    deliver(&mut lt, &frame_tx, &Frame::parse(&xid).expect("an XID"));
-    deliver(&mut lt, &frame_tx, &sabm_frame());
-    let _ = controls(&port_rx);
-    assert!(lt.ctx.compression(), "the XID agreed compression");
-
-    for ns in 0..8u8 {
-        deliver(&mut lt, &frame_tx, &i_frame(ns, b"x"));
-    }
-    deliver(&mut lt, &frame_tx, &disc_frame());
-    deliver(&mut lt, &frame_tx, &sabm_frame());
-    let _ = controls(&port_rx);
-
-    let data = Bytes::from(vec![b'a'; 50]);
-    session.send(Pid::NoLayer3, data.clone()).unwrap();
-    lt.process_requests();
-    assert_eq!(i_frames(&port_rx, Modulus::Mod8), vec![(Pid::NoLayer3, data)]);
-}
-
 fn xid_offering(parameters: &[u8]) -> Frame {
     let mut xid =
         Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Xid, Poll::Poll).encode().to_vec();
@@ -2112,6 +2081,10 @@ fn a_link_that_times_out_with_a_reset_waiting_tells_the_session_of_both() {
 
     // The session hears the reset before the close.
     read_what_the_channel_took(&mut session);
+    assert_eq!(
+        session.try_recv(),
+        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"7") })
+    );
     assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Timeout)));
     assert_eq!(session.try_recv(), None);
@@ -2320,68 +2293,26 @@ fn read_what_the_channel_took(session: &mut session::Session) {
     }
 }
 
-#[test]
-fn a_peer_that_hangs_up_on_a_stalled_session_is_closed_after_what_it_sent() {
-    let (mut lt, _frame_tx, port_rx, mut session) = hung_up_on_while_stalled();
-
-    // The peer is answered at once, whatever the session is doing.
-    // What the link acknowledged is the session's, so Closed waits
-    // behind it (ukza-831.100).
-    assert_eq!(controls(&port_rx), vec![ua()]);
-    assert!(!lt.finished(), "the session has not been told");
-    read_what_the_channel_took(&mut session);
-    assert_eq!(session.try_recv(), None, "7 waits for room");
-
-    // The link looks again, as it does for anything waiting for
-    // room, and is finished once the session has been told.
-    assert!(!lt.step(Woke::Timeout, Instant::now()));
+fn read_the_rest_and_then(session: &mut session::Session, why: Closed) {
+    read_what_the_channel_took(session);
     assert_eq!(
         session.try_recv(),
         Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"7") })
     );
-    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
-    assert_eq!(session.try_recv(), None);
-    assert_eq!(controls(&port_rx), vec![]);
-}
-
-#[test]
-fn a_session_that_hangs_up_while_its_close_waits_is_closed_at_once() {
-    let (mut lt, _frame_tx, port_rx, mut session) = hung_up_on_while_stalled();
-    assert_eq!(controls(&port_rx), vec![ua()]);
-
-    // A session that hangs up reads no more, so what waits for it
-    // goes, and so does the link thread.
-    session.disconnect().unwrap();
-    lt.process_requests();
-    assert!(lt.finished());
-    assert_eq!(controls(&port_rx), vec![], "the link is already down");
-    read_what_the_channel_took(&mut session);
-    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(session.try_recv(), Some(Received::Closed(why)));
     assert_eq!(session.try_recv(), None);
 }
 
 #[test]
-fn a_peer_that_calls_again_while_the_close_waits_starts_the_link_over() {
-    let (mut lt, frame_tx, port_rx, mut session) = hung_up_on_while_stalled();
+fn a_peer_that_hangs_up_on_a_stalled_session_leaves_it_all_it_sent_and_then_why() {
+    let (lt, _frame_tx, port_rx, mut session) = hung_up_on_while_stalled();
     assert_eq!(controls(&port_rx), vec![ua()]);
-
-    // The session has not heard the link go down, so a link that
-    // comes up under it is one that started over.
-    deliver(&mut lt, &frame_tx, &sabm_frame());
-    assert_eq!(controls(&port_rx), vec![ua()]);
-    read_what_the_channel_took(&mut session);
-    assert!(lt.step(Woke::Timeout, Instant::now()));
-    assert_eq!(
-        session.try_recv(),
-        Some(Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"7") })
-    );
-    assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
-    assert_eq!(session.try_recv(), None);
-    assert!(!lt.finished(), "the link is up");
+    assert!(lt.finished(), "the link waits for nobody to read");
+    read_the_rest_and_then(&mut session, Closed::Normal);
 }
 
 #[test]
-fn a_peer_that_hangs_up_on_a_session_that_has_hung_up_closes_it_at_once() {
+fn a_peer_that_hangs_up_on_a_session_that_has_hung_up_leaves_it_all_it_sent() {
     let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
     for ns in 0..8u8 {
         deliver(&mut lt, &frame_tx, &i_frame(ns, &[b'0' + ns]));
@@ -2391,12 +2322,77 @@ fn a_peer_that_hangs_up_on_a_session_that_has_hung_up_closes_it_at_once() {
     lt.process_requests();
     assert_eq!(i_frame_info(&port_rx), b"x", "and the goodbye waits for it");
 
-    // The session hung up, so it reads nothing the link held for it.
     deliver(&mut lt, &frame_tx, &disc_frame());
     assert!(lt.finished());
-    read_what_the_channel_took(&mut session);
-    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
-    assert_eq!(session.try_recv(), None);
+    read_the_rest_and_then(&mut session, Closed::Normal);
+}
+
+fn disc() -> ControlField {
+    ControlField::U { kind: UnnumberedKind::Disc, poll_final: PollFinal::Poll(Poll::Poll) }
+}
+
+#[test]
+fn a_session_that_hangs_up_goes_on_reading_until_the_link_is_down() {
+    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
+    for ns in 0..8u8 {
+        deliver(&mut lt, &frame_tx, &i_frame(ns, &[b'0' + ns]));
+    }
+    let _ = controls(&port_rx);
+    session.disconnect().unwrap();
+    lt.process_requests();
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    assert!(!lt.finished(), "the peer has not answered");
+    let ua = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    deliver(&mut lt, &frame_tx, &ua);
+    assert!(lt.finished());
+    read_the_rest_and_then(&mut session, Closed::Normal);
+}
+
+#[test]
+fn a_session_that_aborts_is_closed_at_once_and_what_it_wrote_is_not_waited_for() {
+    let (mut lt, frame_tx, port_rx, session) = connected_with_session();
+    for ns in 0..8u8 {
+        deliver(&mut lt, &frame_tx, &i_frame(ns, &[b'0' + ns]));
+    }
+    let (reader, writer) = session.split();
+    for n in 0..6u8 {
+        writer.send(Pid::NoLayer3, Bytes::copy_from_slice(&[b'a' + n])).unwrap();
+    }
+    lt.process_requests();
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8).len(), 4, "the window is full");
+
+    writer.abort(None);
+    let woke = lt.wait(Duration::ZERO);
+    assert!(matches!(woke, Woke::Aborted));
+    assert!(lt.step(woke, Instant::now()));
+    assert_eq!(controls(&port_rx), vec![disc()]);
+    read_the_rest_and_then(&mut (reader, writer).into(), Closed::Normal);
+}
+
+#[test]
+fn a_text_circuit_that_aborts_on_a_link_layer3_uses_closes_at_once_without_disc() {
+    let (mut lt, frame_tx, port_rx, session, mut router) = shared_link();
+    for ns in 1..9u8 {
+        deliver(&mut lt, &frame_tx, &i_frame(ns % 8, &[b'0' + ns]));
+    }
+    let _ = controls(&port_rx);
+    let (mut reader, writer) = session.split();
+    writer.abort(None);
+    let woke = lt.wait(Duration::ZERO);
+    assert!(matches!(woke, Woke::Aborted));
+    assert!(lt.step(woke, Instant::now()));
+    let mut read = Vec::new();
+    while let Ok(Some(received)) = reader.try_recv() {
+        read.push(received);
+    }
+    let mut wanted: Vec<Received> = (1..9u8)
+        .map(|n| Received::Data { pid: Pid::NoLayer3, data: Bytes::copy_from_slice(&[b'0' + n]) })
+        .collect();
+    wanted.push(Received::Closed(Closed::Normal));
+    assert_eq!(read, wanted);
+    assert!(!controls(&port_rx).contains(&disc()));
+    assert_eq!(router.try_recv(), None);
+    assert!(matches!(lt.link, Link::Connected(_)));
 }
 
 #[test]

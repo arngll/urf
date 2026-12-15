@@ -244,7 +244,7 @@ fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
 
     drop(user_end);
     assert_eq!(
-        router.served[&id].attachment().requests().try_recv(),
+        router.served[&id].attachment().expect("served").asked(),
         Err(crossbeam_channel::TryRecvError::Disconnected),
         "the session is gone"
     );
@@ -419,8 +419,8 @@ fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
     }
     let taken = |attachment: &session::Attachment| -> Vec<u8> {
         attachment
-            .requests()
-            .try_iter()
+            .all_asked()
+            .into_iter()
             .map(|request| match request {
                 Request::Data { data, .. } => data[0],
                 Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
@@ -448,7 +448,7 @@ fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
     let mut taken = Vec::new();
     loop {
         let before = taken.len();
-        taken.extend(attachment.requests().try_iter().map(|request| match request {
+        taken.extend(attachment.all_asked().into_iter().map(|request| match request {
             Request::Data { data, .. } => data[0],
             Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
         }));
@@ -543,8 +543,8 @@ fn a_transit_frame_goes_on_as_it_came_whatever_its_transport_says() {
 
 fn raw_sent(attachment: &Attachment) -> Vec<Bytes> {
     attachment
-        .requests()
-        .try_iter()
+        .all_asked()
+        .into_iter()
         .map(|request| match request {
             Request::Data { data, .. } => data,
             Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
@@ -554,8 +554,8 @@ fn raw_sent(attachment: &Attachment) -> Vec<Bytes> {
 
 fn netrom_frames_sent(attachment: &Attachment) -> Vec<Frame> {
     attachment
-        .requests()
-        .try_iter()
+        .all_asked()
+        .into_iter()
         .map(|request| match request {
             Request::Data { data, .. } => Frame::parse(&data).expect("a NET/ROM frame"),
             Request::Disconnect(_) => panic!("the router hung up on its neighbor"),
@@ -673,8 +673,8 @@ fn a_lost_link_leaves_a_configured_neighbor_as_configured() {
 }
 
 fn netrom_frames(link: &session::Attachment) -> Vec<Bytes> {
-    link.requests()
-        .try_iter()
+    link.all_asked()
+        .into_iter()
         .filter_map(|request| match request {
             Request::Data { data, .. } => Some(data),
             Request::Disconnect(_) => None,
@@ -804,15 +804,14 @@ impl Inp3Node {
             if let switch::Command::NewLink(born) = command
                 && let switch::Served::Router(end) = born.served
             {
-                end.deliver(Received::Connected(session::Established::Loopback))
-                    .expect("the router reads");
+                end.say(Received::Connected(session::Established::Loopback));
                 self.end = Some(end);
             }
         }
     }
 
     fn written(&mut self) -> Vec<Request> {
-        self.end.as_ref().map(|end| end.requests().try_iter().collect()).unwrap_or_default()
+        self.end.as_ref().map(|end| end.all_asked()).unwrap_or_default()
     }
 
     fn hears(&mut self, from: station::Id, data: Bytes, now: Instant) {
@@ -1211,6 +1210,41 @@ fn a_circuit_idle_for_as_long_as_its_option_allows_is_disconnected() {
     assert_eq!(sent[0].transport().unwrap().0.opcode(), Opcode::DisconnectRequest);
     router.on_local(via, &says(Opcode::DisconnectAck));
     assert_eq!(caller.try_recv(), Some(Received::Closed(session::Closed::Idle)));
+}
+
+#[test]
+fn a_session_that_aborts_its_circuit_is_closed_at_once_and_the_far_end_asked_to_disconnect() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (to_a, link) = session::attach();
+    router.links.adopt(via, link, || None);
+    let (_, caller) = places(&mut router, calling(via.id, id("N7LEM")));
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    let says = |opcode| {
+        Frame::new(
+            NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7),
+            &TransportHeader::new(circuit.index, circuit.id, 5, 9, opcode),
+            &[2],
+        )
+    };
+    router.on_local(via, &says(Opcode::ConnectAck));
+    let (mut reader, writer) = caller.split();
+    while let Ok(Some(_)) = reader.try_recv() {}
+    let data = Bytes::from_static(b"never acknowledged");
+    let now = router.now;
+    let written = Request::Data { pid: Pid::NoLayer3, data, paclen: None };
+    assert!(router.step(Picked::Session(circuit, Ok(written)), now));
+    let _ = netrom_frames_sent(&to_a);
+
+    writer.abort(None);
+    assert!(router.step(Picked::Nothing, now));
+    assert_eq!(reader.try_recv(), Ok(Some(Received::Closed(session::Closed::Normal))));
+    let sent = netrom_frames_sent(&to_a);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].transport().unwrap().0.opcode(), Opcode::DisconnectRequest);
+    router.on_local(via, &says(Opcode::DisconnectAck));
+    assert!(router.served.is_empty());
+    assert!(router.circuits.get(circuit).is_none());
 }
 
 #[test]

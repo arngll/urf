@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: ISC
 
+use bytes::Bytes;
+use urf_protocol::ax25::Pid;
+
 use super::*;
 
-fn request() -> Request {
-    Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x"), paclen: None }
+fn request() -> Asked {
+    Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x"), paclen: None }.into()
 }
 
 #[test]
@@ -28,7 +31,7 @@ fn the_session_that_spoke_is_the_one_named_and_what_it_said_comes_too() {
     );
     assert!(requests[1].1.is_empty(), "taken, not left to be read again");
 
-    three_tx.send(Request::Disconnect(None)).unwrap();
+    three_tx.send(Request::Disconnect(None).into()).unwrap();
     assert!(matches!(
         pick(&tap, &commands, &requests, wait),
         Picked::Session("three", Ok(Request::Disconnect(None)))
@@ -48,7 +51,7 @@ fn the_session_that_spoke_is_the_one_named_and_what_it_said_comes_too() {
 fn the_tap_and_the_commands_are_told_apart_with_no_sessions() {
     let (tap_tx, tap) = crossbeam_channel::unbounded::<u8>();
     let (cmd_tx, commands) = crossbeam_channel::unbounded::<u8>();
-    let none: std::vec::Vec<(u8, Receiver<Request>)> = std::vec::Vec::new();
+    let none: std::vec::Vec<(u8, Receiver<Asked>)> = std::vec::Vec::new();
     let wait = Duration::from_millis(50);
 
     tap_tx.send(1).unwrap();
@@ -70,7 +73,7 @@ fn the_tap_and_the_commands_are_told_apart_with_no_sessions() {
 fn the_commands_gone_is_said_while_the_tap_is_still_there() {
     let (_tap_tx, tap) = crossbeam_channel::unbounded::<u8>();
     let (cmd_tx, commands) = crossbeam_channel::unbounded::<u8>();
-    let none: std::vec::Vec<(u8, Receiver<Request>)> = std::vec::Vec::new();
+    let none: std::vec::Vec<(u8, Receiver<Asked>)> = std::vec::Vec::new();
     drop(cmd_tx);
     assert!(matches!(
         pick(&tap, &commands, &none, Duration::from_millis(50)),

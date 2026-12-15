@@ -71,7 +71,7 @@ async fn what_is_queued_goes_down_the_link_once_it_is_up() {
     assert!(!links.flush(via()), "the link is there");
     assert_eq!(links.queued(via()), 0, "adopted links are up already");
     assert!(matches!(
-        attachment.requests().try_recv(),
+        attachment.asked(),
         Ok(Request::Data { pid: urf_protocol::ax25::Pid::NetRom, data, .. }) if &data[..] == b"one"
     ));
 
@@ -147,7 +147,7 @@ fn a_link_the_neighbor_places_while_ours_is_placed_is_ours_up_with_what_was_queu
     assert_eq!(links.own(via()), Some(&7));
     assert!(!links.flush(via()));
     assert!(matches!(
-        attachment.requests().try_recv(),
+        attachment.asked(),
         Ok(Request::Data { pid: urf_protocol::ax25::Pid::X25Plp, data, .. }) if &data[..] == b"one"
     ));
 }
@@ -209,7 +209,7 @@ fn a_link_with_no_room_keeps_the_rest_of_its_queue_for_the_next_flush() {
     }
     assert!(!links.flush(via()), "full, not gone");
     assert_eq!(links.queued(via()), 1);
-    assert_eq!(attachment.requests().try_iter().count(), session::DOWN_CAPACITY);
+    assert_eq!(attachment.all_asked().len(), session::DOWN_CAPACITY);
     assert!(!links.flush(via()));
     assert_eq!(links.queued(via()), 0);
 }
@@ -231,7 +231,7 @@ fn flushing_every_link_finds_those_gone() {
 
     assert_eq!(links.flush_all(), vec![gone]);
     assert!(matches!(
-        attachment.requests().try_recv(),
+        attachment.asked(),
         Ok(Request::Data { data, .. }) if &data[..] == b"one"
     ));
 }
@@ -242,10 +242,10 @@ fn closing_a_link_asks_it_to_come_down_and_forgets_it() {
     let (attachment, session) = session::attach();
     adopt(&mut links, via(), session, 0);
     links.close(via());
-    assert_eq!(attachment.requests().try_recv(), Ok(Request::Disconnect(None)));
+    assert_eq!(attachment.asked(), Ok(Request::Disconnect(None)));
     assert_eq!(links.own(via()), None);
     links.close(via());
-    assert_eq!(attachment.requests().try_recv().ok(), None);
+    assert_eq!(attachment.asked().ok(), None);
 }
 
 #[test]

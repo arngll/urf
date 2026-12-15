@@ -168,3 +168,66 @@ fn a_call_nobody_answers_is_refused_rather_than_left_connected() {
     let (mut caller, _to_callee) = serve(&Listeners::new(), (id("NJ7P"), id("NJ7P-9"))).split();
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::NoRoute)));
 }
+
+fn data(text: impl Into<Bytes>) -> Received {
+    Received::Data { pid: Pid::NoLayer3, data: text.into() }
+}
+
+fn write_until_held_back(to: &session::Writer) -> u8 {
+    let mut written = 0;
+    let mut refused = 0;
+    while refused < 20 {
+        if to.try_send(Pid::NoLayer3, Bytes::copy_from_slice(&[written])).is_ok() {
+            (written, refused) = (written + 1, 0);
+        } else {
+            refused += 1;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    written
+}
+
+#[test]
+fn an_end_that_stops_reading_holds_back_only_what_is_written_to_it() {
+    let ((mut caller, to_callee), (mut callee, to_caller)) = connected();
+    let written = write_until_held_back(&to_callee);
+    to_caller.send(Pid::NoLayer3, Bytes::from_static(b"still here")).unwrap();
+    assert_eq!(told(&mut caller), Some(data("still here")));
+    for n in 0..written {
+        assert_eq!(told(&mut callee), Some(data(vec![n])));
+    }
+}
+
+#[test]
+fn an_end_that_aborts_takes_the_other_down_however_little_it_reads() {
+    let ((mut caller, to_callee), (mut callee, _to_caller)) = connected();
+    write_until_held_back(&to_callee);
+    to_callee.abort(Some(Clear { cause: 0x11, diagnostic: 3 }));
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
+    let last = std::iter::from_fn(|| told(&mut callee)).last();
+    let cleared = Closed::Cleared { cause: 0x11, diagnostic: 3, failed_at: None };
+    assert_eq!(last, Some(Received::Closed(cleared)));
+}
+
+#[test]
+fn a_caller_that_aborts_abandons_the_call_it_rings_whatever_it_has_written() {
+    let (listeners, calls) = answering_at_nj7p_1();
+    let (mut caller, to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let mut held = ringing(&calls);
+    write_until_held_back(&to_callee);
+    to_callee.abort(None);
+    assert_eq!(gives_up(&mut held), Closed::Normal);
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
+}
+
+#[test]
+fn what_an_end_wrote_before_it_went_reaches_the_other() {
+    let ((mut caller, to_callee), (callee, to_caller)) = connected();
+    drop(callee);
+    std::thread::sleep(Duration::from_millis(50));
+    to_caller.send(Pid::NoLayer3, Bytes::from_static(b"goodbye")).unwrap();
+    drop(to_caller);
+    assert_eq!(told(&mut caller), Some(data("goodbye")));
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
+    drop(to_callee);
+}

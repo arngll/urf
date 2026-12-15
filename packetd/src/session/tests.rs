@@ -2,14 +2,28 @@
 
 use super::*;
 
+impl Attachment {
+    pub(crate) fn asked(&self) -> Result<Request, crossbeam_channel::TryRecvError> {
+        self.down.try_recv().map(Request::from)
+    }
+
+    pub(crate) fn all_asked(&self) -> Vec<Request> {
+        self.down.try_iter().map(Request::from).collect()
+    }
+
+    pub(crate) fn say(&self, received: Received) {
+        drop(self.room().expect("a session").expect("room for another").send(received));
+    }
+}
+
 impl Session {
     pub(crate) fn outstanding(&self) -> tokio::sync::watch::Receiver<Outstanding> {
-        self.outstanding.clone()
+        self.reader.outstanding()
     }
 
     /// Take whatever the link has already said, without waiting.
     pub(crate) fn try_recv(&mut self) -> Option<Received> {
-        self.up.try_recv().ok()
+        self.read_now()
     }
 
     /// Ask the link to put `data` on the wire.
@@ -18,12 +32,12 @@ impl Session {
     /// backpressure a writer should feel.  Call it off the async
     /// runtime.
     pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
-        self.down.send(Request::Data { pid, data, paclen: None }).map_err(|_| Gone)
+        self.writer.send(pid, data)
     }
 
     /// Ask the link to come down.
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
-        self.down.send(Request::Disconnect(None)).map_err(|_| Gone)
+        self.writer.disconnect()
     }
 }
 
@@ -33,9 +47,13 @@ impl Writer {
     /// must never wait on a link.
     pub(crate) fn try_disconnect(&self) -> bool {
         !matches!(
-            self.down.try_send(Request::Disconnect(None)),
+            self.down.try_send(Request::Disconnect(None).into()),
             Err(crossbeam_channel::TrySendError::Full(_))
         )
+    }
+
+    pub(crate) fn clear(&self, clear: Clear) -> Result<(), Gone> {
+        self.down.send(Request::Disconnect(Some(clear)).into()).map_err(|_| Gone)
     }
 }
 
@@ -123,4 +141,65 @@ fn a_departed_link_is_reported_to_the_writer() {
     drop(attachment);
     assert_eq!(session.disconnect(), Err(Gone));
     assert_eq!(session.send(Pid::NoLayer3, Bytes::from_static(b"x")), Err(Gone));
+}
+
+impl From<(Reader, Writer)> for Session {
+    fn from((reader, writer): (Reader, Writer)) -> Self {
+        Self { reader, writer }
+    }
+}
+
+#[test]
+fn a_session_is_given_at_once_all_it_had_not_read_and_then_why_its_link_ended() {
+    let (attachment, mut session) = attach();
+    fill(&attachment);
+    attachment.finish(vec![Received::Reset(Reset::Remote), data(b"kept")], Closed::Timeout);
+    for _ in 0..UP_CAPACITY {
+        assert_eq!(session.try_recv(), Some(data(b"x")));
+    }
+    assert_eq!(session.try_recv(), Some(Received::Reset(Reset::Remote)));
+    assert_eq!(session.try_recv(), Some(data(b"kept")));
+    assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Timeout)));
+    assert_eq!(session.try_recv(), None);
+}
+
+#[tokio::test]
+async fn a_session_knows_its_link_has_ended_before_it_has_read_that_it_has() {
+    let (attachment, mut session) = attach();
+    fill(&attachment);
+    attachment.send_closed(Closed::Normal);
+    session.ended().await;
+    assert_eq!(session.recv().await, Some(data(b"x")));
+}
+
+#[tokio::test]
+async fn a_writer_waits_for_room_until_the_link_has_taken_something() {
+    use futures_util::FutureExt;
+    let (attachment, session) = attach();
+    let (_reader, writer) = session.split();
+    let asks =
+        || Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x"), paclen: None };
+    for _ in 0..DOWN_CAPACITY {
+        writer.room().now_or_never().expect("room").unwrap().ask(asks()).unwrap();
+    }
+    assert!(writer.room().now_or_never().is_none());
+    assert_eq!(attachment.asked(), Ok(asks()));
+    writer.room().now_or_never().expect("room for one more").unwrap().ask(asks()).unwrap();
+
+    let waiting = writer.room();
+    drop(attachment);
+    let room = waiting.now_or_never().expect("a link that has gone is not waited for");
+    assert_eq!(room.map(|_| ()), Err(Gone));
+}
+
+#[test]
+fn an_abort_does_not_wait_behind_what_the_session_wrote() {
+    let (attachment, session) = attach();
+    let (_reader, writer) = session.split();
+    for _ in 0..DOWN_CAPACITY {
+        writer.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
+    }
+    let clear = Clear { cause: 0x11, diagnostic: 3 };
+    writer.abort(Some(clear));
+    assert_eq!(attachment.aborts().try_recv(), Ok(Some(clear)));
 }

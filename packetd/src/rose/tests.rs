@@ -207,8 +207,8 @@ impl Neighbor {
     /// What the ROSE thread has sent this neighbor since last asked.
     fn heard(&self) -> Vec<Packet> {
         self.link
-            .requests()
-            .try_iter()
+            .all_asked()
+            .into_iter()
             .map(|request| {
                 let crate::session::Request::Data { data, .. } = request else {
                     panic!("ROSE asked for {request:?}");
@@ -220,7 +220,7 @@ impl Neighbor {
 
     /// The next packet a running ROSE thread sends this neighbor.
     fn next_heard(&self) -> Packet {
-        match self.link.requests().recv_timeout(HEARD_WITHIN) {
+        match self.link.requests().recv_timeout(HEARD_WITHIN).map(crate::session::Request::from) {
             Ok(crate::session::Request::Data { data, .. }) => {
                 Packet::parse(&data).expect("a ROSE packet")
             }
@@ -345,7 +345,7 @@ fn a_session_that_goes_clears_its_call_and_the_confirmation_ends_it() {
     assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), unassigned_channel()));
     let link = neighbored.stop();
     assert_eq!(
-        link.requests().try_recv(),
+        link.asked(),
         Err(crossbeam_channel::TryRecvError::Disconnected),
         "no call was left to clear at shutdown"
     );
@@ -359,7 +359,7 @@ fn shutdown_clears_a_call_and_tells_its_session() {
     let vk2dot = neighbored.vk2dot.via;
     let link = neighbored.stop();
     assert_eq!(
-        link.requests().try_recv(),
+        link.asked(),
         Ok(crate::session::Request::Data {
             pid: urf_protocol::ax25::Pid::X25Plp,
             data: bytes::Bytes::from(
@@ -1176,7 +1176,10 @@ fn settle(rose: &mut super::Rose) {
         }
         for (key, request) in asked {
             let now = rose.now;
-            rose.step(crate::served::Picked::Session(key, request), now);
+            rose.step(
+                crate::served::Picked::Session(key, request.map(crate::session::Request::from)),
+                now,
+            );
         }
     }
 }
@@ -1205,7 +1208,7 @@ fn user_calls(rose: &mut super::Rose, fields: &[&str]) -> crate::session::Attach
 
 /// What the ROSE thread asked of the user's link since last asked.
 fn asked_of_the_link(link: &crate::session::Attachment) -> Vec<crate::session::Request> {
-    link.requests().try_iter().collect()
+    link.all_asked()
 }
 
 fn text(data: &str) -> crate::session::Request {
@@ -1253,12 +1256,11 @@ fn a_users_link_is_spliced_to_the_call_it_asks_for() {
         )]
     );
 
-    link.deliver(link_up()).unwrap();
-    link.deliver(crate::session::Received::Data {
+    link.say(link_up());
+    link.say(crate::session::Received::Data {
         pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(b"hi"),
-    })
-    .unwrap();
+    });
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     settle(&mut rose);
     assert_eq!(r.heard(), vec![on(lci(1), data(0, 0, b"hi"))]);
@@ -1319,11 +1321,10 @@ fn a_user_that_hangs_up_is_cleared_after_what_it_wrote() {
     let (mut rose, _l, r) = switching();
     let link = user_calls(&mut rose, &["651002"]);
     let _ = r.heard();
-    link.deliver(crate::session::Received::Data {
+    link.say(crate::session::Received::Data {
         pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(b"hi"),
-    })
-    .unwrap();
+    });
     link.send_closed(crate::session::Closed::Normal);
     settle(&mut rose);
     assert_eq!(r.heard(), vec![], "the goodbye waits for CALL ACCEPTED");
@@ -1430,14 +1431,13 @@ fn a_call_no_listener_takes_is_put_through_to_the_user_on_the_user_port() {
         }
     );
 
-    link.deliver(link_up()).unwrap();
+    link.say(link_up());
     settle(&mut rose);
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::CallAccepted)]);
-    link.deliver(crate::session::Received::Data {
+    link.say(crate::session::Received::Data {
         pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(b"hi"),
-    })
-    .unwrap();
+    });
     settle(&mut rose);
     assert_eq!(r.heard(), vec![on(lci(1), data(0, 0, b"hi"))]);
 }
@@ -1491,7 +1491,7 @@ fn a_call_whose_link_ends_as_it_comes_up_is_cleared_not_accepted() {
         r.sends(&mut rose, &call_for_a_user(THERE, HERE));
         settle(&mut rose);
         let (_, _, link) = link_to_the_user(&mgmt_rx);
-        link.deliver(link_up()).unwrap();
+        link.say(link_up());
         link.send_closed(why);
         settle(&mut rose);
         assert_eq!(
@@ -1780,11 +1780,29 @@ fn a_call_given_up_is_cleared_with_the_cause_its_session_gives() {
     let _ = r.heard();
     writer.clear(crate::session::Clear { cause: 0x11, diagnostic: 3 }).unwrap();
     let (key, now) = ((r.via, lci(1)), rose.now);
-    let asked = rose.calls[&key].session.attachment().requests().try_recv().unwrap();
+    let asked = rose.calls[&key].session.attachment().expect("served").asked().unwrap();
     assert!(rose.step(Picked::Session(key, Ok(asked)), now));
     let cause = Cause::from(0x11);
     let clear = PacketBody::ClearRequest { cause, diagnostic: 3, facilities: bytes::Bytes::new() };
     assert_eq!(r.heard(), vec![on(lci(1), clear)]);
+}
+
+#[test]
+fn a_session_that_aborts_its_call_is_closed_at_once_and_the_call_cleared_as_it_asks() {
+    let (mut rose, _l, r) = switching();
+    let (mut reader, writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let _ = (told(&mut reader), r.heard());
+    writer.abort(Some(crate::session::Clear { cause: 0x11, diagnostic: 3 }));
+    let now = rose.now;
+    assert!(rose.step(Picked::Nothing, now));
+    let closed = crate::session::Received::Closed(crate::session::Closed::Normal);
+    assert_eq!(told(&mut reader), vec![closed]);
+    let cause = Cause::from(0x11);
+    let clear = PacketBody::ClearRequest { cause, diagnostic: 3, facilities: bytes::Bytes::new() };
+    assert_eq!(r.heard(), vec![on(lci(1), clear)]);
+    r.sends(&mut rose, &on(lci(1), PacketBody::ClearConfirmation));
+    assert!(rose.calls.is_empty());
 }
 
 #[test]

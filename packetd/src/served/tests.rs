@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use bytes::Bytes;
+use urf_protocol::ax25::Pid;
+
 use super::*;
+
+fn received(data: impl Into<Bytes>) -> Received {
+    Received::Data { pid: Pid::NoLayer3, data: data.into() }
+}
 
 /// Deliver until the session's channel will take no more; what
 /// was sent, in order.
@@ -8,7 +15,7 @@ fn fill(served: &mut Served) -> Vec<Bytes> {
     let mut sent = Vec::new();
     loop {
         let data = Bytes::from(format!("{}", sent.len()));
-        match served.deliver(data.clone()) {
+        match served.deliver(received(data.clone())) {
             Handed::Sent => sent.push(data),
             Handed::NoRoom => return sent,
             Handed::Gone => panic!("the session is here"),
@@ -29,7 +36,7 @@ async fn what_is_kept_goes_before_what_comes_after_it() {
     assert!(matches!(reader.recv().await, Some(Received::Data { .. })));
 
     assert_eq!(
-        served.deliver(Bytes::from_static(b"after")),
+        served.deliver(received("after")),
         Handed::NoRoom,
         "what arrives while something is kept goes behind it"
     );
@@ -55,17 +62,12 @@ async fn what_is_kept_goes_before_what_comes_after_it() {
 /// The least a thread serving sessions is: a table of them.
 struct Table {
     served: std::collections::BTreeMap<u8, Served>,
-    closings: Closings,
-    now: Instant,
+    aborted: Vec<(u8, Option<Clear>)>,
 }
 
 impl Table {
     fn of(served: impl IntoIterator<Item = (u8, Served)>) -> Self {
-        Self {
-            served: served.into_iter().collect(),
-            closings: Closings::default(),
-            now: Instant::now(),
-        }
+        Self { served: served.into_iter().collect(), aborted: Vec::new() }
     }
 }
 
@@ -79,15 +81,11 @@ impl Serving<u8> for Table {
     fn served_remove(&mut self, key: u8) -> Option<Served> {
         self.served.remove(&key)
     }
-    fn closings(&mut self) -> &mut Closings {
-        &mut self.closings
-    }
-    fn now(&self) -> Instant {
-        self.now
+    fn abort(&mut self, key: u8, clear: Option<Clear>) {
+        self.aborted.push((key, clear));
     }
     fn room(&mut self, _: u8, _: bool) {}
     fn session_gone(&mut self, _: u8) {}
-    fn not_told(&self, _: u8) {}
 }
 
 #[tokio::test]
@@ -105,8 +103,8 @@ async fn a_session_that_let_go_is_said_to_be_gone() {
     let (attachment, session) = crate::session::attach();
     let mut served = Served::new(attachment);
     drop(session);
-    assert_eq!(served.deliver(Bytes::from_static(b"nobody")), Handed::Gone);
-    assert_eq!(served.tell(Received::Connected(session::Established::Loopback)), Handed::Gone);
+    assert_eq!(served.deliver(received("nobody")), Handed::Gone);
+    assert_eq!(served.deliver(Received::Connected(session::Established::Loopback)), Handed::Gone);
 }
 
 #[tokio::test]
@@ -118,11 +116,11 @@ async fn nothing_kept_is_drained_at_once() {
 }
 
 #[tokio::test]
-async fn a_circuit_closed_with_data_kept_hands_it_out_before_closed() {
+async fn a_circuit_closed_with_data_kept_gives_its_session_all_of_it_at_once_and_then_why() {
     let (attachment, session) = crate::session::attach();
     let mut served = Served::new(attachment);
     let sent = fill(&mut served);
-    assert_eq!(served.deliver(Bytes::from_static(b"kept")), Handed::NoRoom);
+    assert_eq!(served.deliver(received("kept")), Handed::NoRoom);
     let mut table = Table::of([(7, served)]);
     table.session_closed(7, session::Closed::Busy);
     assert_eq!(table.served_all().count(), 0);
@@ -130,7 +128,6 @@ async fn a_circuit_closed_with_data_kept_hands_it_out_before_closed() {
     let (mut reader, _writer) = session.split();
     let mut read = Vec::new();
     loop {
-        table.deliver_pending();
         match reader.recv().await {
             Some(Received::Data { data, .. }) => read.push(data),
             Some(Received::Closed(why)) => {
@@ -147,51 +144,22 @@ async fn a_circuit_closed_with_data_kept_hands_it_out_before_closed() {
 }
 
 #[tokio::test]
-async fn a_session_that_reads_nothing_is_closed_at_the_deadline_and_what_was_kept_goes() {
+async fn an_aborted_circuit_is_brought_down_as_its_session_asks_and_closes_at_once() {
     let (attachment, session) = crate::session::attach();
     let mut served = Served::new(attachment);
-    let sent = fill(&mut served);
+    assert_eq!(served.deliver(received("unread")), Handed::Sent);
     let mut table = Table::of([(7, served)]);
-    let closed_at = table.now;
-    table.session_closed(7, session::Closed::Busy);
+    let (mut reader, writer) = session.split();
+    table.poll_aborts();
+    assert_eq!(table.aborted, vec![]);
 
-    table.now = closed_at + DRAIN_DEADLINE - Duration::from_millis(1);
-    table.deliver_pending();
-    assert_eq!(table.closings.0.len(), 1, "still waiting for the session");
-
-    table.now = closed_at + DRAIN_DEADLINE;
-    table.deliver_pending();
-    assert_eq!(table.closings.0.len(), 0);
-    let (mut reader, _writer) = session.split();
-    let read: Vec<Received> = std::iter::from_fn(|| reader.try_recv().ok().flatten()).collect();
-    let mut wanted: Vec<Received> =
-        sent.into_iter().map(|data| Received::Data { pid: Pid::NoLayer3, data }).collect();
-    wanted.push(Received::Closed(session::Closed::Busy));
-    assert_eq!(read, wanted);
-}
-
-#[tokio::test]
-async fn a_session_that_lets_go_while_its_close_waits_is_closed_no_more() {
-    let (attachment, session) = crate::session::attach();
-    let mut served = Served::new(attachment);
-    let _ = fill(&mut served);
-    let mut table = Table::of([(7, served)]);
-    table.session_closed(7, session::Closed::Busy);
-    drop(session);
-    table.deliver_pending();
-    assert_eq!(table.closings.0.len(), 0);
-}
-
-#[tokio::test]
-async fn a_close_still_waiting_when_the_thread_stops_is_told() {
-    let (attachment, mut session) = crate::session::attach();
-    let mut served = Served::new(attachment);
-    let _ = fill(&mut served);
-    let mut table = Table::of([(7, served)]);
-    table.session_closed(7, session::Closed::Busy);
-    table.closings.close_all();
-    let told: Vec<Received> = std::iter::from_fn(|| session.try_recv()).collect();
-    assert_eq!(told.last(), Some(&Received::Closed(session::Closed::Busy)));
+    let clear = Clear { cause: 0x11, diagnostic: 3 };
+    writer.abort(Some(clear));
+    table.poll_aborts();
+    assert_eq!(table.aborted, vec![(7, Some(clear))]);
+    assert_eq!(reader.recv().await, Some(received("unread")));
+    assert_eq!(reader.recv().await, Some(Received::Closed(session::Closed::Normal)));
+    assert_eq!(reader.recv().await, None);
 }
 
 #[test]

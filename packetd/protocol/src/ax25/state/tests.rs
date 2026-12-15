@@ -9,7 +9,7 @@ use super::super::Path;
 use super::super::frame::{Body, Unnumbered};
 use super::*;
 use bytes::Bytes;
-use urf_protocol::ax25::{ControlField, PollFinal, SupervisoryKind, UnnumberedKind};
+use urf_protocol::ax25::{ControlField, Pid, PollFinal, SupervisoryKind, UnnumberedKind};
 
 use crate::tests::fixtures::{link_context, local_to_remote, remote_to_local};
 use crate::timers::TimerChange;
@@ -2354,6 +2354,18 @@ fn connected_disconnect_request() {
 
     // T3 stopped, T1 started.
     assert_eq!(effects.timers, Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1()));
+}
+
+#[test]
+fn what_the_session_had_not_taken_is_handed_out_when_it_disconnects() {
+    let ctx = link_context();
+    let mut conn = default_connected();
+    for (ns, text) in [(0, b"one"), (1, b"two")] {
+        let _ = conn.on_i_frame(&ctx, IFrame::of(&inbound_i_frame(ns, 0, text)));
+    }
+    let (_, effects) = conn.on_disconnect_request(&ctx);
+    let data = |text| Indication::Data { pid: Pid::NoLayer3, data: Bytes::from_static(text) };
+    assert_eq!(effects.indications, vec![data(b"one"), data(b"two")]);
 }
 
 #[test]
