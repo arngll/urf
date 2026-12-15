@@ -78,6 +78,7 @@ pub(crate) struct LinkThread {
     /// up again under it is one that started over, and the session is
     /// told that instead.
     session_connected: bool,
+    ends_as: Option<session::Closed>,
     /// The digipeaters this link's frames go by: what the caller
     /// named, or, for a link a peer opened, the way its request came,
     /// the other way about.
@@ -235,6 +236,7 @@ impl LinkThread {
             compression: CompressSession::disabled(),
             pending: Pending::default(),
             session_connected: false,
+            ends_as: None,
             route: born.origin.route(),
             origin: born.origin,
         };
@@ -656,6 +658,10 @@ impl LinkThread {
                 // entitled to assume we keep what we take.
                 self.queued.held = Some(Held::whole(Written { pid, data, paclen }));
             }
+            session::Request::Qualified { .. } => debug!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                "AX.25 has no qualified data; dropped"
+            ),
             session::Request::Disconnect(_) => self.hang_up(),
         }
     }
@@ -788,6 +794,7 @@ impl LinkThread {
         self.queued.held = None;
         self.queued.disconnect_when_sent = false;
         self.take_the_window();
+        self.cut_short();
         let unread = std::mem::take(&mut self.pending.text);
         let Some(attached) = self.session.take() else {
             return;
@@ -1102,10 +1109,21 @@ impl LinkThread {
         }
     }
 
+    fn cut_short(&mut self) {
+        let segments = self.segments.is_accumulating().then_some(session::Loss::Reassembly);
+        let batch = self.compression.is_accumulating().then_some(session::Loss::Interleaved);
+        self.segments.reset();
+        self.compression.reset();
+        if self.session.is_some() {
+            let lost = segments.into_iter().chain(batch).map(session::Received::Lost);
+            self.pending.text.extend(lost);
+        }
+    }
+
     /// The link is up, with the parameters XID settled on: what sits
     /// above the window starts afresh with them.
     fn link_came_up(&mut self) {
-        self.segments = SegmentSession::new();
+        self.cut_short();
         self.compression = CompressSession::new(self.ctx.compression(), self.ctx.max_info_len());
         self.queued.for_a_new_link();
     }
@@ -1378,16 +1396,20 @@ impl LinkThread {
 
     /// Tell the session the link is up: Connected the first time, and
     /// a reset after that, since a link that comes up under a session
-    /// already on it is one the peer started over.
-    ///
+    /// already on it is one started over.
+    fn came_up(&mut self, again: session::Reset) {
+        if self.session_connected {
+            self.tell_owners_connected();
+            self.reset_session(again);
+        } else {
+            self.tell_connected();
+        }
+    }
+
     /// The channel has a slot free when a session is first told, so
     /// Connected has its slot.
     fn tell_connected(&mut self) {
         self.tell_owners_connected();
-        if self.session_connected {
-            self.reset_session(session::Reset::Remote);
-            return;
-        }
         let slot = match &self.session {
             Some(attached) => attached.room(),
             None => return,
@@ -1464,6 +1486,7 @@ impl LinkThread {
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 "kill timer: disconnecting idle link"
             );
+            self.ends_as = Some(session::Closed::Idle);
             self.handle_event(Event::DisconnectRequest);
         }
     }
@@ -1558,13 +1581,13 @@ impl LinkThread {
                 if self.session.is_none() && self.admitted_by_a_text_service() {
                     self.offer_connection(false);
                 }
-                self.tell_connected();
+                self.came_up(session::Reset::Remote);
                 self.drain_to_session();
             }
             Indication::ConnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "connection confirmed");
                 self.timing.last_data = Some(self.timing.now);
-                self.tell_connected();
+                self.came_up(session::Reset::FrameReject);
             }
             Indication::Disconnect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link disconnected");
@@ -1637,8 +1660,10 @@ impl LinkThread {
     /// Tell the session, and the router, the link is down, once: the
     /// session after what it has not yet read.
     fn close_session(&mut self, why: session::Closed) {
+        let why = self.ends_as.take().unwrap_or(why);
         self.session_connected = false;
         self.queued.disconnect_when_sent = false;
+        self.cut_short();
         let unread = std::mem::take(&mut self.pending.text);
         if let Some(attached) = self.session.take() {
             self.leave_if_finished();

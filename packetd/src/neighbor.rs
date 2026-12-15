@@ -226,6 +226,7 @@ impl<T> Links<T> {
                     Ok(Some(
                         Received::Progress(_)
                         | Received::Data { .. }
+                        | Received::Qualified(_)
                         | Received::Reset(_)
                         | Received::Lost(_),
                     )) => {}

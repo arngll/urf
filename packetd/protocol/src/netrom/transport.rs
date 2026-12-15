@@ -196,6 +196,8 @@ pub enum Closed {
     /// The far end asked.
     #[strum(serialize = "disconnected by the far end")]
     Peer,
+    #[strum(serialize = "reset by the far end")]
+    Reset,
     /// We asked, and it is done.
     #[strum(serialize = "disconnected")]
     Local,
@@ -658,7 +660,11 @@ impl Circuit {
     /// A reset: see [`Circuit::end`].
     fn on_reset(&mut self) -> Effects {
         let mut effects = Effects::default();
-        self.end(&mut effects);
+        if matches!(self.state, State::Connected { .. }) {
+            self.close(&mut effects, Closed::Reset);
+        } else {
+            self.end(&mut effects);
+        }
         effects
     }
 

@@ -71,7 +71,7 @@ use crate::identity::StaticRoute;
 use crate::listener::{Called, Incoming, Kind};
 use crate::neighbor::{Linked, Links};
 use crate::port;
-use crate::served::{self, Picked, Served, Serving};
+use crate::served::{self, Picked, Piece, Served, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
@@ -582,6 +582,9 @@ impl served::Thread for Router {
             Picked::Command(command) => self.on_command(command),
             Picked::Session(id, Ok(Request::Data { data, .. })) => {
                 self.drive(id, |c| c.send(now, data));
+            }
+            Picked::Session(id, Ok(Request::Qualified { .. })) => {
+                debug!(circuit = %id, "NET/ROM has no qualified data; dropped");
             }
             Picked::Session(id, Ok(Request::Disconnect(_))) => {
                 self.drive(id, Circuit::disconnect);
@@ -1163,8 +1166,9 @@ impl Router {
                     let window = window.into();
                     self.deliver(id, Received::Connected(Established::Netrom { window, through }));
                 }
-                Indication::Data { data, .. } => {
-                    self.deliver(id, Received::Data { pid: Pid::NoLayer3, data });
+                Indication::Data { data, more_follows } => {
+                    let piece = Piece { data, qualified: false, more: more_follows };
+                    self.hand(id, |served| served.piece(piece));
                 }
                 Indication::Closed(why) => {
                     info!(circuit = %id, %remote, %why, "circuit closed");
@@ -1175,6 +1179,7 @@ impl Router {
                     let why = match why {
                         transport::Closed::Timeout => session::Closed::Timeout,
                         transport::Closed::Idle => session::Closed::Idle,
+                        transport::Closed::Reset => session::Closed::Reset,
                         transport::Closed::Refused
                         | transport::Closed::Peer
                         | transport::Closed::Local => session::Closed::Normal,

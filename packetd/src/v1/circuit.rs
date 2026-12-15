@@ -399,11 +399,11 @@ impl Task {
                     self.show();
                 }
             }
-            Some(Received::Data { data, .. }) => {
+            Some(Received::Data { data, .. } | Received::Qualified(data)) => {
                 self.pending.push_back(event(v1::circuit_event::Event::Data(data.to_vec())));
             }
-            Some(Received::Reset(_)) => {
-                self.pending.push_back(event(v1::circuit_event::Event::Reset(self.reset())));
+            Some(Received::Reset(why)) => {
+                self.pending.push_back(event(v1::circuit_event::Event::Reset(reset(why))));
             }
             Some(Received::Lost(why)) => {
                 self.pending.push_back(event(v1::circuit_event::Event::Loss(loss(why))));
@@ -422,16 +422,6 @@ impl Task {
         self.pending.push_back(event(v1::circuit_event::Event::Outstanding(v1::Outstanding {
             protocol: Some(v1::outstanding::Protocol::Ax25(ax25)),
         })));
-    }
-
-    fn reset(&self) -> v1::Reset {
-        let protocol = match self.protocol {
-            Kind::Rose => v1::reset::Protocol::Rose(v1::rose::Reset { cause: 0, diagnostic: 0 }),
-            _ => v1::reset::Protocol::Ax25(v1::ax25::Reset {
-                reason: v1::ax25::reset::Reason::Remote.into(),
-            }),
-        };
-        v1::Reset { protocol: Some(protocol) }
     }
 
     fn ended(&mut self, why: session::Closed) {
@@ -501,7 +491,7 @@ fn discard(reader: Option<session::Reader>, discarded: Option<&crate::switch::Di
     };
     reader.close();
     while let Ok(Some(received)) = reader.try_recv() {
-        if let Received::Data { data, .. } = received {
+        if let Received::Data { data, .. } | Received::Qualified(data) = received {
             discarded.text(&data);
         }
     }
@@ -540,6 +530,23 @@ pub(crate) fn local(reason: v1::local::Reason) -> v1::Local {
 
 fn closed_local(reason: v1::local::Reason) -> v1::Closed {
     v1::Closed { cause: Some(v1::closed::Cause::Local(local(reason))) }
+}
+
+fn reset(why: session::Reset) -> v1::Reset {
+    use v1::ax25::reset::Reason;
+    let ax25 =
+        |reason: Reason| v1::reset::Protocol::Ax25(v1::ax25::Reset { reason: reason.into() });
+    let protocol = match why {
+        session::Reset::Remote => ax25(Reason::Remote),
+        session::Reset::FrameReject => ax25(Reason::FrameReject),
+        session::Reset::Rose(session::Clear { cause, diagnostic }) => {
+            v1::reset::Protocol::Rose(v1::rose::Reset {
+                cause: u32::from(cause),
+                diagnostic: u32::from(diagnostic),
+            })
+        }
+    };
+    v1::Reset { protocol: Some(protocol) }
 }
 
 fn loss(why: session::Loss) -> v1::Loss {
@@ -630,14 +637,14 @@ fn closed_after(failed: &v1::ConnectFailed) -> v1::Closed {
 }
 
 fn cleared(why: session::Closed) -> v1::rose::Cleared {
-    let (cause, diagnostic) = match why {
-        session::Closed::Cleared { cause, diagnostic, .. } => {
-            (u32::from(cause), u32::from(diagnostic))
+    let (cause, diagnostic, local) = match why {
+        session::Closed::Cleared { cause, diagnostic, local, .. } => {
+            (u32::from(cause), u32::from(diagnostic), local)
         }
-        session::Closed::Busy => (0x05, 0),
-        _ => (0, 0),
+        session::Closed::Busy => (0x05, 0, false),
+        _ => (0, 0, why == session::Closed::Timeout),
     };
-    v1::rose::Cleared { cause, diagnostic, local: why == session::Closed::Timeout }
+    v1::rose::Cleared { cause, diagnostic, local }
 }
 
 fn closed(protocol: Kind, why: session::Closed, ours: bool) -> v1::Closed {
@@ -663,6 +670,7 @@ fn closed(protocol: Kind, why: session::Closed, ours: bool) -> v1::Closed {
             let reason = match (why, ours) {
                 (session::Closed::Timeout, true) => Reason::ShutdownUnacknowledged,
                 (session::Closed::Timeout, false) => Reason::TimedOut,
+                (session::Closed::Reset, _) => Reason::Reset,
                 (_, true) => Reason::Shutdown,
                 (_, false) => Reason::Disconnected,
             };

@@ -35,16 +35,28 @@ pub(crate) enum Handed {
     Gone,
 }
 
+mod assembly;
+
+use assembly::Assembly;
+#[cfg_attr(not(test), expect(unused_imports))]
+pub(crate) use assembly::LARGEST_PACKET;
+pub(crate) use assembly::Piece;
+
 /// A circuit's session, and what is waiting for it.
 pub(crate) struct Served {
     attachment: Option<Attachment>,
     /// What the circuit delivered while the session had no room.
     pending: VecDeque<Received>,
+    assembly: Assembly,
 }
 
 impl Served {
     pub(crate) fn new(attachment: Attachment) -> Self {
-        Self { attachment: Some(attachment), pending: VecDeque::new() }
+        Self {
+            attachment: Some(attachment),
+            pending: VecDeque::new(),
+            assembly: Assembly::default(),
+        }
     }
 
     /// The attachment, for reading what the session asks of its
@@ -57,11 +69,13 @@ impl Served {
     pub(crate) fn let_go(&mut self) {
         self.attachment = None;
         self.pending.clear();
+        self.assembly = Assembly::default();
     }
 
     /// Tell the session its circuit is gone, after what was kept for
     /// it.
     pub(crate) fn finish(&mut self, why: session::Closed) {
+        self.pending.extend(self.assembly.cut_short());
         if let Some(attachment) = self.attachment.take() {
             attachment.finish(std::mem::take(&mut self.pending).into(), why);
         }
@@ -89,8 +103,22 @@ impl Served {
     /// between one delivery and the next would otherwise be handed
     /// what arrived last.
     pub(crate) fn deliver(&mut self, what: Received) -> Handed {
+        self.deliver_all([what])
+    }
+
+    pub(crate) fn piece(&mut self, piece: Piece) -> Handed {
+        let read = self.assembly.take(piece);
+        self.deliver_all(read.into_iter().flatten())
+    }
+
+    pub(crate) fn reset(&mut self, why: session::Reset) -> Handed {
+        let cut_short = self.assembly.cut_short();
+        self.deliver_all(cut_short.into_iter().chain([Received::Reset(why)]))
+    }
+
+    fn deliver_all(&mut self, what: impl IntoIterator<Item = Received>) -> Handed {
         let behind = self.waiting();
-        self.pending.push_back(what);
+        self.pending.extend(what);
         if behind { Handed::NoRoom } else { self.drain() }
     }
 
@@ -184,8 +212,12 @@ pub(crate) trait Serving<K: Copy> {
     /// Data the circuit delivered: to the session while it has room,
     /// and kept, with the circuit told so, while it has none.
     fn deliver(&mut self, key: K, what: Received) {
+        self.hand(key, |served| served.deliver(what));
+    }
+
+    fn hand(&mut self, key: K, over: impl FnOnce(&mut Served) -> Handed) {
         let handed = match self.served_mut(key) {
-            Some(served) => served.deliver(what),
+            Some(served) => over(served),
             None => return,
         };
         match handed {

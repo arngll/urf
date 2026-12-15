@@ -53,7 +53,7 @@ use urf_protocol::ax25::Pid;
 use crate::listener::Incoming;
 use crate::neighbor::{Linked, Links};
 use crate::port;
-use crate::served::{self, Picked, Serving};
+use crate::served::{self, Picked, Piece, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
@@ -483,6 +483,9 @@ impl served::Thread for Rose {
             Picked::Command(Command::Routes(routes)) => self.routes = routes,
             Picked::Session(key, Ok(Request::Data { data, .. })) => {
                 self.drive(key, |c| c.send(data, false));
+            }
+            Picked::Session(key, Ok(Request::Qualified { data, .. })) => {
+                self.drive(key, |c| c.send(data, true));
             }
             Picked::Session(key, Ok(Request::Disconnect(clear))) => {
                 let Clear { cause, diagnostic } = clear.unwrap_or(GOODBYE);
@@ -1361,8 +1364,12 @@ impl Rose {
         for indication in effects.indications {
             match indication {
                 Indication::Connected => self.call_up(key),
-                Indication::Data { data, .. } => {
-                    self.deliver(key, Received::Data { pid: Pid::NoLayer3, data });
+                Indication::Data { data, qualified, more } => {
+                    self.hand(key, |served| served.piece(Piece { data, qualified, more }));
+                }
+                Indication::Reset { cause, diagnostic } => {
+                    let cause = Clear { cause: u8::from(cause), diagnostic };
+                    self.hand(key, |served| served.reset(session::Reset::Rose(cause)));
                 }
                 Indication::Closed(why) => {
                     info!(neighbor = %via.id, %lci, %why, "ROSE: call closed");
@@ -1401,15 +1408,23 @@ impl Rose {
                 session::Closed::Normal
             }
             Closed::Refused { cause, diagnostic, failed }
-            | Closed::Peer { cause, diagnostic, failed } => {
-                session::Closed::Cleared { cause: u8::from(cause), diagnostic, failed_at: failed }
-            }
-            Closed::Local => session::Closed::Normal,
+            | Closed::Peer { cause, diagnostic, failed } => session::Closed::Cleared {
+                cause: u8::from(cause),
+                diagnostic,
+                failed_at: failed,
+                local: false,
+            },
+            Closed::Local { cause, diagnostic } => session::Closed::Cleared {
+                cause: u8::from(cause),
+                diagnostic,
+                failed_at: None,
+                local: true,
+            },
         };
         match why {
             Closed::Refused { cause, .. } => self.tell_the_user_why(key, cause),
             Closed::Timeout => self.tell_the_user_why(key, "timed out"),
-            Closed::Peer { .. } | Closed::Local | Closed::Idle => {}
+            Closed::Peer { .. } | Closed::Local { .. } | Closed::Idle => {}
         }
         self.end_call(key, to_session);
     }

@@ -12,6 +12,7 @@ use super::Refused;
 use super::descriptor::Spoken;
 use crate::listener::{Answer, Incoming, Kind};
 use crate::port;
+use crate::served::LARGEST_PACKET;
 use crate::session;
 
 pub(crate) trait Rings: Protocol + Spoken {
@@ -44,8 +45,6 @@ pub(crate) trait Rings: Protocol + Spoken {
 
     fn clear(clear: Self::Clear) -> session::Clear;
 }
-
-const LARGEST_PACKET: u32 = 32_639;
 
 pub(crate) fn local(why: session::Closed) -> Option<Local> {
     match why {
@@ -281,6 +280,7 @@ impl Rings for Netrom {
             || {
                 Cause::Protocol(match why {
                     session::Closed::Timeout => netrom::Ended::TimedOut,
+                    session::Closed::Reset => netrom::Ended::Reset,
                     _ => netrom::Ended::Disconnected,
                 })
             },
@@ -344,18 +344,15 @@ impl Rings for Rose {
     }
 
     fn ended(why: session::Closed) -> Cause<rose::Cleared> {
-        let (cause, failed_at) = match why {
-            session::Closed::Cleared { cause, diagnostic, failed_at } => {
-                (rose::Cause { cause, diagnostic }, failed_at)
+        let (cause, failed_at, ours) = match why {
+            session::Closed::Cleared { cause, diagnostic, failed_at, local } => {
+                (rose::Cause { cause, diagnostic }, failed_at, local)
             }
-            _ => (rose::Cause { cause: 0, diagnostic: 0 }, None),
+            _ => (rose::Cause { cause: 0, diagnostic: 0 }, None, why == session::Closed::Timeout),
         };
         let failed_at =
             failed_at.map(|at| rose::Station { address: at.address, callsign: at.call });
-        let timed_out = why == session::Closed::Timeout;
-        local(why).map_or(
-            Cause::Protocol(rose::Cleared { cause, local: timed_out, failed_at }),
-            Cause::Local,
-        )
+        local(why)
+            .map_or(Cause::Protocol(rose::Cleared { cause, local: ours, failed_at }), Cause::Local)
     }
 }

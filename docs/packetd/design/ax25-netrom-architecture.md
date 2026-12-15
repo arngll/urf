@@ -2053,7 +2053,8 @@ indications), and the router owns the timers.  Model:
   acknowledgment or a withdrawn choke sends more.  While our request
   is out, `send` queues all of it, to go on the connect
   acknowledgment, and a goodbye with pieces queued waits for them as
-  it does once connected (ukza-831.54).  A frame ahead
+  it does once connected (ukza-831.54).  The session reads the pieces
+  of a packet as one (see "Session Boundary").  A frame ahead
   within the window is kept for resequencing and answered at once
   with a NAK, which asks for the oldest unacknowledged frame only.
   One NAK goes for each gap, as JNOS2's `naksent` has it
@@ -2307,15 +2308,18 @@ the far end, its V(R) zeroed too, takes it a second time.  X.25 lets
 a reset lose data in transit instead, and PLP has nothing that tells
 a repeat from a new piece; Linux trades the loss for the repeat, and
 packetd follows Linux.  This is X.25's limit, not a fault to fix here;
-`rose_call.tla` checks the loss and not the repeat.
+`rose_call.tla` checks the loss and not the repeat.  The session is
+told of every reset, whichever end began it, with the cause and
+diagnostic of the RESET REQUEST: those the far end gave, or DTE
+originated for one of ours.  Two that cross are one reset.
 REJ, which Linux does not send, is taken as RR plus a resend, and a
 far end that rejects as many times in a row as the modulus has
 numbers with nothing acknowledged since is not following the
 sequence at all: the call is reset (ukza-1nl.27).  T1
-and T2 running out clear the call; T3 running out ends it as
-`Closed::Timeout`; the far end's CLEAR REQUEST is confirmed and
-ends it as `Refused` (in state 1) or `Peer`, and its confirmation
-of ours, or its CLEAR REQUEST crossing ours, as `Local`, or as
+and T2 running out clear the call, to end as `Closed::Timeout`; T3
+running out ends it as what it was cleared for; the far end's CLEAR
+REQUEST is confirmed and ends it as `Refused` (in state 1) or `Peer`,
+and its confirmation of ours, or its CLEAR REQUEST crossing ours, as `Local`, or as
 `Timeout` when ours went because T1 or T2 ran out, so that a user
 whose call through the switch was never accepted is told it timed
 out.  A call the idle timer clears ends as `Closed::Idle`.  Defaults are
@@ -3779,6 +3783,20 @@ ResetHeard, ukza-831.100, ukza-831.101).  The link's thread is then
 done, and a far end that calls again makes a new link, whatever the old
 session has still to read.
 
+What a session reads are packets, whole.  On an AX.25 link, segments
+are put back together and a compressed batch is inflated before the
+session sees either; on a circuit or a ROSE call,
+`served::Served` joins the pieces that more-follows or the M bit marks,
+up to 32,639 bytes, the largest packet packetd sends on either.  The Q
+bit is the packet's: a ROSE call's qualified packets are told apart from
+its data, and a piece whose Q bit differs from those before it does not
+belong with them.  Pieces that cannot make a whole were acknowledged
+and are gone, so the session is told once that they were `Lost`: a
+packet that runs past the largest, the rest of which is passed over; a
+piece that does not fit what came before it; and a packet that a reset
+or the end of the link, circuit or call cut short, which is said before
+the reset or the close is.
+
 A session ends its link in one of two ways.  Disconnecting is orderly:
 it waits its turn behind what the session wrote, the link goes down
 once the far end has acknowledged all of that, and the session goes on
@@ -3792,11 +3810,16 @@ the link had already taken of it for transmission still goes.
 
 `Closed` says which way the link went where the far end can tell them
 apart: `Normal` for its DISC, or for a call it refused with DM;
-`Reset` for a DM on a link that was up, or a SABME this end does not
-speak; `FrameReject` for an FRMR the link was given up on; `Timeout`
-for N2 tries unanswered.  On a ROSE call `Cleared` carries the far
-end's cause and diagnostic, and where the call failed when the clear's
-facilities say so.
+`Reset` for a DM on a link that was up, a SABME this end does not
+speak, or a NET/ROM reset of a circuit that was up; `FrameReject` for an
+FRMR the link was given up on; `Timeout` for N2 tries unanswered; and
+`Idle` for a link, circuit or call taken down for being idle, however
+the far end then answers.  On a ROSE call `Cleared` carries the cause and
+diagnostic, whether the CLEAR REQUEST was this end's, as it is when the
+session hangs up or when a far end that ignores RNR is cleared for
+congestion, and where the call failed when the far end's facilities say
+so.  `Reset`, on a link that carries on, tells the peer's SABM(E) apart
+from an FRMR that this end recovered from by asking for the link again.
 
 **A session hears how its call is going.**  Before `Connected`, a link,
 a circuit or a ROSE call tells its session what happens on the way, as

@@ -110,6 +110,7 @@ fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>
             recv(ours.aborts()) -> clear => return Rung::GivenUp(clear.ok().flatten()),
             recv(requests) -> asked => match asked.map(Request::from) {
                 Ok(Request::Data { pid, data, .. }) => written.push(Received::Data { pid, data }),
+                Ok(Request::Qualified { data, .. }) => written.push(Received::Qualified(data)),
                 Ok(Request::Disconnect(clear)) => return Rung::GivenUp(clear),
                 Err(crossbeam_channel::RecvError) => return Rung::GivenUp(None),
             },
@@ -212,6 +213,10 @@ fn carry(asked: Result<Asked, crossbeam_channel::RecvError>, to: &mut End) -> Ca
     match asked.map(Request::from) {
         Ok(Request::Data { pid, data, .. }) => {
             to.unread.push_back(Received::Data { pid, data });
+            Carried::On
+        }
+        Ok(Request::Qualified { data, .. }) => {
+            to.unread.push_back(Received::Qualified(data));
             Carried::On
         }
         Ok(Request::Disconnect(clear)) => Carried::Done(told(clear)),

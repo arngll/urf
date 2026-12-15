@@ -128,8 +128,11 @@ pub enum Closed {
         failed: Option<Failed>,
     },
     /// We cleared it, and the far end confirmed.
-    Local,
-    /// T3 ran out on our clear, or T1 or T2 on what came before it.
+    Local {
+        cause: Cause,
+        diagnostic: u8,
+    },
+    /// T1 or T2 ran out on what came before our clear.
     Timeout,
     Idle,
 }
@@ -166,7 +169,9 @@ impl fmt::Display for Closed {
             Self::Peer { cause, diagnostic, .. } => {
                 write!(f, "cleared by the far end ({cause:?}, diagnostic {diagnostic})")
             }
-            Self::Local => f.write_str("cleared"),
+            Self::Local { cause, diagnostic } => {
+                write!(f, "cleared ({cause:?}, diagnostic {diagnostic})")
+            }
             Self::Timeout => f.write_str("timed out"),
             Self::Idle => f.write_str("idle"),
         }
@@ -186,6 +191,10 @@ pub enum Indication {
         qualified: bool,
         /// The M bit: more of the same message follows.
         more: bool,
+    },
+    Reset {
+        cause: Cause,
+        diagnostic: u8,
     },
     /// The call is gone.
     Closed(Closed),
@@ -314,7 +323,7 @@ impl Call {
             taken_while_busy: 0,
             outbox: VecDeque::new(),
             goodbye: None,
-            clearing: Closed::Local,
+            clearing: Closed::Local { cause: Cause::DteOriginated, diagnostic: 0 },
         }
     }
 
@@ -407,7 +416,7 @@ impl Call {
         }
         self.clear_queues();
         self.state = State::AwaitingClearConfirmation;
-        self.clearing = Closed::Local;
+        self.clearing = Closed::Local { cause, diagnostic };
         out.transmit.push(self.packet(PacketBody::ClearRequest {
             cause,
             diagnostic,
@@ -529,7 +538,8 @@ impl Call {
 
     fn on_data_transfer(&mut self, packet: &Packet, out: &mut Effects) {
         match &packet.body {
-            PacketBody::ResetRequest { .. } => {
+            PacketBody::ResetRequest { cause, diagnostic } => {
+                out.tell(Indication::Reset { cause: *cause, diagnostic: *diagnostic });
                 out.transmit.push(self.packet(PacketBody::ResetConfirmation));
                 self.requeue();
                 self.zero();
@@ -616,7 +626,8 @@ impl Call {
     }
 
     /// The state's timer ran out: T1 or T2, and the call is cleared,
-    /// to end as timed out; T3, and it is gone; the hold-back, and the acknowledgment goes.
+    /// to end as timed out; T3, and it is gone, as what it was cleared
+    /// for; the hold-back, and the acknowledgment goes.
     pub fn timer_expired(&mut self) -> Effects {
         let mut out = Effects::default();
         match self.state {
@@ -633,7 +644,7 @@ impl Call {
                 }));
                 out.timers.timer = Some(TimerChange::Start(self.params.t3));
             }
-            State::AwaitingClearConfirmation => self.end(&mut out, Closed::Timeout),
+            State::AwaitingClearConfirmation => self.end(&mut out, self.clearing),
             State::DataTransfer => {
                 if self.ack_pending {
                     self.enquiry_response(&mut out);
@@ -712,9 +723,9 @@ impl Call {
     /// An N(R) that acknowledges nothing, or an N(S) out of sequence:
     /// RESET REQUEST, T2.
     fn reset(&mut self, out: &mut Effects) {
-        out.transmit.push(
-            self.packet(PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 }),
-        );
+        let (cause, diagnostic) = (Cause::DteOriginated, 0);
+        out.tell(Indication::Reset { cause, diagnostic });
+        out.transmit.push(self.packet(PacketBody::ResetRequest { cause, diagnostic }));
         self.requeue();
         self.zero();
         self.state = State::AwaitingResetConfirmation;

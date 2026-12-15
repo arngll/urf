@@ -329,7 +329,12 @@ impl<P: Dials> Call<P> {
                     Some(Received::Closed(why)) => {
                         return Over::Outcome(Outcome::Failed(P::failed(why)));
                     }
-                    Some(Received::Data { .. } | Received::Reset(_) | Received::Lost(_)) => {}
+                    Some(
+                        Received::Data { .. }
+                        | Received::Qualified(_)
+                        | Received::Reset(_)
+                        | Received::Lost(_),
+                    ) => {}
                     None => return Over::Outcome(Outcome::Failed(Cause::Local(Local::Stopping))),
                 },
                 command = self.commands.recv() => match command {

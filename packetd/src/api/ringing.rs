@@ -87,7 +87,7 @@ impl<S> Drop for Waiting<S> {
         session.close();
         let unread = std::iter::from_fn(|| session.read_now());
         for received in self.heard.drain(..).chain(unread) {
-            if let Received::Data { data, .. } = received {
+            if let Received::Data { data, .. } | Received::Qualified(data) = received {
                 discarded.text(&data);
             }
         }

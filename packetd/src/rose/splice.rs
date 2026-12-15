@@ -114,7 +114,7 @@ fn pass(from: &mut End, to: &End) {
         let said =
             from.reader.try_recv().unwrap_or(Some(Received::Closed(session::Closed::LinkFailure)));
         match said {
-            Some(Received::Data { data, .. }) => from.held = Some(data),
+            Some(Received::Data { data, .. } | Received::Qualified(data)) => from.held = Some(data),
             Some(Received::Connected(_)) => from.up = true,
             Some(Received::Progress(_) | Received::Reset(_) | Received::Lost(_)) => {}
             Some(Received::Closed(why)) => {

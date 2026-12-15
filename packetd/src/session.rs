@@ -65,6 +65,8 @@ pub(crate) const DOWN_CAPACITY: usize = 8;
 pub(crate) enum Request {
     /// Put this on the wire.
     Data { pid: Pid, data: Bytes, paclen: Option<NonZeroU16> },
+    #[cfg_attr(not(test), expect(dead_code))]
+    Qualified { data: Bytes, paclen: Option<NonZeroU16> },
     /// Take the link down.
     Disconnect(Option<Clear>),
 }
@@ -80,6 +82,7 @@ pub(crate) enum Received {
         pid: Pid,
         data: Bytes,
     },
+    Qualified(Bytes),
     /// The link started over under the session.  The session stays;
     /// whatever was in flight in either direction is gone, and
     /// nothing says which bytes those were.
@@ -121,6 +124,8 @@ pub(crate) struct Effective {
 pub(crate) enum Reset {
     /// The peer sent SABM(E) to a link that was up (AX.25 6.3.1).
     Remote,
+    FrameReject,
+    Rose(Clear),
 }
 
 /// Why what the peer sent could not be read.
@@ -165,6 +170,7 @@ pub(crate) enum Closed {
         cause: u8,
         diagnostic: u8,
         failed_at: Option<Failed>,
+        local: bool,
     },
 }
 
@@ -176,7 +182,7 @@ pub(crate) struct Clear {
 
 impl From<Clear> for Closed {
     fn from(Clear { cause, diagnostic }: Clear) -> Self {
-        Self::Cleared { cause, diagnostic, failed_at: None }
+        Self::Cleared { cause, diagnostic, failed_at: None, local: false }
     }
 }
 
