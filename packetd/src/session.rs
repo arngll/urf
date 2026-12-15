@@ -27,19 +27,17 @@
 //! cannot pass on.
 //!
 //! One message is owed whatever the session does: `Closed`, the last
-//! thing a link says.  Its slot is reserved when the session attaches,
-//! before any data can fill the channel, so it is always there to be
-//! sent without waiting and never goes missing behind unread data.  So
-//! is a slot for a `Reset` the session had no room to hear when the
-//! link went down: it is told of the reset before the close
-//! (ukza-831.101).
+//! thing a link says.
 
 // The link thread is the only user until the session server lands
 // (ukza-7fy); the Session half is exercised by tests meanwhile.
 
+use std::collections::VecDeque;
 use std::num::{NonZeroU8, NonZeroU16};
+use std::sync::Arc;
 
 use bytes::Bytes;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use protocol::netrom::routing::Via;
 use protocol::rose::facility::Failed;
@@ -195,29 +193,55 @@ pub(crate) struct Attachment {
     /// thread asks for a slot and leaves the rest in the receive
     /// window, which is what turns a slow session into RNR.
     up: tokio::sync::mpsc::Sender<Received>,
-    /// The slot a waiting `Reset` takes ahead of `Closed`, reserved
-    /// with it.  Dropped unused if the reset was heard before.
-    reset: tokio::sync::mpsc::OwnedPermit<Received>,
-    /// The slot `Closed` will take, reserved with the one for `Reset`
-    /// before anything else could.  Dropped unused if the session goes
-    /// first.
-    closed: tokio::sync::mpsc::OwnedPermit<Received>,
+    last: oneshot::Sender<Vec<Received>>,
     /// From the session.  Crossbeam, because the link thread's
     /// `select!` must wake on it alongside frames and timers.
-    down: crossbeam_channel::Receiver<Request>,
+    down: crossbeam_channel::Receiver<Asked>,
+    aborts: (crossbeam_channel::Sender<Option<Clear>>, crossbeam_channel::Receiver<Option<Clear>>),
+    read: crossbeam_channel::Receiver<()>,
     outstanding: tokio::sync::watch::Sender<Outstanding>,
+    _taking: Taking,
+}
+
+#[derive(Debug)]
+struct Taking(Arc<Semaphore>);
+
+impl Drop for Taking {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Asked {
+    request: Request,
+    _room: Option<OwnedSemaphorePermit>,
+}
+
+impl From<Request> for Asked {
+    fn from(request: Request) -> Self {
+        Self { request, _room: None }
+    }
+}
+
+impl From<Asked> for Request {
+    fn from(asked: Asked) -> Self {
+        asked.request
+    }
 }
 
 /// The session's end of a link.
 pub(crate) struct Session {
-    up: tokio::sync::mpsc::Receiver<Received>,
-    down: crossbeam_channel::Sender<Request>,
-    outstanding: tokio::sync::watch::Receiver<Outstanding>,
+    reader: Reader,
+    writer: Writer,
 }
 
 /// The reading half of a session.
 pub(crate) struct Reader {
     up: tokio::sync::mpsc::Receiver<Received>,
+    last: oneshot::Receiver<Vec<Received>>,
+    rest: VecDeque<Received>,
+    read: crossbeam_channel::Sender<()>,
     outstanding: tokio::sync::watch::Receiver<Outstanding>,
 }
 
@@ -228,29 +252,34 @@ pub(crate) struct Reader {
 /// draining the request stream.
 #[derive(Clone)]
 pub(crate) struct Writer {
-    down: crossbeam_channel::Sender<Request>,
+    down: crossbeam_channel::Sender<Asked>,
+    aborts: crossbeam_channel::Sender<Option<Clear>>,
+    room: Arc<Semaphore>,
     paclen: Option<NonZeroU16>,
+}
+
+pub(crate) struct Room {
+    down: crossbeam_channel::Sender<Asked>,
+    room: OwnedSemaphorePermit,
 }
 
 /// Connect a session to a link, returning an end for each.
 pub(crate) fn attach() -> (Attachment, Session) {
-    let (up_tx, up_rx) = tokio::sync::mpsc::channel(UP_CAPACITY + 2);
-    let (down_tx, down_rx) = crossbeam_channel::bounded(DOWN_CAPACITY);
-    let (outstanding_tx, outstanding_rx) = tokio::sync::watch::channel(Outstanding::default());
-    let reset = reserved(&up_tx);
-    let closed = reserved(&up_tx);
+    let (up, heard) = tokio::sync::mpsc::channel(UP_CAPACITY);
+    let (last, rest) = oneshot::channel();
+    let (asking, down) = crossbeam_channel::bounded(DOWN_CAPACITY);
+    let aborts = crossbeam_channel::bounded(1);
+    let (reading, read) = crossbeam_channel::bounded(1);
+    let (reported, outstanding) = tokio::sync::watch::channel(Outstanding::default());
+    let room = Arc::new(Semaphore::new(DOWN_CAPACITY));
+    let writer =
+        Writer { down: asking, aborts: aborts.0.clone(), room: Arc::clone(&room), paclen: None };
+    let reader =
+        Reader { up: heard, last: rest, rest: VecDeque::new(), read: reading, outstanding };
     (
-        Attachment { up: up_tx, reset, closed, down: down_rx, outstanding: outstanding_tx },
-        Session { up: up_rx, down: down_tx, outstanding: outstanding_rx },
+        Attachment { up, last, down, aborts, read, outstanding: reported, _taking: Taking(room) },
+        Session { reader, writer },
     )
-}
-
-/// A slot in the channel to a session that has just attached.
-fn reserved(up: &tokio::sync::mpsc::Sender<Received>) -> tokio::sync::mpsc::OwnedPermit<Received> {
-    // A channel nobody has sent on has room for what is reserved in it.
-    up.clone()
-        .try_reserve_owned()
-        .unwrap_or_else(|_| unreachable!("a new channel has room for its reserved slots"))
 }
 
 impl Attachment {
@@ -279,17 +308,6 @@ impl Attachment {
         }
     }
 
-    /// Give the session something, waiting until it has room.
-    ///
-    /// A link never waits: what it cannot pass on stays in the receive
-    /// window, which is what turns a slow session into RNR.  A
-    /// loopback has no window to leave anything in, so its
-    /// backpressure is this wait, and the writer at the far end feels
-    /// the reader at this one.  Off the async runtime only.
-    pub(crate) fn deliver(&self, what: Received) -> Result<(), Gone> {
-        self.up.blocking_send(what).map_err(|_| Gone)
-    }
-
     /// Whether the session has gone: nothing sent up would be read.
     pub(crate) fn gone(&self) -> bool {
         self.up.is_closed()
@@ -297,27 +315,31 @@ impl Attachment {
 
     /// Tell the session the link is gone.
     ///
-    /// The last thing a link says, into the slot reserved for it when
-    /// the session attached: it neither waits for a session that has
-    /// stopped reading nor goes missing behind what it has not read.
+    /// The last thing a link says, given with what the session had no
+    /// room for: it neither waits for a session that has stopped
+    /// reading nor goes missing behind what it has not read.
     /// A session that has already gone hears nothing, and there is
     /// nobody left to mind.
-    pub(crate) fn send_closed(self, why: Closed) {
-        self.closed.send(Received::Closed(why));
+    pub(crate) fn finish(self, mut unread: Vec<Received>, why: Closed) {
+        unread.push(Received::Closed(why));
+        let _ = self.last.send(unread);
     }
 
-    /// Tell the session the link is gone, after the reset it had no
-    /// room to hear, if there is one.
-    pub(crate) fn send_closed_after(self, unheard: Option<Reset>, why: Closed) {
-        if let Some(reset) = unheard {
-            self.reset.send(Received::Reset(reset));
-        }
-        self.closed.send(Received::Closed(why));
+    pub(crate) fn send_closed(self, why: Closed) {
+        self.finish(Vec::new(), why);
     }
 
     /// The channel to select on for requests from the session.
-    pub(crate) fn requests(&self) -> &crossbeam_channel::Receiver<Request> {
+    pub(crate) fn requests(&self) -> &crossbeam_channel::Receiver<Asked> {
         &self.down
+    }
+
+    pub(crate) fn aborts(&self) -> &crossbeam_channel::Receiver<Option<Clear>> {
+        &self.aborts.1
+    }
+
+    pub(crate) fn read(&self) -> &crossbeam_channel::Receiver<()> {
+        &self.read
     }
 
     pub(crate) fn report(&self, outstanding: Outstanding) {
@@ -332,33 +354,30 @@ impl Attachment {
 impl Session {
     /// Split into the halves that read and write.
     pub(crate) fn split(self) -> (Reader, Writer) {
-        (
-            Reader { up: self.up, outstanding: self.outstanding },
-            Writer { down: self.down, paclen: None },
-        )
+        (self.reader, self.writer)
     }
 }
 
 #[cfg_attr(not(test), expect(dead_code))]
 impl Session {
     pub(crate) async fn recv(&mut self) -> Option<Received> {
-        self.up.recv().await
+        self.reader.recv().await
     }
 
     pub(crate) async fn ended(&mut self) {
-        while self.outstanding.changed().await.is_ok() {}
+        self.reader.ended().await;
     }
 
     pub(crate) fn close(&mut self) {
-        self.up.close();
+        self.reader.close();
     }
 
     pub(crate) fn hang_up(self, clear: Option<Clear>) {
-        let _ = self.down.try_send(Request::Disconnect(clear));
+        let _ = self.writer.down.try_send(Request::Disconnect(clear).into());
     }
 
     pub(crate) fn read_now(&mut self) -> Option<Received> {
-        self.up.try_recv().ok()
+        self.reader.try_recv().ok().flatten()
     }
 }
 
@@ -367,7 +386,28 @@ impl Reader {
     ///
     /// `None` once the link is gone.
     pub(crate) async fn recv(&mut self) -> Option<Received> {
-        self.up.recv().await
+        if let Some(received) = self.rest.pop_front() {
+            return Some(received);
+        }
+        match self.up.recv().await {
+            Some(received) => Some(self.took(received)),
+            None => self.last(),
+        }
+    }
+
+    fn took(&self, received: Received) -> Received {
+        let _ = self.read.try_send(());
+        received
+    }
+
+    fn last(&mut self) -> Option<Received> {
+        self.rest = self.last.try_recv().unwrap_or_default().into();
+        self.rest.pop_front()
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) async fn ended(&mut self) {
+        while self.outstanding.changed().await.is_ok() {}
     }
 
     pub(crate) fn close(&mut self) {
@@ -383,10 +423,13 @@ impl Reader {
     /// polls between the things it waits on.
     pub(crate) fn try_recv(&mut self) -> Result<Option<Received>, Gone> {
         use tokio::sync::mpsc::error::TryRecvError;
+        if let Some(received) = self.rest.pop_front() {
+            return Ok(Some(received));
+        }
         match self.up.try_recv() {
-            Ok(received) => Ok(Some(received)),
+            Ok(received) => Ok(Some(self.took(received))),
             Err(TryRecvError::Empty) => Ok(None),
-            Err(TryRecvError::Disconnected) => Err(Gone),
+            Err(TryRecvError::Disconnected) => self.last().map(Some).ok_or(Gone),
         }
     }
 }
@@ -399,7 +442,7 @@ impl Writer {
     /// accepting data the radio cannot send.  Call it off the async
     /// runtime.
     pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
-        self.down.send(Request::Data { pid, data, paclen: self.paclen }).map_err(|_| Gone)
+        self.down.send(Request::Data { pid, data, paclen: self.paclen }.into()).map_err(|_| Gone)
     }
 
     pub(crate) fn cut_to(self, paclen: Option<NonZeroU16>) -> Self {
@@ -411,22 +454,38 @@ impl Writer {
     /// must never wait on a link: a router with other links to serve.
     pub(crate) fn try_send(&self, pid: Pid, data: Bytes) -> Result<(), NotTaken> {
         use crossbeam_channel::TrySendError;
-        match self.down.try_send(Request::Data { pid, data, paclen: self.paclen }) {
+        match self
+            .down
+            .try_send(Request::Data { pid, data: data.clone(), paclen: self.paclen }.into())
+        {
             Ok(()) => Ok(()),
-            Err(TrySendError::Full(Request::Data { data, .. })) => Err(NotTaken::Full(data)),
-            Err(TrySendError::Full(Request::Disconnect(_))) => unreachable!("data was offered"),
+            Err(TrySendError::Full(_)) => Err(NotTaken::Full(data)),
             Err(TrySendError::Disconnected(_)) => Err(NotTaken::Gone),
         }
     }
 
     /// Ask the link to come down.
     pub(crate) fn disconnect(&self) -> Result<(), Gone> {
-        self.down.send(Request::Disconnect(None)).map_err(|_| Gone)
+        self.down.send(Request::Disconnect(None).into()).map_err(|_| Gone)
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
-    pub(crate) fn clear(&self, clear: Clear) -> Result<(), Gone> {
-        self.down.send(Request::Disconnect(Some(clear))).map_err(|_| Gone)
+    pub(crate) async fn room(&self) -> Result<Room, Gone> {
+        let room = Arc::clone(&self.room).acquire_owned().await.map_err(|_| Gone)?;
+        Ok(Room { down: self.down.clone(), room })
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn abort(&self, clear: Option<Clear>) {
+        let _ = self.aborts.try_send(clear);
+        let _ = self.down.try_send(Request::Disconnect(clear).into());
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+impl Room {
+    pub(crate) fn ask(self, request: Request) -> Result<(), Gone> {
+        self.down.try_send(Asked { request, _room: Some(self.room) }).map_err(|_| Gone)
     }
 }
 

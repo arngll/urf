@@ -48,6 +48,7 @@ use tracing::{debug, info, warn};
 use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::rose::{Dial, Setting};
+use urf_protocol::ax25::Pid;
 
 use crate::listener::Incoming;
 use crate::neighbor::{Linked, Links};
@@ -292,14 +293,6 @@ impl Serving<CallKey> for Rose {
         self.calls.remove(&key).map(|s| s.session)
     }
 
-    fn closings(&mut self) -> &mut served::Closings {
-        &mut self.closings
-    }
-
-    fn now(&self) -> Instant {
-        self.now
-    }
-
     fn room(&mut self, key: CallKey, has_room: bool) {
         self.drive(key, |c| c.room(has_room));
     }
@@ -314,13 +307,14 @@ impl Serving<CallKey> for Rose {
         if served.session.waiting() {
             debug!(lci = %key.1, "ROSE: session let go; clearing once what it wrote is acknowledged");
         }
-        served.session.discard();
+        served.session.let_go();
         let Clear { cause, diagnostic } = GOODBYE;
         self.drive(key, |c| c.goodbye(Cause::from(cause), diagnostic));
     }
 
-    fn not_told(&self, key: CallKey) {
-        warn!(lci = %key.1, "ROSE: session not reading; not told");
+    fn abort(&mut self, key: CallKey, clear: Option<Clear>) {
+        let Clear { cause, diagnostic } = clear.unwrap_or(GOODBYE);
+        self.drive(key, |c| c.clear(Cause::from(cause), diagnostic));
     }
 }
 
@@ -362,7 +356,6 @@ pub(crate) struct Rose {
     /// The time of the step in progress, which every deadline is
     /// reckoned from.
     now: Instant,
-    closings: served::Closings,
 }
 
 impl Rose {
@@ -391,7 +384,6 @@ impl Rose {
             random: setup.random,
             timers: Timers::default(),
             now,
-            closings: served::Closings::default(),
         }
     }
 
@@ -410,6 +402,7 @@ impl Rose {
         self.poll_links();
         self.flush_all();
         self.take_users();
+        self.poll_aborts();
         self.deliver_pending();
         self.pump_splices();
         self.poll_answers();
@@ -446,7 +439,7 @@ impl Rose {
             c.run_as(params);
             c.accept()
         });
-        self.tell(key, up(key));
+        self.deliver(key, up(key));
         Some(session)
     }
 }
@@ -972,7 +965,7 @@ impl Rose {
         );
         self.apply(key, effects);
         if !held {
-            self.tell(key, up(key));
+            self.deliver(key, up(key));
         }
     }
 
@@ -1222,7 +1215,7 @@ impl Rose {
             match answer {
                 Answer::Answered => {
                     self.drive(key, Call::accept);
-                    self.tell(key, up(key));
+                    self.deliver(key, up(key));
                 }
                 Answer::Refused => self.drive(key, |c| c.clear(Cause::NumberBusy, 0)),
                 Answer::Absent => self.drive(key, |c| c.clear(Cause::ShipAbsent, 0)),
@@ -1268,13 +1261,11 @@ impl Rose {
             Ok(next) => next,
             Err(cause) => {
                 warn!(%dst, ?cause, "ROSE: no neighbor can take the call");
-                if let Some(called) = placing.user_called {
-                    let _ = attachment.deliver(Received::Data {
-                        pid: urf_protocol::ax25::Pid::NoLayer3,
-                        data: failure(called, cause),
-                    });
-                }
-                attachment.send_closed(closed_for(cause));
+                let told = placing.user_called.map(|called| Received::Data {
+                    pid: Pid::NoLayer3,
+                    data: failure(called, cause),
+                });
+                attachment.finish(Vec::from_iter(told), closed_for(cause));
                 return;
             }
         };
@@ -1370,7 +1361,9 @@ impl Rose {
         for indication in effects.indications {
             match indication {
                 Indication::Connected => self.call_up(key),
-                Indication::Data { data, .. } => self.deliver(key, data),
+                Indication::Data { data, .. } => {
+                    self.deliver(key, Received::Data { pid: Pid::NoLayer3, data });
+                }
                 Indication::Closed(why) => {
                     info!(neighbor = %via.id, %lci, %why, "ROSE: call closed");
                     self.call_closed(key, why);
@@ -1394,7 +1387,7 @@ impl Rose {
         if let Some(served) = self.calls.get_mut(&key) {
             served.user_called = None;
         }
-        self.tell(key, up(key));
+        self.deliver(key, up(key));
     }
 
     /// The call at `key` has ended, `why`, and its session is told
@@ -1427,7 +1420,9 @@ impl Rose {
         if let Some(served) = self.calls.get_mut(&key)
             && let Some(called) = served.user_called
         {
-            let _ = served.session.deliver(failure(called, why));
+            let _ = served
+                .session
+                .deliver(Received::Data { pid: Pid::NoLayer3, data: failure(called, why) });
         }
     }
 
@@ -1546,9 +1541,8 @@ impl Rose {
     }
 
     fn shutdown(&mut self) {
-        self.closings.close_all();
-        for (key, served) in std::mem::take(&mut self.calls) {
-            served.session.send_closed(session::Closed::DaemonShutdown);
+        for (key, mut served) in std::mem::take(&mut self.calls) {
+            served.session.finish(session::Closed::DaemonShutdown);
             self.send_on(key.0, clear(key.1, Cause::DteOriginated, 0));
         }
         for (key, transit) in std::mem::take(&mut self.transits) {

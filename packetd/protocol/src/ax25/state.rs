@@ -1810,15 +1810,17 @@ impl Connected {
         }
     }
 
-    /// Upper layer requests disconnect.  Send DISC, start T1.
+    /// Upper layer requests disconnect.  Send DISC, start T1.  What the
+    /// peer sent that the session had not taken goes to it first.
     ///
     /// The DISC goes in hand rather than through the tx_window
     /// because this method consumes `self` — the Connected state, and
     /// the windows it holds, are dropped for AwaitingRelease.
-    pub(crate) fn on_disconnect_request(self, ctx: &LinkContext) -> (AwaitingRelease, Effects) {
+    pub(crate) fn on_disconnect_request(mut self, ctx: &LinkContext) -> (AwaitingRelease, Effects) {
         let disc = command_u(ctx, Unnumbered::Disc);
         let effects = Effects {
             transmit: vec![disc],
+            indications: self.undelivered(),
             timers: Timers::stop(TimerId::T3).and_start(TimerId::T1, ctx.timing.t1()),
             ..Effects::EMPTY
         };

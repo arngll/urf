@@ -1532,15 +1532,15 @@ impl Handle {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(key, (serial, abandoning));
-        if let Err(refused) = self.shared.listeners.offer(crate::listener::Incoming::Held {
+        let offered = self.shared.listeners.offer(crate::listener::Incoming::Held {
             key,
             port: port_id,
             via: back,
             modulus,
             held,
-        }) {
+        });
+        if offered.is_err() {
             tracing::debug!(port = %mac.name(), remote = %key.0, local = %key.1, "no listener took the call");
-            drop(refused);
         }
     }
 

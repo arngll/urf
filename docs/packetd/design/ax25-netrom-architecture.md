@@ -2078,14 +2078,11 @@ indications), and the router owns the timers.  Model:
   way.  What the circuit delivered while the session had no room is
   kept for it (`served::Served`, shared with ROSE's calls); it was
   acknowledged when it arrived, so a circuit or call that closes
-  meanwhile hands it out before the session is told `Closed`, as the
-  AX.25 link thread does (`close_after_reading`) and Linux's ROSE
-  receive queue stays readable after a clear (ukza-831.96.91).  The
-  wait is bounded by `served::DRAIN_DEADLINE`, 180 s, AX.25's default
-  T3: a session that has read nothing for as long as an idle link
-  waits before asking whether its peer is there is taken for one that
-  will not, and what was kept for it is dropped as it is told.  A
-  session that lets go meanwhile drops it at once.
+  meanwhile gives the session all of it at once, with `Closed` behind
+  it, as an AX.25 link does and as Linux's ROSE receive queue stays
+  readable after a clear (ukza-831.96.91).  Nothing waits for the
+  session to read it: the circuit's place is free as soon as it has
+  closed, and what is unread goes when the session does.
   What is kept is bounded too.  A far end has at most a window in
   flight when it hears our choke, but it may go on past it: every
   implementation stops waiting on a choke after a time, since its
@@ -3769,25 +3766,29 @@ The link thread drains **only while the session's channel has room**,
 which is what makes the flow control below work.  It never blocks on
 that channel — it also runs the link's timers — so it asks for a slot
 first and leaves the rest in the receive window.  One message is owed
-whatever the session does: `Closed`, the last thing a link says.  Its
-slot is reserved when the session attaches, before any data can fill
-the channel, so it is sent without waiting on a session that has
-stopped reading and is never lost behind what that session has not
-read.  A slot for `Reset` is reserved with it: a link that goes down
-while a reset waits for room sends the reset there ahead of `Closed`,
-so a session never reads a close without having been told of every
-reset before it (the model's ResetHeard, ukza-831.101).
+whatever the session does: `Closed`, the last thing a link says.  It
+does not go through the channel, which a session that has stopped
+reading may have filled.  A link that ends gives the session, in one
+piece and without waiting, everything it had no room for, in order, and
+`Closed` after it; the session reads what is in the channel first and
+then that.  The frames the receive window held were acknowledged, so
+they are part of it, whichever end took the link down, and so is a
+reset or a loss that was still waiting: a session never reads a close
+without having been told of every reset before it (the model's
+ResetHeard, ukza-831.100, ukza-831.101).  The link's thread is then
+done, and a far end that calls again makes a new link, whatever the old
+session has still to read.
 
-The far end's DISC is the one close that waits for the session.  The
-frames the receive window held were acknowledged, so the teardown
-hands them out as text that waits for room as any other does, and
-`Closed` goes into its slot only after them and after any
-reset or loss still waiting (ukza-831.100).  The UA goes at once and
-the link is down; only the session's hearing of it waits.  A session
-that has hung up reads no more and hears `Closed` at once; one that
-has gone is not waited for.  A far end that calls again meanwhile
-starts the link over under a session that has not heard it go down,
-which hears a reset after what the old link gave it.
+A session ends its link in one of two ways.  Disconnecting is orderly:
+it waits its turn behind what the session wrote, the link goes down
+once the far end has acknowledged all of that, and the session goes on
+reading until it does.  Aborting does not wait its turn: what is
+queued or unacknowledged is dropped, the far end is told at once, by
+DISC, a NET/ROM disconnect request or a ROSE CLEAR REQUEST with the
+cause the session gives, and the session is closed without waiting for
+the answer, after what had already come for it.  A text circuit on a
+link that NET/ROM or ROSE uses ends either way without a DISC, and what
+the link had already taken of it for transmission still goes.
 
 `Closed` says which way the link went where the far end can tell them
 apart: `Normal` for its DISC, or for a call it refused with DM;

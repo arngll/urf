@@ -678,6 +678,19 @@ impl Circuit {
         effects
     }
 
+    pub fn abort(&mut self) -> Effects {
+        self.outbox.clear();
+        let State::Connected { remote } = self.state else {
+            return self.disconnect();
+        };
+        let mut effects = Effects::default();
+        self.goodbye = true;
+        self.taken_while_choked = 0;
+        self.take_received(&mut effects);
+        self.ask_to_disconnect(&mut effects, remote);
+        effects
+    }
+
     // --- what the far end does ---
 
     /// A frame for this circuit.

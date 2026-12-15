@@ -18,11 +18,11 @@
 //! channel, which is the same reason a link runs on one.
 //!
 //! A write waits for the far end to read it: there is no window to
-//! leave it in and nothing to send RNR over.  A link goes on serving
-//! one direction while it holds the other back; this does not, so an
-//! end that stops reading stops the other from writing.  Both ends are
-//! separate sessions with room to spare, and an end that never reads
-//! has stopped either way.
+//! leave it in and nothing to send RNR over.  An end that stops
+//! reading holds back what the other writes, and not what it writes
+//! itself.
+
+use std::collections::VecDeque;
 
 use tracing::{debug, info};
 use urf::types::station;
@@ -30,7 +30,7 @@ use urf::types::station;
 use crate::listener::{Incoming, Listeners};
 use crate::port;
 use crate::served::{Decision, Held, Reply};
-use crate::session::{self, Attachment, Clear, Closed, Established, Received, Request};
+use crate::session::{self, Asked, Attachment, Clear, Closed, Established, Received, Request};
 
 /// Serve a call to one of this station's own addresses.
 ///
@@ -91,7 +91,7 @@ pub(crate) fn hand_over<S: Send + 'static>(
 }
 
 enum Rung {
-    Accepted(Reply, Vec<Request>),
+    Accepted(Reply, Vec<Received>),
     Refused(Option<Clear>),
     GivenUp(Option<Clear>),
 }
@@ -107,8 +107,9 @@ fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>
                 Ok(Decision::Refuse(clear)) => Rung::Refused(clear),
                 Err(crossbeam_channel::RecvError) => Rung::Refused(None),
             },
-            recv(requests) -> request => match request {
-                Ok(request @ Request::Data { .. }) => written.push(request),
+            recv(ours.aborts()) -> clear => return Rung::GivenUp(clear.ok().flatten()),
+            recv(requests) -> asked => match asked.map(Request::from) {
+                Ok(Request::Data { pid, data, .. }) => written.push(Received::Data { pid, data }),
                 Ok(Request::Disconnect(clear)) => return Rung::GivenUp(clear),
                 Err(crossbeam_channel::RecvError) => return Rung::GivenUp(None),
             },
@@ -116,30 +117,86 @@ fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>
     }
 }
 
+struct End {
+    attachment: Attachment,
+    unread: VecDeque<Received>,
+}
+
+impl End {
+    fn new(attachment: Attachment) -> Self {
+        let up = Received::Connected(Established::Loopback);
+        Self { attachment, unread: VecDeque::from([up]) }
+    }
+
+    /// Give this end what it has room for.  False once it is gone,
+    /// which is what ends the call.
+    fn give(&mut self) -> bool {
+        while let Some(received) = self.unread.pop_front() {
+            match self.attachment.room() {
+                Ok(Some(slot)) => drop(slot.send(received)),
+                Ok(None) => {
+                    self.unread.push_front(received);
+                    break;
+                }
+                Err(session::Gone) => return false,
+            }
+        }
+        true
+    }
+
+    fn reading(&self) -> crossbeam_channel::Receiver<()> {
+        if self.unread.is_empty() {
+            crossbeam_channel::never()
+        } else {
+            self.attachment.read().clone()
+        }
+    }
+
+    fn requests(&self, to: &Self) -> crossbeam_channel::Receiver<Asked> {
+        if to.unread.is_empty() {
+            self.attachment.requests().clone()
+        } else {
+            crossbeam_channel::never()
+        }
+    }
+
+    fn finish(self, why: Closed) {
+        self.attachment.finish(self.unread.into(), why);
+    }
+}
+
 /// Pass what each end writes to the other until one of them goes.
-fn join(a: Attachment, b: Attachment, written: Vec<Request>, dialled: &str) {
-    let up = || Received::Connected(Established::Loopback);
-    if !(tell(&a, up()) && tell(&b, up())) {
-        return;
-    }
-    for request in written {
-        carry(Ok(request), &b);
-    }
+fn join(a: Attachment, b: Attachment, written: Vec<Received>, dialled: &str) {
+    let (mut a, mut b) = (End::new(a), End::new(b));
+    b.unread.extend(written);
     let (why_a, why_b) = loop {
+        if !(a.give() && b.give()) {
+            break (Closed::Normal, Closed::Normal);
+        }
+        let (from_a, from_b) = (a.requests(&b), b.requests(&a));
+        let (a_reads, b_reads) = (a.reading(), b.reading());
         crossbeam_channel::select! {
-            recv(a.requests()) -> request => match carry(request, &b) {
+            recv(a.attachment.aborts()) -> clear => break (Closed::Normal, told(clear.ok().flatten())),
+            recv(b.attachment.aborts()) -> clear => break (told(clear.ok().flatten()), Closed::Normal),
+            recv(from_a) -> asked => match carry(asked, &mut b) {
                 Carried::On => {}
                 Carried::Done(why) => break (Closed::Normal, why),
             },
-            recv(b.requests()) -> request => match carry(request, &a) {
+            recv(from_b) -> asked => match carry(asked, &mut a) {
                 Carried::On => {}
                 Carried::Done(why) => break (why, Closed::Normal),
             },
+            recv(a_reads) -> _ => {}
+            recv(b_reads) -> _ => {}
         }
     };
     debug!(%dialled, "the loopback is down");
-    a.send_closed(why_a);
-    b.send_closed(why_b);
+    a.finish(why_a);
+    b.finish(why_b);
+}
+
+fn told(clear: Option<Clear>) -> Closed {
+    clear.map_or(Closed::Normal, Closed::from)
 }
 
 /// What became of one end's request.
@@ -151,25 +208,16 @@ enum Carried {
 }
 
 /// Pass one request to the far end.
-fn carry(request: Result<Request, crossbeam_channel::RecvError>, to: &Attachment) -> Carried {
-    match request {
+fn carry(asked: Result<Asked, crossbeam_channel::RecvError>, to: &mut End) -> Carried {
+    match asked.map(Request::from) {
         Ok(Request::Data { pid, data, .. }) => {
-            if tell(to, Received::Data { pid, data }) {
-                Carried::On
-            } else {
-                Carried::Done(Closed::Normal)
-            }
+            to.unread.push_back(Received::Data { pid, data });
+            Carried::On
         }
-        Ok(Request::Disconnect(clear)) => Carried::Done(clear.map_or(Closed::Normal, Closed::from)),
+        Ok(Request::Disconnect(clear)) => Carried::Done(told(clear)),
         // The session dropped its end without saying goodbye.
         Err(crossbeam_channel::RecvError) => Carried::Done(Closed::Normal),
     }
-}
-
-/// Say one thing to a session, waiting for room.  False once it is
-/// gone, which is what ends the call.
-fn tell(to: &Attachment, what: Received) -> bool {
-    to.deliver(what).is_ok()
 }
 
 #[cfg(test)]

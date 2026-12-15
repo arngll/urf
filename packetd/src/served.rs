@@ -12,13 +12,13 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use bytes::Bytes;
 use crossbeam_channel::Receiver;
-use urf_protocol::ax25::Pid;
 
 use urf::wire::Settings;
 
-use crate::session::{self, Attachment, Clear, Received, Request, Session};
+use crate::session::{self, Asked, Attachment, Clear, Received, Request, Session};
+
+type Slot = tokio::sync::mpsc::OwnedPermit<Received>;
 
 /// How often the links are polled when nothing else happens.
 pub(crate) const POLL: Duration = Duration::from_millis(200);
@@ -28,10 +28,8 @@ pub(crate) const POLL: Duration = Duration::from_millis(200);
 pub(crate) enum Handed {
     /// It went to the session.
     Sent,
-    /// The session had no room for it.  What each caller does then is
-    /// its own: [`deliver`](Served::deliver) keeps the data, in
-    /// order, and the far end is owed a choke; [`tell`](Served::tell)
-    /// drops what it was telling, there being nowhere for it to wait.
+    /// The session had no room for it.  It is kept, in order, and the
+    /// far end is owed a choke.
     NoRoom,
     /// The session let go: the circuit has nobody to serve.
     Gone,
@@ -39,33 +37,38 @@ pub(crate) enum Handed {
 
 /// A circuit's session, and what is waiting for it.
 pub(crate) struct Served {
-    attachment: Attachment,
+    attachment: Option<Attachment>,
     /// What the circuit delivered while the session had no room.
-    pending: VecDeque<Bytes>,
+    pending: VecDeque<Received>,
 }
 
 impl Served {
     pub(crate) fn new(attachment: Attachment) -> Self {
-        Self { attachment, pending: VecDeque::new() }
+        Self { attachment: Some(attachment), pending: VecDeque::new() }
     }
 
     /// The attachment, for reading what the session asks of its
     /// circuit.
-    pub(crate) fn attachment(&self) -> &Attachment {
-        &self.attachment
+    pub(crate) fn attachment(&self) -> Option<&Attachment> {
+        self.attachment.as_ref()
     }
 
     /// Drop what was kept: there is no longer anyone to take it.
-    pub(crate) fn discard(&mut self) {
+    pub(crate) fn let_go(&mut self) {
+        self.attachment = None;
         self.pending.clear();
     }
 
-    /// Tell the session its circuit is gone.
-    ///
-    /// Consumes it: nothing is delivered after, and what was kept for
-    /// a session that is being closed has nowhere to go.
-    pub(crate) fn send_closed(self, why: session::Closed) {
-        self.attachment.send_closed(why);
+    /// Tell the session its circuit is gone, after what was kept for
+    /// it.
+    pub(crate) fn finish(&mut self, why: session::Closed) {
+        if let Some(attachment) = self.attachment.take() {
+            attachment.finish(std::mem::take(&mut self.pending).into(), why);
+        }
+    }
+
+    fn room(&self) -> Result<Option<Slot>, session::Gone> {
+        self.attachment.as_ref().ok_or(session::Gone)?.room()
     }
 
     /// Whether anything is waiting for the session to make room.
@@ -73,23 +76,10 @@ impl Served {
         !self.pending.is_empty()
     }
 
-    /// Tell the session something that is not data.
-    ///
-    /// Nothing is kept: an indication is about now, and the data it
-    /// concerns is ordered by [`deliver`](Self::deliver).
-    pub(crate) fn tell(&mut self, what: Received) -> Handed {
-        match self.attachment.room() {
-            Ok(Some(slot)) => {
-                slot.send(what);
-                Handed::Sent
-            }
-            Ok(None) => Handed::NoRoom,
-            Err(session::Gone) => Handed::Gone,
-        }
-    }
-
     pub(crate) fn progress(&self, progress: session::Progress) {
-        self.attachment.progress(progress);
+        if let Some(attachment) = &self.attachment {
+            attachment.progress(progress);
+        }
     }
 
     /// Data the circuit delivered: to the session while it has room,
@@ -98,22 +88,10 @@ impl Served {
     /// Anything already kept goes first.  A session that made room
     /// between one delivery and the next would otherwise be handed
     /// what arrived last.
-    pub(crate) fn deliver(&mut self, data: Bytes) -> Handed {
-        if self.waiting() {
-            self.pending.push_back(data);
-            return Handed::NoRoom;
-        }
-        match self.attachment.room() {
-            Ok(Some(slot)) => {
-                slot.send(Received::Data { pid: Pid::NoLayer3, data });
-                Handed::Sent
-            }
-            Ok(None) => {
-                self.pending.push_back(data);
-                Handed::NoRoom
-            }
-            Err(session::Gone) => Handed::Gone,
-        }
+    pub(crate) fn deliver(&mut self, what: Received) -> Handed {
+        let behind = self.waiting();
+        self.pending.push_back(what);
+        if behind { Handed::NoRoom } else { self.drain() }
     }
 
     /// What was kept, as far as the session will take it.
@@ -121,55 +99,17 @@ impl Served {
     /// `Sent` says it is empty, and the far end may be let go again;
     /// `NoRoom` that some is still waiting.
     pub(crate) fn drain(&mut self) -> Handed {
-        while let Some(data) = self.pending.pop_front() {
-            match self.attachment.room() {
-                Ok(Some(slot)) => {
-                    slot.send(Received::Data { pid: Pid::NoLayer3, data });
-                }
+        while let Some(what) = self.pending.pop_front() {
+            match self.room() {
+                Ok(Some(slot)) => drop(slot.send(what)),
                 Ok(None) => {
-                    self.pending.push_front(data);
+                    self.pending.push_front(what);
                     return Handed::NoRoom;
                 }
-                Err(session::Gone) => {
-                    self.pending.push_front(data);
-                    return Handed::Gone;
-                }
+                Err(session::Gone) => return Handed::Gone,
             }
         }
         Handed::Sent
-    }
-}
-
-pub(crate) const DRAIN_DEADLINE: Duration = Duration::from_secs(180);
-
-struct Closing {
-    served: Served,
-    why: session::Closed,
-    until: Instant,
-}
-
-#[derive(Default)]
-pub(crate) struct Closings(Vec<Closing>);
-
-impl Closings {
-    fn park(&mut self, served: Served, why: session::Closed, until: Instant) {
-        self.0.push(Closing { served, why, until });
-    }
-
-    fn drain(&mut self, now: Instant) {
-        for mut closing in std::mem::take(&mut self.0) {
-            match closing.served.drain() {
-                Handed::NoRoom if now < closing.until => self.0.push(closing),
-                Handed::Gone => {}
-                Handed::Sent | Handed::NoRoom => closing.served.send_closed(closing.why),
-            }
-        }
-    }
-
-    pub(crate) fn close_all(&mut self) {
-        for closing in std::mem::take(&mut self.0) {
-            closing.served.send_closed(closing.why);
-        }
     }
 }
 
@@ -194,10 +134,6 @@ pub(crate) trait Serving<K: Copy> {
     /// Stop serving `key`: what was served, for the caller to close.
     fn served_remove(&mut self, key: K) -> Option<Served>;
 
-    fn closings(&mut self) -> &mut Closings;
-
-    fn now(&self) -> Instant;
-
     /// The keys with something kept for their session.
     fn waiting(&self) -> Vec<K> {
         self.served_all().filter(|(_, served)| served.waiting()).map(|(key, _)| key).collect()
@@ -209,11 +145,26 @@ pub(crate) trait Serving<K: Copy> {
     fn requests(
         &self,
         admitted: impl Fn(K) -> bool,
-    ) -> Vec<(K, crossbeam_channel::Receiver<Request>)> {
+    ) -> Vec<(K, crossbeam_channel::Receiver<Asked>)> {
         self.served_all()
             .filter(|(key, _)| admitted(*key))
-            .map(|(key, served)| (key, served.attachment().requests().clone()))
+            .filter_map(|(key, served)| Some((key, served.attachment()?.requests().clone())))
             .collect()
+    }
+
+    fn abort(&mut self, key: K, clear: Option<Clear>);
+
+    fn poll_aborts(&mut self) {
+        let aborted: Vec<(K, Option<Clear>)> = self
+            .served_all()
+            .filter_map(|(key, served)| Some((key, served.attachment()?.aborts().try_recv().ok()?)))
+            .collect();
+        for (key, clear) in aborted {
+            self.abort(key, clear);
+            if let Some(served) = self.served_mut(key) {
+                served.finish(session::Closed::Normal);
+            }
+        }
     }
 
     /// Tell the circuit at `key` whether its session has room.
@@ -222,39 +173,19 @@ pub(crate) trait Serving<K: Copy> {
     /// The session let go of `key`: the circuit comes down after it.
     fn session_gone(&mut self, key: K);
 
-    /// The session at `key` was not reading, so what it was told is
-    /// lost.
-    fn not_told(&self, key: K);
-
     /// The circuit at `key` is over, `why`: its session is told and
     /// served no more.  Its timers are the thread's own to cancel.
     fn session_closed(&mut self, key: K, why: session::Closed) {
-        if let Some(served) = self.served_remove(key) {
-            let now = self.now();
-            let closings = self.closings();
-            closings.park(served, why, now + DRAIN_DEADLINE);
-            closings.drain(now);
-        }
-    }
-
-    /// Say something to a circuit's session, if it has room to hear.
-    fn tell(&mut self, key: K, what: Received) {
-        let handed = match self.served_mut(key) {
-            Some(served) => served.tell(what),
-            None => return,
-        };
-        match handed {
-            Handed::Sent => {}
-            Handed::NoRoom => self.not_told(key),
-            Handed::Gone => self.session_gone(key),
+        if let Some(mut served) = self.served_remove(key) {
+            served.finish(why);
         }
     }
 
     /// Data the circuit delivered: to the session while it has room,
     /// and kept, with the circuit told so, while it has none.
-    fn deliver(&mut self, key: K, data: Bytes) {
+    fn deliver(&mut self, key: K, what: Received) {
         let handed = match self.served_mut(key) {
-            Some(served) => served.deliver(data),
+            Some(served) => served.deliver(what),
             None => return,
         };
         match handed {
@@ -281,8 +212,6 @@ pub(crate) trait Serving<K: Copy> {
                 Handed::Gone => self.session_gone(key),
             }
         }
-        let now = self.now();
-        self.closings().drain(now);
     }
 }
 
@@ -314,7 +243,7 @@ pub(crate) enum Picked<T, C, K> {
 pub(crate) fn pick<T, C, K: Copy>(
     tap: &Receiver<T>,
     commands: &Receiver<C>,
-    requests: &[(K, Receiver<Request>)],
+    requests: &[(K, Receiver<Asked>)],
     timeout: Duration,
 ) -> Picked<T, C, K> {
     let mut select = crossbeam_channel::Select::new();
@@ -335,7 +264,7 @@ pub(crate) fn pick<T, C, K: Copy>(
         return ready.recv(commands).map_or(Picked::CommandsGone, Picked::Command);
     }
     let (key, rx) = &requests[at - first];
-    Picked::Session(*key, ready.recv(rx).map_err(|_| session::Gone))
+    Picked::Session(*key, ready.recv(rx).map(Request::from).map_err(|_| session::Gone))
 }
 
 #[cfg(test)]

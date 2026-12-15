@@ -67,6 +67,9 @@ pub(crate) enum Answer<S> {
     Held(Held<S>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NotTaken;
+
 /// A call that arrived for a listener and is waiting to be taken.
 #[cfg_attr(not(test), expect(dead_code))]
 pub(crate) enum Incoming {
@@ -438,11 +441,11 @@ impl Listeners {
     /// specific is offered it: one that names the address before one that
     /// answers anything, and one that names the port before one on
     /// every port, so a wildcard never shadows a service registered
-    /// for one callsign.  Returns the call back when nobody is
+    /// for one callsign.  Says so when nobody is
     /// listening or the listener has a full
     /// backlog, so the caller can refuse it rather than leave the peer
     /// connected to nothing.
-    pub(crate) fn offer(&self, call: Incoming) -> Result<(), Incoming> {
+    pub(crate) fn offer(&self, call: Incoming) -> Result<(), NotTaken> {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (first, then) = call.kinds();
         let most_specific = |kind: Kind| {
@@ -453,9 +456,9 @@ impl Listeners {
                 .min_by_key(|l| std::cmp::Reverse(l.specificity()))
         };
         let Some(listener) = most_specific(first).or_else(|| then.and_then(most_specific)) else {
-            return Err(call);
+            return Err(NotTaken);
         };
-        listener.waiting.try_send(call).map_err(async_channel::TrySendError::into_inner)
+        listener.waiting.try_send(call).map_err(|_| NotTaken)
     }
 }
 

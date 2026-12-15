@@ -72,7 +72,7 @@ use crate::listener::{Called, Incoming, Kind};
 use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Served, Serving};
-use crate::session::{self, Attachment, Established, Progress, Received, Request};
+use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
 
@@ -346,14 +346,6 @@ impl Serving<CircuitId> for Router {
         self.served.remove(&id)
     }
 
-    fn closings(&mut self) -> &mut served::Closings {
-        &mut self.closings
-    }
-
-    fn now(&self) -> Instant {
-        self.now
-    }
-
     fn room(&mut self, id: CircuitId, has_room: bool) {
         self.drive(id, |c| c.room(has_room));
     }
@@ -364,8 +356,8 @@ impl Serving<CircuitId> for Router {
         self.drive(id, Circuit::disconnect);
     }
 
-    fn not_told(&self, id: CircuitId) {
-        warn!(circuit = %id, "session not reading; not told");
+    fn abort(&mut self, id: CircuitId, _clear: Option<Clear>) {
+        self.drive(id, Circuit::abort);
     }
 }
 
@@ -422,7 +414,6 @@ pub(crate) struct Router {
     /// The time of the step in hand, from which every deadline and
     /// timestamp the step's handlers make is reckoned.
     now: Instant,
-    closings: served::Closings,
 }
 
 impl Router {
@@ -494,7 +485,6 @@ impl Router {
             told_switch: BTreeSet::new(),
             owed_everything: BTreeSet::new(),
             now,
-            closings: served::Closings::default(),
         };
         router.tell_switch_neighbors();
         router
@@ -545,6 +535,7 @@ impl Router {
         self.poll_probes();
         self.poll_nodes_heard();
         self.poll_answers();
+        self.poll_aborts();
         self.deliver_pending();
         self.tell_switch_neighbors();
     }
@@ -1170,9 +1161,11 @@ impl Router {
                     info!(circuit = %id, %remote, %window, "circuit up");
                     let through = self.hop(id, remote);
                     let window = window.into();
-                    self.tell(id, Received::Connected(Established::Netrom { window, through }));
+                    self.deliver(id, Received::Connected(Established::Netrom { window, through }));
                 }
-                Indication::Data { data, .. } => self.deliver(id, data),
+                Indication::Data { data, .. } => {
+                    self.deliver(id, Received::Data { pid: Pid::NoLayer3, data });
+                }
                 Indication::Closed(why) => {
                     info!(circuit = %id, %remote, %why, "circuit closed");
                     self.timers.cancel(Timer::T1(id));
@@ -1286,7 +1279,7 @@ impl Router {
             c.accept()
         });
         if let Some(established) = self.established(id) {
-            self.tell(id, Received::Connected(established));
+            self.deliver(id, Received::Connected(established));
         }
         Some(session)
     }
@@ -1422,9 +1415,8 @@ impl Router {
 
     /// Every circuit told packetd is going, every link let go.
     fn shutdown(&mut self) {
-        self.closings.close_all();
-        for (_, served) in std::mem::take(&mut self.served) {
-            served.send_closed(session::Closed::DaemonShutdown);
+        for (_, mut served) in std::mem::take(&mut self.served) {
+            served.finish(session::Closed::DaemonShutdown);
         }
         let ids: Vec<CircuitId> = self.circuits.iter().map(Circuit::local).collect();
         for id in ids {

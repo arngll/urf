@@ -179,21 +179,13 @@ impl Queued {
 struct Pending {
     /// What the session reads next that it had no room for, in
     /// order: text put together from segments or decompressed, what
-    /// the receive window held when the peer hung up, and what the
-    /// peer sent that could not be read.
+    /// the receive window held when the peer hung up, a reset, and
+    /// what the peer sent that could not be read.
     text: VecDeque<session::Received>,
     /// A NET/ROM or ROSE frame its tap had no room for, with the
     /// tap's name; what is behind it fills the receive window as
     /// text does.
     tap: Option<(Owner, switch::Tapped)>,
-    /// A reset the session had no room to hear.  Delivered after
-    /// what the old link took for the session, before what the new
-    /// link takes.
-    reset: Option<session::Reset>,
-    /// The peer's DISC, which the session hears once it has read what
-    /// the link acknowledged before it: that is the session's, and
-    /// the peer was told it arrived (ukza-831.100).
-    closed: Option<session::Closed>,
 }
 
 /// What the session is told of a compressed batch that could not be
@@ -394,6 +386,7 @@ pub(crate) enum Woke {
     Control(Result<switch::Control, crossbeam_channel::RecvError>),
     Attach(Result<switch::Served, crossbeam_channel::RecvError>),
     Frame(Result<Addressed, crossbeam_channel::RecvError>),
+    Aborted,
     Session(Result<session::Request, crossbeam_channel::RecvError>),
     Owner(Owner, Result<session::Request, crossbeam_channel::RecvError>),
     Timeout,
@@ -433,22 +426,29 @@ impl LinkThread {
         // in the session's channel until the peer acknowledges.
         // Nor after the session's goodbye, which was the last
         // thing it had to say.
-        let never = crossbeam_channel::never();
+        let never = crossbeam_channel::never::<session::Asked>();
         let session_rx = match &self.session {
             Some(attached) if self.queued.is_empty() && !self.queued.disconnect_when_sent => {
                 attached.requests()
             }
             _ => &never,
         };
+        let unaborted = crossbeam_channel::never();
+        let aborts = self.session.as_ref().map_or(&unaborted, session::Attachment::aborts);
         let router_rx = self.owner_requests(Owner::Netrom).unwrap_or(&never);
         let rose_rx = self.owner_requests(Owner::Rose).unwrap_or(&never);
         crossbeam_channel::select! {
             recv(self.inbox.control) -> result => Woke::Control(result),
             recv(self.inbox.attach) -> result => Woke::Attach(result),
             recv(self.inbox.frames) -> result => Woke::Frame(result),
-            recv(session_rx) -> result => Woke::Session(result),
-            recv(router_rx) -> result => Woke::Owner(Owner::Netrom, result),
-            recv(rose_rx) -> result => Woke::Owner(Owner::Rose, result),
+            recv(aborts) -> _ => Woke::Aborted,
+            recv(session_rx) -> result => Woke::Session(result.map(session::Request::from)),
+            recv(router_rx) -> result => {
+                Woke::Owner(Owner::Netrom, result.map(session::Request::from))
+            }
+            recv(rose_rx) -> result => {
+                Woke::Owner(Owner::Rose, result.map(session::Request::from))
+            }
             default(patience) => Woke::Timeout,
         }
     }
@@ -497,7 +497,6 @@ impl LinkThread {
     fn waiting_for_room(&self) -> bool {
         self.pending.tap.is_some()
             || !self.pending.text.is_empty()
-            || self.pending.reset.is_some()
             || self.link.connected().is_some_and(|link| link.next_rx_pid().is_some())
     }
 
@@ -527,6 +526,7 @@ impl LinkThread {
             Woke::Session(Ok(request)) | Woke::Owner(_, Ok(request)) => {
                 self.handle_request(request);
             }
+            Woke::Aborted => self.abort(),
             Woke::Session(Err(_)) => self.session_gone(),
             Woke::Owner(owner, Err(_)) => {
                 if self.owner_gone(owner) {
@@ -714,18 +714,13 @@ impl LinkThread {
         piece
     }
 
-    /// The session asked for the link to come down.  A session that
-    /// hangs up reads no more, so a close waiting for it to read is
-    /// sent now.
+    /// The session asked for the link to come down.  It goes on reading
+    /// until it has.
     fn hang_up(&mut self) {
         debug!(
             port = %self.port_name, remote = %self.key.0, local = %self.key.1,
             "session asked to disconnect"
         );
-        if let Some(why) = self.pending.closed.take() {
-            self.close_session(why);
-            return;
-        }
         let owed = self.owed_to_the_peer();
         if owed > 0 {
             debug!(
@@ -790,16 +785,35 @@ impl LinkThread {
 
     fn release_session(&mut self, why: session::Closed) {
         self.session_connected = false;
-        self.pending.reset = None;
         self.queued.held = None;
         self.queued.disconnect_when_sent = false;
+        self.take_the_window();
         let unread = std::mem::take(&mut self.pending.text);
-        if self.layer3_uses() {
+        let Some(attached) = self.session.take() else {
+            return;
+        };
+        if attached.gone() && self.layer3_uses() {
             unread.iter().for_each(|received| self.discard(received));
         }
-        if let Some(attached) = self.session.take() {
-            self.leave_if_finished();
-            attached.send_closed(why);
+        self.leave_if_finished();
+        attached.finish(unread.into(), why);
+    }
+
+    fn take_the_window(&mut self) {
+        while self.pending.tap.is_none()
+            && let Some((pid, data, effects)) = self.link.take_rx_data(&self.ctx)
+        {
+            self.process_effects(effects);
+            self.deliver_last(pid, data);
+        }
+    }
+
+    fn abort(&mut self) {
+        self.queued.held = None;
+        self.queued.disconnect_when_sent = false;
+        self.end_text();
+        if self.session.is_some() {
+            self.close_session(session::Closed::Normal);
         }
     }
 
@@ -850,15 +864,11 @@ impl LinkThread {
 
     /// A session or owner that has gone is noticed here whatever the
     /// window holds.  An owner's link comes down after it.  Nothing
-    /// more is delivered to a session that has gone, and a close that
-    /// waits for it to read is sent now; its link comes down when it
-    /// lets go of its requests too, having taken what it wrote before
-    /// it went (ukza-831.99).
+    /// more is delivered to a session that has gone; its link comes
+    /// down when it lets go of its requests too, having taken what it
+    /// wrote before it went (ukza-831.99).
     fn anyone_gone(&mut self) -> bool {
         if self.session.as_ref().is_some_and(session::Attachment::gone) {
-            if let Some(why) = self.pending.closed.take() {
-                self.close_session(why);
-            }
             return true;
         }
         Owner::ALL.into_iter().any(|owner| {
@@ -867,9 +877,8 @@ impl LinkThread {
     }
 
     /// Deliver what an earlier drain could not: a frame a full tap
-    /// refused, text or a loss the session had no room for, a reset nobody
-    /// could be told, and then the peer's DISC.  False when something
-    /// still has to wait.
+    /// refused, and text, a loss or a reset the session had no room
+    /// for.  False when something still has to wait.
     fn flush_pending(&mut self) -> bool {
         if let Some((owner, tapped)) = self.pending.tap.take()
             && !self.offer_tap(owner, tapped)
@@ -885,23 +894,6 @@ impl LinkThread {
                 }
                 Room::Gone => return false,
             }
-        }
-        if let Some(why) = self.pending.reset.take() {
-            match self.session.as_ref().map(session::Attachment::room) {
-                Some(Ok(Some(slot))) => {
-                    slot.send(session::Received::Reset(why));
-                }
-                Some(Ok(None)) => {
-                    self.pending.reset = Some(why);
-                    return false;
-                }
-                Some(Err(session::Gone)) => return false,
-                // Nobody to tell.
-                None => {}
-            }
-        }
-        if let Some(why) = self.pending.closed.take() {
-            self.close_session(why);
         }
         true
     }
@@ -1183,9 +1175,9 @@ impl LinkThread {
         }
     }
 
-    fn offer(&self, call: crate::listener::Incoming) -> Result<(), crate::listener::Incoming> {
+    fn offer(&self, call: crate::listener::Incoming) -> Result<(), crate::listener::NotTaken> {
         if self.placed_by_us() {
-            return Err(call);
+            return Err(crate::listener::NotTaken);
         }
         self.switch.listeners().offer(call)
     }
@@ -1209,10 +1201,7 @@ impl LinkThread {
     /// What `owner` asks of the link, while it has an end and the
     /// window has taken everything before: a request would otherwise
     /// wait in its channel.
-    fn owner_requests(
-        &self,
-        owner: Owner,
-    ) -> Option<&crossbeam_channel::Receiver<session::Request>> {
+    fn owner_requests(&self, owner: Owner) -> Option<&crossbeam_channel::Receiver<session::Asked>> {
         self.owner(owner)
             .filter(|_| self.queued.is_empty())
             .map(super::session::Attachment::requests)
@@ -1427,7 +1416,7 @@ impl LinkThread {
             port = %self.port_name, remote = %self.key.0, local = %self.key.1,
             ?why, "link reset; the session is told"
         );
-        self.pending.reset = Some(why);
+        self.pending.text.push_back(session::Received::Reset(why));
         self.drain_to_session();
     }
 
@@ -1560,10 +1549,6 @@ impl LinkThread {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link connected");
                 self.timing.last_data = Some(self.timing.now);
-                // A session still reading what the peer sent before it
-                // hung up has not heard the link go down: to it, the
-                // link started over.
-                self.pending.closed = None;
                 // The peer opened this, and a text service is what let
                 // it: offer the connection now, so that whoever serves
                 // the address it dialled can greet the caller without
@@ -1583,7 +1568,7 @@ impl LinkThread {
             }
             Indication::Disconnect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link disconnected");
-                self.close_after_reading(session::Closed::Normal);
+                self.close_session(session::Closed::Normal);
             }
             Indication::ConnectRefused => {
                 info!(
@@ -1597,11 +1582,11 @@ impl LinkThread {
                     port = %self.port_name, %remote, %local,
                     "peer refused the link again before taking anything on it — given up"
                 );
-                self.close_after_reading(session::Closed::FrameReject);
+                self.close_session(session::Closed::FrameReject);
             }
             Indication::NoLink { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "peer has no link with us");
-                self.close_after_reading(session::Closed::Reset);
+                self.close_session(session::Closed::Reset);
             }
             Indication::DisconnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");
@@ -1650,32 +1635,18 @@ impl LinkThread {
     }
 
     /// Tell the session, and the router, the link is down, once: the
-    /// session after a reset it has not yet been told of
-    /// (ukza-831.101).
+    /// session after what it has not yet read.
     fn close_session(&mut self, why: session::Closed) {
         self.session_connected = false;
-        self.pending.closed = None;
         self.queued.disconnect_when_sent = false;
-        let unheard = self.pending.reset.take();
+        let unread = std::mem::take(&mut self.pending.text);
         if let Some(attached) = self.session.take() {
             self.leave_if_finished();
-            attached.send_closed_after(unheard, why);
+            attached.finish(unread.into(), why);
         }
         self.close_owners(why);
         // Nothing left to send it to.
         self.queued.held = None;
-    }
-
-    /// The peer took the link down.  The router is told now, and the
-    /// session once it has read what the link acknowledged; a session
-    /// that has hung up reads no more, and is told now too.
-    fn close_after_reading(&mut self, why: session::Closed) {
-        if self.queued.disconnect_when_sent {
-            self.close_session(why);
-            return;
-        }
-        self.close_owners(why);
-        self.pending.closed = Some(why);
     }
 
     /// Tell the router, and ROSE, the link is down.
