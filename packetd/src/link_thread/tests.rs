@@ -898,6 +898,45 @@ fn a_session_attached_to_a_link_already_up_is_told_at_once() {
 }
 
 #[test]
+fn a_link_that_ends_leaves_the_link_table_before_anyone_is_told() {
+    let (mut lt, frame_tx, _port_rx, mgmt_rx) = test_link_thread();
+    let key = *lt.key();
+    let (frames, _frames) = crossbeam_channel::unbounded();
+    lt.switch.insert_link(key, switch::LinkEntry::new(port::num(1), frames).0);
+    let (attachment, mut session) = session::attach();
+    lt.attach(attachment);
+    let (router, mut routing) = session::attach();
+    lt.owners[0] = Some(router);
+    for frame in [sabm_frame(), disc_frame()] {
+        assert!(lt.switch.lookup_link(&key).is_some());
+        frame_tx.send(&frame).unwrap();
+        let woke = lt.poll().expect("the frame wakes the link");
+        let goes_on = lt.step(woke, Instant::now());
+        assert_eq!(goes_on, frame == sabm_frame());
+    }
+    let closed = session::Received::Closed(session::Closed::Normal);
+    assert_eq!(std::iter::from_fn(|| session.try_recv()).last(), Some(closed.clone()));
+    assert_eq!(std::iter::from_fn(|| routing.try_recv()).last(), Some(closed));
+    assert!(lt.switch.lookup_link(&key).is_none());
+
+    let (frames, _frames) = crossbeam_channel::unbounded();
+    let again = switch::LinkEntry::new(port::num(1), frames).0;
+    let placed = lt.switch.get_or_insert_link(key, again);
+    assert!(matches!(placed, switch::InsertOutcome::Inserted));
+    let switch = lt.switch.clone();
+    drop(lt);
+    assert!(switch.lookup_link(&key).is_some(), "the new link's entry is its own");
+    let down: Vec<LinkKey> = mgmt_rx
+        .try_iter()
+        .map(|command| match command {
+            switch::Command::LinkDown { key } => key,
+            other => panic!("{other:?} is not a link going down"),
+        })
+        .collect();
+    assert_eq!(down, vec![key]);
+}
+
+#[test]
 fn dropping_the_session_takes_the_link_down() {
     let (mut lt, frame_tx, port_rx, session) = connected_with_session();
     drop(session);

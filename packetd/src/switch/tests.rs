@@ -392,7 +392,7 @@ fn handle_shutdown_sends_command() {
 }
 
 #[test]
-fn management_link_down_removes_entry() {
+fn link_down_removes_the_entry() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&["vhf"]);
 
     // Grab the link table Arc for post-join verification, without
@@ -418,7 +418,7 @@ fn management_link_down_removes_entry() {
     drop(handle);
     mgmt_thread.join().expect("management thread should exit cleanly");
 
-    // The link entry should have been removed by the management loop.
+    // The link entry should have been removed.
     let table = links.read().unwrap();
     assert!(!table.contains_key(&key), "link entry should be removed after LinkDown");
     assert!(table.is_empty());
@@ -599,33 +599,23 @@ fn handle_survives_poisoned_link_table() {
     assert!(handle.has_no_links());
 }
 
-// -- link guard --
+// -- registered --
 
 #[test]
-fn link_guard_sends_link_down_on_normal_exit() {
+fn a_link_that_panics_leaves_the_link_table() {
     let (handle, mgmt_rx, _port_rxs) = test_handle(&[]);
     let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let (link_tx, _link_rx) = crossbeam_channel::unbounded();
+    handle.insert_link(key, LinkEntry::new(VHF, link_tx).0);
 
-    with_link_guard(key, &handle, || {
-        // Normal exit — guard should still send LinkDown.
-    });
-
-    let cmd = mgmt_rx.try_recv().expect("expected LinkDown after normal exit");
-    assert!(
-        matches!(cmd, Command::LinkDown { key: k } if k == key),
-        "expected LinkDown with correct key, got {cmd:?}"
-    );
-}
-
-#[test]
-fn link_guard_sends_link_down_on_panic() {
-    let (handle, mgmt_rx, _port_rxs) = test_handle(&[]);
-    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
-
-    with_link_guard(key, &handle, || {
+    let registered = handle.registered(key);
+    let panicked = std::thread::spawn(move || {
+        let _registered = registered;
         panic!("simulated link thread panic");
     });
+    panicked.join().expect_err("the thread panicked");
 
+    assert!(handle.lookup_link(&key).is_none());
     let cmd = mgmt_rx.try_recv().expect("expected LinkDown after panic");
     assert!(
         matches!(cmd, Command::LinkDown { key: k } if k == key),
