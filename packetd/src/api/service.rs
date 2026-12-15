@@ -9,6 +9,7 @@ use futures_util::stream;
 use packet_api::v1;
 use packet_api::v1::ErrorReason;
 use packet_api::v1::packet_server::Packet;
+use packet_api::v1::station_server::Station;
 use packet_api::v1::{
     arngll::arngll_server, ax25::ax25_server, netrom::netrom_server, rose::rose_server,
 };
@@ -19,12 +20,13 @@ use tonic::{Request, Response, Status, Streaming};
 use urf::types::station::Pattern;
 use urf::wire::arngll::{self, Arngll};
 use urf::wire::calls::{Ax25, Bind, Bound, Endpoint, ListenEvent, Netrom, Ringing, Rose};
-use urf::wire::station::Registered;
+use urf::wire::station::{Configuration, Configure, Registered};
 use urf::wire::{Found, Local, Malformed, netrom, optional, required, rose, status};
 
 use super::clients::{self, Contact};
 use super::descriptor::{Descriptor, Minter};
 use super::endpoint;
+use super::identity;
 use super::names::{InUse, Name, Names};
 use super::outbox::{HANDED_OVER, Opened};
 use super::rings::Rings;
@@ -32,8 +34,9 @@ use super::shelf::Shelf;
 use super::{Number, Refused};
 use crate::acks::Timer;
 use crate::advertised::{Advertised, Advertisement, Change};
+use crate::identity::Applied;
 use crate::listener::{self, Address, Ports};
-use crate::stack::Stack;
+use crate::stack::{self, Stack};
 use crate::sync::{Mutex, MutexGuard};
 use crate::{port, switch};
 
@@ -114,6 +117,28 @@ impl From<InUse> for Status {
 fn not_offered(protocol: &str) -> Status {
     let why = format!("this station does no {protocol}");
     status::refused(ErrorReason::ProtocolNotOffered, why)
+}
+
+impl From<stack::Refused> for Status {
+    fn from(refused: stack::Refused) -> Self {
+        match refused {
+            stack::Refused::Changed { generation } => {
+                let why = format!("the identity in force is generation {generation}");
+                status::refused(ErrorReason::ConfigurationChanged, why)
+            }
+            stack::Refused::NotOffered(why) => {
+                status::refused(ErrorReason::ProtocolNotOffered, why)
+            }
+            stack::Refused::NotAnswered(id) => {
+                Malformed::new("identity.netrom.callsign", format!("no port answers as {id}"))
+                    .into()
+            }
+        }
+    }
+}
+
+fn stopping() -> Status {
+    status::refused(ErrorReason::Stopping, "the station is stopping")
 }
 
 fn alias_in_use() -> Status {
@@ -500,6 +525,102 @@ impl Packet for Service {
         &self,
         _request: Request<v1::MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
+        Err(later())
+    }
+}
+
+#[tonic::async_trait]
+impl Station for Service {
+    async fn configure(
+        &self,
+        request: Request<v1::ConfigureRequest>,
+    ) -> Result<Response<v1::ConfigureReply>, Status> {
+        let _contact = self.contact(&request)?;
+        let Configure { identity, expected_generation } = request.into_inner().try_into()?;
+        let identity = identity::stated(identity, |name, field| self.port_named(name, field))?;
+        let stack = Arc::clone(&self.0.stack);
+        let outcome =
+            tokio::task::spawn_blocking(move || stack.configure(expected_generation, identity))
+                .await
+                .map_err(|_| stopping())??;
+        if outcome.netrom_restarted {
+            let live = self.live();
+            self.tell(live.advertised.everything());
+        }
+        let (Applied::Changed(generation) | Applied::Unchanged(generation)) = outcome.applied;
+        Ok(Response::new(v1::ConfigureReply { generation }))
+    }
+
+    async fn configuration(
+        &self,
+        request: Request<v1::ConfigurationRequest>,
+    ) -> Result<Response<v1::ConfigurationReply>, Status> {
+        let _contact = self.contact(&request)?;
+        let (generation, identity) = self.0.stack.configuration();
+        let identity = identity::in_force(identity, |port| self.0.switch.link_on(port).port);
+        Ok(Response::new(Configuration { generation, identity }.into()))
+    }
+
+    async fn neighbor_add(
+        &self,
+        _request: Request<v1::NeighborAddRequest>,
+    ) -> Result<Response<v1::NeighborAddReply>, Status> {
+        Err(later())
+    }
+
+    async fn neighbor_remove(
+        &self,
+        _request: Request<v1::NeighborRemoveRequest>,
+    ) -> Result<Response<v1::NeighborRemoveReply>, Status> {
+        Err(later())
+    }
+
+    async fn neighbor_stat(
+        &self,
+        _request: Request<v1::NeighborStatRequest>,
+    ) -> Result<Response<v1::NeighborStatReply>, Status> {
+        Err(later())
+    }
+
+    async fn route_add(
+        &self,
+        _request: Request<v1::RouteAddRequest>,
+    ) -> Result<Response<v1::RouteAddReply>, Status> {
+        Err(later())
+    }
+
+    async fn route_remove(
+        &self,
+        _request: Request<v1::RouteRemoveRequest>,
+    ) -> Result<Response<v1::RouteRemoveReply>, Status> {
+        Err(later())
+    }
+
+    async fn route_stat(
+        &self,
+        _request: Request<v1::RouteStatRequest>,
+    ) -> Result<Response<v1::RouteStatReply>, Status> {
+        Err(later())
+    }
+
+    async fn info(
+        &self,
+        _request: Request<v1::InfoRequest>,
+    ) -> Result<Response<v1::InfoReply>, Status> {
+        Err(later())
+    }
+
+    async fn ports(
+        &self,
+        _request: Request<v1::PortsRequest>,
+    ) -> Result<Response<v1::PortsReply>, Status> {
+        Err(later())
+    }
+
+    async fn objects(
+        &self,
+        _request: Request<v1::ObjectsRequest>,
+    ) -> Result<Response<v1::ObjectsReply>, Status> {
         Err(later())
     }
 }

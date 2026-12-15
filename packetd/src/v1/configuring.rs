@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use packet_api::v0 as v1;
 use protocol::rose::route::Mask;
 use tonic::Status;
-use urf::types::arngll::HamAddr;
+use urf::types::arngll;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 
@@ -37,7 +37,7 @@ pub(super) fn identity(
             .arngll
             .as_ref()
             .map(|a| {
-                HamAddr::try_from_callsign(&a.address)
+                arngll::Address::parse(&a.address)
                     .map_err(|e| wire::malformed("arngll", &e.to_string()))
             })
             .transpose()?,
@@ -86,7 +86,7 @@ pub(super) fn request(
                 .map(wire::rose)
                 .collect(),
         }),
-        arngll: identity.arngll.map(|h| v1::arngll::Address { address: h.to_callsign() }),
+        arngll: identity.arngll.map(|h| v1::arngll::Address { address: h.to_string() }),
         ports: identity
             .ports
             .iter()

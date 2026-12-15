@@ -3,6 +3,7 @@
 mod clients;
 mod descriptor;
 mod endpoint;
+mod identity;
 mod names;
 mod outbox;
 mod rings;

@@ -924,6 +924,10 @@ addresses it repeats frames for as a digipeater.  Each part is
 optional, and a protocol whose part is missing does not run: until
 the identity names a NET/ROM node, for example, the provider sends no
 NODES broadcasts and refuses NET/ROM calls with `NOT_CONFIGURED`.
+An identity is malformed if it gives a port twice, if its ROSE node has
+no X.121 address, or if it names a NET/ROM node whose callsign none of
+the station's ports has, whether as the port's own callsign or as one it
+repeats frames for, since no neighbor could then reach the node.
 
 `Configure` replaces the whole identity at once, and sending the same
 identity twice changes nothing.  Its reply carries a generation

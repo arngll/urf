@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use protocol::netrom::routing::Via;
 use protocol::rose::route::Mask;
-use urf::types::arngll::HamAddr;
+use urf::types::arngll;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address;
@@ -35,7 +35,7 @@ pub(crate) struct PortIdentity {
 pub(crate) struct Identity {
     pub(crate) netrom: Option<NetromNode>,
     pub(crate) rose: Option<RoseNode>,
-    pub(crate) arngll: Option<HamAddr>,
+    pub(crate) arngll: Option<arngll::Address>,
     pub(crate) ports: BTreeMap<port::Num, PortIdentity>,
 }
 
@@ -46,7 +46,7 @@ impl Identity {
         port::Answers {
             callsign,
             digipeat: callsign.and(named.map(|p| p.digipeat.clone())).unwrap_or_default(),
-            hamaddr: self.arngll,
+            hamaddr: self.arngll.map(arngll::Address::ham_addr),
         }
     }
 

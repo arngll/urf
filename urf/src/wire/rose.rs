@@ -84,23 +84,25 @@ impl From<Station> for v1::rose::Name {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     pub callsign: station::Id,
-    pub addresses: Vec<Address>,
+    pub address: Address,
+    pub coverage: Vec<Address>,
 }
 
 impl TryFrom<v1::rose::Node> for Node {
     type Error = Malformed;
 
     fn try_from(node: v1::rose::Node) -> Result<Self, Malformed> {
-        Ok(Self {
-            callsign: required(node.callsign, "callsign")?,
-            addresses: super::each(node.addresses, "addresses")?,
-        })
+        let callsign = required(node.callsign, "callsign")?;
+        let mut addresses = super::each(node.addresses, "addresses")?.into_iter();
+        let address = addresses.next().ok_or_else(|| Malformed::absent("addresses"))?;
+        Ok(Self { callsign, address, coverage: addresses.collect() })
     }
 }
 
 impl From<Node> for v1::rose::Node {
     fn from(node: Node) -> Self {
-        Self { callsign: Some(node.callsign.into()), addresses: super::wires(node.addresses) }
+        let addresses = std::iter::once(node.address).chain(node.coverage);
+        Self { callsign: Some(node.callsign.into()), addresses: super::wires(addresses) }
     }
 }
 
