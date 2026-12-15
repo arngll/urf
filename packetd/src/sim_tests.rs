@@ -53,15 +53,15 @@ const PAUSES: u64 = 200;
 /// A station's links, stepped here rather than each run on a thread.
 struct Stepped {
     now: Instant,
-    links: BTreeMap<LinkKey, (port::Name, LinkThread, switch::Handle)>,
+    links: BTreeMap<LinkKey, (port::Name, LinkThread)>,
 }
 
 impl Links for Stepped {
     fn start(&mut self, born: Born, switch: switch::Handle) -> bool {
         let key = born.key;
         let port = switch.port_name(born.port).unwrap_or(port::Name::numbered(born.port));
-        let link = LinkThread::build(born, switch.clone(), self.now);
-        self.links.insert(key, (port, link, switch));
+        let link = LinkThread::build(born, switch, self.now);
+        self.links.insert(key, (port, link));
         true
     }
 
@@ -72,7 +72,7 @@ impl Links for Stepped {
     fn on(&self, ports: &[port::Name]) -> Vec<LinkKey> {
         self.links
             .iter()
-            .filter(|(_, (port, _, _))| ports.contains(port))
+            .filter(|(_, (port, _))| ports.contains(port))
             .map(|(key, _)| *key)
             .collect()
     }
@@ -89,7 +89,7 @@ impl Stepped {
             let ready: Vec<(LinkKey, Woke)> = self
                 .links
                 .iter()
-                .filter_map(|(key, (_, link, _))| Some((*key, Self::woken(link, now)?)))
+                .filter_map(|(key, (_, link))| Some((*key, Self::woken(link, now)?)))
                 .collect();
             if ready.is_empty() {
                 return stepped;
@@ -111,23 +111,21 @@ impl Stepped {
     }
 
     fn step_one(&mut self, key: LinkKey, woke: Woke, now: Instant) {
-        let Some((_, link, _)) = self.links.get_mut(&key) else {
+        let Some((_, link)) = self.links.get_mut(&key) else {
             return;
         };
-        if !link.step(woke, now)
-            && let Some((_, _, switch)) = self.links.remove(&key)
-        {
-            switch.link_down(key);
+        if !link.step(woke, now) {
+            self.links.remove(&key);
         }
     }
 
     /// The modulus of the link to `key`, if there is one.
     fn modulus(&self, key: &LinkKey) -> Option<Modulus> {
-        self.links.get(key).map(|(_, link, _)| link.modulus())
+        self.links.get(key).map(|(_, link)| link.modulus())
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.links.values().filter_map(|(_, link, _)| link.deadline()).min()
+        self.links.values().filter_map(|(_, link)| link.deadline()).min()
     }
 }
 

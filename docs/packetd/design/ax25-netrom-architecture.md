@@ -3978,7 +3978,12 @@ port (see `config`), not by name strings.  Names are for logs and
 
 **Typed methods** (callers never construct `Command` variants):
 - `request_new_link(key, port_id, frame_rx, link_params)`
-- `link_down(key)`
+- `registered(key)` — the link's place in the link table, which its
+  thread owns.  Dropping it queues `LinkDown` and then removes the
+  entry, so that the `NewLink` of a link made next between the same
+  stations is handled after it.  A link drops it as it ends and before
+  it tells its session, the router or ROSE, so that any of them may
+  call the station again at once.
 - `shutdown()`
 - `transmit_on_port(port_id, bytes)` — looks up `Arc<Mac>`, calls
   `mac.transmit()`.
@@ -4222,10 +4227,10 @@ bound this wait too.  ROSE clears abruptly, which is X.25's own
 semantics for an SVC; whether it should wait is ukza-5nd.6.
 
 **Management thread** (`run_management`): handles `NewLink` (spawn
-link thread in named OS thread), `LinkDown` (remove from table,
-join thread), `Shutdown` (drop internal sender, drain remaining
-`LinkDown` messages, join threads).  Uses `MgmtHandle` (no mgmt
-sender) to prevent self-referential keepalive on the channel.
+link thread in named OS thread), `LinkDown` (join thread),
+`Shutdown` (drop internal sender, drain remaining `LinkDown`
+messages, join threads).  Uses `MgmtHandle` (no mgmt sender) to
+prevent self-referential keepalive on the channel.
 
 **Shutdown order** is what keeps it prompt: the port threads end,
 then the management thread clears the link table, so every link

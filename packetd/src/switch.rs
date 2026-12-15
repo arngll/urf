@@ -1875,8 +1875,13 @@ impl Handle {
     }
 
     /// Notify the switch that a link has been torn down.
-    pub(crate) fn link_down(&self, key: LinkKey) {
+    fn link_down(&self, key: LinkKey) {
         let _ = self.mgmt.try_send(Command::LinkDown { key });
+        self.shared.remove_link(&key);
+    }
+
+    pub(crate) fn registered(&self, key: LinkKey) -> Registered {
+        Registered { key, switch: self.clone() }
     }
 
     /// Say that `modem`'s receive stream is back after going away, so
@@ -1942,10 +1947,7 @@ impl Management {
                     self.shared.remove_link(&key);
                 }
             }
-            Command::LinkDown { key } => {
-                self.shared.remove_link(&key);
-                links.down(&key);
-            }
+            Command::LinkDown { key } => links.down(&key),
             Command::ModemReconnected { modem, ports } => {
                 let affected = links.on(&ports);
                 tracing::info!(
@@ -2002,18 +2004,14 @@ impl Shared {
     }
 }
 
-/// Run `f` with a guaranteed [`Handle::link_down`] on exit.
-///
-/// Catches panics so that the link table entry is always cleaned up,
-/// even if the link thread's run loop panics.
-fn with_link_guard(key: LinkKey, switch: &Handle, f: impl FnOnce()) {
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-    switch.link_down(key);
-    if let Err(payload) = result {
-        tracing::error!(
-            remote = %key.0, local = %key.1,
-            "link thread panicked: {payload:?}"
-        );
+pub(crate) struct Registered {
+    key: LinkKey,
+    switch: Handle,
+}
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        self.switch.link_down(self.key);
     }
 }
 
@@ -2070,9 +2068,7 @@ impl Links for LinkThreads {
             switch.port_name(born.port).unwrap_or(crate::port::Name::numbered(born.port));
         let thread_name = format!("link-{}-{}", key.0, key.1);
         let spawned = std::thread::Builder::new().name(thread_name).spawn(move || {
-            with_link_guard(key, &switch, || {
-                crate::link_thread::LinkThread::build(born, switch.clone(), Instant::now()).run();
-            });
+            crate::link_thread::LinkThread::build(born, switch, Instant::now()).run();
         });
         match spawned {
             Ok(jh) => {
@@ -2107,7 +2103,12 @@ impl LinkThreads {
     /// Join the thread of a link that is down, and count the teardown.
     fn join(&mut self, key: &LinkKey, said: &'static str) {
         if let Some((port_name, jh)) = self.0.remove(key) {
-            let _ = jh.join();
+            if let Err(payload) = jh.join() {
+                tracing::error!(
+                    remote = %key.0, local = %key.1,
+                    "link thread panicked: {payload:?}"
+                );
+            }
             tracing::info!(port = %port_name, remote = %key.0, local = %key.1, said);
             crate::metrics::record_link_torn_down(&port_name);
         }

@@ -83,6 +83,7 @@ pub(crate) struct LinkThread {
     /// the other way about.
     route: switch::Route,
     origin: switch::Origin,
+    registered: Option<switch::Registered>,
 }
 
 /// When the link's timers are due and what they measure.
@@ -216,6 +217,7 @@ impl LinkThread {
     /// The `key` is (remote, local) — `LinkContext` takes (local, remote).
     pub(crate) fn build(born: switch::Born, switch: switch::Handle, now: Instant) -> Self {
         let mut lt = Self {
+            registered: Some(switch.registered(born.key)),
             key: born.key,
             port_id: born.port,
             port_name: switch
@@ -400,7 +402,7 @@ pub(crate) enum Woke {
 impl LinkThread {
     /// Main event loop — blocks until the frame channel disconnects.
     ///
-    /// On exit, notifies the switch via [`switch::Handle::link_down`].
+    /// On exit, notifies the switch by dropping its [`switch::Registered`].
     pub(crate) fn run(&mut self) {
         loop {
             let patience = self.deadline().map_or(SHUTDOWN_CHECK, |due| {
@@ -548,7 +550,14 @@ impl LinkThread {
     /// from the same station is routed into it instead of being
     /// offered to a listener.  That caller would connect to nobody.
     fn finished(&self) -> bool {
-        self.session.is_none() && matches!(self.link, Link::Disconnected(_))
+        self.registered.is_none()
+            || self.session.is_none() && matches!(self.link, Link::Disconnected(_))
+    }
+
+    fn leave_if_finished(&mut self) {
+        if self.finished() {
+            self.registered = None;
+        }
     }
 }
 
@@ -789,6 +798,7 @@ impl LinkThread {
             unread.iter().for_each(|received| self.discard(received));
         }
         if let Some(attached) = self.session.take() {
+            self.leave_if_finished();
             attached.send_closed(why);
         }
     }
@@ -1648,6 +1658,7 @@ impl LinkThread {
         self.queued.disconnect_when_sent = false;
         let unheard = self.pending.reset.take();
         if let Some(attached) = self.session.take() {
+            self.leave_if_finished();
             attached.send_closed_after(unheard, why);
         }
         self.close_owners(why);
@@ -1669,6 +1680,7 @@ impl LinkThread {
 
     /// Tell the router, and ROSE, the link is down.
     fn close_owners(&mut self, why: session::Closed) {
+        self.leave_if_finished();
         for attached in self.owners.iter_mut().filter_map(Option::take) {
             attached.send_closed(why);
         }
