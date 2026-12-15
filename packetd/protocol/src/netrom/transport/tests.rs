@@ -824,6 +824,19 @@ fn a_far_end_that_ignores_our_choke_is_taken_up_to_a_limit() {
     assert_eq!(data(&c.on_frame(t0(), &header, piece)), vec![&b"z"[..]]);
 }
 
+#[test]
+fn what_was_acknowledged_past_the_limit_is_handed_out_when_the_far_end_disconnects() {
+    let mut c = connected(params());
+    let _ = c.room(false);
+    for n in 0..130 {
+        let (header, piece) = info(n, 0, b"x");
+        let _ = c.on_frame(t0(), &header, piece);
+    }
+    let ended = c.on_frame(t0(), &hdr(LOCAL, 0, 0, Opcode::DisconnectRequest), Bytes::new());
+    assert_eq!(data(&ended), vec![&b"x"[..]; 3]);
+    assert_eq!(ended.indications.last(), Some(&Indication::Closed(Closed::Peer)));
+}
+
 // --- disconnecting ---
 
 #[test]

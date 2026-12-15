@@ -2073,6 +2073,18 @@ indications), and the router owns the timers.  Model:
   waits before asking whether its peer is there is taken for one that
   will not, and what was kept for it is dropped as it is told.  A
   session that lets go meanwhile drops it at once.
+  What is kept is bounded too.  A far end has at most a window in
+  flight when it hears our choke, but it may go on past it: every
+  implementation stops waiting on a choke after a time, since its
+  withdrawal may have been lost, and one that ignores it would
+  otherwise fill memory at the speed of the channel.  So a circuit
+  takes 127 frames, the widest window, while it is choked, and leaves
+  the rest in its receive window, which is acknowledged as ever and,
+  once full, takes no more; what is sent past that is answered with
+  V(R) and our choke, and is the far end's to send again.  A ROSE call
+  has nothing to fall back on, PLP never sending a packet twice, so one
+  that has taken 127 since it said RNR is cleared for network
+  congestion (after mod-orphan's PRs 99 and 103).
 - **T1.**  From a Jacobson/Karels estimate of the round trip
   (`ax25::timer::JacobsonKarels`), never under `min_rto` (a measured
   round trip of nothing must not make T1 a millisecond), doubled on

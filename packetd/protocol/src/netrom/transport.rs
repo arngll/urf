@@ -129,6 +129,8 @@ pub type Window = crate::seq::Window<127>;
 /// than 300 s of a caller's (L4Code.c:2103-2108).
 const LINBPQ_MAX_T1: Duration = Duration::from_secs(300);
 
+const TAKEN_WHILE_CHOKED: u8 = 127;
+
 /// The far end's T1 a circuit takes: one its connect request said, of
 /// a second up to LinBPQ's 300 s.
 fn far_ends_t1(request: &ConnectRequestInfo) -> Option<Duration> {
@@ -364,11 +366,13 @@ pub struct Circuit {
     // Receiving.
     /// V(R), and the frames ahead of it kept until the gap before them
     /// fills.  Every frame is taken as it arrives, so the window's
-    /// read cursor stays at V(R).
+    /// read cursor stays at V(R), but while we are choked and have taken
+    /// `TAKEN_WHILE_CHOKED`.
     reseq: ReceiveWindow<Mod256, Held>,
     /// V(R) as last told to the far end.
     last_acked: Seq<Mod256>,
     choked: bool,
+    taken_while_choked: u8,
     t2_running: bool,
     nak_sent: bool,
 }
@@ -414,6 +418,7 @@ impl Circuit {
             t1_running: false,
             last_acked: Seq::zero(Mod256),
             choked: false,
+            taken_while_choked: 0,
             t2_running: false,
             nak_sent: false,
         }
@@ -600,6 +605,8 @@ impl Circuit {
             return effects;
         }
         self.choked = !has_room;
+        self.taken_while_choked = 0;
+        self.take_received(&mut effects);
         if let State::Connected { remote, .. } = self.state {
             self.send_ack(&mut effects, remote, false);
         }
@@ -981,27 +988,37 @@ impl Circuit {
         data: Bytes,
     ) {
         let seq = crate::seq::wire(seq);
-        if !self.reseq.in_window(seq) {
+        let expected = self.reseq.vr();
+        let read = self.reseq.read();
+        let held = seq.distance_from(read) < expected.distance_from(read);
+        if held || !self.reseq.in_window(seq) {
             // Behind us: our acknowledgment was lost.
             self.send_ack(effects, remote, false);
             return;
         }
         // At V(R) or ahead of it: kept, a copy already held staying.
         self.reseq.insert(seq, Held { more_follows, data });
-        let mut taken = false;
-        while let Some(Held { more_follows, data }) = self.reseq.take_next() {
-            taken = true;
-            self.nak_sent = false;
-            effects.tell(Indication::Data { data, more_follows });
-        }
-        if !taken {
+        self.take_received(effects);
+        if self.reseq.vr() == expected {
             // Ahead of us: the far end told what we need.
             self.nak_once(effects, remote);
-        } else if self.reseq.vr().distance_from(self.last_acked) >= self.window.get() {
+            return;
+        }
+        self.nak_sent = false;
+        if self.reseq.vr().distance_from(self.last_acked) >= self.window.get() {
             self.send_ack(effects, remote, false);
         } else if !self.t2_running {
             self.t2_running = true;
             effects.timers.t2 = Some(TimerChange::Start(self.params.ack_delay));
+        }
+    }
+
+    fn take_received(&mut self, effects: &mut Effects) {
+        while self.taken_while_choked < TAKEN_WHILE_CHOKED
+            && let Some(Held { more_follows, data }) = self.reseq.take_next()
+        {
+            self.taken_while_choked += u8::from(self.choked);
+            effects.tell(Indication::Data { data, more_follows });
         }
     }
 
@@ -1061,6 +1078,8 @@ impl Circuit {
         self.stop_t2(effects);
         self.outbox.clear();
         self.unacked.restart();
+        self.taken_while_choked = 0;
+        self.take_received(effects);
         self.reseq = receiving(self.window);
         effects.tell(Indication::Closed(why));
     }

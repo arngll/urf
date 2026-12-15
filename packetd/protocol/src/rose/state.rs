@@ -39,6 +39,8 @@ use urf_protocol::seq::Seq;
 /// Modulo-8 sequence numbers.
 const MODULUS: u8 = 8;
 
+const TAKEN_WHILE_BUSY: u8 = 127;
+
 /// The call's timers, Linux's defaults: T1 200 s, T2 and T3 180 s,
 /// the hold-back 5 s, no idle timeout, a window of 7.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +198,7 @@ pub struct Call {
     ack_pending: bool,
     peer_busy: bool,
     own_busy: bool,
+    taken_while_busy: u8,
     /// REJ-driven resends in a row with nothing acknowledged since.
     rejects: u8,
     /// Data the window has not yet taken.
@@ -276,6 +279,7 @@ impl Call {
             rejects: 0,
             peer_busy: false,
             own_busy: false,
+            taken_while_busy: 0,
             outbox: VecDeque::new(),
             goodbye: false,
             clearing: Closed::Local,
@@ -400,6 +404,9 @@ impl Call {
             return out;
         }
         self.own_busy = !has_room;
+        if has_room {
+            self.taken_while_busy = 0;
+        }
         // Linux says RR on the heartbeat once the buffer drains, and
         // RNR only when an acknowledgment is due; we say both at once.
         self.enquiry_response(&mut out);
@@ -516,6 +523,13 @@ impl Call {
                     self.enquiry_response(out);
                     self.reset(out);
                     return;
+                }
+                if self.own_busy {
+                    if self.taken_while_busy == TAKEN_WHILE_BUSY {
+                        self.clear_now(Cause::NetworkCongestion, 0, out);
+                        return;
+                    }
+                    self.taken_while_busy += 1;
                 }
                 out.timers.idle = self.idle_start();
                 self.vr = self.vr.next();
