@@ -1120,10 +1120,10 @@ fn a_call_to_an_address_we_answer_at_is_served_here_and_never_transmitted() {
     assert!(mgmt_rx.try_recv().is_err(), "no link is built for it, so no SABM is ever sent");
     assert!(port_rx.try_recv().is_err(), "and nothing goes on the air");
 
-    let crate::listener::Incoming::Link { key, port, .. } =
+    let crate::listener::Incoming::Held { key, port, .. } =
         calls.try_take().expect("offered to the listener that answers there")
     else {
-        panic!("a call served over the loopback is a Link");
+        panic!("a call served over the loopback is held");
     };
     assert_eq!(key, (id("NJ7P"), id("NJ7P-1")));
     assert_eq!(port, port::LOCAL, "it arrived on the loopback");

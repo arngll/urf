@@ -93,7 +93,6 @@ fn calls_waiting_are_counted_even_while_an_accept_waits_for_one() {
 }
 
 fn circuit_to(dialled: &str, by_inp3: bool) -> Incoming {
-    let (_attachment, session) = session::attach();
     Incoming::Circuit {
         port: port::num(1),
         node: id("N7LEM"),
@@ -102,7 +101,7 @@ fn circuit_to(dialled: &str, by_inp3: bool) -> Incoming {
         window: 4,
         neighbor: id("N7LEM"),
         by_inp3,
-        session: Answer::Up(session),
+        held: crate::served::Held::new(drop).0,
     }
 }
 
@@ -263,7 +262,6 @@ async fn an_accept_waiting_when_its_listener_is_removed_takes_nothing() {
 
 #[test]
 fn a_rose_call_taken_names_the_callsign_called_at_the_address() {
-    let (_attachment, session) = session::attach();
     let x121 = |digits: &str| rose::Address::parse_str(digits).unwrap();
     let taken = Incoming::Rose {
         port: port::num(1),
@@ -273,7 +271,7 @@ fn a_rose_call_taken_names_the_callsign_called_at_the_address() {
         user: id("VK2DOT"),
         via: vec![],
         neighbor: id("VK2DOT"),
-        session: Answer::Up(session),
+        held: crate::served::Held::new(drop).0,
     }
     .taken();
     assert_eq!(
@@ -292,7 +290,6 @@ fn open(callsign: &str) -> Address {
 }
 
 fn rose_call(called: &str, callsign: &str) -> Incoming {
-    let (_attachment, session) = session::attach();
     Incoming::Rose {
         port: port::num(1),
         called: x121(called),
@@ -301,7 +298,7 @@ fn rose_call(called: &str, callsign: &str) -> Incoming {
         user: id("VK2DOT"),
         via: vec![],
         neighbor: id("VK2DOT"),
-        session: Answer::Up(session),
+        held: crate::served::Held::new(drop).0,
     }
 }
 

@@ -33,7 +33,7 @@ use urf_protocol::ax25::{Modulus, Pid};
 use crate::config::{NetromConfig, PortNetrom};
 use crate::identity::StaticRoute;
 use crate::link_thread::{LinkThread, Woke};
-use crate::listener::{Address, Answer, Calls, Incoming, Kind, Ports};
+use crate::listener::{Address, Calls, Incoming, Kind, Ports};
 use crate::rose::{self, Rose};
 use crate::router::{self, Router};
 use crate::served::{Picked, Thread};
@@ -858,15 +858,8 @@ impl Run {
             }
         } else {
             match self.stations[self.stations.len() - 1].calls.try_take() {
-                Some(
-                    Incoming::Link { session, .. }
-                    | Incoming::Circuit { session: Answer::Up(session), .. }
-                    | Incoming::Rose { session: Answer::Up(session), .. },
-                ) => session,
-                Some(
-                    Incoming::Circuit { session: Answer::Held(held), .. }
-                    | Incoming::Rose { session: Answer::Held(held), .. },
-                ) => {
+                Some(Incoming::Link { session, .. }) => session,
+                Some(Incoming::Circuit { held, .. } | Incoming::Rose { held, .. }) => {
                     self.answering = Some(held.answer());
                     return true;
                 }

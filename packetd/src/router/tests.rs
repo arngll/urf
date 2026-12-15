@@ -286,7 +286,7 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
         "a loopback circuit is a NET/ROM circuit like any other"
     );
 
-    let crate::listener::Incoming::Circuit { port, node, user, dialled, .. } =
+    let crate::listener::Incoming::Circuit { port, node, user, dialled, held, .. } =
         calls.try_take().expect("offered to the service's listener")
     else {
         panic!("a circuit over the loopback is a Circuit");
@@ -297,6 +297,7 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
     assert_eq!(dialled, call("NJ7P-2"));
 
     // And the caller is connected, not refused.
+    let _callee = held.answer().blocking_recv().expect("answered").expect("accepted");
     let connected = testkit::polled(std::time::Duration::from_secs(5), || caller.try_recv())
         .expect("nothing said");
     assert_eq!(connected, session::Received::Connected(session::Established::Loopback));
@@ -971,12 +972,8 @@ async fn a_node_that_disconnects_a_circuit_held_abandons_it() {
     };
     let asking = TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest);
     router.on_local(neighbor, &from_vk2aaa(asking, &request.encode()));
-    let Some(crate::listener::Incoming::Circuit {
-        window,
-        neighbor: through,
-        session: crate::listener::Answer::Held(mut held),
-        ..
-    }) = calls.try_take()
+    let Some(crate::listener::Incoming::Circuit { window, neighbor: through, mut held, .. }) =
+        calls.try_take()
     else {
         panic!("a NET/ROM call is offered held");
     };
@@ -1014,7 +1011,7 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
             ),
         );
     }
-    let crate::listener::Incoming::Circuit { session: crate::listener::Answer::Held(held), .. } =
+    let crate::listener::Incoming::Circuit { held, .. } =
         calls.try_take().expect("offered to the application's listener")
     else {
         panic!("a NET/ROM call is offered held");

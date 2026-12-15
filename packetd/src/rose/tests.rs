@@ -65,7 +65,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
     let user = id("N7LEM");
     rose.connect(Address::parse_str(here).expect("an address"), user, id("NJ7P-3"), attachment);
 
-    let crate::listener::Incoming::Rose { port, called, .. } =
+    let crate::listener::Incoming::Rose { port, called, held, .. } =
         calls.try_take().expect("offered to the listener for our address")
     else {
         panic!("a ROSE call over the loopback is a Rose");
@@ -74,6 +74,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
     assert_eq!(called, Address::parse_str(here).expect("an address"));
 
     // And the caller is connected, not refused.
+    let _callee = held.answer().blocking_recv().expect("answered").expect("accepted");
     let connected = testkit::polled(std::time::Duration::from_secs(5), || caller.try_recv())
         .expect("nothing was said");
     assert_eq!(
@@ -283,11 +284,7 @@ impl Neighbored {
         });
         let deadline = std::time::Instant::now() + HEARD_WITHIN;
         let held = loop {
-            if let Some(crate::listener::Incoming::Rose {
-                session: crate::listener::Answer::Held(held),
-                ..
-            }) = calls.try_take()
-            {
+            if let Some(crate::listener::Incoming::Rose { held, .. }) = calls.try_take() {
                 break held;
             }
             assert!(std::time::Instant::now() < deadline, "the call was not offered held");
@@ -1541,6 +1538,46 @@ fn a_held_call_refused_is_cleared_as_one_nobody_listens_for() {
         }
     );
     neighbored.stop();
+}
+
+#[test]
+fn a_held_call_refused_with_a_cause_is_cleared_with_it() {
+    let (neighbored, held) = Neighbored::call_held();
+    held.refuse(Some(crate::session::Clear { cause: 0x01, diagnostic: 7 }));
+    assert_eq!(
+        neighbored.vk2dot.next_heard(),
+        Packet {
+            lci: lci(1),
+            body: PacketBody::ClearRequest {
+                cause: Cause::NumberBusy,
+                diagnostic: 7,
+                facilities: bytes::Bytes::new(),
+            },
+        }
+    );
+    neighbored.stop();
+}
+
+#[test]
+fn a_call_over_the_loopback_refused_is_cleared_as_one_off_the_air_is() {
+    let (mut rose, switch) = rose_at(HERE);
+    let (_listener, calls) = switch.listeners().register(
+        crate::listener::Kind::Rose,
+        crate::listener::Address::X121(address(HERE)),
+        crate::listener::Ports::Every,
+        std::num::NonZeroUsize::new(4).unwrap(),
+    );
+    let (attachment, mut caller) = crate::session::attach();
+    rose.connect(address(HERE), id("N7LEM"), id("NJ7P-3"), attachment);
+    drop(calls.try_take().expect("offered"));
+    assert_eq!(
+        testkit::polled(HEARD_WITHIN, || caller.try_recv()),
+        Some(crate::session::Received::Closed(crate::session::Closed::Cleared {
+            cause: 0x05,
+            diagnostic: 120,
+            failed_at: None,
+        }))
+    );
 }
 
 #[tokio::test]

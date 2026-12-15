@@ -7,6 +7,7 @@ use urf_protocol::ax25::Pid;
 
 use super::*;
 use crate::listener::{Address, Calls, Kind, Ports};
+use crate::session::Clear;
 use urf::types::station::testing::id;
 
 /// Wait for the next thing a session is told, off the runtime:
@@ -32,12 +33,11 @@ fn answering_at_nj7p_1() -> (Listeners, Calls) {
     (listeners, calls)
 }
 
-/// The end of the call offered to `calls`.
-fn callee(calls: &Calls) -> (session::Reader, session::Writer) {
-    let Incoming::Link { session, .. } = calls.try_take().expect("the call is offered") else {
-        panic!("a loopback call is a Link");
+fn ringing(calls: &Calls) -> Held {
+    let Incoming::Held { held, .. } = calls.try_take().expect("the call is offered") else {
+        panic!("a loopback call is held");
     };
-    session.split()
+    held
 }
 
 /// The two ends of a call from NJ7P to NJ7P-1, each told it is
@@ -47,10 +47,64 @@ type Ends = ((session::Reader, session::Writer), (session::Reader, session::Writ
 fn connected() -> Ends {
     let (listeners, calls) = answering_at_nj7p_1();
     let mut caller = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
-    let mut callee = callee(&calls);
+    let mut callee = accepted(ringing(&calls)).expect("the call is still there").split();
     assert_eq!(told(&mut caller.0), Some(Received::Connected(Established::Loopback)));
     assert_eq!(told(&mut callee.0), Some(Received::Connected(Established::Loopback)));
     (caller, callee)
+}
+
+fn accepted(held: Held) -> Result<session::Session, Closed> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime to wait on")
+        .block_on(held.accept())
+}
+
+fn gives_up(held: &mut Held) -> Closed {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime to wait on")
+        .block_on(held.abandoned())
+}
+
+#[test]
+fn a_caller_is_told_nothing_until_the_call_is_accepted_and_what_it_wrote_goes_first() {
+    let (listeners, calls) = answering_at_nj7p_1();
+    let (mut caller, to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let held = ringing(&calls);
+    to_callee.send(Pid::NoLayer3, Bytes::from_static(b"early")).unwrap();
+    assert_eq!(caller.try_recv(), Ok(None));
+    let (mut callee, _to_caller) = accepted(held).expect("the call is still there").split();
+    assert_eq!(told(&mut caller), Some(Received::Connected(Established::Loopback)));
+    assert_eq!(told(&mut callee), Some(Received::Connected(Established::Loopback)));
+    let early = Received::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"early") };
+    assert_eq!(told(&mut callee), Some(early));
+}
+
+#[test]
+fn a_call_refused_is_never_connected_and_carries_the_cause_given() {
+    let (listeners, calls) = answering_at_nj7p_1();
+    let (mut caller, _to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    drop(ringing(&calls));
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
+
+    let (mut caller, _to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    ringing(&calls).refuse(Some(Clear { cause: 0x01, diagnostic: 7 }));
+    let cleared = Closed::Cleared { cause: 0x01, diagnostic: 7, failed_at: None };
+    assert_eq!(told(&mut caller), Some(Received::Closed(cleared)));
+}
+
+#[test]
+fn a_caller_that_hangs_up_or_goes_abandons_the_call_it_rings() {
+    let (listeners, calls) = answering_at_nj7p_1();
+    let (mut caller, to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let held = ringing(&calls);
+    to_callee.disconnect().unwrap();
+    assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
+    assert_eq!(accepted(held).err(), Some(Closed::Normal));
+
+    drop(serve(&listeners, (id("NJ7P"), id("NJ7P-1"))));
+    assert_eq!(gives_up(&mut ringing(&calls)), Closed::Normal);
 }
 
 #[test]
@@ -93,24 +147,6 @@ fn an_end_that_stops_reading_ends_the_call_when_written_to() {
     drop(callee);
     to_callee.send(Pid::NoLayer3, Bytes::from_static(b"hello")).unwrap();
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
-}
-
-#[test]
-fn a_caller_gone_before_the_call_is_joined_leaves_the_callee_told_nothing() {
-    let (listeners, calls) = answering_at_nj7p_1();
-    let (ours, caller) = session::attach();
-    drop(caller);
-    hand_over(&listeners, ours, id("NJ7P-1"), |session| Incoming::Link {
-        key: (id("NJ7P"), id("NJ7P-1")),
-        port: port::LOCAL,
-        via: vec![],
-        modulus: urf_protocol::ax25::Modulus::Mod8,
-        session,
-        on_layer3_link: false,
-    });
-
-    let (mut callee, _to_caller) = callee(&calls);
-    assert_eq!(told(&mut callee), None);
 }
 
 #[test]

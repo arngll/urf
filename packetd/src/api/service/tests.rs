@@ -22,7 +22,7 @@ use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, UnnumberedKind};
 
 use super::super::clients::CLIENT_KEY;
 use super::*;
-use crate::listener::{Answer, Incoming, Kind};
+use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Held};
 use crate::session;
 
@@ -518,9 +518,8 @@ async fn a_caller_that_hangs_up_behind_more_than_is_kept_for_it_is_still_heard()
     assert_eq!((discards.count, discards.bytes), (16, 80));
 }
 
-fn held() -> (Answer, Abandoning) {
-    let (held, abandoning) = Held::new(drop);
-    (Answer::Held(held), abandoning)
+fn held() -> (Held, Abandoning) {
+    Held::new(drop)
 }
 
 #[tokio::test]
@@ -533,7 +532,7 @@ async fn a_netrom_call_says_who_calls_and_through_whom() {
     let request = from(&client, v1::netrom::ListenRequest { endpoint });
     let listening = netrom_server::Netrom::listen(&station.service, request);
     let mut events = listening.await.unwrap().into_inner();
-    let (session, abandoning) = held();
+    let (held, abandoning) = held();
     let call = Incoming::Circuit {
         port: VHF,
         node: id("N7LEM"),
@@ -542,7 +541,7 @@ async fn a_netrom_call_says_who_calls_and_through_whom() {
         window: 4,
         neighbor: id("W7AAA"),
         by_inp3: false,
-        session,
+        held,
     };
     assert!(station.switch.listeners().offer(call).is_ok());
     let ring: Ring<Netrom> = rung(&mut events).await;
@@ -573,7 +572,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     let listening = rose_server::Rose::listen(&station.service, request);
     let mut events = listening.await.unwrap().into_inner();
     let calling = X121::parse_str("3100201002").unwrap();
-    let (session, abandoning) = held();
+    let (held, abandoning) = held();
     let call = Incoming::Rose {
         port: VHF,
         called: address,
@@ -582,7 +581,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
         user: id("VK2DOT"),
         via: vec![id("W7BBB")],
         neighbor: id("W7AAA"),
-        session,
+        held,
     };
     assert!(station.switch.listeners().offer(call).is_ok());
     let ring: Ring<Rose> = rung(&mut events).await;

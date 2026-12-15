@@ -199,8 +199,31 @@ fn a_held_call_let_go_unanswered_is_refused_once() {
     let mut holding: Holding<u8, &str> = Holding::default();
     let held = holding.hold(1, "one");
     drop(held);
-    assert!(matches!(holding.next(), Some(Answer::Refuse(1, "one"))));
+    assert!(matches!(holding.next(), Some(Answer::Refuse(1, "one", None))));
     assert!(holding.next().is_none());
+}
+
+#[test]
+fn a_held_call_refused_with_a_cause_is_refused_once_with_it() {
+    let clear = session::Clear { cause: 0x01, diagnostic: 7 };
+    let mut holding: Holding<u8, &str> = Holding::default();
+    holding.hold(1, "one").refuse(Some(clear));
+    assert!(
+        matches!(holding.next(), Some(Answer::Refuse(1, "one", Some(given))) if given == clear)
+    );
+    assert!(holding.next().is_none());
+}
+
+#[tokio::test]
+async fn a_call_accepted_too_late_says_why_it_was_over() {
+    let mut holding: Holding<u8, &str> = Holding::default();
+    let held = holding.hold(1, "one");
+    holding.abandon(1, session::Closed::Timeout);
+    let late = tokio::spawn(held.accept());
+    while holding.next().is_none() && !late.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(late.await.unwrap().err(), Some(session::Closed::Timeout));
 }
 
 #[test]
