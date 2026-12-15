@@ -716,7 +716,15 @@ impl Run {
         let n7lem = id("N7LEM");
         let nj7p = id("NJ7P");
         let session = match &self.stations[0].layer {
-            Layer::Netrom(netrom, _) => netrom.connect(nj7p, n7lem).expect("the router runs").0,
+            Layer::Netrom(netrom, _) => {
+                let call = crate::router::Call {
+                    called: urf::wire::netrom::Called::Node(nj7p),
+                    user: n7lem,
+                    through: None,
+                    settings: urf::wire::Settings::default(),
+                };
+                netrom.connect(call).expect("the router runs").0
+            }
             Layer::Rose(rose, _) => rose.connect(x121("NJ7P"), n7lem, nj7p).expect("ROSE runs"),
             Layer::Links => {
                 let caller = &self.stations[0].switch;

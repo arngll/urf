@@ -29,6 +29,8 @@ fn params() -> Params {
         ack_delay: Duration::from_secs(1),
         min_rto: Duration::from_secs(10),
         max_rto: Duration::from_secs(600),
+        busy: None,
+        idle: None,
     }
 }
 
@@ -959,7 +961,7 @@ fn request_from_far_end() -> (TransportHeader, ConnectRequestInfo) {
 fn a_disconnect_ack_or_a_refusal_while_connected_ends_the_circuit() {
     let closed = |why| Effects {
         transmit: vec![],
-        timers: Timers { t1: Some(TimerChange::Stop), t2: None },
+        timers: Timers { t1: Some(TimerChange::Stop), ..Timers::default() },
         indications: vec![Indication::Closed(why)],
     };
     let refused = hdr(LOCAL, 0, 0, Opcode::ConnectAck).with_flags(false, false, true);
@@ -999,7 +1001,7 @@ fn a_reset_while_connecting_ends_the_circuit() {
                 local_node: id("NJ7P"),
                 effects: Effects {
                     transmit: vec![],
-                    timers: Timers { t1: Some(TimerChange::Stop), t2: None },
+                    timers: Timers { t1: Some(TimerChange::Stop), ..Timers::default() },
                     indications: vec![Indication::Closed(Closed::Peer)],
                 },
             },
@@ -1759,13 +1761,7 @@ fn reset(pair: CircuitId) -> TransportHeader {
 fn a_frame_for_no_circuit_is_answered_with_a_reset_naming_the_pair_it_named() {
     let mut circuits = Circuits::default();
     let named = CircuitId::new(9, 7);
-    for opcode in [
-        Opcode::Information,
-        Opcode::InformationAck,
-        Opcode::DisconnectRequest,
-        Opcode::DisconnectAck,
-        Opcode::ConnectAck,
-    ] {
+    for opcode in [Opcode::Information, Opcode::InformationAck, Opcode::DisconnectRequest] {
         let header = hdr(named, 3, 4, opcode);
         assert_eq!(
             heard(&mut circuits, "N7LEM", &header, Bytes::new()),
@@ -1776,12 +1772,29 @@ fn a_frame_for_no_circuit_is_answered_with_a_reset_naming_the_pair_it_named() {
 }
 
 #[test]
-fn a_reset_for_no_circuit_is_not_answered() {
+fn a_reset_or_a_disconnect_ack_for_no_circuit_is_not_answered() {
     let mut circuits = Circuits::default();
     let named = CircuitId::new(9, 7);
+    for header in [reset(named), hdr(named, 0, 0, Opcode::DisconnectAck)] {
+        assert_eq!(
+            heard(&mut circuits, "N7LEM", &header, Bytes::new()),
+            Demuxed::Unknown { named, answer: None }
+        );
+    }
+}
+
+#[test]
+fn a_connect_ack_for_a_call_given_up_is_answered_by_disconnecting_the_circuit_it_made() {
+    let mut circuits = Circuits::default();
+    let (ours, _) = circuits.connect(id("N7LEM"), id("N7LEM"), id("NJ7P"), params()).unwrap();
+    let given_up = circuits.drive(ours, Circuit::disconnect).unwrap();
+    assert_eq!(given_up.transmit, vec![]);
+    assert_eq!(given_up.indications, vec![Indication::Closed(Closed::Local)]);
+    let late = hdr(ours, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
+    let goodbye = hdr(REMOTE, 0, 0, Opcode::DisconnectRequest);
     assert_eq!(
-        heard(&mut circuits, "N7LEM", &reset(named), Bytes::new()),
-        Demuxed::Unknown { named, answer: None }
+        heard(&mut circuits, "N7LEM", &late, Bytes::from_static(&[4])),
+        Demuxed::Unknown { named: ours, answer: Some(goodbye) }
     );
 }
 
@@ -1870,9 +1883,10 @@ fn strangers(named: CircuitId) -> Vec<(TransportHeader, Bytes)> {
 
 fn deaf_to(circuits: &mut Circuits, from: &str, named: CircuitId) {
     for (header, info) in strangers(named) {
+        let answer = (header.opcode() != Opcode::DisconnectAck).then(|| reset(named));
         assert_eq!(
             heard(circuits, from, &header, info),
-            Demuxed::Unknown { named, answer: Some(reset(named)) },
+            Demuxed::Unknown { named, answer },
             "{:?} from {from}",
             header.opcode()
         );
@@ -1962,4 +1976,75 @@ fn an_acknowledgment_from_a_node_other_than_dialled_fixes_that_node() {
     deaf_to(&mut circuits, "W1AW", ours);
     assert_eq!(delivered(&mut circuits, "N7LEM", ours, 0), b"hi");
     assert_eq!(delivered(&mut circuits, "N7LEM-7", ours, 1), b"hi");
+}
+
+fn choking(c: &mut Circuit, nr: u8, choke: bool) -> Effects {
+    let ack = hdr(LOCAL, 0, nr, Opcode::InformationAck).with_flags(false, false, choke);
+    c.on_frame(t0(), &ack, Bytes::new())
+}
+
+#[test]
+fn a_busy_time_asked_for_is_how_long_a_choke_is_waited_on() {
+    let busy = Duration::from_secs(30);
+    let mut c = connected(Params { busy: Some(busy), ..params() });
+    let choked = choking(&mut c, 0, true);
+    assert_eq!(choked.timers.busy, Some(TimerChange::Start(busy)));
+    let held = c.send(t0(), Bytes::from_static(b"hello"));
+    assert_eq!((held.transmit, held.timers.t1), (vec![], None));
+    let over = c.busy_expired(t0());
+    assert_eq!(over.transmit.len(), 1);
+    assert_eq!(over.transmit[0].info, Bytes::from_static(b"hello"));
+    assert_eq!(choking(&mut c, 1, true).timers.busy, Some(TimerChange::Start(busy)));
+    assert_eq!(choking(&mut c, 1, false).timers.busy, Some(TimerChange::Stop));
+    assert_eq!(choking(&mut c, 1, false).timers.busy, None);
+}
+
+#[test]
+fn a_t1_expiry_does_not_end_a_choke_with_a_busy_time_of_its_own() {
+    let mut c = connected(Params { busy: Some(Duration::from_secs(30)), ..windowed(1) });
+    let _ = c.send(t0(), Bytes::from_static(b"one"));
+    let _ = c.send(t0(), Bytes::from_static(b"two"));
+    let _ = choking(&mut c, 0, true);
+    let again = c.t1_expired(t0());
+    assert_eq!(again.transmit.len(), 1);
+    assert!(choking(&mut c, 1, true).transmit.is_empty(), "the second waits for the choke");
+}
+
+#[test]
+fn a_circuit_idle_for_as_long_as_it_may_be_is_disconnected_and_says_so() {
+    let idle = Duration::from_secs(600);
+    let restarted = Some(TimerChange::Start(idle));
+    let mut c = connected(Params { idle: Some(idle), ..params() });
+    assert_eq!(c.send(t0(), Bytes::from_static(b"hello")).timers.idle, restarted);
+    let data = hdr(LOCAL, 0, 1, Opcode::Information);
+    assert_eq!(c.on_frame(t0(), &data, Bytes::from_static(b"hi")).timers.idle, restarted);
+    assert_eq!(choking(&mut c, 1, false).timers.idle, None, "an acknowledgment is not traffic");
+
+    let goodbye = c.idle_expired();
+    assert_eq!(goodbye.transmit.len(), 1);
+    assert_eq!(goodbye.transmit[0].header.opcode(), Opcode::DisconnectRequest);
+    let gone = c.on_frame(t0(), &hdr(LOCAL, 0, 0, Opcode::DisconnectAck), Bytes::new());
+    assert_eq!(gone.indications, vec![Indication::Closed(Closed::Idle)]);
+    assert_eq!(gone.timers.idle, Some(TimerChange::Stop));
+}
+
+#[test]
+fn a_circuit_is_accepted_as_it_is_asked_to_be_run() {
+    let (header, info) = request(100);
+    let (mut c, asked) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
+    assert_eq!(asked.window, Window::new(100).unwrap(), "as proposed");
+    let idle = Duration::from_secs(600);
+    let wide = Params {
+        paclen: NonZeroUsize::new(2).unwrap(),
+        min_rto: Duration::from_secs(45),
+        idle: Some(idle),
+        ..windowed(20)
+    };
+    c.run_as(wide);
+    let up = c.accept();
+    assert_eq!(c.window(), Window::new(20).unwrap());
+    assert_eq!(up.timers.idle, Some(TimerChange::Start(idle)));
+    let sent = c.send(t0(), Bytes::from_static(b"four"));
+    assert_eq!(sent.transmit.len(), 2, "cut to two octets");
+    assert_eq!(sent.timers.t1, Some(TimerChange::Start(Duration::from_secs(45))));
 }

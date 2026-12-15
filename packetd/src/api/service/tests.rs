@@ -985,6 +985,44 @@ fn accepts<S: Send + 'static>(
 }
 
 #[tokio::test]
+async fn a_netrom_call_is_answered_with_the_options_its_answer_gives() {
+    let station = station_with(true, false);
+    let client = station.registered().await;
+    let bound = station.bind_netrom(&client, "KZ2X-7", &[]).await.unwrap();
+    let request =
+        from(&client, v1::netrom::ListenRequest { endpoint: Some(bound.endpoint.into()) });
+    let listening = netrom_server::Netrom::listen(&station.service, request);
+    let mut events = listening.await.unwrap().into_inner();
+    let (held, abandoning, decisions) = decided();
+    let call = Incoming::Circuit {
+        port: VHF,
+        node: id("N7LEM"),
+        user: id("VK2DOT-5"),
+        dialled: id("KZ2X-7"),
+        window: 4,
+        neighbor: id("W7AAA"),
+        by_inp3: false,
+        held,
+    };
+    assert!(station.switch.listeners().offer(call).is_ok());
+    let ring: Ring<Netrom> = rung(&mut events).await;
+    let options = Settings::new(vec![
+        netrom::Setting::N2(Bounded::new(3).unwrap()),
+        netrom::Setting::Idle(None),
+    ]);
+    let options = options.unwrap();
+    let answer = calls::Answer::<Netrom> { ringing: ring.ringing, options: options.clone() };
+    let answer = v1::answer_request::Protocol::Netrom(answer.into());
+    let decided = std::thread::spawn(move || {
+        let Ok(Decision::Accept(_, settings)) = decisions.recv() else { panic!("not accepted") };
+        drop(abandoning);
+        settings
+    });
+    let _ = station.answer(&client, answer).await.unwrap();
+    assert_eq!(decided.join().unwrap(), options);
+}
+
+#[tokio::test]
 async fn a_netrom_call_answered_says_the_window_accepted_and_its_neighbor_now() {
     let station = station_with(true, false);
     let client = station.registered().await;
