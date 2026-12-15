@@ -253,7 +253,7 @@ impl Neighbored {
 
     /// VK2DOT calls NJ7P-3 at [`HERE`] on channel 1 and the call is
     /// offered held, unanswered.
-    fn call_held() -> (Self, crate::served::Held) {
+    fn call_held() -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
         let (setup, switch, tap) = setup_at(HERE);
         let (_listener, calls) = switch.listeners().register(
             crate::listener::Kind::Rose,

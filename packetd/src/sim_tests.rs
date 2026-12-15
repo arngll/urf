@@ -859,7 +859,11 @@ impl Run {
         } else {
             match self.stations[self.stations.len() - 1].calls.try_take() {
                 Some(Incoming::Link { session, .. }) => session,
-                Some(Incoming::Circuit { held, .. } | Incoming::Rose { held, .. }) => {
+                Some(Incoming::Circuit { held, .. }) => {
+                    self.answering = Some(held.answer());
+                    return true;
+                }
+                Some(Incoming::Rose { held, .. }) => {
                     self.answering = Some(held.answer());
                     return true;
                 }

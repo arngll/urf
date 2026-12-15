@@ -282,12 +282,12 @@ const OWN_T3: Duration = Duration::from_secs(45);
 fn with_own_timers(mut ctx: LinkContext) -> LinkContext {
     for params in [&mut ctx.params, &mut ctx.configured] {
         params.resp_delay = OWN_T2;
-        params.idle_timeout = OWN_T3;
+        params.idle_timeout = Some(OWN_T3);
     }
     ctx
 }
 
-fn own_timers(ctx: &LinkContext) -> (Duration, Duration) {
+fn own_timers(ctx: &LinkContext) -> (Duration, Option<Duration>) {
     (ctx.params.resp_delay, ctx.params.idle_timeout)
 }
 
@@ -300,7 +300,7 @@ fn an_xid_answer_leaves_this_stations_t2_and_t3() {
     let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(answer));
 
     assert!(matches!(link, Link::SabmeSent(_)), "{link}");
-    assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
+    assert_eq!(own_timers(&ctx), (OWN_T2, Some(OWN_T3)));
 }
 
 #[test]
@@ -313,13 +313,13 @@ fn a_peer_that_does_no_xid_leaves_this_stations_t2_and_t3_and_the_default_set_st
     // modulo 128.
     let (link, _effects) = link.handle(&mut ctx, dm());
     assert!(matches!(link, Link::SabmeTried(_)), "{link}");
-    assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
+    assert_eq!(own_timers(&ctx), (OWN_T2, Some(OWN_T3)));
     assert_eq!((ctx.params.window_size.get(), ctx.params.max_info_len), (32, 256));
 
     // The DM to that and T1: the SABM, with v2.0's.
     let (link, _effects) = refused_and_waited(&mut ctx, link, Unnumbered::Dm);
     assert!(matches!(link, Link::SabmSent(_)), "{link}");
-    assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
+    assert_eq!(own_timers(&ctx), (OWN_T2, Some(OWN_T3)));
     assert_eq!((ctx.params.window_size.get(), ctx.params.max_info_len), (4, 256));
 }
 
@@ -335,7 +335,7 @@ fn a_peers_xid_on_a_link_that_is_up_leaves_this_stations_t2_and_t3() {
     let (link, _effects) = link.handle(&mut ctx, Event::FrameReceived(xid));
 
     assert!(matches!(link, Link::Connected(_)), "{link}");
-    assert_eq!(own_timers(&ctx), (OWN_T2, OWN_T3));
+    assert_eq!(own_timers(&ctx), (OWN_T2, Some(OWN_T3)));
 }
 
 #[test]
@@ -1873,7 +1873,7 @@ fn timer_recovery_s_frame_f1_completes_recovery() {
     // T3 restarted for idle supervision.
     assert_eq!(
         effects.timers.t3,
-        Some(TimerChange::Start(ctx.params.idle_timeout)),
+        ctx.params.idle_timeout.map(TimerChange::Start),
         "expected T3 start, got {:?}",
         effects.timers
     );
@@ -2507,7 +2507,7 @@ fn a_disc_whose_ua_is_lost_is_sent_again_in_the_masters_turn() {
 #[test]
 fn a_link_released_under_a_master_sends_its_disc_in_each_turn_until_n2() {
     let (link, mut ctx) = under_master();
-    ctx.params.idle_timeout = OWN_T3;
+    ctx.params.idle_timeout = Some(OWN_T3);
     let disc = Frame::command_u(remote(), local(), Unnumbered::Disc, Poll::Poll);
     let (link, effects) = link.handle(&mut ctx, Event::DisconnectRequest);
     assert!(matches!(link, Link::AwaitingRelease(_)), "{link}");
@@ -2947,7 +2947,7 @@ fn a_sabme_resets_a_v22_link_whether_up_or_recovering() {
 #[test]
 fn a_poll_of_another_link_starts_the_idle_timer_over() {
     let (link, mut ctx) = under_master();
-    ctx.params.idle_timeout = OWN_T3;
+    ctx.params.idle_timeout = Some(OWN_T3);
     let (link, effects) = link.handle(&mut ctx, Event::Polled);
     assert!(matches!(link, Link::Connected(_)), "{link}");
     assert_eq!(effects, Effects { timers: Timers::start(TimerId::T3, OWN_T3), ..Effects::EMPTY });

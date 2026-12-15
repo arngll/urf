@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: ISC
+
+use urf::types::station::testing::id;
+use urf::wire::link::{Framing, Mode, Modulation};
+use urf::wire::{Settings, Via};
+
+use super::*;
+
+const VHF: port::Num = port::num(1);
+const UHF: port::Num = port::num(2);
+const HF: port::Num = port::num(3);
+
+const AFSK: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
+const G3RUH: Mode = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
+
+fn name(text: &str) -> port::Name {
+    port::Name::parse(text).unwrap()
+}
+
+fn path(hops: &[&str]) -> Path {
+    Via::new(hops.iter().map(|hop| id(hop)).collect()).unwrap()
+}
+
+fn port(num: port::Num, named: &str, callsign: &str, mode: Mode) -> Port {
+    let medium = Medium::Radio(Some(mode));
+    let link = Link { port: name(named), medium, bit_rate: 1200, largest_frame: 256 };
+    Port { num, callsign: Some(id(callsign)), link }
+}
+
+fn ports() -> Vec<Port> {
+    vec![
+        port(VHF, "vhf", "KZ2X-1", AFSK),
+        port(UHF, "uhf", "KZ2X-2", G3RUH),
+        port(HF, "hf", "KZ2X-1", AFSK),
+    ]
+}
+
+fn neighbor(at: &str, port: port::Num, via: &[&str]) -> Neighbor {
+    Neighbor { id: id(at), port, via: path(via) }
+}
+
+fn neighbors() -> Vec<Neighbor> {
+    vec![
+        neighbor("N7LEM", HF, &[]),
+        neighbor("N7LEM", UHF, &["WIDE"]),
+        neighbor("RELAY", UHF, &[]),
+        neighbor("DIGI", VHF, &[]),
+        neighbor("DIGI", UHF, &[]),
+    ]
+}
+
+fn dial(source: &str, destination: &str) -> Dial {
+    Dial {
+        destination: id(destination),
+        source: id(source),
+        via: Via::DIRECT,
+        port: None,
+        mode: None,
+        options: Settings::default(),
+    }
+}
+
+fn routed(dial: &Dial) -> Result<Route, NotRouted> {
+    Route::of(dial, false, &ports(), &neighbors())
+}
+
+fn on(port: port::Num, via: &[&str]) -> Route {
+    Route::Port { port, via: path(via) }
+}
+
+#[test]
+fn the_port_and_path_a_request_gives_are_what_it_gets() {
+    let named = Dial { port: Some(name("uhf")), ..dial("KZ2X-1", "N7LEM") };
+    assert_eq!(routed(&named), Ok(on(UHF, &[])));
+    let through = Dial { via: path(&["DIGI"]), ..named };
+    assert_eq!(routed(&through), Ok(on(UHF, &["DIGI"])));
+    let unknown = Dial { port: Some(name("shf")), ..through };
+    assert_eq!(routed(&unknown), Err(NotRouted::NoSuchPort));
+}
+
+#[test]
+fn a_call_to_a_name_answered_here_goes_over_the_loopback_unless_it_gives_a_route() {
+    let here = |dial: &Dial| Route::of(dial, true, &ports(), &neighbors());
+    let local = dial("KZ2X-1", "KZ2X-7");
+    assert_eq!(here(&local), Ok(Route::Loopback));
+    let out = Dial { port: Some(name("vhf")), ..local.clone() };
+    assert_eq!(here(&out), Ok(on(VHF, &[])));
+    let out_and_back = Dial { via: path(&["RELAY"]), ..local.clone() };
+    assert_eq!(here(&out_and_back), Ok(on(UHF, &["RELAY"])));
+    let asked = Dial { port: Some(port::Name::local()), ..local };
+    assert_eq!(routed(&asked), Ok(Route::Loopback));
+    let through = Dial { via: path(&["RELAY"]), ..asked };
+    assert_eq!(routed(&through), Err(NotRouted::NoRoute));
+}
+
+#[test]
+fn digipeaters_alone_go_by_the_port_the_first_of_them_is_a_neighbor_on() {
+    let through = |via: &[&str]| Dial { via: path(via), ..dial("KZ2X-1", "W1AW") };
+    assert_eq!(routed(&through(&["RELAY", "DIGI"])), Ok(on(UHF, &["RELAY", "DIGI"])));
+    assert_eq!(routed(&through(&["DIGI"])), Err(NotRouted::SeveralPorts));
+    assert_eq!(
+        routed(&through(&["WIDE"])),
+        Ok(on(VHF, &["WIDE"])),
+        "no neighbor: the source's port"
+    );
+}
+
+#[test]
+fn a_configured_neighbor_is_called_on_its_lowest_port_by_its_path() {
+    assert_eq!(routed(&dial("KZ2X-1", "N7LEM")), Ok(on(UHF, &["WIDE"])));
+}
+
+#[test]
+fn a_call_to_anyone_else_goes_by_the_lowest_port_its_source_is_the_callsign_of() {
+    assert_eq!(routed(&dial("KZ2X-1", "W1AW")), Ok(on(VHF, &[])));
+    assert_eq!(routed(&dial("KZ2X-2", "W1AW")), Ok(on(UHF, &[])));
+    assert_eq!(routed(&dial("KZ2X-9", "W1AW")), Err(NotRouted::NoRoute));
+}
+
+#[test]
+fn a_mode_is_one_the_port_offers() {
+    let asking = |mode| Dial { mode: Some(mode), ..dial("KZ2X-2", "W1AW") };
+    assert_eq!(routed(&asking(G3RUH)), Ok(on(UHF, &[])));
+    assert_eq!(routed(&asking(AFSK)), Err(NotRouted::ModeNotOffered));
+    let looped = Route::of(&asking(AFSK), true, &ports(), &neighbors());
+    assert_eq!(looped, Err(NotRouted::ModeNotOffered));
+}

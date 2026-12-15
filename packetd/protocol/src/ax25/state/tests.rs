@@ -258,7 +258,7 @@ fn configured_parameters_start_a_link_at_modulo_8_with_rej_and_no_compression() 
             max_info_len: 128,
             ack_timeout: Duration::from_secs(7),
             resp_delay: Duration::from_millis(250),
-            idle_timeout: Duration::from_secs(60),
+            idle_timeout: Some(Duration::from_secs(60)),
             max_retries: 3,
             xid_max_retries: 2,
             reject_mode: RejectMode::Rej,
@@ -3558,7 +3558,7 @@ fn a_settled_negotiation_keeps_our_own_t2_t3_and_xid_retries() {
     let answer = xid_response_saying(&NegotiatedParams::v2_0_defaults());
     let _ = XidSent { retry_count: 0, order: Order::Figure }.on_xid_response(&mut ctx, &answer);
     assert_eq!(ctx.params.resp_delay, Duration::from_millis(250));
-    assert_eq!(ctx.params.idle_timeout, Duration::from_secs(60));
+    assert_eq!(ctx.params.idle_timeout, Some(Duration::from_secs(60)));
     assert_eq!(ctx.params.xid_max_retries, 3);
 }
 
@@ -3588,7 +3588,7 @@ fn an_xid_command_asking_for_another_modulus_gets_the_defaults_at_the_links_own(
             max_info_len: 256,
             ack_timeout: Duration::from_secs(3),
             resp_delay: Duration::from_millis(500),
-            idle_timeout: Duration::from_secs(180),
+            idle_timeout: Some(Duration::from_secs(180)),
             max_retries: 10,
             xid_max_retries: 1,
             reject_mode: RejectMode::Rej,
@@ -3767,4 +3767,70 @@ fn an_xid_crossing_ours_is_answered_with_what_the_two_offers_settle_on() {
 fn a_link_runs_at_the_modulus_its_parameters_settled() {
     assert_eq!(link_context().modulus(), Modulus::Mod8);
     assert_eq!(ctx_with(NegotiatedParams::defaults_at(Modulus::Mod128)).modulus(), Modulus::Mod128);
+}
+
+fn window(k: u8) -> crate::seq::Window<127> {
+    crate::seq::Window::new(k).unwrap()
+}
+
+#[test]
+fn what_a_link_asks_for_replaces_what_its_port_is_configured_with() {
+    let asked = NegotiatedParams::v2_0_defaults()
+        .with_window(window(7))
+        .with_max_info_len(NonZeroU16::new(128).unwrap())
+        .with_max_retries(NonZeroU8::new(5).unwrap())
+        .with_ack_timeout(Duration::from_secs(9))
+        .with_resp_delay(Duration::from_secs(1))
+        .with_idle_timeout(None)
+        .offering_compression(true);
+    assert_eq!(
+        asked,
+        NegotiatedParams {
+            window_size: WindowSize::new(7, Modulus::Mod8).unwrap(),
+            max_info_len: 128,
+            ack_timeout: Duration::from_secs(9),
+            resp_delay: Duration::from_secs(1),
+            idle_timeout: None,
+            max_retries: 5,
+            xid_max_retries: 1,
+            reject_mode: RejectMode::Rej,
+            compression: Compression::Offered,
+        }
+    );
+    let short = NegotiatedParams::v2_0_defaults().with_ack_timeout(Duration::from_millis(400));
+    assert_eq!(short.resp_delay, Duration::from_millis(400), "T2 is never longer than T1");
+}
+
+#[test]
+fn a_window_asked_for_is_as_much_of_it_as_the_modulus_holds() {
+    let asked = NegotiatedParams::v2_0_defaults().with_window(window(32));
+    assert_eq!(asked.at(Modulus::Mod8).window_size.get(), 7);
+    assert_eq!(asked.at(Modulus::Mod128).window_size.get(), 32);
+}
+
+#[test]
+fn a_link_with_t3_off_is_not_supervised() {
+    let mut ctx = ctx_with(NegotiatedParams::v2_0_defaults().with_idle_timeout(None));
+    let sabm = Frame::command_u(id("NJ7P"), id("N7LEM"), Unnumbered::Sabm, Poll::Poll);
+    let (_connected, effects) = Disconnected.on_sabm(&mut ctx, &sabm);
+    assert_eq!(effects.timers.t3, Some(TimerChange::Stop));
+}
+
+#[test]
+fn what_is_asked_after_an_xid_goes_no_further_than_the_xid_settled() {
+    let mut ctx = ctx_with(NegotiatedParams::v2_0_defaults());
+    let settled = NegotiatedParams::v2_0_defaults().with_window(window(3));
+    ctx.settle(settled.with_compression(true));
+    let more = |params: NegotiatedParams| {
+        params
+            .with_window(window(6))
+            .with_max_info_len(NonZeroU16::new(1024).unwrap())
+            .with_max_retries(NonZeroU8::new(4).unwrap())
+            .offering_compression(false)
+    };
+    ctx.ask(more);
+    assert_eq!((ctx.window(), ctx.max_info_len(), ctx.compression()), (3, 256, true));
+    assert_eq!(ctx.params.max_retries, 4);
+    ctx.ask(|params| params.with_window(window(2)));
+    assert_eq!(ctx.window(), 2);
 }

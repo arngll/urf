@@ -2635,3 +2635,68 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
     let repeated = Frame::parse(&port_rx.try_recv().expect("repeated")).unwrap();
     assert!(repeated.path_complete());
 }
+
+fn bounded<const LEAST: u32, const MOST: u32>(n: u32) -> urf::wire::Bounded<LEAST, MOST> {
+    urf::wire::Bounded::new(n).unwrap()
+}
+
+#[test]
+fn a_call_is_dialed_with_the_options_it_gives() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let key = (id("W1AW"), id("KZ2X-7"));
+    let asked = [
+        Setting::Version(ax25::Version::V2_0),
+        Setting::Window(bounded(2)),
+        Setting::N1(bounded(128)),
+        Setting::N2(bounded(4)),
+        Setting::T1(Duration::from_secs(9)),
+        Setting::T2(Duration::from_secs(1)),
+        Setting::T3(None),
+        Setting::Idle(Some(Duration::from_secs(600))),
+        Setting::Compression(true),
+    ];
+    let _session = handle.dial(VHF, key, vec![id("RELAY")], &asked).expect("a link for the call");
+    let Ok(Command::NewLink(Born { key: called, port, origin, link_params, .. })) =
+        mgmt_rx.try_recv()
+    else {
+        panic!("a link is built");
+    };
+    assert_eq!((called, port), (key, VHF));
+    assert_eq!(origin, Origin::Outbound { route: Route::through(vec![id("RELAY")]) });
+    let expected = NegotiatedParams::v2_0_defaults()
+        .with_window(Window::new(2).unwrap())
+        .with_max_info_len(NonZeroU16::new(128).unwrap())
+        .with_max_retries(NonZeroU8::new(4).unwrap())
+        .with_ack_timeout(Duration::from_secs(9))
+        .with_resp_delay(Duration::from_secs(1))
+        .with_idle_timeout(None)
+        .offering_compression(true);
+    assert_eq!(link_params.params, expected);
+    assert_eq!(link_params.version, protocol::ax25::Version::V20);
+    assert_eq!(link_params.kill_timeout, Some(Duration::from_secs(600)));
+}
+
+#[test]
+fn a_call_asks_for_no_longer_an_i_field_than_its_port_carries() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let asked = [Setting::N1(bounded(2048))];
+    let _session = handle.dial(VHF, (id("W1AW"), id("KZ2X-7")), vec![], &asked).unwrap();
+    let Ok(Command::NewLink(Born { link_params, .. })) = mgmt_rx.try_recv() else {
+        panic!("a link is built");
+    };
+    assert_eq!(link_params.params.max_info_len(), 256);
+}
+
+#[test]
+fn a_call_to_a_station_already_linked_dialed_or_ringing_is_refused() {
+    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let key = (id("W1AW"), id("NJ7P"));
+    let _first = handle.dial(VHF, key, vec![], &[]).expect("the first call");
+    assert_eq!(handle.dial(VHF, key, vec![], &[]).err(), Some(CallRefused::AlreadyLinked));
+
+    let calls = listening(&handle, crate::listener::Kind::Ax25, crate::listener::Ports::Every);
+    handle.route_frame(VHF, &from_n7lem(Unnumbered::Sabm));
+    let _ringing = calls.try_take().expect("the call rings");
+    let crossing = handle.dial(VHF, (id("N7LEM"), id("NJ7P-7")), vec![], &[]);
+    assert_eq!(crossing.err(), Some(CallRefused::AlreadyLinked));
+}

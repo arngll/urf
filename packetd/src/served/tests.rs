@@ -196,7 +196,7 @@ async fn a_close_still_waiting_when_the_thread_stops_is_told() {
 
 #[test]
 fn a_held_call_let_go_unanswered_is_refused_once() {
-    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut holding: Holding<u8, &str, ()> = Holding::default();
     let held = holding.hold(1, "one");
     drop(held);
     assert!(matches!(holding.next(), Some(Answer::Refuse(1, "one", None))));
@@ -206,7 +206,7 @@ fn a_held_call_let_go_unanswered_is_refused_once() {
 #[test]
 fn a_held_call_refused_with_a_cause_is_refused_once_with_it() {
     let clear = session::Clear { cause: 0x01, diagnostic: 7 };
-    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut holding: Holding<u8, &str, ()> = Holding::default();
     holding.hold(1, "one").refuse(Some(clear));
     assert!(
         matches!(holding.next(), Some(Answer::Refuse(1, "one", Some(given))) if given == clear)
@@ -216,10 +216,10 @@ fn a_held_call_refused_with_a_cause_is_refused_once_with_it() {
 
 #[tokio::test]
 async fn a_call_accepted_too_late_says_why_it_was_over() {
-    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut holding: Holding<u8, &str, ()> = Holding::default();
     let held = holding.hold(1, "one");
     holding.abandon(1, session::Closed::Timeout);
-    let late = tokio::spawn(held.accept());
+    let late = tokio::spawn(held.accept(urf::wire::Settings::default()));
     while holding.next().is_none() && !late.is_finished() {
         tokio::task::yield_now().await;
     }
@@ -228,9 +228,9 @@ async fn a_call_accepted_too_late_says_why_it_was_over() {
 
 #[test]
 fn a_held_call_answered_is_accepted_and_the_reply_reaches_the_answerer() {
-    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut holding: Holding<u8, &str, ()> = Holding::default();
     let mut answered = holding.hold(1, "one").answer();
-    let Some(Answer::Accept(1, "one", reply)) = holding.next() else {
+    let Some(Answer::Accept(1, "one", reply, _)) = holding.next() else {
         panic!("the answer is an accept of call 1");
     };
     let (_attachment, session) = crate::session::attach();
@@ -241,7 +241,7 @@ fn a_held_call_answered_is_accepted_and_the_reply_reaches_the_answerer() {
 
 #[test]
 fn an_answer_to_a_call_no_longer_held_is_none_and_not_given() {
-    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut holding: Holding<u8, &str, ()> = Holding::default();
     let first = holding.hold(1, "first");
     assert_eq!(holding.release(1), Some("first"));
     let _second = holding.hold(1, "second");
@@ -253,7 +253,7 @@ fn an_answer_to_a_call_no_longer_held_is_none_and_not_given() {
 
 #[test]
 fn a_refusal_from_a_call_held_before_is_not_given() {
-    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut holding: Holding<u8, &str, ()> = Holding::default();
     let first = holding.hold(1, "first");
     holding.release(1);
     let _second = holding.hold(1, "second");
@@ -263,7 +263,7 @@ fn a_refusal_from_a_call_held_before_is_not_given() {
 
 #[tokio::test]
 async fn whoever_holds_a_call_is_told_when_its_caller_gives_up() {
-    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut holding: Holding<u8, &str, ()> = Holding::default();
     let mut held = holding.hold(1, "one");
     assert_eq!(holding.abandon(1, session::Closed::Normal), Some("one"));
     assert_eq!(held.abandoned().await, session::Closed::Normal);
@@ -273,7 +273,7 @@ async fn whoever_holds_a_call_is_told_when_its_caller_gives_up() {
 
 #[tokio::test]
 async fn a_call_held_when_its_protocol_stops_is_told_so() {
-    let mut holding: Holding<u8, &str> = Holding::default();
+    let mut holding: Holding<u8, &str, ()> = Holding::default();
     let mut held = holding.hold(1, "one");
     drop(holding);
     assert_eq!(held.abandoned().await, session::Closed::DaemonShutdown);

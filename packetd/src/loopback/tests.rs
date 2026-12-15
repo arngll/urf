@@ -33,7 +33,7 @@ fn answering_at_nj7p_1() -> (Listeners, Calls) {
     (listeners, calls)
 }
 
-fn ringing(calls: &Calls) -> Held {
+fn ringing(calls: &Calls) -> Held<urf::wire::ax25::Setting> {
     let Incoming::Held { held, .. } = calls.try_take().expect("the call is offered") else {
         panic!("a loopback call is held");
     };
@@ -53,14 +53,14 @@ fn connected() -> Ends {
     (caller, callee)
 }
 
-fn accepted(held: Held) -> Result<session::Session, Closed> {
+fn accepted(held: Held<urf::wire::ax25::Setting>) -> Result<session::Session, Closed> {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("a runtime to wait on")
-        .block_on(held.accept())
+        .block_on(held.accept(urf::wire::Settings::default()))
 }
 
-fn gives_up(held: &mut Held) -> Closed {
+fn gives_up(held: &mut Held<urf::wire::ax25::Setting>) -> Closed {
     tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("a runtime to wait on")

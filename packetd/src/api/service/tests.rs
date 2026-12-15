@@ -18,9 +18,10 @@ use urf::wire::link::{Framing, Link, Medium, Mode, Modulation};
 use urf::wire::station as station_wire;
 use urf::wire::station::Client;
 use urf::wire::{Bounded, Settings, Via, ax25};
-use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, UnnumberedKind};
+use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, UnnumberedKind};
 
 use super::super::clients::CLIENT_KEY;
+use super::super::route;
 use super::*;
 use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
@@ -179,7 +180,17 @@ impl Station {
         client: &Client,
         ringing: &Ringing<Ax25>,
     ) -> Result<Outcome<Ax25>, Status> {
-        let answer = calls::Answer { ringing: ringing.clone(), options: Settings::default() };
+        self.answer_ax25_with(client, ringing, vec![]).await
+    }
+
+    async fn answer_ax25_with(
+        &self,
+        client: &Client,
+        ringing: &Ringing<Ax25>,
+        options: Vec<ax25::Setting>,
+    ) -> Result<Outcome<Ax25>, Status> {
+        let options = Settings::new(options).unwrap();
+        let answer = calls::Answer { ringing: ringing.clone(), options };
         match self.answer(client, v1::answer_request::Protocol::Ax25(answer.into())).await? {
             v1::answer_reply::Protocol::Ax25(answered) => Ok(answered.try_into().unwrap()),
             other => panic!("answered {other:?}"),
@@ -755,6 +766,96 @@ async fn answering_text_on_a_layer_3_link_takes_the_link_as_it_is() {
     assert!(attachment.room().is_ok(), "the client holds the link's session");
 }
 
+fn at_most(n1: u32, window: u32, paclen: u32) -> Vec<ax25::Setting> {
+    vec![
+        ax25::Setting::N1(Bounded::new(n1).unwrap()),
+        ax25::Setting::Window(Bounded::new(window).unwrap()),
+        ax25::Setting::Paclen(Bounded::new(paclen).unwrap()),
+    ]
+}
+
+#[tokio::test]
+async fn options_given_with_an_answer_are_in_force_from_the_start() {
+    let station = station();
+    let client = station.registered().await;
+    let (_endpoint, _events, ringing) = station.ringing(&client).await;
+    let answered = station.answer_ax25_with(&client, &ringing, at_most(128, 2, 64)).await;
+    let circuit = connected(answered.unwrap());
+    let afsk = over_afsk(ax25::Version::V2_0);
+    let effective = ax25::Effective { window: 2, n1: 128, paclen: 64, ..afsk.effective };
+    let expected = ax25::Established { effective, largest_packet: 128, ..afsk };
+    assert_eq!(circuit.established, expected);
+}
+
+#[tokio::test]
+async fn options_given_with_an_answer_go_no_further_than_what_an_xid_settled() {
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+    station.hears(&xid("N7LEM", "KZ2X-7"));
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Xid));
+    station.hears(&sabm("N7LEM", "KZ2X-7"));
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    let answered = station.answer_ax25_with(&client, &ring.ringing, at_most(128, 7, 2048)).await;
+    let circuit = connected(answered.unwrap());
+    let afsk = over_afsk(ax25::Version::V2_0);
+    let effective = ax25::Effective { window: 2, n1: 128, paclen: 128, ..afsk.effective };
+    let expected = ax25::Established { effective, largest_packet: 128, ..afsk };
+    assert_eq!(circuit.established, expected);
+}
+
+#[tokio::test]
+async fn a_call_is_placed_by_its_route_with_its_options_and_disconnected_when_given_up() {
+    let station = station();
+    let options = vec![ax25::Setting::Version(ax25::Version::V2_0)];
+    let dial = ax25::Dial {
+        destination: id("W1AW"),
+        source: id("KZ2X-7"),
+        via: Via::DIRECT,
+        port: Some(port::Name::parse("vhf").unwrap()),
+        mode: None,
+        options: Settings::new(options).unwrap(),
+    };
+    let ports = [route::Port { num: VHF, callsign: None, link: vhf() }];
+    let way = route::Route::of(&dial, false, &ports, &[]).unwrap();
+    let session = way.place(&station.switch, &dial).unwrap();
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
+    drop(session);
+    let answer = Frame::response_u(id("KZ2X-7"), id("W1AW"), Unnumbered::Ua, Final::Final);
+    station.hears(&answer);
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Disc));
+}
+
+#[tokio::test]
+async fn an_option_only_setup_can_settle_is_refused_on_a_layer_3_link_and_the_call_rings_on() {
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+    let (attachment, session) = session::attach();
+    let up = session::Established::Ax25(session::Effective {
+        modulus: Modulus::Mod8,
+        window: 4,
+        n1: 256,
+        compression: false,
+        largest_packet: 256,
+    });
+    attachment.room().unwrap().expect("room").send(session::Received::Connected(up));
+    assert!(station.switch.listeners().offer(riding(session)).is_ok());
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    for setup in [ax25::Setting::Version(ax25::Version::V2_0), ax25::Setting::Compression(true)] {
+        let refused = station.answer_ax25_with(&client, &ring.ringing, vec![setup]).await;
+        assert_eq!(reason(&refused.unwrap_err()), ErrorReason::NotLive);
+    }
+    let paclen = vec![ax25::Setting::Paclen(Bounded::new(64).unwrap())];
+    let answered = station.answer_ax25_with(&client, &ring.ringing, paclen).await;
+    let circuit = connected(answered.unwrap());
+    let afsk = over_afsk(ax25::Version::V2_0);
+    let effective = ax25::Effective { paclen: 64, ..afsk.effective };
+    assert_eq!(circuit.established, ax25::Established { effective, ..afsk });
+}
+
 #[tokio::test]
 async fn a_caller_that_hangs_up_behind_more_than_is_kept_for_it_is_still_heard() {
     let station = station();
@@ -778,7 +879,7 @@ async fn a_caller_that_hangs_up_behind_more_than_is_kept_for_it_is_still_heard()
     assert_eq!((discards.count, discards.bytes), (16, 80));
 }
 
-fn held() -> (Held, Abandoning) {
+fn held<S: Send + 'static>() -> (Held<S>, Abandoning) {
     Held::new(drop)
 }
 
@@ -862,18 +963,20 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     assert_eq!(next(&mut events).await, ListenEvent::<Rose>::Abandoned(ring.ringing, cleared));
 }
 
-fn decided() -> (Held, Abandoning, crossbeam_channel::Receiver<Decision>) {
+type Deciding<S> = (Held<S>, Abandoning, crossbeam_channel::Receiver<Decision<S>>);
+
+fn decided<S: Send + std::fmt::Debug + 'static>() -> Deciding<S> {
     let (decide, decisions) = crossbeam_channel::bounded(1);
-    let (held, abandoning) = Held::new(move |decision| decide.send(decision).unwrap());
+    let (held, abandoning) = Held::new(move |decision| drop(decide.send(decision)));
     (held, abandoning, decisions)
 }
 
-fn accepts(
-    decisions: crossbeam_channel::Receiver<Decision>,
+fn accepts<S: Send + 'static>(
+    decisions: crossbeam_channel::Receiver<Decision<S>>,
     up: session::Established,
 ) -> std::thread::JoinHandle<session::Attachment> {
     std::thread::spawn(move || {
-        let Ok(Decision::Accept(reply)) = decisions.recv() else { panic!("not accepted") };
+        let Ok(Decision::Accept(reply, _)) = decisions.recv() else { panic!("not accepted") };
         let (attachment, session) = session::attach();
         attachment.room().unwrap().expect("room").send(session::Received::Connected(up));
         reply.send(Some(session));
@@ -938,7 +1041,7 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
     let request = from(&client, v1::rose::ListenRequest { endpoint: bound.endpoint });
     let listening = rose_server::Rose::listen(&station.service, request);
     let mut events = listening.await.unwrap().into_inner();
-    let ringing = async |held: Held, events: &mut Events<v1::rose::ListenEvent>| {
+    let ringing = async |held: Held<rose::Setting>, events: &mut Events<v1::rose::ListenEvent>| {
         let call = Incoming::Rose {
             port: VHF,
             called: address,
