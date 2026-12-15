@@ -525,6 +525,61 @@ async fn answering_a_call_acknowledges_it_and_gives_the_client_its_circuit() {
     assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Disc));
 }
 
+fn xid(from: &str, to: &str) -> Frame {
+    let parameters = [
+        0x82, 0x80, 0x00, 0x0E, 0x02, 0x02, 0x21, 0x00, 0x06, 0x02, 0x08, 0x00, 0x08, 0x01, 0x02,
+        0x0A, 0x01, 0x05,
+    ];
+    let asked = Frame::command_u(id(to), id(from), Unnumbered::Xid, Poll::Poll);
+    let mut raw = asked.encode().to_vec();
+    raw.extend_from_slice(&parameters);
+    Frame::parse(&raw).unwrap()
+}
+
+#[tokio::test]
+async fn a_station_that_negotiates_first_is_answered_and_rings_when_it_calls() {
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+    station.hears(&xid("N7LEM", "KZ2X-7"));
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Xid));
+    station.hears(&sabm("N7LEM", "KZ2X-7"));
+    station.hears(&sabm("N7LEM", "KZ2X-7"));
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    assert_eq!(ring.caller, caller("N7LEM", "KZ2X-7"));
+    assert!(station.vhf.is_empty());
+    let circuit = connected(station.answer_ax25(&client, &ring.ringing).await.unwrap());
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Ua));
+    let afsk = over_afsk(ax25::Version::V2_0);
+    let effective = ax25::Effective { window: 2, ..afsk.effective };
+    let expected = ax25::Established { effective, ..afsk };
+    assert_eq!(circuit.established, expected);
+}
+
+#[tokio::test]
+async fn a_negotiated_call_is_refused_or_given_up_as_any_other_is() {
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+    station.hears(&xid("N7LEM", "KZ2X-7"));
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Xid));
+    station.hears(&sabm("N7LEM", "KZ2X-7"));
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    assert_eq!(station.reject_ax25(&client, &ring.ringing).await.unwrap(), Found::Live);
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Dm));
+
+    station.hears(&xid("VK2DOT", "KZ2X-7"));
+    assert_eq!(station.sends().await, (id("VK2DOT"), UnnumberedKind::Xid));
+    station.hears(&sabm("VK2DOT", "KZ2X-7"));
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    station.hears(&disc("VK2DOT", "KZ2X-7"));
+    let gave_up = Cause::Protocol(ax25::Ended::Disconnected);
+    assert_eq!(next(&mut events).await, ListenEvent::<Ax25>::Abandoned(ring.ringing, gave_up));
+    assert_eq!(station.sends().await, (id("VK2DOT"), UnnumberedKind::Dm));
+}
+
 #[tokio::test]
 async fn rejecting_a_call_refuses_it_once_and_is_remembered_for_the_retention_period() {
     let mut station = station();
