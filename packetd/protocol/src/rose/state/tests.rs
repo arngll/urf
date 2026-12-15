@@ -1348,3 +1348,46 @@ fn a_piece_lost_on_the_way_is_sent_again_and_every_piece_arrives_once_in_order()
     assert_eq!(heard, wanted);
     assert_eq!((a.state(), b.state()), (State::DataTransfer, State::DataTransfer));
 }
+
+#[test]
+fn a_far_end_that_ignores_rnr_is_taken_up_to_a_limit_and_then_cleared() {
+    let (_a, mut b) = connected();
+    let _ = b.room(false);
+    for n in 0..127 {
+        let taken = b.on_packet(&data_packet(n % 8, 0));
+        assert_eq!(taken.indications.len(), 1, "packet {n}");
+    }
+    let cleared = b.on_packet(&data_packet(127 % 8, 0));
+    assert_eq!(
+        cleared,
+        Effects {
+            transmit: vec![Packet {
+                lci: lci(1),
+                body: PacketBody::ClearRequest {
+                    cause: Cause::NetworkCongestion,
+                    diagnostic: 0,
+                    facilities: Bytes::new(),
+                },
+            }],
+            timers: Timers {
+                timer: Some(TimerChange::Start(Duration::from_secs(180))),
+                idle: Some(TimerChange::Stop)
+            },
+            indications: vec![],
+        }
+    );
+}
+
+#[test]
+fn room_again_starts_the_limit_over() {
+    let (_a, mut b) = connected();
+    for round in 0..3u8 {
+        let _ = b.room(false);
+        for n in 0..100 {
+            let ns = ((usize::from(round) * 100 + n) % 8) as u8;
+            assert_eq!(b.on_packet(&data_packet(ns, 0)).indications.len(), 1);
+        }
+        let _ = b.room(true);
+    }
+    assert_eq!(b.state(), State::DataTransfer);
+}

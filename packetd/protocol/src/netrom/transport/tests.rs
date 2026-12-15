@@ -788,6 +788,42 @@ fn no_room_is_our_choke_at_once_and_room_again_withdraws_it() {
     assert!(c.choked());
 }
 
+#[test]
+fn a_far_end_that_ignores_our_choke_is_taken_up_to_a_limit() {
+    let mut c = connected(params());
+    let _ = c.room(false);
+    for n in 0..127 {
+        let (header, piece) = info(n, 0, b"x");
+        assert_eq!(data(&c.on_frame(t0(), &header, piece)), vec![&b"x"[..]], "frame {n}");
+    }
+    for n in 127..131 {
+        let (header, piece) = info(n, 0, b"y");
+        assert_eq!(data(&c.on_frame(t0(), &header, piece)), Vec::<&[u8]>::new(), "frame {n}");
+    }
+    for n in 131..200 {
+        let (header, piece) = info(n, 0, b"z");
+        let refused = c.on_frame(t0(), &header, piece);
+        assert_eq!(data(&refused), Vec::<&[u8]>::new());
+        assert_eq!(sent(&refused), vec![(0, 131, Opcode::InformationAck, &b""[..])]);
+        assert!(refused.transmit[0].header.choke());
+        assert!(!refused.transmit[0].header.nak());
+    }
+
+    let (header, piece) = info(128, 0, b"y");
+    let copy = c.on_frame(t0(), &header, piece);
+    assert_eq!(sent(&copy), vec![(0, 131, Opcode::InformationAck, &b""[..])]);
+    assert!(!copy.transmit[0].header.nak());
+
+    let caught_up = c.room(true);
+    assert_eq!(data(&caught_up), vec![&b"y"[..]; 4]);
+    assert_eq!(sent(&caught_up), vec![(0, 131, Opcode::InformationAck, &b""[..])]);
+    assert!(!caught_up.transmit[0].header.choke());
+
+    let _ = c.room(false);
+    let (header, piece) = info(131, 0, b"z");
+    assert_eq!(data(&c.on_frame(t0(), &header, piece)), vec![&b"z"[..]]);
+}
+
 // --- disconnecting ---
 
 #[test]
