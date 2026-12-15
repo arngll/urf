@@ -4481,8 +4481,11 @@ Data is counted, not named.  The client writes whole pieces, which
 packetd accepts at once (`written`), and the far end acknowledges them
 in order (`farGot`).  What the far end sends waits in packetd, at most
 `Window` pieces of it (`buf`), until a stream has room for it.  A stream
-that ends takes the data on it with it, and that count is what the next
-`Attach` reports as lost.  The client may lose contact and resume, or
+that ends takes what is on it with it.  Of the data, the next `Attach`
+reports how much; of the events, it sends again those after the last the
+client read, for which each has a number (`log`, `lastEvent`).  What the
+client knows is what it has read and not what was written to it, so a
+`Loss` on a stream that is lost has told it nothing.  The client may lose contact and resume, or
 the grace period may end and the client be reaped.  An abandoned AX.25
 call follows SDL C4.2: the link goes on asking, and DISC answers a UA.
 
@@ -4493,12 +4496,16 @@ The invariants are these:
 * **AnsweredOnce** (AN3, AN4).  A ringing call is answered or rejected
   once: by the client, by the answer time running out, or by its owner's
   reaping.
+* **DialedOnce** (DL2).  However often a client sends its `Dial`, one
+  call is placed.
 * **GoodbyeLosesNothing** (LC2).  A circuit closed by an orderly
   disconnect, the client's own or its owner's reaping, has had
   everything the client wrote acknowledged by the far end.
 * **NothingLostUnsaid** (ST3, ST4, ST6).  A client that reads `Closed`
   has read everything the far end sent, or been told exactly how much it
   missed.
+* **ResetsTold** (LC9).  A client that reads `Closed` has read every
+  reset before it.
 * **ClosedIsLast** (LC8).  Nothing follows `Closed` on a stream.
 * **NeverConnectedOnceAbandoned** (LC4).  A client that abandoned a
   dialed call never reads `Connected`.
