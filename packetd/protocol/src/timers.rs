@@ -12,3 +12,9 @@ pub enum TimerChange {
     /// Stop it.
     Stop,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Attempt {
+    pub number: u16,
+    pub of: u16,
+}

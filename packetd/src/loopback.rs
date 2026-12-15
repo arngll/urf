@@ -29,7 +29,7 @@ use urf::types::station;
 
 use crate::listener::{Incoming, Listeners};
 use crate::port;
-use crate::session::{self, Attachment, Closed, Received, Request};
+use crate::session::{self, Attachment, Closed, Established, Received, Request};
 
 /// Serve a call to one of this station's own addresses.
 ///
@@ -77,7 +77,8 @@ pub(crate) fn hand_over(
 
 /// Pass what each end writes to the other until one of them goes.
 fn join(a: Attachment, b: Attachment, dialled: &str) {
-    if !(tell(&a, Received::Connected) && tell(&b, Received::Connected)) {
+    let up = || Received::Connected(Established::Loopback);
+    if !(tell(&a, up()) && tell(&b, up())) {
         return;
     }
     let (why_a, why_b) = loop {

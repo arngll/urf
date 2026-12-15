@@ -55,6 +55,7 @@ use protocol::netrom::routing::{
 use protocol::netrom::transport::{
     self, Asked, Circuit, CircuitId, Circuits, Demuxed, Effects, Indication,
 };
+use protocol::timers::Attempt;
 use tracing::{debug, info, warn};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
@@ -69,7 +70,7 @@ use crate::listener::{Called, Incoming, Kind};
 use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Served, Serving};
-use crate::session::{self, Attachment, Received, Request};
+use crate::session::{self, Attachment, Established, Progress, Received, Request};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
 
@@ -966,6 +967,11 @@ impl Router {
                 }));
                 self.served.insert(id, Served::new(session));
                 info!(circuit = %id, %node, %user, "circuit requested");
+                if self.links.is_up(hop.via())
+                    && let Some(served) = self.served.get(&id)
+                {
+                    served.progress(Progress::Linked(hop.via()));
+                }
                 self.apply(id, self.node, node, effects);
             }
             Command::Advertise { callsign, alias, quality } => {
@@ -1073,6 +1079,9 @@ impl Router {
             t1 = ?effects.timers.t1, t2 = ?effects.timers.t2,
             indications = effects.indications.len(), "circuit effects"
         );
+        if !effects.transmit.is_empty() {
+            self.report_asking(id);
+        }
         for out in effects.transmit {
             let frame = Frame::new(
                 NetworkHeader::new(local.into(), remote.into(), self.ttl),
@@ -1087,7 +1096,9 @@ impl Router {
             match indication {
                 Indication::Connected { window } => {
                     info!(circuit = %id, %remote, %window, "circuit up");
-                    self.tell(id, Received::Connected);
+                    let through = self.table.hop(remote).map(|hop| hop.via());
+                    let window = window.into();
+                    self.tell(id, Received::Connected(Established::Netrom { window, through }));
                 }
                 Indication::Data { data, .. } => self.deliver(id, data),
                 Indication::Closed(why) => {
@@ -1106,6 +1117,29 @@ impl Router {
             }
         }
         self.settle(id, remote);
+    }
+
+    fn established(&self, id: CircuitId) -> Option<Established> {
+        let circuit = self.circuits.get(id)?;
+        let through = self.table.hop(circuit.remote_node()).map(|hop| hop.via());
+        Some(Established::Netrom { window: circuit.window().into(), through })
+    }
+
+    fn asking(&self, via: Via<port::Num>) -> impl Iterator<Item = &Served> {
+        self.served.iter().filter_map(move |(id, served)| {
+            let circuit = self.circuits.get(*id)?;
+            circuit.attempt()?;
+            let hop = self.table.hop(circuit.remote_node())?;
+            (hop.via() == via).then_some(served)
+        })
+    }
+
+    fn report_asking(&self, id: CircuitId) {
+        if let Some(Attempt { number, of }) = self.circuits.get(id).and_then(Circuit::attempt)
+            && let Some(served) = self.served.get(&id)
+        {
+            served.progress(Progress::Attempt { number, of });
+        }
     }
 
     fn settle(&mut self, id: CircuitId, remote: station::Id) {
@@ -1171,7 +1205,9 @@ impl Router {
         let (attachment, session) = session::attach();
         self.served.insert(id, Served::new(attachment));
         self.drive(id, Circuit::accept);
-        self.tell(id, Received::Connected);
+        if let Some(established) = self.established(id) {
+            self.tell(id, Received::Connected(established));
+        }
         Some(session)
     }
 
@@ -1364,6 +1400,7 @@ impl Linked<Option<Probe>> for Router {
 
     fn link_up(&mut self, via: Via<port::Num>) {
         info!(neighbor = %via.id, port = %via.port, "link to neighbor up");
+        self.asking(via).for_each(|served| served.progress(Progress::Linked(via)));
         self.flush(via);
         if self.inp3_neighbors.contains(&via) {
             self.start_probe(via);

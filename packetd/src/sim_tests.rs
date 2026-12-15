@@ -555,7 +555,7 @@ impl End {
 
     fn hear(&mut self, received: Received) {
         match received {
-            Received::Connected => {}
+            Received::Progress(_) | Received::Connected(_) => {}
             Received::Data { data, .. } => {
                 let bytes: [u8; 4] = data[..].try_into().expect("a piece is four bytes");
                 self.heard.push(u32::from_be_bytes(bytes));

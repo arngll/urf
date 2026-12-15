@@ -78,7 +78,7 @@ pub struct Party {
 }
 
 /// Where a call failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Failed {
     /// The callsign of the station the call failed at.
     pub call: station::Id,

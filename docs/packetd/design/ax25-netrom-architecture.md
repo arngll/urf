@@ -3754,13 +3754,44 @@ reset before it (the model's ResetHeard, ukza-831.101).
 The far end's DISC is the one close that waits for the session.  The
 frames the receive window held were acknowledged, so the teardown
 hands them out as text that waits for room as any other does, and
-`Closed(Normal)` goes into its slot only after them and after any
+`Closed` goes into its slot only after them and after any
 reset or loss still waiting (ukza-831.100).  The UA goes at once and
 the link is down; only the session's hearing of it waits.  A session
 that has hung up reads no more and hears `Closed` at once; one that
 has gone is not waited for.  A far end that calls again meanwhile
 starts the link over under a session that has not heard it go down,
 which hears a reset after what the old link gave it.
+
+`Closed` says which way the link went where the far end can tell them
+apart: `Normal` for its DISC, or for a call it refused with DM;
+`Reset` for a DM on a link that was up, or a SABME this end does not
+speak; `FrameReject` for an FRMR the link was given up on; `Timeout`
+for N2 tries unanswered.  On a ROSE call `Cleared` carries the far
+end's cause and diagnostic, and where the call failed when the clear's
+facilities say so.
+
+**A session hears how its call is going.**  Before `Connected`, a link,
+a circuit or a ROSE call tells its session what happens on the way, as
+`Progress`.  An AX.25 link reports each SABM or SABME it sends, with
+its number and the most there can be under N2 and the tries the call
+was given; what an XID exchange settled, or the v2.0 values where none
+was answered; and each digipeater of its path heard repeating the
+request, which the switch recognizes as a frame of this station's own
+come back and hands to the link that sent it.  A NET/ROM circuit
+reports each CONNECT REQUEST, and it and a ROSE call report the first
+neighbor whose link carries them, when that link comes up or at once
+if it is up already; a ROSE call sent to its next alternative reports
+the new one.  Progress is a report about now.  It is dropped where the
+session has not read what came before it, and it never takes the last
+free slot, so a session that reads no progress is still told
+`Connected`.
+
+`Connected` says what was established, in the terms of the layer that
+established it: an AX.25 link's modulus, window, N1, compression and
+largest packet, which is N1 at modulo 8 and what 128 segments carry at
+modulo 128; a NET/ROM circuit's window, as accepted, and first
+neighbor; a ROSE call's channel and first neighbor.  A call over the
+loopback established nothing of the kind, and says so.
 
 #### Flow control
 

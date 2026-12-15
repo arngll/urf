@@ -373,7 +373,7 @@ impl Task {
             self.writer = Some(writer);
         }
         match recv(self.reader.as_mut()).await {
-            Some(Received::Connected) => {}
+            Some(Received::Connected(_)) => {}
             other => {
                 self.heard(other);
                 return Err(State::Closed);
@@ -389,7 +389,8 @@ impl Task {
 
     fn heard(&mut self, received: Option<Received>) {
         match received {
-            Some(Received::Connected) => {
+            Some(Received::Progress(_)) => {}
+            Some(Received::Connected(_)) => {
                 if self.state == State::Connecting {
                     self.state = State::Established;
                     let established = self.shown.borrow().established.clone();
@@ -565,6 +566,8 @@ fn ended_locally(why: session::Closed) -> Option<v1::local::Reason> {
             Some(Reason::AlreadyLinked)
         }
         session::Closed::Normal
+        | session::Closed::Reset
+        | session::Closed::FrameReject
         | session::Closed::Timeout
         | session::Closed::Busy
         | session::Closed::Cleared { .. } => None,
@@ -627,7 +630,9 @@ fn closed_after(failed: &v1::ConnectFailed) -> v1::Closed {
 
 fn cleared(why: session::Closed) -> v1::rose::Cleared {
     let (cause, diagnostic) = match why {
-        session::Closed::Cleared { cause, diagnostic } => (u32::from(cause), u32::from(diagnostic)),
+        session::Closed::Cleared { cause, diagnostic, .. } => {
+            (u32::from(cause), u32::from(diagnostic))
+        }
         session::Closed::Busy => (0x05, 0),
         _ => (0, 0),
     };
@@ -643,6 +648,8 @@ fn closed(protocol: Kind, why: session::Closed, ours: bool) -> v1::Closed {
         Kind::Ax25 => {
             use v1::ax25::closed::Reason;
             let reason = match (why, ours) {
+                (session::Closed::Reset, _) => Reason::Reset,
+                (session::Closed::FrameReject, _) => Reason::FrameReject,
                 (session::Closed::Timeout, true) => Reason::ShutdownUnacknowledged,
                 (session::Closed::Timeout, false) => Reason::TimedOut,
                 (_, true) => Reason::Shutdown,

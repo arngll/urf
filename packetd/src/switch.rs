@@ -944,6 +944,7 @@ impl Handle {
         // A UI frame is a datagram, whoever it is for: what is heard
         // on the air goes to whoever asked to hear it.
         heard.iter().for_each(|heard| self.publish_ui(port_id, heard));
+        self.heard_repeated(&frame);
         let leaving = self.leaves_by(port_id, &mut frame, heard.as_ref(), now);
         if let Some(at) = self.user_access(&frame) {
             self.answer_user(port_id, frame, at, heard.is_some());
@@ -984,6 +985,15 @@ impl Handle {
             let mac = &self.shared.ports[&dp];
             let link = link.or_else(|| self.lookup_link(&key));
             self.dispatch_to_link(dp, mac, key, link, frame);
+        }
+    }
+
+    fn heard_repeated(&self, frame: &protocol::ax25::Addressed) {
+        if frame.digipeated()
+            && is_connection_request(frame)
+            && let Some(link) = self.lookup_link(&(*frame.dst_id(), *frame.src_id()))
+        {
+            let _ = link.try_send(frame.clone());
         }
     }
 

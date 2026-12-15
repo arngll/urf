@@ -15,7 +15,7 @@ use super::state::{
     unasked_ua,
 };
 use super::{CommandResponse, Frame};
-use crate::timers::TimerChange;
+use crate::timers::{Attempt, TimerChange};
 use bytes::Bytes;
 use urf_protocol::ax25::{ControlField, SupervisoryKind, UnnumberedKind};
 
@@ -199,6 +199,22 @@ impl Link {
     /// A link that is not up has no window and nothing outstanding.
     pub fn outstanding(&self) -> u8 {
         self.windows().map_or(0, Windows::outstanding)
+    }
+
+    pub fn attempt(&self, ctx: &LinkContext) -> Option<Attempt> {
+        match self {
+            Self::SabmSent(asking) => Some(asking.attempt(ctx)),
+            Self::SabmeSent(asking) => Some(asking.attempt(ctx)),
+            Self::SabmeTried(asking) => Some(asking.attempt(ctx)),
+            Self::Disconnected(_)
+            | Self::Settling(_)
+            | Self::XidAnswered(_)
+            | Self::XidSent(_)
+            | Self::SabmeRefused(_)
+            | Self::AwaitingRelease(_)
+            | Self::Connected(_)
+            | Self::TimerRecovery(_) => None,
+        }
     }
 
     pub fn tries(&self) -> u8 {

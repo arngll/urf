@@ -37,11 +37,17 @@
 // The link thread is the only user until the session server lands
 // (ukza-7fy); the Session half is exercised by tests meanwhile.
 
-use std::num::NonZeroU16;
+use std::num::{NonZeroU8, NonZeroU16};
 
 use bytes::Bytes;
 
-use urf_protocol::ax25::Pid;
+use protocol::netrom::routing::Via;
+use protocol::rose::facility::Failed;
+use protocol::rose::packet::Lci;
+use urf::types::station;
+use urf_protocol::ax25::{Modulus, Pid};
+
+use crate::port;
 
 /// How many messages a link may have in flight toward its session.
 ///
@@ -68,10 +74,14 @@ pub(crate) enum Request {
 /// What a link tells its session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Received {
+    Progress(Progress),
     /// The link is up.  Sent once, before any data.
-    Connected,
+    Connected(Established),
     /// Data off the wire, under the PID it arrived with.
-    Data { pid: Pid, data: Bytes },
+    Data {
+        pid: Pid,
+        data: Bytes,
+    },
     /// The link started over under the session.  The session stays;
     /// whatever was in flight in either direction is gone, and
     /// nothing says which bytes those were.
@@ -81,6 +91,31 @@ pub(crate) enum Received {
     Lost(Loss),
     /// The link is down and nothing further will arrive.
     Closed(Closed),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Progress {
+    Attempt { number: u16, of: u16 },
+    Negotiated(Effective),
+    RepeatedBy(station::Id),
+    Linked(Via<port::Num>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Established {
+    Ax25(Effective),
+    Netrom { window: NonZeroU8, through: Option<Via<port::Num>> },
+    Rose { lci: Lci, through: Via<port::Num> },
+    Loopback,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Effective {
+    pub(crate) modulus: Modulus,
+    pub(crate) window: u8,
+    pub(crate) n1: u16,
+    pub(crate) compression: bool,
+    pub(crate) largest_packet: usize,
 }
 
 /// Why a link started over.
@@ -108,6 +143,8 @@ pub(crate) enum Loss {
 pub(crate) enum Closed {
     /// Either end disconnected cleanly.
     Normal,
+    Reset,
+    FrameReject,
     /// Retries exhausted with no answer.
     Timeout,
     /// The link failed underneath us.
@@ -128,6 +165,7 @@ pub(crate) enum Closed {
     Cleared {
         cause: u8,
         diagnostic: u8,
+        failed_at: Option<Failed>,
     },
 }
 
@@ -219,6 +257,12 @@ impl Attachment {
             Ok(permit) => Ok(Some(permit)),
             Err(TrySendError::Full(_)) => Ok(None),
             Err(TrySendError::Closed(_)) => Err(Gone),
+        }
+    }
+
+    pub(crate) fn progress(&self, progress: Progress) {
+        if self.up.capacity() > 1 {
+            let _ = self.up.try_send(Received::Progress(progress));
         }
     }
 

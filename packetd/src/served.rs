@@ -86,6 +86,10 @@ impl Served {
         }
     }
 
+    pub(crate) fn progress(&self, progress: session::Progress) {
+        self.attachment.progress(progress);
+    }
+
     /// Data the circuit delivered: to the session while it has room,
     /// and kept while it has none.
     ///

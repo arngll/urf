@@ -18,7 +18,7 @@ use protocol::ax25::segment::{self, ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
     Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip, TimerId,
 };
-use protocol::timers::TimerChange;
+use protocol::timers::{Attempt, TimerChange};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::deadlines::Deadlines;
@@ -558,6 +558,10 @@ impl LinkThread {
     /// a frame under it is logged and dropped: there is nothing else
     /// it could be.
     fn handle_frame(&mut self, frame: Addressed) {
+        if (*frame.dst_id(), *frame.src_id()) == self.key && self.key.0 != self.key.1 {
+            self.repeated(&frame);
+            return;
+        }
         match frame.into_frame(self.ctx.modulus()) {
             Ok(frame) => {
                 trace!(
@@ -587,6 +591,7 @@ impl LinkThread {
     fn handle_event(&mut self, event: Event) {
         let link = std::mem::replace(&mut self.link, Link::Disconnected(Disconnected));
         let was_disconnected = matches!(link, Link::Disconnected(_));
+        let negotiating = matches!(link, Link::XidSent(_) | Link::SabmeRefused(_));
 
         trace!(
             port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -615,6 +620,7 @@ impl LinkThread {
         }
 
         self.link = new_link;
+        self.report_asking(&effects, negotiating);
         self.process_effects(effects);
     }
 
@@ -1297,13 +1303,62 @@ impl LinkThread {
         true
     }
 
+    fn effective(&self) -> session::Effective {
+        let modulus = self.ctx.modulus();
+        let n1 = self.ctx.max_info_len();
+        session::Effective {
+            modulus,
+            window: self.ctx.window(),
+            n1,
+            compression: self.ctx.compression(),
+            largest_packet: match modulus {
+                Modulus::Mod8 => usize::from(n1),
+                Modulus::Mod128 => SegmentSession::largest_unit(n1),
+            },
+        }
+    }
+
+    fn established(&self) -> session::Established {
+        session::Established::Ax25(self.effective())
+    }
+
+    fn progress(&self, progress: session::Progress) {
+        if let Some(session) = &self.session {
+            session.progress(progress);
+        }
+    }
+
+    fn report_asking(&self, effects: &Effects, negotiating: bool) {
+        let Some(Attempt { number, of }) = self.link.attempt(&self.ctx) else {
+            return;
+        };
+        if effects.transmit.is_empty() {
+            return;
+        }
+        if negotiating && !matches!(self.link, Link::SabmeTried(_)) {
+            self.progress(session::Progress::Negotiated(self.effective()));
+        }
+        self.progress(session::Progress::Attempt { number, of });
+    }
+
+    fn repeated(&self, frame: &Addressed) {
+        let ahead = self.route.ahead();
+        let by =
+            frame.path().hops().filter(|(hop, repeated)| *repeated && ahead.contains(hop)).last();
+        if let Some((by, _)) = by
+            && self.link.attempt(&self.ctx).is_some()
+        {
+            self.progress(session::Progress::RepeatedBy(by));
+        }
+    }
+
     /// Tell the router and ROSE the link is up, if they have room to
     /// hear it.  An owner that has gone is noticed here.
     fn tell_owners_connected(&mut self) {
         for owner in Owner::ALL {
             match self.owner(owner).map(session::Attachment::room) {
                 Some(Ok(Some(slot))) => {
-                    slot.send(session::Received::Connected);
+                    slot.send(session::Received::Connected(self.established()));
                 }
                 Some(Ok(None)) | None => {}
                 Some(Err(session::Gone)) => {
@@ -1317,8 +1372,8 @@ impl LinkThread {
     /// a reset after that, since a link that comes up under a session
     /// already on it is one the peer started over.
     ///
-    /// The channel is empty when a session is first told, so Connected
-    /// has its slot.
+    /// The channel has a slot free when a session is first told, so
+    /// Connected has its slot.
     fn tell_connected(&mut self) {
         self.tell_owners_connected();
         if self.session_connected {
@@ -1331,7 +1386,7 @@ impl LinkThread {
         };
         match slot {
             Ok(Some(slot)) => {
-                slot.send(session::Received::Connected);
+                slot.send(session::Received::Connected(self.established()));
                 self.session_connected = true;
             }
             Ok(None) => warn!(
@@ -1516,14 +1571,18 @@ impl LinkThread {
                     port = %self.port_name, %remote, %local,
                     "peer asked for v2.2, which this link does not speak — refused"
                 );
-                self.close_session(session::Closed::LinkFailure);
+                self.close_session(session::Closed::Reset);
             }
             Indication::Failed => {
                 info!(
                     port = %self.port_name, %remote, %local,
                     "peer refused the link again before taking anything on it — given up"
                 );
-                self.close_after_reading(session::Closed::LinkFailure);
+                self.close_after_reading(session::Closed::FrameReject);
+            }
+            Indication::NoLink { remote: ref r } => {
+                info!(port = %self.port_name, %r, %local, "peer has no link with us");
+                self.close_after_reading(session::Closed::Reset);
             }
             Indication::DisconnectConfirm => {
                 info!(port = %self.port_name, %remote, %local, "disconnect confirmed");

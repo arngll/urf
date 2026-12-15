@@ -39,6 +39,8 @@ fn local(why: session::Closed) -> Option<Local> {
             Some(Local::AlreadyLinked)
         }
         session::Closed::Normal
+        | session::Closed::Reset
+        | session::Closed::FrameReject
         | session::Closed::Timeout
         | session::Closed::Busy
         | session::Closed::Cleared { .. } => None,
@@ -87,6 +89,8 @@ impl Rings for Ax25 {
             || {
                 Cause::Protocol(match why {
                     session::Closed::Timeout => ax25::Ended::TimedOut,
+                    session::Closed::Reset => ax25::Ended::Reset,
+                    session::Closed::FrameReject => ax25::Ended::FrameReject,
                     _ => ax25::Ended::Disconnected,
                 })
             },
@@ -148,13 +152,17 @@ impl Rings for Rose {
     }
 
     fn ended(why: session::Closed) -> Cause<rose::Cleared> {
-        let cause = match why {
-            session::Closed::Cleared { cause, diagnostic } => rose::Cause { cause, diagnostic },
-            _ => rose::Cause { cause: 0, diagnostic: 0 },
+        let (cause, failed_at) = match why {
+            session::Closed::Cleared { cause, diagnostic, failed_at } => {
+                (rose::Cause { cause, diagnostic }, failed_at)
+            }
+            _ => (rose::Cause { cause: 0, diagnostic: 0 }, None),
         };
+        let failed_at =
+            failed_at.map(|at| rose::Station { address: at.address, callsign: at.call });
         let timed_out = why == session::Closed::Timeout;
         local(why).map_or(
-            Cause::Protocol(rose::Cleared { cause, local: timed_out, failed_at: None }),
+            Cause::Protocol(rose::Cleared { cause, local: timed_out, failed_at }),
             Cause::Local,
         )
     }

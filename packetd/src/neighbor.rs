@@ -217,13 +217,18 @@ impl<T> Links<T> {
         for (via, link) in &mut self.links {
             loop {
                 match link.reader.try_recv() {
-                    Ok(Some(Received::Connected)) => {
+                    Ok(Some(Received::Connected(_))) => {
                         link.up = true;
                         polled.up.push(*via);
                     }
                     // Neither reaches an owner: data goes by the tap,
                     // and a reset is a session's.
-                    Ok(Some(Received::Data { .. } | Received::Reset(_) | Received::Lost(_))) => {}
+                    Ok(Some(
+                        Received::Progress(_)
+                        | Received::Data { .. }
+                        | Received::Reset(_)
+                        | Received::Lost(_),
+                    )) => {}
                     Ok(Some(Received::Closed(_))) | Err(session::Gone) => {
                         polled.lost.push(*via);
                         break;

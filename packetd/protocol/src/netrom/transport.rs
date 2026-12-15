@@ -53,7 +53,7 @@ use bytes::Bytes;
 use super::header::{CircuitT1, ConnectAckInfo, ConnectRequestInfo, TransportHeader};
 use crate::ax25::timer::JacobsonKarels;
 use crate::seq::{Mod256, ReceiveWindow, Unacknowledged};
-use crate::timers::TimerChange;
+use crate::timers::{Attempt, TimerChange};
 use urf::types::station;
 use urf_protocol::netrom::Opcode;
 use urf_protocol::seq::Seq;
@@ -513,6 +513,17 @@ impl Circuit {
     /// Gone: a `Closed` indication was given.
     pub fn is_closed(&self) -> bool {
         self.state == State::Closed
+    }
+
+    pub fn window(&self) -> Window {
+        self.window
+    }
+
+    pub fn attempt(&self) -> Option<Attempt> {
+        matches!(self.state, State::AwaitingAck { .. }).then(|| Attempt {
+            number: u16::from(self.retries) + 1,
+            of: u16::from(self.params.n2) + 1,
+        })
     }
 
     /// Pieces waiting for the window.

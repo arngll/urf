@@ -154,6 +154,13 @@ impl SegmentSession {
         self.reassembly = None;
     }
 
+    pub fn largest_unit(max_info_len: u16) -> usize {
+        let max = usize::from(max_info_len);
+        let first = max.saturating_sub(FIRST_SEGMENT_OVERHEAD);
+        let rest = max.saturating_sub(CONTINUATION_OVERHEAD) * (MAX_SEGMENTS - 1);
+        if first == 0 { max } else { first + rest }
+    }
+
     /// TX: segment outbound data if it exceeds `max_info_len`.
     ///
     /// Returns one or more `(Pid, Bytes)` pairs.  If the data fits in

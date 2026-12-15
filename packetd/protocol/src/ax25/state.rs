@@ -13,7 +13,7 @@ use std::time::Duration;
 use super::Frame;
 use super::frame::Unnumbered;
 use super::xid::Order;
-use crate::timers::TimerChange;
+use crate::timers::{Attempt, TimerChange};
 use bitflags::bitflags;
 use bytes::Bytes;
 use urf::types::station;
@@ -203,6 +203,9 @@ pub enum Indication {
         /// The peer.
         remote: station::Id,
     },
+    NoLink {
+        remote: station::Id,
+    },
     /// DL-DISCONNECT Confirm: our disconnect request completed.
     DisconnectConfirm,
     /// DL-UNIT-DATA Indication: received UI frame payload.
@@ -259,6 +262,7 @@ impl Indication {
     pub fn is_terminal(&self) -> bool {
         match self {
             Self::Disconnect { .. }
+            | Self::NoLink { .. }
             | Self::DisconnectConfirm
             | Self::ConnectRefused
             | Self::Failed => true,
@@ -1792,7 +1796,7 @@ impl Connected {
     /// there is nobody to send it to.
     pub(crate) fn on_peer_dm(mut self, ctx: &LinkContext) -> (Disconnected, Effects) {
         let mut indications = self.undelivered();
-        indications.push(Indication::Disconnect { remote: ctx.remote_id });
+        indications.push(Indication::NoLink { remote: ctx.remote_id });
         let effects = Effects {
             timers: Timers::stop(TimerId::T1).and_stop(TimerId::T3),
             indications,
@@ -2245,6 +2249,12 @@ pub(crate) struct CallTries {
     expired: u8,
 }
 
+impl CallTries {
+    fn left(self) -> u8 {
+        self.tries.get().saturating_sub(self.expired)
+    }
+}
+
 impl LinkContext {
     /// Construct a new link context for a peer connection.
     ///
@@ -2341,6 +2351,11 @@ impl LinkContext {
     pub fn max_info_len(&self) -> u16 {
         self.params.max_info_len
     }
+
+    pub fn window(&self) -> u8 {
+        self.params.window_size.get()
+    }
+
     /// Whether both sides agreed to compress.
     pub fn compression(&self) -> bool {
         self.params.compression == Compression::Agreed
@@ -3118,6 +3133,18 @@ impl<M: Asked> Asking<M> {
         }
         let next = Self { retry_count: self.retry_count + 1, ..self };
         Retry::Again(next, ask(ctx, M::KIND))
+    }
+
+    pub(crate) fn attempt(&self, ctx: &LinkContext) -> Attempt {
+        let by_n2 = u16::from(ctx.params.max_retries) + 1;
+        let by_call = ctx
+            .call
+            .filter(|_| !self.after_frmr)
+            .map(|call| u16::from(self.retry_count) + u16::from(call.left()));
+        Attempt {
+            number: u16::from(self.retry_count) + 1,
+            of: by_call.map_or(by_n2, |by_call| by_call.min(by_n2)),
+        }
     }
 
     fn out_of_tries(&self, ctx: &mut LinkContext) -> bool {

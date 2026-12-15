@@ -51,7 +51,7 @@ use crate::listener::Incoming;
 use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Serving};
-use crate::session::{self, Attachment, Received, Request};
+use crate::session::{self, Attachment, Established, Progress, Received, Request};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
 
@@ -184,6 +184,12 @@ struct Served {
     /// link through this node: a user whose call is not put through is
     /// told why, naming it.
     user_called: Option<station::Id>,
+}
+
+impl Served {
+    fn asking(&self) -> bool {
+        self.call.state() == state::State::AwaitingCallAccepted
+    }
 }
 
 /// A call to place: whom it is for, and who places it from this node,
@@ -429,7 +435,7 @@ impl Rose {
             return None;
         }
         self.drive(key, Call::accept);
-        self.tell(key, Received::Connected);
+        self.tell(key, up(key));
         Some(session)
     }
 }
@@ -775,7 +781,7 @@ impl Rose {
     /// it wrote going with it: the channel, if one could.
     fn redirect_to_next(&mut self, key: CallKey) -> Option<CallKey> {
         let mut served = self.calls.remove(&key)?;
-        let asking = served.call.state() == state::State::AwaitingCallAccepted;
+        let asking = served.asking();
         let next = asking.then(|| self.next_leg(&mut served.alternatives).ok()).flatten();
         let Some(next) = next else {
             self.calls.insert(key, served);
@@ -785,6 +791,7 @@ impl Rose {
         self.timers.cancel(Timer::Idle(key));
         let effects = served.call.redirect(next.1);
         self.calls.insert(next, served);
+        self.report_linked(next);
         self.apply(next, effects);
         Some(next)
     }
@@ -955,7 +962,7 @@ impl Rose {
         );
         self.apply(key, effects);
         if !held {
-            self.tell(key, Received::Connected);
+            self.tell(key, up(key));
         }
     }
 
@@ -1205,7 +1212,7 @@ impl Rose {
             match answer {
                 Answer::Answered => {
                     self.drive(key, Call::accept);
-                    self.tell(key, Received::Connected);
+                    self.tell(key, up(key));
                 }
                 Answer::Refused => self.drive(key, |c| c.clear(Cause::NumberBusy, 0)),
                 Answer::Absent => self.drive(key, |c| c.clear(Cause::ShipAbsent, 0)),
@@ -1279,6 +1286,7 @@ impl Rose {
                 user_called: placing.user_called,
             },
         );
+        self.report_linked(key);
         self.apply(key, effects);
     }
 
@@ -1356,6 +1364,14 @@ impl Rose {
         }
     }
 
+    fn report_linked(&self, key: CallKey) {
+        if self.links.is_up(key.0)
+            && let Some(served) = self.calls.get(&key)
+        {
+            served.session.progress(Progress::Linked(key.0));
+        }
+    }
+
     /// The call at `key` is up: its session is told, and a user's call
     /// through this switch has been put through.
     fn call_up(&mut self, key: CallKey) {
@@ -1363,7 +1379,7 @@ impl Rose {
         if let Some(served) = self.calls.get_mut(&key) {
             served.user_called = None;
         }
-        self.tell(key, Received::Connected);
+        self.tell(key, up(key));
     }
 
     /// The call at `key` has ended, `why`, and its session is told
@@ -1372,9 +1388,12 @@ impl Rose {
     fn call_closed(&mut self, key: CallKey, why: Closed) {
         let to_session = match why {
             Closed::Timeout => session::Closed::Timeout,
-            Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0 } => session::Closed::Normal,
-            Closed::Refused { cause, diagnostic } | Closed::Peer { cause, diagnostic } => {
-                session::Closed::Cleared { cause: u8::from(cause), diagnostic }
+            Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0, .. } => {
+                session::Closed::Normal
+            }
+            Closed::Refused { cause, diagnostic, failed }
+            | Closed::Peer { cause, diagnostic, failed } => {
+                session::Closed::Cleared { cause: u8::from(cause), diagnostic, failed_at: failed }
             }
             Closed::Local => session::Closed::Normal,
         };
@@ -1566,6 +1585,10 @@ fn closed_for(cause: Cause) -> session::Closed {
     }
 }
 
+fn up((through, lci): CallKey) -> Received {
+    Received::Connected(Established::Rose { lci, through })
+}
+
 /// The line a user whose call through this switch was not put through
 /// is told before its link comes down, naming the station it called
 /// and why, as a node tells a connect that failed (LinBPQ's "*** Failure
@@ -1626,6 +1649,10 @@ impl Linked<Neighbor> for Rose {
     /// A link that comes up is restarted.
     fn link_up(&mut self, via: Via<port::Num>) {
         info!(neighbor = %via.id, port = %via.port, "ROSE: link to neighbor up");
+        self.calls
+            .iter()
+            .filter(|((asked, _), served)| *asked == via && served.asking())
+            .for_each(|(_, served)| served.session.progress(Progress::Linked(via)));
         self.out_of_order.remove(&via);
         self.restart(via);
         self.flush(via);

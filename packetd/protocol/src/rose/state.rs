@@ -31,7 +31,7 @@ use crate::timers::TimerChange;
 
 use bytes::Bytes;
 
-use super::facility::Facilities;
+use super::facility::{Facilities, Failed};
 use super::packet::{Cause, Lci, Packet, PacketBody};
 use crate::seq::{Mod8, Unacknowledged};
 use urf_protocol::seq::Seq;
@@ -112,6 +112,7 @@ pub enum Closed {
         cause: Cause,
         /// The diagnostic code.
         diagnostic: u8,
+        failed: Option<Failed>,
     },
     /// The far end cleared the call.
     Peer {
@@ -119,6 +120,7 @@ pub enum Closed {
         cause: Cause,
         /// The diagnostic code.
         diagnostic: u8,
+        failed: Option<Failed>,
     },
     /// We cleared it, and the far end confirmed.
     Local,
@@ -126,13 +128,17 @@ pub enum Closed {
     Timeout,
 }
 
+fn failed_at(facilities: &[u8]) -> Option<Failed> {
+    Failed::parse(facilities).ok().flatten()
+}
+
 impl fmt::Display for Closed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused { cause, diagnostic } => {
+            Self::Refused { cause, diagnostic, .. } => {
                 write!(f, "refused ({cause:?}, diagnostic {diagnostic})")
             }
-            Self::Peer { cause, diagnostic } => {
+            Self::Peer { cause, diagnostic, .. } => {
                 write!(f, "cleared by the far end ({cause:?}, diagnostic {diagnostic})")
             }
             Self::Local => f.write_str("cleared"),
@@ -426,9 +432,16 @@ impl Call {
                     out.timers.idle = self.idle_start();
                     out.tell(Indication::Connected);
                 }
-                PacketBody::ClearRequest { cause, diagnostic, .. } => {
+                PacketBody::ClearRequest { cause, diagnostic, facilities } => {
                     self.confirm_clear(&mut out);
-                    self.end(&mut out, Closed::Refused { cause: *cause, diagnostic: *diagnostic });
+                    self.end(
+                        &mut out,
+                        Closed::Refused {
+                            cause: *cause,
+                            diagnostic: *diagnostic,
+                            failed: failed_at(facilities),
+                        },
+                    );
                 }
                 _ => {}
             },
@@ -447,16 +460,30 @@ impl Call {
                     self.reset_done(&mut out);
                 }
                 PacketBody::ResetConfirmation => self.reset_done(&mut out),
-                PacketBody::ClearRequest { cause, diagnostic, .. } => {
+                PacketBody::ClearRequest { cause, diagnostic, facilities } => {
                     self.confirm_clear(&mut out);
-                    self.end(&mut out, Closed::Peer { cause: *cause, diagnostic: *diagnostic });
+                    self.end(
+                        &mut out,
+                        Closed::Peer {
+                            cause: *cause,
+                            diagnostic: *diagnostic,
+                            failed: failed_at(facilities),
+                        },
+                    );
                 }
                 _ => {}
             },
             State::DeferredCallAcceptance => {
-                if let PacketBody::ClearRequest { cause, diagnostic, .. } = &packet.body {
+                if let PacketBody::ClearRequest { cause, diagnostic, facilities } = &packet.body {
                     self.confirm_clear(&mut out);
-                    self.end(&mut out, Closed::Peer { cause: *cause, diagnostic: *diagnostic });
+                    self.end(
+                        &mut out,
+                        Closed::Peer {
+                            cause: *cause,
+                            diagnostic: *diagnostic,
+                            failed: failed_at(facilities),
+                        },
+                    );
                 }
             }
         }
@@ -476,9 +503,16 @@ impl Call {
                 out.timers.timer = Some(TimerChange::Stop);
                 out.timers.idle = self.idle_start();
             }
-            PacketBody::ClearRequest { cause, diagnostic, .. } => {
+            PacketBody::ClearRequest { cause, diagnostic, facilities } => {
                 self.confirm_clear(out);
-                self.end(out, Closed::Peer { cause: *cause, diagnostic: *diagnostic });
+                self.end(
+                    out,
+                    Closed::Peer {
+                        cause: *cause,
+                        diagnostic: *diagnostic,
+                        failed: failed_at(facilities),
+                    },
+                );
             }
             PacketBody::Rr { nr } | PacketBody::Rnr { nr } | PacketBody::Rej { nr } => {
                 match self.window.acknowledge(*nr) {
