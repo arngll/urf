@@ -4022,6 +4022,7 @@ dependencies = [
  "bytes",
  "clap",
  "crossbeam-channel",
+ "futures-util",
  "getrandom 0.4.3",
  "h2",
  "hex",

@@ -44,6 +44,8 @@ serde_json.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 urf = { path = "../urf", default-features = false, features = ["test-util"] }
 prost.workspace = true
 tracing-subscriber.workspace = true

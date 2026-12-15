@@ -27,6 +27,11 @@ impl Client {
     pub fn new(descriptor: Bytes) -> Option<Self> {
         (1..=CLIENT_MOST).contains(&descriptor.len()).then_some(Self(descriptor))
     }
+
+    pub fn made<const N: usize>(descriptor: [u8; N]) -> Self {
+        const { assert!(N >= 1 && N <= CLIENT_MOST) };
+        Self(Bytes::copy_from_slice(&descriptor))
+    }
 }
 
 impl AsRef<[u8]> for Client {

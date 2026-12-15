@@ -13,6 +13,8 @@
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 mod acks;
+#[cfg(test)]
+mod api;
 mod beacon;
 mod config;
 mod datagram;
