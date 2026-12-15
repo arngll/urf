@@ -4365,7 +4365,8 @@ and share one set of labels with packet-api.md.
 minutes.  An AX.25 call rings for 5 s, a NET/ROM call for 30 s and a
 ROSE call for 60 s unless `Bind` asks for longer, each of them shorter
 than a usual caller's retry span: T1 times N2, NET/ROM's connect
-timeout, and the 200 s of Linux's ROSE T1.  A stream's window is 16 KiB
+timeout, and the 200 s of Linux's ROSE T1.  The longest answer time
+granted is five minutes.  A stream's window is 16 KiB
 and it queues at most eight messages beyond it.  Keepalive pings go
 every 20 s, and one unanswered for 10 s loses the connection.
 
@@ -4450,7 +4451,9 @@ route:
 **RG2.  Loopback.**  Binding a name adds its loopback route and closing
 the endpoint removes it.  A call that takes it connects without going on
 the air.  The request's own route comes first, so that a call to a local
-name through a digipeater goes out and comes back.
+name through a digipeater goes out and comes back.  The loopback
+is reported as a wire, the port `local`, with a bit rate of 0, since it
+has none, and a largest frame of 65,535 bytes.
 
 **RG3.  NET/ROM aliases.**  An alias resolves to the node advertising it
 whose route is best, and among equals to the lowest callsign.  When the

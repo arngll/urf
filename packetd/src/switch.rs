@@ -811,6 +811,11 @@ impl Handle {
             .collect()
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn link_on(&self, id: port::Num) -> urf::wire::link::Link {
+        self.mac(id).map_or_else(port::loopback_link, |mac| mac.link())
+    }
+
     /// Whether the port answers to `id`: its own callsign, one it
     /// digipeats as, or one a session is listening on there.
     ///
@@ -1400,9 +1405,9 @@ impl Handle {
     ) {
         let via = frame.digipeaters();
         let back = via.iter().rev().copied().collect();
-        let version = match frame.unnumbered() {
-            Some(UnnumberedKind::Sabm) => protocol::ax25::Version::V20,
-            _ => protocol::ax25::Version::V22,
+        let modulus = match frame.unnumbered() {
+            Some(UnnumberedKind::Sabm) => Modulus::Mod8,
+            _ => Modulus::Mod128,
         };
         let origin = Origin::Inbound { via, admitted: Admitted::TextService };
         let serial = self.shared.holds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1422,7 +1427,7 @@ impl Handle {
             key,
             port: port_id,
             via: back,
-            version,
+            modulus,
             held,
         }) {
             tracing::debug!(port = %mac.name(), remote = %key.0, local = %key.1, "no listener took the call");

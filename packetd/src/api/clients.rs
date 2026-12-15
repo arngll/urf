@@ -219,8 +219,8 @@ impl Contact {
         self.clients.table().ours(self.client, descriptor)
     }
 
-    pub(crate) async fn replaced(&self) {
-        self.streams.cancelled().await;
+    pub(crate) fn stream(&self) -> CancellationToken {
+        self.streams.child_token()
     }
 }
 

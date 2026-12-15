@@ -49,6 +49,16 @@ pub(crate) struct Description {
     pub(crate) channel: crate::config::ChannelName,
 }
 
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) fn loopback_link() -> urf::wire::link::Link {
+    urf::wire::link::Link {
+        port: Name::local(),
+        medium: urf::wire::link::Medium::Wire,
+        bit_rate: 0,
+        largest_frame: u32::from(u16::MAX),
+    }
+}
+
 /// The port's typed face to upper layers.
 ///
 /// Holds immutable port identity, configuration, and a hidden transmit
@@ -71,8 +81,8 @@ pub(crate) struct Mac {
     repeated: crate::dupe::Repeated,
     /// Default negotiated params for new links.
     default_params: NegotiatedParams,
-    /// Physical link baud rate.
-    baud_rate: NonZeroU32,
+    /// Physical link medium.
+    medium: crate::config::Medium,
     /// How long the medium may hold a copy of a frame, when it may.
     frame_lifetime: Option<Duration>,
     /// Kill timer duration for new links.
@@ -116,7 +126,7 @@ impl Mac {
             digipeat_preempt: config.digipeat_preempt,
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::from(config.ax25.link),
-            baud_rate: config.medium.rate(),
+            medium: config.medium.clone(),
             kill_timeout: config.ax25.kill_timeout,
             frame_lifetime: config.ax25.frame_lifetime,
             peer_versions,
@@ -313,7 +323,27 @@ impl Mac {
 
     /// Physical link baud rate.
     pub(crate) fn baud_rate(&self) -> NonZeroU32 {
-        self.baud_rate
+        self.medium.rate()
+    }
+
+    pub(crate) fn link(&self) -> urf::wire::link::Link {
+        use crate::config::Medium;
+        let medium = match &self.medium {
+            Medium::Radio { modulation, framing } => {
+                let mode = urf::wire::link::Mode {
+                    modulation: (*modulation).into(),
+                    framing: (*framing).into(),
+                };
+                urf::wire::link::Medium::Radio(Some(mode))
+            }
+            Medium::Wire { .. } => urf::wire::link::Medium::Wire,
+        };
+        urf::wire::link::Link {
+            port: self.name.clone(),
+            medium,
+            bit_rate: self.baud_rate().get(),
+            largest_frame: u32::from(self.default_params.max_info_len()),
+        }
     }
 
     /// Kill timer duration.

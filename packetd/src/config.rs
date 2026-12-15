@@ -39,6 +39,17 @@ pub(crate) enum Modulation {
     Oqpsk,
 }
 
+impl From<Modulation> for urf::wire::link::Modulation {
+    fn from(modulation: Modulation) -> Self {
+        match modulation {
+            Modulation::Afsk1200 => Self::Afsk1200,
+            Modulation::G3ruh9600 => Self::G3ruh9600,
+            Modulation::Qpsk => Self::Qpsk,
+            Modulation::Oqpsk => Self::Oqpsk,
+        }
+    }
+}
+
 /// 1200 baud, as a rate rather than a number that might be zero.
 const BAUD_1200: NonZeroU32 = NonZeroU32::new(1200).unwrap();
 
@@ -76,6 +87,17 @@ pub(crate) enum Framing {
     Il2p,
     #[strum(to_string = "IEEE802154", serialize = "IEEE802.15.4")]
     Ieee802154,
+}
+
+impl From<Framing> for urf::wire::link::Framing {
+    fn from(framing: Framing) -> Self {
+        match framing {
+            Framing::Hdlc => Self::Hdlc,
+            Framing::Fx25 => Self::Fx25,
+            Framing::Il2p => Self::Il2p,
+            Framing::Ieee802154 => Self::Ieee802154,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

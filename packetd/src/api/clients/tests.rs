@@ -96,12 +96,12 @@ async fn resuming_a_client_replaces_the_streams_it_had_open_and_no_later_one() {
     let (clients, _reaped) = started();
     let client = clients.register(None).unwrap().client;
     let left_behind = clients.contact(&naming(&client)).unwrap();
-    assert_eq!(left_behind.replaced().now_or_never(), None);
+    assert!(!left_behind.stream().is_cancelled());
     let resumed = clients.register(Some(&client)).unwrap();
     assert_eq!(resumed, Registered { client: client.clone(), resumed: true });
-    assert_eq!(left_behind.replaced().now_or_never(), Some(()));
+    assert!(left_behind.stream().is_cancelled());
     let opened = clients.contact(&naming(&client)).unwrap();
-    assert_eq!(opened.replaced().now_or_never(), None);
+    assert!(!opened.stream().is_cancelled());
     assert_eq!(opened.client(), Number(1));
 }
 

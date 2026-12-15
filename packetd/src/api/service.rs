@@ -1,0 +1,562 @@
+// SPDX-License-Identifier: ISC
+
+use std::num::NonZeroUsize;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::stream;
+use packet_api::v1;
+use packet_api::v1::ErrorReason;
+use packet_api::v1::packet_server::Packet;
+use packet_api::v1::{
+    arngll::arngll_server, ax25::ax25_server, netrom::netrom_server, rose::rose_server,
+};
+use tokio::sync::mpsc;
+use tokio_stream::Stream;
+use tokio_util::sync::CancellationToken;
+use tonic::{Request, Response, Status, Streaming};
+use urf::types::station::Pattern;
+use urf::wire::arngll::{self, Arngll};
+use urf::wire::calls::{Ax25, Bind, Bound, Endpoint, ListenEvent, Netrom, Ringing, Rose};
+use urf::wire::station::Registered;
+use urf::wire::{Found, Local, Malformed, netrom, optional, required, rose, status};
+
+use super::clients::{self, Contact};
+use super::descriptor::{Descriptor, Minter};
+use super::endpoint;
+use super::names::{InUse, Name, Names};
+use super::outbox::{HANDED_OVER, Opened};
+use super::rings::Rings;
+use super::shelf::Shelf;
+use super::{Number, Refused};
+use crate::acks::Timer;
+use crate::advertised::{Advertised, Advertisement, Change};
+use crate::listener::{self, Address, Ports};
+use crate::stack::Stack;
+use crate::sync::{Mutex, MutexGuard};
+use crate::{port, switch};
+
+const GRACE: Duration = Duration::from_secs(30);
+const RETENTION: Duration = Duration::from_secs(300);
+const LONGEST_ANSWER_TIME: Duration = Duration::from_secs(300);
+const BACKLOG: NonZeroUsize = NonZeroUsize::new(16).unwrap();
+
+type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
+
+struct Open<E> {
+    endpoint: endpoint::Handle<E>,
+    names: Vec<Name>,
+    listener: Option<listener::Id>,
+}
+
+#[derive(Default)]
+struct Live {
+    names: Names,
+    advertised: Advertised,
+    ax25: Shelf<Endpoint<Ax25>, Open<ListenEvent<Ax25>>>,
+    netrom: Shelf<Endpoint<Netrom>, Open<ListenEvent<Netrom>>>,
+    rose: Shelf<Endpoint<Rose>, Open<ListenEvent<Rose>>>,
+    arngll: Shelf<Endpoint<Arngll>, Open<arngll::ListenEvent>>,
+}
+
+trait Binds: Sized
+where
+    Endpoint<Self>: Descriptor,
+{
+    type Event: Send + 'static;
+
+    fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<Self::Event>>;
+}
+
+macro_rules! binds {
+    ($($protocol:ident in $shelf:ident: $event:ty),+ $(,)?) => {$(
+        impl Binds for $protocol {
+            type Event = $event;
+
+            fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<$event>> {
+                &mut live.$shelf
+            }
+        }
+    )+};
+}
+
+binds! {
+    Ax25 in ax25: ListenEvent<Ax25>,
+    Netrom in netrom: ListenEvent<Netrom>,
+    Rose in rose: ListenEvent<Rose>,
+    Arngll in arngll: arngll::ListenEvent,
+}
+
+struct Answers {
+    address: Address,
+    ports: Ports,
+    names: Vec<Name>,
+}
+
+struct Inner {
+    switch: switch::Handle,
+    stack: Arc<Stack>,
+    clients: clients::Handle,
+    answer_timer: Arc<dyn Timer>,
+    live: Mutex<Live>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Service(Arc<Inner>);
+
+impl From<InUse> for Status {
+    fn from(InUse: InUse) -> Self {
+        status::refused(ErrorReason::InUse, "another client holds that name")
+    }
+}
+
+fn not_offered(protocol: &str) -> Status {
+    let why = format!("this station does no {protocol}");
+    status::refused(ErrorReason::ProtocolNotOffered, why)
+}
+
+fn alias_in_use() -> Status {
+    status::refused(ErrorReason::AliasInUse, "the alias is advertised already")
+}
+
+fn replaced() -> Status {
+    status::refused(ErrorReason::Replaced, "a newer stream has taken this one's place")
+}
+
+fn pattern(station: Pattern) -> Address {
+    match station.ssid {
+        Some(ssid) => Address::Station(urf::types::station::Id::new(station.callsign, ssid)),
+        None => Address::Callsign(station.callsign),
+    }
+}
+
+fn listening<E, W>(
+    contact: Contact,
+    replacing: CancellationToken,
+    events: mpsc::Receiver<E>,
+) -> Events<W>
+where
+    E: Send + 'static,
+    W: From<E> + Send + 'static,
+{
+    let reading = Some((contact, replacing, events));
+    Box::pin(stream::unfold(reading, |reading| async move {
+        let (contact, replacing, mut events) = reading?;
+        tokio::select! {
+            biased;
+            () = replacing.cancelled() => Some((Err(replaced()), None)),
+            event = events.recv() => {
+                event.map(|event| (Ok(event.into()), Some((contact, replacing, events))))
+            }
+        }
+    }))
+}
+
+impl Service {
+    pub(crate) fn start(
+        switch: switch::Handle,
+        stack: Arc<Stack>,
+        grace_timer: Arc<dyn Timer>,
+        answer_timer: Arc<dyn Timer>,
+    ) -> Result<Self, getrandom::Error> {
+        let (clients, mut reaped) = clients::start(Minter::random()?, GRACE, grace_timer);
+        let live = Mutex::new(Live::default());
+        let service = Self(Arc::new(Inner { switch, stack, clients, answer_timer, live }));
+        let inner = Arc::downgrade(&service.0);
+        tokio::spawn(async move {
+            while let Some(client) = reaped.recv().await {
+                let Some(inner) = inner.upgrade() else { return };
+                Self(inner).reap(client);
+            }
+        });
+        Ok(service)
+    }
+
+    fn live(&self) -> MutexGuard<'_, Live> {
+        self.0.live.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn contact<T>(&self, request: &Request<T>) -> Result<Contact, Status> {
+        Ok(self.0.clients.contact(request.metadata())?)
+    }
+
+    fn port_named(&self, name: &port::Name, field: &str) -> Result<port::Num, Status> {
+        self.0.switch.port_named(name.as_ref()).ok_or_else(|| {
+            let why = format!("there is no port {name}");
+            status::field(ErrorReason::NoSuchPort, Malformed::new(field, why))
+        })
+    }
+
+    fn answer_on<P>(
+        &self,
+        contact: &Contact,
+        live: &mut Live,
+        answers: Answers,
+        (backlog, answer_time): (Option<NonZeroUsize>, Option<Duration>),
+    ) -> Result<(Bound<P>, listener::Id), Status>
+    where
+        P: Rings + Binds<Event = ListenEvent<P>>,
+        Endpoint<P>: Descriptor,
+        Ringing<P>: Descriptor,
+    {
+        let Answers { address, ports, names } = answers;
+        let backlog = backlog.unwrap_or(BACKLOG);
+        let answer_time =
+            answer_time.unwrap_or(P::ANSWER_TIME).clamp(P::ANSWER_TIME, LONGEST_ANSWER_TIME);
+        let issued = self.0.clients.issue(contact.client())?;
+        live.names.hold(issued.owner, &names)?;
+        let (listener, calls) = self.0.switch.listeners().open(P::KIND, address, ports);
+        let endpoint = endpoint::answering::<P>(endpoint::Setup {
+            owner: issued.owner,
+            calls,
+            backlog,
+            answer_time,
+            timer: Arc::clone(&self.0.answer_timer),
+            clients: self.0.clients.clone(),
+            switch: self.0.switch.clone(),
+        });
+        P::endpoints(live).put(issued, Open { endpoint, names, listener: Some(listener) });
+        let bound = Bound {
+            endpoint: self.0.clients.name(issued),
+            number: issued.number.0,
+            backlog: u32::try_from(backlog.get()).unwrap_or(u32::MAX),
+            answer_time,
+        };
+        Ok((bound, listener))
+    }
+
+    fn bind_ax25(&self, contact: &Contact, bind: &Bind<Ax25>) -> Result<Bound<Ax25>, Status> {
+        let station = bind.name.station;
+        let ports = bind
+            .name
+            .ports
+            .iter()
+            .enumerate()
+            .map(|(at, name)| self.port_named(name, &format!("ax25.name.ports[{at}]")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let ports = Ports::named(ports);
+        let on: Vec<port::Num> = match &ports {
+            Ports::Every => self.0.switch.port_list().iter().map(|port| port.id).collect(),
+            Ports::Only(named) => named.iter().copied().collect(),
+        };
+        let names = on.into_iter().map(|port| Name::Ax25 { port, station }).collect();
+        let answers = Answers { address: pattern(station), ports, names };
+        let asked = (backlog(bind.backlog), bind.answer_time);
+        Ok(self.answer_on(contact, &mut self.live(), answers, asked)?.0)
+    }
+
+    fn bind_netrom(&self, contact: &Contact, bind: Bind<Netrom>) -> Result<Bound<Netrom>, Status> {
+        if !self.0.stack.offers_netrom() {
+            return Err(not_offered("NET/ROM"));
+        }
+        let (station, advertisement) = match bind.name {
+            netrom::Name::Station { id, advertise } => {
+                let aliases: Vec<_> =
+                    advertise.into_iter().map(|of| (of.alias, of.quality)).collect();
+                let advertises = !aliases.is_empty();
+                (id.into(), advertises.then_some(Advertisement { station: id, aliases }))
+            }
+            netrom::Name::AnySsid(callsign) => (Pattern { callsign, ssid: None }, None),
+        };
+        let mut live = self.live();
+        if advertisement.as_ref().is_some_and(|wanted| {
+            live.advertised.taken_by_another(wanted) || self.is_the_nodes(wanted)
+        }) {
+            return Err(alias_in_use());
+        }
+        let names = vec![Name::Netrom(station)];
+        let answers = Answers { address: pattern(station), ports: Ports::Every, names };
+        let asked = (backlog(bind.backlog), bind.answer_time);
+        let (bound, listener) = self.answer_on(contact, &mut live, answers, asked)?;
+        if let Some(advertisement) = advertisement {
+            self.tell(live.advertised.hold(listener, advertisement));
+        }
+        Ok(bound)
+    }
+
+    fn is_the_nodes(&self, wanted: &Advertisement) -> bool {
+        let (_, identity) = self.0.stack.configuration();
+        identity.netrom.is_some_and(|node| wanted.aliases.iter().any(|(a, _)| *a == node.alias))
+    }
+
+    fn bind_rose(&self, contact: &Contact, bind: &Bind<Rose>) -> Result<Bound<Rose>, Status> {
+        if !self.0.stack.offers_rose() {
+            return Err(not_offered("ROSE"));
+        }
+        let rose::Station { address, callsign } = bind.name;
+        let answers = Answers {
+            address: Address::Rose { address, callsign },
+            ports: Ports::Every,
+            names: vec![Name::Rose(bind.name)],
+        };
+        let asked = (backlog(bind.backlog), bind.answer_time);
+        Ok(self.answer_on(contact, &mut self.live(), answers, asked)?.0)
+    }
+
+    fn bind_arngll(&self, contact: &Contact, bind: &arngll::Bind) -> Result<arngll::Bound, Status> {
+        let port = self.port_named(&bind.name.port, "arngll.name.port")?;
+        let names = vec![Name::Arngll { port, address: bind.name.address.ham_addr() }];
+        let mut live = self.live();
+        let issued = self.0.clients.issue(contact.client())?;
+        live.names.hold(issued.owner, &names)?;
+        let endpoint = endpoint::quiet(arngll::ListenEvent::Dropped);
+        live.arngll.put(issued, Open { endpoint, names, listener: None });
+        Ok(arngll::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 })
+    }
+
+    fn tell(&self, changes: Vec<Change>) {
+        if let Some(router) = self.0.stack.router() {
+            for change in changes {
+                change.tell(&router);
+            }
+        }
+    }
+
+    fn close_numbered<P: Binds>(
+        &self,
+        live: &mut Live,
+        number: Number,
+        why: Local,
+    ) -> Result<(), Refused>
+    where
+        Endpoint<P>: Descriptor,
+    {
+        let open = P::endpoints(live).take(number)?;
+        live.names.release(&open.names);
+        if let Some(listener) = open.listener {
+            self.0.switch.listeners().remove(listener);
+            self.tell(live.advertised.release(listener));
+        }
+        open.endpoint.close(why);
+        Ok(())
+    }
+
+    fn close_named<P: Binds>(&self, contact: &Contact, named: &Endpoint<P>) -> Result<Found, Status>
+    where
+        Endpoint<P>: Descriptor,
+    {
+        let closed = contact.ours(named).and_then(|number| {
+            self.close_numbered::<P>(&mut self.live(), number, Local::EndpointClosed)
+        });
+        match closed {
+            Ok(()) => Ok(Found::Live),
+            Err(Refused::Forgotten) => Ok(Found::Forgotten),
+            Err(Refused::StaleInstance) => Ok(Found::StaleInstance),
+            Err(refused @ (Refused::NotRegistered | Refused::UnknownDescriptor)) => {
+                Err(refused.into())
+            }
+        }
+    }
+
+    fn reap(&self, client: Number) {
+        self.reap_bound::<Ax25>(client);
+        self.reap_bound::<Netrom>(client);
+        self.reap_bound::<Rose>(client);
+        self.reap_bound::<Arngll>(client);
+    }
+
+    fn reap_bound<P: Binds>(&self, client: Number)
+    where
+        Endpoint<P>: Descriptor,
+    {
+        let mut live = self.live();
+        let theirs: Vec<Number> = P::endpoints(&mut live).of(client).map(|(n, _)| n).collect();
+        for number in theirs {
+            let _ = self.close_numbered::<P>(&mut live, number, Local::OwnerGone);
+        }
+    }
+
+    fn listen_on<P, M, W>(
+        &self,
+        contact: Contact,
+        endpoint: Option<M>,
+    ) -> Result<Response<Events<W>>, Status>
+    where
+        P: Binds,
+        Endpoint<P>: Descriptor + TryFrom<M, Error = Malformed>,
+        W: From<P::Event> + Send + 'static,
+    {
+        let endpoint: Endpoint<P> = required(endpoint, "endpoint")?;
+        let number = contact.ours(&endpoint)?;
+        let (events, received) = mpsc::channel(HANDED_OVER);
+        let replacing = contact.stream();
+        let opened = Opened { events, replaced: replacing.clone() };
+        P::endpoints(&mut self.live()).get(number)?.endpoint.listen(opened);
+        Ok(Response::new(listening(contact, replacing, received)))
+    }
+}
+
+fn backlog(asked: Option<urf::wire::Bounded<1, 1024>>) -> Option<NonZeroUsize> {
+    asked.and_then(|asked| usize::try_from(asked.get()).ok()).and_then(NonZeroUsize::new)
+}
+
+fn within<T, M>(message: M, field: &str) -> Result<T, Malformed>
+where
+    T: TryFrom<M, Error = Malformed>,
+{
+    required(Some(message), field)
+}
+
+fn later() -> Status {
+    Status::unimplemented("not served yet")
+}
+
+#[tonic::async_trait]
+impl Packet for Service {
+    async fn register(
+        &self,
+        request: Request<v1::RegisterRequest>,
+    ) -> Result<Response<v1::RegisterReply>, Status> {
+        let resume = optional(request.into_inner().resume, "resume")?;
+        let registered = self.0.clients.register(resume.as_ref())?;
+        let reply = Registered {
+            client: registered.client,
+            instance: self.0.clients.instance(),
+            grace: self.0.clients.grace(),
+            retention: RETENTION,
+            resumed: registered.resumed,
+        };
+        Ok(Response::new(reply.into()))
+    }
+
+    async fn unregister(
+        &self,
+        request: Request<v1::UnregisterRequest>,
+    ) -> Result<Response<v1::UnregisterReply>, Status> {
+        self.0.clients.unregister(request.metadata())?;
+        Ok(Response::new(v1::UnregisterReply {}))
+    }
+
+    async fn bind(&self, request: Request<v1::BindRequest>) -> Result<Response<v1::Bound>, Status> {
+        use v1::bind_request::Protocol as Asked;
+        use v1::bound::Protocol as Granted;
+        let contact = self.contact(&request)?;
+        let asked = request.into_inner().protocol.ok_or_else(|| Malformed::absent("protocol"))?;
+        let granted = match asked {
+            Asked::Ax25(bind) => {
+                Granted::Ax25(self.bind_ax25(&contact, &within(bind, "ax25")?)?.into())
+            }
+            Asked::Netrom(bind) => {
+                Granted::Netrom(self.bind_netrom(&contact, within(bind, "netrom")?)?.into())
+            }
+            Asked::Rose(bind) => {
+                Granted::Rose(self.bind_rose(&contact, &within(bind, "rose")?)?.into())
+            }
+            Asked::Arngll(bind) => {
+                Granted::Arngll(self.bind_arngll(&contact, &within(bind, "arngll")?)?.into())
+            }
+        };
+        Ok(Response::new(v1::Bound { protocol: Some(granted) }))
+    }
+
+    async fn close(
+        &self,
+        request: Request<v1::CloseRequest>,
+    ) -> Result<Response<v1::CloseReply>, Status> {
+        use v1::close_request::Endpoint as Named;
+        let contact = self.contact(&request)?;
+        let named = request.into_inner().endpoint.ok_or_else(|| Malformed::absent("endpoint"))?;
+        let found = match named {
+            Named::Ax25(of) => self.close_named::<Ax25>(&contact, &within(of, "ax25")?),
+            Named::Netrom(of) => self.close_named::<Netrom>(&contact, &within(of, "netrom")?),
+            Named::Rose(of) => self.close_named::<Rose>(&contact, &within(of, "rose")?),
+            Named::Arngll(of) => self.close_named::<Arngll>(&contact, &within(of, "arngll")?),
+        }?;
+        Ok(Response::new(v1::CloseReply { found: found.into() }))
+    }
+
+    async fn answer(
+        &self,
+        _request: Request<v1::AnswerRequest>,
+    ) -> Result<Response<v1::AnswerReply>, Status> {
+        Err(later())
+    }
+
+    async fn reject(
+        &self,
+        _request: Request<v1::RejectRequest>,
+    ) -> Result<Response<v1::RejectReply>, Status> {
+        Err(later())
+    }
+
+    async fn send_pkt(
+        &self,
+        _request: Request<v1::SendPktRequest>,
+    ) -> Result<Response<v1::SendPktReply>, Status> {
+        Err(later())
+    }
+
+    async fn circuit_stat(
+        &self,
+        _request: Request<v1::CircuitStatRequest>,
+    ) -> Result<Response<v1::CircuitStatReply>, Status> {
+        Err(later())
+    }
+
+    type MonitorStream = Events<v1::MonitorEvent>;
+
+    async fn monitor(
+        &self,
+        _request: Request<v1::MonitorRequest>,
+    ) -> Result<Response<Self::MonitorStream>, Status> {
+        Err(later())
+    }
+}
+
+macro_rules! calls_served {
+    ($($P:ident = $wire:ident :: $server:ident),+ $(,)?) => {$(
+        #[tonic::async_trait]
+        impl $server::$P for Service {
+            type ListenStream = Events<v1::$wire::ListenEvent>;
+
+            async fn listen(
+                &self,
+                request: Request<v1::$wire::ListenRequest>,
+            ) -> Result<Response<Self::ListenStream>, Status> {
+                let contact = self.contact(&request)?;
+                self.listen_on::<$P, _, _>(contact, request.into_inner().endpoint)
+            }
+
+            type DialStream = Events<v1::$wire::DialEvent>;
+
+            async fn dial(
+                &self,
+                _request: Request<v1::$wire::DialRequest>,
+            ) -> Result<Response<Self::DialStream>, Status> {
+                Err(later())
+            }
+
+            type AttachStream = Events<v1::$wire::AttachEvent>;
+
+            async fn attach(
+                &self,
+                _request: Request<Streaming<v1::$wire::AttachRequest>>,
+            ) -> Result<Response<Self::AttachStream>, Status> {
+                Err(later())
+            }
+        }
+    )+};
+}
+
+calls_served! {
+    Ax25 = ax25::ax25_server,
+    Netrom = netrom::netrom_server,
+    Rose = rose::rose_server,
+}
+
+#[tonic::async_trait]
+impl arngll_server::Arngll for Service {
+    type ListenStream = Events<v1::arngll::ListenEvent>;
+
+    async fn listen(
+        &self,
+        request: Request<v1::arngll::ListenRequest>,
+    ) -> Result<Response<Self::ListenStream>, Status> {
+        let contact = self.contact(&request)?;
+        self.listen_on::<Arngll, _, _>(contact, request.into_inner().endpoint)
+    }
+}
+
+#[cfg(test)]
+mod tests;

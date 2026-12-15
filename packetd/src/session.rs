@@ -282,6 +282,25 @@ impl Session {
     }
 }
 
+#[cfg_attr(not(test), expect(dead_code))]
+impl Session {
+    pub(crate) async fn recv(&mut self) -> Option<Received> {
+        self.up.recv().await
+    }
+
+    pub(crate) async fn ended(&mut self) {
+        while self.outstanding.changed().await.is_ok() {}
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.up.close();
+    }
+
+    pub(crate) fn read_now(&mut self) -> Option<Received> {
+        self.up.try_recv().ok()
+    }
+}
+
 impl Reader {
     /// Wait for the next thing the link has to say.
     ///

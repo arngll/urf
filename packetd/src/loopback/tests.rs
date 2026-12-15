@@ -104,7 +104,7 @@ fn a_caller_gone_before_the_call_is_joined_leaves_the_callee_told_nothing() {
         key: (id("NJ7P"), id("NJ7P-1")),
         port: port::LOCAL,
         via: vec![],
-        version: protocol::ax25::Version::V20,
+        modulus: urf_protocol::ax25::Modulus::Mod8,
         session,
         on_layer3_link: false,
     });

@@ -41,7 +41,7 @@ impl From<Address> for v1::rose::Address {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Station {
     pub address: Address,
     pub callsign: station::Id,

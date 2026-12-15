@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::session;
-use protocol::ax25::Version;
 use urf::types::station::testing::id;
+use urf_protocol::ax25::Modulus;
 
 impl Calls {
     /// The next call, if one is waiting.
@@ -39,7 +39,7 @@ fn call_to(dialled: &str, port: port::Num) -> Incoming {
         key: (id("N7LEM"), id(dialled)),
         port,
         via: vec![],
-        version: Version::V20,
+        modulus: Modulus::Mod8,
         session,
         on_layer3_link: false,
     }
@@ -236,7 +236,7 @@ fn a_call_waiting_when_its_listener_is_removed_is_refused_though_an_accept_holds
         key: (id("N7LEM"), id("NJ7P")),
         port: port::num(1),
         via: vec![],
-        version: Version::V20,
+        modulus: Modulus::Mod8,
         session,
         on_layer3_link: false,
     };

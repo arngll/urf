@@ -1181,11 +1181,11 @@ fn a_call_held_carries_the_path_back_and_the_version_asked_for() {
     );
     sabme.along(&[(id("W7AAA"), true), (id("W7BBB"), true)]);
     handle.route_frame(VHF, &sabme.encode());
-    let Some(crate::listener::Incoming::Held { via, version, .. }) = calls.try_take() else {
+    let Some(crate::listener::Incoming::Held { via, modulus, .. }) = calls.try_take() else {
         panic!("the call is offered held");
     };
     assert_eq!(via, [id("W7BBB"), id("W7AAA")]);
-    assert_eq!(version, protocol::ax25::Version::V22);
+    assert_eq!(modulus, Modulus::Mod128);
 }
 
 #[tokio::test]

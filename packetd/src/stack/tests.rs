@@ -23,15 +23,8 @@ struct Station {
     management: crossbeam_channel::Receiver<switch::Command>,
 }
 
-fn station() -> Station {
-    let (management_tx, management) = crossbeam_channel::unbounded();
-    let (wire_tx, wire) = crossbeam_channel::unbounded();
-    let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
-    let (tap_tx, tap) = crossbeam_channel::bounded(1024);
-    let switch =
-        switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"), management_tx)
-            .with_taps(switch::Taps { netrom: Some(tap_tx), rose: None });
-    let netrom = Netrom {
+pub(crate) fn netrom(tap: crossbeam_channel::Receiver<switch::Tapped>) -> Netrom {
+    Netrom {
         config: NetromConfig {
             quality: Quality::new(200).expect("a quality"),
             broadcast_interval: Duration::from_secs(300),
@@ -47,7 +40,28 @@ fn station() -> Station {
         },
         ports: BTreeMap::from([(VHF, PortNetrom::default())]),
         tap,
+    }
+}
+
+pub(crate) fn rose(tap: crossbeam_channel::Receiver<switch::Tapped>) -> Rose {
+    let config = RoseConfig {
+        params: protocol::rose::state::Params::default(),
+        max_calls: protocol::rose::neighbor::MaxCalls::LINUX,
+        out_of_order: Duration::from_secs(60),
+        user_port: None,
     };
+    Rose { config, tap, users: crossbeam_channel::never(), random: || 0 }
+}
+
+fn station() -> Station {
+    let (management_tx, management) = crossbeam_channel::unbounded();
+    let (wire_tx, wire) = crossbeam_channel::unbounded();
+    let mac = Arc::new(port::Mac::for_tests("vhf", id("NJ7P-1"), wire_tx));
+    let (tap_tx, tap) = crossbeam_channel::bounded(1024);
+    let switch =
+        switch::Handle::new(Arc::new(BTreeMap::from([(VHF, mac)])), id("NJ7P"), management_tx)
+            .with_taps(switch::Taps { netrom: Some(tap_tx), rose: None });
+    let netrom = netrom(tap);
     Station { stack: Stack::new(switch.clone(), Some(netrom), None), switch, wire, management }
 }
 

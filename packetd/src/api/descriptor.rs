@@ -13,6 +13,12 @@ use super::{Number, Refused};
 pub(crate) struct Key([u8; 64]);
 
 impl Key {
+    pub(crate) fn random() -> Result<Self, getrandom::Error> {
+        let mut bytes = [0; 64];
+        getrandom::fill(&mut bytes)?;
+        Ok(Self(bytes))
+    }
+
     #[cfg(test)]
     pub(super) const fn fixed(byte: u8) -> Self {
         Self([byte; 64])
@@ -98,6 +104,12 @@ pub(crate) struct Minter {
 }
 
 impl Minter {
+    pub(crate) fn random() -> Result<Self, getrandom::Error> {
+        let mut instance = [0; INSTANCE];
+        getrandom::fill(&mut instance)?;
+        Ok(Self::new(Instance(instance), Key::random()?))
+    }
+
     pub(crate) fn new(instance: Instance, key: Key) -> Self {
         Self { instance, key }
     }

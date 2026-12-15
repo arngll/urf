@@ -24,9 +24,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use protocol::ax25::Version;
 use urf::types::rose;
 use urf::types::station;
+use urf_protocol::ax25::Modulus;
 
 use crate::port;
 use crate::served::Held;
@@ -73,7 +73,7 @@ pub(crate) enum Incoming {
         key: (station::Id, station::Id),
         port: port::Num,
         via: Vec<station::Id>,
-        version: Version,
+        modulus: Modulus,
         held: Held,
     },
     /// An AX.25 link a peer opened, offered when its first text frame
@@ -88,7 +88,7 @@ pub(crate) enum Incoming {
         /// The port it arrived on.
         port: port::Num,
         via: Vec<station::Id>,
-        version: Version,
+        modulus: Modulus,
         /// The session's end of the link, already connected.
         session: Session,
         on_layer3_link: bool,
@@ -380,8 +380,22 @@ impl Listeners {
         ports: Ports,
         backlog: NonZeroUsize,
     ) -> (Id, Calls) {
+        self.insert(kind, address, ports, async_channel::bounded(backlog.get()))
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn open(&self, kind: Kind, address: Address, ports: Ports) -> (Id, Calls) {
+        self.insert(kind, address, ports, async_channel::unbounded())
+    }
+
+    fn insert(
+        &self,
+        kind: Kind,
+        address: Address,
+        ports: Ports,
+        (waiting, calls): (async_channel::Sender<Incoming>, async_channel::Receiver<Incoming>),
+    ) -> (Id, Calls) {
         let id = Id(self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        let (waiting, calls) = async_channel::bounded(backlog.get());
         let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.insert(id, Registered { kind, address, ports, waiting });
         (id, Calls(calls))

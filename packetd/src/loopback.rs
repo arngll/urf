@@ -42,7 +42,7 @@ pub(crate) fn serve(listeners: &Listeners, key: (station::Id, station::Id)) -> s
         key,
         port: port::LOCAL,
         via: vec![],
-        version: protocol::ax25::Version::V22,
+        modulus: urf_protocol::ax25::Modulus::Mod128,
         session,
         on_layer3_link: false,
     });

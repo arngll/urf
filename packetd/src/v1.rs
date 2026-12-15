@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-mod advertised;
 mod circuit;
 mod configuring;
 mod wire;
@@ -26,13 +25,13 @@ use urf::types::station;
 use urf_protocol::ax25::Pid;
 
 use crate::acks::Timer;
+use crate::advertised::{Advertised, Advertisement, Change};
 use crate::listener::{self, Address, Kind, Ports};
 use crate::objects::{self, Named, Number, Refused};
 use crate::port;
 use crate::rose;
 use crate::router;
 use crate::switch;
-use advertised::{Advertised, Advertisement, Change};
 use circuit::State;
 
 const GRACE: Duration = Duration::from_secs(30);

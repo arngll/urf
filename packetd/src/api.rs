@@ -2,6 +2,11 @@
 
 mod clients;
 mod descriptor;
+mod endpoint;
+mod names;
+mod outbox;
+mod rings;
+mod service;
 mod shelf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

@@ -31,7 +31,10 @@ impl Mac {
             digipeat_preempt: None,
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::v2_0_defaults(),
-            baud_rate: NonZeroU32::new(1200).unwrap(),
+            medium: crate::config::Medium::Radio {
+                modulation: crate::config::Modulation::Afsk1200,
+                framing: crate::config::Framing::Hdlc,
+            },
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
             peer_versions: BTreeMap::new(),
