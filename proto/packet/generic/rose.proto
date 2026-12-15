@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: ISC
+syntax = "proto3";
+package packet.v1.rose;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "packet/v1/ax25.proto";
+import "packet/v1/common.proto";
+
+message Address {
+  string dnic = 1;     // TY5: 4 digits
+  string number = 2;   // TY5: 6 digits
+}
+
+// The ROSE node this station is.
+message Node {
+  packet.v1.ax25.Address callsign = 1;  // its L2 links (SIOCRSSL2CALL in Linux)
+  repeated Address addresses = 2;       // the X.121 addresses it answers for
+}
+
+// A static route: calls for the prefix go to the neighbor (RT1).
+message Route {
+  Address prefix = 1;
+  uint32 digits = 2;    // 0-10: how many of the prefix's digits match
+  packet.v1.ax25.Address neighbor = 3;
+  string port = 4;
+}
+
+// The calling or called station: the X.121 address and the callsign,
+// as a ROSE CALL REQUEST's facilities carry them.
+message Station {
+  Address address = 1;
+  packet.v1.ax25.Address callsign = 2;
+}
+
+message Option {
+  oneof value {
+    google.protobuf.Duration t1 = 1;    // call request timeout
+    google.protobuf.Duration t2 = 2;    // reset request timeout
+    google.protobuf.Duration t3 = 3;    // clear request timeout
+    google.protobuf.Duration idle = 4;  // 0 = off
+    uint32 paclen = 5;
+  }
+}
+
+message Name {
+  Address address = 1;
+  packet.v1.ax25.Address callsign = 2;
+}
+
+message Dial {
+  Address destination = 1;
+  // The callsign called at that address.  Unset calls the user's own.
+  optional packet.v1.ax25.Address called = 2;
+  packet.v1.ax25.Address user = 3;   // the operator the call is for
+  repeated packet.v1.ax25.Address via = 4;  // digipeater facility, 0-6
+  repeated Option options = 5;
+}
+
+message Progress {
+  oneof progress {
+    packet.v1.ax25.NeighborLinked linked = 1;
+  }
+}
+
+message Caller {
+  Station remote = 1;
+  Station local = 2;
+  repeated packet.v1.ax25.Address via = 3;
+  packet.v1.ax25.NeighborLinked through = 4;
+}
+
+message Established {
+  Station remote = 1;
+  Station local = 2;
+  uint32 lci = 3;
+  uint32 largest_packet = 4;
+  packet.v1.ax25.NeighborLinked through = 5;
+}
+
+// A CLEAR REQUEST or CLEAR INDICATION: ISO 8208's cause and
+// diagnostic.
+message Cleared {
+  uint32 cause = 1;        // 0-255, ISO 8208 table 6
+  uint32 diagnostic = 2;   // 0-255, ISO 8208 annex E
+  bool local = 3;          // we cleared it: timeout or our disconnect
+  optional Station failed_at = 4;
+}
+
+message Restarted {
+  uint32 cause = 1;
+  uint32 diagnostic = 2;
+}
+
+message Lost {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_REASSEMBLY = 1;
+  }
+  Reason reason = 1;
+}
+
+message Clear {
+  uint32 cause = 1;        // sent in the CLEAR REQUEST
+  uint32 diagnostic = 2;
+}

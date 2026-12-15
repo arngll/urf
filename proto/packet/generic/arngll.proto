@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: ISC
+syntax = "proto3";
+package packet.v1.arngll;
+
+import "google/protobuf/timestamp.proto";
+import "packet/v1/common.proto";
+
+message Address {
+  string address = 1;   // TY6
+}
+
+message Name {
+  Address address = 1;
+  string port = 2;      // TY8
+}
+
+message Send {
+  string port = 1;                      // TY8
+  Address source = 2;
+  Address destination = 3;
+  optional Address relay = 4;
+  // Ask for a MAC-layer acknowledgment, resending until one comes.
+  // Unset: ask from a single station, not from all stations.
+  optional bool acknowledge = 5;
+  bytes payload = 6;
+  optional packet.v1.LinkMode mode = 7;
+}
+
+message Sent {
+  bool acknowledged = 1;
+  uint32 tries = 2;
+}
+
+enum Direction {
+  DIRECTION_UNSPECIFIED = 0;
+  DIRECTION_TOWARD_RELAY = 1;
+  DIRECTION_FROM_RELAY = 2;
+}
+
+message Relayed {
+  Address relay = 1;
+  Direction direction = 2;
+}
+
+message Received {
+  string port = 1;
+  google.protobuf.Timestamp at = 2;
+  Address source = 3;
+  Address destination = 4;
+  optional Relayed relayed = 5;
+  bytes payload = 6;
+  optional packet.v1.Reception reception = 7;
+}
+
+message FrameFilter {
+  repeated Address sources = 1;
+  repeated Address destinations = 2;
+}
+
+message Frame {
+  Address source = 1;
+  Address destination = 2;
+  optional Relayed relayed = 3;
+  bool acknowledgment_requested = 4;
+  bytes payload = 5;
+}

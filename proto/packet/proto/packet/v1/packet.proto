@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: ISC
+syntax = "proto3";
+package packet.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "packet/v1/arngll.proto";
+import "packet/v1/ax25.proto";
+import "packet/v1/common.proto";
+import "packet/v1/netrom.proto";
+import "packet/v1/rose.proto";
+
+service Packet {
+  rpc Register    (RegisterRequest)    returns (RegisterReply);
+  rpc Unregister  (UnregisterRequest)  returns (UnregisterReply);
+  rpc Bind        (BindRequest)        returns (Bound);
+  rpc Close       (CloseRequest)       returns (CloseReply);
+  rpc Answer      (AnswerRequest)      returns (AnswerReply);
+  rpc Reject      (RejectRequest)      returns (RejectReply);
+  rpc SendPkt     (SendPktRequest)     returns (SendPktReply);
+  rpc CircuitStat (CircuitStatRequest) returns (CircuitStatReply);
+  rpc Monitor     (MonitorRequest)     returns (stream MonitorEvent);
+}
+
+service Station {
+  rpc Configure      (ConfigureRequest)      returns (ConfigureReply);
+  rpc Configuration  (ConfigurationRequest)  returns (ConfigurationReply);
+  rpc NeighborAdd    (NeighborAddRequest)    returns (NeighborAddReply);
+  rpc NeighborRemove (NeighborRemoveRequest) returns (NeighborRemoveReply);
+  rpc NeighborStat   (NeighborStatRequest)   returns (NeighborStatReply);
+  rpc RouteAdd       (RouteAddRequest)       returns (RouteAddReply);
+  rpc RouteRemove    (RouteRemoveRequest)    returns (RouteRemoveReply);
+  rpc RouteStat      (RouteStatRequest)      returns (RouteStatReply);
+  rpc Info           (InfoRequest)           returns (InfoReply);
+  rpc Ports          (PortsRequest)          returns (PortsReply);
+  rpc Objects        (ObjectsRequest)        returns (ObjectsReply);
+}
+
+enum ErrorReason {                // google.rpc.ErrorInfo.reason (ER1)
+  ERROR_REASON_UNSPECIFIED = 0;
+  ERROR_REASON_MALFORMED = 1;
+  ERROR_REASON_NO_SUCH_PORT = 2;
+  ERROR_REASON_SOURCE_NOT_BOUND = 3;
+  ERROR_REASON_MODE_NOT_OFFERED = 4;
+  ERROR_REASON_NOT_LIVE = 5;
+  ERROR_REASON_NOT_ATTACHED_FIRST = 6;
+  ERROR_REASON_NOT_REGISTERED = 7;
+  ERROR_REASON_STALE_INSTANCE = 8;
+  ERROR_REASON_NOT_CONFIGURED = 9;
+  ERROR_REASON_NEIGHBOR_IN_USE = 10;
+  ERROR_REASON_UNKNOWN_DESCRIPTOR = 11;
+  ERROR_REASON_FORGOTTEN = 12;
+  ERROR_REASON_NEIGHBOR_NOT_FOUND = 13;
+  ERROR_REASON_ROUTE_NOT_FOUND = 14;
+  ERROR_REASON_IN_USE = 15;
+  ERROR_REASON_ALIAS_IN_USE = 16;
+  ERROR_REASON_PROTOCOL_NOT_OFFERED = 17;
+  ERROR_REASON_NO_ROOM = 18;
+  ERROR_REASON_STOPPING = 19;
+  ERROR_REASON_REPLACED = 20;
+  ERROR_REASON_CONFIGURATION_CHANGED = 21;
+}
+
+// ---- Clients --------------------------------------------------------
+
+message Client { bytes descriptor = 1; }  // 1-64 bytes, opaque
+
+message RegisterRequest {
+  optional Client resume = 1;     // CL3
+}
+
+message RegisterReply {
+  Client client = 1;
+  bytes instance = 2;             // 16 bytes (IN1)
+  google.protobuf.Duration grace = 3;      // Clients
+  google.protobuf.Duration retention = 4;  // LC7
+  bool resumed = 5;
+}
+
+message UnregisterRequest {}
+message UnregisterReply {}
+
+// ---- Endpoints and calls --------------------------------------------
+
+message BindRequest {
+  oneof protocol {
+    ax25.Bind ax25 = 1;
+    netrom.Bind netrom = 2;
+    rose.Bind rose = 3;
+    arngll.Bind arngll = 4;
+  }
+}
+
+message Bound {
+  oneof protocol {
+    ax25.Bound ax25 = 1;
+    netrom.Bound netrom = 2;
+    rose.Bound rose = 3;
+    arngll.Bound arngll = 4;
+  }
+}
+
+// What the provider found (LC6).
+enum Found {
+  FOUND_UNSPECIFIED = 0;
+  FOUND_LIVE = 1;
+  FOUND_CONNECTED = 2;
+  FOUND_ENDED = 3;
+  FOUND_FORGOTTEN = 4;
+  FOUND_STALE_INSTANCE = 5;
+}
+
+message CloseRequest {
+  oneof endpoint {
+    ax25.Endpoint ax25 = 1;
+    netrom.Endpoint netrom = 2;
+    rose.Endpoint rose = 3;
+    arngll.Endpoint arngll = 4;
+  }
+}
+
+message CloseReply { Found found = 1; }
+
+message AnswerRequest {
+  oneof protocol {
+    ax25.Answer ax25 = 1;
+    netrom.Answer netrom = 2;
+    rose.Answer rose = 3;
+  }
+}
+
+message AnswerReply {
+  oneof protocol {
+    ax25.Answered ax25 = 1;
+    netrom.Answered netrom = 2;
+    rose.Answered rose = 3;
+  }
+}
+
+message RejectRequest {
+  oneof protocol {
+    ax25.Reject ax25 = 1;
+    netrom.Reject netrom = 2;
+    rose.Reject rose = 3;
+  }
+}
+
+message RejectReply { Found found = 1; }
+
+// ---- Unconnected packets --------------------------------------------
+
+message SendPktRequest {
+  oneof packet {
+    ax25.Send ax25 = 1;
+    ax25.SendRaw ax25_raw = 2;    // BN3
+    arngll.Send arngll = 3;
+  }
+}
+
+message SendPktReply {
+  oneof protocol {
+    ax25.Sent ax25 = 1;
+    arngll.Sent arngll = 2;
+  }
+}
+
+// ---- Circuits -------------------------------------------------------
+
+message CircuitStatRequest {
+  oneof circuit {
+    ax25.Circuit ax25 = 1;
+    netrom.Circuit netrom = 2;
+    rose.Circuit rose = 3;
+  }
+}
+
+message CircuitStatReply {
+  oneof protocol {
+    ax25.CircuitStatus ax25 = 1;
+    netrom.CircuitStatus netrom = 2;
+    rose.CircuitStatus rose = 3;
+  }
+}
+
+// ---- Monitor --------------------------------------------------------
+
+enum Direction {
+  DIRECTION_UNSPECIFIED = 0;
+  DIRECTION_RECEIVED = 1;
+  DIRECTION_TRANSMITTED = 2;
+}
+
+message MonitorRequest {
+  bool heard = 1;                 // report stations heard
+  bool frames = 2;                // report frames
+  repeated string ports = 3;      // empty: every port
+  repeated Direction directions = 4;
+  optional ax25.FrameFilter ax25 = 5;
+  optional arngll.FrameFilter arngll = 6;
+}
+
+message ReceivedFrame { optional Reception reception = 1; }
+message TransmittedFrame { optional LinkMode mode = 1; }
+message Undecodable { bytes frame = 1; }
+
+message Observed {
+  string port = 1;
+  google.protobuf.Timestamp at = 2;
+  oneof direction {
+    ReceivedFrame received = 3;
+    TransmittedFrame transmitted = 4;
+  }
+  oneof frame {
+    ax25.Frame ax25 = 5;
+    arngll.Frame arngll = 6;
+    Undecodable undecodable = 7;
+  }
+}
+
+// A station was heard: the source of a frame received, or a
+// digipeater that repeated it.
+message Heard {
+  string port = 1;
+  google.protobuf.Timestamp at = 2;
+  oneof station {
+    ax25.Address ax25 = 3;
+    arngll.Address arngll = 4;
+  }
+  repeated ax25.Digipeater via = 5;   // the frame's path
+}
+
+message MonitorEvent {
+  oneof event {
+    Observed observed = 1;
+    Heard heard = 2;
+    Dropped dropped = 3;
+  }
+}
+
+// ---- Identity -------------------------------------------------------
+
+// The station identity.  Each part unset runs none of it.
+message Identity {
+  optional netrom.Node netrom = 1;
+  optional rose.Node rose = 2;
+  optional arngll.Address arngll = 3;
+  repeated PortIdentity ports = 4;
+}
+
+message PortIdentity {
+  string port = 1;                           // TY8
+  repeated ax25.Address digipeat = 2;        // addresses repeated for (DP4)
+  optional ax25.Address callsign = 3;        // unset: the node's
+}
+
+message ConfigureRequest {
+  Identity identity = 1;
+  optional uint64 expected_generation = 2;   // SI1
+}
+
+message ConfigureReply {
+  uint64 generation = 1;
+}
+
+message ConfigurationRequest {}
+
+message ConfigurationReply {
+  uint64 generation = 1;
+  Identity identity = 2;
+}
+
+// ---- Neighbors ------------------------------------------------------
+
+message Neighbor {
+  string port = 1;                           // TY8
+  ax25.Address callsign = 2;
+  repeated ax25.Address via = 3;
+  optional LinkMode mode = 4;
+  optional netrom.NeighborSettings netrom = 5;
+}
+
+message NeighborAddRequest { Neighbor neighbor = 1; }
+message NeighborAddReply {}
+
+message NeighborRemoveRequest {
+  string port = 1;                           // TY8
+  ax25.Address callsign = 2;
+}
+
+message NeighborRemoveReply {}
+
+message NeighborStatRequest {}
+
+message Conditions {
+  google.protobuf.Duration over = 1;
+  uint64 frames = 2;
+  float level = 3;
+  float snr_db = 4;
+  uint64 corrected = 5;
+  uint64 retransmissions = 6;
+}
+
+message NeighborStatus {
+  Neighbor neighbor = 1;
+  bool configured = 2;
+  optional LinkMode heard_in = 3;
+  optional google.protobuf.Timestamp last_heard = 4;
+  uint64 frames_sent = 5;
+  uint64 frames_received = 6;
+  uint64 bytes_sent = 7;
+  uint64 bytes_received = 8;
+  optional Conditions conditions = 9;
+  optional uint32 quality = 10;
+}
+
+message NeighborStatReply { repeated NeighborStatus neighbors = 1; }
+
+// ---- Routes ---------------------------------------------------------
+
+message RouteAddRequest { rose.Route rose = 1; }
+message RouteAddReply {}
+
+message RouteRemoveRequest {
+  oneof protocol {
+    netrom.Forget forget = 1;   // a learned destination (RT3)
+    rose.Route rose = 2;
+  }
+}
+
+message RouteRemoveReply {}
+
+message RouteStatRequest {}
+
+message Loopback {
+  oneof name {
+    ax25.Name ax25 = 1;
+    netrom.Name netrom = 2;
+    rose.Name rose = 3;
+  }
+}
+
+message RouteStatReply {
+  repeated netrom.Destination destinations = 1;
+  repeated rose.Route rose = 2;
+  repeated Loopback loopback = 3;
+}
+
+// ---- Information ----------------------------------------------------
+
+message InfoRequest {}
+
+message InfoReply {
+  bytes instance = 1;             // IN1
+  string software = 2;            // product name and version, for logs
+  optional ax25.Offered ax25 = 3;
+  optional netrom.Offered netrom = 4;
+  optional rose.Offered rose = 5;
+  bool arngll = 6;
+  uint32 max_queued = 7;          // ST7
+  uint32 stream_window = 8;       // ST7
+  google.protobuf.Duration keepalive = 9;  // ST9
+}
+
+message PortsRequest {}
+
+message PortsReply {
+  repeated Port ports = 1;
+}
+
+message ObjectsRequest {}
+
+message Endpoints {
+  repeated ax25.EndpointStatus ax25 = 1;
+  repeated netrom.EndpointStatus netrom = 2;
+  repeated rose.EndpointStatus rose = 3;
+  repeated arngll.EndpointStatus arngll = 4;
+}
+
+message DialedCalls {
+  repeated ax25.DialedStatus ax25 = 1;
+  repeated netrom.DialedStatus netrom = 2;
+  repeated rose.DialedStatus rose = 3;
+}
+
+message RingingCalls {
+  repeated ax25.RingingStatus ax25 = 1;
+  repeated netrom.RingingStatus netrom = 2;
+  repeated rose.RingingStatus rose = 3;
+}
+
+message Circuits {
+  repeated ax25.CircuitStatus ax25 = 1;
+  repeated netrom.CircuitStatus netrom = 2;
+  repeated rose.CircuitStatus rose = 3;
+}
+
+// Netstat for the station: every object, any client's (DS5).
+message ObjectsReply {
+  Endpoints endpoints = 1;
+  DialedCalls dialed = 2;
+  RingingCalls ringing = 3;
+  Circuits circuits = 4;
+  ax25.Discarded text_on_layer3_links = 5;
+}

@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: ISC
+syntax = "proto3";
+package packet.v1.netrom;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "packet/v1/ax25.proto";
+import "packet/v1/common.proto";
+
+// A NET/ROM transport endpoint: the node that carries it and the
+// user it is for.
+message Address {
+  packet.v1.ax25.Address node = 1;
+  packet.v1.ax25.Address user = 2;
+}
+
+message Alias {
+  string alias = 1;  // TY4
+}
+
+message Advertisement {
+  Alias alias = 1;
+  uint32 quality = 2;   // 1-255
+}
+
+// The NET/ROM node this station is.
+message Node {
+  packet.v1.ax25.Address callsign = 1;  // its links, origin and NODES
+  optional Alias alias = 2;             // NODEALIAS; unset advertises none for itself
+}
+
+// A learned destination to forget (RT3).
+message Forget {
+  packet.v1.ax25.Address node = 1;
+}
+
+message Option {
+  oneof value {
+    uint32 window = 1;                  // 1-127, proposed
+    google.protobuf.Duration t1 = 2;    // transport timeout
+    uint32 n2 = 3;                      // 1-31
+    google.protobuf.Duration busy = 4;  // T4: wait after choke
+    google.protobuf.Duration idle = 5;  // 0 = off
+    uint32 paclen = 6;
+  }
+}
+
+message Name {
+  packet.v1.ax25.Pattern station = 1;
+  repeated Advertisement advertise = 2;         // BN1
+}
+
+message FirstHop {
+  packet.v1.ax25.Address neighbor = 1;
+  optional string port = 2;             // TY8
+}
+
+message Dial {
+  oneof destination {
+    packet.v1.ax25.Address node = 1;    // the node called
+    Alias alias = 2;
+  }
+  packet.v1.ax25.Address user = 3;      // the operator it is for
+  optional FirstHop through = 4;
+  repeated Option options = 5;
+}
+
+message Progress {
+  oneof progress {
+    packet.v1.ax25.NeighborLinked linked = 1;
+    packet.v1.Attempt attempt = 2;
+  }
+}
+
+message Caller {
+  Address remote = 1;                   // originating node and user
+  packet.v1.ax25.Address local = 2;
+  uint32 window = 3;                    // as proposed
+  packet.v1.ax25.NeighborLinked through = 4;
+}
+
+message Established {
+  Address remote = 1;
+  Address local = 2;
+  uint32 window = 3;    // as accepted
+  uint32 largest_packet = 4;
+  packet.v1.ax25.NeighborLinked through = 5;
+}
+
+message NotConnected {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_REFUSED = 1;   // CONNECT ACK with choke
+    REASON_TIMED_OUT = 2; // N2 CONNECT REQUESTs unanswered
+  }
+  Reason reason = 1;
+}
+
+message Ended {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_DISCONNECTED = 1;  // DISCONNECT REQUEST from the far end
+    REASON_TIMED_OUT = 2;
+    REASON_RESET = 3;         // the far end reset the circuit
+    REASON_SHUTDOWN = 4;      // our disconnect finished
+    REASON_SHUTDOWN_UNACKNOWLEDGED = 5;
+  }
+  Reason reason = 1;
+}
+
+message Lost {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_REASSEMBLY = 1;    // more-follows fragments that do not make a whole
+  }
+  Reason reason = 1;
+}
+
+// ---- Routes ----
+
+message Destination {
+  packet.v1.ax25.Address node = 1;
+  Alias alias = 2;
+  packet.v1.ax25.Address neighbor = 3;
+  uint32 quality = 4;
+  string port = 5;
+  oneof learned {
+    NodesRoute nodes = 6;
+    Inp3Route inp3 = 7;
+  }
+}
+
+message NodesRoute {
+  uint32 obsolescence = 1;
+}
+
+message Inp3Route {
+  uint32 hops = 1;
+  google.protobuf.Duration trip = 2;
+}
+
+message NeighborSettings {
+  optional uint32 quality = 1;  // 0-255
+  bool inp3 = 2;                // place a link and measure it by INP3
+}

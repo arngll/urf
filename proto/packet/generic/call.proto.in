@@ -1,0 +1,185 @@
+
+message Dialed  { bytes descriptor = 1; }
+message Ringing { bytes descriptor = 1; }
+message Circuit { bytes descriptor = 1; }
+
+message Ring {
+  Ringing ringing = 1;
+  uint64 number = 2;                       // DS5
+  Caller caller = 3;
+}
+
+message Unanswered { Ringing ringing = 1; }
+message Refused { Caller caller = 1; }
+
+message Abandoned {
+  Ringing ringing = 1;
+  oneof cause {
+    packet.v1.Local local = 2;
+    {Ending} {protocol} = 3;
+  }
+}
+
+message Answer {
+  Ringing ringing = 1;
+  repeated Option options = 2;
+}
+
+message Answered {
+  oneof outcome {
+    Connected connected = 1;
+    Failed failed = 2;
+  }
+}
+
+message Reject {
+  oneof call {
+    Ringing ringing = 1;
+    Dialed dialed = 2;
+  }
+[clear]  optional Clear clear = 3;
+}
+
+message DialRequest {
+  bytes request_id = 1;                    // DL2
+  Dial dial = 2;
+}
+
+message Dialing {
+  Dialed dialed = 1;
+  uint64 number = 2;                       // DS5
+}
+
+message Connected {
+  Circuit circuit = 1;
+  uint64 number = 2;                       // DS5
+  Established established = 3;
+}
+
+message Failed {
+  oneof cause {
+    packet.v1.Local local = 1;
+    {Failure} {protocol} = 2;
+  }
+}
+
+message DialEvent {
+  oneof event {
+    Dialing dialing = 1;
+    Progress progress = 2;
+    Connected connected = 3;
+    Failed failed = 4;
+  }
+}
+
+message Attach {
+  Circuit circuit = 1;
+  uint64 read = 2;                // bytes read from this circuit before (ST6)
+  uint64 last_event = 3;          // ST1
+}
+
+message Disconnect {
+[clear]  optional Clear clear = 1;
+}
+
+message Abort {
+[clear]  optional Clear clear = 1;
+}
+
+message Control {
+  oneof request {
+    Option set_option = 1;
+    OptionName get_option = 2;
+    Disconnect disconnect = 3;             // LC5
+    Abort abort = 4;                       // LC5
+  }
+}
+
+message AttachRequest {
+  oneof message {
+    Attach attach = 1;            // first, and only first (ST1)
+    bytes data = 2;
+    Control control = 3;
+[qualified]    bytes qualified = 4;
+  }
+}
+
+message Attached {
+  uint64 accepted = 1;            // bytes of client data accepted (ST6)
+}
+
+message Disconnecting {}
+message Aborted {}
+
+message ControlResponse {
+  oneof response {
+    Option option = 1;
+    packet.v1.OptionRefused refused = 2;
+    Disconnecting disconnecting = 3;
+    Aborted aborted = 4;
+  }
+}
+
+[reset]message Reset {
+[reset]  uint64 event = 1;               // ST1
+[reset]  Restarted cause = 2;
+[reset]}
+[reset]
+message Loss {
+  uint64 event = 1;               // ST1
+  oneof cause {
+    packet.v1.Local local = 2;    // DETACHED
+    Lost {protocol} = 3;
+  }
+  optional uint64 bytes = 4;      // known for DETACHED only
+}
+
+message Closed {
+  uint64 event = 1;               // ST1
+  oneof cause {
+    packet.v1.Local local = 2;
+    {Ending} {protocol} = 3;
+  }
+}
+
+message AttachEvent {
+  oneof event {
+    Attached attached = 1;        // first (ST1)
+    bytes data = 2;
+    ControlResponse response = 3;
+[reset]    Reset reset = 4;
+    Loss loss = 5;
+    Closed closed = 6;            // last (LC8)
+[qualified]    bytes qualified = 7;
+  }
+}
+
+message Offered {
+  uint32 largest_packet = 1;
+  repeated OptionName live_options = 2;
+}
+
+message DialedStatus {
+  uint64 number = 1;                       // DS5
+  optional Dialed dialed = 2;
+  Dial dial = 3;
+  google.protobuf.Timestamp since = 4;
+}
+
+message RingingStatus {
+  uint64 number = 1;                       // DS5
+  optional Ringing ringing = 2;
+  Caller caller = 3;
+  google.protobuf.Timestamp since = 4;
+}
+
+message CircuitStatus {
+  uint64 number = 1;                       // DS5
+  optional Circuit circuit = 2;
+  bool inbound = 3;
+  bool attached = 4;
+  packet.v1.CircuitState state = 5;
+  google.protobuf.Timestamp since = 6;
+  Established established = 7;
+  packet.v1.Figures figures = 8;
+}

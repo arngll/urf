@@ -1,0 +1,44 @@
+
+service {Service} {
+  rpc Listen (ListenRequest) returns (stream ListenEvent);
+[calls]  rpc Dial   (DialRequest)   returns (stream DialEvent);
+[calls]  rpc Attach (stream AttachRequest) returns (stream AttachEvent);
+}
+
+message Endpoint { bytes descriptor = 1; }
+
+message Bind {
+  Name name = 1;
+[calls]  optional uint32 backlog = 2;                    // AN5
+[calls]  optional google.protobuf.Duration answer_time = 3;  // AN4
+}
+
+message Bound {
+  Endpoint endpoint = 1;
+  uint64 number = 2;                       // DS5
+[calls]  uint32 backlog = 3;                      // as granted
+[calls]  google.protobuf.Duration answer_time = 4;  // as granted
+}
+
+message EndpointStatus {
+  uint64 number = 1;                       // DS5
+  optional Endpoint endpoint = 2;
+  Name name = 3;
+[calls]  uint32 backlog = 4;
+[calls]  google.protobuf.Duration answer_time = 5;
+[calls]  uint32 ringing = 6;
+}
+
+message ListenRequest { Endpoint endpoint = 1; }
+
+message ListenEvent {
+  oneof event {
+    packet.v1.Dropped dropped = 1;         // ST8
+    packet.v1.Port port_changed = 2;
+[packets]    Received received = 3;
+[calls]    Ring ring = 4;
+[calls]    Unanswered unanswered = 5;             // AN4
+[calls]    Abandoned abandoned = 6;
+[calls]    Refused refused = 7;                   // AN5
+  }
+}
