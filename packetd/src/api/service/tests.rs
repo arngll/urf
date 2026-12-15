@@ -594,7 +594,7 @@ async fn a_rose_call_that_is_cleared_carries_the_cause() {
     };
     assert_eq!(ring.caller, expected);
     assert_eq!(station.answers.recv().await.unwrap().0, Duration::from_secs(60));
-    abandoning.abandon(session::Closed::Cleared { cause: 0x09, diagnostic: 3 });
+    abandoning.abandon(session::Closed::Cleared { cause: 0x09, diagnostic: 3, failed_at: None });
     let cleared = Cause::Protocol(rose::Cleared {
         cause: rose::Cause { cause: 0x09, diagnostic: 3 },
         local: false,

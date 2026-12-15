@@ -54,8 +54,12 @@ fn fill(attachment: &Attachment) {
 #[test]
 fn a_session_with_room_takes_what_the_link_passes_up() {
     let (attachment, mut session) = attach();
-    attachment.room().unwrap().expect("a new session has room").send(Received::Connected);
-    assert_eq!(session.try_recv(), Some(Received::Connected));
+    attachment
+        .room()
+        .unwrap()
+        .expect("a new session has room")
+        .send(Received::Connected(Established::Loopback));
+    assert_eq!(session.try_recv(), Some(Received::Connected(Established::Loopback)));
 }
 
 #[test]

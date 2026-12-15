@@ -48,8 +48,8 @@ fn connected() -> Ends {
     let (listeners, calls) = answering_at_nj7p_1();
     let mut caller = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
     let mut callee = callee(&calls);
-    assert_eq!(told(&mut caller.0), Some(Received::Connected));
-    assert_eq!(told(&mut callee.0), Some(Received::Connected));
+    assert_eq!(told(&mut caller.0), Some(Received::Connected(Established::Loopback)));
+    assert_eq!(told(&mut callee.0), Some(Received::Connected(Established::Loopback)));
     (caller, callee)
 }
 

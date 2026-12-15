@@ -120,7 +120,11 @@ fn cleared_by_a(a: &mut Call, b: &mut Call) {
     assert_eq!(confirmed.transmit[0].body, PacketBody::ClearConfirmation);
     assert_eq!(
         confirmed.indications,
-        vec![Indication::Closed(Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0 })]
+        vec![Indication::Closed(Closed::Peer {
+            cause: Cause::DteOriginated,
+            diagnostic: 0,
+            failed: None
+        })]
     );
     assert!(b.is_closed());
     let done = deliver(&confirmed, a);
@@ -416,7 +420,11 @@ fn a_goodbye_waiting_for_call_accepted_ends_on_t1_or_a_refusal() {
     assert_eq!(refused.transmit, vec![Packet { lci: lci(2), body: PacketBody::ClearConfirmation }]);
     assert_eq!(
         refused.indications,
-        vec![Indication::Closed(Closed::Refused { cause: Cause::NumberBusy, diagnostic: 0 })]
+        vec![Indication::Closed(Closed::Refused {
+            cause: Cause::NumberBusy,
+            diagnostic: 0,
+            failed: None
+        })]
     );
     assert!(b.is_closed());
 }
@@ -732,7 +740,11 @@ fn a_deferred_call_is_taken_or_refused_by_the_session() {
     let told = deliver(&refused, &mut a);
     assert_eq!(
         told.indications,
-        vec![Indication::Closed(Closed::Refused { cause: Cause::AccessBarred, diagnostic: 0 })]
+        vec![Indication::Closed(Closed::Refused {
+            cause: Cause::AccessBarred,
+            diagnostic: 0,
+            failed: None
+        })]
     );
     let _ = deliver(&told, &mut c);
     assert!(c.is_closed());
@@ -795,7 +807,8 @@ fn the_far_ends_clear_during_our_reset_ends_the_call() {
             timers: Timers { timer: Some(TimerChange::Stop), idle: Some(TimerChange::Stop) },
             indications: vec![Indication::Closed(Closed::Peer {
                 cause: Cause::NetworkCongestion,
-                diagnostic: 0x21
+                diagnostic: 0x21,
+                failed: None,
             })],
         }
     );
@@ -849,11 +862,11 @@ fn a_clear_on_a_call_clearing_or_gone_does_nothing() {
 #[test]
 fn why_a_call_closed_reads_as_text() {
     assert_eq!(
-        Closed::Refused { cause: Cause::AccessBarred, diagnostic: 0 }.to_string(),
+        Closed::Refused { cause: Cause::AccessBarred, diagnostic: 0, failed: None }.to_string(),
         "refused (AccessBarred, diagnostic 0)"
     );
     assert_eq!(
-        Closed::Peer { cause: Cause::NetworkCongestion, diagnostic: 33 }.to_string(),
+        Closed::Peer { cause: Cause::NetworkCongestion, diagnostic: 33, failed: None }.to_string(),
         "cleared by the far end (NetworkCongestion, diagnostic 33)"
     );
     assert_eq!(Closed::Local.to_string(), "cleared");
@@ -1164,7 +1177,7 @@ mod paired {
             prop_assert_eq!(pair.a.closed, Some(Closed::Local));
             prop_assert_eq!(
                 b.closed,
-                Some(Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0 })
+                Some(Closed::Peer { cause: Cause::DteOriginated, diagnostic: 0, failed: None })
             );
             prop_assert!(pair.a.call.is_closed() && b.call.is_closed());
         }
@@ -1268,7 +1281,8 @@ fn the_far_ends_clear_before_the_session_takes_the_call_ends_it() {
             timers: Timers { timer: Some(TimerChange::Stop), idle: Some(TimerChange::Stop) },
             indications: vec![Indication::Closed(Closed::Peer {
                 cause: Cause::NetworkCongestion,
-                diagnostic: 0x21
+                diagnostic: 0x21,
+                failed: None,
             })],
         }
     );

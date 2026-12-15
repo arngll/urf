@@ -76,7 +76,10 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
     // And the caller is connected, not refused.
     let connected = testkit::polled(std::time::Duration::from_secs(5), || caller.try_recv())
         .expect("nothing was said");
-    assert_eq!(connected, crate::session::Received::Connected);
+    assert_eq!(
+        connected,
+        crate::session::Received::Connected(crate::session::Established::Loopback)
+    );
 }
 
 /// A node that refuses a call says where it failed: itself.  A
@@ -342,6 +345,7 @@ fn a_session_that_goes_clears_its_call_and_the_confirmation_ends_it() {
 #[test]
 fn shutdown_clears_a_call_and_tells_its_session() {
     let (neighbored, session) = Neighbored::call_taken();
+    let vk2dot = neighbored.vk2dot.via;
     let link = neighbored.stop();
     assert_eq!(
         link.requests().try_recv(),
@@ -354,7 +358,7 @@ fn shutdown_clears_a_call_and_tells_its_session() {
         })
     );
     let (mut reader, _writer) = session.split();
-    assert_eq!(reader.try_recv(), Ok(Some(crate::session::Received::Connected)));
+    assert_eq!(reader.try_recv(), Ok(Some(call_up(vk2dot))));
     assert_eq!(
         reader.try_recv(),
         Ok(Some(crate::session::Received::Closed(crate::session::Closed::DaemonShutdown)))
@@ -692,6 +696,18 @@ fn a_new_call_on_a_called_channel_not_yet_accepted_moves_the_old_call_on() {
 
 /// Place a call from this node to VK2DOT at `THERE`, through R; the
 /// session's two ends.
+fn linked(via: super::Via<crate::port::Num>) -> crate::session::Received {
+    crate::session::Received::Progress(crate::session::Progress::Linked(via))
+}
+
+fn call_up(through: super::Via<crate::port::Num>) -> crate::session::Received {
+    crate::session::Received::Connected(crate::session::Established::Rose { lci: lci(1), through })
+}
+
+fn link_up() -> crate::session::Received {
+    crate::session::Received::Connected(crate::session::Established::Loopback)
+}
+
 fn place_call(rose: &mut super::Rose) -> (crate::session::Reader, crate::session::Writer) {
     let (attachment, session) = crate::session::attach();
     rose.connect(address(THERE), id("N7LEM"), id("VK2DOT"), attachment);
@@ -742,7 +758,7 @@ fn a_call_cleared_while_data_is_kept_hands_it_out_before_closed() {
         rose.tend();
         heard.extend(told(&mut reader));
     }
-    let mut wanted = vec![crate::session::Received::Connected];
+    let mut wanted = vec![linked(r.via), call_up(r.via)];
     wanted.extend(pieces.iter().map(|piece| crate::session::Received::Data {
         pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(piece),
@@ -750,6 +766,7 @@ fn a_call_cleared_while_data_is_kept_hands_it_out_before_closed() {
     wanted.push(crate::session::Received::Closed(crate::session::Closed::Cleared {
         cause: 0x01,
         diagnostic: 0,
+        failed_at: None,
     }));
     assert_eq!(heard, wanted);
 }
@@ -772,7 +789,8 @@ fn a_neighbors_restart_ends_our_calls_on_it() {
     assert_eq!(
         told(&mut reader),
         vec![
-            crate::session::Received::Connected,
+            linked(r.via),
+            call_up(r.via),
             crate::session::Received::Closed(crate::session::Closed::LinkFailure),
         ]
     );
@@ -830,7 +848,7 @@ fn a_first_restart_leaves_the_calls_that_waited_for_it() {
     assert_eq!(heard.len(), 2, "{heard:?}");
     assert_eq!(heard[0], restart_confirmation());
     assert!(matches!(heard[1].body, PacketBody::CallRequest { .. }), "{heard:?}");
-    assert_eq!(told(&mut reader), vec![]);
+    assert_eq!(told(&mut reader), vec![linked(r.via)]);
 }
 
 // --- alternative routes ---
@@ -947,10 +965,10 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     r.sends(&mut rose, &on(lci(1), clear_request(Cause::NotObtainable)));
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
     assert_eq!(m.heard(), vec![switched(request, lci(1))]);
-    assert_eq!(told(&mut reader), vec![]);
+    assert_eq!(told(&mut reader), vec![linked(r.via), linked(m.via)]);
 
     m.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
-    assert_eq!(told(&mut reader), vec![crate::session::Received::Connected]);
+    assert_eq!(told(&mut reader), vec![call_up(m.via)]);
 
     let (mut reader, _writer) = place_call(&mut rose);
     let refuse = |by: &Neighbor, rose: &mut super::Rose, cause: Cause| {
@@ -964,10 +982,16 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_refused() {
     refuse(&l, &mut rose, Cause::NotObtainable);
     assert_eq!(
         told(&mut reader),
-        vec![crate::session::Received::Closed(crate::session::Closed::Cleared {
-            cause: 0x09,
-            diagnostic: 0
-        })]
+        vec![
+            linked(r.via),
+            linked(m.via),
+            linked(l.via),
+            crate::session::Received::Closed(crate::session::Closed::Cleared {
+                cause: 0x09,
+                diagnostic: 0,
+                failed_at: None,
+            }),
+        ]
     );
 }
 
@@ -1035,10 +1059,10 @@ fn a_call_placed_here_goes_to_the_next_alternative_when_its_link_goes() {
 
     rose.link_lost(r.via);
     assert_eq!(m.heard(), vec![switched(request, lci(1))]);
-    assert_eq!(told(&mut reader), vec![]);
+    assert_eq!(told(&mut reader), vec![linked(r.via), linked(m.via)]);
 
     m.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
-    assert_eq!(told(&mut reader), vec![crate::session::Received::Connected]);
+    assert_eq!(told(&mut reader), vec![call_up(m.via)]);
 }
 
 /// A refusal that crosses the caller's own clear is not tried
@@ -1218,7 +1242,7 @@ fn a_users_link_is_spliced_to_the_call_it_asks_for() {
         )]
     );
 
-    link.deliver(crate::session::Received::Connected).unwrap();
+    link.deliver(link_up()).unwrap();
     link.deliver(crate::session::Received::Data {
         pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::from_static(b"hi"),
@@ -1392,7 +1416,7 @@ fn a_call_no_listener_takes_is_put_through_to_the_user_on_the_user_port() {
         }
     );
 
-    link.deliver(crate::session::Received::Connected).unwrap();
+    link.deliver(link_up()).unwrap();
     settle(&mut rose);
     assert_eq!(r.heard(), vec![on(lci(1), PacketBody::CallAccepted)]);
     link.deliver(crate::session::Received::Data {
@@ -1453,7 +1477,7 @@ fn a_call_whose_link_ends_as_it_comes_up_is_cleared_not_accepted() {
         r.sends(&mut rose, &call_for_a_user(THERE, HERE));
         settle(&mut rose);
         let (_, _, link) = link_to_the_user(&mgmt_rx);
-        link.deliver(crate::session::Received::Connected).unwrap();
+        link.deliver(link_up()).unwrap();
         link.send_closed(why);
         settle(&mut rose);
         assert_eq!(
@@ -1529,7 +1553,7 @@ async fn a_caller_that_clears_a_held_call_abandons_it_with_its_cause() {
     });
     assert_eq!(
         held.abandoned().await,
-        crate::session::Closed::Cleared { cause: 0x09, diagnostic: 0x42 }
+        crate::session::Closed::Cleared { cause: 0x09, diagnostic: 0x42, failed_at: None }
     );
     drop(held);
     neighbored.stop();
@@ -1571,6 +1595,45 @@ fn a_call_the_far_end_clears_tells_its_session_the_cause_and_diagnostic() {
         Ok(Some(crate::session::Received::Closed(why))) => Some(why),
         _ => None,
     });
-    assert_eq!(closed, Some(crate::session::Closed::Cleared { cause: 0x09, diagnostic: 0x42 }));
+    assert_eq!(
+        closed,
+        Some(crate::session::Closed::Cleared { cause: 0x09, diagnostic: 0x42, failed_at: None })
+    );
     neighbored.stop();
+}
+
+#[test]
+fn a_clear_that_says_where_the_call_failed_tells_its_session() {
+    let (mut rose, _l, r) = switching();
+    let (mut reader, _writer) = place_call(&mut rose);
+    let at = Failed { call: id("VE7APU"), address: address(ELSEWHERE) };
+    let body = PacketBody::ClearRequest {
+        cause: Cause::NumberBusy,
+        diagnostic: 0x42,
+        facilities: at.encode().into(),
+    };
+    r.sends(&mut rose, &on(lci(1), body));
+    assert_eq!(
+        told(&mut reader),
+        vec![
+            linked(r.via),
+            crate::session::Received::Closed(crate::session::Closed::Cleared {
+                cause: 0x01,
+                diagnostic: 0x42,
+                failed_at: Some(at),
+            }),
+        ]
+    );
+}
+
+#[test]
+fn a_call_waiting_on_its_neighbors_link_is_told_when_the_link_comes_up() {
+    let (mut rose, _r, _mgmt_rx) = user_port_switch();
+    let via = super::Via { id: id("N0L"), port: crate::port::num(1) };
+    let all = protocol::rose::route::Mask::new(10).expect("a mask");
+    rose.routes.add(address(THERE), all, via);
+    let (mut reader, _writer) = place_call(&mut rose);
+    assert_eq!(told(&mut reader), vec![]);
+    rose.link_up(via);
+    assert_eq!(told(&mut reader), vec![linked(via)]);
 }

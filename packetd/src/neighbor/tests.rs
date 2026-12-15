@@ -91,7 +91,11 @@ async fn polling_hears_a_link_come_up_and_go() {
     adopt(&mut links, via(), session, 7);
     assert_eq!(links.own(via()), Some(&7));
     assert_eq!(links.poll(), Polled::default(), "nothing said yet");
-    attachment.room().expect("the link is there").expect("room").send(Received::Connected);
+    attachment
+        .room()
+        .expect("the link is there")
+        .expect("room")
+        .send(Received::Connected(session::Established::Loopback));
     assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![] });
     drop(attachment);
     assert_eq!(links.poll(), Polled { up: vec![], lost: vec![via()] });
@@ -104,7 +108,11 @@ fn a_link_is_up_once_it_says_so_and_until_it_is_forgotten() {
     let (reader, writer) = session.split();
     links.links.insert(via(), Link { reader, writer, up: false, queued: VecDeque::new(), own: 0 });
     assert!(!links.is_up(via()), "placed, and not yet up");
-    attachment.room().expect("the link is there").expect("room").send(Received::Connected);
+    attachment
+        .room()
+        .expect("the link is there")
+        .expect("room")
+        .send(Received::Connected(session::Established::Loopback));
     let _ = links.poll();
     assert!(links.is_up(via()));
     links.forget(via());

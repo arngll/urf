@@ -1637,6 +1637,32 @@ fn a_call_given_two_tries_counts_the_t1_expiries_of_its_xid_and_its_sabm_togethe
     assert_eq!(sent_kinds(&last), vec![]);
 }
 
+#[test]
+fn a_link_asking_for_a_connection_says_which_attempt_is_out_and_how_many_there_can_be() {
+    let mut ctx = link_context().with_version(Version::V20);
+    let idle = Link::Disconnected(Disconnected);
+    assert_eq!(idle.attempt(&ctx), None);
+    let (link, _sabm) = idle.handle(&mut ctx, Event::ConnectRequest);
+    assert_eq!(link.attempt(&ctx), Some(Attempt { number: 1, of: 11 }));
+    let (link, _sabm) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(link.attempt(&ctx), Some(Attempt { number: 2, of: 11 }));
+    let (link, _up) = link.handle(&mut ctx, Event::FrameReceived(ua_response()));
+    assert_eq!(link.attempt(&ctx), None);
+}
+
+#[test]
+fn the_tries_a_call_is_given_bound_its_attempts_and_its_xid_spends_them() {
+    let mut ctx = link_context().with_call_tries(std::num::NonZeroU8::new(4));
+    let (link, _xid) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);
+    assert_eq!(link.attempt(&ctx), None);
+    let (link, _xid_again) = link.handle(&mut ctx, Event::T1Expired);
+    let answer = xid_response(&ctx);
+    let (link, _sabme) = link.handle(&mut ctx, Event::FrameReceived(answer));
+    assert_eq!(link.attempt(&ctx), Some(Attempt { number: 1, of: 3 }));
+    let (link, _sabme) = link.handle(&mut ctx, Event::T1Expired);
+    assert_eq!(link.attempt(&ctx), Some(Attempt { number: 2, of: 3 }));
+}
+
 // --- Arm 6: AwaitingRelease + UA received → Disconnected ---
 
 #[test]
@@ -1926,11 +1952,7 @@ fn a_dm_while_connected_or_recovering_brings_the_link_down() {
         assert!(matches!(link, Link::Disconnected(_)), "{name}");
         assert!(effects.transmit.is_empty(), "{name}: nobody to answer");
         assert_eq!(effects.timers, Timers::stop(TimerId::T1).and_stop(TimerId::T3), "{name}");
-        assert_eq!(
-            effects.indications,
-            vec![Indication::Disconnect { remote: remote() }],
-            "{name}"
-        );
+        assert_eq!(effects.indications, vec![Indication::NoLink { remote: remote() }], "{name}");
     }
 }
 
@@ -3428,10 +3450,7 @@ fn a_dm_on_a_link_that_is_up_hands_out_what_the_peer_sent_first() {
         let (link, effects) = link.handle(&mut ctx, Event::FrameReceived(dm_response()));
         assert_eq!(
             (link.to_string(), effects.indications),
-            (
-                "Disconnected".to_string(),
-                vec![unread(), Indication::Disconnect { remote: remote() }]
-            )
+            ("Disconnected".to_string(), vec![unread(), Indication::NoLink { remote: remote() }])
         );
     }
 }

@@ -10,10 +10,6 @@ impl Circuit {
         matches!(self.state, State::Connected { .. })
     }
 
-    fn window(&self) -> Window {
-        self.window
-    }
-
     /// The far end said stop.
     fn peer_choked(&self) -> bool {
         self.peer_choked

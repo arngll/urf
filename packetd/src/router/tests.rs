@@ -168,6 +168,48 @@ fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
 /// An integration test reaches this only when its caller happens
 /// to go before its circuit does, so it is asserted here.
 #[test]
+fn a_call_tells_its_session_each_attempt_the_first_neighbors_link_and_what_was_established() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let policy = PortPolicy { quality: Quality::new(200).expect("a quality"), normalize: false };
+    let nodes = Nodes {
+        alias: Alias::BLANK,
+        entries: vec![protocol::netrom::routing::NodesEntry {
+            destination: id("W1AW"),
+            alias: Alias::BLANK,
+            best_neighbor: via.id,
+            quality: Some(Quality::new(150).expect("a quality")),
+        }],
+    };
+    router.table.heard_nodes(via, policy, &nodes);
+    let (session, mut caller) = session::attach();
+    let (routing, _routed) = tokio::sync::oneshot::channel();
+    router.on_command(Command::Connect { node: id("W1AW"), user: id("N7LEM"), session, routing });
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    router.link_up(via);
+    router.drive(circuit, |c| c.t1_expired(Instant::now()));
+    router.on_local(
+        via,
+        &Frame::new(
+            NetworkHeader::new(id("W1AW").into(), id("NJ7P-1").into(), 7),
+            &TransportHeader::new(1, 1, 5, 9, Opcode::ConnectAck),
+            &[2],
+        ),
+    );
+    let told: Vec<Received> = std::iter::from_fn(|| caller.try_recv()).collect();
+    let window = std::num::NonZeroU8::new(2).expect("a window");
+    assert_eq!(
+        told,
+        [
+            Received::Progress(Progress::Attempt { number: 1, of: 6 }),
+            Received::Progress(Progress::Linked(via)),
+            Received::Progress(Progress::Attempt { number: 2, of: 6 }),
+            Received::Connected(Established::Netrom { window, through: Some(via) }),
+        ]
+    );
+}
+
+#[test]
 fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
     let (mut router, small, _large, _frames) = test_router();
     let call = |s: &str| station::Id::try_from(s).expect("a station");
@@ -257,7 +299,7 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
     // And the caller is connected, not refused.
     let connected = testkit::polled(std::time::Duration::from_secs(5), || caller.try_recv())
         .expect("nothing said");
-    assert_eq!(connected, session::Received::Connected);
+    assert_eq!(connected, session::Received::Connected(session::Established::Loopback));
 }
 
 /// A service that answers on no advertised alias is still ours.
@@ -757,7 +799,8 @@ impl Inp3Node {
             if let switch::Command::NewLink(born) = command
                 && let switch::Served::Router(end) = born.served
             {
-                end.deliver(Received::Connected).expect("the router reads");
+                end.deliver(Received::Connected(session::Established::Loopback))
+                    .expect("the router reads");
                 self.end = Some(end);
             }
         }
@@ -978,7 +1021,14 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
     };
     let mut answered = held.answer();
     assert!(router.step(Picked::Nothing, router.now));
-    let _session = answered.try_recv().expect("answered").expect("accepted");
+    let mut session = answered.try_recv().expect("answered").expect("accepted");
+    assert_eq!(
+        session.try_recv(),
+        Some(Received::Connected(Established::Netrom {
+            window: std::num::NonZeroU8::new(4).expect("a window"),
+            through: Some(Via { id: call("VK2AAA"), port: small }),
+        }))
+    );
     assert_eq!(
         netrom_frames_sent(&attachment),
         vec![

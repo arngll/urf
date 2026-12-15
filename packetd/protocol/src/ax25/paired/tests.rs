@@ -203,7 +203,9 @@ impl End {
         }
         for indication in &effects.indications {
             match indication {
-                Indication::Disconnect { .. } | Indication::Error { .. } => self.reset = true,
+                Indication::Disconnect { .. }
+                | Indication::NoLink { .. }
+                | Indication::Error { .. } => self.reset = true,
                 Indication::Data { data, .. } => self.delivered.push(number(data)),
                 Indication::DataRequestRejected { data, .. } => {
                     self.refused = Some(data.clone());

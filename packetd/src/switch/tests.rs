@@ -1554,6 +1554,26 @@ fn route_frame_ax25_existing_link_routes_frame() {
 }
 
 #[test]
+fn a_call_of_ours_heard_repeated_goes_to_the_link_that_placed_it() {
+    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let (link_tx, link_rx) = crossbeam_channel::bounded(64);
+    handle.insert_link((id("N7LEM"), id("NJ7P")), LinkEntry::new(VHF, link_tx).0);
+    let mut sabm = Frame::command_u(
+        id("N7LEM"),
+        id("NJ7P"),
+        protocol::ax25::Unnumbered::Sabm,
+        urf_protocol::ax25::Poll::Poll,
+    );
+    sabm.along(&[(id("VK3XX"), false)]);
+    handle.route_frame(VHF, &sabm.encode());
+    assert!(link_rx.try_recv().is_err());
+    sabm.along(&[(id("VK3XX"), true)]);
+    handle.route_frame(VHF, &sabm.encode());
+    let heard = link_rx.try_recv().expect("the link hears its own call repeated");
+    assert_eq!(heard.path().hops().collect::<Vec<_>>(), [(id("VK3XX"), true)]);
+}
+
+#[test]
 fn route_frame_arngll_relay() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
 

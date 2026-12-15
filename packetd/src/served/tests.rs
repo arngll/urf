@@ -106,7 +106,7 @@ async fn a_session_that_let_go_is_said_to_be_gone() {
     let mut served = Served::new(attachment);
     drop(session);
     assert_eq!(served.deliver(Bytes::from_static(b"nobody")), Handed::Gone);
-    assert_eq!(served.tell(Received::Connected), Handed::Gone);
+    assert_eq!(served.tell(Received::Connected(session::Established::Loopback)), Handed::Gone);
 }
 
 #[tokio::test]

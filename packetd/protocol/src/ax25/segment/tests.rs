@@ -519,3 +519,22 @@ fn a_continuation_repeated_in_a_128_segment_unit_discards_it() {
         }),
     );
 }
+
+#[test]
+fn the_largest_unit_fills_every_segment_and_one_more_octet_is_too_many() {
+    let session = SegmentSession::new();
+    assert_eq!(SegmentSession::largest_unit(256), 32_639);
+    let fits = session.segment_outbound(Pid::NoLayer3, &vec![0; 32_639], 256);
+    assert_eq!(fits.map(|segments| segments.len()), Ok(128));
+    assert_eq!(
+        session.segment_outbound(Pid::NoLayer3, &vec![0; 32_640], 256),
+        Err(Error::TooLarge)
+    );
+}
+
+#[test]
+fn a_frame_with_no_room_for_a_segment_carries_only_what_fits_it_whole() {
+    let session = SegmentSession::new();
+    assert_eq!(SegmentSession::largest_unit(2), 2);
+    assert_eq!(session.segment_outbound(Pid::NoLayer3, b"abc", 2), Err(Error::TooLarge));
+}
