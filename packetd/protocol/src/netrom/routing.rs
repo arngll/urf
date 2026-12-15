@@ -38,6 +38,7 @@
 //! The table is sans-IO and generic over the daemon's port key, `P`:
 //! it needs to tell one port from another, and nothing more.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -373,6 +374,13 @@ pub enum Hop<P> {
 }
 
 impl<P: Copy> Hop<P> {
+    fn rank(&self) -> impl Ord + use<P> {
+        match self {
+            Self::Inp3(r) => (0, r.time.ticks(), r.hops, Reverse(Quality::MIN)),
+            Self::Netrom(r) => (1, 0, 0, Reverse(r.quality)),
+        }
+    }
+
     /// The neighbor it goes through.
     pub fn via(&self) -> Via<P> {
         match self {
@@ -461,6 +469,12 @@ impl<P: Copy + Ord + fmt::Debug> Destination<P> {
     /// The way there: INP3's word before NET/ROM's.
     pub fn hop(&self) -> Option<Hop<P>> {
         self.best_inp3().map(|r| Hop::Inp3(*r)).or_else(|| self.best().map(|r| Hop::Netrom(*r)))
+    }
+
+    fn hop_through(&self, via: Via<P>) -> Option<Hop<P>> {
+        let inp3 = self.inp3.iter().find(|r| r.via == via && !r.is_negative());
+        let netrom = self.routes.iter().find(|r| r.via == via);
+        inp3.map(|r| Hop::Inp3(*r)).or_else(|| netrom.map(|r| Hop::Netrom(*r)))
     }
 
     /// Take an INP3 route: refresh the one through the same neighbor,
@@ -726,6 +740,23 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
         let alias = Alias::new(name)?;
         self.destinations.values().find(|d| d.alias == alias)
+    }
+
+    pub fn advertising(&self, alias: Alias, through: Option<Via<P>>) -> Option<station::Id> {
+        self.destinations
+            .values()
+            .filter(|d| d.alias == alias)
+            .filter_map(|d| {
+                let hop = through.map_or_else(|| d.hop(), |via| d.hop_through(via))?;
+                Some((hop.rank(), d.id))
+            })
+            .min()
+            .map(|(_, id)| id)
+    }
+
+    pub fn advertised_here(&self, alias: Alias) -> Option<station::Id> {
+        let ours = self.applications.iter().find(|(_, (advertised, _))| *advertised == alias);
+        ours.map(|(&id, _)| id).or_else(|| (self.params.alias == alias).then_some(self.params.node))
     }
 
     /// The best route to a node.

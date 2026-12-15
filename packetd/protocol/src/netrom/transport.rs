@@ -19,7 +19,8 @@
 //! Acknowledgments ride on information frames when there is one to
 //! send, and otherwise wait T2 (so several frames share one) unless
 //! the receive window is full.  Choke says stop: a peer's choke holds
-//! our sends until it clears it or T1 gives up waiting, and our own
+//! our sends until it clears it or T1, or the busy time where one is
+//! set, gives up waiting, and our own
 //! choke, set when the consumer has no room, goes out at once and is
 //! withdrawn the same way.
 //!
@@ -157,6 +158,8 @@ pub struct Params {
     pub min_rto: Duration,
     /// The most T1 backs off to.
     pub max_rto: Duration,
+    pub busy: Option<Duration>,
+    pub idle: Option<Duration>,
 }
 
 // ---------------------------------------------------------------------------
@@ -180,6 +183,8 @@ pub struct Timers {
     pub t1: Option<TimerChange>,
     /// The delayed acknowledgment.
     pub t2: Option<TimerChange>,
+    pub busy: Option<TimerChange>,
+    pub idle: Option<TimerChange>,
 }
 
 /// Why a circuit is gone.
@@ -197,6 +202,8 @@ pub enum Closed {
     /// N2 expiries of T1 with no answer.
     #[strum(serialize = "no answer")]
     Timeout,
+    #[strum(serialize = "idle")]
+    Idle,
 }
 
 /// A node's user asks for a circuit; `accept` or `refuse` answers.
@@ -345,6 +352,7 @@ pub struct Circuit {
     /// end has taken everything it wrote, since the far end would never
     /// see what it had not acknowledged.
     goodbye: bool,
+    ends_as: Closed,
     peer_choked: bool,
     /// The frame whose round trip is being measured, and since when.
     measuring: Option<(Seq<Mod256>, Instant)>,
@@ -408,6 +416,7 @@ impl Circuit {
             params,
             outbox: VecDeque::new(),
             goodbye: false,
+            ends_as: Closed::Local,
             peer_choked: false,
             measuring: None,
             rtt,
@@ -456,8 +465,7 @@ impl Circuit {
         request: &ConnectRequestInfo,
         params: Params,
     ) -> (Self, Asked) {
-        let proposed = Window::new(request.window)
-            .map_or(params.window, |proposed| proposed.min(params.window));
+        let proposed = Window::new(request.window).unwrap_or(params.window);
         let remote = CircuitId::new(header.circuit_index(), header.circuit_id());
         let unmeasured_rto = far_ends_t1(request).unwrap_or(params.min_rto);
         let mut circuit = Self::new(
@@ -536,6 +544,13 @@ impl Circuit {
         self.unacked.outstanding()
     }
 
+    pub fn run_as(&mut self, params: Params) {
+        if self.rtt.rto().is_none() {
+            self.rtt = JacobsonKarels::new(params.max_rto);
+        }
+        self.params = params;
+    }
+
     // --- what the session does ---
 
     /// Take the far end's request, at the smaller of the windows.
@@ -544,11 +559,13 @@ impl Circuit {
         let State::AwaitingAccept { remote, proposed } = self.state else {
             return effects;
         };
-        self.window = proposed;
-        self.unacked = sending(proposed);
-        self.reseq = receiving(proposed);
+        let window = proposed.min(self.params.window);
+        self.window = window;
+        self.unacked = sending(window);
+        self.reseq = receiving(window);
         self.state = State::Connected { remote };
         self.send_ack_of_request(&mut effects, remote);
+        self.stir(&mut effects);
         effects
     }
 
@@ -583,6 +600,7 @@ impl Circuit {
         let State::Connected { remote } = self.state else {
             return effects;
         };
+        self.stir(&mut effects);
         self.pump(now, &mut effects, remote);
         effects
     }
@@ -629,7 +647,7 @@ impl Circuit {
     /// to end it, the end is ours; otherwise it is the far end's.
     fn end(&mut self, effects: &mut Effects) {
         match self.state {
-            State::AwaitingDisconnectAck { .. } => self.close(effects, Closed::Local),
+            State::AwaitingDisconnectAck { .. } => self.close(effects, self.ends_as),
             State::Connected { .. } | State::AwaitingAccept { .. } | State::AwaitingAck { .. } => {
                 self.close(effects, Closed::Peer);
             }
@@ -738,6 +756,7 @@ impl Circuit {
         let remote = CircuitId::new(header.tx_seq(), header.rx_seq());
         self.state = State::Connected { remote };
         effects.tell(Indication::Connected { window });
+        self.stir(effects);
         self.pump(now, effects, remote);
     }
 
@@ -775,7 +794,7 @@ impl Circuit {
             State::Connected { remote, .. } => {
                 // A choke that was never withdrawn is not waited on
                 // for ever.
-                self.peer_choked = false;
+                self.peer_choked &= self.params.busy.is_some();
                 if self.given_up() {
                     Self::send_disconnect_request(&mut effects, remote);
                     self.close(&mut effects, Closed::Timeout);
@@ -795,6 +814,29 @@ impl Circuit {
             State::AwaitingAccept { .. } | State::Closed => {}
         }
         effects
+    }
+
+    pub fn busy_expired(&mut self, now: Instant) -> Effects {
+        let mut effects = Effects::default();
+        if let State::Connected { remote } = self.state {
+            self.peer_choked = false;
+            self.pump(now, &mut effects, remote);
+        }
+        effects
+    }
+
+    pub fn idle_expired(&mut self) -> Effects {
+        if self.goodbye || !matches!(self.state, State::Connected { .. }) {
+            return Effects::default();
+        }
+        self.ends_as = Closed::Idle;
+        self.disconnect()
+    }
+
+    fn stir(&self, effects: &mut Effects) {
+        if let Some(idle) = self.params.idle {
+            effects.timers.idle = Some(TimerChange::Start(idle));
+        }
     }
 
     /// T2 ran out: the acknowledgment goes on its own.
@@ -865,7 +907,8 @@ impl Circuit {
     /// what stops waiting on a choke whose withdrawal was lost, as
     /// LinBPQ runs its session timer while choked with data queued.
     fn time_sending(&mut self, effects: &mut Effects, was_idle: bool) {
-        let choked_with_a_queue = self.peer_choked && !self.outbox.is_empty();
+        let choked_with_a_queue =
+            self.params.busy.is_none() && self.peer_choked && !self.outbox.is_empty();
         if (was_idle && !self.unacked.is_empty()) || (choked_with_a_queue && !self.t1_running) {
             self.start_t1(effects);
         }
@@ -970,6 +1013,12 @@ impl Circuit {
                 self.start_t1(effects);
             }
         }
+        if let Some(busy) = self.params.busy
+            && (choke || self.peer_choked)
+        {
+            let waits = if choke { TimerChange::Start(busy) } else { TimerChange::Stop };
+            effects.timers.busy = Some(waits);
+        }
         self.peer_choked = choke;
         if nak
             && self.naks < self.params.n2
@@ -1009,6 +1058,7 @@ impl Circuit {
         }
         // At V(R) or ahead of it: kept, a copy already held staying.
         self.reseq.insert(seq, Held { more_follows, data });
+        self.stir(effects);
         self.take_received(effects);
         if self.reseq.vr() == expected {
             // Ahead of us: the far end told what we need.
@@ -1087,6 +1137,8 @@ impl Circuit {
         self.state = State::Closed;
         self.stop_t1(effects);
         self.stop_t2(effects);
+        effects.timers.busy = self.params.busy.map(|_| TimerChange::Stop);
+        effects.timers.idle = self.params.idle.map(|_| TimerChange::Stop);
         self.outbox.clear();
         self.unacked.restart();
         self.taken_while_choked = 0;
@@ -1105,6 +1157,20 @@ impl Circuit {
 /// it, in the sequence bytes, TX the index and RX the id.
 fn reset(pair: CircuitId) -> TransportHeader {
     TransportHeader::new(pair.index, pair.id, pair.index, pair.id, Opcode::Reset)
+}
+
+fn stray(named: CircuitId, header: &TransportHeader) -> Option<TransportHeader> {
+    match header.opcode() {
+        Opcode::ConnectAck if !header.is_connection_refused() => Some(TransportHeader::new(
+            header.tx_seq(),
+            header.rx_seq(),
+            0,
+            0,
+            Opcode::DisconnectRequest,
+        )),
+        Opcode::DisconnectAck => None,
+        _ => Some(reset(named)),
+    }
 }
 
 fn refusal(pair: CircuitId) -> TransportHeader {
@@ -1185,7 +1251,7 @@ impl Circuits {
             _ => named,
         };
         self.drive_from(origin, header.opcode(), local, |c| c.on_frame(now, header, info))
-            .unwrap_or(Demuxed::Unknown { named, answer: Some(reset(named)) })
+            .unwrap_or_else(|| Demuxed::Unknown { named, answer: stray(named, header) })
     }
 
     /// A connect request: the circuit it asked for before, if this is

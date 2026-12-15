@@ -616,7 +616,8 @@ the protocol.  AX.25 follows the specification's rule for a
 disconnect requested while a link is being set up: the attempts go
 on, and if the far end answers with a UA after all, the link is
 disconnected at once.  NET/ROM stops sending CONNECT REQUESTs, and a
-CONNECT ACK that arrives afterwards is answered with a reset.  ROSE
+CONNECT ACK that arrives afterwards is answered with a DISCONNECT
+REQUEST for the circuit it made.  ROSE
 sends a CLEAR REQUEST, with the client's cause if it gives one.
 Ending the stream `Dial` returned, by contrast, abandons nothing, so
 that a lost connection never costs a client a call the grace period

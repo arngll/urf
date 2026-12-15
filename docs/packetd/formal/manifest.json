@@ -98,6 +98,7 @@
   "digipeat_stops_early.cfg": {"spec":"digipeat","expect":"violates","invariant":"ConsumesTheWholeRun"},
   "digipeat_takes_others_hop.cfg": {"spec":"digipeat","expect":"violates","invariant":"TakenExactly"},
   "netrom_circuit.cfg": {"spec":"netrom_circuit","expect":"holds"},
+  "netrom_circuit_busy.cfg": {"spec":"netrom_circuit","expect":"holds"},
   "rose_call.cfg": {"spec":"rose_call","expect":"holds"},
   "rose_call_unrequeued.cfg": {"spec":"rose_call","expect":"violates","invariant":"ResetLosesNothing"},
   "rose_splice_accepts_early.cfg": {"spec":"rose_splice","expect":"violates","invariant":"AcceptedOnlyWithALink"},

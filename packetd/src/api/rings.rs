@@ -50,6 +50,7 @@ const LARGEST_PACKET: u32 = 32_639;
 fn local(why: session::Closed) -> Option<Local> {
     match why {
         session::Closed::LinkFailure => Some(Local::PortDown),
+        session::Closed::Idle => Some(Local::Idle),
         session::Closed::DaemonShutdown => Some(Local::Stopping),
         session::Closed::NoRoute => Some(Local::NoRoute),
         session::Closed::AlreadyLinked | session::Closed::InternodeLink => {
@@ -223,6 +224,10 @@ impl Rings for Netrom {
             through: ax25::NeighborLinked { neighbor, link: link(port) },
         };
         Some((caller, Answer::Held(held)))
+    }
+
+    fn takes(_caller: &netrom::Caller, _settings: &[netrom::Setting]) -> Result<(), Refused> {
+        Ok(())
     }
 
     fn established(

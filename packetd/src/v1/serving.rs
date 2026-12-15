@@ -131,10 +131,18 @@ impl Service {
             local: Some(wire::netrom(router.node(), Some(user))),
             window: 0,
         });
-        let session = match router.connect(dst, user) {
+        let call = router::Call {
+            called: urf::wire::netrom::Called::Node(dst),
+            user,
+            through: None,
+            settings: urf::wire::Settings::default(),
+        };
+        let session = match router.connect(call) {
             Ok((session, routed)) => match routed.await {
                 Ok(Ok(_)) => Ok(session),
-                Ok(Err(router::NotPlaced::NoRoute)) => Err(v1::local::Reason::NoRoute),
+                Ok(Err(router::NotPlaced::NoRoute | router::NotPlaced::SeveralPorts)) => {
+                    Err(v1::local::Reason::NoRoute)
+                }
                 Ok(Err(router::NotPlaced::Full)) => Err(v1::local::Reason::NoRoom),
                 Err(_) => Err(v1::local::Reason::Stopping),
             },

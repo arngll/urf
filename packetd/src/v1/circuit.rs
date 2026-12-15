@@ -561,6 +561,7 @@ fn ended_locally(why: session::Closed) -> Option<v1::local::Reason> {
     match why {
         session::Closed::LinkFailure => Some(Reason::PortDown),
         session::Closed::DaemonShutdown => Some(Reason::Stopping),
+        session::Closed::Idle => Some(Reason::Idle),
         session::Closed::NoRoute => Some(Reason::NoRoute),
         session::Closed::AlreadyLinked | session::Closed::InternodeLink => {
             Some(Reason::AlreadyLinked)

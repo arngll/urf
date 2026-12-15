@@ -60,6 +60,8 @@ use tracing::{debug, info, warn};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::station;
+use urf::wire::Settings;
+use urf::wire::netrom::{self, Setting};
 use urf_protocol::ax25::Pid;
 use urf_protocol::netrom::Opcode;
 
@@ -120,11 +122,17 @@ pub(crate) struct Handle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NoRouter;
 
-/// Whose word the route to a node is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Routing {
-    Netrom,
-    Inp3,
+pub(crate) struct FirstHop {
+    pub(crate) neighbor: station::Id,
+    pub(crate) port: Option<port::Num>,
+}
+
+pub(crate) struct Call {
+    pub(crate) called: netrom::Called,
+    pub(crate) user: station::Id,
+    pub(crate) through: Option<FirstHop>,
+    pub(crate) settings: Settings<Setting>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,16 +140,16 @@ pub(crate) enum NotPlaced {
     /// No way to the node: the circuit was not placed.
     NoRoute,
     Full,
+    SeveralPorts,
 }
 
+type Placed = tokio::sync::oneshot::Receiver<Result<station::Id, NotPlaced>>;
+
 pub(crate) enum Command {
-    /// A circuit to `node` for `user`; what becomes of it is said on
-    /// the attachment, and whose word the route is on `routing`.
     Connect {
-        node: station::Id,
-        user: station::Id,
+        call: Call,
         session: Attachment,
-        routing: tokio::sync::oneshot::Sender<Result<Routing, NotPlaced>>,
+        placed: tokio::sync::oneshot::Sender<Result<station::Id, NotPlaced>>,
     },
     Advertise {
         callsign: station::Id,
@@ -205,23 +213,13 @@ impl Handle {
         self.node
     }
 
-    /// Open a circuit to `node` for `user`.  The session hears
-    /// `Connected`, or `Closed` with why not; the other answer says
-    /// whose word the route was, or that there was none.
-    pub(crate) fn connect(
-        &self,
-        node: station::Id,
-        user: station::Id,
-    ) -> Result<
-        (session::Session, tokio::sync::oneshot::Receiver<Result<Routing, NotPlaced>>),
-        NoRouter,
-    > {
+    pub(crate) fn connect(&self, call: Call) -> Result<(session::Session, Placed), NoRouter> {
         let (attachment, session) = session::attach();
-        let (routing, routed) = tokio::sync::oneshot::channel();
+        let (place, placed) = tokio::sync::oneshot::channel();
         self.commands
-            .send(Command::Connect { node, user, session: attachment, routing })
+            .send(Command::Connect { call, session: attachment, placed: place })
             .map_err(|_| NoRouter)?;
-        Ok((session, routed))
+        Ok((session, placed))
     }
 
     /// Advertise `callsign` as an application of this node, under
@@ -301,6 +299,30 @@ pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Router) {
     (Handle { commands, node: setup.node }, Router::new(setup, commands_rx, nodes_rx, now))
 }
 
+fn tuned(params: &transport::Params, settings: &[Setting]) -> transport::Params {
+    let mut params = params.clone();
+    for setting in settings {
+        match *setting {
+            Setting::Window(k) => {
+                let k = u8::try_from(k.get()).ok().and_then(transport::Window::new);
+                params.window = k.unwrap_or(transport::Window::MAX);
+            }
+            Setting::T1(t1) => {
+                params.min_rto = t1;
+                params.max_rto = params.max_rto.max(t1);
+            }
+            Setting::N2(n2) => params.n2 = u8::try_from(n2.get()).unwrap_or(u8::MAX),
+            Setting::Busy(busy) => params.busy = Some(busy),
+            Setting::Idle(idle) => params.idle = idle,
+            Setting::Paclen(paclen) => {
+                let paclen = usize::try_from(paclen.get()).ok().and_then(NonZeroUsize::new);
+                params.paclen = paclen.map_or(params.paclen, |paclen| paclen.min(params.paclen));
+            }
+        }
+    }
+    params
+}
+
 // ---------------------------------------------------------------------------
 // The router
 // ---------------------------------------------------------------------------
@@ -346,6 +368,8 @@ impl Serving<CircuitId> for Router {
 enum Timer {
     T1(CircuitId),
     T2(CircuitId),
+    Busy(CircuitId),
+    Idle(CircuitId),
     Broadcast,
     Inp3(Inp3Timer),
 }
@@ -379,7 +403,8 @@ pub(crate) struct Router {
     links: Links<Option<Probe>>,
     served: BTreeMap<CircuitId, Served>,
     answered_at: BTreeMap<CircuitId, station::Id>,
-    holding: served::Holding<CircuitId, (), urf::wire::netrom::Setting>,
+    first_hops: BTreeMap<CircuitId, Via<port::Num>>,
+    holding: served::Holding<CircuitId, (), Setting>,
     timers: Timers<Timer>,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
@@ -442,6 +467,8 @@ impl Router {
                 ack_delay: config.ack_delay,
                 min_rto: MIN_RTO,
                 max_rto: MAX_RTO,
+                busy: None,
+                idle: None,
             },
             node_quality: config.quality,
             broadcast_interval: config.broadcast_interval,
@@ -451,6 +478,7 @@ impl Router {
             links: Links::new(Owner::Netrom),
             served: BTreeMap::new(),
             answered_at: BTreeMap::new(),
+            first_hops: BTreeMap::new(),
             holding: served::Holding::default(),
             timers,
             tap: setup.tap,
@@ -851,7 +879,7 @@ impl Router {
             Demuxed::On { circuit, local_node, effects } => {
                 self.apply(circuit, local_node, origin, effects);
             }
-            Demuxed::Unknown { named, answer } => self.unknown(origin, dialled, named, answer),
+            Demuxed::Unknown { named, answer } => self.unknown(via, origin, dialled, named, answer),
         }
     }
 
@@ -869,6 +897,7 @@ impl Router {
     /// dialled, back the way frames to it go.
     fn unknown(
         &mut self,
+        via: Via<port::Num>,
         origin: station::Id,
         dialled: station::Id,
         named: CircuitId,
@@ -883,7 +912,8 @@ impl Router {
             &transport,
             &[],
         );
-        self.send_to(origin, &frame);
+        let hop = self.table.hop(origin).map_or(via, |hop| hop.via());
+        self.send_by(Some(hop), origin, &frame);
     }
 
     /// A NODES broadcast heard: a NET/ROM UI frame to the NODES
@@ -912,72 +942,8 @@ impl Router {
 
     fn on_command(&mut self, command: Command) {
         match command {
-            Command::Connect { node, user, session, routing } => {
-                // A name no node has is an alias, of an application
-                // advertised by one, when the table has it.
-                let node = match self.table.hop(node) {
-                    Some(_) => node,
-                    None => self
-                        .table
-                        .find(&node.to_string())
-                        .map_or(node, |destination| destination.id),
-                };
-                // A callsign this node answers at has no hop and needs
-                // none: the circuit is served here rather than asked
-                // of a neighbor who would only send it back.  The
-                // table knows what this node advertises; the switch
-                // knows everything the station is called, including a
-                // service that answers on no advertised alias.
-                if self.table.is_local(node)
-                    || self.switch.listeners().answers_at(Kind::Netrom, Called::Station(node))
-                {
-                    let _ = routing.send(Ok(Routing::Netrom));
-                    let me = self.node;
-                    info!(%node, %user, "a circuit to ourselves, over the loopback");
-                    let window = self.params.window.get();
-                    let refused = session::Closed::Normal;
-                    crate::loopback::hand_over(
-                        self.switch.listeners(),
-                        session,
-                        node,
-                        refused,
-                        |held| crate::listener::Incoming::Circuit {
-                            port: port::LOCAL,
-                            node: me,
-                            user,
-                            dialled: node,
-                            window,
-                            neighbor: me,
-                            by_inp3: false,
-                            held,
-                        },
-                    );
-                    return;
-                }
-                let Some(hop) = self.table.hop(node) else {
-                    info!(%node, %user, "no route for a circuit");
-                    let _ = routing.send(Err(NotPlaced::NoRoute));
-                    return;
-                };
-                let Ok((id, effects)) =
-                    self.circuits.connect(node, user, self.node, self.params.clone())
-                else {
-                    warn!(%node, %user, "every NET/ROM circuit name is in use");
-                    let _ = routing.send(Err(NotPlaced::Full));
-                    return;
-                };
-                let _ = routing.send(Ok(match hop {
-                    Hop::Inp3(_) => Routing::Inp3,
-                    Hop::Netrom(_) => Routing::Netrom,
-                }));
-                self.served.insert(id, Served::new(session));
-                info!(circuit = %id, %node, %user, "circuit requested");
-                if self.links.is_up(hop.via())
-                    && let Some(served) = self.served.get(&id)
-                {
-                    served.progress(Progress::Linked(hop.via()));
-                }
-                self.apply(id, self.node, node, effects);
+            Command::Connect { call, session, placed } => {
+                let _ = placed.send(self.connect(&call, session));
             }
             Command::Advertise { callsign, alias, quality } => {
                 info!(%callsign, %alias, %quality, "advertising");
@@ -990,6 +956,98 @@ impl Router {
             Command::Route(command) => self.on_route(command),
             Command::Shutdown => unreachable!("handled by the loop"),
         }
+    }
+
+    fn connect(&mut self, call: &Call, session: Attachment) -> Result<station::Id, NotPlaced> {
+        let first_hop = call.through.map(|hop| self.first_hop(hop)).transpose()?;
+        let node = self.node_called(call.called, first_hop)?;
+        let user = call.user;
+        if first_hop.is_none() && self.is_here(node) {
+            info!(%node, %user, "a circuit to ourselves, over the loopback");
+            self.hand_over(node, user, session);
+            return Ok(node);
+        }
+        if first_hop.is_none() && self.table.hop(node).is_none() {
+            info!(%node, %user, "no route for a circuit");
+            return Err(NotPlaced::NoRoute);
+        }
+        let params = tuned(&self.params, &call.settings);
+        let Ok((id, effects)) = self.circuits.connect(node, user, self.node, params) else {
+            warn!(%node, %user, "every NET/ROM circuit name is in use");
+            return Err(NotPlaced::Full);
+        };
+        self.served.insert(id, Served::new(session));
+        if let Some(via) = first_hop {
+            self.first_hops.insert(id, via);
+        }
+        info!(circuit = %id, %node, %user, "circuit requested");
+        if let Some(via) = self.hop(id, node)
+            && self.links.is_up(via)
+            && let Some(served) = self.served.get(&id)
+        {
+            served.progress(Progress::Linked(via));
+        }
+        self.apply(id, self.node, node, effects);
+        Ok(node)
+    }
+
+    fn first_hop(&self, hop: FirstHop) -> Result<Via<port::Num>, NotPlaced> {
+        if let Some(port) = hop.port {
+            return Ok(Via { id: hop.neighbor, port });
+        }
+        let mut known = self.table.neighbors().map(|n| n.via).filter(|via| via.id == hop.neighbor);
+        let via = known.next().ok_or(NotPlaced::NoRoute)?;
+        if known.next().is_some() { Err(NotPlaced::SeveralPorts) } else { Ok(via) }
+    }
+
+    fn node_called(
+        &self,
+        called: netrom::Called,
+        through: Option<Via<port::Num>>,
+    ) -> Result<station::Id, NotPlaced> {
+        let alias = match called {
+            netrom::Called::Alias(alias) => alias,
+            netrom::Called::Node(node) if self.table.hop(node).is_some() => return Ok(node),
+            netrom::Called::Node(node) => {
+                let advertised = self.table.find(&node.to_string());
+                return Ok(advertised.map_or(node, |destination| destination.id));
+            }
+        };
+        let here = || self.table.advertised_here(alias).filter(|_| through.is_none());
+        here().or_else(|| self.table.advertising(alias, through)).ok_or(NotPlaced::NoRoute)
+    }
+
+    fn is_here(&self, node: station::Id) -> bool {
+        // A callsign this node answers at has no hop and needs
+        // none: the circuit is served here rather than asked
+        // of a neighbor who would only send it back.  The
+        // table knows what this node advertises; the switch
+        // knows everything the station is called, including a
+        // service that answers on no advertised alias.
+        self.table.is_local(node)
+            || self.switch.listeners().answers_at(Kind::Netrom, Called::Station(node))
+    }
+
+    fn hand_over(&self, node: station::Id, user: station::Id, session: Attachment) {
+        let (me, window) = (self.node, self.params.window.get());
+        let refused = session::Closed::Normal;
+        crate::loopback::hand_over(self.switch.listeners(), session, node, refused, |held| {
+            Incoming::Circuit {
+                port: port::LOCAL,
+                node: me,
+                user,
+                dialled: node,
+                window,
+                neighbor: me,
+                by_inp3: false,
+                held,
+            }
+        });
+    }
+
+    fn hop(&self, id: CircuitId, remote: station::Id) -> Option<Via<port::Num>> {
+        let given = self.first_hops.get(&id).copied();
+        given.or_else(|| self.table.hop(remote).map(|hop| hop.via()))
     }
 
     fn on_route(&mut self, command: RouteCommand) {
@@ -1093,15 +1151,17 @@ impl Router {
                 &out.header,
                 &out.info,
             );
-            self.send_to(remote, &frame);
+            self.send_by(self.hop(id, remote), remote, &frame);
         }
         self.timers.change(Timer::T1(id), effects.timers.t1, now);
         self.timers.change(Timer::T2(id), effects.timers.t2, now);
+        self.timers.change(Timer::Busy(id), effects.timers.busy, now);
+        self.timers.change(Timer::Idle(id), effects.timers.idle, now);
         for indication in effects.indications {
             match indication {
                 Indication::Connected { window } => {
                     info!(circuit = %id, %remote, %window, "circuit up");
-                    let through = self.table.hop(remote).map(|hop| hop.via());
+                    let through = self.hop(id, remote);
                     let window = window.into();
                     self.tell(id, Received::Connected(Established::Netrom { window, through }));
                 }
@@ -1110,8 +1170,11 @@ impl Router {
                     info!(circuit = %id, %remote, %why, "circuit closed");
                     self.timers.cancel(Timer::T1(id));
                     self.timers.cancel(Timer::T2(id));
+                    self.timers.cancel(Timer::Busy(id));
+                    self.timers.cancel(Timer::Idle(id));
                     let why = match why {
                         transport::Closed::Timeout => session::Closed::Timeout,
+                        transport::Closed::Idle => session::Closed::Idle,
                         transport::Closed::Refused
                         | transport::Closed::Peer
                         | transport::Closed::Local => session::Closed::Normal,
@@ -1126,7 +1189,7 @@ impl Router {
 
     fn established(&self, id: CircuitId) -> Option<Established> {
         let circuit = self.circuits.get(id)?;
-        let through = self.table.hop(circuit.remote_node()).map(|hop| hop.via());
+        let through = self.hop(id, circuit.remote_node());
         Some(Established::Netrom { window: circuit.window().into(), through })
     }
 
@@ -1134,8 +1197,7 @@ impl Router {
         self.served.iter().filter_map(move |(id, served)| {
             let circuit = self.circuits.get(*id)?;
             circuit.attempt()?;
-            let hop = self.table.hop(circuit.remote_node())?;
-            (hop.via() == via).then_some(served)
+            (self.hop(*id, circuit.remote_node())? == via).then_some(served)
         })
     }
 
@@ -1152,6 +1214,7 @@ impl Router {
         self.table.set_active(remote, in_use);
         if self.circuits.get(id).is_none() {
             self.answered_at.remove(&id);
+            self.first_hops.remove(&id);
         }
     }
 
@@ -1192,7 +1255,9 @@ impl Router {
     fn poll_answers(&mut self) {
         while let Some(answer) = self.holding.next() {
             match answer {
-                served::Answer::Accept(id, (), reply, _) => reply.send(self.accept_held(id)),
+                served::Answer::Accept(id, (), reply, settings) => {
+                    reply.send(self.accept_held(id, &settings));
+                }
                 served::Answer::Refuse(id, (), _) => {
                     self.answered_at.remove(&id);
                     self.drive(id, Circuit::refuse);
@@ -1201,14 +1266,18 @@ impl Router {
         }
     }
 
-    fn accept_held(&mut self, id: CircuitId) -> Option<session::Session> {
+    fn accept_held(&mut self, id: CircuitId, settings: &[Setting]) -> Option<session::Session> {
         if !self.circuits.get(id).is_some_and(Circuit::awaits_accept) {
             self.answered_at.remove(&id);
             return None;
         }
         let (attachment, session) = session::attach();
         self.served.insert(id, Served::new(attachment));
-        self.drive(id, Circuit::accept);
+        let params = tuned(&self.params, settings);
+        self.drive(id, |c| {
+            c.run_as(params);
+            c.accept()
+        });
         if let Some(established) = self.established(id) {
             self.tell(id, Received::Connected(established));
         }
@@ -1217,9 +1286,8 @@ impl Router {
 
     // --- links ---
 
-    /// A frame from this node to `node`, by the best route.
-    fn send_to(&mut self, node: station::Id, frame: &Frame) {
-        if let Some(via) = self.table.hop(node).map(|hop| hop.via()) {
+    fn send_by(&mut self, hop: Option<Via<port::Num>>, node: station::Id, frame: &Frame) {
+        if let Some(via) = hop {
             self.send_via(via, Bytes::from(frame.encode()))
         } else {
             warn!(%node, "no route; frame dropped");
@@ -1274,6 +1342,8 @@ impl Router {
             match timer {
                 Timer::T1(id) => self.drive(id, |c| c.t1_expired(now)),
                 Timer::T2(id) => self.drive(id, Circuit::t2_expired),
+                Timer::Busy(id) => self.drive(id, |c| c.busy_expired(now)),
+                Timer::Idle(id) => self.drive(id, Circuit::idle_expired),
                 Timer::Broadcast => {
                     self.table.age();
                     self.broadcast();
@@ -1413,6 +1483,9 @@ impl Linked<Option<Probe>> for Router {
 
     fn link_lost(&mut self, via: Via<port::Num>) {
         self.links.forget(via);
+        let circuits = &self.circuits;
+        let asking = |id: &CircuitId| circuits.get(*id).is_some_and(|c| c.attempt().is_some());
+        self.first_hops.retain(|id, hop| *hop != via || asking(id));
         self.table.link_lost(via);
         if self.table.interlink_lost(via) {
             self.tell_all_rifs(Telling::Negative { always: true });

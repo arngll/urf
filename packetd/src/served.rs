@@ -441,7 +441,7 @@ impl<S> Drop for Held<S> {
 }
 
 pub(crate) enum Answer<K, V, S> {
-    Accept(K, V, Reply, #[expect(dead_code)] Settings<S>),
+    Accept(K, V, Reply, Settings<S>),
     Refuse(K, V, Option<Clear>),
 }
 

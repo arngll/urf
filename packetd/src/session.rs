@@ -147,6 +147,7 @@ pub(crate) enum Closed {
     FrameReject,
     /// Retries exhausted with no answer.
     Timeout,
+    Idle,
     /// The link failed underneath us.
     LinkFailure,
     /// packetd is shutting down and took the link with it.

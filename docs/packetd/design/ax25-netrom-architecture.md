@@ -2027,8 +2027,16 @@ indications), and the router owns the timers.  Model:
   Connected, AwaitingDisconnectAck, Closed.  The circuit is gone
   exactly when `Indication::Closed` has been given, with why:
   `Refused`, `Peer`, `Local`, `Timeout`.  A retransmitted connect
-  request gets its acknowledgment again.  A frame naming no circuit
-  here, other than a reset or a connect request, is answered with a
+  request gets its acknowledgment again.  A connect acknowledgment
+  naming no circuit here answers a call this end has given up, and the
+  far end has a circuit for it.  It is answered with a disconnect
+  request naming that circuit, which the acknowledgment has just told
+  us, since every implementation takes one; a reset would leave the
+  circuit up on Linux, which ignores resets unless told otherwise, and
+  on JNOS2, which has none (urf-1nm.6.6).  The disconnect
+  acknowledgment that comes back names no circuit either, and is not
+  answered.  Any other frame naming no circuit
+  here, but a reset or a connect request, is answered with a
   reset naming its pair in the index and id bytes and, as LinBPQ has
   it, the sequence bytes; a reset from a circuit's far node naming
   its far pair either way closes it, `Local` if ours was asking to
@@ -2101,7 +2109,16 @@ indications), and the router owns the timers.  Model:
   something is unacknowledged, a request is out, or the far end's
   choke holds a piece back, so a choke whose withdrawal was lost is
   not waited on forever, as LinBPQ runs its session timer while
-  choked with data queued (ukza-831.96.59).
+  choked with data queued (ukza-831.96.59).  A circuit can be asked to
+  wait on a choke for a time of its own (`Params::busy`), as Linux and
+  JNOS2 do: each choked acknowledgment starts that time over, its
+  running out clears the choke, and T1 then neither runs for a piece
+  the choke holds nor clears it.  `netrom_circuit_busy.cfg` checks the
+  circuit run so.
+- **Idle.**  A circuit with an idle time (`Params::idle`) disconnects
+  as a goodbye does when that long has gone by with no information
+  sent or taken, and closes with `Idle`.  An acknowledgment is not
+  traffic.
 - **`Circuits`** finds a frame's circuit by our index and id, a
   connect request's by the origin node and the requester's pair, and
   forgets a circuit that closed.  A frame drives the circuit it names
@@ -2898,8 +2915,7 @@ A RIF off a link, an I-frame starting 0xFF, teaches the table
 (`heard_rif`).  `Routes` reports an INP3 route at `inp3_quality`
 with its hops and round-trip time, and a NET/ROM route with its
 obsolescence count (`router::Word`).  A circuit placed by an INP3 route is reported with protocol
-INP3 at both ends (`Routing::Inp3` from the router, `by_inp3` in the
-offer); an INP3 endpoint is the same circuit, whose word the route
+INP3 at both ends (`by_inp3` in the offer); an INP3 endpoint is the same circuit, whose word the route
 is the router says.  `call --protocol inp3` places one.  INP3 is
 routing, not transport, so a circuit is offered to the listeners of
 the route's own kind first and to the other kind's when none takes
@@ -4506,6 +4522,13 @@ A window is cut to what the link's modulus can count.  The options of an
 `Answer` come after any XID the caller sent first, so they can lower
 what it settled and not raise it.
 
+On a NET/ROM circuit, the window is the one proposed, or with an `Answer`
+the most accepted.  T1 is the least the transport timeout is, whatever
+the round trip measured, and what the connect request tells the far end;
+backed off, it goes no higher than ten minutes or the T1 asked for,
+whichever is longer.  Paclen is never more than the node's own, which is
+what one frame carries.
+
 **RG2.  Loopback.**  Binding a name adds its loopback route and closing
 the endpoint removes it.  A call that takes it rings, and is answered,
 rejected or abandoned, as one off the air is, without anything going on
@@ -4520,7 +4543,18 @@ circuit reports channel 0.
 **RG3.  NET/ROM aliases.**  An alias resolves to the node advertising it
 whose route is best, and among equals to the lowest callsign.  When the
 request names a first neighbor, only nodes reachable through it are
-considered.
+considered.  An alias this station advertises is its own, unless the
+request names a first neighbor.
+
+For NET/ROM, configured and learned routes are kept in one table, where a
+configured one has the quality it was given, and the best of them is
+used: rules 3 and 4 are one lookup.  A first neighbor the request names
+carries the call even where the table has no route through it.  Named
+without a port, it is the neighbor of that callsign, and if it is one on
+several ports the request does not say enough.  When the link to it
+fails, an established circuit carries on over the table's best route,
+while a call still being placed keeps to the neighbor it was given until
+its attempts run out.
 
 **LM1.  A frame's link mode** is, in this order, the one it was given,
 by its circuit or by the request that sent it; that of the configured

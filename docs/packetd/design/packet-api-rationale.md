@@ -395,6 +395,12 @@ call that has connected reports that it did and changes nothing.  Ending
 the circuit instead was the alternative, but the client would then have
 disconnected a far end it had not yet been told of.
 
+**Abandoning a NET/ROM call (LC4).**  A CONNECT ACK for a call already
+abandoned was to be answered with a reset.  Linux ignores a reset unless
+told otherwise and JNOS2 has none, so the far end's circuit would have
+stayed up.  It is answered with a DISCONNECT REQUEST, which every
+implementation takes.
+
 **Stale and forgotten descriptors (DS3, DS4, LC6, CL4).**  The instance
 is checked first because the key that made an earlier instance's
 descriptors is gone, so nothing else about them can be checked.

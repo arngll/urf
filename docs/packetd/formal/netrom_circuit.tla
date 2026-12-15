@@ -3,7 +3,8 @@
 \* a far end can.
 \*
 \* Matches protocol/src/netrom/transport.rs: connect, answer, accept,
-\* refuse, send, room, disconnect, on_frame, t1_expired, t2_expired.
+\* refuse, send, room, disconnect, on_frame, t1_expired, t2_expired,
+\* busy_expired.
 \* Sequence numbers are naturals here and go on the wire mod SeqMod,
 \* so what the code decides from wire values is checked against what
 \* was really sent: a frame taken as V(R) is V(R), a frame kept ahead
@@ -82,11 +83,13 @@ CONSTANTS
     Window,         \* frames unacknowledged at once
     SeqMod,         \* the sequence space (256 on the wire)
     MaxRetries,     \* N2: T1 expiries before giving up
+    BusyTimer,
     MaxEvents       \* Bound on total events (for a finite model)
 
 ASSUME Window >= 1
 ASSUME 2 * Window <= SeqMod
 ASSUME MaxRetries >= 1
+ASSUME BusyTimer \in BOOLEAN
 ASSUME MaxEvents >= 1
 
 States == {"AwaitingAck", "AwaitingAccept", "Connected", "AwaitingDisconnectAck", "Closed"}
@@ -241,7 +244,7 @@ SessionSend ==
     /\ LET k == IF peer_choked THEN 0 ELSE Min(outbox + 1, Window - Hold)
        IN /\ vs' = vs + k
           /\ outbox' = outbox + 1 - k
-          /\ t1' = (Hold + k > 0 \/ (peer_choked /\ outbox + 1 - k > 0))
+          /\ t1' = (Hold + k > 0 \/ (~BusyTimer /\ peer_choked /\ outbox + 1 - k > 0))
           /\ IF k > 0 THEN Piggyback ELSE UNCHANGED <<last_acked, t2>>
     /\ UNCHANGED <<state, va, peer_choked, choked, retries, naks, naked, vr, reseq, peer_vs, misdelivered, goodbye>>
 
@@ -274,7 +277,7 @@ PeerAck ==
                    /\ t2' = FALSE
                    /\ UNCHANGED last_acked
               ELSE /\ UNCHANGED state
-                   /\ t1' = (hold1 + k > 0 \/ (choke /\ outbox - k > 0))
+                   /\ t1' = (hold1 + k > 0 \/ (~BusyTimer /\ choke /\ outbox - k > 0))
                    /\ IF k > 0 \/ resends
                       THEN Piggyback
                       ELSE UNCHANGED <<last_acked, t2>>
@@ -289,17 +292,29 @@ T1Connected ==
     /\ retries' = retries + 1
     /\ naks' = naks
     /\ UNCHANGED naked
-    /\ peer_choked' = FALSE
+    /\ peer_choked' = (BusyTimer /\ peer_choked)
     /\ IF retries + 1 > MaxRetries
        THEN /\ Close
             /\ UNCHANGED <<vs, va, last_acked>>
-       ELSE LET k == Min(outbox, Window - Hold)
+       ELSE LET k == IF peer_choked' THEN 0 ELSE Min(outbox, Window - Hold)
             IN /\ vs' = vs + k
                /\ outbox' = outbox - k
                /\ t1' = (Hold + k > 0)
                /\ Piggyback
                /\ UNCHANGED <<state, va, reseq>>
     /\ UNCHANGED <<choked, vr, peer_vs, misdelivered, goodbye>>
+
+BusyExpired ==
+    /\ BusyTimer
+    /\ state = "Connected" /\ peer_choked
+    /\ Tick
+    /\ peer_choked' = FALSE
+    /\ LET k == Min(outbox, Window - Hold)
+       IN /\ vs' = vs + k
+          /\ outbox' = outbox - k
+          /\ t1' = (Hold + k > 0)
+          /\ IF k > 0 THEN Piggyback ELSE UNCHANGED <<last_acked, t2>>
+    /\ UNCHANGED <<state, va, choked, retries, naks, naked, vr, reseq, peer_vs, misdelivered, goodbye>>
 
 \* ================================================================
 \* Receiving
@@ -450,6 +465,7 @@ Next ==
     \/ SessionSend
     \/ PeerAck
     \/ T1Connected
+    \/ BusyExpired
     \/ PeerSends
     \/ PeerData
     \/ T2Expired
@@ -496,7 +512,7 @@ QueueOnlyWhenBlocked ==
 \* T1 runs exactly while something is unacknowledged, or the far end's
 \* choke holds a piece back, or a request is out.
 T1RunsWhileWaiting ==
-    /\ (state = "Connected" => (t1 <=> (Hold > 0 \/ (peer_choked /\ outbox > 0))))
+    /\ (state = "Connected" => (t1 <=> (Hold > 0 \/ (~BusyTimer /\ peer_choked /\ outbox > 0))))
     /\ (state \in {"AwaitingAck", "AwaitingDisconnectAck"} => t1)
 
 \* What is kept is ahead of V(R), within the window, and was sent.
