@@ -6,7 +6,7 @@
 //! configuration.  NODES broadcast parsing/encoding lives in the
 //! packetd (packetd), not here.
 
-#[cfg(feature = "full")]
+#[cfg(any(feature = "full", feature = "packet-api"))]
 use crate::types::{netrom::Alias, port, station};
 
 /// NET/ROM route quality (1–255).
@@ -66,7 +66,7 @@ impl std::fmt::Display for Quality {
     }
 }
 
-#[cfg(feature = "full")]
+#[cfg(any(feature = "full", feature = "packet-api"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination {
     pub station: station::Id,

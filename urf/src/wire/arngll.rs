@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: ISC
+
+use bytes::Bytes;
+use packet_api::v1;
+
+use super::calls::Endpoint;
+use super::link::{Mode, Port, Reception};
+use super::{Malformed, moment, optional, port_name, required};
+use crate::types::arngll::Address;
+use crate::types::{port, time};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Arngll;
+
+impl TryFrom<v1::arngll::Address> for Address {
+    type Error = Malformed;
+
+    fn try_from(address: v1::arngll::Address) -> Result<Self, Malformed> {
+        Self::parse(&address.address).map_err(|why| Malformed::new("address", why))
+    }
+}
+
+impl From<Address> for v1::arngll::Address {
+    fn from(address: Address) -> Self {
+        Self { address: address.to_string() }
+    }
+}
+
+impl TryFrom<v1::arngll::Endpoint> for Endpoint<Arngll> {
+    type Error = Malformed;
+
+    fn try_from(endpoint: v1::arngll::Endpoint) -> Result<Self, Malformed> {
+        if endpoint.descriptor.is_empty() {
+            return Err(Malformed::absent("descriptor"));
+        }
+        Ok(Self::new(endpoint.descriptor))
+    }
+}
+
+impl From<Endpoint<Arngll>> for v1::arngll::Endpoint {
+    fn from(endpoint: Endpoint<Arngll>) -> Self {
+        Self { descriptor: endpoint.into_bytes() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Name {
+    pub address: Address,
+    pub port: port::Name,
+}
+
+impl TryFrom<v1::arngll::Name> for Name {
+    type Error = Malformed;
+
+    fn try_from(name: v1::arngll::Name) -> Result<Self, Malformed> {
+        Ok(Self {
+            address: required(name.address, "address")?,
+            port: port_name("port", &name.port)?,
+        })
+    }
+}
+
+impl From<Name> for v1::arngll::Name {
+    fn from(name: Name) -> Self {
+        Self { address: Some(name.address.into()), port: name.port.into() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bind {
+    pub name: Name,
+}
+
+impl TryFrom<v1::arngll::Bind> for Bind {
+    type Error = Malformed;
+
+    fn try_from(bind: v1::arngll::Bind) -> Result<Self, Malformed> {
+        Ok(Self { name: required(bind.name, "name")? })
+    }
+}
+
+impl From<Bind> for v1::arngll::Bind {
+    fn from(bind: Bind) -> Self {
+        Self { name: Some(bind.name.into()) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bound {
+    pub endpoint: Endpoint<Arngll>,
+    pub number: u64,
+}
+
+impl TryFrom<v1::arngll::Bound> for Bound {
+    type Error = Malformed;
+
+    fn try_from(bound: v1::arngll::Bound) -> Result<Self, Malformed> {
+        Ok(Self { endpoint: required(bound.endpoint, "endpoint")?, number: bound.number })
+    }
+}
+
+impl From<Bound> for v1::arngll::Bound {
+    fn from(bound: Bound) -> Self {
+        Self { endpoint: Some(bound.endpoint.into()), number: bound.number }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndpointStatus {
+    pub number: u64,
+    pub endpoint: Option<Endpoint<Arngll>>,
+    pub name: Name,
+}
+
+impl TryFrom<v1::arngll::EndpointStatus> for EndpointStatus {
+    type Error = Malformed;
+
+    fn try_from(status: v1::arngll::EndpointStatus) -> Result<Self, Malformed> {
+        Ok(Self {
+            number: status.number,
+            endpoint: optional(status.endpoint, "endpoint")?,
+            name: required(status.name, "name")?,
+        })
+    }
+}
+
+impl From<EndpointStatus> for v1::arngll::EndpointStatus {
+    fn from(status: EndpointStatus) -> Self {
+        Self {
+            number: status.number,
+            endpoint: status.endpoint.map(Into::into),
+            name: Some(status.name.into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Send {
+    pub port: port::Name,
+    pub source: Address,
+    pub destination: Address,
+    pub relay: Option<Address>,
+    pub acknowledge: Option<bool>,
+    pub payload: Bytes,
+    pub mode: Option<Mode>,
+}
+
+impl TryFrom<v1::arngll::Send> for Send {
+    type Error = Malformed;
+
+    fn try_from(send: v1::arngll::Send) -> Result<Self, Malformed> {
+        Ok(Self {
+            port: port_name("port", &send.port)?,
+            source: required(send.source, "source")?,
+            destination: required(send.destination, "destination")?,
+            relay: optional(send.relay, "relay")?,
+            acknowledge: send.acknowledge,
+            payload: send.payload,
+            mode: optional(send.mode, "mode")?,
+        })
+    }
+}
+
+impl From<Send> for v1::arngll::Send {
+    fn from(send: Send) -> Self {
+        Self {
+            port: send.port.into(),
+            source: Some(send.source.into()),
+            destination: Some(send.destination.into()),
+            relay: send.relay.map(Into::into),
+            acknowledge: send.acknowledge,
+            payload: send.payload,
+            mode: send.mode.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+pub enum Direction {
+    #[strum(serialize = "toward relay")]
+    TowardRelay,
+    #[strum(serialize = "from relay")]
+    FromRelay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Relayed {
+    pub relay: Address,
+    pub direction: Option<Direction>,
+}
+
+impl TryFrom<v1::arngll::Relayed> for Relayed {
+    type Error = Malformed;
+
+    fn try_from(relayed: v1::arngll::Relayed) -> Result<Self, Malformed> {
+        let direction = match relayed.direction() {
+            v1::arngll::Direction::TowardRelay => Some(Direction::TowardRelay),
+            v1::arngll::Direction::FromRelay => Some(Direction::FromRelay),
+            v1::arngll::Direction::Unspecified => None,
+        };
+        Ok(Self { relay: required(relayed.relay, "relay")?, direction })
+    }
+}
+
+impl From<Relayed> for v1::arngll::Relayed {
+    fn from(relayed: Relayed) -> Self {
+        let direction = match relayed.direction {
+            Some(Direction::TowardRelay) => v1::arngll::Direction::TowardRelay,
+            Some(Direction::FromRelay) => v1::arngll::Direction::FromRelay,
+            None => v1::arngll::Direction::Unspecified,
+        };
+        Self { relay: Some(relayed.relay.into()), direction: direction.into() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Received {
+    pub port: port::Name,
+    pub at: jiff::Timestamp,
+    pub source: Address,
+    pub destination: Address,
+    pub relayed: Option<Relayed>,
+    pub payload: Bytes,
+    pub reception: Option<Reception>,
+}
+
+impl TryFrom<v1::arngll::Received> for Received {
+    type Error = Malformed;
+
+    fn try_from(received: v1::arngll::Received) -> Result<Self, Malformed> {
+        Ok(Self {
+            port: port_name("port", &received.port)?,
+            at: moment("at", received.at)?,
+            source: required(received.source, "source")?,
+            destination: required(received.destination, "destination")?,
+            relayed: optional(received.relayed, "relayed")?,
+            payload: received.payload,
+            reception: received.reception.map(Into::into),
+        })
+    }
+}
+
+impl From<Received> for v1::arngll::Received {
+    fn from(received: Received) -> Self {
+        Self {
+            port: received.port.into(),
+            at: Some(time::wire_timestamp(received.at)),
+            source: Some(received.source.into()),
+            destination: Some(received.destination.into()),
+            relayed: received.relayed.map(Into::into),
+            payload: received.payload,
+            reception: received.reception.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ListenEvent {
+    Dropped(u64),
+    PortChanged(Port),
+    Received(Received),
+}
+
+impl TryFrom<v1::arngll::ListenEvent> for ListenEvent {
+    type Error = Malformed;
+
+    fn try_from(event: v1::arngll::ListenEvent) -> Result<Self, Malformed> {
+        use v1::arngll::listen_event::Event as E;
+        Ok(match event.event.ok_or_else(|| Malformed::absent("event"))? {
+            E::Dropped(dropped) => Self::Dropped(dropped.count),
+            E::PortChanged(port) => Self::PortChanged(required(Some(port), "port_changed")?),
+            E::Received(packet) => Self::Received(required(Some(packet), "received")?),
+        })
+    }
+}
+
+impl From<ListenEvent> for v1::arngll::ListenEvent {
+    fn from(event: ListenEvent) -> Self {
+        use v1::arngll::listen_event::Event as E;
+        let event = match event {
+            ListenEvent::Dropped(count) => E::Dropped(v1::Dropped { count }),
+            ListenEvent::PortChanged(port) => E::PortChanged(port.into()),
+            ListenEvent::Received(packet) => E::Received(packet.into()),
+        };
+        Self { event: Some(event) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Frame {
+    pub source: Address,
+    pub destination: Address,
+    pub relayed: Option<Relayed>,
+    pub acknowledgment_requested: bool,
+    pub payload: Bytes,
+}
+
+impl TryFrom<v1::arngll::Frame> for Frame {
+    type Error = Malformed;
+
+    fn try_from(frame: v1::arngll::Frame) -> Result<Self, Malformed> {
+        Ok(Self {
+            source: required(frame.source, "source")?,
+            destination: required(frame.destination, "destination")?,
+            relayed: optional(frame.relayed, "relayed")?,
+            acknowledgment_requested: frame.acknowledgment_requested,
+            payload: frame.payload,
+        })
+    }
+}
+
+impl From<Frame> for v1::arngll::Frame {
+    fn from(frame: Frame) -> Self {
+        Self {
+            source: Some(frame.source.into()),
+            destination: Some(frame.destination.into()),
+            relayed: frame.relayed.map(Into::into),
+            acknowledgment_requested: frame.acknowledgment_requested,
+            payload: frame.payload,
+        }
+    }
+}

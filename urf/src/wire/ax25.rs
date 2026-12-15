@@ -1,0 +1,665 @@
+// SPDX-License-Identifier: ISC
+
+use std::time::Duration;
+
+use bytes::Bytes;
+use packet_api::v1;
+use urf_protocol::ax25::{Modulus, Pid};
+
+use super::link::{Attempt, Link, Mode, Reception};
+use super::{
+    Bounded, Conflict, Malformed, Settings, Via, duration, each, moment, octet, optional,
+    port_name, port_names, reasons, required, span, wires,
+};
+use crate::packet::{Frame, Hop};
+use crate::types::{port, station};
+
+pub type Path = Via<8>;
+
+const T1_LEAST: Duration = Duration::from_secs(1);
+const T1_MOST: Duration = Duration::from_secs(300);
+const TIMER_MOST: Duration = Duration::from_secs(86_400);
+const WINDOW_MOD8: u32 = 7;
+
+impl TryFrom<v1::ax25::Address> for station::Id {
+    type Error = Malformed;
+
+    fn try_from(address: v1::ax25::Address) -> Result<Self, Malformed> {
+        Ok(Self::new(callsign(&address.callsign)?, ssid(address.ssid)?))
+    }
+}
+
+impl From<station::Id> for v1::ax25::Address {
+    fn from(id: station::Id) -> Self {
+        Self { callsign: id.callsign().to_string(), ssid: u32::from(u8::from(id.ssid())) }
+    }
+}
+
+fn callsign(text: &str) -> Result<station::Callsign, Malformed> {
+    station::Callsign::new(text).map_err(|why| Malformed::new("callsign", why))
+}
+
+fn ssid(n: u32) -> Result<station::Ssid, Malformed> {
+    u8::try_from(n)
+        .ok()
+        .and_then(station::Ssid::from_repr)
+        .ok_or_else(|| Malformed::new("ssid", format!("{n} is not 0 to 15")))
+}
+
+impl TryFrom<v1::ax25::Pattern> for station::Pattern {
+    type Error = Malformed;
+
+    fn try_from(pattern: v1::ax25::Pattern) -> Result<Self, Malformed> {
+        Ok(Self {
+            callsign: callsign(&pattern.callsign)?,
+            ssid: pattern.ssid.map(ssid).transpose()?,
+        })
+    }
+}
+
+impl From<station::Pattern> for v1::ax25::Pattern {
+    fn from(pattern: station::Pattern) -> Self {
+        Self {
+            callsign: pattern.callsign.to_string(),
+            ssid: pattern.ssid.map(|ssid| u32::from(u8::from(ssid))),
+        }
+    }
+}
+
+impl TryFrom<v1::ax25::Digipeater> for Hop {
+    type Error = Malformed;
+
+    fn try_from(hop: v1::ax25::Digipeater) -> Result<Self, Malformed> {
+        Ok(Self { id: required(hop.address, "address")?, repeated: hop.repeated })
+    }
+}
+
+impl From<Hop> for v1::ax25::Digipeater {
+    fn from(hop: Hop) -> Self {
+        Self { address: Some(hop.id.into()), repeated: hop.repeated }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientPid(u8);
+
+impl ClientPid {
+    pub const TEXT: Self = Self(0xF0);
+
+    fn parse(field: &str, pid: u32) -> Result<Self, Malformed> {
+        let byte = octet(field, pid)?;
+        match Pid::from(byte).owner() {
+            Some(owner) => {
+                Err(Malformed::new(field, format!("{byte:#04X} is the provider's ({owner})")))
+            }
+            None => Ok(Self(byte)),
+        }
+    }
+}
+
+impl TryFrom<u8> for ClientPid {
+    type Error = Malformed;
+
+    fn try_from(pid: u8) -> Result<Self, Malformed> {
+        Self::parse("pid", u32::from(pid))
+    }
+}
+
+impl From<ClientPid> for u8 {
+    fn from(pid: ClientPid) -> Self {
+        pid.0
+    }
+}
+
+impl From<ClientPid> for Pid {
+    fn from(pid: ClientPid) -> Self {
+        Self::from(pid.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+pub enum Version {
+    #[strum(serialize = "2.0")]
+    V2_0,
+    #[strum(serialize = "2.2")]
+    V2_2,
+}
+
+impl Version {
+    fn parse(field: &str, version: i32) -> Result<Self, Malformed> {
+        match v1::ax25::Version::try_from(version) {
+            Ok(v1::ax25::Version::Version20) => Ok(Self::V2_0),
+            Ok(v1::ax25::Version::Version22) => Ok(Self::V2_2),
+            Ok(v1::ax25::Version::Unspecified) => Err(Malformed::absent(field)),
+            Err(why) => Err(Malformed::new(field, why)),
+        }
+    }
+
+    fn known(version: i32) -> Option<Self> {
+        Self::parse("version", version).ok()
+    }
+}
+
+impl From<Version> for i32 {
+    fn from(version: Version) -> Self {
+        match version {
+            Version::V2_0 => v1::ax25::Version::Version20.into(),
+            Version::V2_2 => v1::ax25::Version::Version22.into(),
+        }
+    }
+}
+
+pub(super) fn modulus(field: &str, modulus: i32) -> Result<Modulus, Malformed> {
+    match v1::ax25::Modulus::try_from(modulus) {
+        Ok(v1::ax25::Modulus::Modulus8) => Ok(Modulus::Mod8),
+        Ok(v1::ax25::Modulus::Modulus128) => Ok(Modulus::Mod128),
+        Ok(v1::ax25::Modulus::Unspecified) => Err(Malformed::absent(field)),
+        Err(why) => Err(Malformed::new(field, why)),
+    }
+}
+
+pub(super) fn wire_modulus(modulus: Modulus) -> i32 {
+    match modulus {
+        Modulus::Mod8 => v1::ax25::Modulus::Modulus8.into(),
+        Modulus::Mod128 => v1::ax25::Modulus::Modulus128.into(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Setting {
+    Paclen(Bounded<1, 65_535>),
+    Version(Version),
+    Window(Bounded<1, 127>),
+    N1(Bounded<1, 2048>),
+    N2(Bounded<1, 31>),
+    T1(Duration),
+    T2(Duration),
+    T3(Option<Duration>),
+    Idle(Option<Duration>),
+    Pid(ClientPid),
+    Compression(bool),
+}
+
+impl super::Setting for Setting {
+    type Name = v1::ax25::OptionName;
+
+    fn name(&self) -> Self::Name {
+        use v1::ax25::OptionName as N;
+        match self {
+            Self::Paclen(_) => N::Paclen,
+            Self::Version(_) => N::Version,
+            Self::Window(_) => N::Window,
+            Self::N1(_) => N::N1,
+            Self::N2(_) => N::N2,
+            Self::T1(_) => N::T1,
+            Self::T2(_) => N::T2,
+            Self::T3(_) => N::T3,
+            Self::Idle(_) => N::Idle,
+            Self::Pid(_) => N::Pid,
+            Self::Compression(_) => N::Compression,
+        }
+    }
+
+    fn conflict(settings: &[Self]) -> Option<Conflict> {
+        let mod8_only = settings.contains(&Self::Version(Version::V2_0));
+        if mod8_only
+            && settings.iter().any(|s| matches!(s, Self::Window(k) if k.get() > WINDOW_MOD8))
+        {
+            return Some(Conflict(format!("a window above {WINDOW_MOD8} with version 2.0")));
+        }
+        let t1 = settings.iter().find_map(|s| if let Self::T1(t) = s { Some(*t) } else { None });
+        let t2 = settings.iter().find_map(|s| if let Self::T2(t) = s { Some(*t) } else { None });
+        t1.zip(t2)
+            .is_some_and(|(t1, t2)| t2 > t1)
+            .then(|| Conflict("T2 is longer than T1".to_owned()))
+    }
+}
+
+pub(super) fn off_when_zero(
+    field: &str,
+    wire: prost_types::Duration,
+) -> Result<Option<Duration>, Malformed> {
+    let length = duration(field, wire, Duration::ZERO..=TIMER_MOST)?;
+    Ok((!length.is_zero()).then_some(length))
+}
+
+impl TryFrom<v1::ax25::Option> for Setting {
+    type Error = Malformed;
+
+    fn try_from(option: v1::ax25::Option) -> Result<Self, Malformed> {
+        use v1::ax25::option::Value as V;
+        Ok(match option.value.ok_or_else(|| Malformed::absent("value"))? {
+            V::Paclen(n) => Self::Paclen(Bounded::parse("paclen", n)?),
+            V::Version(version) => Self::Version(Version::parse("version", version)?),
+            V::Window(n) => Self::Window(Bounded::parse("window", n)?),
+            V::N1(n) => Self::N1(Bounded::parse("n1", n)?),
+            V::N2(n) => Self::N2(Bounded::parse("n2", n)?),
+            V::T1(t) => Self::T1(duration("t1", t, T1_LEAST..=T1_MOST)?),
+            V::T2(t) => Self::T2(duration("t2", t, Duration::ZERO..=T1_MOST)?),
+            V::T3(t) => Self::T3(off_when_zero("t3", t)?),
+            V::Idle(t) => Self::Idle(off_when_zero("idle", t)?),
+            V::Pid(pid) => Self::Pid(ClientPid::parse("pid", pid)?),
+            V::Compression(on) => Self::Compression(on),
+        })
+    }
+}
+
+impl From<Setting> for v1::ax25::Option {
+    fn from(setting: Setting) -> Self {
+        use v1::ax25::option::Value as V;
+        let value = match setting {
+            Setting::Paclen(n) => V::Paclen(n.get()),
+            Setting::Version(version) => V::Version(version.into()),
+            Setting::Window(n) => V::Window(n.get()),
+            Setting::N1(n) => V::N1(n.get()),
+            Setting::N2(n) => V::N2(n.get()),
+            Setting::T1(t) => V::T1(span(t)),
+            Setting::T2(t) => V::T2(span(t)),
+            Setting::T3(t) => V::T3(span(t.unwrap_or_default())),
+            Setting::Idle(t) => V::Idle(span(t.unwrap_or_default())),
+            Setting::Pid(pid) => V::Pid(u32::from(pid.0)),
+            Setting::Compression(on) => V::Compression(on),
+        };
+        Self { value: Some(value) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Name {
+    pub station: station::Pattern,
+    pub ports: Vec<port::Name>,
+}
+
+impl TryFrom<v1::ax25::Name> for Name {
+    type Error = Malformed;
+
+    fn try_from(name: v1::ax25::Name) -> Result<Self, Malformed> {
+        Ok(Self {
+            station: required(name.station, "station")?,
+            ports: port_names("ports", &name.ports)?,
+        })
+    }
+}
+
+impl From<Name> for v1::ax25::Name {
+    fn from(name: Name) -> Self {
+        Self {
+            station: Some(name.station.into()),
+            ports: name.ports.into_iter().map(String::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dial {
+    pub destination: station::Id,
+    pub source: station::Id,
+    pub via: Path,
+    pub port: Option<port::Name>,
+    pub mode: Option<Mode>,
+    pub options: Settings<Setting>,
+}
+
+impl TryFrom<v1::ax25::Dial> for Dial {
+    type Error = Malformed;
+
+    fn try_from(dial: v1::ax25::Dial) -> Result<Self, Malformed> {
+        Ok(Self {
+            destination: required(dial.destination, "destination")?,
+            source: required(dial.source, "source")?,
+            via: Path::parse("via", dial.via)?,
+            port: dial.port.map(|port| port_name("port", &port)).transpose()?,
+            mode: optional(dial.mode, "mode")?,
+            options: Settings::parse("options", dial.options)?,
+        })
+    }
+}
+
+impl From<Dial> for v1::ax25::Dial {
+    fn from(dial: Dial) -> Self {
+        Self {
+            destination: Some(dial.destination.into()),
+            source: Some(dial.source.into()),
+            via: dial.via.wire(),
+            port: dial.port.map(String::from),
+            mode: dial.mode.map(Into::into),
+            options: dial.options.wire(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Effective {
+    pub version: Option<Version>,
+    pub modulus: Option<Modulus>,
+    pub window: u32,
+    pub n1: u32,
+    pub paclen: u32,
+    pub pid: u8,
+    pub compression: bool,
+}
+
+impl TryFrom<v1::ax25::Effective> for Effective {
+    type Error = Malformed;
+
+    fn try_from(effective: v1::ax25::Effective) -> Result<Self, Malformed> {
+        Ok(Self {
+            version: Version::known(effective.version),
+            modulus: modulus("modulus", effective.modulus).ok(),
+            window: effective.window,
+            n1: effective.n1,
+            paclen: effective.paclen,
+            pid: octet("pid", effective.pid)?,
+            compression: effective.compression,
+        })
+    }
+}
+
+impl From<Effective> for v1::ax25::Effective {
+    fn from(effective: Effective) -> Self {
+        Self {
+            version: effective.version.map(i32::from).unwrap_or_default(),
+            modulus: effective.modulus.map(wire_modulus).unwrap_or_default(),
+            window: effective.window,
+            n1: effective.n1,
+            paclen: effective.paclen,
+            pid: u32::from(effective.pid),
+            compression: effective.compression,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Progress {
+    Attempt(Attempt),
+    Negotiated(Effective),
+    RepeatedBy(station::Id),
+}
+
+impl TryFrom<v1::ax25::Progress> for Progress {
+    type Error = Malformed;
+
+    fn try_from(progress: v1::ax25::Progress) -> Result<Self, Malformed> {
+        use v1::ax25::progress::Progress as P;
+        Ok(match progress.progress.ok_or_else(|| Malformed::absent("progress"))? {
+            P::Attempt(attempt) => Self::Attempt(attempt.into()),
+            P::Negotiated(effective) => Self::Negotiated(required(Some(effective), "negotiated")?),
+            P::RepeatedBy(hop) => Self::RepeatedBy(required(Some(hop), "repeated_by")?),
+        })
+    }
+}
+
+impl From<Progress> for v1::ax25::Progress {
+    fn from(progress: Progress) -> Self {
+        use v1::ax25::progress::Progress as P;
+        let progress = match progress {
+            Progress::Attempt(attempt) => P::Attempt(attempt.into()),
+            Progress::Negotiated(effective) => P::Negotiated(effective.into()),
+            Progress::RepeatedBy(hop) => P::RepeatedBy(hop.into()),
+        };
+        Self { progress: Some(progress) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeighborLinked {
+    pub neighbor: station::Id,
+    pub link: Link,
+}
+
+impl TryFrom<v1::ax25::NeighborLinked> for NeighborLinked {
+    type Error = Malformed;
+
+    fn try_from(linked: v1::ax25::NeighborLinked) -> Result<Self, Malformed> {
+        Ok(Self {
+            neighbor: required(linked.neighbor, "neighbor")?,
+            link: required(linked.link, "link")?,
+        })
+    }
+}
+
+impl From<NeighborLinked> for v1::ax25::NeighborLinked {
+    fn from(linked: NeighborLinked) -> Self {
+        Self { neighbor: Some(linked.neighbor.into()), link: Some(linked.link.into()) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caller {
+    pub remote: station::Id,
+    pub local: station::Id,
+    pub via: Path,
+    pub link: Link,
+    pub version: Option<Version>,
+    pub on_layer3_link: bool,
+}
+
+impl TryFrom<v1::ax25::Caller> for Caller {
+    type Error = Malformed;
+
+    fn try_from(caller: v1::ax25::Caller) -> Result<Self, Malformed> {
+        Ok(Self {
+            remote: required(caller.remote, "remote")?,
+            local: required(caller.local, "local")?,
+            via: Path::parse("via", caller.via)?,
+            link: required(caller.link, "link")?,
+            version: Version::known(caller.version),
+            on_layer3_link: caller.on_layer3_link,
+        })
+    }
+}
+
+impl From<Caller> for v1::ax25::Caller {
+    fn from(caller: Caller) -> Self {
+        Self {
+            remote: Some(caller.remote.into()),
+            local: Some(caller.local.into()),
+            via: caller.via.wire(),
+            link: Some(caller.link.into()),
+            version: caller.version.map(i32::from).unwrap_or_default(),
+            on_layer3_link: caller.on_layer3_link,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Established {
+    pub remote: station::Id,
+    pub local: station::Id,
+    pub via: Path,
+    pub effective: Effective,
+    pub largest_packet: u32,
+    pub link: Link,
+}
+
+impl TryFrom<v1::ax25::Established> for Established {
+    type Error = Malformed;
+
+    fn try_from(established: v1::ax25::Established) -> Result<Self, Malformed> {
+        Ok(Self {
+            remote: required(established.remote, "remote")?,
+            local: required(established.local, "local")?,
+            via: Path::parse("via", established.via)?,
+            effective: required(established.effective, "effective")?,
+            largest_packet: established.largest_packet,
+            link: required(established.link, "link")?,
+        })
+    }
+}
+
+impl From<Established> for v1::ax25::Established {
+    fn from(established: Established) -> Self {
+        Self {
+            remote: Some(established.remote.into()),
+            local: Some(established.local.into()),
+            via: established.via.wire(),
+            effective: Some(established.effective.into()),
+            largest_packet: established.largest_packet,
+            link: Some(established.link.into()),
+        }
+    }
+}
+
+reasons! {
+    NotConnected = v1::ax25::not_connected::Reason {
+        Refused = "busy",
+        TimedOut = "timed out",
+        FrameReject = "frame reject",
+    }
+    Ended = v1::ax25::ended::Reason {
+        Disconnected = "disconnected",
+        Reset = "reset",
+        TimedOut = "timed out",
+        FrameReject = "frame reject",
+        Shutdown = "shut down",
+        ShutdownUnacknowledged = "shut down, unacknowledged",
+    }
+    Restarted = v1::ax25::restarted::Reason {
+        Remote = "by remote",
+        FrameReject = "frame reject",
+    }
+    Lost = v1::ax25::lost::Reason {
+        Reassembly = "reassembly failed",
+        Decompression = "decompression failed",
+        BoundExceeded = "bound exceeded",
+        Interleaved = "batch interleaved",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Send {
+    pub port: port::Name,
+    pub source: station::Id,
+    pub destination: station::Id,
+    pub via: Path,
+    pub pid: ClientPid,
+    pub info: Bytes,
+    pub mode: Option<Mode>,
+}
+
+impl TryFrom<v1::ax25::Send> for Send {
+    type Error = Malformed;
+
+    fn try_from(send: v1::ax25::Send) -> Result<Self, Malformed> {
+        Ok(Self {
+            port: port_name("port", &send.port)?,
+            source: required(send.source, "source")?,
+            destination: required(send.destination, "destination")?,
+            via: Path::parse("via", send.via)?,
+            pid: ClientPid::parse("pid", send.pid)?,
+            info: send.info,
+            mode: optional(send.mode, "mode")?,
+        })
+    }
+}
+
+impl From<Send> for v1::ax25::Send {
+    fn from(send: Send) -> Self {
+        Self {
+            port: send.port.into(),
+            source: Some(send.source.into()),
+            destination: Some(send.destination.into()),
+            via: send.via.wire(),
+            pid: u32::from(send.pid.0),
+            info: send.info,
+            mode: send.mode.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendRaw {
+    pub port: port::Name,
+    pub frame: Frame,
+    pub mode: Option<Mode>,
+}
+
+impl TryFrom<v1::ax25::SendRaw> for SendRaw {
+    type Error = Malformed;
+
+    fn try_from(send: v1::ax25::SendRaw) -> Result<Self, Malformed> {
+        Ok(Self {
+            port: port_name("port", &send.port)?,
+            frame: required(send.frame, "frame")?,
+            mode: optional(send.mode, "mode")?,
+        })
+    }
+}
+
+impl From<SendRaw> for v1::ax25::SendRaw {
+    fn from(send: SendRaw) -> Self {
+        Self {
+            port: send.port.into(),
+            frame: Some(send.frame.into()),
+            mode: send.mode.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Received {
+    pub port: port::Name,
+    pub at: jiff::Timestamp,
+    pub source: station::Id,
+    pub destination: station::Id,
+    pub via: Vec<Hop>,
+    pub pid: u8,
+    pub command: bool,
+    pub poll: bool,
+    pub info: Bytes,
+    pub reception: Option<Reception>,
+}
+
+impl TryFrom<v1::ax25::Received> for Received {
+    type Error = Malformed;
+
+    fn try_from(received: v1::ax25::Received) -> Result<Self, Malformed> {
+        Ok(Self {
+            port: port_name("port", &received.port)?,
+            at: moment("at", received.at)?,
+            source: required(received.source, "source")?,
+            destination: required(received.destination, "destination")?,
+            via: each(received.via, "via")?,
+            pid: octet("pid", received.pid)?,
+            command: received.command,
+            poll: received.poll,
+            info: received.info,
+            reception: received.reception.map(Into::into),
+        })
+    }
+}
+
+impl From<Received> for v1::ax25::Received {
+    fn from(received: Received) -> Self {
+        Self {
+            port: received.port.into(),
+            at: Some(crate::types::time::wire_timestamp(received.at)),
+            source: Some(received.source.into()),
+            destination: Some(received.destination.into()),
+            via: wires(received.via),
+            pid: u32::from(received.pid),
+            command: received.command,
+            poll: received.poll,
+            info: received.info,
+            reception: received.reception.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Discarded {
+    pub count: u64,
+    pub bytes: u64,
+}
+
+impl From<v1::ax25::Discarded> for Discarded {
+    fn from(discarded: v1::ax25::Discarded) -> Self {
+        Self { count: discarded.count, bytes: discarded.bytes }
+    }
+}
+
+impl From<Discarded> for v1::ax25::Discarded {
+    fn from(discarded: Discarded) -> Self {
+        Self { count: discarded.count, bytes: discarded.bytes }
+    }
+}

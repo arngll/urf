@@ -298,6 +298,33 @@ impl Id {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Pattern {
+    pub callsign: Callsign,
+    pub ssid: Option<Ssid>,
+}
+
+impl Pattern {
+    pub fn matches(&self, id: &Id) -> bool {
+        self.callsign == id.call && self.ssid.is_none_or(|ssid| ssid == id.ssid)
+    }
+}
+
+impl From<Id> for Pattern {
+    fn from(id: Id) -> Self {
+        Self { callsign: id.call, ssid: Some(id.ssid) }
+    }
+}
+
+impl fmt::Display for Pattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.ssid {
+            Some(ssid) => Id::new(self.callsign, ssid).fmt(f),
+            None => write!(f, "{}-*", self.callsign),
+        }
+    }
+}
+
 impl fmt::Display for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = format!("{}{}", self.call, self.ssid);

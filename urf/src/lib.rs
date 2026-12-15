@@ -52,6 +52,8 @@ mod sync;
 pub mod telemetry;
 #[cfg(feature = "packet-api")]
 pub mod transport;
+#[cfg(feature = "packet-api")]
+pub mod wire;
 
 #[cfg(feature = "full")]
 pub mod config;

@@ -1,0 +1,592 @@
+// SPDX-License-Identifier: ISC
+
+use std::time::Duration;
+
+use bytes::Bytes;
+use packet_api::v1;
+
+use super::arngll::EndpointStatus as ArngllEndpoint;
+use super::calls::{
+    Ax25, CircuitStatus, DialedStatus, EndpointStatus, Netrom, Offered, RingingStatus, Rose,
+};
+use super::link::{Mode, Port};
+use super::{
+    Malformed, ax25, each, known, length, moment, netrom, octet, optional, port_name, required,
+    rose, span, wires,
+};
+use crate::types::netrom::routing;
+use crate::types::{arngll, port, station, time};
+
+const CLIENT_MOST: usize = 64;
+const INSTANCE: usize = 16;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Client(Bytes);
+
+impl Client {
+    pub fn new(descriptor: Bytes) -> Option<Self> {
+        (1..=CLIENT_MOST).contains(&descriptor.len()).then_some(Self(descriptor))
+    }
+}
+
+impl AsRef<[u8]> for Client {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Client")
+    }
+}
+
+impl TryFrom<v1::Client> for Client {
+    type Error = Malformed;
+
+    fn try_from(client: v1::Client) -> Result<Self, Malformed> {
+        let length = client.descriptor.len();
+        Self::new(client.descriptor).ok_or_else(|| {
+            Malformed::new("descriptor", format!("{length} bytes is not 1 to {CLIENT_MOST}"))
+        })
+    }
+}
+
+impl From<Client> for v1::Client {
+    fn from(client: Client) -> Self {
+        Self { descriptor: client.0 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Instance(pub [u8; INSTANCE]);
+
+fn instance(field: &str, bytes: &[u8]) -> Result<Instance, Malformed> {
+    bytes
+        .try_into()
+        .map(Instance)
+        .map_err(|_| Malformed::new(field, format!("{} bytes is not {INSTANCE}", bytes.len())))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Registered {
+    pub client: Client,
+    pub instance: Instance,
+    pub grace: Duration,
+    pub retention: Duration,
+    pub resumed: bool,
+}
+
+impl TryFrom<v1::RegisterReply> for Registered {
+    type Error = Malformed;
+
+    fn try_from(reply: v1::RegisterReply) -> Result<Self, Malformed> {
+        Ok(Self {
+            client: required(reply.client, "client")?,
+            instance: instance("instance", &reply.instance)?,
+            grace: length("grace", reply.grace)?,
+            retention: length("retention", reply.retention)?,
+            resumed: reply.resumed,
+        })
+    }
+}
+
+impl From<Registered> for v1::RegisterReply {
+    fn from(registered: Registered) -> Self {
+        Self {
+            client: Some(registered.client.into()),
+            instance: Bytes::copy_from_slice(&registered.instance.0),
+            grace: Some(span(registered.grace)),
+            retention: Some(span(registered.retention)),
+            resumed: registered.resumed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortIdentity {
+    pub port: port::Name,
+    pub digipeat: Vec<station::Id>,
+    pub callsign: Option<station::Id>,
+}
+
+impl TryFrom<v1::PortIdentity> for PortIdentity {
+    type Error = Malformed;
+
+    fn try_from(identity: v1::PortIdentity) -> Result<Self, Malformed> {
+        Ok(Self {
+            port: port_name("port", &identity.port)?,
+            digipeat: each(identity.digipeat, "digipeat")?,
+            callsign: optional(identity.callsign, "callsign")?,
+        })
+    }
+}
+
+impl From<PortIdentity> for v1::PortIdentity {
+    fn from(identity: PortIdentity) -> Self {
+        Self {
+            port: identity.port.into(),
+            digipeat: wires(identity.digipeat),
+            callsign: identity.callsign.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Identity {
+    pub netrom: Option<netrom::Node>,
+    pub rose: Option<rose::Node>,
+    pub arngll: Option<arngll::Address>,
+    pub ports: Vec<PortIdentity>,
+}
+
+impl TryFrom<v1::Identity> for Identity {
+    type Error = Malformed;
+
+    fn try_from(identity: v1::Identity) -> Result<Self, Malformed> {
+        Ok(Self {
+            netrom: optional(identity.netrom, "netrom")?,
+            rose: optional(identity.rose, "rose")?,
+            arngll: optional(identity.arngll, "arngll")?,
+            ports: each(identity.ports, "ports")?,
+        })
+    }
+}
+
+impl From<Identity> for v1::Identity {
+    fn from(identity: Identity) -> Self {
+        Self {
+            netrom: identity.netrom.map(Into::into),
+            rose: identity.rose.map(Into::into),
+            arngll: identity.arngll.map(Into::into),
+            ports: wires(identity.ports),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Configure {
+    pub identity: Identity,
+    pub expected_generation: Option<u64>,
+}
+
+impl TryFrom<v1::ConfigureRequest> for Configure {
+    type Error = Malformed;
+
+    fn try_from(request: v1::ConfigureRequest) -> Result<Self, Malformed> {
+        Ok(Self {
+            identity: required(request.identity, "identity")?,
+            expected_generation: request.expected_generation,
+        })
+    }
+}
+
+impl From<Configure> for v1::ConfigureRequest {
+    fn from(configure: Configure) -> Self {
+        Self {
+            identity: Some(configure.identity.into()),
+            expected_generation: configure.expected_generation,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Configuration {
+    pub generation: u64,
+    pub identity: Identity,
+}
+
+impl TryFrom<v1::ConfigurationReply> for Configuration {
+    type Error = Malformed;
+
+    fn try_from(reply: v1::ConfigurationReply) -> Result<Self, Malformed> {
+        Ok(Self { generation: reply.generation, identity: required(reply.identity, "identity")? })
+    }
+}
+
+impl From<Configuration> for v1::ConfigurationReply {
+    fn from(configuration: Configuration) -> Self {
+        Self { generation: configuration.generation, identity: Some(configuration.identity.into()) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Neighbor {
+    pub port: port::Name,
+    pub callsign: station::Id,
+    pub via: ax25::Path,
+    pub mode: Option<Mode>,
+    pub netrom: Option<netrom::NeighborSettings>,
+}
+
+impl TryFrom<v1::Neighbor> for Neighbor {
+    type Error = Malformed;
+
+    fn try_from(neighbor: v1::Neighbor) -> Result<Self, Malformed> {
+        Ok(Self {
+            port: port_name("port", &neighbor.port)?,
+            callsign: required(neighbor.callsign, "callsign")?,
+            via: ax25::Path::parse("via", neighbor.via)?,
+            mode: optional(neighbor.mode, "mode")?,
+            netrom: optional(neighbor.netrom, "netrom")?,
+        })
+    }
+}
+
+impl From<Neighbor> for v1::Neighbor {
+    fn from(neighbor: Neighbor) -> Self {
+        Self {
+            port: neighbor.port.into(),
+            callsign: Some(neighbor.callsign.into()),
+            via: neighbor.via.wire(),
+            mode: neighbor.mode.map(Into::into),
+            netrom: neighbor.netrom.map(Into::into),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NeighborRemove {
+    pub port: port::Name,
+    pub callsign: station::Id,
+}
+
+impl TryFrom<v1::NeighborRemoveRequest> for NeighborRemove {
+    type Error = Malformed;
+
+    fn try_from(request: v1::NeighborRemoveRequest) -> Result<Self, Malformed> {
+        Ok(Self {
+            port: port_name("port", &request.port)?,
+            callsign: required(request.callsign, "callsign")?,
+        })
+    }
+}
+
+impl From<NeighborRemove> for v1::NeighborRemoveRequest {
+    fn from(remove: NeighborRemove) -> Self {
+        Self { port: remove.port.into(), callsign: Some(remove.callsign.into()) }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Conditions {
+    pub over: Duration,
+    pub frames: u64,
+    pub level: f32,
+    pub snr_db: f32,
+    pub corrected: u64,
+    pub retransmissions: u64,
+}
+
+impl TryFrom<v1::Conditions> for Conditions {
+    type Error = Malformed;
+
+    fn try_from(conditions: v1::Conditions) -> Result<Self, Malformed> {
+        Ok(Self {
+            over: length("over", conditions.over)?,
+            frames: conditions.frames,
+            level: conditions.level,
+            snr_db: conditions.snr_db,
+            corrected: conditions.corrected,
+            retransmissions: conditions.retransmissions,
+        })
+    }
+}
+
+impl From<Conditions> for v1::Conditions {
+    fn from(conditions: Conditions) -> Self {
+        Self {
+            over: Some(span(conditions.over)),
+            frames: conditions.frames,
+            level: conditions.level,
+            snr_db: conditions.snr_db,
+            corrected: conditions.corrected,
+            retransmissions: conditions.retransmissions,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NeighborStatus {
+    pub neighbor: Neighbor,
+    pub configured: bool,
+    pub heard_in: Option<Mode>,
+    pub last_heard: Option<jiff::Timestamp>,
+    pub frames_sent: u64,
+    pub frames_received: u64,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    pub conditions: Option<Conditions>,
+    pub quality: Option<u8>,
+}
+
+impl TryFrom<v1::NeighborStatus> for NeighborStatus {
+    type Error = Malformed;
+
+    fn try_from(status: v1::NeighborStatus) -> Result<Self, Malformed> {
+        let neighbor = status.neighbor.ok_or_else(|| Malformed::absent("neighbor"))?;
+        let mode = known(neighbor.mode);
+        let neighbor: Neighbor =
+            required(Some(v1::Neighbor { mode: None, ..neighbor }), "neighbor")?;
+        Ok(Self {
+            neighbor: Neighbor { mode, ..neighbor },
+            configured: status.configured,
+            heard_in: known(status.heard_in),
+            last_heard: status.last_heard.map(|at| moment("last_heard", Some(at))).transpose()?,
+            frames_sent: status.frames_sent,
+            frames_received: status.frames_received,
+            bytes_sent: status.bytes_sent,
+            bytes_received: status.bytes_received,
+            conditions: optional(status.conditions, "conditions")?,
+            quality: status.quality.map(|n| octet("quality", n)).transpose()?,
+        })
+    }
+}
+
+impl From<NeighborStatus> for v1::NeighborStatus {
+    fn from(status: NeighborStatus) -> Self {
+        Self {
+            neighbor: Some(status.neighbor.into()),
+            configured: status.configured,
+            heard_in: status.heard_in.map(Into::into),
+            last_heard: status.last_heard.map(time::wire_timestamp),
+            frames_sent: status.frames_sent,
+            frames_received: status.frames_received,
+            bytes_sent: status.bytes_sent,
+            bytes_received: status.bytes_received,
+            conditions: status.conditions.map(Into::into),
+            quality: status.quality.map(u32::from),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RouteRemove {
+    Forget(station::Id),
+    Rose(rose::Route),
+}
+
+impl TryFrom<v1::RouteRemoveRequest> for RouteRemove {
+    type Error = Malformed;
+
+    fn try_from(request: v1::RouteRemoveRequest) -> Result<Self, Malformed> {
+        use v1::route_remove_request::Protocol as P;
+        Ok(match request.protocol.ok_or_else(|| Malformed::absent("protocol"))? {
+            P::Forget(forget) => Self::Forget(required(forget.node, "forget.node")?),
+            P::Rose(route) => Self::Rose(required(Some(route), "rose")?),
+        })
+    }
+}
+
+impl From<RouteRemove> for v1::RouteRemoveRequest {
+    fn from(remove: RouteRemove) -> Self {
+        use v1::route_remove_request::Protocol as P;
+        let protocol = match remove {
+            RouteRemove::Forget(node) => P::Forget(v1::netrom::Forget { node: Some(node.into()) }),
+            RouteRemove::Rose(route) => P::Rose(route.into()),
+        };
+        Self { protocol: Some(protocol) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Loopback {
+    Ax25(ax25::Name),
+    Netrom(netrom::Name),
+    Rose(rose::Station),
+}
+
+impl TryFrom<v1::Loopback> for Loopback {
+    type Error = Malformed;
+
+    fn try_from(loopback: v1::Loopback) -> Result<Self, Malformed> {
+        use v1::loopback::Name as N;
+        Ok(match loopback.name.ok_or_else(|| Malformed::absent("name"))? {
+            N::Ax25(name) => Self::Ax25(required(Some(name), "ax25")?),
+            N::Netrom(name) => Self::Netrom(required(Some(name), "netrom")?),
+            N::Rose(name) => Self::Rose(required(Some(name), "rose")?),
+        })
+    }
+}
+
+impl From<Loopback> for v1::Loopback {
+    fn from(loopback: Loopback) -> Self {
+        use v1::loopback::Name as N;
+        let name = match loopback {
+            Loopback::Ax25(name) => N::Ax25(name.into()),
+            Loopback::Netrom(name) => N::Netrom(name.into()),
+            Loopback::Rose(name) => N::Rose(name.into()),
+        };
+        Self { name: Some(name) }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Routes {
+    pub destinations: Vec<routing::Destination>,
+    pub rose: Vec<rose::Route>,
+    pub loopback: Vec<Loopback>,
+}
+
+impl TryFrom<v1::RouteStatReply> for Routes {
+    type Error = Malformed;
+
+    fn try_from(reply: v1::RouteStatReply) -> Result<Self, Malformed> {
+        Ok(Self {
+            destinations: each(reply.destinations, "destinations")?,
+            rose: each(reply.rose, "rose")?,
+            loopback: each(reply.loopback, "loopback")?,
+        })
+    }
+}
+
+impl From<Routes> for v1::RouteStatReply {
+    fn from(routes: Routes) -> Self {
+        Self {
+            destinations: wires(routes.destinations),
+            rose: wires(routes.rose),
+            loopback: wires(routes.loopback),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Info {
+    pub instance: Instance,
+    pub software: String,
+    pub ax25: Option<Offered<Ax25>>,
+    pub netrom: Option<Offered<Netrom>>,
+    pub rose: Option<Offered<Rose>>,
+    pub arngll: bool,
+    pub max_queued: u32,
+    pub stream_window: u32,
+    pub keepalive: Duration,
+}
+
+impl TryFrom<v1::InfoReply> for Info {
+    type Error = Malformed;
+
+    fn try_from(reply: v1::InfoReply) -> Result<Self, Malformed> {
+        Ok(Self {
+            instance: instance("instance", &reply.instance)?,
+            software: reply.software,
+            ax25: optional(reply.ax25, "ax25")?,
+            netrom: optional(reply.netrom, "netrom")?,
+            rose: optional(reply.rose, "rose")?,
+            arngll: reply.arngll,
+            max_queued: reply.max_queued,
+            stream_window: reply.stream_window,
+            keepalive: length("keepalive", reply.keepalive)?,
+        })
+    }
+}
+
+impl From<Info> for v1::InfoReply {
+    fn from(info: Info) -> Self {
+        Self {
+            instance: Bytes::copy_from_slice(&info.instance.0),
+            software: info.software,
+            ax25: info.ax25.map(Into::into),
+            netrom: info.netrom.map(Into::into),
+            rose: info.rose.map(Into::into),
+            arngll: info.arngll,
+            max_queued: info.max_queued,
+            stream_window: info.stream_window,
+            keepalive: Some(span(info.keepalive)),
+        }
+    }
+}
+
+pub fn ports(reply: v1::PortsReply) -> Result<Vec<Port>, Malformed> {
+    each(reply.ports, "ports")
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Objects {
+    pub ax25: ProtocolObjects<Ax25>,
+    pub netrom: ProtocolObjects<Netrom>,
+    pub rose: ProtocolObjects<Rose>,
+    pub arngll: Vec<ArngllEndpoint>,
+    pub text_on_layer3_links: ax25::Discarded,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProtocolObjects<P: super::calls::Protocol> {
+    pub endpoints: Vec<EndpointStatus<P>>,
+    pub dialed: Vec<DialedStatus<P>>,
+    pub ringing: Vec<RingingStatus<P>>,
+    pub circuits: Vec<CircuitStatus<P>>,
+}
+
+impl<P: super::calls::Protocol> Default for ProtocolObjects<P> {
+    fn default() -> Self {
+        Self {
+            endpoints: Vec::new(),
+            dialed: Vec::new(),
+            ringing: Vec::new(),
+            circuits: Vec::new(),
+        }
+    }
+}
+
+impl TryFrom<v1::ObjectsReply> for Objects {
+    type Error = Malformed;
+
+    fn try_from(reply: v1::ObjectsReply) -> Result<Self, Malformed> {
+        let endpoints = reply.endpoints.unwrap_or_default();
+        let dialed = reply.dialed.unwrap_or_default();
+        let ringing = reply.ringing.unwrap_or_default();
+        let circuits = reply.circuits.unwrap_or_default();
+        Ok(Self {
+            ax25: ProtocolObjects {
+                endpoints: each(endpoints.ax25, "endpoints.ax25")?,
+                dialed: each(dialed.ax25, "dialed.ax25")?,
+                ringing: each(ringing.ax25, "ringing.ax25")?,
+                circuits: each(circuits.ax25, "circuits.ax25")?,
+            },
+            netrom: ProtocolObjects {
+                endpoints: each(endpoints.netrom, "endpoints.netrom")?,
+                dialed: each(dialed.netrom, "dialed.netrom")?,
+                ringing: each(ringing.netrom, "ringing.netrom")?,
+                circuits: each(circuits.netrom, "circuits.netrom")?,
+            },
+            rose: ProtocolObjects {
+                endpoints: each(endpoints.rose, "endpoints.rose")?,
+                dialed: each(dialed.rose, "dialed.rose")?,
+                ringing: each(ringing.rose, "ringing.rose")?,
+                circuits: each(circuits.rose, "circuits.rose")?,
+            },
+            arngll: each(endpoints.arngll, "endpoints.arngll")?,
+            text_on_layer3_links: reply.text_on_layer3_links.map(Into::into).unwrap_or_default(),
+        })
+    }
+}
+
+impl From<Objects> for v1::ObjectsReply {
+    fn from(objects: Objects) -> Self {
+        Self {
+            endpoints: Some(v1::Endpoints {
+                ax25: wires(objects.ax25.endpoints),
+                netrom: wires(objects.netrom.endpoints),
+                rose: wires(objects.rose.endpoints),
+                arngll: wires(objects.arngll),
+            }),
+            dialed: Some(v1::DialedCalls {
+                ax25: wires(objects.ax25.dialed),
+                netrom: wires(objects.netrom.dialed),
+                rose: wires(objects.rose.dialed),
+            }),
+            ringing: Some(v1::RingingCalls {
+                ax25: wires(objects.ax25.ringing),
+                netrom: wires(objects.netrom.ringing),
+                rose: wires(objects.rose.ringing),
+            }),
+            circuits: Some(v1::Circuits {
+                ax25: wires(objects.ax25.circuits),
+                netrom: wires(objects.netrom.circuits),
+                rose: wires(objects.rose.circuits),
+            }),
+            text_on_layer3_links: Some(objects.text_on_layer3_links.into()),
+        }
+    }
+}

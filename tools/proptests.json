@@ -606,5 +606,333 @@
   "urf/src/types/station.rs::Id": {
     "round_trip": "urf types::station::tests::proptests::id_parse_display_roundtrip",
     "never_panics": "urf types::station::tests::proptests::any_text_is_a_station_or_is_refused"
+  },
+  "urf/src/wire.rs::Bounded<LEAST, MOST>": {
+    "round_trip": "urf wire::tests::properties::ax25_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_bind::altered_parses_or_is_refused"
+  },
+  "urf/src/wire.rs::Settings<S>": {
+    "round_trip": "urf wire::tests::properties::ax25_answer::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_answer::altered_parses_or_is_refused"
+  },
+  "urf/src/wire.rs::Via<MOST>": {
+    "round_trip": "urf wire::tests::properties::ax25_dial_request::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_dial_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::Address": {
+    "round_trip": "urf wire::tests::properties::arngll_send::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_send::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::Bind": {
+    "round_trip": "urf wire::tests::properties::arngll_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_bind::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::Bound": {
+    "round_trip": "urf wire::tests::properties::arngll_bound::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_bound::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::Endpoint<Arngll>": {
+    "round_trip": "urf wire::tests::properties::arngll_bound::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_bound::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::EndpointStatus": {
+    "round_trip": "urf wire::tests::properties::objects_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::objects_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::Frame": {
+    "round_trip": "urf wire::tests::properties::monitor_event::comes_back",
+    "never_panics": "urf wire::tests::properties::monitor_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::ListenEvent": {
+    "round_trip": "urf wire::tests::properties::arngll_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::Name": {
+    "round_trip": "urf wire::tests::properties::arngll_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_bind::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::Received": {
+    "round_trip": "urf wire::tests::properties::arngll_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::Relayed": {
+    "round_trip": "urf wire::tests::properties::arngll_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/arngll.rs::Send": {
+    "round_trip": "urf wire::tests::properties::arngll_send::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_send::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Caller": {
+    "round_trip": "urf wire::tests::properties::ax25_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::ClientPid": {
+    "round_trip": "urf wire::tests::properties::ax25_send::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_send::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Dial": {
+    "round_trip": "urf wire::tests::properties::ax25_dial_request::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_dial_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Effective": {
+    "round_trip": "urf wire::tests::properties::ax25_dial_event::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_dial_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Established": {
+    "round_trip": "urf wire::tests::properties::ax25_answered::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_answered::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Hop": {
+    "round_trip": "urf wire::tests::properties::ax25_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Name": {
+    "round_trip": "urf wire::tests::properties::ax25_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_bind::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::NeighborLinked": {
+    "round_trip": "urf wire::tests::properties::netrom_dial_event::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_dial_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Progress": {
+    "round_trip": "urf wire::tests::properties::ax25_dial_event::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_dial_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Received": {
+    "round_trip": "urf wire::tests::properties::ax25_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Send": {
+    "round_trip": "urf wire::tests::properties::ax25_send::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_send::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::SendRaw": {
+    "round_trip": "urf wire::tests::properties::ax25_send_raw::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_send_raw::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Setting": {
+    "round_trip": "urf wire::tests::properties::ax25_attach_request::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_attach_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::Version": {
+    "round_trip": "urf wire::tests::properties::ax25_dial_request::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_dial_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::station::Id": {
+    "round_trip": "urf wire::tests::properties::neighbor_remove_request::comes_back",
+    "never_panics": "urf wire::tests::properties::neighbor_remove_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/ax25.rs::station::Pattern": {
+    "round_trip": "urf wire::tests::properties::ax25_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_bind::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/calls.rs::Figures": {
+    "round_trip": "urf wire::tests::properties::objects_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::objects_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/calls.rs::RequestId": {
+    "round_trip": "urf wire::tests::properties::ax25_dial_request::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_dial_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/frame.rs::Frame": {
+    "round_trip": "urf wire::tests::properties::ax25_send_raw::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_send_raw::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/frame.rs::Seen": {
+    "round_trip": "urf wire::tests::properties::monitor_event::comes_back",
+    "never_panics": "urf wire::tests::properties::monitor_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/link.rs::Link": {
+    "round_trip": "urf wire::tests::properties::ax25_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/link.rs::Mode": {
+    "round_trip": "urf wire::tests::properties::ax25_dial_request::comes_back",
+    "never_panics": "urf wire::tests::properties::ax25_dial_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/link.rs::Port": {
+    "round_trip": "urf wire::tests::properties::port::comes_back",
+    "never_panics": "urf wire::tests::properties::port::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/monitor.rs::ArngllFilter": {
+    "round_trip": "urf wire::tests::properties::monitor_request::comes_back",
+    "never_panics": "urf wire::tests::properties::monitor_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/monitor.rs::Ax25Filter": {
+    "round_trip": "urf wire::tests::properties::monitor_request::comes_back",
+    "never_panics": "urf wire::tests::properties::monitor_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/monitor.rs::Event": {
+    "round_trip": "urf wire::tests::properties::monitor_event::comes_back",
+    "never_panics": "urf wire::tests::properties::monitor_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/monitor.rs::Heard": {
+    "round_trip": "urf wire::tests::properties::monitor_event::comes_back",
+    "never_panics": "urf wire::tests::properties::monitor_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/monitor.rs::Observed": {
+    "round_trip": "urf wire::tests::properties::monitor_event::comes_back",
+    "never_panics": "urf wire::tests::properties::monitor_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/monitor.rs::Watch": {
+    "round_trip": "urf wire::tests::properties::monitor_request::comes_back",
+    "never_panics": "urf wire::tests::properties::monitor_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Address": {
+    "round_trip": "urf wire::tests::properties::netrom_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Advertisement": {
+    "round_trip": "urf wire::tests::properties::netrom_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_bind::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Alias": {
+    "round_trip": "urf wire::tests::properties::netrom_dial_request::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_dial_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Caller": {
+    "round_trip": "urf wire::tests::properties::netrom_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Dial": {
+    "round_trip": "urf wire::tests::properties::netrom_dial_request::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_dial_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Established": {
+    "round_trip": "urf wire::tests::properties::netrom_answered::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_answered::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::FirstHop": {
+    "round_trip": "urf wire::tests::properties::netrom_dial_request::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_dial_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Name": {
+    "round_trip": "urf wire::tests::properties::netrom_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_bind::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::NeighborSettings": {
+    "round_trip": "urf wire::tests::properties::neighbor::comes_back",
+    "never_panics": "urf wire::tests::properties::neighbor::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Node": {
+    "round_trip": "urf wire::tests::properties::configure_request::comes_back",
+    "never_panics": "urf wire::tests::properties::configure_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Progress": {
+    "round_trip": "urf wire::tests::properties::netrom_dial_event::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_dial_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::Setting": {
+    "round_trip": "urf wire::tests::properties::netrom_attach_request::comes_back",
+    "never_panics": "urf wire::tests::properties::netrom_attach_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/netrom.rs::routing::Destination": {
+    "round_trip": "urf wire::tests::properties::route_stat_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Address": {
+    "round_trip": "urf wire::tests::properties::rose_dial_request::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_dial_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Caller": {
+    "round_trip": "urf wire::tests::properties::rose_listen_event::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_listen_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Cause": {
+    "round_trip": "urf wire::tests::properties::rose_reject::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_reject::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Cleared": {
+    "round_trip": "urf wire::tests::properties::rose_attach_event::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_attach_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Dial": {
+    "round_trip": "urf wire::tests::properties::rose_dial_request::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_dial_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Established": {
+    "round_trip": "urf wire::tests::properties::rose_answered::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_answered::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Node": {
+    "round_trip": "urf wire::tests::properties::configure_request::comes_back",
+    "never_panics": "urf wire::tests::properties::configure_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Progress": {
+    "round_trip": "urf wire::tests::properties::rose_dial_event::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_dial_event::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Route": {
+    "round_trip": "urf wire::tests::properties::route_stat_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Setting": {
+    "round_trip": "urf wire::tests::properties::rose_attach_request::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_attach_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/rose.rs::Station": {
+    "round_trip": "urf wire::tests::properties::rose_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::rose_bind::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Client": {
+    "round_trip": "urf wire::tests::properties::register_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::register_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Conditions": {
+    "round_trip": "urf wire::tests::properties::neighbor_status::comes_back",
+    "never_panics": "urf wire::tests::properties::neighbor_status::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Configuration": {
+    "round_trip": "urf wire::tests::properties::configuration_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::configuration_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Configure": {
+    "round_trip": "urf wire::tests::properties::configure_request::comes_back",
+    "never_panics": "urf wire::tests::properties::configure_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Identity": {
+    "round_trip": "urf wire::tests::properties::configure_request::comes_back",
+    "never_panics": "urf wire::tests::properties::configure_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Info": {
+    "round_trip": "urf wire::tests::properties::info_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::info_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Loopback": {
+    "round_trip": "urf wire::tests::properties::route_stat_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Neighbor": {
+    "round_trip": "urf wire::tests::properties::neighbor::comes_back",
+    "never_panics": "urf wire::tests::properties::neighbor::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::NeighborRemove": {
+    "round_trip": "urf wire::tests::properties::neighbor_remove_request::comes_back",
+    "never_panics": "urf wire::tests::properties::neighbor_remove_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::NeighborStatus": {
+    "round_trip": "urf wire::tests::properties::neighbor_status::comes_back",
+    "never_panics": "urf wire::tests::properties::neighbor_status::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Objects": {
+    "round_trip": "urf wire::tests::properties::objects_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::objects_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::PortIdentity": {
+    "round_trip": "urf wire::tests::properties::configure_request::comes_back",
+    "never_panics": "urf wire::tests::properties::configure_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Registered": {
+    "round_trip": "urf wire::tests::properties::register_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::register_reply::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::RouteRemove": {
+    "round_trip": "urf wire::tests::properties::route_remove_request::comes_back",
+    "never_panics": "urf wire::tests::properties::route_remove_request::altered_parses_or_is_refused"
+  },
+  "urf/src/wire/station.rs::Routes": {
+    "round_trip": "urf wire::tests::properties::route_stat_reply::comes_back",
+    "never_panics": "urf wire::tests::properties::route_stat_reply::altered_parses_or_is_refused"
   }
 }

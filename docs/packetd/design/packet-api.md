@@ -558,8 +558,9 @@ names a destination address, optionally the callsign to call there,
 the source user, and optionally a digipeater path for its first leg.
 Any of them may carry options for the circuit, each at most once.
 Every `Dial` also
-carries a request ID that the client chooses, unique among its own
-calls, whose use is described below.  (LC1)
+carries a request ID of one to sixty-four bytes that the client
+chooses, unique among its own calls, whose use is described below.
+(LC1)
 
 A call is placed either from an endpoint the client holds, in which
 case the endpoint's name is the source, or from an address that no
@@ -829,18 +830,18 @@ told how many), a client that must see every frame for a name should
 bind the name instead.
 
 A client asks for frames, stations heard, or both, on some ports or on
-all of them, and may filter frames by direction, source, destination,
-AX.25 PID, AX.25 frame kind, or link layer.  Each field of a filter is
-a list of alternatives, and a frame must match every field given.  An
-address in a filter matches only the SSID it names, or any SSID if it
-leaves the SSID open.  Each frame arrives
-decoded as a link-layer frame, with its port, time and direction, and
-either the details of how it was received or the mode it was sent in.
-Decoding stops at the frame; reading the information field is the
-client's business.  APRS is a good example: an APRS client watches
-UI frames with PID 0xF0 on its ports, which catches every APRS frame
-whatever its destination, including those addressed to names other
-clients have bound.
+all of them; a request for neither is malformed.  It may filter frames
+by direction, source, destination, AX.25 PID, AX.25 frame kind, or
+link layer.  Each field of a filter is a list of alternatives, and a
+frame must match every field given.  An address in a filter matches
+only the SSID it names, or any SSID if it leaves the SSID open.  Each
+frame arrives decoded as a link-layer frame, with its port, time and
+direction, and either the details of how it was received or the mode
+it was sent in.  Decoding stops at the frame; reading the information
+field is the client's business.  APRS is a good example: an APRS
+client watches UI frames with PID 0xF0 on its ports, which catches
+every APRS frame whatever its destination, including those addressed
+to names other clients have bound.
 
 Every received frame a client sees, on the monitor or as a packet
 arriving at an endpoint, says how it was received: over the air, the
@@ -1094,13 +1095,15 @@ option that cannot change on a live circuit.  Data that cannot be
 decompressed is reported as a `Loss`, as is a segmented packet that
 cannot be put back together.  On a monitored frame, the
 modulus is absent when the provider has no link from which to know
-it; on a raw frame it must be given for I and S frames.
+it; on a raw frame it must be given for I and S frames, and an I frame
+must be a command.  T3 and the idle timeout may be as long as a day.
 
 **NET/ROM.**  INP3 is a way of learning NET/ROM routes, not a
 separate protocol.  A NET/ROM address names a node and a user, and a
 call is addressed to the node.  Rejecting a call sends a CONNECT ACK
 with the choke flag.  NET/ROM has no reset of its own; a reset ends
-the circuit.
+the circuit.  The transport timeout and the wait after a choke are
+from one second to one hour, and the idle timeout at most a day.
 
 **ROSE.**  A ROSE station is an X.121 address together with a
 callsign, as a CALL REQUEST's facilities carry them.  A clear reports
@@ -1109,6 +1112,8 @@ itself, and, when the clear names them, the callsign and address of
 the node where the call failed.  Causes and diagnostics are numbers
 from ISO 8208, not enums, and a client shows or acts on them as that
 standard defines them.  A reset reports its cause and diagnostic too.
+T1, T2 and T3 are from one second to one hour, and the idle timeout at
+most a day.
 
 **ARNGLL.**  ARNGLL has endpoints, unconnected packets and the
 monitor, and no calls.  A port's largest frame can change while it
