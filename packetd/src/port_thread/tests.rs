@@ -204,6 +204,39 @@ fn test_port_channels() -> (Port, TestChannels) {
     (port, TestChannels { _in_tx: in_tx, _out_rx: out_rx, _switch: switch, _mgmt_rx: mgmt_rx })
 }
 
+#[test]
+fn what_the_modem_says_of_a_frame_goes_with_it() {
+    let (mut port, ch) = test_port_channels();
+    let vk3xx = crate::listener::Address::Station(id("VK3XX-9"));
+    let every = crate::listener::Ports::Every;
+    let (_id, arrivals) = port.switch.listeners().open(crate::listener::Kind::Ax25, vk3xx, every);
+    let pid = urf_protocol::ax25::Pid::NoLayer3;
+    let ui = protocol::ax25::Frame::ui(id("VK3XX-9"), id("N7LEM"), &[], pid, b"hello");
+    let frame = crate::modem::Frame {
+        channel: "test-ch".into(),
+        modulation: 1,
+        framing: 2,
+        payload: ui.encode(),
+        signal: Some(crate::modem::SignalReport {
+            level: 0.5,
+            noise_floor: 0.25,
+            snr_db: 6.0,
+            rs_corrections: 4,
+        }),
+        ..Default::default()
+    };
+    ch._in_tx.send(frame).unwrap();
+    drop(ch);
+    port.run();
+    let heard = futures_util::FutureExt::now_or_never(arrivals.take()).flatten();
+    let Some(crate::listener::Arrival::Packet(packet)) = heard else {
+        panic!("no packet arrived");
+    };
+    let reception = packet.reception.expect("how it was heard");
+    assert_eq!((reception.snr_db, reception.corrected), (6.0, Some(4)));
+    assert_eq!(reception.mode.unwrap().to_string(), "AFSK1200 FX25");
+}
+
 // -- how a frame goes out --
 
 fn sabm(dst: &str, src: &str) -> Bytes {

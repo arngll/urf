@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Instant;
+
 use protocol::arngll::{Direction, FrameInfo, FrameType, relay};
 use urf::packet::Hop;
 use urf::types::arngll::Address;
 use urf::types::arngll::testing::ham;
 use urf::wire::arngll;
+use urf::wire::link::Reception;
 use urf_protocol::ax25::{PollFinal, Seq, SupervisoryKind};
 
 use super::*;
@@ -33,6 +36,16 @@ fn raw(frame: urf::packet::Frame) -> ax25::SendRaw {
 
 fn to_station(call: &str) -> arngll::Destination {
     arngll::Destination::Station(Address::parse(call).unwrap())
+}
+
+fn reception() -> Reception {
+    Reception {
+        mode: Some(Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p }),
+        level: 0.25,
+        noise_floor: 0.125,
+        snr_db: 6.0,
+        corrected: Some(2),
+    }
 }
 
 fn message(to: arngll::Destination) -> arngll::Send {
@@ -226,7 +239,8 @@ async fn a_packet_reaches_the_most_specific_endpoint_it_is_addressed_to_and_no_o
     let ui = |to: &str, info: &[u8]| Frame::ui(id(to), id("N7LEM"), &[], Pid::from(0xCC), info);
     let own = packet("KZ2X-7", "KZ2X-9", b"not back");
     let before = jiff::Timestamp::now();
-    station.hears(&ui("KZ2X-7", b"for seven"));
+    let raw = ui("KZ2X-7", b"for seven").encode();
+    station.switch.route_frame_at(VHF, &raw, Some(reception()), Instant::now());
     station.hears(&ui("QST", b"for nobody"));
     let mut through = ui("KZ2X-9", b"still to be repeated");
     through.along(&[(id("K1ABC"), true), (id("W1AW"), false)]);
@@ -247,7 +261,7 @@ async fn a_packet_reaches_the_most_specific_endpoint_it_is_addressed_to_and_no_o
         command: true,
         poll: false,
         info: Bytes::from_static(b"for seven"),
-        reception: None,
+        reception: Some(reception()),
     };
     assert_eq!(packet, expected);
     let packet = heard_by(&mut any).await;
@@ -343,7 +357,7 @@ async fn an_arngll_endpoint_hears_what_is_for_it_and_for_all_and_the_station_ack
     let hears = |to, relay, payload: &[u8]| {
         let info = FrameInfo::data(to, ham("N7LEM"), relay);
         let raw = info.with_ack_requested(to.is_unicast()).to_vec(payload);
-        station.switch.route_frame(VHF, &raw);
+        station.switch.route_frame_at(VHF, &raw, Some(reception()), Instant::now());
         raw
     };
     let relay = (ham("W1AW"), Direction::Outbound);
@@ -368,7 +382,7 @@ async fn an_arngll_endpoint_hears_what_is_for_it_and_for_all_and_the_station_ack
             direction: Some(arngll::Direction::FromRelay),
         }),
         payload: Bytes::from_static(b"for one"),
-        reception: None,
+        reception: Some(reception()),
     };
     assert_eq!(packet, expected);
     for events in [&mut kz2x, &mut nj7p] {
