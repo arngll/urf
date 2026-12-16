@@ -112,7 +112,7 @@ pub(crate) enum Incoming {
         port: port::Num,
         /// What was dialled: this node's address.
         called: rose::Address,
-        callsign: station::Id,
+        ax25: station::Id,
         /// The calling node's address.
         calling: rose::Address,
         /// The operator calling, from the facilities.
@@ -138,9 +138,7 @@ impl Incoming {
         match self {
             Self::Link { key, .. } | Self::Held { key, .. } => Called::Station(key.local),
             Self::Circuit { dialled, .. } => Called::Station(*dialled),
-            Self::Rose { called, callsign, .. } => {
-                Called::Rose { address: *called, callsign: *callsign }
-            }
+            Self::Rose { called, ax25, .. } => Called::Rose { address: *called, ax25: *ax25 },
         }
     }
 
@@ -187,7 +185,7 @@ pub(crate) enum Address {
     Callsign(station::Callsign),
     Rose {
         address: rose::Address,
-        callsign: station::Id,
+        ax25: station::Id,
     },
 }
 
@@ -196,8 +194,8 @@ impl Address {
         match (self, dialled) {
             (Self::Station(own), Called::Station(id)) => own == id,
             (Self::Callsign(own), Called::Station(id)) => own == id.callsign(),
-            (Self::Rose { address: at, callsign: own }, Called::Rose { address, callsign }) => {
-                (at, own) == (address, callsign)
+            (Self::Rose { address: at, ax25: own }, Called::Rose { address, ax25 }) => {
+                (at, own) == (address, ax25)
             }
             _ => false,
         }
@@ -207,7 +205,7 @@ impl Address {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Called {
     Station(station::Id),
-    Rose { address: rose::Address, callsign: station::Id },
+    Rose { address: rose::Address, ax25: station::Id },
 }
 
 /// The ports a listener answers on.

@@ -24,7 +24,7 @@ fn status(
 ) -> NeighborStatus {
     let neighbor = Neighbor {
         port: port.clone(),
-        callsign: at.id,
+        address: at.id,
         via: configured.map_or(Path::DIRECT, |neighbor| neighbor.via.clone()),
         mode: configured.and_then(|neighbor| neighbor.mode),
         netrom: configured.and_then(|neighbor| neighbor.netrom),
@@ -54,8 +54,8 @@ impl Service {
     }
 
     pub(super) fn add_neighbor(&self, neighbor: Neighbor) -> Result<(), Status> {
-        let Neighbor { port, callsign, via, mode, netrom } = neighbor;
-        let at = self.neighbor_at(callsign, &port, "neighbor.port")?;
+        let Neighbor { port, address, via, mode, netrom } = neighbor;
+        let at = self.neighbor_at(address, &port, "neighbor.port")?;
         let mac = self.0.switch.mac(at.port).ok_or_else(|| no_such_port("neighbor.port", &port))?;
         let offers = mac.described().offers;
         let offered = |mode| offers.offers(mode);
@@ -95,7 +95,7 @@ impl Service {
     }
 
     pub(super) fn remove_neighbor(&self, named: &NeighborRemove) -> Result<(), Status> {
-        let at = self.neighbor_at(named.callsign, &named.port, "port")?;
+        let at = self.neighbor_at(named.address, &named.port, "port")?;
         Ok(self.0.stack.remove_neighbor(at)?)
     }
 }

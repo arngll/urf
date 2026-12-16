@@ -96,10 +96,10 @@ impl Stack {
         identity
             .netrom
             .as_ref()
-            .map(|n| n.callsign)
-            .or_else(|| identity.rose.as_ref().map(|r| r.callsign))
+            .map(|n| n.address)
+            .or_else(|| identity.rose.as_ref().map(|r| r.ax25))
             .or_else(|| {
-                inner.switch.radio_ports().into_iter().find_map(|p| identity.answers_on(p).callsign)
+                inner.switch.radio_ports().into_iter().find_map(|p| identity.answers_on(p).address)
             })
     }
 
@@ -246,9 +246,9 @@ impl Inner {
         let ports = self.switch.radio_ports();
         let answered = ports.iter().any(|&port| {
             let answers = identity.answers_on(port);
-            answers.callsign == Some(node.callsign) || answers.digipeat.contains(&node.callsign)
+            answers.address == Some(node.address) || answers.digipeat.contains(&node.address)
         });
-        if ports.is_empty() || answered { Ok(()) } else { Err(Refused::NotAnswered(node.callsign)) }
+        if ports.is_empty() || answered { Ok(()) } else { Err(Refused::NotAnswered(node.address)) }
     }
 
     fn restart_netrom(&mut self) {
@@ -265,7 +265,7 @@ impl Inner {
         };
         let setup = router::Setup {
             switch,
-            node: node.callsign,
+            node: node.address,
             alias: node.alias,
             config: netrom.config.clone(),
             routes,
@@ -296,7 +296,7 @@ impl Inner {
         let setup = rose::Setup {
             switch,
             address: node.address,
-            node: node.callsign,
+            node: node.ax25,
             routes,
             params: rose.config.params,
             max_calls: rose.config.max_calls,

@@ -38,7 +38,7 @@ pub struct Rose {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PortNeighbor {
-    pub callsign: Id,
+    pub address: Id,
     pub via: Path,
     pub mode: Option<Mode>,
 }
@@ -102,7 +102,7 @@ impl Identity {
         let routes = rose.map_or_else(Vec::new, |rose| rose.routes.clone());
         Self {
             station: station::Identity {
-                netrom: netrom.map(|n| netrom::Node { callsign: n.id, alias: n.alias }),
+                netrom: netrom.map(|n| netrom::Node { address: n.id, alias: n.alias }),
                 rose: rose.map(|rose| rose.node.clone()),
                 arngll,
                 ports: ports.iter().map(|port| port.identity.clone()).collect(),
@@ -132,11 +132,11 @@ impl Identity {
 }
 
 fn same(a: &Neighbor, b: &Neighbor) -> bool {
-    (a.callsign, &a.port) == (b.callsign, &b.port)
+    (a.address, &a.port) == (b.address, &b.port)
 }
 
-fn neighbor(callsign: Id, port: &port::Name, netrom: Option<NeighborSettings>) -> Neighbor {
-    Neighbor { port: port.clone(), callsign, via: Path::DIRECT, mode: None, netrom }
+fn neighbor(address: Id, port: &port::Name, netrom: Option<NeighborSettings>) -> Neighbor {
+    Neighbor { port: port.clone(), address, via: Path::DIRECT, mode: None, netrom }
 }
 
 fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Vec<Neighbor> {
@@ -161,10 +161,10 @@ fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Ve
 }
 
 fn listed(port: &Port) -> impl Iterator<Item = Neighbor> {
-    port.neighbors.iter().map(|PortNeighbor { callsign, via, mode }| Neighbor {
+    port.neighbors.iter().map(|PortNeighbor { address, via, mode }| Neighbor {
         via: via.clone(),
         mode: *mode,
-        ..neighbor(*callsign, &port.identity.port, None)
+        ..neighbor(*address, &port.identity.port, None)
     })
 }
 
@@ -174,7 +174,7 @@ fn stale_neighbors(table: &[NeighborStatus], wanted: &[Neighbor]) -> Vec<Neighbo
         .filter(|status| status.configured)
         .map(|status| &status.neighbor)
         .filter(|there| !wanted.iter().any(|w| same(w, there)))
-        .map(|there| NeighborRemove { port: there.port.clone(), callsign: there.callsign })
+        .map(|there| NeighborRemove { port: there.port.clone(), address: there.address })
         .collect()
 }
 

@@ -105,7 +105,7 @@ impl From<Registered> for v1::RegisterReply {
 pub struct PortIdentity {
     pub port: port::Name,
     pub digipeat: Vec<station::Id>,
-    pub callsign: Option<station::Id>,
+    pub address: Option<station::Id>,
 }
 
 impl TryFrom<v1::PortIdentity> for PortIdentity {
@@ -115,7 +115,7 @@ impl TryFrom<v1::PortIdentity> for PortIdentity {
         Ok(Self {
             port: port_name("port", &identity.port)?,
             digipeat: each(identity.digipeat, "digipeat")?,
-            callsign: optional(identity.callsign, "callsign")?,
+            address: optional(identity.address, "address")?,
         })
     }
 }
@@ -125,7 +125,7 @@ impl From<PortIdentity> for v1::PortIdentity {
         Self {
             port: identity.port.into(),
             digipeat: wires(identity.digipeat),
-            callsign: identity.callsign.map(Into::into),
+            address: identity.address.map(Into::into),
         }
     }
 }
@@ -211,7 +211,7 @@ impl From<Configuration> for v1::ConfigurationReply {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Neighbor {
     pub port: port::Name,
-    pub callsign: station::Id,
+    pub address: station::Id,
     pub via: ax25::Path,
     pub mode: Option<Mode>,
     pub netrom: Option<netrom::NeighborSettings>,
@@ -223,7 +223,7 @@ impl TryFrom<v1::Neighbor> for Neighbor {
     fn try_from(neighbor: v1::Neighbor) -> Result<Self, Malformed> {
         Ok(Self {
             port: port_name("port", &neighbor.port)?,
-            callsign: required(neighbor.callsign, "callsign")?,
+            address: required(neighbor.address, "address")?,
             via: ax25::Path::parse("via", neighbor.via)?,
             mode: optional(neighbor.mode, "mode")?,
             netrom: optional(neighbor.netrom, "netrom")?,
@@ -235,7 +235,7 @@ impl From<Neighbor> for v1::Neighbor {
     fn from(neighbor: Neighbor) -> Self {
         Self {
             port: neighbor.port.into(),
-            callsign: Some(neighbor.callsign.into()),
+            address: Some(neighbor.address.into()),
             via: neighbor.via.wire(),
             mode: neighbor.mode.map(Into::into),
             netrom: neighbor.netrom.map(Into::into),
@@ -246,7 +246,7 @@ impl From<Neighbor> for v1::Neighbor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NeighborRemove {
     pub port: port::Name,
-    pub callsign: station::Id,
+    pub address: station::Id,
 }
 
 impl TryFrom<v1::NeighborRemoveRequest> for NeighborRemove {
@@ -255,14 +255,14 @@ impl TryFrom<v1::NeighborRemoveRequest> for NeighborRemove {
     fn try_from(request: v1::NeighborRemoveRequest) -> Result<Self, Malformed> {
         Ok(Self {
             port: port_name("port", &request.port)?,
-            callsign: required(request.callsign, "callsign")?,
+            address: required(request.address, "address")?,
         })
     }
 }
 
 impl From<NeighborRemove> for v1::NeighborRemoveRequest {
     fn from(remove: NeighborRemove) -> Self {
-        Self { port: remove.port.into(), callsign: Some(remove.callsign.into()) }
+        Self { port: remove.port.into(), address: Some(remove.address.into()) }
     }
 }
 

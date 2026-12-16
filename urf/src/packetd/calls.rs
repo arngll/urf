@@ -182,7 +182,7 @@ impl Carries for Rose {
         let ends = Ends {
             remote: Address::X121(established.remote.address),
             local: Address::X121(established.local.address),
-            user: Some(established.remote.callsign),
+            user: Some(established.remote.ax25),
             port: None,
         };
         info(Protocol::Rose, circuit, ends)

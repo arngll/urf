@@ -429,13 +429,12 @@ impl Rings for Rose {
         call: Incoming,
         link: impl Fn(Beneath) -> Link,
     ) -> Option<(rose::Caller, Answer<rose::Setting>)> {
-        let Incoming::Rose { port, called, callsign, calling, user, via, neighbor, held } = call
-        else {
+        let Incoming::Rose { port, called, ax25, calling, user, via, neighbor, held } = call else {
             return None;
         };
         let caller = rose::Caller {
-            remote: rose::Station { address: calling, callsign: user },
-            local: rose::Station { address: called, callsign },
+            remote: rose::Station { address: calling, ax25: user },
+            local: rose::Station { address: called, ax25 },
             via: path(via),
             through: ax25::NeighborLinked {
                 neighbor,
@@ -513,8 +512,7 @@ impl Rings for Rose {
             }
             _ => (rose::Cause { cause: 0, diagnostic: 0 }, None, why == session::Closed::Timeout),
         };
-        let failed_at =
-            failed_at.map(|at| rose::Station { address: at.address, callsign: at.call });
+        let failed_at = failed_at.map(|at| rose::Station { address: at.address, ax25: at.call });
         local(why)
             .map_or(Cause::Protocol(rose::Cleared { cause, local: ours, failed_at }), Cause::Local)
     }

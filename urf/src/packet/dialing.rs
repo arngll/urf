@@ -101,12 +101,12 @@ impl Handle {
         }
     }
 
-    pub async fn rose_station(&self, callsign: station::Id) -> Result<rose::Station, Error> {
+    pub async fn rose_station(&self, ax25: station::Id) -> Result<rose::Station, Error> {
         let node = self.configuration().await?.identity.rose.ok_or_else(|| {
             let why = "the station's identity names no ROSE node";
             status::refused(ErrorReason::NotConfigured, why)
         })?;
-        Ok(rose::Station { address: node.address, callsign })
+        Ok(rose::Station { address: node.address, ax25 })
     }
 
     pub async fn call_rose(

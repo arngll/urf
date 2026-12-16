@@ -251,7 +251,7 @@ message Identity {
 message PortIdentity {
   string port = 1;                           // TY8
   repeated ax25.Address digipeat = 2;        // addresses repeated for (DP4)
-  optional ax25.Address callsign = 3;        // unset: the node's
+  optional ax25.Address address = 3;         // unset: the node's
 }
 
 message ConfigureRequest {
@@ -274,7 +274,7 @@ message ConfigurationReply {
 
 message Neighbor {
   string port = 1;                           // TY8
-  ax25.Address callsign = 2;
+  ax25.Address address = 2;
   repeated ax25.Address via = 3;
   optional LinkMode mode = 4;
   optional netrom.NeighborSettings netrom = 5;
@@ -285,7 +285,7 @@ message NeighborAddReply {}
 
 message NeighborRemoveRequest {
   string port = 1;                           // TY8
-  ax25.Address callsign = 2;
+  ax25.Address address = 2;
 }
 
 message NeighborRemoveReply {}

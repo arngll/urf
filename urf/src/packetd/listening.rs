@@ -66,12 +66,10 @@ impl Listeners {
     }
 
     pub(super) fn rose(&self, node: &rose::Node) -> Vec<rose::Station> {
-        let callsigns = BTreeSet::from([self.node, node.callsign]);
+        let stations = BTreeSet::from([self.node, node.ax25]);
         std::iter::once(&node.address)
             .chain(&node.coverage)
-            .flat_map(|&address| {
-                callsigns.iter().map(move |&callsign| rose::Station { address, callsign })
-            })
+            .flat_map(|&address| stations.iter().map(move |&ax25| rose::Station { address, ax25 }))
             .collect()
     }
 }

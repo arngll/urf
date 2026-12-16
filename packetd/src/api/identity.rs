@@ -17,18 +17,18 @@ pub(crate) fn stated(
     for (at, of) in stated.ports.into_iter().enumerate() {
         let field = format!("identity.ports[{at}].port");
         let port = port_named(&of.port, &field)?;
-        let identity = PortIdentity { callsign: of.callsign, digipeat: of.digipeat };
+        let identity = PortIdentity { address: of.address, digipeat: of.digipeat };
         if ports.insert(port, identity).is_some() {
             return Err(Malformed::new(&field, format!("{} is named twice", of.port)).into());
         }
     }
     Ok(Identity {
         netrom: stated.netrom.map(|node| NetromNode {
-            callsign: node.callsign,
+            address: node.address,
             alias: node.alias.unwrap_or(Alias::BLANK),
         }),
         rose: stated.rose.map(|node| RoseNode {
-            callsign: node.callsign,
+            ax25: node.ax25,
             address: node.address,
             coverage: node.coverage,
         }),
@@ -43,11 +43,11 @@ pub(crate) fn in_force(
 ) -> station::Identity {
     station::Identity {
         netrom: identity.netrom.map(|node| netrom::Node {
-            callsign: node.callsign,
+            address: node.address,
             alias: (!node.alias.is_blank()).then_some(node.alias),
         }),
         rose: identity.rose.map(|node| rose::Node {
-            callsign: node.callsign,
+            ax25: node.ax25,
             address: node.address,
             coverage: node.coverage,
         }),
@@ -58,7 +58,7 @@ pub(crate) fn in_force(
             .map(|(port, of)| station::PortIdentity {
                 port: port_name(port),
                 digipeat: of.digipeat,
-                callsign: of.callsign,
+                address: of.address,
             })
             .collect(),
     }

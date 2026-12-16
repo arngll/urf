@@ -17,20 +17,20 @@ use crate::port;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NetromNode {
-    pub(crate) callsign: station::Id,
+    pub(crate) address: station::Id,
     pub(crate) alias: Alias,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoseNode {
-    pub(crate) callsign: station::Id,
+    pub(crate) ax25: station::Id,
     pub(crate) address: Address,
     pub(crate) coverage: Vec<Address>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct PortIdentity {
-    pub(crate) callsign: Option<station::Id>,
+    pub(crate) address: Option<station::Id>,
     pub(crate) digipeat: Vec<station::Id>,
 }
 
@@ -45,16 +45,16 @@ pub(crate) struct Identity {
 impl Identity {
     pub(crate) fn answers_on(&self, port: port::Num) -> port::Answers {
         let named = self.ports.get(&port);
-        let callsign = named.and_then(|p| p.callsign).or_else(|| self.node_callsign());
+        let address = named.and_then(|p| p.address).or_else(|| self.node_address());
         port::Answers {
-            callsign,
-            digipeat: callsign.and(named.map(|p| p.digipeat.clone())).unwrap_or_default(),
+            address,
+            digipeat: address.and(named.map(|p| p.digipeat.clone())).unwrap_or_default(),
             hamaddr: self.arngll.map(arngll::Address::ham_addr),
         }
     }
 
-    fn node_callsign(&self) -> Option<station::Id> {
-        self.netrom.as_ref().map(|n| n.callsign).or_else(|| self.rose.as_ref().map(|r| r.callsign))
+    fn node_address(&self) -> Option<station::Id> {
+        self.netrom.as_ref().map(|n| n.address).or_else(|| self.rose.as_ref().map(|r| r.ax25))
     }
 }
 

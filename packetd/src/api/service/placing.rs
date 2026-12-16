@@ -69,7 +69,7 @@ impl Service {
         let switch = &self.0.switch;
         let port = |num| {
             let described = switch.mac(num)?.described();
-            Some(Port { num, callsign: switch.identity_on(num).map(|ours| ours.id()), described })
+            Some(Port { num, address: switch.identity_on(num).map(|ours| ours.id()), described })
         };
         let ports = switch.radio_ports().into_iter().filter_map(port);
         ports.filter(|port| may_go_out_on(name, &port.described.name)).collect()
@@ -215,12 +215,12 @@ impl Service {
             return Err(not_offered("ROSE"));
         }
         let (thread, node) = self.rose_at(local.address)?;
-        let callsign = dial.called.unwrap_or(local.callsign);
+        let ax25 = dial.called.unwrap_or(local.ax25);
         let caller = rose::Caller {
-            remote: rose::Station { address: dial.destination, callsign },
+            remote: rose::Station { address: dial.destination, ax25 },
             local,
             via: dial.via.clone(),
-            through: through_loopback(node.callsign),
+            through: through_loopback(node.ax25),
         };
         let link = link_of(&self.0.switch);
         let session =

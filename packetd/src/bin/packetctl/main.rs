@@ -148,15 +148,15 @@ fn mode(named: &[String]) -> anyhow::Result<Option<Mode>> {
 fn neighbor_change(change: NeighborChange) -> anyhow::Result<Change> {
     match change {
         NeighborChange::Add { neighbor, via, mode: named, netrom, quality, inp3 } => {
-            let (callsign, port) = neighbor.parse()?;
+            let (address, port) = neighbor.parse()?;
             let quality = quality.and_then(|quality| Quality::new(quality.get()));
             let netrom = netrom.then_some(NeighborSettings { quality, inp3 });
             let (via, mode) = (path(&via)?, mode(&named)?);
-            Ok(Change::NeighborAdd(Neighbor { port, callsign, via, mode, netrom }))
+            Ok(Change::NeighborAdd(Neighbor { port, address, via, mode, netrom }))
         }
         NeighborChange::Remove { neighbor } => {
-            let (callsign, port) = neighbor.parse()?;
-            Ok(Change::NeighborRemove(NeighborRemove { port, callsign }))
+            let (address, port) = neighbor.parse()?;
+            Ok(Change::NeighborRemove(NeighborRemove { port, address }))
         }
     }
 }

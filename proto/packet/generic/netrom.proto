@@ -25,7 +25,7 @@ message Advertisement {
 
 // The NET/ROM node this station is.
 message Node {
-  packet.v1.ax25.Address callsign = 1;  // its links, origin and NODES
+  packet.v1.ax25.Address address = 1;   // its links, origin and NODES
   optional Alias alias = 2;             // NODEALIAS; unset advertises none for itself
 }
 

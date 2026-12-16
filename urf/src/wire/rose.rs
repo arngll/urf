@@ -46,7 +46,7 @@ pub use v1::rose::OptionName;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Station {
     pub address: Address,
-    pub callsign: station::Id,
+    pub ax25: station::Id,
 }
 
 impl TryFrom<v1::rose::Station> for Station {
@@ -55,14 +55,14 @@ impl TryFrom<v1::rose::Station> for Station {
     fn try_from(station: v1::rose::Station) -> Result<Self, Malformed> {
         Ok(Self {
             address: required(station.address, "address")?,
-            callsign: required(station.callsign, "callsign")?,
+            ax25: required(station.ax25, "ax25")?,
         })
     }
 }
 
 impl From<Station> for v1::rose::Station {
     fn from(station: Station) -> Self {
-        Self { address: Some(station.address.into()), callsign: Some(station.callsign.into()) }
+        Self { address: Some(station.address.into()), ax25: Some(station.ax25.into()) }
     }
 }
 
@@ -70,22 +70,19 @@ impl TryFrom<v1::rose::Name> for Station {
     type Error = Malformed;
 
     fn try_from(name: v1::rose::Name) -> Result<Self, Malformed> {
-        Ok(Self {
-            address: required(name.address, "address")?,
-            callsign: required(name.callsign, "callsign")?,
-        })
+        Ok(Self { address: required(name.address, "address")?, ax25: required(name.ax25, "ax25")? })
     }
 }
 
 impl From<Station> for v1::rose::Name {
     fn from(name: Station) -> Self {
-        Self { address: Some(name.address.into()), callsign: Some(name.callsign.into()) }
+        Self { address: Some(name.address.into()), ax25: Some(name.ax25.into()) }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
-    pub callsign: station::Id,
+    pub ax25: station::Id,
     pub address: Address,
     pub coverage: Vec<Address>,
 }
@@ -94,17 +91,17 @@ impl TryFrom<v1::rose::Node> for Node {
     type Error = Malformed;
 
     fn try_from(node: v1::rose::Node) -> Result<Self, Malformed> {
-        let callsign = required(node.callsign, "callsign")?;
+        let ax25 = required(node.ax25, "ax25")?;
         let mut addresses = super::each(node.addresses, "addresses")?.into_iter();
         let address = addresses.next().ok_or_else(|| Malformed::absent("addresses"))?;
-        Ok(Self { callsign, address, coverage: addresses.collect() })
+        Ok(Self { ax25, address, coverage: addresses.collect() })
     }
 }
 
 impl From<Node> for v1::rose::Node {
     fn from(node: Node) -> Self {
         let addresses = std::iter::once(node.address).chain(node.coverage);
-        Self { callsign: Some(node.callsign.into()), addresses: super::wires(addresses) }
+        Self { ax25: Some(node.ax25.into()), addresses: super::wires(addresses) }
     }
 }
 

@@ -937,7 +937,7 @@ impl Rose {
         let offered = self.switch.listeners().offer(Incoming::Rose {
             port: via.port,
             called: facilities.called.address,
-            callsign: facilities.called.call,
+            ax25: facilities.called.call,
             calling: facilities.calling.address,
             user: facilities.calling.call,
             via: facilities.calling.digis.iter().rev().copied().collect(),
@@ -1233,7 +1233,7 @@ impl Rose {
             Placing {
                 called: Party {
                     address: destination,
-                    call: called.unwrap_or(from.callsign),
+                    call: called.unwrap_or(from.ax25),
                     digis: via.into_vec(),
                 },
                 calling: from,
@@ -1293,7 +1293,7 @@ impl Rose {
             self.place(
                 Placing {
                     called: Party { address: dst, call: called, digis: user.access.digis },
-                    calling: Station { address: self.address, callsign: user_call },
+                    calling: Station { address: self.address, ax25: user_call },
                     calling_digis: user.digis,
                     options: Settings::default(),
                 },
@@ -1306,7 +1306,7 @@ impl Rose {
     /// answers at is served here, over the loopback.
     fn place(&mut self, placing: Placing, attachment: Attachment) {
         let dst = placing.called.address;
-        let Station { address, callsign: user } = placing.calling;
+        let Station { address, ax25: user } = placing.calling;
         let bound = self.serves(dst, placing.called.call);
         if bound || self.takes_calls_for(dst) {
             match self.user_port.filter(|_| !bound) {
@@ -1340,18 +1340,18 @@ impl Rose {
         self.apply(key, effects);
     }
 
-    /// Whether `callsign` at `dst` is served here.  There is no route to ourselves,
+    /// Whether `ax25` at `dst` is served here.  There is no route to ourselves,
     /// and a call that found one would go out only to come straight
     /// back.  This node's own address is its own to know; anything else
     /// it is called, the switch knows.
-    fn serves(&self, dst: Address, callsign: station::Id) -> bool {
-        let called = crate::listener::Called::Rose { address: dst, callsign };
+    fn serves(&self, dst: Address, ax25: station::Id) -> bool {
+        let called = crate::listener::Called::Rose { address: dst, ax25 };
         self.switch.listeners().answers_at(crate::listener::Kind::Rose, called)
     }
 
     fn call_user_here(&mut self, port: port::Num, placing: Placing, attachment: Attachment) {
         let Placing { called, calling, calling_digis, options } = placing;
-        let Station { address, callsign: call } = calling;
+        let Station { address, ax25: call } = calling;
         let calling = Party { address, call, digis: calling_digis };
         match self.link_to_user(port, &called, &calling) {
             Ok(link) => {
@@ -1372,8 +1372,8 @@ impl Rose {
     /// Hand a call to an address served here to the listeners over the
     /// loopback.
     fn over_the_loopback(&self, placing: Placing, attachment: Attachment) {
-        let (dst, callsign) = (placing.called.address, placing.called.call);
-        let Station { address: calling, callsign: user } = placing.calling;
+        let (dst, ax25) = (placing.called.address, placing.called.call);
+        let Station { address: calling, ax25: user } = placing.calling;
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
         let node = self.node;
         crate::loopback::hand_over(
@@ -1385,7 +1385,7 @@ impl Rose {
             |held| crate::listener::Incoming::Rose {
                 port: crate::port::LOCAL,
                 called: dst,
-                callsign,
+                ax25,
                 calling,
                 user,
                 via: vec![],

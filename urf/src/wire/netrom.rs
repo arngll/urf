@@ -87,7 +87,7 @@ impl From<Advertisement> for v1::netrom::Advertisement {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Node {
-    pub callsign: station::Id,
+    pub address: station::Id,
     pub alias: Option<Alias>,
 }
 
@@ -96,7 +96,7 @@ impl TryFrom<v1::netrom::Node> for Node {
 
     fn try_from(node: v1::netrom::Node) -> Result<Self, Malformed> {
         Ok(Self {
-            callsign: required(node.callsign, "callsign")?,
+            address: required(node.address, "address")?,
             alias: optional(node.alias, "alias")?,
         })
     }
@@ -104,7 +104,7 @@ impl TryFrom<v1::netrom::Node> for Node {
 
 impl From<Node> for v1::netrom::Node {
     fn from(node: Node) -> Self {
-        Self { callsign: Some(node.callsign.into()), alias: node.alias.map(Into::into) }
+        Self { address: Some(node.address.into()), alias: node.alias.map(Into::into) }
     }
 }
 

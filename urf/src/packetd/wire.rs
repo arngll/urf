@@ -23,7 +23,7 @@ pub(super) fn offered(ports: Vec<Port>) -> BTreeMap<port::Num, transport::Port> 
 
 fn neighbor(status: NeighborStatus) -> Option<routing::Neighbor> {
     Some(routing::Neighbor {
-        station: status.neighbor.callsign,
+        station: status.neighbor.address,
         port: status.neighbor.port,
         quality: status.quality.and_then(routing::Quality::new)?,
         locked: status.configured,

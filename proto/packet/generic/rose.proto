@@ -14,7 +14,7 @@ message Address {
 
 // The ROSE node this station is.
 message Node {
-  packet.v1.ax25.Address callsign = 1;  // its L2 links (SIOCRSSL2CALL in Linux)
+  packet.v1.ax25.Address ax25 = 1;      // its L2 links (SIOCRSSL2CALL in Linux)
   repeated Address addresses = 2;       // the X.121 addresses it answers for
 }
 
@@ -26,11 +26,11 @@ message Route {
   string port = 4;
 }
 
-// The calling or called station: the X.121 address and the callsign,
+// The calling or called station: the X.121 address and the AX.25 one,
 // as a ROSE CALL REQUEST's facilities carry them.
 message Station {
   Address address = 1;
-  packet.v1.ax25.Address callsign = 2;
+  packet.v1.ax25.Address ax25 = 2;
 }
 
 message Option {
@@ -45,12 +45,12 @@ message Option {
 
 message Name {
   Address address = 1;
-  packet.v1.ax25.Address callsign = 2;
+  packet.v1.ax25.Address ax25 = 2;
 }
 
 message Dial {
   Address destination = 1;
-  // The callsign called at that address.  Unset calls the user's own.
+  // The AX.25 address called at that address.  Unset calls the user's own.
   optional packet.v1.ax25.Address called = 2;
   repeated packet.v1.ax25.Address via = 3;  // digipeater facility, 0-6
   repeated Option options = 4;

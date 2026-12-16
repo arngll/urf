@@ -12,7 +12,7 @@ use crate::switch::{self, CallRefused, LinkKey};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Port {
     pub(crate) num: port::Num,
-    pub(crate) callsign: Option<station::Id>,
+    pub(crate) address: Option<station::Id>,
     pub(crate) described: urf::wire::link::Port,
 }
 
@@ -78,7 +78,7 @@ impl Route {
     }
 
     fn from_source(source: station::Id, dial: &Dial, ports: &[Port]) -> Option<Self> {
-        let sources = ports.iter().filter(|port| port.callsign == Some(source));
+        let sources = ports.iter().filter(|port| port.address == Some(source));
         let port = sources.map(|port| port.num).min()?;
         Some(Self::Port { port, via: dial.via.clone() })
     }

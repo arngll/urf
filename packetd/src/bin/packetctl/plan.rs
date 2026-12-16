@@ -16,8 +16,8 @@ fn listed(ids: &[Id]) -> String {
 
 fn port(port: &PortIdentity) -> String {
     let mut out = format!("port {}", port.port);
-    if let Some(callsign) = port.callsign {
-        let _ = write!(out, " callsign {callsign}");
+    if let Some(address) = port.address {
+        let _ = write!(out, " callsign {address}");
     }
     if !port.digipeat.is_empty() {
         let _ = write!(out, " digipeat{}", listed(&port.digipeat));
@@ -28,13 +28,13 @@ fn port(port: &PortIdentity) -> String {
 fn rose_node(node: &rose::Node) -> String {
     let addresses = std::iter::once(&node.address).chain(&node.coverage);
     let at: String = addresses.map(|address| format!(" {}", address.hyphenated())).collect();
-    format!("rose node {} at{at}", node.callsign)
+    format!("rose node {} at{at}", node.ax25)
 }
 
 fn station(station: &Station) -> Vec<String> {
     let netrom = station.netrom.as_ref().map(|node| {
         let alias = node.alias.map(|alias| format!(" alias {alias}")).unwrap_or_default();
-        format!("netrom node {}{alias}", node.callsign)
+        format!("netrom node {}{alias}", node.address)
     });
     let rose = station.rose.as_ref().map(rose_node);
     let arngll = station.arngll.map(|address| format!("arngll {address}"));
@@ -42,7 +42,7 @@ fn station(station: &Station) -> Vec<String> {
 }
 
 fn neighbor(neighbor: &Neighbor) -> String {
-    let mut out = format!("neighbor {} port {}", neighbor.callsign, neighbor.port);
+    let mut out = format!("neighbor {} port {}", neighbor.address, neighbor.port);
     if !neighbor.via.is_empty() {
         let _ = write!(out, " via{}", listed(&neighbor.via));
     }
@@ -108,7 +108,7 @@ fn loopback(name: &Loopback) -> String {
             format!("loopback netrom {}", Pattern { callsign: *callsign, ssid: None })
         }
         Loopback::Rose(at) => {
-            format!("loopback rose {} at {}", at.callsign, at.address.hyphenated())
+            format!("loopback rose {} at {}", at.ax25, at.address.hyphenated())
         }
     }
 }

@@ -37,7 +37,7 @@ pub(crate) fn name(text: &str) -> Name {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Answers {
-    pub(crate) callsign: Option<station::Id>,
+    pub(crate) address: Option<station::Id>,
     pub(crate) digipeat: Vec<station::Id>,
     pub(crate) hamaddr: Option<HamAddr>,
 }
@@ -279,7 +279,7 @@ impl Mac {
 
     /// Our AX.25 station ID on this port.
     pub(crate) fn local_id(&self) -> Option<station::Id> {
-        self.answering().callsign
+        self.answering().address
     }
 
     /// Our ARNGLL addresses.
@@ -294,7 +294,7 @@ impl Mac {
 
     pub(crate) fn answers_as(&self, id: station::Id) -> bool {
         let answers = self.answering();
-        answers.callsign == Some(id) || answers.digipeat.contains(&id)
+        answers.address == Some(id) || answers.digipeat.contains(&id)
     }
 
     /// The port a frame this one digipeats leaves by, when the

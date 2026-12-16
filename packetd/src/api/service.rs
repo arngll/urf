@@ -198,8 +198,7 @@ impl From<stack::Refused> for Status {
                 status::refused(ErrorReason::ProtocolNotOffered, why)
             }
             stack::Refused::NotAnswered(id) => {
-                Malformed::new("identity.netrom.callsign", format!("no port answers as {id}"))
-                    .into()
+                Malformed::new("identity.netrom.address", format!("no port answers as {id}")).into()
             }
             stack::Refused::UnknownNeighbor(at) => {
                 let why = format!("{} is not a configured neighbor on that port", at.id);
@@ -457,10 +456,10 @@ impl Service {
         if !self.0.stack.offers_rose() {
             return Err(not_offered("ROSE"));
         }
-        let rose::Station { address, callsign } = bind.name;
+        let rose::Station { address, ax25 } = bind.name;
         let answers = Answers {
             name: bind.name,
-            address: Address::Rose { address, callsign },
+            address: Address::Rose { address, ax25 },
             ports: Ports::Every,
             names: vec![Name::Rose(bind.name)],
         };
