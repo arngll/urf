@@ -153,3 +153,26 @@ async fn what_a_port_comes_to_offer_may_be_named_by_a_call_and_by_a_packet() {
     station.sends_arngll(&client, message).await.unwrap();
     assert_eq!(station.on_the_air().await.mode, Some(IL2P));
 }
+
+#[tokio::test]
+async fn a_beacon_announcing_a_smaller_mtu_is_told_of_and_bounds_what_is_sent() {
+    use protocol::arngll::beacon::{Beacon, Param};
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+    let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(200)], nonce: None };
+    let to_all = urf::types::arngll::HamAddr::BROADCAST;
+    let from = urf::types::arngll::testing::ham("N7LEM");
+    let beacon = protocol::arngll::FrameInfo::data(to_all, from, None)
+        .as_type(protocol::arngll::FrameType::Beacon)
+        .to_vec(&says.encode());
+    station.switch.route_frame(VHF, &beacon);
+    let smaller = link::Port { largest_frame: 172, ..offering(&[]) };
+    assert_eq!(next::<Ax25, _>(&mut events).await, ListenEvent::PortChanged(smaller));
+    let long =
+        ax25::Send { info: Bytes::from(vec![0; 173]), ..packets::packet("KZ2X-9", "QST", b"") };
+    let refused = station.sends_ui(&client, long).await.unwrap_err();
+    let why = "ax25.info: 173 bytes is more than the 172 of a frame on vhf";
+    assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
+}

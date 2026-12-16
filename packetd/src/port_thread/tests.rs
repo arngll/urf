@@ -310,6 +310,28 @@ fn a_port_offers_the_modes_its_modem_last_listed() {
     assert!(port.mac.described().offers.offers(il2p));
 }
 
+#[test]
+fn an_mtu_announced_an_hour_ago_lapses_though_nothing_more_is_heard() {
+    use protocol::arngll::beacon::{Beacon, Param};
+    let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
+    let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let (dcd_rx, modes_rx) = (crossbeam_channel::never(), crossbeam_channel::never());
+    let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx };
+    let (mut port, _switch) = port_on_switch(&PortConfig::for_tests("vhf"), handle, mgmt_tx);
+    let says = Beacon { protocol: 1, params: vec![Param::PhyMtu(200)], nonce: None }.encode();
+    let to_all = urf::types::arngll::HamAddr::BROADCAST;
+    let from = urf::types::arngll::testing::ham("N7LEM");
+    let info = protocol::arngll::FrameInfo::data(to_all, from, None)
+        .as_type(protocol::arngll::FrameType::Beacon);
+    let an_hour_ago = Instant::now() - crate::announced::HOLDS_FOR;
+    let changed = port.mac.hear_beacon(&info, &says, an_hour_ago);
+    assert_eq!(changed.map(|port| port.largest_frame), Some(172));
+    port.shutdown.store(true, Ordering::Relaxed);
+    port.run();
+    assert_eq!(port.mac.described().largest_frame, 256);
+}
+
 // -- Port::new --
 
 #[test]

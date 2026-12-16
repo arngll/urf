@@ -45,6 +45,7 @@ impl Mac {
                 framing: urf::wire::link::Framing::Hdlc,
             }),
             modem_lists: crate::sync::RwLock::new(Vec::new()),
+            announced: crate::sync::Mutex::default(),
             neighbor_modes: crate::sync::RwLock::new(BTreeMap::new()),
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
@@ -285,4 +286,67 @@ fn a_wire_offers_no_mode_whatever_its_modem_lists() {
     let mac = Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
     assert_eq!(mac.listed(vec![mode(Modulation::Afsk1200, Framing::Hdlc)]), None);
     assert_eq!((mac.described().offers, mac.described().bit_rate), (Offers::Wire, 64000));
+}
+
+fn beacon_from(call: &str, mtu: Option<u16>) -> (protocol::arngll::FrameInfo, Vec<u8>) {
+    use protocol::arngll::beacon::{Beacon, Param};
+    let params = mtu.map(Param::PhyMtu).into_iter().collect();
+    let says = Beacon { protocol: 1, params, nonce: None }.encode();
+    let info = protocol::arngll::FrameInfo::data(HamAddr::BROADCAST, ham(call), None)
+        .as_type(protocol::arngll::FrameType::Beacon);
+    (info, says)
+}
+
+fn port_with(arngll: PortArngll) -> Mac {
+    let config = PortConfig { arngll, ..PortConfig::for_tests("vhf") };
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap()
+}
+
+#[test]
+fn a_smaller_mtu_announced_leaves_room_for_the_header_and_a_larger_one_changes_nothing() {
+    let mac = port_with(PortArngll::default());
+    let now = Instant::now();
+    let hears = |mtu: Option<u16>| {
+        let (info, says) = beacon_from("N7LEM", mtu);
+        mac.hear_beacon(&info, &says, now).map(|port| port.largest_frame)
+    };
+    assert_eq!(hears(Some(1500)), None);
+    assert_eq!(hears(Some(200)), Some(172));
+    assert_eq!(hears(Some(200)), None);
+    assert_eq!(hears(Some(127)), Some(99));
+    assert_eq!(hears(None), Some(256));
+    assert_eq!(hears(Some(200)), Some(172));
+    let lapsed = mac.announcements_lapse(now + Duration::from_secs(3600));
+    assert_eq!(lapsed.map(|port| port.largest_frame), Some(256));
+}
+
+#[test]
+fn a_secured_port_believes_only_a_secured_beacon_and_leaves_room_for_security_fields() {
+    use protocol::arngll::{KeyId, MicLen, Security};
+    let dir = tempfile::tempdir().unwrap();
+    let security = crate::config::ArngllSecurity::keyless(dir.path().join("vhf.counter"));
+    assert_eq!(security.mic, MicLen::Octets8);
+    let mac = port_with(PortArngll { security: Some(security), ..PortArngll::default() });
+    let (info, says) = beacon_from("N7LEM", Some(200));
+    let now = Instant::now();
+    assert_eq!(mac.hear_beacon(&info, &says, now), None);
+    let secured =
+        info.with_security(Some(Security::authenticated(KeyId::Pair, 1, MicLen::Octets8)));
+    let changed = mac.hear_beacon(&secured, &says, now);
+    assert_eq!(changed.map(|port| port.largest_frame), Some(158));
+}
+
+#[test]
+fn only_a_beacon_of_the_ports_own_network_says_its_mtu() {
+    let ours = port_with(PortArngll { netid: Some(7), ..PortArngll::default() });
+    let (info, says) = beacon_from("N7LEM", Some(200));
+    let now = Instant::now();
+    assert_eq!(ours.hear_beacon(&info, &says, now), None);
+    let network = |id| Some(protocol::arngll::NetworkId::new(id));
+    let theirs = info.clone().with_network_id(network(8));
+    assert_eq!(ours.hear_beacon(&theirs, &says, now), None);
+    let same = info.with_network_id(network(7));
+    assert_eq!(ours.hear_beacon(&same, &says, now).map(|port| port.largest_frame), Some(172));
+    assert_eq!(ours.hear_beacon(&same, &[0xFF, 0xFF, 0xFF, 0xFF], now), None);
 }
