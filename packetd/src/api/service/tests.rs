@@ -1657,3 +1657,147 @@ async fn a_rose_call_given_up_tells_the_called_station_the_cause() {
     let abandoned = ListenEvent::Abandoned(ring.ringing, Cause::Protocol(cleared));
     assert_eq!(next(&mut listening).await, abandoned);
 }
+
+struct Attached<P: Protocol, W> {
+    writes: mpsc::UnboundedSender<W>,
+    events: Pin<Box<dyn Stream<Item = Result<calls::AttachEvent<P>, Status>> + Send>>,
+}
+
+impl<P: Protocol, W> Attached<P, W> {
+    fn writes(&self, message: calls::AttachRequest<P>)
+    where
+        W: From<calls::AttachRequest<P>>,
+    {
+        assert!(self.writes.send(message.into()).is_ok(), "the stream is read");
+    }
+
+    async fn reads(&mut self) -> calls::AttachEvent<P> {
+        let event = tokio::time::timeout(SOON, self.events.next()).await.expect("an event");
+        event.expect("the stream goes on").unwrap()
+    }
+
+    async fn over(&mut self) -> Option<ErrorReason> {
+        let last = tokio::time::timeout(SOON, self.events.next()).await.expect("the stream ends");
+        last.map(|last| reason(&last.unwrap_err()))
+    }
+}
+
+impl Station {
+    async fn attach_first(
+        &self,
+        client: &Client,
+        first: calls::AttachRequest<Ax25>,
+    ) -> Result<Attached<Ax25, v1::ax25::AttachRequest>, Status> {
+        let (writes, written) = mpsc::unbounded_channel();
+        writes.send(first.into()).unwrap();
+        let contact = self.service.contact(&from(client, ()))?;
+        let written = UnboundedReceiverStream::new(written).map(Ok);
+        let attached = self.service.attach_to::<Ax25, _, v1::ax25::AttachEvent>(contact, written);
+        let events = attached.await?.into_inner().map(|event| Ok(event?.try_into().unwrap()));
+        Ok(Attached { writes, events: Box::pin(events) })
+    }
+
+    async fn attach_ax25(
+        &self,
+        client: &Client,
+        circuit: &calls::Circuit<Ax25>,
+        read: u64,
+        last_event: u64,
+    ) -> Result<Attached<Ax25, v1::ax25::AttachRequest>, Status> {
+        let attach = calls::Attach { circuit: circuit.clone(), read, last_event };
+        self.attach_first(client, calls::AttachRequest::Attach(attach)).await
+    }
+
+    async fn circuit_here(
+        &self,
+        caller: &Client,
+        called: &Client,
+    ) -> (calls::Circuit<Ax25>, calls::Circuit<Ax25>) {
+        let bound = self.bind_ax25(called, ax25("KZ2X-7")).await.unwrap();
+        let mut listening = self.listen(called, &bound.endpoint).await.unwrap();
+        let dial = ax25::Dial { destination: id("KZ2X-7"), port: None, ..to_w1aw("N7LEM") };
+        let mut events = self.dial_ax25(caller, b"1", dial).await.unwrap();
+        let _: calls::Dialed<Ax25> = dialing(&mut events).await;
+        let ring: Ring<Ax25> = rung(&mut listening).await;
+        let answered = connected(self.answer_ax25(called, &ring.ringing).await.unwrap());
+        (connected::<Ax25>(outcome(&mut events).await).circuit, answered.circuit)
+    }
+}
+
+fn packet(data: &'static [u8]) -> calls::AttachRequest<Ax25> {
+    calls::AttachRequest::Data(Bytes::from_static(data))
+}
+
+fn heard(data: &'static [u8]) -> calls::AttachEvent<Ax25> {
+    calls::AttachEvent::Data(Bytes::from_static(data))
+}
+
+fn closed(number: u64, why: Cause<ax25::Ended>) -> calls::AttachEvent<Ax25> {
+    calls::AttachEvent::Event(number, calls::Event::Closed(why))
+}
+
+#[tokio::test]
+async fn two_clients_talk_over_a_circuit_one_loses_its_stream_and_the_other_hangs_up() {
+    let station = station();
+    let (caller, called) = (station.registered().await, station.registered().await);
+    let (calling, answered) = station.circuit_here(&caller, &called).await;
+    let mut near = station.attach_ax25(&caller, &calling, 0, 0).await.unwrap();
+    let mut far = station.attach_ax25(&called, &answered, 0, 0).await.unwrap();
+    assert_eq!(near.reads().await, calls::AttachEvent::Attached { accepted: 0 });
+    assert_eq!(far.reads().await, calls::AttachEvent::Attached { accepted: 0 });
+    near.writes(packet(b"hello"));
+    assert_eq!(far.reads().await, heard(b"hello"));
+    far.writes(packet(b"hello yourself"));
+    assert_eq!(near.reads().await, heard(b"hello yourself"));
+
+    let mut again = station.attach_ax25(&caller, &calling, 4, 0).await.unwrap();
+    assert_eq!(near.over().await, Some(ErrorReason::Replaced));
+    assert_eq!(again.reads().await, calls::AttachEvent::Attached { accepted: 5 });
+    let cause = Cause::Local(Local::Detached);
+    let lost = calls::Event::Loss { cause, bytes: Some(10) };
+    assert_eq!(again.reads().await, calls::AttachEvent::Event(1, lost));
+
+    far.writes(packet(b"73"));
+    far.writes(calls::AttachRequest::Control(calls::Control::Disconnect(None)));
+    let disconnecting = calls::AttachEvent::Response(calls::Response::Disconnecting);
+    assert_eq!(far.reads().await, disconnecting);
+    assert_eq!(far.reads().await, closed(1, Cause::Protocol(ax25::Ended::Shutdown)));
+    assert_eq!(far.over().await, None);
+    assert_eq!(again.reads().await, heard(b"73"));
+    assert_eq!(again.reads().await, closed(2, Cause::Protocol(ax25::Ended::Disconnected)));
+    assert_eq!(again.over().await, None);
+}
+
+#[tokio::test]
+async fn a_stream_names_a_circuit_of_its_own_client_first() {
+    let station = station();
+    let (caller, called) = (station.registered().await, station.registered().await);
+    let (calling, _answered) = station.circuit_here(&caller, &called).await;
+    let refused = station.attach_first(&caller, packet(b"hello")).await.err().unwrap();
+    assert_eq!(reason(&refused), ErrorReason::NotAttachedFirst);
+    let refused = station.attach_ax25(&called, &calling, 0, 0).await.err().unwrap();
+    assert_eq!(reason(&refused), ErrorReason::UnknownDescriptor);
+}
+
+#[tokio::test]
+async fn a_client_that_resumes_loses_its_streams_and_one_that_unregisters_its_circuits() {
+    let station = station();
+    let (caller, called) = (station.registered().await, station.registered().await);
+    let (calling, answered) = station.circuit_here(&caller, &called).await;
+    let mut near = station.attach_ax25(&caller, &calling, 0, 0).await.unwrap();
+    let mut far = station.attach_ax25(&called, &answered, 0, 0).await.unwrap();
+    assert_eq!(near.reads().await, calls::AttachEvent::Attached { accepted: 0 });
+    assert_eq!(far.reads().await, calls::AttachEvent::Attached { accepted: 0 });
+    let resume = v1::RegisterRequest { resume: Some(caller.clone().into()) };
+    let _ = station.service.register(Request::new(resume)).await.unwrap();
+    assert_eq!(near.over().await, Some(ErrorReason::Replaced));
+
+    let mut near = station.attach_ax25(&caller, &calling, 0, 0).await.unwrap();
+    assert_eq!(near.reads().await, calls::AttachEvent::Attached { accepted: 0 });
+    near.writes(packet(b"going"));
+    assert_eq!(far.reads().await, heard(b"going"));
+    station.service.unregister(from(&caller, v1::UnregisterRequest {})).await.unwrap();
+    assert_eq!(near.reads().await, closed(1, Cause::Local(Local::OwnerGone)));
+    assert_eq!(near.over().await, None);
+    assert_eq!(far.reads().await, closed(1, Cause::Protocol(ax25::Ended::Disconnected)));
+}
