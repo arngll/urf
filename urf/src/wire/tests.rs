@@ -188,7 +188,7 @@ fn a_reason_a_client_does_not_know_is_unknown() {
     assert_eq!(Local::from(1), Local::NoRoute);
     assert_eq!(Local::from(0), Local::Unknown);
     assert_eq!(Local::from(99), Local::Unknown);
-    assert_eq!(i32::from(Local::Detached), 12);
+    assert_eq!(i32::from(Local::Stopping), 11);
     assert_eq!(State::from(2), State::Disconnecting);
     assert_eq!(OptionRefused::from(2), OptionRefused::NotLive);
     assert_eq!(ax25::NotConnected::from(1).to_string(), "busy");
@@ -489,7 +489,6 @@ fn each_reason_has_the_status_the_interface_gives_it() {
         (ErrorReason::ProtocolNotOffered, "PROTOCOL_NOT_OFFERED", Code::Unimplemented),
         (ErrorReason::NoRoom, "NO_ROOM", Code::ResourceExhausted),
         (ErrorReason::Stopping, "STOPPING", Code::Unavailable),
-        (ErrorReason::Replaced, "REPLACED", Code::Aborted),
         (ErrorReason::ConfigurationChanged, "CONFIGURATION_CHANGED", Code::Aborted),
     ];
     for (reason, name, code) in expected {

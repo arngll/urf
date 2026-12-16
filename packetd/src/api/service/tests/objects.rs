@@ -80,27 +80,24 @@ async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_is_forgotten(
     };
     assert_eq!(status, expected);
 
-    let mut attached = station.attach_ax25(&client, &up.circuit, 0, 0).await.unwrap();
-    assert_eq!(attached.reads().await, AttachEvent::Attached { accepted: 0 });
+    let mut attached = station.attach_ax25(&client, &up.circuit).await.unwrap();
     assert!(station.status(&client, &up.circuit).await.unwrap().attached);
     attached.writes(AttachRequest::Control(Control::Disconnect(None)));
     assert_eq!(attached.reads().await, AttachEvent::Response(Said::Disconnecting));
     assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Disc));
     let status = station.status(&client, &up.circuit).await.unwrap();
-    assert_eq!(status.state, State::Disconnecting);
+    assert_eq!((status.state, status.figures.frames_sent), (State::Disconnecting, 2));
+    assert_eq!(status.since, expected.since);
 
-    drop(attached);
     let confirms = Frame::response_u(id("KZ2X-7"), id("N7LEM"), Unnumbered::Ua, Final::Final);
     station.hears(&confirms);
-    let status = station
-        .until("the circuit closes", async || {
-            let status = station.status(&client, &up.circuit).await.unwrap();
-            (status.state == State::Closed).then_some(status)
+    assert_eq!(attached.reads().await, closed(Cause::Protocol(ax25::Ended::Shutdown)));
+    station
+        .until("the circuit is gone", async || {
+            let refused = station.status(&client, &up.circuit).await.err()?;
+            (reason(&refused) == ErrorReason::Forgotten).then_some(())
         })
         .await;
-    assert_eq!((status.figures.frames_sent, status.figures.frames_received), (2, 2));
-    assert!(!status.attached);
-    assert_eq!(status.since, expected.since);
 }
 
 #[tokio::test]

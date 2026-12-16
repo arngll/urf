@@ -17,10 +17,10 @@ use crate::types::{arngll as hamaddr, netrom as alias, port, rose as x121, stati
 use crate::wire::arngll;
 use crate::wire::ax25;
 use crate::wire::calls::{
-    Answer, Attach, AttachEvent, AttachRequest, Ax25, Bind, Bound, Call, Cause, Circuit,
+    Abort, Answer, Attach, AttachEvent, AttachRequest, Ax25, Bind, Bound, Call, Cause, Circuit,
     CircuitStatus, ConnectEvent, ConnectRequest, Connected, Control, Dialed, DialedStatus,
-    Endpoint, EndpointStatus, Event, Figures, ListenEvent, Netrom, Offered, Outcome, Protocol,
-    Reject, Response, Ring, Ringing, RingingStatus, Rose,
+    Endpoint, EndpointStatus, Figures, ListenEvent, Netrom, Offered, Outcome, Protocol, Reject,
+    Response, Ring, Ringing, RingingStatus, Rose,
 };
 use crate::wire::link::{
     Attempt, Framing, Link, Medium, Mode, Modulation, Offers, Port, Reception,
@@ -594,6 +594,11 @@ pub(super) fn any_reject<P: Sample>() -> impl Strategy<Value = Reject<P>> {
     (call, P::clear()).prop_map(|(call, clear)| Reject { call, clear })
 }
 
+pub(super) fn any_abort<P: Sample>() -> impl Strategy<Value = Abort<P>> {
+    (opaque(), P::clear())
+        .prop_map(|(circuit, clear)| Abort { circuit: Circuit::new(circuit), clear })
+}
+
 pub(super) fn any_connect_request<P: Sample>() -> impl Strategy<Value = ConnectRequest<P>> {
     (opaque(), P::dial())
         .prop_map(|(endpoint, dial)| ConnectRequest { endpoint: Endpoint::new(endpoint), dial })
@@ -611,14 +616,12 @@ pub(super) fn any_connect_event<P: Sample>() -> impl Strategy<Value = ConnectEve
 }
 
 pub(super) fn any_attach_request<P: Sample>() -> impl Strategy<Value = AttachRequest<P>> {
-    let attach = (opaque(), any::<u64>(), any::<u64>()).prop_map(|(circuit, read, last_event)| {
-        AttachRequest::Attach(Attach { circuit: Circuit::new(circuit), read, last_event })
-    });
+    let attach = opaque()
+        .prop_map(|circuit| AttachRequest::Attach(Attach { circuit: Circuit::new(circuit) }));
     let control = prop_oneof![
         P::setting().prop_map(Control::Set),
         P::setting().prop_map(|setting| Control::Get(setting.name())),
         P::clear().prop_map(Control::Disconnect),
-        P::clear().prop_map(Control::Abort),
     ];
     let mut arms = vec![
         attach.boxed(),
@@ -634,23 +637,14 @@ pub(super) fn any_attach_event<P: Sample>() -> impl Strategy<Value = AttachEvent
         P::setting().prop_map(Response::Option),
         one_of::<OptionRefused>().prop_map(Response::Refused),
         Just(Response::Disconnecting),
-        Just(Response::Aborted),
     ];
-    let mut events = vec![
-        (any_cause(P::lost()), any::<Option<u64>>())
-            .prop_map(|(cause, bytes)| Event::Loss { cause, bytes })
-            .boxed(),
-        any_cause(P::ended()).prop_map(Event::Closed).boxed(),
-    ];
-    events.extend(P::resets().into_iter().map(|r| r.prop_map(Event::Reset).boxed()));
     let mut arms = vec![
-        any::<u64>().prop_map(|accepted| AttachEvent::Attached { accepted }).boxed(),
         data().prop_map(AttachEvent::Data).boxed(),
         response.prop_map(AttachEvent::Response).boxed(),
-        (any::<u64>(), Union::new(events))
-            .prop_map(|(number, event)| AttachEvent::Event(number, event))
-            .boxed(),
+        P::lost().prop_map(AttachEvent::Lost).boxed(),
+        any_cause(P::ended()).prop_map(AttachEvent::Closed).boxed(),
     ];
+    arms.extend(P::resets().into_iter().map(|r| r.prop_map(AttachEvent::Reset).boxed()));
     arms.extend(P::qualified().into_iter().map(|q| q.prop_map(AttachEvent::Qualified).boxed()));
     Union::new(arms)
 }

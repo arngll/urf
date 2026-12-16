@@ -773,10 +773,9 @@ async fn a_circuit_answered_outlives_the_listen_it_rang_on() {
     assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Ua));
     drop(events);
     assert!(station.vhf.is_empty());
-    let mut near = station.attach_ax25(&client, &up.circuit, 0, 0).await.unwrap();
-    assert_eq!(near.reads().await, calls::AttachEvent::Attached { accepted: 0 });
+    let mut near = station.attach_ax25(&client, &up.circuit).await.unwrap();
     station.hears(&disc("N7LEM", "KZ2X-7"));
-    assert_eq!(near.reads().await, closed(1, Cause::Protocol(ax25::Ended::Disconnected)));
+    assert_eq!(near.reads().await, closed(Cause::Protocol(ax25::Ended::Disconnected)));
 }
 
 fn riding(session: session::Session) -> Incoming {
@@ -1914,11 +1913,20 @@ impl Station {
         &self,
         client: &Client,
         circuit: &calls::Circuit<Ax25>,
-        read: u64,
-        last_event: u64,
     ) -> Result<Attached<Ax25, v1::ax25::AttachRequest>, Status> {
-        let attach = calls::Attach { circuit: circuit.clone(), read, last_event };
+        let attach = calls::Attach { circuit: circuit.clone() };
         self.attach_first(client, calls::AttachRequest::Attach(attach)).await
+    }
+
+    async fn abort_ax25(
+        &self,
+        client: &Client,
+        circuit: &calls::Circuit<Ax25>,
+    ) -> Result<Found, Status> {
+        let abort = calls::Abort { circuit: circuit.clone(), clear: None };
+        let protocol = Some(v1::abort_request::Protocol::Ax25(abort.into()));
+        let request = from(client, v1::AbortRequest { protocol });
+        Ok(self.service.abort(request).await?.into_inner().found.into())
     }
 
     async fn circuit_here(
@@ -1945,40 +1953,65 @@ fn heard(data: &'static [u8]) -> calls::AttachEvent<Ax25> {
     calls::AttachEvent::Data(Bytes::from_static(data))
 }
 
-fn closed(number: u64, why: Cause<ax25::Ended>) -> calls::AttachEvent<Ax25> {
-    calls::AttachEvent::Event(number, calls::Event::Closed(why))
+fn closed(why: Cause<ax25::Ended>) -> calls::AttachEvent<Ax25> {
+    calls::AttachEvent::Closed(why)
 }
 
 #[tokio::test]
-async fn two_clients_talk_over_a_circuit_one_loses_its_stream_and_the_other_hangs_up() {
+async fn two_clients_talk_over_a_circuit_until_one_hangs_up() {
     let station = station();
     let (caller, called) = (station.registered().await, station.registered().await);
     let (calling, answered) = station.circuit_here(&caller, &called).await;
-    let mut near = station.attach_ax25(&caller, &calling, 0, 0).await.unwrap();
-    let mut far = station.attach_ax25(&called, &answered, 0, 0).await.unwrap();
-    assert_eq!(near.reads().await, calls::AttachEvent::Attached { accepted: 0 });
-    assert_eq!(far.reads().await, calls::AttachEvent::Attached { accepted: 0 });
+    let mut near = station.attach_ax25(&caller, &calling).await.unwrap();
+    let mut far = station.attach_ax25(&called, &answered).await.unwrap();
     near.writes(packet(b"hello"));
     assert_eq!(far.reads().await, heard(b"hello"));
     far.writes(packet(b"hello yourself"));
     assert_eq!(near.reads().await, heard(b"hello yourself"));
 
-    let mut again = station.attach_ax25(&caller, &calling, 4, 0).await.unwrap();
-    assert_eq!(near.over().await, Some(ErrorReason::Replaced));
-    assert_eq!(again.reads().await, calls::AttachEvent::Attached { accepted: 5 });
-    let cause = Cause::Local(Local::Detached);
-    let lost = calls::Event::Loss { cause, bytes: Some(10) };
-    assert_eq!(again.reads().await, calls::AttachEvent::Event(1, lost));
+    let refused = station.attach_ax25(&caller, &calling).await.err().unwrap();
+    assert_eq!(reason(&refused), ErrorReason::AlreadyOpen);
 
     far.writes(packet(b"73"));
     far.writes(calls::AttachRequest::Control(calls::Control::Disconnect(None)));
     let disconnecting = calls::AttachEvent::Response(calls::Response::Disconnecting);
     assert_eq!(far.reads().await, disconnecting);
-    assert_eq!(far.reads().await, closed(1, Cause::Protocol(ax25::Ended::Shutdown)));
+    assert_eq!(far.reads().await, closed(Cause::Protocol(ax25::Ended::Shutdown)));
     assert_eq!(far.over().await, None);
-    assert_eq!(again.reads().await, heard(b"73"));
-    assert_eq!(again.reads().await, closed(2, Cause::Protocol(ax25::Ended::Disconnected)));
-    assert_eq!(again.over().await, None);
+    assert_eq!(near.reads().await, heard(b"73"));
+    assert_eq!(near.reads().await, closed(Cause::Protocol(ax25::Ended::Disconnected)));
+    assert_eq!(near.over().await, None);
+}
+
+#[tokio::test]
+async fn a_circuit_is_disconnected_in_order_when_its_client_drops_its_stream() {
+    let station = station();
+    let (caller, called) = (station.registered().await, station.registered().await);
+    let (calling, answered) = station.circuit_here(&caller, &called).await;
+    let near = station.attach_ax25(&caller, &calling).await.unwrap();
+    let mut far = station.attach_ax25(&called, &answered).await.unwrap();
+    near.writes(packet(b"73"));
+    assert_eq!(far.reads().await, heard(b"73"));
+    drop(near);
+    assert_eq!(far.reads().await, closed(Cause::Protocol(ax25::Ended::Disconnected)));
+}
+
+#[tokio::test]
+async fn a_client_aborts_a_circuit_of_its_own_whether_or_not_it_is_attached() {
+    let station = station();
+    let (caller, called) = (station.registered().await, station.registered().await);
+    let (calling, answered) = station.circuit_here(&caller, &called).await;
+    let refused = station.abort_ax25(&called, &calling).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::UnknownDescriptor);
+    let mut far = station.attach_ax25(&called, &answered).await.unwrap();
+    assert_eq!(station.abort_ax25(&caller, &calling).await.unwrap(), Found::Live);
+    assert_eq!(far.reads().await, closed(Cause::Protocol(ax25::Ended::Disconnected)));
+
+    let (calling, _answered) = station.circuit_here(&caller, &called).await;
+    let mut near = station.attach_ax25(&caller, &calling).await.unwrap();
+    assert_eq!(station.abort_ax25(&caller, &calling).await.unwrap(), Found::Live);
+    assert_eq!(near.reads().await, closed(Cause::Local(Local::Aborted)));
+    assert_eq!(near.over().await, None);
 }
 
 #[tokio::test]
@@ -1988,7 +2021,7 @@ async fn a_stream_names_a_circuit_of_its_own_client_first() {
     let (calling, _answered) = station.circuit_here(&caller, &called).await;
     let refused = station.attach_first(&caller, packet(b"hello")).await.err().unwrap();
     assert_eq!(reason(&refused), ErrorReason::NotAttachedFirst);
-    let refused = station.attach_ax25(&called, &calling, 0, 0).await.err().unwrap();
+    let refused = station.attach_ax25(&called, &calling).await.err().unwrap();
     assert_eq!(reason(&refused), ErrorReason::UnknownDescriptor);
 }
 
@@ -1997,14 +2030,12 @@ async fn a_client_whose_registration_ends_has_its_circuits_disconnected_in_order
     let station = station();
     let (caller, called) = (station.registered().await, station.registered().await);
     let (calling, answered) = station.circuit_here(&caller, &called).await;
-    let mut near = station.attach_ax25(&caller, &calling, 0, 0).await.unwrap();
-    let mut far = station.attach_ax25(&called, &answered, 0, 0).await.unwrap();
-    assert_eq!(near.reads().await, calls::AttachEvent::Attached { accepted: 0 });
-    assert_eq!(far.reads().await, calls::AttachEvent::Attached { accepted: 0 });
+    let mut near = station.attach_ax25(&caller, &calling).await.unwrap();
+    let mut far = station.attach_ax25(&called, &answered).await.unwrap();
     near.writes(packet(b"going"));
     assert_eq!(far.reads().await, heard(b"going"));
     station.leaves(&caller);
-    assert_eq!(near.reads().await, closed(1, Cause::Local(Local::OwnerGone)));
+    assert_eq!(near.reads().await, closed(Cause::Local(Local::OwnerGone)));
     assert_eq!(near.over().await, None);
-    assert_eq!(far.reads().await, closed(1, Cause::Protocol(ax25::Ended::Disconnected)));
+    assert_eq!(far.reads().await, closed(Cause::Protocol(ax25::Ended::Disconnected)));
 }

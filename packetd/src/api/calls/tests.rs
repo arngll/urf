@@ -1,31 +1,22 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::VecDeque;
-use std::pin::Pin;
 use std::time::Duration;
 
 use urf::types::station::testing::id;
 use urf::wire::calls::Netrom;
 use urf::wire::station::Instance;
-use urf::wire::{ax25, netrom};
+use urf::wire::{Found, ax25, netrom};
 
 use super::*;
 use crate::api::descriptor::{Key, Minter};
 use crate::port::loopback_link;
 use crate::session::{self, Closed};
 
-struct AtOnce;
-
-impl Timer for AtOnce {
-    fn elapse(&self, _after: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(std::future::ready(()))
-    }
-}
-
 fn table() -> (clients::Registration, Arc<Table<Netrom>>) {
     let minter = Minter::new(Instance([7; 16]), Key::fixed(9));
     let (clients, _ended) = clients::start(minter);
-    (clients.register(), Arc::new(Table::new(clients, Arc::new(AtOnce))))
+    (clients.register(), Arc::new(Table::new(clients)))
 }
 
 fn through() -> ax25::NeighborLinked {
@@ -45,7 +36,7 @@ async fn a_ringing_call_is_held_until_it_is_forgotten() {
 }
 
 #[tokio::test]
-async fn a_circuit_that_has_closed_leaves_the_table_when_its_retention_is_over() {
+async fn a_circuit_that_is_over_leaves_the_table() {
     let (_registration, table) = table();
     let at = |call| netrom::Address { node: id(call), user: id(call) };
     let established = netrom::Established {
@@ -61,7 +52,8 @@ async fn a_circuit_that_has_closed_leaves_the_table_when_its_retention_is_over()
         table.connect(Names { owner: Number(1), number: Number(7) }, established, up).unwrap();
     let number = Number(connected.number);
     assert!(table.became(Number(7)) && !table.became(number));
-    let _held = table.circuit(number).unwrap();
+    let circuit = table.circuit(number).unwrap();
+    assert_eq!(circuit.abort(None).await, Ok(Found::Live));
     link.send_closed(Closed::Normal);
     let forgotten = async {
         while table.circuit(number).is_ok() {

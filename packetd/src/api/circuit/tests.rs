@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use futures_util::FutureExt;
+use tokio_stream::StreamExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
-use tokio_util::sync::CancellationToken;
 use urf::types::port;
 use urf::types::rose::Address;
 use urf::types::station::testing::id;
@@ -18,31 +18,14 @@ use crate::session::{Attachment, Clear, Loss, Reset, UP_CAPACITY};
 
 const SOON: Duration = Duration::from_secs(5);
 
-struct Manual(mpsc::UnboundedSender<oneshot::Sender<()>>);
-
-impl Timer for Manual {
-    fn elapse(&self, after: Duration) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        assert_eq!(after, Duration::from_secs(300));
-        let (fire, fired) = oneshot::channel();
-        let _ = self.0.send(fire);
-        Box::pin(async move {
-            if fired.await.is_err() {
-                std::future::pending::<()>().await;
-            }
-        })
-    }
-}
-
 struct Up<P: Rings> {
     circuit: Handle<P>,
     link: Attachment,
-    retentions: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
 }
 
 struct Client<P: Rings> {
     writes: mpsc::UnboundedSender<Result<AttachRequest<P>, Unreadable>>,
     said: mpsc::Receiver<Said<P>>,
-    replaced: CancellationToken,
 }
 
 async fn soon<T>(what: &str, waited: impl Future<Output = T>) -> T {
@@ -52,16 +35,14 @@ async fn soon<T>(what: &str, waited: impl Future<Output = T>) -> T {
 fn up<P: Rings>(established: &P::Established) -> Up<P> {
     let (link, session) = session::attach();
     let (circuit, mailbox) = mailbox(Number(2));
-    let (timer, retentions) = mpsc::unbounded_channel();
     let setup = Setup {
         number: Number(1),
         up: super::Up { session, heard: VecDeque::new(), inbound: true },
         mailbox,
         table: Weak::new(),
-        retention: Arc::new(Manual(timer)),
     };
     start(setup, established);
-    Up { circuit, link, retentions }
+    Up { circuit, link }
 }
 
 fn cable() -> Link {
@@ -103,21 +84,24 @@ fn rose_up() -> Up<Rose> {
 }
 
 impl<P: Rings> Up<P> {
-    async fn try_attach(&self, read: u64, last_event: u64) -> Result<Client<P>, Status> {
+    async fn try_attach(&self) -> Result<Client<P>, Refused> {
         let (writes, written) = mpsc::unbounded_channel();
         let (events, said) = mpsc::channel(1);
-        let replaced = CancellationToken::new();
-        let attach = Attach { circuit: Circuit::new(Bytes::new()), read, last_event };
-        let opened = Opened { events, replaced: replaced.clone() };
         let written = Box::pin(UnboundedReceiverStream::new(written));
-        soon("answer", self.circuit.attach(attach, written, opened)).await?;
-        Ok(Client { writes, said, replaced })
+        soon("answer", self.circuit.attach(written, events)).await?;
+        Ok(Client { writes, said })
     }
 
-    async fn attach(&self, read: u64, last_event: u64, accepted: u64) -> Client<P> {
-        let mut client = self.try_attach(read, last_event).await.unwrap();
-        assert_eq!(client.reads().await, AttachEvent::Attached { accepted });
-        client
+    async fn attach(&self) -> Client<P> {
+        self.try_attach().await.unwrap()
+    }
+
+    async fn status(&self) -> CircuitStatus<P> {
+        soon("status", self.circuit.status()).await.expect("the circuit is there")
+    }
+
+    async fn over(self) {
+        soon("end", self.circuit.messages.closed()).await;
     }
 
     fn says(&self, received: Received) {
@@ -162,14 +146,14 @@ impl<P: Rings> Client<P> {
         soon("event", self.said.recv()).await.expect("the stream goes on").unwrap()
     }
 
-    async fn refused(&mut self) -> (ErrorReason, String) {
+    async fn refused(&mut self) -> (Option<ErrorReason>, String) {
         let last = soon("end", self.said.recv()).await.expect("a status").unwrap_err();
         assert!(soon("end", self.said.recv()).await.is_none());
-        (status::reason(&last).unwrap(), last.message().to_owned())
+        (status::reason(&last), last.message().to_owned())
     }
 
-    async fn closes(&mut self, number: u64, why: Cause<P::Ended>) {
-        assert_eq!(self.reads().await, AttachEvent::Event(number, Event::Closed(why)));
+    async fn closes(&mut self, why: Cause<P::Ended>) {
+        assert_eq!(self.reads().await, AttachEvent::Closed(why));
         assert!(soon("end", self.said.recv()).await.is_none(), "Closed is last");
     }
 }
@@ -202,60 +186,41 @@ fn no<P: Protocol>(why: OptionRefused) -> AttachEvent<P> {
     AttachEvent::Response(Response::Refused(why))
 }
 
-fn missed(bytes: u64) -> Event<Ax25> {
-    Event::Loss { cause: Cause::Local(Local::Detached), bytes: Some(bytes) }
-}
-
 const SHUTDOWN: Cause<ax25::Ended> = Cause::Protocol(ax25::Ended::Shutdown);
 const DISCONNECTED: Cause<ax25::Ended> = Cause::Protocol(ax25::Ended::Disconnected);
 
 #[tokio::test]
-async fn packets_go_both_ways_and_a_new_stream_is_told_what_was_accepted_and_what_was_lost() {
+async fn packets_go_both_ways_and_the_client_hears_what_its_link_lost() {
     let up = ax25_up();
-    let mut first = up.attach(0, 0, 0).await;
-    first.writes(write("hello"));
+    let mut client = up.attach().await;
+    client.writes(write("hello"));
     assert_eq!(up.asked().await, sent(0xF0, "hello"));
     up.says(text("one"));
     up.says(Received::Reset(Reset::Remote));
     up.says(Received::Lost(Loss::Decompression));
     up.says(text("three"));
-    assert_eq!(first.reads().await, read("one"));
-    let reset = AttachEvent::Event(1, Event::Reset(ax25::Restarted::Remote));
-    assert_eq!(first.reads().await, reset);
-    let cause = Cause::Protocol(ax25::Lost::Decompression);
-    let lost = AttachEvent::Event(2, Event::Loss { cause, bytes: None });
-    assert_eq!(first.reads().await, lost);
-    assert_eq!(first.reads().await, read("three"));
-
-    let mut second = up.attach(3, 1, 5).await;
-    assert!(first.replaced.is_cancelled());
-    assert_eq!(second.reads().await, lost);
-    assert_eq!(second.reads().await, AttachEvent::Event(3, missed(5)));
-    up.says(text("four"));
-    assert_eq!(second.reads().await, read("four"));
-    assert!(!second.replaced.is_cancelled());
+    assert_eq!(client.reads().await, read("one"));
+    assert_eq!(client.reads().await, AttachEvent::Reset(ax25::Restarted::Remote));
+    assert_eq!(client.reads().await, AttachEvent::Lost(ax25::Lost::Decompression));
+    assert_eq!(client.reads().await, read("three"));
 }
 
 #[tokio::test]
-async fn a_client_that_claims_what_it_was_not_sent_is_refused_and_the_stream_it_has_goes_on() {
+async fn a_circuit_is_attached_once() {
     let up = ax25_up();
-    let mut client = up.attach(0, 0, 0).await;
-    for (read, last_event, why) in [
-        (1, 0, "attach.read: 1 is more than the 0 sent"),
-        (0, 1, "attach.last_event: 1 is not 0 to 0"),
-    ] {
-        let refused = up.try_attach(read, last_event).await.err().unwrap();
-        assert_eq!(status::reason(&refused), Some(ErrorReason::Malformed));
-        assert_eq!(refused.message(), why);
-    }
+    let mut client = up.attach().await;
+    assert_eq!(up.try_attach().await.err(), Some(Refused::AlreadyOpen));
     up.says(text("still here"));
     assert_eq!(client.reads().await, read("still here"));
+    drop(client);
+    assert_eq!(up.asked().await, Request::Disconnect(None));
+    assert_eq!(up.try_attach().await.err(), Some(Refused::AlreadyOpen));
 }
 
 #[tokio::test]
 async fn controls_take_effect_among_the_data_and_are_answered_in_order() {
     let up = ax25_up();
-    let mut client = up.attach(0, 0, 0).await;
+    let mut client = up.attach().await;
     let pid = |pid: u8| ax25::Setting::Pid(pid.try_into().unwrap());
     client.writes(write("before"));
     client.controls(Control::Set(paclen(64)));
@@ -286,34 +251,28 @@ async fn controls_take_effect_among_the_data_and_are_answered_in_order() {
 }
 
 #[tokio::test]
-async fn what_cannot_be_written_ends_the_stream_and_not_the_circuit() {
-    let up = ax25_up();
-    let mut client = up.attach(0, 0, 0).await;
-    client.writes(AttachRequest::Data(Bytes::from(vec![0; 257])));
-    let why = "data: 257 bytes is more than the 256 of a packet here".to_owned();
-    assert_eq!(client.refused().await, (ErrorReason::Malformed, why));
-
-    let mut client = up.attach(0, 0, 0).await;
-    let circuit = Circuit::new(Bytes::new());
-    client.writes(AttachRequest::Attach(Attach { circuit, read: 0, last_event: 0 }));
-    let why = "attach: only the first message names a circuit".to_owned();
-    assert_eq!(client.refused().await, (ErrorReason::Malformed, why));
-
-    let mut client = up.attach(0, 0, 0).await;
-    let broken = Status::internal("not a message");
-    client.writes.send(Err(Unreadable::Over(broken))).unwrap();
-    let last = soon("end", client.said.recv()).await.unwrap().unwrap_err();
-    assert_eq!((last.code(), last.message()), (tonic::Code::Internal, "not a message"));
-
-    let _client = up.attach(0, 0, 0).await;
-    assert!(up.link.requests().is_empty());
-    assert!(!up.link.gone());
+async fn what_cannot_be_written_ends_the_stream_and_the_circuit_with_it() {
+    let refuses = async |written, reason, why: &str| {
+        let up = ax25_up();
+        let mut client = up.attach().await;
+        client.writes.send(written).unwrap();
+        assert_eq!(client.refused().await, (reason, why.to_owned()));
+        assert_eq!(up.asked().await, Request::Disconnect(None));
+    };
+    let too_large = Ok(AttachRequest::Data(Bytes::from(vec![0; 257])));
+    let why = "data: 257 bytes is more than the 256 of a packet here";
+    refuses(too_large, Some(ErrorReason::Malformed), why).await;
+    let again = Ok(AttachRequest::Attach(Attach { circuit: Circuit::new(Bytes::new()) }));
+    let why = "attach: only the first message names a circuit";
+    refuses(again, Some(ErrorReason::Malformed), why).await;
+    let broken = Err(Unreadable::Over(Status::internal("not a message")));
+    refuses(broken, None, "not a message").await;
 }
 
 #[tokio::test]
 async fn nothing_behind_what_cannot_be_written_is_sent() {
     let up = ax25_up();
-    let mut client = up.attach(0, 0, 0).await;
+    let mut client = up.attach().await;
     up.says(text("unread"));
     soon("event", async {
         while client.said.is_empty() {
@@ -323,106 +282,122 @@ async fn nothing_behind_what_cannot_be_written_is_sent() {
     .await;
     client.writes(AttachRequest::Data(Bytes::from(vec![0; 257])));
     client.writes(write("after"));
+    assert_eq!(up.asked().await, Request::Disconnect(None));
     tokio::time::sleep(Duration::from_millis(10)).await;
     assert!(up.link.requests().is_empty());
     assert_eq!(client.reads().await, read("unread"));
     let why = "data: 257 bytes is more than the 256 of a packet here".to_owned();
-    assert_eq!(client.refused().await, (ErrorReason::Malformed, why));
+    assert_eq!(client.refused().await, (Some(ErrorReason::Malformed), why));
 }
 
 #[tokio::test]
 async fn an_option_out_of_range_after_a_disconnect_ends_the_stream() {
     let up = ax25_up();
-    let mut client = up.attach(0, 0, 0).await;
+    let mut client = up.attach().await;
     client.controls(Control::Disconnect(None));
     assert_eq!(client.reads().await, AttachEvent::Response(Response::Disconnecting));
     let far = Malformed::new("control.set.window", "far too wide");
     client.writes.send(Err(Unreadable::OutOfRange(far))).unwrap();
     let why = "control.set.window: far too wide".to_owned();
-    assert_eq!(client.refused().await, (ErrorReason::Malformed, why));
-}
-
-fn attached(
-    answers: usize,
-    written: Vec<Result<AttachRequest<Ax25>, Unreadable>>,
-) -> Attached<Ax25> {
-    let (events, _) = mpsc::channel(1);
-    let said = Opened { events, replaced: CancellationToken::new() };
-    let saying = (0..answers).map(|_| Ok(AttachEvent::Response(Response::Aborted))).collect();
-    Attached::new(said, Box::pin(tokio_stream::iter(written)), saying)
+    assert_eq!(client.refused().await, (Some(ErrorReason::Malformed), why));
 }
 
 #[tokio::test]
 async fn a_client_with_seven_answers_unread_is_read_no_further() {
-    let (_link, session) = session::attach();
-    let (_reader, writer) = session.split();
+    let (events, _said) = mpsc::channel::<Said<Ax25>>(1);
     let reads = |answers| {
-        let mut attached = attached(answers, vec![Ok(write("more"))]);
-        matches!(attached.incoming(&writer).now_or_never(), Some(In::Read(Some(_))))
+        let answer = || Ok(AttachEvent::Response(Response::Disconnecting));
+        let saying = std::iter::repeat_with(answer).take(answers).collect();
+        Output::Open(Open { events: events.clone(), saying }).has_room()
     };
     assert_eq!([6, 7].map(reads), [true, false]);
-    let takes = |answers, ahead: Result<Waiting<Ax25>, Unreadable>| {
-        let mut attached = attached(answers, Vec::new());
-        attached.written = None;
-        attached.ahead.push_back(ahead);
-        matches!(attached.incoming(&writer).now_or_never(), Some(In::Turn(_)))
-    };
-    let data = || Ok(Waiting::Data(Bytes::from_static(b"next")));
-    assert_eq!([6, 7].map(|answers| takes(answers, data())), [true, false]);
-    let far = || Err(Unreadable::OutOfRange(Malformed::new("control.set.window", "too wide")));
-    assert_eq!([6, 7].map(|answers| takes(answers, far())), [true, false]);
 }
 
 #[tokio::test]
-async fn two_messages_are_read_ahead_of_an_option_not_yet_answered() {
+async fn a_message_is_read_once_the_last_has_been_taken_and_answered() {
     let (_link, session) = session::attach();
     let (_reader, writer) = session.split();
-    let reads = |ahead: usize| {
-        let (_answer, asked) = oneshot::channel();
-        let mut attached = attached(0, vec![Ok(write("more"))]);
-        attached.asked = Some(asked);
-        let waiting = || Ok(Waiting::Data(Bytes::from_static(b"next")));
-        attached.ahead.extend(std::iter::repeat_with(waiting).take(ahead));
-        matches!(attached.incoming(&writer).now_or_never(), Some(In::Read(Some(_))))
+    let more = || {
+        let more: [Result<AttachRequest<Ax25>, Unreadable>; 1] = [Ok(write("more"))];
+        Input::new(Box::pin(tokio_stream::iter(more)))
     };
-    assert_eq!([0, 1, 2].map(reads), [true, true, false]);
+    let reads = |mut input: Input<Ax25>, room| {
+        matches!(input.next(&writer, room).now_or_never(), Some(In::Read(Some(_))))
+    };
+    assert!(reads(more(), true));
+    assert!(!reads(more(), false));
+    let (_answer, asked) = oneshot::channel();
+    assert!(!reads(Input { asked: Some(asked), ..more() }, true));
+    let queue = VecDeque::from([sent(0xF0, "last")]);
+    assert!(!reads(Input { queue, ..more() }, true));
 }
 
 #[tokio::test]
-async fn a_client_that_has_finished_writing_still_reads() {
+async fn a_client_that_finishes_writing_has_asked_for_a_disconnect_and_reads_on() {
     let up = ax25_up();
-    let Client { writes, mut said, replaced: _replaced } = up.attach(0, 0, 0).await;
+    let Client { writes, said } = up.attach().await;
     writes.send(Ok(write("bye"))).unwrap();
     drop(writes);
     assert_eq!(up.asked().await, sent(0xF0, "bye"));
+    assert_eq!(up.asked().await, Request::Disconnect(None));
     up.says(text("so long"));
-    assert_eq!(soon("event", said.recv()).await.unwrap().unwrap(), read("so long"));
+    let mut client = Client { writes: mpsc::unbounded_channel().0, said };
+    assert_eq!(client.reads().await, read("so long"));
+    up.link.send_closed(Closed::Normal);
+    client.closes(SHUTDOWN).await;
 }
 
 #[tokio::test]
-async fn a_circuit_nobody_reads_holds_the_link_off_and_loses_nothing() {
+async fn a_circuit_not_yet_attached_holds_the_link_off_and_loses_nothing() {
     let up = ax25_up();
-    let client = up.attach(0, 0, 0).await;
-    drop(client);
-    let filled = async || {
-        for _ in 0..20 {
-            while let Some(room) = up.link.room().unwrap() {
-                room.send(text("x"));
-            }
-            tokio::time::sleep(Duration::from_millis(1)).await;
+    for _ in 0..20 {
+        while let Some(room) = up.link.room().unwrap() {
+            room.send(text("x"));
         }
-    };
-    filled().await;
-    let mut client = up.attach(0, 0, 0).await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let mut client = up.attach().await;
     for _ in 0..UP_CAPACITY {
         assert_eq!(client.reads().await, read("x"));
     }
 }
 
 #[tokio::test]
+async fn a_circuit_whose_stream_is_lost_sends_what_it_accepted_and_disconnects() {
+    let up = ax25_up();
+    let client = up.attach().await;
+    for _ in 0..=session::DOWN_CAPACITY {
+        client.writes(write("x"));
+    }
+    let accepted = session::DOWN_CAPACITY as u64 + 1;
+    assert_eq!(until_written(&up, accepted).await.unsent, u32::try_from(accepted).unwrap());
+    drop(client);
+    for _ in 0..accepted {
+        assert_eq!(up.asked().await, sent(0xF0, "x"));
+    }
+    assert_eq!(up.asked().await, Request::Disconnect(None));
+    let CircuitStatus { attached, state, .. } = up.status().await;
+    assert_eq!((attached, state), (false, State::Disconnecting));
+    for _ in 0..2 * UP_CAPACITY {
+        let room = soon("room", async {
+            loop {
+                match up.link.room().unwrap() {
+                    Some(room) => return room,
+                    None => tokio::time::sleep(Duration::from_millis(1)).await,
+                }
+            }
+        });
+        room.await.send(text("unheard"));
+    }
+    let Up { circuit, link } = up;
+    link.send_closed(Closed::Normal);
+    Up { circuit, link: session::attach().0 }.over().await;
+}
+
+#[tokio::test]
 async fn a_disconnect_follows_what_was_written_and_the_client_reads_on_until_it_is_done() {
     let up = ax25_up();
-    let mut client = up.attach(0, 0, 0).await;
+    let mut client = up.attach().await;
     client.writes(write("last words"));
     client.controls(Control::Disconnect(None));
     assert_eq!(up.asked().await, sent(0xF0, "last words"));
@@ -434,128 +409,149 @@ async fn a_disconnect_follows_what_was_written_and_the_client_reads_on_until_it_
     assert_eq!(client.reads().await, read("wait"));
     client.writes(write("more"));
     let why = "message: follows the end of the circuit".to_owned();
-    assert_eq!(client.refused().await, (ErrorReason::Malformed, why));
+    assert_eq!(client.refused().await, (Some(ErrorReason::Malformed), why));
 
-    let mut client = up.attach(4, 0, 10).await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
     assert!(up.link.requests().is_empty(), "it is asked for once");
-    up.link.finish(vec![text("bye")], Closed::Normal);
-    assert_eq!(client.reads().await, read("bye"));
-    client.closes(1, SHUTDOWN).await;
 }
 
 #[tokio::test]
-async fn an_abort_passes_what_waits_and_every_control_before_it_is_answered() {
+async fn an_abort_passes_what_waits_and_the_control_before_it_is_answered() {
     let up = ax25_up();
-    let mut client = up.attach(0, 0, 0).await;
+    let mut client = up.attach().await;
     for _ in 0..session::DOWN_CAPACITY {
         client.writes(write("x"));
     }
     client.controls(Control::Set(paclen(64)));
-    client.controls(Control::Abort(None));
+    until_written(&up, session::DOWN_CAPACITY as u64).await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(up.circuit.abort(None).await, Ok(Found::Live));
     assert_eq!(up.aborted().await, None);
+    assert_eq!(up.circuit.abort(None).await, Ok(Found::Live));
+    assert!(up.link.aborts().is_empty(), "it is asked for once");
     assert_eq!(client.reads().await, no(OptionRefused::NotLive));
-    assert_eq!(client.reads().await, AttachEvent::Response(Response::Aborted));
     up.link.finish(vec![text("heard")], Closed::Normal);
     assert_eq!(client.reads().await, read("heard"));
-    client.closes(1, Cause::Local(Local::Aborted)).await;
+    client.closes(Cause::Local(Local::Aborted)).await;
 }
 
 #[tokio::test]
 async fn an_abort_cuts_a_disconnect_short() {
     let up = ax25_up();
-    let mut client = up.attach(0, 0, 0).await;
+    let mut client = up.attach().await;
     client.controls(Control::Disconnect(None));
     assert_eq!(client.reads().await, AttachEvent::Response(Response::Disconnecting));
-    client.controls(Control::Abort(None));
+    assert_eq!(up.circuit.abort(None).await, Ok(Found::Live));
     assert_eq!(up.aborted().await, None);
-    assert_eq!(client.reads().await, AttachEvent::Response(Response::Aborted));
     up.link.send_closed(Closed::Normal);
-    client.closes(1, Cause::Local(Local::Aborted)).await;
+    client.closes(Cause::Local(Local::Aborted)).await;
 }
 
 #[tokio::test]
-async fn a_link_that_ended_first_says_why_whatever_the_client_asks_afterwards() {
-    let up = ax25_up();
-    let mut client = up.attach(0, 0, 0).await;
-    let Up { circuit: _circuit, link, retentions: _retentions } = up;
+async fn a_circuit_aborted_before_it_is_attached_is_gone_once_its_link_is_down() {
+    let Up { circuit, link } = ax25_up();
+    link.room().unwrap().expect("room").send(text("unread"));
+    assert_eq!(circuit.abort(None).await, Ok(Found::Live));
+    let up = Up { circuit, link };
+    assert_eq!(up.aborted().await, None);
+    let Up { circuit, link } = up;
+    link.send_closed(Closed::Normal);
+    Up { circuit, link: session::attach().0 }.over().await;
+}
+
+#[tokio::test]
+async fn a_link_that_ended_first_says_why_though_the_client_aborts_afterwards() {
+    let Up { circuit, link } = ax25_up();
+    let up = Up { circuit, link: session::attach().0 };
+    let mut client = up.attach().await;
     link.finish(vec![text("a"), text("b"), text("c")], Closed::Normal);
     tokio::time::sleep(Duration::from_millis(10)).await;
-    client.controls(Control::Abort(None));
-    let mut said = Vec::new();
-    while let Some(event) = soon("event", client.said.recv()).await {
-        said.push(event.unwrap());
+    assert_eq!(up.circuit.abort(None).await, Ok(Found::Ended));
+    for said in ["a", "b", "c"] {
+        assert_eq!(client.reads().await, read(said));
     }
-    assert_eq!(said.last(), Some(&AttachEvent::Event(1, Event::Closed(DISCONNECTED))));
-    said.retain(|event| matches!(event, AttachEvent::Data(_)));
-    assert_eq!(said, [read("a"), read("b"), read("c")]);
+    client.closes(DISCONNECTED).await;
 }
 
-#[tokio::test]
-async fn a_closed_circuit_is_kept_until_its_end_is_read_or_the_retention_period_is_over() {
-    let Up { circuit, link, mut retentions } = ax25_up();
+async fn closed_unattached() -> Up<Ax25> {
+    let Up { circuit, link } = ax25_up();
     link.finish(vec![text("unread")], Closed::Timeout);
-    let held = Up { circuit, link: session::attach().0, retentions: mpsc::unbounded_channel().1 };
-    let first = soon("retention", retentions.recv()).await.unwrap();
-    let mut client = held.attach(0, 0, 0).await;
-    let timed_out = Cause::Protocol(ax25::Ended::TimedOut);
-    assert_eq!(client.reads().await, read("unread"));
-    client.closes(1, timed_out.clone()).await;
-    assert!(first.is_closed(), "a client came for it");
-    let _second = soon("retention", retentions.recv()).await.unwrap();
-
-    let mut client = held.attach(2, 0, 0).await;
-    assert_eq!(client.reads().await, AttachEvent::Event(1, missed(4)));
-    client.closes(2, timed_out).await;
-    let mut client = held.attach(2, 2, 0).await;
-    assert!(soon("end", client.said.recv()).await.is_none());
-    let forgotten = held.try_attach(2, 2).await.err().unwrap();
-    assert_eq!(status::reason(&forgotten), Some(ErrorReason::Forgotten));
+    let up = Up { circuit, link: session::attach().0 };
+    soon("close", async {
+        while up.status().await.state != State::Closed {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+    up
 }
 
 #[tokio::test]
-async fn a_closed_circuit_nobody_comes_for_is_forgotten() {
-    let Up { circuit, link, mut retentions } = ax25_up();
-    link.send_closed(Closed::Normal);
-    soon("retention", retentions.recv()).await.unwrap().send(()).unwrap();
-    soon("end", circuit.messages.closed()).await;
+async fn a_circuit_that_closes_unattached_is_kept_until_its_client_reads_its_end() {
+    let up = closed_unattached().await;
+    let mut client = up.attach().await;
+    assert_eq!(client.reads().await, read("unread"));
+    client.closes(Cause::Protocol(ax25::Ended::TimedOut)).await;
+    up.over().await;
+}
+
+#[tokio::test]
+async fn a_circuit_that_closed_unattached_is_discarded_by_an_abort() {
+    let up = closed_unattached().await;
+    assert_eq!(up.circuit.abort(None).await, Ok(Found::Ended));
+    up.over().await;
 }
 
 #[tokio::test]
 async fn a_circuit_whose_client_is_reaped_disconnects_in_order_and_says_why() {
-    let Up { circuit, link, retentions: _retentions } = ax25_up();
-    let spare = Up { circuit, link, retentions: mpsc::unbounded_channel().1 };
-    let mut client = spare.attach(0, 0, 0).await;
+    let up = ax25_up();
+    let mut client = up.attach().await;
     client.writes(write("last words"));
-    assert_eq!(spare.asked().await, sent(0xF0, "last words"));
-    let Up { circuit, link, retentions } = spare;
+    assert_eq!(up.asked().await, sent(0xF0, "last words"));
+    let Up { circuit, link } = up;
     drop(circuit);
-    let (other, _mailbox) = mailbox::<Ax25>(Number(2));
-    let spare = Up { circuit: other, link, retentions };
-    assert_eq!(spare.asked().await, Request::Disconnect(None));
-    spare.says(text("wait"));
+    let up = Up { circuit: mailbox::<Ax25>(Number(2)).0, link };
+    assert_eq!(up.asked().await, Request::Disconnect(None));
+    up.says(text("wait"));
     assert_eq!(client.reads().await, read("wait"));
-    spare.link.send_closed(Closed::Normal);
-    client.closes(1, Cause::Local(Local::OwnerGone)).await;
+    up.link.send_closed(Closed::Normal);
+    client.closes(Cause::Local(Local::OwnerGone)).await;
+}
+
+#[tokio::test]
+async fn a_circuit_whose_client_is_reaped_before_it_attaches_is_disconnected() {
+    let Up { circuit, link } = ax25_up();
+    drop(circuit);
+    let up = Up { circuit: mailbox::<Ax25>(Number(2)).0, link };
+    assert_eq!(up.asked().await, Request::Disconnect(None));
 }
 
 #[tokio::test]
 async fn a_rose_circuit_carries_qualified_data_resets_and_the_causes_of_its_clears() {
     let up = rose_up();
-    let mut client = up.attach(0, 0, 0).await;
+    let mut client = up.attach().await;
     client.writes(AttachRequest::Qualified(Bytes::from_static(b"\x01\x02")));
     assert_eq!(up.asked().await, Request::Qualified(Bytes::from_static(b"\x01\x02")));
     up.says(Received::Qualified(Bytes::from_static(b"\x03")));
     assert_eq!(client.reads().await, AttachEvent::Qualified(Bytes::from_static(b"\x03")));
     up.says(Received::Reset(Reset::Rose(Clear { cause: 5, diagnostic: 7 })));
-    let reset = Event::Reset(rose::Cause { cause: 5, diagnostic: 7 });
-    assert_eq!(client.reads().await, AttachEvent::Event(1, reset));
+    let reset = rose::Cause { cause: 5, diagnostic: 7 };
+    assert_eq!(client.reads().await, AttachEvent::Reset(reset));
     client.controls(Control::Disconnect(Some(rose::Cause { cause: 0, diagnostic: 9 })));
     assert_eq!(up.asked().await, Request::Disconnect(Some(Clear { cause: 0, diagnostic: 9 })));
     assert_eq!(client.reads().await, AttachEvent::Response(Response::Disconnecting));
     up.link.send_closed(Closed::Cleared { cause: 0, diagnostic: 9, failed_at: None, local: true });
     let cause = rose::Cause { cause: 0, diagnostic: 9 };
     let cleared = rose::Cleared { cause, local: true, failed_at: None };
-    client.closes(2, Cause::Protocol(cleared)).await;
+    client.closes(Cause::Protocol(cleared)).await;
+}
+
+#[tokio::test]
+async fn an_abort_of_a_rose_circuit_gives_the_cause_of_its_clear() {
+    let up = rose_up();
+    let clear = Clear { cause: 0x11, diagnostic: 3 };
+    assert_eq!(up.circuit.abort(Some(clear)).await, Ok(Found::Live));
+    assert_eq!(up.aborted().await, Some(clear));
 }
 
 async fn until_written<P: Rings>(up: &Up<P>, sent: u64) -> Figures {
@@ -574,7 +570,7 @@ async fn until_written<P: Rings>(up: &Up<P>, sent: u64) -> Figures {
 #[tokio::test]
 async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_reports() {
     let up = rose_up();
-    let mut client = up.attach(0, 0, 0).await;
+    let mut client = up.attach().await;
     client.writes(write("hello"));
     client.writes(AttachRequest::Qualified(Bytes::from_static(b"by")));
     let figures = until_written(&up, 2).await;
@@ -622,10 +618,10 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
 
 #[tokio::test]
 async fn a_circuit_that_has_closed_keeps_its_figures_for_as_long_as_it_is_kept() {
-    let up = ax25_up();
+    let Up { circuit, link } = ax25_up();
     let sent = session::Frames { sent: 5, ..session::Frames::default() };
-    up.link.report_figures(session::Figures { frames: sent, ..session::Figures::default() });
-    up.link.send_closed(Closed::Normal);
-    let status = soon("status", up.circuit.status()).await.unwrap();
-    assert_eq!(status.figures.frames_sent, 5);
+    link.report_figures(session::Figures { frames: sent, ..session::Figures::default() });
+    link.send_closed(Closed::Normal);
+    let up = Up { circuit, link: session::attach().0 };
+    assert_eq!(up.status().await.figures.frames_sent, 5);
 }

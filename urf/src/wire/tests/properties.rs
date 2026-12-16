@@ -90,6 +90,7 @@ messages! {
     ax25_reject: any_reject::<Ax25>() => v1::ax25::Reject;
     ax25_connect_request: any_connect_request::<Ax25>() => v1::ax25::ConnectRequest;
     ax25_connect_event: any_connect_event::<Ax25>() => v1::ax25::ConnectEvent;
+    ax25_abort: any_abort::<Ax25>() => v1::ax25::Abort;
     ax25_attach_request: any_attach_request::<Ax25>() => v1::ax25::AttachRequest;
     ax25_attach_event: any_attach_event::<Ax25>() => v1::ax25::AttachEvent;
     ax25_send: any_ax25_send() => v1::ax25::Send;
@@ -102,6 +103,7 @@ messages! {
     netrom_reject: any_reject::<Netrom>() => v1::netrom::Reject;
     netrom_connect_request: any_connect_request::<Netrom>() => v1::netrom::ConnectRequest;
     netrom_connect_event: any_connect_event::<Netrom>() => v1::netrom::ConnectEvent;
+    netrom_abort: any_abort::<Netrom>() => v1::netrom::Abort;
     netrom_attach_request: any_attach_request::<Netrom>() => v1::netrom::AttachRequest;
     netrom_attach_event: any_attach_event::<Netrom>() => v1::netrom::AttachEvent;
     rose_bind: any_bind::<Rose>() => v1::rose::Bind;
@@ -112,6 +114,7 @@ messages! {
     rose_reject: any_reject::<Rose>() => v1::rose::Reject;
     rose_connect_request: any_connect_request::<Rose>() => v1::rose::ConnectRequest;
     rose_connect_event: any_connect_event::<Rose>() => v1::rose::ConnectEvent;
+    rose_abort: any_abort::<Rose>() => v1::rose::Abort;
     rose_attach_request: any_attach_request::<Rose>() => v1::rose::AttachRequest;
     rose_attach_event: any_attach_event::<Rose>() => v1::rose::AttachEvent;
     arngll_bind: any_arngll_bind() => v1::arngll::Bind;

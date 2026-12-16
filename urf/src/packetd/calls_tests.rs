@@ -48,15 +48,10 @@ fn how_a_circuit_ended_is_told_by_who_ended_it() {
 }
 
 #[test]
-fn a_loss_gives_its_bytes_when_they_are_known() {
-    assert_eq!(
-        lost::<Ax25>(Cause::Local(Local::Detached), Some(3)).to_string(),
-        "lost while detached: 3 bytes"
-    );
-    assert_eq!(
-        lost::<Ax25>(Cause::Protocol(ax25::Lost::Reassembly), None).to_string(),
-        "reassembly failed"
-    );
+fn a_loss_says_what_went_wrong() {
+    let reassembly = packet::Received::<Ax25>::Lost(ax25::Lost::Reassembly);
+    let Some(Received::Lost(loss)) = received(reassembly) else { panic!("not a loss") };
+    assert_eq!(loss.to_string(), "reassembly failed");
 }
 
 #[test]

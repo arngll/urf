@@ -294,8 +294,8 @@ mod tests {
             Event::Reset("by remote".into())
         );
         assert_eq!(
-            event_of(Received::Lost { cause: Cause::Local(Local::Detached), bytes: Some(3) }),
-            Event::Lost("detached: 3 bytes".into())
+            event_of(Received::Lost(ax25::Lost::Reassembly)),
+            Event::Lost("reassembly failed".into())
         );
         assert_eq!(
             event_of(Received::Closed(Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected)))),
