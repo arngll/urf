@@ -3,8 +3,10 @@
 //! The config parser's worked examples: every stanza parsed from KDL text, and every refusal named.
 
 use super::*;
+
 use urf::types::arngll::testing::ham;
 use urf::types::station::testing::id;
+use urf::wire::link::{Framing, Modulation};
 
 impl PortConfig {
     pub(crate) fn for_tests(name: &str) -> Self {
@@ -17,7 +19,10 @@ impl PortConfig {
             number: port::Num::new(1).unwrap(),
             modem: "tw".into(),
             channel: "ch".into(),
-            medium: Medium::Radio { modulation: Modulation::Afsk1200, framing: Framing::Hdlc },
+            medium: Medium::Radio(Mode {
+                modulation: Modulation::Afsk1200,
+                framing: Framing::Hdlc,
+            }),
             ax25: Ax25Params::default(),
             netrom: PortNetrom::default(),
             arngll: PortArngll::default(),
@@ -700,6 +705,7 @@ fn framing_from_str_valid() {
     assert_eq!("HDLC".parse::<Framing>(), Ok(Framing::Hdlc));
     assert_eq!("FX25".parse::<Framing>(), Ok(Framing::Fx25));
     assert_eq!("IL2P".parse::<Framing>(), Ok(Framing::Il2p));
+    assert_eq!("IL2PC".parse::<Framing>(), Ok(Framing::Il2pc));
     assert_eq!("IEEE802154".parse::<Framing>(), Ok(Framing::Ieee802154));
 }
 
@@ -897,7 +903,7 @@ port "vhf" {
 /// Build a minimal config with a single port and custom AX.25 overrides.
 /// A radio port's default modulation and framing.
 fn defaults(port: &PortConfig) -> (Modulation, Framing) {
-    let Medium::Radio { modulation, framing } = port.medium else {
+    let Medium::Radio(Mode { modulation, framing }) = port.medium else {
         panic!("{} is not a radio port", port.name);
     };
     (modulation, framing)

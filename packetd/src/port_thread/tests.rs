@@ -360,26 +360,6 @@ fn the_stations_a_port_remembers_hearing_are_bounded() {
     assert_eq!(sent(&mut ch._out_rx), (1, 2));
 }
 
-// -- modulation/framing mapping --
-
-#[test]
-fn a_configured_modulation_is_the_proto_value_of_the_same_name() {
-    use crate::modem::Modulation as Wire;
-    assert_eq!(Wire::from(Modulation::Afsk1200) as i32, 1);
-    assert_eq!(Wire::from(Modulation::G3ruh9600) as i32, 2);
-    assert_eq!(Wire::from(Modulation::Qpsk) as i32, 3);
-    assert_eq!(Wire::from(Modulation::Oqpsk) as i32, 4);
-}
-
-#[test]
-fn a_configured_framing_is_the_proto_value_of_the_same_name() {
-    use crate::modem::Framing as Wire;
-    assert_eq!(Wire::from(Framing::Hdlc) as i32, 1);
-    assert_eq!(Wire::from(Framing::Fx25) as i32, 2);
-    assert_eq!(Wire::from(Framing::Il2p) as i32, 3);
-    assert_eq!(Wire::from(Framing::Ieee802154) as i32, 4);
-}
-
 // -- Port::new --
 
 #[test]

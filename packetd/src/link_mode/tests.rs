@@ -52,6 +52,29 @@ fn a_mode_the_modem_does_not_wholly_name_is_absent_and_so_is_a_reception_with_no
 }
 
 #[test]
+fn the_modem_is_asked_for_a_mode_by_the_number_it_gives_the_name() {
+    let modulations = [
+        (Modulation::Afsk1200, 1),
+        (Modulation::G3ruh9600, 2),
+        (Modulation::Qpsk, 3),
+        (Modulation::Oqpsk, 4),
+    ];
+    for (asked, number) in modulations {
+        assert_eq!(modulation(asked) as i32, number, "{asked}");
+    }
+    let framings = [
+        (Framing::Hdlc, 1),
+        (Framing::Fx25, 2),
+        (Framing::Il2p, 3),
+        (Framing::Ieee802154, 4),
+        (Framing::Il2pc, 5),
+    ];
+    for (asked, number) in framings {
+        assert_eq!(framing(asked) as i32, number, "{asked}");
+    }
+}
+
+#[test]
 fn a_mode_is_the_modem_s_of_the_same_name() {
     for (modulation, framing, name) in [
         (Mod::Afsk1200, Wire::Hdlc, "AFSK1200 HDLC"),

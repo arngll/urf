@@ -2596,10 +2596,10 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
         number: VHF,
         modem: "tw".into(),
         channel: "2m".into(),
-        medium: crate::config::Medium::Radio {
-            modulation: crate::config::Modulation::Afsk1200,
-            framing: crate::config::Framing::Hdlc,
-        },
+        medium: crate::config::Medium::Radio(urf::wire::link::Mode {
+            modulation: urf::wire::link::Modulation::Afsk1200,
+            framing: urf::wire::link::Framing::Hdlc,
+        }),
         ax25: crate::config::Ax25Params::default(),
         netrom: crate::config::PortNetrom::default(),
         arngll: crate::config::PortArngll::default(),

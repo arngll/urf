@@ -31,10 +31,10 @@ impl Mac {
             digipeat_preempt: None,
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::v2_0_defaults(),
-            medium: crate::config::Medium::Radio {
-                modulation: crate::config::Modulation::Afsk1200,
-                framing: crate::config::Framing::Hdlc,
-            },
+            medium: crate::config::Medium::Radio(urf::wire::link::Mode {
+                modulation: urf::wire::link::Modulation::Afsk1200,
+                framing: urf::wire::link::Framing::Hdlc,
+            }),
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
             peer_versions: BTreeMap::new(),
