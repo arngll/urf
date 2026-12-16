@@ -208,6 +208,7 @@ station names.
 | --- | --- | --- | --- |
 | `port.callsign` | station ID | the NET/ROM node callsign, else the ROSE callsign | The port's callsign. |
 | `port.digipeat` | station IDs | none | The addresses the port repeats for: `digipeat "N7LEM-7" "RELAY"`. |
+| `port.neighbor` | neighbor, `via=`, `mode=`, repeats | none | How a neighbor on the port is reached: `neighbor "VK2DOT" via="RELAY,W1XX" mode="G3RUH9600 IL2PC"`, the digipeaters on the way and the modulation and framing its links use.  A neighbor that a NET/ROM or ROSE route names and no such line describes is reached directly, in the port's default mode. |
 
 ## `tls` (ubbnode)
 

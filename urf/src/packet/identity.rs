@@ -8,6 +8,7 @@ use crate::types::netrom::routing::Quality;
 use crate::types::station::Id;
 use crate::types::{arngll, port};
 use crate::wire::ax25::Path;
+use crate::wire::link::Mode;
 use crate::wire::netrom::{self, NeighborSettings};
 use crate::wire::rose;
 use crate::wire::station::{
@@ -33,6 +34,19 @@ pub struct Netrom {
 pub struct Rose {
     pub node: rose::Node,
     pub routes: Vec<rose::Route>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PortNeighbor {
+    pub callsign: Id,
+    pub via: Path,
+    pub mode: Option<Mode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Port {
+    pub identity: PortIdentity,
+    pub neighbors: Vec<PortNeighbor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -83,7 +97,7 @@ impl Identity {
         netrom: Option<&Netrom>,
         rose: Option<&Rose>,
         arngll: Option<arngll::Address>,
-        ports: &[PortIdentity],
+        ports: &[Port],
     ) -> Self {
         let routes = rose.map_or_else(Vec::new, |rose| rose.routes.clone());
         Self {
@@ -91,9 +105,9 @@ impl Identity {
                 netrom: netrom.map(|n| netrom::Node { callsign: n.id, alias: n.alias }),
                 rose: rose.map(|rose| rose.node.clone()),
                 arngll,
-                ports: ports.to_vec(),
+                ports: ports.iter().map(|port| port.identity.clone()).collect(),
             },
-            neighbors: neighbors(netrom.map_or(&[], |netrom| &netrom.routes), &routes),
+            neighbors: neighbors(netrom.map_or(&[], |netrom| &netrom.routes), &routes, ports),
             routes,
         }
     }
@@ -125,7 +139,7 @@ fn neighbor(callsign: Id, port: &port::Name, netrom: Option<NeighborSettings>) -
     Neighbor { port: port.clone(), callsign, via: Path::DIRECT, mode: None, netrom }
 }
 
-fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route]) -> Vec<Neighbor> {
+fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Vec<Neighbor> {
     let netrom = netrom.iter().map(|r| {
         let settings = NeighborSettings { quality: Some(r.quality), inp3: r.inp3 };
         neighbor(r.neighbor, &r.port, Some(settings))
@@ -135,6 +149,19 @@ fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route]) -> Vec<Neighbor> {
         let through = neighbor(route.neighbor, &route.port, None);
         if !named.iter().any(|n| same(n, &through)) {
             named.push(through);
+        }
+    }
+    for Port { identity, neighbors } in ports {
+        for PortNeighbor { callsign, via, mode } in neighbors {
+            let listed = Neighbor {
+                via: via.clone(),
+                mode: *mode,
+                ..neighbor(*callsign, &identity.port, None)
+            };
+            match named.iter_mut().find(|n| same(n, &listed)) {
+                Some(there) => *there = Neighbor { netrom: there.netrom, ..listed },
+                None => named.push(listed),
+            }
         }
     }
     named

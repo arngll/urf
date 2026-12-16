@@ -2,7 +2,7 @@
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
-use super::{File, FileError, Identity, Netrom, NetromRoute, Refused, Rose};
+use super::{File, FileError, Identity, Netrom, NetromRoute, Port, PortNeighbor, Refused, Rose};
 use crate::kdl::schema::{
     Args, Key, Positional, SERVICE_ADDRESS, Section, Type, key, some_values, values, with,
 };
@@ -11,6 +11,8 @@ use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
 use crate::types::rose::Address;
 use crate::types::{arngll, port, station};
+use crate::wire::ax25::Path;
+use crate::wire::link::Mode;
 use crate::wire::station::PortIdentity;
 use crate::wire::{Bounded, rose};
 
@@ -32,8 +34,17 @@ pub(crate) static ROSE: Section = Section {
     ],
 };
 
-pub(crate) static PORT: Section =
-    Section { keys: &[key("callsign", Type::Value), with("digipeat", Type::Value, some_values())] };
+pub(crate) static PORT: Section = Section {
+    keys: &[
+        key("callsign", Type::Value),
+        with("digipeat", Type::Value, some_values()),
+        with(
+            "neighbor",
+            Type::Values,
+            Args { positional: Positional::Exactly(1), properties: &["via", "mode"] },
+        ),
+    ],
+};
 
 pub(crate) static NETROM: Section =
     Section { keys: &[key("id", Type::Value), key("alias", Type::Value), NETROM_ROUTE] };
@@ -172,11 +183,34 @@ fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
     Ok(rose::Route { prefix, digits, neighbor, port })
 }
 
-pub(crate) fn port(node: &KdlNode) -> Result<PortIdentity, Refused> {
+fn port_neighbor(key: &str, node: &KdlNode) -> Result<PortNeighbor, Refused> {
+    let callsign = station_id_of(key, positional(node, key)?)?;
+    let named = |name| node.get(name).map(|_| named_string(node, key, name)).transpose();
+    let via = named("via")?.map_or(Ok(Path::DIRECT), |text| path(key, text))?;
+    let mode = named("mode")?.map(|text| mode(key, text)).transpose()?;
+    Ok(PortNeighbor { callsign, via, mode })
+}
+
+fn path(key: &str, text: &str) -> Result<Path, Refused> {
+    let hops = text.split(',').map(str::trim).filter(|hop| !hop.is_empty());
+    let hops = hops.map(|hop| station_id_of(key, hop)).collect::<Result<Vec<_>, _>>()?;
+    Path::new(hops).map_err(|_| invalid(key, text, "a path is at most 8 digipeaters"))
+}
+
+fn mode(key: &str, text: &str) -> Result<Mode, Refused> {
+    let named = text.split_once(' ').and_then(|(modulation, framing)| {
+        Some(Mode { modulation: modulation.parse().ok()?, framing: framing.parse().ok()? })
+    });
+    named.ok_or_else(|| invalid(key, text, "a mode is a modulation and a framing"))
+}
+
+pub(crate) fn port(node: &KdlNode) -> Result<Port, Refused> {
     let name = port_named("port", positional(node, "port")?)?;
     let key = format!("port {name}");
     let mut port = PortIdentity { port: name, digipeat: Vec::new(), callsign: None };
-    let Some(doc) = node.children() else { return Ok(port) };
+    let Some(doc) = node.children() else {
+        return Ok(Port { identity: port, neighbors: Vec::new() });
+    };
     port.callsign = kdl_station_id(doc, "callsign")?;
     for digipeat in nodes_named(doc, "digipeat") {
         for entry in digipeat.entries() {
@@ -187,5 +221,7 @@ pub(crate) fn port(node: &KdlNode) -> Result<PortIdentity, Refused> {
             port.digipeat.push(station_id_of(&format!("{key} digipeat"), text)?);
         }
     }
-    Ok(port)
+    let named = format!("{key} neighbor");
+    let neighbors = nodes_named(doc, "neighbor").map(|node| port_neighbor(&named, node));
+    Ok(Port { identity: port, neighbors: neighbors.collect::<Result<_, _>>()? })
 }

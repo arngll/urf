@@ -11,14 +11,13 @@ use crate::config::{
 };
 use crate::packet::identity;
 use crate::types::ha;
-use crate::wire::station::PortIdentity;
 
 pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     let mut nodes = vec![station_stanza(cfg)];
     nodes.extend(cfg.netrom.as_ref().map(netrom));
     nodes.extend(cfg.rose.as_ref().map(rose));
     nodes.extend(cfg.arngll.map(|a| block("arngll", vec![value("address", a.to_string())])));
-    nodes.extend(cfg.ports.iter().map(port_identity));
+    nodes.extend(cfg.ports.iter().map(port));
     nodes.extend(cfg.tls.as_ref().map(tls));
     nodes.extend(cfg.tnc.as_ref().map(|t| block("tnc", vec![daemon_address(&t.address)])));
     nodes.extend(cfg.services.as_ref().map(services));
@@ -72,12 +71,23 @@ fn rose(rose: &identity::Rose) -> KdlNode {
     block("rose", c)
 }
 
-fn port_identity(port: &PortIdentity) -> KdlNode {
+fn port(identity::Port { identity: port, neighbors }: &identity::Port) -> KdlNode {
     let mut c: Vec<KdlNode> =
         port.callsign.iter().map(|id| value("callsign", id.to_string())).collect();
     if !port.digipeat.is_empty() {
         c.push(node("digipeat", port.digipeat.iter().map(|id| entry(id.to_string()))));
     }
+    c.extend(neighbors.iter().map(|neighbor| {
+        let mut line = node("neighbor", [entry(neighbor.callsign.to_string())]);
+        if !neighbor.via.is_empty() {
+            let hops: Vec<String> = neighbor.via.iter().map(ToString::to_string).collect();
+            line.push(prop("via", hops.join(",")));
+        }
+        if let Some(mode) = neighbor.mode {
+            line.push(prop("mode", mode.to_string()));
+        }
+        line
+    }));
     with_children(node("port", [entry(port.port.as_str())]), c)
 }
 

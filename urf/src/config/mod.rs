@@ -974,7 +974,7 @@ pub struct Config {
     pub netrom: Option<identity::Netrom>,
     pub rose: Option<identity::Rose>,
     pub arngll: Option<crate::types::arngll::Address>,
-    pub ports: Vec<crate::wire::station::PortIdentity>,
+    pub ports: Vec<crate::packet::identity::Port>,
     pub tls: Option<Tls>,
     /// Where packetd is (`None` = unattached).
     pub tnc: Option<TncConfig>,
