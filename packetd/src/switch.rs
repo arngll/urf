@@ -29,6 +29,7 @@ use urf::wire::monitor::{How, Observed};
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
+use crate::heard::Arrival;
 use crate::listener::Listeners;
 use crate::port;
 use crate::served::Abandoning;
@@ -890,10 +891,13 @@ impl Handle {
         how: How,
     ) {
         use crate::monitor::{Event, Passed, decoded, stations_heard};
+        let at = jiff::Timestamp::now();
+        if let Ok(protocol::LinkFrame::Ax25(frame)) = frame {
+            self.keep_count((on, mac), frame.path(), raw.len(), &how, at);
+        }
         if !self.shared.monitor.any() {
             return;
         }
-        let at = jiff::Timestamp::now();
         let modulus = match (frame, &how) {
             (Ok(protocol::LinkFrame::Ax25(frame)), How::Received(_)) => {
                 self.modulus_of(&(*frame.src_id(), *frame.dst_id()))
@@ -913,6 +917,31 @@ impl Handle {
             for station in stations_heard(heard, mac.name(), at) {
                 self.shared.monitor.publish(&Event::Heard(on, station), MONITOR_BEHIND);
             }
+        }
+    }
+
+    fn keep_count(
+        &self,
+        (on, mac): (port::Num, &port::Mac),
+        path: &protocol::ax25::Path,
+        bytes: usize,
+        how: &How,
+        at: jiff::Timestamp,
+    ) {
+        let now = Instant::now();
+        match how {
+            How::Transmitted(_) => mac.sends(path, bytes, now),
+            How::Received(reception) => {
+                if !path.transmitter().is_some_and(|by| self.answers_to(on, by)) {
+                    mac.hears(path, Arrival { bytes, reception: *reception, at, now });
+                }
+            }
+        }
+    }
+
+    pub(crate) fn sent_again(&self, on: port::Num, to: station::Id, frames: u64) {
+        if let Some(mac) = self.mac(on) {
+            mac.sent_again(to, frames, Instant::now());
         }
     }
 

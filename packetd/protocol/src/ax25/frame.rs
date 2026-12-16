@@ -379,6 +379,15 @@ impl Path {
         self.hops().find(|(_, repeated)| !repeated).map_or(self.dst.id, |(hop, _)| hop)
     }
 
+    pub fn transmitter(&self) -> Option<station::Id> {
+        if !self.digipeated() {
+            return Some(self.src.id);
+        }
+        let repeaters =
+            self.hops().filter(|&(hop, repeated)| repeated && !n_n::is_alias_shaped(hop));
+        repeaters.map(|(hop, _)| hop).last()
+    }
+
     /// Go by way of `via`, in the order given.
     ///
     /// Every hop is unrepeated: the H bit belongs to whoever repeats

@@ -1,14 +1,47 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeMap;
+use std::time::Instant;
+
 use packet_api::v1::ErrorReason;
 use protocol::netrom::routing::Via;
 use tonic::Status;
 use urf::types::station;
-use urf::wire::station::{Neighbor, NeighborRemove};
-use urf::wire::{Malformed, status};
+use urf::wire::ax25::Path;
+use urf::wire::station::{Neighbor, NeighborRemove, NeighborStatus};
+use urf::wire::{Malformed, status as refusal};
 
-use super::Service;
-use crate::{identity, port};
+use super::{Service, no_such_port, stopping};
+use crate::heard::Observed;
+use crate::{identity, port, router};
+
+fn status(
+    port: &port::Name,
+    at: Via<port::Num>,
+    configured: Option<&identity::Neighbor>,
+    observed: &Observed,
+    quality: Option<u8>,
+) -> NeighborStatus {
+    let neighbor = Neighbor {
+        port: port.clone(),
+        callsign: at.id,
+        via: configured.map_or(Path::DIRECT, |neighbor| neighbor.via.clone()),
+        mode: configured.and_then(|neighbor| neighbor.mode),
+        netrom: configured.and_then(|neighbor| neighbor.netrom),
+    };
+    NeighborStatus {
+        neighbor,
+        configured: configured.is_some(),
+        heard_in: observed.heard_in,
+        last_heard: observed.last_heard,
+        frames_sent: observed.sent.frames,
+        frames_received: observed.received.frames,
+        bytes_sent: observed.sent.bytes,
+        bytes_received: observed.received.bytes,
+        conditions: observed.conditions,
+        quality,
+    }
+}
 
 impl Service {
     fn neighbor_at(
@@ -23,13 +56,42 @@ impl Service {
     pub(super) fn add_neighbor(&self, neighbor: Neighbor) -> Result<(), Status> {
         let Neighbor { port, callsign, via, mode, netrom } = neighbor;
         let at = self.neighbor_at(callsign, &port, "neighbor.port")?;
-        let offers = self.0.switch.mac(at.port).map(|mac| mac.described().offers);
-        let offered = |mode| offers.as_ref().is_some_and(|offers| offers.offers(mode));
+        let mac = self.0.switch.mac(at.port).ok_or_else(|| no_such_port("neighbor.port", &port))?;
+        let offers = mac.described().offers;
+        let offered = |mode| offers.offers(mode);
         if mode.is_some_and(|mode| !offered(mode)) {
             let malformed = Malformed::new("neighbor.mode", "the port does not offer it");
-            return Err(status::field(ErrorReason::ModeNotOffered, malformed));
+            return Err(refusal::field(ErrorReason::ModeNotOffered, malformed));
         }
         Ok(self.0.stack.add_neighbor(identity::Neighbor { at, via, mode, netrom })?)
+    }
+
+    async fn qualities(&self) -> Result<BTreeMap<Via<port::Num>, u8>, Status> {
+        let Some(router) = self.0.stack.router() else {
+            return Ok(BTreeMap::new());
+        };
+        let known = router.routes().await.map_err(|router::NoRouter| stopping())?.neighbors;
+        let at = |known: &router::Neighbor| Via { id: known.station, port: known.port };
+        Ok(known.iter().map(|known| (at(known), known.quality.get())).collect())
+    }
+
+    pub(super) async fn neighbors(&self) -> Result<Vec<NeighborStatus>, Status> {
+        let qualities = self.qualities().await?;
+        let routes = self.0.stack.routes();
+        let now = Instant::now();
+        let on_port = |port: &port::Description| {
+            let mut known = self.0.switch.mac(port.id)?.observed(now);
+            let configured = routes.neighbors().filter(|neighbor| neighbor.at.port == port.id);
+            for neighbor in configured {
+                known.entry(neighbor.at.id).or_default();
+            }
+            let status = |(id, observed)| {
+                let at = Via { id, port: port.id };
+                status(&port.name, at, routes.neighbor(at), &observed, qualities.get(&at).copied())
+            };
+            Some(known.into_iter().map(status).collect::<Vec<_>>())
+        };
+        Ok(self.0.switch.port_list().iter().filter_map(on_port).flatten().collect())
     }
 
     pub(super) fn remove_neighbor(&self, named: &NeighborRemove) -> Result<(), Status> {

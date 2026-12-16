@@ -23,6 +23,7 @@ mod config;
 mod datagram;
 mod deadlines;
 mod dupe;
+mod heard;
 mod identity;
 mod link_mode;
 mod link_thread;

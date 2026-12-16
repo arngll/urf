@@ -1574,14 +1574,20 @@ impl LinkThread {
                 }
             }
         }
+        let mut next_hop = None;
         for mut frame in effects.transmit {
             trace!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
                 control = ?frame.control(), "frame out"
             );
             self.route.address(&mut frame);
+            next_hop = Some(frame.path().next_hop());
             crate::metrics::record_frame_transmitted(&self.port_name);
             self.switch.transmit_on_port(self.port_id, frame.encode(), self.mode);
+        }
+        let sent_again = self.link.take_sent_again();
+        if let Some(next_hop) = next_hop.filter(|_| sent_again > 0) {
+            self.switch.sent_again(self.port_id, next_hop, sent_again);
         }
         // Nothing to transmit is not nothing to send: a link under a
         // DAMA master keeps what it would send until it is polled.

@@ -4780,6 +4780,28 @@ signal level, the signal-to-noise ratio, the Reed-Solomon corrections
 and the retries.  It routes and shapes traffic by that picture, within
 LM2.
 
+Each port keeps the picture of the stations on it.  A frame received is
+put down to the station that transmitted it, which is the last
+digipeater marked as having repeated it, or else its source.  A hop that
+is a spent n-N alias, such as `WIDE2`, is nobody's callsign and is passed
+over, and a frame repeated by no digipeater that gave its callsign is put
+down to nobody.  A frame sent is put down to its next hop.  A neighbor
+configured through digipeaters is also given the frames it is the source
+or the destination of, but no mode and no conditions, since it was not
+itself heard.  This station's own frames, heard again, teach nothing, and
+neither do ARNGLL's, whose stations are not AX.25 neighbors.
+
+A station becomes a neighbor by being heard, not by being sent to.  A
+learned one is kept for a day after it was last heard, and a port keeps
+256 of them, giving up the one heard longest ago for a new one.  A
+configured neighbor's figures are kept as long as it is configured.  The
+conditions cover the last five to ten minutes: the level and the
+signal-to-noise ratio are the means over the frames received with a
+reception report, and the retries are the information frames sent again
+to that station.  A station from which no such frame came in that time has no
+conditions, which is always so on a port whose modem reports none.
+The quality is the one NET/ROM gives the neighbor.
+
 #### The circuit specification
 
 [circuit_lifecycle.tla](/docs/packetd/formal/circuit_lifecycle.tla)

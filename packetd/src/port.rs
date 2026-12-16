@@ -13,6 +13,7 @@ use urf::wire::ax25::Path;
 use urf::wire::link::{Mode, Offers};
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
+use crate::heard;
 
 pub(crate) use urf::types::port::{LOCAL, LOCAL_NAME, Name, Num};
 
@@ -67,6 +68,12 @@ pub(crate) struct Neighbor {
     pub(crate) mode: Option<Mode>,
 }
 
+impl Neighbor {
+    fn is_relayed(&self) -> bool {
+        self.via != Path::DIRECT
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Leaving {
     pub(crate) frame: Bytes,
@@ -100,6 +107,7 @@ pub(crate) struct Mac {
     modem_lists: crate::sync::RwLock<Vec<Mode>>,
     announced: crate::sync::Mutex<crate::announced::Mtus>,
     neighbors: crate::sync::RwLock<BTreeMap<station::Id, Neighbor>>,
+    heard: crate::sync::Mutex<heard::Stations>,
     /// How long the medium may hold a copy of a frame, when it may.
     frame_lifetime: Option<Duration>,
     /// Kill timer duration for new links.
@@ -147,6 +155,7 @@ impl Mac {
             modem_lists: crate::sync::RwLock::new(Vec::new()),
             announced: crate::sync::Mutex::default(),
             neighbors: crate::sync::RwLock::new(BTreeMap::new()),
+            heard: crate::sync::Mutex::default(),
             kill_timeout: config.ax25.kill_timeout,
             frame_lifetime: config.ax25.frame_lifetime,
             peer_versions,
@@ -343,6 +352,44 @@ impl Mac {
 
     pub(crate) fn neighbors_are(&self, neighbors: BTreeMap<station::Id, Neighbor>) {
         *self.neighbors.write().unwrap_or_else(std::sync::PoisonError::into_inner) = neighbors;
+    }
+
+    fn heard(&self) -> crate::sync::MutexGuard<'_, heard::Stations> {
+        self.heard.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn hears(&self, path: &protocol::ax25::Path, arrival: heard::Arrival) {
+        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let configured = |id| neighbors.contains_key(&id);
+        let (source, transmitter) = (*path.src_id(), path.transmitter());
+        let mut heard = self.heard();
+        if let Some(transmitter) = transmitter {
+            heard.heard(transmitter, arrival, configured);
+        }
+        if transmitter != Some(source) && neighbors.get(&source).is_some_and(Neighbor::is_relayed) {
+            heard.heard(source, heard::Arrival { reception: None, ..arrival }, configured);
+        }
+    }
+
+    pub(crate) fn sends(&self, path: &protocol::ax25::Path, bytes: usize, now: Instant) {
+        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let configured = |id| neighbors.contains_key(&id);
+        let (destination, next) = (*path.dst_id(), path.next_hop());
+        let mut heard = self.heard();
+        heard.sent(next, bytes, configured, now);
+        if next != destination && neighbors.get(&destination).is_some_and(Neighbor::is_relayed) {
+            heard.sent(destination, bytes, configured, now);
+        }
+    }
+
+    pub(crate) fn sent_again(&self, to: station::Id, frames: u64, now: Instant) {
+        self.heard().sent_again(to, frames, now);
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn observed(&self, now: Instant) -> BTreeMap<station::Id, heard::Observed> {
+        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.heard().observed(|id| neighbors.contains_key(&id), now)
     }
 
     pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {

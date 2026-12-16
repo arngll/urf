@@ -11,16 +11,11 @@ use urf::wire::link::Mode;
 use urf::wire::{Malformed, arngll, ax25, status};
 use urf_protocol::ax25::Pid;
 
-use super::Service;
+use super::{Service, no_such_port};
 use crate::api::Number;
 use crate::api::names::Name;
 use crate::port;
 use crate::security::NotSent;
-
-fn no_such_port(field: &str, name: &port::Name) -> Status {
-    let why = format!("there is no port {name}");
-    status::field(ErrorReason::NoSuchPort, Malformed::new(field, why))
-}
 
 fn not_sent(why: &NotSent) -> Status {
     match why {

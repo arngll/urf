@@ -159,6 +159,11 @@ impl From<InUse> for Status {
     }
 }
 
+fn no_such_port(field: &str, name: &port::Name) -> Status {
+    let why = format!("there is no port {name}");
+    status::field(ErrorReason::NoSuchPort, Malformed::new(field, why))
+}
+
 fn not_offered(protocol: &str) -> Status {
     let why = format!("this station does no {protocol}");
     status::refused(ErrorReason::ProtocolNotOffered, why)
@@ -270,10 +275,7 @@ impl Service {
     }
 
     fn port_named(&self, name: &port::Name, field: &str) -> Result<port::Num, Status> {
-        self.0.switch.port_named(name.as_ref()).ok_or_else(|| {
-            let why = format!("there is no port {name}");
-            status::field(ErrorReason::NoSuchPort, Malformed::new(field, why))
-        })
+        self.0.switch.port_named(name.as_ref()).ok_or_else(|| no_such_port(field, name))
     }
 
     fn answer_on<P>(
@@ -795,9 +797,11 @@ impl Station for Service {
 
     async fn neighbor_stat(
         &self,
-        _request: Request<v1::NeighborStatRequest>,
+        request: Request<v1::NeighborStatRequest>,
     ) -> Result<Response<v1::NeighborStatReply>, Status> {
-        Err(later())
+        let _contact = self.contact(&request)?;
+        let neighbors = self.neighbors().await?.into_iter().map(Into::into).collect();
+        Ok(Response::new(v1::NeighborStatReply { neighbors }))
     }
 
     async fn route_add(
