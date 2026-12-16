@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 
 use tokio::sync::broadcast;
 use urf::circuit::Circuit;
-use urf::packet::{Dialing, Handle, Received};
+use urf::packet::{Arrival, Dialing, Handle, Received};
 use urf::packetd::{Listeners, NotConnected, Protocol as Attached, ProtocolError};
 use urf::session::{Answered, Destinations, Established, Info, Router};
 use urf::transport::{Address, Endpoint, Protocol as Over};
@@ -208,6 +208,38 @@ async fn a_call_that_fails_says_busy_or_that_there_is_no_route() {
     };
     let said = failed(attached.protocol.connect(too_far)).await;
     assert_eq!(said, "via: 9 digipeaters are too many");
+}
+
+#[tokio::test]
+async fn a_netrom_name_that_no_node_is_called_by_is_called_as_an_alias() {
+    let station = station_with(true, true);
+    let at = station.serve().await;
+    let client = client::registered(at).await;
+    let attached = Attachment::to(at, IDENTITY).await;
+    let advertisement = |alias: &str| netrom::Advertisement {
+        alias: Alias::new(alias).unwrap(),
+        quality: Quality::new(255).unwrap(),
+    };
+    let named = |call: &str, alias: &str| Bind {
+        name: netrom::Name::Station { id: id(call), advertise: vec![advertisement(alias)] },
+        backlog: None,
+        answer_time: None,
+    };
+    let mut chat = client.bind::<Netrom>(named("KZ2X-7", "KZXCHT")).await.unwrap();
+    let mut other = client.bind::<Netrom>(named("KZXCHT-2", "KZXOTH")).await.unwrap();
+    for (dst, endpoint) in [("KZXCHT", &mut chat), ("KZXCHT-2", &mut other)] {
+        let call = Endpoint::Netrom { dst: id(dst), user: id("N7LEM") };
+        let answering = async {
+            let Some(Arrival::Ring(mut rung)) = soon(endpoint.next()).await else {
+                panic!("the call to {dst} rings where it is answered");
+            };
+            soon(rung.answer(Settings::default())).await.unwrap()
+        };
+        let (placed, _answered) = tokio::join!(soon(attached.protocol.connect(call)), answering);
+        assert!(placed.is_ok());
+    }
+    let nobody = Endpoint::Netrom { dst: id("KZXCHT-3"), user: id("N7LEM") };
+    assert_eq!(failed(attached.protocol.connect(nobody)).await, "no route");
 }
 
 #[tokio::test]

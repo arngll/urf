@@ -104,12 +104,7 @@ fn a_call_is_placed_over_the_protocol_named() {
     );
     assert_eq!(
         asked("N7LEM --from KZ2X --protocol netrom"),
-        Ok(call(Dial::Netrom(netrom::Dial {
-            destination: netrom::Called::Node(id("N7LEM")),
-            user: id("KZ2X"),
-            through: None,
-            options: Settings::default(),
-        })))
+        Ok(call(Dial::Netrom { name: id("N7LEM"), user: id("KZ2X") }))
     );
 }
 

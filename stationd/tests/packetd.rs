@@ -470,7 +470,7 @@ fn an_inp3_call_from_two_hops_away_reaches_the_node_prompt() {
             "--from",
             "VK3XX-5",
             "--protocol",
-            "inp3",
+            "netrom",
             "--sessions",
             &stations.sessions(2),
             "--send",
@@ -497,6 +497,8 @@ fn a_rose_call_reaches_the_node_prompt() {
     let (stdout, _) = stations.call_until(
         &[
             "2080000001",
+            "--to-call",
+            "N7LEM",
             "--from",
             "VK2DOT-5",
             "--protocol",
