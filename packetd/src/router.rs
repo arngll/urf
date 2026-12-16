@@ -73,6 +73,7 @@ use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Piece, Served, Serving};
 use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request};
+use crate::subscribers::{Subscription, Told};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
 
@@ -421,7 +422,7 @@ pub(crate) struct Router {
     timers: Timers<Timer>,
     tap: crossbeam_channel::Receiver<Tapped>,
     commands: crossbeam_channel::Receiver<Command>,
-    nodes_heard: tokio::sync::mpsc::Receiver<Datagram>,
+    nodes_heard: Subscription<Datagram>,
     nodes_call: station::Id,
     /// The neighbors the switch was last told of.
     told_switch: BTreeSet<Via<port::Num>>,
@@ -435,7 +436,7 @@ impl Router {
     fn new(
         setup: Setup,
         commands: crossbeam_channel::Receiver<Command>,
-        nodes_heard: tokio::sync::mpsc::Receiver<Datagram>,
+        nodes_heard: Subscription<Datagram>,
         now: Instant,
     ) -> Self {
         let config = setup.config;
@@ -1378,8 +1379,10 @@ impl Router {
     }
 
     fn poll_nodes_heard(&mut self) {
-        while let Ok(heard) = self.nodes_heard.try_recv() {
-            self.on_datagram(&heard);
+        while let Some(told) = self.nodes_heard.try_recv() {
+            if let Told::Item(heard) = told {
+                self.on_datagram(&heard);
+            }
         }
     }
 

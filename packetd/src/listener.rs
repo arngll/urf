@@ -395,7 +395,7 @@ impl Ports {
         if set.is_empty() { Self::Every } else { Self::Only(set) }
     }
 
-    fn answer_on(&self, port: port::Num) -> bool {
+    pub(crate) fn answer_on(&self, port: port::Num) -> bool {
         match self {
             Self::Every => true,
             Self::Only(set) => set.contains(&port),

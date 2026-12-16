@@ -1,34 +1,75 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeSet;
+
 use super::*;
+use crate::monitor;
+use crate::subscribers::Told;
+use urf::types::station;
+use urf::wire::monitor::{Frame, Heard, How, Observed, Station, Watched};
 use urf_protocol::netrom::Opcode;
 
-fn observed(service: &Service, f: &crate::monitor::Frame, pids: &[u8]) -> Option<v1::Observed> {
-    let typed = f.typed();
-    let pid = typed.as_ref().and_then(|t| t.pid).map(u8::from);
+fn observed(passed: &monitor::Passed, pids: &[u8]) -> Option<v1::Observed> {
+    let Observed { port, at, how, frame } = &passed.observed;
+    let seen = match frame {
+        Frame::Ax25(seen) => Some(&seen.frame),
+        Frame::Arngll(_) | Frame::Undecodable(_) => None,
+    };
+    let pid = seen.and_then(|frame| frame.pid).map(u8::from);
     if !pids.is_empty() && !pid.is_some_and(|p| pids.contains(&p)) {
         return None;
     }
-    let frame = match &typed {
-        Some(typed) => v1::observed::Frame::Ax25(v1::ax25::Frame::from(typed)),
+    let direction = match how {
+        How::Received(_) => v1::Direction::Received,
+        How::Transmitted(_) => v1::Direction::Transmitted,
+    };
+    let frame = match seen {
+        Some(frame) => v1::observed::Frame::Ax25(v1::ax25::Frame::from(frame)),
         None => v1::observed::Frame::Undecodable(v1::Undecodable {}),
     };
     Some(v1::Observed {
-        port: service.port_name(f.port),
-        at: Some(wire::timestamp(f.at_unix_ms)),
-        direction: if f.transmitted { v1::Direction::Transmitted } else { v1::Direction::Received }
-            .into(),
-        raw: f.raw.to_vec(),
-        layer3: f.parsed.as_ref().and_then(layer3),
+        port: port.to_string(),
+        at: Some(wire::timestamp(at.as_millisecond())),
+        direction: direction.into(),
+        raw: passed.raw.to_vec(),
+        layer3: seen.and_then(layer3),
         frame: Some(frame),
     })
 }
 
-fn nodes(parsed: &protocol::ax25::Frame, info: &[u8]) -> Option<v1::netrom::Packet> {
+fn heard(heard: &Heard) -> Option<v1::Heard> {
+    let Station::Ax25(station) = heard.station else { return None };
+    let via = heard.via.iter().map(|hop| v1::ax25::Digipeater {
+        address: Some(wire::ax25(hop.id)),
+        repeated: hop.repeated,
+    });
+    Some(v1::Heard {
+        port: heard.port.to_string(),
+        at: Some(wire::timestamp(heard.at.as_millisecond())),
+        station: Some(v1::heard::Station::Ax25(wire::ax25(station))),
+        via: via.collect(),
+    })
+}
+
+fn concerns(event: &monitor::Event, stations: &BTreeSet<station::Id>) -> bool {
+    let named = |id| stations.contains(&id);
+    stations.is_empty()
+        || match event {
+            monitor::Event::Frame(passed) => match &passed.observed.frame {
+                Frame::Ax25(seen) => named(seen.frame.src) || named(seen.frame.dst),
+                Frame::Arngll(_) | Frame::Undecodable(_) => false,
+            },
+            monitor::Event::Heard(_, heard) => {
+                matches!(heard.station, Station::Ax25(id) if named(id))
+            }
+        }
+}
+
+fn nodes(parsed: &urf::packet::Frame, info: &[u8]) -> Option<v1::netrom::Packet> {
     let nodes = protocol::netrom::routing::Nodes::parse(info).ok()?;
     Some(v1::netrom::Packet {
-        origin: Some(wire::ax25(*parsed.src_id())),
-        destination: Some(wire::ax25(*parsed.dst_id())),
+        origin: Some(wire::ax25(parsed.src)),
+        destination: Some(wire::ax25(parsed.dst)),
         ttl: 0,
         body: Some(v1::netrom::packet::Body::Nodes(v1::netrom::Nodes {
             sender: Some(v1::netrom::Alias::from(nodes.alias)),
@@ -105,8 +146,8 @@ fn circuit(info: &[u8]) -> Option<v1::netrom::Packet> {
     })
 }
 
-fn netrom(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
-    let info = parsed.info();
+fn netrom(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
+    let info = &parsed.info;
     let packet = if info.first() == Some(&0xFF) { nodes(parsed, info) } else { circuit(info) }?;
     Some(v1::observed::Layer3::Netrom(packet))
 }
@@ -131,10 +172,10 @@ fn call_request(
     }
 }
 
-fn rose(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
+fn rose(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
     use protocol::rose::packet::PacketBody as B;
     use v1::rose::packet::Type as T;
-    let packet = protocol::rose::packet::Packet::parse(parsed.info()).ok()?;
+    let packet = protocol::rose::packet::Packet::parse(&parsed.info).ok()?;
     let mut decoded = v1::rose::Packet { lci: u32::from(packet.lci.value()), ..Default::default() };
     let kind = match packet.body {
         B::CallRequest { dest, src, facilities } => {
@@ -168,8 +209,8 @@ fn rose(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
     Some(v1::observed::Layer3::Rose(decoded))
 }
 
-fn ip(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
-    let header = protocol::ip::parse(parsed.info()).ok()?;
+fn ip(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
+    let header = protocol::ip::parse(&parsed.info).ok()?;
     Some(v1::observed::Layer3::Ip(v1::Ip {
         src: u32::from(header.src),
         dst: u32::from(header.dst),
@@ -181,8 +222,8 @@ fn ip(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
     }))
 }
 
-fn arp(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
-    let packet = protocol::arp::parse(parsed.info()).ok()?;
+fn arp(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
+    let packet = protocol::arp::parse(&parsed.info).ok()?;
     Some(v1::observed::Layer3::Arp(v1::Arp {
         operation: u32::from(u16::from(packet.operation)),
         sender_hardware: Some(wire::ax25(packet.sender_hardware)),
@@ -192,8 +233,8 @@ fn arp(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
     }))
 }
 
-fn layer3(parsed: &protocol::ax25::Frame) -> Option<v1::observed::Layer3> {
-    match parsed.pid()? {
+fn layer3(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
+    match parsed.pid? {
         Pid::NetRom => netrom(parsed),
         Pid::X25Plp => rose(parsed),
         Pid::ArpaInternet => ip(parsed),
@@ -225,43 +266,32 @@ impl Service {
             ),
             _ => (Vec::new(), Vec::new()),
         };
-        let (watching, lost) = self.switch.monitor().subscribe_counting(crate::monitor::Filter {
-            heard: request.heard,
-            frames: request.frames,
+        let watched = match (request.heard, request.frames) {
+            (true, false) => Watched::Heard,
+            (false, true) => Watched::Frames,
+            (true, true) => Watched::Both,
+            (false, false) => return Ok(reply(Box::pin(tokio_stream::pending()))),
+        };
+        let mut watching = self.switch.monitor().subscribe(monitor::Filter {
+            watched,
             ports: Ports::named(ports),
-            protocols: std::collections::BTreeSet::new(),
-            stations: stations.into_iter().collect(),
+            ..monitor::Filter::every_frame()
         });
-        let service = self.clone();
+        let stations: BTreeSet<station::Id> = stations.into_iter().collect();
         let stream = async_stream::stream! {
-            let mut watching = watching;
-            while let Some(e) = watching.recv().await {
-                let count = lost.take();
-                if count > 0 {
-                    yield Ok(v1::MonitorEvent {
-                        event: Some(v1::monitor_event::Event::Dropped(v1::Dropped { count })),
-                    });
-                }
-                let event = match e {
-                    crate::monitor::Event::Frame(f) => match observed(&service, &f, &pids) {
-                        Some(observed) => v1::monitor_event::Event::Observed(Box::new(observed)),
-                        None => continue,
-                    },
-                    crate::monitor::Event::Heard(h) => v1::monitor_event::Event::Heard(v1::Heard {
-                        port: service.port_name(h.port),
-                        at: Some(wire::timestamp(h.at_unix_ms)),
-                        station: Some(v1::heard::Station::Ax25(wire::ax25(h.station))),
-                        via: h
-                            .via
-                            .iter()
-                            .map(|&(hop, repeated)| v1::ax25::Digipeater {
-                                address: Some(wire::ax25(hop)),
-                                repeated,
-                            })
-                            .collect(),
-                    }),
+            use v1::monitor_event::Event;
+            while let Some(told) = watching.recv().await {
+                let event = match told {
+                    Told::Lost(count) => Some(Event::Dropped(v1::Dropped { count })),
+                    Told::Item(event) if !concerns(&event, &stations) => None,
+                    Told::Item(monitor::Event::Frame(passed)) => {
+                        observed(&passed, &pids).map(|seen| Event::Observed(Box::new(seen)))
+                    }
+                    Told::Item(monitor::Event::Heard(_, station)) => heard(&station).map(Event::Heard),
                 };
-                yield Ok(v1::MonitorEvent { event: Some(event) });
+                if event.is_some() {
+                    yield Ok(v1::MonitorEvent { event });
+                }
             }
         };
         Ok(reply(Box::pin(stream) as Events<v1::MonitorEvent>))

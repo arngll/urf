@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use crate::sync::{AtomicU64, RwLock};
+use crate::sync::{Mutex, MutexGuard, RwLock};
 
 /// What a subscriber wants of what is published.
 pub(crate) trait Wants<T> {
@@ -22,19 +22,67 @@ pub(crate) trait Wants<T> {
 /// one.
 const QUEUE: usize = 64;
 
+const LOSS_AND_ITEM: usize = 2;
+
 /// One subscriber: what it asked for, and where to put it.
 struct Subscriber<F, T> {
     filter: F,
-    tx: tokio::sync::mpsc::Sender<T>,
-    lost: Arc<AtomicU64>,
+    tx: tokio::sync::mpsc::Sender<Told<T>>,
+    lost: Lost,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Told<T> {
+    Item(T),
+    Lost(u64),
 }
 
 #[derive(Clone)]
-pub(crate) struct Lost(Arc<AtomicU64>);
+struct Lost(Arc<Mutex<u64>>);
 
 impl Lost {
-    pub(crate) fn take(&self) -> u64 {
-        self.0.swap(0, std::sync::atomic::Ordering::Relaxed)
+    fn held(&self) -> MutexGuard<'_, u64> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn take(&self) -> Option<u64> {
+        let count = std::mem::take(&mut *self.held());
+        (count > 0).then_some(count)
+    }
+}
+
+impl<F, T> Subscriber<F, T> {
+    fn give(&self, item: T) -> bool {
+        let mut lost = self.lost.held();
+        if *lost > 0
+            && self.tx.capacity() >= LOSS_AND_ITEM
+            && self.tx.try_send(Told::Lost(*lost)).is_ok()
+        {
+            *lost = 0;
+        }
+        let given = *lost == 0 && self.tx.try_send(Told::Item(item)).is_ok();
+        if !given {
+            *lost += 1;
+        }
+        given
+    }
+}
+
+pub(crate) struct Subscription<T> {
+    rx: tokio::sync::mpsc::Receiver<Told<T>>,
+    lost: Lost,
+}
+
+impl<T> Subscription<T> {
+    pub(crate) fn try_recv(&mut self) -> Option<Told<T>> {
+        self.rx.try_recv().ok().or_else(|| self.lost.take().map(Told::Lost))
+    }
+
+    pub(crate) async fn recv(&mut self) -> Option<Told<T>> {
+        match self.try_recv() {
+            Some(told) => Some(told),
+            None => self.rx.recv().await,
+        }
     }
 }
 
@@ -59,16 +107,12 @@ impl<F, T> Default for Subscribers<F, T> {
 
 impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     /// Receive what `filter` admits, until the receiver is dropped.
-    pub(crate) fn subscribe(&self, filter: F) -> tokio::sync::mpsc::Receiver<T> {
-        self.subscribe_counting(filter).0
-    }
-
-    pub(crate) fn subscribe_counting(&self, filter: F) -> (tokio::sync::mpsc::Receiver<T>, Lost) {
+    pub(crate) fn subscribe(&self, filter: F) -> Subscription<T> {
         let (tx, rx) = tokio::sync::mpsc::channel(QUEUE);
-        let lost = Arc::new(AtomicU64::new(0));
+        let lost = Lost(Arc::new(Mutex::new(0)));
         let mut table = self.0.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.push(Subscriber { filter, tx, lost: Arc::clone(&lost) });
-        (rx, Lost(lost))
+        table.push(Subscriber { filter, tx, lost: lost.clone() });
+        Subscription { rx, lost }
     }
 
     /// Whether anyone is subscribed at all, so a publisher can skip
@@ -83,11 +127,10 @@ impl<F: Wants<T>, T: Clone> Subscribers<F, T> {
     pub(crate) fn publish(&self, item: &T, dropped: &'static str) {
         let table = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut gone = false;
-        for Subscriber { filter, tx, lost } in table.iter() {
-            if tx.is_closed() {
+        for subscriber in table.iter() {
+            if subscriber.tx.is_closed() {
                 gone = true;
-            } else if filter.wants(item) && tx.try_send(item.clone()).is_err() {
-                lost.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            } else if subscriber.filter.wants(item) && !subscriber.give(item.clone()) {
                 crate::metrics::record_frame_dropped(dropped);
             }
         }

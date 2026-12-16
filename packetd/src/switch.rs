@@ -25,6 +25,7 @@ use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::ax25::{self, Setting};
 use urf::wire::link::{Mode, Reception};
+use urf::wire::monitor::{How, Observed};
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
@@ -63,6 +64,8 @@ fn calls_at(frame: &protocol::ax25::Addressed) -> Option<Modulus> {
 fn asks_for_v22(frame: &protocol::ax25::Addressed) -> bool {
     matches!(frame.unnumbered(), Some(UnnumberedKind::Sabme))
 }
+
+const MONITOR_BEHIND: &str = "monitor_behind";
 
 /// Key for AX.25 link state machines: (remote, local) station IDs.
 pub(crate) type LinkKey = (station::Id, station::Id);
@@ -864,25 +867,51 @@ impl Handle {
     pub(crate) fn transmit_on_port(&self, id: port::Num, bytes: Bytes, given: Option<Mode>) {
         match self.shared.ports.get(&id) {
             Some(mac) => {
-                let addressed = protocol::ax25::Addressed::parse(&bytes);
-                let next = addressed.as_ref().ok().map(|frame| frame.path().next_hop());
+                let classified = protocol::classify(&bytes);
+                let next = match &classified {
+                    Ok(protocol::LinkFrame::Ax25(frame)) => Some(frame.path().next_hop()),
+                    _ => None,
+                };
                 let mode = mac.mode_to(next, given);
-                if self.shared.monitor.any() {
-                    let event = match addressed {
-                        Ok(frame) => {
-                            let modulus = self.modulus_of(&(*frame.dst_id(), *frame.src_id()));
-                            crate::monitor::Frame::ax25(id, &frame, bytes.clone(), true, modulus)
-                        }
-                        Err(_) => crate::monitor::Frame::arngll(id, bytes.clone(), true),
-                    };
-                    self.shared
-                        .monitor
-                        .publish(&crate::monitor::Event::Frame(event), "monitor_behind");
-                }
+                self.observed((id, mac), &classified, &bytes, How::Transmitted(mode));
                 mac.transmit(port::Leaving { frame: bytes, mode });
             }
             None => {
                 warn!(port = %id, "transmit on unknown port");
+            }
+        }
+    }
+
+    fn observed(
+        &self,
+        (on, mac): (port::Num, &port::Mac),
+        frame: &Result<protocol::LinkFrame, protocol::ClassifyError>,
+        raw: &[u8],
+        how: How,
+    ) {
+        use crate::monitor::{Event, Passed, decoded, stations_heard};
+        if !self.shared.monitor.any() {
+            return;
+        }
+        let at = jiff::Timestamp::now();
+        let modulus = match (frame, &how) {
+            (Ok(protocol::LinkFrame::Ax25(frame)), How::Received(_)) => {
+                self.modulus_of(&(*frame.src_id(), *frame.dst_id()))
+            }
+            (Ok(protocol::LinkFrame::Ax25(frame)), How::Transmitted(_)) => {
+                self.modulus_of(&(*frame.dst_id(), *frame.src_id()))
+            }
+            _ => None,
+        };
+        let received = matches!(how, How::Received(_));
+        let raw = Bytes::copy_from_slice(raw);
+        let frame_seen = decoded(frame, modulus, &raw);
+        let observed = Observed { port: mac.name().clone(), at, how, frame: frame_seen };
+        let passed = Event::Frame(Passed { on, raw, observed });
+        self.shared.monitor.publish(&passed, MONITOR_BEHIND);
+        for heard in frame.iter().filter(|_| received) {
+            for station in stations_heard(heard, mac.name(), at) {
+                self.shared.monitor.publish(&Event::Heard(on, station), MONITOR_BEHIND);
             }
         }
     }
@@ -1049,42 +1078,13 @@ impl Handle {
         };
         crate::metrics::record_frame_received(mac.name());
 
-        match protocol::classify(raw) {
+        let classified = protocol::classify(raw);
+        self.observed((port_id, mac), &classified, raw, How::Received(reception));
+        match classified {
             Ok(protocol::LinkFrame::Ax25(frame)) => {
-                if self.shared.monitor.any() {
-                    let heard = crate::monitor::Heard {
-                        station: *frame.src_id(),
-                        port: port_id,
-                        at_unix_ms: crate::subscribers::now_unix_ms(),
-                        via: frame.path().hops().collect(),
-                    };
-                    self.shared.monitor.publish(
-                        &crate::monitor::Event::Frame(crate::monitor::Frame::ax25(
-                            port_id,
-                            &frame,
-                            Bytes::copy_from_slice(raw),
-                            false,
-                            self.modulus_of(&(*frame.src_id(), *frame.dst_id())),
-                        )),
-                        "monitor_behind",
-                    );
-                    self.shared
-                        .monitor
-                        .publish(&crate::monitor::Event::Heard(heard), "monitor_behind");
-                }
                 self.route_ax25(port_id, frame, reception, now);
             }
             Ok(protocol::LinkFrame::Arngll(info, payload)) => {
-                if self.shared.monitor.any() {
-                    self.shared.monitor.publish(
-                        &crate::monitor::Event::Frame(crate::monitor::Frame::arngll(
-                            port_id,
-                            Bytes::copy_from_slice(raw),
-                            false,
-                        )),
-                        "monitor_behind",
-                    );
-                }
                 self.route_arngll((port_id, mac), &info, &payload, raw, reception, now);
             }
             Err(e) => {
@@ -2234,19 +2234,12 @@ fn received_arngll(
     reception: Option<Reception>,
 ) -> Option<urf::wire::arngll::Received> {
     use urf::types::arngll::Address;
-    let relayed = |(relay, direction)| {
-        let direction = match direction {
-            protocol::arngll::Direction::Inbound => urf::wire::arngll::Direction::TowardRelay,
-            protocol::arngll::Direction::Outbound => urf::wire::arngll::Direction::FromRelay,
-        };
-        Some(urf::wire::arngll::Relayed { relay: Address::of(relay)?, direction: Some(direction) })
-    };
     Some(urf::wire::arngll::Received {
         port: mac.name().clone(),
         at: jiff::Timestamp::now(),
         source: Address::of(info.src())?,
         destination: urf::wire::arngll::Destination::of(info.dst())?,
-        relayed: info.relay().and_then(relayed),
+        relayed: crate::monitor::relayed(info),
         payload: Bytes::copy_from_slice(payload),
         reception,
     })

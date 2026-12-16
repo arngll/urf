@@ -24,6 +24,7 @@ use urf::wire::calls::{
     self, Ax25, Bind, Bound, Call, DialEvent, DialRequest, Endpoint, ListenEvent, Netrom, Outcome,
     Reject, Rose,
 };
+use urf::wire::monitor::Watch;
 use urf::wire::station::{Configuration, Configure, Registered};
 use urf::wire::{Found, Local, Malformed, netrom, optional, required, rose, status};
 
@@ -714,9 +715,11 @@ impl Packet for Service {
 
     async fn monitor(
         &self,
-        _request: Request<v1::MonitorRequest>,
+        request: Request<v1::MonitorRequest>,
     ) -> Result<Response<Self::MonitorStream>, Status> {
-        Err(later())
+        let contact = self.contact(&request)?;
+        let watch = Watch::try_from(request.into_inner())?;
+        Ok(Response::new(self.watch(contact, watch)?))
     }
 }
 
@@ -877,6 +880,7 @@ impl arngll_server::Arngll for Service {
 
 mod placing;
 mod sending;
+mod watching;
 
 #[cfg(test)]
 mod tests;

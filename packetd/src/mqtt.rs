@@ -14,7 +14,6 @@
 //! frame, and `PACKETNODE/<node>` for the beacon, `<dir>` being `rcvd`
 //! or `sent`.
 
-use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
@@ -22,10 +21,11 @@ use serde::Serialize;
 use tracing::{debug, info, warn};
 use urf::retry::Backoff;
 use urf::types::station;
+use urf::wire::monitor::{Frame, How, Observed};
 
 use crate::config::MqttConfig;
-use crate::listener::Ports;
 use crate::monitor;
+use crate::subscribers::Told;
 use crate::switch;
 
 const KEEP_ALIVE: Duration = Duration::from_secs(60);
@@ -91,13 +91,7 @@ async fn publish_monitor(
         options.set_credentials(&config.user, &config.password);
     }
     let (client, mut connection) = AsyncClient::new(options, QUEUED_PUBLISHES);
-    let mut frames = switch.monitor().subscribe(monitor::Filter {
-        heard: false,
-        frames: true,
-        ports: Ports::Every,
-        protocols: BTreeSet::new(),
-        stations: BTreeSet::new(),
-    });
+    let mut frames = switch.monitor().subscribe(monitor::Filter::every_frame());
     let mut beacon = tokio::time::interval(STATUS_INTERVAL);
     let mut backoff = Backoff::spread(FIRST_RECONNECT, RECONNECT_DELAY);
 
@@ -119,12 +113,12 @@ async fn publish_monitor(
                 }
             },
             event = frames.recv() => match event {
-                Some(monitor::Event::Frame(frame)) => {
+                Some(Told::Item(monitor::Event::Frame(frame))) => {
                     if let Some(node) = stack.node() {
-                        publish_frame(&client, &switch, node, &frame);
+                        publish_frame(&client, node, &frame);
                     }
                 }
-                Some(monitor::Event::Heard(_)) => {}
+                Some(Told::Item(monitor::Event::Heard(..)) | Told::Lost(_)) => {}
                 None => {
                     info!("MQTT: the monitor is closed");
                     let _ = client.disconnect().await;
@@ -146,23 +140,18 @@ fn publish(client: &AsyncClient, topic: &str, payload: Vec<u8>) {
     }
 }
 
-fn publish_frame(
-    client: &AsyncClient,
-    switch: &switch::Handle,
-    node: station::Id,
-    frame: &monitor::Frame,
-) {
-    let direction = if frame.transmitted { Direction::Sent } else { Direction::Rcvd };
-    let Some(port) = switch.port_name(frame.port) else {
-        tracing::debug!(port = %frame.port, "a frame on a port that is gone is not published");
-        return;
+fn publish_frame(client: &AsyncClient, node: station::Id, passed: &monitor::Passed) {
+    let Observed { port, at, how, frame } = &passed.observed;
+    let direction = match how {
+        How::Received(_) => Direction::Rcvd,
+        How::Transmitted(_) => Direction::Sent,
     };
-    if let Some(typed) = frame.typed() {
-        let trace = trace_of(&typed, port.to_string(), direction, frame.at_unix_ms);
+    if let Frame::Ax25(seen) = frame {
+        let trace = trace_of(&seen.frame, port.to_string(), direction, at.as_millisecond());
         let json = serde_json::to_vec(&trace).unwrap_or_default();
-        publish(client, &trace_topic(node, direction, &port), json);
+        publish(client, &trace_topic(node, direction, port), json);
     }
-    publish(client, &kiss_topic(node, direction, &port), frame.raw.to_vec());
+    publish(client, &kiss_topic(node, direction, port), passed.raw.to_vec());
 }
 
 fn trace_of(

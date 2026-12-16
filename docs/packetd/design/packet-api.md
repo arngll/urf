@@ -852,10 +852,16 @@ all of them; a request for neither is malformed.  It may filter frames
 by direction, source, destination, AX.25 PID, AX.25 frame kind, or
 link layer.  Each field of a filter is a list of alternatives, and a
 frame must match every field given.  An address in a filter matches
-only the SSID it names, or any SSID if it leaves the SSID open.  Each
+only the SSID it names, or any SSID if it leaves the SSID open.  AX.25
+and ARNGLL frames have a filter each, and giving one of them and not
+the other leaves out the other's frames.  Each
 frame arrives decoded as a link-layer frame, with its port, time and
 direction, and either the details of how it was received or the mode
-it was sent in.  Decoding stops at the frame; reading the information
+it was sent in.  A frame that cannot be decoded, or that these messages
+cannot describe, arrives as its bytes, and only when neither filter is
+given.  A station is heard when a frame it sent is received, and so is
+each digipeater or relay that has repeated the frame; filters on frames
+do not apply to stations heard.  Decoding stops at the frame; reading the information
 field is the client's business.  APRS is a good example: an APRS
 client watches UI frames with PID 0xF0 on its ports, which catches
 every APRS frame whatever its destination, including those addressed
@@ -1140,7 +1146,9 @@ T1, T2 and T3 are from one second to one hour, and the idle timeout at
 most a day.
 
 **ARNGLL.**  ARNGLL has endpoints, unconnected packets and the
-monitor, and no calls.  A port's largest frame can change while it
+monitor, and no calls.  The monitor decodes data frames sent to a
+station or to all stations, and gives every other ARNGLL frame as its
+bytes.  A port's largest frame can change while it
 runs, when a network beacon announces a smaller MTU, and endpoints on
 the port are told with `PortChanged`.
 

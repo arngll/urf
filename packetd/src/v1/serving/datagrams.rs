@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::subscribers::Told;
 
 type DatagramEvents = mpsc::Sender<Result<v1::DatagramEvent, Status>>;
 
@@ -130,7 +131,7 @@ impl Service {
             BoundAddress::Ax25(_) => crate::datagram::Protocol::Ax25Ui,
             BoundAddress::Arngll(_) => crate::datagram::Protocol::Arngll,
         };
-        let (heard, lost) = self.switch.datagrams().subscribe_counting(crate::datagram::Filter {
+        let mut heard = self.switch.datagrams().subscribe(crate::datagram::Filter {
             protocols: std::iter::once(protocol).collect(),
             ports: Ports::named([port]),
         });
@@ -138,24 +139,14 @@ impl Service {
         let _ = tx.try_send(Ok(datagram_event(v1::datagram_event::Event::Opened(v1::Opened {}))));
         let hearing = tx.clone();
         tokio::spawn(async move {
-            let mut heard = tokio_stream::wrappers::ReceiverStream::new(heard);
-            while let Some(d) = heard.next().await {
-                let count = lost.take();
-                if count > 0
-                    && hearing
-                        .send(Ok(datagram_event(v1::datagram_event::Event::Dropped(v1::Dropped {
-                            count,
-                        }))))
-                        .await
-                        .is_err()
-                {
-                    return;
-                }
-                if let Some(received) = received(&d, &wanted)
-                    && hearing
-                        .send(Ok(datagram_event(v1::datagram_event::Event::Received(received))))
-                        .await
-                        .is_err()
+            while let Some(told) = heard.recv().await {
+                use v1::datagram_event::Event;
+                let event = match told {
+                    Told::Lost(count) => Some(Event::Dropped(v1::Dropped { count })),
+                    Told::Item(d) => received(&d, &wanted).map(Event::Received),
+                };
+                if let Some(event) = event
+                    && hearing.send(Ok(datagram_event(event))).await.is_err()
                 {
                     return;
                 }

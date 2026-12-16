@@ -4416,20 +4416,27 @@ allows.
 
 **Monitor** (`monitor`).  Every frame the switch receives on a port
 and every one it transmits (`transmit_on_port` is the one place
-everything goes out) is an event for whoever asked to watch, with
-its addresses, the bytes as they appeared and the time; a received
-AX.25 frame is also its source station heard, digipeated or not.
-Each frame says what it belongs to (`FrameProtocol`: AX.25 with no
-network layer, NET/ROM, ROSE, or ARNGLL, which has frames but no
-circuits), and a frame on one of the station's links says the
-modulus the link numbers its frames by.  The switch reads only
-addresses, so the link thread records its modulus in its entry in
-the link table when the link is built and whenever it changes, and
-the monitor reads it from there, and reads the frame's PID under it;
-a frame no link of ours sends or receives has none.  A watcher's filter names ports, those protocols and
-stations; both tables
-publish through `subscribers`, without waiting, and describe a frame
-only when someone is watching.
+everything goes out) is an event for whoever asked to watch, with its
+port, the time, how it was received or the mode it was sent in, the
+frame decoded and the bytes as they appeared.  The switch reads only
+addresses, so the link thread records its modulus in its entry in the
+link table when the link is built and whenever it changes, and the
+monitor reads a numbered frame by that modulus.  A frame that no link
+of ours sends or receives is read modulo 8 and says that its modulus
+is not known.  What cannot be decoded is given as its bytes, and so is
+an ARNGLL frame the interface has no message for: a beacon, a MAC
+command, an acknowledgment, or a data frame to a multicast group.  The
+stations heard are a received frame's source, each AX.25 digipeater
+marked as having repeated it, and an ARNGLL relay that has sent it on.
+
+The filter is applied before anything is queued, so a watcher falls
+behind only on what it asked for.  Monitor and datagram subscribers are
+served by `subscribers`, without waiting, and a frame is described only
+when someone is watching.  A subscriber's queue holds 64 items.  What
+does not fit is counted, and the count takes its place in the queue
+once there is room both for it and for the item after it, so a loss is
+always told in order; when the queue empties with a loss still
+untold, the subscriber is told then.
 
 ```
 packetd ←gRPC (packet.v1)→ stationd (sessions, services; a ubbnode per session)
