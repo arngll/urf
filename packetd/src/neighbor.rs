@@ -9,6 +9,7 @@
 //! (ukza-1nl.20).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use protocol::netrom::routing::Via;
@@ -18,6 +19,8 @@ use crate::port;
 use crate::session::{self, NotTaken, Received};
 use crate::switch::{self, Owner};
 
+const QUIET: Duration = Duration::from_secs(300);
+
 /// A link to a neighbor: the owner's end of it, what waits for it,
 /// and what the protocol keeps of its own.
 struct Link<T> {
@@ -26,7 +29,22 @@ struct Link<T> {
     /// The link is up: what is queued may go.
     up: bool,
     queued: VecDeque<Bytes>,
+    quiet_since: Option<Instant>,
+    let_go: bool,
     own: T,
+}
+
+impl<T> Link<T> {
+    fn new(session: session::Session, up: bool, own: T) -> Self {
+        let (reader, writer) = session.split();
+        let queued = VecDeque::new();
+        Self { reader, writer, up, queued, quiet_since: None, let_go: false, own }
+    }
+
+    fn used(&mut self) {
+        self.quiet_since = None;
+        self.let_go = false;
+    }
 }
 
 /// The links an owner has to its neighbors, by the neighbor and the
@@ -41,6 +59,7 @@ pub(crate) struct Links<T> {
 pub(crate) struct Polled {
     pub(crate) up: Vec<Via<port::Num>>,
     pub(crate) lost: Vec<Via<port::Num>>,
+    pub(crate) ended: Vec<Via<port::Num>>,
 }
 
 pub(crate) trait Linked<T> {
@@ -50,6 +69,20 @@ pub(crate) trait Linked<T> {
 
     /// The link to a neighbor is gone, and with it every call on it.
     fn link_lost(&mut self, via: Via<port::Num>);
+
+    fn link_ended(&mut self, via: Via<port::Num>) {
+        self.links().forget(via);
+    }
+
+    fn keeps(&self, via: Via<port::Num>) -> bool;
+
+    fn let_go_of_unused(&mut self, now: Instant) {
+        for via in self.links().quiet(now) {
+            if !self.keeps(via) {
+                self.links().let_go(via);
+            }
+        }
+    }
 
     /// What waits for any link that is up goes down it while it takes
     /// it.
@@ -75,6 +108,9 @@ pub(crate) trait Linked<T> {
         }
         for via in polled.lost {
             self.link_lost(via);
+        }
+        for via in polled.ended {
+            self.link_ended(via);
         }
     }
 }
@@ -114,11 +150,7 @@ impl<T> Links<T> {
             Ok(session) => {
                 info!(owner = self.owner.name(), neighbor = %via.id, port = %via.port,
                     "placing a link to a neighbor");
-                let (reader, writer) = session.split();
-                self.links.insert(
-                    via,
-                    Link { reader, writer, up: false, queued: VecDeque::new(), own: own() },
-                );
+                self.links.insert(via, Link::new(session, false, own()));
                 true
             }
             Err(why) => {
@@ -138,18 +170,14 @@ impl<T> Links<T> {
         session: session::Session,
         own: impl FnOnce() -> T,
     ) {
-        let (reader, writer) = session.split();
         match self.links.get_mut(&via) {
             Some(link) => {
-                link.reader = reader;
-                link.writer = writer;
+                (link.reader, link.writer) = session.split();
                 link.up = true;
+                link.used();
             }
             None => {
-                self.links.insert(
-                    via,
-                    Link { reader, writer, up: true, queued: VecDeque::new(), own: own() },
-                );
+                self.links.insert(via, Link::new(session, true, own()));
             }
         }
     }
@@ -158,10 +186,36 @@ impl<T> Links<T> {
     pub(crate) fn queue(&mut self, via: Via<port::Num>, bytes: Bytes) -> bool {
         match self.links.get_mut(&via) {
             Some(link) => {
+                link.used();
                 link.queued.push_back(bytes);
                 true
             }
             None => false,
+        }
+    }
+
+    pub(crate) fn heard(&mut self, via: Via<port::Num>) {
+        if let Some(link) = self.links.get_mut(&via) {
+            link.used();
+        }
+    }
+
+    pub(crate) fn quiet(&mut self, now: Instant) -> Vec<Via<port::Num>> {
+        self.links
+            .iter_mut()
+            .filter(|(_, link)| link.up && !link.let_go && link.queued.is_empty())
+            .filter_map(|(via, link)| {
+                let since = *link.quiet_since.get_or_insert(now);
+                (now.saturating_duration_since(since) >= QUIET).then_some(*via)
+            })
+            .collect()
+    }
+
+    pub(crate) fn let_go(&mut self, via: Via<port::Num>) {
+        if let Some(link) = self.links.get_mut(&via) {
+            info!(owner = self.owner.name(), neighbor = %via.id, port = %via.port,
+                "nothing uses the link to a neighbor");
+            link.let_go = link.writer.disconnect().is_ok();
         }
     }
 
@@ -231,7 +285,8 @@ impl<T> Links<T> {
                         | Received::Lost(_),
                     )) => {}
                     Ok(Some(Received::Closed(_))) | Err(session::Gone) => {
-                        polled.lost.push(*via);
+                        let gone = if link.let_go { &mut polled.ended } else { &mut polled.lost };
+                        gone.push(*via);
                         break;
                     }
                     Ok(None) => break,

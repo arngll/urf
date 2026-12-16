@@ -43,6 +43,17 @@ const ROOM_RETRY: Duration = Duration::from_millis(20);
 /// How often to check for channel disconnect when no timers are pending.
 const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
 
+struct Owned {
+    end: session::Attachment,
+    in_use: bool,
+}
+
+impl Owned {
+    fn new(end: session::Attachment) -> Self {
+        Self { end, in_use: true }
+    }
+}
+
 /// Per-link thread state.
 pub(crate) struct LinkThread {
     /// Link key: (remote, local) station IDs.
@@ -69,7 +80,7 @@ pub(crate) struct LinkThread {
     /// router placed the link.  Its writes go down the link like the
     /// session's; what it hears is that the link is up or gone, since
     /// frames reach it by the tap.
-    owners: [Option<session::Attachment>; 2],
+    owners: [Option<Owned>; 2],
     queued: Queued,
     /// Reassembly of PID 0x08 segments from the peer, and the
     /// segmenting of what the session writes.
@@ -351,7 +362,7 @@ impl LinkThread {
 
     /// The link's end for `owner`, while it has one.
     fn owner(&self, owner: Owner) -> Option<&session::Attachment> {
-        self.owners[owner as usize].as_ref()
+        self.owners[owner as usize].as_ref().map(|owned| &owned.end)
     }
 
     /// Give this link `owner`'s end, for a link placed to a neighbor.
@@ -363,7 +374,7 @@ impl LinkThread {
             return;
         }
         let up = self.is_up();
-        self.owners[owner as usize] = Some(attachment);
+        self.owners[owner as usize] = Some(Owned::new(attachment));
         if up {
             self.tell_owners_connected();
         }
@@ -529,7 +540,11 @@ impl LinkThread {
                 return false;
             }
             Woke::Session(Ok(request)) => self.handle_request(request, self.paclen),
-            Woke::Owner(_, Ok(request)) => self.handle_request(request, None),
+            Woke::Owner(owner, Ok(session::Request::Disconnect(_))) => self.uses(owner, false),
+            Woke::Owner(owner, Ok(request)) => {
+                self.uses(owner, true);
+                self.handle_request(request, None);
+            }
             Woke::Aborted => self.abort(),
             Woke::Session(Err(_)) => self.session_gone(),
             Woke::Owner(owner, Err(_)) => {
@@ -822,7 +837,18 @@ impl LinkThread {
 
     /// Take the link down if that is all the session was waiting for.
     fn disconnect_if_sent(&mut self) {
-        if !self.queued.disconnect_when_sent || self.owed_to_the_peer() > 0 {
+        if self.owed_to_the_peer() > 0 {
+            return;
+        }
+        if self.is_unused() {
+            info!(
+                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                "nothing uses the link; disconnecting"
+            );
+            self.handle_event(Event::DisconnectRequest);
+            return;
+        }
+        if !self.queued.disconnect_when_sent {
             return;
         }
         debug!(
@@ -1266,7 +1292,21 @@ impl LinkThread {
     }
 
     fn layer3_uses(&self) -> bool {
-        self.origin.admitted_for_layer3() || self.has_owner()
+        self.origin.admitted_for_layer3() || self.an_owner_uses()
+    }
+
+    fn an_owner_uses(&self) -> bool {
+        self.owners.iter().flatten().any(|owned| owned.in_use)
+    }
+
+    fn uses(&mut self, owner: Owner, in_use: bool) {
+        if let Some(owned) = &mut self.owners[owner as usize] {
+            owned.in_use = in_use;
+        }
+    }
+
+    fn is_unused(&self) -> bool {
+        self.is_up() && self.session.is_none() && self.has_owner() && !self.layer3_uses()
     }
 
     /// Whether the router or ROSE uses this link.
@@ -1330,10 +1370,11 @@ impl LinkThread {
         }
         let session = if self.owner(owner).is_none() {
             let (attachment, session) = session::attach();
-            self.owners[owner as usize] = Some(attachment);
+            self.owners[owner as usize] = Some(Owned::new(attachment));
             self.tell_owners_connected();
             Some(session)
         } else {
+            self.uses(owner, true);
             None
         };
         let tapped = switch::Tapped { key: self.key, port: self.port_id, data, session };
@@ -1376,7 +1417,7 @@ impl LinkThread {
     /// owner left, the link comes down; whether it did.
     fn owner_gone(&mut self, owner: Owner) -> bool {
         self.owners[owner as usize] = None;
-        if self.session.is_some() || self.has_owner() {
+        if self.session.is_some() || self.an_owner_uses() {
             return false;
         }
         info!(
@@ -1745,8 +1786,8 @@ impl LinkThread {
     /// Tell the router, and ROSE, the link is down.
     fn close_owners(&mut self, why: session::Closed) {
         self.leave_if_finished();
-        for attached in self.owners.iter_mut().filter_map(Option::take) {
-            attached.send_closed(why);
+        for owned in self.owners.iter_mut().filter_map(Option::take) {
+            owned.end.send_closed(why);
         }
     }
 }

@@ -563,6 +563,7 @@ impl Router {
     fn tend(&mut self) {
         self.poll_links();
         self.flush_all();
+        self.let_go_of_unused(self.now);
         self.poll_probes();
         self.poll_nodes_heard();
         self.poll_answers();
@@ -664,6 +665,7 @@ impl Router {
                 self.start_probe(via);
             }
         }
+        self.links.heard(via);
         // A RIF is an I-frame whose first byte is 0xFF.
         if tapped.data.first() == Some(&inp3::RIF_SIGNATURE) {
             match Rif::parse(&tapped.data) {
@@ -1545,6 +1547,11 @@ fn transport_of(
 impl Linked<Option<Probe>> for Router {
     fn links(&mut self) -> &mut Links<Option<Probe>> {
         &mut self.links
+    }
+
+    fn keeps(&self, via: Via<port::Num>) -> bool {
+        self.inp3_neighbors.contains(&via)
+            || self.circuits.iter().any(|c| self.hop(c.local(), c.remote_node()) == Some(via))
     }
 
     fn link_up(&mut self, via: Via<port::Num>) {

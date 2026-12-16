@@ -402,6 +402,7 @@ impl Rose {
     fn tend(&mut self) {
         self.poll_links();
         self.flush_all();
+        self.let_go_of_unused(self.now);
         self.take_users();
         self.poll_aborts();
         self.deliver_pending();
@@ -562,6 +563,7 @@ impl Rose {
             self.out_of_order.remove(&via);
             debug!(neighbor = %via.id, port = %via.port, "ROSE: a neighbor's link");
         }
+        self.links.heard(via);
         via
     }
 
@@ -1764,6 +1766,14 @@ impl Linked<Neighbor> for Rose {
         self.forget_link(via);
         self.timers.cancel(Timer::T0(via));
         self.calls_lost(via);
+    }
+
+    fn link_ended(&mut self, via: Via<port::Num>) {
+        self.link_lost(via);
+    }
+
+    fn keeps(&self, via: Via<port::Num>) -> bool {
+        self.calls.keys().chain(self.transits.keys()).any(|key| key.0 == via)
     }
 }
 

@@ -4514,10 +4514,30 @@ acknowledged, and no DISC is sent; one that is aborted, or whose client
 goes, leaves the link up as well.  Layer 3 uses a link while a NET/ROM
 or ROSE circuit's traffic rides it, or while routing keeps it up, as it
 does a link accepted under DP1 and one that INP3 measures.  packetd
-sends DISC when neither a text circuit nor layer 3 uses the link.  A far
-end's DISC or DM ends the link and its text circuit.  NET/ROM circuits
-riding it are rerouted where a route remains, and end with `PORT_DOWN`
-where none does, as ROSE circuits do.
+sends DISC when neither a text circuit nor layer 3 uses the link.
+
+The network layers judge for themselves whether they use a link.  The
+router finishes with one when none of this node's NET/ROM circuits is
+routed over it, INP3 does not measure it, and no NET/ROM frame has gone
+either way on it for five minutes.  The wait is for the circuits of
+other nodes, whose frames this node passes on without knowing when a
+circuit ends.  ROSE finishes with a link when it has no call on it, its
+own or one switched through, and the link has been as quiet for as long.
+A port's `kill-timeout` still ends any idle link, used or not, and ends
+it first where it is the shorter.
+
+A network layer that has finished with a link tells the link so and
+keeps its end of it, since the link may stay up for a text circuit or
+for the other network layer, and what ROSE knows of the neighbor's
+restart holds for as long as the link is up.  The next NET/ROM or ROSE
+frame on the link, in either direction, puts it in use again.  When the
+link does come down, DISC waits until what was sent has been
+acknowledged, and the router does not count the end as a loss: the
+neighbor keeps its quality, and so do the routes through it.
+
+A far end's DISC or DM ends the link and its text circuit.  NET/ROM
+circuits riding it are rerouted where a route remains, and end with
+`PORT_DOWN` where none does, as ROSE circuits do.
 
 **DP9.  Links out.**  packetd's own links to its neighbors, and the
 NET/ROM and ROSE frames it originates, are from the identity's node
