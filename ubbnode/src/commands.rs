@@ -6,6 +6,7 @@
 //! presentation (text formatting, HTML rendering).
 
 use jiff::SignedDuration;
+use urf::types::netrom::routing::Destination;
 use urf::types::station;
 
 use crate::command::DumpData;
@@ -163,27 +164,35 @@ pub(crate) fn cmd_linked(sessions: &[Session]) -> Vec<LinkedEntry> {
         .collect()
 }
 
-fn node_name(dest: &urf::types::netrom::routing::Destination) -> NodeName {
-    NodeName { alias: dest.alias, station: dest.station }
+fn node_names(dest: &Destination) -> Vec<NodeName> {
+    let station = dest.station;
+    if dest.aliases.is_empty() {
+        return vec![NodeName { alias: None, station }];
+    }
+    dest.aliases.iter().map(|&alias| NodeName { alias: Some(alias), station }).collect()
 }
 
 pub(crate) fn cmd_nodes(tables: &urf::types::netrom::routing::Tables) -> NodesData {
-    let mut nodes: Vec<NodeName> = tables.destinations.iter().map(node_name).collect();
+    let mut nodes: Vec<NodeName> = tables.destinations.iter().flat_map(node_names).collect();
     nodes.sort_by_key(ToString::to_string);
     nodes.dedup();
     NodesData { nodes }
+}
+
+fn called(dest: &Destination, name: &str) -> Option<NodeName> {
+    let is_the_call = dest.station.to_string().eq_ignore_ascii_case(name);
+    node_names(dest).into_iter().find(|node| {
+        is_the_call || node.alias.is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(name))
+    })
 }
 
 pub(crate) fn cmd_node(
     tables: &urf::types::netrom::routing::Tables,
     name: &str,
 ) -> Option<NodeRoutes> {
-    let named = |dest: &urf::types::netrom::routing::Destination| {
-        dest.station.to_string().eq_ignore_ascii_case(name)
-            || dest.alias.as_ref().is_some_and(|alias| alias.as_str().eq_ignore_ascii_case(name))
-    };
-    let mut routes: Vec<_> = tables.destinations.iter().filter(|d| named(d)).cloned().collect();
-    let node = node_name(routes.first()?);
+    let node = tables.destinations.iter().find_map(|dest| called(dest, name))?;
+    let of_node = |dest: &&Destination| called(dest, name).is_some();
+    let mut routes: Vec<_> = tables.destinations.iter().filter(of_node).cloned().collect();
     routes.sort_by_key(|route| std::cmp::Reverse(route.quality));
     Some(NodeRoutes { node, routes })
 }

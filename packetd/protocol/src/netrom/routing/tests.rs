@@ -2,6 +2,7 @@
 
 //! The routing table's worked examples and theorems: NODES and RIFs heard, routes chosen, aged and told.
 
+use super::aliases::ALIASES_PER_DESTINATION;
 use super::*;
 use urf::codec::netrom::header::{NetworkHeader, NodeAddress, TransportHeader};
 use urf::types::netrom::InvalidAlias;
@@ -338,6 +339,15 @@ fn an_alias_is_taken_from_the_node_itself_or_the_neighbor_on_the_best_route() {
     assert_eq!(names(&t, "W1AW"), ["FIRST", "HIRAM", "LEAGUE"]);
 }
 
+fn tells_the_others(ring: &mut [Table<u8>; 3], teller: usize, from: Via<u8>) {
+    ring[teller].age();
+    let frames = ring[teller].nodes_for(2, 236);
+    let heard: Vec<_> = frames.iter().map(|frame| Nodes::parse(frame).unwrap()).collect();
+    let others = ring.iter_mut().enumerate().filter(|(hearer, _)| *hearer != teller);
+    others
+        .for_each(|(_, t)| heard.iter().for_each(|nodes| t.heard_nodes(from, port_at(200), nodes)));
+}
+
 #[test]
 fn a_name_given_up_is_forgotten_by_nodes_that_hear_it_in_a_ring() {
     let calls = ["K1A", "K2B", "K3C"];
@@ -348,14 +358,8 @@ fn a_name_given_up_is_forgotten_by_nodes_that_hear_it_in_a_ring() {
             let itself = Nodes { alias: alias(name), entries: vec![] };
             ring[0].heard_nodes(via("W1AW", 1), port_at(200), &itself);
         }
-        for teller in 0..3 {
-            ring[teller].age();
-            for frame in ring[teller].nodes_for(2, 236) {
-                let heard = Nodes::parse(&frame).unwrap();
-                for hearer in (0..3).filter(|hearer| *hearer != teller) {
-                    ring[hearer].heard_nodes(via(calls[teller], 1), port_at(200), &heard);
-                }
-            }
+        for (teller, call) in calls.iter().enumerate() {
+            tells_the_others(&mut ring, teller, via(call, 1));
         }
         ring.each_ref().map(|t| names(t, "W1AW"))
     };
@@ -897,7 +901,7 @@ fn a_frame_for_us_is_local_and_its_origin_becomes_a_destination() {
     assert_eq!(t.route(f.clone()), Routed::Local(f));
     let d = t.find("W1AW").unwrap();
     assert_eq!(qualities(&t, "W1AW"), vec![]);
-    assert_eq!(d.alias, Alias::BLANK);
+    assert_eq!(d.aliases().count(), 0);
     // Our own frames make no destination for us.
     t.route(frame("NJ7P", "W1AW", 7));
     assert!(t.find("NJ7P").is_none());
@@ -1374,7 +1378,7 @@ fn the_options_learned_with_a_node_go_with_it_only_when_everything_or_what_is_ne
     );
     t.forget_new();
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 190)]));
-    assert_eq!(t.find("W1AW").unwrap().alias, alias("HIRAM"));
+    assert_eq!(names(&t, "W1AW"), ["HIRAM"]);
     assert_eq!(
         options(t.rifs_for(b, Telling::Negative { always: false }, 236)),
         vec![(id("W1AW"), vec![RipOption::Alias(alias("HIRAM"))])]

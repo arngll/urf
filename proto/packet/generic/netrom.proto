@@ -120,7 +120,7 @@ message Lost {
 
 message Destination {
   packet.v1.ax25.Address node = 1;
-  Alias alias = 2;
+  repeated Alias aliases = 2;
   packet.v1.ax25.Address neighbor = 3;
   uint32 quality = 4;
   string port = 5;

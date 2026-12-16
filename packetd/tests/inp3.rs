@@ -146,7 +146,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
                 let routes = on_c.routes().await.unwrap();
                 let to_a = routes.destinations.iter().find(|d| {
                     d.station == station("N7LEM")
-                        && d.alias.is_some_and(|alias| alias.to_string() == "NODEA")
+                        && d.aliases.iter().any(|alias| alias.to_string() == "NODEA")
                 });
                 let to_b = routes.destinations.iter().find(|d| d.station == station("VK2DOT"));
                 match (to_a, to_b) {
@@ -183,7 +183,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
                     .iter()
                     .any(|d| {
                         d.station == station("VK3XX")
-                            && d.alias.is_some_and(|alias| alias.to_string() == "NODEC")
+                            && d.aliases.iter().any(|alias| alias.to_string() == "NODEC")
                     })
                     .then_some(())
                     .ok_or(routes)

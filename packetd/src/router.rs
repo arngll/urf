@@ -192,7 +192,7 @@ pub(crate) struct Snapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Destination {
     pub(crate) station: station::Id,
-    pub(crate) alias: Alias,
+    pub(crate) aliases: Vec<Alias>,
     pub(crate) neighbor: station::Id,
     pub(crate) port: port::Num,
     pub(crate) quality: Quality,
@@ -1148,7 +1148,7 @@ impl Router {
                     let inp3 = d.inp3_routes().iter().filter_map(move |r| {
                         Some(Destination {
                             station: d.id,
-                            alias: d.alias,
+                            aliases: d.aliases().collect(),
                             neighbor: r.via.id,
                             port: r.via.port,
                             quality: inp3_quality(r.time, r.hops)?,
@@ -1157,7 +1157,7 @@ impl Router {
                     });
                     let netrom = d.routes().iter().map(move |r| Destination {
                         station: d.id,
-                        alias: d.alias,
+                        aliases: d.aliases().collect(),
                         neighbor: r.via.id,
                         port: r.via.port,
                         quality: r.quality,
@@ -1460,6 +1460,7 @@ impl Router {
                 positive
             }
             Inp3Timer::Refresh => {
+                self.table.age_inp3_aliases();
                 self.tell_all_rifs(Telling::Everything);
                 refresh
             }

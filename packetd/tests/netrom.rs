@@ -283,7 +283,7 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
             matches!(to_a.word, Word::Netrom { .. }),
             "NODES says how good a route is, not how long it is"
         );
-        assert_eq!(to_a.alias, Some(Alias::new("NODEA").unwrap()));
+        assert_eq!(to_a.aliases, [Alias::new("NODEA").unwrap()]);
     });
 
     // The call from C, which only VK2DOT can forward.

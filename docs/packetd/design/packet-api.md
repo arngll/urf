@@ -330,14 +330,15 @@ whose meaning depends on it.  (TY1)
 The protocols address stations differently.  An AX.25 address is a
 callsign and an SSID, and a frame may carry a path of up to eight
 digipeaters.  A NET/ROM address names both a node and a user, each a
-callsign and SSID, and a node may also be known by an alias.  A ROSE
-address is an X.121 address together with a callsign, and a ROSE call
-may carry a path of up to six digipeaters.  An ARNGLL address is a
-HAM-64 address, and an ARNGLL frame is addressed to one station, to all
-stations, or to a multicast group.  A group belongs to IPv4 or to IPv6,
-and is named by the last three octets of the IPv4 multicast address or
-the last seven of the IPv6 one, in the order the address is written,
-since that is all of the address that a HAM-64 address can hold.
+callsign and SSID, and either may also be known by aliases, any number
+of which may stand for one address.  A ROSE address is an X.121 address
+together with a callsign, and a ROSE call may carry a path of up to six
+digipeaters.  An ARNGLL address is a HAM-64 address, and an ARNGLL frame
+is addressed to one station, to all stations, or to a multicast group.  A
+group belongs to IPv4 or to IPv6, and is named by the last three octets
+of the IPv4 multicast address or the last seven of the IPv6 one, in the
+order the address is written, since that is all of the address that a
+HAM-64 address can hold.
 
 The values themselves are constrained as follows.  A callsign is one
 to six characters drawn from `A` to `Z` and `0` to `9`; clients send
@@ -1003,18 +1004,18 @@ with `MODE_NOT_OFFERED`.  (LM1, LM3)
 ### Routes
 
 ROSE routes are set with `RouteAdd`: a destination address prefix, the
-number of its digits that must match, and the neighbor to send
-matching calls to.  The neighbor must already be configured on the
-route's port (`NEIGHBOR_NOT_FOUND`).  Routes for the same prefix are
-tried in the order they were added, adding a route twice changes
-nothing, and routes added before the identity names a ROSE node take
-effect when ROSE starts.  `RouteAdd` sets no NET/ROM routes: NET/ROM's
-static routing is given by its neighbors' NET/ROM settings.
-`RouteRemove` removes a route, or makes the provider forget a NET/ROM
-destination it has learned, which it will learn again from the next
-broadcast that names it; one that is not there is `ROUTE_NOT_FOUND`.
-`RouteStat` reads the routing tables, including the routes created by
-binding names.  (RT1 to RT5)
+number of its digits that must match, and the neighbor to send matching
+calls to.  The neighbor must already be configured on the route's port
+(`NEIGHBOR_NOT_FOUND`).  Routes for the same prefix are tried in the
+order they were added, adding a route twice changes nothing, and routes
+added before the identity names a ROSE node take effect when ROSE
+starts.  `RouteAdd` sets no NET/ROM routes: NET/ROM's static routing is
+given by its neighbors' NET/ROM settings.  `RouteRemove` removes a route,
+or makes the provider forget a NET/ROM destination it has learned, which
+it will learn again from the next broadcast that names it; one that is
+not there is `ROUTE_NOT_FOUND`.  `RouteStat` reads the routing tables,
+including the routes created by binding names, and gives every alias by
+which each NET/ROM destination is known.  (RT1 to RT5)
 
 ### Information and Statistics
 

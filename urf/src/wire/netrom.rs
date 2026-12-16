@@ -420,7 +420,7 @@ impl TryFrom<v1::netrom::Destination> for routing::Destination {
         };
         Ok(Self {
             station: required(destination.node, "node")?,
-            alias: optional(destination.alias, "alias")?,
+            aliases: each(destination.aliases, "aliases")?,
             neighbor: required(destination.neighbor, "neighbor")?,
             quality: quality("quality", destination.quality)?,
             word,
@@ -442,7 +442,7 @@ impl From<routing::Destination> for v1::netrom::Destination {
         };
         Self {
             node: Some(destination.station.into()),
-            alias: destination.alias.map(Into::into),
+            aliases: wires(destination.aliases),
             neighbor: Some(destination.neighbor.into()),
             quality: u32::from(destination.quality.get()),
             port: destination.port.into(),

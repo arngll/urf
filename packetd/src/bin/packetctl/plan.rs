@@ -87,9 +87,9 @@ fn rose_route(route: &rose::Route) -> String {
 }
 
 fn destination(node: &Destination) -> String {
-    let alias = node.alias.map(|alias| format!(" {alias}")).unwrap_or_default();
+    let aliases: String = node.aliases.iter().map(|alias| format!(" {alias}")).collect();
     format!(
-        "netrom destination {}{alias} via {} port {} quality {}",
+        "netrom destination {}{aliases} via {} port {} quality {}",
         node.station,
         node.neighbor,
         node.port,

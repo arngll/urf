@@ -163,7 +163,7 @@ fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
 fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
     let node = Destination {
         station: id("KZ2X"),
-        aliases: ["KZNODE", "KZBBS"].map(|name| Alias::new(name).unwrap()).to_vec(),
+        aliases: vec![Alias::new("KZNODE").unwrap(), Alias::new("KZBBS").unwrap()],
         neighbor: id("W2XYZ"),
         quality: quality(150),
         word: Word::Netrom { obsolescence: 6 },

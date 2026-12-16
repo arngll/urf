@@ -70,7 +70,7 @@ impl std::fmt::Display for Quality {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination {
     pub station: station::Id,
-    pub alias: Option<Alias>,
+    pub aliases: Vec<Alias>,
     pub neighbor: station::Id,
     pub quality: Quality,
     pub word: Word,

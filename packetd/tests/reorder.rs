@@ -155,7 +155,8 @@ async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Durati
                 .iter()
                 .any(|d| {
                     d.station == station(call)
-                        && alias.is_none_or(|a| d.alias.is_some_and(|alias| alias.to_string() == a))
+                        && alias
+                            .is_none_or(|a| d.aliases.iter().any(|alias| alias.to_string() == a))
                 })
                 .then_some(())
                 .ok_or(routes)

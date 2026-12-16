@@ -59,7 +59,7 @@ impl Service {
         };
         Some(routing::Destination {
             station: known.station,
-            alias: (!known.alias.is_blank()).then_some(known.alias),
+            aliases: known.aliases.clone(),
             neighbor: known.neighbor,
             quality: known.quality,
             word,

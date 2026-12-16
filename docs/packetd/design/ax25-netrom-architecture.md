@@ -1913,11 +1913,10 @@ nothing more.
   ports is two neighbors.  A `Neighbor` holds our quality to it (the
   port's when first heard), a lock, and `other_end`: what it thinks its
   link to us is worth.
-- A `Destination` holds an alias, a lock, an `active` flag the router
+- A `Destination` holds its aliases, a lock, an `active` flag the router
   sets while a circuit to it is open, and at most three routes best
-  first.  A route heard through
-  the same neighbor refreshes; a new one fills a free slot or replaces
-  the worst unlocked route when better.
+  first.  A route heard through the same neighbor refreshes; a new one
+  fills a free slot or replaces the worst unlocked route when better.
 
 Arithmetic (LinBPQ L3Code.c): a route advertised at `q` through a
 neighbor of quality `n` is worth `(n * q + 128) / 256`.  For an
@@ -1931,35 +1930,59 @@ withdrawal; an entry for us is skipped; our own broadcast heard again
 is ignored.
 
 Logic (ubpq): the sender becomes a neighbor and a destination through
-itself; the minimum quality gate lets withdrawals through; a
-withdrawal of what we never had is nothing; a locked destination
-learns its alias and nothing else; a full table evicts the worst
-unlocked, inactive destination (one with no routes first) or takes
-nothing.  `age()` steps every unlocked route's obsolescence down and
-forgets a destination with no routes unless it is active.
-`link_lost(via)` derates the neighbor and every unlocked route
-through it to two thirds, never below 1, so another way is preferred
-until NODES restores this one.  `nodes_for(port, paclen)` advertises
-each destination's best route at or above the minimum quality, a route
-on the same port at 230/256 of itself.  `route(frame)` is `Local`,
-`Forward { via, frame }` one hop older, `Expired`, or `NoRoute`; the
-frame's origin becomes a destination with no routes so what it says
-later has a home.  `lock(via, quality)` is a configured route:
-neighbor and destination locked, never aged, derated, or replaced.
-`advertise(address, alias, quality)` is an application of the node's
-own: advertised as reached through the node at that quality, local to
-`route`, and never learned about from NODES.  An address may have any
-number of aliases, and each is an entry of its own in a NODES broadcast
-and a RIP of its own in a RIF, in the order of address and alias.
-`withdraw(address, alias)` takes one back, and an address with none left
-is no longer an application.  `alias()` is the one that heads the
-broadcasts: the alias the node was configured with or, if it has none,
-the first in that order of those advertised for its address.  The node's other aliases are
-entries for its own address at quality 255, so that a neighbor gives the
-node the quality of the link whichever entry it reads.  What a neighbor
-makes of several is its own affair.  LinBPQ (`L3Code.c`) and Linux's
-`nr_add_node` keep one alias for an address and take the newest they hear,
-and JNOS2 (`nr_routeadd`) keeps the first.
+itself; the minimum quality gate lets withdrawals through; a withdrawal
+of what we never had is nothing; a locked destination learns its alias
+and nothing else; a full table evicts the worst unlocked, inactive
+destination (one with no routes first) or takes nothing.  `age()` steps
+every unlocked route's obsolescence down and forgets a destination with
+no routes unless it is active.  `link_lost(via)` derates the neighbor and
+every unlocked route through it to two thirds, never below 1, so another
+way is preferred until NODES restores this one.  `nodes_for(port,
+paclen)` advertises each destination's best route at or above the
+minimum quality, a route on the same port at 230/256 of itself.
+`route(frame)` is `Local`, `Forward { via, frame }` one hop older,
+`Expired`, or `NoRoute`; the frame's origin becomes a destination with
+no routes so what it says later has a home.  `lock(via, quality)` is a
+configured route: neighbor and destination locked, never aged, derated,
+or replaced.  `advertise(address, alias, quality)` is an application of
+the node's own: advertised as reached through the node at that quality,
+local to `route`, and never learned about from NODES.  An address may
+have any number of aliases, and each is an entry of its own in a NODES
+broadcast and a RIP of its own in a RIF, in the order of address and
+alias.  `withdraw(address, alias)` takes one back, and an address with
+none left is no longer an application.  `alias()` is the one that heads
+the broadcasts: the alias the node was configured with or, if it has
+none, the first in that order of those advertised for its address.  The
+node's other aliases are entries for its own address at quality 255, so
+that a neighbor gives the node the quality of the link whichever entry
+it reads.  What a neighbor of another kind makes of several is its own
+affair.  LinBPQ (`L3Code.c`) and Linux's `nr_add_node` keep one alias for
+an address and take the newest they hear, and JNOS2 (`nr_routeadd`)
+keeps the first.
+
+The table keeps every alias it hears for an address, up to 16
+(`routing::aliases`), finds it by any of them, and tells each of them
+on, an entry or a RIP for each.  Nothing in NODES or a RIF
+withdraws an alias, so one is forgotten when it has not been heard for a
+while.  An alias heard in NODES ages with `age()` and lasts as many
+broadcast intervals as a route does.  One heard in a RIF lasts three of
+the hourly refreshes (`age_inp3_aliases()`), the three hours after which
+LinBPQ gives up an INP3 route that a neighbor has stopped repeating.  An address keeps
+the alias heard last, whatever its age, so that a node known by one name
+does not lose it while there is a way there.  The aliases are in order
+of how lately each was heard, and those heard together in the order they
+were first heard, so a node that has been given another name goes by the
+new one from the next broadcast.
+
+An alias is believed when the node it belongs to gives it, for itself or
+an application of its own, or when it comes from the neighbor on the
+best route there, or when the address has none.  A quality falls with
+each hop, which is what ends a route that nodes tell one another of in a
+circle, but an alias has nothing like it: two nodes that each took the
+other's word would keep a name alive for good after its owner had given
+it up.  Best routes lead toward the node, so a name taken only along
+them goes out in turn at each node behind the one that stopped saying
+it.
 
 INP3 routes (ukza-1a2.2) live beside the NET/ROM ones.  A
 `Destination` keeps up to three `Inp3Route`s by `(time, hops)`; a
