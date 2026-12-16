@@ -607,7 +607,7 @@ macro_rules! calls {
                 use v1::$wire::answered::Outcome as O;
                 Ok(match m.outcome.ok_or_else(|| Malformed::absent("outcome"))? {
                     O::Connected(connected) => {
-                        Self::Connected(required(Some(connected), "connected")?)
+                        Self::Connected(required(Some(*connected), "connected")?)
                     }
                     O::Failed(failed) => Self::Failed(required(failed.cause, "failed.cause")?),
                 })
@@ -615,7 +615,7 @@ macro_rules! calls {
             |outcome| {
                 use v1::$wire::answered::Outcome as O;
                 let outcome = match outcome {
-                    Outcome::Connected(connected) => O::Connected(connected.into()),
+                    Outcome::Connected(connected) => O::Connected(Box::new(connected.into())),
                     Outcome::Failed(cause) => {
                         O::Failed(v1::$wire::Failed { cause: Some(cause.into()) })
                     }

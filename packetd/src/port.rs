@@ -347,7 +347,7 @@ impl Mac {
 
     pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {
         let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        neighbors.get(&neighbor).map(|known| known.via.clone()).unwrap_or(Path::DIRECT)
+        neighbors.get(&neighbor).map_or(Path::DIRECT, |known| known.via.clone())
     }
 
     pub(crate) fn mode_to(&self, next: Option<station::Id>, given: Option<Mode>) -> Option<Mode> {

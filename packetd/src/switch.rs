@@ -1853,8 +1853,7 @@ impl Handle {
     ) -> Result<session::Session, CallRefused> {
         let key = (remote, local.id());
         let tried = |params| LinkParams { call_tries: tries, ..params };
-        let via =
-            self.mac(local.port()).map(|mac| mac.path_to(remote)).unwrap_or(ax25::Path::DIRECT);
+        let via = self.mac(local.port()).map_or(ax25::Path::DIRECT, |mac| mac.path_to(remote));
         self.place_on(local.port(), key, Route::through(via.to_vec()), None, tried, serve)
     }
 

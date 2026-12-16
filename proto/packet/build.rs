@@ -19,6 +19,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     named.enable_type_names();
     tonic_prost_build::configure()
         .boxed(".packet.v1.MonitorEvent.event.observed")
+        .boxed(".packet.v1.ax25.Answered.outcome.connected")
+        .boxed(".packet.v1.netrom.Answered.outcome.connected")
+        .boxed(".packet.v1.rose.Answered.outcome.connected")
         .bytes(".packet.v1")
         .compile_with_config(named, &["proto/packet/v1/packet.proto"], &["proto"])?;
     Ok(())
