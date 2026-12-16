@@ -179,20 +179,13 @@ impl Filter {
     }
 }
 
-fn direction(how: &How) -> Direction {
-    match how {
-        How::Received(_) => Direction::Received,
-        How::Transmitted(_) => Direction::Transmitted,
-    }
-}
-
 impl crate::subscribers::Wants<Event> for Filter {
     fn wants(&self, event: &Event) -> bool {
         match event {
             Event::Frame(passed) => {
                 self.watched != Watched::Heard
                     && self.ports.answer_on(passed.on)
-                    && any_of(&self.directions, |&wanted| wanted == direction(&passed.observed.how))
+                    && any_of(&self.directions, |&wanted| wanted == passed.observed.how.direction())
                     && self.admits(&passed.observed.frame)
             }
             Event::Heard(on, _) => self.watched != Watched::Frames && self.ports.answer_on(*on),

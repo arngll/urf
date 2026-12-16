@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use crate::packet::{Decoded, Direction, Observed};
 use crate::types::abtp::Key;
 use crate::types::ax25::Hop;
 use crate::types::{port, station};
@@ -136,6 +135,7 @@ fn prefixed(mut data: &[u8]) -> Vec<&[u8]> {
 }
 
 pub fn monitor(data: &[u8]) {
+    use crate::wire::monitor::{self, How, Observed, Seen};
     use urf_protocol::ax25::{
         ControlField, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
     };
@@ -185,8 +185,8 @@ pub fn monitor(data: &[u8]) {
     let seen = Observed {
         port: port::Name::parse("1").expect("a port"),
         at: jiff::Timestamp::UNIX_EPOCH,
-        direction: if flags & 16 != 0 { Direction::Tx } else { Direction::Rx },
-        decoded: Some(Decoded { frame, layer3: None }),
+        how: if flags & 16 != 0 { How::Transmitted(None) } else { How::Received(None) },
+        frame: monitor::Frame::Ax25(Seen { frame, modulus_known: true }),
     };
     let _ = crate::monitor::DecodedFrame::read(&seen);
 }

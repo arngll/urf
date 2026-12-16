@@ -184,6 +184,15 @@ pub enum How {
     Transmitted(Option<Mode>),
 }
 
+impl How {
+    pub fn direction(&self) -> Direction {
+        match self {
+            Self::Received(_) => Direction::Received,
+            Self::Transmitted(_) => Direction::Transmitted,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Frame {
     Ax25(Seen),

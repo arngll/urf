@@ -3,11 +3,12 @@
 //! The monitor: what packetd observed, shown as text for the LISTEN
 //! command, the monitor page and the packet log.
 
-use std::fmt::Write;
+mod layer3;
 
-use crate::packet::{Direction, Layer3, MonitorEvent, Observed, layer3};
+use crate::codec::layer3::Layer3;
 use crate::types::ax25::Frame;
-use crate::types::{arp, ip, port};
+use crate::types::port;
+use crate::wire::monitor::{self, Direction, Event, Observed};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedFrame {
@@ -24,16 +25,19 @@ const PID_TEXT: u8 = 0xF0;
 
 impl DecodedFrame {
     pub fn read(seen: &Observed) -> Option<Self> {
-        let decoded = seen.decoded.as_ref()?;
-        let clock = crate::types::time::utc(seen.at, "%H:%M:%S");
-        let heard = match seen.direction {
-            Direction::Tx => "tx",
-            Direction::Rx => "rx",
+        let monitor::Frame::Ax25(heard) = &seen.frame else {
+            return None;
         };
-        let frame_type = decoded.frame.frame_type();
-        let lines = said_lines(&decoded.frame, decoded.layer3.as_ref());
-        let mut full_text =
-            format!("{clock} {heard} {}  {}  {frame_type}", seen.port, path(&decoded.frame));
+        let frame = &heard.frame;
+        let clock = crate::types::time::utc(seen.at, "%H:%M:%S");
+        let direction = seen.how.direction();
+        let way = match direction {
+            Direction::Transmitted => "tx",
+            Direction::Received => "rx",
+        };
+        let frame_type = frame.frame_type();
+        let lines = said_lines(frame);
+        let mut full_text = format!("{clock} {way} {}  {}  {frame_type}", seen.port, path(frame));
         for line in &lines {
             full_text.push('\n');
             full_text.push_str("    ");
@@ -44,7 +48,7 @@ impl DecodedFrame {
             body: lines.join("\n"),
             full_text,
             port: seen.port.clone(),
-            direction: seen.direction,
+            direction,
         })
     }
 }
@@ -70,118 +74,9 @@ fn text_lines(info: &[u8]) -> Vec<String> {
         .collect()
 }
 
-fn netrom_lines(packet: &layer3::netrom::Packet) -> Vec<String> {
-    match &packet.body {
-        layer3::netrom::Body::Nodes(nodes) => nodes_lines(nodes),
-        layer3::netrom::Body::Transport(transport) => {
-            vec![network_line(packet), circuit_line(transport)]
-        }
-        layer3::netrom::Body::Other(bytes) => {
-            vec![network_line(packet), format!("{} octets", bytes.len())]
-        }
-    }
-}
-
-fn network_line(packet: &layer3::netrom::Packet) -> String {
-    format!("NET/ROM {}>{} ttl {}", packet.origin, packet.destination, packet.ttl)
-}
-
-fn nodes_lines(nodes: &layer3::netrom::Nodes) -> Vec<String> {
-    let mut lines = vec![format!("NODES from {}", nodes.sender)];
-    for entry in &nodes.entries {
-        let quality = entry.quality.map_or(0, |quality| quality.get());
-        lines.push(format!(
-            "{} {} via {} quality {quality}",
-            entry.node, entry.alias, entry.neighbor
-        ));
-    }
-    lines
-}
-
-fn circuit_line(transport: &layer3::netrom::Transport) -> String {
-    use layer3::netrom::Detail;
-    use urf_protocol::netrom::Opcode;
-    let circuit = format!("circuit {:02X}:{:02X}", transport.index, transport.id);
-    let refused = transport.choke && transport.opcode == Opcode::ConnectAck;
-    let mut said = match (transport.opcode, transport.detail) {
-        (Opcode::ConnectRequest, Some(Detail::ConnectRequest { window, user, node })) => {
-            format!("connect request window {window} {circuit} for {user} at {node}")
-        }
-        (Opcode::ConnectAck, _) if refused => format!("connect refused {circuit} busy"),
-        (Opcode::ConnectAck, Some(Detail::ConnectAck { window })) => {
-            format!(
-                "connect ack window {window} {circuit} yours {:02X}:{:02X}",
-                transport.tx, transport.rx
-            )
-        }
-        (Opcode::Information, _) => {
-            format!(
-                "info s{} r{} {circuit} len {}",
-                transport.tx,
-                transport.rx,
-                transport.info.len()
-            )
-        }
-        (Opcode::InformationAck, _) => format!("info ack r{} {circuit}", transport.rx),
-        (Opcode::Datagram, _) => {
-            format!("datagram family {:02X}:{:02X}", transport.index, transport.id)
-        }
-        (opcode, _) => format!("{opcode} {circuit}"),
-    };
-    for (set, word) in
-        [(transport.choke && !refused, "choke"), (transport.nak, "nak"), (transport.more, "more")]
-    {
-        if set {
-            said.push(' ');
-            said.push_str(word);
-        }
-    }
-    said
-}
-
-fn rose_lines(packet: &layer3::rose::Packet) -> Vec<String> {
-    let mut said = format!("ROSE lci {} {}", packet.lci, packet.kind);
-    if let Some(calling) = &packet.calling {
-        let _ = write!(said, " from {calling}");
-    }
-    if let Some(called) = &packet.called {
-        let _ = write!(said, " to {called}");
-    }
-    if let Some(cleared) = packet.cleared {
-        let _ = write!(said, " cause {} diagnostic {}", cleared.cause, cleared.diagnostic);
-    }
-    if !packet.data.is_empty() {
-        let _ = write!(said, " len {}", packet.data.len());
-    }
-    vec![said]
-}
-
-fn ip_lines(header: &ip::Header) -> Vec<String> {
-    let protocol = match header.protocol {
-        1 => "ICMP".to_owned(),
-        6 => "TCP".to_owned(),
-        17 => "UDP".to_owned(),
-        other => format!("protocol {other}"),
-    };
-    let mut said = format!("IP {}>{} {protocol} len {}", header.src, header.dst, header.length);
-    if let Some(ports) = header.ports {
-        let _ = write!(said, " port {}>{}", ports.src, ports.dst);
-    }
-    vec![said]
-}
-
-fn arp_lines(packet: &arp::Packet) -> Vec<String> {
-    let arp::Packet { operation, sender_hardware, sender, target, .. } = packet;
-    vec![format!("ARP {operation} {sender} is {sender_hardware}, asking for {target}")]
-}
-
-fn said_lines(frame: &Frame, layer3: Option<&Layer3>) -> Vec<String> {
-    match layer3 {
-        Some(Layer3::Netrom(packet)) => return netrom_lines(packet),
-        Some(Layer3::Rose(packet)) => return rose_lines(packet),
-        Some(Layer3::Ip(header)) => return ip_lines(header),
-        Some(Layer3::Arp(packet)) => return arp_lines(packet),
-        None => {}
+fn said_lines(frame: &Frame) -> Vec<String> {
+    if let Some(layer3) = frame.pid.and_then(|pid| Layer3::read(pid, &frame.info)) {
+        return layer3::lines(&layer3);
     }
     match frame.pid.map(u8::from) {
         Some(PID_IP) => vec![format!("IP unreadable, {} octets", frame.info.len())],
@@ -244,14 +139,14 @@ pub enum Flow {
 
 /// What a subscriber does with each frame the monitor broadcasts.
 pub trait Sink: Send + 'static {
-    fn take(&mut self, event: MonitorEvent) -> impl Future<Output = Flow> + Send;
+    fn take(&mut self, event: Event) -> impl Future<Output = Flow> + Send;
 }
 
 /// Run `sink` over the monitor broadcast until it stops, the channel
 /// closes, or `cancel` says so.  A lagging subscriber loses frames
 /// and is told so, once per lag.
 pub fn subscribe(
-    monitor_tx: &tokio::sync::broadcast::Sender<MonitorEvent>,
+    monitor_tx: &tokio::sync::broadcast::Sender<Event>,
     name: &'static str,
     cancel: tokio_util::sync::CancellationToken,
     mut sink: impl Sink,
@@ -282,7 +177,7 @@ pub fn subscribe(
 /// broadcasts, decoded into `log`.
 pub fn spawn_monitor_log(
     log: MonitorLog,
-    monitor_tx: &tokio::sync::broadcast::Sender<MonitorEvent>,
+    monitor_tx: &tokio::sync::broadcast::Sender<Event>,
     cancel: tokio_util::sync::CancellationToken,
 ) {
     subscribe(monitor_tx, "monitor log", cancel, ToLog(log));
@@ -291,8 +186,8 @@ pub fn spawn_monitor_log(
 struct ToLog(MonitorLog);
 
 impl Sink for ToLog {
-    async fn take(&mut self, event: MonitorEvent) -> Flow {
-        if let MonitorEvent::Observed(seen) = &event
+    async fn take(&mut self, event: Event) -> Flow {
+        if let Event::Observed(seen) = &event
             && let Some(decoded) = DecodedFrame::read(seen)
         {
             self.0.push(decoded);
@@ -309,7 +204,7 @@ pub struct Capture(std::sync::Arc<crate::sync::Mutex<Option<tokio_util::sync::Ca
 impl Capture {
     pub fn toggle(
         &self,
-        monitor_tx: &tokio::sync::broadcast::Sender<MonitorEvent>,
+        monitor_tx: &tokio::sync::broadcast::Sender<Event>,
         log_dir: std::path::PathBuf,
     ) -> bool {
         self.toggle_with(|| {
@@ -341,7 +236,7 @@ impl Capture {
 /// Returns a child `CancellationToken` — canceling either the returned
 /// token or the parent `cancel` stops the task.
 pub(crate) fn spawn_monitor_to_file(
-    monitor_tx: &tokio::sync::broadcast::Sender<MonitorEvent>,
+    monitor_tx: &tokio::sync::broadcast::Sender<Event>,
     log_dir: std::path::PathBuf,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> tokio_util::sync::CancellationToken {
@@ -363,9 +258,9 @@ struct ToFile {
 }
 
 impl Sink for ToFile {
-    async fn take(&mut self, event: MonitorEvent) -> Flow {
+    async fn take(&mut self, event: Event) -> Flow {
         use tokio::io::AsyncWriteExt;
-        let MonitorEvent::Observed(seen) = &event else {
+        let Event::Observed(seen) = &event else {
             return Flow::Continue;
         };
         let Some(decoded) = DecodedFrame::read(seen) else {
@@ -432,8 +327,7 @@ mod tests {
     use crate::types::netrom::Alias;
     use crate::types::netrom::routing::Quality;
     use crate::types::{rose, station};
-    use crate::wire::frame::Seen;
-    use crate::wire::monitor::How;
+    use crate::wire::monitor::{How, Seen};
 
     #[tokio::test]
     async fn the_capture_is_one_per_station_whoever_toggles_it() {
@@ -661,10 +555,7 @@ mod tests {
         let (src, dest) = (calling.address, called.address);
         let facilities = Facilities { called, calling, rand: None, failed: None };
         let call = PacketBody::CallRequest { dest, src, facilities: facilities.encode().into() };
-        assert_eq!(
-            rose(call),
-            "ROSE lci 5 call request from 3100123456 W1AW to 3100654321 N7LEM"
-        );
+        assert_eq!(rose(call), "ROSE lci 5 call request from 3100123456 W1AW to 3100654321 N7LEM");
         let bare = PacketBody::CallRequest { dest, src, facilities: Bytes::new() };
         assert_eq!(rose(bare), "ROSE lci 5 call request from 3100123456 to 3100654321");
     }
@@ -684,7 +575,7 @@ mod tests {
 
     #[test]
     fn a_rose_data_packet_says_how_much_it_carries() {
-        let seq = urf_protocol::seq::Seq::default();
+        let seq = urf_protocol::seq::Seq::at(0).unwrap();
         let data = PacketBody::Data {
             ns: seq,
             nr: seq,
@@ -705,10 +596,7 @@ mod tests {
 
     #[test]
     fn an_ip_datagram_says_its_addresses_its_protocol_and_its_ports() {
-        assert_eq!(
-            ip(6, &[0, 23, 4, 210]),
-            "IP 44.88.1.1>44.88.2.2 TCP len 40 port 23>1234"
-        );
+        assert_eq!(ip(6, &[0, 23, 4, 210]), "IP 44.88.1.1>44.88.2.2 TCP len 40 port 23>1234");
         assert_eq!(ip(17, &[]), "IP 44.88.1.1>44.88.2.2 UDP len 40");
         assert_eq!(ip(1, &[]), "IP 44.88.1.1>44.88.2.2 ICMP len 40");
         assert_eq!(ip(89, &[]), "IP 44.88.1.1>44.88.2.2 protocol 89 len 40");
