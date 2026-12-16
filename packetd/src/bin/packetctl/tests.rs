@@ -70,7 +70,7 @@ netrom {
     route "W2XYZ" port="vhf" quality=192 inp3=#true
 }
 rose {
-    callsign "KZ2X-7"
+    ax25 "KZ2X-7"
     address "3100123456"
     address "3100123457"
     route "3100" mask=4 via="K2ABC-7" port="vhf"
@@ -79,7 +79,7 @@ arngll {
     address "KZ2X"
 }
 port "vhf" {
-    callsign "KZ2X"
+    address "KZ2X"
     digipeat "WIDE1-1" "RELAY"
 }
 "#
@@ -87,7 +87,7 @@ port "vhf" {
         "netrom node KZ2X-1 alias KZ2X\n\
          rose node KZ2X-7 at 3100-123456 3100-123457\n\
          arngll KZ2X\n\
-         port vhf callsign KZ2X digipeat WIDE1-1 RELAY\n\
+         port vhf address KZ2X digipeat WIDE1-1 RELAY\n\
          neighbor W2XYZ port vhf netrom quality 192 inp3\n\
          neighbor K2ABC-7 port vhf\n\
          rose route 3100 mask 4 via K2ABC-7 port vhf\n"
@@ -98,7 +98,7 @@ port "vhf" {
 fn the_digipeater_example_is_its_port() {
     assert_eq!(
         check(include_str!("../../../../docs/packetd/stations/n7lem-1/packetctl.kdl")),
-        "port 2m callsign N7LEM-1 digipeat RELAY WIDE1-1\n"
+        "port 2m address N7LEM-1 digipeat RELAY WIDE1-1\n"
     );
 }
 
@@ -124,7 +124,7 @@ fn the_identity_in_force_is_shown_with_its_generation() {
     let identity = Identity { netrom: None, rose: None, arngll: None, ports: vec![port] };
     assert_eq!(
         plan::configured(&Configuration { generation: 3, identity }),
-        "generation 3\nport vhf callsign KZ2X\n"
+        "generation 3\nport vhf address KZ2X\n"
     );
 }
 

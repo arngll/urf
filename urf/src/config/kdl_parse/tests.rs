@@ -1788,7 +1788,7 @@ netrom {
     route "G8BPQ-2" port="hf" quality=1
 }
 rose {
-    callsign "N7LEM"
+    ax25 "N7LEM"
     address "3100555123"
     route "3100" via="VK2DOT" port="vhf"
     route "2080" via="G8BPQ" port="hf" mask=2
@@ -1797,7 +1797,7 @@ arngll {
     address "N7LEM"
 }
 port "vhf" {
-    callsign "N7LEM-1"
+    address "N7LEM-1"
     digipeat "N7LEM-7" "RELAY"
 }
 port "hf" {}
@@ -1887,16 +1887,16 @@ fn a_route_says_what_is_wrong_with_it() {
         refused(r#"netrom { id "N7LEM-3"; route "VK2DOT" quality=200 }"#),
         "missing required parameter: netrom route port"
     );
-    assert_eq!(refused(r#"rose { callsign "N7LEM" }"#), "missing required parameter: rose address");
+    assert_eq!(refused(r#"rose { ax25 "N7LEM" }"#), "missing required parameter: rose address");
     assert_eq!(
         refused(
-            r#"rose { callsign "N7LEM"; address "3100555123"; route "31x0" via="VK2DOT" port="vhf" }"#
+            r#"rose { ax25 "N7LEM"; address "3100555123"; route "31x0" via="VK2DOT" port="vhf" }"#
         ),
         "invalid value for rose route: '31x0' (a prefix is 1 to 10 digits)"
     );
     assert_eq!(
         refused(
-            r#"rose { callsign "N7LEM"; address "3100555123"; route "3100" via="VK2DOT" port="vhf" mask=11 }"#
+            r#"rose { ax25 "N7LEM"; address "3100555123"; route "3100" via="VK2DOT" port="vhf" mask=11 }"#
         ),
         "invalid value for rose route: '11' (a mask is 0 to 10 digits)"
     );

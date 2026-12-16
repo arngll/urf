@@ -29,12 +29,12 @@ netrom {
     route "VK2DOT" port="vhf" quality=200 inp3=#false
 }
 rose {
-    callsign "N7LEM-3"
+    ax25 "N7LEM-3"
     address "3100555123"
     route "3100" via="VK2DOT" port="vhf" mask=4
 }
 port "vhf" {
-    callsign "N7LEM-3"
+    address "N7LEM-3"
     digipeat "RELAY"
 }
 "#;

@@ -63,7 +63,7 @@ fn a_station_s_identity_and_routes_are_its_packetctl_file() {
         .digipeat("vhf", "WIDE1-1");
     assert_eq!(
         station.to_packetctl(),
-        "arngll {\n    address \"N7LEM\"\n}\n\nport \"vhf\" {\n    callsign \"N7LEM\"\n    digipeat \"WIDE1-1\"\n}\n\nport \"uhf\" {\n    callsign \"N7LEM\"\n}\n\nnetrom {\n    id \"N7LEM\"\n    alias \"LEMNOD\"\n    route \"VK2DOT\" port=\"vhf\" quality=200 inp3=#true\n}\n"
+        "arngll {\n    address \"N7LEM\"\n}\n\nport \"vhf\" {\n    address \"N7LEM\"\n    digipeat \"WIDE1-1\"\n}\n\nport \"uhf\" {\n    address \"N7LEM\"\n}\n\nnetrom {\n    id \"N7LEM\"\n    alias \"LEMNOD\"\n    route \"VK2DOT\" port=\"vhf\" quality=200 inp3=#true\n}\n"
     );
 }
 
@@ -75,7 +75,7 @@ fn a_rose_station_names_its_address_and_routes_to_packetctl() {
         .rose("5050123456", r#"route "2043" via="N7LEM" port="vhf""#);
     assert_eq!(
         station.to_packetctl(),
-        "arngll {\n    address \"VK2DOT\"\n}\n\nport \"vhf\" {\n    callsign \"VK2DOT\"\n}\n\nrose {\n    callsign \"VK2DOT\"\n    address \"5050123456\"\n    route \"2043\" via=\"N7LEM\" port=\"vhf\"\n}\n"
+        "arngll {\n    address \"VK2DOT\"\n}\n\nport \"vhf\" {\n    address \"VK2DOT\"\n}\n\nrose {\n    ax25 \"VK2DOT\"\n    address \"5050123456\"\n    route \"2043\" via=\"N7LEM\" port=\"vhf\"\n}\n"
     );
 }
 

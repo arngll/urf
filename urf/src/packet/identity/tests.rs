@@ -76,7 +76,7 @@ netrom {
     route "W2XYZ" port="vhf" quality=192 inp3=#true
 }
 rose {
-    callsign "KZ2X-7"
+    ax25 "KZ2X-7"
     address "3100123456"
     address "3100123457"
     route "3100" mask=4 via="K2ABC-7" port="vhf"
@@ -85,7 +85,7 @@ arngll {
     address "KZ2X"
 }
 port "vhf" {
-    callsign "KZ2X"
+    address "KZ2X"
     digipeat "WIDE1-1" "RELAY"
 }
 "#;
@@ -135,7 +135,7 @@ netrom {
     route "K2ABC-7" port="vhf" quality=192
 }
 rose {
-    callsign "KZ2X-7"
+    ax25 "KZ2X-7"
     address "3100123456"
     route "3100" via="K2ABC-7" port="vhf"
     route "3200" via="K2ABC-7" port="vhf"
@@ -156,7 +156,7 @@ netrom {
     route "K2ABC-7" port="hf" quality=100
 }
 rose {
-    callsign "KZ2X-7"
+    ax25 "KZ2X-7"
     address "3100123456"
     route "3100" via="W2XYZ" port="vhf"
 }
@@ -207,9 +207,8 @@ fn a_ports_neighbor_that_cannot_be_one_is_refused_naming_it() {
 
 #[test]
 fn a_digipeaters_packetctl_file_names_only_its_port() {
-    let file =
-        File::parse("port \"2m\" {\n    callsign \"N7LEM-1\"\n    digipeat \"WIDE1-1\"\n}\n")
-            .unwrap();
+    let file = File::parse("port \"2m\" {\n    address \"N7LEM-1\"\n    digipeat \"WIDE1-1\"\n}\n")
+        .unwrap();
     assert_eq!(file.packetd, None);
     assert_eq!(
         file.identity,
@@ -249,7 +248,7 @@ fn what_is_not_an_identity_is_refused_naming_it() {
         "invalid value for netrom route: '300' (a quality is 1 to 255)"
     );
     assert_eq!(
-        refused("rose {\n    callsign \"KZ2X-7\"\n}\n"),
+        refused("rose {\n    ax25 \"KZ2X-7\"\n}\n"),
         "missing required parameter: rose address"
     );
     assert_eq!(refused("netrom {"), "not KDL: Failed to parse KDL document");
@@ -257,6 +256,18 @@ fn what_is_not_an_identity_is_refused_naming_it() {
     assert_eq!(
         refused("netrom {\n    callsign \"KZ2X\"\n}\n"),
         "configuration does not match the schema:\n  line 2: unknown key \"callsign\" in netrom"
+    );
+    assert_eq!(
+        refused("port \"vhf\" {\n    callsign \"KZ2X\"\n}\n"),
+        "configuration does not match the schema:\n  line 2: unknown key \"callsign\" in port"
+    );
+    assert_eq!(
+        refused("rose {\n    callsign \"KZ2X\"\n}\n"),
+        "configuration does not match the schema:\n  line 2: unknown key \"callsign\" in rose"
+    );
+    assert_eq!(
+        refused("rose {\n    address \"2043651001\"\n}\n"),
+        "missing required parameter: rose ax25"
     );
     assert_eq!(
         refused("arngll \"KZ2X\"\n"),

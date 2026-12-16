@@ -21,7 +21,7 @@ netrom {
     route "N7LEM" port="vhf" quality=200
 }
 rose {
-    callsign "KZ2X-1"
+    ax25 "KZ2X-1"
     address "2043651001"
     address "2043651002"
     route "2043" via="N7LEM" port="vhf"

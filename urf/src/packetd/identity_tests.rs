@@ -50,13 +50,13 @@ netrom {
     route "VK2DOT" port="vhf" quality=200 inp3=#true
 }
 rose {
-    callsign "N7LEM"
+    ax25 "N7LEM"
     address "3100555123"
     route "3100" via="VK2DOT" port="vhf"
 }
 arngll { address "N7LEM" }
 port "vhf" {
-    callsign "N7LEM-1"
+    address "N7LEM-1"
     digipeat "RELAY"
 }
 "#,
