@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: ISC
 
+use std::collections::BTreeMap;
+
+use bytes::Bytes;
 use protocol::netrom::routing::Via;
 use urf::types::station::testing::id;
 use urf::wire::Settings;
+use urf::wire::station::Instance;
 
 use super::*;
+use crate::acks::Tokio;
+use crate::api::descriptor::{Key, Minter};
+use crate::api::{clients, service};
 use crate::port;
 use crate::session::{Closed, Progress};
 
@@ -63,4 +70,57 @@ fn the_first_neighbors_link_coming_up_is_progress_above_ax25() {
     };
     let said = Rose::progress(Progress::Linked(via), &to_address, link);
     assert_eq!(said, Some(rose::Progress::Linked(linked)));
+}
+
+#[test]
+fn a_client_that_is_reaped_takes_its_request_ids_with_it_and_no_others() {
+    let id = |id: &'static [u8]| RequestId::new(Bytes::from_static(id)).unwrap();
+    let requests = Requests::default();
+    let (theirs, others) = ((Number(1), id(b"a")), (Number(2), id(b"a")));
+    requests.held().extend([
+        (theirs, Number(3)),
+        ((Number(1), id(b"b")), Number(4)),
+        (others.clone(), Number(5)),
+    ]);
+    requests.reap(Number(1));
+    assert_eq!(*requests.held(), HashMap::from([(others, Number(5))]));
+}
+
+#[tokio::test]
+async fn a_dial_refused_after_it_is_named_says_why_and_holds_nothing() {
+    let minter = Minter::new(Instance([7; 16]), Key::fixed(9));
+    let (clients, _reaped) = clients::start(minter, service::RETENTION, Arc::new(Tokio));
+    clients.register(None).unwrap();
+    let table = Arc::new(Table::<Ax25>::new(clients, Arc::new(Tokio)));
+    let requests = Arc::new(Requests::default());
+    let (management, _managed) = crossbeam_channel::unbounded();
+    let switch = switch::Handle::new(Arc::new(BTreeMap::new()), id("KZ2X"), management);
+    let (refuse, refused) = oneshot::channel();
+    let request = (Number(1), RequestId::new(Bytes::from_static(b"a")).unwrap());
+    let setup = Setup {
+        request: request.clone(),
+        dial: ax25::Dial {
+            destination: id("W1AW"),
+            source: id("KZ2X"),
+            via: ax25::Path::DIRECT,
+            port: None,
+            mode: None,
+            options: Settings::default(),
+        },
+        placing: Box::pin(async move { Err(NotPlaced::Refused(refused.await.unwrap())) }),
+        table: Arc::clone(&table),
+        requests: Arc::clone(&requests),
+        switch,
+    };
+    let (number, handle) = start(setup, std::future::pending()).unwrap();
+    requests.held().insert(request, number);
+    assert!(table.dialed(number).is_ok());
+
+    let (events, _said) = mpsc::unbounded_channel();
+    let followed = handle.follow(Following { events, replaced: CancellationToken::new() });
+    refuse.send(Status::aborted("several ports")).unwrap();
+    let why = followed.await.expect("an answer").unwrap_err();
+    assert_eq!((why.code(), why.message()), (tonic::Code::Aborted, "several ports"));
+    assert_eq!(table.dialed(number).err(), Some(Refused::Forgotten));
+    assert!(requests.held().is_empty());
 }

@@ -519,3 +519,6 @@ impl Rings for Rose {
             .map_or(Cause::Protocol(rose::Cleared { cause, local: ours, failed_at }), Cause::Local)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: ISC
+
+use bytes::Bytes;
+use jiff::Timestamp;
+use tokio_util::sync::CancellationToken;
+use urf::types::arngll::Address;
+use urf::types::arngll::testing::ham;
+use urf::wire::arngll;
+
+use super::*;
+use crate::listener::Listeners;
+use crate::port;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Event {
+    Packet(Bytes),
+    Port,
+    Dropped(u64),
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_that_is_closed_gives_its_client_what_it_had_heard_and_then_ends() {
+    let listeners = Listeners::default();
+    let vhf = port::num(1);
+    let (_, arrivals) = listeners.open_arngll(vhf, ham("KZ2X"), Vec::new());
+    let received = |packet: arngll::Received| Event::Packet(packet.payload);
+    let endpoint = hearing(arrivals, received, |_| Event::Port, Event::Dropped);
+    let (events, mut heard) = mpsc::channel(1);
+    endpoint.listen(Opened { events, replaced: CancellationToken::new() });
+    let said = ["one", "two", "three"].map(|text| Bytes::from_static(text.as_bytes()));
+    for payload in said.clone() {
+        let packet = arngll::Received {
+            port: port::Name::parse("vhf").unwrap(),
+            at: Timestamp::now(),
+            source: Address::parse("N7LEM").unwrap(),
+            destination: arngll::Destination::AllStations,
+            relayed: None,
+            payload,
+            reception: None,
+        };
+        listeners.deliver_arngll(&packet, vhf);
+    }
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    endpoint.close(Local::Aborted);
+    for payload in said {
+        assert_eq!(heard.recv().await, Some(Event::Packet(payload)));
+    }
+    assert_eq!(heard.recv().await, None);
+}

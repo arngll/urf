@@ -167,3 +167,6 @@ impl<P: Rings> Table<P> {
         locked(&self.circuits).reap(client);
     }
 }
+
+#[cfg(test)]
+mod tests;

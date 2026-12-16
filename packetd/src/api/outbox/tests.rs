@@ -37,14 +37,28 @@ async fn a_reader_that_falls_behind_loses_packets_and_no_ring_and_is_told_in_ord
     let mut outbox = Outbox::new(Dropped);
     let (to, mut received, _) = opened(1);
     outbox.open(to);
-    for n in 0..WAITING as u64 + 2 {
+    for n in 0..9 {
         outbox.offer(Packet(n));
     }
     outbox.keep(Ring(1));
     outbox.offer(Packet(99));
-    let mut expected: Vec<Event> = (0..WAITING as u64).map(Packet).collect();
+    let mut expected: Vec<Event> = (0..7).map(Packet).collect();
     expected.extend([Dropped(2), Ring(1), Dropped(1)]);
     assert_eq!(flushed(&mut outbox, &mut received), expected);
+}
+
+#[tokio::test]
+async fn a_reader_that_catches_up_has_room_for_as_many_packets_again() {
+    let mut outbox = Outbox::new(Dropped);
+    let (to, mut received, _) = opened(1);
+    outbox.open(to);
+    for start in [0, 7, 14] {
+        let packets: Vec<Event> = (start..start + 7).map(Packet).collect();
+        for packet in &packets {
+            outbox.offer(*packet);
+        }
+        assert_eq!(flushed(&mut outbox, &mut received), packets);
+    }
 }
 
 #[tokio::test]

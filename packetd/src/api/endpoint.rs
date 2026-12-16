@@ -190,3 +190,6 @@ pub(crate) fn hearing<T: Send + 'static, E: Send + 'static>(
     });
     Handle(commands)
 }
+
+#[cfg(test)]
+mod tests;

@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use tokio_util::sync::CancellationToken;
 use urf::types::port;
@@ -307,6 +308,84 @@ async fn what_cannot_be_written_ends_the_stream_and_not_the_circuit() {
     let _client = up.attach(0, 0, 0).await;
     assert!(up.link.requests().is_empty());
     assert!(!up.link.gone());
+}
+
+#[tokio::test]
+async fn nothing_behind_what_cannot_be_written_is_sent() {
+    let up = ax25_up();
+    let mut client = up.attach(0, 0, 0).await;
+    up.says(text("unread"));
+    soon("event", async {
+        while client.said.is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+    client.writes(AttachRequest::Data(Bytes::from(vec![0; 257])));
+    client.writes(write("after"));
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(up.link.requests().is_empty());
+    assert_eq!(client.reads().await, read("unread"));
+    let why = "data: 257 bytes is more than the 256 of a packet here".to_owned();
+    assert_eq!(client.refused().await, (ErrorReason::Malformed, why));
+}
+
+#[tokio::test]
+async fn an_option_out_of_range_after_a_disconnect_ends_the_stream() {
+    let up = ax25_up();
+    let mut client = up.attach(0, 0, 0).await;
+    client.controls(Control::Disconnect(None));
+    assert_eq!(client.reads().await, AttachEvent::Response(Response::Disconnecting));
+    let far = Malformed::new("control.set.window", "far too wide");
+    client.writes.send(Err(Unreadable::OutOfRange(far))).unwrap();
+    let why = "control.set.window: far too wide".to_owned();
+    assert_eq!(client.refused().await, (ErrorReason::Malformed, why));
+}
+
+fn attached(
+    answers: usize,
+    written: Vec<Result<AttachRequest<Ax25>, Unreadable>>,
+) -> Attached<Ax25> {
+    let (events, _) = mpsc::channel(1);
+    let said = Opened { events, replaced: CancellationToken::new() };
+    let saying = (0..answers).map(|_| Ok(AttachEvent::Response(Response::Aborted))).collect();
+    Attached::new(said, Box::pin(tokio_stream::iter(written)), saying)
+}
+
+#[tokio::test]
+async fn a_client_with_seven_answers_unread_is_read_no_further() {
+    let (_link, session) = session::attach();
+    let (_reader, writer) = session.split();
+    let reads = |answers| {
+        let mut attached = attached(answers, vec![Ok(write("more"))]);
+        matches!(attached.incoming(&writer).now_or_never(), Some(In::Read(Some(_))))
+    };
+    assert_eq!([6, 7].map(reads), [true, false]);
+    let takes = |answers, ahead: Result<Waiting<Ax25>, Unreadable>| {
+        let mut attached = attached(answers, Vec::new());
+        attached.written = None;
+        attached.ahead.push_back(ahead);
+        matches!(attached.incoming(&writer).now_or_never(), Some(In::Turn(_)))
+    };
+    let data = || Ok(Waiting::Data(Bytes::from_static(b"next")));
+    assert_eq!([6, 7].map(|answers| takes(answers, data())), [true, false]);
+    let far = || Err(Unreadable::OutOfRange(Malformed::new("control.set.window", "too wide")));
+    assert_eq!([6, 7].map(|answers| takes(answers, far())), [true, false]);
+}
+
+#[tokio::test]
+async fn two_messages_are_read_ahead_of_an_option_not_yet_answered() {
+    let (_link, session) = session::attach();
+    let (_reader, writer) = session.split();
+    let reads = |ahead: usize| {
+        let (_answer, asked) = oneshot::channel();
+        let mut attached = attached(0, vec![Ok(write("more"))]);
+        attached.asked = Some(asked);
+        let waiting = || Ok(Waiting::Data(Bytes::from_static(b"next")));
+        attached.ahead.extend(std::iter::repeat_with(waiting).take(ahead));
+        matches!(attached.incoming(&writer).now_or_never(), Some(In::Read(Some(_))))
+    };
+    assert_eq!([0, 1, 2].map(reads), [true, true, false]);
 }
 
 #[tokio::test]
