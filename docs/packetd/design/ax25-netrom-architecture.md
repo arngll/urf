@@ -1146,9 +1146,22 @@ or no compression, never sends what was cut for the old one
 (ukza-831.96.94).  A session that has not read
 what the old link gave it has no room to be told, so the Reset
 waits (`pending_reset`), delivered after that data and before the
-new link's, rather than being dropped.  The router and ROSE are not
-told: their frames reach them by the tap, and NET/ROM and ROSE each
-recover a lost frame themselves.
+new link's, rather than being dropped.
+
+The router and ROSE are not told, and nothing they wrote is lost.  The
+link thread keeps each of their writes until the peer has acknowledged
+all of it (`Sent`), and one that was not acknowledged when the link
+started over goes again on the new link, whole, ahead of what was
+waiting.  NET/ROM would send a lost frame again from its transport
+layer, but ROSE's packet layer has no timer for data and relies on the
+link, so a call whose last DATA or RR went with the old window would
+wait for ever.  Linux queues such frames again for the same reason.  The
+price is that the peer may be given a frame twice, if it had taken the
+frame and its acknowledgment was lost: NET/ROM drops the second copy,
+and ROSE resets the call, which loses nothing.  A link the peer was
+asked to let go (DISC) before it is asked for again is a new link to
+both ends: nothing goes again on it, and the router and ROSE are told
+that it is up, on which ROSE restarts its interface.
 
 Every transition that consumes a link that is up hands out what its
 receive window held before the indication that ends or resets it:

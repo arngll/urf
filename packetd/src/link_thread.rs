@@ -46,11 +46,12 @@ const SHUTDOWN_CHECK: Duration = Duration::from_secs(1);
 struct Owned {
     end: session::Attachment,
     in_use: bool,
+    told_up: bool,
 }
 
 impl Owned {
     fn new(end: session::Attachment) -> Self {
-        Self { end, in_use: true }
+        Self { end, in_use: true, told_up: false }
     }
 }
 
@@ -127,11 +128,14 @@ struct Timing {
 }
 
 /// What the session wrote, waiting for the transmit window.
+#[derive(Default)]
 struct Queued {
     /// What the session wrote, waiting for the transmit window: the
     /// window takes one piece at a time and refuses the rest until the
     /// peer acknowledges.  The session was told we have it.
     held: Option<Held>,
+    again: VecDeque<Written>,
+    sent: VecDeque<Sent>,
     /// The piece the state machine handed back, because the transmit
     /// window is full or the peer is busy.  `offer_held` puts it at
     /// the front of `held` and stops offering.
@@ -143,39 +147,63 @@ struct Queued {
 }
 
 struct Held {
-    written: Option<Written>,
+    written: Written,
+    offered: bool,
     pieces: VecDeque<(Pid, Bytes)>,
 }
 
+#[derive(Clone)]
 struct Written {
+    by: Option<Owner>,
     pid: Pid,
     data: Bytes,
     paclen: Option<NonZeroU16>,
 }
 
+struct Sent {
+    written: Written,
+    pieces: usize,
+}
+
 impl Held {
     fn whole(written: Written) -> Self {
-        Self { written: Some(written), pieces: VecDeque::new() }
+        Self { written, offered: false, pieces: VecDeque::new() }
     }
 }
 
 impl Queued {
     fn is_empty(&self) -> bool {
-        self.held.is_none()
+        self.held.is_none() && self.again.is_empty()
     }
 
     fn unsent(&self) -> usize {
-        self.held
-            .as_ref()
-            .map_or(0, |held| held.pieces.len().max(usize::from(held.written.is_some())))
+        let held = self.held.as_ref();
+        held.map_or(0, |held| held.pieces.len().max(usize::from(!held.offered))) + self.again.len()
     }
 
     fn took_one(&mut self) {
-        self.held = self
-            .held
-            .take()
-            .filter(|held| !held.pieces.is_empty())
-            .map(|held| Held { written: None, ..held });
+        let Some(held) = &mut self.held else {
+            return;
+        };
+        match self.sent.back_mut() {
+            Some(sent) if held.offered => sent.pieces += 1,
+            _ => self.sent.push_back(Sent { written: held.written.clone(), pieces: 1 }),
+        }
+        held.offered = true;
+        if held.pieces.is_empty() {
+            self.held = None;
+        }
+    }
+
+    fn acknowledged(&mut self, outstanding: usize) {
+        let all: usize = self.sent.iter().map(|sent| sent.pieces).sum();
+        let mut taken = all.saturating_sub(outstanding);
+        let being_cut = usize::from(self.held.as_ref().is_some_and(|held| held.offered));
+        while self.sent.len() > being_cut
+            && let Some(first) = self.sent.pop_front_if(|first| first.pieces <= taken)
+        {
+            taken -= first.pieces;
+        }
     }
 
     fn put_back(&mut self, piece: (Pid, Bytes)) {
@@ -185,7 +213,27 @@ impl Queued {
     }
 
     fn for_a_new_link(&mut self) {
-        self.held = self.held.take().and_then(|held| held.written).map(Held::whole);
+        let unacknowledged = self.sent.drain(..).map(|sent| sent.written);
+        let whole = self.held.take().filter(|held| !held.offered).map(|held| held.written);
+        let waiting = std::mem::take(&mut self.again);
+        self.again = unacknowledged
+            .filter(|written| written.by.is_some())
+            .chain(whole)
+            .chain(waiting)
+            .collect();
+    }
+
+    fn drop_text(&mut self) {
+        self.held = self.held.take().filter(|held| held.written.by.is_some());
+        self.again.retain(|written| written.by.is_some());
+        self.disconnect_when_sent = false;
+    }
+
+    fn drop_all(&mut self) {
+        self.held = None;
+        self.again.clear();
+        self.sent.clear();
+        self.disconnect_when_sent = false;
     }
 }
 
@@ -254,7 +302,7 @@ impl LinkThread {
             session: None,
             paclen: born.link_params.paclen,
             owners: [None, None],
-            queued: Queued { held: None, refused: None, disconnect_when_sent: false },
+            queued: Queued::default(),
             segments: SegmentSession::new(),
             compression: CompressSession::disabled(),
             pending: Pending::default(),
@@ -536,11 +584,11 @@ impl LinkThread {
                 self.graceful_shutdown();
                 return false;
             }
-            Woke::Session(Ok(request)) => self.handle_request(request, self.paclen),
+            Woke::Session(Ok(request)) => self.handle_request(request, None),
             Woke::Owner(owner, Ok(session::Request::Disconnect(_))) => self.uses(owner, false),
             Woke::Owner(owner, Ok(request)) => {
                 self.uses(owner, true);
-                self.handle_request(request, None);
+                self.handle_request(request, Some(owner));
             }
             Woke::Aborted => self.abort(),
             Woke::Session(Err(_)) => self.session_gone(),
@@ -636,6 +684,9 @@ impl LinkThread {
         );
 
         let modulus = self.ctx.modulus();
+        if matches!(link, Link::Connected(_) | Link::TimerRecovery(_)) {
+            self.queued.acknowledged(link.outstanding().into());
+        }
         let (new_link, effects) = link.handle(&mut self.ctx, event);
         self.renumbered(modulus);
 
@@ -656,9 +707,18 @@ impl LinkThread {
             crate::metrics::record_link_created(&self.port_name);
         }
 
+        if matches!(new_link, Link::AwaitingRelease(_)) {
+            self.let_go_of_the_link();
+        }
+
         self.link = new_link;
         self.report_asking(&effects, negotiating);
         self.process_effects(effects);
+    }
+
+    fn let_go_of_the_link(&mut self) {
+        self.queued.sent.clear();
+        self.owners.iter_mut().flatten().for_each(|owned| owned.told_up = false);
     }
 
     fn renumbered(&self, before: Modulus) {
@@ -668,12 +728,13 @@ impl LinkThread {
     }
 
     /// Do what the session asked.
-    fn handle_request(&mut self, request: session::Request, paclen: Option<NonZeroU16>) {
+    fn handle_request(&mut self, request: session::Request, by: Option<Owner>) {
         match request {
             session::Request::Data { pid, data } => {
                 // Accepted here and answered for later: the session is
                 // entitled to assume we keep what we take.
-                self.queued.held = Some(Held::whole(Written { pid, data, paclen }));
+                let paclen = self.paclen.filter(|_| by.is_none());
+                self.queued.held = Some(Held::whole(Written { by, pid, data, paclen }));
                 self.figures.taken += 1;
             }
             session::Request::Ax25(tuning) => self.tune(tuning),
@@ -769,15 +830,15 @@ impl LinkThread {
     }
 
     fn next_piece(&mut self) -> Option<(Pid, Bytes)> {
-        let mut held = self.queued.held.take()?;
+        let held = self.queued.held.take();
+        let mut held = held.or_else(|| self.queued.again.pop_front().map(Held::whole))?;
         if held.pieces.is_empty() {
-            let written = held.written.as_ref()?;
-            match self.cut(written) {
+            match self.cut(&held.written) {
                 Ok(pieces) => held.pieces = pieces,
                 Err(e) => {
                     warn!(
                         port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                        error = %e, len = written.data.len(), "a write the segmenter cannot cut is dropped"
+                        error = %e, len = held.written.data.len(), "a write the segmenter cannot cut is dropped"
                     );
                     return None;
                 }
@@ -872,8 +933,7 @@ impl LinkThread {
 
     fn release_session(&mut self, why: session::Closed) {
         self.session_connected = false;
-        self.queued.held = None;
-        self.queued.disconnect_when_sent = false;
+        self.queued.drop_text();
         self.take_the_window();
         self.cut_short();
         let unread = std::mem::take(&mut self.pending.text);
@@ -897,8 +957,7 @@ impl LinkThread {
     }
 
     fn abort(&mut self) {
-        self.queued.held = None;
-        self.queued.disconnect_when_sent = false;
+        self.queued.drop_text();
         self.end_text();
         if self.session.is_some() {
             self.close_session(session::Closed::Normal);
@@ -1478,13 +1537,16 @@ impl LinkThread {
     /// Tell the router and ROSE the link is up, if they have room to
     /// hear it.  An owner that has gone is noticed here.
     fn tell_owners_connected(&mut self) {
+        let up = self.established();
         for owner in Owner::ALL {
-            match self.owner(owner).map(session::Attachment::room) {
-                Some(Ok(Some(slot))) => {
-                    slot.send(session::Received::Connected(self.established()));
+            let untold = self.owners[owner as usize].as_mut().filter(|owned| !owned.told_up);
+            match untold.map(|owned| (owned.end.room(), &mut owned.told_up)) {
+                Some((Ok(Some(slot)), told_up)) => {
+                    slot.send(session::Received::Connected(up));
+                    *told_up = true;
                 }
-                Some(Ok(None)) | None => {}
-                Some(Err(session::Gone)) => {
+                Some((Ok(None), _)) | None => {}
+                Some((Err(session::Gone), _)) => {
                     self.owner_gone(owner);
                 }
             }
@@ -1767,7 +1829,6 @@ impl LinkThread {
     fn close_session(&mut self, why: session::Closed) {
         let why = self.ends_as.take().unwrap_or(why);
         self.session_connected = false;
-        self.queued.disconnect_when_sent = false;
         self.report_figures();
         self.figures = session::Figures::default();
         self.cut_short();
@@ -1778,7 +1839,7 @@ impl LinkThread {
         }
         self.close_owners(why);
         // Nothing left to send it to.
-        self.queued.held = None;
+        self.queued.drop_all();
     }
 
     /// Tell the router, and ROSE, the link is down.
