@@ -584,6 +584,31 @@ fn a_clear_crossing_ours_on_a_held_channel_is_confirmed_once() {
 }
 
 #[test]
+fn a_call_of_ours_whose_clears_cross_leaves_its_channel_until_the_neighbor_confirms() {
+    let (mut rose, _l, r) = switching();
+    let channel_called = |rose: &mut super::Rose| {
+        let call = place_call(rose);
+        let heard = r.heard();
+        assert!(matches!(heard[..], [Packet { body: PacketBody::CallRequest { .. }, .. }]));
+        (heard[0].lci, call)
+    };
+    let (first, call) = channel_called(&mut rose);
+    assert_eq!(first, lci(1));
+    drop(call);
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![on(first, clear_request(Cause::DteOriginated))]);
+    r.sends(&mut rose, &on(first, clear_request(Cause::NumberBusy)));
+    assert_eq!(r.heard(), vec![on(first, PacketBody::ClearConfirmation)]);
+    assert!(rose.calls.is_empty());
+
+    let (second, _call) = channel_called(&mut rose);
+    assert_eq!(second, lci(2), "R may yet confirm our clear");
+    r.sends(&mut rose, &on(first, PacketBody::ClearConfirmation));
+    let (third, _call) = channel_called(&mut rose);
+    assert_eq!(third, first);
+}
+
+#[test]
 fn a_call_on_a_channel_whose_clears_crossed_is_taken() {
     let (mut rose, l, r) = switching();
     let all = protocol::rose::route::Mask::new(10).expect("a mask");
