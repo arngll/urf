@@ -1484,6 +1484,37 @@ fn an_idle_time_changed_on_a_call_runs_from_the_change_and_not_once_it_is_cleari
 }
 
 #[test]
+fn a_call_says_what_it_is_run_as() {
+    let narrow = Params { window: Window::new(1).unwrap(), ..Params::default() };
+    let (mut a, _) = connected_with(narrow);
+    assert_eq!(a.params(), narrow);
+    let idle = Params { idle: Some(Duration::from_secs(60)), ..narrow };
+    let _ = a.retune(idle);
+    assert_eq!(a.params(), idle);
+}
+
+#[test]
+fn a_clear_that_names_where_the_call_failed_says_so() {
+    let failed = Failed { call: id("VK2XYZ"), address: Address::parse_str("2080999999").unwrap() };
+    let clear = Packet {
+        lci: lci(1),
+        body: PacketBody::ClearRequest {
+            cause: Cause::NumberBusy,
+            diagnostic: 7,
+            facilities: Bytes::from(failed.encode()),
+        },
+    };
+    let (mut asking, _) = Call::request(lci(1), facilities(), Params::default());
+    let (cause, diagnostic) = (Cause::NumberBusy, 7);
+    let refused = Closed::Refused { cause, diagnostic, failed: Some(failed) };
+    assert_eq!(asking.on_packet(&clear).indications, vec![Indication::Closed(refused)]);
+
+    let (mut up, _) = connected();
+    let cleared = Closed::Peer { cause, diagnostic, failed: Some(failed) };
+    assert_eq!(up.on_packet(&clear).indications, vec![Indication::Closed(cleared)]);
+}
+
+#[test]
 fn a_call_counts_what_it_sends_again_and_the_packets_whose_last_piece_has_yet_to_go() {
     let in_fours = Params {
         paclen: NonZeroUsize::new(4).unwrap(),

@@ -523,3 +523,22 @@ fn a_parse_error_is_its_own_inner_error() {
         Ok(Error::InvalidAddress)
     );
 }
+
+#[test]
+fn no_header_is_longer_than_the_longest() {
+    let frame = FrameInfo::data(ham("N6DRC/ABCDEF"), ham("N6NFI/ABCDEF"), None)
+        .with_network_id(Some(NetworkId::new(0x1337)));
+    let relayed = FrameInfo { relay: Some((ham("KK4HEJ/ABCDE"), Direction::Inbound)), ..frame };
+    assert_eq!(relayed.to_vec(&[]).len(), 28);
+    assert_eq!(FrameInfo::longest_header(None), 28);
+
+    let secured = relayed.with_security(Some(Security {
+        encrypted: true,
+        key: KeyId::Index(7),
+        counter: 1,
+        mic: Mic::from_octets(&[0xAA; 16]).unwrap(),
+    }));
+    assert_eq!(secured.to_vec(&[]).len(), 50);
+    assert_eq!(FrameInfo::longest_header(Some(MicLen::Octets16)), 50);
+    assert_eq!(FrameInfo::longest_header(Some(MicLen::Octets4)), 38);
+}

@@ -3809,6 +3809,12 @@ fn what_a_link_asks_for_replaces_what_its_port_is_configured_with() {
             compression: Compression::Offered,
         }
     );
+    assert_eq!(
+        (asked.ack_timeout(), asked.resp_delay(), asked.idle_timeout(), asked.max_retries()),
+        (Duration::from_secs(9), Duration::from_secs(1), None, 5)
+    );
+    let minute = Duration::from_secs(60);
+    assert_eq!(asked.with_idle_timeout(Some(minute)).idle_timeout(), Some(minute));
     let short = NegotiatedParams::v2_0_defaults().with_ack_timeout(Duration::from_millis(400));
     assert_eq!(short.resp_delay, Duration::from_millis(400), "T2 is never longer than T1");
 }
@@ -3904,4 +3910,26 @@ fn a_window_narrowed_on_a_link_stays_so_when_the_peers_xid_starts_the_windows_ov
         windows.tx.at_once().get()
     };
     assert_eq!([None, Some(2), Some(5)].map(reset_to_four), [4, 2, 4]);
+
+    let mut windows = Windows::new(of(4));
+    windows.reset(of(7));
+    assert_eq!(windows.tx.at_once().get(), 7, "one never narrowed takes all the XID allows");
+}
+
+#[test]
+fn an_n1_asked_for_leaves_what_the_link_receives_as_its_port_and_its_xid_have_it() {
+    let n1 = |octets| NonZeroU16::new(octets).unwrap();
+    let mut ctx = ctx_with(NegotiatedParams::v2_0_defaults().with_max_info_len(n1(512)));
+    ctx.ask(|params| params.with_max_info_len(n1(300)));
+    assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (300, 512));
+    ctx.start_over(Modulus::Mod8);
+    assert_eq!((ctx.max_info_len(), ctx.receive_limit()), (300, 512));
+}
+
+#[test]
+fn a_link_says_the_round_trip_it_has_measured() {
+    let mut ctx = link_context();
+    assert_eq!(ctx.round_trip(), None);
+    ctx.measured(Duration::from_secs(10));
+    assert_eq!(ctx.round_trip(), Some(Duration::from_secs(10)));
 }

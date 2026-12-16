@@ -92,6 +92,16 @@ fn an_acknowledgment_drops_what_it_names_and_the_rest_stay() {
 }
 
 #[test]
+fn a_window_holds_at_most_what_it_is_told_and_never_as_many_as_the_modulus() {
+    let mut window = Unacknowledged::<Mod8, &str>::new(Mod8, NonZeroU8::new(4).unwrap()).unwrap();
+    let mut told = |at_once| {
+        window.hold_at_most(NonZeroU8::new(at_once).unwrap());
+        window.at_once().get()
+    };
+    assert_eq!([2, 7, 8, 9].map(&mut told), [2, 7, 7, 7]);
+}
+
+#[test]
 fn withdrawing_takes_everything_back_to_go_again_from_va() {
     let mut window = Unacknowledged::<Mod8, &str>::new(Mod8, NonZeroU8::new(7).unwrap()).unwrap();
     for piece in ["a", "b", "c"] {

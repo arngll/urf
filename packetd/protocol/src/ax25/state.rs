@@ -6,6 +6,7 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
+use std::cmp::min_by_key;
 use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -2390,11 +2391,8 @@ impl LinkContext {
         }
         self.configured = NegotiatedParams { max_info_len, ..configured };
         let asked = asked(agreed);
-        let window_size = if asked.window_size.get() < agreed.window_size.get() {
-            asked.window_size.at(agreed.modulus())
-        } else {
-            agreed.window_size
-        };
+        let asked_window = asked.window_size.at(agreed.modulus());
+        let window_size = min_by_key(agreed.window_size, asked_window, |window| window.get());
         self.params = NegotiatedParams {
             window_size,
             max_info_len: agreed.max_info_len,

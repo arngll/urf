@@ -214,6 +214,18 @@ fn the_connect_requests_retries_are_forgotten_once_connected() {
 }
 
 #[test]
+fn a_circuit_asking_to_connect_says_which_attempt_is_out_and_how_many_there_can_be() {
+    let (mut c, _) = connecting(params());
+    assert_eq!(c.attempt(), Some(Attempt { number: 1, of: 4 }));
+    let _ = c.t1_expired(t0());
+    let _ = c.t1_expired(t0());
+    assert_eq!(c.attempt(), Some(Attempt { number: 3, of: 4 }));
+    let ack = hdr(LOCAL, REMOTE.index, REMOTE.id, Opcode::ConnectAck);
+    let _ = c.on_frame(t0(), &ack, Bytes::from_static(&[4]));
+    assert_eq!(c.attempt(), None);
+}
+
+#[test]
 fn giving_up_while_connecting_closes_without_a_word() {
     let (mut c, _) = connecting(params());
     let effects = c.disconnect();
@@ -2059,6 +2071,21 @@ fn a_circuit_idle_for_as_long_as_it_may_be_is_disconnected_and_says_so() {
 }
 
 #[test]
+fn idleness_ends_no_circuit_that_is_not_up_or_is_already_ending() {
+    let (mut asking, _) = connecting(params());
+    assert_eq!(asking.idle_expired(), Effects::default());
+
+    let mut c = connected(params());
+    let _ = c.send(t0(), Bytes::from_static(b"hello"));
+    assert_eq!(c.disconnect().transmit, vec![], "it waits for what was sent");
+    assert_eq!(c.idle_expired(), Effects::default());
+    let drained = c.on_frame(t0(), &iack(1), Bytes::new());
+    assert_eq!(drained.transmit[0].header.opcode(), Opcode::DisconnectRequest);
+    let gone = c.on_frame(t0(), &hdr(LOCAL, 0, 0, Opcode::DisconnectAck), Bytes::new());
+    assert_eq!(gone.indications, vec![Indication::Closed(Closed::Local)]);
+}
+
+#[test]
 fn a_circuit_is_accepted_as_it_is_asked_to_be_run() {
     let (header, info) = request(100);
     let (mut c, asked) = Circuit::answer(LOCAL, id("N7LEM"), id("NJ7P"), &header, &info, params());
@@ -2113,6 +2140,18 @@ fn a_busy_time_given_to_a_choked_circuit_starts_to_run() {
     let busy = Duration::from_secs(30);
     let effects = c.retune(t0(), Params { busy: Some(busy), ..params() });
     assert_eq!(effects.timers.busy, Some(TimerChange::Start(busy)));
+}
+
+#[test]
+fn a_busy_time_runs_only_while_choked_and_is_not_started_twice() {
+    let busy = |seconds| Params { busy: Some(Duration::from_secs(seconds)), ..params() };
+    let mut c = connected(params());
+    assert_eq!(c.retune(t0(), busy(30)).timers.busy, None, "nothing is choked");
+    assert_eq!(
+        choking(&mut c, 0, true).timers.busy,
+        Some(TimerChange::Start(Duration::from_secs(30)))
+    );
+    assert_eq!(c.retune(t0(), busy(60)).timers.busy, None, "the choke's time is running");
 }
 
 #[test]

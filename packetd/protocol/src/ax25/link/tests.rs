@@ -1651,6 +1651,43 @@ fn a_link_asking_for_a_connection_says_which_attempt_is_out_and_how_many_there_c
 }
 
 #[test]
+fn a_window_set_on_a_link_bounds_what_is_out_and_never_passes_the_one_agreed() {
+    let asked = |k| crate::seq::Window::new(k).unwrap();
+    let mut ctx = link_context();
+    assert_eq!(Link::Disconnected(Disconnected).window(&ctx), 4, "what the port gives");
+    let mut link = connected_link(&mut ctx);
+    assert_eq!(link.window(&ctx), 4);
+
+    link.hold_at_most(&mut ctx, asked(2));
+    assert_eq!(link.window(&ctx), 2);
+    let mut out = Vec::new();
+    for _ in 0..3 {
+        let (next, effects) = send(link, &mut ctx);
+        link = next;
+        out.push(effects.transmit.len());
+    }
+    assert_eq!(out, [1, 1, 0]);
+
+    link.hold_at_most(&mut ctx, asked(100));
+    assert_eq!(link.window(&ctx), 4);
+}
+
+#[test]
+fn a_link_counts_the_frames_it_sends_again_once() {
+    let mut ctx = link_context();
+    assert_eq!(Link::Disconnected(Disconnected).take_sent_again(), 0);
+    let mut link = connected_link(&mut ctx);
+    for _ in 0..3 {
+        link = send(link, &mut ctx).0;
+    }
+    assert_eq!(link.take_sent_again(), 0);
+    let rej = remote_to_local::s_response(SupervisoryKind::Rej, 1, Final::NotFinal);
+    let (mut link, again) = link.handle(&mut ctx, Event::FrameReceived(rej));
+    assert_eq!(again.transmit.len(), 2);
+    assert_eq!((link.take_sent_again(), link.take_sent_again()), (2, 0));
+}
+
+#[test]
 fn the_tries_a_call_is_given_bound_its_attempts_and_its_xid_spends_them() {
     let mut ctx = link_context().with_call_tries(std::num::NonZeroU8::new(4));
     let (link, _xid) = Link::Disconnected(Disconnected).handle(&mut ctx, Event::ConnectRequest);

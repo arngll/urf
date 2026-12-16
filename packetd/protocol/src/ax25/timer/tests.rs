@@ -135,3 +135,13 @@ fn a_small_question_is_not_waited_for_as_long_as_a_longest_frame() {
         Duration::from_nanos(66_666_666 + 500_000_000)
     );
 }
+
+#[test]
+fn the_round_trip_is_none_until_one_is_measured_and_then_smoothed() {
+    let mut timing = Timing::new(Duration::from_secs(3), baud(1200), 276);
+    assert_eq!(timing.round_trip(), None);
+    timing.measured(Duration::from_secs(5));
+    assert_eq!(timing.round_trip(), Some(Duration::from_secs(5)));
+    timing.measured(Duration::from_secs(4));
+    assert_eq!(timing.round_trip(), Some(Duration::from_millis(4875)));
+}

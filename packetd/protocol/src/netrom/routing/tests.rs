@@ -591,6 +591,47 @@ fn an_alias_advertised_for_the_nodes_own_callsign_is_the_nodes_alias() {
 }
 
 #[test]
+fn an_alias_advertised_here_is_the_nodes_or_an_applications() {
+    let mut t = table();
+    t.advertise(id("NJ7P-2"), alias("BBS"), q(200));
+    t.advertise(id("NJ7P-3"), alias("CHAT"), q(200));
+    let here = |name| t.advertised_here(alias(name));
+    assert_eq!(
+        ["BBS", "CHAT", "NJ7P", "HIRAM"].map(here),
+        [Some(id("NJ7P-2")), Some(id("NJ7P-3")), Some(id("NJ7P")), None]
+    );
+}
+
+#[test]
+fn an_alias_is_the_node_advertising_it_with_the_best_route() {
+    let mut t = table();
+    let (near, far, inp3) = (via("VK2RZA", 1), via("VK3ABC", 1), via("VK4XYZ", 2));
+    let of = |dst, name, quality| NodesEntry { alias: alias(name), ..entry(dst, dst, quality) };
+    t.heard_nodes(near, PORT, &nodes(vec![of("W1AW", "BBS", 100), of("K1A", "BBS", 200)]));
+    t.heard_nodes(far, PORT, &nodes(vec![of("W1AW", "BBS", 150), of("K2B", "CHAT", 250)]));
+    assert_eq!(t.advertising(alias("BBS"), None), Some(id("K1A")));
+    assert_eq!(t.advertising(alias("CHAT"), None), Some(id("K2B")));
+    assert_eq!(t.advertising(alias("HIRAM"), None), None);
+
+    assert_eq!(t.advertising(alias("BBS"), Some(far)), Some(id("W1AW")));
+    assert_eq!(t.advertising(alias("CHAT"), Some(near)), None);
+    assert_eq!(t.advertising(alias("BBS"), Some(via("VK2RZA", 2))), None);
+
+    t.interlink(inp3, peer(10), PORT);
+    let told = |node, name, time| Rip {
+        options: vec![RipOption::Alias(alias(name))],
+        ..rip(node, 2, time)
+    };
+    t.heard_rif(inp3, &rif(vec![told("W1AW", "BBS", 300), told("K2B", "CHAT", 100)]));
+    assert_eq!(t.advertising(alias("BBS"), None), Some(id("W1AW")), "INP3 before NET/ROM");
+    assert_eq!(t.advertising(alias("BBS"), Some(inp3)), Some(id("W1AW")));
+    assert_eq!(t.advertising(alias("BBS"), Some(near)), Some(id("K1A")));
+
+    t.interlink_lost(inp3);
+    assert_eq!(t.advertising(alias("BBS"), Some(inp3)), None, "a lost route is no way there");
+}
+
+#[test]
 fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
     let mut t = table();
     t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
