@@ -198,7 +198,6 @@ impl From<Setting> for v1::rose::Option {
 pub struct Dial {
     pub destination: Address,
     pub called: Option<station::Id>,
-    pub user: station::Id,
     pub via: Path,
     pub options: Settings<Setting>,
 }
@@ -210,7 +209,6 @@ impl TryFrom<v1::rose::Dial> for Dial {
         Ok(Self {
             destination: required(dial.destination, "destination")?,
             called: optional(dial.called, "called")?,
-            user: required(dial.user, "user")?,
             via: Path::parse("via", dial.via)?,
             options: Settings::parse("options", dial.options)?,
         })
@@ -222,7 +220,6 @@ impl From<Dial> for v1::rose::Dial {
         Self {
             destination: Some(dial.destination.into()),
             called: dial.called.map(Into::into),
-            user: Some(dial.user.into()),
             via: dial.via.wire(),
             options: dial.options.wire(),
         }

@@ -3,17 +3,21 @@
 use std::fmt;
 
 use packet_api::v1;
+use packet_api::v1::ErrorReason;
 use packet_api::v1::packet_client::PacketClient;
+use tokio::sync::oneshot;
 use tokio_stream::StreamExt;
 
 use super::circuit::Circuit;
 use super::protocols::{Calls, Events};
-use super::{Error, Handle, Held, ended, gone, over};
+use super::{Error, Gone, Handle, Held, ended, gone, over};
 use crate::types::netrom::Alias;
 use crate::types::station;
-use crate::wire::calls::{Call, Cause, DialEvent, DialRequest, Dialed, Netrom, Outcome, Reject};
-use crate::wire::netrom;
-use crate::wire::{Found, Local, Settings};
+use crate::wire::calls::{
+    Bind, Call, Cause, ConnectEvent, ConnectRequest, Dialed, Endpoint, Netrom, Outcome, Reject,
+    Rose,
+};
+use crate::wire::{Found, Local, Settings, netrom, rose, status};
 
 #[derive(Debug, Clone)]
 pub enum NotConnected<P: Calls> {
@@ -45,11 +49,24 @@ pub enum Step<P: Calls> {
     Failed(NotConnected<P>),
 }
 
-struct Placed<P: Calls> {
+struct Source<P: Calls> {
     held: Held,
-    request: DialRequest<P>,
-    events: Option<Events<DialEvent<P>>>,
+    endpoint: Endpoint<P>,
+}
+
+impl<P: Calls> Drop for Source<P> {
+    fn drop(&mut self) {
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let (held, endpoint) = (self.held.clone(), self.endpoint.clone());
+            runtime.spawn(async move { held.close::<P>(endpoint).await });
+        }
+    }
+}
+
+struct Placed<P: Calls> {
+    events: Events<ConnectEvent<P>>,
     dialed: Option<Dialed<P>>,
+    source: Source<P>,
 }
 
 pub struct Dialing<P: Calls> {
@@ -57,8 +74,12 @@ pub struct Dialing<P: Calls> {
 }
 
 impl Handle {
-    pub async fn call<P: Calls>(&self, dial: P::Dial) -> Result<Circuit<P>, NotConnected<P>> {
-        self.dial::<P>(dial).await?.connected().await
+    pub async fn call<P: Calls>(
+        &self,
+        from: P::Name,
+        dial: P::Dial,
+    ) -> Result<Circuit<P>, NotConnected<P>> {
+        self.dial::<P>(from, dial).await?.connected().await
     }
 
     pub async fn call_node_or_alias(
@@ -68,7 +89,9 @@ impl Handle {
     ) -> Result<Circuit<Netrom>, NotConnected<Netrom>> {
         let called = |destination| {
             let options = Settings::default();
-            self.call::<Netrom>(netrom::Dial { destination, user, through: None, options })
+            let from = netrom::Name::Station { id: user, advertise: Vec::new() };
+            let dial = netrom::Dial { destination, ssid: None, through: None, options };
+            self.call::<Netrom>(from, dial)
         };
         match (called(netrom::Called::Node(name)).await, Alias::parse(&name.to_string())) {
             (Err(NotConnected::Failed(Cause::Local(Local::NoRoute))), Ok(alias)) => {
@@ -78,23 +101,36 @@ impl Handle {
         }
     }
 
-    pub async fn dial<P: Calls>(&self, dial: P::Dial) -> Result<Dialing<P>, Error> {
-        let request = DialRequest { request_id: self.request_id(), dial };
-        let placed =
-            Placed { held: self.held(), request: request.clone(), events: None, dialed: None };
-        let mut dialing = Dialing { placed: Some(placed) };
-        match self.ask(|line| P::dial(line, request.clone())).await {
-            Ok((held, events)) => {
-                if let Some(placed) = &mut dialing.placed {
-                    (placed.held, placed.events) = (held, Some(events));
-                }
-                Ok(dialing)
-            }
-            Err(why) => {
-                dialing.placed = None;
-                Err(why)
-            }
-        }
+    pub async fn rose_station(&self, callsign: station::Id) -> Result<rose::Station, Error> {
+        let node = self.configuration().await?.identity.rose.ok_or_else(|| {
+            let why = "the station's identity names no ROSE node";
+            status::refused(ErrorReason::NotConfigured, why)
+        })?;
+        Ok(rose::Station { address: node.address, callsign })
+    }
+
+    pub async fn call_rose(
+        &self,
+        user: station::Id,
+        dial: rose::Dial,
+    ) -> Result<Circuit<Rose>, NotConnected<Rose>> {
+        self.call::<Rose>(self.rose_station(user).await?, dial).await
+    }
+
+    pub async fn dial<P: Calls>(&self, from: P::Name, dial: P::Dial) -> Result<Dialing<P>, Error> {
+        let (placed, placing) = oneshot::channel();
+        let handle = self.clone();
+        tokio::spawn(async move { placed.send(handle.place(from, dial).await) });
+        placing.await.unwrap_or_else(|_| Err(Gone::Forgotten.into()))
+    }
+
+    async fn place<P: Calls>(self, from: P::Name, dial: P::Dial) -> Result<Dialing<P>, Error> {
+        let asked = Bind { name: from, backlog: None, answer_time: None };
+        let (held, endpoint) = self.bound::<P>(&asked).await?;
+        let source = Source { held, endpoint };
+        let request = ConnectRequest { endpoint: source.endpoint.clone(), dial };
+        let events = source.held.ask(|line| P::connect(line, request)).await?;
+        Ok(Dialing { placed: Some(Placed { events, dialed: None, source }) })
     }
 }
 
@@ -137,35 +173,24 @@ impl<P: Calls> Drop for Dialing<P> {
 
 impl<P: Calls> Placed<P> {
     async fn step(&mut self) -> Step<P> {
-        loop {
-            match self.event().await {
-                Ok(DialEvent::Dialing { dialed, number }) => {
-                    if self.dialed.replace(dialed).is_none() {
-                        return Step::Dialing { number };
-                    }
-                }
-                Ok(DialEvent::Progress(progress)) => return Step::Progress(progress),
-                Ok(DialEvent::Outcome(Outcome::Connected(connected))) => {
-                    return Step::Connected(Circuit::attach(self.held.clone(), connected));
-                }
-                Ok(DialEvent::Outcome(Outcome::Failed(cause))) => {
-                    return Step::Failed(NotConnected::Failed(cause));
-                }
-                Err(why) => return Step::Failed(why.into()),
+        match self.event().await {
+            Ok(ConnectEvent::Dialing { dialed, number }) => {
+                self.dialed = Some(dialed);
+                Step::Dialing { number }
             }
+            Ok(ConnectEvent::Progress(progress)) => Step::Progress(progress),
+            Ok(ConnectEvent::Outcome(Outcome::Connected(connected))) => {
+                Step::Connected(Circuit::attach(self.source.held.clone(), connected))
+            }
+            Ok(ConnectEvent::Outcome(Outcome::Failed(cause))) => {
+                Step::Failed(NotConnected::Failed(cause))
+            }
+            Err(why) => Step::Failed(why.into()),
         }
     }
 
-    async fn event(&mut self) -> Result<DialEvent<P>, Error> {
-        let events = match &mut self.events {
-            Some(events) => events,
-            None => {
-                let request = self.request.clone();
-                let placed = self.held.ask(|line| P::dial(line, request)).await?;
-                self.events.insert(placed)
-            }
-        };
-        match events.next().await {
+    async fn event(&mut self) -> Result<ConnectEvent<P>, Error> {
+        match self.events.next().await {
             Some(event) => event.map_err(over),
             None => Err(gone(ended())),
         }
@@ -178,8 +203,8 @@ impl<P: Calls> Placed<P> {
             }
         }
         let Some(dialed) = self.dialed.clone() else { return };
-        let found = self.held.reject(Reject::<P> { call: Call::Dialed(dialed), clear }).await;
-        if matches!(found, Ok(Found::Connected)) {
+        let reject = Reject::<P> { call: Call::Dialed(dialed), clear };
+        if self.source.held.reject(reject).await.is_ok() {
             while !matches!(self.step().await, Step::Connected(_) | Step::Failed(_)) {}
         }
     }

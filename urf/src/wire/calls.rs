@@ -12,7 +12,7 @@ use super::{
     Bounded, Local, Malformed, OptionRefused, Setting, Settings, State, ax25, duration, length,
     moment, netrom, optional, required, rose, span,
 };
-use crate::types::time;
+use crate::types::{station, time};
 
 pub trait Value: Clone + fmt::Debug + PartialEq + Send + Sync + 'static {}
 
@@ -22,6 +22,7 @@ pub trait Protocol: Value + Copy {
     type Name: Value;
     type Packet: Value;
     type Setting: Setting;
+    type Source: Value + Copy;
     type Dial: Value;
     type Progress: Value;
     type Caller: Value;
@@ -50,6 +51,7 @@ impl Protocol for Ax25 {
     type Name = ax25::Name;
     type Packet = ax25::Received;
     type Setting = ax25::Setting;
+    type Source = station::Id;
     type Dial = ax25::Dial;
     type Progress = ax25::Progress;
     type Caller = ax25::Caller;
@@ -66,6 +68,7 @@ impl Protocol for Netrom {
     type Name = netrom::Name;
     type Packet = Never;
     type Setting = netrom::Setting;
+    type Source = station::Id;
     type Dial = netrom::Dial;
     type Progress = netrom::Progress;
     type Caller = netrom::Caller;
@@ -82,6 +85,7 @@ impl Protocol for Rose {
     type Name = rose::Station;
     type Packet = Never;
     type Setting = rose::Setting;
+    type Source = rose::Station;
     type Dial = rose::Dial;
     type Progress = rose::Progress;
     type Caller = rose::Caller;
@@ -124,30 +128,6 @@ macro_rules! descriptors {
 }
 
 descriptors!(Endpoint, Dialed, Ringing, Circuit);
-
-const REQUEST_ID_MOST: usize = 64;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RequestId(Bytes);
-
-impl RequestId {
-    pub fn new(id: Bytes) -> Option<Self> {
-        (1..=REQUEST_ID_MOST).contains(&id.len()).then_some(Self(id))
-    }
-
-    fn parse(field: &str, id: Bytes) -> Result<Self, Malformed> {
-        let length = id.len();
-        Self::new(id).ok_or_else(|| {
-            Malformed::new(field, format!("{length} bytes is not 1 to {REQUEST_ID_MOST}"))
-        })
-    }
-}
-
-impl From<u64> for RequestId {
-    fn from(id: u64) -> Self {
-        Self(Bytes::copy_from_slice(&id.to_be_bytes()))
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cause<T> {
@@ -229,13 +209,13 @@ pub struct Reject<P: Protocol> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct DialRequest<P: Protocol> {
-    pub request_id: RequestId,
+pub struct ConnectRequest<P: Protocol> {
+    pub endpoint: Endpoint<P>,
     pub dial: P::Dial,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum DialEvent<P: Protocol> {
+pub enum ConnectEvent<P: Protocol> {
     Dialing { dialed: Dialed<P>, number: u64 },
     Progress(P::Progress),
     Outcome(Outcome<P>),
@@ -329,6 +309,7 @@ pub struct EndpointStatus<P: Protocol> {
 pub struct DialedStatus<P: Protocol> {
     pub number: u64,
     pub dialed: Option<Dialed<P>>,
+    pub source: P::Source,
     pub dial: P::Dial,
     pub since: jiff::Timestamp,
 }
@@ -650,19 +631,19 @@ macro_rules! calls {
                 Self { call: Some(call), $($coute)* }
             });
 
-        both_ways!(DialRequest<$P> = v1::$wire::DialRequest, Malformed,
+        both_ways!(ConnectRequest<$P> = v1::$wire::ConnectRequest, Malformed,
             |m| Ok(Self {
-                request_id: RequestId::parse("request_id", m.request_id)?,
+                endpoint: required(m.endpoint, "endpoint")?,
                 dial: required(m.dial, "dial")?,
             }),
             |request| Self {
-                request_id: request.request_id.0,
+                endpoint: Some(request.endpoint.into()),
                 dial: Some(request.dial.into()),
             });
 
-        both_ways!(DialEvent<$P> = v1::$wire::DialEvent, Malformed,
+        both_ways!(ConnectEvent<$P> = v1::$wire::ConnectEvent, Malformed,
             |m| {
-                use v1::$wire::dial_event::Event as E;
+                use v1::$wire::connect_event::Event as E;
                 Ok(match m.event.ok_or_else(|| Malformed::absent("event"))? {
                     E::Dialing(dialing) => Self::Dialing {
                         dialed: required(dialing.dialed, "dialing.dialed")?,
@@ -678,16 +659,16 @@ macro_rules! calls {
                 })
             },
             |event| {
-                use v1::$wire::dial_event::Event as E;
+                use v1::$wire::connect_event::Event as E;
                 let event = match event {
-                    DialEvent::Dialing { dialed, number } => {
+                    ConnectEvent::Dialing { dialed, number } => {
                         E::Dialing(v1::$wire::Dialing { dialed: Some(dialed.into()), number })
                     }
-                    DialEvent::Progress(progress) => E::Progress(progress.into()),
-                    DialEvent::Outcome(Outcome::Connected(connected)) => {
+                    ConnectEvent::Progress(progress) => E::Progress(progress.into()),
+                    ConnectEvent::Outcome(Outcome::Connected(connected)) => {
                         E::Connected(connected.into())
                     }
-                    DialEvent::Outcome(Outcome::Failed(cause)) => {
+                    ConnectEvent::Outcome(Outcome::Failed(cause)) => {
                         E::Failed(v1::$wire::Failed { cause: Some(cause.into()) })
                     }
                 };
@@ -857,12 +838,14 @@ macro_rules! calls {
             |m| Ok(Self {
                 number: m.number,
                 dialed: optional(m.dialed, "dialed")?,
+                source: required(m.source, "source")?,
                 dial: required(m.dial, "dial")?,
                 since: moment("since", m.since)?,
             }),
             |status| Self {
                 number: status.number,
                 dialed: status.dialed.map(Into::into),
+                source: Some(status.source.into()),
                 dial: Some(status.dial.into()),
                 since: Some(time::wire_timestamp(status.since)),
             });

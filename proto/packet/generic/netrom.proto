@@ -60,7 +60,7 @@ message Dial {
     packet.v1.ax25.Address node = 1;    // the node called
     Alias alias = 2;
   }
-  packet.v1.ax25.Address user = 3;      // the operator it is for
+  optional uint32 ssid = 3;
   optional FirstHop through = 4;
   repeated Option options = 5;
 }

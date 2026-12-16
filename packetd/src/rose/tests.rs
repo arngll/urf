@@ -118,8 +118,8 @@ const THERE: &str = "2043651002";
 const ELSEWHERE: &str = "2043651009";
 const HEARD_WITHIN: Duration = Duration::from_secs(5);
 
-fn from(callsign: station::Id) -> Station {
-    Station { address: address(HERE), callsign }
+fn from(callsign: station::Id) -> urf::wire::rose::Station {
+    urf::wire::rose::Station { address: address(HERE), callsign }
 }
 
 fn dial(to: &str, called: station::Id) -> Dial {
@@ -1919,7 +1919,7 @@ fn a_call_names_its_digipeaters_and_calls_its_own_user_when_it_names_nobody() {
 fn a_call_says_the_address_it_is_placed_from() {
     let (mut rose, _l, r) = switching();
     let (attachment, _session) = crate::session::attach();
-    let covered = Station { address: address(ELSEWHERE), callsign: id("N7LEM") };
+    let covered = urf::wire::rose::Station { address: address(ELSEWHERE), callsign: id("N7LEM") };
     rose.connect(covered, dial(THERE, id("VK2DOT")), attachment);
     let heard = r.heard();
     let [Packet { body: PacketBody::CallRequest { src, facilities, .. }, .. }] = &heard[..] else {

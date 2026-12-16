@@ -40,8 +40,8 @@ message Reject {
 [clear]  optional Clear clear = 3;
 }
 
-message DialRequest {
-  bytes request_id = 1;                    // DL2
+message ConnectRequest {
+  Endpoint endpoint = 1;
   Dial dial = 2;
 }
 
@@ -63,7 +63,7 @@ message Failed {
   }
 }
 
-message DialEvent {
+message ConnectEvent {
   oneof event {
     Dialing dialing = 1;
     Progress progress = 2;
@@ -162,8 +162,9 @@ message Offered {
 message DialedStatus {
   uint64 number = 1;                       // DS5
   optional Dialed dialed = 2;
-  Dial dial = 3;
-  google.protobuf.Timestamp since = 4;
+  {Source} source = 3;
+  Dial dial = 4;
+  google.protobuf.Timestamp since = 5;
 }
 
 message RingingStatus {

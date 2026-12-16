@@ -52,9 +52,8 @@ message Dial {
   Address destination = 1;
   // The callsign called at that address.  Unset calls the user's own.
   optional packet.v1.ax25.Address called = 2;
-  packet.v1.ax25.Address user = 3;   // the operator the call is for
-  repeated packet.v1.ax25.Address via = 4;  // digipeater facility, 0-6
-  repeated Option options = 5;
+  repeated packet.v1.ax25.Address via = 3;  // digipeater facility, 0-6
+  repeated Option options = 4;
 }
 
 message Progress {

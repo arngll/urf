@@ -422,6 +422,7 @@ async fn the_stations_status_counts_its_endpoints_and_lists_its_circuits() {
     let dialing: Dialing<Ax25> = client.dial(client::n7lem(), dial).await.unwrap();
     let (info, _circuit) = attached.called().await;
     let _far = soon(dialing.connected()).await.unwrap();
+    until(async || client.objects().await.unwrap().ax25.endpoints.len() == 1).await;
     let status = attached.protocol.status().await.unwrap();
     assert_eq!((status.listeners, status.circuits.len()), (1, 2));
     let ours = status.circuits.iter().find(|of| of.circuit == info.circuit).unwrap();

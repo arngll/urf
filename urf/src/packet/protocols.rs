@@ -18,8 +18,8 @@ use tonic::{Request, Response, Status, Streaming};
 
 use super::Error;
 use crate::wire::calls::{
-    Answer, AttachEvent, AttachRequest, Ax25, Bind, Bound, Circuit, CircuitStatus, DialEvent,
-    DialRequest, Endpoint, ListenEvent, Netrom, Outcome, Protocol, Reject, Rose, Value,
+    Answer, AttachEvent, AttachRequest, Ax25, Bind, Bound, Circuit, CircuitStatus, ConnectEvent,
+    ConnectRequest, Endpoint, ListenEvent, Netrom, Outcome, Protocol, Reject, Rose, Value,
 };
 use crate::wire::station::{CLIENT_KEY, Client};
 use crate::wire::{Malformed, Setting, arngll, ax25, netrom, rose};
@@ -93,10 +93,10 @@ pub trait Calls:
     fn reject(reject: Reject<Self>) -> v1::reject_request::Protocol;
     fn stat(circuit: Circuit<Self>) -> v1::circuit_stat_request::Circuit;
     fn status(status: v1::circuit_stat_reply::Protocol) -> Result<CircuitStatus<Self>, Malformed>;
-    fn dial(
+    fn connect(
         line: Line,
-        request: DialRequest<Self>,
-    ) -> impl Future<Output = Opened<DialEvent<Self>>> + Send;
+        request: ConnectRequest<Self>,
+    ) -> impl Future<Output = Opened<ConnectEvent<Self>>> + Send;
     fn attach(
         line: Line,
         written: mpsc::Receiver<AttachRequest<Self>>,
@@ -200,9 +200,9 @@ macro_rules! calls {
                 }
             }
 
-            async fn dial(line: Line, request: DialRequest<$P>) -> Opened<DialEvent<$P>> {
-                let request = v1::$wire::DialRequest::from(request);
-                Ok(events($Client::new(line).dial(request).await?))
+            async fn connect(line: Line, request: ConnectRequest<$P>) -> Opened<ConnectEvent<$P>> {
+                let request = v1::$wire::ConnectRequest::from(request);
+                Ok(events($Client::new(line).connect(request).await?))
             }
 
             async fn attach(

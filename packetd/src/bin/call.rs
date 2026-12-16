@@ -136,9 +136,9 @@ enum Command {
 
 #[derive(Debug, PartialEq)]
 enum Dial {
-    Ax25(ax25::Dial),
+    Ax25 { from: ax25::Name, dial: ax25::Dial },
     Netrom { name: station::Id, user: station::Id },
-    Rose(x25::Dial),
+    Rose { user: station::Id, dial: x25::Dial },
 }
 
 #[derive(Debug, PartialEq)]
@@ -239,22 +239,33 @@ impl Args {
             return Err(Refused::CallNeedsStations);
         };
         let to = match self.protocol {
-            Protocol::Ax25 => Dial::Ax25(ax25::Dial {
-                destination: id(&station)?,
-                source: id(&from)?,
-                via: path(&self.digipeaters)?,
-                port: self.port.as_deref().map(port::Name::parse).transpose()?,
-                mode: None,
-                options: Settings::default(),
-            }),
+            Protocol::Ax25 => {
+                let port = self.port.as_deref().map(port::Name::parse).transpose()?;
+                Dial::Ax25 {
+                    from: ax25::Name {
+                        station: id(&from)?.into(),
+                        ports: port.iter().cloned().collect(),
+                    },
+                    dial: ax25::Dial {
+                        destination: id(&station)?,
+                        ssid: None,
+                        via: path(&self.digipeaters)?,
+                        port,
+                        mode: None,
+                        options: Settings::default(),
+                    },
+                }
+            }
             Protocol::Netrom => Dial::Netrom { name: id(&station)?, user: id(&from)? },
-            Protocol::Rose => Dial::Rose(x25::Dial {
-                destination: rose::Address::parse(&station)?,
-                called: self.to_call.as_deref().map(id).transpose()?,
+            Protocol::Rose => Dial::Rose {
                 user: id(&from)?,
-                via: x25::Path::DIRECT,
-                options: Settings::default(),
-            }),
+                dial: x25::Dial {
+                    destination: rose::Address::parse(&station)?,
+                    called: self.to_call.as_deref().map(id).transpose()?,
+                    via: x25::Path::DIRECT,
+                    options: Settings::default(),
+                },
+            },
             Protocol::Arngll => return Err(Refused::ArngllNotConnected),
         };
         Ok(Command::Call { station, to, send: self.send, seconds: self.seconds })
@@ -393,11 +404,13 @@ async fn main() -> anyhow::Result<()> {
         Command::Call { station, to, send, seconds } => {
             let asked = Asked { station, send, seconds };
             match to {
-                Dial::Ax25(dial) => talk(handle.call::<Ax25>(dial).await, asked).await,
+                Dial::Ax25 { from, dial } => {
+                    talk(handle.call::<Ax25>(from, dial).await, asked).await
+                }
                 Dial::Netrom { name, user } => {
                     talk(handle.call_node_or_alias(name, user).await, asked).await
                 }
-                Dial::Rose(dial) => talk(handle.call::<Rose>(dial).await, asked).await,
+                Dial::Rose { user, dial } => talk(handle.call_rose(user, dial).await, asked).await,
             }
         }
     };

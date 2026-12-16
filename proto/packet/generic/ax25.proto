@@ -69,7 +69,7 @@ message Name {
 
 message Dial {
   Address destination = 1;
-  Address source = 2;              // HO1
+  optional uint32 ssid = 2;
   repeated Address via = 3;        // 0-8, in order; part of the address
   optional string port = 4;        // TY8
   optional packet.v1.LinkMode mode = 5;

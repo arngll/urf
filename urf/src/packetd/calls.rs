@@ -254,9 +254,9 @@ pub(super) fn not_connected<P: Carries>(why: packet::NotConnected<P>) -> NotConn
 }
 
 pub(super) enum Dial {
-    Ax25(ax25::Dial),
+    Ax25 { from: ax25::Name, dial: ax25::Dial },
     Netrom { name: station::Id, user: station::Id },
-    Rose(rose::Dial),
+    Rose { user: station::Id, dial: rose::Dial },
 }
 
 pub(super) fn path(via: &[station::Id]) -> Result<ax25::Path, Malformed> {
@@ -269,22 +269,22 @@ impl TryFrom<Endpoint> for Dial {
 
     fn try_from(endpoint: Endpoint) -> Result<Self, Malformed> {
         Ok(match endpoint {
-            Endpoint::Ax25 { port, dst, via, src } => Self::Ax25(ax25::Dial {
-                destination: dst,
-                source: src,
-                via: path(&via)?,
-                port,
-                mode: None,
-                options: Settings::default(),
-            }),
+            Endpoint::Ax25 { port, dst, via, src } => Self::Ax25 {
+                from: ax25::Name { station: src.into(), ports: Vec::new() },
+                dial: ax25::Dial {
+                    destination: dst,
+                    ssid: None,
+                    via: path(&via)?,
+                    port,
+                    mode: None,
+                    options: Settings::default(),
+                },
+            },
             Endpoint::Netrom { dst, user } => Self::Netrom { name: dst, user },
-            Endpoint::Rose { dst, user, called } => Self::Rose(rose::Dial {
-                destination: dst,
-                called,
-                user,
-                via: rose::Path::DIRECT,
-                options: Settings::default(),
-            }),
+            Endpoint::Rose { dst, user, called } => {
+                let (via, options) = (rose::Path::DIRECT, Settings::default());
+                Self::Rose { user, dial: rose::Dial { destination: dst, called, via, options } }
+            }
         })
     }
 }

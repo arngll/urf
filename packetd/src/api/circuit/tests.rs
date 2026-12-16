@@ -51,7 +51,7 @@ async fn soon<T>(what: &str, waited: impl Future<Output = T>) -> T {
 
 fn up<P: Rings>(established: &P::Established) -> Up<P> {
     let (link, session) = session::attach();
-    let (circuit, mailbox) = mailbox();
+    let (circuit, mailbox) = mailbox(Number(2));
     let (timer, retentions) = mpsc::unbounded_channel();
     let setup = Setup {
         number: Number(1),
@@ -517,7 +517,7 @@ async fn a_closed_circuit_nobody_comes_for_is_forgotten() {
     let Up { circuit, link, mut retentions } = ax25_up();
     link.send_closed(Closed::Normal);
     soon("retention", retentions.recv()).await.unwrap().send(()).unwrap();
-    soon("end", circuit.0.closed()).await;
+    soon("end", circuit.messages.closed()).await;
 }
 
 #[tokio::test]
@@ -529,7 +529,7 @@ async fn a_circuit_whose_client_is_reaped_disconnects_in_order_and_says_why() {
     assert_eq!(spare.asked().await, sent(0xF0, "last words"));
     let Up { circuit, link, retentions } = spare;
     drop(circuit);
-    let (other, _mailbox) = mailbox::<Ax25>();
+    let (other, _mailbox) = mailbox::<Ax25>(Number(2));
     let spare = Up { circuit: other, link, retentions };
     assert_eq!(spare.asked().await, Request::Disconnect(None));
     spare.says(text("wait"));

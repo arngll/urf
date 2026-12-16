@@ -544,7 +544,7 @@ bound, is refused at once in the same way.  A call for a name the
 provider does not answer for at all is not its business, and is
 ignored without reply; on a shared channel, most calls are between
 other stations.  A name is answered for only in its own protocol: an
-AX.25 call to a callsign that is bound only as a NET/ROM endpoint is
+AX.25 call to an address that is bound only as a NET/ROM endpoint is
 not for this station.  An endpoint also has a **backlog**, the number
 of calls that may ring on it at once; calls beyond it are refused in
 the same way, and `Listen` reports each with a `Refused` event.  A
@@ -558,7 +558,9 @@ returns a stream on which the client follows it.  The endpoint's address
 is the source of the call: for AX.25 the station calling, and for NET/ROM
 and ROSE the user the call is placed for.  An endpoint that leaves its
 SSID open does not say which SSID the call comes from, and the request
-then must.  What else the request names depends on the protocol.  An AX.25
+then must; for an endpoint that names its SSID, the request must not.  A
+ROSE call comes only from an X.121 address that the station's identity
+gives it.  What else the request names depends on the protocol.  An AX.25
 call names its destination, and may give a route, which is
 a port and a digipeater path, and a link mode, which is a modulation
 and a framing.  A NET/ROM call names its
@@ -1057,7 +1059,7 @@ is `packet.v1`, are these:
 | `FAILED_PRECONDITION` | `NOT_REGISTERED` | Names no client, or one that has ended |
 | | `ALREADY_OPEN` | Opens a stream on an object that has had one |
 | | `STALE_INSTANCE` | Gives a descriptor from an earlier instance |
-| | `NOT_CONFIGURED` | Needs a protocol that the station's identity does not yet run |
+| | `NOT_CONFIGURED` | Needs a protocol that the station's identity does not yet run, or a ROSE address it does not name |
 | | `NEIGHBOR_IN_USE` | Removes a neighbor that a route names |
 | `NOT_FOUND` | `UNKNOWN_DESCRIPTOR` | Gives a descriptor the provider did not issue to this client as this kind |
 | | `ENDED` | Gives the descriptor of an object that has ended |
@@ -1188,7 +1190,7 @@ as a new client, binds N0CALL-1, and listens.
 
 An APRS client watches the monitor on port `vhf` for received UI
 frames with PID 0xF0, which shows it every APRS frame there whatever
-its destination.  To transmit, it binds its own callsign, N0CALL-10,
+its destination.  To transmit, it binds its own address, N0CALL-10,
 and sends beacons with `SendPkt` to an APRS destination such as
 `APZ001` via `WIDE2-1`.  To send the same beacon in another framing as
 well, such as IL2P, it sends it again, naming that framing.
@@ -1197,7 +1199,7 @@ well, such as IL2P, it sends it again, naming that framing.
 
 A client dials the alias XYZBBS, which two nodes advertise.  The
 provider chooses one of them and connects to it, and `Connected` says
-which.  A client that wants a particular node dials it by callsign, or
+which.  A client that wants a particular node dials it by address, or
 names the neighbor through which to reach it.
 
 ## Guarantees

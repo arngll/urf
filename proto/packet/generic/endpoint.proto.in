@@ -1,7 +1,7 @@
 
 service {Service} {
   rpc Listen (ListenRequest) returns (stream ListenEvent);
-[calls]  rpc Dial   (DialRequest)   returns (stream DialEvent);
+[calls]  rpc Connect (ConnectRequest) returns (stream ConnectEvent);
 [calls]  rpc Attach (stream AttachRequest) returns (stream AttachEvent);
 }
 

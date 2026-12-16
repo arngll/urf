@@ -229,7 +229,7 @@ pub enum Called {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dial {
     pub destination: Called,
-    pub user: station::Id,
+    pub ssid: Option<station::Ssid>,
     pub through: Option<FirstHop>,
     pub options: Settings<Setting>,
 }
@@ -245,7 +245,7 @@ impl TryFrom<v1::netrom::Dial> for Dial {
         };
         Ok(Self {
             destination,
-            user: required(dial.user, "user")?,
+            ssid: dial.ssid.map(super::ax25::ssid).transpose()?,
             through: optional(dial.through, "through")?,
             options: Settings::parse("options", dial.options)?,
         })
@@ -261,7 +261,7 @@ impl From<Dial> for v1::netrom::Dial {
         };
         Self {
             destination: Some(destination),
-            user: Some(dial.user.into()),
+            ssid: dial.ssid.map(super::ax25::ssid_number),
             through: dial.through.map(Into::into),
             options: dial.options.wire(),
         }

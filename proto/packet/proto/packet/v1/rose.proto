@@ -52,9 +52,8 @@ message Dial {
   Address destination = 1;
   // The callsign called at that address.  Unset calls the user's own.
   optional packet.v1.ax25.Address called = 2;
-  packet.v1.ax25.Address user = 3;   // the operator the call is for
-  repeated packet.v1.ax25.Address via = 4;  // digipeater facility, 0-6
-  repeated Option options = 5;
+  repeated packet.v1.ax25.Address via = 3;  // digipeater facility, 0-6
+  repeated Option options = 4;
 }
 
 message Progress {
@@ -107,7 +106,7 @@ message Clear {
 
 service Rose {
   rpc Listen (ListenRequest) returns (stream ListenEvent);
-  rpc Dial   (DialRequest)   returns (stream DialEvent);
+  rpc Connect (ConnectRequest) returns (stream ConnectEvent);
   rpc Attach (stream AttachRequest) returns (stream AttachEvent);
 }
 
@@ -189,8 +188,8 @@ message Reject {
   optional Clear clear = 3;
 }
 
-message DialRequest {
-  bytes request_id = 1;                    // DL2
+message ConnectRequest {
+  Endpoint endpoint = 1;
   Dial dial = 2;
 }
 
@@ -212,7 +211,7 @@ message Failed {
   }
 }
 
-message DialEvent {
+message ConnectEvent {
   oneof event {
     Dialing dialing = 1;
     Progress progress = 2;
@@ -311,8 +310,9 @@ message Offered {
 message DialedStatus {
   uint64 number = 1;                       // DS5
   optional Dialed dialed = 2;
-  Dial dial = 3;
-  google.protobuf.Timestamp since = 4;
+  Station source = 3;
+  Dial dial = 4;
+  google.protobuf.Timestamp since = 5;
 }
 
 message RingingStatus {

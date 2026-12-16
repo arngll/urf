@@ -7,6 +7,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut named = tonic_prost_build::Config::new();
     named.enable_type_names();
     tonic_prost_build::configure()
+        .build_transport(false)
         .boxed(".packet.v1.MonitorEvent.event.observed")
         .boxed(".packet.v1.ax25.Answered.outcome.connected")
         .boxed(".packet.v1.netrom.Answered.outcome.connected")

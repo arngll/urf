@@ -1,27 +1,29 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
-use tokio_util::sync::CancellationToken;
 use tonic::Status;
+use urf::types::station::{self, Pattern, Ssid};
 use urf::wire::ax25::{self, NeighborLinked};
-use urf::wire::calls::{Ax25, Cause, DialEvent, Netrom, Outcome, Protocol, RequestId, Rose};
+use urf::wire::calls::{Ax25, Cause, ConnectEvent, Netrom, Outcome, Protocol, Rose};
 use urf::wire::link::{Attempt, Link};
-use urf::wire::{Found, Local, netrom, rose};
+use urf::wire::{Local, Malformed, netrom, rose};
 
-use super::calls::{Table, Underway};
+use super::calls::Table;
 use super::circuit::Up;
+use super::descriptor::Names;
 use super::rings::{self, Rings};
 use super::{Number, Refused};
 use crate::session::{self, Clear, Received, Session};
 use crate::switch::{self, Beneath};
-use crate::sync::{Mutex, MutexGuard};
 
 pub(crate) trait Dials: Rings {
+    fn source(name: &Self::Name, dial: &Self::Dial) -> Result<Self::Source, Malformed>;
+
     fn progress(
         said: session::Progress,
         dial: &Self::Dial,
@@ -31,11 +33,23 @@ pub(crate) trait Dials: Rings {
     fn failed(why: session::Closed) -> Cause<Self::NotConnected>;
 }
 
+fn whole(station: Pattern, ssid: Option<Ssid>) -> Result<station::Id, Malformed> {
+    match (station.ssid, ssid) {
+        (Some(ssid), None) | (None, Some(ssid)) => Ok(station::Id::new(station.callsign, ssid)),
+        (None, None) => Err(Malformed::new("dial.ssid", "the endpoint leaves its SSID open")),
+        (Some(_), Some(_)) => Err(Malformed::new("dial.ssid", "the endpoint names its SSID")),
+    }
+}
+
 fn attempt(number: u16, of: u16) -> Attempt {
     Attempt { number: number.into(), of: of.into() }
 }
 
 impl Dials for Ax25 {
+    fn source(name: &ax25::Name, dial: &ax25::Dial) -> Result<station::Id, Malformed> {
+        whole(name.station, dial.ssid)
+    }
+
     fn progress(
         said: session::Progress,
         dial: &ax25::Dial,
@@ -64,6 +78,14 @@ impl Dials for Ax25 {
 }
 
 impl Dials for Netrom {
+    fn source(name: &netrom::Name, dial: &netrom::Dial) -> Result<station::Id, Malformed> {
+        let station = match name {
+            netrom::Name::Station { id, .. } => (*id).into(),
+            netrom::Name::AnySsid(callsign) => Pattern { callsign: *callsign, ssid: None },
+        };
+        whole(station, dial.ssid)
+    }
+
     fn progress(
         said: session::Progress,
         _dial: &netrom::Dial,
@@ -91,6 +113,10 @@ impl Dials for Netrom {
 }
 
 impl Dials for Rose {
+    fn source(name: &rose::Station, _dial: &rose::Dial) -> Result<rose::Station, Malformed> {
+        Ok(*name)
+    }
+
     fn progress(
         said: session::Progress,
         _dial: &rose::Dial,
@@ -130,271 +156,178 @@ pub(crate) enum NotPlaced {
 
 pub(crate) type Placing<P> = Pin<Box<dyn Future<Output = Result<Placed<P>, NotPlaced>> + Send>>;
 
-pub(crate) struct Following<P: Protocol> {
-    pub(crate) events: mpsc::UnboundedSender<DialEvent<P>>,
-    pub(crate) replaced: CancellationToken,
-}
+type Rejecting = (Option<Clear>, oneshot::Sender<()>);
 
-type Followed = oneshot::Sender<Result<(), Status>>;
-
-enum Command<P: Protocol> {
-    Follow(Following<P>, Followed),
-    Reject(Option<Clear>, oneshot::Sender<Found>),
+pub(crate) struct Asked<P: Protocol> {
+    pub(crate) source: P::Source,
+    pub(crate) dial: P::Dial,
 }
 
 pub(crate) struct Handle<P: Protocol> {
-    commands: mpsc::UnboundedSender<Command<P>>,
-    dial: Arc<P::Dial>,
-    underway: Underway,
+    rejects: mpsc::UnboundedSender<Rejecting>,
+    asked: Arc<Asked<P>>,
+    since: Timestamp,
 }
 
 impl<P: Protocol> Clone for Handle<P> {
     fn clone(&self) -> Self {
-        Self {
-            commands: self.commands.clone(),
-            dial: Arc::clone(&self.dial),
-            underway: self.underway.clone(),
-        }
+        Self { rejects: self.rejects.clone(), asked: Arc::clone(&self.asked), since: self.since }
     }
 }
 
 impl<P: Protocol> Handle<P> {
-    pub(crate) fn asks_for(&self, dial: &P::Dial) -> bool {
-        *self.dial == *dial
+    pub(crate) fn asked(&self) -> &Asked<P> {
+        &self.asked
     }
 
-    pub(crate) fn underway(&self) -> Option<(P::Dial, Timestamp)> {
-        self.underway.since().map(|since| ((*self.dial).clone(), since))
+    pub(crate) fn since(&self) -> Timestamp {
+        self.since
     }
 
-    pub(crate) fn follow(&self, following: Following<P>) -> oneshot::Receiver<Result<(), Status>> {
+    pub(crate) async fn reject(&self, clear: Option<Clear>) -> Option<()> {
         let (reply, replied) = oneshot::channel();
-        let _ = self.commands.send(Command::Follow(following, reply));
-        replied
-    }
-
-    pub(crate) async fn reject(&self, clear: Option<Clear>) -> Result<Found, Refused> {
-        let (reply, replied) = oneshot::channel();
-        self.commands.send(Command::Reject(clear, reply)).map_err(|_| Refused::Forgotten)?;
-        replied.await.map_err(|_| Refused::Forgotten)
+        self.rejects.send((clear, reply)).ok()?;
+        replied.await.ok()
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Requests(Mutex<HashMap<(Number, RequestId), Number>>);
+pub(crate) struct Connecting<P: Dials> {
+    events: mpsc::UnboundedReceiver<ConnectEvent<P>>,
+    table: Arc<Table<P>>,
+}
 
-pub(crate) type Request = (Number, RequestId);
-
-impl Requests {
-    pub(crate) fn held(&self) -> MutexGuard<'_, HashMap<Request, Number>> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    pub(crate) fn reap(&self, client: Number) {
-        self.held().retain(|(owner, _), _| *owner != client);
+impl<P: Dials> Connecting<P> {
+    pub(crate) async fn next(&mut self) -> Option<ConnectEvent<P>> {
+        self.events.recv().await
     }
 }
 
-struct Report<P: Protocol> {
-    dialing: DialEvent<P>,
-    latest: Option<P::Progress>,
-    outcome: Option<Outcome<P>>,
-    following: Option<Following<P>>,
+impl<P: Dials> Drop for Connecting<P> {
+    fn drop(&mut self) {
+        self.events.close();
+        while let Ok(unread) = self.events.try_recv() {
+            let_go(&self.table, &unread);
+        }
+    }
 }
 
-impl<P: Protocol> Report<P> {
-    fn follow(&mut self, following: Following<P>) {
-        if let Some(old) = self.following.take() {
-            old.replaced.cancel();
-        }
-        let stands = match (&self.outcome, &self.latest) {
-            (Some(outcome), _) => Some(DialEvent::Outcome(outcome.clone())),
-            (None, latest) => latest.clone().map(DialEvent::Progress),
-        };
-        for event in std::iter::once(self.dialing.clone()).chain(stands) {
-            let _ = following.events.send(event);
-        }
-        self.following = self.outcome.is_none().then_some(following);
-    }
-
-    fn progress(&mut self, progress: P::Progress) {
-        if let Some(following) = &self.following {
-            let _ = following.events.send(DialEvent::Progress(progress.clone()));
-        }
-        self.latest = Some(progress);
-    }
-
-    fn over(&mut self, outcome: Outcome<P>) {
-        if let Some(following) = self.following.take() {
-            let _ = following.events.send(DialEvent::Outcome(outcome.clone()));
-        }
-        self.outcome = Some(outcome);
-    }
-
-    fn found(&self) -> Found {
-        match self.outcome {
-            Some(Outcome::Connected(_)) => Found::Connected,
-            Some(Outcome::Failed(_)) => Found::Ended,
-            None => Found::Live,
-        }
-    }
-
-    fn answer(&mut self, command: Command<P>) {
-        match command {
-            Command::Follow(following, reply) => {
-                self.follow(following);
-                let _ = reply.send(Ok(()));
-            }
-            Command::Reject(_, reply) => drop(reply.send(self.found())),
-        }
+fn let_go<P: Dials>(table: &Table<P>, unread: &ConnectEvent<P>) {
+    if let ConnectEvent::Outcome(Outcome::Connected(connected)) = unread {
+        table.forget_circuit(Number(connected.number));
     }
 }
 
 pub(crate) struct Setup<P: Dials> {
-    pub(crate) request: Request,
-    pub(crate) dial: P::Dial,
-    pub(crate) placing: Placing<P>,
+    pub(crate) owner: Number,
+    pub(crate) asked: Asked<P>,
+    pub(crate) placed: Result<Placed<P>, Local>,
     pub(crate) table: Arc<Table<P>>,
-    pub(crate) requests: Arc<Requests>,
     pub(crate) switch: switch::Handle,
 }
 
 struct Call<P: Dials> {
-    number: Number,
-    request: Request,
-    dial: Arc<P::Dial>,
-    commands: mpsc::UnboundedReceiver<Command<P>>,
+    names: Names,
+    asked: Arc<Asked<P>>,
+    rejects: mpsc::UnboundedReceiver<Rejecting>,
+    events: mpsc::UnboundedSender<ConnectEvent<P>>,
     table: Arc<Table<P>>,
-    requests: Arc<Requests>,
     switch: switch::Handle,
-    underway: Underway,
 }
 
-pub(crate) fn start<P: Dials>(
-    setup: Setup<P>,
-    retention: impl Future<Output = ()> + Send + 'static,
-) -> Result<(Number, Handle<P>), Refused> {
-    let Setup { request, dial, placing, table, requests, switch } = setup;
-    let (commands, received) = mpsc::unbounded_channel();
-    let dial = Arc::new(dial);
-    let underway = Underway::begin();
-    let handle = Handle { commands, dial: Arc::clone(&dial), underway: underway.clone() };
-    let (dialed, number) = table.dial(request.0, handle.clone())?;
-    let dialing = DialEvent::Dialing { dialed, number: number.0 };
-    let call =
-        Call { number, request, dial, commands: received, table, requests, switch, underway };
-    tokio::spawn(call.run(dialing, placing, retention));
-    Ok((number, handle))
+pub(crate) fn start<P: Dials>(setup: Setup<P>) -> Result<Connecting<P>, Refused> {
+    let Setup { owner, asked, placed, table, switch } = setup;
+    let (rejects, rejected) = mpsc::unbounded_channel();
+    let (events, said) = mpsc::unbounded_channel();
+    let asked = Arc::new(asked);
+    let handle = Handle { rejects, asked: Arc::clone(&asked), since: Timestamp::now() };
+    let (dialed, number) = table.dial(owner, handle)?;
+    let _ = events.send(ConnectEvent::Dialing { dialed, number: number.0 });
+    let connecting = Connecting { events: said, table: Arc::clone(&table) };
+    let names = Names { number, owner };
+    let call = Call { names, asked, rejects: rejected, events, table, switch };
+    tokio::spawn(call.run(placed));
+    Ok(connecting)
 }
 
-enum Over<P: Protocol> {
-    Outcome(Outcome<P>),
-    Abandoned(oneshot::Sender<Found>),
-    OwnerGone,
+struct Over<P: Protocol> {
+    outcome: Outcome<P>,
+    reply: Option<oneshot::Sender<()>>,
+}
+
+impl<P: Protocol> From<Outcome<P>> for Over<P> {
+    fn from(outcome: Outcome<P>) -> Self {
+        Self { outcome, reply: None }
+    }
+}
+
+impl<P: Protocol> From<Local> for Over<P> {
+    fn from(why: Local) -> Self {
+        Outcome::Failed(Cause::Local(why)).into()
+    }
 }
 
 impl<P: Dials> Call<P> {
-    async fn run(
-        mut self,
-        dialing: DialEvent<P>,
-        placing: Placing<P>,
-        retention: impl Future<Output = ()>,
-    ) {
-        let mut report = Report { dialing, latest: None, outcome: None, following: None };
-        let over = match placing.await {
-            Ok(placed) => self.follow_up(placed, &mut report).await,
-            Err(NotPlaced::Failed(why)) => Over::Outcome(Outcome::Failed(Cause::Local(why))),
-            Err(NotPlaced::Refused(why)) => return self.refuse(&why),
-        };
-        self.underway.end();
-        match over {
-            Over::Outcome(outcome) => report.over(outcome),
-            Over::Abandoned(reply) => {
-                report.over(Outcome::Failed(Cause::Local(Local::Abandoned)));
-                let _ = reply.send(Found::Live);
+    async fn run(mut self, placed: Result<Placed<P>, Local>) {
+        match placed {
+            Ok(placed) => {
+                let over = self.follow(placed).await;
+                self.over(over);
             }
-            Over::OwnerGone => {
-                return report.over(Outcome::Failed(Cause::Local(Local::OwnerGone)));
-            }
+            Err(why) => self.over(why.into()),
         }
-        self.remembered(report, retention).await;
     }
 
-    async fn follow_up(&mut self, placed: Placed<P>, report: &mut Report<P>) -> Over<P> {
-        let Placed { mut session, established } = placed;
+    fn over(&self, Over { outcome, reply }: Over<P>) {
+        self.table.forget_dialed(self.names.number);
+        if let Err(unread) = self.events.send(ConnectEvent::Outcome(outcome)) {
+            let_go(&self.table, &unread.0);
+        }
+        if let Some(reply) = reply {
+            let _ = reply.send(());
+        }
+    }
+
+    async fn follow(&mut self, Placed { mut session, established }: Placed<P>) -> Over<P> {
         loop {
             tokio::select! {
                 biased;
                 said = session.recv() => match said {
-                    Some(Received::Progress(said)) => {
-                        let link = |beneath| self.switch.link_on(beneath);
-                        if let Some(progress) = P::progress(said, &self.dial, link) {
-                            report.progress(progress);
-                        }
-                    }
+                    Some(Received::Progress(said)) => self.report(said),
                     Some(Received::Connected(up)) => {
                         let held = Up { session, heard: VecDeque::new(), inbound: false };
-                        let connected =
-                            self.table.connect(self.request.0, established(&up), held);
-                        return connected.map_or(Over::OwnerGone, |connected| {
-                            Over::Outcome(Outcome::Connected(connected))
-                        });
+                        let connected = self.table.connect(self.names, established(&up), held);
+                        return connected
+                            .map_or(Local::OwnerGone.into(), |up| Outcome::Connected(up).into());
                     }
-                    Some(Received::Closed(why)) => {
-                        return Over::Outcome(Outcome::Failed(P::failed(why)));
-                    }
+                    Some(Received::Closed(why)) => return Outcome::Failed(P::failed(why)).into(),
                     Some(
                         Received::Data { .. }
                         | Received::Qualified(_)
                         | Received::Reset(_)
                         | Received::Lost(_),
                     ) => {}
-                    None => return Over::Outcome(Outcome::Failed(Cause::Local(Local::Stopping))),
+                    None => return Local::Stopping.into(),
                 },
-                command = self.commands.recv() => match command {
-                    Some(Command::Reject(clear, reply)) => {
-                        session.hang_up(clear);
-                        return Over::Abandoned(reply);
-                    }
-                    Some(command) => report.answer(command),
-                    None => {
+                rejected = self.rejects.recv() => {
+                    let Some((clear, reply)) = rejected else {
                         session.hang_up(None);
-                        return Over::OwnerGone;
-                    }
-                },
+                        return Local::OwnerGone.into();
+                    };
+                    session.hang_up(clear);
+                    return Over { reply: Some(reply), ..Local::Abandoned.into() };
+                }
+                () = self.events.closed() => {
+                    session.hang_up(None);
+                    return Local::Abandoned.into();
+                }
             }
         }
     }
 
-    fn forget(&self) {
-        self.requests.held().remove(&self.request);
-        self.table.forget_dialed(self.number);
-    }
-
-    fn refuse(mut self, why: &Status) {
-        self.forget();
-        while let Ok(command) = self.commands.try_recv() {
-            match command {
-                Command::Follow(_, reply) => drop(reply.send(Err(why.clone()))),
-                Command::Reject(_, reply) => drop(reply.send(Found::Ended)),
-            }
-        }
-    }
-
-    async fn remembered(mut self, mut report: Report<P>, retention: impl Future<Output = ()>) {
-        let mut retention = std::pin::pin!(retention);
-        loop {
-            tokio::select! {
-                () = &mut retention => break,
-                command = self.commands.recv() => match command {
-                    Some(command) => report.answer(command),
-                    None => return,
-                },
-            }
-        }
-        self.forget();
-        while let Ok(command) = self.commands.try_recv() {
-            report.answer(command);
+    fn report(&self, said: session::Progress) {
+        let link = |beneath| self.switch.link_on(beneath);
+        if let Some(progress) = P::progress(said, &self.asked.dial, link) {
+            let _ = self.events.send(ConnectEvent::Progress(progress));
         }
     }
 }

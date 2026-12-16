@@ -39,7 +39,11 @@ fn callsign(text: &str) -> Result<station::Callsign, Malformed> {
     station::Callsign::new(text).map_err(|why| Malformed::new("callsign", why))
 }
 
-fn ssid(n: u32) -> Result<station::Ssid, Malformed> {
+pub(super) fn ssid_number(ssid: station::Ssid) -> u32 {
+    u8::from(ssid).into()
+}
+
+pub(super) fn ssid(n: u32) -> Result<station::Ssid, Malformed> {
     u8::try_from(n)
         .ok()
         .and_then(station::Ssid::from_repr)
@@ -59,10 +63,7 @@ impl TryFrom<v1::ax25::Pattern> for station::Pattern {
 
 impl From<station::Pattern> for v1::ax25::Pattern {
     fn from(pattern: station::Pattern) -> Self {
-        Self {
-            callsign: pattern.callsign.to_string(),
-            ssid: pattern.ssid.map(|ssid| u32::from(u8::from(ssid))),
-        }
+        Self { callsign: pattern.callsign.to_string(), ssid: pattern.ssid.map(ssid_number) }
     }
 }
 
@@ -295,7 +296,7 @@ impl From<Name> for v1::ax25::Name {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dial {
     pub destination: station::Id,
-    pub source: station::Id,
+    pub ssid: Option<station::Ssid>,
     pub via: Path,
     pub port: Option<port::Name>,
     pub mode: Option<Mode>,
@@ -308,7 +309,7 @@ impl TryFrom<v1::ax25::Dial> for Dial {
     fn try_from(dial: v1::ax25::Dial) -> Result<Self, Malformed> {
         Ok(Self {
             destination: required(dial.destination, "destination")?,
-            source: required(dial.source, "source")?,
+            ssid: dial.ssid.map(ssid).transpose()?,
             via: Path::parse("via", dial.via)?,
             port: dial.port.map(|port| port_name("port", &port)).transpose()?,
             mode: optional(dial.mode, "mode")?,
@@ -321,7 +322,7 @@ impl From<Dial> for v1::ax25::Dial {
     fn from(dial: Dial) -> Self {
         Self {
             destination: Some(dial.destination.into()),
-            source: Some(dial.source.into()),
+            ssid: dial.ssid.map(ssid_number),
             via: dial.via.wire(),
             port: dial.port.map(String::from),
             mode: dial.mode.map(Into::into),

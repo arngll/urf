@@ -10,6 +10,7 @@ use urf::wire::{Found, Local, Settings};
 
 use super::calls::{Table, Underway};
 use super::circuit::Up;
+use super::descriptor::Names;
 use super::rings::Rings;
 use super::{Number, Refused};
 use crate::listener::Answer;
@@ -198,7 +199,7 @@ enum Reply<P: Protocol> {
 }
 
 pub(crate) struct Call<P: Rings> {
-    pub(crate) owner: Number,
+    pub(crate) names: Names,
     pub(crate) caller: P::Caller,
     pub(crate) waiting: Waiting<P::Setting>,
     pub(crate) mailbox: Mailbox<P>,
@@ -237,7 +238,7 @@ impl<P: Rings> Call<P> {
                 command @ Command::Reject(..) => break Ok(command),
             }
         };
-        let Self { owner, caller, waiting, mailbox, table, switch } = self;
+        let Self { names, caller, waiting, mailbox, table, switch } = self;
         let (over, reply) = match asked {
             Ok(Command::Answer(settings, reply)) => {
                 let over = match waiting.accept(settings.clone()).await {
@@ -246,7 +247,7 @@ impl<P: Rings> Call<P> {
                             switch.link_on(beneath)
                         });
                         table
-                            .connect(owner, established, held)
+                            .connect(names, established, held)
                             .map_or(Over::Abandoned(Cause::Local(Local::OwnerGone)), Over::Answered)
                     }
                     Err(why) => Over::Abandoned(P::ended(why)),

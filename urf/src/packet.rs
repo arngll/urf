@@ -11,7 +11,6 @@ mod protocols;
 mod station;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use packet_api::v1;
@@ -29,7 +28,6 @@ pub use monitor::Monitor;
 pub use protocols::{Binds, Calls};
 
 use crate::retry::Backoff;
-use crate::wire::calls::RequestId;
 use crate::wire::station::{Client, Registered};
 use crate::wire::{Malformed, status};
 use protocols::{Line, Named};
@@ -147,7 +145,6 @@ struct Inner {
     channel: Channel,
     current: watch::Sender<Registration>,
     renewing: Mutex<()>,
-    dialed: AtomicU64,
 }
 
 impl Drop for Inner {
@@ -166,7 +163,6 @@ impl Handle {
             channel,
             current: watch::Sender::new(current),
             renewing: Mutex::default(),
-            dialed: AtomicU64::default(),
         })))
     }
 
@@ -176,10 +172,6 @@ impl Handle {
 
     fn held(&self) -> Held {
         Held { handle: self.clone(), registration: self.0.current.borrow().clone() }
-    }
-
-    fn request_id(&self) -> RequestId {
-        RequestId::from(self.0.dialed.fetch_add(1, Ordering::Relaxed))
     }
 
     async fn renew(&self, stale: &Registration) -> Result<(), Error> {

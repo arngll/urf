@@ -272,15 +272,15 @@ impl Attached {
     }
 
     async fn connect(&self, endpoint: Endpoint) -> Result<session::Established, ProtocolError> {
-        use protocols::{Ax25, Rose};
+        use protocols::Ax25;
         let handle = self.handle()?;
         let called = endpoint.to_string();
         let placed = match calls::Dial::try_from(endpoint).map_err(failed)? {
-            calls::Dial::Ax25(dial) => established(handle.call::<Ax25>(dial).await),
+            calls::Dial::Ax25 { from, dial } => established(handle.call::<Ax25>(from, dial).await),
             calls::Dial::Netrom { name, user } => {
                 established(handle.call_node_or_alias(name, user).await)
             }
-            calls::Dial::Rose(dial) => established(handle.call::<Rose>(dial).await),
+            calls::Dial::Rose { user, dial } => established(handle.call_rose(user, dial).await),
         };
         if let Err(why) = &placed {
             log::info!("call to {called} failed: {why}");

@@ -68,15 +68,22 @@ struct Attaching<P: Rings> {
     reply: oneshot::Sender<Result<(), Malformed>>,
 }
 
-pub(crate) struct Handle<P: Rings>(mpsc::UnboundedSender<Message<P>>);
+pub(crate) struct Handle<P: Rings> {
+    messages: mpsc::UnboundedSender<Message<P>>,
+    call: Number,
+}
 
 impl<P: Rings> Clone for Handle<P> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self { messages: self.messages.clone(), call: self.call }
     }
 }
 
 impl<P: Rings> Handle<P> {
+    pub(crate) fn call(&self) -> Number {
+        self.call
+    }
+
     pub(crate) async fn attach(
         &self,
         attach: Attach<P>,
@@ -85,22 +92,22 @@ impl<P: Rings> Handle<P> {
     ) -> Result<(), Status> {
         let (reply, replied) = oneshot::channel();
         let attaching = Attaching { attach, written, said, reply };
-        self.0.send(Message::Attach(attaching)).map_err(|_| Refused::Forgotten)?;
+        self.messages.send(Message::Attach(attaching)).map_err(|_| Refused::Forgotten)?;
         Ok(replied.await.map_err(|_| Refused::Forgotten)??)
     }
 
     pub(crate) async fn status(&self) -> Result<CircuitStatus<P>, Refused> {
         let (reply, replied) = oneshot::channel();
-        self.0.send(Message::Status(reply)).map_err(|_| Refused::Forgotten)?;
+        self.messages.send(Message::Status(reply)).map_err(|_| Refused::Forgotten)?;
         replied.await.map_err(|_| Refused::Forgotten)
     }
 }
 
 pub(crate) struct Mailbox<P: Rings>(mpsc::UnboundedReceiver<Message<P>>);
 
-pub(crate) fn mailbox<P: Rings>() -> (Handle<P>, Mailbox<P>) {
-    let (handle, mailbox) = mpsc::unbounded_channel();
-    (Handle(handle), Mailbox(mailbox))
+pub(crate) fn mailbox<P: Rings>(call: Number) -> (Handle<P>, Mailbox<P>) {
+    let (messages, mailbox) = mpsc::unbounded_channel();
+    (Handle { messages, call }, Mailbox(mailbox))
 }
 
 enum Waiting<P: Rings> {

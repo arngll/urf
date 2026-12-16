@@ -10,6 +10,7 @@ use urf::wire::calls::{
 
 use super::circuit::{self, Up};
 use super::descriptor::{Descriptor, Names};
+use super::dialing::Asked;
 use super::rings::Rings;
 use super::shelf::Shelf;
 use super::{Number, Refused, clients, dialing, ringing};
@@ -111,18 +112,22 @@ impl<P: Rings> Table<P> {
         locked(&self.circuits).get(number).cloned()
     }
 
+    pub(crate) fn became(&self, call: Number) -> bool {
+        locked(&self.circuits).all().any(|(_, circuit)| circuit.call() == call)
+    }
+
     pub(crate) fn forget_circuit(&self, number: Number) {
         let _ = locked(&self.circuits).take(number);
     }
 
     pub(crate) fn connect(
         self: &Arc<Self>,
-        owner: Number,
+        call: Names,
         established: P::Established,
         up: Up,
     ) -> Result<Connected<P>, Refused> {
-        let (handle, mailbox) = circuit::mailbox();
-        let (circuit, number) = self.hold(&self.circuits, owner, handle)?;
+        let (handle, mailbox) = circuit::mailbox(call.number);
+        let (circuit, number) = self.hold(&self.circuits, call.owner, handle)?;
         let (table, retention) = (Arc::downgrade(self), Arc::clone(&self.retention));
         let setup = circuit::Setup { number, up, mailbox, table, retention };
         circuit::start(setup, &established);
@@ -135,11 +140,17 @@ impl<P: Rings> Table<P> {
 
     pub(crate) fn all_dialed(&self, client: Number) -> Vec<DialedStatus<P>> {
         let described = |(names, call): (Names, dialing::Handle<P>)| {
-            let (dial, since) = call.underway()?;
-            let dialed = self.own(client, names);
-            Some(DialedStatus { number: names.number.0, dialed, dial, since })
+            let Asked { source, dial } = call.asked();
+            let (number, dialed) = (names.number.0, self.own(client, names));
+            DialedStatus {
+                number,
+                dialed,
+                source: *source,
+                dial: dial.clone(),
+                since: call.since(),
+            }
         };
-        all(&self.dialed).into_iter().filter_map(described).collect()
+        all(&self.dialed).into_iter().map(described).collect()
     }
 
     pub(crate) fn all_ringing(&self, client: Number) -> Vec<(Number, RingingStatus<P>)> {

@@ -48,7 +48,7 @@ use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
 use urf::types::rose::Address;
 use urf::types::station;
 use urf::wire::Settings;
-use urf::wire::rose::{Dial, OptionName, Setting};
+use urf::wire::rose::{Dial, OptionName, Setting, Station};
 
 use crate::listener::{Incoming, NotTaken};
 use crate::neighbor::{Linked, Links};
@@ -82,11 +82,10 @@ const GOODBYE: Clear = Clear { cause: 0, diagnostic: 0 };
 #[derive(Clone)]
 pub(crate) struct Handle {
     commands: crossbeam_channel::Sender<Command>,
-    address: Address,
 }
 
 pub(crate) enum Command {
-    Connect { dial: Box<Dial>, session: Attachment },
+    Connect { from: Station, dial: Box<Dial>, session: Attachment },
     Routes(Routes<Via<port::Num>>),
     Shutdown,
 }
@@ -96,16 +95,12 @@ pub(crate) enum Command {
 pub(crate) struct NoRose;
 
 impl Handle {
-    pub(crate) fn address(&self) -> Address {
-        self.address
-    }
-
     /// Place the call `dial` asks for.  The session hears
     /// `Connected`, or `Closed` with why not.
-    pub(crate) fn connect(&self, dial: Dial) -> Result<session::Session, NoRose> {
+    pub(crate) fn connect(&self, from: Station, dial: Dial) -> Result<session::Session, NoRose> {
         let (attachment, session) = session::attach();
         self.commands
-            .send(Command::Connect { dial: Box::new(dial), session: attachment })
+            .send(Command::Connect { from, dial: Box::new(dial), session: attachment })
             .map_err(|_| NoRose)?;
         Ok(session)
     }
@@ -165,7 +160,7 @@ pub(crate) fn start(setup: Setup) -> std::io::Result<(Handle, std::thread::JoinH
 /// way to it.
 pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Rose) {
     let (commands, commands_rx) = crossbeam_channel::unbounded();
-    (Handle { commands, address: setup.address }, Rose::new(setup, commands_rx, now))
+    (Handle { commands }, Rose::new(setup, commands_rx, now))
 }
 
 // ---------------------------------------------------------------------------
@@ -192,7 +187,7 @@ impl Served {
 /// with the digipeaters on each side.
 struct Placing {
     called: Party,
-    calling: station::Id,
+    calling: Station,
     calling_digis: Vec<station::Id>,
     options: Settings<Setting>,
 }
@@ -475,7 +470,9 @@ impl served::Thread for Rose {
                 self.shutdown();
                 return false;
             }
-            Picked::Command(Command::Connect { dial, session }) => self.connect(*dial, session),
+            Picked::Command(Command::Connect { from, dial, session }) => {
+                self.connect(from, *dial, session);
+            }
             Picked::Command(Command::Routes(routes)) => self.routes = routes,
             Picked::Session(key, Ok(Request::Data { data, .. })) => {
                 self.served_mut(key).into_iter().for_each(served::Served::took);
@@ -1230,16 +1227,16 @@ impl Rose {
 
     /// Place a call for the session server, from this node under the
     /// `user` it names.
-    fn connect(&mut self, dial: Dial, attachment: Attachment) {
-        let Dial { destination, called, user, via, options } = dial;
+    fn connect(&mut self, from: Station, dial: Dial, attachment: Attachment) {
+        let Dial { destination, called, via, options } = dial;
         self.place(
             Placing {
                 called: Party {
                     address: destination,
-                    call: called.unwrap_or(user),
+                    call: called.unwrap_or(from.callsign),
                     digis: via.into_vec(),
                 },
-                calling: user,
+                calling: from,
                 calling_digis: vec![],
                 options,
             },
@@ -1296,7 +1293,7 @@ impl Rose {
             self.place(
                 Placing {
                     called: Party { address: dst, call: called, digis: user.access.digis },
-                    calling: user_call,
+                    calling: Station { address: self.address, callsign: user_call },
                     calling_digis: user.digis,
                     options: Settings::default(),
                 },
@@ -1309,7 +1306,7 @@ impl Rose {
     /// answers at is served here, over the loopback.
     fn place(&mut self, placing: Placing, attachment: Attachment) {
         let dst = placing.called.address;
-        let user = placing.calling;
+        let Station { address, callsign: user } = placing.calling;
         let bound = self.serves(dst, placing.called.call);
         if bound || self.takes_calls_for(dst) {
             match self.user_port.filter(|_| !bound) {
@@ -1330,7 +1327,7 @@ impl Rose {
         let called = placing.called.call;
         let facilities = Facilities {
             called: placing.called,
-            calling: Party { address: self.address, call: user, digis: placing.calling_digis },
+            calling: Party { address, call: user, digis: placing.calling_digis },
             rand: Some(self.next_call_id()),
             failed: None,
         };
@@ -1354,7 +1351,8 @@ impl Rose {
 
     fn call_user_here(&mut self, port: port::Num, placing: Placing, attachment: Attachment) {
         let Placing { called, calling, calling_digis, options } = placing;
-        let calling = Party { address: self.address, call: calling, digis: calling_digis };
+        let Station { address, callsign: call } = calling;
+        let calling = Party { address, call, digis: calling_digis };
         match self.link_to_user(port, &called, &calling) {
             Ok(link) => {
                 let (theirs, call) = session::attach();
@@ -1375,9 +1373,9 @@ impl Rose {
     /// loopback.
     fn over_the_loopback(&self, placing: Placing, attachment: Attachment) {
         let (dst, callsign) = (placing.called.address, placing.called.call);
-        let user = placing.calling;
+        let Station { address: calling, callsign: user } = placing.calling;
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
-        let (here, node) = (self.address, self.node);
+        let node = self.node;
         crate::loopback::hand_over(
             self.switch.listeners(),
             attachment,
@@ -1388,7 +1386,7 @@ impl Rose {
                 port: crate::port::LOCAL,
                 called: dst,
                 callsign,
-                calling: here,
+                calling,
                 user,
                 via: vec![],
                 neighbor: node,

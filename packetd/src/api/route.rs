@@ -32,6 +32,7 @@ pub(crate) enum NotRouted {
 
 impl Route {
     pub(crate) fn of(
+        source: station::Id,
         dial: &Dial,
         answered_here: bool,
         ports: &[Port],
@@ -51,7 +52,7 @@ impl Route {
             }
             None if answered_here && dial.via.is_empty() => Self::Loopback,
             None => Self::configured(dial, neighbors)?
-                .or_else(|| Self::from_source(dial, ports))
+                .or_else(|| Self::from_source(source, dial, ports))
                 .ok_or(NotRouted::NoRoute)?,
         };
         if route.offers(dial, ports) { Ok(route) } else { Err(NotRouted::ModeNotOffered) }
@@ -76,8 +77,8 @@ impl Route {
         Ok(Some(Self::Port { port, via: dial.via.clone() }))
     }
 
-    fn from_source(dial: &Dial, ports: &[Port]) -> Option<Self> {
-        let sources = ports.iter().filter(|port| port.callsign == Some(dial.source));
+    fn from_source(source: station::Id, dial: &Dial, ports: &[Port]) -> Option<Self> {
+        let sources = ports.iter().filter(|port| port.callsign == Some(source));
         let port = sources.map(|port| port.num).min()?;
         Some(Self::Port { port, via: dial.via.clone() })
     }
@@ -97,16 +98,17 @@ impl Route {
     pub(crate) fn place(
         self,
         switch: &switch::Handle,
+        source: station::Id,
         dial: &Dial,
         mode: Option<Mode>,
     ) -> Result<Session, CallRefused> {
         match self {
             Self::Loopback => {
-                let key = (dial.source, dial.destination);
+                let key = (source, dial.destination);
                 Ok(crate::loopback::serve(switch.listeners(), key, dial.options.clone()))
             }
             Self::Port { port, via } => {
-                let key = LinkKey { port, remote: dial.destination, local: dial.source };
+                let key = LinkKey { port, remote: dial.destination, local: source };
                 switch.dial(key, via.to_vec(), mode, &dial.options)
             }
         }

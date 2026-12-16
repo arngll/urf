@@ -69,7 +69,7 @@ message Name {
 
 message Dial {
   Address destination = 1;
-  Address source = 2;              // HO1
+  optional uint32 ssid = 2;
   repeated Address via = 3;        // 0-8, in order; part of the address
   optional string port = 4;        // TY8
   optional packet.v1.LinkMode mode = 5;
@@ -260,7 +260,7 @@ message Frame {
 
 service Ax25 {
   rpc Listen (ListenRequest) returns (stream ListenEvent);
-  rpc Dial   (DialRequest)   returns (stream DialEvent);
+  rpc Connect (ConnectRequest) returns (stream ConnectEvent);
   rpc Attach (stream AttachRequest) returns (stream AttachEvent);
 }
 
@@ -342,8 +342,8 @@ message Reject {
   }
 }
 
-message DialRequest {
-  bytes request_id = 1;                    // DL2
+message ConnectRequest {
+  Endpoint endpoint = 1;
   Dial dial = 2;
 }
 
@@ -365,7 +365,7 @@ message Failed {
   }
 }
 
-message DialEvent {
+message ConnectEvent {
   oneof event {
     Dialing dialing = 1;
     Progress progress = 2;
@@ -460,8 +460,9 @@ message Offered {
 message DialedStatus {
   uint64 number = 1;                       // DS5
   optional Dialed dialed = 2;
-  Dial dial = 3;
-  google.protobuf.Timestamp since = 4;
+  Address source = 3;
+  Dial dial = 4;
+  google.protobuf.Timestamp since = 5;
 }
 
 message RingingStatus {

@@ -52,7 +52,10 @@ impl Handle {
         Ok(Endpoint { arrivals })
     }
 
-    async fn bound<B: Binds>(&self, asked: &B::Bind) -> Result<(Held, B::Descriptor), Error> {
+    pub(super) async fn bound<B: Binds>(
+        &self,
+        asked: &B::Bind,
+    ) -> Result<(Held, B::Descriptor), Error> {
         let (held, bound) = self
             .ask(|line| {
                 let protocol = Some(B::bind(asked.clone()));
@@ -134,8 +137,14 @@ impl<B: Binds> Listening<B> {
     }
 
     async fn close(&self) {
-        let endpoint = Some(B::close(self.endpoint.clone()));
-        let closing = self.held.ask(|line| async move {
+        self.held.close::<B>(self.endpoint.clone()).await;
+    }
+}
+
+impl Held {
+    pub(super) async fn close<B: Binds>(&self, endpoint: B::Descriptor) {
+        let endpoint = Some(B::close(endpoint));
+        let closing = self.ask(|line| async move {
             PacketClient::new(line).close(v1::CloseRequest { endpoint }).await
         });
         if let Err(why) = closing.await {

@@ -117,7 +117,8 @@ impl<P: Rings> Task<P> {
             return;
         };
         let ring = Ring { ringing, number: number.0, caller: caller.clone() };
-        let call = Call { owner, caller, waiting, mailbox, table, switch: switch.clone() };
+        let names = Names { number, owner };
+        let call = Call { names, caller, waiting, mailbox, table, switch: switch.clone() };
         let (end, ended) = oneshot::channel();
         let (timer, answer_time) = (Arc::clone(&self.setup.timer), self.setup.answer_time);
         self.rings.spawn(async move {

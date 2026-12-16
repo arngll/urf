@@ -8,6 +8,7 @@ use packet_api::v1::station_server::Station as _;
 use protocol::ax25::{Frame, Unnumbered};
 use tokio::sync::oneshot;
 use tokio_stream::StreamExt;
+use tokio_stream::wrappers::UnboundedReceiverStream;
 use tonic::metadata::BinaryMetadataValue;
 use urf::codec::netrom::nodes::Nodes;
 use urf::types::netrom::Alias;
@@ -884,7 +885,7 @@ async fn a_call_is_placed_by_its_route_with_its_options_and_disconnected_when_gi
     let options = vec![ax25::Setting::Version(ax25::Version::V2_0)];
     let dial = ax25::Dial {
         destination: id("W1AW"),
-        source: id("KZ2X-7"),
+        ssid: None,
         via: Via::DIRECT,
         port: Some(port::Name::parse("vhf").unwrap()),
         mode: None,
@@ -895,8 +896,8 @@ async fn a_call_is_placed_by_its_route_with_its_options_and_disconnected_when_gi
         callsign: None,
         described: station.switch.mac(VHF).unwrap().described(),
     }];
-    let way = route::Route::of(&dial, false, &ports, &[]).unwrap();
-    let session = way.place(&station.switch, &dial, None).unwrap();
+    let way = route::Route::of(id("KZ2X-7"), &dial, false, &ports, &[]).unwrap();
+    let session = way.place(&station.switch, id("KZ2X-7"), &dial, None).unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     drop(session);
     let answer = Frame::response_u(id("KZ2X-7"), id("W1AW"), Unnumbered::Ua, Final::Final);
@@ -1477,7 +1478,7 @@ impl Station {
         source: &str,
         dial: netrom::Dial,
     ) -> Result<Events<v1::netrom::ConnectEvent>, Status> {
-        let endpoint = self.bind_netrom(client, source, &[]).await?.endpoint;
+        let endpoint = self.bind_netrom(client, source, &[]).await.unwrap().endpoint;
         let asked = ConnectRequest::<Netrom> { endpoint, dial };
         let placed = netrom_server::Netrom::connect(&self.service, from(client, asked.into()));
         Ok(placed.await?.into_inner())
@@ -1727,10 +1728,11 @@ async fn a_call_comes_from_an_address_no_other_client_holds() {
     let catch_all = Bind { name: ax25::Name { station: open, ports: vec![] }, ..ax25("KZ2X") };
     let catch_all = station.bind_ax25(&one, catch_all).await.unwrap().endpoint;
     station.bind_ax25(&two, on(&["vhf"], ax25("KZ2X-7"))).await.unwrap();
-    let as_ssid = |of| ax25::Dial { ssid: Some(id(of).ssid()), ..to_w1aw() };
-    let placed = station.connect_ax25(&one, &catch_all, as_ssid("KZ2X-7")).await;
+    let held = ax25::Dial { ssid: Some(id("KZ2X-7").ssid()), ..to_w1aw() };
+    let placed = station.connect_ax25(&one, &catch_all, held).await;
     assert_eq!(reason(&placed.err().unwrap()), ErrorReason::InUse);
-    let _events = station.connect_ax25(&one, &catch_all, as_ssid("KZ2X-8")).await.unwrap();
+    let free = ax25::Dial { ssid: Some(id("KZ2X-8").ssid()), ..to_w1aw() };
+    let _events = station.connect_ax25(&one, &catch_all, free).await.unwrap();
 }
 
 #[tokio::test]
@@ -1849,14 +1851,15 @@ async fn a_rose_call_given_up_tells_the_called_station_the_cause() {
         options: Settings::default(),
     };
     let elsewhere = X121::parse_str("2043651009").unwrap();
-    let source = |address| rose::Station { address, callsign: id("N7LEM") };
-    let refused = station.dial_rose(&client, source(elsewhere), dial.clone()).await;
+    let source = rose::Station { address: elsewhere, callsign: id("N7LEM") };
+    let refused = station.dial_rose(&client, source, dial.clone()).await;
     assert_eq!(reason(&refused.err().unwrap()), ErrorReason::NotConfigured);
     let covered = X121::parse_str("2043651002").unwrap();
-    let mut events = station.dial_rose(&client, source(covered), dial).await.unwrap();
+    let source = rose::Station { address: covered, ..source };
+    let mut events = station.dial_rose(&client, source, dial).await.unwrap();
     let dialed: calls::Dialed<Rose> = dialing(&mut events).await;
     let ring: Ring<Rose> = rung(&mut listening).await;
-    assert_eq!(ring.caller.remote, source(covered));
+    assert_eq!(ring.caller.remote, source);
     let cause = rose::Cause { cause: 0x11, diagnostic: 3 };
     let reject = Reject::<Rose> { call: Call::Dialed(dialed), clear: Some(cause) };
     let found = station.reject(&client, v1::reject_request::Protocol::Rose(reject.into())).await;

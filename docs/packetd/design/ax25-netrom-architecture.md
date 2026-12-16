@@ -4302,18 +4302,19 @@ bound address, so that a second one asking for it is refused as in
 use, and `api::shelf` the outcome of what has ended, until it is
 forgotten.
 
-An endpoint, a ringing call, a dialed call and a circuit are each a
-task of their own (`api::endpoint`, `api::ringing`, `api::dialing`,
-`api::circuit`), reached through a handle, and no stream owns any of
-them.  The link's `session::Session` belongs to the circuit's task,
-and a client reads and writes it through an attachment, one at a time,
-a new one replacing the old.  The attachment's window is the
-backpressure boundary: when the application is slow the stream's
-window fills, the circuit stops taking from the link, the link thread
-sees pressure, and the protocol machinery (RNR) propagates it to the
-peer (see Backpressure Summary).  What has been sent to an attachment
-and not yet acknowledged is kept in the circuit's `ledger`, so that a
-client that attaches again goes on from where it was.
+An endpoint, a ringing call, a dialed call and a circuit are each a task
+of their own (`api::endpoint`, `api::ringing`, `api::dialing`,
+`api::circuit`), reached through a handle.  An endpoint's task and a
+dialed call's end with the stream that started them.  The link's
+`session::Session` belongs to the circuit's task, and a client reads and
+writes it through an attachment, one at a time, a new one replacing the
+old.  The attachment's window is the backpressure boundary: when the
+application is slow the stream's window fills, the circuit stops taking
+from the link, the link thread sees pressure, and the protocol machinery
+(RNR) propagates it to the peer (see Backpressure Summary).  What has
+been sent to an attachment and not yet acknowledged is kept in the
+circuit's `ledger`, so that a client that attaches again goes on from
+where it was.
 
 An AX.25 call to a text service is held: the switch keeps the SABM
 unanswered (`switch::Held`) and offers the call to the listener, and
@@ -4617,12 +4618,17 @@ circuits riding it are rerouted where a route remains, and end with
 NET/ROM and ROSE frames it originates, are from the identity's node
 callsign and ROSE L2 callsign.
 
-**BN2.  Where a call comes from.**  An address belongs to the client
-whose endpoint is the most specific for it.  While one client holds
-`KZ2X` with any SSID, a call from `KZ2X-7` is refused to another with
-`IN_USE`, until the other binds `KZ2X-7` for itself.  An AX.25 source is
-looked up on the port the call goes out on, and the user of a ROSE call
-at the station's own X.121 address.
+**BN2.  Where a call comes from.**  The endpoint gives the source: an
+address for AX.25 and NET/ROM, with the SSID from the request if the
+endpoint leaves it open, and for ROSE an X.121 address and a callsign.
+An address belongs to the client whose endpoint is the most specific for
+it, so while one client holds `KZ2X` with any SSID and another has bound
+`KZ2X-7`, a call the first places as `KZ2X-7` is refused with `IN_USE`.
+An AX.25 call that names a port must name one its endpoint is bound on,
+and one that names none is routed as though the station had no other
+ports; the loopback is open to every endpoint.  A ROSE endpoint may be
+bound to any address, but a call from one that is neither the node's own
+nor one it covers is refused as `NOT_CONFIGURED`.
 
 **BN3 to BN5.  Unconnected packets.**  A port's largest frame is its N1,
 and bounds the information field of a UI or raw frame and the payload of
@@ -4659,13 +4665,27 @@ bound the port for good; at most 64 stations' are remembered.  The bound
 is on packets sent from then on.  It does not change the N1 of an AX.25
 circuit, which the two ends settled between them.
 
-**DL1, DL2.  A dialed call's stream.**  `Dial` answers once the call has
+**DL1.  A dialed call's stream.**  `Connect` answers once the call has
 been placed, has failed for a reason of the station's own such as having
 no route, or has been refused as a request.  A refused request makes no
-call and leaves its request ID free.  A request ID is the client's
-across all three protocols.  The stream queues every report of the
-call's progress for a client that is slow to read; the call's retries
-bound how many there are.
+call.  A call's task (`api::dialing`) holds the link's session until the
+call is over, and lasts no longer than the stream: when the stream is
+dropped, the session is hung up, which abandons the call as the protocol
+has it.  The stream queues every report of the call's progress for a
+client that is slow to read; the call's retries bound how many there are.
+
+When the call connects, its circuit goes into the table and `Connected`
+onto the stream.  If the stream ends with `Connected` still queued, the
+client cannot have learned of the circuit, so it is taken out of the
+table again, which disconnects it.  A `Connected` that packetd has
+already handed to the connection counts as delivered, and that is why a
+client that gives up on a call sends `Reject` and reads to the end of the
+stream, as the client library does when a program drops its call.
+
+Each circuit keeps the number of the call it came from.  A `Reject` of a
+call that is over finds by that number whether the call became a circuit
+that is still there, and answers that it connected; otherwise it answers
+that the call has ended.
 
 **RG1.  Every call is routed**, by the first of these that gives a
 route:

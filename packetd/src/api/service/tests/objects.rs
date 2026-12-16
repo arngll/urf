@@ -11,7 +11,7 @@ use urf::wire::station::{Objects, ProtocolObjects};
 use super::*;
 
 impl Station {
-    async fn objects(&self, client: &Client) -> Objects {
+    pub(super) async fn objects(&self, client: &Client) -> Objects {
         let reply = self.service.objects(from(client, v1::ObjectsRequest {})).await;
         reply.unwrap().into_inner().try_into().unwrap()
     }
@@ -29,7 +29,11 @@ impl Station {
         }
     }
 
-    async fn until<T>(&self, what: &str, mut holds: impl AsyncFnMut() -> Option<T>) -> T {
+    pub(super) async fn until<T>(
+        &self,
+        what: &str,
+        mut holds: impl AsyncFnMut() -> Option<T>,
+    ) -> T {
         let waited = async {
             loop {
                 if let Some(held) = holds().await {

@@ -144,16 +144,11 @@ pub(crate) struct Circuit {
     pub(crate) events: ReceiverStream<Event>,
 }
 
-fn asked(
-    port: &str,
-    from: station::Id,
-    path: &Path,
-    paclen: Option<Paclen>,
-) -> Result<ax25::Dial, Error> {
+fn asked(port: &str, path: &Path, paclen: Option<Paclen>) -> Result<ax25::Dial, Error> {
     let paclen = paclen.and_then(|paclen| Bounded::new(paclen.into())).map(ax25::Setting::Paclen);
     Ok(ax25::Dial {
         destination: path.dst,
-        source: from,
+        ssid: None,
         via: path.via.clone(),
         port: Some(port::Name::parse(port)?),
         mode: None,
@@ -169,7 +164,9 @@ pub(crate) async fn call(
     path: &Path,
     paclen: Option<Paclen>,
 ) -> Result<Circuit, Error> {
-    let dialing = client.dial::<Ax25>(asked(port, from, path, paclen)?).await?;
+    let dial = asked(port, path, paclen)?;
+    let name = ax25::Name { station: from.into(), ports: dial.port.iter().cloned().collect() };
+    let dialing = client.dial::<Ax25>(name, dial).await?;
     let mut placed = dialing.connected().await?;
     let ax25::Established { remote, ref effective, .. } = *placed.established();
     let up = Uplink { writer: placed.writer(), paclen: effective.paclen };
