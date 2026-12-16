@@ -7,7 +7,8 @@ use tokio::sync::{mpsc, oneshot};
 use urf::wire::calls::{Cause, Connected, ListenEvent, Outcome, Protocol, Ringing};
 use urf::wire::{Found, Local, Settings};
 
-use super::calls::{Table, Up};
+use super::calls::Table;
+use super::circuit::Up;
 use super::rings::Rings;
 use super::{Number, Refused};
 use crate::listener::Answer;

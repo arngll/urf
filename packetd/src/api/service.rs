@@ -28,6 +28,7 @@ use urf::wire::station::{Configuration, Configure, Registered};
 use urf::wire::{Found, Local, Malformed, netrom, optional, required, rose, status};
 
 use super::calls::Table;
+use super::circuit;
 use super::clients::{self, Contact};
 use super::descriptor::{Descriptor, Minter};
 use super::dialing::{self, Dials, Following, Placing, Requests};
@@ -47,7 +48,7 @@ use crate::sync::{Mutex, MutexGuard};
 use crate::{port, switch};
 
 const GRACE: Duration = Duration::from_secs(30);
-const RETENTION: Duration = Duration::from_secs(300);
+pub(crate) const RETENTION: Duration = Duration::from_secs(300);
 const LONGEST_ANSWER_TIME: Duration = Duration::from_secs(300);
 const BACKLOG: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
@@ -192,7 +193,7 @@ fn pattern(station: Pattern) -> Address {
 fn followed<E, W>(
     contact: Contact,
     replacing: CancellationToken,
-    events: impl Stream<Item = E> + Send + Unpin + 'static,
+    events: impl Stream<Item = Result<E, Status>> + Send + Unpin + 'static,
 ) -> Events<W>
 where
     W: From<E> + Send + 'static,
@@ -203,9 +204,10 @@ where
         tokio::select! {
             biased;
             () = replacing.cancelled() => Some((Err(replaced()), None)),
-            event = events.next() => {
-                event.map(|event| (Ok(event.into()), Some((contact, replacing, events))))
-            }
+            event = events.next() => event.map(|event| match event {
+                Ok(event) => (Ok(event.into()), Some((contact, replacing, events))),
+                Err(status) => (Err(status), None),
+            }),
         }
     }))
 }
@@ -221,11 +223,11 @@ impl Service {
             switch,
             stack,
             answer_timer: timers.answer,
-            retention_timer: timers.retention,
+            retention_timer: Arc::clone(&timers.retention),
             live: Mutex::new(Live::default()),
-            ax25: Arc::new(Table::new(clients.clone())),
-            netrom: Arc::new(Table::new(clients.clone())),
-            rose: Arc::new(Table::new(clients.clone())),
+            ax25: Arc::new(Table::new(clients.clone(), Arc::clone(&timers.retention))),
+            netrom: Arc::new(Table::new(clients.clone(), Arc::clone(&timers.retention))),
+            rose: Arc::new(Table::new(clients.clone(), timers.retention)),
             requests: Arc::default(),
             clients,
         }));
@@ -477,8 +479,33 @@ impl Service {
             call.follow(following)
         };
         followed_up.await.map_err(|_| stopping())??;
-        let received = UnboundedReceiverStream::new(received);
+        let received = UnboundedReceiverStream::new(received).map(Ok);
         Ok(Response::new(followed(contact, replacing, received)))
+    }
+
+    async fn attach_to<P, M, W>(
+        &self,
+        contact: Contact,
+        written: impl Stream<Item = Result<M, Status>> + Send + 'static,
+    ) -> Result<Response<Events<W>>, Status>
+    where
+        P: Rung,
+        calls::AttachRequest<P>: TryFrom<M, Error = calls::Unfit>,
+        M: Send + 'static,
+        W: From<calls::AttachEvent<P>> + Send + 'static,
+    {
+        let mut written: circuit::Written<P> = Box::pin(written.map(|read| {
+            let message = read.map_err(circuit::Unreadable::Over)?;
+            Ok(calls::AttachRequest::<P>::try_from(message)?)
+        }));
+        let attach = circuit::first(&mut written).await?;
+        let number = contact.ours(&attach.circuit)?;
+        let circuit = P::calls(&self.0).circuit(number)?;
+        let (events, received) = mpsc::channel(HANDED_OVER);
+        let replacing = contact.stream();
+        let said = Opened { events, replaced: replacing.clone() };
+        circuit.attach(attach, written, said).await?;
+        Ok(Response::new(followed(contact, replacing, ReceiverStream::new(received))))
     }
 
     fn reap(&self, client: Number) {
@@ -519,7 +546,7 @@ impl Service {
         let replacing = contact.stream();
         let opened = Opened { events, replaced: replacing.clone() };
         P::endpoints(&mut self.live()).get(number)?.endpoint.listen(opened);
-        Ok(Response::new(followed(contact, replacing, ReceiverStream::new(received))))
+        Ok(Response::new(followed(contact, replacing, ReceiverStream::new(received).map(Ok))))
     }
 }
 
@@ -797,9 +824,10 @@ macro_rules! calls_served {
 
             async fn attach(
                 &self,
-                _request: Request<Streaming<v1::$wire::AttachRequest>>,
+                request: Request<Streaming<v1::$wire::AttachRequest>>,
             ) -> Result<Response<Self::AttachStream>, Status> {
-                Err(later())
+                let contact = self.contact(&request)?;
+                self.attach_to::<$P, _, _>(contact, request.into_inner()).await
             }
         }
     )+};

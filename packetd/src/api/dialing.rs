@@ -12,7 +12,8 @@ use urf::wire::calls::{Ax25, Cause, DialEvent, Netrom, Outcome, Protocol, Reques
 use urf::wire::link::{Attempt, Link};
 use urf::wire::{Found, Local, netrom, rose};
 
-use super::calls::{Table, Up};
+use super::calls::Table;
+use super::circuit::Up;
 use super::rings::{self, Rings};
 use super::{Number, Refused};
 use crate::port;

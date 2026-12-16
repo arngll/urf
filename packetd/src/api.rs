@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 mod calls;
+mod circuit;
 mod clients;
 mod descriptor;
 mod dialing;

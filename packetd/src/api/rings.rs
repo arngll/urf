@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
+use bytes::Bytes;
 use urf::types::station;
 use urf::wire::calls::{Ax25, Cause, Netrom, Never, Protocol, Rose};
 use urf::wire::link::Link;
 use urf::wire::{Local, Setting, Via, ax25, netrom, rose};
-use urf_protocol::ax25::Modulus;
+use urf_protocol::ax25::{Modulus, Pid};
 
 use super::Refused;
 use super::descriptor::Spoken;
@@ -45,6 +46,30 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     ) -> Self::Established;
 
     fn ended(why: session::Closed) -> Cause<Self::Ended>;
+
+    fn shut(why: session::Closed) -> Cause<Self::Ended> {
+        Self::ended(why)
+    }
+
+    fn largest_packet(established: &Self::Established) -> u32;
+
+    fn own(_established: &Self::Established) -> Option<Self::Setting> {
+        None
+    }
+
+    fn pid(_own: Option<&Self::Setting>) -> Pid {
+        Pid::NoLayer3
+    }
+
+    fn qualified(data: Self::Qualified) -> Bytes;
+
+    fn qualify(_data: Bytes) -> Option<Self::Qualified> {
+        None
+    }
+
+    fn reset(why: session::Reset) -> Option<Self::Reset>;
+
+    fn lost(why: session::Loss) -> Self::Lost;
 
     fn not_connected(ended: Self::Ended) -> Cause<Self::NotConnected>;
 
@@ -214,6 +239,50 @@ impl Rings for Ax25 {
             Cause::Local,
         )
     }
+
+    fn shut(why: session::Closed) -> Cause<ax25::Ended> {
+        match why {
+            session::Closed::Normal => Cause::Protocol(ax25::Ended::Shutdown),
+            session::Closed::Timeout => Cause::Protocol(ax25::Ended::ShutdownUnacknowledged),
+            why => Self::ended(why),
+        }
+    }
+
+    fn largest_packet(established: &ax25::Established) -> u32 {
+        established.largest_packet
+    }
+
+    fn own(established: &ax25::Established) -> Option<ax25::Setting> {
+        ax25::ClientPid::try_from(established.effective.pid).ok().map(ax25::Setting::Pid)
+    }
+
+    fn pid(own: Option<&ax25::Setting>) -> Pid {
+        match own {
+            Some(ax25::Setting::Pid(pid)) => (*pid).into(),
+            _ => Pid::NoLayer3,
+        }
+    }
+
+    fn qualified(data: Never) -> Bytes {
+        match data {}
+    }
+
+    fn reset(why: session::Reset) -> Option<ax25::Restarted> {
+        match why {
+            session::Reset::Remote => Some(ax25::Restarted::Remote),
+            session::Reset::FrameReject => Some(ax25::Restarted::FrameReject),
+            session::Reset::Rose(_) => None,
+        }
+    }
+
+    fn lost(why: session::Loss) -> ax25::Lost {
+        match why {
+            session::Loss::Decompression => ax25::Lost::Decompression,
+            session::Loss::BoundExceeded => ax25::Lost::BoundExceeded,
+            session::Loss::Interleaved => ax25::Lost::Interleaved,
+            session::Loss::Reassembly => ax25::Lost::Reassembly,
+        }
+    }
 }
 
 impl Rings for Netrom {
@@ -298,6 +367,30 @@ impl Rings for Netrom {
             Cause::Local,
         )
     }
+
+    fn shut(why: session::Closed) -> Cause<netrom::Ended> {
+        match why {
+            session::Closed::Normal => Cause::Protocol(netrom::Ended::Shutdown),
+            session::Closed::Timeout => Cause::Protocol(netrom::Ended::ShutdownUnacknowledged),
+            why => Self::ended(why),
+        }
+    }
+
+    fn largest_packet(established: &netrom::Established) -> u32 {
+        established.largest_packet
+    }
+
+    fn qualified(data: Never) -> Bytes {
+        match data {}
+    }
+
+    fn reset(_why: session::Reset) -> Option<Never> {
+        None
+    }
+
+    fn lost(_why: session::Loss) -> netrom::Lost {
+        netrom::Lost::Reassembly
+    }
 }
 
 impl Rings for Rose {
@@ -354,6 +447,31 @@ impl Rings for Rose {
 
     fn not_connected(ended: rose::Cleared) -> Cause<rose::Cleared> {
         Cause::Protocol(ended)
+    }
+
+    fn largest_packet(established: &rose::Established) -> u32 {
+        established.largest_packet
+    }
+
+    fn qualified(data: Bytes) -> Bytes {
+        data
+    }
+
+    fn qualify(data: Bytes) -> Option<Bytes> {
+        Some(data)
+    }
+
+    fn reset(why: session::Reset) -> Option<rose::Cause> {
+        match why {
+            session::Reset::Rose(session::Clear { cause, diagnostic }) => {
+                Some(rose::Cause { cause, diagnostic })
+            }
+            session::Reset::Remote | session::Reset::FrameReject => None,
+        }
+    }
+
+    fn lost(_why: session::Loss) -> rose::Lost {
+        rose::Lost::Reassembly
     }
 
     fn clear(rose::Cause { cause, diagnostic }: rose::Cause) -> session::Clear {

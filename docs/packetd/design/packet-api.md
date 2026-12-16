@@ -778,8 +778,13 @@ circuit once the data has drained.  An **abort** discards whatever is
 queued and disconnects at once, and can also cut short a disconnect
 already in progress.  On a ROSE circuit, either may give the cause and
 diagnostic its CLEAR REQUEST carries.  Both are the last thing a client
-says.  Data written after one ends the stream with `INVALID_ARGUMENT`,
-while the disconnect or abort carries on.  (LC2, LC3, LC5)
+says, except that either may be asked for again, and an abort may follow
+a disconnect.  Data, or a request to set or read an option, written after
+one ends the stream with `INVALID_ARGUMENT`, while the disconnect or
+abort carries on.  The provider takes a client's writes in order, so an
+abort behind packets it has no room to accept waits with them.  A client
+that cannot wait attaches again, which discards those packets, and
+writes the abort first.  (LC2, LC3, LC5)
 
 A circuit that has closed keeps its cause until the client attaches
 again and names the `Closed` event as read, or, failing that, for the

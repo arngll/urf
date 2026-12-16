@@ -4616,6 +4616,25 @@ carry it, up to N1, whatever paclen says.  Without segmentation a packet
 longer than paclen goes in several I frames, each a packet to the far
 end.
 
+**A circuit's stream.**  One task owns each circuit from the call's
+connection until the circuit is forgotten, whether or not a stream is
+attached.  It reads the link only for an attached stream that has taken
+what it was last sent, so data for a client that is away or slow stays in
+the link's receive window, where it holds the far end off.  It takes a
+write from the stream when the link's queue has room for it, and counts
+it accepted then.  Two messages are read ahead of that: the one waiting
+for room, and the next, so that an abort directly behind a waiting packet
+is seen.  It acts at once; the waiting packet is discarded uncounted, and
+a control that waited with it is answered before it, an option with
+`NOT_LIVE`.  A control is answered before the next write is taken.
+
+Events are kept until a client attaches and says it has read them.  A
+circuit whose owner is reaped disconnects in order, and if a stream is
+still open on it, as when the client unregisters, the stream carries what
+the far end sends until the disconnect completes, and then `Closed` with
+`OWNER_GONE`.  A link that had already ended when the client asked to
+disconnect or abort, or was reaped, reports what ended it.
+
 **RG2.  Loopback.**  Binding a name adds its loopback route and closing
 the endpoint removes it.  A call that takes it rings, and is answered,
 rejected or abandoned, as one off the air is, without anything going on

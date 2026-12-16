@@ -566,6 +566,11 @@ impl Writer {
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn gone(&self) -> bool {
+        self.room.is_closed()
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn abort(&self, clear: Option<Clear>) {
         let _ = self.aborts.try_send(clear);
         let _ = self.down.try_send(Request::Disconnect(clear).into());

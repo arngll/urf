@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use urf::wire::Local;
-use urf::wire::calls::{ListenEvent, Protocol, Ring};
+use urf::wire::calls::{ListenEvent, Ring};
 
 use super::Number;
 use super::calls::Table;
@@ -36,7 +36,7 @@ impl<E> Handle<E> {
     }
 }
 
-pub(crate) struct Setup<P: Protocol> {
+pub(crate) struct Setup<P: Rings> {
     pub(crate) owner: Number,
     pub(crate) calls: Calls,
     pub(crate) backlog: NonZeroUsize,
