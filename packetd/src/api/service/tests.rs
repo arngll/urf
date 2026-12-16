@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
+use futures_util::FutureExt;
 use packet_api::v1::station_server::Station as _;
 use protocol::ax25::{Frame, Unnumbered};
 use tokio::sync::oneshot;
@@ -64,7 +65,7 @@ struct Station {
     switch: switch::Handle,
     stack: Arc<Stack>,
     vhf: crossbeam_channel::Receiver<crate::port::Leaving>,
-    graces: Started,
+    registrations: Mutex<Vec<(Client, Events<v1::RegisterReply>)>>,
     answers: Started,
     retentions: Started,
     acks: Started,
@@ -103,18 +104,17 @@ fn station_over(
     });
     let stack =
         Arc::new(Stack::new(switch.clone(), netrom, rose.then(|| stack::tests::rose(rose_tap))));
-    let (grace_timer, graces) = mpsc::unbounded_channel();
     let (answer_timer, answers) = mpsc::unbounded_channel();
     let (retention_timer, retentions) = mpsc::unbounded_channel();
     let (ack_timer, acks) = mpsc::unbounded_channel();
     let timers = Timers {
-        grace: Arc::new(Manual(grace_timer)),
         answer: Arc::new(Manual(answer_timer)),
         retention: Arc::new(Manual(retention_timer)),
         ack: Arc::new(Manual(ack_timer)),
     };
     let service = Service::start(switch.clone(), Arc::clone(&stack), timers).unwrap();
-    Station { service, switch, stack, vhf, graces, answers, retentions, acks }
+    let registrations = Mutex::default();
+    Station { service, switch, stack, vhf, registrations, answers, retentions, acks }
 }
 
 fn station() -> Station {
@@ -129,8 +129,15 @@ fn from<T>(client: &Client, message: T) -> Request<T> {
 
 impl Station {
     async fn registered(&self) -> Client {
-        let reply = self.service.register(Request::new(v1::RegisterRequest { resume: None }));
-        Registered::try_from(reply.await.unwrap().into_inner()).unwrap().client
+        let request = Request::new(v1::RegisterRequest {});
+        let mut registration = self.service.register(request).await.unwrap().into_inner();
+        let client = Registered::try_from(next(&mut registration).await).unwrap().client;
+        self.registrations.lock().unwrap().push((client.clone(), registration));
+        client
+    }
+
+    fn leaves(&self, client: &Client) {
+        self.registrations.lock().unwrap().retain(|(registered, _)| registered != client);
     }
 
     async fn bind(
@@ -359,13 +366,13 @@ fn reason(status: &Status) -> ErrorReason {
 }
 
 #[tokio::test]
-async fn registering_tells_a_client_what_it_is_given_and_every_other_request_needs_one() {
+async fn registering_names_the_client_once_and_every_other_request_needs_one() {
     let station = station();
-    let reply = station.service.register(Request::new(v1::RegisterRequest { resume: None }));
-    let registered = Registered::try_from(reply.await.unwrap().into_inner()).unwrap();
-    assert_eq!(registered.grace, Duration::from_secs(30));
-    assert_eq!(registered.retention, Duration::from_secs(300));
-    assert!(!registered.resumed);
+    let request = Request::new(v1::RegisterRequest {});
+    let mut registration = station.service.register(request).await.unwrap().into_inner();
+    let registered = Registered::try_from(next(&mut registration).await).unwrap();
+    assert_eq!(registered.instance, station.service.0.clients.instance());
+    assert!(registration.next().now_or_never().is_none(), "it stays open and says no more");
     let request = Request::new(v1::BindRequest { protocol: None });
     let refused = station.service.bind(request).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::NotRegistered);
@@ -484,14 +491,14 @@ async fn closing_an_endpoint_rejects_what_rings_on_it_and_ends_its_stream() {
 }
 
 #[tokio::test]
-async fn a_client_that_unregisters_loses_its_endpoints_and_what_rings_on_them() {
+async fn a_client_whose_registration_ends_loses_its_endpoints_and_what_rings_on_them() {
     let station = station();
     let (one, two) = (station.registered().await, station.registered().await);
     let bound = station.bind_ax25(&one, ax25("KZ2X-7")).await.unwrap();
     let mut events = station.listen(&one, &bound.endpoint).await.unwrap();
     station.hears(&sabm("N7LEM", "KZ2X-7"));
     let ring: Ring<Ax25> = rung(&mut events).await;
-    station.service.unregister(from(&one, v1::UnregisterRequest {})).await.unwrap();
+    station.leaves(&one);
     let gone = Cause::Local(Local::OwnerGone);
     assert_eq!(next(&mut events).await, ListenEvent::<Ax25>::Abandoned(ring.ringing, gone));
     assert_eq!(over(&mut events).await, None);
@@ -499,33 +506,13 @@ async fn a_client_that_unregisters_loses_its_endpoints_and_what_rings_on_them() 
 }
 
 #[tokio::test]
-async fn a_client_out_of_contact_is_reaped_and_one_that_listens_is_not() {
-    let mut station = station();
-    let (one, two) = (station.registered().await, station.registered().await);
-    while station.graces.try_recv().is_ok() {}
-    let bound = station.bind_ax25(&one, ax25("KZ2X-7")).await.unwrap();
-    let (_, bind_over) = station.graces.recv().await.unwrap();
-    let events = station.listen(&one, &bound.endpoint).await.unwrap();
-    let _ = bind_over.send(());
-    tokio::task::yield_now().await;
-    let refused = station.bind_ax25(&two, ax25("KZ2X-7")).await.unwrap_err();
-    assert_eq!(reason(&refused), ErrorReason::InUse);
-
-    tokio::task::yield_now().await;
-    while station.graces.try_recv().is_ok() {}
-    drop(events);
-    let (grace, run_out) = station.graces.recv().await.unwrap();
-    assert_eq!(grace, Duration::from_secs(30));
-    run_out.send(()).unwrap();
-    let refused = async || station.listen(&one, &bound.endpoint).await.err();
-    tokio::time::timeout(SOON, async {
-        while station.bind_ax25(&two, ax25("KZ2X-7")).await.is_err() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(refused().await.map(|s| reason(&s)), Some(ErrorReason::NotRegistered));
+async fn a_client_is_refused_everything_once_its_registration_has_ended() {
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    station.leaves(&client);
+    let refused = station.listen(&client, &bound.endpoint).await.err().unwrap();
+    assert_eq!(reason(&refused), ErrorReason::NotRegistered);
 }
 
 fn over_afsk(version: ax25::Version) -> ax25::Established {
@@ -573,7 +560,7 @@ async fn answering_a_call_acknowledges_it_and_gives_the_client_its_circuit() {
     assert_eq!(over(&mut second).await, None);
     assert!(station.vhf.is_empty(), "a circuit outlives the endpoint it was answered from");
 
-    station.service.unregister(from(&client, v1::UnregisterRequest {})).await.unwrap();
+    station.leaves(&client);
     assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Disc));
 }
 
@@ -737,13 +724,6 @@ async fn a_new_listen_replaces_the_old_and_is_given_what_still_rings() {
     let mut second = station.listen(&client, &bound.endpoint).await.unwrap();
     assert_eq!(rung::<Ax25, _>(&mut second).await, ring);
     assert_eq!(over(&mut first).await, Some(ErrorReason::Replaced));
-
-    let resume = Some(client.clone().into());
-    let resumed = station.service.register(Request::new(v1::RegisterRequest { resume }));
-    assert!(resumed.await.unwrap().into_inner().resumed);
-    assert_eq!(over(&mut second).await, Some(ErrorReason::Replaced));
-    let mut third = station.listen(&client, &bound.endpoint).await.unwrap();
-    assert_eq!(rung::<Ax25, _>(&mut third).await, ring);
 }
 
 fn riding(session: session::Session) -> Incoming {
@@ -1611,7 +1591,7 @@ async fn ending_the_stream_abandons_nothing_and_losing_the_client_does() {
     let mut events = station.dial_ax25(&client, b"2", to_w1aw("KZ2X-8")).await.unwrap();
     let _: calls::Dialed<Ax25> = dialing(&mut events).await;
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
-    station.service.unregister(from(&client, v1::UnregisterRequest {})).await.unwrap();
+    station.leaves(&client);
     let gone = Outcome::<Ax25>::Failed(Cause::Local(Local::OwnerGone));
     assert_eq!(outcome(&mut events).await, gone);
 }
@@ -1876,7 +1856,7 @@ async fn a_stream_names_a_circuit_of_its_own_client_first() {
 }
 
 #[tokio::test]
-async fn a_client_that_resumes_loses_its_streams_and_one_that_unregisters_its_circuits() {
+async fn a_client_whose_registration_ends_has_its_circuits_disconnected_in_order() {
     let station = station();
     let (caller, called) = (station.registered().await, station.registered().await);
     let (calling, answered) = station.circuit_here(&caller, &called).await;
@@ -1884,15 +1864,9 @@ async fn a_client_that_resumes_loses_its_streams_and_one_that_unregisters_its_ci
     let mut far = station.attach_ax25(&called, &answered, 0, 0).await.unwrap();
     assert_eq!(near.reads().await, calls::AttachEvent::Attached { accepted: 0 });
     assert_eq!(far.reads().await, calls::AttachEvent::Attached { accepted: 0 });
-    let resume = v1::RegisterRequest { resume: Some(caller.clone().into()) };
-    let _ = station.service.register(Request::new(resume)).await.unwrap();
-    assert_eq!(near.over().await, Some(ErrorReason::Replaced));
-
-    let mut near = station.attach_ax25(&caller, &calling, 0, 0).await.unwrap();
-    assert_eq!(near.reads().await, calls::AttachEvent::Attached { accepted: 0 });
     near.writes(packet(b"going"));
     assert_eq!(far.reads().await, heard(b"going"));
-    station.service.unregister(from(&caller, v1::UnregisterRequest {})).await.unwrap();
+    station.leaves(&caller);
     assert_eq!(near.reads().await, closed(1, Cause::Local(Local::OwnerGone)));
     assert_eq!(near.over().await, None);
     assert_eq!(far.reads().await, closed(1, Cause::Protocol(ax25::Ended::Disconnected)));

@@ -20,8 +20,9 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
     use netrom::OptionName as N;
     use rose::OptionName as R;
     let station = station_with(true, true);
-    let reply = station.service.register(Request::new(v1::RegisterRequest { resume: None }));
-    let registered = Registered::try_from(reply.await.unwrap().into_inner()).unwrap();
+    let request = Request::new(v1::RegisterRequest {});
+    let mut registration = station.service.register(request).await.unwrap().into_inner();
+    let registered = Registered::try_from(next(&mut registration).await).unwrap();
     let expected = Info {
         instance: registered.instance,
         software: format!("packetd {}", env!("CARGO_PKG_VERSION")),

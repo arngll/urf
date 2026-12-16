@@ -15,6 +15,7 @@ use super::*;
 pub(super) struct Cable {
     at: SocketAddr,
     to: watch::Sender<Option<SocketAddr>>,
+    joined: Arc<()>,
 }
 
 impl Cable {
@@ -23,17 +24,27 @@ impl Cable {
         let at = listener.local_addr().unwrap();
         let to = watch::Sender::new(Some(station.serve().await));
         let plugged = to.subscribe();
+        let joined = Arc::new(());
+        let each = Arc::downgrade(&joined);
         tokio::spawn(async move {
             loop {
                 let (near, _) = listener.accept().await.unwrap();
-                tokio::spawn(join(near, plugged.clone()));
+                let (plugged, each) = (plugged.clone(), each.upgrade());
+                tokio::spawn(async move {
+                    join(near, plugged).await;
+                    drop(each);
+                });
             }
         });
-        Self { at, to }
+        Self { at, to, joined }
     }
 
     pub(super) fn at(&self) -> SocketAddr {
         self.at
+    }
+
+    fn joined(&self) -> usize {
+        Arc::strong_count(&self.joined) - 1
     }
 
     pub(super) fn cut(&self) {
@@ -152,93 +163,46 @@ fn numbered(n: u32) -> Bytes {
 }
 
 #[tokio::test]
-async fn every_packet_written_arrives_once_and_in_order_though_the_connection_is_lost() {
-    const PACKETS: u32 = 600;
+async fn a_circuit_is_disconnected_in_order_when_its_clients_connection_is_lost() {
     let station = station();
     let cable = Cable::to(&station).await;
     let (caller, called) = (cable.registered().await, station.client().await);
-    let (ours, mut theirs) = circuit_between(&caller, &called).await;
-    let writing = tokio::spawn(async move {
-        for n in 0..PACKETS {
-            ours.send(numbered(n)).await.unwrap();
-        }
-        ours.disconnect(None).await
-    });
-    let plugged = *cable.to.borrow();
-    for n in 0..PACKETS {
-        if n % 100 == 50 {
-            cable.cut();
-            cable.mend(plugged.unwrap());
-        }
+    let (mut ours, mut theirs) = circuit_between(&caller, &called).await;
+    for n in 0..3 {
+        ours.send(numbered(n)).await.unwrap();
+    }
+    assert_eq!(soon(theirs.recv()).await, Received::Packet(numbered(0)));
+    soon(async { while ours.status().await.unwrap().figures.packets_sent < 3 {} }).await;
+    cable.cut();
+    for n in 1..3 {
         assert_eq!(soon(theirs.recv()).await, Received::Packet(numbered(n)));
     }
     assert_eq!(soon(theirs.recv()).await, Received::Closed(disconnected()));
-    assert_eq!(soon(writing).await.unwrap(), shutdown());
+    let gone = soon(ours.recv()).await;
+    assert!(matches!(gone, Received::Closed(Closed::Gone(Gone::OutOfReach(_)))), "{gone:?}");
 }
 
 #[tokio::test]
-async fn what_is_lost_on_the_way_to_a_reader_is_told_to_the_byte() {
-    const PACKETS: u32 = 3000;
-    let station = station();
-    let cable = Cable::to(&station).await;
-    let (caller, called) = (cable.registered().await, station.client().await);
-    let (mut ours, theirs) = circuit_between(&caller, &called).await;
-    tokio::spawn(async move {
-        for n in 0..PACKETS {
-            theirs.send(numbered(n)).await.unwrap();
-        }
-        theirs.disconnect(None).await
-    });
-    let plugged = *cable.to.borrow();
-    let (mut read, mut missed, mut packets) = (0, 0, 0);
-    loop {
-        match soon(ours.recv()).await {
-            Received::Packet(packet) => {
-                read += packet.len() as u64;
-                packets += 1;
-                if packets == 50 || packets == 500 {
-                    cable.cut();
-                    cable.mend(plugged.unwrap());
-                }
-            }
-            Received::Lost { cause, bytes } => {
-                assert_eq!(cause, Cause::Local(Local::Detached));
-                missed += bytes.unwrap();
-            }
-            Received::Closed(closed) => {
-                assert_eq!(closed, disconnected());
-                break;
-            }
-            other => panic!("{other:?}"),
-        }
-    }
-    assert_eq!(read + missed, u64::from(PACKETS) * 200);
-    assert!(missed > 0, "each loss of the connection lost what was on its way");
-}
-
-#[tokio::test]
-async fn a_call_being_dialed_is_found_again_after_the_connection_is_lost() {
+async fn a_call_being_dialed_is_abandoned_when_its_clients_connection_is_lost() {
     let station = station();
     let cable = Cable::to(&station).await;
     let caller = cable.registered().await;
-    let mut dialing: Dialing<Ax25> = caller.dial(to_w1aw("N7LEM")).await.unwrap();
-    assert!(matches!(soon(dialing.next()).await, Some(Step::Dialing { .. })));
+    let dialing: Dialing<Ax25> = caller.dial(to_w1aw("N7LEM")).await.unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
-    let plugged = *cable.to.borrow();
     cable.cut();
-    station.hears(&response(Unnumbered::Ua, "N7LEM"));
-    cable.mend(plugged.unwrap());
-    let circuit = loop {
-        match soon(dialing.next()).await {
-            Some(Step::Progress(_)) => {}
-            Some(Step::Connected(circuit)) => break circuit,
-            Some(Step::Dialing { .. }) => panic!("the call is named once"),
-            Some(Step::Failed(why)) => panic!("{why}"),
-            None => panic!("the call has an outcome"),
+    let failed = soon(dialing.connected()).await.err();
+    assert!(
+        matches!(failed, Some(NotConnected::Error(Error::Gone(Gone::OutOfReach(_))))),
+        "{failed:?}"
+    );
+    soon(async {
+        while !station.service.0.ax25.all_dialed(Number(0)).is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
-    };
-    assert_eq!(circuit.established().remote, id("W1AW"));
-    assert!(dialing.next().await.is_none());
+    })
+    .await;
+    station.hears(&response(Unnumbered::Ua, "N7LEM"));
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Disc));
 }
 
 #[tokio::test]
@@ -266,21 +230,15 @@ async fn a_call_no_longer_followed_is_abandoned() {
 }
 
 #[tokio::test]
-async fn a_call_still_ringing_when_the_connection_is_lost_is_given_once() {
+async fn a_call_still_ringing_when_the_connection_is_lost_is_rejected() {
     let station = station();
     let cable = Cable::to(&station).await;
     let called = cable.registered().await;
     let mut endpoint = called.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
     station.hears(&sabm("N7LEM", "KZ2X-7"));
-    let mut first = ring(&mut endpoint).await;
-    let plugged = *cable.to.borrow();
+    let _rung = ring(&mut endpoint).await;
     cable.cut();
-    cable.mend(plugged.unwrap());
-    station.hears(&sabm("W1AW", "KZ2X-7"));
-    let second = ring(&mut endpoint).await;
-    assert_eq!((first.caller().remote, second.caller().remote), (id("N7LEM"), id("W1AW")));
-    let circuit = soon(first.answer(Settings::default())).await.unwrap();
-    assert_eq!(circuit.established().remote, id("N7LEM"));
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Dm));
 }
 
 #[tokio::test]
@@ -422,14 +380,37 @@ async fn a_request_packetd_refuses_gives_the_reason() {
 }
 
 #[tokio::test]
-async fn a_client_that_unregistered_is_registered_anew_by_its_next_request() {
+async fn a_client_whose_connection_was_lost_is_registered_anew_by_its_next_request() {
     let station = station();
-    let client = station.client().await;
-    client.unregister().await.unwrap();
+    let cable = Cable::to(&station).await;
+    let client = cable.registered().await;
     let mut registration = client.registration();
-    client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
+    let plugged = *cable.to.borrow();
+    cable.cut();
+    cable.mend(plugged.unwrap());
+    soon(async {
+        while client.bind::<Ax25>(ax25("KZ2X-7")).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
     assert!(registration.has_changed().unwrap());
     registration.mark_unchanged();
+}
+
+#[tokio::test]
+async fn a_client_let_go_of_leaves_no_connection_behind() {
+    let station = station();
+    let cable = Cable::to(&station).await;
+    let client = cable.registered().await;
+    assert_eq!(cable.joined(), 1);
+    drop(client);
+    soon(async {
+        while cable.joined() > 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
