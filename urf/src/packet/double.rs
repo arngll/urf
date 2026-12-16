@@ -88,6 +88,13 @@ impl Packet for Double {
         Err(self.refuses("reject"))
     }
 
+    async fn abort(
+        &self,
+        _: Request<v1::AbortRequest>,
+    ) -> Result<Response<v1::AbortReply>, Status> {
+        Err(self.refuses("abort"))
+    }
+
     async fn send_pkt(
         &self,
         _: Request<v1::SendPktRequest>,

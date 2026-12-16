@@ -16,6 +16,7 @@ service Packet {
   rpc Close       (CloseRequest)       returns (CloseReply);
   rpc Answer      (AnswerRequest)      returns (AnswerReply);
   rpc Reject      (RejectRequest)      returns (RejectReply);
+  rpc Abort       (AbortRequest)       returns (AbortReply);
   rpc SendPkt     (SendPktRequest)     returns (SendPktReply);
   rpc CircuitStat (CircuitStatRequest) returns (CircuitStatReply);
   rpc Monitor     (MonitorRequest)     returns (stream MonitorEvent);
@@ -56,9 +57,8 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (ER1)
   ERROR_REASON_PROTOCOL_NOT_OFFERED = 17;
   ERROR_REASON_NO_ROOM = 18;
   ERROR_REASON_STOPPING = 19;
-  ERROR_REASON_REPLACED = 20;
-  ERROR_REASON_CONFIGURATION_CHANGED = 21;
-  ERROR_REASON_ALREADY_OPEN = 22;
+  ERROR_REASON_CONFIGURATION_CHANGED = 20;
+  ERROR_REASON_ALREADY_OPEN = 21;
 }
 
 // ---- Clients --------------------------------------------------------
@@ -138,6 +138,16 @@ message RejectRequest {
 }
 
 message RejectReply { Found found = 1; }
+
+message AbortRequest {
+  oneof protocol {
+    ax25.Abort ax25 = 1;
+    netrom.Abort netrom = 2;
+    rose.Abort rose = 3;
+  }
+}
+
+message AbortReply { Found found = 1; }
 
 // ---- Unconnected packets --------------------------------------------
 

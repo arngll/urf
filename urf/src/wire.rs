@@ -317,7 +317,6 @@ reasons! {
         OwnerGone = "owner gone",
         PortDown = "port down",
         Stopping = "stopping",
-        Detached = "detached",
     }
     OptionRefused = v1::option_refused::Reason {
         OutOfRange = "out of range",

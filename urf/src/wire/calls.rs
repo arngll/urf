@@ -224,8 +224,12 @@ pub enum ConnectEvent<P: Protocol> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attach<P> {
     pub circuit: Circuit<P>,
-    pub read: u64,
-    pub last_event: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Abort<P: Protocol> {
+    pub circuit: Circuit<P>,
+    pub clear: Option<P::Clear>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,7 +237,6 @@ pub enum Control<P: Protocol> {
     Set(P::Setting),
     Get(<P::Setting as Setting>::Name),
     Disconnect(Option<P::Clear>),
-    Abort(Option<P::Clear>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,23 +273,16 @@ pub enum Response<P: Protocol> {
     Option(P::Setting),
     Refused(OptionRefused),
     Disconnecting,
-    Aborted,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Event<P: Protocol> {
-    Reset(P::Reset),
-    Loss { cause: Cause<P::Lost>, bytes: Option<u64> },
-    Closed(Cause<P::Ended>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AttachEvent<P: Protocol> {
-    Attached { accepted: u64 },
     Data(Bytes),
     Qualified(P::Qualified),
     Response(Response<P>),
-    Event(u64, Event<P>),
+    Reset(P::Reset),
+    Lost(P::Lost),
+    Closed(Cause<P::Ended>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -481,7 +477,6 @@ macro_rules! calls {
         cause_messages!($P = $wire::$Arm:
             Ended in abandoned,
             Ended in closed,
-            Lost in loss,
             NotConnected in failed
         );
 
@@ -692,7 +687,6 @@ macro_rules! calls {
                     R::Disconnect($cin) => {
                         Self::Disconnect($cine)
                     }
-                    R::Abort($cin) => Self::Abort($cine),
                 })
             },
             |control| {
@@ -703,21 +697,25 @@ macro_rules! calls {
                     Control::Disconnect($cout) => {
                         R::Disconnect(v1::$wire::Disconnect { $($coute)* })
                     }
-                    Control::Abort($cout) => R::Abort(v1::$wire::Abort { $($coute)* }),
                 };
                 Self { request: Some(request) }
             });
 
         both_ways!(Attach<$P> = v1::$wire::Attach, Malformed,
-            |m| Ok(Self {
-                circuit: required(m.circuit, "circuit")?,
-                read: m.read,
-                last_event: m.last_event,
-            }),
-            |attach| Self {
-                circuit: Some(attach.circuit.into()),
-                read: attach.read,
-                last_event: attach.last_event,
+            |m| Ok(Self { circuit: required(m.circuit, "circuit")? }),
+            |attach| Self { circuit: Some(attach.circuit.into()) });
+
+        both_ways!(Abort<$P> = v1::$wire::Abort, Malformed,
+            |m| {
+                let mut m = m;
+                let circuit = required(m.circuit.take(), "circuit")?;
+                let $cin = m;
+                Ok(Self { circuit, clear: $cine })
+            },
+            |abort| {
+                let circuit = Some(abort.circuit.into());
+                let $cout = abort.clear;
+                Self { circuit, $($coute)* }
             });
 
         both_ways!(AttachRequest<$P> = v1::$wire::AttachRequest, Unfit,
@@ -750,7 +748,6 @@ macro_rules! calls {
                     R::Option(option) => Self::Option(required(Some(option), "option")?),
                     R::Refused(refused) => Self::Refused(OptionRefused::from(refused.reason)),
                     R::Disconnecting(_) => Self::Disconnecting,
-                    R::Aborted(_) => Self::Aborted,
                 })
             },
             |response| {
@@ -759,7 +756,6 @@ macro_rules! calls {
                     Response::Option(setting) => R::Option(setting.into()),
                     Response::Refused(refused) => R::Refused(refused.into()),
                     Response::Disconnecting => R::Disconnecting(v1::$wire::Disconnecting {}),
-                    Response::Aborted => R::Aborted(v1::$wire::Aborted {}),
                 };
                 Self { response: Some(response) }
             });
@@ -768,39 +764,26 @@ macro_rules! calls {
             |m| {
                 use v1::$wire::attach_event::Event as E;
                 Ok(match m.event.ok_or_else(|| Malformed::absent("event"))? {
-                    E::Attached(attached) => Self::Attached { accepted: attached.accepted },
                     E::Data(data) => Self::Data(data),
                     $($ein => $eine,)?
                     E::Response(response) => Self::Response(required(Some(response), "response")?),
                     $($sin => $sine,)?
-                    E::Loss(loss) => Self::Event(
-                        loss.event,
-                        Event::Loss {
-                            cause: required(loss.cause, "loss.cause")?,
-                            bytes: loss.bytes,
-                        },
-                    ),
-                    E::Closed(closed) => {
-                        let cause = required(closed.cause, "closed.cause")?;
-                        Self::Event(closed.event, Event::Closed(cause))
-                    }
+                    E::Loss(loss) => Self::Lost(required(loss.cause, "loss.cause")?),
+                    E::Closed(closed) => Self::Closed(required(closed.cause, "closed.cause")?),
                 })
             },
             |event| {
                 use v1::$wire::attach_event::Event as E;
                 let event = match event {
-                    AttachEvent::Attached { accepted } => {
-                        E::Attached(v1::$wire::Attached { accepted })
-                    }
                     AttachEvent::Data(data) => E::Data(data),
                     AttachEvent::Qualified($eout) => $eoute,
                     AttachEvent::Response(response) => E::Response(response.into()),
                     $sout => $soute,
-                    AttachEvent::Event(event, Event::Loss { cause, bytes }) => {
-                        E::Loss(v1::$wire::Loss { event, cause: Some(cause.into()), bytes })
+                    AttachEvent::Lost(cause) => {
+                        E::Loss(v1::$wire::Loss { cause: Some(cause.into()) })
                     }
-                    AttachEvent::Event(event, Event::Closed(cause)) => {
-                        E::Closed(v1::$wire::Closed { event, cause: Some(cause.into()) })
+                    AttachEvent::Closed(cause) => {
+                        E::Closed(v1::$wire::Closed { cause: Some(cause.into()) })
                     }
                 };
                 Self { event: Some(event) }
@@ -893,12 +876,8 @@ calls!(Ax25 = ax25::Ax25 {
         packet => E::Received(packet.into());
     qualified: {} never => match never {};
     qualified_event: {} never => match never {};
-    reset: { E::Reset(reset) => Self::Event(
-        reset.event,
-        Event::Reset(required(reset.cause, "reset.cause")?),
-    ) } AttachEvent::Event(event, Event::Reset(cause)) => {
-        E::Reset(v1::ax25::Reset { event, cause: Some(cause.into()) })
-    };
+    reset: { E::Reset(reset) => Self::Reset(required(reset.cause, "reset.cause")?) }
+        AttachEvent::Reset(cause) => E::Reset(v1::ax25::Reset { cause: Some(cause.into()) });
     clear: _ => None; _ => {};
 });
 
@@ -906,7 +885,7 @@ calls!(Netrom = netrom::Netrom {
     received: {} never => match never {};
     qualified: {} never => match never {};
     qualified_event: {} never => match never {};
-    reset: {} AttachEvent::Event(_, Event::Reset(never)) => match never {};
+    reset: {} AttachEvent::Reset(never) => match never {};
     clear: _ => None; _ => {};
 });
 
@@ -914,11 +893,7 @@ calls!(Rose = rose::Rose {
     received: {} never => match never {};
     qualified: { M::Qualified(data) => Self::Qualified(data) } data => M::Qualified(data);
     qualified_event: { E::Qualified(data) => Self::Qualified(data) } data => E::Qualified(data);
-    reset: { E::Reset(reset) => Self::Event(
-        reset.event,
-        Event::Reset(required(reset.cause, "reset.cause")?),
-    ) } AttachEvent::Event(event, Event::Reset(cause)) => {
-        E::Reset(v1::rose::Reset { event, cause: Some(cause.into()) })
-    };
+    reset: { E::Reset(reset) => Self::Reset(required(reset.cause, "reset.cause")?) }
+        AttachEvent::Reset(cause) => E::Reset(v1::rose::Reset { cause: Some(cause.into()) });
     clear: m => optional(m.clear, "clear")?; clear => { clear: clear.map(Into::into) };
 });

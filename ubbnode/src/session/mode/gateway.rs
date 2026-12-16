@@ -96,7 +96,7 @@ impl GatewayMode {
                             }
                         }
                         Ok(Received::Lost(loss)) => {
-                            if tty.send(&was_lost(&loss)).await.is_err() {
+                            if tty.send(&was_lost(loss)).await.is_err() {
                                 log::debug!("gateway relay: tty.send error → None");
                                 return None;
                             }
@@ -142,7 +142,7 @@ fn was_reset(reset: &Reset) -> String {
     format!("Reset {reset}\n")
 }
 
-fn was_lost(loss: &Loss) -> String {
+fn was_lost(loss: Loss) -> String {
     format!("Data lost: {loss}\n")
 }
 
@@ -181,7 +181,6 @@ mod tests {
     use urf::circuit::pair;
     use urf::test_util::Script;
     use urf::test_util::Scripted;
-    use urf::types::circuit::LossReason;
     use urf::types::circuit::ResetReason;
     use urf::types::station;
 
@@ -350,7 +349,7 @@ mod tests {
         let _user = io.feed();
         tokio::spawn(async move {
             after(10).await;
-            let loss = Loss { reason: LossReason::BoundExceeded, detail: String::new() };
+            let loss = Loss::BoundExceeded;
             script.send(Ok(Received::Lost(loss))).await.unwrap();
             script.send(Ok(Received::Data(Bytes::from("still here\n")))).await.unwrap();
             script.send(Ok(Received::Closed(Close::normal()))).await.unwrap();

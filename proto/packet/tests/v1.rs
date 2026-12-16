@@ -58,13 +58,12 @@ fn a_rose_reject_carries_its_descriptor_and_cause_in_one_arm() {
 }
 
 #[test]
-fn a_closed_event_has_its_number_and_the_protocols_own_reason() {
-    let closed = ax25::AttachEvent::decode([0x32, 6, 0x08, 7, 0x1a, 2, 0x08, 1].as_slice());
+fn a_closed_event_has_the_protocols_own_reason() {
+    let closed = ax25::AttachEvent::decode([0x2a, 4, 0x12, 2, 0x08, 1].as_slice());
     assert_eq!(
         closed,
         Ok(ax25::AttachEvent {
             event: Some(ax25::attach_event::Event::Closed(ax25::Closed {
-                event: 7,
                 cause: Some(ax25::closed::Cause::Ax25(ax25::Ended {
                     reason: ax25::ended::Reason::Disconnected.into(),
                 })),

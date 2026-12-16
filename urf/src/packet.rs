@@ -5,7 +5,6 @@ mod dialing;
 mod endpoint;
 #[cfg(feature = "kdl")]
 pub mod identity;
-mod log;
 mod monitor;
 mod protocols;
 mod station;

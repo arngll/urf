@@ -18,8 +18,9 @@ use tonic::{Request, Response, Status, Streaming};
 
 use super::Error;
 use crate::wire::calls::{
-    Answer, AttachEvent, AttachRequest, Ax25, Bind, Bound, Circuit, CircuitStatus, ConnectEvent,
-    ConnectRequest, Endpoint, ListenEvent, Netrom, Outcome, Protocol, Reject, Rose, Value,
+    Abort, Answer, AttachEvent, AttachRequest, Ax25, Bind, Bound, Circuit, CircuitStatus,
+    ConnectEvent, ConnectRequest, Endpoint, ListenEvent, Netrom, Outcome, Protocol, Reject, Rose,
+    Value,
 };
 use crate::wire::station::{CLIENT_KEY, Client};
 use crate::wire::{Malformed, Setting, arngll, ax25, netrom, rose};
@@ -91,6 +92,7 @@ pub trait Calls:
     fn answer(answer: Answer<Self>) -> v1::answer_request::Protocol;
     fn answered(answered: v1::answer_reply::Protocol) -> Result<Outcome<Self>, Malformed>;
     fn reject(reject: Reject<Self>) -> v1::reject_request::Protocol;
+    fn abort(abort: Abort<Self>) -> v1::abort_request::Protocol;
     fn stat(circuit: Circuit<Self>) -> v1::circuit_stat_request::Circuit;
     fn status(status: v1::circuit_stat_reply::Protocol) -> Result<CircuitStatus<Self>, Malformed>;
     fn connect(
@@ -185,6 +187,10 @@ macro_rules! calls {
 
             fn reject(reject: Reject<$P>) -> v1::reject_request::Protocol {
                 v1::reject_request::Protocol::$P(reject.into())
+            }
+
+            fn abort(abort: Abort<$P>) -> v1::abort_request::Protocol {
+                v1::abort_request::Protocol::$P(abort.into())
             }
 
             fn stat(circuit: Circuit<$P>) -> v1::circuit_stat_request::Circuit {

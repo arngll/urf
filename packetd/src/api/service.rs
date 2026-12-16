@@ -17,7 +17,6 @@ use packet_api::v1::{
 use tokio::sync::mpsc;
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
-use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
 use urf::types::netrom::Alias;
 use urf::types::station::Pattern;
@@ -38,7 +37,7 @@ use super::dialing::{self, Asked, Dials, NotPlaced, Placing};
 use super::endpoint;
 use super::identity;
 use super::names::{InUse, Name, Names};
-use super::outbox::{HANDED_OVER, Opened};
+use super::outbox::HANDED_OVER;
 use super::shelf::Shelf;
 use super::{Number, Refused};
 use crate::acks::Timer;
@@ -225,15 +224,15 @@ fn alias_in_use() -> Status {
     status::refused(ErrorReason::AliasInUse, "the alias is advertised already")
 }
 
-fn replaced() -> Status {
-    status::refused(ErrorReason::Replaced, "a newer stream has taken this one's place")
-}
-
 fn pattern(station: Pattern) -> Address {
     match station.ssid {
         Some(ssid) => Address::Station(urf::types::station::Id::new(station.callsign, ssid)),
         None => Address::Callsign(station.callsign),
     }
+}
+
+fn sent<E, W: From<E>>(event: Result<E, Status>) -> Result<W, Status> {
+    event.map(Into::into)
 }
 
 fn registered(registration: Registration, instance: Instance) -> Events<v1::RegisterReply> {
@@ -243,27 +242,6 @@ fn registered(registration: Registration, instance: Instance) -> Events<v1::Regi
         match reply {
             Some(reply) => Some((Ok(reply), (registration, None))),
             None => std::future::pending().await,
-        }
-    }))
-}
-
-fn followed<E, W>(
-    replacing: CancellationToken,
-    events: impl Stream<Item = Result<E, Status>> + Send + Unpin + 'static,
-) -> Events<W>
-where
-    W: From<E> + Send + 'static,
-{
-    let reading = Some((replacing, events));
-    Box::pin(stream::unfold(reading, |reading| async move {
-        let (replacing, mut events) = reading?;
-        tokio::select! {
-            biased;
-            () = replacing.cancelled() => Some((Err(replaced()), None)),
-            event = events.next() => event.map(|event| match event {
-                Ok(event) => (Ok(event.into()), Some((replacing, events))),
-                Err(status) => (Err(status), None),
-            }),
         }
     }))
 }
@@ -318,11 +296,11 @@ impl Service {
             stack,
             answer_timer: timers.answer,
             ack_timer: timers.ack,
-            retention_timer: Arc::clone(&timers.retention),
+            retention_timer: timers.retention,
             live: Mutex::new(Live::default()),
-            ax25: Arc::new(Table::new(clients.clone(), Arc::clone(&timers.retention))),
-            netrom: Arc::new(Table::new(clients.clone(), Arc::clone(&timers.retention))),
-            rose: Arc::new(Table::new(clients.clone(), timers.retention)),
+            ax25: Arc::new(Table::new(clients.clone())),
+            netrom: Arc::new(Table::new(clients.clone())),
+            rose: Arc::new(Table::new(clients.clone())),
             clients,
         }));
         let inner = Arc::downgrade(&service.0);
@@ -577,6 +555,18 @@ impl Service {
         })
     }
 
+    async fn abort_circuit<P: Rung>(
+        &self,
+        contact: &Contact,
+        calls::Abort { circuit, clear }: calls::Abort<P>,
+    ) -> Result<Found, Status> {
+        let circuit = contact.ours(&circuit).and_then(|n| P::calls(&self.0).circuit(n));
+        found(match circuit {
+            Ok(circuit) => circuit.abort(clear.map(P::clear)).await,
+            Err(refused) => Err(refused),
+        })
+    }
+
     async fn give_up<P: Rung>(&self, call: Number, clear: Option<session::Clear>) -> Found {
         let calls = P::calls(&self.0);
         if let Ok(dialed) = calls.dialed(call)
@@ -635,14 +625,12 @@ impl Service {
             let message = read.map_err(circuit::Unreadable::Over)?;
             Ok(calls::AttachRequest::<P>::try_from(message)?)
         }));
-        let attach = circuit::first(&mut written).await?;
-        let number = contact.ours(&attach.circuit)?;
-        let circuit = P::calls(&self.0).circuit(number)?;
+        let calls::Attach { circuit } = circuit::first(&mut written).await?;
+        let circuit = P::calls(&self.0).circuit(contact.ours(&circuit)?)?;
         let (events, received) = mpsc::channel(HANDED_OVER);
-        let replacing = CancellationToken::new();
-        let said = Opened { events, replaced: replacing.clone() };
-        circuit.attach(attach, written, said).await?;
-        Ok(Response::new(followed(replacing, ReceiverStream::new(received))))
+        circuit.attach(written, events).await?;
+        let said = ReceiverStream::new(received).map(sent);
+        Ok(Response::new(Box::pin(said)))
     }
 
     fn reap(&self, client: Number) {
@@ -804,6 +792,23 @@ impl Packet for Service {
             Asked::Rose(of) => self.reject_call::<Rose>(&contact, within(of, "rose")?).await,
         }?;
         Ok(Response::new(v1::RejectReply { found: found.into() }))
+    }
+
+    async fn abort(
+        &self,
+        request: Request<v1::AbortRequest>,
+    ) -> Result<Response<v1::AbortReply>, Status> {
+        use v1::abort_request::Protocol as Asked;
+        let contact = self.contact(&request)?;
+        let asked = request.into_inner().protocol.ok_or_else(|| Malformed::absent("protocol"))?;
+        let found = match asked {
+            Asked::Ax25(of) => self.abort_circuit::<Ax25>(&contact, within(of, "ax25")?).await,
+            Asked::Netrom(of) => {
+                self.abort_circuit::<Netrom>(&contact, within(of, "netrom")?).await
+            }
+            Asked::Rose(of) => self.abort_circuit::<Rose>(&contact, within(of, "rose")?).await,
+        }?;
+        Ok(Response::new(v1::AbortReply { found: found.into() }))
     }
 
     async fn send_pkt(

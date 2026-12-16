@@ -6,7 +6,7 @@ use super::NotConnected;
 use crate::packet::{self as packet, Calls, Closed};
 use crate::session;
 use crate::transport::{Address, CircuitId, Endpoint, Protocol};
-use crate::types::circuit::{Close, Loss, LossReason, Reason, Received, Reset, ResetReason};
+use crate::types::circuit::{Close, Loss, Reason, Received, Reset, ResetReason};
 use crate::types::{port, station};
 use crate::wire::calls::{Ax25, Cause, Netrom, Rose};
 use crate::wire::{Local, Malformed, Settings, ax25, netrom, rose};
@@ -16,7 +16,7 @@ pub(super) trait Carries: Calls {
     fn paclen(setting: &Self::Setting) -> Option<u32>;
     fn not_connected(why: Self::NotConnected) -> NotConnected;
     fn ended(why: Self::Ended) -> Close;
-    fn lost(why: Self::Lost) -> LossReason;
+    fn lost(why: Self::Lost) -> Loss;
     fn reset(why: Self::Reset) -> String;
 }
 
@@ -110,13 +110,13 @@ impl Carries for Ax25 {
         }
     }
 
-    fn lost(why: ax25::Lost) -> LossReason {
+    fn lost(why: ax25::Lost) -> Loss {
         match why {
-            ax25::Lost::Reassembly => LossReason::Reassembly,
-            ax25::Lost::Decompression => LossReason::Decompression,
-            ax25::Lost::BoundExceeded => LossReason::BoundExceeded,
-            ax25::Lost::Interleaved => LossReason::Interleaved,
-            ax25::Lost::Unknown => LossReason::Unknown,
+            ax25::Lost::Reassembly => Loss::Reassembly,
+            ax25::Lost::Decompression => Loss::Decompression,
+            ax25::Lost::BoundExceeded => Loss::BoundExceeded,
+            ax25::Lost::Interleaved => Loss::Interleaved,
+            ax25::Lost::Unknown => Loss::Unknown,
         }
     }
 
@@ -165,10 +165,10 @@ impl Carries for Netrom {
         }
     }
 
-    fn lost(why: netrom::Lost) -> LossReason {
+    fn lost(why: netrom::Lost) -> Loss {
         match why {
-            netrom::Lost::Reassembly => LossReason::Reassembly,
-            netrom::Lost::Unknown => LossReason::Unknown,
+            netrom::Lost::Reassembly => Loss::Reassembly,
+            netrom::Lost::Unknown => Loss::Unknown,
         }
     }
 
@@ -203,10 +203,10 @@ impl Carries for Rose {
         Close { reason: cleared(&why), detail: String::new() }
     }
 
-    fn lost(why: rose::Lost) -> LossReason {
+    fn lost(why: rose::Lost) -> Loss {
         match why {
-            rose::Lost::Reassembly => LossReason::Reassembly,
-            rose::Lost::Unknown => LossReason::Unknown,
+            rose::Lost::Reassembly => Loss::Reassembly,
+            rose::Lost::Unknown => Loss::Unknown,
         }
     }
 
@@ -223,15 +223,6 @@ fn closed<P: Carries>(why: Closed<P>) -> Close {
     }
 }
 
-fn lost<P: Carries>(cause: Cause<P::Lost>, bytes: Option<u64>) -> Loss {
-    let reason = match cause {
-        Cause::Local(Local::Detached) => LossReason::Detached,
-        Cause::Local(_) => LossReason::Unknown,
-        Cause::Protocol(why) => P::lost(why),
-    };
-    Loss { reason, detail: bytes.map(|n| format!("{n} bytes")).unwrap_or_default() }
-}
-
 pub(super) fn received<P: Carries>(received: packet::Received<P>) -> Option<Received> {
     Some(match received {
         packet::Received::Packet(data) => Received::Data(data),
@@ -239,7 +230,7 @@ pub(super) fn received<P: Carries>(received: packet::Received<P>) -> Option<Rece
         packet::Received::Reset(why) => {
             Received::Reset(Reset { reason: ResetReason::Remote, detail: P::reset(why) })
         }
-        packet::Received::Lost { cause, bytes } => Received::Lost(lost::<P>(cause, bytes)),
+        packet::Received::Lost(why) => Received::Lost(P::lost(why)),
         packet::Received::Closed(why) => Received::Closed(closed(why)),
     })
 }

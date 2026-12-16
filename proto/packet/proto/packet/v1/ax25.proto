@@ -376,22 +376,20 @@ message ConnectEvent {
 
 message Attach {
   Circuit circuit = 1;
-  uint64 read = 2;                // bytes read from this circuit before (ST6)
-  uint64 last_event = 3;          // ST1
 }
 
 message Disconnect {
 }
 
 message Abort {
+  Circuit circuit = 1;
 }
 
 message Control {
   oneof request {
     Option set_option = 1;
     OptionName get_option = 2;
-    Disconnect disconnect = 3;             // LC5
-    Abort abort = 4;                       // LC5
+    Disconnect disconnect = 3;             // LC2
   }
 }
 
@@ -403,52 +401,36 @@ message AttachRequest {
   }
 }
 
-message Attached {
-  uint64 accepted = 1;            // bytes of client data accepted (ST6)
-}
-
 message Disconnecting {}
-message Aborted {}
 
 message ControlResponse {
   oneof response {
     Option option = 1;
     packet.v1.OptionRefused refused = 2;
     Disconnecting disconnecting = 3;
-    Aborted aborted = 4;
   }
 }
 
 message Reset {
-  uint64 event = 1;               // ST1
-  Restarted cause = 2;
+  Restarted cause = 1;
 }
 
-message Loss {
-  uint64 event = 1;               // ST1
-  oneof cause {
-    packet.v1.Local local = 2;    // DETACHED
-    Lost ax25 = 3;
-  }
-  optional uint64 bytes = 4;      // known for DETACHED only
-}
+message Loss { Lost cause = 1; }
 
 message Closed {
-  uint64 event = 1;               // ST1
   oneof cause {
-    packet.v1.Local local = 2;
-    Ended ax25 = 3;
+    packet.v1.Local local = 1;
+    Ended ax25 = 2;
   }
 }
 
 message AttachEvent {
   oneof event {
-    Attached attached = 1;        // first (ST1)
-    bytes data = 2;
-    ControlResponse response = 3;
-    Reset reset = 4;
-    Loss loss = 5;
-    Closed closed = 6;            // last (LC8)
+    bytes data = 1;
+    ControlResponse response = 2;
+    Reset reset = 3;
+    Loss loss = 4;
+    Closed closed = 5;            // last (LC8)
   }
 }
 

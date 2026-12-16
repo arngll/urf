@@ -64,6 +64,6 @@ pub fn code(reason: ErrorReason) -> Code {
         ErrorReason::ProtocolNotOffered => Code::Unimplemented,
         ErrorReason::NoRoom => Code::ResourceExhausted,
         ErrorReason::Stopping => Code::Unavailable,
-        ErrorReason::Replaced | ErrorReason::ConfigurationChanged => Code::Aborted,
+        ErrorReason::ConfigurationChanged => Code::Aborted,
     }
 }

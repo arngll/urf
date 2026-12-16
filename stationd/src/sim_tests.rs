@@ -197,10 +197,7 @@ impl Direction {
             Fate::Reset => self.reset(&what),
             Fate::Lost => {
                 self.air.note(format!("{what} lost"));
-                let _ = self.to.send(Received::Lost(urf::types::circuit::Loss {
-                    reason: urf::types::circuit::LossReason::Reassembly,
-                    detail: "a segment never came".to_owned(),
-                }));
+                let _ = self.to.send(Received::Lost(urf::types::circuit::Loss::Reassembly));
             }
             Fate::Failed => {
                 self.fail(&what);

@@ -35,20 +35,8 @@ pub enum ResetReason {
     Remote,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Loss {
-    pub reason: LossReason,
-    pub detail: String,
-}
-
-impl std::fmt::Display for Loss {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        reason_and_detail(f, &self.reason, &self.detail)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
-pub enum LossReason {
+pub enum Loss {
     #[strum(serialize = "decompression failed")]
     Decompression,
     #[strum(serialize = "bound exceeded")]
@@ -57,8 +45,6 @@ pub enum LossReason {
     Interleaved,
     #[strum(serialize = "reassembly failed")]
     Reassembly,
-    #[strum(serialize = "lost while detached")]
-    Detached,
     #[strum(serialize = "lost")]
     Unknown,
 }

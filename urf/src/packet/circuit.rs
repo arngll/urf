@@ -9,13 +9,13 @@ use packet_api::v1::packet_client::PacketClient;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::StreamExt;
 
-use super::log::{Asker, Log, Packet};
 use super::protocols::{Calls, Events};
-use super::{Error, Gone, Held, ended, gone};
+use super::{Error, Gone, Held, ended, gone, over};
 use crate::wire::calls::{
-    self, Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Connected, Control, Event,
+    self, Abort, Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Connected, Control,
+    Response,
 };
-use crate::wire::{Malformed, OptionRefused, Setting};
+use crate::wire::{Found, Malformed, OptionRefused, Setting};
 
 const UP: usize = 8;
 const WRITES: usize = 4;
@@ -41,7 +41,7 @@ pub enum Received<P: Calls> {
     Packet(Bytes),
     Qualified(P::Qualified),
     Reset(P::Reset),
-    Lost { cause: Cause<P::Lost>, bytes: Option<u64> },
+    Lost(P::Lost),
     Closed(Closed<P>),
 }
 
@@ -51,6 +51,31 @@ pub enum Unsent {
     TooLarge { length: usize, largest: u32 },
     #[error("the circuit is closed")]
     Closed,
+}
+
+type Asker<P> = oneshot::Sender<Result<<P as calls::Protocol>::Setting, OptionRefused>>;
+
+enum Packet<P: Calls> {
+    Data(Bytes),
+    Qualified(P::Qualified),
+}
+
+impl<P: Calls> Packet<P> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Data(data) => data.len(),
+            Self::Qualified(data) => P::qualified(data).len(),
+        }
+    }
+}
+
+impl<P: Calls> From<Packet<P>> for AttachRequest<P> {
+    fn from(packet: Packet<P>) -> Self {
+        match packet {
+            Packet::Data(data) => Self::Data(data),
+            Packet::Qualified(data) => Self::Qualified(data),
+        }
+    }
 }
 
 enum Write<P: Calls> {
@@ -153,9 +178,7 @@ impl<P: Calls> Circuit<P> {
         let attachment = Attachment {
             held: held.clone(),
             circuit: descriptor.clone(),
-            log: Log::default(),
-            read: 0,
-            last_event: 0,
+            asked: VecDeque::new(),
             writes: written,
             aborts: aborted,
             ending: false,
@@ -222,18 +245,10 @@ impl<P: Calls> Circuit<P> {
     }
 }
 
-enum Over<P: Calls> {
-    Closed(Cause<P::Ended>),
-    Broken(Error),
-    Aborted,
-}
-
 struct Attachment<P: Calls> {
     held: Held,
     circuit: calls::Circuit<P>,
-    log: Log<P>,
-    read: u64,
-    last_event: u64,
+    asked: VecDeque<Asker<P>>,
     writes: mpsc::Receiver<Write<P>>,
     aborts: mpsc::Receiver<Option<P::Clear>>,
     ending: bool,
@@ -243,141 +258,123 @@ struct Attachment<P: Calls> {
 struct Stream<P: Calls> {
     up: mpsc::Sender<AttachRequest<P>>,
     events: Events<AttachEvent<P>>,
-    waiting: VecDeque<AttachRequest<P>>,
 }
 
 impl<P: Calls> Attachment<P> {
     async fn run(mut self) {
-        let closed = loop {
-            let over = match self.open().await {
-                Ok(stream) => self.carry(stream).await,
-                Err(why) => Over::Broken(why),
-            };
-            match over {
-                Over::Closed(cause) => break Closed::Ended(cause),
-                Over::Aborted => {}
-                Over::Broken(why) => {
-                    if let Err(gone) = self.recover(why) {
-                        break Closed::Gone(gone);
-                    }
-                }
-            }
+        let closed = match self.attached().await {
+            Ok(cause) => Closed::Ended(cause),
+            Err(why) => Closed::Gone(why.into()),
         };
         self.writes.close();
         let _ = self.deliver.send(Received::Closed(closed)).await;
     }
 
-    fn recover(&mut self, why: Error) -> Result<(), Gone> {
-        let Error::Refused(status) = why else {
-            return Err(why.into());
-        };
-        match gone(status) {
-            Error::Refused(status) if !self.ending => {
-                ::log::error!("packetd refused what was written: {}", status.message());
-                self.end(Control::Disconnect(None));
-                Ok(())
-            }
-            why => Err(why.into()),
-        }
-    }
-
-    fn end(&mut self, control: Control<P>) {
-        self.log.abandon(control);
-        self.ending = true;
-        self.writes.close();
-    }
-
-    async fn open(&mut self) -> Result<Stream<P>, Error> {
-        let attach =
-            Attach { circuit: self.circuit.clone(), read: self.read, last_event: self.last_event };
+    async fn open(&self) -> Result<Stream<P>, Error> {
         let (up, written) = mpsc::channel(UP);
+        let attach = Attach { circuit: self.circuit.clone() };
         up.try_send(AttachRequest::Attach(attach)).map_err(|_| gone(ended()))?;
-        let mut events = self.held.ask(|line| P::attach(line, written)).await?;
-        match events.next().await.unwrap_or_else(|| Err(ended().into()))? {
-            AttachEvent::Attached { accepted } => {
-                Ok(Stream { up, events, waiting: self.log.resume(accepted) })
-            }
-            _ => Err(Malformed::new("event", "precedes attached").into()),
-        }
+        let events = self.held.ask(|line| P::attach(line, written)).await?;
+        Ok(Stream { up, events })
     }
 
-    async fn carry(&mut self, mut stream: Stream<P>) -> Over<P> {
+    async fn attached(&mut self) -> Result<Cause<P::Ended>, Error> {
+        let stream = self.open().await?;
+        self.carry(stream).await
+    }
+
+    async fn carry(&mut self, stream: Stream<P>) -> Result<Cause<P::Ended>, Error> {
+        let Stream { up, mut events } = stream;
         loop {
-            let writing = stream.waiting.is_empty() && !self.ending && self.log.has_room();
             tokio::select! {
-                Some(clear) = self.aborts.recv() => {
-                    self.end(Control::Abort(clear));
-                    self.aborts.close();
-                    return Over::Aborted;
-                }
-                Ok(room) = stream.up.reserve(), if !stream.waiting.is_empty() => {
-                    if let Some(request) = stream.waiting.pop_front() {
-                        room.send(request);
-                    }
-                }
-                write = self.writes.recv(), if writing => {
-                    stream.waiting.extend(self.write(write));
+                Some(clear) = self.aborts.recv() => self.abort(clear),
+                Some((room, write)) = written(&up, &mut self.writes), if !self.ending => {
+                    room.send(self.write(write));
                 }
                 () = self.deliver.closed(), if !self.writes.is_closed() => self.writes.close(),
-                (room, event) = next(self.deliver.clone(), &mut stream.events) => {
-                    match self.take(event) {
-                        Ok(Some(received)) => {
-                            if let Some(room) = room {
-                                room.send(received);
-                            }
+                (room, event) = next(self.deliver.clone(), &mut events) => {
+                    let event = event.unwrap_or_else(|| Err(ended().into())).map_err(over)?;
+                    let received = match event {
+                        AttachEvent::Response(response) => {
+                            self.answered(response);
+                            continue;
                         }
-                        Ok(None) => {}
-                        Err(over) => return over,
+                        AttachEvent::Closed(cause) => return Ok(cause),
+                        AttachEvent::Data(data) => Received::Packet(data),
+                        AttachEvent::Qualified(data) => Received::Qualified(data),
+                        AttachEvent::Reset(why) => Received::Reset(why),
+                        AttachEvent::Lost(why) => Received::Lost(why),
+                    };
+                    if let Some(room) = room {
+                        room.send(received);
                     }
                 }
             }
         }
     }
 
-    fn write(&mut self, write: Option<Write<P>>) -> Vec<AttachRequest<P>> {
+    fn write(&mut self, write: Option<Write<P>>) -> AttachRequest<P> {
         match write {
-            Some(Write::Packet(packet)) => self.log.wrote(packet),
-            Some(Write::Option(control, asker)) => vec![self.log.asked(control, Some(asker))],
+            Some(Write::Packet(packet)) => packet.into(),
+            Some(Write::Option(control, asker)) => {
+                self.asked.push_back(asker);
+                AttachRequest::Control(control)
+            }
             Some(Write::Disconnect(clear)) => self.disconnect(clear),
             None => self.disconnect(None),
         }
     }
 
-    fn disconnect(&mut self, clear: Option<P::Clear>) -> Vec<AttachRequest<P>> {
+    fn end(&mut self) {
         self.ending = true;
         self.writes.close();
-        vec![self.log.asked(Control::Disconnect(clear), None)]
     }
 
-    fn take(
-        &mut self,
-        event: Option<Result<AttachEvent<P>, Error>>,
-    ) -> Result<Option<Received<P>>, Over<P>> {
-        let event = event.unwrap_or_else(|| Err(ended().into()));
-        match event.map_err(Over::Broken)? {
-            AttachEvent::Attached { .. } => Ok(None),
-            AttachEvent::Data(data) => {
-                self.read += data.len() as u64;
-                Ok(Some(Received::Packet(data)))
+    fn disconnect(&mut self, clear: Option<P::Clear>) -> AttachRequest<P> {
+        self.end();
+        AttachRequest::Control(Control::Disconnect(clear))
+    }
+
+    fn abort(&mut self, clear: Option<P::Clear>) {
+        self.end();
+        self.aborts.close();
+        let (held, circuit) = (self.held.clone(), self.circuit.clone());
+        tokio::spawn(async move {
+            if let Err(why) = held.abort(Abort::<P> { circuit, clear }).await {
+                ::log::debug!("aborting a circuit: {why}");
             }
-            AttachEvent::Qualified(data) => {
-                self.read += P::qualified(&data).len() as u64;
-                Ok(Some(Received::Qualified(data)))
-            }
-            AttachEvent::Response(response) => {
-                self.log.answered(response);
-                Ok(None)
-            }
-            AttachEvent::Event(number, event) => {
-                self.last_event = number;
-                match event {
-                    Event::Reset(why) => Ok(Some(Received::Reset(why))),
-                    Event::Loss { cause, bytes } => Ok(Some(Received::Lost { cause, bytes })),
-                    Event::Closed(cause) => Err(Over::Closed(cause)),
-                }
-            }
+        });
+    }
+
+    fn answered(&mut self, response: Response<P>) {
+        let answer = match response {
+            Response::Option(setting) => Ok(setting),
+            Response::Refused(refused) => Err(refused),
+            Response::Disconnecting => return,
+        };
+        if let Some(asker) = self.asked.pop_front() {
+            let _ = asker.send(answer);
         }
     }
+}
+
+impl Held {
+    async fn abort<P: Calls>(&self, abort: Abort<P>) -> Result<Found, Error> {
+        let request = v1::AbortRequest { protocol: Some(P::abort(abort)) };
+        let reply =
+            self.ask(|line| async move { PacketClient::new(line).abort(request).await }).await?;
+        Ok(reply.found.into())
+    }
+}
+
+type Room<'a, T> = mpsc::Permit<'a, T>;
+
+async fn written<'a, P: Calls>(
+    up: &'a mpsc::Sender<AttachRequest<P>>,
+    writes: &mut mpsc::Receiver<Write<P>>,
+) -> Option<(Room<'a, AttachRequest<P>>, Option<Write<P>>)> {
+    let room = up.reserve().await.ok()?;
+    Some((room, writes.recv().await))
 }
 
 async fn next<P: Calls>(

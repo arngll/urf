@@ -434,9 +434,9 @@ mod tests {
 
     #[test]
     fn what_a_circuit_says_is_data_nothing_or_the_reason_it_is_gone() {
-        use crate::types::circuit::{Close, Loss, LossReason, Received, Reset, ResetReason};
+        use crate::types::circuit::{Close, Loss, Received, Reset, ResetReason};
         let reset = Reset { reason: ResetReason::Remote, detail: "SABM".to_owned() };
-        let loss = Loss { reason: LossReason::Reassembly, detail: "gap".to_owned() };
+        let loss = Loss::Reassembly;
         let data = bytes::Bytes::from_static(b"FF\r");
         assert_eq!(Gone::heard(Ok(Received::Data(data.clone()))), Ok(Some(data)));
         assert_eq!(
@@ -444,7 +444,7 @@ mod tests {
             Ok(None)
         );
         assert_eq!(Gone::heard(Ok(Received::Reset(reset.clone()))), Err(Gone::Reset(reset)));
-        assert_eq!(Gone::heard(Ok(Received::Lost(loss.clone()))), Err(Gone::Lost(loss)));
+        assert_eq!(Gone::heard(Ok(Received::Lost(loss))), Err(Gone::Lost(loss)));
         assert_eq!(Gone::heard(Ok(Received::Closed(Close::normal()))), Err(Gone::HungUp));
         assert_eq!(Gone::heard(Err(crate::circuit::Error::Disconnected)), Err(Gone::HungUp));
     }

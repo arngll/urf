@@ -318,7 +318,7 @@ mod tests {
     }
 
     fn loss() -> Loss {
-        Loss { reason: urf::types::circuit::LossReason::Reassembly, detail: "gap".to_owned() }
+        Loss::Reassembly
     }
 
     #[tokio::test]

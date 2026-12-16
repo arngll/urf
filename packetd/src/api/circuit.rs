@@ -2,33 +2,26 @@
 
 use std::collections::VecDeque;
 use std::pin::Pin;
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 use std::time::Instant;
 
-use bytes::Bytes;
 use jiff::Timestamp;
 use packet_api::v1::ErrorReason;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::{Stream, StreamExt};
 use tonic::Status;
 use urf::wire::calls::{
-    Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Control, Event, Figures, Response,
-    Unfit,
+    Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Control, Figures, Response, Unfit,
 };
-use urf::wire::{Local, Malformed, OptionRefused, Setting, State, status};
+use urf::wire::{Found, Local, Malformed, OptionRefused, Setting, State, status};
 
 use super::calls::Table;
-use super::outbox::{Opened, WAITING};
+use super::outbox::WAITING;
 use super::rings::Rings;
 use super::{Number, Refused};
-use crate::acks::Timer;
-use crate::session::{self, Ask, Closed, Reader, Received, Request, Room, Session, Tunes, Writer};
-use ledger::{Ledger, Resumed};
-
-mod ledger;
-
-const RETENTION: std::time::Duration = super::service::RETENTION;
-const READ_AHEAD: usize = 2;
+use crate::session::{
+    self, Ask, Clear, Closed, Reader, Received, Request, Room, Session, Tunes, Writer,
+};
 
 pub(crate) struct Up {
     pub(crate) session: Session,
@@ -58,14 +51,14 @@ impl From<Unfit> for Unreadable {
 
 enum Message<P: Rings> {
     Attach(Attaching<P>),
+    Abort(Option<Clear>, oneshot::Sender<Found>),
     Status(oneshot::Sender<CircuitStatus<P>>),
 }
 
 struct Attaching<P: Rings> {
-    attach: Attach<P>,
     written: Written<P>,
-    said: Opened<Said<P>>,
-    reply: oneshot::Sender<Result<(), Malformed>>,
+    events: mpsc::Sender<Said<P>>,
+    reply: oneshot::Sender<Result<(), Refused>>,
 }
 
 pub(crate) struct Handle<P: Rings> {
@@ -84,22 +77,29 @@ impl<P: Rings> Handle<P> {
         self.call
     }
 
+    async fn ask<T>(
+        &self,
+        message: impl FnOnce(oneshot::Sender<T>) -> Message<P>,
+    ) -> Result<T, Refused> {
+        let (reply, replied) = oneshot::channel();
+        self.messages.send(message(reply)).map_err(|_| Refused::Forgotten)?;
+        replied.await.map_err(|_| Refused::Forgotten)
+    }
+
     pub(crate) async fn attach(
         &self,
-        attach: Attach<P>,
         written: Written<P>,
-        said: Opened<Said<P>>,
-    ) -> Result<(), Status> {
-        let (reply, replied) = oneshot::channel();
-        let attaching = Attaching { attach, written, said, reply };
-        self.messages.send(Message::Attach(attaching)).map_err(|_| Refused::Forgotten)?;
-        Ok(replied.await.map_err(|_| Refused::Forgotten)??)
+        events: mpsc::Sender<Said<P>>,
+    ) -> Result<(), Refused> {
+        self.ask(|reply| Message::Attach(Attaching { written, events, reply })).await?
+    }
+
+    pub(crate) async fn abort(&self, clear: Option<Clear>) -> Result<Found, Refused> {
+        self.ask(|reply| Message::Abort(clear, reply)).await
     }
 
     pub(crate) async fn status(&self) -> Result<CircuitStatus<P>, Refused> {
-        let (reply, replied) = oneshot::channel();
-        self.messages.send(Message::Status(reply)).map_err(|_| Refused::Forgotten)?;
-        replied.await.map_err(|_| Refused::Forgotten)
+        self.ask(Message::Status).await
     }
 }
 
@@ -108,39 +108,6 @@ pub(crate) struct Mailbox<P: Rings>(mpsc::UnboundedReceiver<Message<P>>);
 pub(crate) fn mailbox<P: Rings>(call: Number) -> (Handle<P>, Mailbox<P>) {
     let (messages, mailbox) = mpsc::unbounded_channel();
     (Handle { messages, call }, Mailbox(mailbox))
-}
-
-enum Waiting<P: Rings> {
-    Data(Bytes),
-    Qualified(P::Qualified),
-    Tune(Ask<P::Setting>),
-    Disconnect(Option<P::Clear>),
-}
-
-enum Read<P: Rings> {
-    Waits(Result<Waiting<P>, Unreadable>),
-    Abort(Option<P::Clear>),
-}
-
-impl<P: Rings> From<Result<AttachRequest<P>, Unreadable>> for Read<P> {
-    fn from(read: Result<AttachRequest<P>, Unreadable>) -> Self {
-        let message = match read {
-            Ok(message) => message,
-            Err(why) => return Self::Waits(Err(why)),
-        };
-        Self::Waits(Ok(match message {
-            AttachRequest::Attach(_) => {
-                let why = Malformed::new("attach", "only the first message names a circuit");
-                return Self::Waits(Err(Unreadable::Over(why.into())));
-            }
-            AttachRequest::Data(data) => Waiting::Data(data),
-            AttachRequest::Qualified(data) => Waiting::Qualified(data),
-            AttachRequest::Control(Control::Set(setting)) => Waiting::Tune(Ask::Set(setting)),
-            AttachRequest::Control(Control::Get(name)) => Waiting::Tune(Ask::Get(name)),
-            AttachRequest::Control(Control::Disconnect(clear)) => Waiting::Disconnect(clear),
-            AttachRequest::Control(Control::Abort(clear)) => return Self::Abort(clear),
-        }))
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,92 +119,126 @@ enum Ending {
 
 type Answer<P> = oneshot::Receiver<Option<<P as urf::wire::calls::Protocol>::Setting>>;
 
-struct Attached<P: Rings> {
-    said: Opened<Said<P>>,
+struct Open<P: Rings> {
+    events: mpsc::Sender<Said<P>>,
     saying: VecDeque<Said<P>>,
-    written: Option<Written<P>>,
-    ahead: VecDeque<Result<Waiting<P>, Unreadable>>,
-    asked: Option<Answer<P>>,
+}
+
+impl<P: Rings> Open<P> {
+    async fn next(&mut self, heard: &mut VecDeque<Received>, reader: &mut Reader) -> Out<P> {
+        let Ok(room) = self.events.clone().reserve_owned().await else {
+            return Out::Lost;
+        };
+        if let Some(said) = self.saying.pop_front() {
+            return Out::Say(room, said);
+        }
+        tokio::select! {
+            biased;
+            () = self.events.closed() => Out::Lost,
+            received = hear(heard, reader) => Out::Heard(room, received),
+        }
+    }
+}
+
+enum Output<P: Rings> {
+    Awaited,
+    Open(Open<P>),
+    Over,
+}
+
+impl<P: Rings> Output<P> {
+    fn has_room(&self) -> bool {
+        matches!(self, Self::Open(open) if open.saying.len() < WAITING)
+    }
+
+    fn say(&mut self, said: Said<P>) {
+        if let Self::Open(open) = self {
+            open.saying.push_back(said);
+        }
+    }
+
+    async fn next(
+        &mut self,
+        heard: &mut VecDeque<Received>,
+        reader: &mut Reader,
+        over: bool,
+    ) -> Out<P> {
+        match self {
+            Self::Open(open) => return open.next(heard, reader).await,
+            Self::Awaited if over => std::future::pending().await,
+            Self::Awaited => reader.ended().await,
+            Self::Over => while reader.recv().await.is_some() {},
+        }
+        Out::Ended
+    }
 }
 
 enum Out<P: Rings> {
-    Say(mpsc::OwnedPermit<Said<P>>),
+    Say(mpsc::OwnedPermit<Said<P>>, Said<P>),
     Heard(mpsc::OwnedPermit<Said<P>>, Received),
-    Detached,
+    Lost,
     Ended,
 }
 
-enum In<P: Rings> {
-    Read(Option<Read<P>>),
-    Answered(Option<Option<P::Setting>>),
-    Turn(Option<Room>),
+struct Input<P: Rings> {
+    written: Option<Written<P>>,
+    queue: VecDeque<Request>,
+    asked: Option<Answer<P>>,
 }
 
-impl<P: Rings> Attached<P> {
-    fn new(said: Opened<Said<P>>, written: Written<P>, saying: VecDeque<Said<P>>) -> Self {
-        Self { said, saying, written: Some(written), ahead: VecDeque::new(), asked: None }
+enum In<P: Rings> {
+    Read(Option<Result<AttachRequest<P>, Unreadable>>),
+    Answered(Option<Option<P::Setting>>),
+    Room(Room),
+}
+
+impl<P: Rings> Input<P> {
+    fn none() -> Self {
+        Self { written: None, queue: VecDeque::new(), asked: None }
     }
 
-    fn respond(&mut self, response: Response<P>) {
-        self.saying.push_back(Ok(AttachEvent::Response(response)));
+    fn new(written: Written<P>) -> Self {
+        Self { written: Some(written), ..Self::none() }
     }
 
-    fn refuse(&mut self, why: impl Into<Status>) {
-        self.saying.push_back(Err(why.into()));
-        self.deaf();
-    }
-
-    fn cut_short(&mut self) {
-        if self.asked.take().is_some() {
-            self.respond(answered(None));
-        }
-        for message in std::mem::take(&mut self.ahead) {
-            match message {
-                Ok(Waiting::Data(_) | Waiting::Qualified(_)) => {}
-                Ok(Waiting::Tune(_)) => self.respond(answered(None)),
-                Ok(Waiting::Disconnect(_)) => self.respond(Response::Disconnecting),
-                Err(Unreadable::OutOfRange(_)) => {
-                    self.respond(Response::Refused(OptionRefused::OutOfRange));
-                }
-                Err(Unreadable::Over(status)) => return self.refuse(status),
-            }
-        }
-        self.respond(Response::Aborted);
-    }
-
-    fn deaf(&mut self) {
+    fn stop(&mut self) {
         self.written = None;
-        self.ahead.clear();
         self.asked = None;
     }
 
-    async fn incoming(&mut self, writer: &Writer) -> In<P> {
-        let Self { written, ahead, asked, saying, .. } = self;
-        let answering = saying.len() < WAITING;
-        let reading = answering && ahead.len() < READ_AHEAD;
-        let read = async {
-            match written {
-                Some(written) if reading => In::Read(written.next().await.map(Read::from)),
-                _ => std::future::pending().await,
-            }
-        };
-        let turn = async {
-            if let Some(asked) = asked {
-                return In::Answered(asked.await.ok());
-            }
-            match ahead.front() {
-                Some(Err(_)) if answering => In::Turn(None),
-                Some(Ok(_)) if answering => match writer.room().await {
-                    Ok(room) => In::Turn(Some(room)),
-                    Err(session::Gone) => std::future::pending().await,
-                },
-                _ => std::future::pending().await,
-            }
-        };
-        tokio::select! {
-            turn = turn => turn,
-            read = read => read,
+    fn send(&mut self, room: Room) {
+        if let Some(request) = self.queue.pop_front() {
+            let _ = room.ask(request);
         }
+    }
+
+    async fn next(&mut self, writer: &Writer, answerable: bool) -> In<P> {
+        match self {
+            Self { queue, .. } if !queue.is_empty() => {
+                if let Ok(room) = writer.room().await {
+                    return In::Room(room);
+                }
+            }
+            Self { asked: Some(asked), .. } => return In::Answered(asked.await.ok()),
+            Self { written: Some(written), .. } if answerable => {
+                return In::Read(written.next().await);
+            }
+            _ => {}
+        }
+        std::future::pending().await
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Crossed {
+    packets: u64,
+    bytes: u64,
+}
+
+impl Crossed {
+    fn add(&mut self, bytes: usize) {
+        self.packets += 1;
+        self.bytes += bytes as u64;
     }
 }
 
@@ -245,7 +246,10 @@ struct Task<P: Rings> {
     reader: Reader,
     writer: Writer,
     heard: VecDeque<Received>,
-    ledger: Ledger<P>,
+    input: Input<P>,
+    output: Output<P>,
+    accepted: Crossed,
+    delivered: Crossed,
     own: Option<P::Setting>,
     largest_packet: u32,
     number: Number,
@@ -255,7 +259,6 @@ struct Task<P: Rings> {
     established: P::Established,
     ending: Option<Ending>,
     over: bool,
-    attached: Option<Attached<P>>,
 }
 
 async fn hear(heard: &mut VecDeque<Received>, reader: &mut Reader) -> Received {
@@ -265,56 +268,24 @@ async fn hear(heard: &mut VecDeque<Received>, reader: &mut Reader) -> Received {
     }
 }
 
-async fn outgoing<P: Rings>(
-    events: Option<mpsc::Sender<Said<P>>>,
-    heard: &mut VecDeque<Received>,
-    reader: &mut Reader,
-    waiting: bool,
-    over: bool,
-) -> Out<P> {
-    let Some(events) = events else {
-        if over {
-            return std::future::pending().await;
-        }
-        reader.ended().await;
-        return Out::Ended;
-    };
-    let Ok(room) = events.clone().reserve_owned().await else {
-        return Out::Detached;
-    };
-    if waiting {
-        return Out::Say(room);
-    }
-    tokio::select! {
-        biased;
-        () = events.closed() => Out::Detached,
-        received = hear(heard, reader) => Out::Heard(room, received),
-    }
-}
-
-async fn incoming<P: Rings>(attached: Option<&mut Attached<P>>, writer: &Writer) -> In<P> {
-    match attached {
-        Some(attached) => attached.incoming(writer).await,
-        None => std::future::pending().await,
-    }
-}
-
 pub(crate) struct Setup<P: Rings> {
     pub(crate) number: Number,
     pub(crate) up: Up,
     pub(crate) mailbox: Mailbox<P>,
     pub(crate) table: Weak<Table<P>>,
-    pub(crate) retention: Arc<dyn Timer>,
 }
 
 pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
-    let Setup { number, up: Up { session, heard, inbound }, mailbox, table, retention } = setup;
+    let Setup { number, up: Up { session, heard, inbound }, mailbox, table } = setup;
     let (reader, writer) = session.split();
     let task = Task {
         reader,
         writer,
         heard,
-        ledger: Ledger::new(),
+        input: Input::none(),
+        output: Output::Awaited,
+        accepted: Crossed::default(),
+        delivered: Crossed::default(),
         own: P::own(established),
         largest_packet: P::largest_packet(established),
         number,
@@ -324,10 +295,9 @@ pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
         established: established.clone(),
         ending: None,
         over: false,
-        attached: None,
     };
     tokio::spawn(async move {
-        task.run(mailbox, retention).await;
+        task.run(mailbox).await;
         if let Some(table) = table.upgrade() {
             table.forget_circuit(number);
         }
@@ -335,35 +305,39 @@ pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
 }
 
 impl<P: Rings> Task<P> {
-    async fn run(mut self, mut mailbox: Mailbox<P>, timer: Arc<dyn Timer>) {
-        let mut retention: Option<Pin<Box<dyn Future<Output = ()> + Send>>> = None;
-        loop {
-            match (&retention, self.over && self.attached.is_none()) {
-                (None, true) => {
-                    let timer = Arc::clone(&timer);
-                    retention = Some(Box::pin(async move { timer.elapse(RETENTION).await }));
-                }
-                (Some(_), false) => retention = None,
-                _ => {}
-            }
-            let forget = async {
-                match &mut retention {
-                    Some(retention) => retention.await,
-                    None => std::future::pending().await,
-                }
-            };
-            let (events, waiting) = self.to_say();
-            let Self { reader, writer, heard, over, attached, .. } = &mut self;
+    async fn run(mut self, mut mailbox: Mailbox<P>) {
+        let mut reaped = false;
+        while !self.finished() {
+            let answerable = self.output.has_room();
+            let Self { reader, writer, heard, input, output, over, .. } = &mut self;
             tokio::select! {
-                message = mailbox.0.recv() => match message {
-                    Some(Message::Attach(attaching)) => if !self.attach(attaching) { return },
-                    Some(Message::Status(reply)) => drop(reply.send(self.status())),
-                    None => return self.orphaned().await,
-                },
-                () = forget => return,
-                out = outgoing(events, heard, reader, waiting, *over) => self.out(out),
-                read = incoming(attached.as_mut(), writer) => self.read(read),
+                message = mailbox.0.recv(), if !reaped => {
+                    reaped = message.is_none();
+                    self.told(message);
+                }
+                out = output.next(heard, reader, *over) => self.out(out),
+                read = input.next(writer, answerable) => self.read(read),
             }
+        }
+    }
+
+    fn finished(&self) -> bool {
+        self.over
+            && match self.output {
+                Output::Awaited => self.ending.is_some(),
+                Output::Open(_) => false,
+                Output::Over => true,
+            }
+    }
+
+    fn told(&mut self, message: Option<Message<P>>) {
+        match message {
+            Some(Message::Attach(Attaching { written, events, reply })) => {
+                let _ = reply.send(self.attach(written, events));
+            }
+            Some(Message::Abort(clear, reply)) => drop(reply.send(self.abort(clear))),
+            Some(Message::Status(reply)) => drop(reply.send(self.status())),
+            None => self.reaped(),
         }
     }
 
@@ -380,7 +354,7 @@ impl<P: Rings> Task<P> {
             number: self.number.0,
             circuit: None,
             inbound: self.inbound,
-            attached: self.attached.is_some(),
+            attached: matches!(self.output, Output::Open(_)),
             state: self.state(),
             since: self.since,
             established: self.established.clone(),
@@ -389,7 +363,7 @@ impl<P: Rings> Task<P> {
     }
 
     fn figures(&self) -> Figures {
-        let (sent, received) = (self.ledger.accepted(), self.ledger.delivered());
+        let (sent, received) = (self.accepted, self.delivered);
         let session::Figures { taken, frames, sending } = self.reader.figures();
         let waiting = sent.packets.saturating_sub(taken);
         let unsent = waiting.saturating_add(sending.unsent as u64);
@@ -410,236 +384,200 @@ impl<P: Rings> Task<P> {
         }
     }
 
-    fn to_say(&self) -> (Option<mpsc::Sender<Said<P>>>, bool) {
-        let saying = self.attached.as_ref().is_some_and(|attached| !attached.saying.is_empty());
-        let events = self.attached.as_ref().map(|attached| attached.said.events.clone());
-        (events, saying || self.ledger.is_closed())
+    fn attach(
+        &mut self,
+        written: Written<P>,
+        events: mpsc::Sender<Said<P>>,
+    ) -> Result<(), Refused> {
+        if !matches!(self.output, Output::Awaited) {
+            return Err(Refused::AlreadyOpen);
+        }
+        self.output = Output::Open(Open { events, saying: VecDeque::new() });
+        if self.ending.is_none() {
+            self.input = Input::new(written);
+        }
+        Ok(())
     }
 
-    fn attach(&mut self, attaching: Attaching<P>) -> bool {
-        let Attaching { attach, written, said, reply } = attaching;
-        let resumed = match self.ledger.resume(&attach) {
-            Ok(resumed) => resumed,
-            Err(why) => {
-                let _ = reply.send(Err(why));
-                return true;
-            }
-        };
-        if let Some(old) = self.attached.take() {
-            old.said.replaced.cancel();
+    fn abort(&mut self, clear: Option<Clear>) -> Found {
+        if self.writer.gone() {
+            self.unattended();
+            return Found::Ended;
         }
-        let _ = reply.send(Ok(()));
-        let first = self.ledger.attached();
-        match resumed {
-            Resumed::Open(again) => {
-                let saying = std::iter::once(first).chain(again).map(Ok).collect();
-                let mut attached = Attached::new(said, written, saying);
-                if self.ledger.is_closed() {
-                    attached.deaf();
-                }
-                self.attached = Some(attached);
-                true
+        if self.ending != Some(Ending::Aborted) {
+            self.ending = Some(Ending::Aborted);
+            if self.input.asked.is_some() {
+                self.respond(answered(None));
             }
-            Resumed::Over => {
-                let _ = said.events.try_send(Ok(first));
-                false
-            }
+            self.input = Input::none();
+            self.writer.abort(clear);
+        }
+        Found::Live
+    }
+
+    fn reaped(&mut self) {
+        self.unattended();
+        self.input.stop();
+        self.disconnect(Ending::OwnerGone, None);
+    }
+
+    fn unattended(&mut self) {
+        if matches!(self.output, Output::Awaited) {
+            self.output = Output::Over;
+        }
+    }
+
+    fn hang_up(&mut self) {
+        self.input.stop();
+        self.disconnect(Ending::Disconnecting, None);
+    }
+
+    fn disconnect(&mut self, ending: Ending, clear: Option<Clear>) {
+        if self.ending.is_none() && !self.writer.gone() {
+            self.ending = Some(ending);
+            self.input.queue.push_back(Request::Disconnect(clear));
         }
     }
 
     fn out(&mut self, out: Out<P>) {
         match out {
-            Out::Say(room) => self.say(room),
+            Out::Say(room, said) => self.say(room, said),
             Out::Heard(room, received) => {
                 if let Some(event) = self.heard(received) {
-                    room.send(Ok(event));
+                    self.say(room, Ok(event));
                 }
             }
-            Out::Detached => self.attached = None,
+            Out::Lost => {
+                self.output = Output::Over;
+                self.hang_up();
+            }
             Out::Ended => self.over = true,
         }
     }
 
-    fn say(&mut self, room: mpsc::OwnedPermit<Said<P>>) {
-        let Some(attached) = &mut self.attached else { return };
-        let (said, last) = match attached.saying.pop_front() {
-            Some(said) => {
-                let last = said.is_err();
-                (Some(said), last)
-            }
-            None => (self.ledger.say_closed().map(Ok), true),
-        };
-        if let Some(said) = said {
-            room.send(said);
-        }
+    fn say(&mut self, room: mpsc::OwnedPermit<Said<P>>, said: Said<P>) {
+        let last = matches!(said, Err(_) | Ok(AttachEvent::Closed(_)));
+        room.send(said);
         if last {
-            self.attached = None;
+            self.output = Output::Over;
         }
     }
 
     fn heard(&mut self, received: Received) -> Option<AttachEvent<P>> {
         match received {
             Received::Data { data, .. } => {
-                self.ledger.deliver(data.len());
+                self.delivered.add(data.len());
                 Some(AttachEvent::Data(data))
             }
             Received::Qualified(data) => {
                 let length = data.len();
                 let qualified = P::qualify(data)?;
-                self.ledger.deliver(length);
+                self.delivered.add(length);
                 Some(AttachEvent::Qualified(qualified))
             }
-            Received::Reset(why) => P::reset(why).map(|why| self.ledger.event(Event::Reset(why))),
-            Received::Lost(why) => {
-                let cause = Cause::Protocol(P::lost(why));
-                Some(self.ledger.event(Event::Loss { cause, bytes: None }))
-            }
+            Received::Reset(why) => P::reset(why).map(AttachEvent::Reset),
+            Received::Lost(why) => Some(AttachEvent::Lost(P::lost(why))),
             Received::Closed(why) => {
-                self.ended(why);
-                None
+                self.over = true;
+                Some(AttachEvent::Closed(self.ended(why)))
             }
             Received::Connected(_) | Received::Progress(_) => None,
         }
     }
 
-    fn ended(&mut self, why: Closed) {
-        self.ledger.close(match self.ending {
+    fn ended(&self, why: Closed) -> Cause<P::Ended> {
+        match self.ending {
             Some(Ending::Aborted) => Cause::Local(Local::Aborted),
             Some(Ending::OwnerGone) => Cause::Local(Local::OwnerGone),
             Some(Ending::Disconnecting) => P::shut(why),
             None => P::ended(why),
-        });
-        self.over = true;
-        if let Some(attached) = &mut self.attached {
-            attached.deaf();
         }
+    }
+
+    fn respond(&mut self, response: Response<P>) {
+        self.output.say(Ok(AttachEvent::Response(response)));
+    }
+
+    fn refuse(&mut self, why: impl Into<Status>) {
+        self.output.say(Err(why.into()));
+        self.hang_up();
     }
 
     fn read(&mut self, read: In<P>) {
-        let Some(attached) = &mut self.attached else { return };
         match read {
-            In::Read(None) => attached.written = None,
-            In::Read(Some(Read::Abort(clear))) => {
-                attached.cut_short();
-                self.begin(Ending::Aborted);
-                self.writer.abort(clear.map(P::clear));
-            }
-            In::Read(Some(Read::Waits(message))) => attached.ahead.push_back(message),
+            In::Read(None) => self.hang_up(),
+            In::Read(Some(Ok(message))) => self.written(message),
+            In::Read(Some(Err(why))) => self.unreadable(why),
             In::Answered(answer) => {
-                attached.asked = None;
+                self.input.asked = None;
                 if let Some(value) = answer {
-                    attached.respond(answered(value));
+                    self.respond(answered(value));
                 }
             }
-            In::Turn(room) => self.turn(room),
+            In::Room(room) => self.input.send(room),
         }
     }
 
-    fn turn(&mut self, room: Option<Room>) {
-        let Some(attached) = &mut self.attached else { return };
-        let message = match attached.ahead.pop_front() {
-            Some(Ok(message)) => message,
-            Some(Err(Unreadable::Over(status))) => return attached.refuse(status),
-            Some(Err(Unreadable::OutOfRange(why))) if self.ending.is_some() => {
-                return attached.refuse(why);
+    fn unreadable(&mut self, why: Unreadable) {
+        match why {
+            Unreadable::Over(status) => self.refuse(status),
+            Unreadable::OutOfRange(why) if self.ending.is_some() => self.refuse(why),
+            Unreadable::OutOfRange(_) => {
+                self.respond(Response::Refused(OptionRefused::OutOfRange));
             }
-            Some(Err(Unreadable::OutOfRange(_))) => {
-                return attached.respond(Response::Refused(OptionRefused::OutOfRange));
-            }
-            None => return,
-        };
-        let Some(room) = room else { return };
-        if self.ending.is_some() && !matches!(message, Waiting::Disconnect(_)) {
-            return attached.refuse(Malformed::new("message", "follows the end of the circuit"));
         }
-        self.take(message, room);
     }
 
-    fn take(&mut self, message: Waiting<P>, room: Room) {
+    fn written(&mut self, message: AttachRequest<P>) {
         match message {
-            Waiting::Data(data) => {
+            AttachRequest::Attach(_) => {
+                self.refuse(Malformed::new("attach", "only the first message names a circuit"));
+            }
+            AttachRequest::Control(Control::Disconnect(clear)) => {
+                self.respond(Response::Disconnecting);
+                self.disconnect(Ending::Disconnecting, clear.map(P::clear));
+            }
+            _ if self.ending.is_some() => {
+                self.refuse(Malformed::new("message", "follows the end of the circuit"));
+            }
+            AttachRequest::Data(data) => {
                 let length = data.len();
-                let request = Request::Data { pid: P::pid(self.own.as_ref()), data };
-                self.write(length, request, room);
+                self.write(length, Request::Data { pid: P::pid(self.own.as_ref()), data });
             }
-            Waiting::Qualified(data) => {
+            AttachRequest::Qualified(data) => {
                 let data = P::qualified(data);
-                self.write(data.len(), Request::Qualified(data), room);
+                self.write(data.len(), Request::Qualified(data));
             }
-            Waiting::Tune(ask) => self.tune(ask, room),
-            Waiting::Disconnect(clear) => self.disconnect(clear, room),
+            AttachRequest::Control(Control::Set(setting)) => self.tune(Ask::Set(setting)),
+            AttachRequest::Control(Control::Get(name)) => self.tune(Ask::Get(name)),
         }
     }
 
-    fn disconnect(&mut self, clear: Option<P::Clear>, room: Room) {
-        if let Some(attached) = &mut self.attached {
-            attached.respond(Response::Disconnecting);
-        }
-        if self.ending.is_none() {
-            self.begin(Ending::Disconnecting);
-            let _ = room.ask(Request::Disconnect(clear.map(P::clear)));
-        }
-    }
-
-    fn write(&mut self, length: usize, request: Request, room: Room) {
-        let Some(attached) = &mut self.attached else { return };
+    fn write(&mut self, length: usize, request: Request) {
         let most = self.largest_packet;
         if length > most as usize {
             let why = format!("{length} bytes is more than the {most} of a packet here");
-            return attached.refuse(Malformed::new("data", why));
+            return self.refuse(Malformed::new("data", why));
         }
-        if room.ask(request).is_ok() {
-            self.ledger.accept(length);
-        }
+        self.accepted.add(length);
+        self.input.queue.push_back(request);
     }
 
-    fn tune(&mut self, ask: Ask<P::Setting>, room: Room) {
-        let Some(attached) = &mut self.attached else { return };
+    fn tune(&mut self, ask: Ask<P::Setting>) {
         let name = ask.name();
         if matches!(ask, Ask::Set(_)) && !P::LIVE.contains(&name) {
-            return attached.respond(answered(None));
+            return self.respond(answered(None));
         }
         if let Some(own) = self.own.as_mut().filter(|own| own.name() == name) {
             if let Ask::Set(setting) = ask {
                 *own = setting;
             }
             let own = own.clone();
-            return attached.respond(answered(Some(own)));
+            return self.respond(answered(Some(own)));
         }
         let (tuning, replied) = session::Tuning::new(ask);
-        if room.ask(P::Setting::request(tuning)).is_ok() {
-            attached.asked = Some(replied);
-        }
-    }
-
-    fn begin(&mut self, ending: Ending) {
-        if !self.writer.gone() {
-            self.ending = Some(ending);
-        }
-    }
-
-    async fn orphaned(mut self) {
-        let writer = self.writer.clone();
-        let disconnecting = self.ending.is_some();
-        if !disconnecting {
-            self.begin(Ending::OwnerGone);
-        }
-        let disconnect = async {
-            if !disconnecting && let Ok(room) = writer.room().await {
-                let _ = room.ask(Request::Disconnect(None));
-            }
-        };
-        tokio::join!(disconnect, self.drained());
-    }
-
-    async fn drained(&mut self) {
-        while self.attached.is_some() {
-            let (events, waiting) = self.to_say();
-            let Self { reader, heard, over, .. } = self;
-            let out = outgoing(events, heard, reader, waiting, *over).await;
-            self.out(out);
-        }
-        while self.reader.recv().await.is_some() {}
+        self.input.queue.push_back(P::Setting::request(tuning));
+        self.input.asked = Some(replied);
     }
 }
 

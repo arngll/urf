@@ -4305,16 +4305,14 @@ forgotten.
 An endpoint, a ringing call, a dialed call and a circuit are each a task
 of their own (`api::endpoint`, `api::ringing`, `api::dialing`,
 `api::circuit`), reached through a handle.  An endpoint's task and a
-dialed call's end with the stream that started them.  The link's
-`session::Session` belongs to the circuit's task, and a client reads and
-writes it through an attachment, one at a time, a new one replacing the
-old.  The attachment's window is the backpressure boundary: when the
-application is slow the stream's window fills, the circuit stops taking
-from the link, the link thread sees pressure, and the protocol machinery
-(RNR) propagates it to the peer (see Backpressure Summary).  What has
-been sent to an attachment and not yet acknowledged is kept in the
-circuit's `ledger`, so that a client that attaches again goes on from
-where it was.
+dialed call's end with the stream that started them, and a circuit's
+when its one `Attach` stream has ended and its link is down.  The link's
+`session::Session` belongs to the circuit's task, and the client reads
+and writes it through that stream.  The stream's window is the
+backpressure boundary: when the application is slow the window fills,
+the circuit stops taking from the link, the link thread sees pressure,
+and the protocol machinery (RNR) propagates it to the peer (see
+Backpressure Summary).
 
 An AX.25 call to a text service is held: the switch keeps the SABM
 unanswered (`switch::Held`) and offers the call to the listener, and
@@ -4531,9 +4529,10 @@ call that is still in progress, and every circuit packetd still keeps,
 in the order their numbers were given out.  A call that is over is no
 longer listed, though its descriptor is remembered for the retention
 period: what became of it is the circuit it turned into, or nothing.  A
-circuit that has closed is listed as closed until its client has read
-the end of it or the retention period is over.  The circuits of a client
-that has gone are not listed while they are taken down.
+circuit that closes before its client has attached is listed as closed
+until the client attaches and reads the end of it, aborts it, or goes.
+The circuits of a client that has gone are not listed while they are
+taken down.
 
 **Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
 destination, by the first of these rules that applies:
@@ -4784,23 +4783,35 @@ longer than paclen goes in several I frames, each a packet to the far
 end.
 
 **A circuit's stream.**  One task owns each circuit from the call's
-connection until the circuit is forgotten, whether or not a stream is
-attached.  It reads the link only for an attached stream that has taken
-what it was last sent, so data for a client that is away or slow stays in
-the link's receive window, where it holds the far end off.  It takes a
-write from the stream when the link's queue has room for it, and counts
-it accepted then.  Two messages are read ahead of that: the one waiting
-for room, and the next, so that an abort directly behind a waiting packet
-is seen.  It acts at once; the waiting packet is discarded uncounted, and
-a control that waited with it is answered before it, an option with
-`NOT_LIVE`.  A control is answered before the next write is taken.
+connection until the circuit is gone.  Until the client attaches, the
+task reads nothing from the link, so what arrives stays in the link's
+receive window, where it holds the far end off; once the client has, the
+task reads the link only when the stream has taken what it was last
+sent.  In the other direction it reads one message at a time: a packet
+is accepted and counted as it is read, and waits there for the link's
+queue to have room, and a control is answered before the next message is
+read.  A client that has left seven answers unread is read no further
+until it takes one.
 
-Events are kept until a client attaches and says it has read them.  A
-circuit whose owner is reaped disconnects in order, and if a stream is
-still open on it when the client's registration ends, the stream carries what
-the far end sends until the disconnect completes, and then `Closed` with
-`OWNER_GONE`.  A link that had already ended when the client asked to
-disconnect or abort, or was reaped, reports what ended it.
+However the stream ends, the circuit is disconnected in order.  The
+client may finish its side, which leaves it reading until `Closed`; it
+may drop the stream or lose its connection, after which the task
+discards what the far end sends; or packetd may refuse something the
+client wrote.  In each case the packet that was waiting for room goes
+first, and the request to disconnect behind it.
+
+An `Abort` comes to the task apart from the stream.  A packet waiting
+for room is dropped, an option waiting for its answer is refused with
+`NOT_LIVE`, so that every control is answered, and what the far end had
+already sent is still read before `Closed`.  An abort of a circuit that
+was never attached leaves nothing to read: the circuit is gone once its
+link is down, or at once if the link has ended already.
+
+A circuit whose client's registration ends is disconnected in order too.
+If its stream is still open, the stream carries what the far end sends
+until the disconnect completes, and then `Closed` with `OWNER_GONE`.  A
+link that had already ended when the client asked to disconnect or
+abort, or when its registration ended, reports what ended it.
 
 **RG2.  Loopback.**  Binding a name adds its loopback route and closing
 the endpoint removes it.  A call that takes it rings, and is answered,

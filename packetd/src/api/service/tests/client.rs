@@ -490,24 +490,16 @@ async fn a_call_whose_dialing_is_not_waited_for_is_abandoned() {
 }
 
 #[tokio::test]
-async fn a_program_that_writes_and_never_reads_is_made_to_wait() {
+async fn a_program_that_does_not_read_can_still_write() {
     let station = station();
     let client = station.client().await;
     let (ours, mut theirs) = circuit_between(&client, &client).await;
-    for n in 0..16 {
+    for n in 0..8 {
         theirs.send(numbered(n)).await.unwrap();
     }
-    tokio::spawn(async move { while !matches!(theirs.recv().await, Received::Closed(_)) {} });
-    soon(async {
-        while ours.status().await.unwrap().figures.bytes_received < 16 * 200 {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-    })
-    .await;
-    let mut written = 0;
-    while tokio::time::timeout(Duration::from_millis(300), ours.send(numbered(0))).await.is_ok() {
-        written += 200;
-        assert!(written < 1024 * 1024, "nothing made it wait");
+    for n in 0..1024 {
+        soon(ours.send(numbered(n))).await.unwrap();
+        assert_eq!(soon(theirs.recv()).await, Received::Packet(numbered(n)));
     }
 }
 

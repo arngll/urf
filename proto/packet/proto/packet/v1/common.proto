@@ -91,7 +91,6 @@ message Local {
     REASON_OWNER_GONE = 9;        // Object Lifetimes
     REASON_PORT_DOWN = 10;
     REASON_STOPPING = 11;
-    REASON_DETACHED = 12;         // ST6, in Loss only
   }
   Reason reason = 1;
 }

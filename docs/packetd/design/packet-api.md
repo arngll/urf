@@ -689,15 +689,15 @@ the far end sent it.  Where the protocol marks no boundaries, as on an
 AX.25 link without segmentation, each frame arrives as a packet of its
 own.  (PK1, PK2)
 
-Each circuit reports the largest packet it will take as one write.  On
-an AX.25 link without segmentation, that is the largest information
-field the link allows, N1.  A larger write ends the stream with
-`INVALID_ARGUMENT`, and leaves the circuit as it was.  A packet
-arrives whole only at a far end that reassembles fragments; one that
-ignores the continuation marking receives the pieces as separate
-packets.  There are no stream and datagram modes, as there are with
-sockets.  A client that wants a byte stream, or lines of text, builds
-them from the packets itself.  (PK3)
+Each circuit reports the largest packet it will take as one write.  On an
+AX.25 link without segmentation, that is the largest information field
+the link allows, N1.  A larger write ends the stream with
+`INVALID_ARGUMENT`, and the circuit is then disconnected as it is
+whenever its stream ends.  A packet arrives whole only at a far end that
+reassembles fragments; one that ignores the continuation marking
+receives the pieces as separate packets.  There are no stream and
+datagram modes, as there are with sockets.  A client that wants a byte
+stream, or lines of text, builds them from the packets itself.  (PK3)
 
 ### Data and Flow Control
 
@@ -762,15 +762,16 @@ stream with `INVALID_ARGUMENT`, while the disconnect carries on.  A client
 that finishes its side of the stream without asking for a disconnect has
 asked for one all the same, and may go on reading until `Closed`.  (LC2)
 
-An **abort** discards whatever is queued and disconnects at once.  It is a
-request of its own, `Abort`, which names the circuit, and not a message on
-the stream.  The provider takes what a client writes on the stream in
-order, so a message there would wait behind packets that the provider has
-no room to accept, and it is when the far end has stopped reading that a
-client most needs to abort.  An abort may be asked for at any time after
-the circuit connects, whether or not it has been attached, and cuts short a
-disconnect already in progress.  The circuit's stream then ends with
-`Closed` and the reason `ABORTED`.  On a ROSE circuit, a disconnect or an
+An **abort** discards whatever is queued and disconnects at once.  It is
+a request of its own, `Abort`, which names the circuit, and not a
+message on the stream.  The provider takes what a client writes on the
+stream in order, so a message there would wait behind packets that the
+provider has no room to accept, and it is when the far end has stopped
+reading that a client most needs to abort.  An abort may be asked for at
+any time after the circuit connects, whether or not it has been
+attached, and cuts short a disconnect already in progress.  The circuit's
+stream then ends with `Closed` and the reason `ABORTED`; a circuit that
+was never attached is simply gone.  On a ROSE circuit, a disconnect or an
 abort may give the cause and diagnostic that its CLEAR REQUEST carries.
 (LC3)
 

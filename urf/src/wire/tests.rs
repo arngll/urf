@@ -14,7 +14,7 @@ use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, Seq};
 use super::ax25::{self, ClientPid, Path, Version};
 use super::calls::{
     AttachEvent, AttachRequest, Ax25, Bind, Cause, Circuit, ConnectRequest, Control, Endpoint,
-    Event, ListenEvent, Netrom, Outcome, Reject, Rose, Unfit,
+    ListenEvent, Netrom, Outcome, Reject, Rose, Unfit,
 };
 use super::link::{Framing, Medium, Mode, Modulation};
 use super::monitor::{Seen, Watch};
@@ -284,19 +284,15 @@ fn a_rose_clear_carries_its_cause_and_diagnostic() {
 fn a_numbered_event_keeps_its_number_and_cause() {
     let closed = v1::ax25::AttachEvent {
         event: Some(v1::ax25::attach_event::Event::Closed(v1::ax25::Closed {
-            event: 3,
             cause: Some(v1::ax25::closed::Cause::Ax25(v1::ax25::Ended { reason: 1 })),
         })),
     };
     assert_eq!(
         AttachEvent::<Ax25>::try_from(closed),
-        Ok(AttachEvent::Event(3, Event::Closed(Cause::Protocol(ax25::Ended::Disconnected))))
+        Ok(AttachEvent::Closed(Cause::Protocol(ax25::Ended::Disconnected)))
     );
     let causeless = v1::ax25::AttachEvent {
-        event: Some(v1::ax25::attach_event::Event::Closed(v1::ax25::Closed {
-            event: 3,
-            cause: None,
-        })),
+        event: Some(v1::ax25::attach_event::Event::Closed(v1::ax25::Closed { cause: None })),
     };
     assert_eq!(refused::<AttachEvent<Ax25>, _>(causeless), named("closed.cause", "is absent"));
 }

@@ -498,7 +498,7 @@ async fn deliver<P: Called>(mut circuit: packet::Circuit<P>, seconds: u64) -> an
                 }
                 packet::Received::Qualified(_)
                 | packet::Received::Reset(_)
-                | packet::Received::Lost { .. } => {}
+                | packet::Received::Lost(_) => {}
             }
         }
     }

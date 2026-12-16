@@ -188,10 +188,7 @@ fn event_of(received: packet::Received<Ax25>) -> Event {
         packet::Received::Packet(data) => Event::Data(data.to_vec()),
         packet::Received::Qualified(never) => match never {},
         packet::Received::Reset(why) => Event::Reset(why.to_string()),
-        packet::Received::Lost { cause, bytes: Some(bytes) } => {
-            Event::Lost(format!("{cause}: {bytes} bytes"))
-        }
-        packet::Received::Lost { cause, bytes: None } => Event::Lost(cause.to_string()),
+        packet::Received::Lost(why) => Event::Lost(why.to_string()),
         packet::Received::Closed(why) => Event::Closed(why.to_string()),
     }
 }
@@ -228,7 +225,6 @@ pub(crate) async fn monitor(client: &Client, port: &str) -> Result<packet::Monit
 
 #[cfg(test)]
 mod tests {
-    use urf::wire::Local;
 
     use super::*;
 

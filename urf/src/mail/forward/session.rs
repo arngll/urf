@@ -619,10 +619,7 @@ mod tests {
                 reason: crate::types::circuit::ResetReason::Remote,
                 detail: "SABM".to_owned(),
             })),
-            Ok(Received::Lost(crate::types::circuit::Loss {
-                reason: crate::types::circuit::LossReason::Reassembly,
-                detail: "gap".to_owned(),
-            })),
+            Ok(Received::Lost(crate::types::circuit::Loss::Reassembly)),
             Ok(Received::Closed(Close::normal())),
             Err(crate::circuit::Error::Disconnected),
         ];
