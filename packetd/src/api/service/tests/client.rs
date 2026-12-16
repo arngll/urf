@@ -519,3 +519,159 @@ async fn a_call_whose_answer_packetd_refuses_rings_on_and_can_be_answered_again(
     }
     assert!(soon(rung.answer(Settings::default())).await.is_ok());
 }
+
+#[tokio::test]
+async fn the_monitor_gives_the_frames_asked_for_and_goes_on_after_the_connection_is_lost() {
+    use urf::wire::monitor::{Ax25Filter, Direction, Event, Frame, Watch, Watched};
+    let station = station();
+    let cable = Cable::to(&station).await;
+    let client = cable.registered().await;
+    let from = |call: &str| Ax25Filter { sources: vec![id(call).into()], ..Default::default() };
+    let watch = Watch {
+        watched: Watched::Frames,
+        ports: vec![port::Name::parse("vhf").unwrap()],
+        directions: vec![Direction::Received],
+        ax25: Some(from("N7LEM")),
+        arngll: None,
+    };
+    let mut monitor = client.monitor(watch).await.unwrap();
+    let source = |event| match event {
+        Event::Observed(observed) => match observed.frame {
+            Frame::Ax25(seen) => seen.frame.src,
+            other => panic!("{other:?} is not an AX.25 frame"),
+        },
+        other => panic!("{other:?} is not a frame"),
+    };
+    station.hears(&sabm("W1AW", "KZ2X-7"));
+    station.hears(&sabm("N7LEM", "KZ2X-7"));
+    assert_eq!(source(soon(monitor.next()).await.unwrap()), id("N7LEM"));
+    let plugged = *cable.to.borrow();
+    cable.cut();
+    cable.mend(plugged.unwrap());
+    soon(async {
+        loop {
+            station.hears(&sabm("N7LEM", "KZ2X-7"));
+            tokio::select! {
+                event = monitor.next() => {
+                    assert_eq!(source(event.unwrap()), id("N7LEM"));
+                    break;
+                }
+                () = tokio::time::sleep(Duration::from_millis(20)) => {}
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn packets_are_sent_and_one_packetd_refuses_gives_the_reason() {
+    let station = station();
+    let client = station.client().await;
+    let packet = ax25::Send {
+        port: port::Name::parse("vhf").unwrap(),
+        source: id("N7LEM"),
+        destination: id("APRS"),
+        via: Via::DIRECT,
+        pid: ax25::ClientPid::TEXT,
+        info: Bytes::from_static(b"!hi"),
+        mode: None,
+    };
+    client.send(packet.clone()).await.unwrap();
+    assert_eq!(station.sends().await, (id("APRS"), UnnumberedKind::Ui));
+    let frame = urf::packet::Frame {
+        src: id("N7LEM"),
+        dst: id("W1AW"),
+        via: Vec::new(),
+        control: sabm("N7LEM", "W1AW").control(),
+        pid: None,
+        info: Bytes::new(),
+    };
+    let raw = ax25::SendRaw { port: packet.port.clone(), frame, mode: None };
+    let refused = client.send_raw(raw.clone()).await.unwrap_err();
+    assert_eq!(refused.reason(), Some(ErrorReason::SourceNotBound));
+    let _endpoint = client.bind::<Ax25>(ax25("N7LEM")).await.unwrap();
+    client.send_raw(raw).await.unwrap();
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
+    let sent = client
+        .send_arngll(packets::message(urf::wire::arngll::Destination::AllStations))
+        .await
+        .unwrap();
+    assert_eq!(sent, urf::wire::arngll::Sent { acknowledged: false, tries: 1 });
+}
+
+#[tokio::test]
+async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
+    use urf::wire::station::{Configuration, Neighbor, NeighborRemove, RouteRemove};
+    let station = station_with(true, true);
+    let client = station.client().await;
+    let configure = Configure { identity: identity(), expected_generation: None };
+    let generation = client.configure(configure).await.unwrap();
+    let in_force = Configuration { generation, identity: identity() };
+    assert_eq!(client.configuration().await.unwrap(), in_force);
+
+    let vhf = port::Name::parse("vhf").unwrap();
+    let neighbor = Neighbor {
+        port: vhf.clone(),
+        callsign: id("N7LEM"),
+        via: Via::DIRECT,
+        mode: None,
+        netrom: None,
+    };
+    client.neighbor_add(neighbor.clone()).await.unwrap();
+    let neighbors = client.neighbors().await.unwrap();
+    assert_eq!(neighbors.iter().map(|n| &n.neighbor).collect::<Vec<_>>(), [&neighbor]);
+
+    let route = rose::Route {
+        prefix: X121::parse_str("2043000000").unwrap(),
+        digits: Bounded::new(4).unwrap(),
+        neighbor: id("N7LEM"),
+        port: vhf.clone(),
+    };
+    client.route_add(route.clone()).await.unwrap();
+    assert_eq!(client.routes().await.unwrap().rose, std::slice::from_ref(&route));
+    let remove = NeighborRemove { port: vhf.clone(), callsign: id("N7LEM") };
+    let refused = client.neighbor_remove(remove.clone()).await.unwrap_err();
+    assert_eq!(refused.reason(), Some(ErrorReason::NeighborInUse));
+    client.route_remove(RouteRemove::Rose(route)).await.unwrap();
+    client.neighbor_remove(remove).await.unwrap();
+    assert_eq!(client.neighbors().await.unwrap(), []);
+    assert_eq!(client.routes().await.unwrap().rose, []);
+}
+
+#[tokio::test]
+async fn a_client_reads_what_packetd_is_and_what_it_holds() {
+    let station = station();
+    let client = station.client().await;
+    let names: Vec<_> =
+        client.ports().await.unwrap().into_iter().map(|port| port.name.to_string()).collect();
+    assert_eq!(names, ["vhf", "uhf", "LOCAL"]);
+    let info = client.info().await.unwrap();
+    assert_eq!((info.ax25.is_some(), info.netrom.is_some()), (true, false));
+    let _endpoint = client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
+    let held = client.objects().await.unwrap().ax25.endpoints;
+    assert_eq!(held.into_iter().map(|of| of.name).collect::<Vec<_>>(), [ax25("KZ2X-7").name]);
+}
+
+#[tokio::test]
+async fn a_monitor_let_go_of_stops_watching() {
+    use urf::wire::monitor::{Watch, Watched};
+    let station = station();
+    let client = station.client().await;
+    let watch = Watch {
+        watched: Watched::Both,
+        ports: Vec::new(),
+        directions: Vec::new(),
+        ax25: None,
+        arngll: None,
+    };
+    let monitor = client.monitor(watch).await.unwrap();
+    assert!(station.switch.monitor().any());
+    drop(monitor);
+    soon(async {
+        while station.switch.monitor().any() {
+            station.hears(&sabm("N7LEM", "W1AW"));
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+}
