@@ -47,7 +47,7 @@ impl Station {
 }
 
 #[tokio::test]
-async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_is_forgotten() {
+async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_has_ended() {
     let station = station();
     let client = station.registered().await;
     let (_endpoint, _listening, ringing) = station.ringing(&client).await;
@@ -95,7 +95,7 @@ async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_is_forgotten(
     station
         .until("the circuit is gone", async || {
             let refused = station.status(&client, &up.circuit).await.err()?;
-            (reason(&refused) == ErrorReason::Forgotten).then_some(())
+            (reason(&refused) == ErrorReason::Ended).then_some(())
         })
         .await;
 }

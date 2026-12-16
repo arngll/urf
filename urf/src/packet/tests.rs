@@ -4,12 +4,12 @@ use super::*;
 use crate::wire::status::refused;
 
 #[test]
-fn a_status_is_a_lost_connection_a_lost_registration_a_forgotten_object_or_a_refusal() {
+fn a_status_is_a_lost_connection_a_lost_registration_an_ended_object_or_a_refusal() {
     let cases = [
         (ErrorReason::NotRegistered, Fault::Unregistered),
         (ErrorReason::StaleInstance, Fault::Unregistered),
-        (ErrorReason::UnknownDescriptor, Fault::Forgotten),
-        (ErrorReason::Forgotten, Fault::Forgotten),
+        (ErrorReason::UnknownDescriptor, Fault::Ended),
+        (ErrorReason::Ended, Fault::Ended),
         (ErrorReason::Stopping, Fault::Lost),
         (ErrorReason::Malformed, Fault::Refused),
         (ErrorReason::InUse, Fault::Refused),

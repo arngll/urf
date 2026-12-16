@@ -68,7 +68,6 @@ struct Station {
     vhf: crossbeam_channel::Receiver<crate::port::Leaving>,
     registrations: Mutex<Vec<(Client, Events<v1::RegisterReply>)>>,
     answers: Started,
-    retentions: Started,
     acks: Started,
 }
 
@@ -106,16 +105,12 @@ fn station_over(
     let stack =
         Arc::new(Stack::new(switch.clone(), netrom, rose.then(|| stack::tests::rose(rose_tap))));
     let (answer_timer, answers) = mpsc::unbounded_channel();
-    let (retention_timer, retentions) = mpsc::unbounded_channel();
     let (ack_timer, acks) = mpsc::unbounded_channel();
-    let timers = Timers {
-        answer: Arc::new(Manual(answer_timer)),
-        retention: Arc::new(Manual(retention_timer)),
-        ack: Arc::new(Manual(ack_timer)),
-    };
+    let timers =
+        Timers { answer: Arc::new(Manual(answer_timer)), ack: Arc::new(Manual(ack_timer)) };
     let service = Service::start(switch.clone(), Arc::clone(&stack), timers).unwrap();
     let registrations = Mutex::default();
-    Station { service, switch, stack, vhf, registrations, answers, retentions, acks }
+    Station { service, switch, stack, vhf, registrations, answers, acks }
 }
 
 fn station() -> Station {
@@ -454,9 +449,9 @@ async fn close_says_what_it_found_and_refuses_only_what_was_never_this_clients()
     let refused = station.close_ax25(&two, &bound.endpoint).await.unwrap_err();
     assert_eq!(reason(&refused), ErrorReason::UnknownDescriptor);
     assert_eq!(station.close_ax25(&one, &bound.endpoint).await.unwrap(), Found::Live);
-    assert_eq!(station.close_ax25(&one, &bound.endpoint).await.unwrap(), Found::Forgotten);
+    assert_eq!(station.close_ax25(&one, &bound.endpoint).await.unwrap(), Found::Ended);
     let refused = station.listen(&one, &bound.endpoint).await.err().unwrap();
-    assert_eq!(reason(&refused), ErrorReason::Forgotten);
+    assert_eq!(reason(&refused), ErrorReason::Ended);
 
     let elsewhere = self::station();
     let other = elsewhere.registered().await;
@@ -573,8 +568,8 @@ async fn answering_a_call_acknowledges_it_and_gives_the_client_its_circuit() {
     assert_eq!(circuit.established, over_afsk(ax25::Version::V2_0));
     assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Ua));
 
-    let again = connected(station.answer_ax25(&client, &ringing).await.unwrap());
-    assert_eq!(again, circuit);
+    let refused = station.answer_ax25(&client, &ringing).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::Ended);
     assert_eq!(station.reject_ax25(&client, &ringing).await.unwrap(), Found::Connected);
     station.close_ax25(&client, &endpoint).await.unwrap();
     assert_eq!(over(&mut events).await, None);
@@ -640,29 +635,29 @@ async fn a_negotiated_call_is_refused_or_given_up_as_any_other_is() {
 }
 
 #[tokio::test]
-async fn rejecting_a_call_refuses_it_once_and_is_remembered_for_the_retention_period() {
-    let mut station = station();
+async fn a_circuit_whose_answer_is_no_longer_waited_for_is_disconnected() {
+    let station = station();
+    let client = station.registered().await;
+    let (_endpoint, _events, ringing) = station.ringing(&client).await;
+    {
+        let mut answer = std::pin::pin!(station.answer_ax25(&client, &ringing));
+        assert!(answer.as_mut().now_or_never().is_none());
+    }
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Ua));
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Disc));
+}
+
+#[tokio::test]
+async fn rejecting_a_call_refuses_it_once() {
+    let station = station();
     let client = station.registered().await;
     let (_endpoint, mut events, ringing) = station.ringing(&client).await;
     assert_eq!(station.reject_ax25(&client, &ringing).await.unwrap(), Found::Live);
     assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Dm));
     assert_eq!(station.reject_ax25(&client, &ringing).await.unwrap(), Found::Ended);
-    let abandoned = Outcome::Failed(Cause::Local(Local::Abandoned));
-    assert_eq!(station.answer_ax25(&client, &ringing).await.unwrap(), abandoned);
-    assert!(station.vhf.is_empty());
-
-    let (retention, run_out) = station.retentions.recv().await.unwrap();
-    assert_eq!(retention, Duration::from_secs(300));
-    run_out.send(()).unwrap();
-    tokio::time::timeout(SOON, async {
-        while station.reject_ax25(&client, &ringing).await.unwrap() != Found::Forgotten {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
     let refused = station.answer_ax25(&client, &ringing).await.unwrap_err();
-    assert_eq!(reason(&refused), ErrorReason::Forgotten);
+    assert_eq!(reason(&refused), ErrorReason::Ended);
+    assert!(station.vhf.is_empty());
 
     station.hears(&sabm("VK2DOT", "KZ2X-7"));
     let next: Ring<Ax25> = rung(&mut events).await;
@@ -670,7 +665,7 @@ async fn rejecting_a_call_refuses_it_once_and_is_remembered_for_the_retention_pe
 }
 
 #[tokio::test]
-async fn an_answer_that_comes_too_late_says_why() {
+async fn an_answer_that_comes_too_late_is_refused_and_the_stream_has_said_why() {
     let mut station = station();
     let client = station.registered().await;
     let (endpoint, mut events, unanswered) = station.ringing(&client).await;
@@ -688,14 +683,13 @@ async fn an_answer_that_comes_too_late_says_why() {
     station.hears(&sabm("W7AAA", "KZ2X-7"));
     let closed: Ring<Ax25> = rung(&mut events).await;
     station.close_ax25(&client, &endpoint).await.unwrap();
+    let released = Cause::Local(Local::EndpointClosed);
+    let event = ListenEvent::<Ax25>::Abandoned(closed.ringing.clone(), released);
+    assert_eq!(next(&mut events).await, event);
 
-    for (ringing, why) in [
-        (unanswered, Local::Unanswered),
-        (abandoned.ringing, Local::Abandoned),
-        (closed.ringing, Local::EndpointClosed),
-    ] {
-        let failed = Outcome::Failed(Cause::Local(why));
-        assert_eq!(station.answer_ax25(&client, &ringing).await.unwrap(), failed);
+    for ringing in [unanswered, abandoned.ringing, closed.ringing] {
+        let refused = station.answer_ax25(&client, &ringing).await.unwrap_err();
+        assert_eq!(reason(&refused), ErrorReason::Ended);
         assert_eq!(station.reject_ax25(&client, &ringing).await.unwrap(), Found::Ended);
     }
 }
@@ -760,7 +754,7 @@ async fn an_endpoint_is_listened_on_once_and_released_when_its_stream_ends() {
     drop(events);
     assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Dm));
     let refused = station.listen(&one, &bound.endpoint).await.err().unwrap();
-    assert_eq!(reason(&refused), ErrorReason::Forgotten);
+    assert_eq!(reason(&refused), ErrorReason::Ended);
     station.bind_ax25(&two, ax25("KZ2X-7")).await.unwrap();
 }
 
@@ -1673,7 +1667,7 @@ async fn an_endpoint_places_several_calls_and_is_listened_on_meanwhile() {
     let placed = connected::<Ax25>(outcome(&mut second).await);
     assert_eq!(placed.established.local, id("KZ2X-7"), "a call outlives its endpoint");
     let refused = station.connect_ax25(&client, &endpoint, to_w1aw()).await.err().unwrap();
-    assert_eq!(reason(&refused), ErrorReason::Forgotten);
+    assert_eq!(reason(&refused), ErrorReason::Ended);
 }
 
 #[tokio::test]

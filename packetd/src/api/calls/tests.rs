@@ -24,7 +24,7 @@ fn through() -> ax25::NeighborLinked {
 }
 
 #[tokio::test]
-async fn a_ringing_call_is_held_until_it_is_forgotten() {
+async fn a_ringing_call_is_held_until_it_ends() {
     let (_registration, table) = table();
     let remote = netrom::Address { node: id("W1AW"), user: id("N7LEM") };
     let caller = netrom::Caller { remote, local: id("KZ2X"), window: 4, through: through() };
@@ -32,7 +32,7 @@ async fn a_ringing_call_is_held_until_it_is_forgotten() {
     let (_, number) = table.ring(Number(1), handle).unwrap();
     assert_eq!(table.ringing(number).unwrap().endpoint(), Number(9));
     table.forget_ringing(number);
-    assert_eq!(table.ringing(number).err(), Some(Refused::Forgotten));
+    assert_eq!(table.ringing(number).err(), Some(Refused::Ended));
 }
 
 #[tokio::test]

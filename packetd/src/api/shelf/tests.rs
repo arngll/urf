@@ -9,13 +9,13 @@ fn names(number: u64, owner: u64) -> Names {
 }
 
 #[test]
-fn what_is_taken_from_a_shelf_is_forgotten() {
+fn what_is_taken_from_a_shelf_has_ended() {
     let mut shelf = Shelf::<Circuit<Ax25>, &str>::default();
     shelf.put(names(1, 9), "one");
     assert_eq!(shelf.get(Number(1)), Ok(&"one"));
     assert_eq!(shelf.take(Number(1)), Ok("one"));
-    assert_eq!(shelf.get(Number(1)), Err(Refused::Forgotten));
-    assert_eq!(shelf.take(Number(1)), Err(Refused::Forgotten));
+    assert_eq!(shelf.get(Number(1)), Err(Refused::Ended));
+    assert_eq!(shelf.take(Number(1)), Err(Refused::Ended));
 }
 
 #[test]

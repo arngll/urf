@@ -42,8 +42,8 @@ fn how_a_circuit_ended_is_told_by_who_ended_it() {
         "cleared, cause 13 diagnostic 5"
     );
     assert_eq!(
-        closed::<Ax25>(Closed::Gone(Gone::Forgotten)).to_string(),
-        "daemon failure: packetd no longer knows it"
+        closed::<Ax25>(Closed::Gone(Gone::Ended)).to_string(),
+        "daemon failure: packetd has ended it"
     );
 }
 
