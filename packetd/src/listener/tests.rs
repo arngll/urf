@@ -25,6 +25,11 @@ impl Arrivals {
 }
 
 impl Listeners {
+    pub(crate) fn open(&self, kind: Kind, address: Address, ports: Ports) -> (Id, Arrivals) {
+        let id = self.bind(kind, address, ports);
+        (id, self.listen(id).expect("nobody else listens on it"))
+    }
+
     /// How many listeners are registered.
     pub(crate) fn len(&self) -> usize {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -55,7 +60,7 @@ fn key_of(call: &Incoming) -> LinkKey {
 fn nobody_answers_a_call_to_a_callsign_no_one_registered() {
     let listeners = Listeners::new();
     listeners.open(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every);
-    assert!(!listeners.answers(id("W1AW"), port::num(1)));
+    assert_eq!(listeners.answers(id("W1AW"), port::num(1)), Err(NotTaken::Refused));
     assert!(listeners.offer(call_to("W1AW", port::num(1))).is_err());
 }
 
@@ -63,7 +68,7 @@ fn nobody_answers_a_call_to_a_callsign_no_one_registered() {
 fn a_listener_answers_the_callsign_it_registered() {
     let listeners = Listeners::new();
     let (_id, calls) = listeners.open(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every);
-    assert!(listeners.answers(id("NJ7P"), port::num(1)));
+    assert_eq!(listeners.answers(id("NJ7P"), port::num(1)), Ok(()));
     assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
     assert_eq!(calls.try_take().map(|c| key_of(&c).local), Some(id("NJ7P")));
 }
@@ -96,8 +101,8 @@ fn a_circuit_goes_to_a_netrom_listener_and_to_no_other_kind() {
 fn a_listener_bound_to_a_port_ignores_the_others() {
     let listeners = Listeners::new();
     listeners.open(Kind::Ax25, Address::Station(id("NJ7P")), Ports::named([port::num(2)]));
-    assert!(listeners.answers(id("NJ7P"), port::num(2)));
-    assert!(!listeners.answers(id("NJ7P"), port::num(1)));
+    assert_eq!(listeners.answers(id("NJ7P"), port::num(2)), Ok(()));
+    assert_eq!(listeners.answers(id("NJ7P"), port::num(1)), Err(NotTaken::Refused));
 }
 
 #[test]
@@ -126,9 +131,9 @@ fn no_ports_named_is_every_port() {
 fn a_removed_listener_stops_answering() {
     let listeners = Listeners::new();
     let (listener, _calls) = listeners.open(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every);
-    assert!(listeners.answers(id("NJ7P"), port::num(1)));
+    assert_eq!(listeners.answers(id("NJ7P"), port::num(1)), Ok(()));
     assert!(listeners.remove(listener));
-    assert!(!listeners.answers(id("NJ7P"), port::num(1)));
+    assert_eq!(listeners.answers(id("NJ7P"), port::num(1)), Err(NotTaken::Refused));
     assert_eq!(listeners.len(), 0);
     // Removing it twice is not an error the caller can act on.
     assert!(!listeners.remove(listener));
@@ -180,8 +185,8 @@ fn x121(address: &str) -> rose::Address {
 fn an_open_ssid_answers_every_ssid_of_its_callsign_and_no_other_callsign() {
     let listeners = Listeners::new();
     let (_id, calls) = listeners.open(Kind::Ax25, open("NJ7P"), Ports::Every);
-    assert!(listeners.answers(id("NJ7P-9"), port::num(1)));
-    assert!(!listeners.answers(id("NJ7Q-9"), port::num(1)));
+    assert_eq!(listeners.answers(id("NJ7P-9"), port::num(1)), Ok(()));
+    assert_eq!(listeners.answers(id("NJ7Q-9"), port::num(1)), Err(NotTaken::Refused));
     assert!(listeners.offer(call_to("NJ7P-9", port::num(1))).is_ok());
     assert_eq!(calls.try_take().map(|c| key_of(&c).local), Some(id("NJ7P-9")));
     assert!(listeners.answers_at(Kind::Ax25, Called::Station(id("NJ7P-9"))));
@@ -236,4 +241,47 @@ fn a_name_is_answered_for_in_its_own_protocol_alone() {
     listeners.open(Kind::Netrom, Address::Station(id("NJ7P-2")), Ports::Every);
     assert!(listeners.answers_at(Kind::Netrom, Called::Station(id("NJ7P-2"))));
     assert!(!listeners.answers_at(Kind::Ax25, Called::Station(id("NJ7P-2"))));
+}
+
+#[test]
+fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_not_refused() {
+    let listeners = Listeners::new();
+    let (vhf, called) = (port::num(1), Called::Station(id("NJ7P")));
+    let bound = listeners.bind(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every);
+    assert_eq!(listeners.answers(id("NJ7P"), vhf), Err(NotTaken::Dropped));
+    assert_eq!(listeners.offer(call_to("NJ7P", vhf)), Err(NotTaken::Dropped));
+    assert!(listeners.answers_at(Kind::Ax25, called));
+    assert!(!listeners.listens_at(Kind::Ax25, called));
+
+    let calls = listeners.listen(bound).expect("nobody listens on it yet");
+    assert!(calls.try_take().is_none(), "what was dropped is gone");
+    assert_eq!(listeners.offer(call_to("NJ7P", vhf)), Ok(()));
+    assert!(calls.try_take().is_some());
+    assert!(listeners.listens_at(Kind::Ax25, called));
+    assert!(listeners.listen(bound).is_none(), "an address bound once is listened on once");
+}
+
+#[test]
+fn of_several_bound_alike_the_one_listening_is_offered_a_call_and_then_the_oldest() {
+    let listeners = Listeners::new();
+    let vhf = port::num(1);
+    let bind = || listeners.bind(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every);
+    let (_first, second, third) = (bind(), bind(), bind());
+    let newest = listeners.listen(third).expect("nobody listens on it yet");
+    assert_eq!(listeners.offer(call_to("NJ7P", vhf)), Ok(()));
+    assert!(newest.try_take().is_some());
+    let older = listeners.listen(second).expect("nobody listens on it yet");
+    assert_eq!(listeners.offer(call_to("NJ7P", vhf)), Ok(()));
+    assert!(older.try_take().is_some() && newest.try_take().is_none());
+}
+
+#[test]
+fn a_call_to_a_specific_address_nobody_listens_on_goes_to_no_other() {
+    let listeners = Listeners::new();
+    let vhf = port::num(1);
+    let (_any, any) = listeners.open(Kind::Ax25, open("NJ7P"), Ports::Every);
+    listeners.bind(Kind::Ax25, Address::Station(id("NJ7P-7")), Ports::Every);
+    assert_eq!(listeners.offer(call_to("NJ7P-7", vhf)), Err(NotTaken::Dropped));
+    assert_eq!(listeners.offer(call_to("NJ7P-8", vhf)), Ok(()));
+    assert_eq!(any.try_take().map(|call| key_of(&call).local), Some(id("NJ7P-8")));
 }

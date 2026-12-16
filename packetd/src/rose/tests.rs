@@ -1678,6 +1678,30 @@ fn with_no_user_port_a_call_no_listener_takes_is_refused() {
     assert!(mgmt_rx.try_recv().is_err(), "no link placed");
 }
 
+#[test]
+fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_its_channel_freed_by_a_clear() {
+    let (mut rose, r, mgmt_rx) = user_port_switch();
+    let bound = rose.switch.listeners().bind(
+        crate::listener::Kind::Rose,
+        crate::listener::Address::Rose { address: address(HERE), callsign: id("W1AW") },
+        crate::listener::Ports::Every,
+    );
+    r.sends(&mut rose, &call_for_a_user(THERE, HERE));
+    settle(&mut rose);
+    assert_eq!(r.heard(), vec![], "nothing is sent in reply");
+    assert!(mgmt_rx.try_recv().is_err(), "and the user is not called");
+    assert_eq!(rose.pairings(), 1, "the neighbor has the channel in use");
+
+    r.sends(&mut rose, &on(lci(1), clear_request(Cause::DteOriginated)));
+    assert_eq!(r.heard(), vec![on(lci(1), PacketBody::ClearConfirmation)]);
+    assert_eq!(rose.pairings(), 0);
+
+    r.sends(&mut rose, &call_for_a_user(THERE, HERE));
+    let calls = rose.switch.listeners().listen(bound).expect("nobody listens on it yet");
+    r.sends(&mut rose, &call_for_a_user(THERE, HERE));
+    assert!(calls.try_take().is_some(), "the call made again is offered");
+}
+
 impl super::Rose {
     /// Calls switched through this node, and channels held for a
     /// clear's confirmation.

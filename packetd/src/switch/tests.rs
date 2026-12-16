@@ -933,6 +933,27 @@ fn a_call_to_a_callsign_nobody_serves_is_refused() {
 }
 
 #[test]
+fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_answered_when_sent_again() {
+    let (handle, mgmt_rx, port_rx) = test_handle_speaking_v20_to("NJ7P", "N7LEM");
+    let bound = handle.listeners().bind(
+        crate::listener::Kind::Ax25,
+        crate::listener::Address::Station(id("NJ7P")),
+        crate::listener::Ports::Every,
+    );
+    let call = |kind| Frame::command_u(id("NJ7P"), id("N7LEM"), kind, Poll::Poll).encode();
+    handle.route_frame(VHF, &call(Unnumbered::Sabm));
+    handle.route_frame(VHF, &call(Unnumbered::Sabme));
+    assert!(port_rx.try_recv().is_err(), "nothing is sent in reply");
+    assert_eq!(handle.link_count(), 0);
+    assert!(mgmt_rx.try_recv().is_err());
+
+    let calls = handle.listeners().listen(bound).expect("nobody listens on it yet");
+    handle.route_frame(VHF, &call(Unnumbered::Sabm));
+    let _session = calls.accept_held();
+    assert_eq!(handle.link_count(), 1);
+}
+
+#[test]
 fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_offered_it() {
     let (handle, mgmt_rx, port_rx) = test_handle_speaking_v20_to("NJ7P", "N7LEM");
     let (_listener, calls) = handle.listeners().open(

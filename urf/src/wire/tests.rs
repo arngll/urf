@@ -481,6 +481,7 @@ fn each_reason_has_the_status_the_interface_gives_it() {
         (ErrorReason::NotLive, "NOT_LIVE", Code::InvalidArgument),
         (ErrorReason::NotAttachedFirst, "NOT_ATTACHED_FIRST", Code::InvalidArgument),
         (ErrorReason::NotRegistered, "NOT_REGISTERED", Code::FailedPrecondition),
+        (ErrorReason::AlreadyOpen, "ALREADY_OPEN", Code::FailedPrecondition),
         (ErrorReason::StaleInstance, "STALE_INSTANCE", Code::FailedPrecondition),
         (ErrorReason::NotConfigured, "NOT_CONFIGURED", Code::FailedPrecondition),
         (ErrorReason::NeighborInUse, "NEIGHBOR_IN_USE", Code::FailedPrecondition),

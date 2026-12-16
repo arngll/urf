@@ -376,11 +376,15 @@ fn a_node_nothing_answers_at_sends_no_nodes() {
     router.broadcast();
     assert_eq!(frames.try_iter().count(), 0, "nothing listens at NJ7P-1");
 
-    let (_listener, _calls) = router.switch.listeners().open(
+    let bound = router.switch.listeners().bind(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-1")),
         crate::listener::Ports::Every,
     );
+    router.broadcast();
+    assert_eq!(frames.try_iter().count(), 0, "it is bound, and nothing listens");
+
+    let _calls = router.switch.listeners().listen(bound).expect("nobody listens on it yet");
     router.broadcast();
     assert!(frames.try_iter().count() > 0, "the node answers now, so it says so");
 }
@@ -951,6 +955,39 @@ fn a_configured_inp3_neighbor_is_called_with_two_tries_at_start_and_30_s_after_i
     assert_eq!(calls_placed(&c), vec![]);
     assert!(c.router.step(Picked::Nothing, start + Duration::from_secs(30)));
     assert_eq!(calls_placed(&c), vec![two]);
+}
+
+#[test]
+fn a_circuit_asked_for_where_nobody_listens_yet_is_not_answered_until_asked_for_again() {
+    let (mut router, small, _large, _frames) = test_router();
+    let call = |s: &str| station::Id::try_from(s).expect("a station");
+    let bound = router.switch.listeners().bind(
+        crate::listener::Kind::Netrom,
+        crate::listener::Address::Station(call("NJ7P-1")),
+        crate::listener::Ports::Every,
+    );
+    let (attachment, session) = session::attach();
+    let neighbor = Via { id: call("VK2AAA"), port: small };
+    router.links.adopt(neighbor, session, || None);
+    let request = urf::codec::netrom::header::ConnectRequestInfo {
+        window: 4,
+        user: call("VK2AAA-3"),
+        node: call("VK2AAA"),
+        t1: None,
+    };
+    let asking = Frame::new(
+        NetworkHeader::new(call("VK2AAA").into(), call("NJ7P-1").into(), 7),
+        &TransportHeader::new(5, 9, 0, 0, Opcode::ConnectRequest),
+        &request.encode(),
+    );
+    router.on_local(neighbor, &asking);
+    assert_eq!(netrom_frames_sent(&attachment), vec![]);
+    assert_eq!(router.circuits.iter().count(), 0);
+
+    let calls = router.switch.listeners().listen(bound).expect("nobody listens on it yet");
+    router.on_local(neighbor, &asking);
+    assert!(calls.try_take().is_some());
+    assert_eq!(router.circuits.iter().count(), 1);
 }
 
 #[tokio::test]

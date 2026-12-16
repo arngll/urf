@@ -300,23 +300,46 @@ async fn a_packet_reaches_the_most_specific_endpoint_it_is_addressed_to_and_no_o
 }
 
 #[tokio::test]
-async fn packets_for_a_client_that_is_away_are_counted_and_a_call_among_them_is_kept() {
+async fn packets_are_dropped_uncounted_until_their_endpoint_is_listened_on() {
     let station = station();
     let client = station.registered().await;
     let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
-    let ui = || Frame::ui(id("KZ2X-7"), id("N7LEM"), &[], Pid::NoLayer3, b"x");
-    for _ in 0..3 {
-        station.hears(&ui());
-    }
-    station.hears(&sabm("N7LEM", "KZ2X-7"));
-    station.hears(&ui());
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    let ui = |info: &[u8]| Frame::ui(id("KZ2X-7"), id("N7LEM"), &[], Pid::NoLayer3, info);
+    station.hears(&ui(b"too soon"));
     let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
-    assert_eq!(next::<Ax25, _>(&mut events).await, ListenEvent::Dropped(4));
-    let ring: Ring<Ax25> = rung(&mut events).await;
-    assert_eq!(ring.caller, caller("N7LEM", "KZ2X-7"));
-    station.hears(&ui());
-    assert_eq!(heard_by(&mut events).await.info, Bytes::from_static(b"x"));
+    station.hears(&ui(b"heard"));
+    assert_eq!(heard_by(&mut events).await.info, Bytes::from_static(b"heard"));
+}
+
+#[tokio::test]
+async fn an_arngll_message_is_acknowledged_once_its_endpoint_is_listened_on() {
+    let station = station();
+    let client = station.registered().await;
+    for call in ["KZ2X", "NJ7P"] {
+        let name = arngll::Name {
+            address: Address::parse(call).unwrap(),
+            port: vhf_port(),
+            groups: vec![],
+        };
+        let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name }.into());
+        let v1::bound::Protocol::Arngll(bound) = station.bind(&client, asked).await.unwrap() else {
+            panic!("not an ARNGLL endpoint");
+        };
+        let info = FrameInfo::data(ham(call), ham("N7LEM"), None).with_ack_requested(true);
+        station.switch.route_frame(VHF, &info.to_vec(b"too soon"));
+        assert!(station.vhf.is_empty(), "nothing is sent to {call}'s caller");
+
+        let request = from(&client, v1::arngll::ListenRequest { endpoint: bound.endpoint });
+        let listening = v1::arngll::arngll_server::Arngll::listen(&station.service, request);
+        let mut events = listening.await.unwrap().into_inner();
+        station.switch.route_frame(VHF, &info.to_vec(b"heard"));
+        let (ack, _) = FrameInfo::parse(&station.on_the_air().await).unwrap();
+        assert_eq!((ack.frame_type(), ack.dst()), (FrameType::Ack, ham("N7LEM")));
+        let arngll::ListenEvent::Received(packet) = arngll_event(&mut events).await else {
+            panic!("not a packet");
+        };
+        assert_eq!(packet.payload, Bytes::from_static(b"heard"));
+    }
 }
 
 #[tokio::test]

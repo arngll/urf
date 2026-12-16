@@ -178,6 +178,26 @@ impl Station {
         }
     }
 
+    async fn listen_netrom(
+        &self,
+        client: &Client,
+        endpoint: &Endpoint<Netrom>,
+    ) -> Result<Events<v1::netrom::ListenEvent>, Status> {
+        let endpoint = Some(endpoint.clone().into());
+        let request = from(client, v1::netrom::ListenRequest { endpoint });
+        Ok(netrom_server::Netrom::listen(&self.service, request).await?.into_inner())
+    }
+
+    async fn answers_netrom(
+        &self,
+        client: &Client,
+        call: &str,
+        aliases: &[&str],
+    ) -> Events<v1::netrom::ListenEvent> {
+        let bound = self.bind_netrom(client, call, aliases).await.unwrap();
+        self.listen_netrom(client, &bound.endpoint).await.unwrap()
+    }
+
     async fn close(
         &self,
         client: &Client,
@@ -715,16 +735,49 @@ async fn a_call_beyond_the_backlog_is_refused_and_reported() {
 }
 
 #[tokio::test]
-async fn a_new_listen_replaces_the_old_and_is_given_what_still_rings() {
+async fn a_call_is_dropped_until_its_endpoint_is_listened_on() {
     let station = station();
     let client = station.registered().await;
     let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
-    let mut first = station.listen(&client, &bound.endpoint).await.unwrap();
     station.hears(&sabm("N7LEM", "KZ2X-7"));
-    let ring: Ring<Ax25> = rung(&mut first).await;
-    let mut second = station.listen(&client, &bound.endpoint).await.unwrap();
-    assert_eq!(rung::<Ax25, _>(&mut second).await, ring);
-    assert_eq!(over(&mut first).await, Some(ErrorReason::Replaced));
+    assert!(station.vhf.is_empty(), "nothing is sent in reply");
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+    station.hears(&sabm("VK2DOT", "KZ2X-7"));
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    assert_eq!(ring.caller, caller("VK2DOT", "KZ2X-7"));
+}
+
+#[tokio::test]
+async fn an_endpoint_is_listened_on_once_and_released_when_its_stream_ends() {
+    let station = station();
+    let (one, two) = (station.registered().await, station.registered().await);
+    let bound = station.bind_ax25(&one, ax25("KZ2X-7")).await.unwrap();
+    let mut events = station.listen(&one, &bound.endpoint).await.unwrap();
+    let refused = station.listen(&one, &bound.endpoint).await.err().unwrap();
+    assert_eq!(reason(&refused), ErrorReason::AlreadyOpen);
+    station.hears(&sabm("N7LEM", "KZ2X-7"));
+    let _: Ring<Ax25> = rung(&mut events).await;
+
+    drop(events);
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Dm));
+    let refused = station.listen(&one, &bound.endpoint).await.err().unwrap();
+    assert_eq!(reason(&refused), ErrorReason::Forgotten);
+    station.bind_ax25(&two, ax25("KZ2X-7")).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_circuit_answered_outlives_the_listen_it_rang_on() {
+    let station = station();
+    let client = station.registered().await;
+    let (_endpoint, events, ringing) = station.ringing(&client).await;
+    let up = connected(station.answer_ax25(&client, &ringing).await.unwrap());
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Ua));
+    drop(events);
+    assert!(station.vhf.is_empty());
+    let mut near = station.attach_ax25(&client, &up.circuit, 0, 0).await.unwrap();
+    assert_eq!(near.reads().await, calls::AttachEvent::Attached { accepted: 0 });
+    station.hears(&disc("N7LEM", "KZ2X-7"));
+    assert_eq!(near.reads().await, closed(1, Cause::Protocol(ax25::Ended::Disconnected)));
 }
 
 fn riding(session: session::Session) -> Incoming {
@@ -1292,8 +1345,8 @@ async fn an_identity_the_station_cannot_take_changes_nothing() {
 async fn an_alias_bound_before_the_node_is_named_is_advertised_once_it_runs() {
     let station = station_broadcasting(Some(Duration::from_millis(20)), true);
     let client = station.registered().await;
-    station.bind_netrom(&client, "NJ7P", &[]).await.unwrap();
-    station.bind_netrom(&client, "KZ2X-7", &["CHAT"]).await.unwrap();
+    let _node = station.answers_netrom(&client, "NJ7P", &[]).await;
+    let _chat = station.answers_netrom(&client, "KZ2X-7", &["CHAT"]).await;
     station.configure(&client, identity(), None).await.unwrap();
     let advertised = tokio::time::timeout(SOON, async {
         loop {
@@ -1317,9 +1370,9 @@ async fn an_alias_bound_before_the_node_is_named_is_advertised_once_it_runs() {
 async fn the_alias_the_identity_gives_the_node_is_advertised_for_no_endpoint() {
     let station = station_broadcasting(Some(Duration::from_millis(20)), true);
     let client = station.registered().await;
-    station.bind_netrom(&client, "NJ7P", &[]).await.unwrap();
-    station.bind_netrom(&client, "KZ2X-7", &["OZARK"]).await.unwrap();
-    station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap();
+    let _node = station.answers_netrom(&client, "NJ7P", &[]).await;
+    let _ozark = station.answers_netrom(&client, "KZ2X-7", &["OZARK"]).await;
+    let _chat = station.answers_netrom(&client, "KZ2X-8", &["CHAT"]).await;
     station.configure(&client, identity(), None).await.unwrap();
     let entry = |call, alias: &str| (id(call), alias.to_owned());
     let chat = [entry("KZ2X-8", "CHAT")];
@@ -1333,22 +1386,26 @@ async fn the_alias_the_identity_gives_the_node_is_advertised_for_no_endpoint() {
 }
 
 #[tokio::test]
-async fn every_alias_of_an_address_is_broadcast_until_the_last_endpoint_naming_it_closes() {
+async fn every_alias_of_an_address_is_broadcast_while_an_endpoint_naming_it_is_listened_on() {
     let station = station_broadcasting(Some(Duration::from_millis(20)), true);
     let client = station.registered().await;
-    station.bind_netrom(&client, "NJ7P", &[]).await.unwrap();
+    let _node = station.answers_netrom(&client, "NJ7P", &[]).await;
     station.configure(&client, identity(), None).await.unwrap();
-    let two = station.bind_netrom(&client, "KZ2X-3", &["KZCHAT", "KZBBS"]).await.unwrap();
-    station.bind_netrom(&client, "KZ2X-3", &["CHAT", "KZNODE"]).await.unwrap();
+    let two = station.answers_netrom(&client, "KZ2X-3", &["KZCHAT", "KZBBS"]).await;
+    let _others = station.answers_netrom(&client, "KZ2X-3", &["CHAT", "KZNODE"]).await;
+    let unheard = station.bind_netrom(&client, "KZ2X-4", &["ATTIC"]).await.unwrap();
     let entry = |alias: &str| (id("KZ2X-3"), alias.to_owned());
     let every = ["CHAT", "KZBBS", "KZCHAT", "KZNODE"].map(entry);
     assert_eq!(station.broadcast_as("OZARK", "KZNODE").await, every);
 
-    let endpoint = v1::close_request::Endpoint::Netrom(two.endpoint.into());
-    assert_eq!(station.close(&client, endpoint).await.unwrap(), Found::Live);
+    drop(two);
     let left = ["CHAT", "KZNODE"].map(entry);
     let fewer = async { while station.broadcast_as("OZARK", "KZNODE").await != left {} };
     tokio::time::timeout(SOON, fewer).await.expect("the closed endpoint's are withdrawn");
+
+    let _attic = station.listen_netrom(&client, &unheard.endpoint).await.unwrap();
+    let more = ["CHAT", "KZNODE"].map(entry).into_iter().chain([(id("KZ2X-4"), "ATTIC".into())]);
+    assert_eq!(station.broadcast_as("OZARK", "ATTIC").await, more.collect::<Vec<_>>());
 }
 
 #[tokio::test]
@@ -1639,6 +1696,19 @@ async fn a_call_that_cannot_be_placed_is_refused_or_fails() {
 }
 
 #[tokio::test]
+async fn a_call_to_a_name_bound_here_that_nobody_listens_on_times_out() {
+    let station = station();
+    let client = station.registered().await;
+    station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let dial = ax25::Dial { destination: id("KZ2X-7"), port: None, ..to_w1aw("N7LEM") };
+    let mut events = station.dial_ax25(&client, b"1", dial).await.unwrap();
+    let _: calls::Dialed<Ax25> = dialing(&mut events).await;
+    let failed = Outcome::<Ax25>::Failed(Cause::Protocol(ax25::NotConnected::TimedOut));
+    assert_eq!(outcome(&mut events).await, failed);
+    assert!(station.vhf.is_empty());
+}
+
+#[tokio::test]
 async fn a_call_to_a_name_bound_here_rings_there() {
     let station = station();
     let client = station.registered().await;
@@ -1670,11 +1740,7 @@ async fn a_netrom_call_says_which_node_it_reached() {
     assert_eq!(reason(&refused), ErrorReason::NotConfigured);
     station.configure(&client, identity(), None).await.unwrap();
     let bound = station.bind_netrom(&client, "KZ2X-7", &["KZXBBS"]).await.unwrap();
-    let mut listening = {
-        let request = v1::netrom::ListenRequest { endpoint: Some(bound.endpoint.into()) };
-        let listening = netrom_server::Netrom::listen(&station.service, from(&client, request));
-        listening.await.unwrap().into_inner()
-    };
+    let mut listening = station.listen_netrom(&client, &bound.endpoint).await.unwrap();
     let mut events = station.dial_netrom(&client, b"1", to_node(alias())).await.unwrap();
     let _: calls::Dialed<Netrom> = dialing(&mut events).await;
     let ring: Ring<Netrom> = rung(&mut listening).await;
