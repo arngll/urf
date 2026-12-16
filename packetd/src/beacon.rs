@@ -65,6 +65,10 @@ impl Beacons {
         }
     }
 
+    pub(crate) fn on_our_network(&self, heard: &FrameInfo) -> bool {
+        heard.network_id() == self.says.netid
+    }
+
     /// A beacon request heard at `now`: one is due after `backoff`,
     /// echoing `nonce`.  An answer already due sooner stands.
     pub(crate) fn asked(&self, now: Instant, backoff: Duration, nonce: Option<Nonce>) {

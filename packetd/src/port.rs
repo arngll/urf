@@ -91,6 +91,7 @@ pub(crate) struct Mac {
     /// Physical link medium.
     medium: crate::config::Medium,
     modem_lists: crate::sync::RwLock<Vec<Mode>>,
+    announced: crate::sync::Mutex<crate::announced::Mtus>,
     neighbor_modes: crate::sync::RwLock<BTreeMap<station::Id, Mode>>,
     /// How long the medium may hold a copy of a frame, when it may.
     frame_lifetime: Option<Duration>,
@@ -137,6 +138,7 @@ impl Mac {
             default_params: NegotiatedParams::from(config.ax25.link),
             medium: config.medium.clone(),
             modem_lists: crate::sync::RwLock::new(Vec::new()),
+            announced: crate::sync::Mutex::default(),
             neighbor_modes: crate::sync::RwLock::new(BTreeMap::new()),
             kill_timeout: config.ax25.kill_timeout,
             frame_lifetime: config.ax25.frame_lifetime,
@@ -348,11 +350,53 @@ impl Mac {
         Some(given.or(configured).unwrap_or(default))
     }
 
-    pub(crate) fn listed(&self, modes: Vec<Mode>) -> Option<urf::wire::link::Port> {
+    fn changing(&self, change: impl FnOnce(&Self)) -> Option<urf::wire::link::Port> {
         let before = self.described();
-        *self.modem_lists.write().unwrap_or_else(std::sync::PoisonError::into_inner) = modes;
+        change(self);
         let now = self.described();
         (now != before).then_some(now)
+    }
+
+    pub(crate) fn listed(&self, modes: Vec<Mode>) -> Option<urf::wire::link::Port> {
+        self.changing(|mac| {
+            *mac.modem_lists.write().unwrap_or_else(std::sync::PoisonError::into_inner) = modes;
+        })
+    }
+
+    pub(crate) fn hear_beacon(
+        &self,
+        info: &protocol::arngll::FrameInfo,
+        payload: &[u8],
+        now: Instant,
+    ) -> Option<urf::wire::link::Port> {
+        use protocol::arngll::beacon::{Beacon, Param};
+        let trusted = self.security.is_none() || info.security().is_some();
+        if !trusted || !self.beacons.on_our_network(info) {
+            return None;
+        }
+        let beacon = Beacon::parse(payload).ok()?;
+        let mtu = beacon.params.iter().find_map(|param| match param {
+            Param::PhyMtu(mtu) => Some(*mtu),
+            _ => None,
+        });
+        self.changing(|mac| mac.announced().heard(info.src(), mtu, now))
+    }
+
+    pub(crate) fn announcements_lapse(&self, now: Instant) -> Option<urf::wire::link::Port> {
+        self.changing(|mac| mac.announced().lapse(now))
+    }
+
+    fn announced(&self) -> crate::sync::MutexGuard<'_, crate::announced::Mtus> {
+        self.announced.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn largest_frame(&self) -> u32 {
+        let configured = u32::from(self.default_params.max_info_len());
+        let mic = self.arngll.security.as_ref().map(|security| security.mic);
+        let header = protocol::arngll::FrameInfo::longest_header(mic);
+        let announced = self.announced().smallest().map(usize::from);
+        let carries = announced.map(|mtu| u32::try_from(mtu.saturating_sub(header)));
+        carries.and_then(Result::ok).map_or(configured, |carries| carries.min(configured))
     }
 
     fn offers(&self) -> Offers {
@@ -388,7 +432,7 @@ impl Mac {
             port: self.name.clone(),
             medium,
             bit_rate: self.baud_rate(mode).get(),
-            largest_frame: u32::from(self.default_params.max_info_len()),
+            largest_frame: self.largest_frame(),
         }
     }
 

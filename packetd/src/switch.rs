@@ -940,7 +940,15 @@ impl Handle {
     }
 
     pub(crate) fn modem_lists(&self, port: port::Num, modes: Vec<Mode>) {
-        if let Some(changed) = self.mac(port).and_then(|mac| mac.listed(modes)) {
+        self.tell_of(port, self.mac(port).and_then(|mac| mac.listed(modes)));
+    }
+
+    pub(crate) fn announcements_lapse(&self, port: port::Num, now: Instant) {
+        self.tell_of(port, self.mac(port).and_then(|mac| mac.announcements_lapse(now)));
+    }
+
+    fn tell_of(&self, port: port::Num, changed: Option<urf::wire::link::Port>) {
+        if let Some(changed) = changed {
             self.listeners().port_changed(port, &changed);
         }
     }
@@ -1077,7 +1085,7 @@ impl Handle {
                         "monitor_behind",
                     );
                 }
-                self.route_arngll((port_id, mac), &info, &payload, raw, reception);
+                self.route_arngll((port_id, mac), &info, &payload, raw, reception, now);
             }
             Err(e) => {
                 tracing::debug!(port = %mac.name(), error = %e, "unrecognized frame");
@@ -1400,6 +1408,7 @@ impl Handle {
         payload: &[u8],
         raw: &[u8],
         reception: Option<Reception>,
+        now: Instant,
     ) {
         use protocol::arngll::FrameType;
         use urf::types::arngll::Kind;
@@ -1417,6 +1426,9 @@ impl Handle {
         if let Some(ack) = protocol::arngll::relay::Ack::heard(info) {
             self.hand_over(port_id, mac, ack);
             return;
+        }
+        if info.frame_type() == FrameType::Beacon {
+            self.tell_of(port_id, mac.hear_beacon(info, &payload, now));
         }
         let ours = mac.hamaddrs().contains(&info.dst());
         let to_all = matches!(

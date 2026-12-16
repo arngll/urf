@@ -125,6 +125,7 @@ impl Port {
                 }
                 default(idle) => {}
             }
+            self.switch.announcements_lapse(self.port_id, Instant::now());
             if let Some((beacon, says)) =
                 self.mac.hamaddr().and_then(|from| self.mac.beacons().due(Instant::now(), from))
             {

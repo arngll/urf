@@ -193,7 +193,7 @@ impl MicLen {
     }
 
     /// The MIC's length in octets.
-    pub fn octets(self) -> usize {
+    pub const fn octets(self) -> usize {
         4 * (self as usize + 1)
     }
 }
@@ -375,6 +375,14 @@ pub struct FrameInfo {
 }
 
 impl FrameInfo {
+    pub const fn longest_header(mic: Option<MicLen>) -> usize {
+        let addressed = 2 + 2 + 8 + 8 + 8;
+        match mic {
+            Some(mic) => addressed + 1 + 4 + 1 + mic.octets(),
+            None => addressed,
+        }
+    }
+
     /// An empty/default frame for use as a base.
     pub const EMPTY: Self = Self {
         version: VERSION_EXPERIMENTAL,

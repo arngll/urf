@@ -14,6 +14,7 @@
 
 mod acks;
 mod advertised;
+mod announced;
 #[cfg(test)]
 mod api;
 mod arngll;

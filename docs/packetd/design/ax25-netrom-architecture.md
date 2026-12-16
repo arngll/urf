@@ -4558,6 +4558,20 @@ the resending.  On a secured port, a destination with which no key is
 shared, and a payload that cannot be sealed, are malformed, and a frame
 counter that is used up or cannot be saved is `NO_ROOM`.
 
+**A smaller MTU announced.**  A beacon's PHY-MTU bounds a whole ARNGLL
+frame, so what a port publishes as its largest frame is that MTU less
+the longest ARNGLL header, and on a secured port less the security
+fields too, or its N1 when that is smaller.  Only a beacon of the port's
+own network counts, meaning one that names the same network id, or none
+when the port has none.  A secured port hears unsecured beacons, since
+that is how stations are found, but it takes an MTU only from a secured
+one; otherwise any station could cut its frames short.  Of several
+stations' announcements the smallest holds.  A station's announcement lasts until its next beacon, which
+replaces it, or for an hour, so that a station which has gone does not
+bound the port for good; at most 64 stations' are remembered.  The bound
+is on packets sent from then on.  It does not change the N1 of an AX.25
+circuit, which the two ends settled between them.
+
 **DL1, DL2.  A dialed call's stream.**  `Dial` answers once the call has
 been placed, has failed for a reason of the station's own such as having
 no route, or has been refused as a request.  A refused request makes no
