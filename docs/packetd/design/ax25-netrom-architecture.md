@@ -2981,8 +2981,11 @@ is told the advertisement of the latest.  Closing an endpoint leaves
 the circuits it took up.  A circuit is called to a node or to an
 alias, and the two are not confused: a node is called by its callsign
 and reached by the table's route to it, and an alias is looked up and
-the circuit goes to the node that advertises it.  `call --protocol
-netrom` places a circuit to a node.
+the circuit goes to the node that advertises it.  A name somebody types
+or configures may be either, as both are a few letters and digits, so
+`call --protocol netrom` and the station call the node of that name, and
+then, if there is no route to one and the name has no SSID, the alias.
+Nothing has been sent when a route is found to be missing.
 
 **Links a neighbor opens.**  A NET/ROM neighbor's link arrives as
 a SABM to the port's callsign, before anything says what it is for,

@@ -272,13 +272,15 @@ impl Attached {
     }
 
     async fn connect(&self, endpoint: Endpoint) -> Result<session::Established, ProtocolError> {
-        use protocols::{Ax25, Netrom, Rose};
+        use protocols::{Ax25, Rose};
         let handle = self.handle()?;
         let called = endpoint.to_string();
         let placed = match calls::Dial::try_from(endpoint).map_err(failed)? {
-            calls::Dial::Ax25(dial) => place::<Ax25>(&handle, dial).await,
-            calls::Dial::Netrom(dial) => place::<Netrom>(&handle, dial).await,
-            calls::Dial::Rose(dial) => place::<Rose>(&handle, dial).await,
+            calls::Dial::Ax25(dial) => established(handle.call::<Ax25>(dial).await),
+            calls::Dial::Netrom { name, user } => {
+                established(handle.call_node_or_alias(name, user).await)
+            }
+            calls::Dial::Rose(dial) => established(handle.call::<Rose>(dial).await),
         };
         if let Err(why) = &placed {
             log::info!("call to {called} failed: {why}");
@@ -307,12 +309,10 @@ impl Attached {
     }
 }
 
-async fn place<P: Carries>(
-    handle: &Handle,
-    dial: P::Dial,
+fn established<P: Carries>(
+    placed: Result<crate::packet::Circuit<P>, crate::packet::NotConnected<P>>,
 ) -> Result<session::Established, ProtocolError> {
-    let dialing = handle.dial::<P>(dial).await.map_err(failed)?;
-    let placed = dialing.connected().await.map_err(calls::not_connected)?;
+    let placed = placed.map_err(calls::not_connected)?;
     let info = P::info(placed.established(), CircuitId(placed.number()));
     Ok(session::Established {
         id: info.circuit,

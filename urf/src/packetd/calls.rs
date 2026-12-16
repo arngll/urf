@@ -255,7 +255,7 @@ pub(super) fn not_connected<P: Carries>(why: packet::NotConnected<P>) -> NotConn
 
 pub(super) enum Dial {
     Ax25(ax25::Dial),
-    Netrom(netrom::Dial),
+    Netrom { name: station::Id, user: station::Id },
     Rose(rose::Dial),
 }
 
@@ -277,12 +277,7 @@ impl TryFrom<Endpoint> for Dial {
                 mode: None,
                 options: Settings::default(),
             }),
-            Endpoint::Netrom { dst, user } => Self::Netrom(netrom::Dial {
-                destination: netrom::Called::Node(dst),
-                user,
-                through: None,
-                options: Settings::default(),
-            }),
+            Endpoint::Netrom { dst, user } => Self::Netrom { name: dst, user },
             Endpoint::Rose { dst, user, called } => Self::Rose(rose::Dial {
                 destination: dst,
                 called,

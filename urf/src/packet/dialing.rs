@@ -9,8 +9,11 @@ use tokio_stream::StreamExt;
 use super::circuit::Circuit;
 use super::protocols::{Calls, Events};
 use super::{Error, Handle, Held, Patience, ended};
-use crate::wire::Found;
-use crate::wire::calls::{Call, Cause, DialEvent, DialRequest, Dialed, Outcome, Reject};
+use crate::types::netrom::Alias;
+use crate::types::station;
+use crate::wire::calls::{Call, Cause, DialEvent, DialRequest, Dialed, Netrom, Outcome, Reject};
+use crate::wire::netrom;
+use crate::wire::{Found, Local, Settings};
 
 #[derive(Debug, Clone)]
 pub enum NotConnected<P: Calls> {
@@ -55,6 +58,27 @@ pub struct Dialing<P: Calls> {
 }
 
 impl Handle {
+    pub async fn call<P: Calls>(&self, dial: P::Dial) -> Result<Circuit<P>, NotConnected<P>> {
+        self.dial::<P>(dial).await?.connected().await
+    }
+
+    pub async fn call_node_or_alias(
+        &self,
+        name: station::Id,
+        user: station::Id,
+    ) -> Result<Circuit<Netrom>, NotConnected<Netrom>> {
+        let called = |destination| {
+            let options = Settings::default();
+            self.call::<Netrom>(netrom::Dial { destination, user, through: None, options })
+        };
+        match (called(netrom::Called::Node(name)).await, Alias::parse(&name.to_string())) {
+            (Err(NotConnected::Failed(Cause::Local(Local::NoRoute))), Ok(alias)) => {
+                called(netrom::Called::Alias(alias)).await
+            }
+            (placed, _) => placed,
+        }
+    }
+
     pub async fn dial<P: Calls>(&self, dial: P::Dial) -> Result<Dialing<P>, Error> {
         let request = DialRequest { request_id: self.request_id(), dial };
         let held = self.held();

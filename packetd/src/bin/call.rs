@@ -137,7 +137,7 @@ enum Command {
 #[derive(Debug, PartialEq)]
 enum Dial {
     Ax25(ax25::Dial),
-    Netrom(netrom::Dial),
+    Netrom { name: station::Id, user: station::Id },
     Rose(x25::Dial),
 }
 
@@ -245,12 +245,7 @@ impl Args {
                 mode: None,
                 options: Settings::default(),
             }),
-            Protocol::Netrom => Dial::Netrom(netrom::Dial {
-                destination: netrom::Called::Node(id(&station)?),
-                user: id(&from)?,
-                through: None,
-                options: Settings::default(),
-            }),
+            Protocol::Netrom => Dial::Netrom { name: id(&station)?, user: id(&from)? },
             Protocol::Rose => Dial::Rose(x25::Dial {
                 destination: rose::Address::parse(&station)?,
                 called: self.to_call.as_deref().map(id).transpose()?,
@@ -395,9 +390,11 @@ async fn main() -> anyhow::Result<()> {
         Command::Call { station, to, send, seconds } => {
             let asked = Asked { station, send, seconds };
             match to {
-                Dial::Ax25(dial) => call::<Ax25>(&handle, dial, asked).await,
-                Dial::Netrom(dial) => call::<Netrom>(&handle, dial, asked).await,
-                Dial::Rose(dial) => call::<Rose>(&handle, dial, asked).await,
+                Dial::Ax25(dial) => talk(handle.call::<Ax25>(dial).await, asked).await,
+                Dial::Netrom { name, user } => {
+                    talk(handle.call_node_or_alias(name, user).await, asked).await
+                }
+                Dial::Rose(dial) => talk(handle.call::<Rose>(dial).await, asked).await,
             }
         }
     };
@@ -440,12 +437,11 @@ struct Asked {
     seconds: u64,
 }
 
-async fn call<P: Called>(
-    handle: &packet::Handle,
-    dial: P::Dial,
+async fn talk<P: Called>(
+    placed: Result<packet::Circuit<P>, packet::NotConnected<P>>,
     Asked { station, send, seconds }: Asked,
 ) -> anyhow::Result<i32> {
-    let circuit = match handle.dial::<P>(dial).await?.connected().await {
+    let circuit = match placed {
         Ok(circuit) => circuit,
         Err(failed) => {
             eprintln!("call failed: {failed}");
