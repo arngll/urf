@@ -327,6 +327,7 @@ mod tests {
     use crate::types::netrom::Alias;
     use crate::types::netrom::routing::Quality;
     use crate::types::{rose, station};
+    use crate::wire::arngll;
     use crate::wire::monitor::{How, Seen};
 
     #[tokio::test]
@@ -623,7 +624,53 @@ mod tests {
     }
 
     #[test]
-    fn an_observation_that_is_not_an_ax25_frame_is_not_shown() {
+    fn an_arngll_frame_says_its_path_whether_it_asks_for_an_acknowledgment_and_its_text() {
+        let address = |call: &str| arngll::Address::parse(call).unwrap();
+        let shown = |frame: arngll::Frame| {
+            let frame = monitor::Frame::Arngll(frame);
+            let seen = Observed { frame, ..on("vhf0", ui("N7LEM", "W1AW", &[], 0xF0, b"")) };
+            DecodedFrame::read(&seen).unwrap()
+        };
+        let to_one = arngll::Frame {
+            source: address("N7LEM"),
+            destination: arngll::Destination::Station(address("W1AW")),
+            relayed: None,
+            acknowledgment_requested: true,
+            payload: Bytes::from_static(b"Hi\rthere\x00"),
+        };
+        let decoded = shown(to_one.clone());
+        assert_eq!(decoded.frame_type, "ARNGLL len=9 ack requested");
+        assert_eq!(decoded.body, "Hi\nthere.");
+        assert_eq!(
+            decoded.full_text,
+            "12:34:56 rx vhf0  N7LEM>W1AW  ARNGLL len=9 ack requested\n    Hi\n    there."
+        );
+
+        let through = |direction| {
+            let relayed = Some(arngll::Relayed { relay: address("NJ7P"), direction });
+            let payload = Bytes::new();
+            let frame = arngll::Frame {
+                destination: arngll::Destination::AllStations,
+                relayed,
+                acknowledgment_requested: false,
+                payload,
+                ..to_one.clone()
+            };
+            shown(frame).full_text
+        };
+        assert_eq!(
+            [None, Some(arngll::Direction::TowardRelay), Some(arngll::Direction::FromRelay)]
+                .map(through),
+            [
+                "12:34:56 rx vhf0  N7LEM>all via NJ7P  ARNGLL len=0",
+                "12:34:56 rx vhf0  N7LEM>all via NJ7P (toward relay)  ARNGLL len=0",
+                "12:34:56 rx vhf0  N7LEM>all via NJ7P (from relay)  ARNGLL len=0",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_observation_that_could_not_be_decoded_is_not_shown() {
         let seen = Observed {
             frame: monitor::Frame::Undecodable(Bytes::from_static(b"?")),
             ..on("vhf0", ui("N7LEM", "W1AW", &[], 0xF0, b"x"))
