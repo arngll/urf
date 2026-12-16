@@ -1352,6 +1352,25 @@ async fn the_alias_the_identity_gives_the_node_is_advertised_for_no_endpoint() {
 }
 
 #[tokio::test]
+async fn every_alias_of_an_address_is_broadcast_until_the_last_endpoint_naming_it_closes() {
+    let station = station_broadcasting(Some(Duration::from_millis(20)), true);
+    let client = station.registered().await;
+    station.bind_netrom(&client, "NJ7P", &[]).await.unwrap();
+    station.configure(&client, identity(), None).await.unwrap();
+    let two = station.bind_netrom(&client, "KZ2X-3", &["KZCHAT", "KZBBS"]).await.unwrap();
+    station.bind_netrom(&client, "KZ2X-3", &["KZNODE", "CHAT"]).await.unwrap();
+    let entry = |alias: &str| (id("KZ2X-3"), alias.to_owned());
+    let every = ["KZCHAT", "KZBBS", "KZNODE", "CHAT"].map(entry);
+    assert_eq!(station.broadcast_as("OZARK", "CHAT").await, every);
+
+    let endpoint = v1::close_request::Endpoint::Netrom(two.endpoint.into());
+    assert_eq!(station.close(&client, endpoint).await.unwrap(), Found::Live);
+    let left = ["KZNODE", "CHAT"].map(entry);
+    let fewer = async { while station.broadcast_as("OZARK", "CHAT").await != left {} };
+    tokio::time::timeout(SOON, fewer).await.expect("the closed endpoint's are withdrawn");
+}
+
+#[tokio::test]
 async fn an_arngll_address_is_held_on_its_port() {
     let station = station();
     let (one, two) = (station.registered().await, station.registered().await);

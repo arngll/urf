@@ -12,34 +12,6 @@ fn alias(s: &str) -> Alias {
     Alias::new(s).unwrap()
 }
 
-#[test]
-fn withdrawing_an_application_leaves_the_node_the_alias_it_was_configured_with() {
-    let node = id("W5RLY");
-    let mut table: Table<u8> = Table::new(Params {
-        node,
-        alias: alias("RELAY"),
-        obsolescence_init: 6,
-        min_quality: 10,
-        max_destinations: NonZeroUsize::new(100).unwrap(),
-        inp3: None,
-    });
-    assert_eq!(table.params().alias, alias("RELAY"));
-
-    table.advertise(node, alias("NODE"), q(200));
-    assert_eq!(
-        table.params().alias,
-        alias("NODE"),
-        "an application advertising one for the node's own callsign replaces it"
-    );
-
-    table.withdraw(node);
-    assert_eq!(
-        table.params().alias,
-        alias("RELAY"),
-        "and withdrawing it leaves the configured alias, not nothing"
-    );
-}
-
 fn q(n: u8) -> Quality {
     Quality::new(n).unwrap()
 }
@@ -576,18 +548,98 @@ fn an_empty_table_advertises_that_it_is_alive_and_never_itself() {
 }
 
 #[test]
-fn an_alias_advertised_for_the_nodes_own_callsign_is_the_nodes_alias() {
+fn another_alias_for_the_nodes_address_is_an_entry_beside_the_one_it_was_configured_with() {
     let mut t = table();
-    t.advertise(id("NJ7P"), alias("SELF"), Quality::MAX);
-    assert_eq!(t.params().alias, alias("SELF"));
-    assert_eq!(t.nodes_for(1, 236), vec![Nodes { alias: alias("SELF"), entries: vec![] }.encode()]);
-    t.withdraw(id("NJ7P"));
-    assert_eq!(
-        t.params().alias,
-        alias("NJ7P"),
-        "withdrawing it leaves the alias the node was configured with"
-    );
+    t.advertise(id("NJ7P"), alias("NJCHAT"), q(200));
+    t.advertise(id("NJ7P"), alias("NJBBS"), q(200));
+    let own = |alias: &str| NodesEntry {
+        destination: id("NJ7P"),
+        alias: Alias::new(alias).unwrap(),
+        best_neighbor: id("NJ7P"),
+        quality: Some(Quality::MAX),
+    };
+    let nodes = Nodes { alias: alias("NJ7P"), entries: vec![own("NJCHAT"), own("NJBBS")] };
+    assert_eq!(t.nodes_for(1, 236), vec![nodes.encode()]);
+    assert_eq!(t.alias(), alias("NJ7P"));
+    assert_eq!(t.advertised_here(alias("NJBBS")), Some(id("NJ7P")));
+
+    t.withdraw(id("NJ7P"), alias("NJCHAT"));
+    t.withdraw(id("NJ7P"), alias("NJBBS"));
+    assert_eq!(t.nodes_for(1, 236), vec![Nodes { alias: alias("NJ7P"), entries: vec![] }.encode()]);
     assert!(t.is_local(id("NJ7P")), "the node is still itself");
+}
+
+#[test]
+fn a_node_configured_with_no_alias_goes_by_the_first_advertised_for_its_address() {
+    let mut t: Table<u8> = Table::new(Params { alias: Alias::BLANK, ..table().params().clone() });
+    t.advertise(id("NJ7P"), alias("NJCHAT"), q(200));
+    t.advertise(id("NJ7P"), alias("NJBBS"), q(200));
+    let heard = Nodes::parse(&t.nodes_for(1, 236)[0]).unwrap();
+    assert_eq!(heard.alias, alias("NJCHAT"));
+    assert_eq!(heard.entries.iter().map(|e| e.alias).collect::<Vec<_>>(), [alias("NJBBS")]);
+    t.withdraw(id("NJ7P"), alias("NJCHAT"));
+    assert_eq!(t.nodes_for(1, 236), [Nodes { alias: alias("NJBBS"), entries: vec![] }.encode()]);
+    t.withdraw(id("NJ7P"), alias("NJBBS"));
+    assert_eq!(t.alias(), Alias::BLANK);
+}
+
+#[test]
+fn every_alias_of_an_address_is_advertised_at_its_own_quality_until_it_is_withdrawn() {
+    let mut t = table();
+    for (name, quality) in [("KZCHAT", 255), ("KZBBS", 200), ("KZNODE", 150), ("KZBBS", 180)] {
+        t.advertise(id("KZ2X-3"), alias(name), q(quality));
+    }
+    let advertised = |t: &Table<u8>| -> Vec<_> {
+        let entries = parse_all(&t.nodes_for(1, 236)).into_iter();
+        entries.map(|e| (e.destination, e.alias, e.quality)).collect()
+    };
+    let entry = |name, quality| (id("KZ2X-3"), alias(name), Some(q(quality)));
+    assert_eq!(advertised(&t), [entry("KZCHAT", 255), entry("KZBBS", 180), entry("KZNODE", 150)]);
+    let here = |t: &Table<u8>, name| t.advertised_here(alias(name));
+    assert_eq!(here(&t, "KZBBS"), Some(id("KZ2X-3")));
+
+    t.withdraw(id("KZ2X-3"), alias("KZBBS"));
+    assert_eq!(advertised(&t), [entry("KZCHAT", 255), entry("KZNODE", 150)]);
+    assert_eq!(here(&t, "KZBBS"), None);
+    assert!(t.is_local(id("KZ2X-3")));
+    t.withdraw(id("KZ2X-3"), alias("KZCHAT"));
+    t.withdraw(id("KZ2X-3"), alias("KZNODE"));
+    assert_eq!(advertised(&t), []);
+    assert!(!t.is_local(id("KZ2X-3")));
+}
+
+#[test]
+fn every_alias_of_an_address_is_told_to_the_inp3_neighbors() {
+    let mut t = table();
+    let b = via("N1X", 1);
+    t.interlink(b, peer(10), PORT);
+    for (address, name) in [("NJ7P", "NJCHAT"), ("KZ2X-3", "KZCHAT"), ("KZ2X-3", "KZBBS")] {
+        t.advertise(id(address), alias(name), q(200));
+    }
+    let rifs = t.rifs_for(b, Telling::Everything, 236);
+    let told: Vec<_> = rifs[0].rips.iter().map(|rip| (rip.node, rip.alias())).collect();
+    let named = |address, name| (id(address), Some(alias(name)));
+    assert_eq!(
+        told,
+        [
+            named("NJ7P", "NJ7P"),
+            named("KZ2X-3", "KZCHAT"),
+            named("KZ2X-3", "KZBBS"),
+            named("NJ7P", "NJCHAT"),
+        ]
+    );
+}
+
+#[test]
+fn what_a_neighbor_thinks_of_us_is_learned_though_our_address_has_another_alias() {
+    let mut t = table();
+    t.advertise(id("NJ7P"), alias("NJCHAT"), q(200));
+    t.heard_nodes(via("VK2RZA", 1), PORT, &nodes(vec![entry("NJ7P", "NJ7P", 100)]));
+    let mut plain = table();
+    plain.heard_nodes(via("VK2RZA", 1), PORT, &nodes(vec![entry("NJ7P", "NJ7P", 100)]));
+    let other_end = |t: &Table<u8>| t.neighbors().next().unwrap().clone();
+    assert_eq!(other_end(&t), other_end(&plain));
+    assert_ne!(other_end(&t), Neighbor::new(via("VK2RZA", 1), PORT.quality));
 }
 
 #[test]
@@ -635,7 +687,6 @@ fn an_alias_is_the_node_advertising_it_with_the_best_route() {
 fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
     let mut t = table();
     t.advertise(id("NJ7P-2"), alias("BBS"), Quality::MAX);
-    t.advertise(id("NJ7P"), alias("SELF"), Quality::MAX);
     assert!(t.is_local(id("NJ7P-2")));
     assert!(t.is_local(id("NJ7P")));
     assert!(!t.is_local(id("W1AW")));
@@ -663,7 +714,7 @@ fn an_application_is_advertised_through_the_node_at_its_quality_and_is_local() {
     let advertised: Vec<_> =
         parse_all(&t.nodes_for(2, 236)).into_iter().map(|e| e.destination).collect();
     assert_eq!(advertised, vec![id("NJ7P-2"), id("VK2RZA"), id("W1AW")]);
-    t.withdraw(id("NJ7P-2"));
+    t.withdraw(id("NJ7P-2"), alias("BBS"));
     assert!(!t.is_local(id("NJ7P-2")));
     assert_eq!(parse_all(&t.nodes_for(1, 236)).len(), 2);
 }
@@ -991,20 +1042,17 @@ fn an_alias_that_arrives_after_the_route_is_told_again() {
     assert_eq!(again[0].rips[0].alias(), Some(alias("HIRAM")));
 }
 
-/// The node's own alias, set after a neighbor was told
-/// everything, is news too: the next new-node RIF names this node
-/// with it.
 #[test]
-fn the_nodes_own_alias_set_later_is_told_as_new() {
+fn an_alias_advertised_later_is_told_as_new() {
     let mut t = table();
     let b = via("N1X", 1);
     t.interlink(b, peer(10), PORT);
     let _ = t.rifs_for(b, Telling::Everything, 236);
     assert!(t.rifs_for(b, Telling::New, 236).is_empty(), "nothing new");
-    t.advertise(t.params().node, alias("NEWNAM"), Quality::new(200).unwrap());
+    t.advertise(t.params().node, alias("NEWNAM"), q(200));
     let news = t.rifs_for(b, Telling::New, 236);
-    assert_eq!(news[0].rips[0].node, t.params().node);
-    assert_eq!(news[0].rips[0].alias(), Some(alias("NEWNAM")));
+    assert_eq!(news[0].rips[1].node, t.params().node);
+    assert_eq!(news[0].rips[1].alias(), Some(alias("NEWNAM")));
 }
 
 /// A new node is news to every other neighbor, not only the
