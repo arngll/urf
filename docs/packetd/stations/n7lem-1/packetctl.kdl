@@ -3,6 +3,6 @@ packetd {
 }
 
 port "2m" {
-    callsign "N7LEM-1"
+    address "N7LEM-1"
     digipeat "RELAY" "WIDE1-1"
 }

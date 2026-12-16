@@ -189,7 +189,7 @@ The ROSE node, in the grammar `packetctl.kdl` shares.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `rose.callsign` | station ID | required in the block | The ROSE layer 2 callsign. |
+| `rose.ax25` | station ID | required in the block | The AX.25 address of the node's links. |
 | `rose.address` | X.121 address, repeats | required in the block | The node's ten-digit addresses: `address "3100555123"`. |
 | `rose.route` | prefix, `via=`, `port=`, `mask=`, repeats | none | A static ROSE route: `route "3100" via="VK2DOT" port="vhf" mask=4`, the prefix 1 to 10 digits, the mask 0 to 10 significant digits and by default the prefix's length. |
 
@@ -206,7 +206,7 @@ station names.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `port.callsign` | station ID | the NET/ROM node callsign, else the ROSE callsign | The port's callsign. |
+| `port.address` | station ID | the NET/ROM node's address, else the ROSE node's `ax25` | The port's address. |
 | `port.digipeat` | station IDs | none | The addresses the port repeats for: `digipeat "N7LEM-7" "RELAY"`. |
 | `port.neighbor` | neighbor, `via=`, `mode=`, repeats | none | How a neighbor on the port is reached: `neighbor "VK2DOT" via="RELAY,W1XX" mode="G3RUH9600 IL2PC"`, the digipeaters on the way and the modulation and framing its links use.  A neighbor that a NET/ROM or ROSE route names and no such line describes is reached directly, in the port's default mode. |
 

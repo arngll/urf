@@ -22,7 +22,7 @@ netrom {
 // 2403 is the DNIC; the rest is the station's own number.  A
 // route sends everything beginning with a prefix to one neighbor.
 rose {
-    callsign "KZ2X"
+    ax25 "KZ2X"
     address "2403110100"
     route "2403110" via="KA5D-7" port="udp0"
 }

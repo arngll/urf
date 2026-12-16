@@ -60,7 +60,7 @@ netrom {
 }
 
 rose {
-    callsign "KZ2X"
+    ax25 "KZ2X"
     address "2403110100"
     route "2403110" via="KA5D-7" port="udp0"
 }
@@ -70,7 +70,7 @@ arngll {
 }
 
 port "vhf1" {
-    callsign "KZ2X-1"
+    address "KZ2X-1"
     digipeat "RELAY" "WIDE1-1"
 }
 ```
@@ -78,13 +78,13 @@ port "vhf1" {
 | Statement | Means |
 |---|---|
 | `packetd { address unix\|url ... }` | Where packetd serves `packet.v1`. |
-| `netrom { id; alias }` | The NET/ROM node: the callsign its links, circuits and NODES are from, and the alias NODES gives it, none when unset.  Without this block packetd runs no NET/ROM. |
+| `netrom { id; alias }` | The NET/ROM node: the address its links, circuits and NODES are from, and the alias NODES gives it, none when unset.  Without this block packetd runs no NET/ROM. |
 | `netrom { route NEIGHBOR port= quality= inp3= }` | A static NET/ROM route: the neighbor locked on the port at the quality, 1 to 255, and placed and measured by INP3 with `inp3=#true`. |
-| `rose { callsign; address ... }` | The ROSE node: its L2 callsign and every X.121 address it answers for, one `address` each.  Without this block packetd runs no ROSE. |
+| `rose { ax25; address ... }` | The ROSE node: the AX.25 address of its links and every X.121 address it answers for, one `address` each.  Without this block packetd runs no ROSE. |
 | `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses beginning with the prefix, 1 to 10 digits, go to the neighbor on the port.  `mask` counts the digits that match, the prefix's length unless given.  Routes for one prefix are tried in the order the file gives them. |
 | `arngll { address }` | The station's ARNGLL address. |
-| `port NAME { callsign; digipeat ... }` | The port's callsign, the NET/ROM node's or else the ROSE node's when unset, and the aliases it repeats for. |
-| `port NAME { neighbor CALLSIGN via= mode= }` | How a neighbor on the port is reached: the digipeaters on the way, `via="RELAY,W1XX"`, and the modulation and framing of its links, `mode="G3RUH9600 IL2PC"`.  A neighbor a route names without such a line is reached directly, in the port's default mode. |
+| `port NAME { address; digipeat ... }` | The port's address, the NET/ROM node's or else the ROSE node's when unset, and the aliases it repeats for. |
+| `port NAME { neighbor ADDRESS via= mode= }` | How a neighbor on the port is reached: the digipeaters on the way, `via="RELAY,W1XX"`, and the modulation and framing of its links, `mode="G3RUH9600 IL2PC"`.  A neighbor a route names without such a line is reached directly, in the port's default mode. |
 
 Each block is optional; a station that only repeats needs one `port`
 block (`docs/packetd/stations/n7lem-1`).

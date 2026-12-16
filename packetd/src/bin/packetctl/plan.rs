@@ -17,7 +17,7 @@ fn listed(ids: &[Id]) -> String {
 fn port(port: &PortIdentity) -> String {
     let mut out = format!("port {}", port.port);
     if let Some(address) = port.address {
-        let _ = write!(out, " callsign {address}");
+        let _ = write!(out, " address {address}");
     }
     if !port.digipeat.is_empty() {
         let _ = write!(out, " digipeat{}", listed(&port.digipeat));

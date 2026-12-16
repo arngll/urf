@@ -54,7 +54,7 @@ fn rose_prefix(prefix: &crate::types::rose::Address) -> String {
 }
 
 fn rose(rose: &identity::Rose) -> KdlNode {
-    let mut c = vec![value("callsign", rose.node.ax25.to_string())];
+    let mut c = vec![value("ax25", rose.node.ax25.to_string())];
     let addresses = std::iter::once(&rose.node.address).chain(&rose.node.coverage);
     c.extend(addresses.map(|a| value("address", a.digits())));
     c.extend(rose.routes.iter().map(|r| {
@@ -73,7 +73,7 @@ fn rose(rose: &identity::Rose) -> KdlNode {
 
 fn port(identity::Port { identity: port, neighbors }: &identity::Port) -> KdlNode {
     let mut c: Vec<KdlNode> =
-        port.address.iter().map(|id| value("callsign", id.to_string())).collect();
+        port.address.iter().map(|id| value("address", id.to_string())).collect();
     if !port.digipeat.is_empty() {
         c.push(node("digipeat", port.digipeat.iter().map(|id| entry(id.to_string()))));
     }

@@ -24,7 +24,7 @@ const NETROM_ROUTE: Key = with(
 
 pub(crate) static ROSE: Section = Section {
     keys: &[
-        key("callsign", Type::Value),
+        key("ax25", Type::Value),
         key("address", Type::Values),
         with(
             "route",
@@ -36,7 +36,7 @@ pub(crate) static ROSE: Section = Section {
 
 pub(crate) static PORT: Section = Section {
     keys: &[
-        key("callsign", Type::Value),
+        key("address", Type::Value),
         with("digipeat", Type::Value, some_values()),
         with(
             "neighbor",
@@ -149,8 +149,7 @@ fn netrom_route(node: &KdlNode) -> Result<NetromRoute, Refused> {
 }
 
 pub(crate) fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {
-    let ax25 =
-        kdl_station_id(doc, "callsign")?.ok_or_else(|| Refused::Missing("rose callsign".into()))?;
+    let ax25 = kdl_station_id(doc, "ax25")?.ok_or_else(|| Refused::Missing("rose ax25".into()))?;
     let mut addresses = nodes_named(doc, "address")
         .map(|node| x121("rose address", positional(node, "rose address")?));
     let address = addresses.next().ok_or_else(|| Refused::Missing("rose address".into()))??;
@@ -211,7 +210,7 @@ pub(crate) fn port(node: &KdlNode) -> Result<Port, Refused> {
     let Some(doc) = node.children() else {
         return Ok(Port { identity: port, neighbors: Vec::new() });
     };
-    port.address = kdl_station_id(doc, "callsign")?;
+    port.address = kdl_station_id(doc, "address")?;
     for digipeat in nodes_named(doc, "digipeat") {
         for entry in digipeat.entries() {
             let text = entry

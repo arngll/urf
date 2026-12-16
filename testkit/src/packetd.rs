@@ -353,7 +353,7 @@ impl Station {
         let mut out = format!("arngll {{\n    address \"{call}\"\n}}\n");
         for (name, lines) in &self.identities {
             let lines: String = lines.iter().map(|line| format!("    {line}\n")).collect();
-            out.push_str(&format!("\nport \"{name}\" {{\n    callsign \"{call}\"\n{lines}}}\n"));
+            out.push_str(&format!("\nport \"{name}\" {{\n    address \"{call}\"\n{lines}}}\n"));
         }
         if self.blocks.iter().any(|block| block.trim_start().starts_with("netrom")) {
             let routes: String =
@@ -371,7 +371,7 @@ impl Station {
                 .map(|line| format!("    {}\n", line.trim()))
                 .collect();
             out.push_str(&format!(
-                "\nrose {{\n    callsign \"{call}\"\n    address \"{address}\"\n{routes}}}\n"
+                "\nrose {{\n    ax25 \"{call}\"\n    address \"{address}\"\n{routes}}}\n"
             ));
         }
         out

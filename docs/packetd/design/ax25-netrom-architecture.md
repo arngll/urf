@@ -2698,11 +2698,11 @@ The file names no callsign, alias, HAM-64 or X.121 address and no
 route: those are the station's identity and static routes, which a
 client sets with `Configure` and the `Route*` RPCs
 ([packet-api.md](packet-api.md), "Identity" and "Routes"), and
-`packetctl` applies them from a file of its own.  A port answers as the callsign
-the identity gives it, or the NET/ROM node's, or the ROSE L2
-callsign's; its digipeat aliases are the identity's for it; and its
+`packetctl` applies them from a file of its own.  A port answers as the
+address the identity gives it, or the NET/ROM node's, or that of the
+ROSE node's links; its digipeat aliases are the identity's for it; and its
 ARNGLL frames, acknowledgments and beacons are from the identity's
-ARNGLL address.  A port with no callsign repeats nothing and sends
+ARNGLL address.  A port with no address repeats nothing and sends
 no NODES and no beacon.
 
 Port numbers and modulation/framing are validated as the config is
@@ -3137,7 +3137,7 @@ does not.
 
 There is no ROSE callsign of its own.  A node's ROSE identity is its
 X.121 address; the callsign it is known by at the link layer is the
-port's, set with `port { callsign }`, and that is what a link to a
+port's, set with `port { address }`, and that is what a link to a
 ROSE neighbor goes out as.  The block took an optional `callsign`
 that was parsed, resolved and logged and did nothing else, and there
 was nothing for it to do: a link the node places for itself goes out
