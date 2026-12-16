@@ -36,8 +36,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Gone {
-    #[error("packetd no longer knows it")]
-    Forgotten,
+    #[error("packetd has ended it")]
+    Ended,
     #[error("packetd is out of reach: {0}")]
     OutOfReach(String),
     #[error("packetd refused what was written: {0}")]
@@ -85,7 +85,7 @@ impl Error {
 enum Fault {
     Lost,
     Unregistered,
-    Forgotten,
+    Ended,
     Refused,
 }
 
@@ -93,7 +93,7 @@ impl From<&Status> for Fault {
     fn from(status: &Status) -> Self {
         match status::reason(status) {
             Some(ErrorReason::NotRegistered | ErrorReason::StaleInstance) => Self::Unregistered,
-            Some(ErrorReason::UnknownDescriptor | ErrorReason::Forgotten) => Self::Forgotten,
+            Some(ErrorReason::UnknownDescriptor | ErrorReason::Ended) => Self::Ended,
             Some(ErrorReason::Stopping) => Self::Lost,
             Some(_) => Self::Refused,
             None => match status.code() {
@@ -246,7 +246,7 @@ fn over(why: Error) -> Error {
 fn gone(status: Status) -> Error {
     match Fault::from(&status) {
         Fault::Lost => Gone::OutOfReach(status.message().to_owned()).into(),
-        Fault::Unregistered | Fault::Forgotten => Gone::Forgotten.into(),
+        Fault::Unregistered | Fault::Ended => Gone::Ended.into(),
         Fault::Refused => status.into(),
     }
 }

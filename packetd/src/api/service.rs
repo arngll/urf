@@ -51,7 +51,6 @@ use crate::{port, session, switch};
 
 pub(crate) const STREAM_WINDOW: u32 = 16 * 1024;
 pub(crate) const KEEPALIVE: Duration = Duration::from_secs(20);
-pub(crate) const RETENTION: Duration = Duration::from_secs(300);
 const LONGEST_ANSWER_TIME: Duration = Duration::from_secs(300);
 const BACKLOG: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
@@ -147,7 +146,6 @@ rung!(Ax25 in ax25, Netrom in netrom, Rose in rose);
 
 pub(crate) struct Timers {
     pub(crate) answer: Arc<dyn Timer>,
-    pub(crate) retention: Arc<dyn Timer>,
     pub(crate) ack: Arc<dyn Timer>,
 }
 
@@ -163,7 +161,6 @@ struct Inner {
     stack: Arc<Stack>,
     clients: clients::Handle,
     answer_timer: Arc<dyn Timer>,
-    retention_timer: Arc<dyn Timer>,
     ack_timer: Arc<dyn Timer>,
     live: Mutex<Live>,
     ax25: Arc<Table<Ax25>>,
@@ -296,7 +293,6 @@ impl Service {
             stack,
             answer_timer: timers.answer,
             ack_timer: timers.ack,
-            retention_timer: timers.retention,
             live: Mutex::new(Live::default()),
             ax25: Arc::new(Table::new(clients.clone())),
             netrom: Arc::new(Table::new(clients.clone())),
@@ -377,8 +373,6 @@ impl Service {
             backlog: usize::try_from(open.bound.backlog).unwrap_or(usize::MAX),
             answer_time: open.bound.answer_time,
             timer: Arc::clone(&self.0.answer_timer),
-            retention: RETENTION,
-            retention_timer: Arc::clone(&self.0.retention_timer),
             table: Arc::clone(P::calls(&self.0)),
             switch: self.0.switch.clone(),
         }))
@@ -542,17 +536,14 @@ impl Service {
         contact: &Contact,
         Reject { call, clear }: Reject<P>,
     ) -> Result<Found, Status> {
-        let (calls, clear) = (P::calls(&self.0), clear.map(P::clear));
-        found(match call {
-            Call::Ringing(of) => match contact.ours(&of).and_then(|n| calls.ringing(n)) {
-                Ok(call) => call.reject(clear).await,
-                Err(refused) => Err(refused),
-            },
-            Call::Dialed(of) => match contact.ours(&of) {
-                Ok(number) => Ok(self.give_up::<P>(number, clear).await),
-                Err(refused) => Err(refused),
-            },
-        })
+        let number = match call {
+            Call::Ringing(of) => contact.ours(&of),
+            Call::Dialed(of) => contact.ours(&of),
+        };
+        match number {
+            Ok(number) => Ok(self.give_up::<P>(number, clear.map(P::clear)).await),
+            Err(refused) => found(Err(refused)),
+        }
     }
 
     async fn abort_circuit<P: Rung>(
@@ -569,12 +560,16 @@ impl Service {
 
     async fn give_up<P: Rung>(&self, call: Number, clear: Option<session::Clear>) -> Found {
         let calls = P::calls(&self.0);
-        if let Ok(dialed) = calls.dialed(call)
-            && dialed.reject(clear).await.is_some()
-        {
-            return Found::Live;
+        let rejected = match (calls.ringing(call), calls.dialed(call)) {
+            (Ok(ringing), _) => ringing.reject(clear).await,
+            (Err(_), Ok(dialed)) => dialed.reject(clear).await,
+            (Err(_), Err(_)) => None,
+        };
+        match rejected {
+            Some(()) => Found::Live,
+            None if calls.became(call) => Found::Connected,
+            None => Found::Ended,
         }
-        if calls.became(call) { Found::Connected } else { Found::Ended }
     }
 
     async fn connect_from<P, W>(
@@ -695,7 +690,7 @@ fn backlog(asked: Option<urf::wire::Bounded<1, 1024>>) -> Option<NonZeroUsize> {
 fn found(ended: Result<Found, Refused>) -> Result<Found, Status> {
     match ended {
         Ok(found) => Ok(found),
-        Err(Refused::Forgotten) => Ok(Found::Forgotten),
+        Err(Refused::Ended) => Ok(Found::Ended),
         Err(Refused::StaleInstance) => Ok(Found::StaleInstance),
         Err(refused) => Err(refused.into()),
     }

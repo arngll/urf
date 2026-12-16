@@ -57,7 +57,7 @@ pub fn code(reason: ErrorReason) -> Code {
         | ErrorReason::NotConfigured
         | ErrorReason::NeighborInUse => Code::FailedPrecondition,
         ErrorReason::UnknownDescriptor
-        | ErrorReason::Forgotten
+        | ErrorReason::Ended
         | ErrorReason::NeighborNotFound
         | ErrorReason::RouteNotFound => Code::NotFound,
         ErrorReason::InUse | ErrorReason::AliasInUse => Code::AlreadyExists,

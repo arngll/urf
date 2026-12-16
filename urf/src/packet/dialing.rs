@@ -121,7 +121,7 @@ impl Handle {
         let (placed, placing) = oneshot::channel();
         let handle = self.clone();
         tokio::spawn(async move { placed.send(handle.place(from, dial).await) });
-        placing.await.unwrap_or_else(|_| Err(Gone::Forgotten.into()))
+        placing.await.unwrap_or_else(|_| Err(Gone::Ended.into()))
     }
 
     async fn place<P: Calls>(self, from: P::Name, dial: P::Dial) -> Result<Dialing<P>, Error> {

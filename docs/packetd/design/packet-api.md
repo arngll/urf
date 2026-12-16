@@ -519,12 +519,14 @@ choke flag, and ROSE with a CLEAR REQUEST carrying the cause and
 diagnostic the client gives, or the provider's own if it gives none.
 Only ROSE can carry a reason to the far end.  (AN3)
 
-Answering can race other events.  If the answer time has already run
-out, or the caller has given up, or the endpoint has been closed, the
-ringing call has ended, and `Answer` is refused with `ENDED`; the
-`Listen` stream says why.  If the call ends while it is being answered,
-`Answer` returns `Failed` with the reason.  Either way a call is
-answered or rejected exactly once.  (AN3)
+Answering can race other events.  If the answer time has already run out,
+or the caller has given up, or the endpoint has been closed, the ringing
+call has ended, and `Answer` is refused with `ENDED`; the `Listen`
+stream says why.  If the call ends while it is being answered, `Answer`
+returns `Failed` with the reason.  Either way a call is answered or
+rejected exactly once.  A client that gives up waiting for the reply to
+`Answer` never learns the circuit's descriptor, so a circuit that
+connects all the same is disconnected at once.  (AN3)
 
 A call that nobody answers must not ring forever.  Each endpoint has
 an **answer time**; when a ringing call outlasts it, the provider
@@ -1084,7 +1086,7 @@ circuit that exists, and then ends, ends with a reason:
 | `NO_ROUTE` | Had no route to its destination |
 | `NO_ROOM` | Needed something further of which the provider had none left, such as a link to its first neighbor |
 | `ALREADY_LINKED` | Needed a link that exists already, or that exists in another mode |
-| `ABANDONED` | Was given up before it connected, by the client that dialed it or rejected it, or by a caller whose protocol gives no reason |
+| `ABANDONED` | Was given up before it connected, by the client that dialed it, or by a caller whose protocol gives no reason |
 | `UNANSWERED` | Rang until its answer time ran out |
 | `ENDPOINT_CLOSED` | Was ringing when its endpoint closed |
 | `ABORTED` | Was aborted by its client |

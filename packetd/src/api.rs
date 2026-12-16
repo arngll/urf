@@ -32,7 +32,7 @@ pub(crate) enum Refused {
     NotRegistered,
     UnknownDescriptor,
     StaleInstance,
-    Forgotten,
+    Ended,
     NotLive,
     AlreadyOpen,
 }
@@ -46,7 +46,7 @@ impl Refused {
             Refused::StaleInstance => {
                 (ErrorReason::StaleInstance, "a descriptor of an earlier instance")
             }
-            Refused::Forgotten => (ErrorReason::Forgotten, "the object is no longer remembered"),
+            Refused::Ended => (ErrorReason::Ended, "the object has ended"),
             Refused::AlreadyOpen => (ErrorReason::AlreadyOpen, "its stream is open already"),
             Refused::NotLive => {
                 (ErrorReason::NotLive, "only a link's setup can settle an option given")

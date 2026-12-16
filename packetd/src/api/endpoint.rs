@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
-use urf::wire::calls::{ListenEvent, Ring};
+use urf::wire::calls::{ListenEvent, Ring, Ringing};
 use urf::wire::link::Port;
 use urf::wire::{Local, ax25};
 
@@ -14,7 +14,7 @@ use super::Number;
 use super::calls::Table;
 use super::descriptor::Names;
 use super::outbox::Outbox;
-use super::ringing::{self, Call, Ended, Waiting};
+use super::ringing::{self, Call, Over, Waiting};
 use super::rings::Rings;
 use crate::acks::Timer;
 use crate::listener::{Arrival, Arrivals, Incoming, Told};
@@ -36,8 +36,6 @@ pub(crate) struct Setup<P: Rings> {
     pub(crate) backlog: usize,
     pub(crate) answer_time: Duration,
     pub(crate) timer: Arc<dyn Timer>,
-    pub(crate) retention: Duration,
-    pub(crate) retention_timer: Arc<dyn Timer>,
     pub(crate) table: Arc<Table<P>>,
     pub(crate) switch: switch::Handle,
 }
@@ -56,14 +54,14 @@ pub(crate) fn answering<P: Rings>(setup: Setup<P>) -> Handle {
 }
 
 struct Rung<P: Rings> {
-    ring: Ring<P>,
+    ringing: Ringing<P>,
     end: Option<oneshot::Sender<Local>>,
 }
 
 struct Task<P: Rings> {
     setup: Setup<P>,
     outbox: Outbox<ListenEvent<P>>,
-    rings: JoinSet<(Number, Ended<P>)>,
+    rings: JoinSet<(Number, Over<P>)>,
     ringing: BTreeMap<Number, Rung<P>>,
     closing: Option<Local>,
 }
@@ -75,7 +73,7 @@ impl<P: Rings> Task<P> {
             tokio::select! {
                 biased;
                 why = &mut closed, if open => self.close(why.unwrap_or(Local::Stopping)),
-                Some(Ok((number, ended))) = self.rings.join_next() => self.over(number, ended),
+                Some(Ok((number, over))) = self.rings.join_next() => self.over(number, over),
                 Some(told) = self.setup.arrivals.take(), if open => match told {
                     Told::Arrived(Arrival::Call(call)) => self.arrived(call),
                     Told::Arrived(Arrival::Packet(packet)) => self.heard(packet),
@@ -112,36 +110,30 @@ impl<P: Rings> Task<P> {
         }
         let (Names { number, owner }, table) = (self.setup.names, Arc::clone(&self.setup.table));
         let (handle, mailbox) = ringing::mailbox(caller.clone(), number);
-        let rung = handle.clone();
         let Ok((ringing, number)) = table.ring(owner, handle) else {
             return;
         };
         let ring = Ring { ringing, number: number.0, caller: caller.clone() };
         let names = Names { number, owner };
-        let call = Call { names, caller, waiting, mailbox, table, switch: switch.clone() };
+        let (calls, switch) = (Arc::clone(&table), switch.clone());
+        let call = Call { names, caller, waiting, mailbox, table: calls, switch };
         let (end, ended) = oneshot::channel();
         let (timer, answer_time) = (Arc::clone(&self.setup.timer), self.setup.answer_time);
         self.rings.spawn(async move {
             let over = call.ring(timer.elapse(answer_time), ended).await;
-            rung.over();
+            table.forget_ringing(number);
             (number, over)
         });
-        self.outbox.keep(ListenEvent::Ring(ring.clone()));
-        self.ringing.insert(number, Rung { ring, end: Some(end) });
+        self.ringing.insert(number, Rung { ringing: ring.ringing.clone(), end: Some(end) });
+        self.outbox.keep(ListenEvent::Ring(ring));
     }
 
-    fn over(&mut self, number: Number, ended: Ended<P>) {
-        if let Some(Rung { ring, .. }) = self.ringing.remove(&number)
-            && let Some(event) = ended.event(ring.ringing)
+    fn over(&mut self, number: Number, over: Over<P>) {
+        if let Some(Rung { ringing, .. }) = self.ringing.remove(&number)
+            && let Some(event) = over.told(&self.setup.table, ringing)
         {
             self.outbox.keep(event);
         }
-        let (timer, retention) = (Arc::clone(&self.setup.retention_timer), self.setup.retention);
-        let table = Arc::clone(&self.setup.table);
-        tokio::spawn(async move {
-            ended.remembered(timer.elapse(retention)).await;
-            table.forget_ringing(number);
-        });
     }
 }
 

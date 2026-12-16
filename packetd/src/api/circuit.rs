@@ -82,8 +82,8 @@ impl<P: Rings> Handle<P> {
         message: impl FnOnce(oneshot::Sender<T>) -> Message<P>,
     ) -> Result<T, Refused> {
         let (reply, replied) = oneshot::channel();
-        self.messages.send(message(reply)).map_err(|_| Refused::Forgotten)?;
-        replied.await.map_err(|_| Refused::Forgotten)
+        self.messages.send(message(reply)).map_err(|_| Refused::Ended)?;
+        replied.await.map_err(|_| Refused::Ended)
     }
 
     pub(crate) async fn attach(

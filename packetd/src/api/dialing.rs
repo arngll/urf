@@ -212,8 +212,8 @@ impl<P: Dials> Drop for Connecting<P> {
 }
 
 fn let_go<P: Dials>(table: &Table<P>, unread: &ConnectEvent<P>) {
-    if let ConnectEvent::Outcome(Outcome::Connected(connected)) = unread {
-        table.forget_circuit(Number(connected.number));
+    if let ConnectEvent::Outcome(outcome) = unread {
+        table.let_go(outcome);
     }
 }
 

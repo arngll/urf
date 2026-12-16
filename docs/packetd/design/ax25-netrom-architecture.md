@@ -4476,14 +4476,14 @@ leaves the rest to its provider.  This section is the rest as packetd
 decides it.  Its rule labels are cited from packet-api.md's rationale,
 and share one set of labels with packet-api.md.
 
-**Defaults.**  The retention period is five minutes.  An AX.25 call rings for 5 s, a NET/ROM call for 30 s and a
+**Defaults.**  An AX.25 call rings for 5 s, a NET/ROM call for 30 s and a
 ROSE call for 60 s unless `Bind` asks for longer, each of them shorter
 than a usual caller's retry span: T1 times N2, NET/ROM's connect
 timeout, and the 200 s of Linux's ROSE T1.  The longest answer time
-granted is five minutes.  A stream's window is 16 KiB
-and it queues at most eight messages beyond it.  Keepalive pings go
-every 20 s, and one unanswered for 10 s loses the connection, so that a
-client whose host has failed is known to be gone within 30 s.
+granted is five minutes.  A stream's window is 16 KiB and it queues at
+most eight messages beyond it.  Keepalive pings go every 20 s, and one
+unanswered for 10 s loses the connection, so that a client whose host
+has failed is known to be gone within 30 s.
 
 **How packets are cut.**  A packet larger than a frame is cut to the
 circuit's paclen or smaller.  Below paclen, packetd is free to follow
@@ -4527,12 +4527,13 @@ whenever the other end writes.
 **What `Objects` lists.**  Every endpoint bound, every dialed and ringing
 call that is still in progress, and every circuit packetd still keeps,
 in the order their numbers were given out.  A call that is over is no
-longer listed, though its descriptor is remembered for the retention
-period: what became of it is the circuit it turned into, or nothing.  A
-circuit that closes before its client has attached is listed as closed
-until the client attaches and reads the end of it, aborts it, or goes.
-The circuits of a client that has gone are not listed while they are
-taken down.
+longer listed, and packetd keeps nothing about it: what became of it is
+the circuit it turned into, or nothing.  A circuit remembers the number
+of the call it came from, which is how `Reject` can report that a call
+had connected for as long as its circuit lasts.  A circuit that closes
+before its client has attached is listed as closed until the client
+attaches and reads the end of it, aborts it, or goes.  The circuits of a
+client that has gone are not listed while they are taken down.
 
 **Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
 destination, by the first of these rules that applies:

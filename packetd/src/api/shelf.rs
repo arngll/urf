@@ -23,15 +23,15 @@ impl<D: Descriptor, T> Shelf<D, T> {
     }
 
     pub(crate) fn get(&self, number: Number) -> Result<&T, Refused> {
-        self.held.get(&number).map(|(_, held)| held).ok_or(Refused::Forgotten)
+        self.held.get(&number).map(|(_, held)| held).ok_or(Refused::Ended)
     }
 
     pub(crate) fn get_mut(&mut self, number: Number) -> Result<&mut T, Refused> {
-        self.held.get_mut(&number).map(|(_, held)| held).ok_or(Refused::Forgotten)
+        self.held.get_mut(&number).map(|(_, held)| held).ok_or(Refused::Ended)
     }
 
     pub(crate) fn take(&mut self, number: Number) -> Result<T, Refused> {
-        self.held.remove(&number).map(|(_, held)| held).ok_or(Refused::Forgotten)
+        self.held.remove(&number).map(|(_, held)| held).ok_or(Refused::Ended)
     }
 
     pub(crate) fn reap(&mut self, client: Number) {

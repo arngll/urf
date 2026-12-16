@@ -2,10 +2,8 @@
 
 use std::sync::Arc;
 
-use jiff::Timestamp;
-use tokio_util::sync::CancellationToken;
 use urf::wire::calls::{
-    Circuit, CircuitStatus, Connected, Dialed, DialedStatus, Ringing, RingingStatus,
+    Circuit, CircuitStatus, Connected, Dialed, DialedStatus, Outcome, Ringing, RingingStatus,
 };
 
 use super::circuit::{self, Up};
@@ -15,26 +13,6 @@ use super::rings::Rings;
 use super::shelf::Shelf;
 use super::{Number, Refused, clients, dialing, ringing};
 use crate::sync::{Mutex, MutexGuard};
-
-#[derive(Clone)]
-pub(crate) struct Underway {
-    since: Timestamp,
-    over: CancellationToken,
-}
-
-impl Underway {
-    pub(crate) fn begin() -> Self {
-        Self { since: Timestamp::now(), over: CancellationToken::new() }
-    }
-
-    pub(crate) fn end(&self) {
-        self.over.cancel();
-    }
-
-    pub(crate) fn since(&self) -> Option<Timestamp> {
-        (!self.over.is_cancelled()).then_some(self.since)
-    }
-}
 
 pub(crate) struct Table<P: Rings> {
     clients: clients::Handle,
@@ -117,6 +95,12 @@ impl<P: Rings> Table<P> {
         let _ = locked(&self.circuits).take(number);
     }
 
+    pub(crate) fn let_go(&self, unread: &Outcome<P>) {
+        if let Outcome::Connected(connected) = unread {
+            self.forget_circuit(Number(connected.number));
+        }
+    }
+
     pub(crate) fn connect(
         self: &Arc<Self>,
         call: Names,
@@ -151,12 +135,15 @@ impl<P: Rings> Table<P> {
 
     pub(crate) fn all_ringing(&self, client: Number) -> Vec<(Number, RingingStatus<P>)> {
         let described = |(names, call): (Names, ringing::Handle<P>)| {
-            let (caller, since) = call.underway()?;
-            let ringing = self.own(client, names);
-            let status = RingingStatus { number: names.number.0, ringing, caller, since };
-            Some((call.endpoint(), status))
+            let status = RingingStatus {
+                number: names.number.0,
+                ringing: self.own(client, names),
+                caller: call.caller().clone(),
+                since: call.since(),
+            };
+            (call.endpoint(), status)
         };
-        all(&self.ringing).into_iter().filter_map(described).collect()
+        all(&self.ringing).into_iter().map(described).collect()
     }
 
     pub(crate) async fn all_circuits(&self, client: Number) -> Vec<CircuitStatus<P>> {

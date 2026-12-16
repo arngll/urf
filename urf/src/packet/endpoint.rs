@@ -13,7 +13,7 @@ use crate::wire::calls::{
     Answer, Call, Cause, ListenEvent, Outcome, Protocol, Reject, Ring, Ringing,
 };
 use crate::wire::link::Port;
-use crate::wire::{Found, Malformed, Settings, arngll};
+use crate::wire::{Malformed, Settings, arngll};
 
 const ARRIVALS: usize = 16;
 
@@ -48,7 +48,7 @@ impl Handle {
                 Err(why) => drop(bound.send(Err(why))),
             }
         });
-        binding.await.unwrap_or_else(|_| Err(Gone::Forgotten.into()))?;
+        binding.await.unwrap_or_else(|_| Err(Gone::Ended.into()))?;
         Ok(Endpoint { arrivals })
     }
 
@@ -184,6 +184,12 @@ struct Ringer<P: Calls> {
     ringing: Ringing<P>,
 }
 
+impl<P: Calls> Clone for Ringer<P> {
+    fn clone(&self) -> Self {
+        Self { held: self.held.clone(), ringing: self.ringing.clone() }
+    }
+}
+
 impl<P: Calls> std::fmt::Debug for Rung<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.ring.fmt(f)
@@ -212,9 +218,9 @@ impl<P: Calls> Rung<P> {
         options: Settings<<P as Protocol>::Setting>,
     ) -> Result<Circuit<P>, NotConnected<P>> {
         let Some(call) = &self.call else {
-            return Err(Error::from(Gone::Forgotten).into());
+            return Err(Error::from(Gone::Ended).into());
         };
-        let outcome = call.answer(options).await;
+        let outcome = call.clone().answer_apart(options).await;
         if !matches!(outcome, Err(Error::Refused(_))) {
             self.call = None;
         }
@@ -237,12 +243,17 @@ impl<P: Calls> Drop for Rung<P> {
     }
 }
 
+type Answered<P> = Result<Result<Circuit<P>, NotConnected<P>>, Error>;
+
 impl<P: Calls> Ringer<P> {
-    async fn answer(
-        &self,
-        options: Settings<<P as Protocol>::Setting>,
-    ) -> Result<Result<Circuit<P>, NotConnected<P>>, Error> {
-        let answer = Answer::<P> { ringing: self.ringing.clone(), options };
+    async fn answer_apart(self, options: Settings<<P as Protocol>::Setting>) -> Answered<P> {
+        let (answered, answer) = oneshot::channel();
+        tokio::spawn(async move { answered.send(self.answer(options).await) });
+        answer.await.unwrap_or_else(|_| Err(Gone::Ended.into()))
+    }
+
+    async fn answer(self, options: Settings<<P as Protocol>::Setting>) -> Answered<P> {
+        let answer = Answer::<P> { ringing: self.ringing, options };
         let request = v1::AnswerRequest { protocol: Some(P::answer(answer)) };
         let reply = self
             .held
@@ -250,15 +261,13 @@ impl<P: Calls> Ringer<P> {
             .await?;
         let answered = reply.protocol.ok_or_else(|| Malformed::absent("answered.protocol"))?;
         Ok(match P::answered(answered)? {
-            Outcome::Connected(connected) => Ok(Circuit::attach(self.held.clone(), connected)),
+            Outcome::Connected(connected) => Ok(Circuit::attach(self.held, connected)),
             Outcome::Failed(cause) => Err(NotConnected::Failed(cause)),
         })
     }
 
     async fn reject(self, clear: Option<P::Clear>) {
-        let reject = Reject::<P> { call: Call::Ringing(self.ringing.clone()), clear };
-        if matches!(self.held.reject(reject).await, Ok(Found::Connected)) {
-            drop(self.answer(Settings::default()).await);
-        }
+        let reject = Reject::<P> { call: Call::Ringing(self.ringing), clear };
+        let _ = self.held.reject(reject).await;
     }
 }

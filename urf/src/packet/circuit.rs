@@ -208,7 +208,7 @@ impl<P: Calls> Circuit<P> {
         if let Some(closed) = &self.closed {
             return Received::Closed(closed.clone());
         }
-        let gone = || Received::Closed(Closed::Gone(Gone::Forgotten));
+        let gone = || Received::Closed(Closed::Gone(Gone::Ended));
         let received = self.received.recv().await.unwrap_or_else(gone);
         if let Received::Closed(closed) = &received {
             self.closed = Some(closed.clone());

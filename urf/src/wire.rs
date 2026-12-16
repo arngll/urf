@@ -326,7 +326,6 @@ reasons! {
         Live = "live",
         Connected = "connected",
         Ended = "ended",
-        Forgotten = "forgotten",
         StaleInstance = "stale instance",
     }
     State = v1::CircuitState {
