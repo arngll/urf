@@ -275,3 +275,32 @@ fn a_loopback_idle_for_as_long_as_an_end_allows_ends_and_tells_that_end_it_was_i
     assert_eq!(told(&mut caller.0), Some(Received::Closed(Closed::Idle)));
     assert_eq!(told(&mut callee.0), Some(Received::Closed(Closed::Normal)));
 }
+
+fn until(what: &str, holds: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !holds() {
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_loopback_has_no_frames_and_says_what_the_other_end_has_yet_to_read() {
+    let ((caller, to_callee), (mut callee, _to_caller)) = connected();
+    until("the callee is connected", || caller.figures() == session::Figures::default());
+    for _ in 0..session::UP_CAPACITY + 1 {
+        to_callee.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
+    }
+    let taken = u64::try_from(session::UP_CAPACITY + 1).unwrap();
+    until("one waits for the callee to read", || {
+        let figures = caller.figures();
+        (figures.taken, figures.sending.unsent) == (taken, 1)
+    });
+    assert_eq!(caller.figures().frames, session::Frames::default(), "the callee has said nothing");
+    let heard = callee.figures().frames;
+    assert!(heard.heard.is_some());
+    assert_eq!(heard, session::Frames { heard: heard.heard, ..session::Frames::default() });
+
+    assert_eq!(told(&mut callee), Some(data("x")));
+    until("nothing waits", || caller.figures().sending == session::Sending::default());
+}

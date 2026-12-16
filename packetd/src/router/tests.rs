@@ -1406,3 +1406,75 @@ fn a_static_route_is_worth_what_it_was_given_else_its_ports_quality_else_the_nod
     assert_eq!(worth(&route(port::num(1), None), &ports, node), on_port);
     assert_eq!(worth(&route(port::num(2), None), &ports, node), node);
 }
+
+#[test]
+fn a_session_is_given_the_figures_of_its_circuit() {
+    use session::{Figures, Frames, Sending};
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (_to_a, link) = session::attach();
+    router.links.adopt(via, link, || None);
+    let (_, caller) = places(&mut router, calling(via.id, id("N7LEM")));
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    let start = router.now;
+    let hears = |router: &mut Router, after, header: TransportHeader, info: &[u8]| {
+        router.now = start + Duration::from_secs(after);
+        let network = NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7);
+        router.on_local(via, &Frame::new(network, &header, info));
+    };
+    let says = |tx, rx, opcode| TransportHeader::new(circuit.index, circuit.id, tx, rx, opcode);
+    let writes = |router: &mut Router, data: &'static [u8]| {
+        let data = Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(data) };
+        let now = router.now;
+        assert!(router.step(Picked::Session(circuit, Ok(data)), now));
+    };
+
+    hears(&mut router, 0, says(5, 9, Opcode::ConnectAck), &[2]);
+    for data in [&b"one"[..], b"two", b"three"] {
+        writes(&mut router, data);
+    }
+    let window_full = Figures {
+        taken: 3,
+        frames: Frames { sent: 3, again: 0, received: 1, rejects: 0, heard: Some(start) },
+        sending: Sending { round_trip: None, window: 2, unsent: 1, unacknowledged: 2 },
+    };
+    assert_eq!(caller.figures(), window_full);
+
+    hears(&mut router, 3, says(0, 2, Opcode::InformationAck), &[]);
+    let at = |seconds| Some(start + Duration::from_secs(seconds));
+    let all_out = Figures {
+        frames: Frames { sent: 4, received: 2, heard: at(3), ..window_full.frames },
+        sending: Sending {
+            round_trip: Some(Duration::from_secs(3)),
+            unsent: 0,
+            unacknowledged: 1,
+            ..window_full.sending
+        },
+        ..window_full
+    };
+    assert_eq!(caller.figures(), all_out);
+
+    hears(&mut router, 4, says(1, 2, Opcode::Information), b"ahead");
+    hears(&mut router, 4, says(0, 2, Opcode::InformationAck).with_flags(false, true, false), &[]);
+    let frames = Frames { sent: 6, again: 1, received: 4, rejects: 1, heard: at(4) };
+    assert_eq!(caller.figures(), Figures { frames, ..all_out });
+}
+
+#[test]
+fn the_figures_a_session_ends_with_count_the_frames_that_ended_its_circuit() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (_to_a, link) = session::attach();
+    router.links.adopt(via, link, || None);
+    let (_, mut caller) = places(&mut router, calling(via.id, id("N7LEM")));
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    let network = NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7);
+    let ack = TransportHeader::new(circuit.index, circuit.id, 5, 9, Opcode::ConnectAck);
+    router.on_local(via, &Frame::new(network.clone(), &ack, &[2]));
+    let disc = TransportHeader::new(circuit.index, circuit.id, 0, 0, Opcode::DisconnectRequest);
+    router.on_local(via, &Frame::new(network, &disc, &[]));
+    let last = std::iter::from_fn(|| caller.try_recv()).last();
+    assert_eq!(last, Some(Received::Closed(session::Closed::Normal)));
+    let session::Frames { sent, received, .. } = caller.figures().frames;
+    assert_eq!((sent, received), (2, 2));
+}

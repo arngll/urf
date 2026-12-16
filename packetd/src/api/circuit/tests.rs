@@ -478,3 +478,75 @@ async fn a_rose_circuit_carries_qualified_data_resets_and_the_causes_of_its_clea
     let cleared = rose::Cleared { cause, local: true, failed_at: None };
     client.closes(2, Cause::Protocol(cleared)).await;
 }
+
+async fn until_written<P: Rings>(up: &Up<P>, sent: u64) -> Figures {
+    soon("packet sent", async {
+        loop {
+            let figures = up.circuit.figures().await.expect("the circuit is there");
+            if figures.packets_sent == sent {
+                return figures;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_reports() {
+    let up = rose_up();
+    let mut client = up.attach(0, 0, 0).await;
+    client.writes(write("hello"));
+    client.writes(AttachRequest::Qualified(Bytes::from_static(b"by")));
+    let figures = until_written(&up, 2).await;
+    assert!(figures.since_heard < SOON, "connected just now");
+    let written = Figures {
+        packets_sent: 2,
+        bytes_sent: 7,
+        unsent: 2,
+        since_heard: figures.since_heard,
+        ..Figures::default()
+    };
+    assert_eq!(figures, written);
+
+    let heard = std::time::Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+    up.link.report_figures(session::Figures {
+        taken: 1,
+        frames: session::Frames { sent: 9, again: 3, received: 8, rejects: 2, heard: Some(heard) },
+        sending: session::Sending {
+            round_trip: Some(Duration::from_secs(4)),
+            window: 2,
+            unsent: 1,
+            unacknowledged: 2,
+        },
+    });
+    up.says(text("73"));
+    assert_eq!(client.reads().await, read("73"));
+    let figures = up.circuit.figures().await.unwrap();
+    assert!((60..65).contains(&figures.since_heard.as_secs()));
+    let expected = Figures {
+        packets_received: 1,
+        bytes_received: 2,
+        frames_sent: 9,
+        frames_received: 8,
+        retransmissions: 3,
+        rejects: 2,
+        round_trip: Some(Duration::from_secs(4)),
+        window: 2,
+        unsent: 2,
+        unacknowledged: 2,
+        since_heard: figures.since_heard,
+        ..written
+    };
+    assert_eq!(figures, expected);
+}
+
+#[tokio::test]
+async fn a_circuit_that_has_closed_keeps_its_figures_for_as_long_as_it_is_kept() {
+    let up = ax25_up();
+    let sent = session::Frames { sent: 5, ..session::Frames::default() };
+    up.link.report_figures(session::Figures { frames: sent, ..session::Figures::default() });
+    up.link.send_closed(Closed::Normal);
+    let figures = soon("figures", up.circuit.figures()).await.unwrap();
+    assert_eq!(figures.frames_sent, 5);
+}

@@ -1482,3 +1482,44 @@ fn an_idle_time_changed_on_a_call_runs_from_the_change_and_not_once_it_is_cleari
     let _ = a.clear(Cause::NumberBusy, 7);
     assert_eq!(a.retune(idle(Some(minute))), Effects::default());
 }
+
+#[test]
+fn a_call_counts_what_it_sends_again_and_the_packets_whose_last_piece_has_yet_to_go() {
+    let in_fours = Params {
+        paclen: NonZeroUsize::new(4).unwrap(),
+        window: Window::new(2).unwrap(),
+        ..Params::default()
+    };
+    let (mut a, _b) = connected_with(in_fours);
+    let counts = |a: &Call| (a.unsent(), a.outstanding(), a.sent_again());
+    let says = |body| Packet { lci: lci(1), body };
+    assert_eq!(counts(&a), (0, 0, 0));
+    let _ = a.send(Bytes::from_static(b"one two"), false);
+    let _ = a.send(Bytes::from_static(b"three"), false);
+    assert_eq!(counts(&a), (1, 2, 0));
+
+    let _ = a.on_packet(&says(PacketBody::Rej { nr: seq(1) }));
+    assert_eq!(counts(&a), (1, 2, 1), "one again, and one for the first time");
+
+    let reset = PacketBody::ResetRequest { cause: Cause::DteOriginated, diagnostic: 0 };
+    let _ = a.on_packet(&says(PacketBody::Rr { nr: seq(5) }));
+    assert_eq!(a.state(), State::AwaitingResetConfirmation);
+    assert_eq!(counts(&a), (1, 2, 1), "what was out before the reset is still unacknowledged");
+    let _ = a.on_packet(&says(reset));
+    assert_eq!(counts(&a), (1, 2, 3));
+
+    let _ = a.on_packet(&says(PacketBody::Rr { nr: seq(2) }));
+    assert_eq!(counts(&a), (0, 1, 3));
+    let _ = a.on_packet(&says(PacketBody::Rr { nr: seq(3) }));
+    assert_eq!(counts(&a), (0, 0, 3));
+}
+
+#[test]
+fn a_call_that_is_cleared_has_nothing_left_to_send_or_to_be_acknowledged() {
+    let (mut a, _b) = connected();
+    let _ = a.send(Bytes::from_static(b"one"), false);
+    let _ = a.on_packet(&Packet { lci: lci(1), body: PacketBody::Rr { nr: seq(5) } });
+    assert_eq!((a.unsent(), a.outstanding()), (0, 1));
+    let _ = a.clear(Cause::DteOriginated, 0);
+    assert_eq!((a.unsent(), a.outstanding()), (0, 0));
+}

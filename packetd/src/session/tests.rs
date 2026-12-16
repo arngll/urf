@@ -21,6 +21,10 @@ impl Session {
         self.reader.outstanding()
     }
 
+    pub(crate) fn figures(&self) -> Figures {
+        self.reader.figures()
+    }
+
     /// Take whatever the link has already said, without waiting.
     pub(crate) fn try_recv(&mut self) -> Option<Received> {
         self.read_now()

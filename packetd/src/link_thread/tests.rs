@@ -2995,3 +2995,111 @@ fn what_is_sent_again_is_counted_against_the_station_it_goes_to_next() {
     assert_eq!(i_frames_of(&port_rx).len(), 2);
     assert_eq!(retransmissions(&lt), 2);
 }
+
+#[test]
+fn a_session_is_given_the_figures_of_its_link() {
+    use crate::session::{Figures, Frames, Sending};
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    let start = Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    let window = 4;
+
+    frame_tx.send(&i_frame(0, b"hello")).unwrap();
+    stepped(&mut lt, start);
+    session.send(Pid::NoLayer3, Bytes::from_static(b"one")).unwrap();
+    session.send(Pid::NoLayer3, Bytes::from_static(b"two")).unwrap();
+    stepped(&mut lt, start);
+    let both_out = Figures {
+        taken: 2,
+        frames: Frames { sent: 3, again: 0, received: 2, rejects: 0, heard: Some(start) },
+        sending: Sending { round_trip: None, window, unsent: 0, unacknowledged: 2 },
+    };
+    assert_eq!(session.figures(), both_out);
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
+    stepped(&mut lt, after(3));
+    let round_trip = Some(Duration::from_secs(3));
+    let one_acknowledged = Figures {
+        frames: Frames { received: 3, heard: Some(after(3)), ..both_out.frames },
+        sending: Sending { round_trip, unacknowledged: 1, ..both_out.sending },
+        ..both_out
+    };
+    assert_eq!(session.figures(), one_acknowledged);
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rej, 1)).unwrap();
+    let seq = |n| Seq::new(n, Modulus::Mod8).unwrap();
+    let ahead = Frame::command_i(
+        id("NJ7P"),
+        id("N7LEM"),
+        seq(2),
+        seq(1),
+        Poll::NoPoll,
+        Pid::NoLayer3,
+        Bytes::from_static(b"ahead"),
+    );
+    frame_tx.send(&ahead).unwrap();
+    stepped(&mut lt, after(4));
+    let frames = Frames { sent: 5, again: 1, received: 5, rejects: 1, heard: Some(after(4)) };
+    assert_eq!(session.figures(), Figures { frames, ..one_acknowledged });
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rnr, 2)).unwrap();
+    stepped(&mut lt, after(5));
+    session.send(Pid::NoLayer3, Bytes::from_static(b"three")).unwrap();
+    stepped(&mut lt, after(5));
+    let waiting = session.figures();
+    assert_eq!((waiting.taken, waiting.sending.unsent, waiting.sending.unacknowledged), (3, 1, 0));
+}
+
+#[test]
+fn the_figures_a_session_ends_with_count_the_frame_that_ended_it() {
+    let (mut lt, frame_tx, _port_rx, mut session) = connected_with_session();
+    assert_eq!(session.try_recv(), Some(up()));
+    let now = Instant::now();
+    frame_tx.send(&disc_frame()).unwrap();
+    let woke = lt.poll().expect("the DISC");
+    let _ = lt.step(woke, now);
+    assert_eq!(session.try_recv(), Some(Received::Closed(session::Closed::Normal)));
+    let after = session.figures().frames;
+    assert_eq!((after.sent, after.received, after.heard), (2, 2, Some(now)));
+}
+
+#[test]
+fn a_reject_is_a_rej_or_an_srej() {
+    let control = |kind| peer_says(kind, 0).control();
+    for (kind, reject) in [
+        (SupervisoryKind::Rr, false),
+        (SupervisoryKind::Rnr, false),
+        (SupervisoryKind::Rej, true),
+        (SupervisoryKind::Srej, true),
+    ] {
+        assert_eq!(rejects(control(kind)), reject, "{kind:?}");
+    }
+    assert!(!rejects(sabm_frame().control()));
+}
+
+#[test]
+fn a_call_placed_on_a_link_that_served_another_has_figures_of_its_own() {
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let (attachment, session) = session::attach();
+    let lifetime = Duration::from_millis(450);
+    let start = Instant::now();
+    let link_params =
+        LinkParams { version: Version::V20, frame_lifetime: Some(lifetime), ..test_link_params() };
+    let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
+    let (mut lt, frame_tx, _port_rx, _mgmt_rx) =
+        link_thread_of(born(key, link_params, origin, switch::Served::Session(attachment)), start);
+    let refusal = Frame::response_u(id("NJ7P"), id("N7LEM"), Unnumbered::Dm, Final::Final);
+    frame_tx.send(&refusal).unwrap();
+    stepped(&mut lt, start);
+    let counted = |session: &session::Session| {
+        let session::Frames { sent, received, .. } = session.figures().frames;
+        (sent, received)
+    };
+    assert_eq!(counted(&session), (1, 1));
+
+    let (attachment, again) = session::attach();
+    lt.serve(switch::Served::Session(attachment));
+    assert!(lt.step(Woke::Timeout, start + lifetime * 2));
+    assert_eq!(counted(&again), (1, 0));
+}

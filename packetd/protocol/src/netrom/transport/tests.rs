@@ -2114,3 +2114,39 @@ fn a_busy_time_given_to_a_choked_circuit_starts_to_run() {
     let effects = c.retune(t0(), Params { busy: Some(busy), ..params() });
     assert_eq!(effects.timers.busy, Some(TimerChange::Start(busy)));
 }
+
+#[test]
+fn a_circuit_counts_what_it_sends_again_and_the_packets_whose_last_frame_has_yet_to_go() {
+    let start = t0();
+    let in_fours = Params { paclen: NonZeroUsize::new(4).unwrap(), ..windowed(2) };
+    let mut c = connected(in_fours);
+    let counts = |c: &Circuit| (c.unsent(), c.outstanding(), c.sent_again());
+    assert_eq!(counts(&c), (0, 0, 0));
+    let _ = c.send(start, Bytes::from_static(b"one two"));
+    let _ = c.send(start, Bytes::from_static(b"three"));
+    assert_eq!(counts(&c), (1, 2, 0));
+
+    let _ = c.t1_expired(start);
+    assert_eq!(counts(&c), (1, 2, 2));
+    let nak = iack(0).with_flags(false, true, false);
+    let _ = c.on_frame(start, &nak, Bytes::new());
+    assert_eq!(counts(&c), (1, 2, 3));
+
+    let _ = c.on_frame(start, &iack(1), Bytes::new());
+    assert_eq!(counts(&c), (1, 2, 3), "the last frame of the second packet waits");
+    let _ = c.on_frame(start, &iack(2), Bytes::new());
+    assert_eq!(counts(&c), (0, 2, 3));
+    let _ = c.on_frame(start, &iack(4), Bytes::new());
+    assert_eq!(counts(&c), (0, 0, 3));
+}
+
+#[test]
+fn a_circuits_round_trip_is_none_until_one_is_measured() {
+    let start = t0();
+    let mut c = connected(params());
+    assert_eq!(c.round_trip(), None);
+    let _ = c.send(start, Bytes::from_static(b"a"));
+    assert_eq!(c.round_trip(), None);
+    let _ = c.on_frame(start + Duration::from_secs(3), &iack(1), Bytes::new());
+    assert_eq!(c.round_trip(), Some(Duration::from_secs(3)));
+}

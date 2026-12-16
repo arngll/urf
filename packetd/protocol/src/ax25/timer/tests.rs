@@ -2,13 +2,6 @@
 
 use super::*;
 
-impl JacobsonKarels {
-    /// Current smoothed RTT, once there is one.
-    pub fn srtt(&self) -> Option<Duration> {
-        self.estimate.as_ref().map(|estimate| Duration::from_micros(estimate.srtt_us))
-    }
-}
-
 fn baud(rate: u32) -> NonZeroU32 {
     NonZeroU32::new(rate).unwrap()
 }
