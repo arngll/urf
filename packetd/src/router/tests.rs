@@ -49,7 +49,7 @@ fn test_router_with(
     let (mgmt, _mgmt_rx) = crossbeam_channel::unbounded();
     let switch = switch::Handle::new(std::sync::Arc::new(ports), id("NJ7P-1"), mgmt);
     let (_commands, commands_rx) = crossbeam_channel::unbounded();
-    let (_nodes, nodes_rx) = tokio::sync::mpsc::channel(1);
+    let nodes_rx = no_nodes();
     let mut routes: Vec<StaticRoute> = ["VK2AAA", "VK2BBB", "VK2CCC", "VK2DDD"]
         .into_iter()
         .map(|call| StaticRoute {
@@ -71,6 +71,14 @@ fn test_router_with(
         tap: crossbeam_channel::never(),
     };
     (Router::new(setup, commands_rx, nodes_rx, Instant::now()), small, large, small_rx)
+}
+
+fn no_nodes() -> Subscription<Datagram> {
+    let nobody = crate::datagram::Subscribers::default();
+    nobody.subscribe(crate::datagram::Filter {
+        protocols: std::collections::BTreeSet::new(),
+        ports: crate::listener::Ports::Every,
+    })
 }
 
 fn calling(node: station::Id, user: station::Id) -> Call {
@@ -758,7 +766,7 @@ fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
     let switch =
         switch::Handle::new(std::sync::Arc::new(BTreeMap::from([(port, mac)])), call(node), mgmt);
     let (_commands, commands_rx) = crossbeam_channel::unbounded();
-    let (_nodes, nodes_rx) = tokio::sync::mpsc::channel(1);
+    let nodes_rx = no_nodes();
     let setup = Setup {
         switch,
         node: call(node),

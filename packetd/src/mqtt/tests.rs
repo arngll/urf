@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use bytes::Bytes;
-use protocol::ax25::{Addressed, Frame};
+use protocol::ax25::{self, Addressed};
 use urf::types::station::testing::id;
 use urf_protocol::ax25::Pid;
 
 #[test]
 fn a_trace_names_the_frame_as_the_monitor_does() {
-    let frame = Frame::ui(
+    let frame = ax25::Frame::ui(
         id("W1AW"),
         id("N7LEM"),
         &[id("RELAY"), id("WIDE2-1")],
@@ -18,18 +17,15 @@ fn a_trace_names_the_frame_as_the_monitor_does() {
     let mut heard = Addressed::parse(&frame.encode()).unwrap();
     heard.digipeat(&[id("RELAY")]);
     let raw = heard.encode();
-    let seen = monitor::Frame::ax25(crate::port::LOCAL, &heard, raw, false, None);
-    let trace = trace_of(&seen.typed().unwrap(), "vhf0".into(), Direction::Rcvd, 12_345_678);
+    let classified = protocol::classify(&raw);
+    let Frame::Ax25(seen) = monitor::decoded(&classified, None, &raw) else {
+        panic!("not an AX.25 frame");
+    };
+    let trace = trace_of(&seen.frame, "vhf0".into(), Direction::Rcvd, 12_345_678);
     assert_eq!(
         serde_json::to_string(&trace).unwrap(),
         r#"{"from":"N7LEM","to":"W1AW","digis":["RELAY*","WIDE2-1"],"frame_type":"UI pid=F0 len=7","body":"Hello\n.","port":"vhf0","direction":"rcvd","timestamp":12345}"#
     );
-}
-
-#[test]
-fn a_frame_that_is_not_ax25_has_no_trace() {
-    let seen = monitor::Frame::arngll(crate::port::LOCAL, Bytes::from_static(&[0u8; 10]), false);
-    assert_eq!(seen.typed(), None);
 }
 
 #[test]

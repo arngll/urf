@@ -3,6 +3,7 @@
 //! The switch's worked examples: frames routed, links admitted, digipeated and torn down, over test ports.
 
 use super::*;
+use crate::subscribers::Told;
 
 use crate::port;
 use protocol::ax25::Frame;
@@ -1654,7 +1655,7 @@ fn a_secured_frame_on_a_port_with_no_keys_is_not_acknowledged_or_heard() {
     handle.route_frame(VHF, &raw);
 
     assert!(port_rx.try_recv().is_err(), "no ack");
-    assert!(heard.try_recv().is_err(), "not heard");
+    assert!(heard.try_recv().is_none(), "not heard");
 }
 
 #[test]
@@ -1669,7 +1670,7 @@ fn a_frame_to_all_nodes_is_heard_and_not_acknowledged() {
         .with_ack_requested(true)
         .to_vec(b"cq");
     handle.route_frame(VHF, &raw);
-    let datagram = heard.try_recv().expect("heard");
+    let Some(Told::Item(datagram)) = heard.try_recv() else { panic!("not heard") };
     assert_eq!(
         datagram.addressing,
         crate::datagram::Addressing::Arngll { src: them, dst: HamAddr::BROADCAST, relay: None }
@@ -1698,7 +1699,7 @@ fn a_frame_to_us_through_a_relay_is_heard_with_the_relay_and_the_way_it_was_goin
     .with_ack_requested(true)
     .to_vec(b"relayed");
     handle.route_frame(VHF, &raw);
-    let datagram = heard.try_recv().expect("heard");
+    let Some(Told::Item(datagram)) = heard.try_recv() else { panic!("not heard") };
     assert_eq!(
         datagram.addressing,
         crate::datagram::Addressing::Arngll {
@@ -2430,7 +2431,7 @@ fn a_ui_frame_passed_by_an_n_n_alias_is_heard_by_the_path_it_came_with() {
 
     digi.handle.route_frame_at(VHF, &aprs_ui("W1AW*,WIDE2-1", b"!position"), None, Instant::now());
 
-    let datagram = heard.try_recv().expect("heard");
+    let Some(Told::Item(datagram)) = heard.try_recv() else { panic!("not heard") };
     assert_eq!(
         datagram.addressing,
         crate::datagram::Addressing::Ax25 {
@@ -2785,4 +2786,33 @@ fn a_link_placed_takes_its_first_hops_mode_and_reckons_t1_from_its_rate() {
     assert_eq!(placed("KZ2X-1", vec![id("K1ABC")], None), (Some(G3RUH), 9600));
     assert_eq!(placed("KZ2X-2", vec![], None), (Some(FX25), 1200));
     assert_eq!(placed("KZ2X-3", vec![], Some(G3RUH)), (Some(G3RUH), 9600));
+}
+
+#[test]
+fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way() {
+    use urf::wire::monitor::Frame as Seen;
+    let (handle, _mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let (link_tx, _link_rx) = crossbeam_channel::unbounded();
+    handle.insert_link(key, LinkEntry::new(VHF, link_tx).0);
+    handle.numbered(&key, Modulus::Mod128);
+    let mut watching = handle.monitor().subscribe(crate::monitor::Filter::every_frame());
+    let ready = |to: &str, from: &str| {
+        let ui = Frame::ui(id(to), id(from), &[], urf_protocol::ax25::Pid::NoLayer3, b"").encode();
+        Bytes::from([&ui[..ui.len() - 2], &[0x01, 0x06]].concat())
+    };
+    let mut seen = || {
+        let Some(Told::Item(crate::monitor::Event::Frame(passed))) = watching.try_recv() else {
+            panic!("no frame was seen");
+        };
+        let Seen::Ax25(seen) = passed.observed.frame else { panic!("not AX.25") };
+        let ControlField::S { nr, .. } = seen.frame.control else { panic!("not supervisory") };
+        (nr.value(), seen.modulus_known)
+    };
+    handle.route_frame(VHF, &ready("NJ7P", "N7LEM"));
+    assert_eq!(seen(), (3, true));
+    handle.transmit_on_port(VHF, ready("N7LEM", "NJ7P"), None);
+    assert_eq!(seen(), (3, true));
+    handle.transmit_on_port(VHF, ready("W1AW", "NJ7P"), None);
+    assert_eq!(seen(), (0, false));
 }

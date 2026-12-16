@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::subscribers::Told;
 use urf::types::station::testing::id;
 
 fn ui(port: port::Num) -> Datagram {
@@ -29,9 +30,9 @@ fn a_subscriber_hears_what_its_filter_admits_and_nothing_else() {
     let mut port_two = subscribers
         .subscribe(Filter { protocols: BTreeSet::new(), ports: Ports::named([port::num(2)]) });
     subscribers.publish(&ui(port::num(1)), "test");
-    assert_eq!(everything.try_recv().ok(), Some(ui(port::num(1))));
-    assert!(arngll_only.try_recv().is_err(), "a UI frame is not ARNGLL");
-    assert!(port_two.try_recv().is_err(), "port 1 is not port 2");
+    assert_eq!(everything.try_recv(), Some(Told::Item(ui(port::num(1)))));
+    assert!(arngll_only.try_recv().is_none(), "a UI frame is not ARNGLL");
+    assert!(port_two.try_recv().is_none(), "port 1 is not port 2");
 }
 
 #[test]

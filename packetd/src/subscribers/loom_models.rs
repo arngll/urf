@@ -3,7 +3,7 @@
 //! Every interleaving of a publisher pruning its list while another
 //! thread subscribes.
 
-use super::{Subscribers, Wants};
+use super::{Subscribers, Told, Wants};
 
 struct Everything;
 
@@ -29,9 +29,9 @@ fn pruning_never_takes_a_live_subscriber() {
         publishing.join().expect("the publishing thread");
         subscribers.publish(&2, "test");
         let mut heard = Vec::new();
-        while let Ok(item) = listening.try_recv() {
-            heard.push(item);
+        while let Some(told) = listening.try_recv() {
+            heard.push(told);
         }
-        assert_eq!(heard.last(), Some(&2));
+        assert_eq!(heard.last(), Some(&Told::Item(2)));
     });
 }
