@@ -1468,3 +1468,17 @@ fn a_clear_the_far_end_never_confirms_ends_the_call_as_what_it_was_cleared_for()
     let closed = Closed::Local { cause: Cause::NumberBusy, diagnostic: 7 };
     assert_eq!(ours.timer_expired().indications, vec![Indication::Closed(closed)]);
 }
+
+#[test]
+fn an_idle_time_changed_on_a_call_runs_from_the_change_and_not_once_it_is_clearing() {
+    let (mut a, _) = connected();
+    let minute = Duration::from_secs(60);
+    let idle = |idle| Params { idle, ..Params::default() };
+    let started = Some(TimerChange::Start(minute));
+    assert_eq!(a.retune(idle(Some(minute))).timers, Timers { timer: None, idle: started });
+    assert_eq!(a.retune(idle(Some(minute))), Effects::default(), "nothing changed");
+    let stopped = Some(TimerChange::Stop);
+    assert_eq!(a.retune(idle(None)).timers, Timers { timer: None, idle: stopped });
+    let _ = a.clear(Cause::NumberBusy, 7);
+    assert_eq!(a.retune(idle(Some(minute))), Effects::default());
+}

@@ -46,7 +46,7 @@ type Ends = ((session::Reader, session::Writer), (session::Reader, session::Writ
 
 fn connected() -> Ends {
     let (listeners, calls) = answering_at_nj7p_1();
-    let mut caller = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let mut caller = serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
     let mut callee = accepted(ringing(&calls)).expect("the call is still there").split();
     assert_eq!(told(&mut caller.0), Some(Received::Connected(Established::Loopback)));
     assert_eq!(told(&mut callee.0), Some(Received::Connected(Established::Loopback)));
@@ -70,7 +70,8 @@ fn gives_up(held: &mut Held<urf::wire::ax25::Setting>) -> Closed {
 #[test]
 fn a_caller_is_told_nothing_until_the_call_is_accepted_and_what_it_wrote_goes_first() {
     let (listeners, calls) = answering_at_nj7p_1();
-    let (mut caller, to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let (mut caller, to_callee) =
+        serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
     let held = ringing(&calls);
     to_callee.send(Pid::NoLayer3, Bytes::from_static(b"early")).unwrap();
     assert_eq!(caller.try_recv(), Ok(None));
@@ -84,11 +85,13 @@ fn a_caller_is_told_nothing_until_the_call_is_accepted_and_what_it_wrote_goes_fi
 #[test]
 fn a_call_refused_is_never_connected_and_carries_the_cause_given() {
     let (listeners, calls) = answering_at_nj7p_1();
-    let (mut caller, _to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let (mut caller, _to_callee) =
+        serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
     drop(ringing(&calls));
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
 
-    let (mut caller, _to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let (mut caller, _to_callee) =
+        serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
     ringing(&calls).refuse(Some(Clear { cause: 0x01, diagnostic: 7 }));
     let cleared = Closed::Cleared { cause: 0x01, diagnostic: 7, failed_at: None, local: false };
     assert_eq!(told(&mut caller), Some(Received::Closed(cleared)));
@@ -97,20 +100,22 @@ fn a_call_refused_is_never_connected_and_carries_the_cause_given() {
 #[test]
 fn a_caller_that_hangs_up_or_goes_abandons_the_call_it_rings() {
     let (listeners, calls) = answering_at_nj7p_1();
-    let (mut caller, to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let (mut caller, to_callee) =
+        serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
     let held = ringing(&calls);
     to_callee.disconnect().unwrap();
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
     assert_eq!(accepted(held).err(), Some(Closed::Normal));
 
-    drop(serve(&listeners, (id("NJ7P"), id("NJ7P-1"))));
+    drop(serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()));
     assert_eq!(gives_up(&mut ringing(&calls)), Closed::Normal);
 }
 
 #[test]
 fn a_call_cleared_with_a_cause_tells_the_far_end_the_cause() {
     let (listeners, calls) = answering_at_nj7p_1();
-    let (_caller, to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let (_caller, to_callee) =
+        serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
     let mut held = ringing(&calls);
     to_callee.clear(Clear { cause: 0x11, diagnostic: 3 }).unwrap();
     let cleared = Closed::Cleared { cause: 0x11, diagnostic: 3, failed_at: None, local: false };
@@ -165,7 +170,8 @@ fn an_end_that_stops_reading_ends_the_call_when_written_to() {
 
 #[test]
 fn a_call_nobody_answers_is_refused_rather_than_left_connected() {
-    let (mut caller, _to_callee) = serve(&Listeners::new(), (id("NJ7P"), id("NJ7P-9"))).split();
+    let (mut caller, _to_callee) =
+        serve(&Listeners::new(), (id("NJ7P"), id("NJ7P-9")), Settings::default()).split();
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::NoRoute)));
 }
 
@@ -212,7 +218,8 @@ fn an_end_that_aborts_takes_the_other_down_however_little_it_reads() {
 #[test]
 fn a_caller_that_aborts_abandons_the_call_it_rings_whatever_it_has_written() {
     let (listeners, calls) = answering_at_nj7p_1();
-    let (mut caller, to_callee) = serve(&listeners, (id("NJ7P"), id("NJ7P-1"))).split();
+    let (mut caller, to_callee) =
+        serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
     let mut held = ringing(&calls);
     write_until_held_back(&to_callee);
     to_callee.abort(None);
@@ -230,4 +237,41 @@ fn what_an_end_wrote_before_it_went_reaches_the_other() {
     assert_eq!(told(&mut caller), Some(data("goodbye")));
     assert_eq!(told(&mut caller), Some(Received::Closed(Closed::Normal)));
     drop(to_callee);
+}
+
+fn answered(writer: &session::Writer, ask: Ask<ax25::Setting>) -> Option<ax25::Setting> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime to wait on")
+        .block_on(writer.tune(ask))
+}
+
+#[test]
+fn the_loopback_has_an_idle_time_and_a_paclen_and_no_other_option() {
+    let ((_caller, to_callee), _callee) = connected();
+    let paclen = |n| ax25::Setting::Paclen(Bounded::new(n).unwrap());
+    let idle = ax25::Setting::Idle(Some(Duration::from_secs(60)));
+    for (asked, in_effect) in [
+        (paclen(64), Some(paclen(64))),
+        (paclen(65_535), Some(paclen(LARGEST_PACKET))),
+        (idle.clone(), Some(idle)),
+        (ax25::Setting::T1(Duration::from_secs(3)), None),
+    ] {
+        let name = asked.name();
+        assert_eq!(answered(&to_callee, Ask::Set(asked)), in_effect);
+        assert_eq!(answered(&to_callee, Ask::Get(name)), in_effect);
+    }
+}
+
+#[test]
+fn a_loopback_idle_for_as_long_as_an_end_allows_ends_and_tells_that_end_it_was_idle() {
+    let (listeners, calls) = answering_at_nj7p_1();
+    let idle = ax25::Setting::Idle(Some(Duration::from_millis(50)));
+    let asked = Settings::new(vec![idle]).unwrap();
+    let mut caller = serve(&listeners, (id("NJ7P"), id("NJ7P-1")), asked).split();
+    let mut callee = accepted(ringing(&calls)).expect("the call is still there").split();
+    assert_eq!(told(&mut caller.0), Some(Received::Connected(Established::Loopback)));
+    assert_eq!(told(&mut callee.0), Some(Received::Connected(Established::Loopback)));
+    assert_eq!(told(&mut caller.0), Some(Received::Closed(Closed::Idle)));
+    assert_eq!(told(&mut callee.0), Some(Received::Closed(Closed::Normal)));
 }

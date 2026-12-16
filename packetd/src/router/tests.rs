@@ -423,9 +423,7 @@ fn what_a_link_did_not_take_goes_down_it_on_a_later_turn() {
             .into_iter()
             .map(|request| match request {
                 Request::Data { data, .. } => data[0],
-                Request::Qualified { .. } | Request::Disconnect(_) => {
-                    panic!("not a frame for its neighbor")
-                }
+                request => panic!("not a frame for its neighbor: {request:?}"),
             })
             .collect()
     };
@@ -452,9 +450,7 @@ fn a_neighbor_is_held_what_its_link_has_no_room_for_up_to_the_queue() {
         let before = taken.len();
         taken.extend(attachment.all_asked().into_iter().map(|request| match request {
             Request::Data { data, .. } => data[0],
-            Request::Qualified { .. } | Request::Disconnect(_) => {
-                panic!("not a frame for its neighbor")
-            }
+            request => panic!("not a frame for its neighbor: {request:?}"),
         }));
         if taken.len() == before {
             break;
@@ -551,9 +547,7 @@ fn raw_sent(attachment: &Attachment) -> Vec<Bytes> {
         .into_iter()
         .map(|request| match request {
             Request::Data { data, .. } => data,
-            Request::Qualified { .. } | Request::Disconnect(_) => {
-                panic!("not a frame for its neighbor")
-            }
+            request => panic!("not a frame for its neighbor: {request:?}"),
         })
         .collect()
 }
@@ -564,9 +558,7 @@ fn netrom_frames_sent(attachment: &Attachment) -> Vec<Frame> {
         .into_iter()
         .map(|request| match request {
             Request::Data { data, .. } => Frame::parse(&data).expect("a NET/ROM frame"),
-            Request::Qualified { .. } | Request::Disconnect(_) => {
-                panic!("not a frame for its neighbor")
-            }
+            request => panic!("not a frame for its neighbor: {request:?}"),
         })
         .collect()
 }
@@ -685,7 +677,7 @@ fn netrom_frames(link: &session::Attachment) -> Vec<Bytes> {
         .into_iter()
         .filter_map(|request| match request {
             Request::Data { data, .. } => Some(data),
-            Request::Qualified { .. } | Request::Disconnect(_) => None,
+            _ => None,
         })
         .collect()
 }
@@ -872,7 +864,10 @@ fn carry(
         match request {
             Request::Data { data, .. } if lose(to.call(), &data) => {}
             Request::Data { data, .. } => to.hears(from.call(), data, now),
-            Request::Qualified { data, .. } => panic!("AX.25 has no Q bit: {data:?}"),
+            request @ (Request::Qualified(_)
+            | Request::Ax25(_)
+            | Request::Netrom(_)
+            | Request::Rose(_)) => panic!("not for an AX.25 link's data: {request:?}"),
             Request::Disconnect(_) => {
                 from.link_gone(to.call());
                 to.link_gone(from.call());
@@ -1056,7 +1051,7 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
     );
 
     let now = router.now;
-    let data = Request::Data { pid: Pid::NetRom, data: Bytes::from_static(b"hi"), paclen: None };
+    let data = Request::Data { pid: Pid::NetRom, data: Bytes::from_static(b"hi") };
     assert!(router.step(Picked::Session(CircuitId::new(1, 1), Ok(data)), now));
     assert_eq!(
         netrom_frames_sent(&attachment),
@@ -1241,7 +1236,7 @@ fn a_session_that_aborts_its_circuit_is_closed_at_once_and_the_far_end_asked_to_
     while let Ok(Some(_)) = reader.try_recv() {}
     let data = Bytes::from_static(b"never acknowledged");
     let now = router.now;
-    let written = Request::Data { pid: Pid::NoLayer3, data, paclen: None };
+    let written = Request::Data { pid: Pid::NoLayer3, data };
     assert!(router.step(Picked::Session(circuit, Ok(written)), now));
     let _ = netrom_frames_sent(&to_a);
 
@@ -1354,4 +1349,40 @@ fn a_circuit_is_answered_as_its_answer_asks() {
     let sent = netrom_frames_sent(&to_a);
     assert_eq!(sent.len(), 1, "idle for a minute");
     assert_eq!(sent[0].transport().unwrap().0.opcode(), Opcode::DisconnectRequest);
+}
+
+#[test]
+fn an_option_set_on_a_circuit_is_answered_with_what_is_in_effect() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (to_a, link) = session::attach();
+    router.links.adopt(via, link, || None);
+    let (_, _caller) = places(&mut router, calling(via.id, id("N7LEM")));
+    let circuit = *router.served.keys().next().expect("the circuit is served");
+    let network = NetworkHeader::new(via.id.into(), id("NJ7P-1").into(), 7);
+    let header = TransportHeader::new(circuit.index, circuit.id, 5, 9, Opcode::ConnectAck);
+    router.on_local(via, &Frame::new(network, &header, &[2]));
+    let _ = netrom_frames_sent(&to_a);
+    let longest = u32::try_from(router.params.paclen.get()).unwrap();
+    let secs = Duration::from_secs;
+    for (asked, in_effect) in [
+        (Setting::Window(bounded(1)), Setting::Window(bounded(1))),
+        (Setting::Window(bounded(127)), Setting::Window(bounded(2))),
+        (Setting::T1(secs(900)), Setting::T1(secs(900))),
+        (Setting::T1(secs(20)), Setting::T1(secs(20))),
+        (Setting::N2(bounded(7)), Setting::N2(bounded(7))),
+        (Setting::Busy(secs(30)), Setting::Busy(secs(30))),
+        (Setting::Idle(Some(secs(60))), Setting::Idle(Some(secs(60)))),
+        (Setting::Paclen(bounded(10)), Setting::Paclen(bounded(10))),
+        (Setting::Paclen(bounded(1000)), Setting::Paclen(bounded(longest))),
+    ] {
+        let name = urf::wire::Setting::name(&asked);
+        for ask in [session::Ask::Set(asked), session::Ask::Get(name)] {
+            let (tuning, mut replied) = session::Tuning::new(ask);
+            let now = router.now;
+            router.step(Picked::Session(circuit, Ok(Request::Netrom(tuning))), now);
+            assert_eq!(replied.try_recv(), Ok(Some(in_effect.clone())));
+        }
+    }
+    assert_eq!(router.circuits.get(circuit).unwrap().params().max_rto, router.params.max_rto);
 }

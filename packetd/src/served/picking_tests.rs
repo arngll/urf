@@ -6,7 +6,7 @@ use urf_protocol::ax25::Pid;
 use super::*;
 
 fn request() -> Asked {
-    Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x"), paclen: None }.into()
+    Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x") }.into()
 }
 
 #[test]

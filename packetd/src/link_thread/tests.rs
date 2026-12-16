@@ -87,7 +87,7 @@ impl LinkThread {
                 return;
             }
             match rx.try_recv() {
-                Ok(asked) => self.handle_request(asked.into()),
+                Ok(asked) => self.handle_request(asked.into(), self.paclen),
                 Err(crossbeam_channel::TryRecvError::Empty) => return,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     self.on_woke(Woke::Session(Err(crossbeam_channel::RecvError)));
@@ -136,6 +136,7 @@ fn test_link_params() -> LinkParams {
         dama_slave: false,
         version: Version::Auto,
         call_tries: None,
+        paclen: None,
     }
 }
 
@@ -1262,8 +1263,11 @@ fn a_write_on_a_compressing_link_goes_out_compressed() {
     let data = Bytes::from(vec![b'a'; 300]);
     session.send(Pid::NoLayer3, data.clone()).unwrap();
     lt.process_requests();
-    let (pid, payload) = protocol::ax25::compress::CompressSession::new(true, 256)
-        .compress_outbound(Pid::NoLayer3, data.clone());
+    let (pid, payload) = protocol::ax25::compress::CompressSession::new(true).compress_outbound(
+        Pid::NoLayer3,
+        data.clone(),
+        256,
+    );
     assert_ne!(pid, Pid::NoLayer3, "300 of one byte compress");
     let expected = protocol::ax25::segment::SegmentSession::new()
         .segment_outbound(pid, &payload, 256)
@@ -1275,8 +1279,11 @@ fn a_write_on_a_compressing_link_goes_out_compressed() {
 fn compressed_frames_off_the_wire_reach_the_session_decompressed() {
     let (mut lt, frame_tx, _port_rx, mut session) = connected_at(Modulus::Mod128, true);
     let data = Bytes::from(vec![b'b'; 300]);
-    let (pid, payload) = protocol::ax25::compress::CompressSession::new(true, 256)
-        .compress_outbound(Pid::NoLayer3, data.clone());
+    let (pid, payload) = protocol::ax25::compress::CompressSession::new(true).compress_outbound(
+        Pid::NoLayer3,
+        data.clone(),
+        256,
+    );
     let pieces = protocol::ax25::segment::SegmentSession::new()
         .segment_outbound(pid, &payload, 256)
         .unwrap();
@@ -1747,11 +1754,10 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
     assert!(sent.is_empty(), "frames were read above");
     // process_requests reads the router's channel only through the
     // session's; drive the router's requests the way run() does.
-    lt.handle_request(session::Request::Data {
-        pid: Pid::NetRom,
-        data: Bytes::from_static(b"reply"),
-        paclen: None,
-    });
+    lt.handle_request(
+        session::Request::Data { pid: Pid::NetRom, data: Bytes::from_static(b"reply") },
+        None,
+    );
     lt.offer_held();
     assert_eq!(i_frames_of(&port_rx), vec![(Pid::NetRom, Bytes::from_static(b"reply"))]);
 
@@ -2839,4 +2845,116 @@ fn the_far_ends_disc_ends_the_text_circuit_and_layer3_on_a_shared_link() {
     assert_eq!(controls(&port_rx).into_iter().filter(|c| is_ua(*c)).count(), 1);
     assert_eq!(session.try_recv(), Some(Received::Closed(Closed::Normal)));
     assert_eq!(router.try_recv(), Some(Received::Closed(Closed::Normal)));
+}
+
+use crate::session::Ask;
+use urf::wire::Bounded;
+use urf::wire::ax25::{OptionName, Setting};
+
+fn answered(lt: &mut LinkThread, ask: Ask<Setting>) -> Option<Setting> {
+    let (tuning, mut replied) = session::Tuning::new(ask);
+    lt.handle_request(session::Request::Ax25(tuning), None);
+    replied.try_recv().expect("every option asked about is answered")
+}
+
+#[test]
+fn an_option_set_on_a_link_is_answered_with_what_is_in_effect() {
+    let (mut lt, _frame_tx, _port_rx, _session) = connected_with_session();
+    let secs = Duration::from_secs;
+    let window = |k| Setting::Window(Bounded::new(k).unwrap());
+    let paclen = |n| Setting::Paclen(Bounded::new(n).unwrap());
+    let n2 = Setting::N2(Bounded::new(5).unwrap());
+    for (asked, in_effect) in [
+        (window(2), window(2)),
+        (window(7), window(4)),
+        (paclen(64), paclen(64)),
+        (paclen(1000), paclen(256)),
+        (n2.clone(), n2),
+        (Setting::T1(secs(20)), Setting::T1(secs(20))),
+        (Setting::T2(secs(25)), Setting::T2(secs(20))),
+        (Setting::T3(None), Setting::T3(None)),
+        (Setting::Idle(Some(secs(9))), Setting::Idle(Some(secs(9)))),
+        (Setting::Version(urf::wire::ax25::Version::V2_2), Setting::Version(V2_0)),
+        (Setting::N1(Bounded::new(64).unwrap()), Setting::N1(Bounded::new(256).unwrap())),
+        (Setting::Compression(true), Setting::Compression(false)),
+    ] {
+        let name = urf::wire::Setting::name(&asked);
+        assert_eq!(answered(&mut lt, Ask::Set(asked)), Some(in_effect.clone()));
+        assert_eq!(answered(&mut lt, Ask::Get(name)), Some(in_effect));
+    }
+    assert_eq!(answered(&mut lt, Ask::Get(OptionName::Pid)), None);
+}
+
+const V2_0: urf::wire::ax25::Version = urf::wire::ax25::Version::V2_0;
+
+#[test]
+fn a_paclen_cuts_what_is_written_after_it_and_not_before() {
+    let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, false);
+    session.send(Pid::NoLayer3, Bytes::from_static(b"before")).unwrap();
+    let shorter = Ask::Set(Setting::Paclen(Bounded::new(2).unwrap()));
+    let mut set = std::pin::pin!(session.tune(shorter));
+    assert!(futures_util::FutureExt::now_or_never(&mut set).is_none());
+    session.send(Pid::NoLayer3, Bytes::from_static(b"after")).unwrap();
+    lt.process_requests();
+    let sent: Vec<_> = i_frames(&port_rx, Modulus::Mod8).into_iter().map(|(_, d)| d).collect();
+    assert_eq!(sent, [&b"before"[..], b"af", b"te", b"r"].map(Bytes::from_static));
+}
+
+#[test]
+fn a_packet_longer_than_paclen_is_segmented_on_a_v22_link_and_arrives_whole() {
+    for (length, longest) in [(100, 10), (5000, 41), (32_639, 256)] {
+        let (mut lt, _frame_tx, _port_rx, _session) = connected_at(Modulus::Mod128, false);
+        let data = Bytes::from(vec![b'x'; length]);
+        let paclen = Setting::Paclen(Bounded::new(10).unwrap());
+        assert_eq!(answered(&mut lt, Ask::Set(paclen.clone())), Some(paclen));
+        let written = Written { pid: Pid::NoLayer3, data: data.clone(), paclen: lt.paclen };
+        let pieces = lt.cut(&written).expect("a packet the link takes");
+        assert_eq!(pieces.iter().map(|(_, piece)| piece.len()).max(), Some(longest));
+        let mut far = SegmentSession::new();
+        let whole = pieces.into_iter().map(|(pid, piece)| far.reassemble_inbound(pid, piece));
+        assert_eq!(whole.last(), Some(ReassembleResult::Reassembled(Pid::NoLayer3, data)));
+    }
+}
+
+#[test]
+fn a_narrower_window_bounds_what_is_out_and_a_wider_one_lets_the_rest_go() {
+    let (mut lt, _frame_tx, port_rx, session) = connected_at(Modulus::Mod8, false);
+    let window = |k| Ask::Set(Setting::Window(Bounded::new(k).unwrap()));
+    let _ = answered(&mut lt, window(1));
+    for data in [&b"a"[..], b"b"] {
+        session.send(Pid::NoLayer3, Bytes::from_static(data)).unwrap();
+    }
+    lt.process_requests();
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8).len(), 1);
+    let _ = answered(&mut lt, window(4));
+    lt.process_requests();
+    assert_eq!(i_frames(&port_rx, Modulus::Mod8).len(), 1);
+}
+
+#[test]
+fn an_idle_time_set_on_a_link_runs_from_when_it_was_set() {
+    let (mut lt, _frame_tx, port_rx, _session) = connected_with_session();
+    let set_at = Instant::now() + Duration::from_secs(300);
+    lt.timing.now = set_at;
+    let _ = answered(&mut lt, Ask::Set(Setting::Idle(Some(Duration::from_secs(10)))));
+    lt.reap_if_idle_at(set_at + Duration::from_secs(9));
+    assert_eq!(controls(&port_rx), vec![]);
+    lt.reap_if_idle_at(set_at + Duration::from_secs(10));
+    let disc = |c: &ControlField| matches!(c, ControlField::U { kind: UnnumberedKind::Disc, .. });
+    assert!(controls(&port_rx).iter().any(disc));
+}
+
+#[test]
+fn a_circuit_riding_a_layer3_link_does_not_inherit_the_paclen_of_the_one_before_it() {
+    let (mut lt, frame_tx, _port_rx, _netrom_rx) = layer3_link();
+    let calls = listening_at_nj7p(&lt);
+    let paclen = |n| Setting::Paclen(Bounded::new(n).unwrap());
+    deliver(&mut lt, &frame_tx, &i_frame(0, b"hello"));
+    let first = riding(&calls);
+    assert_eq!(answered(&mut lt, Ask::Set(paclen(64))), Some(paclen(64)));
+    first.disconnect().unwrap();
+    lt.process_requests();
+    deliver(&mut lt, &frame_tx, &i_frame(1, b"again"));
+    let _second = riding(&calls);
+    assert_eq!(answered(&mut lt, Ask::Get(OptionName::Paclen)), Some(paclen(256)));
 }

@@ -124,8 +124,8 @@ proptest! {
     ) {
         let whole = Bytes::from(data);
         let (pid, sent) =
-            CompressSession::new(true, max_info_len).compress_outbound(Pid::NoLayer3, whole.clone());
-        let received = CompressSession::new(true, max_info_len).decompress_inbound(pid, sent);
+            CompressSession::new(true).compress_outbound(Pid::NoLayer3, whole.clone(), max_info_len.into());
+        let received = CompressSession::new(true).decompress_inbound(pid, sent);
         prop_assert_eq!(
             received,
             if pid == Pid::CompressedFinal {
@@ -144,11 +144,23 @@ proptest! {
         ),
     ) {
         let mut segments = SegmentSession::new();
-        let mut compressed = CompressSession::new(true, 256);
+        let mut compressed = CompressSession::new(true);
         for (pid, piece) in pieces {
             let piece = Bytes::from(piece);
             let _ = segments.reassemble_inbound(pid, piece.clone());
             let _ = compressed.decompress_inbound(pid, piece);
         }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+
+    #[test]
+    fn the_shortest_piece_is_the_least_that_holds_a_packet(len in 1usize..=32_639) {
+        let shortest = SegmentSession::shortest_piece(len);
+        let holds = |piece: usize| len <= SegmentSession::largest_unit(u16::try_from(piece).unwrap());
+        prop_assert!(holds(shortest));
+        prop_assert!(shortest == 3 || !holds(shortest - 1));
     }
 }

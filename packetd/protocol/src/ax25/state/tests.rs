@@ -3078,7 +3078,7 @@ fn tla_trace1_compressed_batch_delivery() {
 
     let ctx = link_context();
     let mut conn = default_connected();
-    let mut cs = CompressSession::new(true, 256);
+    let mut cs = CompressSession::new(true);
 
     // Prepare the compressed payload: original PID (0xF0) + data.
     let original_data = b"hello world hello world hello world";
@@ -3120,7 +3120,7 @@ fn tla_trace1b_single_frame_compressed() {
 
     let ctx = link_context();
     let mut conn = default_connected();
-    let mut cs = CompressSession::new(true, 256);
+    let mut cs = CompressSession::new(true);
 
     let original_data = b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     let compressed = compressed_no_layer3(original_data);
@@ -3157,7 +3157,7 @@ fn tla_trace2_interleaving_loses_the_batch() {
 
     let ctx = link_context();
     let mut conn = default_connected();
-    let mut cs = CompressSession::new(true, 256);
+    let mut cs = CompressSession::new(true);
 
     // Peer sends CompressedMore (N(S)=0) — accumulates.
     let _ = conn.on_i_frame(
@@ -3209,7 +3209,7 @@ fn tla_trace3_accumulation_overflow_loses_the_batch() {
     ctx.params.max_info_len = 8192;
     let mut conn =
         Connected::initial(RejectMode::Rej, WindowSize::new(32, Modulus::Mod128).unwrap());
-    let mut cs = CompressSession::new(true, 8192);
+    let mut cs = CompressSession::new(true);
 
     // Each frame has a large payload to exceed MAX_ACCUMULATE
     // (65536 bytes) in fewer frames.
@@ -3271,7 +3271,7 @@ fn tla_trace5_gap_mid_batch_srej_recovery() {
 
     let ctx = link_context();
     let mut conn = default_connected();
-    let mut cs = CompressSession::new(true, 256);
+    let mut cs = CompressSession::new(true);
 
     // Prepare compressed data — highly repetitive so zlib compresses.
     let original_data = b"ABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABCABC";
@@ -3328,8 +3328,8 @@ fn tx_rx_compression_roundtrip() {
         Bytes::from_static(b"hello world hello world hello world hello world hello world!!");
 
     // TX side: compress with CompressSession, send via on_data_request.
-    let tx_cs = CompressSession::new(true, 256);
-    let (pid, payload) = tx_cs.compress_outbound(Pid::NoLayer3, original.clone());
+    let tx_cs = CompressSession::new(true);
+    let (pid, payload) = tx_cs.compress_outbound(Pid::NoLayer3, original.clone(), 256);
     assert_eq!(pid, Pid::CompressedFinal);
 
     let tx_ctx = link_context();
@@ -3346,7 +3346,7 @@ fn tx_rx_compression_roundtrip() {
     // RX side: feed the compressed frame, decompress with CompressSession.
     let rx_ctx = link_context();
     let mut rx_conn = default_connected();
-    let mut rx_cs = CompressSession::new(true, 256);
+    let mut rx_cs = CompressSession::new(true);
     let rx_frame = inbound_i_frame_with_pid(0, 0, Pid::CompressedFinal, frames[0].info());
     let _ = rx_conn.on_i_frame(&rx_ctx, IFrame::of(&rx_frame));
     let (rx_pid, rx_data) = rx_conn.take_rx_data(&rx_ctx).expect("slot 0 occupied");
@@ -3845,4 +3845,18 @@ fn what_is_asked_after_an_xid_goes_no_further_than_the_xid_settled() {
     assert_eq!(ctx.params.max_retries, 4);
     ctx.ask(|params| params.with_window(window(2)));
     assert_eq!(ctx.window(), 2);
+}
+
+#[test]
+fn a_window_narrowed_on_a_link_stays_so_when_the_peers_xid_starts_the_windows_over() {
+    let of = |k| WindowSize::new(k, Modulus::Mod8).unwrap();
+    let reset_to_four = |narrowed: Option<u8>| {
+        let mut windows = Windows::new(of(7));
+        if let Some(k) = narrowed {
+            windows.tx.hold_at_most(NonZeroU8::new(k).unwrap());
+        }
+        windows.reset(of(4));
+        windows.tx.at_once().get()
+    };
+    assert_eq!([None, Some(2), Some(5)].map(reset_to_four), [4, 2, 4]);
 }

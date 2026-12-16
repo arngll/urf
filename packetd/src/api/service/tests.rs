@@ -844,15 +844,36 @@ async fn an_option_only_setup_can_settle_is_refused_on_a_layer_3_link_and_the_ca
     attachment.room().unwrap().expect("room").send(session::Received::Connected(up));
     assert!(station.switch.listeners().offer(riding(session)).is_ok());
     let ring: Ring<Ax25> = rung(&mut events).await;
-    for setup in [ax25::Setting::Version(ax25::Version::V2_0), ax25::Setting::Compression(true)] {
+    let n1 = ax25::Setting::N1(Bounded::new(128).unwrap());
+    let version = ax25::Setting::Version(ax25::Version::V2_0);
+    for setup in [version, n1, ax25::Setting::Compression(true)] {
         let refused = station.answer_ax25_with(&client, &ring.ringing, vec![setup]).await;
         assert_eq!(reason(&refused.unwrap_err()), ErrorReason::NotLive);
     }
-    let paclen = vec![ax25::Setting::Paclen(Bounded::new(64).unwrap())];
-    let answered = station.answer_ax25_with(&client, &ring.ringing, paclen).await;
+    let link = std::thread::spawn(move || {
+        let requests = attachment.requests().clone();
+        let asked = requests.iter().take(2).map(session::Request::from);
+        let set = asked.map(|request| match request {
+            session::Request::Ax25(tuning) => {
+                let ask = tuning.ask.clone();
+                let session::Ask::Set(setting) = ask.clone() else { panic!("not set: {ask:?}") };
+                tuning.answer(Some(setting));
+                ask
+            }
+            request => panic!("not an option: {request:?}"),
+        });
+        (set.collect::<Vec<_>>(), attachment)
+    });
+    let live = vec![
+        ax25::Setting::Paclen(Bounded::new(64).unwrap()),
+        ax25::Setting::Window(Bounded::new(2).unwrap()),
+    ];
+    let answered = station.answer_ax25_with(&client, &ring.ringing, live.clone()).await;
     let circuit = connected(answered.unwrap());
+    let (set, _attachment) = link.join().unwrap();
+    assert_eq!(set, live.into_iter().map(session::Ask::Set).collect::<Vec<_>>());
     let afsk = over_afsk(ax25::Version::V2_0);
-    let effective = ax25::Effective { paclen: 64, ..afsk.effective };
+    let effective = ax25::Effective { paclen: 64, window: 2, ..afsk.effective };
     assert_eq!(circuit.established, ax25::Established { effective, ..afsk });
 }
 

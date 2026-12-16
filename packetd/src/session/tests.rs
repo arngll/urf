@@ -177,8 +177,7 @@ async fn a_writer_waits_for_room_until_the_link_has_taken_something() {
     use futures_util::FutureExt;
     let (attachment, session) = attach();
     let (_reader, writer) = session.split();
-    let asks =
-        || Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x"), paclen: None };
+    let asks = || Request::Data { pid: Pid::NoLayer3, data: Bytes::from_static(b"x") };
     for _ in 0..DOWN_CAPACITY {
         writer.room().now_or_never().expect("room").unwrap().ask(asks()).unwrap();
     }

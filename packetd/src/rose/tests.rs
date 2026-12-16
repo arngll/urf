@@ -365,7 +365,6 @@ fn shutdown_clears_a_call_and_tells_its_session() {
             data: bytes::Bytes::from(
                 Packet { lci: lci(1), body: clear_request(Cause::DteOriginated) }.encode()
             ),
-            paclen: None,
         })
     );
     let (mut reader, _writer) = session.split();
@@ -1217,7 +1216,6 @@ fn text(data: &str) -> crate::session::Request {
     crate::session::Request::Data {
         pid: urf_protocol::ax25::Pid::NoLayer3,
         data: bytes::Bytes::copy_from_slice(data.as_bytes()),
-        paclen: None,
     }
 }
 
@@ -1842,7 +1840,7 @@ fn qualified_data_goes_with_the_q_bit_on_every_piece() {
     let _ = r.heard();
     let data = bytes::Bytes::from(vec![b'q'; 254]);
     let (key, now) = ((r.via, lci(1)), rose.now);
-    let asks = crate::session::Request::Qualified { data, paclen: None };
+    let asks = crate::session::Request::Qualified(data);
     assert!(rose.step(Picked::Session(key, Ok(asks)), now));
     let sent: Vec<(bool, bool, usize)> = r
         .heard()
@@ -1911,4 +1909,30 @@ fn a_held_call_is_answered_with_the_options_its_answer_gives() {
     assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), first));
     assert_eq!(neighbored.vk2dot.next_heard(), on(lci(1), data(1, 0, b"Q")));
     neighbored.stop();
+}
+
+#[test]
+fn an_option_set_on_a_call_is_answered_with_what_is_in_effect() {
+    use crate::session::{Ask, Request, Tuning};
+    let (mut rose, _l, r) = switching();
+    let (_reader, _writer) = place_call(&mut rose);
+    r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
+    let secs = Duration::from_secs;
+    let paclen = |n| Setting::Paclen(urf::wire::Bounded::new(n).unwrap());
+    let longest = u32::try_from(rose.params.paclen.get()).unwrap();
+    for (asked, in_effect) in [
+        (Setting::T2(secs(20)), Setting::T2(secs(20))),
+        (Setting::T3(secs(30)), Setting::T3(secs(30))),
+        (Setting::Idle(Some(secs(60))), Setting::Idle(Some(secs(60)))),
+        (paclen(4), paclen(4)),
+        (paclen(1000), paclen(longest)),
+    ] {
+        let name = urf::wire::Setting::name(&asked);
+        for ask in [Ask::Set(asked), Ask::Get(name)] {
+            let (tuning, mut replied) = Tuning::new(ask);
+            let now = rose.now;
+            rose.step(Picked::Session((r.via, lci(1)), Ok(Request::Rose(tuning))), now);
+            assert_eq!(replied.try_recv(), Ok(Some(in_effect.clone())));
+        }
+    }
 }

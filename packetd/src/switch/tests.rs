@@ -246,6 +246,7 @@ fn test_link_params() -> LinkParams {
         dama_slave: false,
         version: Version::Auto,
         call_tries: None,
+        paclen: None,
     }
 }
 

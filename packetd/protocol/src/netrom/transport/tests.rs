@@ -2078,3 +2078,39 @@ fn a_circuit_is_accepted_as_it_is_asked_to_be_run() {
     assert_eq!(sent.transmit.len(), 2, "cut to two octets");
     assert_eq!(sent.timers.t1, Some(TimerChange::Start(Duration::from_secs(45))));
 }
+
+#[test]
+fn a_window_changed_on_a_circuit_bounds_what_is_out_and_never_passes_the_one_agreed() {
+    let mut c = connected(params());
+    assert_eq!(c.at_once().get(), 4);
+    let window = |frames| windowed(frames);
+    assert_eq!(c.retune(t0(), window(2)), Effects::default());
+    assert_eq!(c.at_once().get(), 2);
+    let out = [b"a", b"b", b"c"].map(|data| c.send(t0(), Bytes::from_static(data)));
+    assert_eq!(out.map(|effects| effects.transmit.len()), [1, 1, 0]);
+    let widened = c.retune(t0(), window(100));
+    assert_eq!(c.at_once().get(), 4, "the window agreed");
+    assert_eq!(sent(&widened), vec![(2, 0, Opcode::Information, &b"c"[..])]);
+}
+
+#[test]
+fn an_idle_time_changed_on_a_circuit_runs_from_the_change() {
+    let mut c = connected(params());
+    let idle = |idle| Params { idle, ..params() };
+    let minute = Duration::from_secs(60);
+    let timers = |c: &mut Circuit, time| c.retune(t0(), idle(time)).timers.idle;
+    assert_eq!(timers(&mut c, Some(minute)), Some(TimerChange::Start(minute)));
+    assert_eq!(timers(&mut c, Some(minute)), None, "nothing changed");
+    assert_eq!(timers(&mut c, None), Some(TimerChange::Stop));
+}
+
+#[test]
+fn a_busy_time_given_to_a_choked_circuit_starts_to_run() {
+    let mut c = connected(params());
+    let choke = iack(0).with_flags(false, false, true);
+    let _ = c.on_frame(t0(), &choke, Bytes::new());
+    assert!(c.peer_choked());
+    let busy = Duration::from_secs(30);
+    let effects = c.retune(t0(), Params { busy: Some(busy), ..params() });
+    assert_eq!(effects.timers.busy, Some(TimerChange::Start(busy)));
+}
