@@ -1312,6 +1312,51 @@ fn a_user_whose_call_is_refused_is_told_why_before_its_link_goes() {
     );
 }
 
+fn told_before_let_go(rose: &mut super::Rose, link: &crate::session::Attachment, why: &str) {
+    let mut asked = Vec::new();
+    let over = testkit::polled(HEARD_WITHIN, || {
+        settle(rose);
+        asked.extend(asked_of_the_link(link));
+        matches!(asked.last(), Some(crate::session::Request::Disconnect(None))).then_some(())
+    });
+    assert_eq!(over, Some(()));
+    let line = format!("*** Failure with VE7APU: {why}\r");
+    assert_eq!(asked, vec![text(&line), crate::session::Request::Disconnect(None)]);
+}
+
+#[test]
+fn a_user_whose_call_is_for_this_node_and_not_taken_is_told_why() {
+    let (mut rose, _l, _r) = switching();
+    let link = user_calls(&mut rose, &["651001"]);
+    told_before_let_go(&mut rose, &link, "not obtainable");
+
+    let (mut rose, switch) = rose_at(HERE);
+    let (_listener, calls) = switch.listeners().open(
+        crate::listener::Kind::Rose,
+        crate::listener::Address::Rose { address: address(HERE), callsign: id("VE7APU") },
+        crate::listener::Ports::Every,
+    );
+    let link = user_calls(&mut rose, &["651001"]);
+    drop(calls.try_take().expect("offered"));
+    told_before_let_go(&mut rose, &link, "network congestion");
+
+    let (mut rose, _r, mgmt_rx) = user_port_switch();
+    let link = user_calls(&mut rose, &["651001"]);
+    let (_, _, called) = link_to_the_user(&mgmt_rx);
+    called.send_closed(crate::session::Closed::Normal);
+    told_before_let_go(&mut rose, &link, "number busy");
+}
+
+#[test]
+fn a_user_whose_call_is_lost_with_the_link_it_went_on_is_told_so() {
+    let (mut rose, l, r) = switching();
+    let link = user_calls(&mut rose, &["651002"]);
+    assert_eq!(r.heard().len(), 1);
+    rose.link_lost(l.via);
+    rose.link_lost(r.via);
+    told_before_let_go(&mut rose, &link, "out of order");
+}
+
 /// A user asking for an address no route reaches is told so at once.
 #[test]
 fn a_user_calling_an_address_no_route_reaches_is_told_so() {
