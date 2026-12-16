@@ -401,7 +401,6 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     };
-    let _ = handle.unregister().await;
     match outcome? {
         0 => Ok(()),
         code => std::process::exit(code),

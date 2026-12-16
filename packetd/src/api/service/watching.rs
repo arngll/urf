@@ -17,7 +17,7 @@ fn event(told: Told<monitor::Event>) -> Event {
 impl Service {
     pub(super) fn watch(
         &self,
-        contact: Contact,
+        contact: &Contact,
         watch: Watch,
     ) -> Result<Events<v1::MonitorEvent>, Status> {
         let Watch { watched, ports, directions, ax25, arngll } = watch;
@@ -31,9 +31,8 @@ impl Service {
         let watching = self.0.switch.monitor().subscribe(filter);
         let events = stream::unfold(watching, |mut watching| async move {
             let told = watching.recv().await?;
-            Some((Ok(event(told)), watching))
+            Some((Ok(event(told).into()), watching))
         });
-        let ended = contact.stream();
-        Ok(followed(contact, ended, Box::pin(events)))
+        Ok(Box::pin(events.take_until(contact.ended().cancelled_owned())))
     }
 }

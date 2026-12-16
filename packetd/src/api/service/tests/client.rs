@@ -5,8 +5,7 @@ use std::net::SocketAddr;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use urf::packet::{
-    Arrival, Circuit, Closed, Dialing, Error, Gone, Handle, NotConnected, Received, Rung, Step,
-    Unsent,
+    Arrival, Circuit, Closed, Dialing, Error, Gone, Handle, NotConnected, Received, Rung, Unsent,
 };
 use urf::wire::OptionRefused;
 
@@ -280,7 +279,8 @@ async fn a_client_of_a_restarted_packetd_registers_once_loses_its_circuits_and_b
     }
     cable.cut();
     cable.mend(after.serve().await);
-    assert_eq!(soon(theirs.recv()).await, Received::Closed(Closed::Gone(Gone::Forgotten)));
+    let gone = soon(theirs.recv()).await;
+    assert!(matches!(gone, Received::Closed(Closed::Gone(Gone::OutOfReach(_)))), "{gone:?}");
     soon(registration.changed()).await.unwrap();
     registration.mark_unchanged();
     for (call, endpoint) in &mut endpoints {

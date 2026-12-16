@@ -131,7 +131,8 @@ impl Station {
     async fn registered(&self) -> Client {
         let request = Request::new(v1::RegisterRequest {});
         let mut registration = self.service.register(request).await.unwrap().into_inner();
-        let client = Registered::try_from(next(&mut registration).await).unwrap().client;
+        let client =
+            Registered::try_from(registration.next().await.unwrap().unwrap()).unwrap().client;
         self.registrations.lock().unwrap().push((client.clone(), registration));
         client
     }
@@ -370,7 +371,7 @@ async fn registering_names_the_client_once_and_every_other_request_needs_one() {
     let station = station();
     let request = Request::new(v1::RegisterRequest {});
     let mut registration = station.service.register(request).await.unwrap().into_inner();
-    let registered = Registered::try_from(next(&mut registration).await).unwrap();
+    let registered = Registered::try_from(registration.next().await.unwrap().unwrap()).unwrap();
     assert_eq!(registered.instance, station.service.0.clients.instance());
     assert!(registration.next().now_or_never().is_none(), "it stays open and says no more");
     let request = Request::new(v1::BindRequest { protocol: None });

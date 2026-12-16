@@ -11,7 +11,6 @@ use urf::wire::{ax25, netrom};
 
 use super::*;
 use crate::api::descriptor::{Key, Minter};
-use crate::api::service;
 use crate::port::loopback_link;
 use crate::session::{self, Closed};
 
@@ -23,11 +22,10 @@ impl Timer for AtOnce {
     }
 }
 
-fn table() -> Arc<Table<Netrom>> {
+fn table() -> (clients::Registration, Arc<Table<Netrom>>) {
     let minter = Minter::new(Instance([7; 16]), Key::fixed(9));
-    let (clients, _reaped) = clients::start(minter, service::RETENTION, Arc::new(AtOnce));
-    clients.register(None).unwrap();
-    Arc::new(Table::new(clients, Arc::new(AtOnce)))
+    let (clients, _ended) = clients::start(minter);
+    (clients.register(), Arc::new(Table::new(clients, Arc::new(AtOnce))))
 }
 
 fn through() -> ax25::NeighborLinked {
@@ -36,7 +34,7 @@ fn through() -> ax25::NeighborLinked {
 
 #[tokio::test]
 async fn a_ringing_call_is_held_until_it_is_forgotten() {
-    let table = table();
+    let (_registration, table) = table();
     let remote = netrom::Address { node: id("W1AW"), user: id("N7LEM") };
     let caller = netrom::Caller { remote, local: id("KZ2X"), window: 4, through: through() };
     let (handle, _mailbox) = ringing::mailbox::<Netrom>(caller, Number(9));
@@ -48,7 +46,7 @@ async fn a_ringing_call_is_held_until_it_is_forgotten() {
 
 #[tokio::test]
 async fn a_circuit_that_has_closed_leaves_the_table_when_its_retention_is_over() {
-    let table = table();
+    let (_registration, table) = table();
     let at = |call| netrom::Address { node: id(call), user: id(call) };
     let established = netrom::Established {
         remote: at("N7LEM"),

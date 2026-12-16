@@ -888,15 +888,10 @@ pub(super) fn any_monitor_event() -> impl Strategy<Value = monitor::Event> {
 }
 
 pub(super) fn any_registered() -> impl Strategy<Value = Registered> {
-    (opaque(), any::<[u8; 16]>(), length(), length(), any::<bool>()).prop_map(
-        |(client, instance, grace, retention, resumed)| Registered {
-            client: Client::new(client).unwrap(),
-            instance: Instance(instance),
-            grace,
-            retention,
-            resumed,
-        },
-    )
+    (opaque(), any::<[u8; 16]>()).prop_map(|(client, instance)| Registered {
+        client: Client::new(client).unwrap(),
+        instance: Instance(instance),
+    })
 }
 
 fn identity() -> impl Strategy<Value = Identity> {

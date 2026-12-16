@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-use bytes::Bytes;
 use packet_api::v1;
 use packet_api::v1::packet_client::PacketClient;
 use tokio::sync::{mpsc, oneshot};
@@ -12,7 +8,7 @@ use tokio_stream::StreamExt;
 use super::circuit::Circuit;
 use super::dialing::NotConnected;
 use super::protocols::{Binds, Calls, Events};
-use super::{Error, Gone, Handle, Held, Patience, ended, retrying};
+use super::{Error, Gone, Handle, Held, ended, gone, over, retrying};
 use crate::wire::calls::{
     Answer, Call, Cause, ListenEvent, Outcome, Protocol, Reject, Ring, Ringing,
 };
@@ -22,11 +18,9 @@ use crate::wire::{Found, Malformed, Settings, arngll};
 const ARRIVALS: usize = 16;
 
 type Arrived<E> = (Held, E);
-type InHand = Arc<Mutex<HashSet<Bytes>>>;
 
 pub struct Endpoint<B: Binds> {
     arrivals: mpsc::Receiver<Arrived<B::Event>>,
-    in_hand: InHand,
 }
 
 #[derive(Debug)]
@@ -55,7 +49,7 @@ impl Handle {
             }
         });
         binding.await.unwrap_or_else(|_| Err(Gone::Forgotten.into()))?;
-        Ok(Endpoint { arrivals, in_hand: InHand::default() })
+        Ok(Endpoint { arrivals })
     }
 
     async fn bound<B: Binds>(&self, asked: &B::Bind) -> Result<(Held, B::Descriptor), Error> {
@@ -72,7 +66,6 @@ impl Handle {
 
 struct Listening<B: Binds> {
     held: Held,
-    patience: Patience,
     asked: B::Bind,
     endpoint: B::Descriptor,
     arrive: mpsc::Sender<Arrived<B::Event>>,
@@ -85,7 +78,7 @@ impl<B: Binds> Listening<B> {
         arrive: mpsc::Sender<Arrived<B::Event>>,
     ) -> Result<(Self, Events<B::Event>), Error> {
         let (held, endpoint) = handle.bound::<B>(&asked).await?;
-        let mut opened = Self { patience: held.patience(), held, asked, endpoint, arrive };
+        let opened = Self { held, asked, endpoint, arrive };
         match opened.events().await {
             Ok(events) => Ok((opened, events)),
             Err(why) => {
@@ -104,9 +97,8 @@ impl<B: Binds> Listening<B> {
         self.close().await;
     }
 
-    async fn events(&mut self) -> Result<Events<B::Event>, Error> {
-        let listening = |line| B::listen(line, self.endpoint.clone());
-        self.held.persist(&mut self.patience, listening).await
+    async fn events(&self) -> Result<Events<B::Event>, Error> {
+        self.held.ask(|line| B::listen(line, self.endpoint.clone())).await
     }
 
     async fn listen(&mut self, events: Events<B::Event>) {
@@ -116,10 +108,8 @@ impl<B: Binds> Listening<B> {
                 Ok(events) => self.pass_on(events).await,
                 Err(why) => why,
             };
-            if let Err(why) = self.recover(why).await {
-                ::log::debug!("an endpoint is gone: {why}");
-                self.bind().await;
-            }
+            ::log::debug!("an endpoint is gone: {why}");
+            self.bind().await;
             opened = self.events().await;
         }
     }
@@ -131,16 +121,9 @@ impl<B: Binds> Listening<B> {
                     let _ = self.arrive.send((self.held.clone(), event)).await;
                 }
                 Some(Err(Error::Malformed(why))) => ::log::warn!("an arrival is malformed: {why}"),
-                Some(Err(why)) => return why,
-                None => return ended().into(),
+                Some(Err(why)) => return over(why),
+                None => return gone(ended()),
             }
-        }
-    }
-
-    async fn recover(&mut self, why: Error) -> Result<(), Error> {
-        match why {
-            Error::Refused(status) => self.held.overcome(status, &mut self.patience).await,
-            why => Err(why),
         }
     }
 
@@ -151,10 +134,9 @@ impl<B: Binds> Listening<B> {
     }
 
     async fn close(&self) {
-        let mut patience = self.held.patience();
-        let closing = self.held.persist(&mut patience, |line| {
-            let endpoint = Some(B::close(self.endpoint.clone()));
-            async move { PacketClient::new(line).close(v1::CloseRequest { endpoint }).await }
+        let endpoint = Some(B::close(self.endpoint.clone()));
+        let closing = self.held.ask(|line| async move {
+            PacketClient::new(line).close(v1::CloseRequest { endpoint }).await
         });
         if let Err(why) = closing.await {
             ::log::debug!("closing an endpoint: {why}");
@@ -170,27 +152,17 @@ impl Endpoint<arngll::Arngll> {
 
 impl<P: Calls> Endpoint<P> {
     pub async fn next(&mut self) -> Option<Arrival<P>> {
-        loop {
-            let (held, event) = self.arrivals.recv().await?;
-            let arrival = match event {
-                ListenEvent::Ring(ring) => {
-                    let Some(rung) = Rung::new(held, ring, &self.in_hand) else { continue };
-                    Arrival::Ring(rung)
-                }
-                ListenEvent::Received(packet) => Arrival::Packet(packet),
-                ListenEvent::Dropped(count) => Arrival::Dropped(count),
-                ListenEvent::PortChanged(port) => Arrival::PortChanged(port),
-                ListenEvent::Unanswered(ringing) => Arrival::Unanswered(ringing),
-                ListenEvent::Abandoned(ringing, cause) => Arrival::Abandoned(ringing, cause),
-                ListenEvent::Refused(caller) => Arrival::Refused(caller),
-            };
-            return Some(arrival);
-        }
+        let (held, event) = self.arrivals.recv().await?;
+        Some(match event {
+            ListenEvent::Ring(ring) => Arrival::Ring(Rung::new(held, ring)),
+            ListenEvent::Received(packet) => Arrival::Packet(packet),
+            ListenEvent::Dropped(count) => Arrival::Dropped(count),
+            ListenEvent::PortChanged(port) => Arrival::PortChanged(port),
+            ListenEvent::Unanswered(ringing) => Arrival::Unanswered(ringing),
+            ListenEvent::Abandoned(ringing, cause) => Arrival::Abandoned(ringing, cause),
+            ListenEvent::Refused(caller) => Arrival::Refused(caller),
+        })
     }
-}
-
-fn lock(in_hand: &InHand) -> MutexGuard<'_, HashSet<Bytes>> {
-    in_hand.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub struct Rung<P: Calls> {
@@ -201,7 +173,6 @@ pub struct Rung<P: Calls> {
 struct Ringer<P: Calls> {
     held: Held,
     ringing: Ringing<P>,
-    in_hand: InHand,
 }
 
 impl<P: Calls> std::fmt::Debug for Rung<P> {
@@ -211,13 +182,8 @@ impl<P: Calls> std::fmt::Debug for Rung<P> {
 }
 
 impl<P: Calls> Rung<P> {
-    fn new(held: Held, ring: Ring<P>, in_hand: &InHand) -> Option<Self> {
-        let ringing = ring.ringing.clone();
-        if !lock(in_hand).insert(ringing.clone().into_bytes()) {
-            return None;
-        }
-        let call = Some(Ringer { held, ringing, in_hand: in_hand.clone() });
-        Some(Self { call, ring })
+    fn new(held: Held, ring: Ring<P>) -> Self {
+        Self { call: Some(Ringer { held, ringing: ring.ringing.clone() }), ring }
     }
 
     pub fn number(&self) -> u64 {
@@ -268,12 +234,10 @@ impl<P: Calls> Ringer<P> {
         options: Settings<<P as Protocol>::Setting>,
     ) -> Result<Result<Circuit<P>, NotConnected<P>>, Error> {
         let answer = Answer::<P> { ringing: self.ringing.clone(), options };
+        let request = v1::AnswerRequest { protocol: Some(P::answer(answer)) };
         let reply = self
             .held
-            .persist(&mut self.held.patience(), |line| {
-                let protocol = Some(P::answer(answer.clone()));
-                async move { PacketClient::new(line).answer(v1::AnswerRequest { protocol }).await }
-            })
+            .ask(|line| async move { PacketClient::new(line).answer(request).await })
             .await?;
         let answered = reply.protocol.ok_or_else(|| Malformed::absent("answered.protocol"))?;
         Ok(match P::answered(answered)? {
@@ -287,11 +251,5 @@ impl<P: Calls> Ringer<P> {
         if matches!(self.held.reject(reject).await, Ok(Found::Connected)) {
             drop(self.answer(Settings::default()).await);
         }
-    }
-}
-
-impl<P: Calls> Drop for Ringer<P> {
-    fn drop(&mut self) {
-        lock(&self.in_hand).remove(self.ringing.as_ref());
     }
 }

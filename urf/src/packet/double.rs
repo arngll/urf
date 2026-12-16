@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
+use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
 
 use bytes::Bytes;
 use packet_api::v1;
@@ -10,12 +10,11 @@ use packet_api::v1::station_server::{Station, StationServer};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::TcpListenerStream;
+use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
 
 use crate::types::port;
 use crate::wire::link::{Offers, Port};
-
-const GRACE: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct Double {
@@ -41,29 +40,20 @@ fn wire(name: port::Name) -> v1::Port {
 
 #[tonic::async_trait]
 impl Packet for Double {
+    type RegisterStream = Pin<Box<dyn Stream<Item = Result<v1::RegisterReply, Status>> + Send>>;
     type MonitorStream = tokio_stream::Empty<Result<v1::MonitorEvent, Status>>;
 
     async fn register(
         &self,
         _: Request<v1::RegisterRequest>,
-    ) -> Result<Response<v1::RegisterReply>, Status> {
+    ) -> Result<Response<Self::RegisterStream>, Status> {
         self.called("register");
-        let kept = prost_types::Duration::try_from(GRACE).ok();
-        Ok(Response::new(v1::RegisterReply {
+        let reply = v1::RegisterReply {
             client: Some(v1::Client { descriptor: Bytes::from_static(&[1]) }),
             instance: Bytes::from_static(&[0; 16]),
-            grace: kept,
-            retention: kept,
-            resumed: false,
-        }))
-    }
-
-    async fn unregister(
-        &self,
-        _: Request<v1::UnregisterRequest>,
-    ) -> Result<Response<v1::UnregisterReply>, Status> {
-        self.called("unregister");
-        Ok(Response::new(v1::UnregisterReply {}))
+        };
+        let open = tokio_stream::once(Ok(reply)).chain(tokio_stream::pending());
+        Ok(Response::new(Box::pin(open)))
     }
 
     async fn monitor(

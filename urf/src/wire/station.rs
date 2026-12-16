@@ -79,9 +79,6 @@ fn instance(field: &str, bytes: &[u8]) -> Result<Instance, Malformed> {
 pub struct Registered {
     pub client: Client,
     pub instance: Instance,
-    pub grace: Duration,
-    pub retention: Duration,
-    pub resumed: bool,
 }
 
 impl TryFrom<v1::RegisterReply> for Registered {
@@ -91,9 +88,6 @@ impl TryFrom<v1::RegisterReply> for Registered {
         Ok(Self {
             client: required(reply.client, "client")?,
             instance: instance("instance", &reply.instance)?,
-            grace: length("grace", reply.grace)?,
-            retention: length("retention", reply.retention)?,
-            resumed: reply.resumed,
         })
     }
 }
@@ -103,9 +97,6 @@ impl From<Registered> for v1::RegisterReply {
         Self {
             client: Some(registered.client.into()),
             instance: Bytes::copy_from_slice(&registered.instance.0),
-            grace: Some(span(registered.grace)),
-            retention: Some(span(registered.retention)),
-            resumed: registered.resumed,
         }
     }
 }

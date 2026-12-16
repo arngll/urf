@@ -10,8 +10,8 @@ use urf::wire::station::Instance;
 
 use super::*;
 use crate::acks::Tokio;
+use crate::api::clients;
 use crate::api::descriptor::{Key, Minter};
-use crate::api::{clients, service};
 use crate::port;
 use crate::session::{Closed, Progress};
 
@@ -89,8 +89,8 @@ fn a_client_that_is_reaped_takes_its_request_ids_with_it_and_no_others() {
 #[tokio::test]
 async fn a_dial_refused_after_it_is_named_says_why_and_holds_nothing() {
     let minter = Minter::new(Instance([7; 16]), Key::fixed(9));
-    let (clients, _reaped) = clients::start(minter, service::RETENTION, Arc::new(Tokio));
-    clients.register(None).unwrap();
+    let (clients, _ended) = clients::start(minter);
+    let _registration = clients.register();
     let table = Arc::new(Table::<Ax25>::new(clients, Arc::new(Tokio)));
     let requests = Arc::new(Requests::default());
     let (management, _managed) = crossbeam_channel::unbounded();

@@ -18,7 +18,7 @@ use packet_api::v1;
 use packet_api::v1::ErrorReason;
 use packet_api::v1::packet_client::PacketClient;
 use tokio::sync::{Mutex, watch};
-use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
 use tonic::{Code, Response, Status};
 
@@ -97,7 +97,7 @@ impl From<&Status> for Fault {
         match status::reason(status) {
             Some(ErrorReason::NotRegistered | ErrorReason::StaleInstance) => Self::Unregistered,
             Some(ErrorReason::UnknownDescriptor | ErrorReason::Forgotten) => Self::Forgotten,
-            Some(ErrorReason::Stopping | ErrorReason::Replaced) => Self::Lost,
+            Some(ErrorReason::Stopping) => Self::Lost,
             Some(_) => Self::Refused,
             None => match status.code() {
                 Code::Unavailable
@@ -119,39 +119,27 @@ fn retrying() -> Backoff {
     Backoff::doubling(FIRST_WAIT, LONGEST_WAIT)
 }
 
-struct Patience {
-    backoff: Backoff,
-    grace: Duration,
-    since: Option<Instant>,
-}
-
-impl Patience {
-    async fn wait(&mut self, why: &Status) -> Result<(), Gone> {
-        let since = *self.since.get_or_insert_with(Instant::now);
-        let left = self.grace.saturating_sub(since.elapsed());
-        if left.is_zero() {
-            return Err(Gone::OutOfReach(why.message().to_owned()));
-        }
-        tokio::time::sleep(self.backoff.wait().min(left)).await;
-        Ok(())
-    }
-
-    fn answered(&mut self) {
-        self.since = None;
-        self.backoff.reset();
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct Registration {
     client: Client,
-    grace: Duration,
     generation: u64,
+    over: CancellationToken,
 }
 
 impl Registration {
-    fn new(registered: Registered, generation: u64) -> Self {
-        Self { client: registered.client, grace: registered.grace, generation }
+    async fn open(channel: &Channel, generation: u64) -> Result<Self, Error> {
+        let mut stream =
+            PacketClient::new(channel.clone()).register(v1::RegisterRequest {}).await?.into_inner();
+        let reply = stream.message().await?.ok_or_else(ended)?;
+        let Registered { client, .. } = reply.try_into()?;
+        let over = CancellationToken::new();
+        let held = over.clone();
+        tokio::spawn(async move {
+            let ended = async { while let Ok(Some(_)) = stream.message().await {} };
+            held.run_until_cancelled(ended).await;
+            held.cancel();
+        });
+        Ok(Self { client, generation, over })
     }
 }
 
@@ -162,20 +150,18 @@ struct Inner {
     dialed: AtomicU64,
 }
 
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.current.borrow().over.cancel();
+    }
+}
+
 #[derive(Clone)]
 pub struct Handle(Arc<Inner>);
 
-async fn registered(channel: &Channel) -> Result<Registered, Error> {
-    let reply = PacketClient::new(channel.clone())
-        .register(v1::RegisterRequest { resume: None })
-        .await?
-        .into_inner();
-    Ok(Registered::try_from(reply)?)
-}
-
 impl Handle {
     pub async fn register(channel: Channel) -> Result<Self, Error> {
-        let current = Registration::new(registered(&channel).await?, 0);
+        let current = Registration::open(&channel, 0).await?;
         Ok(Self(Arc::new(Inner {
             channel,
             current: watch::Sender::new(current),
@@ -186,14 +172,6 @@ impl Handle {
 
     pub fn registration(&self) -> watch::Receiver<Registration> {
         self.0.current.subscribe()
-    }
-
-    pub async fn unregister(&self) -> Result<(), Error> {
-        self.ask(|line| async move {
-            PacketClient::new(line).unregister(v1::UnregisterRequest {}).await
-        })
-        .await?;
-        Ok(())
     }
 
     fn held(&self) -> Held {
@@ -209,8 +187,9 @@ impl Handle {
         if self.0.current.borrow().generation != stale.generation {
             return Ok(());
         }
-        let anew = Registration::new(registered(&self.0.channel).await?, stale.generation + 1);
-        ::log::warn!("packetd restarted or forgot this client; registered anew");
+        stale.over.cancel();
+        let anew = Registration::open(&self.0.channel, stale.generation + 1).await?;
+        ::log::warn!("packetd ended this client's registration; registered anew");
         self.0.current.send_replace(anew);
         Ok(())
     }
@@ -221,13 +200,13 @@ impl Handle {
         Fut: Future<Output = Result<Response<T>, Status>>,
     {
         let held = self.held();
-        match call(held.line()).await {
-            Ok(reply) => Ok((held, reply.into_inner())),
+        match held.request(&call).await {
+            Ok(reply) => Ok((held, reply)),
             Err(status) if Fault::from(&status) == Fault::Unregistered => {
                 self.renew(&held.registration).await?;
                 let held = self.held();
-                let reply = call(held.line()).await?;
-                Ok((held, reply.into_inner()))
+                let reply = held.request(&call).await?;
+                Ok((held, reply))
             }
             Err(status) => Err(status.into()),
         }
@@ -246,38 +225,38 @@ impl Held {
         Line::new(self.handle.0.channel.clone(), named)
     }
 
-    fn patience(&self) -> Patience {
-        Patience { backoff: retrying(), grace: self.registration.grace, since: None }
-    }
-
-    async fn overcome(&self, status: Status, patience: &mut Patience) -> Result<(), Error> {
-        match Fault::from(&status) {
-            Fault::Lost => Ok(patience.wait(&status).await?),
-            Fault::Unregistered => {
-                if let Err(why) = self.handle.renew(&self.registration).await {
-                    ::log::debug!("registering anew: {why}");
-                }
-                Err(Gone::Forgotten.into())
-            }
-            Fault::Forgotten => Err(Gone::Forgotten.into()),
-            Fault::Refused => Err(status.into()),
-        }
-    }
-
-    async fn persist<T, F, Fut>(&self, patience: &mut Patience, call: F) -> Result<T, Error>
+    async fn request<T, F, Fut>(&self, call: F) -> Result<T, Status>
     where
-        F: Fn(Line) -> Fut,
+        F: FnOnce(Line) -> Fut,
         Fut: Future<Output = Result<Response<T>, Status>>,
     {
-        loop {
-            match call(self.line()).await {
-                Ok(reply) => {
-                    patience.answered();
-                    return Ok(reply.into_inner());
-                }
-                Err(status) => self.overcome(status, patience).await?,
-            }
+        if self.registration.over.is_cancelled() {
+            return Err(status::refused(ErrorReason::NotRegistered, "the registration is over"));
         }
+        Ok(call(self.line()).await?.into_inner())
+    }
+
+    async fn ask<T, F, Fut>(&self, call: F) -> Result<T, Error>
+    where
+        F: FnOnce(Line) -> Fut,
+        Fut: Future<Output = Result<Response<T>, Status>>,
+    {
+        self.request(call).await.map_err(gone)
+    }
+}
+
+fn over(why: Error) -> Error {
+    match why {
+        Error::Refused(status) => gone(status),
+        why => why,
+    }
+}
+
+fn gone(status: Status) -> Error {
+    match Fault::from(&status) {
+        Fault::Lost => Gone::OutOfReach(status.message().to_owned()).into(),
+        Fault::Unregistered | Fault::Forgotten => Gone::Forgotten.into(),
+        Fault::Refused => status.into(),
     }
 }
 

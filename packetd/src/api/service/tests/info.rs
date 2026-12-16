@@ -22,7 +22,7 @@ async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
     let station = station_with(true, true);
     let request = Request::new(v1::RegisterRequest {});
     let mut registration = station.service.register(request).await.unwrap().into_inner();
-    let registered = Registered::try_from(next(&mut registration).await).unwrap();
+    let registered = Registered::try_from(registration.next().await.unwrap().unwrap()).unwrap();
     let expected = Info {
         instance: registered.instance,
         software: format!("packetd {}", env!("CARGO_PKG_VERSION")),

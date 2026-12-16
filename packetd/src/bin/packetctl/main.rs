@@ -248,7 +248,6 @@ async fn run(mut args: Args) -> anyhow::Result<()> {
     let asked = args.command.take().unwrap_or(Command::Apply).asked(&args.config)?;
     let handle = attach(&packetd(&args)?).await?;
     let said = asked.of(&handle).await;
-    let _ = handle.unregister().await;
     print!("{}", said?);
     Ok(())
 }

@@ -43,12 +43,7 @@ pub(crate) fn serve(
     health: HealthServer<impl Health>,
 ) -> anyhow::Result<Listen> {
     let timer: Arc<dyn Timer> = Arc::new(Tokio);
-    let timers = Timers {
-        grace: Arc::clone(&timer),
-        answer: Arc::clone(&timer),
-        retention: Arc::clone(&timer),
-        ack: timer,
-    };
+    let timers = Timers { answer: Arc::clone(&timer), retention: Arc::clone(&timer), ack: timer };
     let service = {
         let _runtime = runtime.enter();
         Service::start(switch, stack, timers).context("no random numbers for descriptors")?

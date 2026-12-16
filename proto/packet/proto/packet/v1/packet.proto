@@ -11,8 +11,7 @@ import "packet/v1/netrom.proto";
 import "packet/v1/rose.proto";
 
 service Packet {
-  rpc Register    (RegisterRequest)    returns (RegisterReply);
-  rpc Unregister  (UnregisterRequest)  returns (UnregisterReply);
+  rpc Register    (RegisterRequest)    returns (stream RegisterReply);
   rpc Bind        (BindRequest)        returns (Bound);
   rpc Close       (CloseRequest)       returns (CloseReply);
   rpc Answer      (AnswerRequest)      returns (AnswerReply);
@@ -65,20 +64,12 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (ER1)
 
 message Client { bytes descriptor = 1; }  // 1-64 bytes, opaque
 
-message RegisterRequest {
-  optional Client resume = 1;     // CL3
-}
+message RegisterRequest {}
 
 message RegisterReply {
   Client client = 1;
   bytes instance = 2;             // 16 bytes (IN1)
-  google.protobuf.Duration grace = 3;      // Clients
-  google.protobuf.Duration retention = 4;  // LC7
-  bool resumed = 5;
 }
-
-message UnregisterRequest {}
-message UnregisterReply {}
 
 // ---- Endpoints and calls --------------------------------------------
 

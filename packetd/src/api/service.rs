@@ -26,12 +26,12 @@ use urf::wire::calls::{
     Reject, Rose,
 };
 use urf::wire::monitor::Watch;
-use urf::wire::station::{Configuration, Configure, Registered};
-use urf::wire::{Found, Local, Malformed, netrom, optional, required, rose, status};
+use urf::wire::station::{Configuration, Configure, Instance, Registered};
+use urf::wire::{Found, Local, Malformed, netrom, required, rose, status};
 
 use super::calls::Table;
 use super::circuit;
-use super::clients::{self, Contact};
+use super::clients::{self, Contact, Registration};
 use super::descriptor::{Descriptor, Minter};
 use super::dialing::{self, Dials, Following, Placing, Requests};
 use super::endpoint;
@@ -51,7 +51,6 @@ use crate::{port, switch};
 
 pub(crate) const STREAM_WINDOW: u32 = 16 * 1024;
 pub(crate) const KEEPALIVE: Duration = Duration::from_secs(20);
-const GRACE: Duration = Duration::from_secs(30);
 pub(crate) const RETENTION: Duration = Duration::from_secs(300);
 const LONGEST_ANSWER_TIME: Duration = Duration::from_secs(300);
 const BACKLOG: NonZeroUsize = NonZeroUsize::new(16).unwrap();
@@ -131,7 +130,6 @@ macro_rules! rung {
 rung!(Ax25 in ax25, Netrom in netrom, Rose in rose);
 
 pub(crate) struct Timers {
-    pub(crate) grace: Arc<dyn Timer>,
     pub(crate) answer: Arc<dyn Timer>,
     pub(crate) retention: Arc<dyn Timer>,
     pub(crate) ack: Arc<dyn Timer>,
@@ -222,22 +220,32 @@ fn pattern(station: Pattern) -> Address {
     }
 }
 
+fn registered(registration: Registration, instance: Instance) -> Events<v1::RegisterReply> {
+    let reply = Registered { client: registration.client().clone(), instance };
+    let open = (registration, Some(reply.into()));
+    Box::pin(stream::unfold(open, |(registration, reply)| async move {
+        match reply {
+            Some(reply) => Some((Ok(reply), (registration, None))),
+            None => std::future::pending().await,
+        }
+    }))
+}
+
 fn followed<E, W>(
-    contact: Contact,
     replacing: CancellationToken,
     events: impl Stream<Item = Result<E, Status>> + Send + Unpin + 'static,
 ) -> Events<W>
 where
     W: From<E> + Send + 'static,
 {
-    let reading = Some((contact, replacing, events));
+    let reading = Some((replacing, events));
     Box::pin(stream::unfold(reading, |reading| async move {
-        let (contact, replacing, mut events) = reading?;
+        let (replacing, mut events) = reading?;
         tokio::select! {
             biased;
             () = replacing.cancelled() => Some((Err(replaced()), None)),
             event = events.next() => event.map(|event| match event {
-                Ok(event) => (Ok(event.into()), Some((contact, replacing, events))),
+                Ok(event) => (Ok(event.into()), Some((replacing, events))),
                 Err(status) => (Err(status), None),
             }),
         }
@@ -250,7 +258,7 @@ impl Service {
         stack: Arc<Stack>,
         timers: Timers,
     ) -> Result<Self, getrandom::Error> {
-        let (clients, mut reaped) = clients::start(Minter::random()?, GRACE, timers.grace);
+        let (clients, mut ended) = clients::start(Minter::random()?);
         let service = Self(Arc::new(Inner {
             switch,
             stack,
@@ -266,7 +274,7 @@ impl Service {
         }));
         let inner = Arc::downgrade(&service.0);
         tokio::spawn(async move {
-            while let Some(client) = reaped.recv().await {
+            while let Some(client) = ended.recv().await {
                 let Some(inner) = inner.upgrade() else { return };
                 Self(inner).reap(client);
             }
@@ -496,7 +504,7 @@ impl Service {
         W: From<DialEvent<P>> + Send + 'static,
     {
         let (events, received) = mpsc::unbounded_channel();
-        let replacing = contact.stream();
+        let replacing = CancellationToken::new();
         let following = Following { events, replaced: replacing.clone() };
         let request = (contact.client(), request_id);
         let table = P::calls(&self.0);
@@ -527,7 +535,7 @@ impl Service {
         };
         followed_up.await.map_err(|_| stopping())??;
         let received = UnboundedReceiverStream::new(received).map(Ok);
-        Ok(Response::new(followed(contact, replacing, received)))
+        Ok(Response::new(followed(replacing, received)))
     }
 
     async fn attach_to<P, M, W>(
@@ -549,10 +557,10 @@ impl Service {
         let number = contact.ours(&attach.circuit)?;
         let circuit = P::calls(&self.0).circuit(number)?;
         let (events, received) = mpsc::channel(HANDED_OVER);
-        let replacing = contact.stream();
+        let replacing = CancellationToken::new();
         let said = Opened { events, replaced: replacing.clone() };
         circuit.attach(attach, written, said).await?;
-        Ok(Response::new(followed(contact, replacing, ReceiverStream::new(received))))
+        Ok(Response::new(followed(replacing, ReceiverStream::new(received))))
     }
 
     fn reap(&self, client: Number) {
@@ -579,7 +587,7 @@ impl Service {
 
     fn listen_on<P, M, W>(
         &self,
-        contact: Contact,
+        contact: &Contact,
         endpoint: Option<M>,
     ) -> Result<Response<Events<W>>, Status>
     where
@@ -590,10 +598,10 @@ impl Service {
         let endpoint: Endpoint<P> = required(endpoint, "endpoint")?;
         let number = contact.ours(&endpoint)?;
         let (events, received) = mpsc::channel(HANDED_OVER);
-        let replacing = contact.stream();
+        let replacing = CancellationToken::new();
         let opened = Opened { events, replaced: replacing.clone() };
         P::endpoints(&mut self.live()).get(number)?.endpoint.listen(opened);
-        Ok(Response::new(followed(contact, replacing, ReceiverStream::new(received).map(Ok))))
+        Ok(Response::new(followed(replacing, ReceiverStream::new(received).map(Ok))))
     }
 }
 
@@ -619,28 +627,13 @@ where
 
 #[tonic::async_trait]
 impl Packet for Service {
+    type RegisterStream = Events<v1::RegisterReply>;
     async fn register(
         &self,
-        request: Request<v1::RegisterRequest>,
-    ) -> Result<Response<v1::RegisterReply>, Status> {
-        let resume = optional(request.into_inner().resume, "resume")?;
-        let registered = self.0.clients.register(resume.as_ref())?;
-        let reply = Registered {
-            client: registered.client,
-            instance: self.0.clients.instance(),
-            grace: self.0.clients.grace(),
-            retention: RETENTION,
-            resumed: registered.resumed,
-        };
-        Ok(Response::new(reply.into()))
-    }
-
-    async fn unregister(
-        &self,
-        request: Request<v1::UnregisterRequest>,
-    ) -> Result<Response<v1::UnregisterReply>, Status> {
-        self.0.clients.unregister(request.metadata())?;
-        Ok(Response::new(v1::UnregisterReply {}))
+        _: Request<v1::RegisterRequest>,
+    ) -> Result<Response<Self::RegisterStream>, Status> {
+        let clients = &self.0.clients;
+        Ok(Response::new(registered(clients.register(), clients.instance())))
     }
 
     async fn bind(&self, request: Request<v1::BindRequest>) -> Result<Response<v1::Bound>, Status> {
@@ -767,7 +760,7 @@ impl Packet for Service {
     ) -> Result<Response<Self::MonitorStream>, Status> {
         let contact = self.contact(&request)?;
         let watch = Watch::try_from(request.into_inner())?;
-        Ok(Response::new(self.watch(contact, watch)?))
+        Ok(Response::new(self.watch(&contact, watch)?))
     }
 }
 
@@ -896,7 +889,7 @@ macro_rules! calls_served {
                 request: Request<v1::$wire::ListenRequest>,
             ) -> Result<Response<Self::ListenStream>, Status> {
                 let contact = self.contact(&request)?;
-                self.listen_on::<$P, _, _>(contact, request.into_inner().endpoint)
+                self.listen_on::<$P, _, _>(&contact, request.into_inner().endpoint)
             }
 
             type DialStream = Events<v1::$wire::DialEvent>;
@@ -938,7 +931,7 @@ impl arngll_server::Arngll for Service {
         request: Request<v1::arngll::ListenRequest>,
     ) -> Result<Response<Self::ListenStream>, Status> {
         let contact = self.contact(&request)?;
-        self.listen_on::<Arngll, _, _>(contact, request.into_inner().endpoint)
+        self.listen_on::<Arngll, _, _>(&contact, request.into_inner().endpoint)
     }
 }
 

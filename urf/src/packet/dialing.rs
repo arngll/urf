@@ -8,7 +8,7 @@ use tokio_stream::StreamExt;
 
 use super::circuit::Circuit;
 use super::protocols::{Calls, Events};
-use super::{Error, Handle, Held, Patience, ended};
+use super::{Error, Handle, Held, ended, gone, over};
 use crate::types::netrom::Alias;
 use crate::types::station;
 use crate::wire::calls::{Call, Cause, DialEvent, DialRequest, Dialed, Netrom, Outcome, Reject};
@@ -47,7 +47,6 @@ pub enum Step<P: Calls> {
 
 struct Placed<P: Calls> {
     held: Held,
-    patience: Patience,
     request: DialRequest<P>,
     events: Option<Events<DialEvent<P>>>,
     dialed: Option<Dialed<P>>,
@@ -81,14 +80,8 @@ impl Handle {
 
     pub async fn dial<P: Calls>(&self, dial: P::Dial) -> Result<Dialing<P>, Error> {
         let request = DialRequest { request_id: self.request_id(), dial };
-        let held = self.held();
-        let placed = Placed {
-            patience: held.patience(),
-            held,
-            request: request.clone(),
-            events: None,
-            dialed: None,
-        };
+        let placed =
+            Placed { held: self.held(), request: request.clone(), events: None, dialed: None };
         let mut dialing = Dialing { placed: Some(placed) };
         match self.ask(|line| P::dial(line, request.clone())).await {
             Ok((held, events)) => {
@@ -164,21 +157,17 @@ impl<P: Calls> Placed<P> {
     }
 
     async fn event(&mut self) -> Result<DialEvent<P>, Error> {
-        loop {
-            let Some(events) = &mut self.events else {
-                let request = &self.request;
-                let dial = |line| P::dial(line, request.clone());
-                self.events = Some(self.held.persist(&mut self.patience, dial).await?);
-                continue;
-            };
-            let status = match events.next().await {
-                Some(Ok(event)) => return Ok(event),
-                Some(Err(Error::Refused(status))) => status,
-                Some(Err(why)) => return Err(why),
-                None => ended(),
-            };
-            self.events = None;
-            self.held.overcome(status, &mut self.patience).await?;
+        let events = match &mut self.events {
+            Some(events) => events,
+            None => {
+                let request = self.request.clone();
+                let placed = self.held.ask(|line| P::dial(line, request)).await?;
+                self.events.insert(placed)
+            }
+        };
+        match events.next().await {
+            Some(event) => event.map_err(over),
+            None => Err(gone(ended())),
         }
     }
 
@@ -198,12 +187,10 @@ impl<P: Calls> Placed<P> {
 
 impl Held {
     pub(super) async fn reject<P: Calls>(&self, reject: Reject<P>) -> Result<Found, Error> {
-        let reply = self
-            .persist(&mut self.patience(), |line| {
-                let protocol = Some(P::reject(reject.clone()));
-                async move { PacketClient::new(line).reject(v1::RejectRequest { protocol }).await }
-            })
-            .await?;
+        let protocol = Some(P::reject(reject));
+        let request = v1::RejectRequest { protocol };
+        let reply =
+            self.ask(|line| async move { PacketClient::new(line).reject(request).await }).await?;
         Ok(reply.found.into())
     }
 }

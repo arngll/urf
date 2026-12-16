@@ -4454,14 +4454,14 @@ leaves the rest to its provider.  This section is the rest as packetd
 decides it.  Its rule labels are cited from packet-api.md's rationale,
 and share one set of labels with packet-api.md.
 
-**Defaults.**  The grace period is 30 s and the retention period five
-minutes.  An AX.25 call rings for 5 s, a NET/ROM call for 30 s and a
+**Defaults.**  The retention period is five minutes.  An AX.25 call rings for 5 s, a NET/ROM call for 30 s and a
 ROSE call for 60 s unless `Bind` asks for longer, each of them shorter
 than a usual caller's retry span: T1 times N2, NET/ROM's connect
 timeout, and the 200 s of Linux's ROSE T1.  The longest answer time
 granted is five minutes.  A stream's window is 16 KiB
 and it queues at most eight messages beyond it.  Keepalive pings go
-every 20 s, and one unanswered for 10 s loses the connection.
+every 20 s, and one unanswered for 10 s loses the connection, so that a
+client whose host has failed is known to be gone within 30 s.
 
 **How packets are cut.**  A packet larger than a frame is cut to the
 circuit's paclen or smaller.  Below paclen, packetd is free to follow
@@ -4752,7 +4752,7 @@ a control that waited with it is answered before it, an option with
 
 Events are kept until a client attaches and says it has read them.  A
 circuit whose owner is reaped disconnects in order, and if a stream is
-still open on it, as when the client unregisters, the stream carries what
+still open on it when the client's registration ends, the stream carries what
 the far end sends until the disconnect completes, and then `Closed` with
 `OWNER_GONE`.  A link that had already ended when the client asked to
 disconnect or abort, or was reaped, reports what ended it.

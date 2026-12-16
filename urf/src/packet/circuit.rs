@@ -11,7 +11,7 @@ use tokio_stream::StreamExt;
 
 use super::log::{Asker, Log, Packet};
 use super::protocols::{Calls, Events};
-use super::{Error, Gone, Held, Patience, ended};
+use super::{Error, Gone, Held, ended, gone};
 use crate::wire::calls::{
     self, Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Connected, Control, Event,
 };
@@ -151,7 +151,6 @@ impl<P: Calls> Circuit<P> {
         let (deliver, received) = mpsc::channel(RECEIVED);
         let writer = Writer { writes, aborts, largest: P::largest_packet(&established) };
         let attachment = Attachment {
-            patience: held.patience(),
             held: held.clone(),
             circuit: descriptor.clone(),
             log: Log::default(),
@@ -195,14 +194,10 @@ impl<P: Calls> Circuit<P> {
     }
 
     pub async fn status(&self) -> Result<CircuitStatus<P>, Error> {
+        let request = v1::CircuitStatRequest { circuit: Some(P::stat(self.descriptor.clone())) };
         let reply = self
             .held
-            .persist(&mut self.held.patience(), |line| {
-                let circuit = Some(P::stat(self.descriptor.clone()));
-                async move {
-                    PacketClient::new(line).circuit_stat(v1::CircuitStatRequest { circuit }).await
-                }
-            })
+            .ask(|line| async move { PacketClient::new(line).circuit_stat(request).await })
             .await?;
         let status = reply.protocol.ok_or_else(|| Malformed::absent("circuit.protocol"))?;
         Ok(P::status(status)?)
@@ -235,7 +230,6 @@ enum Over<P: Calls> {
 
 struct Attachment<P: Calls> {
     held: Held,
-    patience: Patience,
     circuit: calls::Circuit<P>,
     log: Log<P>,
     read: u64,
@@ -263,7 +257,7 @@ impl<P: Calls> Attachment<P> {
                 Over::Closed(cause) => break Closed::Ended(cause),
                 Over::Aborted => {}
                 Over::Broken(why) => {
-                    if let Err(gone) = self.recover(why).await {
+                    if let Err(gone) = self.recover(why) {
                         break Closed::Gone(gone);
                     }
                 }
@@ -273,18 +267,17 @@ impl<P: Calls> Attachment<P> {
         let _ = self.deliver.send(Received::Closed(closed)).await;
     }
 
-    async fn recover(&mut self, why: Error) -> Result<(), Gone> {
+    fn recover(&mut self, why: Error) -> Result<(), Gone> {
         let Error::Refused(status) = why else {
             return Err(why.into());
         };
-        match self.held.overcome(status, &mut self.patience).await {
-            Ok(()) => Ok(()),
-            Err(Error::Refused(status)) if !self.ending => {
+        match gone(status) {
+            Error::Refused(status) if !self.ending => {
                 ::log::error!("packetd refused what was written: {}", status.message());
                 self.end(Control::Disconnect(None));
                 Ok(())
             }
-            Err(why) => Err(why.into()),
+            why => Err(why.into()),
         }
     }
 
@@ -297,17 +290,9 @@ impl<P: Calls> Attachment<P> {
     async fn open(&mut self) -> Result<Stream<P>, Error> {
         let attach =
             Attach { circuit: self.circuit.clone(), read: self.read, last_event: self.last_event };
-        let (up, mut events) = self
-            .held
-            .persist(&mut self.patience, |line| {
-                let (up, written) = mpsc::channel(UP);
-                let first = up.try_send(AttachRequest::Attach(attach.clone()));
-                async move {
-                    first.map_err(|_| ended())?;
-                    Ok(P::attach(line, written).await?.map(|events| (up, events)))
-                }
-            })
-            .await?;
+        let (up, written) = mpsc::channel(UP);
+        up.try_send(AttachRequest::Attach(attach)).map_err(|_| gone(ended()))?;
+        let mut events = self.held.ask(|line| P::attach(line, written)).await?;
         match events.next().await.unwrap_or_else(|| Err(ended().into()))? {
             AttachEvent::Attached { accepted } => {
                 Ok(Stream { up, events, waiting: self.log.resume(accepted) })
