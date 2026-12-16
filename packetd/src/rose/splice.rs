@@ -42,6 +42,27 @@ impl End {
         let (reader, writer) = session.split();
         Self { reader, writer, held: None, up: false, placed_to: None, ended: None, let_go: false }
     }
+
+    fn hands_on(&mut self, to: &Self) -> bool {
+        let Some(data) = self.held.take() else { return true };
+        if let Err(NotTaken::Full(data)) = to.writer.try_send(Pid::NoLayer3, data) {
+            self.held = Some(data);
+        }
+        self.held.is_none()
+    }
+
+    fn hears(&mut self, said: Received) {
+        match said {
+            Received::Data { data, .. } | Received::Qualified(data) => self.held = Some(data),
+            Received::Connected(_) => self.up = true,
+            Received::Progress(_) | Received::Reset(_) | Received::Lost(_) => {}
+            Received::Closed(why) => {
+                self.ended = Some(why);
+                let unplaced = self.placed_to.filter(|_| !self.up);
+                self.held = unplaced.zip(reason(why)).map(|(called, why)| failure(called, why));
+            }
+        }
+    }
 }
 
 /// A user's link and a ROSE call, spliced.
@@ -112,16 +133,7 @@ impl Splice {
 /// What `from` says goes to `to` while `to` takes it, and once `from`
 /// ends and everything it said has gone, `to` is asked to end.
 fn pass(from: &mut End, to: &End) {
-    loop {
-        if let Some(data) = from.held.take() {
-            match to.writer.try_send(Pid::NoLayer3, data) {
-                Ok(()) | Err(NotTaken::Gone) => {}
-                Err(NotTaken::Full(data)) => {
-                    from.held = Some(data);
-                    return;
-                }
-            }
-        }
+    while from.hands_on(to) {
         if from.ended.is_some() {
             if !std::mem::replace(&mut from.let_go, true) {
                 let _ = to.writer.disconnect();
@@ -131,19 +143,8 @@ fn pass(from: &mut End, to: &End) {
         // A session gone without saying why went as a failed link does.
         let said =
             from.reader.try_recv().unwrap_or(Some(Received::Closed(session::Closed::LinkFailure)));
-        match said {
-            Some(Received::Data { data, .. } | Received::Qualified(data)) => from.held = Some(data),
-            Some(Received::Connected(_)) => from.up = true,
-            Some(Received::Progress(_) | Received::Reset(_) | Received::Lost(_)) => {}
-            Some(Received::Closed(why)) => {
-                from.ended = Some(why);
-                from.held = from
-                    .placed_to
-                    .filter(|_| !from.up)
-                    .and_then(|called| reason(why).map(|reason| failure(called, reason)));
-            }
-            None => return,
-        }
+        let Some(said) = said else { return };
+        from.hears(said);
     }
 }
 

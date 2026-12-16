@@ -588,70 +588,71 @@ impl Call {
                 );
             }
             PacketBody::Rr { nr } | PacketBody::Rnr { nr } | PacketBody::Rej { nr } => {
-                match self.window.acknowledge(*nr) {
-                    Err(_) => {
-                        self.reset(out);
-                        return;
-                    }
-                    Ok(0) => {}
-                    Ok(_) => self.rejects = 0,
-                }
-                match &packet.body {
-                    PacketBody::Rnr { .. } => self.peer_busy = true,
-                    PacketBody::Rej { .. } => {
-                        // Everything unacknowledged again, at once.  A
-                        // far end that rejects every resend would have
-                        // that go on for ever (the class of
-                        // linux-netdev/mod-orphan PR 8); ROSE has no
-                        // timer that resends data, so what bounds it
-                        // is a reset, as an N(R) that acknowledges
-                        // nothing is: after a reject for every number
-                        // the modulus has with nothing acknowledged
-                        // since, the far end is not following the
-                        // sequence at all (ukza-1nl.27).
-                        if self.rejects >= MODULUS {
-                            self.reset(out);
-                            return;
-                        }
-                        self.rejects += 1;
-                        self.peer_busy = false;
-                        self.requeue();
-                    }
-                    _ => self.peer_busy = false,
-                }
+                self.on_flow_control(&packet.body, *nr, out);
             }
             PacketBody::Data { ns, nr, q, more, data } => {
                 self.peer_busy = false;
                 if self.window.acknowledge(*nr).is_err() {
                     self.reset(out);
-                    return;
-                }
-                if *ns != self.vr {
+                } else if *ns != self.vr {
                     self.enquiry_response(out);
                     self.reset(out);
-                    return;
-                }
-                if self.own_busy {
-                    if self.taken_while_busy == TAKEN_WHILE_BUSY {
-                        self.clear_now(Cause::NetworkCongestion, 0, out);
-                        return;
-                    }
-                    self.taken_while_busy += 1;
-                }
-                out.timers.idle = self.idle_start();
-                self.vr = self.vr.next();
-                out.tell(Indication::Data { data: data.clone(), qualified: *q, more: *more });
-                // The window full is acknowledged now; else the
-                // acknowledgment waits for data to ride on.
-                if self.vr.distance_from(self.vl) == self.params.window.get() {
-                    self.enquiry_response(out);
-                    out.timers.timer = Some(TimerChange::Stop);
                 } else {
-                    self.ack_pending = true;
-                    out.timers.timer = Some(TimerChange::Start(self.params.hold_back));
+                    let data = Indication::Data { data: data.clone(), qualified: *q, more: *more };
+                    self.on_next_data(data, out);
                 }
             }
             _ => {}
+        }
+    }
+
+    fn on_flow_control(&mut self, body: &PacketBody, nr: Seq<Mod8>, out: &mut Effects) {
+        match self.window.acknowledge(nr) {
+            Err(_) => return self.reset(out),
+            Ok(0) => {}
+            Ok(_) => self.rejects = 0,
+        }
+        self.peer_busy = matches!(body, PacketBody::Rnr { .. });
+        if !matches!(body, PacketBody::Rej { .. }) {
+            return;
+        }
+        // Everything unacknowledged again, at once.  A
+        // far end that rejects every resend would have
+        // that go on for ever (the class of
+        // linux-netdev/mod-orphan PR 8); ROSE has no
+        // timer that resends data, so what bounds it
+        // is a reset, as an N(R) that acknowledges
+        // nothing is: after a reject for every number
+        // the modulus has with nothing acknowledged
+        // since, the far end is not following the
+        // sequence at all (ukza-1nl.27).
+        if self.rejects >= MODULUS {
+            self.reset(out);
+            return;
+        }
+        self.rejects += 1;
+        self.requeue();
+    }
+
+    fn on_next_data(&mut self, data: Indication, out: &mut Effects) {
+        if self.own_busy {
+            if self.taken_while_busy == TAKEN_WHILE_BUSY {
+                self.clear_now(Cause::NetworkCongestion, 0, out);
+                return;
+            }
+            self.taken_while_busy += 1;
+        }
+        out.timers.idle = self.idle_start();
+        self.vr = self.vr.next();
+        out.tell(data);
+        // The window full is acknowledged now; else the
+        // acknowledgment waits for data to ride on.
+        if self.vr.distance_from(self.vl) == self.params.window.get() {
+            self.enquiry_response(out);
+            out.timers.timer = Some(TimerChange::Stop);
+        } else {
+            self.ack_pending = true;
+            out.timers.timer = Some(TimerChange::Start(self.params.hold_back));
         }
     }
 

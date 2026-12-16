@@ -133,17 +133,14 @@ impl Service {
         let (session, placed) = router.connect(call).map_err(|router::NoRouter| stopping())?;
         let (node, link) = (router.node(), link_of(&self.0.switch));
         Ok(Box::pin(async move {
-            let reached = match placed.await {
-                Ok(Ok(reached)) => reached,
-                Ok(Err(router::NotPlaced::NoRoute)) => {
-                    return Err(NotPlaced::Failed(Local::NoRoute));
+            let placed = placed.await.map_err(|_| NotPlaced::Failed(Local::Stopping))?;
+            let reached = placed.map_err(|why| match why {
+                router::NotPlaced::NoRoute => NotPlaced::Failed(Local::NoRoute),
+                router::NotPlaced::Full => NotPlaced::Failed(Local::NoRoom),
+                router::NotPlaced::SeveralPorts => {
+                    NotPlaced::Refused(several_ports("dial.through.port"))
                 }
-                Ok(Err(router::NotPlaced::Full)) => return Err(NotPlaced::Failed(Local::NoRoom)),
-                Ok(Err(router::NotPlaced::SeveralPorts)) => {
-                    return Err(NotPlaced::Refused(several_ports("dial.through.port")));
-                }
-                Err(_) => return Err(NotPlaced::Failed(Local::Stopping)),
-            };
+            })?;
             let caller = netrom::Caller {
                 remote: netrom::Address { node: reached.node, user: reached.node },
                 local: user,

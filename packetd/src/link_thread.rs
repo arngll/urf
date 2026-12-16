@@ -592,11 +592,7 @@ impl LinkThread {
             }
             Woke::Aborted => self.abort(),
             Woke::Session(Err(_)) => self.session_gone(),
-            Woke::Owner(owner, Err(_)) => {
-                if self.owner_gone(owner) {
-                    return false;
-                }
-            }
+            Woke::Owner(owner, Err(_)) => return !self.owner_gone(owner),
             Woke::Timeout => {
                 self.fire_expired_timers();
                 self.reap_if_idle();
@@ -1539,14 +1535,15 @@ impl LinkThread {
     fn tell_owners_connected(&mut self) {
         let up = self.established();
         for owner in Owner::ALL {
-            let untold = self.owners[owner as usize].as_mut().filter(|owned| !owned.told_up);
-            match untold.map(|owned| (owned.end.room(), &mut owned.told_up)) {
-                Some((Ok(Some(slot)), told_up)) => {
+            let owned = self.owners[owner as usize].as_mut();
+            let Some(owned) = owned.filter(|owned| !owned.told_up) else { continue };
+            match owned.end.room() {
+                Ok(Some(slot)) => {
                     slot.send(session::Received::Connected(up));
-                    *told_up = true;
+                    owned.told_up = true;
                 }
-                Some((Ok(None), _)) | None => {}
-                Some((Err(session::Gone), _)) => {
+                Ok(None) => {}
+                Err(session::Gone) => {
                     self.owner_gone(owner);
                 }
             }
@@ -1659,38 +1656,8 @@ impl LinkThread {
     /// Effects applied at the step's time, which the round trips they
     /// begin and end are measured from.
     fn process_effects(&mut self, effects: Effects) {
-        match effects.round_trip {
-            RoundTrip::None => {}
-            RoundTrip::Begin => self.timing.round_trip_began = Some(self.timing.now),
-            RoundTrip::Discard => self.timing.round_trip_began = None,
-            RoundTrip::End { allowance } => {
-                if let Some(began) = self.timing.round_trip_began.take() {
-                    let round_trip = self.timing.now.saturating_duration_since(began) + allowance;
-                    self.ctx.measured(round_trip);
-                    trace!(
-                        port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                        ?round_trip, t1 = ?self.ctx.t1(), "round trip"
-                    );
-                }
-            }
-        }
-        let mut next_hop = None;
-        for mut frame in effects.transmit {
-            trace!(
-                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
-                control = ?frame.control(), "frame out"
-            );
-            self.route.address(&mut frame);
-            next_hop = Some(frame.path().next_hop());
-            self.figures.frames.send(rejects(frame.control()));
-            crate::metrics::record_frame_transmitted(&self.port_name);
-            self.switch.transmit_on_port(self.key.port, frame.encode(), self.mode);
-        }
-        let sent_again = self.link.take_sent_again();
-        self.figures.frames.again += sent_again;
-        if let Some(next_hop) = next_hop.filter(|_| sent_again > 0) {
-            self.switch.sent_again(self.key.port, next_hop, sent_again);
-        }
+        self.time(effects.round_trip);
+        self.put_on_the_air(effects.transmit);
         // Nothing to transmit is not nothing to send: a link under a
         // DAMA master keeps what it would send until it is polled.
         if self.link.holding() {
@@ -1721,6 +1688,44 @@ impl LinkThread {
                 self.timing.last_data = None;
                 self.compression.reset();
             }
+        }
+    }
+
+    fn time(&mut self, round_trip: RoundTrip) {
+        match round_trip {
+            RoundTrip::None => {}
+            RoundTrip::Begin => self.timing.round_trip_began = Some(self.timing.now),
+            RoundTrip::Discard => self.timing.round_trip_began = None,
+            RoundTrip::End { allowance } => {
+                if let Some(began) = self.timing.round_trip_began.take() {
+                    let round_trip = self.timing.now.saturating_duration_since(began) + allowance;
+                    self.ctx.measured(round_trip);
+                    trace!(
+                        port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                        ?round_trip, t1 = ?self.ctx.t1(), "round trip"
+                    );
+                }
+            }
+        }
+    }
+
+    fn put_on_the_air(&mut self, frames: Vec<protocol::ax25::Frame>) {
+        let mut next_hop = None;
+        for mut frame in frames {
+            trace!(
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
+                control = ?frame.control(), "frame out"
+            );
+            self.route.address(&mut frame);
+            next_hop = Some(frame.path().next_hop());
+            self.figures.frames.send(rejects(frame.control()));
+            crate::metrics::record_frame_transmitted(&self.port_name);
+            self.switch.transmit_on_port(self.key.port, frame.encode(), self.mode);
+        }
+        let sent_again = self.link.take_sent_again();
+        self.figures.frames.again += sent_again;
+        if let Some(next_hop) = next_hop.filter(|_| sent_again > 0) {
+            self.switch.sent_again(self.key.port, next_hop, sent_again);
         }
     }
 

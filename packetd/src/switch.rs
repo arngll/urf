@@ -1394,6 +1394,20 @@ impl Handle {
         }
     }
 
+    fn not_heard(
+        &self,
+        port_id: port::Num,
+        mac: &port::Mac,
+        info: &protocol::arngll::FrameInfo,
+        refused: &crate::security::NotHeard,
+    ) {
+        tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), %refused, "ARNGLL: not heard");
+        crate::metrics::record_frame_dropped("arngll_not_heard");
+        if *refused == crate::security::NotHeard::Replay {
+            self.ask_where_a_peer_is(port_id, mac, info.src());
+        }
+    }
+
     /// Route a classified ARNGLL frame: deliver, relay, acknowledge
     /// what was for us, and match an Ack to whoever awaits it.
     fn route_arngll(
@@ -1409,14 +1423,7 @@ impl Handle {
         use urf::types::arngll::Kind;
         let payload = match mac.hear_arngll(info, payload, raw) {
             Ok(payload) => payload,
-            Err(refused) => {
-                tracing::debug!(port = %mac.name(), from = %info.src().to_callsign(), %refused, "ARNGLL: not heard");
-                crate::metrics::record_frame_dropped("arngll_not_heard");
-                if refused == crate::security::NotHeard::Replay {
-                    self.ask_where_a_peer_is(port_id, mac, info.src());
-                }
-                return;
-            }
+            Err(refused) => return self.not_heard(port_id, mac, info, &refused),
         };
         if let Some(ack) = protocol::arngll::relay::Ack::heard(info) {
             self.hand_over(port_id, mac, ack);
@@ -1539,32 +1546,37 @@ impl Handle {
     /// Route a frame to the link thread for the given key, creating
     /// one if none exists.
     fn dispatch_to_link(&self, heard: Heard, link: Option<Sender<protocol::ax25::Addressed>>) {
+        let unnumbered = heard.frame.unnumbered();
         // A UI frame belongs to no link.
-        if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Ui)) {
+        if matches!(unnumbered, Some(UnnumberedKind::Ui)) {
             self.answer_disconnected(heard);
             return;
         }
+        if matches!(unnumbered, Some(UnnumberedKind::Disc)) {
+            self.abandoned(&heard.key);
+        }
+        match link {
+            Some(tx) => self.dispatch_to_existing(heard, &tx),
+            None => self.dispatch_to_none(heard),
+        }
+    }
 
-        // Fast path: existing link, looked up once by the router.
-        if let Some(tx) = link {
-            if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Disc)) {
-                self.abandoned(&heard.key);
-            }
-            if let Some(modulus) = calls_at(&heard.frame)
-                && self.awaits_call(&heard.key)
-                && !self.refuses_v22(&heard)
-            {
-                if !self.is_held(&heard.key) {
-                    self.hold(heard, modulus);
-                }
-                return;
-            }
-            if let Err(e) = tx.try_send(heard.frame) {
-                warn!(port = %heard.key.port, error = %e, "link channel full or disconnected");
+    fn dispatch_to_existing(&self, heard: Heard, tx: &Sender<protocol::ax25::Addressed>) {
+        if let Some(modulus) = calls_at(&heard.frame)
+            && self.awaits_call(&heard.key)
+            && !self.refuses_v22(&heard)
+        {
+            if !self.is_held(&heard.key) {
+                self.hold(heard, modulus);
             }
             return;
         }
+        if let Err(e) = tx.try_send(heard.frame) {
+            warn!(port = %heard.key.port, error = %e, "link channel full or disconnected");
+        }
+    }
 
+    fn dispatch_to_none(&self, heard: Heard) {
         // No link.  Only a request to open one may build one: any
         // other frame here is for a link that has already gone.
         if !is_connection_request(&heard.frame) {
@@ -1572,13 +1584,9 @@ impl Handle {
                 port = %heard.key.port, remote = %heard.key.remote, local = %heard.key.local,
                 "frame for a link that does not exist"
             );
-            if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Disc)) {
-                self.abandoned(&heard.key);
-            }
             self.answer_disconnected(heard);
             return;
         }
-
         if self.is_held(&heard.key) {
             return;
         }

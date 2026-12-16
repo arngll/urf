@@ -329,30 +329,8 @@ fn join(mut a: End, mut b: End, written: Vec<Received>, dialled: &str) {
         }
         a.report(&b);
         b.report(&a);
-        let (from_a, from_b) = (a.requests(&b), b.requests(&a));
-        let (a_reads, b_reads) = (a.reading(), b.reading());
-        let now = Instant::now();
-        let idle = |end: &End| end.due().is_some_and(|due| due <= now);
-        if idle(&a) || idle(&b) {
-            let why = |end| if idle(end) { Closed::Idle } else { Closed::Normal };
-            break (why(&a), why(&b));
-        }
-        let due = [a.due(), b.due()].into_iter().flatten().min();
-        let patience = due.map_or(PATIENCE, |due| due.saturating_duration_since(now));
-        crossbeam_channel::select! {
-            recv(a.attachment.aborts()) -> clear => break (Closed::Normal, told(clear.ok().flatten())),
-            recv(b.attachment.aborts()) -> clear => break (told(clear.ok().flatten()), Closed::Normal),
-            recv(from_a) -> asked => match carry(asked, &mut a, &mut b) {
-                Carried::On => {}
-                Carried::Done(why) => break (Closed::Normal, why),
-            },
-            recv(from_b) -> asked => match carry(asked, &mut b, &mut a) {
-                Carried::On => {}
-                Carried::Done(why) => break (why, Closed::Normal),
-            },
-            recv(a_reads) -> _ => {}
-            recv(b_reads) -> _ => {}
-            default(patience) => {}
+        if let Some(ended) = idled(&a, &b).or_else(|| wait(&mut a, &mut b)) {
+            break ended;
         }
     };
     debug!(%dialled, "the loopback is down");
@@ -360,16 +338,31 @@ fn join(mut a: End, mut b: End, written: Vec<Received>, dialled: &str) {
     b.finish(why_b);
 }
 
-fn told(clear: Option<Clear>) -> Closed {
-    clear.map_or(Closed::Normal, Closed::from)
+fn idled(a: &End, b: &End) -> Option<(Closed, Closed)> {
+    let now = Instant::now();
+    let idle = |end: &End| end.due().is_some_and(|due| due <= now);
+    let why = |end| if idle(end) { Closed::Idle } else { Closed::Normal };
+    (idle(a) || idle(b)).then(|| (why(a), why(b)))
 }
 
-/// What became of one end's request.
-enum Carried {
-    /// Passed on, or nothing that ends the call.
-    On,
-    /// This end is finished, and the other is told why.
-    Done(Closed),
+fn wait(a: &mut End, b: &mut End) -> Option<(Closed, Closed)> {
+    let (from_a, from_b) = (a.requests(b), b.requests(a));
+    let (a_reads, b_reads) = (a.reading(), b.reading());
+    let due = [a.due(), b.due()].into_iter().flatten().min();
+    let patience = due.map_or(PATIENCE, |due| due.saturating_duration_since(Instant::now()));
+    crossbeam_channel::select! {
+        recv(a.attachment.aborts()) -> clear => Some((Closed::Normal, told(clear.ok().flatten()))),
+        recv(b.attachment.aborts()) -> clear => Some((told(clear.ok().flatten()), Closed::Normal)),
+        recv(from_a) -> asked => carry(asked, a, b).map(|why| (Closed::Normal, why)),
+        recv(from_b) -> asked => carry(asked, b, a).map(|why| (why, Closed::Normal)),
+        recv(a_reads) -> _ => None,
+        recv(b_reads) -> _ => None,
+        default(patience) => None,
+    }
+}
+
+fn told(clear: Option<Clear>) -> Closed {
+    clear.map_or(Closed::Normal, Closed::from)
 }
 
 /// Pass one request to the far end.
@@ -377,32 +370,18 @@ fn carry(
     asked: Result<Asked, crossbeam_channel::RecvError>,
     from: &mut End,
     to: &mut End,
-) -> Carried {
+) -> Option<Closed> {
     match asked.map(Request::from) {
-        Ok(Request::Data { pid, data }) => {
-            from.writes(to, Received::Data { pid, data });
-            Carried::On
-        }
-        Ok(Request::Qualified(data)) => {
-            from.writes(to, Received::Qualified(data));
-            Carried::On
-        }
-        Ok(Request::Ax25(tuning)) => {
-            from.tune(tuning);
-            Carried::On
-        }
-        Ok(Request::Netrom(tuning)) => {
-            from.tune(tuning);
-            Carried::On
-        }
-        Ok(Request::Rose(tuning)) => {
-            from.tune(tuning);
-            Carried::On
-        }
-        Ok(Request::Disconnect(clear)) => Carried::Done(told(clear)),
+        Ok(Request::Data { pid, data }) => from.writes(to, Received::Data { pid, data }),
+        Ok(Request::Qualified(data)) => from.writes(to, Received::Qualified(data)),
+        Ok(Request::Ax25(tuning)) => from.tune(tuning),
+        Ok(Request::Netrom(tuning)) => from.tune(tuning),
+        Ok(Request::Rose(tuning)) => from.tune(tuning),
+        Ok(Request::Disconnect(clear)) => return Some(told(clear)),
         // The session dropped its end without saying goodbye.
-        Err(crossbeam_channel::RecvError) => Carried::Done(Closed::Normal),
+        Err(crossbeam_channel::RecvError) => return Some(Closed::Normal),
     }
+    None
 }
 
 #[cfg(test)]

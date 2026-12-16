@@ -151,20 +151,21 @@ fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route], ports: &[Port]) -> Ve
             named.push(through);
         }
     }
-    for Port { identity, neighbors } in ports {
-        for PortNeighbor { callsign, via, mode } in neighbors {
-            let listed = Neighbor {
-                via: via.clone(),
-                mode: *mode,
-                ..neighbor(*callsign, &identity.port, None)
-            };
-            match named.iter_mut().find(|n| same(n, &listed)) {
-                Some(there) => *there = Neighbor { netrom: there.netrom, ..listed },
-                None => named.push(listed),
-            }
+    for listed in ports.iter().flat_map(listed) {
+        match named.iter_mut().find(|n| same(n, &listed)) {
+            Some(there) => *there = Neighbor { netrom: there.netrom, ..listed },
+            None => named.push(listed),
         }
     }
     named
+}
+
+fn listed(port: &Port) -> impl Iterator<Item = Neighbor> {
+    port.neighbors.iter().map(|PortNeighbor { callsign, via, mode }| Neighbor {
+        via: via.clone(),
+        mode: *mode,
+        ..neighbor(*callsign, &port.identity.port, None)
+    })
 }
 
 fn stale_neighbors(table: &[NeighborStatus], wanted: &[Neighbor]) -> Vec<NeighborRemove> {

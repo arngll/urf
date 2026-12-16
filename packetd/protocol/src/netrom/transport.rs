@@ -1059,20 +1059,7 @@ impl Circuit {
             return;
         };
         if count > 0 {
-            if let Some((seq, since)) = self.measuring
-                && seq.distance_from(va) < count
-            {
-                self.rtt.update(now.duration_since(since));
-                self.backoff = 0;
-                self.measuring = None;
-            }
-            self.retries = 0;
-            self.naks = 0;
-            if self.unacked.is_empty() {
-                self.stop_t1(effects);
-            } else {
-                self.start_t1(effects);
-            }
+            self.acknowledged(now, effects, va, count);
         }
         if let Some(busy) = self.params.busy
             && (choke || self.peer_choked)
@@ -1081,8 +1068,31 @@ impl Circuit {
             effects.timers.busy = Some(waits);
         }
         self.peer_choked = choke;
-        if nak
-            && self.naks < self.params.n2
+        if nak {
+            self.resend_oldest(effects, remote);
+        }
+        self.pump(now, effects, remote);
+    }
+
+    fn acknowledged(&mut self, now: Instant, effects: &mut Effects, va: Seq<Mod256>, count: u8) {
+        if let Some((seq, since)) = self.measuring
+            && seq.distance_from(va) < count
+        {
+            self.rtt.update(now.duration_since(since));
+            self.backoff = 0;
+            self.measuring = None;
+        }
+        self.retries = 0;
+        self.naks = 0;
+        if self.unacked.is_empty() {
+            self.stop_t1(effects);
+        } else {
+            self.start_t1(effects);
+        }
+    }
+
+    fn resend_oldest(&mut self, effects: &mut Effects, remote: CircuitId) {
+        if self.naks < self.params.n2
             && let Some((seq, first)) = self.unacked.oldest().map(|(seq, held)| (seq, held.clone()))
         {
             // The far end has a gap: the oldest unacknowledged frame
@@ -1097,7 +1107,6 @@ impl Circuit {
             self.sent_again += 1;
             self.send_information(effects, remote, seq, &first);
         }
-        self.pump(now, effects, remote);
     }
 
     /// A frame's information at this sequence number.
