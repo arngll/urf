@@ -3848,6 +3848,30 @@ fn what_is_asked_after_an_xid_goes_no_further_than_the_xid_settled() {
 }
 
 #[test]
+fn an_n1_asked_for_with_an_answer_bounds_what_is_sent_and_not_what_is_received() {
+    let mut ctx = ctx_with(NegotiatedParams::v2_0_defaults());
+    ctx.ask(|params| params.with_max_info_len(NonZeroU16::new(128).unwrap()));
+    assert_eq!(ctx.max_info_len(), 128);
+
+    let mut conn = default_connected();
+    let heard = |info: &[u8], ns| {
+        IFrame::of(&inbound_i_frame_with_pid(ns, 0, urf_protocol::ax25::Pid::NoLayer3, info))
+    };
+    let effects = conn.on_i_frame(&ctx, heard(&[0xAA; 256], 0));
+    assert_eq!(effects.indications, vec![]);
+    assert_eq!(conn.windows.rx.take_next().map(|(_, info)| info.len()), Some(256));
+    let effects = conn.on_i_frame(&ctx, heard(&[0xAA; 257], 1));
+    assert_eq!(effects.indications, vec![Indication::Error { code: ErrorCode::O }]);
+
+    ctx.ask(|params| params.with_max_retries(NonZeroU8::new(4).unwrap()));
+    assert_eq!(ctx.max_info_len(), 128, "another option leaves it");
+    ctx.start_over(Modulus::Mod8);
+    assert_eq!(ctx.max_info_len(), 128, "and so does the link starting over");
+    ctx.settle(NegotiatedParams::v2_0_defaults().with_max_info_len(NonZeroU16::new(64).unwrap()));
+    assert_eq!(ctx.max_info_len(), 64, "the peer takes no more");
+}
+
+#[test]
 fn a_window_narrowed_on_a_link_stays_so_when_the_peers_xid_starts_the_windows_over() {
     let of = |k| WindowSize::new(k, Modulus::Mod8).unwrap();
     let reset_to_four = |narrowed: Option<u8>| {
