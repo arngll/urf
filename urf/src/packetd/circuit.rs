@@ -1,53 +1,109 @@
 // SPDX-License-Identifier: ISC
 
+use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use super::calls::{self, Carries};
 use crate::circuit::{self, Circuit, Error, Reader, Sender};
-use crate::packet;
-use crate::types::circuit::{Received, Sent};
+use crate::packet_v1 as packet;
+use crate::types::circuit::{Close, Received, Sent};
 
 const QUEUE: usize = 4;
 
-pub(super) fn adapt(placed: packet::Circuit) -> Circuit {
-    let (tx, rx) = mpsc::channel(QUEUE);
+pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Circuit {
+    let (sent, to_send) = mpsc::channel(QUEUE);
+    let (deliver, received) = mpsc::channel(QUEUE);
     let closed = CancellationToken::new();
-    tokio::spawn(write(placed.writer(), rx, closed.clone()));
-    Circuit::new(Sender::new(tx, closed.clone()), Box::new(Stream { placed, closed }))
+    tokio::spawn(write(circuit.writer(), to_send, closed.clone()));
+    tokio::spawn(read(circuit, deliver, closed.clone()));
+    let stream = Stream { received, closed: closed.clone(), ended: None };
+    Circuit::new(Sender::new(sent, closed), Box::new(stream))
 }
 
-async fn write(writer: packet::Writer, mut rx: mpsc::Receiver<Sent>, closed: CancellationToken) {
+async fn piece<P: Carries>(writer: &packet::Writer<P>) -> usize {
+    let largest = writer.largest_packet();
+    let paclen = match writer.get(P::PACLEN).await {
+        Ok(Ok(setting)) => P::paclen(&setting).map_or(largest, |paclen| paclen.min(largest)),
+        Ok(Err(_)) | Err(_) => largest,
+    };
+    usize::try_from(paclen).unwrap_or(usize::MAX).max(1)
+}
+
+async fn write<P: Carries>(
+    writer: packet::Writer<P>,
+    mut to_send: mpsc::Receiver<Sent>,
+    closed: CancellationToken,
+) {
+    let piece = piece(&writer).await;
+    while let Some(sent) = circuit::next_sent(&mut to_send, &closed).await {
+        if put(&writer, sent, piece).await.is_err() {
+            return;
+        }
+    }
+    writer.disconnect(None).await;
+}
+
+async fn put<P: Carries>(
+    writer: &packet::Writer<P>,
+    sent: Sent,
+    piece: usize,
+) -> Result<(), packet::Unsent> {
+    let Sent::Data(mut data) = sent else {
+        return Ok(());
+    };
+    while !data.is_empty() {
+        let packet: Bytes = data.split_to(piece.min(data.len()));
+        writer.send(packet).await?;
+    }
+    Ok(())
+}
+
+async fn read<P: Carries>(
+    mut circuit: packet::Circuit<P>,
+    deliver: mpsc::Sender<Received>,
+    closed: CancellationToken,
+) {
     loop {
-        match circuit::next_sent(&mut rx, &closed).await {
-            Some(Sent::Data(data)) => {
-                if writer.send(data).await.is_err() {
-                    return;
-                }
-            }
-            Some(Sent::Terminal(_)) => {}
-            None => {
-                while let Ok(Sent::Data(data)) = rx.try_recv() {
-                    let _ = writer.send(data).await;
-                }
-                writer.disconnect().await;
-                return;
-            }
+        let Some(received) = calls::received(circuit.recv().await) else {
+            continue;
+        };
+        let over = matches!(received, Received::Closed(_));
+        if deliver.send(received).await.is_err() {
+            closed.cancel();
+        }
+        if over {
+            return;
         }
     }
 }
 
 struct Stream {
-    placed: packet::Circuit,
+    received: mpsc::Receiver<Received>,
     closed: CancellationToken,
+    ended: Option<Close>,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.closed.cancel();
+    }
 }
 
 #[async_trait::async_trait]
 impl Reader for Stream {
     async fn recv(&mut self) -> Result<Received, Error> {
-        tokio::select! {
-            biased;
-            received = self.placed.recv() => Ok(received),
-            () = self.closed.cancelled() => Err(Error::Disconnected),
+        if let Some(close) = &self.ended {
+            return Ok(Received::Closed(close.clone()));
         }
+        let received = tokio::select! {
+            biased;
+            received = self.received.recv() => received,
+            () = self.closed.cancelled() => None,
+        };
+        if let Some(Received::Closed(close)) = &received {
+            self.ended = Some(close.clone());
+        }
+        received.ok_or(Error::Disconnected)
     }
 }

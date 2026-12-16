@@ -11,6 +11,7 @@ use crate::config::{
 };
 use crate::packet::identity;
 use crate::types::ha;
+use crate::wire::station::PortIdentity;
 
 pub(crate) fn station_config(cfg: &crate::config::Config) -> String {
     let mut nodes = vec![station_stanza(cfg)];
@@ -34,9 +35,9 @@ fn netrom(netrom: &identity::Netrom) -> KdlNode {
         let mut route = node(
             "route",
             [
-                entry(r.neighbour.to_string()),
+                entry(r.neighbor.to_string()),
                 prop("port", r.port.as_str()),
-                prop("quality", KdlValue::Integer(i128::from(r.quality))),
+                prop("quality", KdlValue::Integer(i128::from(r.quality.get()))),
             ],
         );
         if r.inp3 {
@@ -54,14 +55,15 @@ fn rose_prefix(prefix: &crate::types::rose::Address) -> String {
 }
 
 fn rose(rose: &identity::Rose) -> KdlNode {
-    let mut c = vec![value("callsign", rose.callsign.to_string())];
-    c.extend(rose.addresses.iter().map(|a| value("address", a.digits())));
+    let mut c = vec![value("callsign", rose.node.callsign.to_string())];
+    let addresses = std::iter::once(&rose.node.address).chain(&rose.node.coverage);
+    c.extend(addresses.map(|a| value("address", a.digits())));
     c.extend(rose.routes.iter().map(|r| {
         node(
             "route",
             [
                 entry(rose_prefix(&r.prefix)),
-                prop("via", r.neighbour.to_string()),
+                prop("via", r.neighbor.to_string()),
                 prop("port", r.port.as_str()),
                 prop("mask", KdlValue::Integer(i128::from(r.digits.get()))),
             ],
@@ -70,13 +72,13 @@ fn rose(rose: &identity::Rose) -> KdlNode {
     block("rose", c)
 }
 
-fn port_identity(port: &identity::Port) -> KdlNode {
+fn port_identity(port: &PortIdentity) -> KdlNode {
     let mut c: Vec<KdlNode> =
         port.callsign.iter().map(|id| value("callsign", id.to_string())).collect();
     if !port.digipeat.is_empty() {
         c.push(node("digipeat", port.digipeat.iter().map(|id| entry(id.to_string()))));
     }
-    with_children(node("port", [entry(port.name.as_str())]), c)
+    with_children(node("port", [entry(port.port.as_str())]), c)
 }
 
 fn ttylink(port: &ttylink::TtyLink) -> KdlNode {

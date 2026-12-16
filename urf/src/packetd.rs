@@ -2,25 +2,32 @@
 
 //! Design: [packet-api](/docs/packetd/design/packet-api.md)
 
+mod calls;
 mod circuit;
+mod listening;
 mod wire;
+
+use calls::Carries;
+pub use listening::Listeners;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use tokio::sync::{Mutex, broadcast, watch};
+use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::config;
-use crate::packet;
-use crate::packet::MonitorEvent;
+use crate::packet::identity::Identity;
+use crate::packet_v1::Handle;
 use crate::retry::Backoff;
-use crate::session::{self, Destinations};
+use crate::session;
 use crate::sync::RwLock;
 use crate::transport::{self, CircuitId, Endpoint};
 use crate::types::{netrom, port, station};
+use crate::wire::monitor::{Event, Watch, Watched};
+use crate::wire::{ax25, calls as protocols};
 
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 const LONGEST_RETRY: Duration = Duration::from_secs(30);
@@ -35,7 +42,19 @@ pub enum ProtocolError {
     #[error("{0}")]
     Failed(String),
     #[error(transparent)]
-    NotEstablished(packet::NotEstablished),
+    NotConnected(#[from] NotConnected),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotConnected {
+    #[error("busy")]
+    Refused,
+    #[error("timed out")]
+    TimedOut,
+    #[error("no route")]
+    NoRoute,
+    #[error("{0}")]
+    Failed(String),
 }
 
 pub struct Protocol(Inner);
@@ -55,8 +74,8 @@ impl Protocol {
     pub fn attach(
         address: &crate::dial::Address,
         listeners: Listeners,
-        identity: Option<packet::Identity>,
-        monitor: broadcast::Sender<MonitorEvent>,
+        identity: Option<Identity>,
+        monitor: broadcast::Sender<Event>,
     ) -> Self {
         Self(Inner::Attached(Attached::attach(address, listeners, identity, monitor)))
     }
@@ -116,8 +135,9 @@ impl Protocol {
         match &self.0 {
             Inner::NotConfigured => Err(ProtocolError::NotConfigured),
             Inner::Attached(attached) => {
-                let reply = attached.handle()?.route_stat().await.map_err(failed)?;
-                Ok(wire::tables(&reply))
+                let handle = attached.handle()?;
+                let routes = handle.routes().await.map_err(failed)?;
+                Ok(wire::tables(routes, handle.neighbors().await.map_err(failed)?))
             }
             #[cfg(any(test, feature = "test-util"))]
             Inner::Scripted(scripted) => {
@@ -197,88 +217,13 @@ fn retrying() -> Backoff {
     Backoff::doubling(FIRST_RETRY, LONGEST_RETRY)
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Listeners {
-    ax25: BTreeMap<station::Id, config::services::Ports>,
-    netrom: BTreeMap<station::Id, Vec<(netrom::Alias, netrom::routing::Quality)>>,
-    whatever_else: bool,
-}
-
-impl Listeners {
-    pub fn new<T: Clone>(
-        node_id: &station::Id,
-        netrom_id: Option<&station::Id>,
-        destinations: &Destinations<T>,
-    ) -> Self {
-        let mut ax25: BTreeMap<station::Id, config::services::Ports> =
-            destinations.ids().map(|(id, ports)| (*id, ports.clone())).collect();
-        ax25.entry(*node_id).or_default();
-        let mut netrom: BTreeMap<station::Id, Vec<_>> = BTreeMap::new();
-        netrom.entry(*netrom_id.unwrap_or(node_id)).or_default();
-        for (reaching, alias, quality) in destinations.advertised() {
-            netrom.entry(*reaching).or_default().push((*alias, quality));
-        }
-        Self { ax25, netrom, whatever_else: true }
-    }
-
-    fn requests(&self, offered: &BTreeMap<port::Num, transport::Port>) -> Vec<packet::Listen> {
-        let mut requests: Vec<packet::Listen> = self
-            .ax25
-            .iter()
-            .filter_map(|(id, ports)| {
-                let ports = answering_ports(id, ports, offered)?;
-                Some(packet::Listen::Ax25 { address: Some(*id), ports })
-            })
-            .collect();
-        requests.extend(self.netrom.iter().map(|(id, advertise)| packet::Listen::Netrom {
-            address: Some(*id),
-            advertise: advertise.iter().map(|(alias, quality)| (*alias, quality.get())).collect(),
-        }));
-        if self.whatever_else {
-            requests.push(packet::Listen::Rose { address: None, callsign: None });
-        }
-        requests
-    }
-}
-
-fn answering_ports(
-    id: &station::Id,
-    ports: &config::services::Ports,
-    offered: &BTreeMap<port::Num, transport::Port>,
-) -> Option<Vec<port::Name>> {
-    let config::services::Ports::Only(only) = ports else {
-        return Some(Vec::new());
-    };
-    let named: Vec<port::Name> = only
-        .iter()
-        .filter(|name| {
-            let known = transport::numbered(offered, name).is_some();
-            if !known {
-                log::warn!("address ax25 {id}: packetd offers no port named {name:?}");
-            }
-            known
-        })
-        .cloned()
-        .collect();
-    if named.is_empty() {
-        log::warn!("address ax25 {id}: no port to answer on");
-        return None;
-    }
-    Some(named)
-}
-
-pub fn identity(config: &config::Config) -> Option<packet::Identity> {
+pub fn identity(config: &config::Config) -> Option<Identity> {
     let named = config.netrom.is_some()
         || config.rose.is_some()
         || config.arngll.is_some()
         || !config.ports.is_empty();
     named.then(|| {
-        packet::Identity::new(
-            config.netrom.as_ref(),
-            config.rose.as_ref(),
-            config.arngll,
-            &config.ports,
-        )
+        Identity::new(config.netrom.as_ref(), config.rose.as_ref(), config.arngll, &config.ports)
     })
 }
 
@@ -293,12 +238,9 @@ pub fn dial(address: &crate::dial::Address) -> tonic::transport::Channel {
     )
 }
 
-type Binds = Mutex<BTreeMap<(port::Name, station::Id), packet::Bind>>;
-
 struct Attached {
-    handle: watch::Receiver<Option<packet::Handle>>,
+    handle: watch::Receiver<Option<Handle>>,
     ports: Arc<Ports>,
-    binds: Binds,
     router: watch::Sender<Option<Arc<dyn session::Router>>>,
     _detached: tokio_util::sync::DropGuard,
 }
@@ -307,8 +249,8 @@ impl Attached {
     fn attach(
         address: &crate::dial::Address,
         listeners: Listeners,
-        identity: Option<packet::Identity>,
-        monitor: broadcast::Sender<MonitorEvent>,
+        identity: Option<Identity>,
+        monitor: broadcast::Sender<Event>,
     ) -> Self {
         let channel = dial(address);
         let ports = Arc::new(Ports::default());
@@ -319,10 +261,10 @@ impl Attached {
             Attaching { channel, listeners, identity, monitor, ports: ports.clone(), registered };
         let run = detached.clone();
         tokio::spawn(async move { run.run_until_cancelled(attaching.run(waiting)).await });
-        Self { handle, ports, binds: Mutex::default(), router, _detached: detached.drop_guard() }
+        Self { handle, ports, router, _detached: detached.drop_guard() }
     }
 
-    fn handle(&self) -> Result<packet::Handle, ProtocolError> {
+    fn handle(&self) -> Result<Handle, ProtocolError> {
         self.handle
             .borrow()
             .clone()
@@ -330,21 +272,18 @@ impl Attached {
     }
 
     async fn connect(&self, endpoint: Endpoint) -> Result<session::Established, ProtocolError> {
-        let mut placed = self.handle()?.connect(&endpoint).await.map_err(failed)?;
-        let established = match placed.established().await {
-            Ok(established) => established,
-            Err(why) => {
-                log::info!("call to {endpoint} failed: {why}");
-                return Err(ProtocolError::NotEstablished(why));
-            }
+        use protocols::{Ax25, Netrom, Rose};
+        let handle = self.handle()?;
+        let called = endpoint.to_string();
+        let placed = match calls::Dial::try_from(endpoint).map_err(failed)? {
+            calls::Dial::Ax25(dial) => place::<Ax25>(&handle, dial).await,
+            calls::Dial::Netrom(dial) => place::<Netrom>(&handle, dial).await,
+            calls::Dial::Rose(dial) => place::<Rose>(&handle, dial).await,
         };
-        let info = wire::info(&established);
-        Ok(session::Established {
-            id: CircuitId(established.number),
-            protocol: info.protocol,
-            port: info.port,
-            circuit: circuit::adapt(placed),
-        })
+        if let Err(why) = &placed {
+            log::info!("call to {called} failed: {why}");
+        }
+        placed
     }
 
     async fn send_ui(
@@ -355,26 +294,32 @@ impl Attached {
         path: &[station::Id],
         payload: Bytes,
     ) -> Result<(), ProtocolError> {
-        let mut binds = self.binds.lock().await;
-        let key = (port.clone(), src);
-        if !binds.contains_key(&key) {
-            let bind = self
-                .handle()?
-                .bind(port.clone(), packet::Bound::Ax25 { address: src, pids: Vec::new() })
-                .await
-                .map_err(failed)?;
-            binds.insert(key.clone(), bind);
-        }
-        let pid = packet::ClientPid::try_from(0xF0).map_err(failed)?;
-        let sent = match binds.get(&key) {
-            Some(bind) => bind.send_ui(dst, path, pid, payload).await,
-            None => return Err(failed("no bind")),
+        let send = ax25::Send {
+            port: port.clone(),
+            source: src,
+            destination: dst,
+            via: calls::path(path).map_err(failed)?,
+            pid: ax25::ClientPid::TEXT,
+            info: payload,
+            mode: None,
         };
-        if sent.is_err() {
-            binds.remove(&key);
-        }
-        sent.map(|_| ()).map_err(failed)
+        self.handle()?.send(send).await.map_err(failed)
     }
+}
+
+async fn place<P: Carries>(
+    handle: &Handle,
+    dial: P::Dial,
+) -> Result<session::Established, ProtocolError> {
+    let dialing = handle.dial::<P>(dial).await.map_err(failed)?;
+    let placed = dialing.connected().await.map_err(calls::not_connected)?;
+    let info = P::info(placed.established(), CircuitId(placed.number()));
+    Ok(session::Established {
+        id: info.circuit,
+        protocol: info.protocol,
+        port: info.port,
+        circuit: circuit::adapt(placed),
+    })
 }
 
 fn failed(why: impl std::fmt::Display) -> ProtocolError {
@@ -397,10 +342,10 @@ impl Ports {
 struct Attaching {
     channel: tonic::transport::Channel,
     listeners: Listeners,
-    identity: Option<packet::Identity>,
-    monitor: broadcast::Sender<MonitorEvent>,
+    identity: Option<Identity>,
+    monitor: broadcast::Sender<Event>,
     ports: Arc<Ports>,
-    registered: watch::Sender<Option<packet::Handle>>,
+    registered: watch::Sender<Option<Handle>>,
 }
 
 impl Attaching {
@@ -409,40 +354,39 @@ impl Attaching {
         self.configure(&handle).await;
         self.offer(&handle).await;
         let _ = self.registered.send(Some(handle.clone()));
-        tokio::spawn(monitor(handle.clone(), self.monitor.clone()));
-        let router = wanted(router).await;
-        let mut tasks = tokio::task::JoinSet::new();
-        for request in self.listeners.requests(&self.ports.offered()) {
-            tasks.spawn(answer(handle.clone(), request, router.clone()));
-        }
-        let mut restarts = handle.instance();
-        while restarts.changed().await.is_ok() {
-            self.configure(&handle).await;
-            self.offer(&handle).await;
-        }
-        tasks.join_all().await;
+        let answering = async {
+            let station = wanted(router).await;
+            let (listeners, offered) = (self.listeners.clone(), self.ports.offered());
+            listening::answer(&handle, listeners, self.identity.as_ref(), offered, station).await;
+        };
+        let mut registrations = handle.registration();
+        let reconfiguring = async {
+            while registrations.changed().await.is_ok() {
+                self.configure(&handle).await;
+                self.offer(&handle).await;
+            }
+        };
+        tokio::join!(monitor(&handle, &self.monitor), answering, reconfiguring);
     }
 
-    async fn register(&self) -> packet::Handle {
+    async fn register(&self) -> Handle {
         retrying()
-            .until_ok("packetd is out of reach", || packet::Handle::register(self.channel.clone()))
+            .until_ok("packetd is out of reach", || Handle::register(self.channel.clone()))
             .await
     }
 
-    async fn configure(&self, handle: &packet::Handle) {
+    async fn configure(&self, handle: &Handle) {
         let Some(identity) = &self.identity else { return };
         match identity.apply(handle).await {
-            Ok(applied) => {
-                log::info!("packetd configured: generation {}", applied.generation);
-            }
+            Ok(generation) => log::info!("packetd configured: generation {generation}"),
             Err(why) => log::warn!("packetd will not take the station's identity: {why}"),
         }
     }
 
-    async fn offer(&self, handle: &packet::Handle) {
+    async fn offer(&self, handle: &Handle) {
         match handle.ports().await {
-            Ok(names) => {
-                let offered = wire::offered(names);
+            Ok(ports) => {
+                let offered = wire::offered(ports);
                 log::info!("packetd offers {} port(s)", offered.len());
                 self.ports.offer(offered);
             }
@@ -465,48 +409,16 @@ async fn wanted(
     }
 }
 
-async fn answer(handle: packet::Handle, on: packet::Listen, router: Arc<dyn session::Router>) {
-    let mut backoff = retrying();
-    let mut listener = loop {
-        match handle.listen(on.clone()).await {
-            Ok(listener) => break listener,
-            Err(why) => {
-                log::warn!("packetd will not listen for {on:?}: {why}");
-                if why.reason() == Some(packet_api::v0::ErrorReason::ProtocolNotOffered) {
-                    return;
-                }
-                tokio::time::sleep(backoff.wait()).await;
-            }
-        }
+async fn monitor(handle: &Handle, events: &broadcast::Sender<Event>) {
+    let everything = Watch {
+        watched: Watched::Both,
+        ports: Vec::new(),
+        directions: Vec::new(),
+        ax25: None,
+        arngll: None,
     };
-    loop {
-        let held = listener.next().await;
-        let router = router.clone();
-        tokio::spawn(async move { take(held, &router).await });
-    }
-}
-
-async fn take(held: packet::Held, router: &Arc<dyn session::Router>) {
-    let mut taken = match held.accept().await {
-        Ok(taken) => taken,
-        Err(why) => {
-            log::info!("a held call could not be accepted: {why}");
-            return;
-        }
-    };
-    match taken.established().await {
-        Ok(established) => {
-            let info = wire::info(&established);
-            log::info!("{} called {}", info.remote, info.local);
-            router.route(info, circuit::adapt(taken)).await;
-        }
-        Err(why) => log::info!("a call accepted ended before it came up: {why}"),
-    }
-}
-
-async fn monitor(handle: packet::Handle, events: broadcast::Sender<MonitorEvent>) {
     let mut monitor = loop {
-        match handle.monitor(Vec::new()).await {
+        match handle.monitor(everything.clone()).await {
             Ok(monitor) => break monitor,
             Err(why) => {
                 log::warn!("packetd will not be monitored: {why}");
@@ -514,8 +426,8 @@ async fn monitor(handle: packet::Handle, events: broadcast::Sender<MonitorEvent>
             }
         }
     };
-    loop {
-        let _ = events.send(monitor.next().await);
+    while let Some(event) = monitor.next().await {
+        let _ = events.send(event);
     }
 }
 
@@ -537,10 +449,9 @@ pub enum Attachment {
 impl From<Result<&transport::Status, &ProtocolError>> for Attachment {
     fn from(status: Result<&transport::Status, &ProtocolError>) -> Self {
         match status {
-            Ok(status) => Self::Attached {
-                listeners: status.listeners.len(),
-                circuits: status.circuits.len(),
-            },
+            Ok(status) => {
+                Self::Attached { listeners: status.listeners, circuits: status.circuits.len() }
+            }
             Err(ProtocolError::NotConfigured) => Self::NotAttached,
             Err(why) => Self::OutOfReach(why.to_string()),
         }

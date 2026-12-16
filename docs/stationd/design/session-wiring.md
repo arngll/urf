@@ -127,14 +127,15 @@ building it, so the next reader does not rediscover them:
 * **A caller is the operator the engine names, else the address.**
   `urf::session::Info` names each end as `packet.v1` does — a
   station or an X.121 number — and the operator behind the circuit
-  where the caller's `user` reports one; the station listens for
-  whatever is dialled over ROSE, since no service addresses an X.121
-  number.  A NET/ROM or ROSE caller gets a session as that operator,
-  with the node or the X.121 number as the session's remote.  A ROSE
-  caller the engine
-  names no operator for is an X.121 number and nothing else, so the
-  router declines the circuit rather than run a session under a name
-  that is not theirs.
+  where the caller's `user` reports one.  No service addresses an X.121
+  number, and a ROSE endpoint always names a callsign, so over ROSE the
+  node answers at each of the ROSE node's addresses, for calls to the
+  station callsign or to the ROSE node's own; a call to another
+  callsign there is refused.  The addresses are those the station's
+  configuration states, and when it states no identity at all they are
+  read from packetd's, which `packetctl` set, and read again every
+  thirty seconds.  A NET/ROM or ROSE caller gets a session as that
+  operator, with the node or the X.121 number as the session's remote.
 * **A link the node places names who placed it.**  `CONNECT` places
   an AX.25 link from the callsign of the user who typed it, as LinBPQ
   does (`Cmd.c`, `CMDC00`), so the far end hears and lists the

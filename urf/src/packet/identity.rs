@@ -2,55 +2,37 @@
 
 pub(crate) mod parse;
 
-use packet_api::v0 as v1;
-use v1::route_add_request::Protocol as Add;
-use v1::route_remove_request::Protocol as Remove;
-
-use crate::packet::{Error, Handle};
+use crate::packet_v1::{Error, Handle};
 use crate::types::netrom::Alias;
-use crate::types::{arngll, port, rose, station};
+use crate::types::netrom::routing::Quality;
+use crate::types::station::Id;
+use crate::types::{arngll, port};
+use crate::wire::ax25::Path;
+use crate::wire::netrom::{self, NeighborSettings};
+use crate::wire::rose;
+use crate::wire::station::{
+    self, Configure, Neighbor, NeighborRemove, NeighborStatus, PortIdentity, RouteRemove,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetromRoute {
-    pub neighbour: station::Id,
+    pub neighbor: Id,
     pub port: port::Name,
-    pub quality: u8,
+    pub quality: Quality,
     pub inp3: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Netrom {
+    pub id: Id,
+    pub alias: Option<Alias>,
+    pub routes: Vec<NetromRoute>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rose {
-    pub callsign: station::Id,
-    pub addresses: Vec<rose::Address>,
-    pub routes: Vec<RoseRoute>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RoseDigits(u8);
-
-impl RoseDigits {
-    pub const fn new(digits: u8) -> Option<Self> {
-        if digits <= 10 { Some(Self(digits)) } else { None }
-    }
-
-    pub const fn get(self) -> u8 {
-        self.0
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoseRoute {
-    pub prefix: rose::Address,
-    pub digits: RoseDigits,
-    pub neighbour: station::Id,
-    pub port: port::Name,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Port {
-    pub name: port::Name,
-    pub callsign: Option<station::Id>,
-    pub digipeat: Vec<station::Id>,
+    pub node: rose::Node,
+    pub routes: Vec<rose::Route>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -77,7 +59,7 @@ pub enum FileError {
     Refused(#[from] Refused),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub packetd: Option<crate::dial::Address>,
     pub identity: Identity,
@@ -89,17 +71,11 @@ impl File {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Identity {
-    configure: v1::ConfigureRequest,
-    routes: Vec<Add>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Netrom {
-    pub id: station::Id,
-    pub alias: Option<Alias>,
-    pub routes: Vec<NetromRoute>,
+pub struct Identity {
+    pub station: station::Identity,
+    pub neighbors: Vec<Neighbor>,
+    pub routes: Vec<rose::Route>,
 }
 
 impl Identity {
@@ -107,103 +83,75 @@ impl Identity {
         netrom: Option<&Netrom>,
         rose: Option<&Rose>,
         arngll: Option<arngll::Address>,
-        ports: &[Port],
+        ports: &[PortIdentity],
     ) -> Self {
-        let node = netrom.map(|netrom| node(netrom.id, netrom.alias));
-        let routes = routes(netrom.map_or(&[], |netrom| &netrom.routes), rose);
-        Self { configure: configure(node, rose, arngll, ports), routes }
+        let routes = rose.map_or_else(Vec::new, |rose| rose.routes.clone());
+        Self {
+            station: station::Identity {
+                netrom: netrom.map(|n| netrom::Node { callsign: n.id, alias: n.alias }),
+                rose: rose.map(|rose| rose.node.clone()),
+                arngll,
+                ports: ports.to_vec(),
+            },
+            neighbors: neighbors(netrom.map_or(&[], |netrom| &netrom.routes), &routes),
+            routes,
+        }
     }
 
-    pub fn configure(&self) -> &v1::ConfigureRequest {
-        &self.configure
-    }
-
-    pub fn routes(&self) -> &[Add] {
-        &self.routes
-    }
-
-    pub async fn apply(&self, handle: &Handle) -> Result<v1::ConfigureReply, Error> {
-        let applied = handle.configure(self.configure.clone()).await?;
-        let tables = handle.route_stat().await?;
-        for stale in stale(&tables, &self.routes) {
-            handle.route_remove(v1::RouteRemoveRequest { protocol: Some(stale) }).await?;
+    pub async fn apply(&self, handle: &Handle) -> Result<u64, Error> {
+        let configure = Configure { identity: self.station.clone(), expected_generation: None };
+        let generation = handle.configure(configure).await?;
+        for stale in stale_routes(&handle.routes().await?.rose, &self.routes) {
+            handle.route_remove(stale).await?;
+        }
+        for stale in stale_neighbors(&handle.neighbors().await?, &self.neighbors) {
+            handle.neighbor_remove(stale).await?;
+        }
+        for neighbor in &self.neighbors {
+            handle.neighbor_add(neighbor.clone()).await?;
         }
         for route in &self.routes {
-            handle.route_add(v1::RouteAddRequest { protocol: Some(route.clone()) }).await?;
+            handle.route_add(route.clone()).await?;
         }
-        Ok(applied)
+        Ok(generation)
     }
 }
 
-fn node(callsign: station::Id, alias: Option<Alias>) -> v1::netrom::Node {
-    v1::netrom::Node { callsign: Some(callsign.into()), alias: alias.map(Into::into) }
+fn same(a: &Neighbor, b: &Neighbor) -> bool {
+    (a.callsign, &a.port) == (b.callsign, &b.port)
 }
 
-fn configure(
-    node: Option<v1::netrom::Node>,
-    rose: Option<&Rose>,
-    arngll: Option<arngll::Address>,
-    ports: &[Port],
-) -> v1::ConfigureRequest {
-    v1::ConfigureRequest {
-        expected_generation: None,
-        netrom: node,
-        rose: rose.map(|rose| v1::rose::Node {
-            callsign: Some(rose.callsign.into()),
-            addresses: rose.addresses.iter().copied().map(Into::into).collect(),
-        }),
-        arngll: arngll.map(Into::into),
-        ports: ports
-            .iter()
-            .map(|port| v1::PortIdentity {
-                port: port.name.to_string(),
-                digipeat: port.digipeat.iter().copied().map(Into::into).collect(),
-                callsign: port.callsign.map(Into::into),
-            })
-            .collect(),
-    }
+fn neighbor(callsign: Id, port: &port::Name, netrom: Option<NeighborSettings>) -> Neighbor {
+    Neighbor { port: port.clone(), callsign, via: Path::DIRECT, mode: None, netrom }
 }
 
-fn routes(netrom: &[NetromRoute], rose: Option<&Rose>) -> Vec<Add> {
+fn neighbors(netrom: &[NetromRoute], rose: &[rose::Route]) -> Vec<Neighbor> {
     let netrom = netrom.iter().map(|r| {
-        Add::Netrom(v1::netrom::Route {
-            neighbour: Some(r.neighbour.into()),
-            port: r.port.to_string(),
-            quality: u32::from(r.quality),
-            inp3: r.inp3,
-        })
+        let settings = NeighborSettings { quality: Some(r.quality), inp3: r.inp3 };
+        neighbor(r.neighbor, &r.port, Some(settings))
     });
-    let rose = rose.iter().flat_map(|r| &r.routes).map(|r| {
-        Add::Rose(v1::rose::Route {
-            prefix: Some(r.prefix.into()),
-            digits: u32::from(r.digits.get()),
-            neighbour: Some(r.neighbour.into()),
-            port: r.port.to_string(),
-        })
-    });
-    netrom.chain(rose).collect()
+    let mut named: Vec<Neighbor> = netrom.collect();
+    for route in rose {
+        let through = neighbor(route.neighbor, &route.port, None);
+        if !named.iter().any(|n| same(n, &through)) {
+            named.push(through);
+        }
+    }
+    named
 }
 
-fn stale(tables: &v1::RouteStatReply, wanted: &[Add]) -> Vec<Remove> {
-    let wanted_netrom = |n: &v1::netrom::Neighbour| {
-        wanted
-            .iter()
-            .any(|w| matches!(w, Add::Netrom(r) if r.neighbour == n.node && r.port == n.port))
-    };
-    let netrom = tables.neighbours.iter().filter(|n| n.locked && !wanted_netrom(n)).map(|n| {
-        Remove::Netrom(v1::netrom::Route {
-            neighbour: n.node.clone(),
-            port: n.port.clone(),
-            quality: n.quality,
-            inp3: n.inp3,
-        })
-    });
-    let rose = tables
-        .rose
+fn stale_neighbors(table: &[NeighborStatus], wanted: &[Neighbor]) -> Vec<NeighborRemove> {
+    table
         .iter()
-        .filter(|r| !wanted.iter().any(|w| matches!(w, Add::Rose(want) if want == *r)))
-        .map(|r| Remove::Rose(r.clone()));
-    netrom.chain(rose).collect()
+        .filter(|status| status.configured)
+        .map(|status| &status.neighbor)
+        .filter(|there| !wanted.iter().any(|w| same(w, there)))
+        .map(|there| NeighborRemove { port: there.port.clone(), callsign: there.callsign })
+        .collect()
+}
+
+fn stale_routes(there: &[rose::Route], wanted: &[rose::Route]) -> Vec<RouteRemove> {
+    there.iter().filter(|r| !wanted.contains(r)).cloned().map(RouteRemove::Rose).collect()
 }
 
 #[cfg(test)]

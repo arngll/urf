@@ -152,8 +152,8 @@ impl ParsedConfig {
 
     /// Access the inner config without finalization (for tests and tools
     /// that don't need path injection).
-    #[cfg(test)]
-    pub(crate) fn into_config(self) -> Config {
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn into_config(self) -> Config {
         self.0
     }
 }
@@ -974,7 +974,7 @@ pub struct Config {
     pub netrom: Option<identity::Netrom>,
     pub rose: Option<identity::Rose>,
     pub arngll: Option<crate::types::arngll::Address>,
-    pub ports: Vec<identity::Port>,
+    pub ports: Vec<crate::wire::station::PortIdentity>,
     pub tls: Option<Tls>,
     /// Where packetd is (`None` = unattached).
     pub tnc: Option<TncConfig>,

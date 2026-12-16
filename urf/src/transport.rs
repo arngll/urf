@@ -154,15 +154,6 @@ impl std::str::FromStr for Address {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListenerStatus {
-    pub protocol: Protocol,
-    pub address: Option<Address>,
-    pub ports: Vec<port::Name>,
-    pub backlog: u32,
-    pub pending: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CircuitStatus {
     pub circuit: CircuitId,
     pub protocol: Protocol,
@@ -176,7 +167,7 @@ pub struct CircuitStatus {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
-    pub listeners: Vec<ListenerStatus>,
+    pub listeners: usize,
     pub circuits: Vec<CircuitStatus>,
 }
 

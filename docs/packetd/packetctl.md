@@ -31,10 +31,10 @@ restarts.
 | `packetctl --check` | Reads the file and prints what `apply` would send, without reaching packetd. |
 | `packetctl identity` | Prints the identity in force (`Configuration`). |
 | `packetctl routes` | Prints the tables (`RouteStat`). |
-| `packetctl route add netrom NEIGHBOUR PORT [QUALITY] [--inp3]` | Adds or changes one static NET/ROM route. |
-| `packetctl route add rose PREFIX MASK NEIGHBOUR PORT` | Adds one static ROSE route. |
-| `packetctl route remove netrom NEIGHBOUR PORT` | Removes one. |
-| `packetctl route remove rose PREFIX MASK NEIGHBOUR PORT` | Removes one. |
+| `packetctl route add netrom NEIGHBOR PORT [QUALITY] [--inp3]` | Adds or changes one static NET/ROM route. |
+| `packetctl route add rose PREFIX MASK NEIGHBOR PORT` | Adds one static ROSE route. |
+| `packetctl route remove netrom NEIGHBOR PORT` | Removes one. |
+| `packetctl route remove rose PREFIX MASK NEIGHBOR PORT` | Removes one. |
 | `packetctl route forget NODE` | Forgets a learned NET/ROM destination. |
 
 packetd is reached at `--packetd`, else at the file's `packetd`
@@ -75,9 +75,9 @@ port "vhf1" {
 |---|---|
 | `packetd { address unix\|url ... }` | Where packetd serves `packet.v1`. |
 | `netrom { id; alias }` | The NET/ROM node: the callsign its links, circuits and NODES are from, and the alias NODES gives it, none when unset.  Without this block packetd runs no NET/ROM. |
-| `netrom { route NEIGHBOUR port= quality= inp3= }` | A static NET/ROM route: the neighbour locked on the port at the quality, 0 to 255, and placed and measured by INP3 with `inp3=#true`. |
+| `netrom { route NEIGHBOR port= quality= inp3= }` | A static NET/ROM route: the neighbor locked on the port at the quality, 1 to 255, and placed and measured by INP3 with `inp3=#true`. |
 | `rose { callsign; address ... }` | The ROSE node: its L2 callsign and every X.121 address it answers for, one `address` each.  Without this block packetd runs no ROSE. |
-| `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses beginning with the prefix, 1 to 10 digits, go to the neighbour on the port.  `mask` counts the digits that match, the prefix's length unless given.  Routes for one prefix are tried in the order the file gives them. |
+| `rose { route PREFIX via= port= mask= }` | A static ROSE route: calls for addresses beginning with the prefix, 1 to 10 digits, go to the neighbor on the port.  `mask` counts the digits that match, the prefix's length unless given.  Routes for one prefix are tried in the order the file gives them. |
 | `arngll { address }` | The station's ARNGLL address. |
 | `port NAME { callsign; digipeat ... }` | The port's callsign, the NET/ROM node's or else the ROSE node's when unset, and the aliases it repeats for. |
 

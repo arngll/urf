@@ -59,6 +59,8 @@ pub enum LossReason {
     Reassembly,
     #[strum(serialize = "lost while detached")]
     Detached,
+    #[strum(serialize = "lost")]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

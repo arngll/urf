@@ -173,7 +173,7 @@ NET/ROM (usrv-6so.227).
 | --- | --- | --- | --- |
 | `netrom.id` | station ID | required in the block | The station ID NET/ROM circuits are addressed to, when it is not `station.id`. |
 | `netrom.alias` | NET/ROM alias | none | The node's alias: what NODES calls it, and what the prompt and INFO show. |
-| `netrom.route` | neighbour, `port=`, `quality=`, `inp3=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbour locked at that quality (0 to 255), measured by INP3 when `inp3` is `#true`. |
+| `netrom.route` | neighbor, `port=`, `quality=`, `inp3=`, repeats | none | A static NET/ROM route: `route "VK2DOT" port="vhf" quality=200 inp3=#true`, the neighbor locked at that quality (1 to 255), measured by INP3 when `inp3` is `#true`. |
 
 stationd gives packetd the station's identity and static routes with
 `Configure` and the `Route*` operations (packet-api.md, "The Station"),
@@ -190,7 +190,7 @@ The ROSE node, in the grammar `packetctl.kdl` shares.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `rose.callsign` | station ID | required in the block | The ROSE layer 2 callsign. |
-| `rose.address` | X.121 address, repeats | none | The node's ten-digit addresses: `address "3100555123"`. |
+| `rose.address` | X.121 address, repeats | required in the block | The node's ten-digit addresses: `address "3100555123"`. |
 | `rose.route` | prefix, `via=`, `port=`, `mask=`, repeats | none | A static ROSE route: `route "3100" via="VK2DOT" port="vhf" mask=4`, the prefix 1 to 10 digits, the mask 0 to 10 significant digits and by default the prefix's length. |
 
 ## `arngll` (stationd)

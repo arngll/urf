@@ -2,15 +2,17 @@
 
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
-use super::{
-    File, FileError, Identity, Netrom, NetromRoute, Port, Refused, Rose, RoseDigits, RoseRoute,
-};
+use super::{File, FileError, Identity, Netrom, NetromRoute, Refused, Rose};
 use crate::kdl::schema::{
     Args, Key, Positional, SERVICE_ADDRESS, Section, Type, key, some_values, values, with,
 };
 use crate::kdl::{kdl_children, kdl_str, nodes_named};
 use crate::types::netrom::Alias;
-use crate::types::{arngll, port, rose, station};
+use crate::types::netrom::routing::Quality;
+use crate::types::rose::Address;
+use crate::types::{arngll, port, station};
+use crate::wire::station::PortIdentity;
+use crate::wire::{Bounded, rose};
 
 const NETROM_ROUTE: Key = with(
     "route",
@@ -114,37 +116,39 @@ fn port_named(key: &str, text: &str) -> Result<port::Name, Refused> {
     port::Name::parse(text).map_err(|e| invalid(key, text, e.to_string()))
 }
 
-fn x121(key: &str, text: &str) -> Result<rose::Address, Refused> {
-    rose::Address::parse(text).map_err(|e| invalid(key, text, e.to_string()))
+fn x121(key: &str, text: &str) -> Result<Address, Refused> {
+    Address::parse(text).map_err(|e| invalid(key, text, e.to_string()))
 }
 
 fn netrom_route(node: &KdlNode) -> Result<NetromRoute, Refused> {
     const KEY: &str = "netrom route";
-    let neighbour = station_id_of(KEY, positional(node, KEY)?)?;
+    let neighbor = station_id_of(KEY, positional(node, KEY)?)?;
     let port = port_named(KEY, named_string(node, KEY, "port")?)?;
     let quality = node.get("quality").ok_or_else(|| Refused::Missing(format!("{KEY} quality")))?;
     let quality = quality
         .as_integer()
         .and_then(|q| u8::try_from(q).ok())
-        .ok_or_else(|| invalid(KEY, quality, "a quality is 0 to 255"))?;
+        .and_then(Quality::new)
+        .ok_or_else(|| invalid(KEY, quality, "a quality is 1 to 255"))?;
     let inp3 = match node.get("inp3") {
         None => false,
         Some(v) => v.as_bool().ok_or_else(|| invalid(KEY, v, "inp3 is #true or #false"))?,
     };
-    Ok(NetromRoute { neighbour, port, quality, inp3 })
+    Ok(NetromRoute { neighbor, port, quality, inp3 })
 }
 
 pub(crate) fn rose(doc: &KdlDocument) -> Result<Rose, Refused> {
     let callsign =
         kdl_station_id(doc, "callsign")?.ok_or_else(|| Refused::Missing("rose callsign".into()))?;
-    let addresses = nodes_named(doc, "address")
-        .map(|node| x121("rose address", positional(node, "rose address")?))
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut addresses = nodes_named(doc, "address")
+        .map(|node| x121("rose address", positional(node, "rose address")?));
+    let address = addresses.next().ok_or_else(|| Refused::Missing("rose address".into()))??;
+    let coverage = addresses.collect::<Result<Vec<_>, _>>()?;
     let routes = nodes_named(doc, "route").map(rose_route).collect::<Result<Vec<_>, _>>()?;
-    Ok(Rose { callsign, addresses, routes })
+    Ok(Rose { node: rose::Node { callsign, address, coverage }, routes })
 }
 
-fn rose_route(node: &KdlNode) -> Result<RoseRoute, Refused> {
+fn rose_route(node: &KdlNode) -> Result<rose::Route, Refused> {
     const KEY: &str = "rose route";
     let digits = positional(node, KEY)?;
     let length = u8::try_from(digits.len())
@@ -153,10 +157,8 @@ fn rose_route(node: &KdlNode) -> Result<RoseRoute, Refused> {
         .ok_or_else(|| invalid(KEY, digits, "a prefix is 1 to 10 digits"))?;
     let prefix = x121(KEY, &format!("{digits:0<10}"))?;
     let digits = match node.get("mask") {
-        None => RoseDigits::new(length),
-        Some(mask) => {
-            mask.as_integer().and_then(|m| u8::try_from(m).ok()).and_then(RoseDigits::new)
-        }
+        None => Bounded::new(u32::from(length)),
+        Some(mask) => mask.as_integer().and_then(|m| u32::try_from(m).ok()).and_then(Bounded::new),
     }
     .ok_or_else(|| {
         invalid(
@@ -165,15 +167,15 @@ fn rose_route(node: &KdlNode) -> Result<RoseRoute, Refused> {
             "a mask is 0 to 10 digits",
         )
     })?;
-    let neighbour = station_id_of(KEY, named_string(node, KEY, "via")?)?;
+    let neighbor = station_id_of(KEY, named_string(node, KEY, "via")?)?;
     let port = port_named(KEY, named_string(node, KEY, "port")?)?;
-    Ok(RoseRoute { prefix, digits, neighbour, port })
+    Ok(rose::Route { prefix, digits, neighbor, port })
 }
 
-pub(crate) fn port(node: &KdlNode) -> Result<Port, Refused> {
+pub(crate) fn port(node: &KdlNode) -> Result<PortIdentity, Refused> {
     let name = port_named("port", positional(node, "port")?)?;
     let key = format!("port {name}");
-    let mut port = Port { name, callsign: None, digipeat: Vec::new() };
+    let mut port = PortIdentity { port: name, digipeat: Vec::new(), callsign: None };
     let Some(doc) = node.children() else { return Ok(port) };
     port.callsign = kdl_station_id(doc, "callsign")?;
     for digipeat in nodes_named(doc, "digipeat") {

@@ -279,5 +279,7 @@ impl Held {
     }
 }
 
+#[cfg(all(feature = "full", any(test, feature = "test-util")))]
+pub mod double;
 #[cfg(test)]
 mod tests;
