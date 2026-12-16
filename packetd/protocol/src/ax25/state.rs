@@ -2431,6 +2431,10 @@ impl LinkContext {
         self.timing.measured(round_trip);
     }
 
+    pub fn round_trip(&self) -> Option<Duration> {
+        self.timing.round_trip()
+    }
+
     pub fn params(&self) -> &NegotiatedParams {
         &self.params
     }

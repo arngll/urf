@@ -22,7 +22,7 @@ use protocol::seq::Window;
 use protocol::timers::{Attempt, TimerChange};
 use urf::wire::Bounded;
 use urf::wire::ax25::{self, OptionName, Setting};
-use urf_protocol::ax25::{Modulus, Pid};
+use urf_protocol::ax25::{ControlField, Modulus, Pid, SupervisoryKind};
 
 use crate::deadlines::Deadlines;
 use crate::session;
@@ -84,6 +84,7 @@ pub(crate) struct LinkThread {
     /// told that instead.
     session_connected: bool,
     ends_as: Option<session::Closed>,
+    figures: session::Figures,
     /// The digipeaters this link's frames go by: what the caller
     /// named, or, for a link a peer opened, the way its request came,
     /// the other way about.
@@ -194,6 +195,13 @@ struct Pending {
     tap: Option<(Owner, switch::Tapped)>,
 }
 
+fn rejects(control: ControlField) -> bool {
+    let ControlField::S { kind, .. } = control else {
+        return false;
+    };
+    matches!(kind, SupervisoryKind::Rej | SupervisoryKind::Srej)
+}
+
 /// What the session is told of a compressed batch that could not be
 /// read.
 fn loss_of(error: &compress::Error) -> session::Loss {
@@ -244,6 +252,7 @@ impl LinkThread {
             pending: Pending::default(),
             session_connected: false,
             ends_as: None,
+            figures: session::Figures::default(),
             route: born.origin.route(),
             origin: born.origin,
         };
@@ -477,6 +486,7 @@ impl LinkThread {
         self.offer_held();
         self.disconnect_if_sent();
         self.report_outstanding();
+        self.report_figures();
         if self.finished() {
             debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
@@ -589,6 +599,7 @@ impl LinkThread {
             self.repeated(&frame);
             return;
         }
+        self.figures.frames.hear(self.timing.now);
         match frame.into_frame(self.ctx.modulus()) {
             Ok(frame) => {
                 trace!(
@@ -664,6 +675,7 @@ impl LinkThread {
                 // Accepted here and answered for later: the session is
                 // entitled to assume we keep what we take.
                 self.queued.held = Some(Held::whole(Written { pid, data, paclen }));
+                self.figures.taken += 1;
             }
             session::Request::Ax25(tuning) => self.tune(tuning),
             session::Request::Qualified(_)
@@ -803,6 +815,18 @@ impl LinkThread {
                 unacked: self.link.outstanding(),
                 tries: self.link.tries(),
             });
+        }
+    }
+
+    fn report_figures(&mut self) {
+        self.figures.sending = session::Sending {
+            round_trip: self.ctx.round_trip(),
+            window: self.link.window(&self.ctx),
+            unsent: usize::from(!self.queued.is_empty()),
+            unacknowledged: self.link.outstanding().into(),
+        };
+        if let Some(session) = &self.session {
+            session.report_figures(self.figures);
         }
     }
 
@@ -1582,10 +1606,12 @@ impl LinkThread {
             );
             self.route.address(&mut frame);
             next_hop = Some(frame.path().next_hop());
+            self.figures.frames.send(rejects(frame.control()));
             crate::metrics::record_frame_transmitted(&self.port_name);
             self.switch.transmit_on_port(self.port_id, frame.encode(), self.mode);
         }
         let sent_again = self.link.take_sent_again();
+        self.figures.frames.again += sent_again;
         if let Some(next_hop) = next_hop.filter(|_| sent_again > 0) {
             self.switch.sent_again(self.port_id, next_hop, sent_again);
         }
@@ -1728,6 +1754,8 @@ impl LinkThread {
         let why = self.ends_as.take().unwrap_or(why);
         self.session_connected = false;
         self.queued.disconnect_when_sent = false;
+        self.report_figures();
+        self.figures = session::Figures::default();
         self.cut_short();
         let unread = std::mem::take(&mut self.pending.text);
         if let Some(attached) = self.session.take() {

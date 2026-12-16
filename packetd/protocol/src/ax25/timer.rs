@@ -77,6 +77,10 @@ impl Timing {
         self.measured.update(round_trip);
     }
 
+    pub fn round_trip(&self) -> Option<Duration> {
+        self.measured.srtt()
+    }
+
     /// What an enquiry's round trip is short of a data frame's: a
     /// longest frame's time on the air both ways, and the `turnaround`
     /// a peer may take before acknowledging data.
@@ -146,6 +150,10 @@ impl JacobsonKarels {
                 rttvar_us: (rttvar_us * 3 + srtt_us.abs_diff(r)) / 4,
             },
         });
+    }
+
+    pub fn srtt(&self) -> Option<Duration> {
+        self.estimate.as_ref().map(|estimate| Duration::from_micros(estimate.srtt_us))
     }
 
     /// Compute RTO: `SRTT + max(G, 4 * RTTVAR)` where G is clock

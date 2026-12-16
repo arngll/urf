@@ -55,7 +55,7 @@ use crate::listener::Incoming;
 use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Piece, Serving};
-use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request};
+use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
 
@@ -483,6 +483,7 @@ impl served::Thread for Rose {
             Picked::Command(Command::Connect { dial, session }) => self.connect(*dial, session),
             Picked::Command(Command::Routes(routes)) => self.routes = routes,
             Picked::Session(key, Ok(Request::Data { data, .. })) => {
+                self.served_mut(key).into_iter().for_each(served::Served::took);
                 self.drive(key, |c| c.send(data, false));
             }
             Picked::Session(key, Ok(Request::Rose(tuning))) => self.tune(key, tuning),
@@ -490,6 +491,7 @@ impl served::Thread for Rose {
                 debug!(via = %key.0.id, lci = %key.1, ?request, "not ROSE's; dropped");
             }
             Picked::Session(key, Ok(Request::Qualified(data))) => {
+                self.served_mut(key).into_iter().for_each(served::Served::took);
                 self.drive(key, |c| c.send(data, true));
             }
             Picked::Session(key, Ok(Request::Disconnect(clear))) => {
@@ -762,6 +764,10 @@ impl Rose {
     /// this node placed sends it to the next alternative that can take
     /// it, and the rest drives the call.
     fn on_call_packet(&mut self, key: CallKey, packet: &Packet) {
+        let now = self.now;
+        if let Some(served) = self.served_mut(key) {
+            served.heard(now);
+        }
         if let PacketBody::ClearRequest { cause, .. } = packet.body
             && tries_next(cause)
             && self.place_next(key)
@@ -1376,6 +1382,7 @@ impl Rose {
     /// word to its session.
     fn apply(&mut self, key: CallKey, effects: state::Effects) {
         let (via, lci) = key;
+        self.report_figures(key, &effects);
         for packet in effects.transmit {
             self.send_on(via, packet);
         }
@@ -1397,6 +1404,16 @@ impl Rose {
                 }
             }
         }
+    }
+
+    fn report_figures(&mut self, key: CallKey, effects: &state::Effects) {
+        let Some(Served { call, session, .. }) = self.calls.get_mut(&key) else {
+            return;
+        };
+        for packet in &effects.transmit {
+            session.sent(matches!(packet.body, PacketBody::Rej { .. }));
+        }
+        session.report(call.sent_again(), sending(call));
     }
 
     fn report_linked(&self, key: CallKey) {
@@ -1657,6 +1674,15 @@ fn value(params: &state::Params, name: OptionName) -> Option<Setting> {
             .and_then(urf::wire::Bounded::new)
             .map(Setting::Paclen),
         OptionName::Unspecified => None,
+    }
+}
+
+fn sending(call: &Call) -> Sending {
+    Sending {
+        round_trip: None,
+        window: call.params().window.get(),
+        unsent: call.unsent(),
+        unacknowledged: call.outstanding(),
     }
 }
 

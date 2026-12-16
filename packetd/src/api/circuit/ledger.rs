@@ -5,9 +5,22 @@ use std::collections::VecDeque;
 use urf::wire::calls::{Attach, AttachEvent, Cause, Event, Protocol};
 use urf::wire::{Local, Malformed};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Crossed {
+    pub(crate) packets: u64,
+    pub(crate) bytes: u64,
+}
+
+impl Crossed {
+    fn add(&mut self, bytes: usize) {
+        self.packets += 1;
+        self.bytes += bytes as u64;
+    }
+}
+
 pub(crate) struct Ledger<P: Protocol> {
-    accepted: u64,
-    delivered: u64,
+    accepted: Crossed,
+    delivered: Crossed,
     missed: u64,
     read: u64,
     unread: VecDeque<Event<P>>,
@@ -24,8 +37,8 @@ pub(crate) enum Resumed<P: Protocol> {
 impl<P: Protocol> Ledger<P> {
     pub(crate) fn new() -> Self {
         Self {
-            accepted: 0,
-            delivered: 0,
+            accepted: Crossed::default(),
+            delivered: Crossed::default(),
             missed: 0,
             read: 0,
             unread: VecDeque::new(),
@@ -35,15 +48,23 @@ impl<P: Protocol> Ledger<P> {
     }
 
     pub(crate) fn accept(&mut self, bytes: usize) {
-        self.accepted += bytes as u64;
+        self.accepted.add(bytes);
+    }
+
+    pub(crate) fn accepted(&self) -> Crossed {
+        self.accepted
+    }
+
+    pub(crate) fn delivered(&self) -> Crossed {
+        self.delivered
     }
 
     pub(crate) fn attached(&self) -> AttachEvent<P> {
-        AttachEvent::Attached { accepted: self.accepted }
+        AttachEvent::Attached { accepted: self.accepted.bytes }
     }
 
     pub(crate) fn deliver(&mut self, bytes: usize) {
-        self.delivered += bytes as u64;
+        self.delivered.add(bytes);
     }
 
     fn last(&self) -> u64 {
@@ -70,7 +91,7 @@ impl<P: Protocol> Ledger<P> {
     }
 
     pub(crate) fn resume(&mut self, attach: &Attach<P>) -> Result<Resumed<P>, Malformed> {
-        let most = self.delivered - self.missed;
+        let most = self.delivered.bytes - self.missed;
         let missed = most.checked_sub(attach.read).ok_or_else(|| {
             Malformed::new("attach.read", format!("{} is more than the {most} sent", attach.read))
         })?;

@@ -371,6 +371,7 @@ pub struct Circuit {
     /// NAK-driven resends in a row with nothing acknowledged since,
     /// bounded by N2 as T1 expiries are.
     naks: u8,
+    sent_again: u64,
     t1_running: bool,
 
     // Receiving.
@@ -426,6 +427,7 @@ impl Circuit {
             retries: 0,
             backoff: 0,
             naks: 0,
+            sent_again: 0,
             t1_running: false,
             last_acked: Seq::zero(Mod256),
             choked: false,
@@ -544,6 +546,18 @@ impl Circuit {
     /// Frames sent and not acknowledged.
     pub fn outstanding(&self) -> u8 {
         self.unacked.outstanding()
+    }
+
+    pub fn unsent(&self) -> usize {
+        self.outbox.iter().filter(|(more_follows, _)| !more_follows).count()
+    }
+
+    pub fn sent_again(&self) -> u64 {
+        self.sent_again
+    }
+
+    pub fn round_trip(&self) -> Option<Duration> {
+        self.rtt.srtt()
     }
 
     pub fn params(&self) -> &Params {
@@ -850,6 +864,7 @@ impl Circuit {
                 let again: Vec<(Seq<Mod256>, Held)> =
                     self.unacked.held().map(|(seq, held)| (seq, held.clone())).collect();
                 for (seq, held) in again {
+                    self.sent_again += 1;
                     self.send_information(&mut effects, remote, seq, &held);
                 }
                 self.pump(now, &mut effects, remote);
@@ -1079,6 +1094,7 @@ impl Circuit {
             // class of linux-netdev/mod-orphan PR 8; ukza-1nl.26).
             self.naks += 1;
             self.measuring = None;
+            self.sent_again += 1;
             self.send_information(effects, remote, seq, &first);
         }
         self.pump(now, effects, remote);

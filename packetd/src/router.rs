@@ -72,7 +72,7 @@ use crate::listener::{Called, Incoming, Kind};
 use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Piece, Served, Serving};
-use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request};
+use crate::session::{self, Attachment, Clear, Established, Progress, Received, Request, Sending};
 use crate::subscribers::{Subscription, Told};
 use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
@@ -333,6 +333,15 @@ fn tuned(params: &transport::Params, settings: &[Setting]) -> transport::Params 
         }
     }
     params
+}
+
+fn sending(circuit: &Circuit) -> Sending {
+    Sending {
+        round_trip: circuit.round_trip(),
+        window: circuit.at_once().get(),
+        unsent: circuit.unsent(),
+        unacknowledged: circuit.outstanding().into(),
+    }
 }
 
 fn value(circuit: &Circuit, name: OptionName) -> Option<Setting> {
@@ -602,6 +611,7 @@ impl served::Thread for Router {
             }
             Picked::Command(command) => self.on_command(command),
             Picked::Session(id, Ok(Request::Data { data, .. })) => {
+                self.served.get_mut(&id).into_iter().for_each(Served::took);
                 self.drive(id, |c| c.send(now, data));
             }
             Picked::Session(id, Ok(Request::Netrom(tuning))) => self.tune(id, tuning),
@@ -917,6 +927,9 @@ impl Router {
         match demuxed {
             Demuxed::Asked(id, asked) => self.asked(id, via, dialled, asked),
             Demuxed::On { circuit, local_node, effects } => {
+                if let Some(served) = self.served.get_mut(&circuit) {
+                    served.heard(self.now);
+                }
                 self.apply(circuit, local_node, origin, effects);
             }
             Demuxed::Unknown { named, answer } => self.unknown(via, origin, dialled, named, answer),
@@ -1197,6 +1210,7 @@ impl Router {
         if !effects.transmit.is_empty() {
             self.report_asking(id);
         }
+        self.report_figures(id, &effects);
         for out in effects.transmit {
             let frame = Frame::new(
                 NetworkHeader::new(local.into(), remote.into(), self.ttl),
@@ -1241,6 +1255,17 @@ impl Router {
             }
         }
         self.settle(id, remote);
+    }
+
+    fn report_figures(&mut self, id: CircuitId, effects: &Effects) {
+        let Some(served) = self.served.get_mut(&id) else {
+            return;
+        };
+        effects.transmit.iter().for_each(|out| served.sent(out.header.nak()));
+        match self.circuits.get(id) {
+            Some(circuit) => served.report(circuit.sent_again(), sending(circuit)),
+            None => served.report_frames(),
+        }
     }
 
     fn established(&self, id: CircuitId) -> Option<Established> {

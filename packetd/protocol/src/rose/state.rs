@@ -243,6 +243,8 @@ pub struct Call {
     rejects: u8,
     /// Data the window has not yet taken.
     outbox: VecDeque<Piece>,
+    again: usize,
+    sent_again: u64,
     /// The session has said goodbye and the CLEAR REQUEST is waiting
     /// on what it wrote; see `goodbye`.
     goodbye: Option<(Cause, u8)>,
@@ -322,6 +324,8 @@ impl Call {
             own_busy: false,
             taken_while_busy: 0,
             outbox: VecDeque::new(),
+            again: 0,
+            sent_again: 0,
             goodbye: None,
             clearing: Closed::Local { cause: Cause::DteOriginated, diagnostic: 0 },
         }
@@ -368,6 +372,18 @@ impl Call {
     /// Pieces waiting for the window.
     pub fn queued(&self) -> usize {
         self.outbox.len()
+    }
+
+    pub fn unsent(&self) -> usize {
+        self.outbox.iter().skip(self.again).filter(|piece| !piece.more).count()
+    }
+
+    pub fn outstanding(&self) -> usize {
+        self.again + usize::from(self.window.outstanding())
+    }
+
+    pub fn sent_again(&self) -> u64 {
+        self.sent_again
     }
 
     /// Take a deferred call: CALL ACCEPTED, into Data Transfer.
@@ -698,6 +714,10 @@ impl Call {
                     break;
                 }
             };
+            if self.again > 0 {
+                self.again -= 1;
+                self.sent_again += 1;
+            }
             out.transmit.push(self.packet(PacketBody::Data {
                 ns,
                 nr: self.vr,
@@ -730,6 +750,7 @@ impl Call {
     /// (rose_requeue_frames).
     fn requeue(&mut self) {
         let mut again = self.window.withdraw();
+        self.again += again.len();
         again.append(&mut self.outbox);
         self.outbox = again;
     }
@@ -772,6 +793,7 @@ impl Call {
     /// either (rose_clear_queues).
     fn clear_queues(&mut self) {
         self.outbox.clear();
+        self.again = 0;
         self.window.restart();
         self.goodbye = None;
     }

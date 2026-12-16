@@ -34,7 +34,7 @@ use crate::listener::{Incoming, Listeners};
 use crate::port;
 use crate::served::{Decision, Held, LARGEST_PACKET, Reply};
 use crate::session::{
-    self, Ask, Asked, Attachment, Clear, Closed, Established, Received, Request, Tuning,
+    self, Ask, Asked, Attachment, Clear, Closed, Established, Figures, Received, Request, Tuning,
 };
 
 type Paclen = Bounded<1, 65_535>;
@@ -179,13 +179,20 @@ struct End {
     idle: Option<Duration>,
     paclen: Paclen,
     used: Instant,
+    figures: Figures,
 }
 
 impl End {
     fn new<S: Loops>(attachment: Attachment, settings: &[S]) -> Self {
         let unread = VecDeque::from([Received::Connected(Established::Loopback)]);
-        let mut end =
-            Self { attachment, unread, idle: None, paclen: LONGEST, used: Instant::now() };
+        let mut end = Self {
+            attachment,
+            unread,
+            idle: None,
+            paclen: LONGEST,
+            used: Instant::now(),
+            figures: Figures::default(),
+        };
         settings.iter().for_each(|setting| end.set(setting));
         end
     }
@@ -212,6 +219,18 @@ impl End {
     fn take(&mut self, received: Received) {
         self.unread.push_back(received);
         self.used = Instant::now();
+        self.figures.frames.heard = Some(self.used);
+    }
+
+    fn writes(&mut self, to: &mut Self, received: Received) {
+        self.used = Instant::now();
+        self.figures.taken += 1;
+        to.take(received);
+    }
+
+    fn report(&mut self, to: &Self) {
+        self.figures.sending.unsent = to.unread.len();
+        self.attachment.report_figures(self.figures);
     }
 
     fn due(&self) -> Option<Instant> {
@@ -257,11 +276,13 @@ impl End {
 
 /// Pass what each end writes to the other until one of them goes.
 fn join(mut a: End, mut b: End, written: Vec<Received>, dialled: &str) {
-    b.unread.extend(written);
+    written.into_iter().for_each(|received| a.writes(&mut b, received));
     let (why_a, why_b) = loop {
         if !(a.give() && b.give()) {
             break (Closed::Normal, Closed::Normal);
         }
+        a.report(&b);
+        b.report(&a);
         let (from_a, from_b) = (a.requests(&b), b.requests(&a));
         let (a_reads, b_reads) = (a.reading(), b.reading());
         let now = Instant::now();
@@ -313,13 +334,11 @@ fn carry(
 ) -> Carried {
     match asked.map(Request::from) {
         Ok(Request::Data { pid, data }) => {
-            from.used = Instant::now();
-            to.take(Received::Data { pid, data });
+            from.writes(to, Received::Data { pid, data });
             Carried::On
         }
         Ok(Request::Qualified(data)) => {
-            from.used = Instant::now();
-            to.take(Received::Qualified(data));
+            from.writes(to, Received::Qualified(data));
             Carried::On
         }
         Ok(Request::Ax25(tuning)) => {

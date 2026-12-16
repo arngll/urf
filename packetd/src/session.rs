@@ -35,6 +35,7 @@
 use std::collections::VecDeque;
 use std::num::{NonZeroU8, NonZeroU16};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
@@ -266,6 +267,42 @@ pub(crate) struct Outstanding {
     pub(crate) tries: u8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Frames {
+    pub(crate) sent: u64,
+    pub(crate) again: u64,
+    pub(crate) received: u64,
+    pub(crate) rejects: u64,
+    pub(crate) heard: Option<Instant>,
+}
+
+impl Frames {
+    pub(crate) fn send(&mut self, reject: bool) {
+        self.sent += 1;
+        self.rejects += u64::from(reject);
+    }
+
+    pub(crate) fn hear(&mut self, at: Instant) {
+        self.received += 1;
+        self.heard = Some(at);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Sending {
+    pub(crate) round_trip: Option<Duration>,
+    pub(crate) window: u8,
+    pub(crate) unsent: usize,
+    pub(crate) unacknowledged: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Figures {
+    pub(crate) taken: u64,
+    pub(crate) frames: Frames,
+    pub(crate) sending: Sending,
+}
+
 /// The link thread's end of a session.
 pub(crate) struct Attachment {
     /// Toward the session.  Bounded, and never blocked on: the link
@@ -279,6 +316,7 @@ pub(crate) struct Attachment {
     aborts: (crossbeam_channel::Sender<Option<Clear>>, crossbeam_channel::Receiver<Option<Clear>>),
     read: crossbeam_channel::Receiver<()>,
     outstanding: tokio::sync::watch::Sender<Outstanding>,
+    figures: tokio::sync::watch::Sender<Figures>,
     _taking: Taking,
 }
 
@@ -322,6 +360,7 @@ pub(crate) struct Reader {
     rest: VecDeque<Received>,
     read: crossbeam_channel::Sender<()>,
     outstanding: tokio::sync::watch::Receiver<Outstanding>,
+    figures: tokio::sync::watch::Receiver<Figures>,
 }
 
 /// The writing half of a session.
@@ -349,12 +388,28 @@ pub(crate) fn attach() -> (Attachment, Session) {
     let aborts = crossbeam_channel::bounded(1);
     let (reading, read) = crossbeam_channel::bounded(1);
     let (reported, outstanding) = tokio::sync::watch::channel(Outstanding::default());
+    let (figures, reported_figures) = tokio::sync::watch::channel(Figures::default());
     let room = Arc::new(Semaphore::new(DOWN_CAPACITY));
     let writer = Writer { down: asking, aborts: aborts.0.clone(), room: Arc::clone(&room) };
-    let reader =
-        Reader { up: heard, last: rest, rest: VecDeque::new(), read: reading, outstanding };
+    let reader = Reader {
+        up: heard,
+        last: rest,
+        rest: VecDeque::new(),
+        read: reading,
+        outstanding,
+        figures: reported_figures,
+    };
     (
-        Attachment { up, last, down, aborts, read, outstanding: reported, _taking: Taking(room) },
+        Attachment {
+            up,
+            last,
+            down,
+            aborts,
+            read,
+            outstanding: reported,
+            figures,
+            _taking: Taking(room),
+        },
         Session { reader, writer },
     )
 }
@@ -417,6 +472,10 @@ impl Attachment {
 
     pub(crate) fn read(&self) -> &crossbeam_channel::Receiver<()> {
         &self.read
+    }
+
+    pub(crate) fn report_figures(&self, figures: Figures) {
+        self.figures.send_replace(figures);
     }
 
     pub(crate) fn report(&self, outstanding: Outstanding) {
@@ -493,6 +552,11 @@ impl Reader {
 
     pub(crate) fn close(&mut self) {
         self.up.close();
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn figures(&self) -> Figures {
+        *self.figures.borrow()
     }
 
     pub(crate) fn outstanding(&self) -> tokio::sync::watch::Receiver<Outstanding> {

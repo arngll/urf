@@ -4484,6 +4484,29 @@ largest AX.25 packet is what 128 segments carry at the N1 of the port
 with the longest frames, and no less than the loopback's 32,639 bytes;
 a circuit's own limit is in what it reports when it is set up.
 
+**A circuit's figures.**  Packets and bytes are what has crossed the
+client's stream: a packet is sent once it is accepted, and received once
+it is given to the client, so that the figures agree with what the
+client counts itself.  Frames are what has crossed the link for the
+circuit: every frame of an AX.25 link, the transport frames of a NET/ROM
+circuit, and the packets on a ROSE call's channel.  A NET/ROM circuit or
+a ROSE call that is answered here is counted from its answer.
+Retransmissions are the information frames sent again, which show what
+was lost going out; rejects are the REJ and SREJ frames, NET/ROM NAKs
+and ROSE REJs this station sent, which show what was lost coming in.
+packetd sends no REJ on a ROSE call, where a gap is a reset.  The round
+trip is the estimate T1 is reckoned from, and there is none until one is
+measured, nor on a ROSE call, which measures none.
+
+What is unsent is counted in packets: every packet accepted whose last
+frame has not yet gone, wherever in packetd it waits, so a client that
+sees none knows that all it wrote has left.  What is unacknowledged is
+counted in frames.  The link reports both together with how many packets
+it has taken, so a packet on its way to the link is never missed.  A
+circuit within the station has no frames, window or round trip; what is
+unsent on it is what the other end has yet to read, and it is heard
+whenever the other end writes.
+
 **Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
 destination, by the first of these rules that applies:
 

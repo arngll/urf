@@ -16,7 +16,9 @@ use crossbeam_channel::Receiver;
 
 use urf::wire::Settings;
 
-use crate::session::{self, Asked, Attachment, Clear, Received, Request, Session};
+use crate::session::{
+    self, Asked, Attachment, Clear, Figures, Received, Request, Sending, Session,
+};
 
 type Slot = tokio::sync::mpsc::OwnedPermit<Received>;
 
@@ -47,6 +49,7 @@ pub(crate) struct Served {
     /// What the circuit delivered while the session had no room.
     pending: VecDeque<Received>,
     assembly: Assembly,
+    figures: Figures,
 }
 
 impl Served {
@@ -55,6 +58,31 @@ impl Served {
             attachment: Some(attachment),
             pending: VecDeque::new(),
             assembly: Assembly::default(),
+            figures: Figures::default(),
+        }
+    }
+
+    pub(crate) fn took(&mut self) {
+        self.figures.taken += 1;
+    }
+
+    pub(crate) fn heard(&mut self, at: Instant) {
+        self.figures.frames.hear(at);
+    }
+
+    pub(crate) fn sent(&mut self, reject: bool) {
+        self.figures.frames.send(reject);
+    }
+
+    pub(crate) fn report(&mut self, sent_again: u64, sending: Sending) {
+        self.figures.frames.again = sent_again;
+        self.figures.sending = sending;
+        self.report_frames();
+    }
+
+    pub(crate) fn report_frames(&self) {
+        if let Some(attachment) = &self.attachment {
+            attachment.report_figures(self.figures);
         }
     }
 

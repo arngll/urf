@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::{Arc, Weak};
+use std::time::Instant;
 
 use bytes::Bytes;
 use packet_api::v1::ErrorReason;
@@ -10,7 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_stream::{Stream, StreamExt};
 use tonic::Status;
 use urf::wire::calls::{
-    Attach, AttachEvent, AttachRequest, Cause, Control, Event, Response, Unfit,
+    Attach, AttachEvent, AttachRequest, Cause, Control, Event, Figures, Response, Unfit,
 };
 use urf::wire::{Local, Malformed, OptionRefused, Setting, status};
 
@@ -52,6 +53,11 @@ impl From<Unfit> for Unreadable {
     }
 }
 
+enum Message<P: Rings> {
+    Attach(Attaching<P>),
+    Figures(oneshot::Sender<Figures>),
+}
+
 struct Attaching<P: Rings> {
     attach: Attach<P>,
     written: Written<P>,
@@ -59,7 +65,7 @@ struct Attaching<P: Rings> {
     reply: oneshot::Sender<Result<(), Malformed>>,
 }
 
-pub(crate) struct Handle<P: Rings>(mpsc::UnboundedSender<Attaching<P>>);
+pub(crate) struct Handle<P: Rings>(mpsc::UnboundedSender<Message<P>>);
 
 impl<P: Rings> Clone for Handle<P> {
     fn clone(&self) -> Self {
@@ -75,12 +81,19 @@ impl<P: Rings> Handle<P> {
         said: Opened<Said<P>>,
     ) -> Result<(), Status> {
         let (reply, replied) = oneshot::channel();
-        self.0.send(Attaching { attach, written, said, reply }).map_err(|_| Refused::Forgotten)?;
+        let attaching = Attaching { attach, written, said, reply };
+        self.0.send(Message::Attach(attaching)).map_err(|_| Refused::Forgotten)?;
         Ok(replied.await.map_err(|_| Refused::Forgotten)??)
+    }
+
+    pub(crate) async fn figures(&self) -> Result<Figures, Refused> {
+        let (reply, replied) = oneshot::channel();
+        self.0.send(Message::Figures(reply)).map_err(|_| Refused::Forgotten)?;
+        replied.await.map_err(|_| Refused::Forgotten)
     }
 }
 
-pub(crate) struct Mailbox<P: Rings>(mpsc::UnboundedReceiver<Attaching<P>>);
+pub(crate) struct Mailbox<P: Rings>(mpsc::UnboundedReceiver<Message<P>>);
 
 pub(crate) fn mailbox<P: Rings>() -> (Handle<P>, Mailbox<P>) {
     let (handle, mailbox) = mpsc::unbounded_channel();
@@ -225,6 +238,7 @@ struct Task<P: Rings> {
     ledger: Ledger<P>,
     own: Option<P::Setting>,
     largest_packet: u32,
+    connected: Instant,
     ending: Option<Ending>,
     over: bool,
     attached: Option<Attached<P>>,
@@ -289,6 +303,7 @@ pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
         ledger: Ledger::new(),
         own: P::own(established),
         largest_packet: P::largest_packet(established),
+        connected: Instant::now(),
         ending: None,
         over: false,
         attached: None,
@@ -322,14 +337,37 @@ impl<P: Rings> Task<P> {
             let (events, waiting) = self.to_say();
             let Self { reader, writer, heard, over, attached, .. } = &mut self;
             tokio::select! {
-                attaching = mailbox.0.recv() => match attaching {
-                    Some(attaching) => if !self.attach(attaching) { return },
+                message = mailbox.0.recv() => match message {
+                    Some(Message::Attach(attaching)) => if !self.attach(attaching) { return },
+                    Some(Message::Figures(reply)) => drop(reply.send(self.figures())),
                     None => return self.orphaned().await,
                 },
                 () = forget => return,
                 out = outgoing(events, heard, reader, waiting, *over) => self.out(out),
                 read = incoming(attached.as_mut(), writer) => self.read(read),
             }
+        }
+    }
+
+    fn figures(&self) -> Figures {
+        let (sent, received) = (self.ledger.accepted(), self.ledger.delivered());
+        let session::Figures { taken, frames, sending } = self.reader.figures();
+        let waiting = sent.packets.saturating_sub(taken);
+        let unsent = waiting.saturating_add(sending.unsent as u64);
+        Figures {
+            packets_sent: sent.packets,
+            packets_received: received.packets,
+            bytes_sent: sent.bytes,
+            bytes_received: received.bytes,
+            frames_sent: frames.sent,
+            frames_received: frames.received,
+            retransmissions: frames.again,
+            rejects: frames.rejects,
+            round_trip: sending.round_trip,
+            window: sending.window.into(),
+            unsent: u32::try_from(unsent).unwrap_or(u32::MAX),
+            unacknowledged: u32::try_from(sending.unacknowledged).unwrap_or(u32::MAX),
+            since_heard: frames.heard.unwrap_or(self.connected).elapsed(),
         }
     }
 
