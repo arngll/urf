@@ -143,6 +143,12 @@ impl RequestId {
     }
 }
 
+impl From<u64> for RequestId {
+    fn from(id: u64) -> Self {
+        Self(Bytes::copy_from_slice(&id.to_be_bytes()))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cause<T> {
     Local(Local),

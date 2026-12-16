@@ -8,14 +8,12 @@ use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::metadata::MetadataMap;
-use urf::wire::station::{Client, Instance};
+use urf::wire::station::{CLIENT_KEY, Client, Instance};
 
 use super::descriptor::{Descriptor, Minter, Names};
 use super::{Number, Refused};
 use crate::acks::Timer;
 use crate::sync::{Mutex, MutexGuard};
-
-pub(crate) const CLIENT_KEY: &str = "packet-client-bin";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Lapse {

@@ -23,6 +23,7 @@ shutdown = ["dep:tokio"]
 dial = ["dep:tokio", "dep:tonic", "dep:tower", "dep:hyper-util", "dep:http"]
 listen = ["dep:tokio", "dep:tonic", "dep:tokio-stream"]
 packet-api = [
+    "retry",
     "dep:packet-api",
     "dep:tokio",
     "dep:tokio-stream",

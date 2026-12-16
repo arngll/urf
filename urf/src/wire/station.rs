@@ -17,6 +17,8 @@ use super::{
 use crate::types::netrom::routing;
 use crate::types::{arngll, port, station, time};
 
+pub const CLIENT_KEY: &str = "packet-client-bin";
+
 const CLIENT_MOST: usize = 64;
 const INSTANCE: usize = 16;
 
