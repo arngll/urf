@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: ISC
+
+use urf::wire::link::{Framing, Mode, Modulation, Reception};
+
+fn mode(modulation: modem_api::Modulation, framing: modem_api::Framing) -> Option<Mode> {
+    let modulation = match modulation {
+        modem_api::Modulation::Unknown => return None,
+        modem_api::Modulation::Afsk1200 => Modulation::Afsk1200,
+        modem_api::Modulation::G3ruh9600 => Modulation::G3ruh9600,
+        modem_api::Modulation::Qpsk => Modulation::Qpsk,
+        modem_api::Modulation::Oqpsk => Modulation::Oqpsk,
+    };
+    let framing = match framing {
+        modem_api::Framing::Unknown => return None,
+        modem_api::Framing::Hdlc => Framing::Hdlc,
+        modem_api::Framing::Fx25 => Framing::Fx25,
+        modem_api::Framing::Il2p => Framing::Il2p,
+        modem_api::Framing::Il2pc => Framing::Il2pc,
+        modem_api::Framing::Ieee802154 => Framing::Ieee802154,
+    };
+    Some(Mode { modulation, framing })
+}
+
+fn corrects(framing: modem_api::Framing) -> bool {
+    match framing {
+        modem_api::Framing::Fx25 | modem_api::Framing::Il2p | modem_api::Framing::Il2pc => true,
+        modem_api::Framing::Unknown | modem_api::Framing::Hdlc | modem_api::Framing::Ieee802154 => {
+            false
+        }
+    }
+}
+
+pub(crate) fn reception(frame: &modem_api::Frame) -> Option<Reception> {
+    let signal = frame.signal.as_ref()?;
+    let corrected = u32::try_from(signal.rs_corrections).ok();
+    Some(Reception {
+        mode: mode(frame.modulation(), frame.framing()),
+        level: signal.level,
+        noise_floor: signal.noise_floor,
+        snr_db: signal.snr_db,
+        corrected: corrected.filter(|_| corrects(frame.framing())),
+    })
+}
+
+#[cfg(test)]
+mod tests;

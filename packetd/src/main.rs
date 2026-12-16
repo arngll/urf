@@ -23,6 +23,7 @@ mod datagram;
 mod deadlines;
 mod dupe;
 mod identity;
+mod link_mode;
 mod link_thread;
 mod listener;
 mod loopback;

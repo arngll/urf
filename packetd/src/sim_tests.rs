@@ -838,7 +838,7 @@ impl Run {
         let mut delivered = false;
         while let Some((to, frame)) = self.air.due(self.now) {
             self.note(Passage::Arrived, to, &frame);
-            self.stations[to].switch.route_frame_at(PORT, &frame, self.now);
+            self.stations[to].switch.route_frame_at(PORT, &frame, None, self.now);
             delivered = true;
         }
         delivered

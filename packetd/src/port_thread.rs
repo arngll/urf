@@ -193,7 +193,13 @@ impl Port {
                 recv(self.handle.rx) -> result => {
                     if let Ok(frame) = result {
                         self.note_heard(&frame);
-                        self.switch.route_frame_at(self.port_id, &frame.payload, Instant::now());
+                        let reception = crate::link_mode::reception(&frame);
+                        self.switch.route_frame_at(
+                            self.port_id,
+                            &frame.payload,
+                            reception,
+                            Instant::now(),
+                        );
                     } else {
                         info!(port = %self.mac.name(), "modem channel disconnected");
                         break;

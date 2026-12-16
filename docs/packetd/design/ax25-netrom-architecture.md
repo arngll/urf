@@ -4683,6 +4683,13 @@ fails, an established circuit carries on over the table's best route,
 while a call still being placed keeps to the neighbor it was given until
 its attempts run out.
 
+**How a frame was received** is what its modem reports.  A modem that
+gives no signal report, as one on a wire does not, leaves the details
+out altogether, since a level of zero would be a false reading.  The
+mode is left out when the modem does not name both its modulation and
+its framing, and the number of corrected symbols is given only for a
+framing that corrects errors: FX.25, IL2P, and IL2P with its CRC.
+
 **LM1.  A frame's link mode** is, in this order, the one it was given,
 by its circuit or by the request that sent it; that of the configured
 neighbor it goes to next, meaning its first unrepeated digipeater, or

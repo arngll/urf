@@ -24,6 +24,7 @@ use protocol::seq::Window;
 use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::ax25::{self, Setting};
+use urf::wire::link::Reception;
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
@@ -981,7 +982,13 @@ impl Handle {
     ///
     /// Called by the port thread for every frame received from the modem.
     /// Handles AX.25 (digipeat + link dispatch) and ARNGLL (relay + ack).
-    pub(crate) fn route_frame_at(&self, port_id: port::Num, raw: &[u8], now: Instant) {
+    pub(crate) fn route_frame_at(
+        &self,
+        port_id: port::Num,
+        raw: &[u8],
+        reception: Option<Reception>,
+        now: Instant,
+    ) {
         let Some(mac) = self.shared.ports.get(&port_id) else {
             warn!(port = %port_id, "route_frame on unknown port");
             return;
@@ -1011,7 +1018,7 @@ impl Handle {
                         .monitor
                         .publish(&crate::monitor::Event::Heard(heard), "monitor_behind");
                 }
-                self.route_ax25(port_id, frame, now);
+                self.route_ax25(port_id, frame, reception, now);
             }
             Ok(protocol::LinkFrame::Arngll(info, payload)) => {
                 if self.shared.monitor.any() {
@@ -1024,7 +1031,7 @@ impl Handle {
                         "monitor_behind",
                     );
                 }
-                self.route_arngll(port_id, mac, &info, &payload, raw);
+                self.route_arngll((port_id, mac), &info, &payload, raw, reception);
             }
             Err(e) => {
                 tracing::debug!(port = %mac.name(), error = %e, "unrecognized frame");
@@ -1036,7 +1043,13 @@ impl Handle {
     ///
     /// Which hops of ours it repeats is [`Handle::repeat`], across
     /// ports, and where the frame goes next [`Handle::repeats_to`].
-    fn route_ax25(&self, port_id: port::Num, mut frame: protocol::ax25::Addressed, now: Instant) {
+    fn route_ax25(
+        &self,
+        port_id: port::Num,
+        mut frame: protocol::ax25::Addressed,
+        reception: Option<Reception>,
+        now: Instant,
+    ) {
         let heard = frame.ui();
         // A UI frame is a datagram, whoever it is for: what is heard
         // on the air goes to whoever asked to hear it.
@@ -1046,7 +1059,7 @@ impl Handle {
         if let Some(ui) = &heard
             && frame.path_complete()
         {
-            self.shared.listeners.deliver(self.received(port_id, &frame, ui), port_id);
+            self.shared.listeners.deliver(self.received(port_id, &frame, ui, reception), port_id);
         }
         if let Some(at) = self.user_access(&frame) {
             self.answer_user(port_id, frame, at, heard.is_some());
@@ -1276,6 +1289,7 @@ impl Handle {
         port: port::Num,
         frame: &protocol::ax25::Addressed,
         ui: &protocol::ax25::Ui,
+        reception: Option<Reception>,
     ) -> urf::wire::ax25::Received {
         let hop = |(id, repeated)| urf::packet::Hop { id, repeated };
         urf::wire::ax25::Received {
@@ -1288,7 +1302,7 @@ impl Handle {
             command: matches!(ui.poll_final(), urf_protocol::ax25::PollFinal::Poll(_)),
             poll: ui.poll_final().is_set(),
             info: ui.info().clone(),
-            reception: None,
+            reception,
         }
     }
 
@@ -1350,11 +1364,11 @@ impl Handle {
     /// what was for us, and match an Ack to whoever awaits it.
     fn route_arngll(
         &self,
-        port_id: port::Num,
-        mac: &port::Mac,
+        (port_id, mac): (port::Num, &port::Mac),
         info: &protocol::arngll::FrameInfo,
         payload: &[u8],
         raw: &[u8],
+        reception: Option<Reception>,
     ) {
         use protocol::arngll::FrameType;
         use urf::types::arngll::Kind;
@@ -1384,7 +1398,7 @@ impl Handle {
         }
         let ours = ours || self.shared.listeners.is_arngll(port_id, info.dst());
         if info.frame_type() == FrameType::Data
-            && let Some(received) = received_arngll(mac, info, &payload)
+            && let Some(received) = received_arngll(mac, info, &payload, reception)
         {
             self.shared.listeners.deliver_arngll(&received, port_id);
         }
@@ -2201,6 +2215,7 @@ fn received_arngll(
     mac: &port::Mac,
     info: &protocol::arngll::FrameInfo,
     payload: &[u8],
+    reception: Option<Reception>,
 ) -> Option<urf::wire::arngll::Received> {
     use urf::types::arngll::Address;
     let relayed = |(relay, direction)| {
@@ -2217,7 +2232,7 @@ fn received_arngll(
         destination: urf::wire::arngll::Destination::of(info.dst())?,
         relayed: info.relay().and_then(relayed),
         payload: Bytes::copy_from_slice(payload),
-        reception: None,
+        reception,
     })
 }
 
