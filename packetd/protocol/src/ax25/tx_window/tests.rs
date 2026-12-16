@@ -505,3 +505,68 @@ proptest! {
         );
     }
 }
+
+#[test]
+fn a_piece_is_counted_as_sent_again_each_time_it_leaves_after_the_first() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    let send = |tw: &mut TransmitWindow| {
+        tw.send(local(), remote(), mod8(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+    };
+    (0..3).for_each(|_| send(&mut tw));
+    tw.take_frames();
+    assert_eq!(tw.take_sent_again(), 0);
+
+    tw.retransmit_from(local(), remote(), mod8(0), mod8(1));
+    assert_eq!(tw.take_sent_again(), 0, "queued, and not gone yet");
+    tw.take_frames();
+    assert_eq!(tw.take_sent_again(), 2);
+    assert_eq!(tw.take_sent_again(), 0, "counted once");
+
+    tw.retransmit_one(local(), remote(), mod8(0), mod8(2));
+    send(&mut tw);
+    tw.take_frames();
+    assert_eq!(tw.take_sent_again(), 1, "the fourth piece is new");
+}
+
+#[test]
+fn a_dama_turn_sends_again_only_what_has_gone_before() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    let send = |tw: &mut TransmitWindow| {
+        tw.send(local(), remote(), mod8(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+    };
+    send(&mut tw);
+    let _turn = tw.turn(local(), remote(), mod8(0));
+    assert_eq!(tw.take_sent_again(), 0);
+    send(&mut tw);
+    let (turn, again) = tw.turn(local(), remote(), mod8(0));
+    assert_eq!((turn.len(), again, tw.take_sent_again()), (2, 1, 1));
+}
+
+#[test]
+fn counting_goes_on_past_the_modulus() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(1).unwrap(), Modulus::Mod8);
+    for ns in 0..10u8 {
+        tw.send(local(), remote(), mod8(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+        tw.take_frames();
+        assert_eq!(tw.take_sent_again(), 0);
+        tw.acknowledge_up_to(mod8((ns + 1) % 8));
+    }
+}
+
+#[test]
+fn what_is_sent_again_is_counted_across_the_wrap() {
+    let mut tw = TransmitWindow::new(NonZeroU8::new(4).unwrap(), Modulus::Mod8);
+    let send = |tw: &mut TransmitWindow| {
+        tw.send(local(), remote(), mod8(0), Pid::NoLayer3, Bytes::from_static(b"a")).unwrap();
+        tw.take_frames();
+    };
+    for ns in 0..6 {
+        send(&mut tw);
+        tw.acknowledge_up_to(mod8(ns + 1));
+    }
+    (0..3).for_each(|_| send(&mut tw));
+    assert_eq!((tw.vs(), tw.take_sent_again()), (mod8(1), 0));
+    tw.retransmit_from(local(), remote(), mod8(0), mod8(6));
+    tw.take_frames();
+    assert_eq!(tw.take_sent_again(), 3);
+}
