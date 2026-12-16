@@ -1227,6 +1227,13 @@ station is v2.2 at all.  Negotiation takes the lesser, so an XID
 that names nothing still settles REJ with a station that offers only
 REJ.
 
+A link's own N1 bounds what it sends whatever was negotiated, the default
+set included: a port or a call with an N1 of 128 sends no I field longer
+than that to a peer that never answered an XID.  It does not bound what
+the link takes from such a peer, which was told no limit and may send
+the 256 octets of v2.0.  An I field is too long (error O) when it is
+longer than both the N1 negotiated and 256 octets.
+
 A peer's receive limit (PI 6) below AX.25 v2.0's 256 octets is not
 credible: the link keeps 256, and the link thread logs the peer's call
 and the value it named at warn (`Indication::ReceiveLimitIgnored`,
@@ -1475,7 +1482,8 @@ A reassembly in progress is `Reassembly { pid, buf, awaiting }`,
 `awaiting` an `Outstanding`, 1 to 127 segments still to come; one
 awaiting none is delivered, not held.  Each continuation taken
 lowers `awaiting` by one, so a unit is at most 128 segments of at
-most N1 octets each (the link refuses a longer I frame, error O).
+most N1 octets each, or 256 where N1 is less (the link refuses a longer
+I frame, error O).
 - A frame that is not a segment, or a first segment, while a unit
   is being put together: `Abandoned`, the unit lost and the frame
   then taken as it would have been (AX.25 2.2 C6.3.2, error Z)

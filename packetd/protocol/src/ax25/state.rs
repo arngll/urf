@@ -1611,7 +1611,7 @@ impl Connected {
         let nr = frame.nr;
 
         // Error O: I-frame exceeds maximum allowed length.
-        if frame.info.len() > ctx.params.max_info_len as usize {
+        if frame.info.len() > usize::from(ctx.receive_limit()) {
             return WindowEffects {
                 indications: vec![Indication::Error { code: ErrorCode::O }],
                 ..WindowEffects::NONE
@@ -2448,8 +2448,12 @@ impl LinkContext {
 
     /// The largest I-field the link may send.
     pub fn max_info_len(&self) -> u16 {
-        let agreed = self.params.max_info_len;
-        self.sends_at_most.map_or(agreed, |asked| asked.min(agreed))
+        let most = self.params.max_info_len.min(self.configured.max_info_len);
+        self.sends_at_most.map_or(most, |asked| asked.min(most))
+    }
+
+    fn receive_limit(&self) -> u16 {
+        self.params.max_info_len.max(super::xid::LEAST_RECEIVE_LIMIT)
     }
 
     pub fn window(&self) -> u8 {
