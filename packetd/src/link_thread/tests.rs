@@ -171,7 +171,7 @@ fn test_link_thread_speaking(
     crossbeam_channel::Receiver<crate::port::Leaving>,
     crossbeam_channel::Receiver<switch::Command>,
 ) {
-    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let origin = switch::Origin::Inbound {
         via: std::vec::Vec::new(),
         admitted: switch::Admitted::TextService,
@@ -187,7 +187,6 @@ fn born(
 ) -> switch::Born {
     switch::Born {
         key,
-        port: port::num(1),
         inbox: switch::Inbox {
             frames: crossbeam_channel::never(),
             attach: crossbeam_channel::never(),
@@ -261,12 +260,11 @@ fn link_thread_construction() {
     ports.insert(port::num(1), Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
     let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), mgmt_tx);
     let (_frame_tx, frame_rx) = crossbeam_channel::bounded(16);
-    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
 
     let lt = LinkThread::build(
         switch::Born {
             key,
-            port: port::num(1),
             inbox: switch::Inbox {
                 frames: frame_rx,
                 attach: crossbeam_channel::never(),
@@ -904,7 +902,7 @@ fn a_link_that_ends_leaves_the_link_table_before_anyone_is_told() {
     let (mut lt, frame_tx, _port_rx, mgmt_rx) = test_link_thread();
     let key = *lt.key();
     let (frames, _frames) = crossbeam_channel::unbounded();
-    lt.switch.insert_link(key, switch::LinkEntry::new(port::num(1), frames).0);
+    lt.switch.insert_link(key, switch::LinkEntry::new(frames).0);
     let (attachment, mut session) = session::attach();
     lt.attach(attachment);
     let (router, mut routing) = session::attach();
@@ -922,7 +920,7 @@ fn a_link_that_ends_leaves_the_link_table_before_anyone_is_told() {
     assert!(lt.switch.lookup_link(&key).is_none());
 
     let (frames, _frames) = crossbeam_channel::unbounded();
-    let again = switch::LinkEntry::new(port::num(1), frames).0;
+    let again = switch::LinkEntry::new(frames).0;
     let placed = lt.switch.get_or_insert_link(key, again);
     assert!(matches!(placed, switch::InsertOutcome::Inserted));
     let switch = lt.switch.clone();
@@ -1673,8 +1671,8 @@ fn a_netrom_frame_reaches_its_tap_while_text_waits_for_the_session() {
     deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
     let tapped = netrom_rx.try_recv().expect("tapped");
     assert_eq!(
-        (tapped.key, tapped.port, &tapped.data[..]),
-        ((id("N7LEM"), id("NJ7P")), port::num(1), &b"nodes"[..])
+        (tapped.key, &tapped.data[..]),
+        (LinkKey::between(port::num(1), "N7LEM", "NJ7P"), &b"nodes"[..])
     );
     assert!(
         tapped.session.is_some(),
@@ -1849,7 +1847,7 @@ fn text_nobody_serves_on_a_link_the_router_uses_is_dropped_and_the_link_stays() 
 
 #[test]
 fn text_on_a_link_the_router_placed_reaches_no_listener_and_the_link_stays() {
-    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (router, mut router_session) = session::attach();
     let link_params = LinkParams { version: Version::V20, ..test_link_params() };
     let origin = switch::Origin::Outbound { route: switch::Route::through(std::vec![]) };
@@ -1920,7 +1918,7 @@ fn a_link_a_peer_opened_offers_the_connection_when_it_comes_up() {
         panic!("a link, not a circuit");
     };
     assert_eq!((via, modulus), (vec![], Modulus::Mod8));
-    assert_eq!(key, (id("N7LEM"), id("NJ7P")));
+    assert_eq!(key, LinkKey::between(port::num(1), "N7LEM", "NJ7P"));
     assert_eq!(session.try_recv(), Some(up()));
     assert_eq!(session.try_recv(), None);
 
@@ -2184,7 +2182,7 @@ fn calling(
     let (attachment, session) = session::attach();
     let link_params = LinkParams { version, ..test_link_params() };
     let origin = switch::Origin::Outbound { route: switch::Route::through(through) };
-    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
         born(key, link_params, origin, switch::Served::Session(attachment)),
         Instant::now(),
@@ -2276,7 +2274,7 @@ fn a_peer_with_no_link_to_us_resets_the_session_rather_than_disconnecting_it() {
 
 #[test]
 fn a_call_through_a_digipeater_is_addressed_through_it() {
-    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (attachment, mut session) = session::attach();
     // The call is placed as the link is made, and its SABM goes out
     // addressed through the digipeaters, in the order it visits them,
@@ -2582,7 +2580,12 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
         route: switch::Route::along(via.iter().rev().copied().collect(), vec![]),
     };
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = link_thread_of(
-        born((id("W1AW"), id("VE7APU")), link_params, origin, switch::Served::Nobody),
+        born(
+            LinkKey::between(port::num(1), "W1AW", "VE7APU"),
+            link_params,
+            origin,
+            switch::Served::Nobody,
+        ),
         Instant::now(),
     );
     deliver(
@@ -2607,7 +2610,7 @@ fn a_users_link_is_answered_as_though_from_its_destination() {
 /// before, and the link lasts until it does (ukza-831.96.71, ukza-831.96.87).
 #[test]
 fn a_call_placed_after_one_refused_goes_when_two_frame_lifetimes_run_out() {
-    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (attachment, mut session) = session::attach();
     let lifetime = Duration::from_millis(450);
     let start = Instant::now();
@@ -2651,7 +2654,7 @@ fn layer3_link() -> (
     crossbeam_channel::Receiver<crate::port::Leaving>,
     crossbeam_channel::Receiver<switch::Tapped>,
 ) {
-    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let origin = switch::Origin::Inbound {
         via: std::vec::Vec::new(),
         admitted: switch::Admitted::NetworkLayer,
@@ -2681,7 +2684,7 @@ fn listening_at_nj7p(lt: &LinkThread) -> crate::listener::Arrivals {
 fn riding(calls: &crate::listener::Arrivals) -> session::Session {
     match calls.try_take().expect("the text is offered") {
         crate::listener::Incoming::Link { key, session, on_layer3_link: true, .. } => {
-            assert_eq!(key, (id("N7LEM"), id("NJ7P")));
+            assert_eq!(key, LinkKey::between(port::num(1), "N7LEM", "NJ7P"));
             session
         }
         _ => panic!("a circuit riding the layer 3 link"),
@@ -3017,7 +3020,7 @@ fn what_is_sent_again_is_counted_against_the_station_it_goes_to_next() {
         snr_db: 14.0,
         corrected: None,
     };
-    lt.switch.route_frame_at(lt.port_id, &i_frame(0, b"x").encode(), Some(reception), now);
+    lt.switch.route_frame_at(lt.key.port, &i_frame(0, b"x").encode(), Some(reception), now);
     let (_reader, writer) = session.split();
     for piece in [b"a", b"b"] {
         writer.send(Pid::NoLayer3, Bytes::from_static(piece)).unwrap();
@@ -3025,7 +3028,7 @@ fn what_is_sent_again_is_counted_against_the_station_it_goes_to_next() {
     lt.process_requests();
     assert_eq!(i_frames_of(&port_rx).len(), 2);
     let retransmissions = |lt: &LinkThread| {
-        let observed = lt.switch.mac(lt.port_id).unwrap().observed(now);
+        let observed = lt.switch.mac(lt.key.port).unwrap().observed(now);
         observed[&id("N7LEM")].conditions.unwrap().retransmissions
     };
     assert_eq!(retransmissions(&lt), 0);
@@ -3118,7 +3121,7 @@ fn a_reject_is_a_rej_or_an_srej() {
 
 #[test]
 fn a_call_placed_on_a_link_that_served_another_has_figures_of_its_own() {
-    let key: LinkKey = (id("N7LEM"), id("NJ7P"));
+    let key: LinkKey = LinkKey::between(port::num(1), "N7LEM", "NJ7P");
     let (attachment, session) = session::attach();
     let lifetime = Duration::from_millis(450);
     let start = Instant::now();

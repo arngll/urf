@@ -81,8 +81,8 @@ async fn a_link_to_a_neighbor_is_described_in_the_mode_it_was_set_up_in() {
     let neighbor = protocol::netrom::routing::Via { id: id("N7LEM"), port: VHF };
     let beneath = switch::Beneath::Neighbor(neighbor);
     assert_eq!(station.switch.link_on(beneath), vhf());
-    let key = (id("N7LEM"), id("KZ2X"));
-    let _session = station.switch.dial(VHF, key, vec![], Some(IL2P), &[]).unwrap();
+    let key = switch::LinkKey::between(VHF, "N7LEM", "KZ2X");
+    let _session = station.switch.dial(key, vec![], Some(IL2P), &[]).unwrap();
     assert_eq!(station.switch.link_on(beneath), il2p());
 }
 

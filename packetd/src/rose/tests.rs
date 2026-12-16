@@ -194,8 +194,7 @@ impl Neighbor {
         packet: &Packet,
     ) -> crate::switch::Tapped {
         crate::switch::Tapped {
-            key: (self.via.id, node()),
-            port: self.via.port,
+            key: crate::switch::LinkKey { port: self.via.port, remote: self.via.id, local: node() },
             data: packet.encode().into(),
             session,
         }
@@ -1197,8 +1196,7 @@ fn user_calls(rose: &mut super::Rose, fields: &[&str]) -> crate::session::Attach
         fields.iter().map(|field| station::Id::try_from(*field).expect("a field")).collect();
     users_tx
         .send(crate::switch::UserLink {
-            port: crate::port::num(1),
-            key: (id("W1AW"), id("VE7APU")),
+            key: crate::switch::LinkKey::between(crate::port::num(1), "W1AW", "VE7APU"),
             access: protocol::rose::access::Access::parse(&fields).expect("an address"),
             digis: vec![id("W1XX")],
             session,
@@ -1424,7 +1422,7 @@ fn a_call_no_listener_takes_is_put_through_to_the_user_on_the_user_port() {
     settle(&mut rose);
     assert_eq!(r.heard(), vec![], "held until the user answers");
     let (key, origin, link) = link_to_the_user(&mgmt_rx);
-    assert_eq!(key, (ids(&["W1AW"])[0], ids(&["VK2DOT"])[0]));
+    assert_eq!((key.remote, key.local), (id("W1AW"), id("VK2DOT")));
     assert_eq!(
         origin,
         crate::switch::Origin::Outbound {
@@ -1515,7 +1513,7 @@ fn a_call_for_an_address_this_switch_covers_is_its_own() {
     settle(&mut rose);
     assert_eq!(r.heard(), vec![], "not switched back");
     let (key, _, _link) = link_to_the_user(&mgmt_rx);
-    assert_eq!(key.0, ids(&["W1AW"])[0]);
+    assert_eq!(key.remote, id("W1AW"));
 }
 
 /// With no user port, a call no listener takes is refused.

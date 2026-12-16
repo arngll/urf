@@ -747,8 +747,7 @@ async fn a_new_listen_replaces_the_old_and_is_given_what_still_rings() {
 
 fn riding(session: session::Session) -> Incoming {
     Incoming::Link {
-        key: (id("N7LEM"), id("KZ2X-7")),
-        port: VHF,
+        key: switch::LinkKey::between(VHF, "N7LEM", "KZ2X-7"),
         mode: None,
         via: vec![],
         modulus: Modulus::Mod8,

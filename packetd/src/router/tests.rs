@@ -3,6 +3,7 @@
 use super::*;
 use crate::identity::StaticRoute;
 use crate::served::Thread as _;
+use crate::switch::LinkKey;
 use protocol::netrom::routing::Hop;
 use urf::types::station::testing::id;
 
@@ -521,8 +522,7 @@ fn a_transit_frame_goes_on_as_it_came_whatever_its_transport_says() {
             .to_vec();
         data.extend_from_slice(&[5, 9, 0x57, 0x00, 0x08, 0xde, 0xad, 0xbe, 0xef]);
         router.on_tapped(Tapped {
-            key: (call("VK2AAA"), call("NJ7P-1")),
-            port: small,
+            key: LinkKey::between(small, "VK2AAA", "NJ7P-1"),
             data: Bytes::from(data.clone()),
             session: None,
         });
@@ -539,8 +539,7 @@ fn a_transit_frame_goes_on_as_it_came_whatever_its_transport_says() {
         NetworkHeader::new(call("VK2AAA").into(), call("W1AW").into(), 5).encode().to_vec();
     short.extend_from_slice(&[5, 9, 0, 0]);
     router.on_tapped(Tapped {
-        key: (call("VK2AAA"), call("NJ7P-1")),
-        port: small,
+        key: LinkKey::between(small, "VK2AAA", "NJ7P-1"),
         data: Bytes::from(short),
         session: None,
     });
@@ -826,17 +825,16 @@ impl Inp3Node {
         } else {
             None
         };
-        let tapped = Tapped {
-            key: (from, self.call()),
-            port: port::Num::new(2).expect("a port"),
-            data,
-            session,
-        };
+        let tapped = Tapped { key: self.key(from), data, session };
         assert!(self.router.step(Picked::Tap(tapped), now));
     }
 
+    fn key(&self, remote: station::Id) -> LinkKey {
+        LinkKey { port: port::num(2), remote, local: self.call() }
+    }
+
     fn link_gone(&mut self, to: station::Id) {
-        self.router.switch.remove_link(&(to, self.call()));
+        self.router.switch.remove_link(&self.key(to));
         if let Some(end) = self.end.take() {
             end.send_closed(session::Closed::LinkFailure);
         }
@@ -1512,8 +1510,7 @@ fn a_frame_passed_on_for_another_node_keeps_its_link_for_five_minutes_more() {
     let network = NetworkHeader::new(via.id.into(), id("W1AW").into(), 7);
     let header = TransportHeader::new(5, 9, 0, 0, Opcode::InformationAck);
     let tapped = Tapped {
-        key: (via.id, id("NJ7P-1")),
-        port: small,
+        key: LinkKey::between(small, "VK2AAA", "NJ7P-1"),
         data: Bytes::from(Frame::new(network, &header, b"").encode()),
         session: None,
     };

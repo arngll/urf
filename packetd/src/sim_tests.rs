@@ -59,7 +59,7 @@ struct Stepped {
 impl Links for Stepped {
     fn start(&mut self, born: Born, switch: switch::Handle) -> bool {
         let key = born.key;
-        let port = switch.port_name(born.port).unwrap_or(port::Name::numbered(born.port));
+        let port = switch.port_name(key.port).unwrap_or(port::Name::numbered(key.port));
         let link = LinkThread::build(born, switch, self.now);
         self.links.insert(key, (port, link));
         true
@@ -733,7 +733,8 @@ impl Run {
             }
             Layer::Links => {
                 let caller = &self.stations[0].switch;
-                caller.dial(PORT, (nj7p, n7lem), vec![], None, &[]).expect("a call is placed")
+                let key = LinkKey { port: PORT, remote: nj7p, local: n7lem };
+                caller.dial(key, vec![], None, &[]).expect("a call is placed")
             }
         };
         let (reader, writer) = session.split();
@@ -934,17 +935,19 @@ impl Run {
     /// The modulus of the link `frame` belongs to.
     fn modulus(&self, station: usize, passage: Passage, frame: &Addressed) -> Modulus {
         let (dst, src) = (*frame.dst_id(), *frame.src_id());
-        let key = match passage {
+        let (remote, local) = match passage {
             Passage::Sent => (dst, src),
             Passage::Arrived => (src, dst),
         };
+        let key = LinkKey { port: PORT, remote, local };
         self.stations[station]
             .links
             .modulus(&key)
             .or_else(|| {
+                let far = LinkKey { remote: local, local: remote, ..key };
                 (0..self.stations.len())
                     .filter(|other| *other != station)
-                    .find_map(|other| self.stations[other].links.modulus(&(key.1, key.0)))
+                    .find_map(|other| self.stations[other].links.modulus(&far))
             })
             .unwrap_or(Modulus::Mod8)
     }

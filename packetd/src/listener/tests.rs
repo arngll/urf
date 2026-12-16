@@ -35,8 +35,7 @@ impl Listeners {
 fn call_to(dialled: &str, port: port::Num) -> Incoming {
     let (_attachment, session) = session::attach();
     Incoming::Link {
-        key: (id("N7LEM"), id(dialled)),
-        port,
+        key: LinkKey::between(port, "N7LEM", dialled),
         mode: None,
         via: vec![],
         modulus: Modulus::Mod8,
@@ -45,18 +44,11 @@ fn call_to(dialled: &str, port: port::Num) -> Incoming {
     }
 }
 
-fn key_of(call: &Incoming) -> (station::Id, station::Id) {
+fn key_of(call: &Incoming) -> LinkKey {
     let Incoming::Link { key, .. } = call else {
         panic!("a link");
     };
     *key
-}
-
-fn port_of(call: &Incoming) -> port::Num {
-    let Incoming::Link { port, .. } = call else {
-        panic!("a link");
-    };
-    *port
 }
 
 #[test]
@@ -73,7 +65,7 @@ fn a_listener_answers_the_callsign_it_registered() {
     let (_id, calls) = listeners.open(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every);
     assert!(listeners.answers(id("NJ7P"), port::num(1)));
     assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-    assert_eq!(calls.try_take().map(|c| key_of(&c).1), Some(id("NJ7P")));
+    assert_eq!(calls.try_take().map(|c| key_of(&c).local), Some(id("NJ7P")));
 }
 
 fn circuit_to(dialled: &str) -> Incoming {
@@ -115,10 +107,10 @@ fn a_listener_that_names_the_port_is_offered_the_call_before_one_on_every_port()
     let (_only, only) =
         listeners.open(Kind::Ax25, Address::Station(id("NJ7P")), Ports::named([port::num(2)]));
     assert!(listeners.offer(call_to("NJ7P", port::num(2))).is_ok());
-    assert_eq!(only.try_take().map(|c| port_of(&c)), Some(port::num(2)));
+    assert_eq!(only.try_take().map(|c| key_of(&c).port), Some(port::num(2)));
     assert!(every.try_take().is_none());
     assert!(listeners.offer(call_to("NJ7P", port::num(1))).is_ok());
-    assert_eq!(every.try_take().map(|c| port_of(&c)), Some(port::num(1)));
+    assert_eq!(every.try_take().map(|c| key_of(&c).port), Some(port::num(1)));
 }
 
 #[test]
@@ -148,8 +140,7 @@ fn a_call_waiting_when_its_listener_is_closed_is_refused() {
     let (listener, calls) = listeners.open(Kind::Ax25, Address::Station(id("NJ7P")), Ports::Every);
     let (attachment, session) = session::attach();
     let call = Incoming::Link {
-        key: (id("N7LEM"), id("NJ7P")),
-        port: port::num(1),
+        key: LinkKey::between(port::num(1), "N7LEM", "NJ7P"),
         mode: None,
         via: vec![],
         modulus: Modulus::Mod8,
@@ -192,7 +183,7 @@ fn an_open_ssid_answers_every_ssid_of_its_callsign_and_no_other_callsign() {
     assert!(listeners.answers(id("NJ7P-9"), port::num(1)));
     assert!(!listeners.answers(id("NJ7Q-9"), port::num(1)));
     assert!(listeners.offer(call_to("NJ7P-9", port::num(1))).is_ok());
-    assert_eq!(calls.try_take().map(|c| key_of(&c).1), Some(id("NJ7P-9")));
+    assert_eq!(calls.try_take().map(|c| key_of(&c).local), Some(id("NJ7P-9")));
     assert!(listeners.answers_at(Kind::Ax25, Called::Station(id("NJ7P-9"))));
 }
 
@@ -214,7 +205,7 @@ fn a_call_over_the_loopback_reaches_a_listener_on_any_port() {
     let on_two = Ports::named([port::num(2)]);
     let (_id, calls) = listeners.open(Kind::Ax25, Address::Station(id("NJ7P")), on_two);
     assert!(listeners.offer(call_to("NJ7P", port::LOCAL)).is_ok());
-    assert_eq!(calls.try_take().map(|c| port_of(&c)), Some(port::LOCAL));
+    assert_eq!(calls.try_take().map(|c| key_of(&c).port), Some(port::LOCAL));
 }
 
 #[test]

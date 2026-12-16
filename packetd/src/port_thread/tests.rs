@@ -387,7 +387,7 @@ fn run_loop_processes_frame_from_channel() {
     let _session = calls.accept_held();
 
     // A link entry should have been created in the switch.
-    let key: switch::LinkKey = (id("N7LEM"), id("VK3XX-1"));
+    let key: switch::LinkKey = switch::LinkKey::between(crate::port::num(1), "N7LEM", "VK3XX-1");
     assert!(switch.lookup_link(&key).is_some(), "link entry should be created via run loop");
 
     // A NewLink command should have been sent to management.

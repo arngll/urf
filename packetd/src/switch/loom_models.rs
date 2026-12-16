@@ -19,9 +19,13 @@ fn switch(max_links: usize) -> Handle {
     Handle::with_max_links(Arc::new(BTreeMap::new()), mgmt, max_links)
 }
 
+fn link(remote: &str, local: &str) -> LinkKey {
+    LinkKey { port: port::num(1), remote: call(remote), local: call(local) }
+}
+
 fn entry() -> LinkEntry {
     let (tx, _) = crossbeam_channel::unbounded();
-    LinkEntry::new(port::num(1), tx).0
+    LinkEntry::new(tx).0
 }
 
 /// What two threads placing `keys` at once are told, in the order
@@ -41,7 +45,7 @@ fn placed(switch: &Handle, keys: [LinkKey; 2]) -> [InsertOutcome; 2] {
 fn one_link_to_a_peer_however_the_threads_interleave() {
     loom::model(|| {
         let switch = switch(8);
-        let key = (call("NJ7P"), call("N7LEM"));
+        let key = link("NJ7P", "N7LEM");
         let outcomes = placed(&switch, [key, key]);
         let inserted = outcomes.iter().filter(|o| matches!(o, InsertOutcome::Inserted)).count();
         let existing = outcomes.iter().filter(|o| matches!(o, InsertOutcome::Existing(_))).count();
@@ -56,8 +60,7 @@ fn one_link_to_a_peer_however_the_threads_interleave() {
 fn the_link_table_never_passes_its_bound() {
     loom::model(|| {
         let switch = switch(1);
-        let outcomes =
-            placed(&switch, [(call("NJ7P"), call("N7LEM")), (call("NJ7P"), call("W1AW"))]);
+        let outcomes = placed(&switch, [link("NJ7P", "N7LEM"), link("NJ7P", "W1AW")]);
         let inserted = outcomes.iter().filter(|o| matches!(o, InsertOutcome::Inserted)).count();
         let refused = outcomes.iter().filter(|o| matches!(o, InsertOutcome::AtCapacity)).count();
         assert_eq!((inserted, refused), (1, 1));
