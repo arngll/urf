@@ -7,7 +7,7 @@ use urf_protocol::ax25::{
 
 use super::ax25::{modulus, wire_modulus};
 use super::{Malformed, each, octet, required, wires};
-use crate::packet::Frame;
+use crate::types::ax25::Frame;
 
 fn seq(field: &str, n: u32, modulus: Modulus) -> Result<Seq, Malformed> {
     u8::try_from(n).ok().and_then(|n| Seq::new(n, modulus)).ok_or_else(|| {

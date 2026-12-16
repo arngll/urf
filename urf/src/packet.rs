@@ -3,14 +3,11 @@
 mod bind;
 mod circuit;
 mod ends;
-mod frame;
 #[cfg(feature = "kdl")]
 pub mod identity;
 pub mod layer3;
 mod listener;
 mod monitor;
-#[cfg(any(test, feature = "test-util"))]
-pub mod testing;
 mod wire;
 
 use std::sync::Arc;
@@ -25,7 +22,6 @@ use tonic_types::StatusExt;
 pub use bind::{Bind, Bound, Datagram, Received, Relay, Sender, Sent, Ui};
 pub use circuit::{Circuit, Writer};
 pub use ends::{Caller, ConnectFailed, Ends, Established, Listen, Local, NotEstablished, failed};
-pub use frame::{Frame, Hop};
 #[cfg(feature = "kdl")]
 pub use identity::Identity;
 pub use layer3::Layer3;

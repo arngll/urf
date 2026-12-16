@@ -13,8 +13,8 @@ use bytes::Bytes;
 use protocol::arngll::{FrameInfo, FrameType};
 use protocol::ax25::Addressed;
 use protocol::{ClassifyError, LinkFrame};
-use urf::packet::{Frame as Ax25Frame, Hop};
 use urf::types::arngll::Address;
+use urf::types::ax25::{Frame as Ax25Frame, Hop};
 use urf::wire::arngll;
 use urf::wire::monitor::{
     ArngllFilter, Ax25Filter, Direction, Frame as Decoded, Heard, How, Kind, Observed, Seen,

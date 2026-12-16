@@ -97,7 +97,7 @@ fn received(d: &crate::datagram::Datagram, wanted: &Wanted) -> Option<v1::Receiv
 }
 
 fn raw_frame(frame: &v1::ax25::Frame, bound: station::Id) -> Result<Bytes, Status> {
-    let frame = urf::packet::Frame::try_from(frame)
+    let frame = urf::types::ax25::Frame::try_from(frame)
         .map_err(|e| wire::malformed(&format!("raw.{}", e.field()), &e.to_string()))?;
     if frame.src != bound && !frame.via.iter().any(|hop| hop.id == bound && hop.repeated) {
         return Err(status(

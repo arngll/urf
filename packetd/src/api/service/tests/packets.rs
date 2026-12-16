@@ -3,9 +3,9 @@
 use std::time::Instant;
 
 use protocol::arngll::{Direction, FrameInfo, FrameType, relay};
-use urf::packet::Hop;
 use urf::types::arngll::Address;
 use urf::types::arngll::testing::ham;
+use urf::types::ax25::Hop;
 use urf::wire::arngll;
 use urf::wire::link::Reception;
 use urf_protocol::ax25::{PollFinal, Seq, SupervisoryKind};
@@ -30,7 +30,7 @@ pub(super) fn packet(from: &str, to: &str, info: &'static [u8]) -> ax25::Send {
     }
 }
 
-pub(super) fn raw(frame: urf::packet::Frame) -> ax25::SendRaw {
+pub(super) fn raw(frame: urf::types::ax25::Frame) -> ax25::SendRaw {
     ax25::SendRaw { port: vhf_port(), frame, mode: None }
 }
 
@@ -195,7 +195,7 @@ async fn a_raw_frame_goes_out_as_given_from_an_endpoint_that_is_its_source_or_re
     let (client, other) = (station.registered().await, station.registered().await);
     station.bind_ax25(&client, on(&["vhf"], ax25("KZ2X-7"))).await.unwrap();
     station.bind_ax25(&other, ax25("K1ABC")).await.unwrap();
-    let frame = |from: &str, hops: &[(&str, bool)]| urf::packet::Frame {
+    let frame = |from: &str, hops: &[(&str, bool)]| urf::types::ax25::Frame {
         src: id(from),
         dst: id("W1AW"),
         via: hops.iter().map(|&(hop, repeated)| Hop { id: id(hop), repeated }).collect(),

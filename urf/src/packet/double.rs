@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
 
+use crate::types::ax25::Frame;
 use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};

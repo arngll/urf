@@ -183,7 +183,7 @@ struct Emulator {
     port: String,
     client: engine::Client,
     paclen: Option<Paclen>,
-    hearing: mpsc::Sender<urf::packet::Frame>,
+    hearing: mpsc::Sender<urf::types::ax25::Frame>,
     placing: mpsc::Sender<(u8, Result<Circuit, engine::Error>)>,
     monitoring: Option<tokio::task::JoinHandle<()>>,
     uplinks: HashMap<u8, Uplink>,

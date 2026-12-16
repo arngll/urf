@@ -155,7 +155,7 @@ fn publish_frame(client: &AsyncClient, node: station::Id, passed: &monitor::Pass
 }
 
 fn trace_of(
-    frame: &urf::packet::Frame,
+    frame: &urf::types::ax25::Frame,
     port: String,
     direction: Direction,
     at_unix_ms: i64,

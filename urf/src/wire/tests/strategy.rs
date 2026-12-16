@@ -8,8 +8,8 @@ use proptest::strategy::Union;
 use strum::IntoEnumIterator;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, UnnumberedKind};
 
-use crate::packet::Hop;
-use crate::packet::testing::any_frame;
+use crate::types::ax25::Hop;
+use crate::types::ax25::testing::any_frame;
 use crate::types::netrom::routing::{self, Quality, Word};
 use crate::types::station::testing::{any_callsign, any_id, any_ssid};
 use crate::types::{arngll as hamaddr, netrom as alias, port, rose as x121, station};

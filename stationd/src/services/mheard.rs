@@ -43,7 +43,8 @@ fn heard(station: &Heard) -> urf::types::mheard::Heard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use urf::packet::{Heard, Hop};
+    use urf::packet::Heard;
+    use urf::types::ax25::Hop;
     use urf::types::station;
 
     fn id(call: &str) -> station::Id {

@@ -65,7 +65,7 @@ fn concerns(event: &monitor::Event, stations: &BTreeSet<station::Id>) -> bool {
         }
 }
 
-fn nodes(parsed: &urf::packet::Frame, info: &[u8]) -> Option<v1::netrom::Packet> {
+fn nodes(parsed: &urf::types::ax25::Frame, info: &[u8]) -> Option<v1::netrom::Packet> {
     let nodes = urf::codec::netrom::nodes::Nodes::parse(info).ok()?;
     Some(v1::netrom::Packet {
         origin: Some(wire::ax25(parsed.src)),
@@ -146,7 +146,7 @@ fn circuit(info: &[u8]) -> Option<v1::netrom::Packet> {
     })
 }
 
-fn netrom(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
+fn netrom(parsed: &urf::types::ax25::Frame) -> Option<v1::observed::Layer3> {
     let info = &parsed.info;
     let packet = if info.first() == Some(&0xFF) { nodes(parsed, info) } else { circuit(info) }?;
     Some(v1::observed::Layer3::Netrom(packet))
@@ -172,7 +172,7 @@ fn call_request(
     }
 }
 
-fn rose(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
+fn rose(parsed: &urf::types::ax25::Frame) -> Option<v1::observed::Layer3> {
     use urf::codec::rose::packet::PacketBody as B;
     use v1::rose::packet::Type as T;
     let packet = urf::codec::rose::packet::Packet::parse(&parsed.info).ok()?;
@@ -209,7 +209,7 @@ fn rose(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
     Some(v1::observed::Layer3::Rose(decoded))
 }
 
-fn ip(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
+fn ip(parsed: &urf::types::ax25::Frame) -> Option<v1::observed::Layer3> {
     let header = urf::codec::ip::parse(&parsed.info).ok()?;
     Some(v1::observed::Layer3::Ip(v1::Ip {
         src: u32::from(header.src),
@@ -222,7 +222,7 @@ fn ip(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
     }))
 }
 
-fn arp(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
+fn arp(parsed: &urf::types::ax25::Frame) -> Option<v1::observed::Layer3> {
     let packet = urf::codec::arp::parse(&parsed.info).ok()?;
     Some(v1::observed::Layer3::Arp(v1::Arp {
         operation: u32::from(u16::from(packet.operation)),
@@ -233,7 +233,7 @@ fn arp(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
     }))
 }
 
-fn layer3(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
+fn layer3(parsed: &urf::types::ax25::Frame) -> Option<v1::observed::Layer3> {
     match parsed.pid? {
         Pid::NetRom => netrom(parsed),
         Pid::X25Plp => rose(parsed),

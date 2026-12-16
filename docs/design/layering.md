@@ -28,7 +28,7 @@ From the bottom:
 
    | Module | What it is | From |
    |---|---|---|
-   | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, IP and ARP over AX.25, BBS message words, hierarchical addresses, positions, APRS stations, clocks, what a circuit delivers (`circuit::Received`, `Close`; urf-6ku.78) | `sessiond::types` (less `keys`, `mheard`, `user`, `wp`, `fwd_history`), `mail::ha`, `aprsd::types::Position`; since step 11 `aprsd::types::{Symbol, CourseSpeed}` and `aprsd::station::Station` |
+   | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, an AX.25 frame as the monitor shows it, IP and ARP over AX.25, BBS message words, hierarchical addresses, positions, APRS stations, clocks, what a circuit delivers (`circuit::Received`, `Close`; urf-6ku.78) | `sessiond::types` (less `keys`, `mheard`, `user`, `wp`, `fwd_history`), `mail::ha`, `aprsd::types::Position`; since step 11 `aprsd::types::{Symbol, CourseSpeed}` and `aprsd::station::Station` |
    | `urf::codec` | What stations send each other above the link layer, read from bytes and written as them: the address subfield, NET/ROM's headers, frames and NODES broadcasts, ROSE's packets and facilities, IP and ARP headers | packetd's `protocol` crate (urf-1nm.5.1.3) |
    | `urf::config` | The station configuration and its KDL parser | `sessiond::config`, `sessiond::types::config` |
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Reader` | `sessiond::protocol::transport`; `Received` and `Close` are `urf::types::circuit` (urf-6ku.78) |
@@ -403,10 +403,9 @@ and the steps above left pieces behind.  Each is a step here:
     (urf-knn.3).  A monitored frame on the packet interface carries
     what packetd read of it: the control field (`Ax25Control`), the
     PID, the information and which digipeaters repeated it, beside
-    the bytes.  `urf::packet::Frame` (feature `packet-api`) is that
-    frame as a program holds it, and `urf::packet::wire` converts it
-    to and from the interface's `ax25.Frame`, beside the address
-    conversions; `urf-protocol` stays free of the interface.  An I or
+    the bytes.  `urf::types::ax25::Frame` is that frame as a program
+    holds it, beside the other domain types, and `urf::wire` converts
+    it to and from the interface's `ax25.Frame`; `urf-protocol` stays free of the interface.  An I or
     S frame under no modulus is malformed.  kissemud's monitor takes
     that frame, and its tests build one, where it had parsed the
     bytes.  `timberwolf/testutil`, a test tool, keeps

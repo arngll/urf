@@ -20,7 +20,7 @@ use super::link::{Framing, Medium, Mode, Modulation};
 use super::monitor::{Seen, Watch};
 use super::station::{Client, Configure};
 use super::{Bounded, Local, Malformed, OptionRefused, Settings, State, netrom, rose, status};
-use crate::packet::Frame;
+use crate::types::ax25::Frame;
 use crate::types::netrom::Alias;
 use crate::types::station::testing::id;
 use crate::types::{port, station};

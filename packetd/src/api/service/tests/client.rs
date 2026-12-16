@@ -578,7 +578,7 @@ async fn packets_are_sent_and_one_packetd_refuses_gives_the_reason() {
     };
     client.send(packet.clone()).await.unwrap();
     assert_eq!(station.sends().await, (id("APRS"), UnnumberedKind::Ui));
-    let frame = urf::packet::Frame {
+    let frame = urf::types::ax25::Frame {
         src: id("N7LEM"),
         dst: id("W1AW"),
         via: Vec::new(),

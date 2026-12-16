@@ -43,7 +43,7 @@ pub(crate) trait FrontEnd: Send + Sync {
     fn on_reset(&mut self, stream: u8) -> Vec<Action>;
     fn on_lost(&mut self, stream: u8) -> Vec<Action>;
     fn on_disconnected(&mut self, stream: u8) -> Vec<Action>;
-    fn on_monitored(&mut self, frame: &urf::packet::Frame) -> Vec<Action>;
+    fn on_monitored(&mut self, frame: &urf::types::ax25::Frame) -> Vec<Action>;
     fn on_monitoring(&mut self) -> Vec<Action>;
     fn on_monitor_failed(&mut self, why: &str) -> Vec<Action>;
     fn on_unproto_sent(&mut self) -> Vec<Action>;
@@ -53,7 +53,7 @@ pub(crate) trait FrontEnd: Send + Sync {
 #[cfg(test)]
 pub(crate) mod fixtures {
     use bytes::Bytes;
-    use urf::packet::{Frame, Hop};
+    use urf::types::ax25::{Frame, Hop};
     use urf::types::station;
     use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, PollFinal, Seq, UnnumberedKind};
 

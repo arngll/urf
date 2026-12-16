@@ -5,7 +5,8 @@
 
 use std::fmt::Write;
 
-use crate::packet::{Direction, Frame, Layer3, MonitorEvent, Observed, layer3};
+use crate::packet::{Direction, Layer3, MonitorEvent, Observed, layer3};
+use crate::types::ax25::Frame;
 use crate::types::{arp, ip, port};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -420,7 +421,8 @@ mod tests {
     };
     use urf_protocol::netrom::Opcode;
 
-    use crate::packet::{Decoded, Frame, Hop, Layer3, Observed, layer3};
+    use crate::packet::{Decoded, Layer3, Observed, layer3};
+    use crate::types::ax25::{Frame, Hop};
     use crate::types::netrom::Alias;
     use crate::types::netrom::routing::Quality;
     use crate::types::{arp, ip, rose, station};
@@ -798,7 +800,7 @@ mod tests {
         use super::*;
         use proptest::prelude::*;
 
-        use crate::packet::testing::any_frame;
+        use crate::types::ax25::testing::any_frame;
 
         proptest! {
             #![proptest_config(ProptestConfig::with_cases(1024))]

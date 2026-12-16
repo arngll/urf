@@ -9,7 +9,7 @@ use super::{
     Malformed, arngll as relay, each, known, moment, octet, optional, port_name, port_names,
     required, wires,
 };
-use crate::packet::Hop;
+use crate::types::ax25::Hop;
 use crate::types::{arngll, port, station, time};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

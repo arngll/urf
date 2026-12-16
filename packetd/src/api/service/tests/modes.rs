@@ -133,7 +133,7 @@ async fn what_a_port_comes_to_offer_may_be_named_by_a_call_and_by_a_packet() {
     let beacon = ax25::Send { mode: Some(IL2P), ..packets::packet("KZ2X-9", "QST", b"hello") };
     station.sends_ui(&client, beacon).await.unwrap();
     assert_eq!(station.on_the_air().await.mode, Some(IL2P));
-    let frame = urf::packet::Frame {
+    let frame = urf::types::ax25::Frame {
         src: id("KZ2X-8"),
         dst: id("W1AW"),
         via: vec![],

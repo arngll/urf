@@ -11,7 +11,7 @@ use super::{
     Bounded, Conflict, Malformed, Settings, Via, duration, each, moment, octet, optional,
     port_name, port_names, reasons, required, span, wires,
 };
-use crate::packet::{Frame, Hop};
+use crate::types::ax25::{Frame, Hop};
 use crate::types::{port, station};
 
 pub type Path = Via<8>;

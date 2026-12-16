@@ -432,7 +432,7 @@ impl FrontEnd for Session {
         vec![Action::Output(format!("*** DATA LOST from {call}\r\n").into_bytes())]
     }
 
-    fn on_monitored(&mut self, frame: &urf::packet::Frame) -> Vec<Action> {
+    fn on_monitored(&mut self, frame: &urf::types::ax25::Frame) -> Vec<Action> {
         if !self.monitor || !frame.carries_information() {
             return Vec::new();
         }

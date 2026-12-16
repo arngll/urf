@@ -1359,7 +1359,7 @@ impl Handle {
         ui: &protocol::ax25::Ui,
         reception: Option<Reception>,
     ) -> urf::wire::ax25::Received {
-        let hop = |(id, repeated)| urf::packet::Hop { id, repeated };
+        let hop = |(id, repeated)| urf::types::ax25::Hop { id, repeated };
         urf::wire::ax25::Received {
             port: self.shared.ports[&port].name().clone(),
             at: jiff::Timestamp::now(),

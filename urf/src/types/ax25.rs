@@ -46,3 +46,6 @@ impl fmt::Display for Hop {
         write!(f, "{}{}", self.id, if self.repeated { "*" } else { "" })
     }
 }
+
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;

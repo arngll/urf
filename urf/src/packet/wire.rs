@@ -6,7 +6,8 @@ use urf_protocol::ax25::{
     ControlField, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,
 };
 
-use super::{Decoded, Direction, Frame, Heard, Hop, Layer3, MonitorEvent, Observed, layer3};
+use super::{Decoded, Direction, Heard, Layer3, MonitorEvent, Observed, layer3};
+use crate::types::ax25::{Frame, Hop};
 use crate::types::netrom::routing;
 use crate::types::{arngll, arp, ip, netrom, port, rose, station, time};
 use std::net::Ipv4Addr;

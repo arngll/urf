@@ -9,10 +9,10 @@ use urf_protocol::ax25::{
 };
 
 use super::{
-    ClientPid, Decoded, Direction, Frame, Heard, Hop, Layer3, Malformed, MonitorEvent, Observed,
-    layer3,
+    ClientPid, Decoded, Direction, Heard, Layer3, Malformed, MonitorEvent, Observed, layer3,
 };
 use crate::transport::Endpoint;
+use crate::types::ax25::{Frame, Hop};
 use crate::types::circuit::{Close, Reason};
 use crate::types::{arngll, netrom, port, rose, station};
 use urf_protocol::netrom::Opcode;
@@ -1004,7 +1004,7 @@ fn an_endpoint_crosses_as_a_stream_connect_request_for_its_protocol() {
 
 mod properties {
     use super::*;
-    use crate::packet::testing::any_frame;
+    use crate::types::ax25::testing::any_frame;
 
     fn owned(pid: u32) -> bool {
         matches!(pid, 0x01 | 0x08 | 0xCF)

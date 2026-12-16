@@ -192,9 +192,9 @@ mod tests {
         State::new(id, Proven::Nothing, id)
     }
 
-    fn ui_frame(src: &str, dst: &str, text: &[u8]) -> urf::packet::Frame {
+    fn ui_frame(src: &str, dst: &str, text: &[u8]) -> urf::types::ax25::Frame {
         use urf_protocol::ax25::{ControlField, Poll, PollFinal, UnnumberedKind};
-        urf::packet::Frame {
+        urf::types::ax25::Frame {
             src: station::Id::parse(src).unwrap(),
             dst: station::Id::parse(dst).unwrap(),
             via: Vec::new(),

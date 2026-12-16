@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use urf::packet::Hop;
+use urf::types::ax25::Hop;
 use urf::wire::link::Reception;
 use urf::wire::monitor::{
     Ax25Filter, Direction, Event, Frame as Seen, Heard, How, Kind, Observed, Station as Who, Watch,

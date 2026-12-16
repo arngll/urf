@@ -114,7 +114,7 @@ impl Service {
     }
 }
 
-fn as_given(frame: urf::packet::Frame) -> Bytes {
+fn as_given(frame: urf::types::ax25::Frame) -> Bytes {
     let hops: Vec<_> = frame.via.iter().map(|hop| (hop.id, hop.repeated)).collect();
     let pid = frame.pid.unwrap_or(Pid::NoLayer3);
     let mut given =

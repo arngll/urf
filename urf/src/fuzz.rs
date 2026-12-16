@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: ISC
 
-use crate::packet::{Decoded, Direction, Hop, Observed};
+use crate::packet::{Decoded, Direction, Observed};
 use crate::types::abtp::Key;
+use crate::types::ax25::Hop;
 use crate::types::{port, station};
 
 use crate::mail::abtp::frame::{self, Frame};
@@ -180,7 +181,7 @@ pub fn monitor(data: &[u8]) {
         _ => ControlField::U { kind: UNNUMBERED[usize::from(a % 9)], poll_final },
     };
     let pid = (flags & 8 != 0).then(|| Pid::from(next()));
-    let frame = crate::packet::Frame { src, dst, via, control, pid, info: bytes.collect() };
+    let frame = crate::types::ax25::Frame { src, dst, via, control, pid, info: bytes.collect() };
     let seen = Observed {
         port: port::Name::parse("1").expect("a port"),
         at: jiff::Timestamp::UNIX_EPOCH,

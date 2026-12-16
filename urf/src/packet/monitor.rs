@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use packet_api::v0 as v1;
 
-use super::{Error, Frame, Handle, Hop, Layer3};
+use super::{Error, Handle, Layer3};
+use crate::types::ax25::{Frame, Hop};
 use crate::types::{port, station};
 
 const WAIT: Duration = Duration::from_millis(500);
