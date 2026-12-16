@@ -87,7 +87,7 @@ impl LinkThread {
                 return;
             }
             match rx.try_recv() {
-                Ok(asked) => self.handle_request(asked.into(), self.paclen),
+                Ok(asked) => self.handle_request(asked.into(), None),
                 Err(crossbeam_channel::TryRecvError::Empty) => return,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     self.on_woke(Woke::Session(Err(crossbeam_channel::RecvError)));
@@ -1758,7 +1758,7 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
     // session's; drive the router's requests the way run() does.
     lt.handle_request(
         session::Request::Data { pid: Pid::NetRom, data: Bytes::from_static(b"reply") },
-        None,
+        Some(Owner::Netrom),
     );
     lt.offer_held();
     assert_eq!(i_frames_of(&port_rx), vec![(Pid::NetRom, Bytes::from_static(b"reply"))]);
@@ -1776,6 +1776,126 @@ fn the_first_netrom_frame_brings_the_router_an_end_that_writes_down_the_link() {
 
 fn i_frames_of(port_rx: &crossbeam_channel::Receiver<crate::port::Leaving>) -> Vec<(Pid, Bytes)> {
     i_frames(port_rx, Modulus::Mod8)
+}
+
+struct Layer3 {
+    lt: LinkThread,
+    frame_tx: FrameTx,
+    port_rx: crossbeam_channel::Receiver<crate::port::Leaving>,
+    text: session::Session,
+    netrom: session::Session,
+    rose: session::Session,
+}
+
+impl Layer3 {
+    fn beside_text() -> Self {
+        let (mut lt, frame_tx, port_rx, mut text) = connected_with_session();
+        assert_eq!(text.try_recv(), Some(up()));
+        let mut owned = |owner| {
+            let (attachment, mut end) = session::attach();
+            lt.attach_owner(owner, attachment);
+            assert_eq!(end.try_recv(), Some(up()));
+            end
+        };
+        let (netrom, rose) = (owned(Owner::Netrom), owned(Owner::Rose));
+        Self { lt, frame_tx, port_rx, text, netrom, rose }
+    }
+
+    fn writes(&mut self, owner: Owner, data: &Bytes) {
+        let pid = match owner {
+            Owner::Netrom => Pid::NetRom,
+            Owner::Rose => Pid::X25Plp,
+        };
+        let request = session::Request::Data { pid, data: data.clone() };
+        assert!(self.lt.step(Woke::Owner(owner, Ok(request)), Instant::now()));
+    }
+
+    fn types(&mut self, data: &Bytes) {
+        self.text.send(Pid::NoLayer3, data.clone()).unwrap();
+        self.lt.process_requests();
+    }
+
+    fn hears(&mut self, frame: &Frame) {
+        deliver(&mut self.lt, &self.frame_tx, frame);
+    }
+
+    fn hears_response(&mut self, kind: Unnumbered) {
+        self.hears(&Frame::response_u(id("NJ7P"), id("N7LEM"), kind, Final::Final));
+    }
+
+    fn sent(&self) -> Vec<(Pid, Bytes)> {
+        i_frames_of(&self.port_rx)
+    }
+}
+
+#[test]
+fn what_layer_3_wrote_and_the_peer_had_not_acknowledged_goes_again_when_the_link_starts_over() {
+    let [taken, typed, nodes, plp] =
+        [&b"taken"[..], b"typed", b"nodes", b"plp"].map(Bytes::from_static);
+    let again = vec![(Pid::NetRom, nodes.clone()), (Pid::X25Plp, plp.clone())];
+    let written = || {
+        let mut link = Layer3::beside_text();
+        link.writes(Owner::Netrom, &taken);
+        link.types(&typed);
+        link.writes(Owner::Netrom, &nodes);
+        link.writes(Owner::Rose, &plp);
+        assert_eq!(link.sent().len(), 4);
+        link.hears(&peer_says(SupervisoryKind::Rr, 1));
+        link
+    };
+
+    let mut link = written();
+    link.hears(&sabm_frame());
+    assert_eq!(link.sent(), again);
+    assert_eq!(link.text.try_recv(), Some(Received::Reset(Reset::Remote)));
+    assert_eq!((link.netrom.try_recv(), link.rose.try_recv()), (None, None));
+    link.hears(&peer_says(SupervisoryKind::Rr, 2));
+    link.hears(&sabm_frame());
+    assert_eq!(link.sent(), vec![], "acknowledged on the new link");
+
+    let mut link = written();
+    link.hears_response(Unnumbered::Frmr);
+    assert_eq!(link.sent(), vec![]);
+    link.hears_response(Unnumbered::Ua);
+    assert_eq!(link.sent(), again);
+    assert_eq!((link.netrom.try_recv(), link.rose.try_recv()), (None, None));
+}
+
+#[test]
+fn a_layer_3_write_the_peer_had_part_of_goes_again_whole() {
+    let mut link = Layer3::beside_text();
+    let data = counted_lines(600);
+    link.writes(Owner::Netrom, &data);
+    let pieces = [0..256, 256..512, 512..600].map(|piece| (Pid::NetRom, data.slice(piece)));
+    assert_eq!(link.sent(), pieces);
+    link.hears(&peer_says(SupervisoryKind::Rr, 1));
+    link.hears(&sabm_frame());
+    assert_eq!(link.sent(), pieces);
+}
+
+#[test]
+fn a_link_let_go_after_a_frmr_and_asked_for_again_is_a_new_one_to_layer_3() {
+    let mut link = Layer3::beside_text();
+    link.writes(Owner::Rose, &Bytes::from_static(b"plp"));
+    assert_eq!(link.sent().len(), 1);
+    link.hears_response(Unnumbered::Frmr);
+    link.hears_response(Unnumbered::Ua);
+    link.hears_response(Unnumbered::Ua);
+    assert!(link.lt.is_up());
+    assert_eq!(link.sent(), vec![]);
+    assert_eq!((link.netrom.try_recv(), link.rose.try_recv()), (Some(up()), Some(up())));
+}
+
+#[test]
+fn a_layer_3_write_waiting_for_the_window_outlasts_the_text_circuit() {
+    let mut link = Layer3::beside_text();
+    link.hears(&peer_says(SupervisoryKind::Rnr, 0));
+    let nodes = Bytes::from_static(b"nodes");
+    link.writes(Owner::Netrom, &nodes);
+    assert_eq!(link.sent(), vec![]);
+    assert!(link.lt.step(Woke::Aborted, Instant::now()));
+    link.hears(&peer_says(SupervisoryKind::Rr, 0));
+    assert_eq!(link.sent(), vec![(Pid::NetRom, nodes)]);
 }
 
 #[test]
@@ -2957,7 +3077,8 @@ fn a_packet_longer_than_paclen_is_segmented_on_a_v22_link_and_arrives_whole() {
         let data = Bytes::from(vec![b'x'; length]);
         let paclen = Setting::Paclen(Bounded::new(10).unwrap());
         assert_eq!(answered(&mut lt, Ask::Set(paclen.clone())), Some(paclen));
-        let written = Written { pid: Pid::NoLayer3, data: data.clone(), paclen: lt.paclen };
+        let written =
+            Written { by: None, pid: Pid::NoLayer3, data: data.clone(), paclen: lt.paclen };
         let pieces = lt.cut(&written).expect("a packet the link takes");
         assert_eq!(pieces.iter().map(|(_, piece)| piece.len()).max(), Some(longest));
         let mut far = SegmentSession::new();
