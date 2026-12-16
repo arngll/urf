@@ -529,4 +529,59 @@ mod tests {
         assert!(data.windows(3).any(|w| w == [255, 251, 1])); // IAC WILL ECHO
         assert!(data.windows(3).any(|w| w == [255, 251, 3])); // IAC WILL SGA
     }
+
+    mod properties {
+        use proptest::prelude::*;
+        use proptest::sample::Index;
+        use tokio_util::codec::Decoder as _;
+
+        use super::super::*;
+
+        fn events(chunks: &[&[u8]]) -> Vec<TelnetEvent> {
+            let (mut codec, mut buf) = (Decode::default(), BytesMut::new());
+            let mut events = Vec::new();
+            for chunk in chunks {
+                buf.extend_from_slice(chunk);
+                while let Some(event) = codec.decode(&mut buf).unwrap() {
+                    events.push(event);
+                }
+            }
+            events
+        }
+
+        fn stream() -> impl Strategy<Value = Vec<u8>> {
+            let byte = prop_oneof![
+                4 => any::<u8>(),
+                3 => Just(IAC),
+                2 => proptest::sample::select(vec![WILL, WONT, DO, DONT, SB, SE]),
+            ];
+            prop::collection::vec(byte, 0..64)
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+
+            #[test]
+            fn data_with_its_iacs_doubled_decodes_to_itself(
+                data in prop::collection::vec(prop_oneof![any::<u8>(), Just(IAC)], 0..64),
+            ) {
+                let sent: Vec<u8> = data
+                    .iter()
+                    .flat_map(|&b| std::iter::repeat_n(b, if b == IAC { 2 } else { 1 }))
+                    .collect();
+                let heard: Vec<TelnetEvent> =
+                    data.into_iter().map(TelnetEvent::Character).collect();
+                prop_assert_eq!(events(&[&sent]), heard);
+            }
+
+            #[test]
+            fn any_bytes_decode_the_same_however_they_are_split(
+                stream in stream(),
+                at in any::<Index>(),
+            ) {
+                let (first, rest) = stream.split_at(at.index(stream.len() + 1));
+                prop_assert_eq!(events(&[first, rest]), events(&[&stream]));
+            }
+        }
+    }
 }

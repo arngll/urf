@@ -12,7 +12,6 @@ use crate::codec::netrom::frame::Frame;
 use crate::codec::netrom::header::{NetworkHeader, TransportHeader};
 use crate::codec::netrom::nodes::{Nodes, NodesEntry};
 use crate::codec::rose::packet::{Lci, Packet, PacketBody};
-use crate::codec::strategy;
 use crate::types::netrom::Alias;
 use crate::types::netrom::routing::Quality;
 use crate::types::station::testing::id;
@@ -77,7 +76,7 @@ fn text_and_what_does_not_parse_have_no_layer_3() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+    #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
     fn any_bytes_under_any_pid_are_read_or_are_not(

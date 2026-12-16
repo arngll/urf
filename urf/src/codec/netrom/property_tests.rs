@@ -10,7 +10,7 @@ use super::nodes::Nodes;
 use crate::codec::strategy;
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+    #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
     fn a_node_address_parses_back(address in strategy::node_address()) {

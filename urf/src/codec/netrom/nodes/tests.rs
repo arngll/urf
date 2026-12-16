@@ -138,7 +138,7 @@ fn a_parse_error_is_its_own_inner_error() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+    #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
     fn fragments_fit_and_hold_every_entry(nodes in strategy::nodes(), paclen in 0usize..300) {

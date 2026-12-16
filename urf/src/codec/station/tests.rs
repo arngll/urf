@@ -321,10 +321,9 @@ mod properties {
 
     use super::*;
     use crate::codec::station::testing::wire_id;
-    use crate::codec::strategy;
 
     proptest! {
-        #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+        #![proptest_config(ProptestConfig::with_cases(1024))]
 
         #[test]
         fn a_station_reads_back_as_it_displays(id in testing::any_id()) {

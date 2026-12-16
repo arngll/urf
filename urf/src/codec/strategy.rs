@@ -17,8 +17,6 @@ use crate::types::netrom::testing::alias;
 use crate::types::rose::testing::rose_address;
 use crate::types::station::testing;
 
-pub(crate) const CASES: u32 = 1024;
-
 /// A node's address in a NET/ROM header.
 pub(crate) fn node_address() -> impl Strategy<Value = NodeAddress> {
     testing::any_id().prop_map(NodeAddress::from)

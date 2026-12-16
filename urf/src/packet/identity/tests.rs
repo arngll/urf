@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
 
+use proptest::prelude::*;
+use proptest::sample::Index;
+
 use super::*;
 use crate::types::rose::Address;
 use crate::types::station::testing::id;
@@ -261,4 +264,23 @@ fn what_is_not_an_identity_is_refused_naming_it() {
          line 1: \"arngll\" at the top level takes no values, got 1\n  \
          line 1: \"arngll\" at the top level takes a block"
     );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    #[test]
+    fn any_text_is_a_packetctl_file_or_is_refused(
+        text in any::<String>(),
+        at in any::<Index>(),
+        put in any::<char>(),
+    ) {
+        let mut altered: Vec<char> = KZ2X.chars().collect();
+        *at.get_mut(&mut altered) = put;
+        for text in [text, altered.into_iter().collect()] {
+            if let Err(refused) = File::parse(&text) {
+                prop_assert!(!refused.to_string().is_empty());
+            }
+        }
+    }
 }

@@ -9,7 +9,7 @@ use crate::types::rose::testing::rose_address;
 use crate::types::station::testing;
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
+    #![proptest_config(ProptestConfig::with_cases(1024))]
 
     #[test]
     fn a_packet_parses_back(packet in strategy::rose_packet()) {
