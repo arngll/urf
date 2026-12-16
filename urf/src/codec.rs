@@ -2,6 +2,7 @@
 
 pub mod arp;
 pub mod ip;
+pub mod layer3;
 pub mod netrom;
 pub mod rose;
 pub mod station;
