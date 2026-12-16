@@ -171,6 +171,14 @@ impl From<stack::Refused> for Status {
                 Malformed::new("identity.netrom.callsign", format!("no port answers as {id}"))
                     .into()
             }
+            stack::Refused::UnknownNeighbor(at) => {
+                let why = format!("{} is not a configured neighbor on that port", at.id);
+                status::refused(ErrorReason::NeighborNotFound, why)
+            }
+            stack::Refused::NeighborInUse(at) => {
+                let why = format!("a ROSE route goes by {}", at.id);
+                status::refused(ErrorReason::NeighborInUse, why)
+            }
         }
     }
 }
@@ -759,16 +767,20 @@ impl Station for Service {
 
     async fn neighbor_add(
         &self,
-        _request: Request<v1::NeighborAddRequest>,
+        request: Request<v1::NeighborAddRequest>,
     ) -> Result<Response<v1::NeighborAddReply>, Status> {
-        Err(later())
+        let _contact = self.contact(&request)?;
+        self.add_neighbor(required(request.into_inner().neighbor, "neighbor")?)?;
+        Ok(Response::new(v1::NeighborAddReply {}))
     }
 
     async fn neighbor_remove(
         &self,
-        _request: Request<v1::NeighborRemoveRequest>,
+        request: Request<v1::NeighborRemoveRequest>,
     ) -> Result<Response<v1::NeighborRemoveReply>, Status> {
-        Err(later())
+        let _contact = self.contact(&request)?;
+        self.remove_neighbor(&request.into_inner().try_into()?)?;
+        Ok(Response::new(v1::NeighborRemoveReply {}))
     }
 
     async fn neighbor_stat(
@@ -878,6 +890,7 @@ impl arngll_server::Arngll for Service {
     }
 }
 
+mod neighbors;
 mod placing;
 mod sending;
 mod watching;

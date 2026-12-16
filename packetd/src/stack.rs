@@ -7,7 +7,9 @@ use protocol::netrom::routing::Via;
 use urf::types::station;
 
 use crate::config::{NetromConfig, PortNetrom, RoseConfig};
-use crate::identity::{Applied, Configured, Identity, RoseRoute, Routes, StaticRoute};
+use crate::identity::{
+    Applied, Configured, Identity, Neighbor, NotRemoved, RoseRoute, Routes, UnknownNeighbor,
+};
 use crate::port;
 use crate::rose;
 use crate::router;
@@ -27,11 +29,16 @@ pub(crate) struct Rose {
     pub(crate) random: fn() -> u8,
 }
 
+const NO_NETROM: &str = "this node does no NET/ROM";
+const NO_ROSE: &str = "this node does no ROSE";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refused {
     Changed { generation: u64 },
     NotOffered(&'static str),
     NotAnswered(station::Id),
+    UnknownNeighbor(Via<port::Num>),
+    NeighborInUse(Via<port::Num>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +83,7 @@ impl Stack {
     }
 
     pub(crate) fn router(&self) -> Option<router::Handle> {
-        self.inner().netrom.as_ref()?.1.as_ref().map(|(handle, _)| handle.clone())
+        self.inner().router()
     }
 
     pub(crate) fn rose(&self) -> Option<rose::Handle> {
@@ -130,37 +137,46 @@ impl Stack {
         Ok(Outcome { applied, netrom_restarted })
     }
 
-    pub(crate) fn add_netrom(&self, route: StaticRoute) -> Result<(), Refused> {
+    pub(crate) fn add_neighbor(&self, neighbor: Neighbor) -> Result<(), Refused> {
         let mut inner = self.inner();
-        let Some((_, running)) = &inner.netrom else {
-            return Err(Refused::NotOffered("this node does no NET/ROM"));
-        };
-        if let Some((handle, _)) = running {
-            handle.lock(route.clone());
+        if neighbor.netrom.is_some() && inner.netrom.is_none() {
+            return Err(Refused::NotOffered(NO_NETROM));
         }
-        inner.routes.add_netrom(route);
+        let (at, route) = (neighbor.at, neighbor.static_route());
+        let replaced = inner.routes.add_neighbor(neighbor);
+        inner.neighbors_changed(at.port);
+        let was_routed = replaced.is_some_and(|old| old.netrom.is_some());
+        match (inner.router(), route) {
+            (Some(router), Some(route)) => router.lock(route),
+            (Some(router), None) if was_routed => router.unlock(at),
+            _ => {}
+        }
         Ok(())
     }
 
-    pub(crate) fn remove_netrom(&self, via: Via<port::Num>) -> Result<bool, Refused> {
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn remove_neighbor(&self, at: Via<port::Num>) -> Result<(), Refused> {
         let mut inner = self.inner();
-        let Some((_, running)) = &inner.netrom else {
-            return Err(Refused::NotOffered("this node does no NET/ROM"));
-        };
-        let router = running.as_ref().map(|(handle, _)| handle.clone());
-        let removed = inner.routes.remove_netrom(via);
-        if removed && let Some(router) = router {
-            router.unlock(via);
+        let removed = inner.routes.remove_neighbor(at).map_err(|why| match why {
+            NotRemoved::Unknown => Refused::UnknownNeighbor(at),
+            NotRemoved::InUse => Refused::NeighborInUse(at),
+        })?;
+        inner.neighbors_changed(at.port);
+        if removed.netrom.is_some()
+            && let Some(router) = inner.router()
+        {
+            router.unlock(at);
         }
-        Ok(removed)
+        Ok(())
     }
 
     pub(crate) fn add_rose(&self, route: RoseRoute) -> Result<(), Refused> {
         let mut inner = self.inner();
         if inner.rose.is_none() {
-            return Err(Refused::NotOffered("this node does no ROSE"));
+            return Err(Refused::NotOffered(NO_ROSE));
         }
-        inner.routes.add_rose(route);
+        let at = route.via();
+        inner.routes.add_rose(route).map_err(|UnknownNeighbor| Refused::UnknownNeighbor(at))?;
         inner.rose_routes_changed();
         Ok(())
     }
@@ -168,7 +184,7 @@ impl Stack {
     pub(crate) fn remove_rose(&self, route: &RoseRoute) -> Result<bool, Refused> {
         let mut inner = self.inner();
         if inner.rose.is_none() {
-            return Err(Refused::NotOffered("this node does no ROSE"));
+            return Err(Refused::NotOffered(NO_ROSE));
         }
         let removed = inner.routes.remove_rose(route);
         if removed {
@@ -203,12 +219,27 @@ fn stop<H>(running: Running<H>, what: &str, shutdown: fn(&H)) -> bool {
 }
 
 impl Inner {
+    fn router(&self) -> Option<router::Handle> {
+        self.netrom.as_ref()?.1.as_ref().map(|(handle, _)| handle.clone())
+    }
+
+    fn neighbors_changed(&self, on: port::Num) {
+        let here = self.routes.neighbors().filter(|neighbor| neighbor.at.port == on);
+        let known = here.map(|neighbor| {
+            let Neighbor { via, mode, .. } = neighbor;
+            (neighbor.at.id, port::Neighbor { via: via.clone(), mode: *mode })
+        });
+        if let Some(mac) = self.switch.mac(on) {
+            mac.neighbors_are(known.collect());
+        }
+    }
+
     fn admits(&self, identity: &Identity) -> Result<(), Refused> {
         if identity.netrom.is_some() && self.netrom.is_none() {
-            return Err(Refused::NotOffered("this node does no NET/ROM"));
+            return Err(Refused::NotOffered(NO_NETROM));
         }
         if identity.rose.is_some() && self.rose.is_none() {
-            return Err(Refused::NotOffered("this node does no ROSE"));
+            return Err(Refused::NotOffered(NO_ROSE));
         }
         let Some(node) = &identity.netrom else {
             return Ok(());
@@ -223,7 +254,7 @@ impl Inner {
 
     fn restart_netrom(&mut self) {
         let node = self.configured.identity().netrom.clone();
-        let routes = self.routes.netrom().to_vec();
+        let routes = self.routes.static_routes();
         let switch = self.switch.clone();
         let Some((netrom, running)) = &mut self.netrom else {
             return;

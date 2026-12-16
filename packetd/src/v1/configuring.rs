@@ -106,10 +106,12 @@ pub(super) fn netrom_route(
     Ok(StaticRoute {
         neighbor: wire::station(route.neighbour.as_ref(), "netrom.neighbour")?,
         port: port_named(&route.port, "netrom.port")?,
-        quality: u8::try_from(route.quality)
-            .ok()
-            .and_then(Quality::new)
-            .ok_or_else(|| wire::malformed("netrom.quality", "not 1 to 255"))?,
+        quality: Some(
+            u8::try_from(route.quality)
+                .ok()
+                .and_then(Quality::new)
+                .ok_or_else(|| wire::malformed("netrom.quality", "not 1 to 255"))?,
+        ),
         inp3: route.inp3,
     })
 }

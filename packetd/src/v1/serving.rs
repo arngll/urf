@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+use protocol::netrom::routing::Via;
+use urf::wire::netrom::NeighborSettings;
+
 use super::*;
+use crate::identity::{Neighbor, RoseRoute, StaticRoute};
 
 fn reply<T>(message: T) -> Response<T> {
     Response::new(message)
@@ -37,6 +41,9 @@ fn stack_refused(why: crate::stack::Refused) -> Status {
         crate::stack::Refused::NotOffered(what) => not_offered(what),
         crate::stack::Refused::NotAnswered(id) => {
             wire::malformed("netrom.callsign", &format!("no port answers as {id}"))
+        }
+        crate::stack::Refused::UnknownNeighbor(at) | crate::stack::Refused::NeighborInUse(at) => {
+            wire::malformed("neighbour", &format!("{} cannot be used or removed", at.id))
         }
     }
 }
@@ -228,6 +235,31 @@ impl Service {
             generation,
             identity: Some(configuring::request(&identity, |p| self.port_name(p))),
         })
+    }
+
+    fn add_netrom(&self, route: &StaticRoute) -> Result<(), crate::stack::Refused> {
+        let StaticRoute { quality, inp3, .. } = *route;
+        let netrom = Some(NeighborSettings { quality, inp3 });
+        self.stack.add_neighbor(Neighbor { netrom, ..Neighbor::direct(route.via()) })
+    }
+
+    fn remove_netrom(&self, at: Via<port::Num>) -> Result<bool, crate::stack::Refused> {
+        if !self.stack.offers_netrom() {
+            return Err(crate::stack::Refused::NotOffered("this node does no NET/ROM"));
+        }
+        let routes = self.stack.routes();
+        let Some(known) = routes.neighbor(at).filter(|known| known.netrom.is_some()) else {
+            return Ok(false);
+        };
+        self.stack.add_neighbor(Neighbor { netrom: None, ..known.clone() })?;
+        Ok(true)
+    }
+
+    fn add_rose(&self, route: RoseRoute) -> Result<(), crate::stack::Refused> {
+        if self.stack.routes().neighbor(route.via()).is_none() {
+            self.stack.add_neighbor(Neighbor::direct(route.via()))?;
+        }
+        self.stack.add_rose(route)
     }
 
     async fn forget_destination(
@@ -877,10 +909,10 @@ impl Station for Service {
         let port_named = |name: &str, field: &str| self.port_named(name, field);
         match request.into_inner().protocol {
             Some(v1::route_add_request::Protocol::Netrom(route)) => {
-                self.stack.add_netrom(configuring::netrom_route(&route, port_named)?)
+                self.add_netrom(&configuring::netrom_route(&route, port_named)?)
             }
             Some(v1::route_add_request::Protocol::Rose(route)) => {
-                self.stack.add_rose(configuring::rose_route(&route, port_named)?)
+                self.add_rose(configuring::rose_route(&route, port_named)?)
             }
             None => return Err(wire::malformed("protocol", "not set")),
         }
@@ -895,7 +927,7 @@ impl Station for Service {
         let port_named = |name: &str, field: &str| self.port_named(name, field);
         let removed = match request.into_inner().protocol {
             Some(v1::route_remove_request::Protocol::Netrom(route)) => {
-                self.stack.remove_netrom(configuring::netrom_via(&route, port_named)?)
+                self.remove_netrom(configuring::netrom_via(&route, port_named)?)
             }
             Some(v1::route_remove_request::Protocol::Rose(route)) => {
                 self.stack.remove_rose(&configuring::rose_route(&route, port_named)?)

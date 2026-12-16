@@ -306,6 +306,11 @@ pub(crate) fn build(setup: Setup, now: Instant) -> (Handle, Router) {
     (Handle { commands, node: setup.node }, Router::new(setup, commands_rx, nodes_rx, now))
 }
 
+fn worth(route: &StaticRoute, ports: &BTreeMap<port::Num, PortNetrom>, node: Quality) -> Quality {
+    let on_port = || ports.get(&route.port).and_then(|port| port.quality);
+    route.quality.or_else(on_port).unwrap_or(node)
+}
+
 fn tuned(params: &transport::Params, settings: &[Setting]) -> transport::Params {
     let mut params = params.clone();
     for setting in settings {
@@ -455,7 +460,7 @@ impl Router {
         let mut inp3_neighbors = BTreeSet::new();
         for route in &setup.routes {
             let via = route.via();
-            table.lock(via, route.quality);
+            table.lock(via, worth(route, &setup.ports, config.quality));
             if route.inp3 && config.inp3.is_some() {
                 inp3_neighbors.insert(via);
             }
@@ -1101,7 +1106,7 @@ impl Router {
         match command {
             RouteCommand::Lock { route, told } => {
                 let via = route.via();
-                self.table.lock(via, route.quality);
+                self.table.lock(via, worth(&route, &self.ports, self.node_quality));
                 if route.inp3 && self.inp3.is_some() {
                     if self.inp3_neighbors.insert(via) {
                         self.activate(via);

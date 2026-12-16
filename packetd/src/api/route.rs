@@ -4,6 +4,7 @@ use urf::types::station;
 use urf::wire::ax25::{Dial, Path};
 use urf::wire::link::Mode;
 
+use crate::identity::Neighbor;
 use crate::port;
 use crate::session::Session;
 use crate::switch::{self, CallRefused};
@@ -13,13 +14,6 @@ pub(crate) struct Port {
     pub(crate) num: port::Num,
     pub(crate) callsign: Option<station::Id>,
     pub(crate) described: urf::wire::link::Port,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Neighbor {
-    pub(crate) id: station::Id,
-    pub(crate) port: port::Num,
-    pub(crate) via: Path,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,11 +59,14 @@ impl Route {
 
     fn configured(dial: &Dial, neighbors: &[Neighbor]) -> Result<Option<Self>, NotRouted> {
         let Some(first) = dial.via.first() else {
-            let known = neighbors.iter().filter(|known| known.id == dial.destination);
-            let lowest = known.min_by_key(|known| known.port);
-            return Ok(lowest.map(|known| Self::Port { port: known.port, via: known.via.clone() }));
+            let known = neighbors.iter().filter(|known| known.at.id == dial.destination);
+            let lowest = known.min_by_key(|known| known.at.port);
+            return Ok(
+                lowest.map(|known| Self::Port { port: known.at.port, via: known.via.clone() })
+            );
         };
-        let mut on = neighbors.iter().filter(|known| known.id == *first).map(|known| known.port);
+        let mut on =
+            neighbors.iter().filter(|known| known.at.id == *first).map(|known| known.at.port);
         let Some(port) = on.next() else {
             return Ok(None);
         };

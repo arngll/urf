@@ -2963,7 +2963,7 @@ alternative is telling the whole network to reach us where nothing
 would take a link.  The `netrom` block holds `quality`, `broadcast-interval`, `ttl`, `min-quality`,
 `max-destinations`, `obsolescence-init`, `window-size` (1 to 127),
 optional `paclen` (236), `n2` (5) and `ack-delay` (1000 ms).  Its
-configured neighbors, locked, are static routes (`RouteAdd`,
+configured neighbors, locked, are static routes (`NeighborAdd`,
 packet-api.md, "Neighbors").  Its `inp3` block: `max-hops` (4),
 `max-rtt` (90 s), `rtt-interval` (240 s), `rtt-timeout` (60 s),
 `rtt-retries` (2), `negative-delay` (10 s), `positive-delay` (300 s)
@@ -4602,6 +4602,20 @@ lowest numbered, by the path configured there.  Digipeaters given
 without a port are looked up by the first of them, and where it is no
 configured neighbor the call goes by the last rule, with the path as
 given.  The port `local` is the loopback, which has no digipeaters.
+
+**Configured neighbors.**  `Stack` holds them, with the ROSE routes that
+name them, so that a neighbor and the routes through it change together.
+A neighbor's path is the way to it for a link that NET/ROM or ROSE
+places and for a call that names no route of its own.  Its mode is for
+frames whose next hop it is, so a neighbor reached through a digipeater
+is sent to in the digipeater's mode, which is given by making the
+digipeater a neighbor too.  A change applies to links placed after it.
+The mode must be one the port offers when the neighbor is added, and
+until its modem has answered a port offers only its default.  A neighbor
+with NET/ROM settings has a static route, locked at the quality given,
+or else at the port's, or else at the node's; taking the settings away
+unlocks it, and what NODES then teach of it applies.  A quality is from 1
+to 255, 0 being in NET/ROM a route that is not there.
 
 **Options.**  What a client asks of an AX.25 link replaces, for that
 link, what its port is configured with, and the link is set up and

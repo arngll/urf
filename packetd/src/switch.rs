@@ -1853,7 +1853,9 @@ impl Handle {
     ) -> Result<session::Session, CallRefused> {
         let key = (remote, local.id());
         let tried = |params| LinkParams { call_tries: tries, ..params };
-        self.place_on(local.port(), key, Route::through(Vec::new()), None, tried, serve)
+        let via =
+            self.mac(local.port()).map(|mac| mac.path_to(remote)).unwrap_or(ax25::Path::DIRECT);
+        self.place_on(local.port(), key, Route::through(via.to_vec()), None, tried, serve)
     }
 
     /// Place a link on `port` to a user as `local`, a station that is

@@ -383,7 +383,7 @@ reasons! {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NeighborSettings {
-    pub quality: Option<u8>,
+    pub quality: Option<Quality>,
     pub inp3: bool,
 }
 
@@ -392,7 +392,7 @@ impl TryFrom<v1::netrom::NeighborSettings> for NeighborSettings {
 
     fn try_from(settings: v1::netrom::NeighborSettings) -> Result<Self, Malformed> {
         Ok(Self {
-            quality: settings.quality.map(|n| octet("quality", n)).transpose()?,
+            quality: settings.quality.map(|n| quality("quality", n)).transpose()?,
             inp3: settings.inp3,
         })
     }
@@ -400,7 +400,7 @@ impl TryFrom<v1::netrom::NeighborSettings> for NeighborSettings {
 
 impl From<NeighborSettings> for v1::netrom::NeighborSettings {
     fn from(settings: NeighborSettings) -> Self {
-        Self { quality: settings.quality.map(u32::from), inp3: settings.inp3 }
+        Self { quality: settings.quality.map(|worth| u32::from(worth.get())), inp3: settings.inp3 }
     }
 }
 

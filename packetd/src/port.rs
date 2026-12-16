@@ -9,6 +9,7 @@ use bytes::Bytes;
 use protocol::ax25::state::NegotiatedParams;
 use urf::types::arngll::HamAddr;
 use urf::types::station;
+use urf::wire::ax25::Path;
 use urf::wire::link::{Mode, Offers};
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
@@ -61,6 +62,12 @@ pub(crate) fn loopback_link() -> urf::wire::link::Link {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Neighbor {
+    pub(crate) via: Path,
+    pub(crate) mode: Option<Mode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Leaving {
     pub(crate) frame: Bytes,
     pub(crate) mode: Option<Mode>,
@@ -92,7 +99,7 @@ pub(crate) struct Mac {
     medium: crate::config::Medium,
     modem_lists: crate::sync::RwLock<Vec<Mode>>,
     announced: crate::sync::Mutex<crate::announced::Mtus>,
-    neighbor_modes: crate::sync::RwLock<BTreeMap<station::Id, Mode>>,
+    neighbors: crate::sync::RwLock<BTreeMap<station::Id, Neighbor>>,
     /// How long the medium may hold a copy of a frame, when it may.
     frame_lifetime: Option<Duration>,
     /// Kill timer duration for new links.
@@ -139,7 +146,7 @@ impl Mac {
             medium: config.medium.clone(),
             modem_lists: crate::sync::RwLock::new(Vec::new()),
             announced: crate::sync::Mutex::default(),
-            neighbor_modes: crate::sync::RwLock::new(BTreeMap::new()),
+            neighbors: crate::sync::RwLock::new(BTreeMap::new()),
             kill_timeout: config.ax25.kill_timeout,
             frame_lifetime: config.ax25.frame_lifetime,
             peer_versions,
@@ -334,9 +341,13 @@ impl Mac {
         &self.default_params
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
-    pub(crate) fn send_to_neighbors_in(&self, modes: BTreeMap<station::Id, Mode>) {
-        *self.neighbor_modes.write().unwrap_or_else(std::sync::PoisonError::into_inner) = modes;
+    pub(crate) fn neighbors_are(&self, neighbors: BTreeMap<station::Id, Neighbor>) {
+        *self.neighbors.write().unwrap_or_else(std::sync::PoisonError::into_inner) = neighbors;
+    }
+
+    pub(crate) fn path_to(&self, neighbor: station::Id) -> Path {
+        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        neighbors.get(&neighbor).map(|known| known.via.clone()).unwrap_or(Path::DIRECT)
     }
 
     pub(crate) fn mode_to(&self, next: Option<station::Id>, given: Option<Mode>) -> Option<Mode> {
@@ -344,9 +355,8 @@ impl Mac {
             crate::config::Medium::Radio(mode) => mode,
             crate::config::Medium::Wire { .. } => return None,
         };
-        let neighbors =
-            self.neighbor_modes.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let configured = next.and_then(|next| neighbors.get(&next).copied());
+        let neighbors = self.neighbors.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let configured = next.and_then(|next| neighbors.get(&next)?.mode);
         Some(given.or(configured).unwrap_or(default))
     }
 

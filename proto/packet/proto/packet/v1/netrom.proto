@@ -140,7 +140,7 @@ message Inp3Route {
 }
 
 message NeighborSettings {
-  optional uint32 quality = 1;  // 0-255
+  optional uint32 quality = 1;  // 1-255
   bool inp3 = 2;                // place a link and measure it by INP3
 }
 

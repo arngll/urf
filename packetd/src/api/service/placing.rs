@@ -54,7 +54,8 @@ impl Service {
         let ports: Vec<Port> = switch.radio_ports().into_iter().filter_map(port).collect();
         let called = Called::Station(dial.destination);
         let answered_here = switch.listeners().answers_at(Kind::Ax25, called);
-        match Route::of(dial, answered_here, &ports, &[]) {
+        let neighbors: Vec<_> = self.0.stack.routes().neighbors().cloned().collect();
+        match Route::of(dial, answered_here, &ports, &neighbors) {
             Ok(route) => Ok(Some(route)),
             Err(NotRouted::NoRoute) => Ok(None),
             Err(NotRouted::NoSuchPort) => {

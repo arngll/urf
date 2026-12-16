@@ -9,6 +9,9 @@ use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address;
 use urf::types::station;
+use urf::wire::ax25::Path;
+use urf::wire::link::Mode;
+use urf::wire::netrom::NeighborSettings;
 
 use crate::port;
 
@@ -105,7 +108,7 @@ impl Configured {
 pub(crate) struct StaticRoute {
     pub(crate) neighbor: station::Id,
     pub(crate) port: port::Num,
-    pub(crate) quality: Quality,
+    pub(crate) quality: Option<Quality>,
     pub(crate) inp3: bool,
 }
 
@@ -131,40 +134,78 @@ impl RoseRoute {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Neighbor {
+    pub(crate) at: Via<port::Num>,
+    pub(crate) via: Path,
+    pub(crate) mode: Option<Mode>,
+    pub(crate) netrom: Option<NeighborSettings>,
+}
+
+impl Neighbor {
+    pub(crate) fn direct(at: Via<port::Num>) -> Self {
+        Self { at, via: Path::DIRECT, mode: None, netrom: None }
+    }
+
+    pub(crate) fn static_route(&self) -> Option<StaticRoute> {
+        let NeighborSettings { quality, inp3 } = self.netrom?;
+        Some(StaticRoute { neighbor: self.at.id, port: self.at.port, quality, inp3 })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotRemoved {
+    Unknown,
+    InUse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnknownNeighbor;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Routes {
-    netrom: Vec<StaticRoute>,
+    neighbors: BTreeMap<Via<port::Num>, Neighbor>,
     rose: Vec<RoseRoute>,
 }
 
 impl Routes {
-    pub(crate) fn add_netrom(&mut self, route: StaticRoute) {
-        match self.netrom.iter_mut().find(|r| r.via() == route.via()) {
-            Some(held) => *held = route,
-            None => self.netrom.push(route),
+    pub(crate) fn add_neighbor(&mut self, neighbor: Neighbor) -> Option<Neighbor> {
+        self.neighbors.insert(neighbor.at, neighbor)
+    }
+
+    pub(crate) fn remove_neighbor(&mut self, at: Via<port::Num>) -> Result<Neighbor, NotRemoved> {
+        if self.rose.iter().any(|route| route.via() == at) {
+            return Err(NotRemoved::InUse);
         }
+        self.neighbors.remove(&at).ok_or(NotRemoved::Unknown)
     }
 
-    pub(crate) fn remove_netrom(&mut self, via: Via<port::Num>) -> bool {
-        let before = self.netrom.len();
-        self.netrom.retain(|r| r.via() != via);
-        self.netrom.len() != before
+    pub(crate) fn neighbor(&self, at: Via<port::Num>) -> Option<&Neighbor> {
+        self.neighbors.get(&at)
     }
 
-    pub(crate) fn add_rose(&mut self, route: RoseRoute) {
+    pub(crate) fn neighbors(&self) -> impl Iterator<Item = &Neighbor> {
+        self.neighbors.values()
+    }
+
+    pub(crate) fn static_routes(&self) -> Vec<StaticRoute> {
+        self.neighbors().filter_map(Neighbor::static_route).collect()
+    }
+
+    pub(crate) fn add_rose(&mut self, route: RoseRoute) -> Result<(), UnknownNeighbor> {
+        if !self.neighbors.contains_key(&route.via()) {
+            return Err(UnknownNeighbor);
+        }
         if !self.rose.contains(&route) {
             self.rose.push(route);
         }
+        Ok(())
     }
 
     pub(crate) fn remove_rose(&mut self, route: &RoseRoute) -> bool {
         let before = self.rose.len();
         self.rose.retain(|r| r != route);
         self.rose.len() != before
-    }
-
-    pub(crate) fn netrom(&self) -> &[StaticRoute] {
-        &self.netrom
     }
 
     pub(crate) fn rose(&self) -> &[RoseRoute] {
