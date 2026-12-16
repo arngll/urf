@@ -13,6 +13,7 @@ fn alias(s: &str) -> Alias {
 fn a_target_time_stops_at_the_horizon_and_says_so() {
     assert_eq!(TargetTime::new(150).ticks(), 150);
     assert_eq!(TargetTime::new(150).to_string(), "1.50s");
+    assert_eq!(TargetTime::new(150).duration(), Duration::from_millis(1500));
     assert_eq!(TargetTime::new(60_001), TargetTime::HORIZON);
     assert!(TargetTime::HORIZON.is_negative());
     assert!(!TargetTime::new(59_999).is_negative());

@@ -31,6 +31,7 @@ mod modes;
 mod monitor;
 mod neighbors;
 mod packets;
+mod routes;
 
 const VHF: port::Num = port::num(1);
 const UHF: port::Num = port::num(2);
@@ -64,6 +65,10 @@ struct Station {
 }
 
 fn station_with(netrom: bool, rose: bool) -> Station {
+    station_broadcasting(netrom.then_some(Duration::from_secs(300)), rose)
+}
+
+fn station_broadcasting(netrom: Option<Duration>, rose: bool) -> Station {
     let (management_tx, management) = crossbeam_channel::unbounded();
     let (vhf_tx, vhf) = crossbeam_channel::unbounded();
     let (uhf_tx, _uhf) = crossbeam_channel::unbounded();
@@ -73,13 +78,13 @@ fn station_with(netrom: bool, rose: bool) -> Station {
     ]);
     let (netrom_tx, netrom_tap) = crossbeam_channel::bounded(1024);
     let (rose_tx, rose_tap) = crossbeam_channel::bounded(1024);
-    let taps = switch::Taps { netrom: netrom.then_some(netrom_tx), rose: rose.then_some(rose_tx) };
+    let taps = switch::Taps { netrom: netrom.map(|_| netrom_tx), rose: rose.then_some(rose_tx) };
     let switch = switch::Handle::new(Arc::new(ports), id("NJ7P"), management_tx).with_taps(taps);
     let managed = switch.clone();
     std::thread::spawn(move || switch::run_management(&management, managed));
-    let netrom = netrom.then(|| {
+    let netrom = netrom.map(|interval| {
         let mut netrom = stack::tests::netrom(netrom_tap);
-        netrom.config.broadcast_interval = Duration::from_millis(20);
+        netrom.config.broadcast_interval = interval;
         netrom
     });
     let stack =
@@ -1265,7 +1270,7 @@ async fn an_identity_the_station_cannot_take_changes_nothing() {
 
 #[tokio::test]
 async fn an_alias_bound_before_the_node_is_named_is_advertised_once_it_runs() {
-    let station = station_with(true, true);
+    let station = station_broadcasting(Some(Duration::from_millis(20)), true);
     let client = station.registered().await;
     station.bind_netrom(&client, "NJ7P", &[]).await.unwrap();
     station.bind_netrom(&client, "KZ2X-7", &["CHAT"]).await.unwrap();
