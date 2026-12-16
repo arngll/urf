@@ -4921,47 +4921,59 @@ The quality is the one NET/ROM gives the neighbor.
 #### The circuit specification
 
 [circuit_lifecycle.tla](/docs/packetd/formal/circuit_lifecycle.tla)
-specifies one call, from a `Dial` or a ringing call until it has closed,
-across the client, packetd and the far station.  The specification holds
-no prose; this is its explanation, and the two change together.
+specifies one call, from a `Connect` or a ringing call until it has
+closed, across the client, packetd and the far station.  The
+specification holds no prose; this is its explanation, and the two
+change together.
 
 Data is counted, not named.  The client writes whole pieces, which
 packetd accepts at once (`written`), and the far end acknowledges them
 in order (`farGot`).  What the far end sends waits in packetd, at most
-`Window` pieces of it (`buf`), until a stream has room for it.  A stream
-that ends takes what is on it with it.  Of the data, the next `Attach`
-reports how much; of the events, it sends again those after the last the
-client read, for which each has a number (`log`, `lastEvent`).  What the
-client knows is what it has read and not what was written to it, so a
-`Loss` on a stream that is lost has told it nothing.  The client may lose contact and resume, or
-the grace period may end and the client be reaped.  An abandoned AX.25
-call follows SDL C4.2: the link goes on asking, and DISC answers a UA.
+`Window` pieces of it (`buf`), until the client attaches and the stream
+has room for it.
+
+Four streams end on their own, in any order: `Register` (`conn`),
+`Listen` (`listen`), the one that brings a call's outcome (`outcome`),
+which is `Connect`'s or the reply to `Answer`, and `Attach` (`attach`).
+None of them opens again.  A lost connection is all of them ending, one
+after another, so the specification has no step for it.  Whatever a
+stream was holding up ends with it: a call ringing on the endpoint is
+rejected, a call being placed is abandoned, and a circuit is
+disconnected in order, whether the client had attached it or had yet to
+read that it connected.  What arrives for a circuit whose stream is over
+is discarded.
+
+An abort needs only that the client knows the circuit, and not that it
+has attached it.  An abandoned AX.25 call follows SDL C4.2: the link
+goes on asking, and DISC answers a UA.
 
 The invariants are these:
 
 * **AnswersAfterAnswer** (AN2, AN3).  No UA goes to a ringing call before
   a client answers it.
 * **AnsweredOnce** (AN3, AN4).  A ringing call is answered or rejected
-  once: by the client, by the answer time running out, or by its owner's
-  reaping.
-* **DialedOnce** (DL2).  However often a client sends its `Dial`, one
-  call is placed.
-* **GoodbyeLosesNothing** (LC2).  A circuit closed by an orderly
-  disconnect, the client's own or its owner's reaping, has had
-  everything the client wrote acknowledged by the far end.
-* **NothingLostUnsaid** (ST3, ST4, ST6).  A client that reads `Closed`
-  has read everything the far end sent, or been told exactly how much it
-  missed.
+  once: by the client, by the answer time running out, or because its
+  endpoint or its client has gone.
+* **GoodbyeLosesNothing** (LC2, ST2).  A circuit closed by an orderly
+  disconnect, whether the client asked for it, its stream ended, or the
+  client's registration did, has had everything the client wrote
+  acknowledged by the far end.
+* **NothingLostUnsaid** (ST3, ST4, LC7).  A client that reads `Closed`
+  has read everything the far end sent, including what came before it
+  attached.
 * **ResetsTold** (LC9).  A client that reads `Closed` has read every
   reset before it.
 * **ClosedIsLast** (LC8).  Nothing follows `Closed` on a stream.
 * **NeverConnectedOnceAbandoned** (LC4).  A client that abandoned a
   dialed call never reads `Connected`.
 * **CauseKept** (LC7).  A closed circuit's cause does not change.
-* **Owned** (OW1).  Every established link belongs to a live client's
-  circuit, or is being torn down by packetd.
-* **OwnerGoneEnds**, under fairness for the timers.  Once its client is
-  reaped, each of its calls and circuits ends and its link comes down.
+* **RingsAListener** (AN6).  A call rings only while the `Listen` stream of
+  its endpoint is open.
+* **Owned** (OW1).  Every established link belongs to a circuit of a
+  live client that is attached to it, or has yet to attach and has read
+  that it connected or still can, or else is being torn down by packetd.
+* **OwnerGoneEnds**, under fairness for the timers.  Once its client has
+  gone, each of its calls and circuits ends and its link comes down.
 * **UnownedEnds** (OW1), under fairness for the timers.  Every link
   without an owner is eventually closed.
 

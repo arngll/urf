@@ -351,7 +351,7 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Monitor `heard` | Kept ("Monitoring"). |
 | Closing an endpoint | Never drops a connected call (AN6, from urf-e5u.2). |
 | Abandoning an AX.25 call | Follows SDL C4.2: the link goes on asking and disconnects after a UA (LC4; ukza-831.96.33, 2026-10-15). |
-| The circuit model | `circuit_lifecycle.tla` revised in place from the old interface's model (2026-10-15); to be revised again for this design, adding `Owned` and `UnownedEnds` (ax25-netrom-architecture.md, "The circuit specification"; 2026-10-19). |
+| The circuit model | `circuit_lifecycle.tla` revised in place from the old interface's model (2026-10-15); again for this design, adding `Owned` and `UnownedEnds` (2026-10-19); and again when objects came to end with their streams, adding `RingsAListener` and dropping `DialedOnce` (ax25-netrom-architecture.md, "The circuit specification"; 2026-12-16). |
 | Terminology | "The implementation" is any server of `packet.v1`; packetd is urf's. |
 | urf's client | One concrete `urf::packetd::Protocol`, no trait (2026-10-16). |
 | Migration | A cutover, not a staged plan: "Get rid of the old API now.  Just delete it.  Then fix everything to build and work with the new API" (2026-10-16). |
