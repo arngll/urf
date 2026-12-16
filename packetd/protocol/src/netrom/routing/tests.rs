@@ -54,6 +54,16 @@ fn nodes(entries: Vec<NodesEntry>) -> Nodes {
     Nodes { alias: alias("RAZOR"), entries }
 }
 
+fn names(t: &Table<u8>, dst: &str) -> Vec<String> {
+    let aliases =
+        t.destinations.get(&id(dst)).map(|d| d.aliases().map(|a| a.to_string()).collect());
+    aliases.unwrap_or_default()
+}
+
+fn named(dst: &str, name: &str, best: &str, quality: u8) -> NodesEntry {
+    NodesEntry { alias: alias(name), ..entry(dst, best, quality) }
+}
+
 fn qualities(t: &Table<u8>, dst: &str) -> Vec<(Via<u8>, u8)> {
     t.destinations
         .get(&id(dst))
@@ -138,7 +148,7 @@ fn the_sender_becomes_a_neighbor_and_a_destination_through_itself() {
     let n = t.neighbors().next().unwrap();
     assert_eq!((n.via, n.quality, n.locked), (via("VK2RZA", 1), q(200), false));
     let d = t.find("VK2RZA").unwrap();
-    assert_eq!(d.alias, alias("RAZOR"));
+    assert_eq!(d.aliases().collect::<Vec<_>>(), [alias("RAZOR")]);
     assert_eq!(qualities(&t, "VK2RZA"), vec![(via("VK2RZA", 1), 200)]);
     assert_eq!(d.best().unwrap().obsolescence, 6);
     assert_eq!(t.find("razor").map(|d| d.id), Some(id("VK2RZA")));
@@ -259,25 +269,147 @@ fn three_routes_best_first_and_a_better_one_replaces_the_worst() {
 }
 
 #[test]
-fn the_alias_is_refreshed_only_when_the_entry_has_one() {
+fn an_address_has_every_alias_heard_for_it() {
     let mut t = table();
     let from = via("VK2RZA", 1);
-    t.heard_nodes(
-        from,
-        PORT,
-        &nodes(vec![NodesEntry { alias: alias("HIRAM"), ..entry("W1AW", "W1AW", 200) }]),
+    let every = ["KZCHAT", "KZBBS", "KZNODE"];
+    let heard = nodes(every.map(|name| named("KZ2X-3", name, "VK2RZA", 200)).to_vec());
+    t.heard_nodes(from, PORT, &heard);
+    t.heard_nodes(from, PORT, &nodes(vec![entry("KZ2X-3", "VK2RZA", 200)]));
+    assert_eq!(names(&t, "KZ2X-3"), every);
+    for name in every {
+        assert_eq!(t.advertising(alias(name), None), Some(id("KZ2X-3")));
+        assert_eq!(t.find(name).unwrap().id, id("KZ2X-3"));
+    }
+    let told = parse_all(&t.nodes_for(2, 236));
+    let told: Vec<_> = told.iter().map(|e| (e.destination, e.alias.to_string())).collect();
+    assert_eq!(
+        told,
+        [
+            (id("KZ2X-3"), "KZCHAT".to_owned()),
+            (id("KZ2X-3"), "KZBBS".to_owned()),
+            (id("KZ2X-3"), "KZNODE".to_owned()),
+            (id("VK2RZA"), "RAZOR".to_owned()),
+        ]
     );
-    t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "W1AW", 200)]));
-    assert_eq!(t.find("W1AW").unwrap().alias, alias("HIRAM"));
-    t.heard_nodes(
-        from,
-        PORT,
-        &nodes(vec![NodesEntry { alias: alias("NEWONE"), ..entry("W1AW", "W1AW", 200) }]),
-    );
-    assert_eq!(t.find("W1AW").unwrap().alias, alias("NEWONE"));
-    // The sender's own alias too.
     t.heard_nodes(from, PORT, &Nodes { alias: Alias::BLANK, entries: vec![] });
-    assert_eq!(t.find("VK2RZA").unwrap().alias, alias("RAZOR"));
+    assert_eq!(names(&t, "VK2RZA"), ["RAZOR"]);
+}
+
+#[test]
+fn an_alias_no_longer_broadcast_ages_as_a_route_does_and_the_last_one_stays() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    let hears = |t: &mut Table<u8>, name| {
+        t.heard_nodes(from, PORT, &nodes(vec![named("W1AW", name, "VK2RZA", 200)]));
+    };
+    hears(&mut t, "HIRAM");
+    for _ in 0..5 {
+        t.age();
+        hears(&mut t, "NEWONE");
+        assert_eq!(names(&t, "W1AW"), ["NEWONE", "HIRAM"]);
+    }
+    t.age();
+    assert_eq!(names(&t, "W1AW"), ["NEWONE"]);
+    assert_eq!(t.advertising(alias("HIRAM"), None), None);
+    for _ in 0..10 {
+        t.age();
+        t.heard_nodes(from, PORT, &nodes(vec![entry("W1AW", "VK2RZA", 200)]));
+    }
+    assert_eq!(names(&t, "W1AW"), ["NEWONE"]);
+    hears(&mut t, "HIRAM");
+    assert_eq!(names(&t, "W1AW"), ["HIRAM"]);
+}
+
+#[test]
+fn an_alias_is_taken_from_the_node_itself_or_the_neighbor_on_the_best_route() {
+    let mut t = table();
+    let (best, worse) = (via("VK2RZA", 1), via("VK3ABC", 1));
+    t.heard_nodes(worse, PORT, &nodes(vec![named("W1AW", "FIRST", "K1A", 100)]));
+    assert_eq!(names(&t, "W1AW"), ["FIRST"], "the only word there is");
+    t.heard_nodes(best, PORT, &nodes(vec![named("W1AW", "HIRAM", "K1A", 200)]));
+    assert_eq!(names(&t, "W1AW"), ["FIRST", "HIRAM"]);
+    t.heard_nodes(worse, PORT, &nodes(vec![named("W1AW", "OTHER", "K1A", 100)]));
+    assert_eq!(names(&t, "W1AW"), ["FIRST", "HIRAM"]);
+    t.heard_nodes(best, PORT, &nodes(vec![named("W1AW", "LOOP", "NJ7P", 200)]));
+    assert_eq!(names(&t, "W1AW"), ["FIRST", "HIRAM"], "our own word come back");
+    let itself = Nodes { alias: alias("LEAGUE"), entries: vec![] };
+    t.heard_nodes(via("W1AW", 2), port_at(50), &itself);
+    assert_eq!(names(&t, "W1AW"), ["FIRST", "HIRAM", "LEAGUE"]);
+}
+
+#[test]
+fn a_name_given_up_is_forgotten_by_nodes_that_hear_it_in_a_ring() {
+    let calls = ["K1A", "K2B", "K3C"];
+    let mut ring = calls
+        .map(|call| Table::<u8>::new(Params { node: id(call), alias: alias(call), ..params() }));
+    let mut round = |name: Option<&str>| {
+        if let Some(name) = name {
+            let itself = Nodes { alias: alias(name), entries: vec![] };
+            ring[0].heard_nodes(via("W1AW", 1), port_at(200), &itself);
+        }
+        for teller in 0..3 {
+            ring[teller].age();
+            for frame in ring[teller].nodes_for(2, 236) {
+                let heard = Nodes::parse(&frame).unwrap();
+                for hearer in (0..3).filter(|hearer| *hearer != teller) {
+                    ring[hearer].heard_nodes(via(calls[teller], 1), port_at(200), &heard);
+                }
+            }
+        }
+        ring.each_ref().map(|t| names(t, "W1AW"))
+    };
+    round(Some("HIRAM"));
+    assert_eq!(round(Some("HIRAM")), [["HIRAM"], ["HIRAM"], ["HIRAM"]]);
+    for _ in 0..20 {
+        round(Some("NEWONE"));
+    }
+    assert_eq!(round(Some("NEWONE")), [["NEWONE"], ["NEWONE"], ["NEWONE"]]);
+}
+
+#[test]
+fn an_address_has_at_most_sixteen_aliases() {
+    let mut t = table();
+    let from = via("VK2RZA", 1);
+    let heard = |of: std::ops::Range<u8>| {
+        nodes(of.map(|n| named("W1AW", &format!("N{n}"), "VK2RZA", 200)).collect())
+    };
+    let called = |of: std::ops::Range<u8>| of.map(|n| format!("N{n}")).collect::<Vec<_>>();
+    t.heard_nodes(from, PORT, &heard(0..20));
+    assert_eq!(names(&t, "W1AW"), called(0..16));
+    t.age();
+    t.heard_nodes(from, PORT, &heard(20..21));
+    assert_eq!(names(&t, "W1AW"), [called(20..21), called(0..15)].concat());
+}
+
+#[test]
+fn an_alias_heard_in_a_rif_lasts_three_refreshes_and_is_told_on() {
+    let mut t = table();
+    let (from, to) = (via("VK2RZA", 1), via("N7LEM", 2));
+    t.interlink(from, peer(20), PORT);
+    t.interlink(to, peer(20), PORT);
+    let says = |name| Rip { options: vec![RipOption::Alias(alias(name))], ..rip("KZ2X-3", 1, 100) };
+    t.heard_rif(from, &rif(vec![says("KZBBS"), says("KZCHAT")]));
+    let told = |t: &mut Table<u8>, telling| -> Vec<_> {
+        let rips = t.rifs_for(to, telling, 236).into_iter().flat_map(|r| r.rips);
+        rips.filter(|r| r.node == id("KZ2X-3")).filter_map(|r| r.alias()).collect()
+    };
+    assert_eq!(told(&mut t, Telling::New), [alias("KZBBS"), alias("KZCHAT")]);
+    assert_eq!(told(&mut t, Telling::Everything), [alias("KZBBS"), alias("KZCHAT")]);
+    for _ in 0..2 {
+        t.age_inp3_aliases();
+        t.age();
+        t.heard_rif(from, &rif(vec![says("KZCHAT")]));
+        assert_eq!(names(&t, "KZ2X-3"), ["KZCHAT", "KZBBS"]);
+    }
+    t.age_inp3_aliases();
+    assert_eq!(names(&t, "KZ2X-3"), ["KZCHAT"]);
+    for _ in 0..5 {
+        t.age_inp3_aliases();
+    }
+    assert_eq!(names(&t, "KZ2X-3"), ["KZCHAT"]);
+    t.interlink_lost(from);
+    assert_eq!(told(&mut t, Telling::Negative { always: true }), [alias("KZCHAT")]);
 }
 
 // --- the other end's quality ---
@@ -367,7 +499,7 @@ fn a_locked_route_is_configured_and_nothing_heard_moves_it() {
     // Its own NODES does not change the locked destination.
     t.heard_nodes(from, port_at(10), &nodes(vec![entry("VK2RZA", "VK2RZA", 5)]));
     assert_eq!(qualities(&t, "VK2RZA"), vec![(from, 220)]);
-    assert_eq!(t.find("VK2RZA").unwrap().alias, alias("RAZOR"), "the alias is learned");
+    assert_eq!(names(&t, "VK2RZA"), ["RAZOR"], "the alias is learned");
     for _ in 0..300 {
         t.age();
     }
@@ -1332,7 +1464,7 @@ fn a_configured_neighbor_takes_inp3_routes_and_its_alias_though_locked() {
         &rif(vec![Rip { options: vec![RipOption::Alias(alias("NODEA"))], ..rip("N0X", 1, 1) }]),
     );
     assert_eq!(inp3(&t, "N0X"), vec![(a, 1, 11)]);
-    assert_eq!(t.find("N0X").unwrap().alias, alias("NODEA"));
+    assert_eq!(names(&t, "N0X"), ["NODEA"]);
     assert!(t.find("N0X").unwrap().locked, "the NET/ROM lock stands");
     assert!(matches!(t.hop(id("N0X")), Some(Hop::Inp3(_))));
     // And is told on to another neighbor with two hops.
@@ -1443,6 +1575,10 @@ mod theorems {
                 }
                 let vias: std::collections::BTreeSet<_> = d.routes().iter().map(|r| r.via).collect();
                 prop_assert_eq!(vias.len(), d.routes().len(), "one route per neighbor");
+                let aliases: std::collections::BTreeSet<_> = d.aliases().collect();
+                prop_assert_eq!(aliases.len(), d.aliases().count(), "each alias once");
+                prop_assert!(aliases.len() <= ALIASES_PER_DESTINATION);
+                prop_assert!(!aliases.contains(&Alias::BLANK));
             }
             // A derated route may fall below the minimum quality; it
             // is kept, and not advertised.

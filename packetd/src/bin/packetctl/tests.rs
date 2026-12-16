@@ -163,13 +163,13 @@ fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
 fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
     let node = Destination {
         station: id("KZ2X"),
-        alias: Some(Alias::new("KZNODE").unwrap()),
+        aliases: ["KZNODE", "KZBBS"].map(|name| Alias::new(name).unwrap()).to_vec(),
         neighbor: id("W2XYZ"),
         quality: quality(150),
         word: Word::Netrom { obsolescence: 6 },
         port: vhf(),
     };
-    let nameless = Destination { alias: None, ..node.clone() };
+    let nameless = Destination { aliases: vec![], ..node.clone() };
     let bound = vec![
         Loopback::Ax25(ax25::Name { station: id("KZ2X-7").into(), ports: vec![vhf()] }),
         Loopback::Netrom(netrom::Name::Station { id: id("KZ2X"), advertise: vec![] }),
@@ -179,7 +179,7 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
         Routes { destinations: vec![node, nameless], rose: vec![to_31()], loopback: bound };
     assert_eq!(
         plan::routes(&routes),
-        "netrom destination KZ2X KZNODE via W2XYZ port vhf quality 150\n\
+        "netrom destination KZ2X KZNODE KZBBS via W2XYZ port vhf quality 150\n\
          netrom destination KZ2X via W2XYZ port vhf quality 150\n\
          rose route 3100 mask 4 via K2ABC-7 port vhf\n\
          loopback ax25 KZ2X-7 port vhf\n\

@@ -646,7 +646,7 @@ mod tests {
         let tables = Tables {
             destinations: vec![Destination {
                 station: w1aw,
-                alias: None,
+                aliases: vec![],
                 neighbor: w1aw,
                 quality: Quality::MAX,
                 word: Word::Inp3 { hops: 3, rtt: Duration::from_millis(400) },

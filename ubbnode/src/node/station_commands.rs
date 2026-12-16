@@ -253,16 +253,10 @@ mod tests {
         })
     }
 
-    fn dest(
-        station: &str,
-        alias: Option<&str>,
-        via: &str,
-        q: u8,
-        on: &str,
-    ) -> routing::Destination {
+    fn dest(station: &str, aliases: &[&str], via: &str, q: u8, on: &str) -> routing::Destination {
         routing::Destination {
             station: id(station),
-            alias: alias.map(|a| Alias::parse(a).unwrap()),
+            aliases: aliases.iter().map(|a| Alias::parse(a).unwrap()).collect(),
             neighbor: id(via),
             quality: quality(q),
             word: routing::Word::Netrom { obsolescence: 6 },
@@ -275,10 +269,10 @@ mod tests {
     fn tables() -> routing::Tables {
         routing::Tables {
             destinations: vec![
-                dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 192, "vhf0"),
-                dest("VK3XYZ", Some("MELB"), "VK2ABC", 100, "vhf1"),
-                dest("N7LEM-1", Some("LEMBBS"), "VK2DOT-2", 200, "vhf0"),
-                dest("VK4QQQ", None, "VK2DOT-2", 150, "vhf0"),
+                dest("VK3XYZ", &["MELB", "MELCHT"], "VK2DOT-2", 192, "vhf0"),
+                dest("VK3XYZ", &["MELB", "MELCHT"], "VK2ABC", 100, "vhf1"),
+                dest("N7LEM-1", &["LEMBBS"], "VK2DOT-2", 200, "vhf0"),
+                dest("VK4QQQ", &[], "VK2DOT-2", 150, "vhf0"),
             ],
             neighbors: vec![
                 routing::Neighbor {
@@ -526,11 +520,13 @@ mod tests {
         let knowing: Arc<urf::packetd::Protocol> = Arc::new(knowing(tables(), circuits_up()));
         assert_eq!(
             ask(knowing.clone(), "NODES").await,
-            said("Nodes:\nLEMBBS:N7LEM-1  MELB:VK3XYZ     VK4QQQ\n")
+            said("Nodes:\nLEMBBS:N7LEM-1  MELB:VK3XYZ     MELCHT:VK3XYZ   VK4QQQ\n")
         );
         let expected = "Routes to MELB:VK3XYZ\n> 192 6 vhf0 VK2DOT-2\n  100 6 vhf1 VK2ABC\n";
         assert_eq!(ask(knowing.clone(), "n melb").await, said(expected));
         assert_eq!(ask(knowing.clone(), "NODES vk3xyz").await, said(expected));
+        let expected = expected.replace("MELB:", "MELCHT:");
+        assert_eq!(ask(knowing.clone(), "nodes melcht").await, said(&expected));
         assert_eq!(ask(knowing.clone(), "NODES VK9NON").await, said("Not found\n"));
         assert_eq!(
             ask(knowing.clone(), "ROUTES").await,
@@ -552,7 +548,7 @@ mod tests {
         let mut tables = tables();
         tables.destinations.push(routing::Destination {
             word: routing::Word::Inp3 { hops: 2, rtt: std::time::Duration::from_millis(1230) },
-            ..dest("VK3XYZ", Some("MELB"), "VK2DOT-2", 250, "vhf1")
+            ..dest("VK3XYZ", &["MELB", "MELCHT"], "VK2DOT-2", 250, "vhf1")
         });
         assert_eq!(
             ask(Arc::new(knowing(tables, Status::default())), "NODES MELB").await,

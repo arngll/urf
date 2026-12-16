@@ -45,7 +45,7 @@ fn nodes_from(node: &str) -> Frame {
 fn learned(station: &str, alias: Alias, worth: u8) -> Destination {
     Destination {
         station: id(station),
-        alias: Some(alias),
+        aliases: vec![alias],
         neighbor: id("W1AW"),
         quality: quality(worth),
         word: Word::Netrom { obsolescence: 6 },
@@ -162,14 +162,14 @@ async fn a_route_is_told_by_its_hops_and_time_when_inp3_measured_it() {
     let station = station();
     let known = router::Destination {
         station: id("N7LEM"),
-        alias: Alias::BLANK,
+        aliases: vec![],
         neighbor: id("W1AW"),
         port: VHF,
         quality: quality(78),
         word: router::Word::Inp3 { hops: 2, time: TargetTime::new(150) },
     };
     let expected = Destination {
-        alias: None,
+        aliases: vec![],
         word: Word::Inp3 { hops: 2, rtt: Duration::from_millis(1500) },
         ..learned("N7LEM", alias("SALEM"), 78)
     };

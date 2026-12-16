@@ -993,14 +993,16 @@ pub(super) fn any_routes() -> impl Strategy<Value = Routes> {
         (any::<u8>(), length()).prop_map(|(hops, rtt)| Word::Inp3 { hops, rtt }),
     ];
     let destination =
-        (any_id(), prop::option::of(node_alias()), any_id(), quality(), word, port_name())
-            .prop_map(|(station, alias, neighbor, quality, word, port)| routing::Destination {
-                station,
-                alias,
-                neighbor,
-                quality,
-                word,
-                port,
+        (
+            any_id(),
+            prop::collection::vec(node_alias(), 0..4),
+            any_id(),
+            quality(),
+            word,
+            port_name(),
+        )
+            .prop_map(|(station, aliases, neighbor, quality, word, port)| {
+                routing::Destination { station, aliases, neighbor, quality, word, port }
             });
     let loopback = prop_oneof![
         Ax25::name().prop_map(Loopback::Ax25),
