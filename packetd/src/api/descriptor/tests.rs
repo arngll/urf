@@ -56,6 +56,18 @@ fn an_earlier_instance_is_told_before_anything_else_is_checked() {
 }
 
 #[test]
+fn an_earlier_instances_descriptor_is_stale_whatever_its_length() {
+    let named = |length| {
+        let client = Client::new(Bytes::from(vec![8; length])).unwrap();
+        minter().client_named(&client)
+    };
+    assert_eq!([16, 40, 64].map(named), [Err(Refused::StaleInstance); 3]);
+    assert_eq!(named(15), Err(Refused::UnknownDescriptor), "too short to name an instance");
+    let ours = Client::new(Bytes::from(vec![7; 40])).unwrap();
+    assert_eq!(minter().client_named(&ours), Err(Refused::UnknownDescriptor));
+}
+
+#[test]
 fn a_descriptor_made_with_another_key_is_unknown() {
     let forger = Minter::new(Instance([7; 16]), Key::fixed(1));
     let dialed: Dialed<Netrom> = forger.name(OURS);
