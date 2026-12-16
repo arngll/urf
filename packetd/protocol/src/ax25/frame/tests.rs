@@ -1979,3 +1979,16 @@ fn an_i_frame_carries_its_pid() {
     };
     assert_eq!(pid, Pid::NoLayer3);
 }
+
+#[test]
+fn a_frame_was_transmitted_by_the_last_digipeater_that_says_so_or_else_its_source() {
+    let heard = |hops: &[(&str, bool)]| {
+        path(hops.iter().map(|&(hop, repeated)| wire(hop, repeated)).collect()).transmitter()
+    };
+    assert_eq!(heard(&[]), Some(id("N7LEM")));
+    assert_eq!(heard(&[("K1ABC", false)]), Some(id("N7LEM")));
+    assert_eq!(heard(&[("K1ABC", true), ("K2ABC", false)]), Some(id("K1ABC")));
+    assert_eq!(heard(&[("K1ABC", true), ("K2ABC", true)]), Some(id("K2ABC")));
+    assert_eq!(heard(&[("K1ABC", true), ("WIDE2", true)]), Some(id("K1ABC")));
+    assert_eq!(heard(&[("WIDE1", true), ("WIDE2-1", false)]), None);
+}

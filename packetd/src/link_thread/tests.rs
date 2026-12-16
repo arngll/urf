@@ -2967,3 +2967,31 @@ fn a_circuit_riding_a_layer3_link_does_not_inherit_the_paclen_of_the_one_before_
     let _second = riding(&calls);
     assert_eq!(answered(&mut lt, Ask::Get(OptionName::Paclen)), Some(paclen(256)));
 }
+
+#[test]
+fn what_is_sent_again_is_counted_against_the_station_it_goes_to_next() {
+    let (mut lt, frame_tx, port_rx, session) = connected_with_session();
+    let now = Instant::now();
+    let reception = urf::wire::link::Reception {
+        mode: None,
+        level: 0.5,
+        noise_floor: 0.1,
+        snr_db: 14.0,
+        corrected: None,
+    };
+    lt.switch.route_frame_at(lt.port_id, &i_frame(0, b"x").encode(), Some(reception), now);
+    let (_reader, writer) = session.split();
+    for piece in [b"a", b"b"] {
+        writer.send(Pid::NoLayer3, Bytes::from_static(piece)).unwrap();
+    }
+    lt.process_requests();
+    assert_eq!(i_frames_of(&port_rx).len(), 2);
+    let retransmissions = |lt: &LinkThread| {
+        let observed = lt.switch.mac(lt.port_id).unwrap().observed(now);
+        observed[&id("N7LEM")].conditions.unwrap().retransmissions
+    };
+    assert_eq!(retransmissions(&lt), 0);
+    deliver(&mut lt, &frame_tx, &peer_says(SupervisoryKind::Rej, 0));
+    assert_eq!(i_frames_of(&port_rx).len(), 2);
+    assert_eq!(retransmissions(&lt), 2);
+}

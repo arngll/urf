@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: ISC
 
+use std::time::Instant;
+
+use urf::wire::link::Reception;
 use urf::wire::netrom::NeighborSettings;
-use urf::wire::station::{Neighbor, NeighborRemove};
+use urf::wire::station::{Conditions, Neighbor, NeighborRemove, NeighborStatus};
 
 use super::*;
 
@@ -65,6 +68,7 @@ async fn a_neighbor_names_a_port_there_is_a_mode_it_offers_and_a_protocol_the_st
     let client = station.registered().await;
     let refusals = [
         (Neighbor { port: port_named("hf"), ..direct("W1AW") }, ErrorReason::NoSuchPort),
+        (Neighbor { port: port::Name::local(), ..direct("W1AW") }, ErrorReason::NoSuchPort),
         (Neighbor { mode: Some(IL2P), ..direct("W1AW") }, ErrorReason::ModeNotOffered),
         (
             Neighbor { netrom: Some(NeighborSettings::default()), ..direct("W1AW") },
@@ -116,4 +120,111 @@ async fn a_station_is_a_neighbor_on_two_ports_with_its_own_settings_on_each() {
     assert_eq!((path(VHF), path(UHF)), (through("K1ABC"), through("K2ABC")));
     station.removes_neighbor(&client, "W1AW").await.unwrap();
     assert_eq!((path(VHF), path(UHF)), (Via::DIRECT, through("K2ABC")));
+}
+
+fn cq(from: &str, through: &[(&str, bool)]) -> Bytes {
+    let mut frame = Frame::ui(id("CQ"), id(from), &[], Pid::NoLayer3, b"hello");
+    let hops: Vec<_> = through.iter().map(|&(hop, repeated)| (id(hop), repeated)).collect();
+    frame.along(&hops);
+    frame.encode()
+}
+
+impl Station {
+    async fn neighbors(&self, client: &Client) -> Vec<NeighborStatus> {
+        let reply = self.service.neighbor_stat(from(client, v1::NeighborStatRequest {})).await;
+        let listed = reply.unwrap().into_inner().neighbors.into_iter();
+        listed.map(|status| status.try_into().unwrap()).collect()
+    }
+
+    fn hears_well(&self, frame: &Bytes) {
+        let reception = Reception {
+            mode: Some(IL2P),
+            level: 0.5,
+            noise_floor: 0.1,
+            snr_db: 14.0,
+            corrected: Some(2),
+        };
+        self.switch.route_frame_at(VHF, frame, Some(reception), Instant::now());
+    }
+}
+
+fn unobserved(neighbor: Neighbor) -> NeighborStatus {
+    NeighborStatus {
+        neighbor,
+        configured: true,
+        heard_in: None,
+        last_heard: None,
+        frames_sent: 0,
+        frames_received: 0,
+        bytes_sent: 0,
+        bytes_received: 0,
+        conditions: None,
+        quality: None,
+    }
+}
+
+#[tokio::test]
+async fn the_neighbor_table_is_the_stations_configured_and_heard_with_what_was_observed_of_each() {
+    let station = station_with(true, true);
+    let client = station.registered().await;
+    station.configure(&client, identity(), None).await.unwrap();
+    let settings = NeighborSettings { quality: Quality::new(150), inp3: false };
+    let via = Via::new(vec![id("K1ABC")]).unwrap();
+    let relayed = Neighbor { via, netrom: Some(settings), ..direct("N7LEM") };
+    let on_uhf = Neighbor { port: port_named("uhf"), ..direct("W1AW") };
+    for neighbor in [&relayed, &on_uhf] {
+        station.adds_neighbor(&client, neighbor.clone()).await.unwrap();
+    }
+
+    let before = jiff::Timestamp::now();
+    station.hears_well(&cq("W1AW", &[]));
+    station.hears_well(&cq("N7LEM", &[("K1ABC", true)]));
+    station.hears_well(&cq("W7AAA", &[("NJ7P", true)]));
+    station.hears_well(&cq("W7AAA", &[("WIDE1", true)]));
+    let reply = Frame::ui(id("N7LEM"), id("NJ7P"), &[id("K1ABC")], Pid::NoLayer3, b"hi");
+    station.switch.transmit_on_port(VHF, reply.encode(), None);
+    station.switch.transmit_on_port(VHF, cq("NJ7P", &[]), None);
+
+    let mut listed = station.neighbors(&client).await;
+    for status in &mut listed {
+        let heard = status.last_heard.take();
+        assert_eq!(heard.is_some(), status.frames_received > 0);
+        assert!(heard.is_none_or(|at| at.as_second() >= before.as_second()));
+        if let Some(conditions) = &mut status.conditions {
+            conditions.over = Duration::ZERO;
+        }
+    }
+    let conditions = Conditions {
+        over: Duration::ZERO,
+        frames: 1,
+        level: 0.5,
+        snr_db: 14.0,
+        corrected: 2,
+        retransmissions: 0,
+    };
+    let heard = |call, bytes_received| NeighborStatus {
+        configured: false,
+        heard_in: Some(IL2P),
+        frames_received: 1,
+        bytes_received,
+        conditions: Some(conditions),
+        ..unobserved(direct(call))
+    };
+    let expected = [
+        NeighborStatus { frames_sent: 1, bytes_sent: 25, ..heard("K1ABC", 28) },
+        NeighborStatus {
+            frames_sent: 1,
+            bytes_sent: 25,
+            frames_received: 1,
+            bytes_received: 28,
+            quality: Some(150),
+            ..unobserved(relayed)
+        },
+        heard("W1AW", 21),
+        unobserved(on_uhf),
+    ];
+    assert_eq!(listed, expected);
+
+    let unknown = station.service.neighbor_stat(Request::new(v1::NeighborStatRequest {})).await;
+    assert_eq!(reason(&unknown.unwrap_err()), ErrorReason::NotRegistered);
 }

@@ -8,6 +8,7 @@ use urf::types::arngll::testing::ham;
 use urf::types::station;
 use urf::types::station::testing::id;
 use urf::wire::link::{Framing, Medium, Modulation, Port};
+use urf_protocol::ax25::Pid;
 
 impl std::ops::Deref for Leaving {
     type Target = Bytes;
@@ -53,6 +54,7 @@ impl Mac {
             modem_lists: crate::sync::RwLock::new(Vec::new()),
             announced: crate::sync::Mutex::default(),
             neighbors: crate::sync::RwLock::new(BTreeMap::new()),
+            heard: crate::sync::Mutex::default(),
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
             peer_versions: BTreeMap::new(),
@@ -355,4 +357,36 @@ fn only_a_beacon_of_the_ports_own_network_says_its_mtu() {
     let same = info.with_network_id(network(7));
     assert_eq!(ours.hear_beacon(&same, &says, now).map(|port| port.largest_frame), Some(172));
     assert_eq!(ours.hear_beacon(&same, &[0xFF, 0xFF, 0xFF, 0xFF], now), None);
+}
+
+#[test]
+fn a_frame_counts_once_for_a_neighbor_and_through_a_digipeater_only_when_it_is_reached_so() {
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    let mac = Mac::for_tests("vhf", id("NJ7P"), tx);
+    let through = Path::new(vec![id("K1ABC")]).unwrap();
+    mac.neighbors_are(BTreeMap::from([
+        (id("W1AW"), Neighbor { via: through, mode: None }),
+        (id("N7LEM"), Neighbor { via: Path::DIRECT, mode: None }),
+    ]));
+    let now = Instant::now();
+    let at = jiff::Timestamp::UNIX_EPOCH;
+    let path = |to: &str, from: &str, hops: &[(station::Id, bool)]| {
+        let mut frame = protocol::ax25::Frame::ui(id(to), id(from), &[], Pid::NoLayer3, b"");
+        frame.along(hops);
+        frame.path().clone()
+    };
+    for from in ["W1AW", "N7LEM"] {
+        for hops in [&[][..], &[(id("K1ABC"), true)]] {
+            let arrival = heard::Arrival { bytes: 10, reception: None, at, now };
+            mac.hears(&path("NJ7P", from, hops), arrival);
+        }
+        for hops in [&[][..], &[(id("K1ABC"), false)]] {
+            mac.sends(&path(from, "NJ7P", hops), 10, now);
+        }
+    }
+    let observed = mac.observed(now);
+    let frames = |of: &str| (observed[&id(of)].received.frames, observed[&id(of)].sent.frames);
+    assert_eq!(frames("W1AW"), (2, 2), "reached through K1ABC");
+    assert_eq!(frames("N7LEM"), (1, 1), "reached directly");
+    assert_eq!(frames("K1ABC"), (2, 2));
 }
