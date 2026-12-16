@@ -359,6 +359,16 @@ fn a_raw_frame_gives_its_modulus_and_a_monitored_one_may_not() {
         refused::<Frame, _>(information(modulus8, false)),
         named("command", "an I frame is a command")
     );
+    let no_pid = v1::ax25::Frame { pid: None, ..information(modulus8, true) };
+    assert_eq!(refused::<Frame, _>(no_pid), named("pid", "is absent"));
+    let sabm = v1::ax25::FrameControl {
+        kind: Some(v1::ax25::frame_control::Kind::U(v1::ax25::Unnumbered {
+            kind: v1::ax25::unnumbered::Kind::Sabm.into(),
+            poll_final: true,
+        })),
+    };
+    let sabm = v1::ax25::Frame { control: Some(sabm), ..information(None, true) };
+    assert_eq!(refused::<Frame, _>(sabm), named("pid", "only an I or UI frame has one"));
     let seen = Seen { frame, modulus_known: false };
     assert_eq!(Seen::try_from(information(None, true)), Ok(seen.clone()));
     assert_eq!(v1::ax25::Frame::from(seen), information(None, true));

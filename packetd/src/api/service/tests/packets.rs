@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: ISC
+
+use protocol::arngll::{Direction, FrameInfo, FrameType, relay};
+use urf::packet::Hop;
+use urf::types::arngll::Address;
+use urf::types::arngll::testing::ham;
+use urf::wire::arngll;
+use urf_protocol::ax25::{PollFinal, Seq, SupervisoryKind};
+
+use super::*;
+
+type Sent = v1::send_pkt_reply::Protocol;
+
+fn vhf_port() -> port::Name {
+    port::Name::parse("vhf").unwrap()
+}
+
+fn packet(from: &str, to: &str, info: &'static [u8]) -> ax25::Send {
+    ax25::Send {
+        port: vhf_port(),
+        source: id(from),
+        destination: id(to),
+        via: Via::DIRECT,
+        pid: ax25::ClientPid::TEXT,
+        info: Bytes::from_static(info),
+        mode: None,
+    }
+}
+
+fn raw(frame: urf::packet::Frame) -> ax25::SendRaw {
+    ax25::SendRaw { port: vhf_port(), frame, mode: None }
+}
+
+fn to_station(call: &str) -> arngll::Destination {
+    arngll::Destination::Station(Address::parse(call).unwrap())
+}
+
+fn message(to: arngll::Destination) -> arngll::Send {
+    arngll::Send {
+        port: vhf_port(),
+        source: Address::parse("KZ2X").unwrap(),
+        destination: to,
+        relay: None,
+        acknowledge: None,
+        payload: Bytes::from_static(b"hello"),
+        mode: None,
+    }
+}
+
+impl Station {
+    async fn sends_pkt(
+        &self,
+        client: &Client,
+        packet: v1::send_pkt_request::Packet,
+    ) -> Result<Sent, Status> {
+        let request = from(client, v1::SendPktRequest { packet: Some(packet) });
+        Ok(self.service.send_pkt(request).await?.into_inner().protocol.unwrap())
+    }
+
+    async fn sends_ui(&self, client: &Client, packet: ax25::Send) -> Result<Sent, Status> {
+        self.sends_pkt(client, v1::send_pkt_request::Packet::Ax25(packet.into())).await
+    }
+
+    async fn sends_raw(&self, client: &Client, frame: ax25::SendRaw) -> Result<Sent, Status> {
+        self.sends_pkt(client, v1::send_pkt_request::Packet::Ax25Raw(frame.into())).await
+    }
+
+    async fn sends_arngll(&self, client: &Client, packet: arngll::Send) -> Result<Sent, Status> {
+        self.sends_pkt(client, v1::send_pkt_request::Packet::Arngll(packet.into())).await
+    }
+
+    async fn on_the_air(&self) -> Bytes {
+        let deadline = tokio::time::Instant::now() + SOON;
+        loop {
+            if let Ok(bytes) = self.vhf.try_recv() {
+                return bytes;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "nothing was sent");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    async fn bind_arngll(
+        &self,
+        client: &Client,
+        call: &str,
+        port: &str,
+    ) -> Result<Events<v1::arngll::ListenEvent>, Status> {
+        let port = port::Name::parse(port).unwrap();
+        let name = arngll::Name { address: Address::parse(call).unwrap(), port };
+        let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name }.into());
+        let v1::bound::Protocol::Arngll(bound) = self.bind(client, asked).await? else {
+            panic!("not an ARNGLL endpoint");
+        };
+        let request = from(client, v1::arngll::ListenRequest { endpoint: bound.endpoint });
+        let listening = v1::arngll::arngll_server::Arngll::listen(&self.service, request);
+        Ok(listening.await?.into_inner())
+    }
+}
+
+async fn arngll_event(events: &mut Events<v1::arngll::ListenEvent>) -> arngll::ListenEvent {
+    let event = tokio::time::timeout(SOON, events.next()).await.expect("an event");
+    event.expect("the stream goes on").unwrap().try_into().unwrap()
+}
+
+async fn heard_by(events: &mut Events<v1::ax25::ListenEvent>) -> ax25::Received {
+    match next::<Ax25, _>(events).await {
+        ListenEvent::Received(packet) => packet,
+        other => panic!("{other:?} is not a packet"),
+    }
+}
+
+#[tokio::test]
+async fn a_packet_goes_out_as_one_ui_frame_on_the_port_and_path_it_names() {
+    let station = station();
+    let client = station.registered().await;
+    let via = ax25::Path::new(vec![id("K1ABC"), id("WIDE2-1")]).unwrap();
+    let beacon = ax25::Send { via, ..packet("N0CALL-10", "APZ001", b">on the air") };
+    let sent = station.sends_ui(&client, beacon).await.unwrap();
+    assert_eq!(sent, Sent::Ax25(v1::ax25::Sent {}));
+    let mut expected = vec![
+        0x82, 0xA0, 0xB4, 0x60, 0x60, 0x62, 0xE0, 0x9C, 0x60, 0x86, 0x82, 0x98, 0x98, 0x74, 0x96,
+        0x62, 0x82, 0x84, 0x86, 0x40, 0x60, 0xAE, 0x92, 0x88, 0x8A, 0x64, 0x40, 0x63, 0x03, 0xF0,
+    ];
+    expected.extend_from_slice(b">on the air");
+    assert_eq!(station.on_the_air().await, expected);
+    assert!(station.vhf.is_empty());
+}
+
+#[tokio::test]
+async fn a_packet_the_station_cannot_send_is_refused_and_nothing_goes_out() {
+    let station = station();
+    let (client, other) = (station.registered().await, station.registered().await);
+    station.bind_ax25(&other, ax25("KZ2X-7")).await.unwrap();
+    let plain = || packet("KZ2X-9", "QST", b"hello");
+    let on = |name: &str| ax25::Send { port: port::Name::parse(name).unwrap(), ..plain() };
+    let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
+    let long = Bytes::from(vec![0; 257]);
+    for (asked, why, said) in [
+        (on("hf"), ErrorReason::NoSuchPort, "ax25.port: there is no port hf"),
+        (on("local"), ErrorReason::NoSuchPort, "ax25.port: there is no port local"),
+        (
+            ax25::Send { mode: Some(il2p), ..plain() },
+            ErrorReason::ModeNotOffered,
+            "ax25.mode: the port does not offer it",
+        ),
+        (
+            ax25::Send { info: long, ..plain() },
+            ErrorReason::Malformed,
+            "ax25.info: 257 bytes is more than the 256 of a frame on vhf",
+        ),
+        (packet("KZ2X-7", "QST", b"hello"), ErrorReason::InUse, "another client holds that name"),
+    ] {
+        let refused = station.sends_ui(&client, asked).await.unwrap_err();
+        assert_eq!((reason(&refused), refused.message()), (why, said));
+    }
+    assert!(station.vhf.is_empty());
+    let full = ax25::Send { info: Bytes::from(vec![0; 256]), ..plain() };
+    let afsk = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
+    station.sends_ui(&client, ax25::Send { mode: Some(afsk), ..full }).await.unwrap();
+    assert_eq!(station.on_the_air().await.len(), 16 + 256);
+    station.sends_ui(&other, packet("KZ2X-7", "QST", b"hello")).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_raw_frame_goes_out_as_given_from_an_endpoint_that_is_its_source_or_repeated_it() {
+    let station = station();
+    let (client, other) = (station.registered().await, station.registered().await);
+    station.bind_ax25(&client, on(&["vhf"], ax25("KZ2X-7"))).await.unwrap();
+    station.bind_ax25(&other, ax25("K1ABC")).await.unwrap();
+    let frame = |from: &str, hops: &[(&str, bool)]| urf::packet::Frame {
+        src: id(from),
+        dst: id("W1AW"),
+        via: hops.iter().map(|&(hop, repeated)| Hop { id: id(hop), repeated }).collect(),
+        control: ControlField::S {
+            kind: SupervisoryKind::Rr,
+            nr: Seq::new(100, Modulus::Mod128).unwrap(),
+            poll_final: PollFinal::Final(Final::Final),
+        },
+        pid: None,
+        info: Bytes::from_static(b"odd"),
+    };
+    for not_ours in [
+        frame("N7LEM", &[]),
+        frame("N7LEM", &[("KZ2X-7", false)]),
+        frame("KZ2X-8", &[("K1ABC", true)]),
+    ] {
+        let refused = station.sends_raw(&client, raw(not_ours)).await.unwrap_err();
+        assert_eq!(reason(&refused), ErrorReason::SourceNotBound);
+    }
+    let uhf =
+        ax25::SendRaw { port: port::Name::parse("uhf").unwrap(), ..raw(frame("KZ2X-7", &[])) };
+    let refused = station.sends_raw(&client, uhf).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::SourceNotBound);
+    assert!(station.vhf.is_empty());
+
+    let direct = raw(frame("KZ2X-7", &[]));
+    station.sends_raw(&client, direct).await.unwrap();
+    let expected = [
+        0xAE, 0x62, 0x82, 0xAE, 0x40, 0x40, 0x60, 0x96, 0xB4, 0x64, 0xB0, 0x40, 0x40, 0xEF, 0x01,
+        0xC9, b'o', b'd', b'd',
+    ];
+    assert_eq!(station.on_the_air().await, expected[..]);
+    let repeated = raw(frame("N7LEM", &[("KZ2X-7", true), ("K1ABC", false)]));
+    station.sends_raw(&client, repeated).await.unwrap();
+    let repeated = Frame::parse(&station.on_the_air().await).unwrap();
+    assert_eq!(*repeated.src_id(), id("N7LEM"));
+    assert_eq!(repeated.digipeaters(), [id("KZ2X-7"), id("K1ABC")]);
+}
+
+#[tokio::test]
+async fn a_packet_reaches_the_most_specific_endpoint_it_is_addressed_to_and_no_other() {
+    let station = station();
+    let (client, other) = (station.registered().await, station.registered().await);
+    let open = station::Pattern { callsign: id("KZ2X").callsign(), ssid: None };
+    let any = Bind {
+        name: ax25::Name { station: open, ports: vec![] },
+        backlog: None,
+        answer_time: None,
+    };
+    let any = station.bind_ax25(&other, any).await.unwrap();
+    let mut any = station.listen(&other, &any.endpoint).await.unwrap();
+    let seven = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let mut seven = station.listen(&client, &seven.endpoint).await.unwrap();
+
+    let ui = |to: &str, info: &[u8]| Frame::ui(id(to), id("N7LEM"), &[], Pid::from(0xCC), info);
+    let own = packet("KZ2X-7", "KZ2X-9", b"not back");
+    let before = jiff::Timestamp::now();
+    station.hears(&ui("KZ2X-7", b"for seven"));
+    station.hears(&ui("QST", b"for nobody"));
+    let mut through = ui("KZ2X-9", b"still to be repeated");
+    through.along(&[(id("K1ABC"), true), (id("W1AW"), false)]);
+    station.hears(&through);
+    through = ui("KZ2X-9", b"for any");
+    through.along(&[(id("K1ABC"), true), (id("W1AW"), true)]);
+    station.hears(&through);
+
+    let packet = heard_by(&mut seven).await;
+    assert!((before..=jiff::Timestamp::now()).contains(&packet.at));
+    let expected = ax25::Received {
+        port: vhf_port(),
+        at: packet.at,
+        source: id("N7LEM"),
+        destination: id("KZ2X-7"),
+        via: vec![],
+        pid: 0xCC,
+        command: true,
+        poll: false,
+        info: Bytes::from_static(b"for seven"),
+        reception: None,
+    };
+    assert_eq!(packet, expected);
+    let packet = heard_by(&mut any).await;
+    assert_eq!((packet.destination, packet.info), (id("KZ2X-9"), Bytes::from_static(b"for any")));
+    let hop = |call: &str| Hop { id: id(call), repeated: true };
+    assert_eq!(packet.via, [hop("K1ABC"), hop("W1AW")]);
+
+    station.sends_ui(&client, own).await.unwrap();
+    station.hears(&ui("KZ2X-9", b"next"));
+    assert_eq!(heard_by(&mut any).await.info, Bytes::from_static(b"next"));
+}
+
+#[tokio::test]
+async fn packets_for_a_client_that_is_away_are_counted_and_a_call_among_them_is_kept() {
+    let station = station();
+    let client = station.registered().await;
+    let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let ui = || Frame::ui(id("KZ2X-7"), id("N7LEM"), &[], Pid::NoLayer3, b"x");
+    for _ in 0..3 {
+        station.hears(&ui());
+    }
+    station.hears(&sabm("N7LEM", "KZ2X-7"));
+    station.hears(&ui());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
+    assert_eq!(next::<Ax25, _>(&mut events).await, ListenEvent::Dropped(4));
+    let ring: Ring<Ax25> = rung(&mut events).await;
+    assert_eq!(ring.caller, caller("N7LEM", "KZ2X-7"));
+    station.hears(&ui());
+    assert_eq!(heard_by(&mut events).await.info, Bytes::from_static(b"x"));
+}
+
+#[tokio::test]
+async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up() {
+    let mut station = station();
+    let mut acks = std::mem::replace(&mut station.acks, mpsc::unbounded_channel().1);
+    let client = station.registered().await;
+    let asked = station.sends_arngll(&client, message(to_station("N7LEM")));
+    let acknowledged = async {
+        let (_, fire) = acks.recv().await.unwrap();
+        fire.send(()).unwrap();
+        let (waits, _fire) = acks.recv().await.unwrap();
+        assert_eq!(waits, Duration::from_secs(3));
+        let frames: Vec<Bytes> = station.vhf.try_iter().collect();
+        assert_eq!(frames.len(), 2);
+        let (info, payload) = FrameInfo::parse(&frames[1]).unwrap();
+        assert_eq!((info.src(), info.dst()), (ham("KZ2X"), ham("N7LEM")));
+        assert_eq!(payload, b"hello");
+        let ack = relay::generate_ack(&info, &frames[1]).unwrap();
+        station.switch.route_frame(VHF, &ack.to_vec(&[]));
+    };
+    let (sent, ()) = tokio::join!(asked, acknowledged);
+    assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: true, tries: 2 }));
+
+    let asked = station.sends_arngll(&client, message(to_station("N7LEM")));
+    let silent = async {
+        for _ in 0..4 {
+            let (_, fire) = acks.recv().await.unwrap();
+            fire.send(()).unwrap();
+        }
+    };
+    let (sent, ()) = tokio::join!(asked, silent);
+    assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 4 }));
+}
+
+#[tokio::test]
+async fn an_arngll_message_to_all_stations_is_sent_once_and_asks_nothing() {
+    let station = station();
+    let (client, other) = (station.registered().await, station.registered().await);
+    let sent = station.sends_arngll(&client, message(arngll::Destination::AllStations)).await;
+    assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 1 }));
+    let on_the_air = station.on_the_air().await;
+    let (info, _) = FrameInfo::parse(&on_the_air).unwrap();
+    assert_eq!(info.dst(), urf::types::arngll::HamAddr::BROADCAST);
+    assert_eq!(relay::generate_ack(&info, &on_the_air), None);
+    let _held = station.bind_arngll(&other, "KZ2X", "vhf").await.unwrap();
+    let refused = station.sends_arngll(&client, message(to_station("N7LEM"))).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::InUse);
+    let long = arngll::Send { payload: Bytes::from(vec![0; 257]), ..message(to_station("N7LEM")) };
+    let refused = station.sends_arngll(&other, long).await.unwrap_err();
+    let why = "arngll.payload: 257 bytes is more than the 256 of a frame on vhf";
+    assert_eq!((reason(&refused), refused.message()), (ErrorReason::Malformed, why));
+}
+
+#[tokio::test]
+async fn an_arngll_endpoint_hears_what_is_for_it_and_for_all_and_the_station_acknowledges_its_own()
+{
+    let station = station();
+    let (client, other) = (station.registered().await, station.registered().await);
+    let mut kz2x = station.bind_arngll(&client, "KZ2X", "vhf").await.unwrap();
+    let mut nj7p = station.bind_arngll(&other, "NJ7P", "vhf").await.unwrap();
+    let mut uhf = station.bind_arngll(&client, "KZ2X", "uhf").await.unwrap();
+    let hears = |to, relay, payload: &[u8]| {
+        let info = FrameInfo::data(to, ham("N7LEM"), relay);
+        let raw = info.with_ack_requested(to.is_unicast()).to_vec(payload);
+        station.switch.route_frame(VHF, &raw);
+        raw
+    };
+    let relay = (ham("W1AW"), Direction::Outbound);
+    let raw = hears(ham("KZ2X"), Some(relay), b"for one");
+    let (ack, _) = FrameInfo::parse(&station.on_the_air().await).unwrap();
+    assert_eq!(ack.frame_type(), FrameType::Ack);
+    assert_eq!(ack.ack_crc(), relay::acknowledgment(&raw));
+    hears(ham("KZ2X-9"), None, b"for nobody");
+    hears(urf::types::arngll::HamAddr::BROADCAST, None, b"for all");
+    assert!(station.vhf.is_empty(), "neither is acknowledged");
+
+    let arngll::ListenEvent::Received(packet) = arngll_event(&mut kz2x).await else {
+        panic!("not a packet");
+    };
+    let expected = arngll::Received {
+        port: vhf_port(),
+        at: packet.at,
+        source: Address::parse("N7LEM").unwrap(),
+        destination: to_station("KZ2X"),
+        relayed: Some(arngll::Relayed {
+            relay: Address::parse("W1AW").unwrap(),
+            direction: Some(arngll::Direction::FromRelay),
+        }),
+        payload: Bytes::from_static(b"for one"),
+        reception: None,
+    };
+    assert_eq!(packet, expected);
+    for events in [&mut kz2x, &mut nj7p] {
+        let arngll::ListenEvent::Received(packet) = arngll_event(events).await else {
+            panic!("not a packet");
+        };
+        assert_eq!(packet.destination, arngll::Destination::AllStations);
+        assert_eq!(packet.payload, Bytes::from_static(b"for all"));
+    }
+    let nothing = tokio::time::timeout(Duration::from_millis(20), uhf.next()).await;
+    assert!(nothing.is_err(), "heard on another port");
+}
+
+#[tokio::test]
+async fn a_client_that_gives_up_on_an_acknowledgment_stops_the_sending() {
+    let mut station = station();
+    let mut acks = std::mem::replace(&mut station.acks, mpsc::unbounded_channel().1);
+    let client = station.registered().await;
+    let asked = station.sends_arngll(&client, message(to_station("N7LEM")));
+    tokio::select! {
+        _ = asked => panic!("nothing acknowledged it"),
+        Some((_, fire)) = acks.recv() => assert!(fire.is_closed()),
+    }
+    assert!(station.switch.acks().is_empty());
+    assert_eq!(station.vhf.try_iter().count(), 1);
+}

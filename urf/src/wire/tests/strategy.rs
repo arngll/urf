@@ -6,7 +6,7 @@ use bytes::Bytes;
 use proptest::prelude::*;
 use proptest::strategy::Union;
 use strum::IntoEnumIterator;
-use urf_protocol::ax25::Modulus;
+use urf_protocol::ax25::{ControlField, Modulus, Pid, UnnumberedKind};
 
 use crate::packet::Hop;
 use crate::packet::testing::any_frame;
@@ -731,6 +731,13 @@ pub(super) fn any_arngll_bound() -> impl Strategy<Value = arngll::Bound> {
         .prop_map(|(endpoint, number)| arngll::Bound { endpoint: Endpoint::new(endpoint), number })
 }
 
+fn arngll_destination() -> impl Strategy<Value = arngll::Destination> {
+    prop_oneof![
+        4 => ham_address().prop_map(arngll::Destination::Station),
+        1 => Just(arngll::Destination::AllStations),
+    ]
+}
+
 fn relayed() -> impl Strategy<Value = Option<arngll::Relayed>> {
     let direction = prop::option::of(prop_oneof![
         Just(arngll::Direction::TowardRelay),
@@ -747,7 +754,7 @@ pub(super) fn any_arngll_listen_event() -> impl Strategy<Value = arngll::ListenE
         port_name(),
         at(),
         ham_address(),
-        ham_address(),
+        arngll_destination(),
         relayed(),
         data(),
         prop::option::of(reception()),
@@ -766,7 +773,7 @@ pub(super) fn any_arngll_send() -> impl Strategy<Value = arngll::Send> {
     (
         port_name(),
         ham_address(),
-        ham_address(),
+        arngll_destination(),
         prop::option::of(ham_address()),
         any::<Option<bool>>(),
         data(),
@@ -791,8 +798,16 @@ pub(super) fn any_ax25_send() -> impl Strategy<Value = ax25::Send> {
 }
 
 pub(super) fn any_ax25_send_raw() -> impl Strategy<Value = ax25::SendRaw> {
-    (port_name(), any_frame(), prop::option::of(mode()))
-        .prop_map(|(port, frame, mode)| ax25::SendRaw { port, frame, mode })
+    (port_name(), any_frame(), prop::option::of(mode())).prop_map(|(port, mut frame, mode)| {
+        let has_pid = match frame.control {
+            ControlField::I { .. } => true,
+            ControlField::S { .. } => false,
+            ControlField::U { kind, .. } => kind == UnnumberedKind::Ui,
+        };
+        let pid = frame.pid.unwrap_or(Pid::NoLayer3);
+        frame.pid = has_pid.then_some(pid);
+        ax25::SendRaw { port, frame, mode }
+    })
 }
 
 pub(super) fn any_watch() -> impl Strategy<Value = Watch> {
@@ -812,7 +827,7 @@ pub(super) fn any_watch() -> impl Strategy<Value = Watch> {
     let ax25 = (few(pattern()), few(pattern()), few(any::<u8>()), few(kind)).prop_map(
         |(sources, destinations, pids, kinds)| Ax25Filter { sources, destinations, pids, kinds },
     );
-    let arngll = (few(ham_address()), few(ham_address()))
+    let arngll = (few(ham_address()), few(arngll_destination()))
         .prop_map(|(sources, destinations)| ArngllFilter { sources, destinations });
     (watched, few(port_name()), few(direction), prop::option::of(ax25), prop::option::of(arngll))
         .prop_map(|(watched, ports, directions, ax25, arngll)| Watch {
@@ -829,7 +844,7 @@ pub(super) fn any_monitor_event() -> impl Strategy<Value = monitor::Event> {
         prop::option::of(reception()).prop_map(How::Received),
         prop::option::of(mode()).prop_map(How::Transmitted),
     ];
-    let relay = (ham_address(), ham_address(), relayed(), any::<bool>(), data()).prop_map(
+    let relay = (ham_address(), arngll_destination(), relayed(), any::<bool>(), data()).prop_map(
         |(source, destination, relayed, acknowledgment_requested, payload)| arngll::Frame {
             source,
             destination,

@@ -27,6 +27,8 @@ use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
 use crate::session;
 
+mod packets;
+
 const VHF: port::Num = port::num(1);
 const UHF: port::Num = port::num(2);
 const SOON: Duration = Duration::from_secs(5);
@@ -55,6 +57,7 @@ struct Station {
     graces: Started,
     answers: Started,
     retentions: Started,
+    acks: Started,
 }
 
 fn station_with(netrom: bool, rose: bool) -> Station {
@@ -81,13 +84,15 @@ fn station_with(netrom: bool, rose: bool) -> Station {
     let (grace_timer, graces) = mpsc::unbounded_channel();
     let (answer_timer, answers) = mpsc::unbounded_channel();
     let (retention_timer, retentions) = mpsc::unbounded_channel();
+    let (ack_timer, acks) = mpsc::unbounded_channel();
     let timers = Timers {
         grace: Arc::new(Manual(grace_timer)),
         answer: Arc::new(Manual(answer_timer)),
         retention: Arc::new(Manual(retention_timer)),
+        ack: Arc::new(Manual(ack_timer)),
     };
     let service = Service::start(switch.clone(), Arc::clone(&stack), timers).unwrap();
-    Station { service, switch, stack, vhf, graces, answers, retentions }
+    Station { service, switch, stack, vhf, graces, answers, retentions, acks }
 }
 
 fn station() -> Station {

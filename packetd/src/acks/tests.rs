@@ -3,6 +3,12 @@
 use super::*;
 use urf::types::arngll::testing::ham;
 
+impl Awaited {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+}
+
 fn ack(acs: u16, from: &str) -> Ack {
     Ack { acs, from: ham(from) }
 }
