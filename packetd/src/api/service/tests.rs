@@ -1316,6 +1316,7 @@ async fn an_arngll_address_is_held_on_its_port() {
             name: Some(v1::arngll::Name {
                 address: Some(urf::types::arngll::Address::parse("KZ2X").unwrap().into()),
                 port: port.to_owned(),
+                groups: Vec::new(),
             }),
         })
     };

@@ -75,6 +75,14 @@ fn an_arngll_datagram_for_everyone_says_so() {
 }
 
 #[test]
+fn an_arngll_datagram_for_a_group_says_which() {
+    let group = urf::types::arngll::Group::Ipv6([0, 0, 0, 0, 0, 0, 1]);
+    let destination = arngll::Destination::Group(group);
+    let some = arngll::Received { destination, ..packet(None) };
+    assert_eq!(arngll_shown(&some), "ARNGLL W1AW > group FA01");
+}
+
+#[test]
 fn what_came_of_an_arngll_datagram_is_said() {
     let sent =
         |acknowledged, tries| arngll_sent("N7LEM", &vhf(), arngll::Sent { acknowledged, tries });

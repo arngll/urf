@@ -2,8 +2,8 @@
 
 use protocol::arngll::{self as relay, beacon::MacCommand};
 use protocol::ax25;
-use urf::types::arngll::HamAddr;
 use urf::types::arngll::testing::ham;
+use urf::types::arngll::{Group, HamAddr};
 use urf::types::station::Pattern;
 use urf::types::station::testing::id;
 use urf::wire::arngll::Destination;
@@ -80,6 +80,12 @@ fn an_arngll_data_frame_is_decoded_and_what_the_interface_cannot_say_is_its_byte
     };
     assert_eq!(decode(&raw, None), Decoded::Arngll(frame));
 
+    let group = Group::Ipv4([0, 0, 251]);
+    let Decoded::Arngll(to_group) = decode(&relayed_data(group.into(), None), None) else {
+        panic!("a frame to a group");
+    };
+    assert_eq!(to_group.destination, Destination::Group(group));
+
     let says = MacCommand::SignalReportRequest.encode();
     let command = FrameInfo::data(ham("KZ2X"), ham("N7LEM"), None).as_type(FrameType::MacCommand);
     let command = Bytes::from(command.to_vec(&says));
@@ -136,6 +142,20 @@ fn a_filter_for_one_link_layer_shows_only_its_frames_and_none_shows_all() {
     assert!(only(from("N7LEM"), to("KZ2X")));
     assert!(!only(from("KZ2X"), to("KZ2X")));
     assert!(!only(from("N7LEM"), vec![Destination::AllStations]));
+}
+
+#[test]
+fn a_filter_may_name_a_group() {
+    let group = Group::Ipv4([0, 0, 251]);
+    let frames = [
+        received(&relayed_data(group.into(), None)),
+        received(&relayed_data(Group::Ipv4([0, 0, 1]).into(), None)),
+        received(&relayed_data(HamAddr::BROADCAST, None)),
+    ];
+    let destinations = vec![Destination::Group(group)];
+    let arngll = Some(ArngllFilter { sources: vec![], destinations });
+    let filter = Filter { arngll, ..Filter::every_frame() };
+    assert_eq!(frames.each_ref().map(|frame| filter.wants(frame)), [true, false, false]);
 }
 
 #[test]

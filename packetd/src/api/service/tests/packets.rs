@@ -3,8 +3,8 @@
 use std::time::Instant;
 
 use protocol::arngll::{Direction, FrameInfo, FrameType, relay};
-use urf::types::arngll::Address;
 use urf::types::arngll::testing::ham;
+use urf::types::arngll::{Address, Group};
 use urf::types::ax25::Hop;
 use urf::wire::arngll;
 use urf::wire::link::Reception;
@@ -111,8 +111,19 @@ impl Station {
         call: &str,
         port: &str,
     ) -> Result<Events<v1::arngll::ListenEvent>, Status> {
+        self.bind_arngll_in(client, call, port, &[]).await
+    }
+
+    async fn bind_arngll_in(
+        &self,
+        client: &Client,
+        call: &str,
+        port: &str,
+        groups: &[Group],
+    ) -> Result<Events<v1::arngll::ListenEvent>, Status> {
         let port = port::Name::parse(port).unwrap();
-        let name = arngll::Name { address: Address::parse(call).unwrap(), port };
+        let groups = groups.to_vec();
+        let name = arngll::Name { address: Address::parse(call).unwrap(), port, groups };
         let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name }.into());
         let v1::bound::Protocol::Arngll(bound) = self.bind(client, asked).await? else {
             panic!("not an ARNGLL endpoint");
@@ -414,6 +425,50 @@ async fn an_arngll_endpoint_hears_what_is_for_it_and_for_all_and_the_station_ack
     }
     let nothing = tokio::time::timeout(Duration::from_millis(20), uhf.next()).await;
     assert!(nothing.is_err(), "heard on another port");
+}
+
+#[tokio::test]
+async fn a_packet_to_a_group_reaches_each_endpoint_on_its_port_that_asked_for_the_group() {
+    let station = station();
+    let (client, other) = (station.registered().await, station.registered().await);
+    let (mdns, nodes) = (Group::Ipv4([0, 0, 251]), Group::Ipv6([0, 0, 0, 0, 0, 0, 1]));
+    let mut both = station.bind_arngll_in(&client, "KZ2X", "vhf", &[mdns, nodes]).await.unwrap();
+    let mut one = station.bind_arngll_in(&other, "NJ7P", "vhf", &[nodes]).await.unwrap();
+    let mut none = station.bind_arngll(&other, "W1AW", "vhf").await.unwrap();
+    let mut uhf = station.bind_arngll_in(&client, "KZ2X", "uhf", &[nodes]).await.unwrap();
+    for (to, payload) in [(mdns, b"to mdns"), (nodes, b"to node")] {
+        let raw = FrameInfo::data(to.into(), ham("N7LEM"), None).to_vec(payload);
+        station.switch.route_frame_at(VHF, &raw, Some(reception()), Instant::now());
+    }
+    assert!(station.vhf.is_empty(), "neither is acknowledged");
+
+    let heard = async |events: &mut Events<v1::arngll::ListenEvent>| {
+        let arngll::ListenEvent::Received(packet) = arngll_event(events).await else {
+            panic!("not a packet");
+        };
+        (packet.destination, packet.payload)
+    };
+    let to = |group, payload| (arngll::Destination::Group(group), Bytes::from_static(payload));
+    assert_eq!(heard(&mut both).await, to(mdns, b"to mdns"));
+    assert_eq!(heard(&mut both).await, to(nodes, b"to node"));
+    assert_eq!(heard(&mut one).await, to(nodes, b"to node"));
+    for events in [&mut both, &mut one, &mut none, &mut uhf] {
+        let nothing = tokio::time::timeout(Duration::from_millis(20), events.next()).await;
+        assert!(nothing.is_err(), "it asked for no other group, and not on that port");
+    }
+}
+
+#[tokio::test]
+async fn a_packet_is_sent_to_a_group_once_and_asks_nothing() {
+    let station = station();
+    let client = station.registered().await;
+    let group = Group::Ipv4([0, 0, 251]);
+    let sent = station.sends_arngll(&client, message(arngll::Destination::Group(group))).await;
+    assert_eq!(sent.unwrap(), Sent::Arngll(v1::arngll::Sent { acknowledged: false, tries: 1 }));
+    let on_the_air = station.on_the_air().await;
+    let (info, payload) = FrameInfo::parse(&on_the_air).unwrap();
+    assert_eq!((info.dst().to_string(), payload), ("FBFB".to_owned(), &b"hello"[..]));
+    assert_eq!(relay::generate_ack(&info, &on_the_air), None);
 }
 
 #[tokio::test]

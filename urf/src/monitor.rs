@@ -666,6 +666,15 @@ mod tests {
             "12:34:56 rx vhf0  N7LEM>W1AW  ARNGLL len=9 ack requested\n    Hi\n    there."
         );
 
+        let group = crate::types::arngll::Group::Ipv4([0, 0, 251]);
+        let to_group = arngll::Frame {
+            destination: arngll::Destination::Group(group),
+            acknowledgment_requested: false,
+            payload: Bytes::new(),
+            ..to_one.clone()
+        };
+        assert_eq!(shown(to_group).full_text, "12:34:56 rx vhf0  N7LEM>group FBFB  ARNGLL len=0");
+
         let through = |direction| {
             let relayed = Some(arngll::Relayed { relay: address("NJ7P"), direction });
             let payload = Bytes::new();

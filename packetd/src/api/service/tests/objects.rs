@@ -224,6 +224,7 @@ async fn objects_covers_each_protocol_and_the_text_nobody_took() {
     let name = arngll::Name {
         address: urf::types::arngll::Address::parse("KZ2X").unwrap(),
         port: port::Name::parse("vhf").unwrap(),
+        groups: vec![urf::types::arngll::Group::Ipv4([0, 0, 251])],
     };
     let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name: name.clone() }.into());
     let v1::bound::Protocol::Arngll(bound) = station.bind(&client, asked).await.unwrap() else {

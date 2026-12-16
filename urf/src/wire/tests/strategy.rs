@@ -8,6 +8,7 @@ use proptest::strategy::Union;
 use strum::IntoEnumIterator;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, UnnumberedKind};
 
+use crate::types::arngll::Group;
 use crate::types::ax25::Hop;
 use crate::types::ax25::testing::any_frame;
 use crate::types::netrom::routing::{self, Quality, Word};
@@ -718,8 +719,13 @@ fn protocol_objects<P: Sample>() -> impl Strategy<Value = ProtocolObjects<P>> {
         })
 }
 
+fn arngll_group() -> impl Strategy<Value = Group> {
+    prop_oneof![any::<[u8; 3]>().prop_map(Group::Ipv4), any::<[u8; 7]>().prop_map(Group::Ipv6),]
+}
+
 fn arngll_name() -> impl Strategy<Value = arngll::Name> {
-    (ham_address(), port_name()).prop_map(|(address, port)| arngll::Name { address, port })
+    (ham_address(), port_name(), prop::collection::vec(arngll_group(), 0..3))
+        .prop_map(|(address, port, groups)| arngll::Name { address, port, groups })
 }
 
 pub(super) fn any_arngll_bind() -> impl Strategy<Value = arngll::Bind> {
@@ -735,6 +741,7 @@ fn arngll_destination() -> impl Strategy<Value = arngll::Destination> {
     prop_oneof![
         4 => ham_address().prop_map(arngll::Destination::Station),
         1 => Just(arngll::Destination::AllStations),
+        2 => arngll_group().prop_map(arngll::Destination::Group),
     ]
 }
 

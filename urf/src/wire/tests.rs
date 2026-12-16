@@ -524,3 +524,17 @@ fn a_rose_clear_is_written_with_its_cause_and_diagnostic() {
     let cleared = rose::Cleared { cause, local: true, failed_at: None };
     assert_eq!(cleared.to_string(), "cleared, cause 9 diagnostic 0");
 }
+
+#[test]
+fn a_group_is_three_octets_of_ipv4_or_seven_of_ipv6() {
+    use crate::types::arngll::Group;
+    use v1::arngll::group::Family;
+    let read = |family| Group::try_from(v1::arngll::Group { family });
+    let octets = |most: u8| Bytes::from((1..=most).collect::<Vec<u8>>());
+    assert_eq!(read(Some(Family::Ipv4(octets(3)))), Ok(Group::Ipv4([1, 2, 3])));
+    assert_eq!(read(Some(Family::Ipv6(octets(7)))), Ok(Group::Ipv6([1, 2, 3, 4, 5, 6, 7])));
+    let refused = |family| read(family).unwrap_err().to_string();
+    assert_eq!(refused(Some(Family::Ipv4(octets(4)))), "ipv4: 4 octets and not 3");
+    assert_eq!(refused(Some(Family::Ipv6(octets(6)))), "ipv6: 6 octets and not 7");
+    assert_eq!(read(None), Err(Malformed::absent("family")));
+}

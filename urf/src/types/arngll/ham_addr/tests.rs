@@ -50,6 +50,24 @@ fn only_a_station_s_address_is_unicast() {
 }
 
 #[test]
+fn a_group_is_the_end_of_its_ip_address_reversed_behind_its_family() {
+    let written = [
+        (Group::Ipv6([0, 0, 0, 0, 0, 0, 1]), "FA01"),
+        (Group::Ipv4([0, 0, 251]), "FBFB"),
+        (Group::Ipv4([1, 2, 3]), "FB03-0201"),
+        (Group::Ipv6([1, 2, 3, 4, 5, 6, 7]), "FA07-0605-0403-0201"),
+    ];
+    for (group, address) in written {
+        assert_eq!(HamAddr::from(group).to_string(), address);
+        assert_eq!(group.to_string(), address);
+        assert_eq!(Group::of(HamAddr::from(group)), Some(group));
+    }
+    let others = [HamAddr::EMPTY, HamAddr::BROADCAST, HamAddr::from_chunks([0xFBFB, 0, 1, 0])];
+    assert_eq!(others.map(Group::of), [None; 3]);
+    assert_eq!(Group::of(HamAddr::try_from_callsign("N6DRC").unwrap()), None);
+}
+
+#[test]
 fn encode_n6drc() {
     let call = Callsign::try_from("N6DRC").unwrap();
     let addr = HamAddr::try_from_callsign(&call.to_string()).unwrap();
@@ -200,6 +218,19 @@ mod properties {
             let address = HamAddr::try_from_callsign(&text).expect("filtered");
             prop_assert_eq!(address.to_callsign(), text);
             prop_assert_eq!(HamAddr::parse(address.as_bytes()), Ok(address));
+        }
+
+        #[test]
+        fn a_group_reads_back_from_its_address(
+            group in prop_oneof![
+                any::<[u8; 3]>().prop_map(Group::Ipv4),
+                any::<[u8; 7]>().prop_map(Group::Ipv6),
+            ],
+        ) {
+            let address = HamAddr::from(group);
+            prop_assert!(!address.is_unicast());
+            prop_assert_eq!(HamAddr::parse(address.as_bytes()), Ok(address));
+            prop_assert_eq!(Group::of(address), Some(group));
         }
 
         #[test]
