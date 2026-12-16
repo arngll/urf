@@ -3,11 +3,12 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 use urf::wire::calls::{Cause, Connected, ListenEvent, Outcome, Protocol, Ringing};
 use urf::wire::{Found, Local, Settings};
 
-use super::calls::Table;
+use super::calls::{Table, Underway};
 use super::circuit::Up;
 use super::rings::Rings;
 use super::{Number, Refused};
@@ -65,7 +66,7 @@ impl<S: Tunes + Clone + Send + 'static> Waiting<S> {
                     for setting in live.iter() {
                         session.tune(Ask::Set(setting.clone())).await;
                     }
-                    return Ok((established, Up { session, heard }));
+                    return Ok((established, Up { session, heard, inbound: true }));
                 }
                 Some(Received::Closed(why)) => return Err(why),
                 Some(_) => {}
@@ -105,28 +106,51 @@ enum Command<P: Protocol> {
     Reject(Option<Clear>, oneshot::Sender<Found>),
 }
 
-pub(crate) struct Handle<P: Protocol>(mpsc::UnboundedSender<Command<P>>);
+pub(crate) struct Handle<P: Protocol> {
+    commands: mpsc::UnboundedSender<Command<P>>,
+    caller: Arc<P::Caller>,
+    endpoint: Number,
+    underway: Underway,
+}
 
 pub(crate) struct Mailbox<P: Protocol>(mpsc::UnboundedReceiver<Command<P>>);
 
-pub(crate) fn mailbox<P: Protocol>() -> (Handle<P>, Mailbox<P>) {
+pub(crate) fn mailbox<P: Protocol>(caller: P::Caller, endpoint: Number) -> (Handle<P>, Mailbox<P>) {
     let (commands, mailbox) = mpsc::unbounded_channel();
-    (Handle(commands), Mailbox(mailbox))
+    let underway = Underway::begin();
+    (Handle { commands, caller: Arc::new(caller), endpoint, underway }, Mailbox(mailbox))
 }
 
 impl<P: Protocol> Clone for Handle<P> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self {
+            commands: self.commands.clone(),
+            caller: Arc::clone(&self.caller),
+            endpoint: self.endpoint,
+            underway: self.underway.clone(),
+        }
     }
 }
 
 impl<P: Protocol> Handle<P> {
+    pub(crate) fn underway(&self) -> Option<(P::Caller, Timestamp)> {
+        self.underway.since().map(|since| ((*self.caller).clone(), since))
+    }
+
+    pub(crate) fn endpoint(&self) -> Number {
+        self.endpoint
+    }
+
+    pub(crate) fn over(&self) {
+        self.underway.end();
+    }
+
     async fn ask<T>(
         &self,
         command: impl FnOnce(oneshot::Sender<T>) -> Command<P>,
     ) -> Result<T, Refused> {
         let (reply, replied) = oneshot::channel();
-        self.0.send(command(reply)).map_err(|_| Refused::Forgotten)?;
+        self.commands.send(command(reply)).map_err(|_| Refused::Forgotten)?;
         replied.await.map_err(|_| Refused::Forgotten)
     }
 

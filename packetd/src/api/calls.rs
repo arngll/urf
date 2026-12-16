@@ -2,15 +2,39 @@
 
 use std::sync::Arc;
 
-use urf::wire::calls::{Circuit, Connected, Dialed, Ringing};
+use jiff::Timestamp;
+use tokio_util::sync::CancellationToken;
+use urf::wire::calls::{
+    Circuit, CircuitStatus, Connected, Dialed, DialedStatus, Ringing, RingingStatus,
+};
 
 use super::circuit::{self, Up};
-use super::descriptor::Descriptor;
+use super::descriptor::{Descriptor, Names};
 use super::rings::Rings;
 use super::shelf::Shelf;
 use super::{Number, Refused, clients, dialing, ringing};
 use crate::acks::Timer;
 use crate::sync::{Mutex, MutexGuard};
+
+#[derive(Clone)]
+pub(crate) struct Underway {
+    since: Timestamp,
+    over: CancellationToken,
+}
+
+impl Underway {
+    pub(crate) fn begin() -> Self {
+        Self { since: Timestamp::now(), over: CancellationToken::new() }
+    }
+
+    pub(crate) fn end(&self) {
+        self.over.cancel();
+    }
+
+    pub(crate) fn since(&self) -> Option<Timestamp> {
+        (!self.over.is_cancelled()).then_some(self.since)
+    }
+}
 
 pub(crate) struct Table<P: Rings> {
     retention: Arc<dyn Timer>,
@@ -22,6 +46,10 @@ pub(crate) struct Table<P: Rings> {
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn all<D: Descriptor, T: Clone>(shelf: &Mutex<Shelf<D, T>>) -> Vec<(Names, T)> {
+    locked(shelf).all().map(|(names, held)| (names, held.clone())).collect()
 }
 
 impl<P: Rings> Table<P> {
@@ -99,6 +127,39 @@ impl<P: Rings> Table<P> {
         let setup = circuit::Setup { number, up, mailbox, table, retention };
         circuit::start(setup, &established);
         Ok(Connected { circuit, number: number.0, established })
+    }
+
+    fn own<D: Descriptor>(&self, client: Number, names: Names) -> Option<D> {
+        (names.owner == client).then(|| self.clients.name(names))
+    }
+
+    pub(crate) fn all_dialed(&self, client: Number) -> Vec<DialedStatus<P>> {
+        let described = |(names, call): (Names, dialing::Handle<P>)| {
+            let (dial, since) = call.underway()?;
+            let dialed = self.own(client, names);
+            Some(DialedStatus { number: names.number.0, dialed, dial, since })
+        };
+        all(&self.dialed).into_iter().filter_map(described).collect()
+    }
+
+    pub(crate) fn all_ringing(&self, client: Number) -> Vec<(Number, RingingStatus<P>)> {
+        let described = |(names, call): (Names, ringing::Handle<P>)| {
+            let (caller, since) = call.underway()?;
+            let ringing = self.own(client, names);
+            let status = RingingStatus { number: names.number.0, ringing, caller, since };
+            Some((call.endpoint(), status))
+        };
+        all(&self.ringing).into_iter().filter_map(described).collect()
+    }
+
+    pub(crate) async fn all_circuits(&self, client: Number) -> Vec<CircuitStatus<P>> {
+        let mut circuits = Vec::new();
+        for (names, circuit) in all(&self.circuits) {
+            if let Ok(status) = circuit.status().await {
+                circuits.push(CircuitStatus { circuit: self.own(client, names), ..status });
+            }
+        }
+        circuits
     }
 
     pub(crate) fn reap(&self, client: Number) {

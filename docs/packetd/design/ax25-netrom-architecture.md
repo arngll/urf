@@ -4507,6 +4507,15 @@ circuit within the station has no frames, window or round trip; what is
 unsent on it is what the other end has yet to read, and it is heard
 whenever the other end writes.
 
+**What `Objects` lists.**  Every endpoint bound, every dialed and ringing
+call that is still in progress, and every circuit packetd still keeps,
+in the order their numbers were given out.  A call that is over is no
+longer listed, though its descriptor is remembered for the retention
+period: what became of it is the circuit it turned into, or nothing.  A
+circuit that has closed is listed as closed until its client has read
+the end of it or the retention period is over.  The circuits of a client
+that has gone are not listed while they are taken down.
+
 **Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
 destination, by the first of these rules that applies:
 

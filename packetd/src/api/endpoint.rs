@@ -13,6 +13,7 @@ use urf::wire::{Local, ax25};
 
 use super::Number;
 use super::calls::Table;
+use super::descriptor::Names;
 use super::outbox::{Opened, Outbox};
 use super::ringing::{self, Call, Ended, Waiting};
 use super::rings::Rings;
@@ -38,7 +39,7 @@ impl<E> Handle<E> {
 }
 
 pub(crate) struct Setup<P: Rings> {
-    pub(crate) owner: Number,
+    pub(crate) names: Names,
     pub(crate) arrivals: Arrivals,
     pub(crate) backlog: NonZeroUsize,
     pub(crate) answer_time: Duration,
@@ -128,8 +129,9 @@ impl<P: Rings> Task<P> {
         if self.ringing.len() >= self.setup.backlog.get() {
             return self.outbox.offer(ListenEvent::Refused(caller));
         }
-        let (owner, table) = (self.setup.owner, Arc::clone(&self.setup.table));
-        let (handle, mailbox) = ringing::mailbox();
+        let (Names { number, owner }, table) = (self.setup.names, Arc::clone(&self.setup.table));
+        let (handle, mailbox) = ringing::mailbox(caller.clone(), number);
+        let rung = handle.clone();
         let Ok((ringing, number)) = table.ring(owner, handle) else {
             return;
         };
@@ -137,8 +139,11 @@ impl<P: Rings> Task<P> {
         let call = Call { owner, caller, waiting, mailbox, table, switch: switch.clone() };
         let (end, ended) = oneshot::channel();
         let (timer, answer_time) = (Arc::clone(&self.setup.timer), self.setup.answer_time);
-        self.rings
-            .spawn(async move { (number, call.ring(timer.elapse(answer_time), ended).await) });
+        self.rings.spawn(async move {
+            let over = call.ring(timer.elapse(answer_time), ended).await;
+            rung.over();
+            (number, over)
+        });
         self.outbox.keep(ListenEvent::Ring(ring.clone()));
         self.ringing.insert(number, Rung { ring, end: Some(end) });
     }

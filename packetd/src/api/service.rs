@@ -63,6 +63,7 @@ where
     Endpoint<P>: Descriptor,
 {
     name: P::Name,
+    bound: P::Bound,
     endpoint: endpoint::Handle<P::Event>,
     names: Vec<Name>,
     listener: listener::Id,
@@ -84,15 +85,17 @@ where
 {
     type Event: Send + 'static;
     type Name: Clone + Send;
+    type Bound: Send;
 
     fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<Self>>;
 }
 
 macro_rules! binds {
-    ($($protocol:ident in $shelf:ident: $name:ty, $event:ty);+ $(;)?) => {$(
+    ($($protocol:ident in $shelf:ident: $name:ty, $event:ty, $bound:ty);+ $(;)?) => {$(
         impl Binds for $protocol {
             type Event = $event;
             type Name = $name;
+            type Bound = $bound;
 
             fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<Self>> {
                 &mut live.$shelf
@@ -102,13 +105,16 @@ macro_rules! binds {
 }
 
 binds! {
-    Ax25 in ax25: urf::wire::ax25::Name, ListenEvent<Ax25>;
-    Netrom in netrom: netrom::Name, ListenEvent<Netrom>;
-    Rose in rose: rose::Station, ListenEvent<Rose>;
-    Arngll in arngll: arngll::Name, arngll::ListenEvent;
+    Ax25 in ax25: urf::wire::ax25::Name, ListenEvent<Ax25>, Bound<Ax25>;
+    Netrom in netrom: netrom::Name, ListenEvent<Netrom>, Bound<Netrom>;
+    Rose in rose: rose::Station, ListenEvent<Rose>, Bound<Rose>;
+    Arngll in arngll: arngll::Name, arngll::ListenEvent, arngll::Bound;
 }
 
-trait Rung: Dials + Binds<Event = ListenEvent<Self>> {
+trait Rung:
+    Dials
+    + Binds<Event = ListenEvent<Self>, Name = <Self as calls::Protocol>::Name, Bound = Bound<Self>>
+{
     fn calls(inner: &Inner) -> &Arc<Table<Self>>;
 }
 
@@ -299,7 +305,7 @@ impl Service {
         live.names.hold(issued.owner, &names)?;
         let (listener, arrivals) = self.0.switch.listeners().open(P::KIND, address, ports);
         let endpoint = endpoint::answering::<P>(endpoint::Setup {
-            owner: issued.owner,
+            names: issued,
             arrivals,
             backlog,
             answer_time,
@@ -309,13 +315,14 @@ impl Service {
             table: Arc::clone(P::calls(&self.0)),
             switch: self.0.switch.clone(),
         });
-        P::endpoints(live).put(issued, Open { name, endpoint, names, listener });
         let bound = Bound {
             endpoint: self.0.clients.name(issued),
             number: issued.number.0,
             backlog: u32::try_from(backlog.get()).unwrap_or(u32::MAX),
             answer_time,
         };
+        let open = Open { name, bound: bound.clone(), endpoint, names, listener };
+        P::endpoints(live).put(issued, open);
         Ok((bound, listener))
     }
 
@@ -404,8 +411,11 @@ impl Service {
             arngll::ListenEvent::PortChanged,
             arngll::ListenEvent::Dropped,
         );
-        live.arngll.put(issued, Open { name: bind.name.clone(), endpoint, names, listener });
-        Ok(arngll::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 })
+        let bound =
+            arngll::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 };
+        let (name, bound_as) = (bind.name.clone(), bound.clone());
+        live.arngll.put(issued, Open { name, bound: bound_as, endpoint, names, listener });
+        Ok(bound)
     }
 
     fn tell(&self, changes: Vec<Change>) {
@@ -602,10 +612,6 @@ where
     required(Some(message), field)
 }
 
-fn later() -> Status {
-    Status::unimplemented("not served yet")
-}
-
 #[tonic::async_trait]
 impl Packet for Service {
     async fn register(
@@ -728,9 +734,24 @@ impl Packet for Service {
 
     async fn circuit_stat(
         &self,
-        _request: Request<v1::CircuitStatRequest>,
+        request: Request<v1::CircuitStatRequest>,
     ) -> Result<Response<v1::CircuitStatReply>, Status> {
-        Err(later())
+        use v1::circuit_stat_reply::Protocol as Status;
+        use v1::circuit_stat_request::Circuit as Asked;
+        let contact = self.contact(&request)?;
+        let asked = request.into_inner().circuit.ok_or_else(|| Malformed::absent("circuit"))?;
+        let status = match asked {
+            Asked::Ax25(of) => {
+                Status::Ax25(self.status::<Ax25>(&contact, within(of, "ax25")?).await?.into())
+            }
+            Asked::Netrom(of) => {
+                Status::Netrom(self.status::<Netrom>(&contact, within(of, "netrom")?).await?.into())
+            }
+            Asked::Rose(of) => {
+                Status::Rose(self.status::<Rose>(&contact, within(of, "rose")?).await?.into())
+            }
+        };
+        Ok(Response::new(v1::CircuitStatReply { protocol: Some(status) }))
     }
 
     type MonitorStream = Events<v1::MonitorEvent>;
@@ -852,9 +873,10 @@ impl Station for Service {
 
     async fn objects(
         &self,
-        _request: Request<v1::ObjectsRequest>,
+        request: Request<v1::ObjectsRequest>,
     ) -> Result<Response<v1::ObjectsReply>, Status> {
-        Err(later())
+        let contact = self.contact(&request)?;
+        Ok(Response::new(self.held(contact.client()).await.into()))
     }
 }
 
@@ -917,6 +939,7 @@ impl arngll_server::Arngll for Service {
 
 mod info;
 mod neighbors;
+mod objects;
 mod placing;
 mod routes;
 mod sending;

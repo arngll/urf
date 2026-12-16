@@ -1038,9 +1038,8 @@ modulation and framing, and the modes it offers.
 `CircuitStat` gives one circuit's figures, by its descriptor: packets,
 bytes and frames sent and received, retransmissions, the rejects sent
 to ask for what went missing on the way here, the smoothed round-trip
-time, the window in use, what is outstanding, how long it
-has been since the far end was last heard, and the link the circuit
-runs over.  A client that wants to watch its send queue drain polls
+time, the window in use, what is outstanding, how long it has been since
+the far end was last heard, and the link the circuit runs over.  A client that wants to watch its send queue drain polls
 `CircuitStat`.  `Objects` is the station's netstat: every endpoint,
 call and circuit, of every client, by number, with each circuit's
 figures, and with the descriptors of those that are the caller's own.

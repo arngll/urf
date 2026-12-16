@@ -6,14 +6,16 @@ use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use bytes::Bytes;
+use jiff::Timestamp;
 use packet_api::v1::ErrorReason;
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::{Stream, StreamExt};
 use tonic::Status;
 use urf::wire::calls::{
-    Attach, AttachEvent, AttachRequest, Cause, Control, Event, Figures, Response, Unfit,
+    Attach, AttachEvent, AttachRequest, Cause, CircuitStatus, Control, Event, Figures, Response,
+    Unfit,
 };
-use urf::wire::{Local, Malformed, OptionRefused, Setting, status};
+use urf::wire::{Local, Malformed, OptionRefused, Setting, State, status};
 
 use super::calls::Table;
 use super::outbox::{Opened, WAITING};
@@ -31,6 +33,7 @@ const READ_AHEAD: usize = 2;
 pub(crate) struct Up {
     pub(crate) session: Session,
     pub(crate) heard: VecDeque<Received>,
+    pub(crate) inbound: bool,
 }
 
 pub(crate) type Said<P> = Result<AttachEvent<P>, Status>;
@@ -55,7 +58,7 @@ impl From<Unfit> for Unreadable {
 
 enum Message<P: Rings> {
     Attach(Attaching<P>),
-    Figures(oneshot::Sender<Figures>),
+    Status(oneshot::Sender<CircuitStatus<P>>),
 }
 
 struct Attaching<P: Rings> {
@@ -86,9 +89,9 @@ impl<P: Rings> Handle<P> {
         Ok(replied.await.map_err(|_| Refused::Forgotten)??)
     }
 
-    pub(crate) async fn figures(&self) -> Result<Figures, Refused> {
+    pub(crate) async fn status(&self) -> Result<CircuitStatus<P>, Refused> {
         let (reply, replied) = oneshot::channel();
-        self.0.send(Message::Figures(reply)).map_err(|_| Refused::Forgotten)?;
+        self.0.send(Message::Status(reply)).map_err(|_| Refused::Forgotten)?;
         replied.await.map_err(|_| Refused::Forgotten)
     }
 }
@@ -238,7 +241,11 @@ struct Task<P: Rings> {
     ledger: Ledger<P>,
     own: Option<P::Setting>,
     largest_packet: u32,
+    number: Number,
+    inbound: bool,
+    since: Timestamp,
     connected: Instant,
+    established: P::Established,
     ending: Option<Ending>,
     over: bool,
     attached: Option<Attached<P>>,
@@ -294,7 +301,7 @@ pub(crate) struct Setup<P: Rings> {
 }
 
 pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
-    let Setup { number, up: Up { session, heard }, mailbox, table, retention } = setup;
+    let Setup { number, up: Up { session, heard, inbound }, mailbox, table, retention } = setup;
     let (reader, writer) = session.split();
     let task = Task {
         reader,
@@ -303,7 +310,11 @@ pub(crate) fn start<P: Rings>(setup: Setup<P>, established: &P::Established) {
         ledger: Ledger::new(),
         own: P::own(established),
         largest_packet: P::largest_packet(established),
+        number,
+        inbound,
+        since: Timestamp::now(),
         connected: Instant::now(),
+        established: established.clone(),
         ending: None,
         over: false,
         attached: None,
@@ -339,13 +350,34 @@ impl<P: Rings> Task<P> {
             tokio::select! {
                 message = mailbox.0.recv() => match message {
                     Some(Message::Attach(attaching)) => if !self.attach(attaching) { return },
-                    Some(Message::Figures(reply)) => drop(reply.send(self.figures())),
+                    Some(Message::Status(reply)) => drop(reply.send(self.status())),
                     None => return self.orphaned().await,
                 },
                 () = forget => return,
                 out = outgoing(events, heard, reader, waiting, *over) => self.out(out),
                 read = incoming(attached.as_mut(), writer) => self.read(read),
             }
+        }
+    }
+
+    fn state(&self) -> State {
+        match self.ending {
+            _ if self.over => State::Closed,
+            Some(_) => State::Disconnecting,
+            None => State::Connected,
+        }
+    }
+
+    fn status(&self) -> CircuitStatus<P> {
+        CircuitStatus {
+            number: self.number.0,
+            circuit: None,
+            inbound: self.inbound,
+            attached: self.attached.is_some(),
+            state: self.state(),
+            since: self.since,
+            established: self.established.clone(),
+            figures: self.figures(),
         }
     }
 

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: ISC
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use tonic::Status;
@@ -12,7 +13,7 @@ use urf::wire::calls::{Ax25, Cause, DialEvent, Netrom, Outcome, Protocol, Reques
 use urf::wire::link::{Attempt, Link};
 use urf::wire::{Found, Local, netrom, rose};
 
-use super::calls::Table;
+use super::calls::{Table, Underway};
 use super::circuit::Up;
 use super::rings::{self, Rings};
 use super::{Number, Refused};
@@ -145,17 +146,26 @@ enum Command<P: Protocol> {
 pub(crate) struct Handle<P: Protocol> {
     commands: mpsc::UnboundedSender<Command<P>>,
     dial: Arc<P::Dial>,
+    underway: Underway,
 }
 
 impl<P: Protocol> Clone for Handle<P> {
     fn clone(&self) -> Self {
-        Self { commands: self.commands.clone(), dial: Arc::clone(&self.dial) }
+        Self {
+            commands: self.commands.clone(),
+            dial: Arc::clone(&self.dial),
+            underway: self.underway.clone(),
+        }
     }
 }
 
 impl<P: Protocol> Handle<P> {
     pub(crate) fn asks_for(&self, dial: &P::Dial) -> bool {
         *self.dial == *dial
+    }
+
+    pub(crate) fn underway(&self) -> Option<(P::Dial, Timestamp)> {
+        self.underway.since().map(|since| ((*self.dial).clone(), since))
     }
 
     pub(crate) fn follow(&self, following: Following<P>) -> oneshot::Receiver<Result<(), Status>> {
@@ -258,6 +268,7 @@ struct Call<P: Dials> {
     table: Arc<Table<P>>,
     requests: Arc<Requests>,
     switch: switch::Handle,
+    underway: Underway,
 }
 
 pub(crate) fn start<P: Dials>(
@@ -267,10 +278,12 @@ pub(crate) fn start<P: Dials>(
     let Setup { request, dial, placing, table, requests, switch } = setup;
     let (commands, received) = mpsc::unbounded_channel();
     let dial = Arc::new(dial);
-    let handle = Handle { commands, dial: Arc::clone(&dial) };
+    let underway = Underway::begin();
+    let handle = Handle { commands, dial: Arc::clone(&dial), underway: underway.clone() };
     let (dialed, number) = table.dial(request.0, handle.clone())?;
     let dialing = DialEvent::Dialing { dialed, number: number.0 };
-    let call = Call { number, request, dial, commands: received, table, requests, switch };
+    let call =
+        Call { number, request, dial, commands: received, table, requests, switch, underway };
     tokio::spawn(call.run(dialing, placing, retention));
     Ok((number, handle))
 }
@@ -294,6 +307,7 @@ impl<P: Dials> Call<P> {
             Err(NotPlaced::Failed(why)) => Over::Outcome(Outcome::Failed(Cause::Local(why))),
             Err(NotPlaced::Refused(why)) => return self.refuse(&why),
         };
+        self.underway.end();
         match over {
             Over::Outcome(outcome) => report.over(outcome),
             Over::Abandoned(reply) => {
@@ -320,7 +334,7 @@ impl<P: Dials> Call<P> {
                         }
                     }
                     Some(Received::Connected(up)) => {
-                        let held = Up { session, heard: std::collections::VecDeque::new() };
+                        let held = Up { session, heard: VecDeque::new(), inbound: false };
                         let connected =
                             self.table.connect(self.request.0, established(&up), held);
                         return connected.map_or(Over::OwnerGone, |connected| {
