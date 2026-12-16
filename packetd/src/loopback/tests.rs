@@ -139,6 +139,28 @@ fn what_each_end_writes_reaches_the_other() {
     );
 }
 
+fn qualifies(writer: &session::Writer, data: &'static [u8]) {
+    let room = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("a runtime to wait on")
+        .block_on(writer.room());
+    room.unwrap().ask(Request::Qualified(Bytes::from_static(data))).unwrap();
+}
+
+#[test]
+fn qualified_data_stays_qualified_whether_written_before_the_call_is_accepted_or_after() {
+    let (listeners, calls) = answering_at_nj7p_1();
+    let (_caller, to_callee) =
+        serve(&listeners, (id("NJ7P"), id("NJ7P-1")), Settings::default()).split();
+    let held = ringing(&calls);
+    qualifies(&to_callee, b"early");
+    let (mut callee, _to_caller) = accepted(held).expect("the call is still there").split();
+    qualifies(&to_callee, b"late");
+    assert_eq!(told(&mut callee), Some(Received::Connected(Established::Loopback)));
+    assert_eq!(told(&mut callee), Some(Received::Qualified(Bytes::from_static(b"early"))));
+    assert_eq!(told(&mut callee), Some(Received::Qualified(Bytes::from_static(b"late"))));
+}
+
 #[test]
 fn one_end_hanging_up_takes_the_other_down() {
     let ((_caller, to_callee), (mut callee, _to_caller)) = connected();
