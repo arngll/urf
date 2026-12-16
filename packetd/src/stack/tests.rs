@@ -73,13 +73,13 @@ fn node() -> NetromNode {
     NetromNode { callsign: id("NJ7P-1"), alias: Alias::BLANK }
 }
 
-fn route_to_vk2aaa() -> StaticRoute {
-    StaticRoute {
-        neighbor: id("VK2AAA"),
-        port: VHF,
-        quality: Quality::new(200).expect("a quality"),
-        inp3: false,
-    }
+fn vk2aaa() -> Via<port::Num> {
+    Via { id: id("VK2AAA"), port: VHF }
+}
+
+fn netrom_to_vk2aaa() -> Neighbor {
+    let netrom = Some(urf::wire::netrom::NeighborSettings::default());
+    Neighbor { netrom, ..Neighbor::direct(vk2aaa()) }
 }
 
 fn sabm_from_vk2aaa(station: &Station) {
@@ -115,7 +115,7 @@ fn answered_dm(station: &Station) -> bool {
 #[test]
 fn a_former_neighbor_is_refused_once_the_node_does_no_netrom() {
     let station = station();
-    station.stack.add_netrom(route_to_vk2aaa()).expect("the node does NET/ROM");
+    station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
     station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
     station.stack.configure(None, answering_on_vhf(None)).expect("configured");
 
@@ -129,9 +129,50 @@ fn a_former_neighbor_is_refused_once_the_node_does_no_netrom() {
 fn a_neighbor_added_to_a_running_router_is_taken_for_netrom_at_once() {
     let station = station();
     station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
-    station.stack.add_netrom(route_to_vk2aaa()).expect("the node does NET/ROM");
+    station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
 
     sabm_from_vk2aaa(&station);
     assert_eq!(new_links(&station), 1, "a link for the network layer");
     station.stack.shutdown();
+}
+
+#[test]
+fn a_neighbor_whose_netrom_settings_are_taken_away_is_no_static_route() {
+    let station = station();
+    station.stack.configure(None, answering_on_vhf(Some(node()))).expect("configured");
+    let quality = Quality::new(90);
+    let netrom = Some(urf::wire::netrom::NeighborSettings { quality, inp3: false });
+    station.stack.add_neighbor(netrom_to_vk2aaa()).expect("the node does NET/ROM");
+    let worth = || {
+        let router = station.stack.router().expect("running");
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let known = runtime.block_on(router.routes()).unwrap().neighbors;
+        known.iter().map(|n| (n.station, n.quality.get(), n.locked)).collect::<Vec<_>>()
+    };
+    assert_eq!(worth(), [(id("VK2AAA"), 200, true)], "the port's own quality");
+    station.stack.add_neighbor(Neighbor { netrom, ..Neighbor::direct(vk2aaa()) }).unwrap();
+    assert_eq!(worth(), [(id("VK2AAA"), 90, true)], "the quality it was given");
+    station.stack.add_neighbor(Neighbor::direct(vk2aaa())).unwrap();
+    assert!(worth().iter().all(|(_, _, locked)| !locked), "{:?}", worth());
+    station.stack.add_neighbor(netrom_to_vk2aaa()).unwrap();
+    assert!(worth().iter().any(|(_, _, locked)| *locked));
+    station.stack.remove_neighbor(vk2aaa()).unwrap();
+    assert!(worth().iter().all(|(_, _, locked)| !locked), "{:?}", worth());
+    station.stack.shutdown();
+}
+
+#[test]
+fn a_port_knows_the_path_and_mode_of_the_neighbors_configured_on_it() {
+    use urf::wire::link::{Framing, Mode, Modulation};
+    let station = station();
+    let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
+    let path = urf::wire::ax25::Path::new(vec![id("K1ABC")]).unwrap();
+    let through = Neighbor { via: path.clone(), mode: Some(il2p), ..Neighbor::direct(vk2aaa()) };
+    station.stack.add_neighbor(through).unwrap();
+    let mac = station.switch.mac(VHF).unwrap();
+    let known = || (mac.path_to(id("VK2AAA")), mac.mode_to(Some(id("VK2AAA")), None));
+    let default = mac.mode_to(None, None);
+    assert_eq!(known(), (path, Some(il2p)));
+    station.stack.remove_neighbor(vk2aaa()).unwrap();
+    assert_eq!(known(), (urf::wire::ax25::Path::DIRECT, default));
 }

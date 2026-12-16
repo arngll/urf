@@ -29,6 +29,7 @@ use crate::session;
 
 mod modes;
 mod monitor;
+mod neighbors;
 mod packets;
 
 const VHF: port::Num = port::num(1);

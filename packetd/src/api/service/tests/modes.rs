@@ -64,8 +64,8 @@ async fn a_call_is_answered_and_kept_in_the_mode_its_caller_used() {
 async fn a_call_is_dialed_in_the_mode_of_the_neighbor_it_goes_to_first() {
     let station = station();
     let client = station.registered().await;
-    let modes = BTreeMap::from([(id("K1ABC"), IL2P)]);
-    station.switch.mac(VHF).unwrap().send_to_neighbors_in(modes);
+    let modes = BTreeMap::from([(id("K1ABC"), port::Neighbor::sent_to_in(IL2P))]);
+    station.switch.mac(VHF).unwrap().neighbors_are(modes);
     let via = Via::new(vec![id("K1ABC")]).unwrap();
     let through = ax25::Dial { destination: id("N7LEM"), via, ..to_w1aw("KZ2X-7") };
     let default = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };

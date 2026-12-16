@@ -108,7 +108,7 @@ async fn netrom_engine(call: &str) -> Engine {
 /// The same, with configured neighbors and INP3 as given.
 async fn netrom_engine_with(
     call: &str,
-    routes: Vec<crate::identity::StaticRoute>,
+    routes: Vec<crate::identity::Neighbor>,
     inp3: Option<crate::config::Inp3Config>,
 ) -> Engine {
     netrom_engine_as(call, routes, inp3, true).await
@@ -116,7 +116,7 @@ async fn netrom_engine_with(
 
 async fn netrom_engine_as(
     call: &str,
-    routes: Vec<crate::identity::StaticRoute>,
+    routes: Vec<crate::identity::Neighbor>,
     inp3: Option<crate::config::Inp3Config>,
     configured: bool,
 ) -> Engine {
@@ -156,7 +156,7 @@ async fn netrom_engine_as(
     };
     let stack = crate::stack::Stack::new(switch.clone(), Some(netrom), None);
     for route in routes {
-        stack.add_netrom(route).unwrap();
+        stack.add_neighbor(route).unwrap();
     }
     let node =
         crate::identity::NetromNode { callsign: id(call), alias: urf::types::netrom::Alias::BLANK };
@@ -1907,12 +1907,9 @@ async fn a_route_for_a_protocol_the_node_does_not_run_is_refused() {
 }
 
 async fn neighbours_layer3_link() -> Engine {
-    let route = crate::identity::StaticRoute {
-        neighbor: id("N7LEM"),
-        port: VHF,
-        quality: Quality::new(200).unwrap(),
-        inp3: false,
-    };
+    let at = protocol::netrom::routing::Via { id: id("N7LEM"), port: VHF };
+    let netrom = Some(urf::wire::netrom::NeighborSettings::default());
+    let route = crate::identity::Neighbor { netrom, ..crate::identity::Neighbor::direct(at) };
     let engine = netrom_engine_with("NJ7P", vec![route], None).await;
     engine.switch.route_frame(VHF, &sabm());
     wait_for(&engine.wire, unnumbered(UnnumberedKind::Ua));

@@ -55,7 +55,7 @@ fn test_router_with(
         .map(|call| StaticRoute {
             neighbor: station::Id::try_from(call).expect("a station"),
             port: small,
-            quality: Quality::new(200).expect("a quality"),
+            quality: Some(Quality::new(200).expect("a quality")),
             inp3: false,
         })
         .collect();
@@ -120,7 +120,7 @@ fn a_configured_neighbor_is_taken_for_netrom_as_soon_as_the_router_is_built() {
         routes: vec![StaticRoute {
             neighbor,
             port: vhf,
-            quality: Quality::new(200).expect("a quality"),
+            quality: Some(Quality::new(200).expect("a quality")),
             inp3: false,
         }],
         ports: BTreeMap::from([(vhf, PortNetrom::default())]),
@@ -709,7 +709,7 @@ fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
         routes.push(StaticRoute {
             neighbor: via.id,
             port: large,
-            quality: Quality::new(200).expect("a quality"),
+            quality: Some(Quality::new(200).expect("a quality")),
             inp3: true,
         });
     });
@@ -787,7 +787,7 @@ fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
         routes: vec![StaticRoute {
             neighbor: call(neighbor),
             port,
-            quality: Quality::new(200).expect("a quality"),
+            quality: Some(Quality::new(200).expect("a quality")),
             inp3: true,
         }],
         ports: BTreeMap::from([(port, PortNetrom::default())]),
@@ -1394,4 +1394,15 @@ fn an_option_set_on_a_circuit_is_answered_with_what_is_in_effect() {
         }
     }
     assert_eq!(router.circuits.get(circuit).unwrap().params().max_rto, router.params.max_rto);
+}
+
+#[test]
+fn a_static_route_is_worth_what_it_was_given_else_its_ports_quality_else_the_nodes() {
+    let [given, on_port, node] = [90, 150, 200].map(|worth| Quality::new(worth).unwrap());
+    let port = PortNetrom { quality: Some(on_port), ..PortNetrom::default() };
+    let ports = BTreeMap::from([(port::num(1), port), (port::num(2), PortNetrom::default())]);
+    let route = |port, quality| StaticRoute { neighbor: id("VK2AAA"), port, quality, inp3: false };
+    assert_eq!(worth(&route(port::num(1), Some(given)), &ports, node), given);
+    assert_eq!(worth(&route(port::num(1), None), &ports, node), on_port);
+    assert_eq!(worth(&route(port::num(2), None), &ports, node), node);
 }

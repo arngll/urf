@@ -17,6 +17,12 @@ impl std::ops::Deref for Leaving {
     }
 }
 
+impl Neighbor {
+    pub(crate) fn sent_to_in(mode: Mode) -> Self {
+        Self { via: Path::DIRECT, mode: Some(mode) }
+    }
+}
+
 impl Mac {
     /// A Mac on modem `tw`, channel `2m`, at 1200 baud with a 600 s
     /// kill timeout and v2.0 defaults, for tests; what a test varies
@@ -46,7 +52,7 @@ impl Mac {
             }),
             modem_lists: crate::sync::RwLock::new(Vec::new()),
             announced: crate::sync::Mutex::default(),
-            neighbor_modes: crate::sync::RwLock::new(BTreeMap::new()),
+            neighbors: crate::sync::RwLock::new(BTreeMap::new()),
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
             peer_versions: BTreeMap::new(),
@@ -234,7 +240,7 @@ fn a_frame_goes_in_the_mode_given_else_its_neighbor_s_else_the_port_s() {
     let default = mode(Modulation::Afsk1200, Framing::Hdlc);
     let neighbor = mode(Modulation::Afsk1200, Framing::Il2pc);
     let given = mode(Modulation::G3ruh9600, Framing::Fx25);
-    mac.send_to_neighbors_in(BTreeMap::from([(id("N7LEM"), neighbor)]));
+    mac.neighbors_are(BTreeMap::from([(id("N7LEM"), Neighbor::sent_to_in(neighbor))]));
     for (next, given, expected) in [
         (Some(id("N7LEM")), Some(given), given),
         (Some(id("N7LEM")), None, neighbor),
@@ -244,7 +250,7 @@ fn a_frame_goes_in_the_mode_given_else_its_neighbor_s_else_the_port_s() {
     ] {
         assert_eq!(mac.mode_to(next, given), Some(expected));
     }
-    mac.send_to_neighbors_in(BTreeMap::new());
+    mac.neighbors_are(BTreeMap::new());
     assert_eq!(mac.mode_to(Some(id("N7LEM")), None), Some(default));
 }
 

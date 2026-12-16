@@ -914,8 +914,10 @@ pub(super) fn any_configuration() -> impl Strategy<Value = Configuration> {
 }
 
 pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
-    let settings = any::<(Option<u8>, bool)>()
-        .prop_map(|(quality, inp3)| netrom::NeighborSettings { quality, inp3 });
+    let settings = any::<(Option<std::num::NonZeroU8>, bool)>().prop_map(|(quality, inp3)| {
+        let quality = quality.and_then(|worth| Quality::new(worth.get()));
+        netrom::NeighborSettings { quality, inp3 }
+    });
     (port_name(), any_id(), via(), prop::option::of(mode()), prop::option::of(settings)).prop_map(
         |(port, callsign, via, mode, netrom)| Neighbor { port, callsign, via, mode, netrom },
     )

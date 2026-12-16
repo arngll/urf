@@ -2737,8 +2737,11 @@ fn a_refusal_goes_back_in_the_mode_of_the_frame_it_answers() {
 #[test]
 fn a_repeated_frame_goes_on_in_the_mode_of_whoever_hears_it_next() {
     let (handle, _mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
-    let modes = BTreeMap::from([(id("K1ABC"), FX25), (id("W1AW"), G3RUH)]);
-    handle.mac(VHF).unwrap().send_to_neighbors_in(modes);
+    let modes = BTreeMap::from([
+        (id("K1ABC"), port::Neighbor::sent_to_in(FX25)),
+        (id("W1AW"), port::Neighbor::sent_to_in(G3RUH)),
+    ]);
+    handle.mac(VHF).unwrap().neighbors_are(modes);
     let repeated = |to: &str, via: &[&str]| {
         let via: Vec<_> = via.iter().map(|hop| id(hop)).collect();
         let frame = protocol::ax25::Frame::ui(
@@ -2774,8 +2777,11 @@ fn a_frame_heard_on_another_port_is_answered_in_the_answering_ports_own_mode() {
 #[test]
 fn a_link_placed_takes_its_first_hops_mode_and_reckons_t1_from_its_rate() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let modes = BTreeMap::from([(id("K1ABC"), G3RUH), (id("W1AW"), FX25)]);
-    handle.mac(VHF).unwrap().send_to_neighbors_in(modes);
+    let modes = BTreeMap::from([
+        (id("K1ABC"), port::Neighbor::sent_to_in(G3RUH)),
+        (id("W1AW"), port::Neighbor::sent_to_in(FX25)),
+    ]);
+    handle.mac(VHF).unwrap().neighbors_are(modes);
     let placed = |local: &str, via: Vec<station::Id>, given: Option<Mode>| {
         let _session = handle.dial(VHF, (id("W1AW"), id(local)), via, given, &[]).unwrap();
         let Ok(Command::NewLink(Born { link_params, .. })) = mgmt_rx.try_recv() else {
@@ -2815,4 +2821,21 @@ fn the_monitor_reads_a_links_frames_by_the_modulus_it_numbers_them_by_each_way()
     assert_eq!(seen(), (3, true));
     handle.transmit_on_port(VHF, ready("W1AW", "NJ7P"), None);
     assert_eq!(seen(), (0, false));
+}
+
+#[test]
+fn a_link_to_a_neighbor_is_placed_along_the_path_configured_to_it() {
+    let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
+    let via = urf::wire::ax25::Path::new(vec![id("K1ABC"), id("K2ABC")]).unwrap();
+    let through = port::Neighbor { via, mode: None };
+    handle.mac(VHF).unwrap().neighbors_are(BTreeMap::from([(id("W1AW"), through)]));
+    let path = |remote: &str| {
+        let local = handle.identity_on(VHF).unwrap();
+        let _session = handle.place_trying(id(remote), local, None, Served::Session).unwrap();
+        let Ok(Command::NewLink(born)) = mgmt_rx.try_recv() else { panic!("no link") };
+        let Origin::Outbound { route } = &born.origin else { panic!("not placed by us") };
+        route.ahead()
+    };
+    assert_eq!(path("W1AW"), [id("K1ABC"), id("K2ABC")]);
+    assert_eq!(path("N7LEM"), []);
 }

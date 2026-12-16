@@ -441,7 +441,7 @@ fn netrom_setup(
         routes: vec![StaticRoute {
             neighbor: station::Id::try_from(neighbor).expect("a callsign"),
             port: PORT,
-            quality: quality(200),
+            quality: Some(quality(200)),
             inp3: false,
         }],
         ports: BTreeMap::from([(PORT, PortNetrom::default())]),
