@@ -9,12 +9,8 @@ use crate::config::Streams;
 
 async fn serve() -> (urf::dial::Address, mpsc::UnboundedReceiver<&'static str>) {
     let (called, overheard) = mpsc::unbounded_channel();
-    let double = urf::packet::double::Double {
-        monitor_refused: true,
-        called: Some(called),
-        ..Default::default()
-    };
-    (urf::packet::double::serve_at(double).await, overheard)
+    let double = urf::packet_v1::double::Double { called: Some(called) };
+    (urf::packet_v1::double::serve_at(double).await, overheard)
 }
 
 async fn read_until(terminal: std::fs::File, needle: &'static str) -> (std::fs::File, String) {
@@ -36,7 +32,7 @@ async fn read_until(terminal: std::fs::File, needle: &'static str) -> (std::fs::
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_tnc_asks_the_engine_for_no_listener_at_its_callsign_or_at_a_new_mycall() {
+async fn the_tnc_asks_packetd_for_no_listener_at_its_callsign_or_at_a_new_mycall() {
     let (address, mut overheard) = serve().await;
     let dir = tempfile::tempdir().unwrap();
     let pty_path = dir.path().join("tnc0");
@@ -56,7 +52,7 @@ async fn the_tnc_asks_the_engine_for_no_listener_at_its_callsign_or_at_a_new_myc
     std::io::Write::write_all(&mut terminal, b"ECHO OFF\rMYCALL W1AW\rMON ON\r").unwrap();
     let (_terminal, seen) = read_until(terminal, "monitor\r\ncmd: ").await;
 
-    assert_eq!(seen, "ECHO OFFcmd: cmd: *** MONITOR FAILED: the engine refused: monitor\r\ncmd: ");
+    assert_eq!(seen, "ECHO OFFcmd: cmd: *** MONITOR FAILED: packetd refused: monitor\r\ncmd: ");
     let mut called = Vec::new();
     while let Ok(what) = overheard.try_recv() {
         called.push(what);

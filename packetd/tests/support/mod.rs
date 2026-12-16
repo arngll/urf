@@ -251,10 +251,8 @@ impl<P: Spoken> Taken<P> {
 
     /// This text, cut to what one packet of the circuit holds.
     pub async fn write(&self, text: &str) {
-        let largest = self.circuit.writer().largest_packet() as usize;
-        for packet in text.as_bytes().chunks(largest) {
-            self.circuit.send(packet.to_vec().into()).await.unwrap();
-        }
+        let writer = self.circuit.writer();
+        writer.write(text.to_owned().into(), writer.largest_packet()).await.unwrap();
     }
 
     /// The next packet, or none once the circuit has closed.

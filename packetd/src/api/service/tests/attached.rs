@@ -62,7 +62,7 @@ impl Attachment {
         let listeners = Listeners::new(&config.station.id, netrom, &destinations);
         let (events, monitor) = broadcast::channel(64);
         let identity = urf::packetd::identity(&config);
-        let protocol = Attached::attach(&at.into(), listeners, identity, events);
+        let protocol = Attached::attach(&at.into(), Some(listeners), identity, events);
         let (arrived, calls) = mpsc::unbounded_channel();
         protocol.listen(Arc::new(Recorder(arrived)));
         until(async || protocol.status().await.is_ok()).await;

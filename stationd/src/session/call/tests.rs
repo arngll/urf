@@ -9,8 +9,7 @@ use tonic::Code;
 
 use super::{Call, Calls, Refused};
 use crate::session::Caller;
-use urf::packet::{ConnectFailed, Local, NotEstablished, failed};
-use urf::packetd::{Dial, Protocol as Packetd, ProtocolError, Scripted};
+use urf::packetd::{Dial, NotConnected, Protocol as Packetd, ProtocolError, Scripted};
 use urf::transport::Endpoint;
 use urf::transport::Protocol;
 use urf::types::station;
@@ -61,10 +60,10 @@ async fn place(caller: Caller) -> (Result<v1::CallDown, tonic::Status>, Option<E
     (answered, endpoint)
 }
 
-fn unestablished(why: NotEstablished) -> Packetd {
+fn unestablished(why: ProtocolError) -> Packetd {
     let dial: Dial = Box::new(move |_| {
         let why = why.clone();
-        Box::pin(async move { Err(ProtocolError::NotEstablished(why)) })
+        Box::pin(async move { Err(why) })
     });
     Packetd::double(Scripted { dial: Some(dial), ..Scripted::default() })
 }
@@ -211,13 +210,11 @@ async fn a_program_calls_through_its_station_socket_and_bytes_cross_both_ways() 
 async fn a_call_packetd_does_not_establish_ends_with_the_reason_station_v1_has_for_it() {
     use v1::ended::Reason;
     let cases = [
-        (NotEstablished::Failed(ConnectFailed::Ax25(failed::Ax25::Refused)), Reason::Busy),
-        (NotEstablished::Failed(ConnectFailed::Netrom(failed::Netrom::Refused)), Reason::Busy),
-        (NotEstablished::Failed(ConnectFailed::Ax25(failed::Ax25::TimedOut)), Reason::NoAnswer),
-        (NotEstablished::Failed(ConnectFailed::Netrom(failed::Netrom::TimedOut)), Reason::NoAnswer),
-        (NotEstablished::Failed(ConnectFailed::Local(Local::NoRoute)), Reason::NoRoute),
-        (NotEstablished::Failed(ConnectFailed::Ax25(failed::Ax25::FrameReject)), Reason::Failed),
-        (NotEstablished::Closed(urf::types::circuit::Close::normal()), Reason::Failed),
+        (ProtocolError::NotConnected(NotConnected::Refused), Reason::Busy),
+        (ProtocolError::NotConnected(NotConnected::TimedOut), Reason::NoAnswer),
+        (ProtocolError::NotConnected(NotConnected::NoRoute), Reason::NoRoute),
+        (ProtocolError::NotConnected(NotConnected::Failed("frame reject".into())), Reason::Failed),
+        (ProtocolError::Failed("packetd is out of reach".into()), Reason::Failed),
     ];
     for (why, reason) in cases {
         let answered = first(unestablished(why.clone()), caller("KZ2X-7", Protocol::Ax25, true));

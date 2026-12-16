@@ -20,7 +20,7 @@ async fn packetds_ports_are_numbered_as_it_lists_them() {
     let destinations =
         crate::session::Destinations::from_config(&crate::test_util::test_config()).unwrap();
     let listeners = Listeners::new(&id("N7LEM"), None, &destinations);
-    let protocol = Protocol::attach(&address, listeners, None, broadcast::channel(4).0);
+    let protocol = Protocol::attach(&address, Some(listeners), None, broadcast::channel(4).0);
     let listed = tokio::time::timeout(Duration::from_secs(10), async {
         while protocol.ports().is_empty() {
             tokio::time::sleep(Duration::from_millis(10)).await;

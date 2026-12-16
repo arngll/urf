@@ -2,8 +2,17 @@
 
 use std::time::{Duration, Instant};
 
-use packet_api::v0 as v1;
 use testkit::packetd::{Bins, Ether, Netrom, Packetd, Station};
+use urf::packet_v1::Handle;
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::Quality;
+use urf::types::rose::Address;
+use urf::types::{port, station};
+use urf::wire::Bounded;
+use urf::wire::ax25::Path;
+use urf::wire::netrom::{self, NeighborSettings};
+use urf::wire::rose;
+use urf::wire::station::{Identity, Neighbor, PortIdentity};
 
 mod support;
 
@@ -30,29 +39,34 @@ port "vhf" {
 }
 "#;
 
-fn ax25(callsign: &str, ssid: u32) -> Option<v1::ax25::Address> {
-    Some(v1::ax25::Address { callsign: callsign.into(), ssid })
+fn id(call: &str) -> station::Id {
+    station::Id::parse(call).unwrap()
 }
 
-async fn configured(
-    handle: &urf::packet::Handle,
-    wanted: &v1::ConfigureRequest,
-    said: impl Fn() -> String,
-) -> v1::ConfigureReply {
+fn vhf() -> port::Name {
+    port::Name::parse("vhf").unwrap()
+}
+
+async fn configured(handle: &Handle, wanted: &Identity, said: impl Fn() -> String) {
     let deadline = Instant::now() + WITHIN;
     loop {
-        let reply = handle.configuration().await.unwrap();
-        if reply.identity.as_ref() == Some(wanted) {
-            return reply;
+        let there = handle.configuration().await.unwrap().identity;
+        if there == *wanted {
+            return;
         }
         assert!(
             Instant::now() < deadline,
-            "packetd's identity stayed {:?}; stationd said:\n{}",
-            reply.identity,
+            "packetd's identity stayed {there:?}; stationd said:\n{}",
             said()
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+async fn neighbors_and_routes(handle: &Handle) -> (Vec<Neighbor>, Vec<rose::Route>) {
+    let neighbors = handle.neighbors().await.unwrap().into_iter();
+    let configured = neighbors.filter(|status| status.configured).map(|status| status.neighbor);
+    (configured.collect(), handle.routes().await.unwrap().rose)
 }
 
 #[test]
@@ -75,53 +89,47 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
     let config = format!("{STATION}tnc {{\n    address {}\n}}\n", n7lem.sessions.kdl());
     let stationd = support::stationd_up(dir.path(), &config, &[]);
 
-    let wanted = v1::ConfigureRequest {
-        expected_generation: None,
-        netrom: Some(v1::netrom::Node {
-            callsign: ax25("N7LEM", 3),
-            alias: Some(v1::netrom::Alias { alias: "LEMNOD".into() }),
+    let wanted = Identity {
+        netrom: Some(netrom::Node {
+            callsign: id("N7LEM-3"),
+            alias: Some(Alias::parse("LEMNOD").unwrap()),
         }),
-        rose: Some(v1::rose::Node {
-            callsign: ax25("N7LEM", 3),
-            addresses: vec![v1::rose::Address { dnic: "3100".into(), number: "555123".into() }],
+        rose: Some(rose::Node {
+            callsign: id("N7LEM-3"),
+            address: Address::parse("3100555123").unwrap(),
+            coverage: vec![],
         }),
         arngll: None,
-        ports: vec![v1::PortIdentity {
-            port: "vhf".into(),
-            digipeat: vec![v1::ax25::Address { callsign: "RELAY".into(), ssid: 0 }],
-            callsign: ax25("N7LEM", 3),
+        ports: vec![PortIdentity {
+            port: vhf(),
+            digipeat: vec![id("RELAY")],
+            callsign: Some(id("N7LEM-3")),
         }],
+    };
+    let vk2dot = Neighbor {
+        port: vhf(),
+        callsign: id("VK2DOT"),
+        via: Path::DIRECT,
+        mode: None,
+        netrom: Some(NeighborSettings { quality: Some(Quality::new(200).unwrap()), inp3: false }),
+    };
+    let route = rose::Route {
+        prefix: Address::parse("3100000000").unwrap(),
+        digits: Bounded::new(4).unwrap(),
+        neighbor: id("VK2DOT"),
+        port: vhf(),
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let channel = urf::dial::dial(&n7lem.sessions.url().parse().unwrap()).await.unwrap();
-        let handle = urf::packet::Handle::register(channel).await.unwrap();
+        let handle = Handle::register(channel).await.unwrap();
         configured(&handle, &wanted, || stationd.output_so_far()).await;
+        let expected = (vec![vk2dot], vec![route]);
         let deadline = Instant::now() + WITHIN;
-        let tables = loop {
-            let tables = handle.route_stat().await.unwrap();
-            let locked: Vec<_> = tables.neighbours.iter().filter(|n| n.locked).collect();
-            if locked.len() == 1 || Instant::now() >= deadline {
-                break tables;
-            }
+        while neighbors_and_routes(&handle).await != expected && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(200)).await;
-        };
-        let locked: Vec<_> = tables
-            .neighbours
-            .iter()
-            .filter(|n| n.locked)
-            .map(|n| (n.node.clone(), n.port.clone(), n.quality, n.inp3))
-            .collect();
-        assert_eq!(locked, [(ax25("VK2DOT", 0), "vhf".to_owned(), 200, false)], "{tables:?}");
-        assert_eq!(
-            tables.rose,
-            [v1::rose::Route {
-                prefix: Some(v1::rose::Address { dnic: "3100".into(), number: "000000".into() }),
-                digits: 4,
-                neighbour: ax25("VK2DOT", 0),
-                port: "vhf".into(),
-            }]
-        );
+        }
+        assert_eq!(neighbors_and_routes(&handle).await, expected);
     });
     drop(stationd);
     drop(n7lem);

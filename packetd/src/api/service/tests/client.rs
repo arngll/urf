@@ -346,6 +346,23 @@ async fn a_packet_larger_than_the_circuit_takes_is_not_sent() {
 }
 
 #[tokio::test]
+async fn what_is_written_is_cut_at_the_length_asked_for_or_at_the_largest_packet() {
+    let station = station();
+    let client = station.client().await;
+    let (ours, mut theirs) = circuit_between(&client, &client).await;
+    let writer = ours.writer();
+    let largest = writer.largest_packet();
+    writer.write(Bytes::from_static(b"CQ CQ DE"), 3).await.unwrap();
+    for packet in [&b"CQ "[..], b"CQ ", b"DE"] {
+        assert_eq!(soon(theirs.recv()).await, Received::Packet(Bytes::from_static(packet)));
+    }
+    writer.write(Bytes::from(vec![0; largest as usize + 1]), u32::MAX).await.unwrap();
+    for length in [largest as usize, 1] {
+        assert_eq!(soon(theirs.recv()).await, Received::Packet(Bytes::from(vec![0; length])));
+    }
+}
+
+#[tokio::test]
 async fn an_option_is_set_read_and_refused_in_its_place_among_the_packets() {
     let station = station();
     let client = station.client().await;
