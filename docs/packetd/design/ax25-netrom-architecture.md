@@ -4477,6 +4477,13 @@ on either is 32,639 bytes, which is what an AX.25 link at modulo 128 and
 N1 256 carries in 128 segments, so that a client can write the same
 packets on any of them.
 
+**What `Info` offers.**  AX.25 is always offered, NET/ROM and ROSE when
+the configuration runs them, whether or not the station has named a node
+yet, and ARNGLL when there is a port other than the loopback.  The
+largest AX.25 packet is what 128 segments carry at the N1 of the port
+with the longest frames, and no less than the loopback's 32,639 bytes;
+a circuit's own limit is in what it reports when it is set up.
+
 **Calls arriving over AX.25.**  A SABM or SABME is dispatched by its
 destination, by the first of these rules that applies:
 

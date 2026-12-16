@@ -49,6 +49,8 @@ use crate::switch::Beneath;
 use crate::sync::{Mutex, MutexGuard};
 use crate::{port, switch};
 
+pub(crate) const STREAM_WINDOW: u32 = 16 * 1024;
+pub(crate) const KEEPALIVE: Duration = Duration::from_secs(20);
 const GRACE: Duration = Duration::from_secs(30);
 pub(crate) const RETENTION: Duration = Duration::from_secs(300);
 const LONGEST_ANSWER_TIME: Duration = Duration::from_secs(300);
@@ -833,16 +835,19 @@ impl Station for Service {
 
     async fn info(
         &self,
-        _request: Request<v1::InfoRequest>,
+        request: Request<v1::InfoRequest>,
     ) -> Result<Response<v1::InfoReply>, Status> {
-        Err(later())
+        let _contact = self.contact(&request)?;
+        Ok(Response::new(self.information().into()))
     }
 
     async fn ports(
         &self,
-        _request: Request<v1::PortsRequest>,
+        request: Request<v1::PortsRequest>,
     ) -> Result<Response<v1::PortsReply>, Status> {
-        Err(later())
+        let _contact = self.contact(&request)?;
+        let ports = self.described_ports().into_iter().map(Into::into).collect();
+        Ok(Response::new(v1::PortsReply { ports }))
     }
 
     async fn objects(
@@ -910,6 +915,7 @@ impl arngll_server::Arngll for Service {
     }
 }
 
+mod info;
 mod neighbors;
 mod placing;
 mod routes;

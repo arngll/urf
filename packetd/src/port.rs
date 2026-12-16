@@ -62,6 +62,12 @@ pub(crate) fn loopback_link() -> urf::wire::link::Link {
     }
 }
 
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) fn loopback() -> urf::wire::link::Port {
+    let urf::wire::link::Link { port, bit_rate, largest_frame, .. } = loopback_link();
+    urf::wire::link::Port { name: port, offers: Offers::Wire, bit_rate, largest_frame }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Neighbor {
     pub(crate) via: Path,

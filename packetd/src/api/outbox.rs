@@ -6,7 +6,8 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) const HANDED_OVER: usize = 1;
-pub(crate) const WAITING: usize = 8 - HANDED_OVER;
+pub(crate) const QUEUED: u8 = 8;
+pub(crate) const WAITING: usize = QUEUED as usize - HANDED_OVER;
 
 pub(crate) struct Opened<E> {
     pub(crate) events: mpsc::Sender<E>,

@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: ISC
+
+use protocol::ax25::segment::SegmentSession;
+use urf::wire::calls::{Ax25, Netrom, Offered, Rose};
+use urf::wire::link::Port;
+use urf::wire::station::Info;
+
+use super::{KEEPALIVE, STREAM_WINDOW, Service};
+use crate::api::outbox::QUEUED;
+use crate::api::rings::Rings;
+use crate::port;
+use crate::served::LARGEST_PACKET;
+
+const SOFTWARE: &str = concat!("packetd ", env!("CARGO_PKG_VERSION"));
+
+fn offered<P: Rings>(largest_packet: u32) -> Offered<P> {
+    Offered { largest_packet, live_options: P::LIVE.to_vec() }
+}
+
+pub(super) fn largest_ax25(carried: impl Iterator<Item = u16>) -> u32 {
+    let longest = carried.max().map_or(0, SegmentSession::largest_unit);
+    u32::try_from(longest).unwrap_or(u32::MAX).max(LARGEST_PACKET)
+}
+
+impl Service {
+    pub(super) fn information(&self) -> Info {
+        let stack = &self.0.stack;
+        let ports = self.0.switch.port_list();
+        let macs = ports.iter().filter_map(|port| self.0.switch.mac(port.id));
+        let carried: Vec<_> = macs.map(|mac| mac.default_params().max_info_len()).collect();
+        Info {
+            instance: self.0.clients.instance(),
+            software: SOFTWARE.to_owned(),
+            ax25: Some(offered::<Ax25>(largest_ax25(carried.iter().copied()))),
+            netrom: stack.offers_netrom().then(|| offered::<Netrom>(LARGEST_PACKET)),
+            rose: stack.offers_rose().then(|| offered::<Rose>(LARGEST_PACKET)),
+            arngll: !carried.is_empty(),
+            max_queued: QUEUED.into(),
+            stream_window: STREAM_WINDOW,
+            keepalive: KEEPALIVE,
+        }
+    }
+
+    pub(super) fn described_ports(&self) -> Vec<Port> {
+        let described = |port: port::Description| match self.0.switch.mac(port.id) {
+            Some(mac) => mac.described(),
+            None => port::loopback(),
+        };
+        self.0.switch.port_list().into_iter().map(described).collect()
+    }
+}
