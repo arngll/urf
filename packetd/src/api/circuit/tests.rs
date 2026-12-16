@@ -54,7 +54,7 @@ fn up<P: Rings>(established: &P::Established) -> Up<P> {
     let (timer, retentions) = mpsc::unbounded_channel();
     let setup = Setup {
         number: Number(1),
-        up: super::Up { session, heard: VecDeque::new() },
+        up: super::Up { session, heard: VecDeque::new(), inbound: true },
         mailbox,
         table: Weak::new(),
         retention: Arc::new(Manual(timer)),
@@ -482,7 +482,7 @@ async fn a_rose_circuit_carries_qualified_data_resets_and_the_causes_of_its_clea
 async fn until_written<P: Rings>(up: &Up<P>, sent: u64) -> Figures {
     soon("packet sent", async {
         loop {
-            let figures = up.circuit.figures().await.expect("the circuit is there");
+            let figures = up.circuit.status().await.expect("the circuit is there").figures;
             if figures.packets_sent == sent {
                 return figures;
             }
@@ -522,7 +522,7 @@ async fn a_circuits_figures_are_what_crossed_the_stream_and_what_its_link_report
     });
     up.says(text("73"));
     assert_eq!(client.reads().await, read("73"));
-    let figures = up.circuit.figures().await.unwrap();
+    let figures = up.circuit.status().await.unwrap().figures;
     assert!((60..65).contains(&figures.since_heard.as_secs()));
     let expected = Figures {
         packets_received: 1,
@@ -547,6 +547,6 @@ async fn a_circuit_that_has_closed_keeps_its_figures_for_as_long_as_it_is_kept()
     let sent = session::Frames { sent: 5, ..session::Frames::default() };
     up.link.report_figures(session::Figures { frames: sent, ..session::Figures::default() });
     up.link.send_closed(Closed::Normal);
-    let figures = soon("figures", up.circuit.figures()).await.unwrap();
-    assert_eq!(figures.frames_sent, 5);
+    let status = soon("status", up.circuit.status()).await.unwrap();
+    assert_eq!(status.figures.frames_sent, 5);
 }

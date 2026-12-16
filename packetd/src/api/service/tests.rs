@@ -31,6 +31,7 @@ mod info;
 mod modes;
 mod monitor;
 mod neighbors;
+mod objects;
 mod packets;
 mod routes;
 

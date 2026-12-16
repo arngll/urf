@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: ISC
+
+use urf::wire::State;
+use urf::wire::arngll::EndpointStatus as ArngllEndpoint;
+use urf::wire::calls::{
+    AttachEvent, AttachRequest, CircuitStatus, Control, DialedStatus, EndpointStatus, Figures,
+    Response as Said, RingingStatus,
+};
+use urf::wire::station::{Objects, ProtocolObjects};
+
+use super::*;
+
+impl Station {
+    async fn objects(&self, client: &Client) -> Objects {
+        let reply = self.service.objects(from(client, v1::ObjectsRequest {})).await;
+        reply.unwrap().into_inner().try_into().unwrap()
+    }
+
+    async fn status(
+        &self,
+        client: &Client,
+        circuit: &calls::Circuit<Ax25>,
+    ) -> Result<CircuitStatus<Ax25>, Status> {
+        let circuit = Some(v1::circuit_stat_request::Circuit::Ax25(circuit.clone().into()));
+        let request = from(client, v1::CircuitStatRequest { circuit });
+        match self.service.circuit_stat(request).await?.into_inner().protocol.unwrap() {
+            v1::circuit_stat_reply::Protocol::Ax25(status) => Ok(status.try_into().unwrap()),
+            other => panic!("the status of {other:?}"),
+        }
+    }
+
+    async fn until<T>(&self, what: &str, mut holds: impl AsyncFnMut() -> Option<T>) -> T {
+        let waited = async {
+            loop {
+                if let Some(held) = holds().await {
+                    return held;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(SOON, waited).await.unwrap_or_else(|_| panic!("{what}"))
+    }
+}
+
+#[tokio::test]
+async fn circuit_stat_describes_a_circuit_from_its_answer_until_it_is_forgotten() {
+    let station = station();
+    let client = station.registered().await;
+    let (_endpoint, _listening, ringing) = station.ringing(&client).await;
+    let before = jiff::Timestamp::now();
+    let up = connected(station.answer_ax25(&client, &ringing).await.unwrap());
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Ua));
+    let status = station
+        .until("the link reports", async || {
+            let status = station.status(&client, &up.circuit).await.unwrap();
+            (status.figures.frames_sent == 1).then_some(status)
+        })
+        .await;
+    assert!((before..=jiff::Timestamp::now()).contains(&status.since));
+    assert!(status.figures.since_heard < SOON);
+    let expected = CircuitStatus {
+        number: up.number,
+        circuit: Some(up.circuit.clone()),
+        inbound: true,
+        attached: false,
+        state: State::Connected,
+        since: status.since,
+        established: over_afsk(ax25::Version::V2_0),
+        figures: Figures {
+            frames_sent: 1,
+            frames_received: 1,
+            window: 4,
+            since_heard: status.figures.since_heard,
+            ..Figures::default()
+        },
+    };
+    assert_eq!(status, expected);
+
+    let mut attached = station.attach_ax25(&client, &up.circuit, 0, 0).await.unwrap();
+    assert_eq!(attached.reads().await, AttachEvent::Attached { accepted: 0 });
+    assert!(station.status(&client, &up.circuit).await.unwrap().attached);
+    attached.writes(AttachRequest::Control(Control::Disconnect(None)));
+    assert_eq!(attached.reads().await, AttachEvent::Response(Said::Disconnecting));
+    assert_eq!(station.sends().await, (id("N7LEM"), UnnumberedKind::Disc));
+    let status = station.status(&client, &up.circuit).await.unwrap();
+    assert_eq!(status.state, State::Disconnecting);
+
+    drop(attached);
+    let confirms = Frame::response_u(id("KZ2X-7"), id("N7LEM"), Unnumbered::Ua, Final::Final);
+    station.hears(&confirms);
+    let status = station
+        .until("the circuit closes", async || {
+            let status = station.status(&client, &up.circuit).await.unwrap();
+            (status.state == State::Closed).then_some(status)
+        })
+        .await;
+    assert_eq!((status.figures.frames_sent, status.figures.frames_received), (2, 2));
+    assert!(!status.attached);
+    assert_eq!(status.since, expected.since);
+}
+
+#[tokio::test]
+async fn circuit_stat_is_for_a_circuit_of_the_clients_own() {
+    let station = station();
+    let (caller, called) = (station.registered().await, station.registered().await);
+    let (calling, _answered) = station.circuit_here(&caller, &called).await;
+    assert!(!station.status(&caller, &calling).await.unwrap().inbound, "this end placed the call");
+    let refused = station.status(&called, &calling).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::UnknownDescriptor);
+
+    let nothing = v1::CircuitStatRequest { circuit: None };
+    let refused = station.service.circuit_stat(from(&caller, nothing)).await.unwrap_err();
+    assert_eq!(reason(&refused), ErrorReason::Malformed);
+}
+
+fn numbered<P: Protocol>(of: &ProtocolObjects<P>) -> [Vec<(u64, bool)>; 4] {
+    [
+        of.endpoints.iter().map(|of| (of.number, of.endpoint.is_some())).collect(),
+        of.dialed.iter().map(|of| (of.number, of.dialed.is_some())).collect(),
+        of.ringing.iter().map(|of| (of.number, of.ringing.is_some())).collect(),
+        of.circuits.iter().map(|of| (of.number, of.circuit.is_some())).collect(),
+    ]
+}
+
+#[tokio::test]
+async fn objects_lists_what_every_client_holds_and_names_only_the_callers_own() {
+    let station = station();
+    let (one, two) = (station.registered().await, station.registered().await);
+    let before = jiff::Timestamp::now();
+    let asked = Bind {
+        backlog: Some(Bounded::new(3).unwrap()),
+        answer_time: Some(Duration::from_secs(90)),
+        ..ax25("KZ2X-7")
+    };
+    let bound = station.bind_ax25(&one, asked).await.unwrap();
+    let mut listening = station.listen(&one, &bound.endpoint).await.unwrap();
+    station.hears(&sabm("N7LEM", "KZ2X-7"));
+    let ring: Ring<Ax25> = rung(&mut listening).await;
+    let dial = to_w1aw("N7LEM-2");
+    let mut dialing = station.dial_ax25(&two, b"1", dial.clone()).await.unwrap();
+    let DialEvent::<Ax25>::Dialing { dialed, number } = said(&mut dialing).await else {
+        panic!("a dialed call is named first");
+    };
+
+    let seen = station.objects(&one).await.ax25;
+    let (rang, placed) = (seen.ringing[0].since, seen.dialed[0].since);
+    let now = jiff::Timestamp::now();
+    assert!((before..=now).contains(&rang) && (before..=now).contains(&placed));
+    let expected = ProtocolObjects {
+        endpoints: vec![EndpointStatus {
+            number: bound.number,
+            endpoint: Some(bound.endpoint.clone()),
+            name: ax25("KZ2X-7").name,
+            backlog: 3,
+            answer_time: Duration::from_secs(90),
+            ringing: 1,
+        }],
+        dialed: vec![DialedStatus { number, dialed: None, dial: dial.clone(), since: placed }],
+        ringing: vec![RingingStatus {
+            number: ring.number,
+            ringing: Some(ring.ringing.clone()),
+            caller: ring.caller,
+            since: rang,
+        }],
+        circuits: vec![],
+    };
+    assert_eq!(seen, expected);
+
+    let seen = station.objects(&two).await.ax25;
+    assert_eq!(
+        numbered(&seen),
+        [vec![(bound.number, false)], vec![(number, true)], vec![(ring.number, false)], vec![]]
+    );
+    assert_eq!(seen.dialed[0].dialed, Some(dialed));
+}
+
+#[tokio::test]
+async fn a_call_that_is_over_is_not_an_object_and_the_circuit_it_became_is() {
+    let station = station();
+    let (caller, called) = (station.registered().await, station.registered().await);
+    let (calling, _answered) = station.circuit_here(&caller, &called).await;
+    let seen = station.objects(&caller).await.ax25;
+    assert!(seen.dialed.is_empty() && seen.ringing.is_empty());
+    assert_eq!(seen.endpoints[0].ringing, 0);
+    let near = station.status(&caller, &calling).await.unwrap().number;
+    assert_eq!(seen.circuits.len(), 2);
+    for circuit in &seen.circuits {
+        let ours = circuit.number == near;
+        assert_eq!((circuit.circuit.is_some(), circuit.inbound), (ours, !ours));
+    }
+    assert!(seen.circuits.is_sorted_by_key(|of| of.number));
+
+    station.bind_ax25(&called, ax25("KZ2X-8")).await.unwrap();
+    station.hears(&sabm("N7LEM", "KZ2X-7"));
+    let rings = station
+        .until("the call rings", async || {
+            let seen = station.objects(&called).await.ax25;
+            let rings = seen.endpoints.iter().map(|of| of.ringing).collect::<Vec<_>>();
+            (seen.ringing.len() == 1).then_some(rings)
+        })
+        .await;
+    assert_eq!(rings, [1, 0]);
+    station.hears(&disc("N7LEM", "KZ2X-7"));
+    station
+        .until("the call is over", async || {
+            station.objects(&called).await.ax25.ringing.is_empty().then_some(())
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn objects_covers_each_protocol_and_the_text_nobody_took() {
+    let station = station_with(true, true);
+    let client = station.registered().await;
+    station.configure(&client, identity(), None).await.unwrap();
+    let netrom = station.bind_netrom(&client, "KZ2X-7", &[]).await.unwrap();
+    let at =
+        rose::Station { address: X121::parse_str("2043651002").unwrap(), callsign: id("KZ2X") };
+    let asked = Bind::<Rose> { name: at, backlog: None, answer_time: None };
+    let asked = v1::bind_request::Protocol::Rose(asked.into());
+    let v1::bound::Protocol::Rose(rose) = station.bind(&client, asked).await.unwrap() else {
+        panic!("a ROSE endpoint");
+    };
+    let name = arngll::Name {
+        address: urf::types::arngll::Address::parse("KZ2X").unwrap(),
+        port: port::Name::parse("vhf").unwrap(),
+    };
+    let asked = v1::bind_request::Protocol::Arngll(arngll::Bind { name: name.clone() }.into());
+    let v1::bound::Protocol::Arngll(bound) = station.bind(&client, asked).await.unwrap() else {
+        panic!("an ARNGLL endpoint");
+    };
+    let bound = arngll::Bound::try_from(bound).unwrap();
+    station.switch.discarded().text(&Bytes::from_static(b"hello"));
+
+    let seen = station.objects(&client).await;
+    let [endpoints, ..] = numbered(&seen.netrom);
+    assert_eq!(endpoints, [(netrom.number, true)]);
+    assert_eq!(numbered(&seen.rose)[0], [(rose.number, true)]);
+    let endpoint = Some(bound.endpoint);
+    assert_eq!(seen.arngll, [ArngllEndpoint { number: bound.number, endpoint, name }]);
+    assert_eq!(seen.text_on_layer3_links, ax25::Discarded { count: 1, bytes: 5 });
+
+    let other = station.registered().await;
+    let seen = station.objects(&other).await;
+    assert_eq!(seen.arngll[0].endpoint, None);
+    let nobody = station.service.objects(Request::new(v1::ObjectsRequest {})).await.unwrap_err();
+    assert_eq!(reason(&nobody), ErrorReason::NotRegistered);
+}
