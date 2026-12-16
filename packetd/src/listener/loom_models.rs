@@ -7,12 +7,11 @@ use urf::types::station;
 use super::{Address, Kind, Listeners, Ports};
 
 fn register(listeners: &Listeners, call: &str) -> super::Id {
-    let (id, _calls) = listeners.open(
+    listeners.bind(
         Kind::Netrom,
         Address::Station(station::Id::try_from(call).expect("a station")),
         Ports::Every,
-    );
-    id
+    )
 }
 
 /// Two services registering at once are given different listeners,

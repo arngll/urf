@@ -23,13 +23,13 @@ enum Queued<E> {
 pub(crate) struct Outbox<E> {
     queue: VecDeque<Queued<E>>,
     may_drop: usize,
-    to: Option<Opened<E>>,
+    to: Option<mpsc::Sender<E>>,
     dropped: fn(u64) -> E,
 }
 
 impl<E> Outbox<E> {
-    pub(crate) fn new(dropped: fn(u64) -> E) -> Self {
-        Self { queue: VecDeque::new(), may_drop: 0, to: None, dropped }
+    pub(crate) fn new(to: mpsc::Sender<E>, dropped: fn(u64) -> E) -> Self {
+        Self { queue: VecDeque::new(), may_drop: 0, to: Some(to), dropped }
     }
 
     pub(crate) fn keep(&mut self, event: E) {
@@ -39,7 +39,7 @@ impl<E> Outbox<E> {
     }
 
     pub(crate) fn offer(&mut self, event: E) {
-        if self.to.is_some() && self.may_drop < WAITING {
+        if self.may_drop < WAITING {
             self.may_drop += 1;
             self.queue.push_back(Queued::MayDrop(event));
         } else if let Some(Queued::Dropped(count)) = self.queue.back_mut() {
@@ -49,32 +49,13 @@ impl<E> Outbox<E> {
         }
     }
 
-    pub(crate) fn open(&mut self, to: Opened<E>) {
-        self.gone();
-        self.to = Some(to);
-    }
-
     pub(crate) fn is_done(&self) -> bool {
         self.to.is_none() || self.queue.is_empty()
     }
 
     fn gone(&mut self) {
-        if let Some(old) = self.to.take() {
-            old.replaced.cancel();
-        }
-        self.may_drop = 0;
-        let lost = self
-            .queue
-            .drain(..)
-            .map(|queued| match queued {
-                Queued::Kept(_) => 0,
-                Queued::MayDrop(_) => 1,
-                Queued::Dropped(count) => count,
-            })
-            .sum();
-        if lost > 0 {
-            self.queue.push_back(Queued::Dropped(lost));
-        }
+        self.to = None;
+        self.queue.clear();
     }
 
     pub(crate) async fn send(&mut self) {
@@ -82,10 +63,10 @@ impl<E> Outbox<E> {
             return std::future::pending().await;
         };
         if self.queue.is_empty() {
-            to.events.closed().await;
+            to.closed().await;
             return self.gone();
         }
-        let Ok(room) = to.events.reserve().await else {
+        let Ok(room) = to.reserve().await else {
             return self.gone();
         };
         match self.queue.pop_front() {

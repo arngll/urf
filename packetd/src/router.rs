@@ -69,7 +69,7 @@ use urf_protocol::netrom::Opcode;
 use crate::config::{Inp3Config, NetromConfig, PortNetrom};
 use crate::datagram::{Addressing, Datagram};
 use crate::identity::StaticRoute;
-use crate::listener::{Called, Incoming, Kind};
+use crate::listener::{Called, Incoming, Kind, NotTaken};
 use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Piece, Served, Serving};
@@ -1319,12 +1319,22 @@ impl Router {
             neighbor: via.id,
             held,
         };
-        if self.switch.listeners().offer(call).is_ok() {
-            self.answered_at.insert(id, dialled);
-        } else {
-            info!(%node, %user, %dialled, "nobody listens for the circuit; refused");
-            self.holding.release(id);
-            self.drive(id, Circuit::refuse);
+        match self.switch.listeners().offer(call) {
+            Ok(()) => {
+                self.answered_at.insert(id, dialled);
+            }
+            Err(why) => {
+                info!(%node, %user, %dialled, ?why, "nobody listens for the circuit");
+                self.not_taken(id, why);
+            }
+        }
+    }
+
+    fn not_taken(&mut self, id: CircuitId, why: NotTaken) {
+        self.holding.release(id);
+        match why {
+            NotTaken::Refused => self.drive(id, Circuit::refuse),
+            NotTaken::Dropped => self.circuits.forget(id),
         }
     }
 
@@ -1467,7 +1477,7 @@ impl Router {
     /// that hears them places circuits there, so a node nothing
     /// answers at announces nothing (usrv-6so.227).
     fn answered(&self) -> bool {
-        self.switch.listeners().answers_at(Kind::Netrom, Called::Station(self.node))
+        self.switch.listeners().listens_at(Kind::Netrom, Called::Station(self.node))
     }
 
     /// NODES on every port that does NET/ROM.

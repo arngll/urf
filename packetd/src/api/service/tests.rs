@@ -566,7 +566,7 @@ fn connected<P: Protocol>(outcome: Outcome<P>) -> Connected<P> {
 async fn answering_a_call_acknowledges_it_and_gives_the_client_its_circuit() {
     let station = station();
     let client = station.registered().await;
-    let (endpoint, mut first, ringing) = station.ringing(&client).await;
+    let (endpoint, mut events, ringing) = station.ringing(&client).await;
     assert!(station.vhf.is_empty());
     let circuit = connected(station.answer_ax25(&client, &ringing).await.unwrap());
     assert_eq!(circuit.established, over_afsk(ax25::Version::V2_0));
@@ -575,10 +575,8 @@ async fn answering_a_call_acknowledges_it_and_gives_the_client_its_circuit() {
     let again = connected(station.answer_ax25(&client, &ringing).await.unwrap());
     assert_eq!(again, circuit);
     assert_eq!(station.reject_ax25(&client, &ringing).await.unwrap(), Found::Connected);
-    let mut second = station.listen(&client, &endpoint).await.unwrap();
-    assert_eq!(over(&mut first).await, Some(ErrorReason::Replaced));
     station.close_ax25(&client, &endpoint).await.unwrap();
-    assert_eq!(over(&mut second).await, None);
+    assert_eq!(over(&mut events).await, None);
     assert!(station.vhf.is_empty(), "a circuit outlives the endpoint it was answered from");
 
     station.leaves(&client);

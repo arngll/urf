@@ -50,7 +50,7 @@ use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::rose::{Dial, OptionName, Setting};
 
-use crate::listener::Incoming;
+use crate::listener::{Incoming, NotTaken};
 use crate::neighbor::{Linked, Links};
 use crate::port;
 use crate::served::{self, Picked, Piece, Serving};
@@ -242,6 +242,7 @@ impl Clearing {
 enum Held {
     Clearing,
     Crossed,
+    Unanswered,
 }
 
 /// A switched call not yet accepted: where it is for, the facilities
@@ -842,22 +843,20 @@ impl Rose {
     /// rest is dropped, as X.25 has a DCE awaiting a clear confirmation
     /// drop it.
     fn on_held(&mut self, key: CallKey, packet: Packet) -> Option<Packet> {
-        let Some(held) = self.held.get_mut(&key) else {
+        let Some(&held) = self.held.get(&key) else {
             return Some(packet);
         };
-        match (*held, &packet.body) {
+        match (held, &packet.body) {
             (_, PacketBody::ClearConfirmation) => {
                 debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a held channel's clear confirmed");
                 self.held.remove(&key);
                 None
             }
-            (Held::Clearing, PacketBody::ClearRequest { .. }) => {
-                debug!(neighbor = %key.0.id, lci = %key.1, "ROSE: a clear crossing ours; confirmed");
-                *held = Held::Crossed;
-                self.send_on(key.0, confirmation(key.1));
+            (Held::Clearing | Held::Unanswered, PacketBody::ClearRequest { .. }) => {
+                self.confirm_held(key, held);
                 None
             }
-            (Held::Crossed, PacketBody::CallRequest { .. }) => {
+            (Held::Crossed | Held::Unanswered, PacketBody::CallRequest { .. }) => {
                 self.held.remove(&key);
                 Some(packet)
             }
@@ -867,6 +866,15 @@ impl Rose {
                 None
             }
         }
+    }
+
+    fn confirm_held(&mut self, key: CallKey, held: Held) {
+        debug!(neighbor = %key.0.id, lci = %key.1, ?held, "ROSE: a clear on a held channel; confirmed");
+        match held {
+            Held::Clearing => self.held.insert(key, Held::Crossed),
+            Held::Crossed | Held::Unanswered => self.held.remove(&key),
+        };
+        self.send_on(key.0, confirmation(key.1));
     }
 
     /// A packet on a channel free of calls and clears: a call request
@@ -939,14 +947,24 @@ impl Rose {
             neighbor: via.id,
             held,
         });
-        if offered.is_ok() {
-            info!(neighbor = %via.id, %lci, calling = %facilities.calling.address.hyphenated(),
-                user = %facilities.calling.call, called_call = %facilities.called.call,
-                "ROSE: call held");
-            self.take_call(key, facilities, attachment, true);
-        } else {
-            self.holding.release(key);
-            self.nobody_listens(key, facilities);
+        match offered {
+            Ok(()) => {
+                info!(neighbor = %via.id, %lci, calling = %facilities.calling.address.hyphenated(),
+                    user = %facilities.calling.call, called_call = %facilities.called.call,
+                    "ROSE: call held");
+                self.take_call(key, facilities, attachment, true);
+            }
+            Err(why) => self.not_taken(key, facilities, why),
+        }
+    }
+
+    fn not_taken(&mut self, key: CallKey, facilities: Facilities, why: NotTaken) {
+        self.holding.release(key);
+        match why {
+            NotTaken::Refused => self.nobody_listens(key, facilities),
+            NotTaken::Dropped => {
+                self.held.insert(key, Held::Unanswered);
+            }
         }
     }
 

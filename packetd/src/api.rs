@@ -34,22 +34,30 @@ pub(crate) enum Refused {
     StaleInstance,
     Forgotten,
     NotLive,
+    AlreadyOpen,
 }
 
-impl From<Refused> for tonic::Status {
-    fn from(refused: Refused) -> Self {
+impl Refused {
+    fn said(self) -> (packet_api::v1::ErrorReason, &'static str) {
         use packet_api::v1::ErrorReason;
-        let (reason, why) = match refused {
+        match self {
             Refused::NotRegistered => (ErrorReason::NotRegistered, "the request names no client"),
             Refused::UnknownDescriptor => (ErrorReason::UnknownDescriptor, "no such object"),
             Refused::StaleInstance => {
                 (ErrorReason::StaleInstance, "a descriptor of an earlier instance")
             }
             Refused::Forgotten => (ErrorReason::Forgotten, "the object is no longer remembered"),
+            Refused::AlreadyOpen => (ErrorReason::AlreadyOpen, "its stream is open already"),
             Refused::NotLive => {
                 (ErrorReason::NotLive, "only a link's setup can settle an option given")
             }
-        };
+        }
+    }
+}
+
+impl From<Refused> for tonic::Status {
+    fn from(refused: Refused) -> Self {
+        let (reason, why) = refused.said();
         urf::wire::status::refused(reason, why)
     }
 }

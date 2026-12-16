@@ -59,7 +59,10 @@ pub(crate) enum Answer<S> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NotTaken;
+pub(crate) enum NotTaken {
+    Refused,
+    Dropped,
+}
 
 /// A call that arrived for a listener and is waiting to be taken.
 pub(crate) enum Incoming {
@@ -237,17 +240,25 @@ struct Registered {
     address: Address,
     ports: Ports,
     /// Calls waiting to be taken.
-    waiting: async_channel::Sender<Told<Arrival>>,
+    waiting: Option<async_channel::Sender<Told<Arrival>>>,
 }
 
 struct Addressed {
     port: port::Num,
     address: HamAddr,
     groups: Vec<Group>,
-    packets: async_channel::Sender<Told<arngll::Received>>,
+    packets: Option<async_channel::Sender<Told<arngll::Received>>>,
 }
 
 impl Addressed {
+    fn taking(
+        &self,
+        port: port::Num,
+        destination: arngll::Destination,
+    ) -> Option<&async_channel::Sender<Told<arngll::Received>>> {
+        self.packets.as_ref().filter(|_| self.port == port && self.hears(destination))
+    }
+
     fn hears(&self, destination: arngll::Destination) -> bool {
         match destination {
             arngll::Destination::Station(address) => self.address == address.ham_addr(),
@@ -274,27 +285,29 @@ impl Listeners {
         Self::default()
     }
 
-    /// Register a listener, returning its id and the queue its calls
-    /// arrive on.
-    pub(crate) fn open(&self, kind: Kind, address: Address, ports: Ports) -> (Id, Arrivals) {
-        let (waiting, arrivals) = async_channel::unbounded();
+    /// Register a listener, returning its id.
+    pub(crate) fn bind(&self, kind: Kind, address: Address, ports: Ports) -> Id {
         let id = self.next();
         let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.insert(id, Registered { kind, address, ports, waiting });
-        (id, Arrivals(arrivals))
+        table.insert(id, Registered { kind, address, ports, waiting: None });
+        id
     }
 
-    pub(crate) fn open_arngll(
-        &self,
-        port: port::Num,
-        address: HamAddr,
-        groups: Vec<Group>,
-    ) -> (Id, Arrivals<arngll::Received>) {
-        let (packets, arrivals) = async_channel::unbounded();
+    pub(crate) fn listen(&self, id: Id) -> Option<Arrivals> {
+        let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        opened(&mut table.get_mut(&id)?.waiting)
+    }
+
+    pub(crate) fn bind_arngll(&self, port: port::Num, address: HamAddr, groups: Vec<Group>) -> Id {
         let id = self.next();
         let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.insert(id, Addressed { port, address, groups, packets });
-        (id, Arrivals(arrivals))
+        table.insert(id, Addressed { port, address, groups, packets: None });
+        id
+    }
+
+    pub(crate) fn listen_arngll(&self, id: Id) -> Option<Arrivals<arngll::Received>> {
+        let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        opened(&mut table.get_mut(&id)?.packets)
     }
 
     fn next(&self) -> Id {
@@ -313,41 +326,43 @@ impl Listeners {
     pub(crate) fn deliver(&self, packet: ax25::Received, port: port::Num) {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         let called = Called::Station(packet.destination);
-        let most_specific = table
-            .values()
-            .filter(|listener| listener.matches(Kind::Ax25, called, Some(port)))
-            .min_by_key(|listener| std::cmp::Reverse(listener.specificity()));
-        if let Some(listener) = most_specific {
-            let _ = listener.waiting.try_send(Told::Arrived(Arrival::Packet(packet)));
+        if let Ok(waiting) = taking(&table, Kind::Ax25, called, Some(port)) {
+            let _ = waiting.try_send(Told::Arrived(Arrival::Packet(packet)));
         }
     }
 
     pub(crate) fn port_changed(&self, port: port::Num, now: &Port) {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         for listener in table.values().filter(|listener| listener.ports.answer_on(port)) {
-            let _ = listener.waiting.try_send(Told::PortChanged(now.clone()));
+            tell(listener.waiting.as_ref(), Told::PortChanged(now.clone()));
         }
         drop(table);
         let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         for open in table.values().filter(|open| open.port == port) {
-            let _ = open.packets.try_send(Told::PortChanged(now.clone()));
+            tell(open.packets.as_ref(), Told::PortChanged(now.clone()));
         }
     }
 
-    pub(crate) fn is_arngll(&self, port: port::Num, address: HamAddr) -> bool {
+    pub(crate) fn answers_arngll(&self, port: port::Num, address: HamAddr) -> Result<(), NotTaken> {
         let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.values().any(|open| (open.port, open.address) == (port, address))
+        let mut bound = table.values().filter(|o| (o.port, o.address) == (port, address));
+        let listening = bound.clone().any(|open| open.packets.is_some());
+        match bound.next() {
+            Some(_) if listening => Ok(()),
+            Some(_) => Err(NotTaken::Dropped),
+            None => Err(NotTaken::Refused),
+        }
     }
 
     pub(crate) fn deliver_arngll(&self, packet: &arngll::Received, port: port::Num) {
         let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let hearing = table.values().filter(|o| o.port == port && o.hears(packet.destination));
+        let hearing = table.values().filter_map(|open| open.taking(port, packet.destination));
         let most = match packet.destination {
             arngll::Destination::Station(_) => 1,
             arngll::Destination::AllStations | arngll::Destination::Group(_) => usize::MAX,
         };
-        for open in hearing.take(most) {
-            let _ = open.packets.try_send(Told::Arrived(packet.clone()));
+        for packets in hearing.take(most) {
+            let _ = packets.try_send(Told::Arrived(packet.clone()));
         }
     }
 
@@ -356,9 +371,9 @@ impl Listeners {
     ///
     /// Asked before a link is built, so that a call nobody serves is
     /// refused while refusing still costs nothing.
-    pub(crate) fn answers(&self, dialled: station::Id, port: port::Num) -> bool {
+    pub(crate) fn answers(&self, dialled: station::Id, port: port::Num) -> Result<(), NotTaken> {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.values().any(|l| l.matches(Kind::Ax25, Called::Station(dialled), Some(port)))
+        taking(&table, Kind::Ax25, Called::Station(dialled), Some(port)).map(|_| ())
     }
 
     /// Whether any listener of `kind` holds `dialled` as an address
@@ -367,7 +382,12 @@ impl Listeners {
     /// Not "would this call be answered" but "is this one of ours".
     pub(crate) fn answers_at(&self, kind: Kind, dialled: Called) -> bool {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.values().any(|l| l.kind == kind && l.address.is_called(dialled))
+        table.values().any(|l| l.matches(kind, dialled, None))
+    }
+
+    pub(crate) fn listens_at(&self, kind: Kind, dialled: Called) -> bool {
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.values().any(|l| l.is_listening() && l.matches(kind, dialled, None))
     }
 
     /// Hand a connected call to whoever is listening for it.
@@ -380,17 +400,42 @@ impl Listeners {
     /// connected to nothing.
     pub(crate) fn offer(&self, call: Incoming) -> Result<(), NotTaken> {
         let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let listener = table
-            .values()
-            .filter(|l| !l.waiting.is_closed())
-            .filter(|l| l.matches(call.kind(), call.dialled(), call.matched_on()))
-            .min_by_key(|l| std::cmp::Reverse(l.specificity()))
-            .ok_or(NotTaken)?;
-        listener.waiting.try_send(Told::Arrived(Arrival::Call(call))).map_err(|_| NotTaken)
+        let waiting = taking(&table, call.kind(), call.dialled(), call.matched_on())?;
+        waiting.try_send(Told::Arrived(Arrival::Call(call))).map_err(|_| NotTaken::Refused)
     }
 }
 
+fn tell<T>(queue: Option<&async_channel::Sender<Told<T>>>, told: Told<T>) {
+    if let Some(queue) = queue {
+        let _ = queue.try_send(told);
+    }
+}
+
+fn opened<T>(queue: &mut Option<async_channel::Sender<Told<T>>>) -> Option<Arrivals<T>> {
+    if queue.is_some() {
+        return None;
+    }
+    let (waiting, arrivals) = async_channel::unbounded();
+    *queue = Some(waiting);
+    Some(Arrivals(arrivals))
+}
+
+fn taking(
+    table: &BTreeMap<Id, Registered>,
+    kind: Kind,
+    dialled: Called,
+    port: Option<port::Num>,
+) -> Result<&async_channel::Sender<Told<Arrival>>, NotTaken> {
+    let bound = table.values().filter(|listener| listener.matches(kind, dialled, port));
+    let first = bound.min_by_key(|l| (std::cmp::Reverse(l.specificity()), !l.is_listening()));
+    first.ok_or(NotTaken::Refused)?.waiting.as_ref().ok_or(NotTaken::Dropped)
+}
+
 impl Registered {
+    fn is_listening(&self) -> bool {
+        self.waiting.as_ref().is_some_and(|waiting| !waiting.is_closed())
+    }
+
     /// Whether this listener answers a call of `kind` to `dialled` on
     /// `port`.
     fn matches(&self, kind: Kind, dialled: Called, port: Option<port::Num>) -> bool {

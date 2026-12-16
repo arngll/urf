@@ -30,7 +30,7 @@ use tracing::{debug, info};
 use urf::types::station;
 use urf::wire::{Bounded, Setting, Settings, ax25, netrom, rose};
 
-use crate::listener::{Incoming, Listeners};
+use crate::listener::{Incoming, Listeners, NotTaken};
 use crate::port;
 use crate::served::{Abandoning, Decision, Held, LARGEST_PACKET, Reply};
 use crate::session::{
@@ -119,12 +119,10 @@ pub(crate) fn hand_over<S: Loops + Send + 'static>(
     call: impl FnOnce(Held<S>) -> Incoming,
 ) {
     let (held, ringing) = Ringing::new(ours, dialled, refused, asked);
-    if listeners.offer(call(held)).is_err() {
-        info!(dialled = %ringing.dialled, "nobody answers there");
-        ringing.caller.send_closed(Closed::NoRoute);
-        return;
+    match listeners.offer(call(held)) {
+        Ok(()) => ringing.start(None),
+        Err(why) => ringing.not_taken(why),
     }
-    ringing.start(None);
 }
 
 pub(crate) fn hold_for<S: Loops + Send + 'static>(
@@ -149,6 +147,14 @@ struct Ringing<S> {
 }
 
 impl<S: Loops + Send + 'static> Ringing<S> {
+    fn not_taken(self, why: NotTaken) {
+        info!(dialled = %self.dialled, ?why, "nobody answers there");
+        self.caller.send_closed(match why {
+            NotTaken::Refused => Closed::NoRoute,
+            NotTaken::Dropped => Closed::Timeout,
+        });
+    }
+
     fn new(
         caller: Attachment,
         dialled: impl std::fmt::Display,

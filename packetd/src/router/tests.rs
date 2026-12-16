@@ -395,7 +395,7 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
     // frames on the air that must fit, not only the number the
     // splitter was handed.
     let (mut router, small, _large, frames) = test_router();
-    let _ = router.switch.listeners().open(
+    let (_listener, _calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(id("NJ7P-1")),
         crate::listener::Ports::Every,

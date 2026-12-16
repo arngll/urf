@@ -1332,7 +1332,7 @@ impl LinkThread {
 
     fn offer(&self, call: crate::listener::Incoming) -> Result<(), crate::listener::NotTaken> {
         if self.placed_by_us() {
-            return Err(crate::listener::NotTaken);
+            return Err(crate::listener::NotTaken::Refused);
         }
         self.switch.listeners().offer(call)
     }

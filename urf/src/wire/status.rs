@@ -52,6 +52,7 @@ pub fn code(reason: ErrorReason) -> Code {
         | ErrorReason::NotLive
         | ErrorReason::NotAttachedFirst => Code::InvalidArgument,
         ErrorReason::NotRegistered
+        | ErrorReason::AlreadyOpen
         | ErrorReason::StaleInstance
         | ErrorReason::NotConfigured
         | ErrorReason::NeighborInUse => Code::FailedPrecondition,

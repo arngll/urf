@@ -30,7 +30,7 @@ use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
 use crate::heard::Arrival;
-use crate::listener::Listeners;
+use crate::listener::{Listeners, NotTaken};
 use crate::port;
 use crate::served::Abandoning;
 use crate::session;
@@ -370,11 +370,15 @@ pub(crate) struct UserLink {
 /// caller is a neighbor this node knows; else the text service, which
 /// is offered the link as soon as it is up.  LinBPQ likewise sends its
 /// connect text to any caller but a node it knows.
-fn admission(network: bool, text: bool, neighbor: bool) -> Option<Admitted> {
+fn admission(
+    network: bool,
+    text: Result<(), NotTaken>,
+    neighbor: bool,
+) -> Result<Admitted, NotTaken> {
     if network && neighbor {
-        Some(Admitted::NetworkLayer)
+        Ok(Admitted::NetworkLayer)
     } else {
-        text.then_some(Admitted::TextService)
+        text.and(Ok(Admitted::TextService))
     }
 }
 
@@ -1018,7 +1022,7 @@ impl Handle {
     /// is asked rather than copied into each port.
     pub(crate) fn answers_to(&self, port: port::Num, id: station::Id) -> bool {
         let named = self.shared.ports.get(&port).is_some_and(|mac| mac.answers_as(id));
-        named || self.shared.listeners.answers(id, port)
+        named || self.shared.listeners.answers(id, port) != Err(NotTaken::Refused)
     }
 
     fn bound_at(&self, dialled: station::Id) -> bool {
@@ -1441,7 +1445,7 @@ impl Handle {
             Self::answer_mac_command(mac, info, &payload, raw, ours);
             return;
         }
-        let ours = ours || self.shared.listeners.is_arngll(port_id, info.dst());
+        let ours = self.takes_arngll(port_id, info.dst(), ours);
         if info.frame_type() == FrameType::Data
             && let Some(received) = received_arngll(mac, info, &payload, reception)
         {
@@ -1466,6 +1470,14 @@ impl Handle {
         }
         let mode = reception.and_then(|reception| reception.mode);
         self.relay_and_acknowledge((port_id, mac), info, &payload, raw, ours, mode);
+    }
+
+    fn takes_arngll(&self, port: port::Num, dst: urf::types::arngll::HamAddr, own: bool) -> bool {
+        match self.shared.listeners.answers_arngll(port, dst) {
+            Ok(()) => true,
+            Err(NotTaken::Refused) => own,
+            Err(NotTaken::Dropped) => false,
+        }
     }
 
     /// An Ack heard on `port_id` goes to whoever awaits it there.
@@ -1587,13 +1599,17 @@ impl Handle {
             self.answer_disconnected(heard);
             return;
         }
-        if self.is_held(&heard.key) {
-            return;
+        if !self.is_held(&heard.key) {
+            self.take_request(heard);
         }
+    }
+
+    fn take_request(&self, heard: Heard) {
         match (self.admits(&heard), calls_at(&heard.frame)) {
-            (Some(Admitted::TextService), Some(modulus)) => self.hold(heard, modulus),
-            (Some(admitted), _) => self.open_link(heard, admitted),
-            (None, _) => self.answer_disconnected(heard),
+            (Ok(Admitted::TextService), Some(modulus)) => self.hold(heard, modulus),
+            (Ok(admitted), _) => self.open_link(heard, admitted),
+            (Err(NotTaken::Refused), _) => self.answer_disconnected(heard),
+            (Err(NotTaken::Dropped), _) => {}
         }
     }
 
@@ -1635,21 +1651,8 @@ impl Handle {
     /// Whether a request to open a link is one this station answers,
     /// and on what terms: none when the link would refuse the call or
     /// nothing above is in service for the station ID dialled.
-    fn admits(&self, heard: &Heard) -> Option<Admitted> {
+    fn admits(&self, heard: &Heard) -> Result<Admitted, NotTaken> {
         let key = heard.key;
-        // A call may not be offered that the link would refuse.  A
-        // SABME from a peer this station speaks v2.0 to gets its DM
-        // here, before any listener is told of a call and before a
-        // thread is built to refuse it.  The rule is the link's; the
-        // switch only asks it early.
-        if self.refuses_v22(heard) {
-            tracing::debug!(
-                port = %key.port, remote = %key.remote, local = %key.local,
-                "SABME from a peer we speak v2.0 to — refusing"
-            );
-            return None;
-        }
-
         // Ask before answering.  A link is the transport for whatever
         // runs over it, so what admits one is whether anything above
         // is in service on the station ID dialled: a text service,
@@ -1663,14 +1666,25 @@ impl Handle {
             && self.mac(key.port).and_then(|mac| mac.local_id()) == Some(dialled);
         let text = self.shared.listeners.answers(dialled, key.port);
         let neighbor = self.is_neighbor(&key.far_end());
-        let admitted = admission(network, text, neighbor);
-        if admitted.is_none() {
+        let admitted = admission(network, text, neighbor).inspect_err(|why| {
             tracing::debug!(
-                port = %key.port, remote = %key.remote, local = %dialled,
-                "no listener — refusing"
+                port = %key.port, remote = %key.remote, local = %dialled, ?why, "no listener"
             );
+        })?;
+
+        // A call may not be offered that the link would refuse.  A
+        // SABME from a peer this station speaks v2.0 to gets its DM
+        // here, before any listener is told of a call and before a
+        // thread is built to refuse it.  The rule is the link's; the
+        // switch only asks it early.
+        if self.refuses_v22(heard) {
+            tracing::debug!(
+                port = %key.port, remote = %key.remote, local = %key.local,
+                "SABME from a peer we speak v2.0 to — refusing"
+            );
+            return Err(NotTaken::Refused);
         }
-        admitted
+        Ok(admitted)
     }
 
     /// Open the link an admitted request asks for: a table entry, the

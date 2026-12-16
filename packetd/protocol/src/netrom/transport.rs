@@ -1417,6 +1417,10 @@ impl Circuits {
         Some(effects)
     }
 
+    pub fn forget(&mut self, local: CircuitId) {
+        self.circuits.remove(&local);
+    }
+
     /// The circuit this end calls `local`.
     pub fn get(&self, local: CircuitId) -> Option<&Circuit> {
         self.circuits.get(&local)

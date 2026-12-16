@@ -58,6 +58,7 @@ enum ErrorReason {                // google.rpc.ErrorInfo.reason (ER1)
   ERROR_REASON_STOPPING = 19;
   ERROR_REASON_REPLACED = 20;
   ERROR_REASON_CONFIGURATION_CHANGED = 21;
+  ERROR_REASON_ALREADY_OPEN = 22;
 }
 
 // ---- Clients --------------------------------------------------------

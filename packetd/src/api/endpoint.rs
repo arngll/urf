@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: ISC
 
 use std::collections::BTreeMap;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,34 +13,27 @@ use urf::wire::{Local, ax25};
 use super::Number;
 use super::calls::Table;
 use super::descriptor::Names;
-use super::outbox::{Opened, Outbox};
+use super::outbox::Outbox;
 use super::ringing::{self, Call, Ended, Waiting};
 use super::rings::Rings;
 use crate::acks::Timer;
 use crate::listener::{Arrival, Arrivals, Incoming, Told};
 use crate::switch;
 
-enum Command<E> {
-    Listen(Opened<E>),
-    Close(Local),
-}
+#[derive(Default)]
+pub(crate) struct Handle(Option<oneshot::Sender<Local>>);
 
-pub(crate) struct Handle<E>(mpsc::UnboundedSender<Command<E>>);
-
-impl<E> Handle<E> {
-    pub(crate) fn listen(&self, opened: Opened<E>) {
-        let _ = self.0.send(Command::Listen(opened));
-    }
-
-    pub(crate) fn close(&self, why: Local) {
-        let _ = self.0.send(Command::Close(why));
+impl Handle {
+    pub(crate) fn close(self, why: Local) {
+        let _ = self.0.map(|close| close.send(why));
     }
 }
 
 pub(crate) struct Setup<P: Rings> {
     pub(crate) names: Names,
     pub(crate) arrivals: Arrivals,
-    pub(crate) backlog: NonZeroUsize,
+    pub(crate) events: mpsc::Sender<ListenEvent<P>>,
+    pub(crate) backlog: usize,
     pub(crate) answer_time: Duration,
     pub(crate) timer: Arc<dyn Timer>,
     pub(crate) retention: Duration,
@@ -50,17 +42,17 @@ pub(crate) struct Setup<P: Rings> {
     pub(crate) switch: switch::Handle,
 }
 
-pub(crate) fn answering<P: Rings>(setup: Setup<P>) -> Handle<ListenEvent<P>> {
-    let (commands, mailbox) = mpsc::unbounded_channel();
+pub(crate) fn answering<P: Rings>(setup: Setup<P>) -> Handle {
+    let (close, closed) = oneshot::channel();
     let task = Task::<P> {
+        outbox: Outbox::new(setup.events.clone(), ListenEvent::Dropped),
         setup,
-        outbox: Outbox::new(ListenEvent::Dropped),
         rings: JoinSet::new(),
         ringing: BTreeMap::new(),
         closing: None,
     };
-    tokio::spawn(task.run(mailbox));
-    Handle(commands)
+    tokio::spawn(task.run(closed));
+    Handle(Some(close))
 }
 
 struct Rung<P: Rings> {
@@ -77,16 +69,12 @@ struct Task<P: Rings> {
 }
 
 impl<P: Rings> Task<P> {
-    async fn run(mut self, mut mailbox: mpsc::UnboundedReceiver<Command<ListenEvent<P>>>) {
+    async fn run(mut self, mut closed: oneshot::Receiver<Local>) {
         while self.closing.is_none() || !self.rings.is_empty() || !self.outbox.is_done() {
             let open = self.closing.is_none();
             tokio::select! {
                 biased;
-                command = mailbox.recv(), if open => match command {
-                    Some(Command::Listen(opened)) => self.listen(opened),
-                    Some(Command::Close(why)) => self.close(why),
-                    None => self.close(Local::Stopping),
-                },
+                why = &mut closed, if open => self.close(why.unwrap_or(Local::Stopping)),
                 Some(Ok((number, ended))) = self.rings.join_next() => self.over(number, ended),
                 Some(told) = self.setup.arrivals.take(), if open => match told {
                     Told::Arrived(Arrival::Call(call)) => self.arrived(call),
@@ -95,13 +83,6 @@ impl<P: Rings> Task<P> {
                 },
                 () = self.outbox.send() => {}
             }
-        }
-    }
-
-    fn listen(&mut self, opened: Opened<ListenEvent<P>>) {
-        self.outbox.open(opened);
-        for rung in self.ringing.values() {
-            self.outbox.keep(ListenEvent::Ring(rung.ring.clone()));
         }
     }
 
@@ -126,7 +107,7 @@ impl<P: Rings> Task<P> {
         };
         let discarded = P::rides_layer3(&caller).then(|| Arc::clone(switch.discarded()));
         let waiting = Waiting::new(answer, discarded);
-        if self.ringing.len() >= self.setup.backlog.get() {
+        if self.ringing.len() >= self.setup.backlog {
             return self.outbox.offer(ListenEvent::Refused(caller));
         }
         let (Names { number, owner }, table) = (self.setup.names, Arc::clone(&self.setup.table));
@@ -168,18 +149,16 @@ pub(crate) fn hearing<T: Send + 'static, E: Send + 'static>(
     received: fn(T) -> E,
     changed: fn(Port) -> E,
     dropped: fn(u64) -> E,
-) -> Handle<E> {
-    let (commands, mut mailbox) = mpsc::unbounded_channel();
+    events: mpsc::Sender<E>,
+) -> Handle {
+    let (close, mut closed) = oneshot::channel();
     tokio::spawn(async move {
-        let mut outbox = Outbox::new(dropped);
+        let mut outbox = Outbox::new(events, dropped);
         let mut open = true;
         while open || !outbox.is_done() {
             tokio::select! {
                 biased;
-                command = mailbox.recv(), if open => match command {
-                    Some(Command::Listen(opened)) => outbox.open(opened),
-                    Some(Command::Close(_)) | None => open = false,
-                },
+                _ = &mut closed, if open => open = false,
                 Some(told) = packets.take(), if open => match told {
                     Told::Arrived(packet) => outbox.offer(received(packet)),
                     Told::PortChanged(port) => outbox.keep(changed(port)),
@@ -188,7 +167,7 @@ pub(crate) fn hearing<T: Send + 'static, E: Send + 'static>(
             }
         }
     });
-    Handle(commands)
+    Handle(Some(close))
 }
 
 #[cfg(test)]

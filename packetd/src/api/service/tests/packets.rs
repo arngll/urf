@@ -332,9 +332,11 @@ async fn an_arngll_message_is_acknowledged_once_its_endpoint_is_listened_on() {
         let request = from(&client, v1::arngll::ListenRequest { endpoint: bound.endpoint });
         let listening = v1::arngll::arngll_server::Arngll::listen(&station.service, request);
         let mut events = listening.await.unwrap().into_inner();
-        station.switch.route_frame(VHF, &info.to_vec(b"heard"));
+        let raw = info.to_vec(b"heard");
+        station.switch.route_frame(VHF, &raw);
         let (ack, _) = FrameInfo::parse(&station.on_the_air().await).unwrap();
-        assert_eq!((ack.frame_type(), ack.dst()), (FrameType::Ack, ham("N7LEM")));
+        assert_eq!(ack.frame_type(), FrameType::Ack);
+        assert_eq!(ack.ack_crc(), relay::acknowledgment(&raw));
         let arngll::ListenEvent::Received(packet) = arngll_event(&mut events).await else {
             panic!("not a packet");
         };

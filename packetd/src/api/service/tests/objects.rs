@@ -180,8 +180,7 @@ async fn a_call_that_is_over_is_not_an_object_and_the_circuit_it_became_is() {
     let (caller, called) = (station.registered().await, station.registered().await);
     let (calling, _answered) = station.circuit_here(&caller, &called).await;
     let seen = station.objects(&caller).await.ax25;
-    assert!(seen.dialed.is_empty() && seen.ringing.is_empty());
-    assert_eq!(seen.endpoints[0].ringing, 0);
+    assert!(seen.dialed.is_empty() && seen.ringing.is_empty() && seen.endpoints.is_empty());
     let near = station.status(&caller, &calling).await.unwrap().number;
     assert_eq!(seen.circuits.len(), 2);
     for circuit in &seen.circuits {
@@ -190,6 +189,8 @@ async fn a_call_that_is_over_is_not_an_object_and_the_circuit_it_became_is() {
     }
     assert!(seen.circuits.is_sorted_by_key(|of| of.number));
 
+    let bound = station.bind_ax25(&called, ax25("KZ2X-7")).await.unwrap();
+    let _listening = station.listen(&called, &bound.endpoint).await.unwrap();
     station.bind_ax25(&called, ax25("KZ2X-8")).await.unwrap();
     station.hears(&sabm("N7LEM", "KZ2X-7"));
     let rings = station

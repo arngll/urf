@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: ISC
 
+use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
@@ -32,7 +33,7 @@ use urf::wire::{Found, Local, Malformed, netrom, required, rose, status};
 use super::calls::Table;
 use super::circuit;
 use super::clients::{self, Contact, Registration};
-use super::descriptor::{Descriptor, Minter};
+use super::descriptor::{self, Descriptor, Minter};
 use super::dialing::{self, Dials, Following, Placing, Requests};
 use super::endpoint;
 use super::identity;
@@ -63,7 +64,7 @@ where
 {
     name: P::Name,
     bound: P::Bound,
-    endpoint: endpoint::Handle<P::Event>,
+    endpoint: endpoint::Handle,
     names: Vec<Name>,
     listener: listener::Id,
 }
@@ -87,10 +88,17 @@ where
     type Bound: Send;
 
     fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<Self>>;
+
+    fn listen(
+        service: &Service,
+        names: descriptor::Names,
+        open: &Open<Self>,
+        events: mpsc::Sender<Self::Event>,
+    ) -> Option<endpoint::Handle>;
 }
 
 macro_rules! binds {
-    ($($protocol:ident in $shelf:ident: $name:ty, $event:ty, $bound:ty);+ $(;)?) => {$(
+    ($($protocol:ident in $shelf:ident by $listen:ident: $name:ty, $event:ty, $bound:ty);+ $(;)?) => {$(
         impl Binds for $protocol {
             type Event = $event;
             type Name = $name;
@@ -99,15 +107,24 @@ macro_rules! binds {
             fn endpoints(live: &mut Live) -> &mut Shelf<Endpoint<Self>, Open<Self>> {
                 &mut live.$shelf
             }
+
+            fn listen(
+                service: &Service,
+                names: descriptor::Names,
+                open: &Open<Self>,
+                events: mpsc::Sender<$event>,
+            ) -> Option<endpoint::Handle> {
+                service.$listen(names, open, events)
+            }
         }
     )+};
 }
 
 binds! {
-    Ax25 in ax25: urf::wire::ax25::Name, ListenEvent<Ax25>, Bound<Ax25>;
-    Netrom in netrom: netrom::Name, ListenEvent<Netrom>, Bound<Netrom>;
-    Rose in rose: rose::Station, ListenEvent<Rose>, Bound<Rose>;
-    Arngll in arngll: arngll::Name, arngll::ListenEvent, arngll::Bound;
+    Ax25 in ax25 by answer_calls: urf::wire::ax25::Name, ListenEvent<Ax25>, Bound<Ax25>;
+    Netrom in netrom by answer_calls: netrom::Name, ListenEvent<Netrom>, Bound<Netrom>;
+    Rose in rose by answer_calls: rose::Station, ListenEvent<Rose>, Bound<Rose>;
+    Arngll in arngll by hear_packets: arngll::Name, arngll::ListenEvent, arngll::Bound;
 }
 
 trait Rung:
@@ -252,6 +269,44 @@ where
     }))
 }
 
+struct Listening<P: Binds>
+where
+    Endpoint<P>: Descriptor,
+{
+    inner: Weak<Inner>,
+    number: Number,
+    of: PhantomData<fn() -> P>,
+}
+
+impl<P: Binds> Drop for Listening<P>
+where
+    Endpoint<P>: Descriptor,
+{
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.upgrade() {
+            let service = Service(inner);
+            let _ = service.close_numbered::<P>(
+                &mut service.live(),
+                self.number,
+                Local::EndpointClosed,
+            );
+        }
+    }
+}
+
+fn listened<P, W>(listening: Listening<P>, received: mpsc::Receiver<P::Event>) -> Events<W>
+where
+    P: Binds + 'static,
+    Endpoint<P>: Descriptor,
+    W: From<P::Event> + Send + 'static,
+{
+    let open = (listening, received);
+    Box::pin(stream::unfold(open, |(listening, mut received)| async move {
+        let event = received.recv().await?;
+        Some((Ok(event.into()), (listening, received)))
+    }))
+}
+
 impl Service {
     pub(crate) fn start(
         switch: switch::Handle,
@@ -311,27 +366,61 @@ impl Service {
             answer_time.unwrap_or(P::ANSWER_TIME).clamp(P::ANSWER_TIME, LONGEST_ANSWER_TIME);
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;
-        let (listener, arrivals) = self.0.switch.listeners().open(P::KIND, address, ports);
-        let endpoint = endpoint::answering::<P>(endpoint::Setup {
-            names: issued,
-            arrivals,
-            backlog,
-            answer_time,
-            timer: Arc::clone(&self.0.answer_timer),
-            retention: RETENTION,
-            retention_timer: Arc::clone(&self.0.retention_timer),
-            table: Arc::clone(P::calls(&self.0)),
-            switch: self.0.switch.clone(),
-        });
+        let listener = self.0.switch.listeners().bind(P::KIND, address, ports);
         let bound = Bound {
             endpoint: self.0.clients.name(issued),
             number: issued.number.0,
             backlog: u32::try_from(backlog.get()).unwrap_or(u32::MAX),
             answer_time,
         };
-        let open = Open { name, bound: bound.clone(), endpoint, names, listener };
+        let open = Open {
+            name,
+            bound: bound.clone(),
+            endpoint: endpoint::Handle::default(),
+            names,
+            listener,
+        };
         P::endpoints(live).put(issued, open);
         Ok((bound, listener))
+    }
+
+    fn answer_calls<P>(
+        &self,
+        names: descriptor::Names,
+        open: &Open<P>,
+        events: mpsc::Sender<ListenEvent<P>>,
+    ) -> Option<endpoint::Handle>
+    where
+        P: Rung,
+        Endpoint<P>: Descriptor,
+    {
+        Some(endpoint::answering::<P>(endpoint::Setup {
+            names,
+            arrivals: self.0.switch.listeners().listen(open.listener)?,
+            events,
+            backlog: usize::try_from(open.bound.backlog).unwrap_or(usize::MAX),
+            answer_time: open.bound.answer_time,
+            timer: Arc::clone(&self.0.answer_timer),
+            retention: RETENTION,
+            retention_timer: Arc::clone(&self.0.retention_timer),
+            table: Arc::clone(P::calls(&self.0)),
+            switch: self.0.switch.clone(),
+        }))
+    }
+
+    fn hear_packets(
+        &self,
+        _names: descriptor::Names,
+        open: &Open<Arngll>,
+        events: mpsc::Sender<arngll::ListenEvent>,
+    ) -> Option<endpoint::Handle> {
+        Some(endpoint::hearing(
+            self.0.switch.listeners().listen_arngll(open.listener)?,
+            arngll::ListenEvent::Received,
+            arngll::ListenEvent::PortChanged,
+            arngll::ListenEvent::Dropped,
+            events,
+        ))
     }
 
     fn bind_ax25(&self, contact: &Contact, bind: &Bind<Ax25>) -> Result<Bound<Ax25>, Status> {
@@ -380,7 +469,7 @@ impl Service {
         let asked = (backlog(bind.backlog), bind.answer_time);
         let (bound, listener) = self.answer_on(contact, &mut live, answers, asked)?;
         if let Some(advertisement) = advertisement {
-            self.tell(live.advertised.hold(listener, advertisement));
+            live.advertised.hold(listener, advertisement);
         }
         Ok(bound)
     }
@@ -416,18 +505,15 @@ impl Service {
         let mut live = self.live();
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;
-        let (listener, packets) =
-            self.0.switch.listeners().open_arngll(port, address, bind.name.groups.clone());
-        let endpoint = endpoint::hearing(
-            packets,
-            arngll::ListenEvent::Received,
-            arngll::ListenEvent::PortChanged,
-            arngll::ListenEvent::Dropped,
-        );
+        let groups = bind.name.groups.clone();
+        let listener = self.0.switch.listeners().bind_arngll(port, address, groups);
         let bound =
             arngll::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 };
         let (name, bound_as) = (bind.name.clone(), bound.clone());
-        live.arngll.put(issued, Open { name, bound: bound_as, endpoint, names, listener });
+        live.arngll.put(
+            issued,
+            Open { name, bound: bound_as, endpoint: endpoint::Handle::default(), names, listener },
+        );
         Ok(bound)
     }
 
@@ -591,17 +677,31 @@ impl Service {
         endpoint: Option<M>,
     ) -> Result<Response<Events<W>>, Status>
     where
-        P: Binds,
+        P: Binds + 'static,
         Endpoint<P>: Descriptor + TryFrom<M, Error = Malformed>,
         W: From<P::Event> + Send + 'static,
     {
         let endpoint: Endpoint<P> = required(endpoint, "endpoint")?;
         let number = contact.ours(&endpoint)?;
         let (events, received) = mpsc::channel(HANDED_OVER);
-        let replacing = CancellationToken::new();
-        let opened = Opened { events, replaced: replacing.clone() };
-        P::endpoints(&mut self.live()).get(number)?.endpoint.listen(opened);
-        Ok(Response::new(followed(replacing, ReceiverStream::new(received).map(Ok))))
+        let names = descriptor::Names { number, owner: contact.client() };
+        Ok(Response::new(listened(self.start_listening::<P>(names, events)?, received)))
+    }
+
+    fn start_listening<P: Binds>(
+        &self,
+        names: descriptor::Names,
+        events: mpsc::Sender<P::Event>,
+    ) -> Result<Listening<P>, Refused>
+    where
+        Endpoint<P>: Descriptor,
+    {
+        let mut live = self.live();
+        let open = P::endpoints(&mut live).get_mut(names.number)?;
+        open.endpoint = P::listen(self, names, open, events).ok_or(Refused::AlreadyOpen)?;
+        let listener = open.listener;
+        self.tell(live.advertised.listen(listener, self.nodes_alias()));
+        Ok(Listening { inner: Arc::downgrade(&self.0), number: names.number, of: PhantomData })
     }
 }
 

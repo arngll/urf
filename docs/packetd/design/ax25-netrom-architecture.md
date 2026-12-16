@@ -2967,7 +2967,9 @@ they say a blank alias.  KZPAD
 is the name of a NET/ROM endpoint the session daemon serves, not a
 setting of packetd (Dan, 2026-09-15).  A node announces itself
 only while something answers at its callsign: what nothing listens
-for is not advertised (Dan, 2026-09-27, ukza-4y8).  NODES and RIFs
+for is not advertised (Dan, 2026-09-27, ukza-4y8).  An endpoint bound
+there counts from the time its client listens, and so do the aliases an
+endpoint advertises, though it reserves them from the time it is bound.  NODES and RIFs
 name the node by that callsign and a neighbor places circuits there,
 so while no listener of any kind names it the router sends neither.
 A neighbor it would have told meanwhile -- an interlink measured
@@ -4336,15 +4338,36 @@ was dialed, in the call's own protocol.  An endpoint whose backlog is
 full refuses the call, which is not passed to a less specific one.  A
 call over the loopback is matched whatever ports its listener names.
 
+Binding an address and listening on it are two steps of the listener
+table (`Listeners::bind` and `listen`), because a call to an address that
+is bound but not listened on is neither answered nor refused.  Asked
+about such a call, the table says `NotTaken::Dropped`, where for an
+address nobody has bound it says `NotTaken::Refused`.  It looks for the
+most specific endpoint first, and only among endpoints equally specific
+prefers one that is listening and then the oldest, so that an endpoint
+waiting for its client is not passed over for a catch-all.  What dropping
+a call means depends on how it came:
+
+- An AX.25 call, or the XID that precedes one, gets no DM, and makes no
+  link.  The caller's next SABM is a new call.
+- A NET/ROM CONNECT REQUEST is forgotten with the circuit it made, so the
+  next one is offered afresh.
+- A ROSE CALL REQUEST leaves its channel in use at the neighbor that sent
+  it.  The channel is held (`Held::Unanswered`) until the neighbor clears
+  it, which is confirmed, or calls on it again, which is a new call.
+- A call over the loopback has nobody to send it again, so its caller is
+  told at once that it timed out, as a caller off the air would be in the
+  end.
+
 **Unconnected packets.**  A UI frame whose path is complete goes to
 the most specific AX.25 endpoint bound to its destination on the port
 that heard it, and an ARNGLL data frame to the endpoints its
 destination names there.  Neither waits: an endpoint that has fallen
 behind loses the packet, as a receiver not listening loses a frame on
-the air, and the loss is counted.  A NODES broadcast heard is a UI
-frame like any other, PID 0xCF to NODES; its content is the NET/ROM
-router's to act on when there is one, and the router takes it by that
-PID and address.
+the air, and the loss is counted.  One whose client is not listening at
+all loses it uncounted.  A NODES broadcast heard is a UI frame like any
+other, PID 0xCF to NODES; its content is the NET/ROM router's to act on
+when there is one, and the router takes it by that PID and address.
 
 An ARNGLL data frame to one station asks for the MAC-level
 acknowledgment the specification defines, an Ack frame naming the
@@ -4610,9 +4633,11 @@ and a call that arrive at an endpoint are queued together and keep their
 order.
 
 A port acknowledges an ARNGLL frame sent to an address bound on it, as
-it does one sent to its own, whether or not the endpoint has a `Listen`
-open: the acknowledgment says that the station has the frame, and the
-endpoint counts what its client does not take.  A frame sent to a
+it does one sent to its own, once the endpoint has a `Listen` open: the
+acknowledgment says that the station has the frame, and the endpoint
+counts what its client is too slow to take.  While an endpoint is bound
+to an address, the port's own included, and nobody listens on it, a frame
+sent there is dropped without an acknowledgment.  A frame sent to a
 multicast group is not acknowledged, and one that no endpoint on its
 port has named goes to none.  A client that gives up on a `SendPkt`
 waiting for an acknowledgment stops the resending.  On a secured port, a

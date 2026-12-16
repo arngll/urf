@@ -940,7 +940,9 @@ fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_answered_when_sent_
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
     );
-    let call = |kind| Frame::command_u(id("NJ7P"), id("N7LEM"), kind, Poll::Poll).encode();
+    let call = |kind| {
+        Frame::command_u(id("NJ7P"), id("N7LEM"), kind, urf_protocol::ax25::Poll::Poll).encode()
+    };
     handle.route_frame(VHF, &call(Unnumbered::Sabm));
     handle.route_frame(VHF, &call(Unnumbered::Sabme));
     assert!(port_rx.try_recv().is_err(), "nothing is sent in reply");
