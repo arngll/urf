@@ -8,6 +8,7 @@ use protocol::ax25::{Frame, Unnumbered};
 use tokio::sync::oneshot;
 use tokio_stream::StreamExt;
 use tonic::metadata::BinaryMetadataValue;
+use urf::codec::netrom::nodes::Nodes;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::rose::Address as X121;
@@ -1305,6 +1306,45 @@ async fn an_alias_bound_before_the_node_is_named_is_advertised_once_it_runs() {
     let advertised = advertised.await.unwrap();
     assert_eq!(advertised.slice(..6), "OZARK ");
     assert_eq!(advertised.slice(13..), "CHAT  ");
+}
+
+#[tokio::test]
+async fn the_alias_the_identity_gives_the_node_is_advertised_for_no_endpoint() {
+    let station = station_broadcasting(Some(Duration::from_millis(20)), true);
+    let client = station.registered().await;
+    station.bind_netrom(&client, "KZ2X-7", &["OZARK"]).await.unwrap();
+    station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap();
+    let broadcast_as = async |node: &str| {
+        let broadcast = async {
+            loop {
+                let nodes = station
+                    .vhf
+                    .try_iter()
+                    .map(|bytes| Frame::parse(&bytes).unwrap())
+                    .filter(|frame| *frame.dst_id() == id("NODES"))
+                    .map(|frame| Nodes::parse(frame.info()).unwrap())
+                    .filter(|nodes| nodes.alias.to_string() == node)
+                    .find(|nodes| nodes.entries.iter().any(|e| e.alias.to_string() == "CHAT"));
+                if let Some(nodes) = nodes {
+                    let entries = nodes.entries.iter();
+                    let named = entries.map(|e| (e.destination, e.alias.to_string()));
+                    return named.collect::<Vec<_>>();
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(SOON, broadcast).await.expect("a NODES broadcast")
+    };
+
+    station.configure(&client, identity(), None).await.unwrap();
+    let chat = (id("KZ2X-8"), "CHAT".to_owned());
+    assert_eq!(broadcast_as("OZARK").await, [chat.clone()]);
+
+    let node = netrom::Node { callsign: id("NJ7P"), alias: Alias::new("PINES") };
+    let renamed = station_wire::Identity { netrom: Some(node), ..identity() };
+    station.configure(&client, renamed, None).await.unwrap();
+    let ozark = (id("KZ2X-7"), "OZARK".to_owned());
+    assert_eq!(broadcast_as("PINES").await, [ozark, chat]);
 }
 
 #[tokio::test]
