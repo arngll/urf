@@ -3137,13 +3137,13 @@ The switch does the uplink's routing (`route_ax25`, `user_access`,
 `answer_user`), and only while a ROSE thread takes users' links, which
 is to say while the node has a `rose` block: the run of its hops next in
 line is repeated as usual up to the hop with an address after it, which
-is not.  A SABM, or an XID before one, on that path builds a link keyed
-(user, called) whose frames go back by a `Route` whose hops from the
-switch's on are marked repeated already, so that they reach the user
-as though from the station called, and whose hops before it, the
-user's own digipeaters, are still to repeat.  The link's session goes to
-the ROSE thread as a `UserLink`, with the call the fields ask for
-(`rose::access::Access`: a six-digit national field at the switch's
+is not.  A SABM, or an XID before one, on that path builds a link from
+the user to the station called, whose frames go back by a `Route` whose
+hops from the switch's on are marked repeated already, so that they
+reach the user as though from the station called, and whose hops before
+it, the user's own digipeaters, are still to repeat.  The link's session
+goes to the ROSE thread as a `UserLink`, with the call the fields ask
+for (`rose::access::Access`: a six-digit national field at the switch's
 own DNIC, or a four-digit DNIC field and then it, and the called side's
 digipeaters after, `FAC_NATIONAL_DIGIS` as Linux sends them,
 `net/rose/rose_subr.c`).  Fields that are no address, or a ROSE thread
@@ -3952,8 +3952,9 @@ port (see `config`), not by name strings.  Names are for logs and
 - `links: Arc<RwLock<BTreeMap<LinkKey, LinkEntry>>>` — read-heavy,
   write-rare.  `lookup_link` clones the sender and releases the lock
   before the caller sends.
-  `LinkKey` is `(remote, local)`, and `local` is the address the
-  caller dialled: the port's callsign or one of its digipeat aliases.
+  `LinkKey` is the link's port and its `remote` and `local`
+  addresses, and `local` is the address the caller dialled: the
+  port's callsign or one of its digipeat aliases.
   The link answers as that address, the listener filter is asked
   about it, and `Established` names it, so a service reached through
   an alias is reached as the alias.
@@ -3991,8 +3992,8 @@ port (see `config`), not by name strings.  Names are for logs and
 - `mac(port_id)` — returns `Option<&Arc<Mac>>`.
 - `identity(id, named_port)` — `id` as one of this station's
   addresses on the port that answers to it, or `None`.
-- `dial(port, key, via, mode, settings)` — builds the outbound link,
-  keyed `(remote, local)`, or says why not:
+- `dial(key, via, mode, settings)` — builds the outbound link, on
+  the port its key names, or says why not:
   `CallRefused::AlreadyLinked` or `AtCapacity`.  `local` need not be
   an address of the port: a call placed for an operator is from the
   operator's own callsign, as LinBPQ places a node user's downlink,
@@ -4028,17 +4029,18 @@ forwards them to the modem.
       was marked may instead pass the hearing port's n-N aliases (n-N
       aliases, above), and leaves by that port's `digipeat-to`, else
       that port.
-   c. If `dst_id` is one of our identities, or `(src, dst)` is a link
-      this station holds, and the path is fully traversed
-      (`path_complete`): `dispatch_to_link` on the destination's port,
-      or on the port that heard it for a held link, keyed `(src,
-      dst)`.  The held link is how the answers to a call placed for
-      an operator arrive, since the operator's callsign is not one of
-      ours; a SABM to it with no link is nobody's.  A UI frame belongs to
-      no link and goes to `answer_disconnected`.  An existing link
-      gets the frame and reads its control field under the link's
-      modulus.  Otherwise only a SABM or SABME may build a link, and
-      only when the link would take it (the version rule) and
+   c. If `dst_id` is one of our identities, or the frame is for a link
+      this station holds on the port that heard it, and the path is
+      fully traversed (`path_complete`): `dispatch_to_link` with the key
+      `heard_for` gives.  That is the port that heard the frame when it
+      answers to `dst_id` or has the link, and otherwise the port that
+      answers to `dst_id`.  The held link is how the answers to a call
+      placed for an operator arrive, since the operator's callsign is
+      not one of ours; a SABM to it with no link is nobody's.  A UI
+      frame belongs to no link and goes to `answer_disconnected`.  An
+      existing link gets the frame and reads its control field under the
+      link's modulus.  Otherwise only a SABM or SABME may build a link,
+      and only when the link would take it (the version rule) and
       something above it is in service on the station ID dialled.  A
       link is the transport for whatever runs over it, so that is the
       question the link layer asks: either a text service, which a
@@ -4890,8 +4892,12 @@ thread like a session's, and never block the router: `Writer::try_send`
 hands data back when the link has all it can hold.  When the router
 lets go of a link that has no text session, the link comes down.
 
-One link per pair of stations, shared: a call to a station a link
-already reaches does not build another.  The switch hands the
+One link per pair of stations on a port, shared: a call to a station a
+link on that port already reaches does not build another.  A link is
+known by its port and the addresses at its two ends (`LinkKey`), so the
+same two stations may have a link on each of two ports.  A frame is for
+the link on the port it was heard on, if there is one, and otherwise for
+the port that answers to its destination.  The switch hands the
 caller's session, or the router's end, to the link there is
 (`LinkEntry::attach`, `Served`, the link thread's `Inbox`), which
 tells it the link is up, or that the link already serves one of that

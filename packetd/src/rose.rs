@@ -556,7 +556,7 @@ impl Rose {
     /// The neighbor a packet came from, whose link is adopted the
     /// first time it is heard from.
     fn neighbor_of(&mut self, tapped: &mut Tapped) -> Via<port::Num> {
-        let via = Via { id: tapped.key.0, port: tapped.port };
+        let via = tapped.key.far_end();
         if let Some(session) = tapped.session.take() {
             let max_calls = self.max_calls;
             self.links.adopt(via, session, || Neighbor::new(max_calls));
@@ -1258,9 +1258,9 @@ impl Rose {
     /// address (W2VY, Addressing).
     fn take_users(&mut self) {
         while let Ok(user) = self.users.try_recv() {
-            let (user_call, called) = user.key;
+            let switch::LinkKey { port, remote: user_call, local: called } = user.key;
             let dst = user.access.address(self.address);
-            info!(%user_call, %called, dst = %dst.hyphenated(), port = %user.port, "ROSE: a user's call through this switch");
+            info!(%user_call, %called, dst = %dst.hyphenated(), %port, "ROSE: a user's call through this switch");
             let (attachment, call) = session::attach();
             self.splices.push(Splice::new(call, user.session));
             self.place(

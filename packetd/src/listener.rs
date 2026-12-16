@@ -30,6 +30,7 @@ use urf_protocol::ax25::Modulus;
 use crate::port;
 use crate::served::Held;
 use crate::session::Session;
+use crate::switch::LinkKey;
 use crate::sync::{AtomicU64, RwLock};
 
 /// Names one registered listener.
@@ -63,8 +64,7 @@ pub(crate) struct NotTaken;
 /// A call that arrived for a listener and is waiting to be taken.
 pub(crate) enum Incoming {
     Held {
-        key: (station::Id, station::Id),
-        port: port::Num,
+        key: LinkKey,
         mode: Option<Mode>,
         via: Vec<station::Id>,
         modulus: Modulus,
@@ -73,14 +73,12 @@ pub(crate) enum Incoming {
     /// An AX.25 link a peer opened, offered when its first text frame
     /// arrived.
     Link {
-        /// The link, as the switch keys it: (remote, local).  The
+        /// The link, as the switch keys it.  The
         /// local half is what the caller dialled, which is not always
         /// the listener's own address: one that leaves the SSID open
         /// answers every SSID, and the session daemon resolves the
         /// service from it.
-        key: (station::Id, station::Id),
-        /// The port it arrived on.
-        port: port::Num,
+        key: LinkKey,
         mode: Option<Mode>,
         via: Vec<station::Id>,
         modulus: Modulus,
@@ -135,7 +133,7 @@ impl Incoming {
     /// The address the caller dialled.
     fn dialled(&self) -> Called {
         match self {
-            Self::Link { key, .. } | Self::Held { key, .. } => Called::Station(key.1),
+            Self::Link { key, .. } | Self::Held { key, .. } => Called::Station(key.local),
             Self::Circuit { dialled, .. } => Called::Station(*dialled),
             Self::Rose { called, callsign, .. } => {
                 Called::Rose { address: *called, callsign: *callsign }
@@ -147,8 +145,8 @@ impl Incoming {
     /// the links, which any listener of its kind answers.
     fn matched_on(&self) -> Option<port::Num> {
         match self {
-            Self::Link { port, .. } | Self::Held { port, .. } => {
-                (*port != port::LOCAL).then_some(*port)
+            Self::Link { key, .. } | Self::Held { key, .. } => {
+                (key.port != port::LOCAL).then_some(key.port)
             }
             Self::Circuit { .. } | Self::Rose { .. } => None,
         }

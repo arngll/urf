@@ -56,10 +56,8 @@ impl Owned {
 
 /// Per-link thread state.
 pub(crate) struct LinkThread {
-    /// Link key: (remote, local) station IDs.
     key: LinkKey,
     /// Port identifier for transmit routing through the switch.
-    port_id: crate::port::Num,
     /// Port name cached at construction to avoid Arc lookup on every log.
     port_name: crate::port::Name,
     mode: Option<urf::wire::link::Mode>,
@@ -236,10 +234,9 @@ impl LinkThread {
         let mut lt = Self {
             registered: Some(switch.registered(born.key)),
             key: born.key,
-            port_id: born.port,
             port_name: switch
-                .port_name(born.port)
-                .unwrap_or(crate::port::Name::numbered(born.port)),
+                .port_name(born.key.port)
+                .unwrap_or(crate::port::Name::numbered(born.key.port)),
             mode: born.link_params.mode,
             link: Link::Disconnected(Disconnected),
             ctx: born.link_params.context(&born.key),
@@ -386,7 +383,7 @@ impl LinkThread {
     /// SABM already waiting in its frame queue.
     pub(crate) fn call(&mut self) {
         debug!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             "calling"
         );
         self.handle_event(Event::ConnectRequest);
@@ -426,7 +423,7 @@ impl LinkThread {
 
     /// Poll DCD state from the port's Mac.
     fn poll_dcd(&mut self) {
-        let dcd_now = self.switch.mac(self.port_id).is_some_and(|m| m.dcd());
+        let dcd_now = self.switch.mac(self.key.port).is_some_and(|m| m.dcd());
         if dcd_now != self.timing.dcd.is_some() {
             self.on_dcd_change(dcd_now);
         }
@@ -485,7 +482,7 @@ impl LinkThread {
         self.report_figures();
         if self.finished() {
             debug!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "link finished"
             );
             return false;
@@ -522,7 +519,7 @@ impl LinkThread {
         match woke {
             Woke::Control(Ok(switch::Control::Disconnect)) => {
                 info!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     "modem came back; disconnecting its links"
                 );
                 self.handle_event(Event::DisconnectRequest);
@@ -595,7 +592,9 @@ impl LinkThread {
     /// a frame under it is logged and dropped: there is nothing else
     /// it could be.
     fn handle_frame(&mut self, frame: Addressed) {
-        if (*frame.dst_id(), *frame.src_id()) == self.key && self.key.0 != self.key.1 {
+        if (*frame.dst_id(), *frame.src_id()) == (self.key.remote, self.key.local)
+            && self.key.remote != self.key.local
+        {
             self.repeated(&frame);
             return;
         }
@@ -603,7 +602,7 @@ impl LinkThread {
         match frame.into_frame(self.ctx.modulus()) {
             Ok(frame) => {
                 trace!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     control = ?frame.control(), "frame in"
                 );
                 // A DAMA master polls the station, not the link: every
@@ -611,11 +610,11 @@ impl LinkThread {
                 let polled = frame.from_dama_master() && frame.is_poll();
                 self.handle_event(Event::FrameReceived(frame));
                 if polled {
-                    self.switch.polled(self.port_id, &self.key);
+                    self.switch.polled(&self.key);
                 }
             }
             Err(e) => debug!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 error = %e, "frame this link cannot read"
             ),
         }
@@ -632,7 +631,7 @@ impl LinkThread {
         let negotiating = matches!(link, Link::XidSent(_) | Link::SabmeRefused(_));
 
         trace!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             state = %link, event = %event, "dispatching link event"
         );
 
@@ -642,7 +641,7 @@ impl LinkThread {
 
         if effects == Effects::EMPTY {
             trace!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 state = %new_link, "event had no effect"
             );
         }
@@ -681,7 +680,7 @@ impl LinkThread {
             session::Request::Qualified(_)
             | session::Request::Netrom(_)
             | session::Request::Rose(_) => debug!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 ?request, "not AX.25's; dropped"
             ),
             session::Request::Disconnect(_) => self.hang_up(),
@@ -777,7 +776,7 @@ impl LinkThread {
                 Ok(pieces) => held.pieces = pieces,
                 Err(e) => {
                     warn!(
-                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                         error = %e, len = written.data.len(), "a write the segmenter cannot cut is dropped"
                     );
                     return None;
@@ -793,13 +792,13 @@ impl LinkThread {
     /// until it has.
     fn hang_up(&mut self) {
         debug!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             "session asked to disconnect"
         );
         let owed = self.owed_to_the_peer();
         if owed > 0 {
             debug!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 owed, "DISC waits for what the session wrote"
             );
             self.queued.disconnect_when_sent = true;
@@ -842,7 +841,7 @@ impl LinkThread {
         }
         if self.is_unused() {
             info!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "nothing uses the link; disconnecting"
             );
             self.handle_event(Event::DisconnectRequest);
@@ -852,7 +851,7 @@ impl LinkThread {
             return;
         }
         debug!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             "what the session wrote has gone; disconnecting"
         );
         self.queued.disconnect_when_sent = false;
@@ -862,7 +861,7 @@ impl LinkThread {
     fn end_text(&mut self) {
         if self.layer3_uses() {
             debug!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "text circuit ended; layer 3 keeps the link"
             );
             self.release_session(session::Closed::Normal);
@@ -1033,7 +1032,7 @@ impl LinkThread {
             other => {
                 crate::metrics::record_frame_dropped("no_consumer");
                 debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     pid = ?other, len = data.len(), "no consumer for this PID"
                 );
                 true
@@ -1068,14 +1067,14 @@ impl LinkThread {
                 self.discard(&received);
                 crate::metrics::record_frame_dropped("no_session");
                 debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     "text nobody serves dropped; the router uses the link"
                 );
             }
             Room::Gone => {
                 crate::metrics::record_frame_dropped("session_gone");
                 debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     "what the peer sent is dropped: nobody is reading"
                 );
                 return false;
@@ -1158,7 +1157,7 @@ impl LinkThread {
         slot: &mut Option<tokio::sync::mpsc::OwnedPermit<session::Received>>,
     ) {
         warn!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             %error, "what the peer sent cannot be read; the session is told it is lost"
         );
         self.deliver_text(slot.take(), session::Received::Lost(loss));
@@ -1184,7 +1183,7 @@ impl LinkThread {
             other => {
                 crate::metrics::record_frame_dropped("no_consumer");
                 debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     pid = ?other, len = data.len(), "no consumer for this PID"
                 );
             }
@@ -1236,7 +1235,6 @@ impl LinkThread {
         let (attachment, session) = session::attach();
         let call = crate::listener::Incoming::Link {
             key: self.key,
-            port: self.port_id,
             mode: self.mode,
             via: self.origin.route().ahead(),
             modulus: self.ctx.modulus(),
@@ -1246,7 +1244,7 @@ impl LinkThread {
         match self.offer(call) {
             Ok(()) => {
                 info!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     "connection offered"
                 );
                 self.session = Some(attachment);
@@ -1258,14 +1256,14 @@ impl LinkThread {
                 // The router, or ROSE, uses this link: it stays, and
                 // the text nobody serves is dropped.
                 warn!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     "text arrived and nobody will take a session for it — dropped; the router uses the link"
                 );
                 false
             }
             Err(_) if ends_it => {
                 warn!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     "text arrived and nobody will take a session for it — disconnecting"
                 );
                 self.handle_event(Event::DisconnectRequest);
@@ -1352,7 +1350,7 @@ impl LinkThread {
         received: session::Received,
     ) {
         trace!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             "delivering to session"
         );
         if matches!(received, session::Received::Data { .. }) {
@@ -1377,14 +1375,14 @@ impl LinkThread {
             self.uses(owner, true);
             None
         };
-        let tapped = switch::Tapped { key: self.key, port: self.port_id, data, session };
+        let tapped = switch::Tapped { key: self.key, data, session };
         self.offer_tap(owner, tapped);
     }
 
     fn no_tap(&self, owner: Owner, len: usize) {
         crate::metrics::record_frame_dropped("no_tap");
         debug!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             tap = owner.name(), len, "no tap for this PID yet"
         );
     }
@@ -1405,7 +1403,7 @@ impl LinkThread {
             Err(crossbeam_channel::TrySendError::Disconnected(_)) => {
                 crate::metrics::record_frame_dropped("tap_gone");
                 warn!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     tap = owner.name(), "tap gone; frame lost"
                 );
                 true
@@ -1421,7 +1419,7 @@ impl LinkThread {
             return false;
         }
         info!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             ?owner, "owner gone and no session — disconnecting"
         );
         self.handle_event(Event::DisconnectRequest);
@@ -1519,7 +1517,7 @@ impl LinkThread {
                 self.session_connected = true;
             }
             Ok(None) => warn!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "the session has no room to be told the link is up"
             ),
             Err(session::Gone) => {}
@@ -1534,7 +1532,7 @@ impl LinkThread {
             return;
         }
         info!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             ?why, "link reset; the session is told"
         );
         self.pending.text.push_back(session::Received::Reset(why));
@@ -1546,7 +1544,7 @@ impl LinkThread {
     /// requests are not read once its goodbye waits.
     fn session_gone(&mut self) {
         info!(
-            port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+            port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
             "session gone"
         );
         self.release_session(session::Closed::Normal);
@@ -1558,7 +1556,7 @@ impl LinkThread {
     fn graceful_shutdown(&mut self) {
         if !matches!(self.link, Link::Disconnected(_)) {
             debug!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "graceful shutdown — sending DisconnectRequest"
             );
             self.handle_event(Event::DisconnectRequest);
@@ -1582,7 +1580,7 @@ impl LinkThread {
         };
         if stale {
             info!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "kill timer: disconnecting idle link"
             );
             self.ends_as = Some(session::Closed::Idle);
@@ -1608,7 +1606,7 @@ impl LinkThread {
                     let round_trip = self.timing.now.saturating_duration_since(began) + allowance;
                     self.ctx.measured(round_trip);
                     trace!(
-                        port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                        port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                         ?round_trip, t1 = ?self.ctx.t1(), "round trip"
                     );
                 }
@@ -1617,25 +1615,25 @@ impl LinkThread {
         let mut next_hop = None;
         for mut frame in effects.transmit {
             trace!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 control = ?frame.control(), "frame out"
             );
             self.route.address(&mut frame);
             next_hop = Some(frame.path().next_hop());
             self.figures.frames.send(rejects(frame.control()));
             crate::metrics::record_frame_transmitted(&self.port_name);
-            self.switch.transmit_on_port(self.port_id, frame.encode(), self.mode);
+            self.switch.transmit_on_port(self.key.port, frame.encode(), self.mode);
         }
         let sent_again = self.link.take_sent_again();
         self.figures.frames.again += sent_again;
         if let Some(next_hop) = next_hop.filter(|_| sent_again > 0) {
-            self.switch.sent_again(self.port_id, next_hop, sent_again);
+            self.switch.sent_again(self.key.port, next_hop, sent_again);
         }
         // Nothing to transmit is not nothing to send: a link under a
         // DAMA master keeps what it would send until it is polled.
         if self.link.holding() {
             trace!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "holding for a turn"
             );
         }
@@ -1653,7 +1651,7 @@ impl LinkThread {
             // the transition has already stopped.
             if is_teardown && !matches!(self.link, Link::Settling(_)) {
                 debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     "link teardown — clearing timers"
                 );
                 self.timing.timers.clear();
@@ -1673,8 +1671,8 @@ impl LinkThread {
         ) {
             self.link_came_up();
         }
-        let remote = &self.key.0;
-        let local = &self.key.1;
+        let remote = &self.key.remote;
+        let local = &self.key.local;
         match ind {
             Indication::Connect { remote: ref r } => {
                 info!(port = %self.port_name, %r, %local, "link connected");
@@ -1803,14 +1801,14 @@ impl LinkThread {
             // it, which is what starting it over is too.
             TimerChange::Start(dur) => {
                 debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     timer = %id, duration_ms = dur.as_millis(), "timer start"
                 );
                 self.timing.timers.set(id, self.timing.now + dur);
             }
             TimerChange::Stop => {
                 debug!(
-                    port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                    port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                     timer = %id, "timer stop"
                 );
                 self.timing.timers.cancel(id);
@@ -1831,7 +1829,7 @@ impl LinkThread {
         if active {
             self.timing.dcd = Some(self.timing.now);
             debug!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 "DCD active — T1 paused"
             );
         } else if let Some(since) = self.timing.dcd.take() {
@@ -1839,7 +1837,7 @@ impl LinkThread {
             let paused_for = self.timing.now.saturating_duration_since(since);
             self.timing.timers.shift(TimerId::T1, paused_for);
             debug!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 paused_ms = paused_for.as_millis(),
                 "DCD clear — T1 resumed"
             );
@@ -1857,7 +1855,7 @@ impl LinkThread {
         for timer_id in self.timing.timers.expired(self.timing.now, self.held()) {
             crate::metrics::record_timer_fire(&self.port_name, timer_id);
             debug!(
-                port = %self.port_name, remote = %self.key.0, local = %self.key.1,
+                port = %self.port_name, remote = %self.key.remote, local = %self.key.local,
                 timer = %timer_id, "timer fired"
             );
             let event = match timer_id {

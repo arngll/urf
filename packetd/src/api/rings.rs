@@ -159,17 +159,22 @@ impl Rings for Ax25 {
         link: impl Fn(Beneath) -> Link,
     ) -> Option<(ax25::Caller, Answer<ax25::Setting>)> {
         let (key, beneath, via, modulus, on_layer3_link, session) = match call {
-            Incoming::Held { key, port, mode, via, modulus, held } => {
-                (key, Beneath::Port(port, mode), via, modulus, false, Answer::Held(held))
+            Incoming::Held { key, mode, via, modulus, held } => {
+                (key, Beneath::Port(key.port, mode), via, modulus, false, Answer::Held(held))
             }
-            Incoming::Link { key, port, mode, via, modulus, session, on_layer3_link } => {
-                (key, Beneath::Port(port, mode), via, modulus, on_layer3_link, Answer::Up(session))
-            }
+            Incoming::Link { key, mode, via, modulus, session, on_layer3_link } => (
+                key,
+                Beneath::Port(key.port, mode),
+                via,
+                modulus,
+                on_layer3_link,
+                Answer::Up(session),
+            ),
             Incoming::Circuit { .. } | Incoming::Rose { .. } => return None,
         };
         let caller = ax25::Caller {
-            remote: key.0,
-            local: key.1,
+            remote: key.remote,
+            local: key.local,
             via: path(via),
             link: link(beneath),
             version: Some(version(modulus)),

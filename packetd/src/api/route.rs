@@ -7,7 +7,7 @@ use urf::wire::link::Mode;
 use crate::identity::Neighbor;
 use crate::port;
 use crate::session::Session;
-use crate::switch::{self, CallRefused};
+use crate::switch::{self, CallRefused, LinkKey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Port {
@@ -106,8 +106,8 @@ impl Route {
                 Ok(crate::loopback::serve(switch.listeners(), key, dial.options.clone()))
             }
             Self::Port { port, via } => {
-                let key = (dial.destination, dial.source);
-                switch.dial(port, key, via.to_vec(), mode, &dial.options)
+                let key = LinkKey { port, remote: dial.destination, local: dial.source };
+                switch.dial(key, via.to_vec(), mode, &dial.options)
             }
         }
     }

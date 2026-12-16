@@ -655,7 +655,7 @@ impl Router {
 
     /// A NET/ROM frame off a link.
     fn on_tapped(&mut self, tapped: Tapped) {
-        let via = Via { id: tapped.key.0, port: tapped.port };
+        let via = tapped.key.far_end();
         debug!(from = %via.id, port = %via.port, len = tapped.data.len(),
             session = tapped.session.is_some(), "NET/ROM frame off a link");
         if let Some(session) = tapped.session {

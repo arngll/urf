@@ -36,6 +36,7 @@ use crate::served::{Decision, Held, LARGEST_PACKET, Reply};
 use crate::session::{
     self, Ask, Asked, Attachment, Clear, Closed, Established, Figures, Received, Request, Tuning,
 };
+use crate::switch::LinkKey;
 
 type Paclen = Bounded<1, 65_535>;
 
@@ -83,17 +84,17 @@ loops!(ax25, netrom, rose);
 /// Serve a call to one of this station's own addresses.
 ///
 /// Returns the caller's end of it.  The call is offered to whoever
-/// listens for `key.1`, the address dialled; when nobody does, the
+/// listens for `destination`, the address dialled; when nobody does, the
 /// session is told [`Closed::NoRoute`] and no thread is left behind.
 pub(crate) fn serve(
     listeners: &Listeners,
-    key: (station::Id, station::Id),
+    (source, destination): (station::Id, station::Id),
     asked: Settings<ax25::Setting>,
 ) -> session::Session {
     let (ours, caller) = session::attach();
-    hand_over(listeners, ours, key.1, Closed::Normal, asked, |held| Incoming::Held {
+    let key = LinkKey { port: port::LOCAL, remote: source, local: destination };
+    hand_over(listeners, ours, destination, Closed::Normal, asked, |held| Incoming::Held {
         key,
-        port: port::LOCAL,
         mode: None,
         via: vec![],
         modulus: urf_protocol::ax25::Modulus::Mod128,
