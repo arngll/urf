@@ -220,6 +220,7 @@ The following RPCs are defined:
 | `packet.v1.Packet` | `Register` | server stream | Start a client, which lasts as long as the stream | Clients |
 | | `Bind`, `Close` | unary | Create an endpoint and associate it with a protocol-specific address; release it | Endpoints |
 | | `Answer`, `Reject` | unary | Answer a ringing call; reject a ringing call or abandon a dialed one | Answering Calls, Placing Calls |
+| | `Abort` | unary | End a circuit at once, discarding what is queued | Ending a Circuit |
 | | `SendPkt` | unary | Send one unconnected packet | Unconnected Packets |
 | | `CircuitStat` | unary | A circuit's figures | Information and Statistics |
 | | `Monitor` | server stream | Watch frames and stations heard | Monitoring |
@@ -261,13 +262,15 @@ yet answered is a **ringing** call.  Either kind of call, once
 connected, becomes a **circuit**.
 
 An object lives no longer than the stream the client uses it through.
-A client lasts as long as its `Register` stream, an endpoint as long as
-the `Listen` or `Connect` issued on it, a dialed call as long as the
+A client lasts as long as its `Register` stream, an endpoint on which the
+client listens as long as its `Listen`, a dialed call as long as the
 `Connect` that placed it, and a circuit as long as its `Attach`.  An
 object whose stream has not yet been opened waits for it, for as long as
 the client is registered.  When a stream ends, whether because the client
 ended it or because the connection beneath it failed, the provider ends
-the object in an orderly way, as described under "Object Lifetimes".  A
+the object in an orderly way, as described under "Object Lifetimes".  An
+endpoint on which the client never listens lasts until it is closed or
+the client ends, however many calls are placed from it.  A
 client therefore cannot come back to an object after losing its stream,
 and the provider keeps nothing for it to come back to.  Each object has
 at most one such stream, and a request to open a second is refused with
@@ -413,14 +416,14 @@ program registers again when it can reach the new instance.  (IN1)
 ## Endpoints
 
 `Bind` creates an **endpoint**, and does no more than associate the
-client with an address.  What the endpoint is for is settled by the next
-request made on it: `Listen` receives the calls and unconnected packets
-that arrive there, and `Connect`, described under "Placing Calls", places
-a call from it.  Until one of them is issued, anything that arrives for
-the endpoint is dropped.  The provider sends nothing in reply, so that a
+client with an address.  What the client does with the endpoint it asks
+for next: `Listen` receives the calls and unconnected packets that arrive
+there, and `Connect`, described under "Placing Calls", places a call from
+it.  Until the client listens, any call or unconnected packet that arrives
+for the endpoint is dropped.  The provider sends nothing in reply, so that a
 station calling hears what it would hear if its frame had been lost, and
 may well try again after the client has begun to listen.  An endpoint on
-which neither is ever issued is discarded when its client ends.  The
+which the client never listens is discarded when the client ends.  The
 reply to `Bind`, `Bound`, gives the
 endpoint's descriptor and the answer time and backlog it was granted,
 both described under "Answering Calls".  What the name consists of
@@ -429,15 +432,15 @@ SSID, or any SSID of the callsign, and the ports it is bound on, or
 all of them.  A NET/ROM endpoint names a callsign and an SSID, or any
 SSID of the callsign.  One that names its SSID, and so a whole address,
 may also name aliases, each with its quality, to advertise in NODES
-broadcasts while the client listens on it.  Any number of aliases may stand for one address, as KZCHAT,
-KZBBS and KZNODE may all stand for KZ2X-3, and every one of them is
-advertised.  An endpoint that leaves the SSID open may name none, since a
-broadcast must say which address an alias stands for.  A ROSE endpoint names an X.121 address and a
-callsign.  An ARNGLL endpoint names an address on a port, and any
-multicast groups whose packets it wants.  An endpoint
-always names a callsign; there is no endpoint for every callsign at
-once, since on a shared channel that would mean answering other
-stations' calls.  (BN1)
+broadcasts while the client listens on it.  Any number of aliases may
+stand for one address, as KZCHAT, KZBBS and KZNODE may all stand for
+KZ2X-3, and every one of them is advertised.  An endpoint that leaves the
+SSID open may name none, since a broadcast must say which address an
+alias stands for.  A ROSE endpoint names an X.121 address and a callsign.
+An ARNGLL endpoint names an address on a port, and any multicast groups
+whose packets it wants.  An endpoint always names a callsign; there is no
+endpoint for every callsign at once, since on a shared channel that would
+mean answering other stations' calls.  (BN1)
 
 A name belongs to one client at a time.  A second client's attempt to
 bind a name that is already held is refused with `IN_USE`, and an
@@ -451,11 +454,9 @@ if a later identity gives it up.  Where endpoints overlap, the more
 specific one wins: an endpoint naming a particular SSID takes
 precedence over one that leaves the SSID open, and one bound on a
 particular port takes precedence over one bound on every port.  A client
-may bind one name more than once, as it does to place calls from an
-address at which it also listens; what arrives for the name then goes to
+may bind one name more than once; what arrives for the name then goes to
 the endpoint it is listening on, and to the oldest if there are several.
-So a
-station can bind `KZ2X` with any SSID as a catch-all, and still let
+So a station can bind `KZ2X` with any SSID as a catch-all, and still let
 another client bind `KZ2X-7` for a service of its own.  (AN8)
 
 A name may be bound before the station's identity is configured.  A
@@ -486,18 +487,18 @@ never a ringing call, and it reports every drop, in order, with a
 issued is not counted.  The monitor behaves the same way when its client
 falls behind.  (ST8)
 
-An endpoint lasts as long as its stream.  When a client ends its
-`Listen`, or loses the connection that carries it, the endpoint is
-released.  Calls still ringing on it are rejected, the aliases it
-advertised are withdrawn, and calls to its name stop reaching the client.
-Circuits that were answered from it are not affected, since each has a
-stream of its own.  (AN6)
+An endpoint on which a client listens lasts as long as its `Listen`
+stream.  When the client ends the stream, or loses the connection that
+carries it, the endpoint is released.  Calls still ringing on it are
+rejected, the aliases it advertised are withdrawn, and calls to its name
+stop reaching the client.
+Circuits that were answered or placed from it, and calls being placed
+from it, are not affected, since each has a stream of its own.  (AN6)
 
 `Close` releases an endpoint on request.  It is the way to discard one on
-which neither `Listen` nor `Connect` was issued, and the orderly way to
-stop listening: the `Listen` stream delivers what is left, including an
-`Abandoned` for each call that was ringing, and ends normally.  Closing
-an endpoint from which a call is being placed abandons the call.  (AN7)
+which the client is not listening, and the orderly way to stop listening:
+the `Listen` stream delivers what is left, including an `Abandoned` for
+each call that was ringing, and ends normally.  (AN7)
 
 ## Answering Calls
 
@@ -569,9 +570,8 @@ switch at that address is to reach the station called.
 Any of them may carry options for the circuit, each at most once.  An
 AX.25 call goes out on a port the endpoint is bound on.  (LC1, BN2)
 
-An endpoint places one call.  A client that wants to place several, or to
-place one from an address at which it is listening, binds the address
-again for each.
+A client may place any number of calls from an endpoint, one after another
+or at once, and may listen on the same endpoint meanwhile.
 
 The provider routes every call.  If the request gives a route, the
 provider uses it; otherwise it uses what the station has configured
@@ -594,8 +594,8 @@ link to the first neighbor coming up, and NET/ROM's attempts.
 Finally it carries exactly one outcome, `Connected` with the new
 circuit or `Failed` with the reason, and ends.  Because the stream's
 messages are the protocol's own, each protocol's `Connect` belongs to
-that protocol's service.  When the stream ends, the endpoint is released;
-the circuit holds whatever it needs of the address itself.  (DL1)
+that protocol's service.  The endpoint remains when the stream ends.
+(DL1)
 
 `Reject` on a dialed call abandons it.  The client's side ends at once:
 its stream ends with `Failed` and the reason `ABANDONED`, and it will
@@ -675,15 +675,15 @@ arrived, and the cause, until the client attaches and reads them.
 
 ### Packets
 
-A circuit carries **packets**.  Each data message a client writes is
-one packet, and the provider sends it as a unit.  A packet larger
-than a frame is fragmented by the protocol's own means, AX.25 v2.2
+A circuit carries **packets**.  Each data message a client writes is one
+packet, and the provider sends it as a unit.  A packet larger than a
+frame is fragmented by the protocol's own means, AX.25 v2.2
 segmentation, the NET/ROM more-follows flag or the X.25 M bit, and the
-far end reassembles it.  How a provider cuts a packet into frames is
-its own choice, within the circuit's paclen unless the protocol cannot
-count that many fragments, but it never joins two packets into one.  In the other
-direction, each data message the client reads is one packet, as the
-far end sent it.  Where the protocol marks no boundaries, as on an
+far end reassembles it.  How a provider cuts a packet into frames is its
+own choice, within the circuit's paclen unless the protocol cannot count
+that many fragments, but it never joins two packets into one.  In the
+other direction, each data message the client reads is one packet, as
+the far end sent it.  Where the protocol marks no boundaries, as on an
 AX.25 link without segmentation, each frame arrives as a packet of its
 own.  (PK1, PK2)
 
@@ -720,19 +720,18 @@ reader can see it.  (ST7)
 
 ### Control
 
-A client controls its circuit in band, by writing `Control` messages
-on the `Attach` stream among its data, so that each request takes
-effect at its place in the stream.  A `Control` may set one option,
-read one option, or begin an orderly disconnect or an abort.  The
-provider answers every `Control` with exactly one `ControlResponse`,
-in the order the requests were written.  Setting an option answers
-with the option's value as now in effect, which may differ from what
-was asked for, or with a refusal, because the value is out of range
-(`OUT_OF_RANGE`), or because the option cannot be changed on a live
-circuit (`NOT_LIVE`).  Reading one answers with its value, or with
-`NOT_LIVE` on a circuit that has no such option, as a loopback circuit
-has no window.  A refusal is just a response; the stream and the
-circuit carry on.  (CO1, CO2)
+A client controls its circuit in band, by writing `Control` messages on
+the `Attach` stream among its data, so that each request takes effect at
+its place in the stream.  A `Control` may set one option, read one
+option, or begin an orderly disconnect.  The provider answers every
+`Control` with exactly one `ControlResponse`, in the order the requests
+were written.  Setting an option answers with the option's value as now
+in effect, which may differ from what was asked for, or with a refusal,
+because the value is out of range (`OUT_OF_RANGE`), or because the
+option cannot be changed on a live circuit (`NOT_LIVE`).  Reading one
+answers with its value, or with `NOT_LIVE` on a circuit that has no such
+option, as a loopback circuit has no window.  A refusal is just a
+response; the stream and the circuit carry on.  (CO1, CO2)
 
 For example, a client that writes a burst of data, then a `Control`
 shortening paclen, then more data, gets the old paclen for the first
@@ -747,33 +746,39 @@ a live circuit.
 
 ### Ending a Circuit
 
-There are two ways to end a circuit, both written as `Control`
-messages.  An orderly **disconnect** first sends everything the
-client wrote before it, waits for the far end to acknowledge it, and
-only then disconnects; while that happens, the client goes on
-receiving whatever the far end still sends, until the protocol's
-disconnect completes and `Closed` arrives.  None of the protocols has
-a half-close, so a disconnect is not a one-way shutdown; it ends the
-circuit once the data has drained.  An **abort** discards whatever is
-queued and disconnects at once, and can also cut short a disconnect
-already in progress.  On a ROSE circuit, either may give the cause and
-diagnostic its CLEAR REQUEST carries.  Both are the last thing a client
-says, except that either may be asked for again, and an abort may follow
-a disconnect.  Data, or a request to set or read an option, written after
-one ends the stream with `INVALID_ARGUMENT`, while the disconnect or
-abort carries on.  The provider takes a client's writes in order, so an
-abort behind packets it has no room to accept waits with them.  A client
-that finishes its side of the stream without asking for either has asked
-for an orderly disconnect, and may go on reading until `Closed`.  (LC2,
-LC3)
+There are two ways to end a circuit.  An orderly **disconnect** is a
+`Control` message, and takes its place in the stream among the client's
+data.  The provider first sends everything the client wrote before it,
+waits for the far end to acknowledge it, and only then disconnects; while
+that happens, the client goes on receiving whatever the far end still
+sends, until the protocol's disconnect completes and `Closed` arrives.
+None of the protocols has a half-close, so a disconnect is not a one-way
+shutdown; it ends the circuit once the data has drained.  It is the last
+thing a client says on the stream, except that it may be asked for again.
+Data, or a request to set or read an option, written after it ends the
+stream with `INVALID_ARGUMENT`, while the disconnect carries on.  A client
+that finishes its side of the stream without asking for a disconnect has
+asked for one all the same, and may go on reading until `Closed`.  (LC2)
+
+An **abort** discards whatever is queued and disconnects at once.  It is a
+request of its own, `Abort`, which names the circuit, and not a message on
+the stream.  The provider takes what a client writes on the stream in
+order, so a message there would wait behind packets that the provider has
+no room to accept, and it is when the far end has stopped reading that a
+client most needs to abort.  An abort may be asked for at any time after
+the circuit connects, whether or not it has been attached, and cuts short a
+disconnect already in progress.  The circuit's stream then ends with
+`Closed` and the reason `ABORTED`.  On a ROSE circuit, a disconnect or an
+abort may give the cause and diagnostic that its CLEAR REQUEST carries.
+(LC3)
 
 `Closed` is always the last event on the stream:
 data the far end sent before disconnecting, and that the provider
 acknowledged, comes first.  Likewise, every reset and every loss is
 reported before the `Closed` that follows it.  (LC8, LC9)
 
-`Reject` and `Close` succeed on any descriptor the client was given,
-whatever has become of the object, and report what the provider found.
+`Reject`, `Abort` and `Close` succeed on any descriptor the client was
+given, whatever has become of the object, and report what the provider found.
 That includes an object that has ended, and one that
 belonged to an earlier instance, of which nothing is left to end.
 Ending something twice is not an error.  (LC6)
@@ -830,23 +835,23 @@ bind the name instead.
 
 A client asks for frames, stations heard, or both, on some ports or on
 all of them; a request for neither is malformed.  It may filter frames
-by direction, source, destination, AX.25 PID, AX.25 frame kind, or
-link layer.  Each field of a filter is a list of alternatives, and a
-frame must match every field given.  An address in a filter matches
-only the SSID it names, or any SSID if it leaves the SSID open.  AX.25
-and ARNGLL frames have a filter each, and giving one of them and not
-the other leaves out the other's frames.  Each
-frame arrives decoded as a link-layer frame, with its port, time and
-direction, and either the details of how it was received or the mode
-it was sent in.  A frame that cannot be decoded, or that these messages
-cannot describe, arrives as its bytes, and only when neither filter is
-given.  A station is heard when a frame it sent is received, and so is
-each digipeater or relay that has repeated the frame; filters on frames
-do not apply to stations heard.  Decoding stops at the frame; reading the information
-field is the client's business.  APRS is a good example: an APRS
-client watches UI frames with PID 0xF0 on its ports, which catches
-every APRS frame whatever its destination, including those addressed
-to names other clients have bound.
+by direction, source, destination, AX.25 PID, AX.25 frame kind, or link
+layer.  Each field of a filter is a list of alternatives, and a frame
+must match every field given.  An address in a filter matches only the
+SSID it names, or any SSID if it leaves the SSID open.  AX.25 and ARNGLL
+frames have a filter each, and giving one of them and not the other
+leaves out the other's frames.  Each frame arrives decoded as a
+link-layer frame, with its port, time and direction, and either the
+details of how it was received or the mode it was sent in.  A frame that
+cannot be decoded, or that these messages cannot describe, arrives as
+its bytes, and only when neither filter is given.  A station is heard
+when a frame it sent is received, and so is each digipeater or relay
+that has repeated the frame; filters on frames do not apply to stations
+heard.  Decoding stops at the frame; reading the information field is
+the client's business.  APRS is a good example: an APRS client watches
+UI frames with PID 0xF0 on its ports, which catches every APRS frame
+whatever its destination, including those addressed to names other
+clients have bound.
 
 Every received frame a client sees, on the monitor or as a packet
 arriving at an endpoint, says how it was received: over the air, the
@@ -901,12 +906,12 @@ is one.  A circuit that has no other route ends with the reason
 `PORT_DOWN`.
 
 A dialed call fails when the protocol gives up, and is abandoned when
-its `Connect` stream ends, its endpoint is closed or its client ends.  A
-ringing call is rejected when its answer time runs out or its endpoint is
-released, and it ends when the caller gives up.  An endpoint is released
-when its `Listen` or `Connect` stream ends, when it is closed, or when its
-client ends.  A client ends when its `Register` stream does, or when the
-provider stops.  None of these waits for a time to pass.
+its `Connect` stream or its client ends.  A ringing call is rejected
+when its answer time runs out or its endpoint is released, and it ends
+when the caller gives up.  An endpoint is released when its `Listen`
+stream ends, when it is closed, or when its client ends.  A client ends
+when its `Register` stream does, or when the provider stops.  None of
+these waits for a time to pass.
 
 Nothing is ever simply left behind.  Every link and every call belongs,
 at any moment, either to a client's object or to the provider while it
@@ -1017,13 +1022,14 @@ radio or a wire, its bit rate, its largest frame, its default
 modulation and framing, and the modes it offers.
 
 `CircuitStat` gives one circuit's figures, by its descriptor: packets,
-bytes and frames sent and received, retransmissions, the rejects sent
-to ask for what went missing on the way here, the smoothed round-trip
-time, the window in use, what is outstanding, how long it has been since
-the far end was last heard, and the link the circuit runs over.  A client that wants to watch its send queue drain polls
-`CircuitStat`.  `Objects` is the station's netstat: every endpoint,
-call and circuit, of every client, by number, with each circuit's
-figures, and with the descriptors of those that are the caller's own.
+bytes and frames sent and received, retransmissions, the rejects sent to
+ask for what went missing on the way here, the smoothed round-trip time,
+the window in use, what is outstanding, how long it has been since the
+far end was last heard, and the link the circuit runs over.  A client
+that wants to watch its send queue drain polls `CircuitStat`.  `Objects`
+is the station's netstat: every endpoint, call and circuit, of every
+client, by number, with each circuit's figures, and with the descriptors
+of those that are the caller's own.
 
 ## Errors
 
@@ -1160,12 +1166,12 @@ A node is to answer NET/ROM calls to GB7XYZ, alias XYZBBS.  The
 station's identity names GB7XYZ as the NET/ROM node.  The node program
 binds a NET/ROM endpoint for GB7XYZ, advertising XYZBBS, and opens
 `Listen` on it, and from then on the provider broadcasts NODES; it
-announces the node only while a client listens at the node's address.  When GB7ABC
-sends a CONNECT REQUEST on behalf of its user G4ABC, a `Ring` arrives
-naming them.  The node answers, and gets a circuit; or rejects, and
-GB7ABC receives a CONNECT ACK with the choke flag; or does neither,
-and when the answer time runs out the provider rejects the call itself
-and `Unanswered` arrives.
+announces the node only while a client listens at the node's address.
+When GB7ABC sends a CONNECT REQUEST on behalf of its user G4ABC, a
+`Ring` arrives naming them.  The node answers, and gets a circuit; or
+rejects, and GB7ABC receives a CONNECT ACK with the choke flag; or does
+neither, and when the answer time runs out the provider rejects the call
+itself and `Unanswered` arrives.
 
 ### Losing the Connection
 

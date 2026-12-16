@@ -70,8 +70,8 @@ decided:
    connects, and AGWPE announces DISCONNECTED before the link drops.
 
 Where each system gets the callsigns it answers to, and what it does
-with a call to one of them, decided what the station's identity holds (SI1, SI2) and how
-packetd dispatches what arrives (DP1 to DP9):
+with a call to one of them, decided what the station's identity holds
+(SI1, SI2) and how packetd dispatches what arrives (DP1 to DP9):
 
 | | Linux | LinBPQ | JNOS2 |
 |---|---|---|---|
@@ -106,8 +106,8 @@ against it (2026-10-13):
 > circuit would remain "live" until explicitly closed or reaped.
 > That's what the "Disconnect" RPC is supposed to be.
 
-Hence the server-side objects of "Objects and Descriptors".  Two other models were
-rejected:
+Hence the server-side objects of "Objects and Descriptors".  Two other
+models were rejected:
 
 - **A socket is a stream.**  It ties the circuit's lifetime to a gRPC
   call.
@@ -145,7 +145,10 @@ its stream is opened.  The order in which a client takes its steps is the
 owner's as well (2026-12-16): "Bind merely creates an endpoint, thus
 associating some client with an address.  Until the client issues a Listen
 or Connect on it, anything arriving for that endpoint should be dropped."
-`Connect` on an endpoint replaces `Dial`, which named its own source.
+`Connect` on an endpoint replaces `Dial`, which named its own source.  The
+endpoint stays when the call it placed connects or fails, as an XTI
+endpoint stays bound, so that a client may call out from the endpoint it
+listens on.
 
 ## 5. The 2026-10-19 redesign
 
@@ -182,9 +185,11 @@ packet radio better.  What the survey found, and what was taken:
   `t_rcvconnect` waits for an asynchronous connect's confirmation.
   `t_getinfo` reports a provider's limits, including its largest unit
   (TSDU).  `T_MORE` keeps a record's boundary across several calls.
-  XTI reports a result for each option.  Taken: answering before
-  confirming; the largest packet a circuit reports (PK3); `T_MORE`'s
-  idea, inside the implementation (PK1).  Not taken: a status per
+  XTI reports a result for each option.  `t_snddis`, the abortive
+  release, is a call apart from `t_snd`, and may lose data already sent.
+  Taken: answering before confirming; the largest packet a circuit
+  reports (PK3); `T_MORE`'s idea, inside the implementation (PK1); an
+  abort that is a request apart from the data (LC3).  Not taken: a status per
   option, since typed options and the option in effect say the same
   (CO1).
 - **DECnet** under VMS (QIO, ASTs, the network mailbox) and RSX-11.
@@ -221,9 +226,9 @@ packet radio better.  What the survey found, and what was taken:
 
 ### 5.3 Typestate and names
 
-The owner chose full typestate: each state with its own operations is
-an object of its own, and a transition gives a new descriptor
-("Objects and Descriptors").  Of the alternatives, typing only the ringing call left
+The owner chose full typestate: each state with its own operations is an
+object of its own, and a transition gives a new descriptor ("Objects and
+Descriptors").  Of the alternatives, typing only the ringing call left
 data writable before a call connected, and one descriptor for every
 state left misuse to a run-time `WRONG_STATE`.
 
@@ -364,6 +369,7 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Neighbors | A callsign on a port; configured by the station through their own RPCs, learned and tracked by the implementation (NB1 to NB3; 2026-10-19). |
 | Port description | A port reports its medium, bit rate, largest frame, default mode and the modes it offers; a modem's and channel's names stay out ("Information and Statistics"; 2026-10-13, revised 2026-10-19). |
 | Control | In band on a circuit's stream, one `ControlResponse` for each `Control`; options one at a time; circuits only (CO1, CO2; 2026-10-19). |
+| Abort | A request of its own, as XTI's `t_snddis` is, so that it never waits behind data; in place of the message on the stream (LC3; 2026-12-16). |
 | Statistics | Per circuit (`CircuitStat`) and per neighbor (`NeighborStat`), queried; no reception data on circuit packets; `Outstanding` removed ("Information and Statistics", NB3, "Monitoring"; 2026-10-19). |
 | Encoding | Protobuf, with per-protocol types generated from generic definitions (5.7; 2026-10-19). |
 | Dialing | `Connect` places a call from a bound endpoint, and returns the call's stream: its descriptor, progress, then `Connected` or `Failed`.  Ending the stream abandons the call, as `Reject` does (LC4, LC5; 2026-12-16). |
@@ -435,9 +441,9 @@ under two statuses, or were both a status and a `Local` reason.  The
 rule is now one of time: a request that is refused makes nothing and is
 a status, and something that existed and ended has a reason.
 
-**Nothing follows a goodbye (LC5).**  Data written after a `Disconnect`
-or `Abort` is a client's mistake, and ends its stream, but the far end
-is owed the orderly end it was promised.
+**Nothing follows a goodbye (LC2).**  Data written after a `Disconnect`
+is a client's mistake, and ends its stream, but the far end is owed the
+orderly end it was promised.
 
 **NET/ROM aliases (BN1).**  An alias in NODES must name one station, so
 the identity's alias cannot be advertised by an endpoint, nor any alias
