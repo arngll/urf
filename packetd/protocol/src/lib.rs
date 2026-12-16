@@ -2,14 +2,10 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
-pub mod station;
 pub mod timers;
-pub(crate) mod wire;
 
 pub mod arngll;
-pub mod arp;
 pub mod ax25;
-pub mod ip;
 pub mod netrom;
 pub mod rose;
 pub mod seq;

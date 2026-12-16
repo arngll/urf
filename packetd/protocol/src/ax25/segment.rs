@@ -16,7 +16,7 @@ use winnow::binary;
 use winnow::error::EmptyError;
 use winnow::prelude::*;
 
-use crate::wire::Input;
+use urf::codec::wire::Input;
 use urf_protocol::ax25::Pid;
 
 /// Segment header overhead: 1 byte control + 1 byte original PID (first segment)

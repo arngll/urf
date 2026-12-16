@@ -22,7 +22,7 @@ use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use crate::wire::Input;
+use urf::codec::wire::Input;
 
 /// A beacon's payload.
 #[derive(Debug, Clone, PartialEq, Eq)]

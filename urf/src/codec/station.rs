@@ -12,8 +12,8 @@ use bitfield_struct::bitfield;
 
 use winnow::error::{FromExternalError, ParserError};
 
-use crate::wire::{self, Input};
-use urf::types::station::{Callsign, Id, Ssid};
+use crate::codec::wire::{self, Input};
+use crate::types::station::{Callsign, Id, Ssid};
 
 // ---------------------------------------------------------------------------
 // Shared shifted-ASCII decode
@@ -126,26 +126,26 @@ pub(crate) struct SsidByte {
 /// destination/source → command/response flag, digipeater → has-been-repeated.
 /// `WireId` stores the raw bit; the frame parser interprets it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct WireId {
+pub struct WireId {
     /// The logical station identity (callsign + SSID).
-    pub(crate) id: Id,
+    pub id: Id,
     /// Bit 7 of the SSID byte: command/response for dst/src, has-been-repeated
     /// for digipeaters.  Interpretation depends on address chain position.
-    pub(crate) c_or_h: bool,
+    pub c_or_h: bool,
     /// Reserved bits 5–6 of the SSID byte (spec says both set to 1; stored raw).
-    pub(crate) reserved: u8,
+    pub reserved: u8,
 }
 
 impl WireId {
     /// Construct a `WireId` with spec-compliant reserved bits (both set to 1).
-    pub(crate) fn new(id: Id, c_or_h: bool) -> Self {
+    pub fn new(id: Id, c_or_h: bool) -> Self {
         Self { id, c_or_h, reserved: 3 }
     }
 
     /// The subfield off the wire, and its extension bit, which is not
     /// stored: the frame's parser reads it to know whether another
     /// subfield follows.
-    pub(crate) fn parser<'a, E: wire::Error<'a, DecodeError>>(
+    pub fn parser<'a, E: wire::Error<'a, DecodeError>>(
         input: &mut Input<'a>,
     ) -> Result<(Self, bool), E> {
         let (call, sb) = subfield(input)?;
@@ -191,5 +191,7 @@ impl WireId {
 // Tests
 // ---------------------------------------------------------------------------
 
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;

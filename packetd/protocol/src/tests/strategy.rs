@@ -10,36 +10,15 @@ use proptest::prelude::*;
 use crate::arngll::beacon::{Beacon, Caps, MAX_PROTOCOL, MacCommand, Nonce, Param, SignalReport};
 use crate::ax25::frame::{Body, CommandResponse, Frame, Path, Unnumbered};
 use crate::ax25::xid::{Classes, HdlcOptions, XidParams};
-use crate::netrom::frame::Frame as NetRomFrame;
-use crate::netrom::header::{
-    CircuitT1, ConnectRequestInfo, NetworkHeader, NodeAddress, TransportHeader,
-};
 use crate::netrom::inp3::{Flags, Rif, Rip, RipOption, RttMessage, TargetTime};
-use crate::netrom::routing::{Nodes, NodesEntry};
-use crate::rose::facility::{Facilities, Failed, MAX_DIGIS, Party};
-use crate::rose::packet::{Cause, Lci, Packet, PacketBody};
-use crate::seq::Mod8;
-use crate::station::WireId;
+use urf::codec::station::testing::wire_id;
 use urf::types::netrom::Alias;
-use urf::types::netrom::routing::Quality;
-use urf::types::rose::Address;
-use urf::types::rose::Digit;
 use urf::types::station::testing;
 use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, SupervisoryKind, UnnumberedKind};
-use urf_protocol::netrom::Opcode;
 use urf_protocol::seq::Seq;
 
 /// Proptest's case count for every codec property.
 pub(crate) const CASES: u32 = 1024;
-
-/// An address subfield with any C/H bit and any reserved bits.
-pub(crate) fn wire_id() -> impl Strategy<Value = WireId> {
-    (testing::any_id(), any::<bool>(), 0u8..4).prop_map(|(id, c_or_h, reserved)| WireId {
-        id,
-        c_or_h,
-        reserved,
-    })
-}
 
 /// Either modulus.
 pub(crate) fn modulus() -> impl Strategy<Value = Modulus> {
@@ -112,7 +91,7 @@ pub(crate) fn frame(modulus: Modulus) -> impl Strategy<Value = Frame> {
                     }
                     ControlField::U { kind, poll_final } => {
                         let pid = [u8::from(pid)];
-                        let kind = Unnumbered::read(kind, &mut crate::wire::Input::new(&pid))
+                        let kind = Unnumbered::read(kind, &mut urf::codec::wire::Input::new(&pid))
                             .expect("a PID for a UI frame");
                         Body::U { kind, poll_final, info }
                     }
@@ -146,18 +125,6 @@ pub(crate) fn xid_params() -> impl Strategy<Value = XidParams> {
         })
 }
 
-/// A node's address in a NET/ROM header.
-pub(crate) fn node_address() -> impl Strategy<Value = NodeAddress> {
-    testing::any_id().prop_map(NodeAddress::from)
-}
-
-/// Six characters as a NODES broadcast holds them, spaces and all.
-pub(crate) fn alias() -> impl Strategy<Value = Alias> {
-    prop::collection::vec(0x20u8..=0x7A, 6).prop_map(|bytes| {
-        Alias::try_from(<[u8; 6]>::try_from(bytes).expect("six bytes")).expect("an alias's range")
-    })
-}
-
 /// One to six letters and digits, space-padded: an alias as INP3
 /// trims and pads it.
 pub(crate) fn trimmed_alias() -> impl Strategy<Value = Alias> {
@@ -166,72 +133,6 @@ pub(crate) fn trimmed_alias() -> impl Strategy<Value = Alias> {
         bytes[..text.len()].copy_from_slice(text.as_bytes());
         Alias::try_from(bytes).expect("letters and digits are an alias")
     })
-}
-
-/// An origin, a destination and a time to live.
-pub(crate) fn network_header() -> impl Strategy<Value = NetworkHeader> {
-    (node_address(), node_address(), any::<u8>())
-        .prop_map(|(origin, destination, ttl)| NetworkHeader::new(origin, destination, ttl))
-}
-
-fn opcode() -> impl Strategy<Value = Opcode> {
-    prop::sample::select(vec![
-        Opcode::Datagram,
-        Opcode::ConnectRequest,
-        Opcode::ConnectAck,
-        Opcode::DisconnectRequest,
-        Opcode::DisconnectAck,
-        Opcode::Information,
-        Opcode::InformationAck,
-    ])
-}
-
-/// Any circuit, sequence numbers, opcode and flags.
-pub(crate) fn transport_header() -> impl Strategy<Value = TransportHeader> {
-    (any::<[u8; 4]>(), opcode(), any::<[bool; 3]>()).prop_map(
-        |([index, id, tx, rx], opcode, [more, nak, choke])| {
-            TransportHeader::new(index, id, tx, rx, opcode).with_flags(more, nak, choke)
-        },
-    )
-}
-
-/// A connect request's window, user and node, and the T1 a BPQ node
-/// adds, or none.
-pub(crate) fn connect_request() -> impl Strategy<Value = ConnectRequestInfo> {
-    (
-        any::<u8>(),
-        testing::any_id(),
-        testing::any_id(),
-        proptest::option::of(
-            (0..=0x0FFFu16)
-                .prop_map(|seconds| CircuitT1::new(seconds).expect("twelve bits of seconds")),
-        ),
-    )
-        .prop_map(|(window, user, node, t1)| ConnectRequestInfo { window, user, node, t1 })
-}
-
-/// A NET/ROM frame: both headers and any payload.
-pub(crate) fn netrom_frame() -> impl Strategy<Value = NetRomFrame> {
-    (network_header(), transport_header(), prop::collection::vec(any::<u8>(), 0..236))
-        .prop_map(|(network, transport, info)| NetRomFrame::new(network, &transport, &info))
-}
-
-/// A NODES destination.
-pub(crate) fn nodes_entry() -> impl Strategy<Value = NodesEntry> {
-    (testing::any_id(), alias(), testing::any_id(), any::<u8>()).prop_map(
-        |(destination, alias, best_neighbor, quality)| NodesEntry {
-            destination,
-            alias,
-            best_neighbor,
-            quality: Quality::new(quality),
-        },
-    )
-}
-
-/// A NODES broadcast.
-pub(crate) fn nodes() -> impl Strategy<Value = Nodes> {
-    (alias(), prop::collection::vec(nodes_entry(), 0..12))
-        .prop_map(|(alias, entries)| Nodes { alias, entries })
 }
 
 /// An INP3 option as the parser gives one back: an alias of one to
@@ -285,79 +186,6 @@ pub(crate) fn rtt_message() -> impl Strategy<Value = RttMessage> {
                 software,
                 flags: Flags { inp, max_rtt, max_hops, ip: None },
             }
-        })
-}
-
-/// Ten decimal digits.
-pub(crate) fn rose_address() -> impl Strategy<Value = Address> {
-    prop::array::uniform10(0u8..10).prop_map(|digits| {
-        Address::from_nibbles(digits.map(|d| Digit::try_from(d).expect("under ten")))
-    })
-}
-
-fn lci() -> impl Strategy<Value = Lci> {
-    (0u16..=0x0FFF).prop_map(|value| Lci::try_from(value).expect("twelve bits"))
-}
-
-fn three_bits() -> impl Strategy<Value = Seq<Mod8>> {
-    (0u8..8).prop_map(|value| Seq::wrapping(value, Mod8))
-}
-
-/// Any packet body, as the parser gives one back.
-fn packet_body() -> impl Strategy<Value = PacketBody> {
-    let bytes = || prop::collection::vec(any::<u8>(), 0..64).prop_map(Bytes::from);
-    prop_oneof![
-        (rose_address(), rose_address(), bytes()).prop_map(|(dest, src, facilities)| {
-            PacketBody::CallRequest { dest, src, facilities }
-        }),
-        Just(PacketBody::CallAccepted),
-        (any::<u8>(), any::<u8>(), bytes()).prop_map(|(cause, diagnostic, facilities)| {
-            PacketBody::ClearRequest { cause: Cause::from(cause), diagnostic, facilities }
-        }),
-        Just(PacketBody::ClearConfirmation),
-        (any::<u8>(), any::<u8>()).prop_map(|(cause, diagnostic)| PacketBody::ResetRequest {
-            cause: Cause::from(cause),
-            diagnostic,
-        }),
-        Just(PacketBody::ResetConfirmation),
-        (any::<u8>(), any::<u8>()).prop_map(|(cause, diagnostic)| PacketBody::RestartRequest {
-            cause: Cause::from(cause),
-            diagnostic,
-        }),
-        Just(PacketBody::RestartConfirmation),
-        any::<u8>().prop_map(|code| PacketBody::Diagnostic { code }),
-        (three_bits(), three_bits(), any::<bool>(), any::<bool>(), bytes())
-            .prop_map(|(ns, nr, q, more, data)| PacketBody::Data { ns, nr, q, more, data }),
-        three_bits().prop_map(|nr| PacketBody::Rr { nr }),
-        three_bits().prop_map(|nr| PacketBody::Rnr { nr }),
-        three_bits().prop_map(|nr| PacketBody::Rej { nr }),
-    ]
-}
-
-/// A packet on any logical channel.
-pub(crate) fn rose_packet() -> impl Strategy<Value = Packet> {
-    (lci(), packet_body()).prop_map(|(lci, body)| Packet { lci, body })
-}
-
-fn party() -> impl Strategy<Value = Party> {
-    (rose_address(), testing::any_id(), prop::collection::vec(testing::any_id(), 0..=MAX_DIGIS))
-        .prop_map(|(address, call, digis)| Party { address, call, digis })
-}
-
-/// Facilities naming both parties, and perhaps a random number and a
-/// failed station.
-pub(crate) fn facilities() -> impl Strategy<Value = Facilities> {
-    (
-        party(),
-        party(),
-        prop::option::of(any::<u16>()),
-        prop::option::of((testing::any_id(), rose_address())),
-    )
-        .prop_map(|(called, calling, rand, failed)| Facilities {
-            called,
-            calling,
-            rand,
-            failed: failed.map(|(call, address)| Failed { call, address }),
         })
 }
 

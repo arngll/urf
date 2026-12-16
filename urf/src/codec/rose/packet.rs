@@ -12,14 +12,14 @@ use bitfield_struct::bitfield;
 use bytes::Bytes;
 use std::fmt;
 
-use urf::types::rose::Address;
+use crate::types::rose::Address;
 use winnow::combinator::preceded;
 use winnow::error::ParserError;
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use crate::seq::Mod8;
-use crate::wire::{self, Input};
+use crate::codec::wire::{self, Input};
+use urf_protocol::seq::Mod8;
 use urf_protocol::seq::Seq;
 
 // Wire constants (from Linux kernel include/net/rose.h).

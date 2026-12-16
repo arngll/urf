@@ -2,6 +2,7 @@
 
 use super::*;
 use urf_protocol::ax25::Modulus;
+use urf_protocol::seq::Mod8;
 
 impl<M: Modulo, T> Unacknowledged<M, T> {
     /// Start counting from `seq`, for a test that wants the wrap.

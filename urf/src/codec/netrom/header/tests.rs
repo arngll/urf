@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::types::station::testing::id;
+use crate::types::station::testing::id;
 
 fn make_node_addr(call: &str, ssid: u8) -> [u8; 7] {
     let id = station::Id::try_from(

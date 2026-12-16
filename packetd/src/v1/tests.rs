@@ -1485,7 +1485,7 @@ async fn the_monitor_tells_who_was_heard_and_through_whom() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_monitor_decodes_a_connect_request_with_its_window_its_user_and_its_node() {
-    use protocol::netrom::header::{
+    use urf::codec::netrom::header::{
         ConnectRequestInfo, NetworkHeader, NodeAddress, TransportHeader,
     };
     use urf_protocol::netrom::Opcode;
@@ -1498,7 +1498,7 @@ async fn the_monitor_decodes_a_connect_request_with_its_window_its_user_and_its_
         .unwrap()
         .into_inner();
     let request = ConnectRequestInfo { window: 4, user: id("KF7HVM"), node: id("N7LEM"), t1: None };
-    let netrom = protocol::netrom::frame::Frame::new(
+    let netrom = urf::codec::netrom::frame::Frame::new(
         NetworkHeader::new(NodeAddress::from(id("G8BPQ")), NodeAddress::from(id("W1AW")), 7),
         &TransportHeader::new(1, 2, 0, 0, Opcode::ConnectRequest),
         &request.encode(),
@@ -1567,7 +1567,7 @@ async fn a_live_circuit_takes_a_new_paclen() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_monitor_decodes_a_rose_clear_request() {
-    use protocol::rose::packet::{Cause, Lci, Packet, PacketBody};
+    use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
     let engine = engine().await;
     let mut client = registered(&engine.address).await;
     let mut watching = client

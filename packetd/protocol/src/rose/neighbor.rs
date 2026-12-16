@@ -17,8 +17,8 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use super::packet::{Cause, Lci, Packet, PacketBody};
 use crate::timers::TimerChange;
+use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
 
 /// Linux's T0: RESTART REQUEST again after this long unanswered.
 pub const T0: Duration = Duration::from_secs(180);

@@ -14,3 +14,6 @@ pub fn label(id: &crate::types::station::Id, alias: Option<&Alias>) -> String {
         None => id.to_string(),
     }
 }
+
+#[cfg(any(test, feature = "test-util"))]
+pub mod testing;

@@ -19,7 +19,7 @@ use winnow::prelude::*;
 use winnow::{binary, token};
 
 use super::state::{Compression, NegotiatedParams, RejectMode, WindowSize};
-use crate::wire::Input;
+use urf::codec::wire::Input;
 use urf_protocol::ax25::Modulus;
 
 // Wire format constants.

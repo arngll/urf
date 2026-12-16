@@ -2,12 +2,12 @@
 
 use std::net::Ipv4Addr;
 
-use urf::types::ip::{Header, Ports};
+use crate::types::ip::{Header, Ports};
 use winnow::binary;
 use winnow::error::ParserError;
 use winnow::prelude::*;
 
-use crate::wire::{self, Input};
+use crate::codec::wire::{self, Input};
 
 const HEADER: usize = 20;
 const VERSION: u8 = 4;

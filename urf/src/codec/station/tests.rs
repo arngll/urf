@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::types::station::testing;
+use crate::types::station::testing;
 
 // --- Ssid ---
 
@@ -17,7 +17,7 @@ fn ssid_fifteen_is_valid() {
 
 #[test]
 fn ssid_sixteen_is_error() {
-    assert_eq!(Ssid::try_from(16u8), Err(urf::types::station::Error::SsidOutOfRange(16)));
+    assert_eq!(Ssid::try_from(16u8), Err(crate::types::station::Error::SsidOutOfRange(16)));
 }
 
 // --- Id parsing ---
@@ -320,7 +320,8 @@ mod properties {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::tests::strategy;
+    use crate::codec::station::testing::wire_id;
+    use crate::codec::strategy;
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(strategy::CASES))]
@@ -337,7 +338,7 @@ mod properties {
 
         #[test]
         fn a_subfield_decodes_to_what_encoded_it(
-            wire in strategy::wire_id(),
+            wire in wire_id(),
             extension in any::<bool>(),
         ) {
             prop_assert_eq!(WireId::decode(wire.encode(extension)), Ok((wire, extension)));

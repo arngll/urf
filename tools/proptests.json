@@ -47,32 +47,32 @@
     "round_trip": "protocol ax25::xid::tests::properties::xid_parameters_parse_back",
     "never_panics": "protocol ax25::xid::tests::properties::any_info_parses_or_is_refused"
   },
-  "packetd/protocol/src/netrom/frame.rs::Frame": {
-    "round_trip": "protocol netrom::property_tests::a_frame_parses_back",
-    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  "urf/src/codec/netrom/frame.rs::Frame": {
+    "round_trip": "urf codec::netrom::property_tests::a_frame_parses_back",
+    "never_panics": "urf codec::netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
-  "packetd/protocol/src/netrom/header.rs::CircuitT1": {
-    "covered_by": "packetd/protocol/src/netrom/header.rs::ConnectRequestInfo"
+  "urf/src/codec/netrom/header.rs::CircuitT1": {
+    "covered_by": "urf/src/codec/netrom/header.rs::ConnectRequestInfo"
   },
-  "packetd/protocol/src/netrom/header.rs::ConnectAckInfo": {
-    "round_trip": "protocol netrom::property_tests::a_connect_ack_parses_back",
-    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  "urf/src/codec/netrom/header.rs::ConnectAckInfo": {
+    "round_trip": "urf codec::netrom::property_tests::a_connect_ack_parses_back",
+    "never_panics": "urf codec::netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
-  "packetd/protocol/src/netrom/header.rs::ConnectRequestInfo": {
-    "round_trip": "protocol netrom::property_tests::a_connect_request_parses_back",
-    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  "urf/src/codec/netrom/header.rs::ConnectRequestInfo": {
+    "round_trip": "urf codec::netrom::property_tests::a_connect_request_parses_back",
+    "never_panics": "urf codec::netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
-  "packetd/protocol/src/netrom/header.rs::NetworkHeader": {
-    "round_trip": "protocol netrom::property_tests::a_network_header_parses_back",
-    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  "urf/src/codec/netrom/header.rs::NetworkHeader": {
+    "round_trip": "urf codec::netrom::property_tests::a_network_header_parses_back",
+    "never_panics": "urf codec::netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
-  "packetd/protocol/src/netrom/header.rs::NodeAddress": {
-    "round_trip": "protocol netrom::property_tests::a_node_address_parses_back",
-    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  "urf/src/codec/netrom/header.rs::NodeAddress": {
+    "round_trip": "urf codec::netrom::property_tests::a_node_address_parses_back",
+    "never_panics": "urf codec::netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
-  "packetd/protocol/src/netrom/header.rs::TransportHeader": {
-    "round_trip": "protocol netrom::property_tests::a_transport_header_parses_back",
-    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  "urf/src/codec/netrom/header.rs::TransportHeader": {
+    "round_trip": "urf codec::netrom::property_tests::a_transport_header_parses_back",
+    "never_panics": "urf codec::netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
   "packetd/protocol/src/netrom/inp3.rs::Flags": {
     "covered_by": "packetd/protocol/src/netrom/inp3.rs::RttMessage"
@@ -91,38 +91,38 @@
     "round_trip": "protocol netrom::property_tests::an_rtt_message_parses_back",
     "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
-  "packetd/protocol/src/netrom/routing.rs::Nodes": {
-    "round_trip": "protocol netrom::property_tests::a_nodes_broadcast_parses_back",
-    "never_panics": "protocol netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  "urf/src/codec/netrom/nodes.rs::Nodes": {
+    "round_trip": "urf codec::netrom::property_tests::a_nodes_broadcast_parses_back",
+    "never_panics": "urf codec::netrom::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
-  "packetd/protocol/src/netrom/routing.rs::NodesEntry": {
-    "covered_by": "packetd/protocol/src/netrom/routing.rs::Nodes"
+  "urf/src/codec/netrom/nodes.rs::NodesEntry": {
+    "covered_by": "urf/src/codec/netrom/nodes.rs::Nodes"
   },
   "packetd/protocol/src/rose/access.rs::Access": {
     "round_trip": "protocol rose::property_tests::an_address_written_after_a_switch_reads_back",
     "never_panics": "protocol rose::property_tests::any_fields_after_a_switch_are_read_or_refused"
   },
-  "packetd/protocol/src/rose/facility.rs::Facilities": {
-    "round_trip": "protocol rose::property_tests::facilities_parse_back",
-    "never_panics": "protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  "urf/src/codec/rose/facility.rs::Facilities": {
+    "round_trip": "urf codec::rose::property_tests::facilities_parse_back",
+    "never_panics": "urf codec::rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
-  "packetd/protocol/src/rose/facility.rs::Failed": {
-    "round_trip": "protocol rose::property_tests::a_failed_station_parses_back",
-    "never_panics": "protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  "urf/src/codec/rose/facility.rs::Failed": {
+    "round_trip": "urf codec::rose::property_tests::a_failed_station_parses_back",
+    "never_panics": "urf codec::rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
-  "packetd/protocol/src/rose/packet.rs::Lci": {
-    "covered_by": "packetd/protocol/src/rose/packet.rs::Packet"
+  "urf/src/codec/rose/packet.rs::Lci": {
+    "covered_by": "urf/src/codec/rose/packet.rs::Packet"
   },
-  "packetd/protocol/src/rose/packet.rs::Packet": {
-    "round_trip": "protocol rose::property_tests::a_packet_parses_back",
-    "never_panics": "protocol rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
+  "urf/src/codec/rose/packet.rs::Packet": {
+    "round_trip": "urf codec::rose::property_tests::a_packet_parses_back",
+    "never_panics": "urf codec::rose::property_tests::any_bytes_parse_or_are_refused_and_what_parses_displays"
   },
   "packetd/protocol/src/seq.rs::ReceiveWindow<M, T>": {
     "not_a_codec": "read takes a delivered frame out of the window; it decodes no bytes"
   },
-  "packetd/protocol/src/station.rs::WireId": {
-    "round_trip": "protocol station::tests::properties::a_subfield_decodes_to_what_encoded_it",
-    "never_panics": "protocol station::tests::properties::any_seven_bytes_decode_or_are_refused"
+  "urf/src/codec/station.rs::WireId": {
+    "round_trip": "urf codec::station::tests::properties::a_subfield_decodes_to_what_encoded_it",
+    "never_panics": "urf codec::station::tests::properties::any_seven_bytes_decode_or_are_refused"
   },
   "packetd/src/beacon.rs::Beacons": {
     "not_a_codec": "frame builds the UI frames a beacon sends; it reads no bytes"

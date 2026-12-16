@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: ISC
+
+use bytes::Bytes;
+use proptest::prelude::*;
+use urf_protocol::netrom::Opcode;
+use urf_protocol::seq::{Mod8, Seq};
+
+use super::netrom::frame::Frame;
+use super::netrom::header::{
+    CircuitT1, ConnectRequestInfo, NetworkHeader, NodeAddress, TransportHeader,
+};
+use super::netrom::nodes::{Nodes, NodesEntry};
+use super::rose::facility::{Facilities, Failed, MAX_DIGIS, Party};
+use super::rose::packet::{Cause, Lci, Packet, PacketBody};
+use crate::types::netrom::routing::Quality;
+use crate::types::netrom::testing::alias;
+use crate::types::rose::testing::rose_address;
+use crate::types::station::testing;
+
+pub(crate) const CASES: u32 = 1024;
+
+/// A node's address in a NET/ROM header.
+pub(crate) fn node_address() -> impl Strategy<Value = NodeAddress> {
+    testing::any_id().prop_map(NodeAddress::from)
+}
+
+/// An origin, a destination and a time to live.
+pub(crate) fn network_header() -> impl Strategy<Value = NetworkHeader> {
+    (node_address(), node_address(), any::<u8>())
+        .prop_map(|(origin, destination, ttl)| NetworkHeader::new(origin, destination, ttl))
+}
+
+fn opcode() -> impl Strategy<Value = Opcode> {
+    prop::sample::select(vec![
+        Opcode::Datagram,
+        Opcode::ConnectRequest,
+        Opcode::ConnectAck,
+        Opcode::DisconnectRequest,
+        Opcode::DisconnectAck,
+        Opcode::Information,
+        Opcode::InformationAck,
+    ])
+}
+
+/// Any circuit, sequence numbers, opcode and flags.
+pub(crate) fn transport_header() -> impl Strategy<Value = TransportHeader> {
+    (any::<[u8; 4]>(), opcode(), any::<[bool; 3]>()).prop_map(
+        |([index, id, tx, rx], opcode, [more, nak, choke])| {
+            TransportHeader::new(index, id, tx, rx, opcode).with_flags(more, nak, choke)
+        },
+    )
+}
+
+/// A connect request's window, user and node, and the T1 a BPQ node
+/// adds, or none.
+pub(crate) fn connect_request() -> impl Strategy<Value = ConnectRequestInfo> {
+    (
+        any::<u8>(),
+        testing::any_id(),
+        testing::any_id(),
+        proptest::option::of(
+            (0..=0x0FFFu16)
+                .prop_map(|seconds| CircuitT1::new(seconds).expect("twelve bits of seconds")),
+        ),
+    )
+        .prop_map(|(window, user, node, t1)| ConnectRequestInfo { window, user, node, t1 })
+}
+
+/// A NET/ROM frame: both headers and any payload.
+pub(crate) fn netrom_frame() -> impl Strategy<Value = Frame> {
+    (network_header(), transport_header(), prop::collection::vec(any::<u8>(), 0..236))
+        .prop_map(|(network, transport, info)| Frame::new(network, &transport, &info))
+}
+
+/// A NODES destination.
+pub(crate) fn nodes_entry() -> impl Strategy<Value = NodesEntry> {
+    (testing::any_id(), alias(), testing::any_id(), any::<u8>()).prop_map(
+        |(destination, alias, best_neighbor, quality)| NodesEntry {
+            destination,
+            alias,
+            best_neighbor,
+            quality: Quality::new(quality),
+        },
+    )
+}
+
+/// A NODES broadcast.
+pub(crate) fn nodes() -> impl Strategy<Value = Nodes> {
+    (alias(), prop::collection::vec(nodes_entry(), 0..12))
+        .prop_map(|(alias, entries)| Nodes { alias, entries })
+}
+
+fn lci() -> impl Strategy<Value = Lci> {
+    (0u16..=0x0FFF).prop_map(|value| Lci::try_from(value).expect("twelve bits"))
+}
+
+fn three_bits() -> impl Strategy<Value = Seq<Mod8>> {
+    (0u8..8).prop_map(|value| Seq::wrapping(value, Mod8))
+}
+
+/// Any packet body, as the parser gives one back.
+fn packet_body() -> impl Strategy<Value = PacketBody> {
+    let bytes = || prop::collection::vec(any::<u8>(), 0..64).prop_map(Bytes::from);
+    prop_oneof![
+        (rose_address(), rose_address(), bytes()).prop_map(|(dest, src, facilities)| {
+            PacketBody::CallRequest { dest, src, facilities }
+        }),
+        Just(PacketBody::CallAccepted),
+        (any::<u8>(), any::<u8>(), bytes()).prop_map(|(cause, diagnostic, facilities)| {
+            PacketBody::ClearRequest { cause: Cause::from(cause), diagnostic, facilities }
+        }),
+        Just(PacketBody::ClearConfirmation),
+        (any::<u8>(), any::<u8>()).prop_map(|(cause, diagnostic)| PacketBody::ResetRequest {
+            cause: Cause::from(cause),
+            diagnostic,
+        }),
+        Just(PacketBody::ResetConfirmation),
+        (any::<u8>(), any::<u8>()).prop_map(|(cause, diagnostic)| PacketBody::RestartRequest {
+            cause: Cause::from(cause),
+            diagnostic,
+        }),
+        Just(PacketBody::RestartConfirmation),
+        any::<u8>().prop_map(|code| PacketBody::Diagnostic { code }),
+        (three_bits(), three_bits(), any::<bool>(), any::<bool>(), bytes())
+            .prop_map(|(ns, nr, q, more, data)| PacketBody::Data { ns, nr, q, more, data }),
+        three_bits().prop_map(|nr| PacketBody::Rr { nr }),
+        three_bits().prop_map(|nr| PacketBody::Rnr { nr }),
+        three_bits().prop_map(|nr| PacketBody::Rej { nr }),
+    ]
+}
+
+/// A packet on any logical channel.
+pub(crate) fn rose_packet() -> impl Strategy<Value = Packet> {
+    (lci(), packet_body()).prop_map(|(lci, body)| Packet { lci, body })
+}
+
+fn party() -> impl Strategy<Value = Party> {
+    (rose_address(), testing::any_id(), prop::collection::vec(testing::any_id(), 0..=MAX_DIGIS))
+        .prop_map(|(address, call, digis)| Party { address, call, digis })
+}
+
+/// Facilities naming both parties, and perhaps a random number and a
+/// failed station.
+pub(crate) fn facilities() -> impl Strategy<Value = Facilities> {
+    (
+        party(),
+        party(),
+        prop::option::of(any::<u16>()),
+        prop::option::of((testing::any_id(), rose_address())),
+    )
+        .prop_map(|(called, calling, rand, failed)| Facilities {
+            called,
+            calling,
+            rand,
+            failed: failed.map(|(call, address)| Failed { call, address }),
+        })
+}

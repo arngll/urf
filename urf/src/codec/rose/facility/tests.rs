@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
-use urf::types::station::testing::id;
+use crate::types::station::testing::id;
 
 fn x121(s: &str) -> Address {
     Address::parse_str(s).unwrap()

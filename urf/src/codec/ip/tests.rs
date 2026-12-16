@@ -2,8 +2,8 @@
 
 use std::net::Ipv4Addr;
 
+use crate::types::ip::{Header, Ports};
 use proptest::prelude::*;
-use urf::types::ip::{Header, Ports};
 
 use super::{Error, parse};
 

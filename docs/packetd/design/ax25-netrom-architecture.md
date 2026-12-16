@@ -116,8 +116,11 @@ holds the evidence that decided it.
 **`protocol`** — pure library, no async, no I/O, no network dependencies.
 Contains all protocol logic as data transformations: ARNCE address
 encoding (`hamaddr` module), AX.25 frame parsing and state machine,
-ARNGLL frame parsing, digipeat/relay functions, NET/ROM headers and
-routing.  The `hamaddr` module is a shared foundation used by ARNGLL
+ARNGLL frame parsing, digipeat/relay functions, and NET/ROM and ROSE
+routing and circuits.  The formats those two send above the link layer
+(NET/ROM's headers and NODES broadcasts, ROSE's packets and
+facilities) are read and written by `urf::codec`, which a client of
+the packet interface uses to read a monitored frame.  The `hamaddr` module is a shared foundation used by ARNGLL
 frames, and later by IPv6-over-ARNGLL address derivation.  Tested
 with unit tests and property tests against known byte sequences.
 
@@ -130,8 +133,8 @@ config parsing, and the orchestration logic.
 
 #### Wire Parsing
 
-Every parser in the protocol crate is a [winnow](https://docs.rs/winnow)
-parser.  The conventions, which `protocol/src/wire.rs` restates for the
+Every parser in the protocol crate and in `urf::codec` is a [winnow](https://docs.rs/winnow)
+parser.  The conventions, which `urf::codec::wire` restates for the
 code:
 
 - **Input.**  Bytes are parsed through `wire::Input<'a>`, an alias for

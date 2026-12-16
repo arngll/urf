@@ -8,6 +8,16 @@ pub trait Modulo: Copy + Eq + fmt::Debug {
     fn count(self) -> u16;
 }
 
+/// Modulo 8: ROSE's sequence space, and AX.25 v2.0's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Mod8;
+
+impl Modulo for Mod8 {
+    fn count(self) -> u16 {
+        8
+    }
+}
+
 /// A sequence number, composed with its modulus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Seq<M: Modulo> {

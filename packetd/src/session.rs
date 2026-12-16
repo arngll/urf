@@ -41,8 +41,8 @@ use bytes::Bytes;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use protocol::netrom::routing::Via;
-use protocol::rose::facility::Failed;
-use protocol::rose::packet::Lci;
+use urf::codec::rose::facility::Failed;
+use urf::codec::rose::packet::Lci;
 use urf::types::station;
 use urf::wire::{Bounded, Setting, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};

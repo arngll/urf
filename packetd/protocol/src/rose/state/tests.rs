@@ -6,7 +6,7 @@ use urf::types::rose::Address;
 fn seq(value: u8) -> Seq<Mod8> {
     Seq::at(value).unwrap()
 }
-use crate::rose::facility::Party;
+use urf::codec::rose::facility::Party;
 use urf::types::station::testing::id;
 
 fn facilities() -> Facilities {

@@ -3,7 +3,8 @@
 //! The routing table's worked examples and theorems: NODES and RIFs heard, routes chosen, aged and told.
 
 use super::*;
-use crate::netrom::header::{NetworkHeader, TransportHeader};
+use urf::codec::netrom::header::{NetworkHeader, NodeAddress, TransportHeader};
+use urf::types::netrom::InvalidAlias;
 use urf::types::station::testing::id;
 use urf_protocol::netrom::Opcode;
 
@@ -130,18 +131,6 @@ fn six_bytes_are_an_alias_only_in_the_range_text_allows() {
 }
 
 #[test]
-fn a_broadcast_whose_own_alias_is_not_one_is_refused() {
-    assert_eq!(Nodes::parse(&[0xFF, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00]), Err(NodesError::Alias));
-}
-
-#[test]
-fn an_entry_whose_alias_is_not_one_is_skipped() {
-    let mut bytes = nodes(vec![entry("K1A", "K2B", 200), entry("K3C", "K2B", 150)]).encode();
-    bytes[7 + 7] = 0x80;
-    assert_eq!(Nodes::parse(&bytes), Ok(nodes(vec![entry("K3C", "K2B", 150)])));
-}
-
-#[test]
 fn an_rtt_message_whose_alias_is_not_one_is_not_an_rtt_message() {
     use crate::netrom::inp3::{Error, RTT_LEN, RttMessage};
     let mut text = format!(
@@ -166,91 +155,6 @@ fn an_inp3_alias_option_that_is_not_one_reads_as_another_option() {
         }],
     };
     assert_eq!(Rif::parse(&rif.encode()), Ok(rif));
-}
-
-// --- the NODES codec ---
-
-#[test]
-fn a_nodes_broadcast_roundtrips_and_parse_strips_the_prefix() {
-    let broadcast = nodes(vec![
-        NodesEntry {
-            destination: id("VK3XX"),
-            alias: alias("MELB"),
-            best_neighbor: id("VK3XX-1"),
-            quality: Quality::new(200),
-        },
-        NodesEntry {
-            destination: id("W1AW"),
-            alias: alias("HIRAM"),
-            best_neighbor: id("VK3XX-1"),
-            quality: None,
-        },
-    ]);
-    let bytes = broadcast.encode();
-    assert_eq!(bytes.len(), 7 + 2 * 21);
-    assert_eq!(bytes[0], 0xFF);
-    assert_eq!(&bytes[1..7], b"RAZOR ");
-    assert_eq!(bytes[7 + 20], 200);
-    assert_eq!(bytes[7 + 21 + 20], 0);
-    assert_eq!(Nodes::parse(&bytes).unwrap(), broadcast);
-}
-
-#[test]
-fn linbpq_wire_format_is_signature_alias_then_entries() {
-    let mut frame = vec![0xFF];
-    frame.extend_from_slice(b"LNBPQ ");
-    frame.extend_from_slice(&NodeAddress::from(id("KZ2X")).encode());
-    frame.extend_from_slice(b"UBPQ  ");
-    frame.extend_from_slice(&NodeAddress::from(id("G8BPQ")).encode());
-    frame.push(192);
-    let parsed = Nodes::parse(&frame).unwrap();
-    assert_eq!(parsed.alias, alias("LNBPQ"));
-    assert_eq!(
-        parsed.entries,
-        vec![NodesEntry {
-            destination: id("KZ2X"),
-            alias: alias("UBPQ"),
-            best_neighbor: id("G8BPQ"),
-            quality: Quality::new(192),
-        }]
-    );
-}
-
-#[test]
-fn what_is_not_a_nodes_broadcast_says_why_and_a_partial_entry_is_ignored() {
-    assert_eq!(Nodes::parse(&[0xFF]), Err(NodesError::TooShort(1)));
-    assert_eq!(Nodes::parse(&[0x00; 30]), Err(NodesError::NotNodes(0x00)));
-    let mut bytes = nodes(vec![entry("W1AW", "W1AW", 5)]).encode();
-    bytes.extend_from_slice(&[0; 5]);
-    assert_eq!(Nodes::parse(&bytes).unwrap().entries.len(), 1);
-    let empty = nodes(vec![]).encode();
-    assert_eq!(empty.len(), 7);
-    assert_eq!(Nodes::parse(&empty).unwrap().entries, vec![]);
-}
-
-#[test]
-fn an_entry_whose_callsign_does_not_decode_is_skipped_and_the_next_is_read() {
-    let mut bytes = nodes(vec![entry("W1AW", "W1AW", 5), entry("K1AA", "W1AW", 6)]).encode();
-    bytes[7..14].fill(0x40);
-    assert_eq!(Nodes::parse(&bytes).unwrap().entries, vec![entry("K1AA", "W1AW", 6)]);
-}
-
-#[test]
-fn fragments_fit_paclen_and_an_empty_broadcast_still_says_alive() {
-    let entries: Vec<_> =
-        (0..15).map(|i| entry(&format!("T{}X-{}", i / 10, i % 10), "NJ7P", 100)).collect();
-    let frames = nodes(entries).fragments(236);
-    assert_eq!(frames.len(), 2, "(236 - 7) / 21 is 10 per frame");
-    assert_eq!(Nodes::parse(&frames[0]).unwrap().entries.len(), 10);
-    assert_eq!(Nodes::parse(&frames[1]).unwrap().entries.len(), 5);
-    assert!(frames.iter().all(|f| f.len() <= 236));
-
-    let frames = nodes(vec![entry("A1A", "A1A", 1); 3]).fragments(128);
-    assert_eq!(frames.len(), 1, "(128 - 7) / 21 is 5");
-    let frames = nodes(vec![entry("A1A", "A1A", 1); 3]).fragments(20);
-    assert_eq!(frames.len(), 3, "too small for one: one per frame anyway");
-
-    assert_eq!(nodes(vec![]).fragments(236), vec![nodes(vec![]).encode()]);
 }
 
 // --- hearing NODES ---
@@ -1365,7 +1269,6 @@ fn a_node_that_does_not_do_inp3_hears_and_tells_nothing() {
 
 mod theorems {
     use super::*;
-    use crate::tests::strategy;
     use proptest::prelude::*;
 
     const CALLS: [&str; 8] = ["K1A", "K2B", "K3C", "K4D", "K5E", "K6F", "K7G", "NJ7P"];
@@ -1375,7 +1278,7 @@ mod theorems {
     }
 
     fn any_entry() -> impl Strategy<Value = NodesEntry> {
-        (any_id(), strategy::alias(), any_id(), any::<u8>()).prop_map(
+        (any_id(), urf::types::netrom::testing::alias(), any_id(), any::<u8>()).prop_map(
             |(destination, alias, best_neighbor, quality)| NodesEntry {
                 destination,
                 alias,
@@ -1386,7 +1289,7 @@ mod theorems {
     }
 
     fn any_nodes() -> impl Strategy<Value = Nodes> {
-        (strategy::alias(), prop::collection::vec(any_entry(), 0..6))
+        (urf::types::netrom::testing::alias(), prop::collection::vec(any_entry(), 0..6))
             .prop_map(|(alias, entries)| Nodes { alias, entries })
     }
 
@@ -1434,18 +1337,6 @@ mod theorems {
     }
 
     proptest! {
-        #[test]
-        fn fragments_fit_and_hold_every_entry(nodes in any_nodes(), paclen in 0usize..300) {
-            let frames = nodes.fragments(paclen);
-            prop_assert!(!frames.is_empty());
-            let entries: Vec<_> = frames.iter().flat_map(|f| Nodes::parse(f).unwrap().entries).collect();
-            prop_assert_eq!(entries, nodes.entries);
-            let per_frame = (paclen.saturating_sub(7) / 21).max(1);
-            for f in &frames {
-                prop_assert!(f.len() <= 7 + per_frame * 21);
-            }
-        }
-
         #[test]
         fn at_most_three_routes_best_first_never_to_self_and_within_bounds(
             steps in prop::collection::vec(any_step(), 0..40),
@@ -1539,17 +1430,6 @@ fn a_node_behind_a_neighbor_is_learned_from_its_broadcast() {
 }
 
 #[test]
-fn a_nodes_broadcast_is_too_short_at_six_bytes_and_whole_at_seven() {
-    assert_eq!(Nodes::parse(&[0xFF; 6]), Err(NodesError::TooShort(6)));
-    assert_eq!(
-        Nodes::parse(&[0x00; 6]),
-        Err(NodesError::TooShort(6)),
-        "shortness before the signature"
-    );
-    assert_eq!(Nodes::parse(b"\xFFNODE  "), Ok(Nodes { alias: alias("NODE"), entries: vec![] }));
-}
-
-#[test]
 fn an_inp3_route_worth_less_than_the_minimum_quality_is_not_advertised() {
     let mut t = table();
     let a = via("N0X", 1);
@@ -1578,14 +1458,6 @@ fn a_rip_for_a_full_table_is_not_taken() {
     t.heard_rif(a, &rif(vec![rip("W1AW", 1, 100)]));
     assert!(t.find("W1AW").is_none());
     assert_eq!(t.destinations().count(), 1);
-}
-
-#[test]
-fn a_parse_error_is_its_own_inner_error() {
-    assert_eq!(
-        <NodesError as ParserError<Input<'_>>>::into_inner(NodesError::Alias),
-        Ok(NodesError::Alias)
-    );
 }
 
 #[test]

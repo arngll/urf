@@ -33,11 +33,11 @@ use winnow::prelude::*;
 use winnow::stream::Stream;
 use winnow::{binary, token};
 
-use crate::station::DecodeError;
-use crate::wire::{self, Input};
+use urf::codec::station::DecodeError;
+use urf::codec::wire::{self, Input};
 use urf::types::station;
 
-use super::header::NodeAddress;
+use urf::codec::netrom::header::NodeAddress;
 use urf::types::netrom::Alias;
 
 // ---------------------------------------------------------------------------

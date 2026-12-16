@@ -5,8 +5,6 @@
 //!
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
-pub mod frame;
-pub mod header;
 pub mod inp3;
 #[cfg(test)]
 mod property_tests;

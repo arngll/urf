@@ -32,10 +32,10 @@ use crate::timers::TimerChange;
 
 use bytes::Bytes;
 
-use super::facility::{Facilities, Failed};
-use super::packet::{Cause, Lci, Packet, PacketBody};
-use crate::seq::{Mod8, Unacknowledged};
-use urf_protocol::seq::Seq;
+use crate::seq::Unacknowledged;
+use urf::codec::rose::facility::{Facilities, Failed};
+use urf::codec::rose::packet::{Cause, Lci, Packet, PacketBody};
+use urf_protocol::seq::{Mod8, Seq};
 
 /// Modulo-8 sequence numbers.
 const MODULUS: u8 = 8;

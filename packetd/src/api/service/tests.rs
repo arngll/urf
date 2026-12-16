@@ -1162,7 +1162,7 @@ async fn a_rose_call_is_rejected_with_the_cause_given_or_the_stations_own() {
 
     let (held, _abandoning, decisions) = decided();
     let ringing = ringing(held, &mut events).await;
-    let lci = protocol::rose::packet::Lci::try_from(5).unwrap();
+    let lci = urf::codec::rose::packet::Lci::try_from(5).unwrap();
     let through = protocol::netrom::routing::Via { port: VHF, id: id("W7AAA") };
     let accepting = accepts(decisions, session::Established::Rose { lci, through });
     let answer = calls::Answer { ringing, options: Settings::default() };

@@ -19,7 +19,7 @@ use winnow::error::{FromExternalError, ParserError};
 use winnow::prelude::*;
 use winnow::{binary, token};
 
-use crate::wire::{self, Input};
+use urf::codec::wire::{self, Input};
 use urf::types::arngll::{HamAddr, HamAddrError};
 
 // ---------------------------------------------------------------------------

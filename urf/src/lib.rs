@@ -34,6 +34,7 @@
 
 pub mod types;
 
+pub mod codec;
 #[cfg(feature = "dial")]
 pub mod dial;
 #[cfg(feature = "kdl")]

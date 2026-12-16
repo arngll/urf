@@ -23,8 +23,8 @@ use winnow::{binary, token};
 
 use super::n_n;
 use super::preempt::Preempt;
-use crate::station::{DecodeError, WireId};
-use crate::wire::{self, Input};
+use urf::codec::station::{DecodeError, WireId};
+use urf::codec::wire::{self, Input};
 use urf::types::station;
 use urf_protocol::ax25::{
     ControlField, Final, Modulus, Pid, Poll, PollFinal, Seq, SupervisoryKind, UnnumberedKind,

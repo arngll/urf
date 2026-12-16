@@ -6,8 +6,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use protocol::rose::facility::Facilities;
-use protocol::rose::packet::Packet;
+use urf::codec::rose::facility::Facilities;
+use urf::codec::rose::packet::Packet;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(packet) = Packet::parse(data) {

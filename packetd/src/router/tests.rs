@@ -152,7 +152,7 @@ fn a_destination_with_a_circuit_up_is_not_evicted_from_a_full_table() {
             alias: Alias::BLANK,
             entries: entries
                 .iter()
-                .map(|&(node, quality)| protocol::netrom::routing::NodesEntry {
+                .map(|&(node, quality)| urf::codec::netrom::nodes::NodesEntry {
                     destination: call(node),
                     alias: Alias::BLANK,
                     best_neighbor: via.id,
@@ -187,7 +187,7 @@ fn a_call_tells_its_session_each_attempt_the_first_neighbors_link_and_what_was_e
     let policy = PortPolicy { quality: Quality::new(200).expect("a quality"), normalize: false };
     let nodes = Nodes {
         alias: Alias::BLANK,
-        entries: vec![protocol::netrom::routing::NodesEntry {
+        entries: vec![urf::codec::netrom::nodes::NodesEntry {
             destination: id("W1AW"),
             alias: Alias::BLANK,
             best_neighbor: via.id,
@@ -234,7 +234,7 @@ fn a_session_that_lets_go_of_its_circuit_brings_it_down() {
     let policy = PortPolicy { quality: Quality::new(200).expect("a quality"), normalize: false };
     let nodes = Nodes {
         alias: Alias::BLANK,
-        entries: vec![protocol::netrom::routing::NodesEntry {
+        entries: vec![urf::codec::netrom::nodes::NodesEntry {
             destination: call("W1AW"),
             alias: Alias::BLANK,
             best_neighbor: via.id,
@@ -505,7 +505,7 @@ fn a_transit_frame_goes_on_as_it_came_whatever_its_transport_says() {
     let to = |neighbor: &str| Via { id: call(neighbor), port: small };
     let nodes = Nodes {
         alias: Alias::BLANK,
-        entries: vec![protocol::netrom::routing::NodesEntry {
+        entries: vec![urf::codec::netrom::nodes::NodesEntry {
             destination: call("W1AW"),
             alias: Alias::BLANK,
             best_neighbor: call("VK2BBB"),
@@ -599,7 +599,7 @@ fn with_every_circuit_name_held_a_circuit_is_not_placed_and_a_request_is_refused
 
     let (attachment, session) = session::attach();
     router.links.adopt(via, session, || None);
-    let request = protocol::netrom::header::ConnectRequestInfo {
+    let request = urf::codec::netrom::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
         node: call("VK2AAA"),
@@ -973,7 +973,7 @@ async fn a_node_that_disconnects_a_circuit_held_abandons_it() {
     let (_attachment, session) = session::attach();
     let neighbor = Via { id: call("VK2BBB"), port: small };
     router.links.adopt(neighbor, session, || None);
-    let request = protocol::netrom::header::ConnectRequestInfo {
+    let request = urf::codec::netrom::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
         node: call("VK2AAA"),
@@ -1011,7 +1011,7 @@ fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
     );
     let (attachment, session) = session::attach();
     router.links.adopt(Via { id: call("VK2AAA"), port: small }, session, || None);
-    let request = protocol::netrom::header::ConnectRequestInfo {
+    let request = urf::codec::netrom::header::ConnectRequestInfo {
         window: 4,
         user: call("VK2AAA-3"),
         node: call("VK2AAA"),
@@ -1077,7 +1077,7 @@ fn quality(q: u8) -> Quality {
 }
 
 fn hears_nodes(router: &mut Router, from: Via<port::Num>, nodes: &[(&str, &str, u8)]) {
-    let entries = nodes.iter().map(|&(node, alias, q)| protocol::netrom::routing::NodesEntry {
+    let entries = nodes.iter().map(|&(node, alias, q)| urf::codec::netrom::nodes::NodesEntry {
         destination: id(node),
         alias: Alias::new(alias).expect("an alias"),
         best_neighbor: from.id,
@@ -1330,7 +1330,7 @@ fn a_circuit_is_answered_as_its_answer_asks() {
     let via = Via { id: id("VK2AAA"), port: small };
     let (to_a, link) = session::attach();
     router.links.adopt(via, link, || None);
-    let request = protocol::netrom::header::ConnectRequestInfo {
+    let request = urf::codec::netrom::header::ConnectRequestInfo {
         window: 100,
         user: id("VK2AAA-3"),
         node: via.id,

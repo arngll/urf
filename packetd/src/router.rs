@@ -44,19 +44,20 @@ use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use protocol::netrom::frame::Frame;
-use protocol::netrom::header::{self, NetworkHeader, TransportHeader};
 use protocol::netrom::inp3::{
     self, Flags, Measured, Probe, ProbeParams, Rif, RttMessage, TargetTime,
 };
 use protocol::netrom::routing::{
-    Hop, Inp3Params, Nodes, Peer, Port as PortPolicy, Routed, Table, Telling, Via, inp3_quality,
+    Hop, Inp3Params, Peer, Port as PortPolicy, Routed, Table, Telling, Via, inp3_quality,
 };
 use protocol::netrom::transport::{
     self, Asked, Circuit, CircuitId, Circuits, Demuxed, Effects, Indication,
 };
 use protocol::timers::Attempt;
 use tracing::{debug, info, warn};
+use urf::codec::netrom::frame::Frame;
+use urf::codec::netrom::header::{self, NetworkHeader, TransportHeader};
+use urf::codec::netrom::nodes::Nodes;
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::station;

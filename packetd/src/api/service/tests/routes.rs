@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use protocol::netrom::inp3::TargetTime;
-use protocol::netrom::routing::{Nodes, NodesEntry};
+use urf::codec::netrom::nodes::{Nodes, NodesEntry};
 use urf::types::netrom::routing::{Destination, Word};
 use urf::wire::netrom::NeighborSettings;
 use urf::wire::station::{Loopback, Neighbor, RouteRemove, Routes};

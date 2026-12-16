@@ -21,16 +21,6 @@ use std::num::NonZeroU8;
 
 use urf_protocol::seq::{Modulo, Seq};
 
-/// Modulo 8: ROSE's sequence space, and AX.25 v2.0's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct Mod8;
-
-impl Modulo for Mod8 {
-    fn count(self) -> u16 {
-        8
-    }
-}
-
 /// Modulo 256: NET/ROM's, the whole of a byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub(crate) struct Mod256;

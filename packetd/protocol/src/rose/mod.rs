@@ -8,9 +8,7 @@
 //! Design: [architecture](/docs/packetd/design/ax25-netrom-architecture.md)
 
 pub mod access;
-pub mod facility;
 pub mod neighbor;
-pub mod packet;
 #[cfg(test)]
 mod property_tests;
 pub mod route;

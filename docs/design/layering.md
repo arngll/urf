@@ -29,6 +29,7 @@ From the bottom:
    | Module | What it is | From |
    |---|---|---|
    | `urf::types` | Domain types: station identity, ports, NET/ROM, ROSE, ARNGLL and e-mail addresses, IP and ARP over AX.25, BBS message words, hierarchical addresses, positions, APRS stations, clocks, what a circuit delivers (`circuit::Received`, `Close`; urf-6ku.78) | `sessiond::types` (less `keys`, `mheard`, `user`, `wp`, `fwd_history`), `mail::ha`, `aprsd::types::Position`; since step 11 `aprsd::types::{Symbol, CourseSpeed}` and `aprsd::station::Station` |
+   | `urf::codec` | What stations send each other above the link layer, read from bytes and written as them: the address subfield, NET/ROM's headers, frames and NODES broadcasts, ROSE's packets and facilities, IP and ARP headers | packetd's `protocol` crate (urf-1nm.5.1.3) |
    | `urf::config` | The station configuration and its KDL parser | `sessiond::config`, `sessiond::types::config` |
    | `urf::circuit` | A circuit as a program holds it: the in-memory pair, `Sender`, `Reader` | `sessiond::protocol::transport`; `Received` and `Close` are `urf::types::circuit` (urf-6ku.78) |
    | `urf::transport` | The session interface's terms: `Address`, `Protocol`, `Endpoint`, the ports and the status types, at the plumbing level below `urf::packet` (urf-6ku.79) | `sessiond::core::transport` |
@@ -50,8 +51,14 @@ From the bottom:
    (`urf/protocol`): the packet-radio frame types more than one
    program holds, and nothing that reads or writes them: AX.25's
    control field, its modulus, sequence numbers, P/F bits, and PID.
-   The codecs and state machines over them (AX.25, NET/ROM, ROSE and
-   ARNGLL) stay in packetd's `protocol` crate, which is packetd's.
+   packetd's `protocol` crate holds the state machines, the NET/ROM
+   routing table and INP3, and the link-layer codecs, AX.25's and
+   ARNGLL's, which only packetd needs.  The codecs above the link layer
+   are in `urf::codec`, because packetd is not alone in reading them:
+   the packet interface delivers a monitored frame decoded as far as
+   the link layer and leaves its information field to the client, so
+   a program that shows NET/ROM or ROSE traffic reads it with the same
+   code that packetd does.
    A tool that decodes frames for testing, as `timberwolf/testutil`'s
    `decode` checks a frame is well formed, may use `protocol`; a
    program may not.
@@ -80,11 +87,12 @@ modules at or below its own level.  No module imports a program.
 modules in this order):
 
 1. `types` — the domain's types, which import nothing else of urf.
-2. `kdl`, `listen`, `dial`, `transport`, `packet`, `retry`,
-   `telemetry`, `shutdown`, `sync` — the plumbing, the session
-   interface's terms and the packet.v1 client, whose identity blocks
-   the station configuration reads; `kdl` reads a `dial::Address`,
-   `packet` places a `transport::Endpoint` (urf-6ku.79).
+2. `codec`, `kdl`, `listen`, `dial`, `transport`, `packet`, `retry`,
+   `telemetry`, `shutdown`, `sync` — the codecs above the link layer,
+   the plumbing, the session interface's terms and the packet.v1
+   client, whose identity blocks the station configuration reads;
+   `kdl` reads a `dial::Address`, `packet` places a
+   `transport::Endpoint` (urf-6ku.79).
 3. `config` — the station configuration's types and its KDL parser:
    a station's sessions address is a `listen::Listen`, its telemetry
    a `telemetry::TelemetryConfig`.

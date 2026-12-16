@@ -7,10 +7,10 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use protocol::netrom::frame::Frame;
-use protocol::netrom::header::{ConnectRequestInfo, NetworkHeader, TransportHeader};
 use protocol::netrom::inp3::{Rif, RttMessage};
-use protocol::netrom::routing::Nodes;
+use urf::codec::netrom::frame::Frame;
+use urf::codec::netrom::header::{ConnectRequestInfo, NetworkHeader, TransportHeader};
+use urf::codec::netrom::nodes::Nodes;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(frame) = Frame::parse(data) {

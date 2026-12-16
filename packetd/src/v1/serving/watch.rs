@@ -66,7 +66,7 @@ fn concerns(event: &monitor::Event, stations: &BTreeSet<station::Id>) -> bool {
 }
 
 fn nodes(parsed: &urf::packet::Frame, info: &[u8]) -> Option<v1::netrom::Packet> {
-    let nodes = protocol::netrom::routing::Nodes::parse(info).ok()?;
+    let nodes = urf::codec::netrom::nodes::Nodes::parse(info).ok()?;
     Some(v1::netrom::Packet {
         origin: Some(wire::ax25(parsed.src)),
         destination: Some(wire::ax25(parsed.dst)),
@@ -102,7 +102,7 @@ fn opcode(opcode: Opcode) -> v1::netrom::transport::Opcode {
 }
 
 fn detail(opcode: Opcode, info: &[u8]) -> Option<v1::netrom::transport::Detail> {
-    use protocol::netrom::header::{ConnectAckInfo, ConnectRequestInfo};
+    use urf::codec::netrom::header::{ConnectAckInfo, ConnectRequestInfo};
     use v1::netrom::transport::Detail;
     match opcode {
         Opcode::ConnectRequest => {
@@ -122,7 +122,7 @@ fn detail(opcode: Opcode, info: &[u8]) -> Option<v1::netrom::transport::Detail> 
 }
 
 fn circuit(info: &[u8]) -> Option<v1::netrom::Packet> {
-    let frame = protocol::netrom::frame::Frame::parse(info).ok()?;
+    let frame = urf::codec::netrom::frame::Frame::parse(info).ok()?;
     let body = match frame.transport() {
         Ok((header, info)) => v1::netrom::packet::Body::Transport(v1::netrom::Transport {
             circuit_index: u32::from(header.circuit_index()),
@@ -152,7 +152,7 @@ fn netrom(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
     Some(v1::observed::Layer3::Netrom(packet))
 }
 
-fn party(party: &protocol::rose::facility::Party) -> v1::rose::Station {
+fn party(party: &urf::codec::rose::facility::Party) -> v1::rose::Station {
     v1::rose::Station {
         address: Some(wire::rose(party.address)),
         callsign: Some(wire::ax25(party.call)),
@@ -164,7 +164,7 @@ fn call_request(
     src: urf::types::rose::Address,
     facilities: &[u8],
 ) -> (Option<v1::rose::Station>, Option<v1::rose::Station>) {
-    if let Ok((facilities, _)) = protocol::rose::facility::Facilities::parse(facilities) {
+    if let Ok((facilities, _)) = urf::codec::rose::facility::Facilities::parse(facilities) {
         (Some(party(&facilities.calling)), Some(party(&facilities.called)))
     } else {
         let bare = |a| v1::rose::Station { address: Some(wire::rose(a)), callsign: None };
@@ -173,9 +173,9 @@ fn call_request(
 }
 
 fn rose(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
-    use protocol::rose::packet::PacketBody as B;
+    use urf::codec::rose::packet::PacketBody as B;
     use v1::rose::packet::Type as T;
-    let packet = protocol::rose::packet::Packet::parse(&parsed.info).ok()?;
+    let packet = urf::codec::rose::packet::Packet::parse(&parsed.info).ok()?;
     let mut decoded = v1::rose::Packet { lci: u32::from(packet.lci.value()), ..Default::default() };
     let kind = match packet.body {
         B::CallRequest { dest, src, facilities } => {
@@ -210,7 +210,7 @@ fn rose(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
 }
 
 fn ip(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
-    let header = protocol::ip::parse(&parsed.info).ok()?;
+    let header = urf::codec::ip::parse(&parsed.info).ok()?;
     Some(v1::observed::Layer3::Ip(v1::Ip {
         src: u32::from(header.src),
         dst: u32::from(header.dst),
@@ -223,7 +223,7 @@ fn ip(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
 }
 
 fn arp(parsed: &urf::packet::Frame) -> Option<v1::observed::Layer3> {
-    let packet = protocol::arp::parse(&parsed.info).ok()?;
+    let packet = urf::codec::arp::parse(&parsed.info).ok()?;
     Some(v1::observed::Layer3::Arp(v1::Arp {
         operation: u32::from(u16::from(packet.operation)),
         sender_hardware: Some(wire::ax25(packet.sender_hardware)),

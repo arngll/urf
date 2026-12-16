@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use protocol::rose::facility::{Facilities, Failed, Party};
+use urf::codec::rose::facility::{Facilities, Failed, Party};
 
 use super::{
     Address, Cause, Dial, Lci, Packet, PacketBody, Picked, Setting, cleared_here, refused_here,
@@ -499,7 +499,7 @@ fn a_clear_already_out_is_not_sent_again_when_the_link_goes() {
 
 #[test]
 fn a_packet_on_a_free_channel_is_cleared_as_unassigned() {
-    let nr = urf_protocol::seq::Seq::zero(protocol::seq::Mod8);
+    let nr = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
     for body in [
         PacketBody::CallAccepted,
         data(0, 0, b"73"),
@@ -621,8 +621,8 @@ fn a_call_back_on_its_own_paired_channel_is_refused_and_the_pairing_kept() {
     let data = Packet {
         lci: lci(7),
         body: PacketBody::Data {
-            ns: urf_protocol::seq::Seq::zero(protocol::seq::Mod8),
-            nr: urf_protocol::seq::Seq::zero(protocol::seq::Mod8),
+            ns: urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8),
+            nr: urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8),
             q: false,
             more: false,
             data: bytes::Bytes::from_static(b"73"),
@@ -902,8 +902,8 @@ fn a_switched_call_refused_by_the_network_goes_to_the_next_alternative() {
     let data = on(
         lci(7),
         PacketBody::Data {
-            ns: urf_protocol::seq::Seq::zero(protocol::seq::Mod8),
-            nr: urf_protocol::seq::Seq::zero(protocol::seq::Mod8),
+            ns: urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8),
+            nr: urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8),
             q: false,
             more: false,
             data: bytes::Bytes::from_static(b"73"),
@@ -1220,7 +1220,7 @@ fn text(data: &str) -> crate::session::Request {
 }
 
 fn data(ns: u8, nr: u8, piece: &'static [u8]) -> PacketBody {
-    let seq = |n| urf_protocol::seq::Seq::new(n, protocol::seq::Mod8).expect("a number");
+    let seq = |n| urf_protocol::seq::Seq::new(n, urf_protocol::seq::Mod8).expect("a number");
     PacketBody::Data {
         ns: seq(ns),
         nr: seq(nr),
@@ -1335,7 +1335,7 @@ fn a_user_that_hangs_up_is_cleared_after_what_it_wrote() {
         &mut rose,
         &on(
             lci(1),
-            PacketBody::Rr { nr: urf_protocol::seq::Seq::new(1, protocol::seq::Mod8).unwrap() },
+            PacketBody::Rr { nr: urf_protocol::seq::Seq::new(1, urf_protocol::seq::Mod8).unwrap() },
         ),
     );
     settle(&mut rose);
@@ -1807,7 +1807,7 @@ fn a_call_reads_whole_packets_with_their_q_bit_and_a_reset_with_its_cause() {
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));
     let _ = told(&mut reader);
     let piece = |ns: u8, q, more, data: &'static [u8]| {
-        let zero = urf_protocol::seq::Seq::zero(protocol::seq::Mod8);
+        let zero = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
         let ns = (0..ns).fold(zero, |seq, _| seq.next());
         let data = bytes::Bytes::from_static(data);
         on(lci(1), PacketBody::Data { ns, nr: zero, q, more, data })
@@ -1940,7 +1940,7 @@ fn an_option_set_on_a_call_is_answered_with_what_is_in_effect() {
 #[test]
 fn a_session_is_given_the_figures_of_its_call() {
     use crate::session::{Figures, Frames, Request, Sending};
-    let nr = urf_protocol::seq::Seq::zero(protocol::seq::Mod8);
+    let nr = urf_protocol::seq::Seq::zero(urf_protocol::seq::Mod8);
     let (mut rose, _l, r) = switching();
     let (reader, _writer) = place_call(&mut rose);
     let start = rose.now;
