@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 mod support;
-use support::{Address, Ether, Packetd, Station, bins, log_dir, log_says, plain, spawn, tail};
+use support::{Address, Ether, Packetd, Station, bins, log_dir, log_says, spawn, tail};
 
 /// A packetd station on the ether's 2m channel that answers ARNGLL within
 /// a second and gives up after two more tries, with `security` in its
@@ -98,9 +98,9 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
         tail(&recv_log),
         tail(&dir.join("a.log"))
     );
-    let b_log = plain(&std::fs::read_to_string(dir.join("b.log")).unwrap());
+    let b_log = dir.join("b.log");
     assert!(
-        b_log.contains("ARNGLL: acknowledged") && b_log.contains("tries=1"),
+        log_says(&b_log, "ARNGLL: acknowledged port=1 from=N7LEM tries=1", Duration::from_secs(5)),
         "B's node was not acknowledged on the first try:\n{}",
         tail(&dir.join("b.log"))
     );
