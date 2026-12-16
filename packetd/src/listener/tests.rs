@@ -168,7 +168,7 @@ fn rose_call(called: &str, callsign: &str) -> Incoming {
     Incoming::Rose {
         port: port::num(1),
         called: x121(called),
-        callsign: id(callsign),
+        ax25: id(callsign),
         calling: x121("5050-294455"),
         user: id("VK2DOT"),
         via: vec![],
@@ -226,7 +226,7 @@ fn a_listener_whose_queue_is_gone_takes_no_call_from_another() {
 #[test]
 fn a_rose_name_is_its_address_and_its_callsign() {
     let listeners = Listeners::new();
-    let name = Address::Rose { address: x121("3100-201555"), callsign: id("NJ7P-3") };
+    let name = Address::Rose { address: x121("3100-201555"), ax25: id("NJ7P-3") };
     let (_id, calls) = listeners.open(Kind::Rose, name, Ports::Every);
     assert!(listeners.offer(rose_call("3100-201555", "NJ7P-4")).is_err());
     assert!(listeners.offer(rose_call("3100-201556", "NJ7P-3")).is_err());

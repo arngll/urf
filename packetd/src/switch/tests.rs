@@ -33,7 +33,7 @@ impl Handle {
         for mac in ports.values() {
             if mac.local_id().is_none() {
                 mac.answer(port::Answers {
-                    callsign: Some(node),
+                    address: Some(node),
                     digipeat: mac.digipeat_ids(),
                     hamaddr: HamAddr::try_from_callsign(&node.to_string()).ok(),
                 });
@@ -2604,7 +2604,7 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
     let identity = crate::identity::Identity {
         ports: BTreeMap::from([(
             VHF,
-            crate::identity::PortIdentity { callsign: None, digipeat: vec![id("RELAY")] },
+            crate::identity::PortIdentity { address: None, digipeat: vec![id("RELAY")] },
         )]),
         ..crate::identity::Identity::default()
     };
@@ -2615,7 +2615,7 @@ fn a_port_repeats_nothing_until_it_is_configured_with_a_callsign_and_its_aliases
         ports: BTreeMap::from([(
             VHF,
             crate::identity::PortIdentity {
-                callsign: Some(id("N7LEM-1")),
+                address: Some(id("N7LEM-1")),
                 digipeat: vec![id("RELAY")],
             },
         )]),

@@ -628,7 +628,7 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
     let vhf = port::Name::parse("vhf").unwrap();
     let neighbor = Neighbor {
         port: vhf.clone(),
-        callsign: id("N7LEM"),
+        address: id("N7LEM"),
         via: Via::DIRECT,
         mode: None,
         netrom: None,
@@ -645,7 +645,7 @@ async fn the_stations_identity_neighbors_and_routes_are_set_and_read_back() {
     };
     client.route_add(route.clone()).await.unwrap();
     assert_eq!(client.routes().await.unwrap().rose, std::slice::from_ref(&route));
-    let remove = NeighborRemove { port: vhf.clone(), callsign: id("N7LEM") };
+    let remove = NeighborRemove { port: vhf.clone(), address: id("N7LEM") };
     let refused = client.neighbor_remove(remove.clone()).await.unwrap_err();
     assert_eq!(refused.reason(), Some(ErrorReason::NeighborInUse));
     client.route_remove(RouteRemove::Rose(route)).await.unwrap();

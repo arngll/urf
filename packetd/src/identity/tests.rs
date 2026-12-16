@@ -11,7 +11,7 @@ impl Neighbor {
 
 fn node(call: &str) -> Identity {
     Identity {
-        netrom: Some(NetromNode { callsign: id(call), alias: Alias::BLANK }),
+        netrom: Some(NetromNode { address: id(call), alias: Alias::BLANK }),
         ..Identity::default()
     }
 }
@@ -53,12 +53,12 @@ fn a_port_answers_as_its_own_callsign_else_the_nodes_else_none() {
     let mut identity = node("N7LEM-1");
     identity
         .ports
-        .insert(vhf, PortIdentity { callsign: Some(id("N7LEM")), digipeat: vec![id("WIDE1-1")] });
+        .insert(vhf, PortIdentity { address: Some(id("N7LEM")), digipeat: vec![id("WIDE1-1")] });
     assert_eq!(
         identity.answers_on(vhf),
-        port::Answers { callsign: Some(id("N7LEM")), digipeat: vec![id("WIDE1-1")], hamaddr: None }
+        port::Answers { address: Some(id("N7LEM")), digipeat: vec![id("WIDE1-1")], hamaddr: None }
     );
-    assert_eq!(identity.answers_on(hf).callsign, Some(id("N7LEM-1")));
+    assert_eq!(identity.answers_on(hf).address, Some(id("N7LEM-1")));
     assert_eq!(Identity::default().answers_on(hf), port::Answers::default());
 }
 

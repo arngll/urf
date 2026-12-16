@@ -24,7 +24,7 @@ fn vhf() -> port::Name {
 fn vk2dot(inp3: bool) -> Neighbor {
     Neighbor {
         port: vhf(),
-        callsign: id("VK2DOT"),
+        address: id("VK2DOT"),
         via: Path::DIRECT,
         mode: None,
         netrom: Some(NeighborSettings { quality: Quality::new(200), inp3 }),
@@ -32,7 +32,7 @@ fn vk2dot(inp3: bool) -> Neighbor {
 }
 
 fn lemnod() -> netrom::Node {
-    netrom::Node { callsign: id("N7LEM-3"), alias: Some(Alias::parse("LEMNOD").unwrap()) }
+    netrom::Node { address: id("N7LEM-3"), alias: Some(Alias::parse("LEMNOD").unwrap()) }
 }
 
 #[test]
@@ -65,7 +65,7 @@ port "vhf" {
         station: station::Identity {
             netrom: Some(lemnod()),
             rose: Some(rose::Node {
-                callsign: id("N7LEM"),
+                ax25: id("N7LEM"),
                 address: Address::parse("3100555123").unwrap(),
                 coverage: Vec::new(),
             }),
@@ -73,7 +73,7 @@ port "vhf" {
             ports: vec![PortIdentity {
                 port: vhf(),
                 digipeat: vec![id("RELAY")],
-                callsign: Some(id("N7LEM-1")),
+                address: Some(id("N7LEM-1")),
             }],
         },
         neighbors: vec![vk2dot(true)],
@@ -110,8 +110,5 @@ fn station_kdl_and_packetctl_kdl_read_one_netrom_block_alike() {
 #[test]
 fn a_netrom_block_without_an_alias_gives_the_node_none() {
     let identity = super::identity(&config("netrom {\n    id \"N7LEM-3\"\n}\n")).unwrap();
-    assert_eq!(
-        identity.station.netrom,
-        Some(netrom::Node { callsign: id("N7LEM-3"), alias: None })
-    );
+    assert_eq!(identity.station.netrom, Some(netrom::Node { address: id("N7LEM-3"), alias: None }));
 }

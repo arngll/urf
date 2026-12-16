@@ -91,11 +91,11 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
 
     let wanted = Identity {
         netrom: Some(netrom::Node {
-            callsign: id("N7LEM-3"),
+            address: id("N7LEM-3"),
             alias: Some(Alias::parse("LEMNOD").unwrap()),
         }),
         rose: Some(rose::Node {
-            callsign: id("N7LEM-3"),
+            ax25: id("N7LEM-3"),
             address: Address::parse("3100555123").unwrap(),
             coverage: vec![],
         }),
@@ -103,12 +103,12 @@ fn stationd_gives_packetd_the_identity_and_routes_its_configuration_names() {
         ports: vec![PortIdentity {
             port: vhf(),
             digipeat: vec![id("RELAY")],
-            callsign: Some(id("N7LEM-3")),
+            address: Some(id("N7LEM-3")),
         }],
     };
     let vk2dot = Neighbor {
         port: vhf(),
-        callsign: id("VK2DOT"),
+        address: id("VK2DOT"),
         via: Path::DIRECT,
         mode: None,
         netrom: Some(NeighborSettings { quality: Some(Quality::new(200).unwrap()), inp3: false }),

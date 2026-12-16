@@ -18,7 +18,7 @@ fn x121(digits: &str) -> Address {
 }
 
 fn neighbor(callsign: &str, netrom: Option<NeighborSettings>) -> Neighbor {
-    Neighbor { port: port("vhf"), callsign: id(callsign), via: Path::DIRECT, mode: None, netrom }
+    Neighbor { port: port("vhf"), address: id(callsign), via: Path::DIRECT, mode: None, netrom }
 }
 
 fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
@@ -58,7 +58,7 @@ fn a_configured_neighbor_the_file_does_not_name_is_stale_and_a_learned_one_is_no
     ];
     assert_eq!(
         stale_neighbors(&table, &[neighbor("VK2DOT", quality(200))]),
-        [NeighborRemove { port: port("vhf"), callsign: id("G8BPQ") }]
+        [NeighborRemove { port: port("vhf"), address: id("G8BPQ") }]
     );
 }
 
@@ -99,11 +99,11 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
         Identity {
             station: station::Identity {
                 netrom: Some(netrom::Node {
-                    callsign: id("KZ2X-1"),
+                    address: id("KZ2X-1"),
                     alias: Some(Alias::new("KZ2X").unwrap()),
                 }),
                 rose: Some(rose::Node {
-                    callsign: id("KZ2X-7"),
+                    ax25: id("KZ2X-7"),
                     address: x121("3100123456"),
                     coverage: vec![x121("3100123457")],
                 }),
@@ -111,7 +111,7 @@ fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it
                 ports: vec![PortIdentity {
                     port: port("vhf"),
                     digipeat: vec![id("WIDE1-1"), id("RELAY")],
-                    callsign: Some(id("KZ2X")),
+                    address: Some(id("KZ2X")),
                 }],
             },
             neighbors: vec![
@@ -218,7 +218,7 @@ fn a_digipeaters_packetctl_file_names_only_its_port() {
                 ports: vec![PortIdentity {
                     port: port("2m"),
                     digipeat: vec![id("WIDE1-1")],
-                    callsign: Some(id("N7LEM-1")),
+                    address: Some(id("N7LEM-1")),
                 }],
                 ..station::Identity::default()
             },

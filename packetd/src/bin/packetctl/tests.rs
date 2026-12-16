@@ -32,7 +32,7 @@ fn quality(n: u8) -> Quality {
 fn w2xyz() -> Neighbor {
     Neighbor {
         port: vhf(),
-        callsign: id("W2XYZ"),
+        address: id("W2XYZ"),
         via: Path::new(vec![id("RELAY"), id("WIDE1-1")]).unwrap(),
         mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p }),
         netrom: Some(NeighborSettings { quality: Some(quality(192)), inp3: true }),
@@ -120,7 +120,7 @@ fn the_kz2x_example_is_its_node_and_routes() {
 
 #[test]
 fn the_identity_in_force_is_shown_with_its_generation() {
-    let port = PortIdentity { port: vhf(), digipeat: vec![], callsign: Some(id("KZ2X")) };
+    let port = PortIdentity { port: vhf(), digipeat: vec![], address: Some(id("KZ2X")) };
     let identity = Identity { netrom: None, rose: None, arngll: None, ports: vec![port] };
     assert_eq!(
         plan::configured(&Configuration { generation: 3, identity }),
@@ -131,7 +131,7 @@ fn the_identity_in_force_is_shown_with_its_generation() {
 #[test]
 fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
     let learned =
-        Neighbor { via: Path::DIRECT, mode: None, netrom: None, callsign: id("N7LEM"), ..w2xyz() };
+        Neighbor { via: Path::DIRECT, mode: None, netrom: None, address: id("N7LEM"), ..w2xyz() };
     let status = |neighbor, configured| NeighborStatus {
         neighbor,
         configured,
@@ -173,7 +173,7 @@ fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
     let bound = vec![
         Loopback::Ax25(ax25::Name { station: id("KZ2X-7").into(), ports: vec![vhf()] }),
         Loopback::Netrom(netrom::Name::Station { id: id("KZ2X"), advertise: vec![] }),
-        Loopback::Rose(rose::Station { address: to_31().prefix, callsign: id("KZ2X") }),
+        Loopback::Rose(rose::Station { address: to_31().prefix, ax25: id("KZ2X") }),
     ];
     let routes =
         Routes { destinations: vec![node, nameless], rose: vec![to_31()], loopback: bound };
@@ -201,7 +201,7 @@ fn a_neighbor_is_added_with_the_settings_given_and_removed_by_name() {
     assert_eq!(changed("neighbor add w2xyz vhf"), Ok(Change::NeighborAdd(plain)));
     assert_eq!(
         changed("neighbor remove W2XYZ vhf"),
-        Ok(Change::NeighborRemove(NeighborRemove { port: vhf(), callsign: id("W2XYZ") }))
+        Ok(Change::NeighborRemove(NeighborRemove { port: vhf(), address: id("W2XYZ") }))
     );
 }
 

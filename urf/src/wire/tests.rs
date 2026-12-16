@@ -74,7 +74,7 @@ fn named(field: &str, why: &str) -> (String, String) {
 #[test]
 fn a_rose_node_answers_for_an_address() {
     let node = v1::rose::Node {
-        callsign: Some(crate::types::station::testing::id("NJ7P").into()),
+        ax25: Some(crate::types::station::testing::id("NJ7P").into()),
         addresses: vec![],
     };
     assert_eq!(refused::<rose::Node, _>(node), named("addresses", "is absent"));
@@ -395,7 +395,7 @@ fn an_identity_names_the_field_that_is_wrong_in_it() {
                 v1::PortIdentity {
                     port: "uhf".to_owned(),
                     digipeat: vec![wire_id("KZ2X", 0), wire_id("", 0)],
-                    callsign: None,
+                    address: None,
                 },
             ],
             ..Default::default()

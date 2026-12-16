@@ -88,7 +88,7 @@ fn rose_address() -> impl Strategy<Value = x121::Address> {
 }
 
 fn rose_station() -> impl Strategy<Value = rose::Station> {
-    (rose_address(), any_id()).prop_map(|(address, callsign)| rose::Station { address, callsign })
+    (rose_address(), any_id()).prop_map(|(address, ax25)| rose::Station { address, ax25 })
 }
 
 fn ham_address() -> impl Strategy<Value = hamaddr::Address> {
@@ -458,7 +458,7 @@ impl Sample for Rose {
 
     fn source() -> BoxedStrategy<rose::Station> {
         (rose_address(), any_id())
-            .prop_map(|(address, callsign)| rose::Station { address, callsign })
+            .prop_map(|(address, ax25)| rose::Station { address, ax25 })
             .boxed()
     }
 
@@ -914,11 +914,11 @@ pub(super) fn any_registered() -> impl Strategy<Value = Registered> {
 
 fn identity() -> impl Strategy<Value = Identity> {
     let netrom = (any_id(), prop::option::of(node_alias()))
-        .prop_map(|(callsign, alias)| netrom::Node { callsign, alias });
+        .prop_map(|(address, alias)| netrom::Node { address, alias });
     let rose = (any_id(), rose_address(), few(rose_address()))
-        .prop_map(|(callsign, address, coverage)| rose::Node { callsign, address, coverage });
+        .prop_map(|(ax25, address, coverage)| rose::Node { ax25, address, coverage });
     let port = (port_name(), few(any_id()), prop::option::of(any_id()))
-        .prop_map(|(port, digipeat, callsign)| PortIdentity { port, digipeat, callsign });
+        .prop_map(|(port, digipeat, address)| PortIdentity { port, digipeat, address });
     (prop::option::of(netrom), prop::option::of(rose), prop::option::of(ham_address()), few(port))
         .prop_map(|(netrom, rose, arngll, ports)| Identity { netrom, rose, arngll, ports })
 }
@@ -939,12 +939,12 @@ pub(super) fn any_neighbor() -> impl Strategy<Value = Neighbor> {
         netrom::NeighborSettings { quality, inp3 }
     });
     (port_name(), any_id(), via(), prop::option::of(mode()), prop::option::of(settings)).prop_map(
-        |(port, callsign, via, mode, netrom)| Neighbor { port, callsign, via, mode, netrom },
+        |(port, address, via, mode, netrom)| Neighbor { port, address, via, mode, netrom },
     )
 }
 
 pub(super) fn any_neighbor_remove() -> impl Strategy<Value = NeighborRemove> {
-    (port_name(), any_id()).prop_map(|(port, callsign)| NeighborRemove { port, callsign })
+    (port_name(), any_id()).prop_map(|(port, address)| NeighborRemove { port, address })
 }
 
 pub(super) fn any_neighbor_status() -> impl Strategy<Value = NeighborStatus> {

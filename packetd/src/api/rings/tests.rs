@@ -71,7 +71,7 @@ fn what_was_asked_for_is_in_force_within_what_the_link_settled() {
 fn a_rose_call_takes_an_option_that_only_its_setup_can_settle() {
     let at = |address, call| rose::Station {
         address: Address::parse_str(address).unwrap(),
-        callsign: id(call),
+        ax25: id(call),
     };
     let caller = rose::Caller {
         remote: at("2043651001", "N7LEM"),

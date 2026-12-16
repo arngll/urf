@@ -38,7 +38,7 @@ impl Mac {
             modem: "tw".into(),
             channel: "2m".into(),
             answers: crate::sync::RwLock::new(Answers {
-                callsign: Some(local_id),
+                address: Some(local_id),
                 ..Answers::default()
             }),
             digipeat_to: None,
@@ -88,7 +88,7 @@ impl Mac {
         tx: crossbeam_channel::Sender<crate::port::Leaving>,
     ) -> std::io::Result<Self> {
         let mac = Self::from_config(config, peer_versions, tx)?;
-        mac.answer(Answers { callsign: Some(id), digipeat: Vec::new(), hamaddr: Some(hamaddr) });
+        mac.answer(Answers { address: Some(id), digipeat: Vec::new(), hamaddr: Some(hamaddr) });
         Ok(mac)
     }
 

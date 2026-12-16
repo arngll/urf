@@ -184,8 +184,7 @@ async fn each_bound_name_has_a_loopback_route_until_it_is_closed() {
     let asked = Bind::<Ax25> { name: on_vhf.clone(), backlog: None, answer_time: None };
     let bound = station.bind_ax25(&client, asked).await.unwrap();
     station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap();
-    let at =
-        rose::Station { address: X121::parse_str("2043651001").unwrap(), callsign: id("KZ2X") };
+    let at = rose::Station { address: X121::parse_str("2043651001").unwrap(), ax25: id("KZ2X") };
     let asked = Bind::<Rose> { name: at, backlog: None, answer_time: None };
     station.bind(&client, v1::bind_request::Protocol::Rose(asked.into())).await.unwrap();
 

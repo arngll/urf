@@ -1832,7 +1832,7 @@ port "hf" {}
         config.rose,
         Some(identity::Rose {
             node: rose::Node {
-                callsign: id("N7LEM"),
+                ax25: id("N7LEM"),
                 address: x121("3100555123"),
                 coverage: Vec::new(),
             },
@@ -1859,13 +1859,13 @@ port "hf" {}
             identity::Port {
                 identity: PortIdentity {
                     port: port("vhf"),
-                    callsign: Some(id("N7LEM-1")),
+                    address: Some(id("N7LEM-1")),
                     digipeat: vec![id("N7LEM-7"), id("RELAY")],
                 },
                 neighbors: Vec::new(),
             },
             identity::Port {
-                identity: PortIdentity { port: port("hf"), callsign: None, digipeat: Vec::new() },
+                identity: PortIdentity { port: port("hf"), address: None, digipeat: Vec::new() },
                 neighbors: Vec::new(),
             },
         ]

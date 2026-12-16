@@ -280,7 +280,7 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
         options: Settings::default(),
     };
     let from = client.rose_station(id("N7LEM")).await.unwrap();
-    assert_eq!(from, rose::Station { address: x121("2043651001"), callsign: id("N7LEM") });
+    assert_eq!(from, rose::Station { address: x121("2043651001"), ax25: id("N7LEM") });
     let _dialing: Dialing<Rose> = client.dial(from, dial).await.unwrap();
     let (info, _circuit) = attached.called().await;
     assert_eq!((info.protocol, info.port), (Over::Rose, None));
@@ -320,7 +320,7 @@ async fn the_station_answers_at_its_services_its_node_and_each_rose_address() {
         .rose
         .endpoints
         .into_iter()
-        .map(|of| (of.name.address.to_string(), of.name.callsign.to_string()))
+        .map(|of| (of.name.address.to_string(), of.name.ax25.to_string()))
         .collect();
     rose.sort();
     let at = |address: &str, call: &str| (address.to_owned(), call.to_owned());
@@ -356,7 +356,7 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
     for call in ["W1AW", "N7LEM"] {
         let neighbor = station_wire::Neighbor {
             port: vhf.clone(),
-            callsign: id(call),
+            address: id(call),
             via: Via::DIRECT,
             mode: None,
             netrom: None,
@@ -374,10 +374,10 @@ async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
     let attached = Attachment::to(at, IDENTITY).await;
     let there = client.neighbors().await.unwrap();
     let there: Vec<_> = there.into_iter().filter(|of| of.configured).collect();
-    assert_eq!(there.iter().map(|of| of.neighbor.callsign).collect::<Vec<_>>(), [id("N7LEM")]);
+    assert_eq!(there.iter().map(|of| of.neighbor.address).collect::<Vec<_>>(), [id("N7LEM")]);
     assert_eq!(client.routes().await.unwrap().rose, [route(4, "N7LEM")]);
     let node = client.configuration().await.unwrap().identity.netrom;
-    assert_eq!(node, Some(netrom::Node { callsign: id("KZ2X-3"), alias: Alias::new("OZARK") }));
+    assert_eq!(node, Some(netrom::Node { address: id("KZ2X-3"), alias: Alias::new("OZARK") }));
 
     let tables = attached.protocol.routes().await.unwrap();
     let neighbor = urf::types::netrom::routing::Neighbor {

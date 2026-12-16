@@ -777,8 +777,8 @@ fn identity() -> BoxedStrategy<Identity> {
         },
     );
     let rose = (station::testing::any_id(), x121(), vec(x121(), 0..3), vec(rose_route, 0..3))
-        .prop_map(|(callsign, address, coverage, routes)| identity::Rose {
-            node: rose::Node { callsign, address, coverage },
+        .prop_map(|(ax25, address, coverage, routes)| identity::Rose {
+            node: rose::Node { ax25, address, coverage },
             routes,
         });
     let arngll =
@@ -790,8 +790,8 @@ fn identity() -> BoxedStrategy<Identity> {
         .prop_map(|(modulation, framing)| Mode { modulation, framing });
     let neighbor =
         (station::testing::any_id(), vec(station::testing::any_id(), 0..=8), option::of(mode))
-            .prop_map(|(callsign, via, mode)| identity::PortNeighbor {
-                callsign,
+            .prop_map(|(address, via, mode)| identity::PortNeighbor {
+                address,
                 via: Path::new(via).unwrap(),
                 mode,
             });
@@ -801,8 +801,8 @@ fn identity() -> BoxedStrategy<Identity> {
         vec(station::testing::any_id(), 0..3),
         vec(neighbor, 0..3),
     )
-        .prop_map(|(port, callsign, digipeat, neighbors)| identity::Port {
-            identity: PortIdentity { port, callsign, digipeat },
+        .prop_map(|(port, address, digipeat, neighbors)| identity::Port {
+            identity: PortIdentity { port, address, digipeat },
             neighbors,
         });
     (option::of(netrom), option::of(rose), option::of(arngll), vec(port, 0..3)).boxed()

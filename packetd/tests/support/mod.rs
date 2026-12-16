@@ -113,7 +113,7 @@ pub fn ax25_listen(call: &str) -> Bind<Ax25> {
 }
 
 pub fn rose_listen(call: &str, address: &str) -> Bind<Rose> {
-    bind(x25::Station { address: x121(address), callsign: station(call) })
+    bind(x25::Station { address: x121(address), ax25: station(call) })
 }
 
 /// A NET/ROM listener for `call`, advertised as `alias`.
@@ -169,10 +169,10 @@ impl Spoken for calls::Netrom {
 
 impl Spoken for Rose {
     fn remote(established: &x25::Established) -> stations::Id {
-        established.remote.callsign
+        established.remote.ax25
     }
     fn user(established: &x25::Established) -> Option<stations::Id> {
-        Some(established.remote.callsign)
+        Some(established.remote.ax25)
     }
     fn port(established: &x25::Established) -> &port::Name {
         &established.through.link.port

@@ -17,7 +17,7 @@ fn port_named(name: &str) -> port::Name {
 pub(super) fn direct(call: &str) -> Neighbor {
     Neighbor {
         port: port_named("vhf"),
-        callsign: id(call),
+        address: id(call),
         via: Via::DIRECT,
         mode: None,
         netrom: None,
@@ -35,7 +35,7 @@ impl Station {
     }
 
     async fn removes_neighbor(&self, client: &Client, call: &str) -> Result<(), Status> {
-        let named = NeighborRemove { port: port_named("vhf"), callsign: id(call) };
+        let named = NeighborRemove { port: port_named("vhf"), address: id(call) };
         self.service.neighbor_remove(from(client, named.into())).await.map(|_| ())
     }
 }

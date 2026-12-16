@@ -62,7 +62,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
         crate::listener::Kind::Rose,
         crate::listener::Address::Rose {
             address: Address::parse_str(here).expect("an address"),
-            callsign: id("NJ7P-3"),
+            ax25: id("NJ7P-3"),
         },
         crate::listener::Ports::Every,
     );
@@ -118,8 +118,8 @@ const THERE: &str = "2043651002";
 const ELSEWHERE: &str = "2043651009";
 const HEARD_WITHIN: Duration = Duration::from_secs(5);
 
-fn from(callsign: station::Id) -> urf::wire::rose::Station {
-    urf::wire::rose::Station { address: address(HERE), callsign }
+fn from(ax25: station::Id) -> urf::wire::rose::Station {
+    urf::wire::rose::Station { address: address(HERE), ax25 }
 }
 
 fn dial(to: &str, called: station::Id) -> Dial {
@@ -275,7 +275,7 @@ impl Neighbored {
         let (setup, switch, tap) = setup_at(HERE);
         let (_listener, calls) = switch.listeners().open(
             crate::listener::Kind::Rose,
-            crate::listener::Address::Rose { address: address(HERE), callsign: id("NJ7P-3") },
+            crate::listener::Address::Rose { address: address(HERE), ax25: id("NJ7P-3") },
             crate::listener::Ports::Every,
         );
         let (rose, thread) = super::start(setup).expect("the ROSE thread");
@@ -1336,7 +1336,7 @@ fn a_user_whose_call_is_for_this_node_and_not_taken_is_told_why() {
     let (mut rose, switch) = rose_at(HERE);
     let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Rose,
-        crate::listener::Address::Rose { address: address(HERE), callsign: id("VE7APU") },
+        crate::listener::Address::Rose { address: address(HERE), ax25: id("VE7APU") },
         crate::listener::Ports::Every,
     );
     let link = user_calls(&mut rose, &["651001"]);
@@ -1686,7 +1686,7 @@ fn a_call_to_an_address_nobody_listens_on_yet_is_dropped_and_its_channel_freed_b
     let (mut rose, r, mgmt_rx) = user_port_switch();
     let bound = rose.switch.listeners().bind(
         crate::listener::Kind::Rose,
-        crate::listener::Address::Rose { address: address(HERE), callsign: id("W1AW") },
+        crate::listener::Address::Rose { address: address(HERE), ax25: id("W1AW") },
         crate::listener::Ports::Every,
     );
     r.sends(&mut rose, &call_for_a_user(THERE, HERE));
@@ -1756,7 +1756,7 @@ fn a_call_over_the_loopback_refused_is_cleared_as_one_off_the_air_is() {
     let (mut rose, switch) = rose_at(HERE);
     let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Rose,
-        crate::listener::Address::Rose { address: address(HERE), callsign: id("NJ7P-3") },
+        crate::listener::Address::Rose { address: address(HERE), ax25: id("NJ7P-3") },
         crate::listener::Ports::Every,
     );
     let (attachment, mut caller) = crate::session::attach();
@@ -1797,20 +1797,19 @@ async fn a_caller_that_clears_a_held_call_abandons_it_with_its_cause() {
 #[test]
 fn a_name_bound_at_another_address_is_called_there() {
     let (mut rose, r, _mgmt_rx) = user_port_switch();
-    let bound =
-        crate::listener::Address::Rose { address: address(ELSEWHERE), callsign: id("NJ7P-5") };
+    let bound = crate::listener::Address::Rose { address: address(ELSEWHERE), ax25: id("NJ7P-5") };
     let (_listener, calls) = rose.switch.listeners().open(
         crate::listener::Kind::Rose,
         bound,
         crate::listener::Ports::Every,
     );
     r.sends(&mut rose, &call_through(THERE, ELSEWHERE, "NJ7P-5", &["W7AAA", "W7BBB"]));
-    let Some(crate::listener::Incoming::Rose { called, callsign, via, neighbor, .. }) =
+    let Some(crate::listener::Incoming::Rose { called, ax25, via, neighbor, .. }) =
         calls.try_take()
     else {
         panic!("the call is offered");
     };
-    assert_eq!((called, callsign), (address(ELSEWHERE), id("NJ7P-5")));
+    assert_eq!((called, ax25), (address(ELSEWHERE), id("NJ7P-5")));
     assert_eq!((via, neighbor), (ids(&["W7BBB", "W7AAA"]), r.via.id));
 }
 
@@ -1919,7 +1918,7 @@ fn a_call_names_its_digipeaters_and_calls_its_own_user_when_it_names_nobody() {
 fn a_call_says_the_address_it_is_placed_from() {
     let (mut rose, _l, r) = switching();
     let (attachment, _session) = crate::session::attach();
-    let covered = urf::wire::rose::Station { address: address(ELSEWHERE), callsign: id("N7LEM") };
+    let covered = urf::wire::rose::Station { address: address(ELSEWHERE), ax25: id("N7LEM") };
     rose.connect(covered, dial(THERE, id("VK2DOT")), attachment);
     let heard = r.heard();
     let [Packet { body: PacketBody::CallRequest { src, facilities, .. }, .. }] = &heard[..] else {

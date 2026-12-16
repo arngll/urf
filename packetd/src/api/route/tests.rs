@@ -25,7 +25,7 @@ fn path(hops: &[&str]) -> Path {
 fn port(num: port::Num, named: &str, callsign: &str, mode: Mode) -> Port {
     let offers = Offers::Radio { default: Some(mode), modes: vec![mode, IL2P] };
     let described = link::Port { name: name(named), offers, bit_rate: 1200, largest_frame: 256 };
-    Port { num, callsign: Some(id(callsign)), described }
+    Port { num, address: Some(id(callsign)), described }
 }
 
 fn ports() -> Vec<Port> {

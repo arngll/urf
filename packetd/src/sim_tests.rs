@@ -307,7 +307,7 @@ impl Protocol {
             Self::Ax25 => (Kind::Ax25, Address::Station(id)),
             Self::Netrom => (Kind::Netrom, Address::Station(id)),
             Self::Rose | Self::RoseTransit => {
-                (Kind::Rose, Address::Rose { address: x121(call), callsign: id })
+                (Kind::Rose, Address::Rose { address: x121(call), ax25: id })
             }
         }
     }
@@ -728,7 +728,7 @@ impl Run {
                     via: urf::wire::rose::Path::DIRECT,
                     options: urf::wire::Settings::default(),
                 };
-                let from = urf::wire::rose::Station { address: x121("N7LEM"), callsign: n7lem };
+                let from = urf::wire::rose::Station { address: x121("N7LEM"), ax25: n7lem };
                 rose.connect(from, dial).expect("ROSE runs")
             }
             Layer::Links => {

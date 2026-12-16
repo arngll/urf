@@ -72,7 +72,7 @@ fn ax25_up() -> Up<Ax25> {
 fn rose_up() -> Up<Rose> {
     let at = |address, call| rose::Station {
         address: Address::parse_str(address).unwrap(),
-        callsign: id(call),
+        ax25: id(call),
     };
     up(&rose::Established {
         remote: at("2043651001", "N7LEM"),

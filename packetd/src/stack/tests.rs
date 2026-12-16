@@ -65,12 +65,12 @@ fn station() -> Station {
 }
 
 fn answering_on_vhf(netrom: Option<NetromNode>) -> Identity {
-    let port = PortIdentity { callsign: Some(id("NJ7P-1")), digipeat: Vec::new() };
+    let port = PortIdentity { address: Some(id("NJ7P-1")), digipeat: Vec::new() };
     Identity { netrom, ports: BTreeMap::from([(VHF, port)]), ..Identity::default() }
 }
 
 fn node() -> NetromNode {
-    NetromNode { callsign: id("NJ7P-1"), alias: Alias::BLANK }
+    NetromNode { address: id("NJ7P-1"), alias: Alias::BLANK }
 }
 
 fn vk2aaa() -> Via<port::Num> {
