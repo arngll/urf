@@ -18,9 +18,9 @@ use crate::wire::arngll;
 use crate::wire::ax25;
 use crate::wire::calls::{
     Answer, Attach, AttachEvent, AttachRequest, Ax25, Bind, Bound, Call, Cause, Circuit,
-    CircuitStatus, Connected, Control, DialEvent, DialRequest, Dialed, DialedStatus, Endpoint,
-    EndpointStatus, Event, Figures, ListenEvent, Netrom, Offered, Outcome, Protocol, Reject,
-    RequestId, Response, Ring, Ringing, RingingStatus, Rose,
+    CircuitStatus, ConnectEvent, ConnectRequest, Connected, Control, Dialed, DialedStatus,
+    Endpoint, EndpointStatus, Event, Figures, ListenEvent, Netrom, Offered, Outcome, Protocol,
+    Reject, Response, Ring, Ringing, RingingStatus, Rose,
 };
 use crate::wire::link::{
     Attempt, Framing, Link, Medium, Mode, Modulation, Offers, Port, Reception,
@@ -172,6 +172,7 @@ fn cleared() -> BoxedStrategy<rose::Cleared> {
 pub(super) trait Sample: Protocol {
     fn name() -> BoxedStrategy<Self::Name>;
     fn setting() -> BoxedStrategy<Self::Setting>;
+    fn source() -> BoxedStrategy<Self::Source>;
     fn dial() -> BoxedStrategy<Self::Dial>;
     fn progress() -> BoxedStrategy<Self::Progress>;
     fn caller() -> BoxedStrategy<Self::Caller>;
@@ -222,18 +223,22 @@ impl Sample for Ax25 {
         .boxed()
     }
 
+    fn source() -> BoxedStrategy<station::Id> {
+        any_id().boxed()
+    }
+
     fn dial() -> BoxedStrategy<ax25::Dial> {
         (
             any_id(),
-            any_id(),
+            prop::option::of(any_id()),
             via(),
             prop::option::of(port_name()),
             prop::option::of(mode()),
             any_settings(Self::setting()),
         )
-            .prop_map(|(destination, source, via, port, mode, options)| ax25::Dial {
+            .prop_map(|(destination, from, via, port, mode, options)| ax25::Dial {
                 destination,
-                source,
+                ssid: from.map(|from| from.ssid()),
                 via,
                 port,
                 mode,
@@ -364,6 +369,10 @@ impl Sample for Netrom {
         .boxed()
     }
 
+    fn source() -> BoxedStrategy<station::Id> {
+        any_id().boxed()
+    }
+
     fn dial() -> BoxedStrategy<netrom::Dial> {
         let called = prop_oneof![
             any_id().prop_map(netrom::Called::Node),
@@ -371,10 +380,15 @@ impl Sample for Netrom {
         ];
         let through = (any_id(), prop::option::of(port_name()))
             .prop_map(|(neighbor, port)| netrom::FirstHop { neighbor, port });
-        (called, any_id(), prop::option::of(through), any_settings(Self::setting()))
-            .prop_map(|(destination, user, through, options)| netrom::Dial {
+        (
+            called,
+            prop::option::of(any_id()),
+            prop::option::of(through),
+            any_settings(Self::setting()),
+        )
+            .prop_map(|(destination, from, through, options)| netrom::Dial {
                 destination,
-                user,
+                ssid: from.map(|from| from.ssid()),
                 through,
                 options,
             })
@@ -442,12 +456,17 @@ impl Sample for Rose {
         .boxed()
     }
 
+    fn source() -> BoxedStrategy<rose::Station> {
+        (rose_address(), any_id())
+            .prop_map(|(address, callsign)| rose::Station { address, callsign })
+            .boxed()
+    }
+
     fn dial() -> BoxedStrategy<rose::Dial> {
-        (rose_address(), prop::option::of(any_id()), any_id(), via(), any_settings(Self::setting()))
-            .prop_map(|(destination, called, user, via, options)| rose::Dial {
+        (rose_address(), prop::option::of(any_id()), via(), any_settings(Self::setting()))
+            .prop_map(|(destination, called, via, options)| rose::Dial {
                 destination,
                 called,
-                user,
                 via,
                 options,
             })
@@ -575,19 +594,19 @@ pub(super) fn any_reject<P: Sample>() -> impl Strategy<Value = Reject<P>> {
     (call, P::clear()).prop_map(|(call, clear)| Reject { call, clear })
 }
 
-pub(super) fn any_dial_request<P: Sample>() -> impl Strategy<Value = DialRequest<P>> {
+pub(super) fn any_connect_request<P: Sample>() -> impl Strategy<Value = ConnectRequest<P>> {
     (opaque(), P::dial())
-        .prop_map(|(id, dial)| DialRequest { request_id: RequestId::new(id).unwrap(), dial })
+        .prop_map(|(endpoint, dial)| ConnectRequest { endpoint: Endpoint::new(endpoint), dial })
 }
 
-pub(super) fn any_dial_event<P: Sample>() -> impl Strategy<Value = DialEvent<P>> {
+pub(super) fn any_connect_event<P: Sample>() -> impl Strategy<Value = ConnectEvent<P>> {
     prop_oneof![
-        (opaque(), any::<u64>()).prop_map(|(dialed, number)| DialEvent::Dialing {
+        (opaque(), any::<u64>()).prop_map(|(dialed, number)| ConnectEvent::Dialing {
             dialed: Dialed::new(dialed),
             number
         }),
-        P::progress().prop_map(DialEvent::Progress),
-        any_outcome().prop_map(DialEvent::Outcome),
+        P::progress().prop_map(ConnectEvent::Progress),
+        any_outcome().prop_map(ConnectEvent::Outcome),
     ]
 }
 
@@ -681,10 +700,15 @@ fn protocol_objects<P: Sample>() -> impl Strategy<Value = ProtocolObjects<P>> {
             ringing,
         },
     );
-    let dialed =
-        (any::<u64>(), mine(), P::dial(), at()).prop_map(|(number, dialed, dial, since)| {
-            DialedStatus { number, dialed: dialed.map(Dialed::new), dial, since }
-        });
+    let dialed = (any::<u64>(), mine(), P::source(), P::dial(), at()).prop_map(
+        |(number, dialed, source, dial, since)| DialedStatus {
+            number,
+            dialed: dialed.map(Dialed::new),
+            source,
+            dial,
+            since,
+        },
+    );
     let ringing =
         (any::<u64>(), mine(), P::caller(), at()).prop_map(|(number, ringing, caller, since)| {
             RingingStatus { number, ringing: ringing.map(Ringing::new), caller, since }

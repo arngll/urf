@@ -104,8 +104,12 @@ pub(super) async fn soon<T>(what: impl Future<Output = T>) -> T {
     tokio::time::timeout(SOON, what).await.expect("it happens soon")
 }
 
+pub(super) fn n7lem() -> ax25::Name {
+    ax25("N7LEM").name
+}
+
 fn here() -> ax25::Dial {
-    ax25::Dial { destination: id("KZ2X-7"), port: None, ..to_w1aw("N7LEM") }
+    ax25::Dial { destination: id("KZ2X-7"), port: None, ..to_w1aw() }
 }
 
 pub(super) async fn ring(endpoint: &mut urf::packet::Endpoint<Ax25>) -> Rung<Ax25> {
@@ -117,7 +121,7 @@ pub(super) async fn ring(endpoint: &mut urf::packet::Endpoint<Ax25>) -> Rung<Ax2
 
 async fn circuit_between(caller: &Handle, called: &Handle) -> (Circuit<Ax25>, Circuit<Ax25>) {
     let mut endpoint = called.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
-    let dialing = caller.dial::<Ax25>(here()).await.unwrap();
+    let dialing = caller.dial::<Ax25>(n7lem(), here()).await.unwrap();
     let mut rung = ring(&mut endpoint).await;
     let answered = soon(rung.answer(Settings::default())).await.unwrap();
     (soon(dialing.connected()).await.unwrap(), answered)
@@ -136,7 +140,7 @@ async fn a_call_is_dialed_rung_answered_carries_packets_and_is_disconnected() {
     let station = station();
     let (caller, called) = (station.client().await, station.client().await);
     let mut endpoint = called.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
-    let dialing = caller.dial::<Ax25>(here()).await.unwrap();
+    let dialing = caller.dial::<Ax25>(n7lem(), here()).await.unwrap();
     let mut rung = ring(&mut endpoint).await;
     assert_eq!((rung.caller().remote, rung.caller().local), (id("N7LEM"), id("KZ2X-7")));
     let mut theirs = soon(rung.answer(Settings::default())).await.unwrap();
@@ -186,7 +190,7 @@ async fn a_call_being_dialed_is_abandoned_when_its_clients_connection_is_lost() 
     let station = station();
     let cable = Cable::to(&station).await;
     let caller = cable.registered().await;
-    let dialing: Dialing<Ax25> = caller.dial(to_w1aw("N7LEM")).await.unwrap();
+    let dialing: Dialing<Ax25> = caller.dial(n7lem(), to_w1aw()).await.unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     cable.cut();
     let failed = soon(dialing.connected()).await.err();
@@ -208,7 +212,7 @@ async fn a_call_being_dialed_is_abandoned_when_its_clients_connection_is_lost() 
 async fn a_call_refused_says_so_in_its_protocols_terms() {
     let station = station();
     let caller = station.client().await;
-    let dialing: Dialing<Ax25> = caller.dial(to_w1aw("N7LEM")).await.unwrap();
+    let dialing: Dialing<Ax25> = caller.dial(n7lem(), to_w1aw()).await.unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     station.hears(&response(Unnumbered::Dm, "N7LEM"));
     let Err(NotConnected::Failed(cause)) = soon(dialing.connected()).await else {
@@ -218,12 +222,36 @@ async fn a_call_refused_says_so_in_its_protocols_terms() {
 }
 
 #[tokio::test]
+async fn a_call_holds_the_address_it_comes_from_until_its_outcome_is_known() {
+    let station = station();
+    let (caller, other) = (station.client().await, station.client().await);
+    let dialing: Dialing<Ax25> = caller.dial(n7lem(), to_w1aw()).await.unwrap();
+    assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
+    let refused = other.bind::<Ax25>(ax25("N7LEM")).await.err().unwrap();
+    assert_eq!(refused.reason(), Some(ErrorReason::InUse));
+    station.hears(&response(Unnumbered::Ua, "N7LEM"));
+    let _circuit = soon(dialing.connected()).await.unwrap();
+    soon(async {
+        while other.bind::<Ax25>(ax25("N7LEM")).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_call_no_longer_followed_is_abandoned() {
     let station = station();
     let caller = station.client().await;
-    let dialing: Dialing<Ax25> = caller.dial(to_w1aw("N7LEM")).await.unwrap();
+    let dialing: Dialing<Ax25> = caller.dial(n7lem(), to_w1aw()).await.unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     drop(dialing);
+    soon(async {
+        while !station.service.0.ax25.all_dialed(Number(0)).is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
     station.hears(&response(Unnumbered::Ua, "N7LEM"));
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Disc));
 }
@@ -324,7 +352,7 @@ async fn what_is_written_is_cut_at_the_length_asked_for_or_at_the_largest_packet
 async fn an_option_is_set_read_and_refused_in_its_place_among_the_packets() {
     let station = station();
     let client = station.client().await;
-    let dialing: Dialing<Ax25> = client.dial(to_w1aw("N7LEM")).await.unwrap();
+    let dialing: Dialing<Ax25> = client.dial(n7lem(), to_w1aw()).await.unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
     station.hears(&response(Unnumbered::Ua, "N7LEM"));
     let circuit = soon(dialing.connected()).await.unwrap();
@@ -373,8 +401,8 @@ async fn a_request_packetd_refuses_gives_the_reason() {
     let station = station();
     let client = station.client().await;
     let nowhere = port::Name::parse("hf").unwrap();
-    let dial = ax25::Dial { port: Some(nowhere), ..to_w1aw("N7LEM") };
-    let refused = client.dial::<Ax25>(dial).await.err().unwrap();
+    let dial = ax25::Dial { port: Some(nowhere), ..to_w1aw() };
+    let refused = client.dial::<Ax25>(n7lem(), dial).await.err().unwrap();
     assert!(matches!(refused, Error::Refused(_)), "{refused:?}");
     assert_eq!(refused.reason(), Some(ErrorReason::NoSuchPort));
 }
@@ -452,11 +480,11 @@ async fn an_endpoint_whose_binding_is_not_waited_for_is_closed() {
 async fn a_call_whose_dialing_is_not_waited_for_is_abandoned() {
     let station = station();
     let client = station.client().await;
-    let mut dialing = std::pin::pin!(client.dial::<Ax25>(to_w1aw("N7LEM")));
+    let mut dialing = std::pin::pin!(client.dial::<Ax25>(n7lem(), to_w1aw()));
     let polled = std::future::poll_fn(|cx| std::task::Poll::Ready(dialing.as_mut().poll(cx)));
     assert!(polled.await.is_pending());
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));
-    dialing.set(client.dial::<Ax25>(to_w1aw("N7LEM")));
+    dialing.set(client.dial::<Ax25>(n7lem(), to_w1aw()));
     station.hears(&response(Unnumbered::Ua, "N7LEM"));
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Disc));
 }

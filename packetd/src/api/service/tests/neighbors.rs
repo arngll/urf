@@ -44,8 +44,8 @@ impl Station {
 async fn a_call_to_a_neighbor_goes_by_its_port_and_path_and_in_the_next_hops_mode() {
     let station = station();
     let client = station.registered().await;
-    let dial = || ax25::Dial { port: None, ..to_w1aw("KZ2X-7") };
-    let nowhere = station.dial_ax25(&client, b"0", dial()).await.unwrap();
+    let dial = || ax25::Dial { port: None, ..to_w1aw() };
+    let nowhere = station.dial_ax25(&client, "KZ2X-7", dial()).await.unwrap();
     drop(nowhere);
     assert!(station.vhf.try_recv().is_err(), "there is no route to it");
 
@@ -54,7 +54,7 @@ async fn a_call_to_a_neighbor_goes_by_its_port_and_path_and_in_the_next_hops_mod
     station.adds_neighbor(&client, Neighbor { via, ..direct("W1AW") }).await.unwrap();
     let relay = Neighbor { mode: Some(IL2P), ..direct("K1ABC") };
     station.adds_neighbor(&client, relay).await.unwrap();
-    let _dialed = station.dial_ax25(&client, b"1", dial()).await.unwrap();
+    let _dialed = station.dial_ax25(&client, "KZ2X-7", dial()).await.unwrap();
     let sent = station.on_the_air().await;
     let frame = protocol::ax25::Addressed::parse(&sent).unwrap();
     let hops: Vec<_> = frame.path().hops().collect();

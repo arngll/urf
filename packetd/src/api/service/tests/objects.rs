@@ -136,16 +136,17 @@ async fn objects_lists_what_every_client_holds_and_names_only_the_callers_own() 
     let mut listening = station.listen(&one, &bound.endpoint).await.unwrap();
     station.hears(&sabm("N7LEM", "KZ2X-7"));
     let ring: Ring<Ax25> = rung(&mut listening).await;
-    let dial = to_w1aw("N7LEM-2");
-    let mut dialing = station.dial_ax25(&two, b"1", dial.clone()).await.unwrap();
-    let DialEvent::<Ax25>::Dialing { dialed, number } = said(&mut dialing).await else {
+    let source = station.bind_ax25(&two, ax25("N7LEM-2")).await.unwrap();
+    let mut dialing = station.connect_ax25(&two, &source.endpoint, to_w1aw()).await.unwrap();
+    let ConnectEvent::<Ax25>::Dialing { dialed, number } = said(&mut dialing).await else {
         panic!("a dialed call is named first");
     };
 
-    let seen = station.objects(&one).await.ax25;
+    let mut seen = station.objects(&one).await.ax25;
     let (rang, placed) = (seen.ringing[0].since, seen.dialed[0].since);
     let now = jiff::Timestamp::now();
     assert!((before..=now).contains(&rang) && (before..=now).contains(&placed));
+    assert_eq!(seen.endpoints.remove(1).number, source.number);
     let expected = ProtocolObjects {
         endpoints: vec![EndpointStatus {
             number: bound.number,
@@ -155,7 +156,13 @@ async fn objects_lists_what_every_client_holds_and_names_only_the_callers_own() 
             answer_time: Duration::from_secs(90),
             ringing: 1,
         }],
-        dialed: vec![DialedStatus { number, dialed: None, dial: dial.clone(), since: placed }],
+        dialed: vec![DialedStatus {
+            number,
+            dialed: None,
+            source: id("N7LEM-2"),
+            dial: to_w1aw(),
+            since: placed,
+        }],
         ringing: vec![RingingStatus {
             number: ring.number,
             ringing: Some(ring.ringing.clone()),
@@ -169,7 +176,12 @@ async fn objects_lists_what_every_client_holds_and_names_only_the_callers_own() 
     let seen = station.objects(&two).await.ax25;
     assert_eq!(
         numbered(&seen),
-        [vec![(bound.number, false)], vec![(number, true)], vec![(ring.number, false)], vec![]]
+        [
+            vec![(bound.number, false), (source.number, true)],
+            vec![(number, true)],
+            vec![(ring.number, false)],
+            vec![]
+        ]
     );
     assert_eq!(seen.dialed[0].dialed, Some(dialed));
 }
@@ -180,7 +192,7 @@ async fn a_call_that_is_over_is_not_an_object_and_the_circuit_it_became_is() {
     let (caller, called) = (station.registered().await, station.registered().await);
     let (calling, _answered) = station.circuit_here(&caller, &called).await;
     let seen = station.objects(&caller).await.ax25;
-    assert!(seen.dialed.is_empty() && seen.ringing.is_empty() && seen.endpoints.is_empty());
+    assert!(seen.dialed.is_empty() && seen.ringing.is_empty());
     let near = station.status(&caller, &calling).await.unwrap().number;
     assert_eq!(seen.circuits.len(), 2);
     for circuit in &seen.circuits {
@@ -200,7 +212,7 @@ async fn a_call_that_is_over_is_not_an_object_and_the_circuit_it_became_is() {
             (seen.ringing.len() == 1).then_some(rings)
         })
         .await;
-    assert_eq!(rings, [1, 0]);
+    assert_eq!(rings, [0, 1, 0]);
     station.hears(&disc("N7LEM", "KZ2X-7"));
     station
         .until("the call is over", async || {

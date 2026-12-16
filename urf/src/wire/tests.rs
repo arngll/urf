@@ -13,8 +13,8 @@ use urf_protocol::ax25::{ControlField, Modulus, Pid, Poll, Seq};
 
 use super::ax25::{self, ClientPid, Path, Version};
 use super::calls::{
-    AttachEvent, AttachRequest, Ax25, Bind, Cause, Circuit, Control, DialRequest, Event,
-    ListenEvent, Netrom, Outcome, Reject, RequestId, Rose, Unfit,
+    AttachEvent, AttachRequest, Ax25, Bind, Cause, Circuit, ConnectRequest, Control, Endpoint,
+    Event, ListenEvent, Netrom, Outcome, Reject, Rose, Unfit,
 };
 use super::link::{Framing, Medium, Mode, Modulation};
 use super::monitor::{Seen, Watch};
@@ -40,7 +40,7 @@ fn option(value: v1::ax25::option::Value) -> v1::ax25::Option {
 fn wire_dial() -> v1::ax25::Dial {
     v1::ax25::Dial {
         destination: Some(wire_id("W1AW", 0)),
-        source: Some(wire_id("KZ2X", 7)),
+        ssid: Some(7),
         via: vec![wire_id("K1ABC", 1)],
         port: Some("vhf".to_owned()),
         mode: Some(v1::LinkMode {
@@ -52,6 +52,11 @@ fn wire_dial() -> v1::ax25::Dial {
             option(v1::ax25::option::Value::T3(secs(0))),
         ],
     }
+}
+
+fn wire_connect(dial: v1::ax25::Dial) -> v1::ax25::ConnectRequest {
+    let endpoint = v1::ax25::Endpoint { descriptor: Bytes::from_static(b"endpoint") };
+    v1::ax25::ConnectRequest { endpoint: Some(endpoint), dial: Some(dial) }
 }
 
 fn refused<T, M>(message: M) -> (String, String)
@@ -76,12 +81,12 @@ fn a_rose_node_answers_for_an_address() {
 }
 
 #[test]
-fn a_dial_request_is_the_call_it_describes_both_ways() {
-    let request = DialRequest::<Ax25> {
-        request_id: RequestId::new(Bytes::from_static(b"call 1")).unwrap(),
+fn a_connect_request_is_the_call_it_describes_both_ways() {
+    let request = ConnectRequest::<Ax25> {
+        endpoint: Endpoint::new(Bytes::from_static(b"endpoint")),
         dial: ax25::Dial {
             destination: id("W1AW"),
-            source: id("KZ2X-7"),
+            ssid: Some(id("KZ2X-7").ssid()),
             via: Path::new(vec![id("K1ABC-1")]).unwrap(),
             port: Some(port::Name::parse("vhf").unwrap()),
             mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2pc }),
@@ -92,12 +97,15 @@ fn a_dial_request_is_the_call_it_describes_both_ways() {
             .unwrap(),
         },
     };
-    let message = v1::ax25::DialRequest {
-        request_id: Bytes::from_static(b"call 1"),
-        dial: Some(wire_dial()),
-    };
-    assert_eq!(v1::ax25::DialRequest::from(request.clone()), message);
-    assert_eq!(DialRequest::try_from(message), Ok(request));
+    let message = wire_connect(wire_dial());
+    assert_eq!(v1::ax25::ConnectRequest::from(request.clone()), message);
+    assert_eq!(ConnectRequest::try_from(message), Ok(request));
+}
+
+#[test]
+fn a_connect_request_names_its_endpoint() {
+    let nowhere = v1::ax25::ConnectRequest { endpoint: None, ..wire_connect(wire_dial()) };
+    assert_eq!(refused::<ConnectRequest<Ax25>, _>(nowhere), named("endpoint", "is absent"));
 }
 
 #[test]
@@ -106,15 +114,14 @@ fn every_malformed_field_of_a_dial_is_named() {
     let with = |change: &dyn Fn(&mut v1::ax25::Dial)| {
         let mut dial = wire_dial();
         change(&mut dial);
-        let request =
-            v1::ax25::DialRequest { request_id: Bytes::from_static(b"1"), dial: Some(dial) };
-        refused::<DialRequest<Ax25>, _>(request)
+        refused::<ConnectRequest<Ax25>, _>(wire_connect(dial))
     };
     assert_eq!(with(&|d| d.destination = None), named("dial.destination", "is absent"));
     assert_eq!(
         with(&|d| d.destination = Some(wire_id("W1AW", 16))),
         named("dial.destination.ssid", "16 is not 0 to 15")
     );
+    assert_eq!(with(&|d| d.ssid = Some(16)), named("dial.ssid", "16 is not 0 to 15"));
     assert_eq!(
         with(&|d| d.via.push(wire_id("K1ABC", 99))),
         named("dial.via[1].ssid", "99 is not 0 to 15")
@@ -151,18 +158,6 @@ fn every_malformed_field_of_a_dial_is_named() {
     assert_eq!(
         options(vec![V::T2(secs(11)), V::T1(secs(10))]),
         named("dial.options", "T2 is longer than T1")
-    );
-}
-
-#[test]
-fn a_request_id_is_one_to_sixty_four_bytes() {
-    assert_eq!(RequestId::new(Bytes::new()), None);
-    assert!(RequestId::new(Bytes::from(vec![0; 64])).is_some());
-    let long =
-        v1::ax25::DialRequest { request_id: Bytes::from(vec![0; 65]), dial: Some(wire_dial()) };
-    assert_eq!(
-        refused::<DialRequest<Ax25>, _>(long),
-        named("request_id", "65 bytes is not 1 to 64")
     );
 }
 

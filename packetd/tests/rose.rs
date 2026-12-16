@@ -31,11 +31,12 @@ async fn place_rose_call(sessions: &str, dst: &str, user: &str, called: &str) ->
     let dial = Dial {
         destination: x121(dst),
         called: Some(station(called)),
-        user: station(user),
         via: Path::DIRECT,
         options: Settings::default(),
     };
-    support::connected(sessions, dial).await
+    let client = support::client_at(sessions).await;
+    let from = client.rose_station(station(user)).await.unwrap();
+    support::placed(client, (from, dial)).await
 }
 
 fn every_call() -> Bind<Rose> {

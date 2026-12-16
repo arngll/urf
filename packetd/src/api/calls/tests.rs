@@ -57,8 +57,9 @@ async fn a_circuit_that_has_closed_leaves_the_table_when_its_retention_is_over()
     };
     let (link, session) = session::attach();
     let up = Up { session, heard: VecDeque::new(), inbound: true };
-    let connected = table.connect(Number(1), established, up).unwrap();
+    let connected = table.connect((Number(1), Number(7)), established, up).unwrap();
     let number = Number(connected.number);
+    assert!(table.became(Number(7)) && !table.became(number));
     let _held = table.circuit(number).unwrap();
     link.send_closed(Closed::Normal);
     let forgotten = async {

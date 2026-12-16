@@ -88,8 +88,8 @@ messages! {
     ax25_answer: any_answer::<Ax25>() => v1::ax25::Answer;
     ax25_answered: any_outcome::<Ax25>() => v1::ax25::Answered;
     ax25_reject: any_reject::<Ax25>() => v1::ax25::Reject;
-    ax25_dial_request: any_dial_request::<Ax25>() => v1::ax25::DialRequest;
-    ax25_dial_event: any_dial_event::<Ax25>() => v1::ax25::DialEvent;
+    ax25_connect_request: any_connect_request::<Ax25>() => v1::ax25::ConnectRequest;
+    ax25_connect_event: any_connect_event::<Ax25>() => v1::ax25::ConnectEvent;
     ax25_attach_request: any_attach_request::<Ax25>() => v1::ax25::AttachRequest;
     ax25_attach_event: any_attach_event::<Ax25>() => v1::ax25::AttachEvent;
     ax25_send: any_ax25_send() => v1::ax25::Send;
@@ -100,8 +100,8 @@ messages! {
     netrom_answer: any_answer::<Netrom>() => v1::netrom::Answer;
     netrom_answered: any_outcome::<Netrom>() => v1::netrom::Answered;
     netrom_reject: any_reject::<Netrom>() => v1::netrom::Reject;
-    netrom_dial_request: any_dial_request::<Netrom>() => v1::netrom::DialRequest;
-    netrom_dial_event: any_dial_event::<Netrom>() => v1::netrom::DialEvent;
+    netrom_connect_request: any_connect_request::<Netrom>() => v1::netrom::ConnectRequest;
+    netrom_connect_event: any_connect_event::<Netrom>() => v1::netrom::ConnectEvent;
     netrom_attach_request: any_attach_request::<Netrom>() => v1::netrom::AttachRequest;
     netrom_attach_event: any_attach_event::<Netrom>() => v1::netrom::AttachEvent;
     rose_bind: any_bind::<Rose>() => v1::rose::Bind;
@@ -110,8 +110,8 @@ messages! {
     rose_answer: any_answer::<Rose>() => v1::rose::Answer;
     rose_answered: any_outcome::<Rose>() => v1::rose::Answered;
     rose_reject: any_reject::<Rose>() => v1::rose::Reject;
-    rose_dial_request: any_dial_request::<Rose>() => v1::rose::DialRequest;
-    rose_dial_event: any_dial_event::<Rose>() => v1::rose::DialEvent;
+    rose_connect_request: any_connect_request::<Rose>() => v1::rose::ConnectRequest;
+    rose_connect_event: any_connect_event::<Rose>() => v1::rose::ConnectEvent;
     rose_attach_request: any_attach_request::<Rose>() => v1::rose::AttachRequest;
     rose_attach_event: any_attach_event::<Rose>() => v1::rose::AttachEvent;
     arngll_bind: any_arngll_bind() => v1::arngll::Bind;

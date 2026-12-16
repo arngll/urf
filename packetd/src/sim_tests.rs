@@ -725,11 +725,11 @@ impl Run {
                 let dial = urf::wire::rose::Dial {
                     destination: x121("NJ7P"),
                     called: Some(nj7p),
-                    user: n7lem,
                     via: urf::wire::rose::Path::DIRECT,
                     options: urf::wire::Settings::default(),
                 };
-                rose.connect(dial).expect("ROSE runs")
+                let from = urf::wire::rose::Station { address: x121("N7LEM"), callsign: n7lem };
+                rose.connect(from, dial).expect("ROSE runs")
             }
             Layer::Links => {
                 let caller = &self.stations[0].switch;

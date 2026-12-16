@@ -67,11 +67,11 @@ async fn a_call_is_dialed_in_the_mode_of_the_neighbor_it_goes_to_first() {
     let modes = BTreeMap::from([(id("K1ABC"), port::Neighbor::sent_to_in(IL2P))]);
     station.switch.mac(VHF).unwrap().neighbors_are(modes);
     let via = Via::new(vec![id("K1ABC")]).unwrap();
-    let through = ax25::Dial { destination: id("N7LEM"), via, ..to_w1aw("KZ2X-7") };
+    let through = ax25::Dial { destination: id("N7LEM"), via, ..to_w1aw() };
     let default = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
-    let _direct = station.dial_ax25(&client, b"1", to_w1aw("KZ2X-7")).await.unwrap();
+    let _direct = station.dial_ax25(&client, "KZ2X-7", to_w1aw()).await.unwrap();
     assert_eq!(station.sends_in().await, (UnnumberedKind::Sabm, Some(default)));
-    let _through = station.dial_ax25(&client, b"2", through).await.unwrap();
+    let _through = station.dial_ax25(&client, "KZ2X-7", through).await.unwrap();
     assert_eq!(station.sends_in().await, (UnnumberedKind::Sabm, Some(IL2P)));
 }
 
@@ -123,11 +123,11 @@ async fn endpoints_on_a_port_are_told_once_when_what_it_offers_changes() {
 async fn what_a_port_comes_to_offer_may_be_named_by_a_call_and_by_a_packet() {
     let station = station();
     let client = station.registered().await;
-    let dial = || ax25::Dial { mode: Some(IL2P), ..to_w1aw("KZ2X-7") };
-    let refused = station.dial_ax25(&client, b"1", dial()).await.err().unwrap();
+    let dial = || ax25::Dial { mode: Some(IL2P), ..to_w1aw() };
+    let refused = station.dial_ax25(&client, "KZ2X-7", dial()).await.err().unwrap();
     assert_eq!(reason(&refused), ErrorReason::ModeNotOffered);
     station.switch.modem_lists(VHF, vec![IL2P]);
-    let _dialed = station.dial_ax25(&client, b"2", dial()).await.unwrap();
+    let _dialed = station.dial_ax25(&client, "KZ2X-7", dial()).await.unwrap();
     assert_eq!(station.sends_in().await, (UnnumberedKind::Sabm, Some(IL2P)));
 
     let beacon = ax25::Send { mode: Some(IL2P), ..packets::packet("KZ2X-9", "QST", b"hello") };

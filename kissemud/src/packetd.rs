@@ -262,10 +262,10 @@ mod tests {
         let id = |call| station::Id::parse(call).unwrap();
         let paclen = Paclen::try_from("128").unwrap();
         assert_eq!(
-            asked("vhf", id("N7LEM-7"), &path, Some(paclen)).unwrap(),
+            asked("vhf", &path, Some(paclen)).unwrap(),
             ax25::Dial {
                 destination: id("W1AW"),
-                source: id("N7LEM-7"),
+                ssid: None,
                 via: ax25::Path::new(vec![id("N1CALL")]).unwrap(),
                 port: Some(port::Name::parse("vhf").unwrap()),
                 mode: None,
@@ -273,7 +273,7 @@ mod tests {
                     .unwrap(),
             }
         );
-        assert_eq!(asked("vhf", id("N7LEM-7"), &path, None).unwrap().options, Settings::default());
+        assert_eq!(asked("vhf", &path, None).unwrap().options, Settings::default());
     }
 
     #[test]

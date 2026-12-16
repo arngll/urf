@@ -123,15 +123,17 @@ pub fn netrom_listen(call: &str, alias: &str) -> Bind<calls::Netrom> {
     bind(netrom::Name::Station { id: station(call), advertise })
 }
 
-pub fn ax25_dial(dst: &str, src: &str, port: &str) -> ax25::Dial {
-    ax25::Dial {
+pub fn ax25_dial(dst: &str, src: &str, port: &str) -> (ax25::Name, ax25::Dial) {
+    let from = ax25::Name { station: station(src).into(), ports: vec![port_named(port)] };
+    let dial = ax25::Dial {
         destination: station(dst),
-        source: station(src),
+        ssid: None,
         via: ax25::Path::DIRECT,
         port: Some(port_named(port)),
         mode: None,
         options: Settings::default(),
-    }
+    };
+    (from, dial)
 }
 
 /// What a circuit of each protocol says of who is at its far end.
@@ -210,13 +212,13 @@ pub async fn node_answering(sessions: &str, call: &str) -> Listening<calls::Netr
 }
 
 /// A circuit placed at `sessions` as `dial` says, once it is up.
-pub async fn connected<P: Spoken>(sessions: &str, dial: P::Dial) -> Taken<P> {
+pub async fn connected<P: Spoken>(sessions: &str, dial: (P::Name, P::Dial)) -> Taken<P> {
     placed(client_at(sessions).await, dial).await
 }
 
 /// A circuit `client` places as `dial` says, once it is up.
-pub async fn placed<P: Spoken>(client: Handle, dial: P::Dial) -> Taken<P> {
-    let circuit = client.dial::<P>(dial).await.unwrap().connected().await;
+pub async fn placed<P: Spoken>(client: Handle, (from, dial): (P::Name, P::Dial)) -> Taken<P> {
+    let circuit = client.dial::<P>(from, dial).await.unwrap().connected().await;
     Taken { circuit: circuit.expect("the call connects"), client, endpoint: None }
 }
 

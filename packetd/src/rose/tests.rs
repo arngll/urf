@@ -69,7 +69,7 @@ fn a_call_to_our_own_address_is_served_over_the_loopback() {
 
     let (attachment, mut caller) = crate::session::attach();
     let user = id("N7LEM");
-    rose.connect(dial(here, user, id("NJ7P-3")), attachment);
+    rose.connect(from(user), dial(here, id("NJ7P-3")), attachment);
 
     let crate::listener::Incoming::Rose { port, called, held, .. } =
         calls.try_take().expect("offered to the listener for our address")
@@ -118,11 +118,14 @@ const THERE: &str = "2043651002";
 const ELSEWHERE: &str = "2043651009";
 const HEARD_WITHIN: Duration = Duration::from_secs(5);
 
-fn dial(to: &str, user: station::Id, called: station::Id) -> Dial {
+fn from(callsign: station::Id) -> Station {
+    Station { address: address(HERE), callsign }
+}
+
+fn dial(to: &str, called: station::Id) -> Dial {
     Dial {
         destination: address(to),
         called: Some(called),
-        user,
         via: urf::wire::rose::Path::DIRECT,
         options: urf::wire::Settings::default(),
     }
@@ -745,7 +748,7 @@ fn link_up() -> crate::session::Received {
 
 fn place_call(rose: &mut super::Rose) -> (crate::session::Reader, crate::session::Writer) {
     let (attachment, session) = crate::session::attach();
-    rose.connect(dial(THERE, id("N7LEM"), id("VK2DOT")), attachment);
+    rose.connect(from(id("N7LEM")), dial(THERE, id("VK2DOT")), attachment);
     session.split()
 }
 
@@ -1588,7 +1591,7 @@ fn a_call_for_an_address_this_switch_covers_is_its_own() {
 
 fn connected_here(rose: &mut super::Rose, to: &str) -> crate::session::Session {
     let (attachment, caller) = crate::session::attach();
-    rose.connect(dial(to, id("VK2DOT"), id("W1AW")), attachment);
+    rose.connect(from(id("VK2DOT")), dial(to, id("W1AW")), attachment);
     caller
 }
 
@@ -1757,7 +1760,7 @@ fn a_call_over_the_loopback_refused_is_cleared_as_one_off_the_air_is() {
         crate::listener::Ports::Every,
     );
     let (attachment, mut caller) = crate::session::attach();
-    rose.connect(dial(HERE, id("N7LEM"), id("NJ7P-3")), attachment);
+    rose.connect(from(id("N7LEM")), dial(HERE, id("NJ7P-3")), attachment);
     drop(calls.try_take().expect("offered"));
     assert_eq!(
         testkit::polled(HEARD_WITHIN, || caller.try_recv()),
@@ -1888,7 +1891,7 @@ fn asked_for() -> urf::wire::Settings<Setting> {
 
 fn dialed(rose: &mut super::Rose, dial: Dial) -> (crate::session::Reader, crate::session::Writer) {
     let (attachment, session) = crate::session::attach();
-    rose.connect(dial, attachment);
+    rose.connect(from(id("N7LEM")), dial, attachment);
     session.split()
 }
 
@@ -1897,7 +1900,7 @@ fn a_call_names_its_digipeaters_and_calls_its_own_user_when_it_names_nobody() {
     let (mut rose, _l, r) = switching();
     let digis = ids(&["W7AAA", "W7BBB"]);
     let via = urf::wire::rose::Path::new(digis.clone()).unwrap();
-    let call = Dial { called: None, via, ..dial(THERE, id("N7LEM"), id("VK2DOT")) };
+    let call = Dial { called: None, via, ..dial(THERE, id("VK2DOT")) };
     let _session = dialed(&mut rose, call);
     let heard = r.heard();
     let [Packet { body: PacketBody::CallRequest { dest, src, facilities }, .. }] = &heard[..]
@@ -1909,6 +1912,22 @@ fn a_call_names_its_digipeaters_and_calls_its_own_user_when_it_names_nobody() {
     let called = Party { address: address(THERE), call: id("N7LEM"), digis };
     assert_eq!(facilities.called, called);
     let calling = Party { address: address(HERE), call: id("N7LEM"), digis: vec![] };
+    assert_eq!(facilities.calling, calling);
+}
+
+#[test]
+fn a_call_says_the_address_it_is_placed_from() {
+    let (mut rose, _l, r) = switching();
+    let (attachment, _session) = crate::session::attach();
+    let covered = Station { address: address(ELSEWHERE), callsign: id("N7LEM") };
+    rose.connect(covered, dial(THERE, id("VK2DOT")), attachment);
+    let heard = r.heard();
+    let [Packet { body: PacketBody::CallRequest { src, facilities, .. }, .. }] = &heard[..] else {
+        panic!("a CALL REQUEST, not {heard:?}");
+    };
+    assert_eq!(*src, address(ELSEWHERE));
+    let (facilities, _) = Facilities::parse(facilities).expect("our own facilities");
+    let calling = Party { address: address(ELSEWHERE), call: id("N7LEM"), digis: vec![] };
     assert_eq!(facilities.calling, calling);
 }
 
@@ -1931,7 +1950,7 @@ fn a_call_is_run_by_the_options_it_is_asked_for_with() {
 #[test]
 fn a_call_nobody_answers_within_the_t1_it_asks_for_is_cleared() {
     let (mut rose, _l, r) = switching();
-    let call = Dial { options: asked_for(), ..dial(THERE, id("N7LEM"), id("VK2DOT")) };
+    let call = Dial { options: asked_for(), ..dial(THERE, id("VK2DOT")) };
     let _session = dialed(&mut rose, call);
     assert_eq!(r.heard().len(), 1);
     rose.now += Duration::from_secs(10);
@@ -1942,7 +1961,7 @@ fn a_call_nobody_answers_within_the_t1_it_asks_for_is_cleared() {
 #[test]
 fn an_idle_call_is_cleared_and_its_session_told_it_was_idle() {
     let (mut rose, _l, r) = switching();
-    let call = Dial { options: asked_for(), ..dial(THERE, id("N7LEM"), id("VK2DOT")) };
+    let call = Dial { options: asked_for(), ..dial(THERE, id("VK2DOT")) };
     let (mut reader, _writer) = dialed(&mut rose, call);
     let _ = r.heard();
     r.sends(&mut rose, &on(lci(1), PacketBody::CallAccepted));

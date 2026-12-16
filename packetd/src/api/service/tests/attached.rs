@@ -250,8 +250,8 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     let mut attached = Attachment::to(at, &format!("{IDENTITY}{SERVICES}")).await;
     bound(&client, 8).await;
 
-    let dial = ax25::Dial { destination: id("KZ2X-2"), port: None, ..to_w1aw("N7LEM") };
-    let dialing: Dialing<Ax25> = client.dial(dial).await.unwrap();
+    let dial = ax25::Dial { destination: id("KZ2X-2"), port: None, ..to_w1aw() };
+    let dialing: Dialing<Ax25> = client.dial(client::n7lem(), dial).await.unwrap();
     let (info, mut circuit) = attached.called().await;
     assert_eq!((info.protocol, info.port), (Over::Ax25, Some(port::Name::local())));
     assert_eq!(info.remote, Address::Station(id("N7LEM")));
@@ -262,11 +262,12 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
 
     let dial = netrom::Dial {
         destination: netrom::Called::Node(id("KZ2X-2")),
-        user: id("N7LEM"),
+        ssid: None,
         through: None,
         options: Settings::default(),
     };
-    let _dialing: Dialing<Netrom> = client.dial(dial).await.unwrap();
+    let from = netrom::Name::Station { id: id("N7LEM"), advertise: vec![] };
+    let _dialing: Dialing<Netrom> = client.dial(from, dial).await.unwrap();
     let (info, _circuit) = attached.called().await;
     assert_eq!((info.protocol, info.port), (Over::Netrom, None));
     assert_eq!(info.remote, Address::Station(id("KZ2X-3")));
@@ -275,11 +276,12 @@ async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
     let dial = rose::Dial {
         destination: x121("2043651002"),
         called: Some(id("KZ2X")),
-        user: id("N7LEM"),
         via: rose::Path::DIRECT,
         options: Settings::default(),
     };
-    let _dialing: Dialing<Rose> = client.dial(dial).await.unwrap();
+    let from = client.rose_station(id("N7LEM")).await.unwrap();
+    assert_eq!(from, rose::Station { address: x121("2043651001"), callsign: id("N7LEM") });
+    let _dialing: Dialing<Rose> = client.dial(from, dial).await.unwrap();
     let (info, _circuit) = attached.called().await;
     assert_eq!((info.protocol, info.port), (Over::Rose, None));
     assert_eq!(info.remote, Address::X121(x121("2043651001")));
@@ -403,8 +405,8 @@ async fn a_restarted_packetd_is_given_the_identity_again_and_answered_at_again()
     })
     .await;
     bound(&client, 6).await;
-    let dial = ax25::Dial { destination: id("KZ2X"), port: None, ..to_w1aw("N7LEM") };
-    let _dialing: Dialing<Ax25> = client.dial(dial).await.unwrap();
+    let dial = ax25::Dial { destination: id("KZ2X"), port: None, ..to_w1aw() };
+    let _dialing: Dialing<Ax25> = client.dial(client::n7lem(), dial).await.unwrap();
     let (info, _circuit) = attached.called().await;
     assert_eq!(info.remote, Address::Station(id("N7LEM")));
 }
@@ -416,8 +418,8 @@ async fn the_stations_status_counts_its_endpoints_and_lists_its_circuits() {
     let client = client::registered(at).await;
     let mut attached = Attachment::to(at, "").await;
     until(async || !client.objects().await.unwrap().ax25.endpoints.is_empty()).await;
-    let dial = ax25::Dial { destination: id("KZ2X"), port: None, ..to_w1aw("N7LEM") };
-    let dialing: Dialing<Ax25> = client.dial(dial).await.unwrap();
+    let dial = ax25::Dial { destination: id("KZ2X"), port: None, ..to_w1aw() };
+    let dialing: Dialing<Ax25> = client.dial(client::n7lem(), dial).await.unwrap();
     let (info, _circuit) = attached.called().await;
     let _far = soon(dialing.connected()).await.unwrap();
     let status = attached.protocol.status().await.unwrap();

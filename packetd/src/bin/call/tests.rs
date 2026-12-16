@@ -101,14 +101,17 @@ fn a_call_is_placed_over_the_protocol_named() {
     let call = |to| Command::Call { station: "N7LEM".into(), to, send: None, seconds: 10 };
     assert_eq!(
         asked("N7LEM --from KZ2X --port vhf --via RELAY"),
-        Ok(call(Dial::Ax25(ax25::Dial {
-            destination: id("N7LEM"),
-            source: id("KZ2X"),
-            via: Path::new(vec![id("RELAY")]).unwrap(),
-            port: Some(vhf()),
-            mode: None,
-            options: Settings::default(),
-        })))
+        Ok(call(Dial::Ax25 {
+            from: ax25::Name { station: id("KZ2X").into(), ports: vec![vhf()] },
+            dial: ax25::Dial {
+                destination: id("N7LEM"),
+                ssid: None,
+                via: Path::new(vec![id("RELAY")]).unwrap(),
+                port: Some(vhf()),
+                mode: None,
+                options: Settings::default(),
+            },
+        }))
     );
     assert_eq!(
         asked("N7LEM --from KZ2X --protocol netrom"),

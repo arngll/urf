@@ -51,10 +51,10 @@ fn neighbors() -> Vec<Neighbor> {
     ]
 }
 
-fn dial(source: &str, destination: &str) -> Dial {
+fn dial(destination: &str) -> Dial {
     Dial {
         destination: id(destination),
-        source: id(source),
+        ssid: None,
         via: Via::DIRECT,
         port: None,
         mode: None,
@@ -62,8 +62,8 @@ fn dial(source: &str, destination: &str) -> Dial {
     }
 }
 
-fn routed(dial: &Dial) -> Result<Route, NotRouted> {
-    Route::of(dial, false, &ports(), &neighbors())
+fn routed(source: &str, dial: &Dial) -> Result<Route, NotRouted> {
+    Route::of(id(source), dial, false, &ports(), &neighbors())
 }
 
 fn on(port: port::Num, via: &[&str]) -> Route {
@@ -72,36 +72,36 @@ fn on(port: port::Num, via: &[&str]) -> Route {
 
 #[test]
 fn the_port_and_path_a_request_gives_are_what_it_gets() {
-    let named = Dial { port: Some(name("uhf")), ..dial("KZ2X-1", "N7LEM") };
-    assert_eq!(routed(&named), Ok(on(UHF, &[])));
+    let named = Dial { port: Some(name("uhf")), ..dial("N7LEM") };
+    assert_eq!(routed("KZ2X-1", &named), Ok(on(UHF, &[])));
     let through = Dial { via: path(&["DIGI"]), ..named };
-    assert_eq!(routed(&through), Ok(on(UHF, &["DIGI"])));
+    assert_eq!(routed("KZ2X-1", &through), Ok(on(UHF, &["DIGI"])));
     let unknown = Dial { port: Some(name("shf")), ..through };
-    assert_eq!(routed(&unknown), Err(NotRouted::NoSuchPort));
+    assert_eq!(routed("KZ2X-1", &unknown), Err(NotRouted::NoSuchPort));
 }
 
 #[test]
 fn a_call_to_a_name_answered_here_goes_over_the_loopback_unless_it_gives_a_route() {
-    let here = |dial: &Dial| Route::of(dial, true, &ports(), &neighbors());
-    let local = dial("KZ2X-1", "KZ2X-7");
+    let here = |dial: &Dial| Route::of(id("KZ2X-1"), dial, true, &ports(), &neighbors());
+    let local = dial("KZ2X-7");
     assert_eq!(here(&local), Ok(Route::Loopback));
     let out = Dial { port: Some(name("vhf")), ..local.clone() };
     assert_eq!(here(&out), Ok(on(VHF, &[])));
     let out_and_back = Dial { via: path(&["RELAY"]), ..local.clone() };
     assert_eq!(here(&out_and_back), Ok(on(UHF, &["RELAY"])));
     let asked = Dial { port: Some(port::Name::local()), ..local };
-    assert_eq!(routed(&asked), Ok(Route::Loopback));
+    assert_eq!(routed("KZ2X-1", &asked), Ok(Route::Loopback));
     let through = Dial { via: path(&["RELAY"]), ..asked };
-    assert_eq!(routed(&through), Err(NotRouted::NoRoute));
+    assert_eq!(routed("KZ2X-1", &through), Err(NotRouted::NoRoute));
 }
 
 #[test]
 fn digipeaters_alone_go_by_the_port_the_first_of_them_is_a_neighbor_on() {
-    let through = |via: &[&str]| Dial { via: path(via), ..dial("KZ2X-1", "W1AW") };
-    assert_eq!(routed(&through(&["RELAY", "DIGI"])), Ok(on(UHF, &["RELAY", "DIGI"])));
-    assert_eq!(routed(&through(&["DIGI"])), Err(NotRouted::SeveralPorts));
+    let through = |via: &[&str]| Dial { via: path(via), ..dial("W1AW") };
+    assert_eq!(routed("KZ2X-1", &through(&["RELAY", "DIGI"])), Ok(on(UHF, &["RELAY", "DIGI"])));
+    assert_eq!(routed("KZ2X-1", &through(&["DIGI"])), Err(NotRouted::SeveralPorts));
     assert_eq!(
-        routed(&through(&["WIDE"])),
+        routed("KZ2X-1", &through(&["WIDE"])),
         Ok(on(VHF, &["WIDE"])),
         "no neighbor: the source's port"
     );
@@ -109,21 +109,21 @@ fn digipeaters_alone_go_by_the_port_the_first_of_them_is_a_neighbor_on() {
 
 #[test]
 fn a_configured_neighbor_is_called_on_its_lowest_port_by_its_path() {
-    assert_eq!(routed(&dial("KZ2X-1", "N7LEM")), Ok(on(UHF, &["WIDE"])));
+    assert_eq!(routed("KZ2X-1", &dial("N7LEM")), Ok(on(UHF, &["WIDE"])));
 }
 
 #[test]
 fn a_call_to_anyone_else_goes_by_the_lowest_port_its_source_is_the_callsign_of() {
-    assert_eq!(routed(&dial("KZ2X-1", "W1AW")), Ok(on(VHF, &[])));
-    assert_eq!(routed(&dial("KZ2X-2", "W1AW")), Ok(on(UHF, &[])));
-    assert_eq!(routed(&dial("KZ2X-9", "W1AW")), Err(NotRouted::NoRoute));
+    assert_eq!(routed("KZ2X-1", &dial("W1AW")), Ok(on(VHF, &[])));
+    assert_eq!(routed("KZ2X-2", &dial("W1AW")), Ok(on(UHF, &[])));
+    assert_eq!(routed("KZ2X-9", &dial("W1AW")), Err(NotRouted::NoRoute));
 }
 
 #[test]
 fn a_mode_is_one_the_port_offers() {
-    let asking = |mode| Dial { mode: Some(mode), ..dial("KZ2X-2", "W1AW") };
-    assert_eq!(routed(&asking(G3RUH)), Ok(on(UHF, &[])));
-    assert_eq!(routed(&asking(AFSK)), Err(NotRouted::ModeNotOffered));
-    let looped = Route::of(&asking(AFSK), true, &ports(), &neighbors());
+    let asking = |mode| Dial { mode: Some(mode), ..dial("W1AW") };
+    assert_eq!(routed("KZ2X-2", &asking(G3RUH)), Ok(on(UHF, &[])));
+    assert_eq!(routed("KZ2X-2", &asking(AFSK)), Err(NotRouted::ModeNotOffered));
+    let looped = Route::of(id("KZ2X-2"), &asking(AFSK), true, &ports(), &neighbors());
     assert_eq!(looped, Err(NotRouted::ModeNotOffered));
 }
