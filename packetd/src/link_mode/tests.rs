@@ -86,3 +86,14 @@ fn a_mode_is_the_modem_s_of_the_same_name() {
         assert_eq!(mode(modulation, framing).unwrap().to_string(), name);
     }
 }
+
+#[test]
+fn a_channel_lists_each_modulation_with_each_framing_it_can_go_with_once() {
+    let channel = modem_api::ChannelInfo {
+        modulations: vec![Mod::Afsk1200.into(), Mod::Oqpsk.into(), Mod::Afsk1200.into(), 99],
+        framing: vec![Wire::Il2p.into(), Wire::Ieee802154.into(), 0],
+        ..Default::default()
+    };
+    let listed: Vec<String> = listed(&channel).iter().map(ToString::to_string).collect();
+    assert_eq!(listed, ["AFSK1200 IL2P", "OQPSK IL2P", "OQPSK IEEE802154"]);
+}

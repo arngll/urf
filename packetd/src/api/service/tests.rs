@@ -824,7 +824,11 @@ async fn a_call_is_placed_by_its_route_with_its_options_and_disconnected_when_gi
         mode: None,
         options: Settings::new(options).unwrap(),
     };
-    let ports = [route::Port { num: VHF, callsign: None, link: vhf() }];
+    let ports = [route::Port {
+        num: VHF,
+        callsign: None,
+        described: station.switch.mac(VHF).unwrap().described(),
+    }];
     let way = route::Route::of(&dial, false, &ports, &[]).unwrap();
     let session = way.place(&station.switch, &dial, None).unwrap();
     assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabm));

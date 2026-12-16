@@ -207,3 +207,113 @@ fn port_spec_fields() {
     assert_eq!(spec.name, "vhf");
     assert_eq!(spec.channel, "2m");
 }
+
+struct Listing(tokio::sync::watch::Receiver<Vec<modem_api::ChannelInfo>>);
+
+type Streaming<T> =
+    std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<T, tonic::Status>> + Send>>;
+
+#[tonic::async_trait]
+impl modem_api::modem_server::Modem for Listing {
+    type ReceiveFramesStream = Streaming<modem_api::Frame>;
+    type WatchDcdStream = Streaming<modem_api::DcdEvent>;
+
+    async fn receive_frames(
+        &self,
+        _: tonic::Request<modem_api::ReceiveRequest>,
+    ) -> Result<tonic::Response<Self::ReceiveFramesStream>, tonic::Status> {
+        let mut listing = self.0.clone();
+        listing.mark_unchanged();
+        Ok(tonic::Response::new(until_changed(listing)))
+    }
+
+    async fn watch_dcd(
+        &self,
+        _: tonic::Request<modem_api::DcdRequest>,
+    ) -> Result<tonic::Response<Self::WatchDcdStream>, tonic::Status> {
+        Ok(tonic::Response::new(Box::pin(tokio_stream::pending())))
+    }
+
+    async fn list_channels(
+        &self,
+        _: tonic::Request<modem_api::ListChannelsRequest>,
+    ) -> Result<tonic::Response<modem_api::ListChannelsResponse>, tonic::Status> {
+        let channels = self.0.borrow().clone();
+        Ok(tonic::Response::new(modem_api::ListChannelsResponse { channels }))
+    }
+
+    async fn get_dcd(
+        &self,
+        _: tonic::Request<modem_api::DcdRequest>,
+    ) -> Result<tonic::Response<modem_api::DcdEvent>, tonic::Status> {
+        Err(tonic::Status::unimplemented("not asked for"))
+    }
+
+    async fn transmit(
+        &self,
+        _: tonic::Request<modem_api::TransmitRequest>,
+    ) -> Result<tonic::Response<modem_api::TransmitResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented("not asked for"))
+    }
+
+    async fn get_channel_stats(
+        &self,
+        _: tonic::Request<modem_api::ChannelStatsRequest>,
+    ) -> Result<tonic::Response<modem_api::ChannelStatsResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented("not asked for"))
+    }
+}
+
+fn until_changed(
+    mut listing: tokio::sync::watch::Receiver<Vec<modem_api::ChannelInfo>>,
+) -> Streaming<modem_api::Frame> {
+    use futures_util::StreamExt;
+    let changed = futures_util::stream::once(async move {
+        let _ = listing.changed().await;
+        None::<Result<modem_api::Frame, tonic::Status>>
+    });
+    Box::pin(changed.filter_map(|end| async move { end }))
+}
+
+#[tokio::test]
+async fn each_time_a_modem_connects_it_is_asked_what_its_channels_can_do() {
+    let channel = |name: &str, framing: modem_api::Framing| modem_api::ChannelInfo {
+        channel: name.into(),
+        modulations: vec![modem_api::Modulation::Afsk1200.into()],
+        framing: vec![framing.into()],
+        ..Default::default()
+    };
+    let first =
+        vec![channel("other", modem_api::Framing::Hdlc), channel("2m", modem_api::Framing::Il2p)];
+    let (list, listing) = tokio::sync::watch::channel(first);
+    let bound = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = bound.local_addr().unwrap();
+    let modem = modem_api::modem_server::ModemServer::new(Listing(listing));
+    let incoming = tokio_stream::wrappers::TcpListenerStream::new(bound);
+    tokio::spawn(
+        tonic::transport::Server::builder().add_service(modem).serve_with_incoming(incoming),
+    );
+
+    let spec = ModemSpec {
+        name: "tw".into(),
+        address: format!("http://{address}").parse().unwrap(),
+        ports: vec![PortSpec { name: crate::port::name("vhf"), channel: "2m".into() }],
+    };
+    let handle = start(&tokio::runtime::Handle::current(), &[spec]);
+    let vhf = &handle.ports[&crate::port::name("vhf")];
+    let told = async || {
+        let asked = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Ok(modes) = vhf.modes_rx.try_recv() {
+                    return modes;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        let modes = asked.await.expect("the modem was asked");
+        modes.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    assert_eq!(told().await, ["AFSK1200 IL2P"]);
+    list.send(vec![channel("2m", modem_api::Framing::Fx25)]).unwrap();
+    assert_eq!(told().await, ["AFSK1200 FX25"]);
+}

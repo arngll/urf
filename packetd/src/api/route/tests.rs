@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use urf::types::station::testing::id;
-use urf::wire::link::{Framing, Mode, Modulation};
+use urf::wire::link::{self, Framing, Modulation, Offers};
 use urf::wire::{Settings, Via};
 
 use super::*;
@@ -11,6 +11,7 @@ const UHF: port::Num = port::num(2);
 const HF: port::Num = port::num(3);
 
 const AFSK: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
+const IL2P: Mode = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
 const G3RUH: Mode = Mode { modulation: Modulation::G3ruh9600, framing: Framing::Hdlc };
 
 fn name(text: &str) -> port::Name {
@@ -22,9 +23,9 @@ fn path(hops: &[&str]) -> Path {
 }
 
 fn port(num: port::Num, named: &str, callsign: &str, mode: Mode) -> Port {
-    let medium = Medium::Radio(Some(mode));
-    let link = Link { port: name(named), medium, bit_rate: 1200, largest_frame: 256 };
-    Port { num, callsign: Some(id(callsign)), link }
+    let offers = Offers::Radio { default: Some(mode), modes: vec![mode, IL2P] };
+    let described = link::Port { name: name(named), offers, bit_rate: 1200, largest_frame: 256 };
+    Port { num, callsign: Some(id(callsign)), described }
 }
 
 fn ports() -> Vec<Port> {

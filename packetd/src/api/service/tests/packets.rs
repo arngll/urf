@@ -18,7 +18,7 @@ fn vhf_port() -> port::Name {
     port::Name::parse("vhf").unwrap()
 }
 
-fn packet(from: &str, to: &str, info: &'static [u8]) -> ax25::Send {
+pub(super) fn packet(from: &str, to: &str, info: &'static [u8]) -> ax25::Send {
     ax25::Send {
         port: vhf_port(),
         source: id(from),
@@ -30,7 +30,7 @@ fn packet(from: &str, to: &str, info: &'static [u8]) -> ax25::Send {
     }
 }
 
-fn raw(frame: urf::packet::Frame) -> ax25::SendRaw {
+pub(super) fn raw(frame: urf::packet::Frame) -> ax25::SendRaw {
     ax25::SendRaw { port: vhf_port(), frame, mode: None }
 }
 
@@ -48,7 +48,7 @@ fn reception() -> Reception {
     }
 }
 
-fn message(to: arngll::Destination) -> arngll::Send {
+pub(super) fn message(to: arngll::Destination) -> arngll::Send {
     arngll::Send {
         port: vhf_port(),
         source: Address::parse("KZ2X").unwrap(),
@@ -70,19 +70,31 @@ impl Station {
         Ok(self.service.send_pkt(request).await?.into_inner().protocol.unwrap())
     }
 
-    async fn sends_ui(&self, client: &Client, packet: ax25::Send) -> Result<Sent, Status> {
+    pub(super) async fn sends_ui(
+        &self,
+        client: &Client,
+        packet: ax25::Send,
+    ) -> Result<Sent, Status> {
         self.sends_pkt(client, v1::send_pkt_request::Packet::Ax25(packet.into())).await
     }
 
-    async fn sends_raw(&self, client: &Client, frame: ax25::SendRaw) -> Result<Sent, Status> {
+    pub(super) async fn sends_raw(
+        &self,
+        client: &Client,
+        frame: ax25::SendRaw,
+    ) -> Result<Sent, Status> {
         self.sends_pkt(client, v1::send_pkt_request::Packet::Ax25Raw(frame.into())).await
     }
 
-    async fn sends_arngll(&self, client: &Client, packet: arngll::Send) -> Result<Sent, Status> {
+    pub(super) async fn sends_arngll(
+        &self,
+        client: &Client,
+        packet: arngll::Send,
+    ) -> Result<Sent, Status> {
         self.sends_pkt(client, v1::send_pkt_request::Packet::Arngll(packet.into())).await
     }
 
-    async fn on_the_air(&self) -> port::Leaving {
+    pub(super) async fn on_the_air(&self) -> port::Leaving {
         let deadline = tokio::time::Instant::now() + SOON;
         loop {
             if let Ok(bytes) = self.vhf.try_recv() {
@@ -93,7 +105,7 @@ impl Station {
         }
     }
 
-    async fn bind_arngll(
+    pub(super) async fn bind_arngll(
         &self,
         client: &Client,
         call: &str,
@@ -111,7 +123,9 @@ impl Station {
     }
 }
 
-async fn arngll_event(events: &mut Events<v1::arngll::ListenEvent>) -> arngll::ListenEvent {
+pub(super) async fn arngll_event(
+    events: &mut Events<v1::arngll::ListenEvent>,
+) -> arngll::ListenEvent {
     let event = tokio::time::timeout(SOON, events.next()).await.expect("an event");
     event.expect("the stream goes on").unwrap().try_into().unwrap()
 }
@@ -299,14 +313,18 @@ async fn an_arngll_message_to_a_station_is_sent_until_acknowledged_or_given_up()
     let mut station = station();
     let mut acks = std::mem::replace(&mut station.acks, mpsc::unbounded_channel().1);
     let client = station.registered().await;
-    let asked = station.sends_arngll(&client, message(to_station("N7LEM")));
+    let il2p = reception().mode;
+    station.switch.modem_lists(VHF, il2p.into_iter().collect());
+    let in_il2p = arngll::Send { mode: il2p, ..message(to_station("N7LEM")) };
+    let asked = station.sends_arngll(&client, in_il2p);
     let acknowledged = async {
         let (_, fire) = acks.recv().await.unwrap();
         fire.send(()).unwrap();
         let (waits, _fire) = acks.recv().await.unwrap();
         assert_eq!(waits, Duration::from_secs(3));
         let frames: Vec<port::Leaving> = station.vhf.try_iter().collect();
-        assert_eq!(frames.len(), 2);
+        let modes: Vec<_> = frames.iter().map(|sent| sent.mode).collect();
+        assert_eq!(modes, [il2p, il2p]);
         let (info, payload) = FrameInfo::parse(&frames[1]).unwrap();
         assert_eq!((info.src(), info.dst()), (ham("KZ2X"), ham("N7LEM")));
         assert_eq!(payload, b"hello");

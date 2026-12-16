@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use urf::types::arngll::testing::ham;
 use urf::types::station;
 use urf::types::station::testing::id;
-use urf::wire::link::{Framing, Medium, Modulation};
+use urf::wire::link::{Framing, Medium, Modulation, Port};
 
 impl std::ops::Deref for Leaving {
     type Target = Bytes;
@@ -44,6 +44,7 @@ impl Mac {
                 modulation: urf::wire::link::Modulation::Afsk1200,
                 framing: urf::wire::link::Framing::Hdlc,
             }),
+            modem_lists: crate::sync::RwLock::new(Vec::new()),
             neighbor_modes: crate::sync::RwLock::new(BTreeMap::new()),
             kill_timeout: Some(Duration::from_secs(600)),
             frame_lifetime: None,
@@ -255,4 +256,33 @@ fn a_link_s_bit_rate_is_its_mode_s_and_not_its_port_s() {
     let default = mode(Modulation::Afsk1200, Framing::Hdlc);
     let link = mac.link(None);
     assert_eq!((link.medium, link.bit_rate), (Medium::Radio(Some(default)), 1200));
+}
+
+#[test]
+fn a_port_offers_its_default_first_and_what_its_modem_lists_and_says_when_that_changes() {
+    let (mac, _rx) = test_mac();
+    let default = mode(Modulation::Afsk1200, Framing::Hdlc);
+    let il2p = mode(Modulation::Afsk1200, Framing::Il2p);
+    let offering = |modes: &[Mode]| Port {
+        name: crate::port::name("vhf"),
+        offers: Offers::Radio { default: Some(default), modes: modes.to_vec() },
+        bit_rate: 1200,
+        largest_frame: 256,
+    };
+    assert_eq!(mac.described(), offering(&[default]));
+    assert_eq!(mac.listed(vec![default]), None);
+    assert_eq!(mac.listed(vec![il2p, default]), Some(offering(&[default, il2p])));
+    assert_eq!(mac.listed(vec![il2p]), None);
+    assert_eq!(mac.described(), offering(&[default, il2p]));
+    assert_eq!(mac.listed(vec![]), Some(offering(&[default])));
+}
+
+#[test]
+fn a_wire_offers_no_mode_whatever_its_modem_lists() {
+    let medium = crate::config::Medium::Wire { rate: NonZeroU32::new(64000).unwrap() };
+    let config = PortConfig { medium, ..PortConfig::for_tests("axip") };
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    let mac = Mac::configured_as(&config, id("VK3XX"), ham("VK3XX"), BTreeMap::new(), tx).unwrap();
+    assert_eq!(mac.listed(vec![mode(Modulation::Afsk1200, Framing::Hdlc)]), None);
+    assert_eq!((mac.described().offers, mac.described().bit_rate), (Offers::Wire, 64000));
 }

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use urf::wire::link::Reception;
+use urf::wire::link::{self, Reception};
 
 use super::*;
 
@@ -84,4 +84,72 @@ async fn a_link_to_a_neighbor_is_described_in_the_mode_it_was_set_up_in() {
     let key = (id("N7LEM"), id("KZ2X"));
     let _session = station.switch.dial(VHF, key, vec![], Some(IL2P), &[]).unwrap();
     assert_eq!(station.switch.link_on(beneath), il2p());
+}
+
+fn offering(modes: &[Mode]) -> link::Port {
+    let default = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
+    let modes = std::iter::once(default).chain(modes.iter().copied()).collect();
+    link::Port {
+        name: port::Name::parse("vhf").unwrap(),
+        offers: link::Offers::Radio { default: Some(default), modes },
+        bit_rate: 1200,
+        largest_frame: 256,
+    }
+}
+
+#[tokio::test]
+async fn endpoints_on_a_port_are_told_once_when_what_it_offers_changes() {
+    let station = station();
+    let client = station.registered().await;
+    let everywhere = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
+    let mut everywhere = station.listen(&client, &everywhere.endpoint).await.unwrap();
+    let on_uhf = station.bind_ax25(&client, on(&["uhf"], ax25("KZ2X-8"))).await.unwrap();
+    let mut on_uhf = station.listen(&client, &on_uhf.endpoint).await.unwrap();
+    let mut arngll = station.bind_arngll(&client, "KZ2X", "vhf").await.unwrap();
+
+    station.switch.modem_lists(VHF, vec![IL2P]);
+    station.switch.modem_lists(VHF, vec![IL2P]);
+    station.switch.modem_lists(VHF, vec![]);
+    for now in [offering(&[IL2P]), offering(&[])] {
+        assert_eq!(next::<Ax25, _>(&mut everywhere).await, ListenEvent::PortChanged(now.clone()));
+        let told = packets::arngll_event(&mut arngll).await;
+        assert_eq!(told, urf::wire::arngll::ListenEvent::PortChanged(now));
+    }
+    let nothing = tokio::time::timeout(Duration::from_millis(20), on_uhf.next()).await;
+    assert!(nothing.is_err(), "told of a port it is not on");
+}
+
+#[tokio::test]
+async fn what_a_port_comes_to_offer_may_be_named_by_a_call_and_by_a_packet() {
+    let station = station();
+    let client = station.registered().await;
+    let dial = || ax25::Dial { mode: Some(IL2P), ..to_w1aw("KZ2X-7") };
+    let refused = station.dial_ax25(&client, b"1", dial()).await.err().unwrap();
+    assert_eq!(reason(&refused), ErrorReason::ModeNotOffered);
+    station.switch.modem_lists(VHF, vec![IL2P]);
+    let _dialed = station.dial_ax25(&client, b"2", dial()).await.unwrap();
+    assert_eq!(station.sends_in().await, (UnnumberedKind::Sabm, Some(IL2P)));
+
+    let beacon = ax25::Send { mode: Some(IL2P), ..packets::packet("KZ2X-9", "QST", b"hello") };
+    station.sends_ui(&client, beacon).await.unwrap();
+    assert_eq!(station.on_the_air().await.mode, Some(IL2P));
+    let frame = urf::packet::Frame {
+        src: id("KZ2X-8"),
+        dst: id("W1AW"),
+        via: vec![],
+        control: ControlField::U {
+            kind: UnnumberedKind::Ui,
+            poll_final: urf_protocol::ax25::PollFinal::Poll(Poll::NoPoll),
+        },
+        pid: Some(Pid::NoLayer3),
+        info: Bytes::from_static(b"raw"),
+    };
+    let _bound = station.bind_ax25(&client, ax25("KZ2X-8")).await.unwrap();
+    let raw = ax25::SendRaw { mode: Some(IL2P), ..packets::raw(frame) };
+    station.sends_raw(&client, raw).await.unwrap();
+    assert_eq!(station.on_the_air().await.mode, Some(IL2P));
+    let to_all = urf::wire::arngll::Destination::AllStations;
+    let message = urf::wire::arngll::Send { mode: Some(IL2P), ..packets::message(to_all) };
+    station.sends_arngll(&client, message).await.unwrap();
+    assert_eq!(station.on_the_air().await.mode, Some(IL2P));
 }

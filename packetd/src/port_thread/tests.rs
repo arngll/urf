@@ -39,7 +39,12 @@ impl Running {
         let mut port = Port::new(
             num(1),
             mac,
-            PortHandle { rx: in_rx, tx: out_tx, dcd_rx: crossbeam_channel::bounded(1).1 },
+            PortHandle {
+                rx: in_rx,
+                tx: out_tx,
+                dcd_rx: crossbeam_channel::bounded(1).1,
+                modes_rx: crossbeam_channel::never(),
+            },
             Arc::clone(&shutdown),
             SwitchPort { switch, port_rx },
         );
@@ -169,7 +174,12 @@ fn port_handle(
     rx: crossbeam_channel::Receiver<crate::modem::Frame>,
     tx: tokio::sync::mpsc::Sender<TransmitRequest>,
 ) -> PortHandle {
-    PortHandle { rx, tx, dcd_rx: crossbeam_channel::bounded(1).1 }
+    PortHandle {
+        rx,
+        tx,
+        dcd_rx: crossbeam_channel::bounded(1).1,
+        modes_rx: crossbeam_channel::never(),
+    }
 }
 
 fn port_on_switch(
@@ -230,7 +240,8 @@ fn what_the_modem_says_of_a_frame_goes_with_it() {
     drop(ch);
     port.run();
     let heard = futures_util::FutureExt::now_or_never(arrivals.take()).flatten();
-    let Some(crate::listener::Arrival::Packet(packet)) = heard else {
+    let Some(crate::listener::Told::Arrived(crate::listener::Arrival::Packet(packet))) = heard
+    else {
         panic!("no packet arrived");
     };
     let reception = packet.reception.expect("how it was heard");
@@ -261,7 +272,7 @@ fn a_port_says_carrier_is_detected_as_its_modem_last_said() {
     let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
     let (dcd_tx, dcd_rx) = crossbeam_channel::bounded(1);
     let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
-    let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx };
+    let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx, modes_rx: crossbeam_channel::never() };
     let (mut port, _switch) = port_on_switch(&PortConfig::for_tests("vhf"), handle, mgmt_tx);
     port.shutdown.store(true, Ordering::Relaxed);
     let mut detected = Vec::new();
@@ -282,6 +293,21 @@ fn a_frame_is_given_to_the_modem_in_its_mode_and_on_a_wire_in_none() {
     assert_eq!(sent(&mut ch._out_rx), (2, 3));
     port.transmit_to_modem(Leaving { frame, mode: None });
     assert_eq!(sent(&mut ch._out_rx), (0, 0));
+}
+
+#[test]
+fn a_port_offers_the_modes_its_modem_last_listed() {
+    let (_in_tx, in_rx) = crossbeam_channel::bounded(1);
+    let (out_tx, _out_rx) = tokio::sync::mpsc::channel(1);
+    let (modes_tx, modes_rx) = crossbeam_channel::bounded(1);
+    let (mgmt_tx, _mgmt_rx) = crossbeam_channel::unbounded();
+    let handle = PortHandle { rx: in_rx, tx: out_tx, dcd_rx: crossbeam_channel::never(), modes_rx };
+    let (mut port, _switch) = port_on_switch(&PortConfig::for_tests("vhf"), handle, mgmt_tx);
+    port.shutdown.store(true, Ordering::Relaxed);
+    let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
+    modes_tx.send(vec![il2p]).unwrap();
+    port.run();
+    assert!(port.mac.described().offers.offers(il2p));
 }
 
 // -- Port::new --
