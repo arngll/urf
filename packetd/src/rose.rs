@@ -777,7 +777,16 @@ impl Rose {
             return;
         }
         let packet = self.call_exhausted(key, packet);
+        let crossed = matches!(packet.body, PacketBody::ClearRequest { .. })
+            && self.is_in(key, state::State::AwaitingClearConfirmation);
         self.drive(key, |c| c.on_packet(&packet));
+        if crossed {
+            self.held.insert(key, Held::Crossed);
+        }
+    }
+
+    fn is_in(&self, key: CallKey, state: state::State) -> bool {
+        self.calls.get(&key).is_some_and(|served| served.call.state() == state)
     }
 
     fn exhausted(&self, key: CallKey, body: PacketBody) -> PacketBody {
@@ -786,10 +795,7 @@ impl Rose {
     }
 
     fn call_exhausted(&self, key: CallKey, packet: &Packet) -> Packet {
-        let asking = self
-            .calls
-            .get(&key)
-            .is_some_and(|served| served.call.state() == state::State::AwaitingCallAccepted);
+        let asking = self.is_in(key, state::State::AwaitingCallAccepted);
         Packet { lci: packet.lci, body: out_of_order_if(asking, packet.body.clone()) }
     }
 

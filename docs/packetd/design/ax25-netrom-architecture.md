@@ -2485,6 +2485,8 @@ node places, for the neighbor may yet confirm the clear it was sent;
 but a CALL REQUEST from the neighbor is taken there, because a link
 delivers in order and a neighbor that calls on the channel has done
 with the clear.
+A call of this node's own that ends because the two clears crossed
+leaves its channel held in the same way.
 
 A packet on a channel with no call, pairing or clear means the
 neighbor holds a call this node does not.  It is answered as X.25
