@@ -529,6 +529,7 @@ pub(crate) struct LinkParams {
     pub(crate) dama_slave: bool,
     pub(crate) version: protocol::ax25::Version,
     pub(crate) call_tries: Option<std::num::NonZeroU8>,
+    pub(crate) paclen: Option<NonZeroU16>,
 }
 
 pub(crate) fn tuned(params: NegotiatedParams, settings: &[Setting]) -> NegotiatedParams {
@@ -561,11 +562,19 @@ pub(crate) fn idle_for(
     })
 }
 
+pub(crate) fn paclen(settings: &[Setting]) -> Option<NonZeroU16> {
+    settings.iter().find_map(|setting| match setting {
+        Setting::Paclen(asked) => u16::try_from(asked.get()).ok().and_then(NonZeroU16::new),
+        _ => None,
+    })
+}
+
 impl LinkParams {
     fn answering(self, settings: &[Setting]) -> Self {
         Self {
             params: tuned(self.params, settings),
             kill_timeout: idle_for(self.kill_timeout, settings),
+            paclen: paclen(settings),
             ..self
         }
     }
@@ -1675,6 +1684,7 @@ impl Handle {
             // says otherwise for this peer.
             version: mac.peer_versions().get(&key.0).copied().unwrap_or_default(),
             call_tries: None,
+            paclen: None,
         }
     }
 
@@ -1749,7 +1759,11 @@ impl Handle {
         via: Vec<station::Id>,
     ) -> Result<session::Session, CallRefused> {
         if self.answers_at(remote) {
-            return Ok(crate::loopback::serve(self.listeners(), (local.id(), remote)));
+            return Ok(crate::loopback::serve(
+                self.listeners(),
+                (local.id(), remote),
+                Settings::default(),
+            ));
         }
         self.place(remote, local, via, Served::Session)
     }

@@ -30,7 +30,6 @@ pub(crate) enum Refused {
     StaleInstance,
     Forgotten,
     NotLive,
-    Unserved,
 }
 
 impl From<Refused> for tonic::Status {
@@ -46,7 +45,6 @@ impl From<Refused> for tonic::Status {
             Refused::NotLive => {
                 (ErrorReason::NotLive, "only a link's setup can settle an option given")
             }
-            Refused::Unserved => return tonic::Status::unimplemented("not served yet"),
         };
         urf::wire::status::refused(reason, why)
     }

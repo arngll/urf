@@ -45,7 +45,7 @@
 use std::collections::btree_map::{Entry, VacantEntry};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU8, NonZeroUsize};
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
@@ -544,6 +544,33 @@ impl Circuit {
     /// Frames sent and not acknowledged.
     pub fn outstanding(&self) -> u8 {
         self.unacked.outstanding()
+    }
+
+    pub fn params(&self) -> &Params {
+        &self.params
+    }
+
+    pub fn at_once(&self) -> NonZeroU8 {
+        self.unacked.at_once()
+    }
+
+    pub fn retune(&mut self, now: Instant, params: Params) -> Effects {
+        let mut effects = Effects::default();
+        let was = (self.params.idle, self.params.busy);
+        self.run_as(params);
+        let State::Connected { remote } = self.state else {
+            return effects;
+        };
+        self.unacked.hold_at_most(self.params.window.min(self.window).into());
+        if self.params.idle != was.0 {
+            effects.timers.idle =
+                Some(self.params.idle.map_or(TimerChange::Stop, TimerChange::Start));
+        }
+        if self.peer_choked && was.1.is_none() {
+            effects.timers.busy = self.params.busy.map(TimerChange::Start);
+        }
+        self.pump(now, &mut effects, remote);
+        effects
     }
 
     pub fn run_as(&mut self, params: Params) {

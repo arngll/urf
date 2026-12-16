@@ -18,7 +18,10 @@ use protocol::ax25::segment::{self, ReassembleResult, SegmentSession};
 use protocol::ax25::state::{
     Disconnected, Effects, ErrorCode, Fatal, Indication, LinkContext, RoundTrip, TimerId,
 };
+use protocol::seq::Window;
 use protocol::timers::{Attempt, TimerChange};
+use urf::wire::Bounded;
+use urf::wire::ax25::{self, OptionName, Setting};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::deadlines::Deadlines;
@@ -59,6 +62,7 @@ pub(crate) struct LinkThread {
     timing: Timing,
     /// The session using this link, once one is attached.
     session: Option<session::Attachment>,
+    paclen: Option<NonZeroU16>,
     /// The router's end of this link, for NET/ROM: made with the
     /// first NET/ROM frame tapped off the link, or given when the
     /// router placed the link.  Its writes go down the link like the
@@ -230,6 +234,7 @@ impl LinkThread {
                 dcd: None,
             },
             session: None,
+            paclen: born.link_params.paclen,
             owners: [None, None],
             queued: Queued { held: None, refused: None, disconnect_when_sent: false },
             segments: SegmentSession::new(),
@@ -323,6 +328,7 @@ impl LinkThread {
             switch::Served::Called(session, frame, settings) => {
                 self.ctx.ask(|params| switch::tuned(params, &settings));
                 self.timing.kill_timeout = switch::idle_for(self.timing.kill_timeout, &settings);
+                self.paclen = switch::paclen(&settings);
                 self.attach(session);
                 self.handle_frame(*frame);
             }
@@ -525,9 +531,8 @@ impl LinkThread {
                 self.graceful_shutdown();
                 return false;
             }
-            Woke::Session(Ok(request)) | Woke::Owner(_, Ok(request)) => {
-                self.handle_request(request);
-            }
+            Woke::Session(Ok(request)) => self.handle_request(request, self.paclen),
+            Woke::Owner(_, Ok(request)) => self.handle_request(request, None),
             Woke::Aborted => self.abort(),
             Woke::Session(Err(_)) => self.session_gone(),
             Woke::Owner(owner, Err(_)) => {
@@ -651,50 +656,100 @@ impl LinkThread {
     }
 
     /// Do what the session asked.
-    fn handle_request(&mut self, request: session::Request) {
+    fn handle_request(&mut self, request: session::Request, paclen: Option<NonZeroU16>) {
         match request {
-            session::Request::Data { pid, data, paclen } => {
+            session::Request::Data { pid, data } => {
                 // Accepted here and answered for later: the session is
                 // entitled to assume we keep what we take.
                 self.queued.held = Some(Held::whole(Written { pid, data, paclen }));
             }
-            session::Request::Qualified { .. } => debug!(
+            session::Request::Ax25(tuning) => self.tune(tuning),
+            session::Request::Qualified(_)
+            | session::Request::Netrom(_)
+            | session::Request::Rose(_) => debug!(
                 port = %self.port_name, remote = %self.key.0, local = %self.key.1,
-                "AX.25 has no qualified data; dropped"
+                ?request, "not AX.25's; dropped"
             ),
             session::Request::Disconnect(_) => self.hang_up(),
         }
     }
 
-    fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, segment::Error> {
-        let units = match written.paclen {
-            Some(paclen) => written
-                .data
-                .chunks(usize::from(paclen.get()))
-                .map(|unit| written.data.slice_ref(unit))
-                .collect(),
-            None => vec![written.data.clone()],
-        };
-        let mut pieces = VecDeque::new();
-        for unit in units {
-            pieces.extend(self.cut_unit(written.pid, unit)?);
+    fn tune(&mut self, tuning: session::Tuning<Setting>) {
+        if let session::Ask::Set(setting) = &tuning.ask {
+            self.set(setting);
         }
-        Ok(pieces)
+        let value = self.value(tuning.ask.name());
+        tuning.answer(value);
     }
 
-    fn cut_unit(&self, pid: Pid, data: Bytes) -> Result<Vec<(Pid, Bytes)>, segment::Error> {
+    fn set(&mut self, setting: &Setting) {
+        match setting {
+            Setting::Paclen(_) => self.paclen = switch::paclen(std::slice::from_ref(setting)),
+            Setting::Window(asked) => {
+                if let Some(asked) = u8::try_from(asked.get()).ok().and_then(Window::new) {
+                    self.link.hold_at_most(&mut self.ctx, asked);
+                }
+            }
+            Setting::Idle(idle) => {
+                self.timing.kill_timeout = *idle;
+                self.timing.last_data = Some(self.timing.now);
+            }
+            Setting::T2(t2) => {
+                let t2 = Setting::T2((*t2).min(self.ctx.params().ack_timeout()));
+                self.ctx.ask(|params| switch::tuned(params, std::slice::from_ref(&t2)));
+            }
+            Setting::N2(_) | Setting::T1(_) | Setting::T3(_) => {
+                self.ctx.ask(|params| switch::tuned(params, std::slice::from_ref(setting)));
+            }
+            Setting::Version(_) | Setting::N1(_) | Setting::Pid(_) | Setting::Compression(_) => {}
+        }
+    }
+
+    fn value(&self, name: OptionName) -> Option<Setting> {
+        let params = self.ctx.params();
+        let n1 = self.ctx.max_info_len();
+        match name {
+            OptionName::Paclen => {
+                let paclen = self.paclen.map_or(n1, |paclen| paclen.get().min(n1));
+                Bounded::new(paclen.into()).map(Setting::Paclen)
+            }
+            OptionName::Version => Some(Setting::Version(match self.ctx.modulus() {
+                Modulus::Mod8 => ax25::Version::V2_0,
+                Modulus::Mod128 => ax25::Version::V2_2,
+            })),
+            OptionName::Window => {
+                Bounded::new(self.link.window(&self.ctx).into()).map(Setting::Window)
+            }
+            OptionName::N1 => Bounded::new(n1.into()).map(Setting::N1),
+            OptionName::N2 => Bounded::new(params.max_retries().into()).map(Setting::N2),
+            OptionName::T1 => Some(Setting::T1(params.ack_timeout())),
+            OptionName::T2 => Some(Setting::T2(params.resp_delay())),
+            OptionName::T3 => Some(Setting::T3(params.idle_timeout())),
+            OptionName::Idle => Some(Setting::Idle(self.timing.kill_timeout)),
+            OptionName::Compression => Some(Setting::Compression(self.ctx.compression())),
+            OptionName::Pid | OptionName::Unspecified => None,
+        }
+    }
+
+    fn cut(&self, written: &Written) -> Result<VecDeque<(Pid, Bytes)>, segment::Error> {
+        let (pid, data) = (written.pid, written.data.clone());
         // Compressed if agreed, then cut to the I-field: segments at
         // v2.2, plain pieces at v2.0, which has no segmenter.
+        let n1 = self.ctx.max_info_len();
+        let longest = written.paclen.map_or(n1, |paclen| paclen.get().min(n1));
         let (pid, data) = if self.ctx.compression() {
-            self.compression.compress_outbound(pid, data)
+            self.compression.compress_outbound(pid, data, longest.into())
         } else {
             (pid, data)
         };
-        let max = self.ctx.max_info_len();
         match self.ctx.modulus() {
-            Modulus::Mod128 => self.segments.segment_outbound(pid, &data, max),
+            Modulus::Mod128 => {
+                let shortest = u16::try_from(SegmentSession::shortest_piece(data.len()));
+                let longest = longest.max(shortest.unwrap_or(n1)).min(n1);
+                self.segments.segment_outbound(pid, &data, longest).map(VecDeque::from)
+            }
             Modulus::Mod8 => Ok(data
-                .chunks(usize::from(max))
+                .chunks(usize::from(longest))
                 .map(|piece| (pid, data.slice_ref(piece)))
                 .collect()),
         }
@@ -1124,7 +1179,7 @@ impl LinkThread {
     /// above the window starts afresh with them.
     fn link_came_up(&mut self) {
         self.cut_short();
-        self.compression = CompressSession::new(self.ctx.compression(), self.ctx.max_info_len());
+        self.compression = CompressSession::new(self.ctx.compression());
         self.queued.for_a_new_link();
     }
 
@@ -1167,6 +1222,7 @@ impl LinkThread {
                     "connection offered"
                 );
                 self.session = Some(attachment);
+                self.paclen = None;
                 self.session_connected = false;
                 true
             }
@@ -1334,7 +1390,7 @@ impl LinkThread {
         let n1 = self.ctx.max_info_len();
         session::Effective {
             modulus,
-            window: self.ctx.window(),
+            window: self.link.window(&self.ctx),
             n1,
             compression: self.ctx.compression(),
             largest_packet: match modulus {

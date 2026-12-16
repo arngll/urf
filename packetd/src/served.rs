@@ -38,7 +38,6 @@ pub(crate) enum Handed {
 mod assembly;
 
 use assembly::Assembly;
-#[cfg_attr(not(test), expect(unused_imports))]
 pub(crate) use assembly::LARGEST_PACKET;
 pub(crate) use assembly::Piece;
 

@@ -103,8 +103,6 @@ pub struct CompressSession {
     buf: Vec<u8>,
     /// Whether compression was negotiated for this link.
     enabled: bool,
-    /// Maximum I-field length (for checking compressed output fits).
-    max_info_len: u16,
 }
 
 /// Result of feeding a frame to the decompression side.
@@ -131,13 +129,13 @@ pub enum DecompressResult {
 
 impl CompressSession {
     /// Create a new session.
-    pub fn new(enabled: bool, max_info_len: u16) -> Self {
-        Self { buf: Vec::new(), enabled, max_info_len }
+    pub fn new(enabled: bool) -> Self {
+        Self { buf: Vec::new(), enabled }
     }
 
     /// Create a disabled session (no compression).
     pub fn disabled() -> Self {
-        Self::new(false, 256)
+        Self::new(false)
     }
 
     /// Whether the session is currently accumulating compressed fragments.
@@ -154,7 +152,7 @@ impl CompressSession {
     ///
     /// Returns `(pid, payload)` — the caller passes these to
     /// `on_data_request` or `tx_window.send`.
-    pub fn compress_outbound(&self, pid: Pid, data: Bytes) -> (Pid, Bytes) {
+    pub fn compress_outbound(&self, pid: Pid, data: Bytes, longest: usize) -> (Pid, Bytes) {
         if !self.compresses(pid) {
             return (pid, data);
         }
@@ -162,7 +160,7 @@ impl CompressSession {
         let mut plaintext = vec![u8::from(pid)];
         plaintext.extend_from_slice(&data);
         match compress(&plaintext) {
-            Some(compressed) if compressed.len() <= self.max_info_len as usize => {
+            Some(compressed) if compressed.len() <= longest => {
                 (Pid::CompressedFinal, Bytes::from(compressed))
             }
             _ => (pid, data),

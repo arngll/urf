@@ -80,6 +80,8 @@ impl From<Hop> for v1::ax25::Digipeater {
     }
 }
 
+pub use v1::ax25::OptionName;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientPid(u8);
 
@@ -181,10 +183,10 @@ pub enum Setting {
 }
 
 impl super::Setting for Setting {
-    type Name = v1::ax25::OptionName;
+    type Name = OptionName;
 
     fn name(&self) -> Self::Name {
-        use v1::ax25::OptionName as N;
+        use OptionName as N;
         match self {
             Self::Paclen(_) => N::Paclen,
             Self::Version(_) => N::Version,

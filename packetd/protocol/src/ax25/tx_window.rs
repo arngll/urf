@@ -242,6 +242,14 @@ impl TransmitWindow {
         self.unacked.va()
     }
 
+    pub(crate) fn at_once(&self) -> NonZeroU8 {
+        self.unacked.at_once()
+    }
+
+    pub(crate) fn hold_at_most(&mut self, at_once: NonZeroU8) {
+        self.unacked.hold_at_most(at_once);
+    }
+
     /// Number of outstanding (unacknowledged) frames.
     pub(crate) fn outstanding(&self) -> u8 {
         self.unacked.outstanding()

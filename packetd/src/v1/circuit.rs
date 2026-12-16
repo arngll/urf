@@ -177,6 +177,7 @@ struct Task {
     writer: Option<session::Writer>,
     held: Option<crate::served::Held<()>>,
     paclen: Option<NonZeroU16>,
+    cut_to: Option<NonZeroU16>,
     attachment: Option<Events>,
     pending: VecDeque<v1::CircuitEvent>,
     delivered: u64,
@@ -208,6 +209,7 @@ impl Task {
             writer,
             held,
             paclen: opened.paclen,
+            cut_to: None,
             attachment: None,
             pending: VecDeque::new(),
             delivered: 0,
@@ -304,8 +306,15 @@ impl Task {
             return;
         };
         let length = data.len() as u64;
-        let writer = writer.cut_to(self.paclen);
-        let sent = tokio::task::spawn_blocking(move || writer.send(Pid::NoLayer3, data)).await;
+        let paclen = self.paclen;
+        let cut = std::mem::replace(&mut self.cut_to, paclen);
+        let sent = tokio::task::spawn_blocking(move || {
+            if cut != paclen {
+                writer.cut_to(paclen)?;
+            }
+            writer.send(Pid::NoLayer3, data)
+        })
+        .await;
         if matches!(sent, Ok(Ok(()))) {
             self.accepted += length;
         }

@@ -201,6 +201,17 @@ impl Link {
         self.windows().map_or(0, Windows::outstanding)
     }
 
+    pub fn window(&self, ctx: &LinkContext) -> u8 {
+        self.windows().map_or(ctx.window(), |windows| windows.tx.at_once().get())
+    }
+
+    pub fn hold_at_most(&mut self, ctx: &mut LinkContext, asked: crate::seq::Window<127>) {
+        let at_once = ctx.hold_at_most(asked);
+        if let Some(connected) = self.connected_mut() {
+            connected.windows.tx.hold_at_most(at_once);
+        }
+    }
+
     pub fn attempt(&self, ctx: &LinkContext) -> Option<Attempt> {
         match self {
             Self::SabmSent(asking) => Some(asking.attempt(ctx)),

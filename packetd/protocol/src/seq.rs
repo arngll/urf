@@ -128,6 +128,12 @@ impl<M: Modulo, T> Unacknowledged<M, T> {
         self.at_once
     }
 
+    pub fn hold_at_most(&mut self, at_once: NonZeroU8) {
+        if u16::from(at_once.get()) < self.va.modulus().count() {
+            self.at_once = at_once;
+        }
+    }
+
     /// How many pieces are out.
     pub fn outstanding(&self) -> u8 {
         u8::try_from(self.held.len()).unwrap_or(u8::MAX)
@@ -255,6 +261,10 @@ impl<M: Modulo, T> ReceiveWindow<M, T> {
     /// Buffer index for a sequence number.
     fn slot(&self, ns: Seq<M>) -> usize {
         (self.head + usize::from(ns.distance_from(self.read))) % self.buf.len()
+    }
+
+    pub fn at_once(&self) -> usize {
+        self.buf.len()
     }
 
     /// Whether `ns` is within the window: at what the taker is up to

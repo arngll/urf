@@ -670,6 +670,22 @@ impl NegotiatedParams {
         self.max_info_len
     }
 
+    pub fn ack_timeout(&self) -> Duration {
+        self.ack_timeout
+    }
+
+    pub fn resp_delay(&self) -> Duration {
+        self.resp_delay
+    }
+
+    pub fn idle_timeout(&self) -> Option<Duration> {
+        self.idle_timeout
+    }
+
+    pub fn max_retries(&self) -> u8 {
+        self.max_retries
+    }
+
     /// The longest frame these parameters send, in octets: N1 and the
     /// addresses, control, PID, FCS and a flag around it.
     fn max_frame_octets(&self) -> u32 {
@@ -1056,7 +1072,10 @@ impl Windows {
     /// while a copy of the SABM(E) may still arrive, and a link that
     /// forgot it would take that copy for a reset (ukza-831.96).
     pub fn reset(&mut self, window_size: WindowSize) {
-        let tx = self.tx.renewed(window_size.at_once(), window_size.modulus());
+        let narrowed = usize::from(self.tx.at_once().get()) < self.rx.at_once();
+        let at_once = window_size.at_once();
+        let at_once = if narrowed { at_once.min(self.tx.at_once()) } else { at_once };
+        let tx = self.tx.renewed(at_once, window_size.modulus());
         *self = Self { tx, ..Self::new(window_size) };
     }
 
@@ -2378,6 +2397,15 @@ impl LinkContext {
         self.retime();
     }
 
+    pub(crate) fn hold_at_most(&mut self, asked: crate::seq::Window<127>) -> NonZeroU8 {
+        let at_once = NonZeroU8::from(asked).min(self.params.window_size.at_once());
+        let modulus = self.configured.modulus();
+        if let Some(window_size) = WindowSize::new(at_once.get(), modulus) {
+            self.configured.window_size = window_size;
+        }
+        at_once
+    }
+
     /// Time the link by the T1 and N1 its parameters now hold.
     fn retime(&mut self) {
         self.timing = self.timing.retimed(self.params.ack_timeout, self.params.max_frame_octets());
@@ -2401,6 +2429,10 @@ impl LinkContext {
     /// adapts to it.
     pub fn measured(&mut self, round_trip: Duration) {
         self.timing.measured(round_trip);
+    }
+
+    pub fn params(&self) -> &NegotiatedParams {
+        &self.params
     }
 
     /// The largest I-field the link may send.

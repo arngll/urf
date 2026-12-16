@@ -105,7 +105,7 @@ impl Route {
         match self {
             Self::Loopback => {
                 let key = (dial.source, dial.destination);
-                Ok(crate::loopback::serve(switch.listeners(), key))
+                Ok(crate::loopback::serve(switch.listeners(), key, dial.options.clone()))
             }
             Self::Port { port, via } => {
                 let key = (dial.destination, dial.source);

@@ -161,6 +161,11 @@ impl SegmentSession {
         if first == 0 { max } else { first + rest }
     }
 
+    pub fn shortest_piece(len: usize) -> usize {
+        const OVERHEAD: usize = FIRST_SEGMENT_OVERHEAD + CONTINUATION_OVERHEAD * (MAX_SEGMENTS - 1);
+        (len + OVERHEAD).div_ceil(MAX_SEGMENTS).max(FIRST_SEGMENT_OVERHEAD + 1)
+    }
+
     /// TX: segment outbound data if it exceeds `max_info_len`.
     ///
     /// Returns one or more `(Pid, Bytes)` pairs.  If the data fits in

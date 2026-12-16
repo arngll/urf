@@ -47,7 +47,8 @@ use protocol::rose::state::{self, Call, Closed, Indication};
 use tracing::{debug, info, warn};
 use urf::types::rose::Address;
 use urf::types::station;
-use urf::wire::rose::{Dial, Setting};
+use urf::wire::Settings;
+use urf::wire::rose::{Dial, OptionName, Setting};
 use urf_protocol::ax25::Pid;
 
 use crate::listener::Incoming;
@@ -200,7 +201,7 @@ struct Placing {
     calling_digis: Vec<station::Id>,
     /// The station a user's link called, for a user's call.
     user_called: Option<station::Id>,
-    params: state::Params,
+    options: Settings<Setting>,
 }
 
 pub(crate) type CallKey = (Via<port::Num>, Lci);
@@ -484,7 +485,11 @@ impl served::Thread for Rose {
             Picked::Session(key, Ok(Request::Data { data, .. })) => {
                 self.drive(key, |c| c.send(data, false));
             }
-            Picked::Session(key, Ok(Request::Qualified { data, .. })) => {
+            Picked::Session(key, Ok(Request::Rose(tuning))) => self.tune(key, tuning),
+            Picked::Session(key, Ok(request @ (Request::Ax25(_) | Request::Netrom(_)))) => {
+                debug!(via = %key.0.id, lci = %key.1, ?request, "not ROSE's; dropped");
+            }
+            Picked::Session(key, Ok(Request::Qualified(data))) => {
                 self.drive(key, |c| c.send(data, true));
             }
             Picked::Session(key, Ok(Request::Disconnect(clear))) => {
@@ -501,6 +506,19 @@ impl served::Thread for Rose {
 }
 
 impl Rose {
+    fn tune(&mut self, key: CallKey, tuning: session::Tuning<Setting>) {
+        if let (Some(served), session::Ask::Set(setting)) = (self.calls.get(&key), &tuning.ask) {
+            let mut params = served.call.params();
+            if let Setting::Paclen(_) = setting {
+                params.paclen = self.params.paclen;
+            }
+            let params = tuned(params, std::slice::from_ref(setting));
+            self.drive(key, |c| c.retune(params));
+        }
+        let name = tuning.ask.name();
+        tuning.answer(self.calls.get(&key).and_then(|s| value(&s.call.params(), name)));
+    }
+
     // --- inputs ---
 
     /// A ROSE packet off a link: for channel zero, for a call switched
@@ -1193,7 +1211,7 @@ impl Rose {
                 calling: user,
                 calling_digis: vec![],
                 user_called: None,
-                params: tuned(self.params, &options),
+                options,
             },
             attachment,
         );
@@ -1243,7 +1261,7 @@ impl Rose {
                     calling: user_call,
                     calling_digis: user.digis,
                     user_called: Some(called),
-                    params: self.params,
+                    options: Settings::default(),
                 },
                 attachment,
             );
@@ -1256,7 +1274,7 @@ impl Rose {
         let dst = placing.called.address;
         let user = placing.calling;
         if dst == self.address || self.serves(dst, placing.called.call) {
-            self.over_the_loopback(dst, placing.called.call, user, attachment);
+            self.over_the_loopback(dst, placing.called.call, user, attachment, placing.options);
             return;
         }
         let mut alternatives = self.alternatives(&dst, None);
@@ -1280,7 +1298,7 @@ impl Rose {
             failed: None,
         };
         info!(dst = %dst.hyphenated(), %called, %user, neighbor = %via.id, %lci, "ROSE: placing a call");
-        let (call, effects) = Call::request(lci, facilities, placing.params);
+        let (call, effects) = Call::request(lci, facilities, tuned(self.params, &placing.options));
         let key = (via, lci);
         self.calls.insert(
             key,
@@ -1312,6 +1330,7 @@ impl Rose {
         callsign: station::Id,
         user: station::Id,
         attachment: Attachment,
+        asked: Settings<Setting>,
     ) {
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
         let (here, node) = (self.address, self.node);
@@ -1320,6 +1339,7 @@ impl Rose {
             attachment,
             dst,
             UNWANTED.into(),
+            asked,
             |held| crate::listener::Incoming::Rose {
                 port: crate::port::LOCAL,
                 called: dst,
@@ -1624,6 +1644,20 @@ fn tuned(mut params: state::Params, settings: &[Setting]) -> state::Params {
         }
     }
     params
+}
+
+fn value(params: &state::Params, name: OptionName) -> Option<Setting> {
+    match name {
+        OptionName::T1 => Some(Setting::T1(params.t1)),
+        OptionName::T2 => Some(Setting::T2(params.t2)),
+        OptionName::T3 => Some(Setting::T3(params.t3)),
+        OptionName::Idle => Some(Setting::Idle(params.idle)),
+        OptionName::Paclen => u32::try_from(params.paclen.get())
+            .ok()
+            .and_then(urf::wire::Bounded::new)
+            .map(Setting::Paclen),
+        OptionName::Unspecified => None,
+    }
 }
 
 fn up((through, lci): CallKey) -> Received {

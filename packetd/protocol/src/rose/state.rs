@@ -327,6 +327,20 @@ impl Call {
         }
     }
 
+    pub fn params(&self) -> Params {
+        self.params
+    }
+
+    pub fn retune(&mut self, params: Params) -> Effects {
+        let mut out = Effects::default();
+        let changed = self.params.idle != params.idle;
+        self.run_as(params);
+        if changed && matches!(self.state, State::DataTransfer | State::AwaitingResetConfirmation) {
+            out.timers.idle = Some(params.idle.map_or(TimerChange::Stop, TimerChange::Start));
+        }
+        out
+    }
+
     pub fn run_as(&mut self, params: Params) {
         self.params = params;
     }

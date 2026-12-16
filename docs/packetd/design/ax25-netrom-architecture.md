@@ -1444,13 +1444,13 @@ Layering order (RX): `take_rx_data` → `SegmentSession` →
   reserved for segment header).  First chunk gets F=1 + original PID
   prepended.  All chunks get PID 0x08.
 
-A write from a session whose client named a paclen
-(`session::Writer::cut_to`) is first cut by the link thread into
-plain pieces no longer than the paclen, and each piece is compressed
-and segmented as a write of its own.  The cutting is done when the
-write's first piece is offered to the transmit window, under the
-parameters of the link that is up then, not when the session hands
-the write over.
+A write from a session whose client named a paclen is compressed only if
+it then fits in one piece no longer than the paclen, and otherwise
+segmented into pieces no longer than it, or than the shortest that 128
+segments can carry the write in.  It stays one unit, and the far end
+reads it whole.  The cutting is done when the write's first piece is
+offered to the transmit window, under the parameters of the link that is
+up then, not when the session hands the write over.
 
 **RX (reassembly):**
 
@@ -4587,6 +4587,35 @@ called address to reach the station through.  They go in the CALL REQUEST
 and take no part in routing it, so a call to a name bound here rings here
 whatever they are.
 
+**Options on a live circuit.**  These can change while a circuit runs: on
+AX.25, paclen, the window, N2, T1, T2, T3, the idle timeout and the PID;
+on NET/ROM, every option; on ROSE, T2, T3, the idle timeout and paclen.
+The rest are settled as the circuit is set up.  AX.25's version,
+compression and N1 are what SABME and XID agreed: N1 is the longest
+I field the peer was told it may send, and the largest packet the circuit
+reported follows from it, so a client that wants shorter frames lowers
+paclen.  ROSE's T1 times only a CALL REQUEST.  Where a call rides a link
+already up, an `Answer` may give what can change and nothing else.
+
+A request to change an option is taken from the client's writes in its
+turn, by the thread that runs the circuit, and so follows the data
+written before it.  The answer is the value then in effect.  A window
+bounds what we have out and goes no higher than the one agreed; lowered
+below what is out, it waits for acknowledgments.  Paclen goes no higher
+than N1, or than the node's own, and T2 no higher than T1.  A protocol
+timer already running runs out as it was started, and the new value times
+the next.  The idle timeout is the exception: it runs from the change.  A
+link that carries NET/ROM or ROSE beside a client's text has one window
+and one set of timers, so what the client sets there holds for all of
+it, and paclen for the client's packets only.
+
+On an AX.25 link with segmentation a packet goes in segments no longer
+than paclen, so that it arrives whole.  A packet that would need more
+than the 128 segments the header can count goes in the shortest that
+carry it, up to N1, whatever paclen says.  Without segmentation a packet
+longer than paclen goes in several I frames, each a packet to the far
+end.
+
 **RG2.  Loopback.**  Binding a name adds its loopback route and closing
 the endpoint removes it.  A call that takes it rings, and is answered,
 rejected or abandoned, as one off the air is, without anything going on
@@ -4596,7 +4625,10 @@ is reported as a wire, the port `local`, with a bit rate of 0, since it
 has none, and a largest frame of 65,535 bytes.  No protocol runs on it,
 so an AX.25 circuit over it reports no version or modulus, a window of
 0, and its largest packet, 32,639 bytes, as its N1 and paclen; a ROSE
-circuit reports channel 0.
+circuit reports channel 0.  Each end has an idle timeout and a paclen of
+its own, and AX.25's has a PID.  The first end whose idle timeout runs
+out with nothing written either way ends the circuit.  Any other option
+is refused, to set or to read, with `NOT_LIVE`.
 
 **RG3.  NET/ROM aliases.**  An alias resolves to the node advertising it
 whose route is best, and among equals to the lowest callsign.  When the

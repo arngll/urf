@@ -11,7 +11,7 @@ use super::calls::{Table, Up};
 use super::rings::Rings;
 use super::{Number, Refused};
 use crate::listener::Answer;
-use crate::session::{self, Clear, Received};
+use crate::session::{self, Ask, Clear, Received, Tunes};
 use crate::switch::{self, Discarded};
 
 const HEARD_MOST: usize = session::UP_CAPACITY;
@@ -22,7 +22,7 @@ pub(crate) struct Waiting<S> {
     discarded: Option<Arc<Discarded>>,
 }
 
-impl<S: Send + 'static> Waiting<S> {
+impl<S: Tunes + Clone + Send + 'static> Waiting<S> {
     pub(crate) fn new(answer: Answer<S>, discarded: Option<Arc<Discarded>>) -> Self {
         Self { answer: Some(answer), heard: VecDeque::new(), discarded }
     }
@@ -49,9 +49,9 @@ impl<S: Send + 'static> Waiting<S> {
         settings: Settings<S>,
     ) -> Result<(session::Established, Up), session::Closed> {
         let mut heard = std::mem::take(&mut self.heard);
-        let mut session = match self.answer.take() {
-            Some(Answer::Held(held)) => held.accept(settings).await?,
-            Some(Answer::Up(session)) => session,
+        let (mut session, live) = match self.answer.take() {
+            Some(Answer::Held(held)) => (held.accept(settings).await?, Settings::default()),
+            Some(Answer::Up(session)) => (session, settings),
             None => return Err(session::Closed::DaemonShutdown),
         };
         loop {
@@ -61,6 +61,9 @@ impl<S: Send + 'static> Waiting<S> {
             };
             match said {
                 Some(Received::Connected(established)) => {
+                    for setting in live.iter() {
+                        session.tune(Ask::Set(setting.clone())).await;
+                    }
                     return Ok((established, Up { session, heard }));
                 }
                 Some(Received::Closed(why)) => return Err(why),

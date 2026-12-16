@@ -37,6 +37,8 @@ fn quality(field: &str, n: u32) -> Result<Quality, Malformed> {
         .ok_or_else(|| Malformed::new(field, format!("{n} is not 1 to 255")))
 }
 
+pub use v1::netrom::OptionName;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Address {
     pub node: station::Id,
@@ -117,10 +119,10 @@ pub enum Setting {
 }
 
 impl super::Setting for Setting {
-    type Name = v1::netrom::OptionName;
+    type Name = OptionName;
 
     fn name(&self) -> Self::Name {
-        use v1::netrom::OptionName as N;
+        use OptionName as N;
         match self {
             Self::Window(_) => N::Window,
             Self::T1(_) => N::T1,

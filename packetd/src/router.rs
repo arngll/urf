@@ -60,8 +60,8 @@ use tracing::{debug, info, warn};
 use urf::types::netrom::Alias;
 use urf::types::netrom::routing::Quality;
 use urf::types::station;
-use urf::wire::Settings;
-use urf::wire::netrom::{self, Setting};
+use urf::wire::netrom::{self, OptionName, Setting};
+use urf::wire::{Bounded, Settings};
 use urf_protocol::ax25::Pid;
 use urf_protocol::netrom::Opcode;
 
@@ -329,6 +329,21 @@ fn tuned(params: &transport::Params, settings: &[Setting]) -> transport::Params 
     params
 }
 
+fn value(circuit: &Circuit, name: OptionName) -> Option<Setting> {
+    let params = circuit.params();
+    match name {
+        OptionName::Window => Bounded::new(circuit.at_once().get().into()).map(Setting::Window),
+        OptionName::T1 => Some(Setting::T1(params.min_rto)),
+        OptionName::N2 => Bounded::new(params.n2.into()).map(Setting::N2),
+        OptionName::Busy => Some(Setting::Busy(params.busy.unwrap_or(params.min_rto))),
+        OptionName::Idle => Some(Setting::Idle(params.idle)),
+        OptionName::Paclen => {
+            u32::try_from(params.paclen.get()).ok().and_then(Bounded::new).map(Setting::Paclen)
+        }
+        OptionName::Unspecified => None,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The router
 // ---------------------------------------------------------------------------
@@ -583,8 +598,12 @@ impl served::Thread for Router {
             Picked::Session(id, Ok(Request::Data { data, .. })) => {
                 self.drive(id, |c| c.send(now, data));
             }
-            Picked::Session(id, Ok(Request::Qualified { .. })) => {
-                debug!(circuit = %id, "NET/ROM has no qualified data; dropped");
+            Picked::Session(id, Ok(Request::Netrom(tuning))) => self.tune(id, tuning),
+            Picked::Session(
+                id,
+                Ok(request @ (Request::Qualified(_) | Request::Ax25(_) | Request::Rose(_))),
+            ) => {
+                debug!(circuit = %id, ?request, "not NET/ROM's; dropped");
             }
             Picked::Session(id, Ok(Request::Disconnect(_))) => {
                 self.drive(id, Circuit::disconnect);
@@ -599,6 +618,21 @@ impl served::Thread for Router {
 }
 
 impl Router {
+    fn tune(&mut self, id: CircuitId, tuning: session::Tuning<Setting>) {
+        if let (Some(circuit), session::Ask::Set(setting)) = (self.circuits.get(id), &tuning.ask) {
+            let (now, mut params) = (self.now, circuit.params().clone());
+            match setting {
+                Setting::Paclen(_) => params.paclen = self.params.paclen,
+                Setting::T1(_) => params.max_rto = self.params.max_rto,
+                Setting::Window(_) | Setting::N2(_) | Setting::Busy(_) | Setting::Idle(_) => {}
+            }
+            let params = tuned(&params, std::slice::from_ref(setting));
+            self.drive(id, |c| c.retune(now, params));
+        }
+        let name = tuning.ask.name();
+        tuning.answer(self.circuits.get(id).and_then(|circuit| value(circuit, name)));
+    }
+
     // --- inputs ---
 
     /// A NET/ROM frame off a link.
@@ -966,7 +1000,7 @@ impl Router {
         let reached = Reached { node, window: params.window };
         if first_hop.is_none() && self.is_here(node) {
             info!(%node, %user, "a circuit to ourselves, over the loopback");
-            self.hand_over(reached, user, session);
+            self.hand_over(reached, user, session, call.settings.clone());
             return Ok(reached);
         }
         if first_hop.is_none() && self.table.hop(node).is_none() {
@@ -1029,11 +1063,22 @@ impl Router {
             || self.switch.listeners().answers_at(Kind::Netrom, Called::Station(node))
     }
 
-    fn hand_over(&self, Reached { node, window }: Reached, user: station::Id, session: Attachment) {
+    fn hand_over(
+        &self,
+        Reached { node, window }: Reached,
+        user: station::Id,
+        session: Attachment,
+        asked: Settings<Setting>,
+    ) {
         let (me, window) = (self.node, window.get());
         let refused = session::Closed::Normal;
-        crate::loopback::hand_over(self.switch.listeners(), session, node, refused, |held| {
-            Incoming::Circuit {
+        crate::loopback::hand_over(
+            self.switch.listeners(),
+            session,
+            node,
+            refused,
+            asked,
+            |held| Incoming::Circuit {
                 port: port::LOCAL,
                 node: me,
                 user,
@@ -1042,8 +1087,8 @@ impl Router {
                 neighbor: me,
                 by_inp3: false,
                 held,
-            }
-        });
+            },
+        );
     }
 
     fn hop(&self, id: CircuitId, remote: station::Id) -> Option<Via<port::Num>> {

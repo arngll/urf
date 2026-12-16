@@ -43,6 +43,7 @@ use protocol::netrom::routing::Via;
 use protocol::rose::facility::Failed;
 use protocol::rose::packet::Lci;
 use urf::types::station;
+use urf::wire::{Bounded, Setting, ax25, netrom, rose};
 use urf_protocol::ax25::{Modulus, Pid};
 
 use crate::port;
@@ -61,15 +62,87 @@ pub(crate) const UP_CAPACITY: usize = 8;
 pub(crate) const DOWN_CAPACITY: usize = 8;
 
 /// What a session asks of its link.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Request {
     /// Put this on the wire.
-    Data { pid: Pid, data: Bytes, paclen: Option<NonZeroU16> },
+    Data {
+        pid: Pid,
+        data: Bytes,
+    },
     #[cfg_attr(not(test), expect(dead_code))]
-    Qualified { data: Bytes, paclen: Option<NonZeroU16> },
+    Qualified(Bytes),
+    Ax25(Tuning<ax25::Setting>),
+    #[cfg_attr(not(test), expect(dead_code))]
+    Netrom(Tuning<netrom::Setting>),
+    #[cfg_attr(not(test), expect(dead_code))]
+    Rose(Tuning<rose::Setting>),
     /// Take the link down.
     Disconnect(Option<Clear>),
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ask<S: Setting> {
+    Set(S),
+    #[cfg_attr(not(test), expect(dead_code))]
+    Get(S::Name),
+}
+
+impl<S: Setting> Ask<S> {
+    pub(crate) fn name(&self) -> S::Name {
+        match self {
+            Self::Set(setting) => setting.name(),
+            Self::Get(name) => *name,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Tuning<S: Setting> {
+    pub(crate) ask: Ask<S>,
+    reply: oneshot::Sender<Option<S>>,
+}
+
+impl<S: Setting> Tuning<S> {
+    pub(crate) fn new(ask: Ask<S>) -> (Self, oneshot::Receiver<Option<S>>) {
+        let (reply, replied) = oneshot::channel();
+        (Self { ask, reply }, replied)
+    }
+
+    pub(crate) fn answer(self, value: Option<S>) {
+        let _ = self.reply.send(value);
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) trait Tunes: Setting {
+    fn request(tuning: Tuning<Self>) -> Request;
+}
+
+impl Tunes for ax25::Setting {
+    fn request(tuning: Tuning<Self>) -> Request {
+        Request::Ax25(tuning)
+    }
+}
+
+impl Tunes for netrom::Setting {
+    fn request(tuning: Tuning<Self>) -> Request {
+        Request::Netrom(tuning)
+    }
+}
+
+impl Tunes for rose::Setting {
+    fn request(tuning: Tuning<Self>) -> Request {
+        Request::Rose(tuning)
+    }
+}
+
+impl<S: Setting + PartialEq> PartialEq for Tuning<S> {
+    fn eq(&self, other: &Self) -> bool {
+        self.ask == other.ask
+    }
+}
+
+impl<S: Setting + Eq> Eq for Tuning<S> {}
 
 /// What a link tells its session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,7 +334,6 @@ pub(crate) struct Writer {
     down: crossbeam_channel::Sender<Asked>,
     aborts: crossbeam_channel::Sender<Option<Clear>>,
     room: Arc<Semaphore>,
-    paclen: Option<NonZeroU16>,
 }
 
 pub(crate) struct Room {
@@ -278,8 +350,7 @@ pub(crate) fn attach() -> (Attachment, Session) {
     let (reading, read) = crossbeam_channel::bounded(1);
     let (reported, outstanding) = tokio::sync::watch::channel(Outstanding::default());
     let room = Arc::new(Semaphore::new(DOWN_CAPACITY));
-    let writer =
-        Writer { down: asking, aborts: aborts.0.clone(), room: Arc::clone(&room), paclen: None };
+    let writer = Writer { down: asking, aborts: aborts.0.clone(), room: Arc::clone(&room) };
     let reader =
         Reader { up: heard, last: rest, rest: VecDeque::new(), read: reading, outstanding };
     (
@@ -374,6 +445,10 @@ impl Session {
         self.reader.ended().await;
     }
 
+    pub(crate) async fn tune<S: Tunes>(&self, ask: Ask<S>) -> Option<S> {
+        self.writer.tune(ask).await
+    }
+
     pub(crate) fn close(&mut self) {
         self.reader.close();
     }
@@ -448,11 +523,16 @@ impl Writer {
     /// accepting data the radio cannot send.  Call it off the async
     /// runtime.
     pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
-        self.down.send(Request::Data { pid, data, paclen: self.paclen }.into()).map_err(|_| Gone)
+        self.down.send(Request::Data { pid, data }.into()).map_err(|_| Gone)
     }
 
-    pub(crate) fn cut_to(self, paclen: Option<NonZeroU16>) -> Self {
-        Self { paclen, ..self }
+    pub(crate) fn cut_to(&self, paclen: Option<NonZeroU16>) -> Result<(), Gone> {
+        let paclen = paclen.map_or(u32::from(u16::MAX), |paclen| u32::from(paclen.get()));
+        let Some(paclen) = Bounded::new(paclen) else {
+            return Ok(());
+        };
+        let (tuning, _) = Tuning::new(Ask::Set(ax25::Setting::Paclen(paclen)));
+        self.down.send(Request::Ax25(tuning).into()).map_err(|_| Gone)
     }
 
     /// Ask the link to put `data` on the wire, or have it back at
@@ -460,10 +540,7 @@ impl Writer {
     /// must never wait on a link: a router with other links to serve.
     pub(crate) fn try_send(&self, pid: Pid, data: Bytes) -> Result<(), NotTaken> {
         use crossbeam_channel::TrySendError;
-        match self
-            .down
-            .try_send(Request::Data { pid, data: data.clone(), paclen: self.paclen }.into())
-        {
+        match self.down.try_send(Request::Data { pid, data: data.clone() }.into()) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => Err(NotTaken::Full(data)),
             Err(TrySendError::Disconnected(_)) => Err(NotTaken::Gone),
@@ -479,6 +556,13 @@ impl Writer {
     pub(crate) async fn room(&self) -> Result<Room, Gone> {
         let room = Arc::clone(&self.room).acquire_owned().await.map_err(|_| Gone)?;
         Ok(Room { down: self.down.clone(), room })
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) async fn tune<S: Tunes>(&self, ask: Ask<S>) -> Option<S> {
+        let (tuning, replied) = Tuning::new(ask);
+        self.room().await.ok()?.ask(S::request(tuning)).ok()?;
+        replied.await.ok().flatten()
     }
 
     #[cfg_attr(not(test), expect(dead_code))]

@@ -24,22 +24,74 @@
 
 use std::collections::VecDeque;
 
+use std::time::{Duration, Instant};
+
 use tracing::{debug, info};
 use urf::types::station;
+use urf::wire::{Bounded, Setting, Settings, ax25, netrom, rose};
 
 use crate::listener::{Incoming, Listeners};
 use crate::port;
-use crate::served::{Decision, Held, Reply};
-use crate::session::{self, Asked, Attachment, Clear, Closed, Established, Received, Request};
+use crate::served::{Decision, Held, LARGEST_PACKET, Reply};
+use crate::session::{
+    self, Ask, Asked, Attachment, Clear, Closed, Established, Received, Request, Tuning,
+};
+
+type Paclen = Bounded<1, 65_535>;
+
+const LONGEST: Paclen = Paclen::new(LARGEST_PACKET).unwrap();
+
+const PATIENCE: Duration = Duration::from_secs(3600);
+
+pub(crate) trait Loops: Setting {
+    const IDLE: Self::Name;
+    const PACLEN: Self::Name;
+
+    fn idle(&self) -> Option<Option<Duration>>;
+    fn paclen(&self) -> Option<Paclen>;
+    fn idles(idle: Option<Duration>) -> Self;
+    fn cuts(paclen: Paclen) -> Self;
+}
+
+macro_rules! loops {
+    ($($protocol:ident),*) => {$(
+        impl Loops for $protocol::Setting {
+            const IDLE: Self::Name = $protocol::OptionName::Idle;
+            const PACLEN: Self::Name = $protocol::OptionName::Paclen;
+
+            fn idle(&self) -> Option<Option<Duration>> {
+                if let Self::Idle(idle) = self { Some(*idle) } else { None }
+            }
+
+            fn paclen(&self) -> Option<Paclen> {
+                if let Self::Paclen(paclen) = self { Some(*paclen) } else { None }
+            }
+
+            fn idles(idle: Option<Duration>) -> Self {
+                Self::Idle(idle)
+            }
+
+            fn cuts(paclen: Paclen) -> Self {
+                Self::Paclen(paclen)
+            }
+        }
+    )*};
+}
+
+loops!(ax25, netrom, rose);
 
 /// Serve a call to one of this station's own addresses.
 ///
 /// Returns the caller's end of it.  The call is offered to whoever
 /// listens for `key.1`, the address dialled; when nobody does, the
 /// session is told [`Closed::NoRoute`] and no thread is left behind.
-pub(crate) fn serve(listeners: &Listeners, key: (station::Id, station::Id)) -> session::Session {
+pub(crate) fn serve(
+    listeners: &Listeners,
+    key: (station::Id, station::Id),
+    asked: Settings<ax25::Setting>,
+) -> session::Session {
     let (ours, caller) = session::attach();
-    hand_over(listeners, ours, key.1, Closed::Normal, |held| Incoming::Held {
+    hand_over(listeners, ours, key.1, Closed::Normal, asked, |held| Incoming::Held {
         key,
         port: port::LOCAL,
         via: vec![],
@@ -56,11 +108,12 @@ pub(crate) fn serve(listeners: &Listeners, key: (station::Id, station::Id)) -> s
 /// circuit goes, so it hands that end over rather than being given one
 /// back.  Nobody listening means the caller is told
 /// [`Closed::NoRoute`] and no thread is left behind.
-pub(crate) fn hand_over<S: Send + 'static>(
+pub(crate) fn hand_over<S: Loops + Send + 'static>(
     listeners: &Listeners,
     ours: Attachment,
     dialled: impl std::fmt::Display,
     refused: Closed,
+    asked: Settings<S>,
     call: impl FnOnce(Held<S>) -> Incoming,
 ) {
     let named = dialled.to_string();
@@ -76,10 +129,10 @@ pub(crate) fn hand_over<S: Send + 'static>(
     std::thread::Builder::new()
         .name(format!("loopback {named}"))
         .spawn(move || match ring(&ours, &decided) {
-            Rung::Accepted(reply, written) => {
+            Rung::Accepted(reply, answered, written) => {
                 let (theirs, callee) = session::attach();
                 reply.send(Some(callee));
-                join(ours, theirs, written, &named);
+                join(End::new(ours, &asked), End::new(theirs, &answered), written, &named);
             }
             Rung::Refused(clear) => ours.send_closed(clear.map_or(refused, Closed::from)),
             Rung::GivenUp(clear) => {
@@ -90,27 +143,28 @@ pub(crate) fn hand_over<S: Send + 'static>(
         .expect("a thread for the loopback");
 }
 
-enum Rung {
-    Accepted(Reply, Vec<Received>),
+enum Rung<S> {
+    Accepted(Reply, Settings<S>, Vec<Received>),
     Refused(Option<Clear>),
     GivenUp(Option<Clear>),
 }
 
-fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>) -> Rung {
+fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>) -> Rung<S> {
     let mut written = Vec::new();
     let full = crossbeam_channel::never();
     loop {
         let requests = if written.len() < session::DOWN_CAPACITY { ours.requests() } else { &full };
         crossbeam_channel::select! {
             recv(decided) -> decision => return match decision {
-                Ok(Decision::Accept(reply, _)) => Rung::Accepted(reply, written),
+                Ok(Decision::Accept(reply, settings)) => Rung::Accepted(reply, settings, written),
                 Ok(Decision::Refuse(clear)) => Rung::Refused(clear),
                 Err(crossbeam_channel::RecvError) => Rung::Refused(None),
             },
             recv(ours.aborts()) -> clear => return Rung::GivenUp(clear.ok().flatten()),
             recv(requests) -> asked => match asked.map(Request::from) {
-                Ok(Request::Data { pid, data, .. }) => written.push(Received::Data { pid, data }),
-                Ok(Request::Qualified { data, .. }) => written.push(Received::Qualified(data)),
+                Ok(Request::Data { pid, data }) => written.push(Received::Data { pid, data }),
+                Ok(Request::Qualified(data)) => written.push(Received::Qualified(data)),
+                Ok(Request::Ax25(_) | Request::Netrom(_) | Request::Rose(_)) => {}
                 Ok(Request::Disconnect(clear)) => return Rung::GivenUp(clear),
                 Err(crossbeam_channel::RecvError) => return Rung::GivenUp(None),
             },
@@ -121,12 +175,46 @@ fn ring<S>(ours: &Attachment, decided: &crossbeam_channel::Receiver<Decision<S>>
 struct End {
     attachment: Attachment,
     unread: VecDeque<Received>,
+    idle: Option<Duration>,
+    paclen: Paclen,
+    used: Instant,
 }
 
 impl End {
-    fn new(attachment: Attachment) -> Self {
-        let up = Received::Connected(Established::Loopback);
-        Self { attachment, unread: VecDeque::from([up]) }
+    fn new<S: Loops>(attachment: Attachment, settings: &[S]) -> Self {
+        let unread = VecDeque::from([Received::Connected(Established::Loopback)]);
+        let mut end =
+            Self { attachment, unread, idle: None, paclen: LONGEST, used: Instant::now() };
+        settings.iter().for_each(|setting| end.set(setting));
+        end
+    }
+
+    fn set<S: Loops>(&mut self, setting: &S) {
+        if let Some(idle) = setting.idle() {
+            self.idle = idle;
+            self.used = Instant::now();
+        }
+        if let Some(paclen) = setting.paclen() {
+            self.paclen = paclen.min(LONGEST);
+        }
+    }
+
+    fn tune<S: Loops>(&mut self, tuning: Tuning<S>) {
+        if let Ask::Set(setting) = &tuning.ask {
+            self.set(setting);
+        }
+        let name = tuning.ask.name();
+        let idle = (name == S::IDLE).then(|| S::idles(self.idle));
+        tuning.answer(idle.or_else(|| (name == S::PACLEN).then(|| S::cuts(self.paclen))));
+    }
+
+    fn take(&mut self, received: Received) {
+        self.unread.push_back(received);
+        self.used = Instant::now();
+    }
+
+    fn due(&self) -> Option<Instant> {
+        self.idle.map(|idle| self.used + idle)
     }
 
     /// Give this end what it has room for.  False once it is gone,
@@ -167,8 +255,7 @@ impl End {
 }
 
 /// Pass what each end writes to the other until one of them goes.
-fn join(a: Attachment, b: Attachment, written: Vec<Received>, dialled: &str) {
-    let (mut a, mut b) = (End::new(a), End::new(b));
+fn join(mut a: End, mut b: End, written: Vec<Received>, dialled: &str) {
     b.unread.extend(written);
     let (why_a, why_b) = loop {
         if !(a.give() && b.give()) {
@@ -176,19 +263,28 @@ fn join(a: Attachment, b: Attachment, written: Vec<Received>, dialled: &str) {
         }
         let (from_a, from_b) = (a.requests(&b), b.requests(&a));
         let (a_reads, b_reads) = (a.reading(), b.reading());
+        let now = Instant::now();
+        let idle = |end: &End| end.due().is_some_and(|due| due <= now);
+        if idle(&a) || idle(&b) {
+            let why = |end| if idle(end) { Closed::Idle } else { Closed::Normal };
+            break (why(&a), why(&b));
+        }
+        let due = [a.due(), b.due()].into_iter().flatten().min();
+        let patience = due.map_or(PATIENCE, |due| due.saturating_duration_since(now));
         crossbeam_channel::select! {
             recv(a.attachment.aborts()) -> clear => break (Closed::Normal, told(clear.ok().flatten())),
             recv(b.attachment.aborts()) -> clear => break (told(clear.ok().flatten()), Closed::Normal),
-            recv(from_a) -> asked => match carry(asked, &mut b) {
+            recv(from_a) -> asked => match carry(asked, &mut a, &mut b) {
                 Carried::On => {}
                 Carried::Done(why) => break (Closed::Normal, why),
             },
-            recv(from_b) -> asked => match carry(asked, &mut a) {
+            recv(from_b) -> asked => match carry(asked, &mut b, &mut a) {
                 Carried::On => {}
                 Carried::Done(why) => break (why, Closed::Normal),
             },
             recv(a_reads) -> _ => {}
             recv(b_reads) -> _ => {}
+            default(patience) => {}
         }
     };
     debug!(%dialled, "the loopback is down");
@@ -209,14 +305,32 @@ enum Carried {
 }
 
 /// Pass one request to the far end.
-fn carry(asked: Result<Asked, crossbeam_channel::RecvError>, to: &mut End) -> Carried {
+fn carry(
+    asked: Result<Asked, crossbeam_channel::RecvError>,
+    from: &mut End,
+    to: &mut End,
+) -> Carried {
     match asked.map(Request::from) {
-        Ok(Request::Data { pid, data, .. }) => {
-            to.unread.push_back(Received::Data { pid, data });
+        Ok(Request::Data { pid, data }) => {
+            from.used = Instant::now();
+            to.take(Received::Data { pid, data });
             Carried::On
         }
-        Ok(Request::Qualified { data, .. }) => {
-            to.unread.push_back(Received::Qualified(data));
+        Ok(Request::Qualified(data)) => {
+            from.used = Instant::now();
+            to.take(Received::Qualified(data));
+            Carried::On
+        }
+        Ok(Request::Ax25(tuning)) => {
+            from.tune(tuning);
+            Carried::On
+        }
+        Ok(Request::Netrom(tuning)) => {
+            from.tune(tuning);
+            Carried::On
+        }
+        Ok(Request::Rose(tuning)) => {
+            from.tune(tuning);
             Carried::On
         }
         Ok(Request::Disconnect(clear)) => Carried::Done(told(clear)),

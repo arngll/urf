@@ -41,6 +41,8 @@ impl From<Address> for v1::rose::Address {
     }
 }
 
+pub use v1::rose::OptionName;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Station {
     pub address: Address,
@@ -148,10 +150,10 @@ pub enum Setting {
 }
 
 impl super::Setting for Setting {
-    type Name = v1::rose::OptionName;
+    type Name = OptionName;
 
     fn name(&self) -> Self::Name {
-        use v1::rose::OptionName as N;
+        use OptionName as N;
         match self {
             Self::T1(_) => N::T1,
             Self::T2(_) => N::T2,

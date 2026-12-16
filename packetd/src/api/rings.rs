@@ -5,7 +5,7 @@ use std::time::Duration;
 use urf::types::station;
 use urf::wire::calls::{Ax25, Cause, Netrom, Never, Protocol, Rose};
 use urf::wire::link::Link;
-use urf::wire::{Local, Via, ax25, netrom, rose};
+use urf::wire::{Local, Setting, Via, ax25, netrom, rose};
 use urf_protocol::ax25::Modulus;
 
 use super::Refused;
@@ -15,9 +15,10 @@ use crate::port;
 use crate::served::LARGEST_PACKET;
 use crate::session;
 
-pub(crate) trait Rings: Protocol + Spoken {
+pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     const KIND: Kind;
     const ANSWER_TIME: Duration;
+    const LIVE: &[<Self::Setting as Setting>::Name];
 
     fn caller(
         call: Incoming,
@@ -28,7 +29,11 @@ pub(crate) trait Rings: Protocol + Spoken {
         false
     }
 
-    fn takes(_caller: &Self::Caller, _settings: &[Self::Setting]) -> Result<(), Refused> {
+    fn takes(caller: &Self::Caller, settings: &[Self::Setting]) -> Result<(), Refused> {
+        let live = |setting: &Self::Setting| Self::LIVE.contains(&setting.name());
+        if Self::rides_layer3(caller) && !settings.iter().all(live) {
+            return Err(Refused::NotLive);
+        }
         Ok(())
     }
 
@@ -83,6 +88,7 @@ fn with_ours(mut effective: ax25::Effective, settings: &[ax25::Setting]) -> ax25
         match setting {
             ax25::Setting::Paclen(asked) => effective.paclen = asked.get().min(effective.n1),
             ax25::Setting::Pid(pid) => effective.pid = (*pid).into(),
+            ax25::Setting::Window(asked) => effective.window = asked.get().min(effective.window),
             _ => {}
         }
     }
@@ -104,6 +110,16 @@ fn version(modulus: Modulus) -> ax25::Version {
 impl Rings for Ax25 {
     const KIND: Kind = Kind::Ax25;
     const ANSWER_TIME: Duration = Duration::from_secs(5);
+    const LIVE: &[ax25::OptionName] = &[
+        ax25::OptionName::Paclen,
+        ax25::OptionName::Window,
+        ax25::OptionName::N2,
+        ax25::OptionName::T1,
+        ax25::OptionName::T2,
+        ax25::OptionName::T3,
+        ax25::OptionName::Idle,
+        ax25::OptionName::Pid,
+    ];
 
     fn caller(
         call: Incoming,
@@ -131,19 +147,6 @@ impl Rings for Ax25 {
 
     fn rides_layer3(caller: &ax25::Caller) -> bool {
         caller.on_layer3_link
-    }
-
-    fn takes(caller: &ax25::Caller, settings: &[ax25::Setting]) -> Result<(), Refused> {
-        use ax25::Setting as S;
-        let live = |setting: &S| !matches!(setting, S::Version(_) | S::Compression(_));
-        let ours = |setting: &S| matches!(setting, S::Paclen(_) | S::Pid(_));
-        if !caller.on_layer3_link || settings.iter().all(ours) {
-            Ok(())
-        } else if settings.iter().all(live) {
-            Err(Refused::Unserved)
-        } else {
-            Err(Refused::NotLive)
-        }
     }
 
     fn established(
@@ -216,6 +219,14 @@ impl Rings for Ax25 {
 impl Rings for Netrom {
     const KIND: Kind = Kind::Netrom;
     const ANSWER_TIME: Duration = Duration::from_secs(30);
+    const LIVE: &[netrom::OptionName] = &[
+        netrom::OptionName::Window,
+        netrom::OptionName::T1,
+        netrom::OptionName::N2,
+        netrom::OptionName::Busy,
+        netrom::OptionName::Idle,
+        netrom::OptionName::Paclen,
+    ];
 
     fn caller(
         call: Incoming,
@@ -292,6 +303,12 @@ impl Rings for Netrom {
 impl Rings for Rose {
     const KIND: Kind = Kind::Rose;
     const ANSWER_TIME: Duration = Duration::from_secs(60);
+    const LIVE: &[rose::OptionName] = &[
+        rose::OptionName::T2,
+        rose::OptionName::T3,
+        rose::OptionName::Idle,
+        rose::OptionName::Paclen,
+    ];
 
     fn caller(
         call: Incoming,

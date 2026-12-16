@@ -690,8 +690,8 @@ one packet, and the provider sends it as a unit.  A packet larger
 than a frame is fragmented by the protocol's own means, AX.25 v2.2
 segmentation, the NET/ROM more-follows flag or the X.25 M bit, and the
 far end reassembles it.  How a provider cuts a packet into frames is
-its own choice, within the circuit's paclen, but it never joins two
-packets into one.  In the other
+its own choice, within the circuit's paclen unless the protocol cannot
+count that many fragments, but it never joins two packets into one.  In the other
 direction, each data message the client reads is one packet, as the
 far end sent it.  Where the protocol marks no boundaries, as on an
 AX.25 link without segmentation, each frame arrives as a packet of its
@@ -749,7 +749,9 @@ in the order the requests were written.  Setting an option answers
 with the option's value as now in effect, which may differ from what
 was asked for, or with a refusal, because the value is out of range
 (`OUT_OF_RANGE`), or because the option cannot be changed on a live
-circuit (`NOT_LIVE`).  A refusal is just a response; the stream and the
+circuit (`NOT_LIVE`).  Reading one answers with its value, or with
+`NOT_LIVE` on a circuit that has no such option, as a loopback circuit
+has no window.  A refusal is just a response; the stream and the
 circuit carry on.  (CO1, CO2)
 
 For example, a client that writes a burst of data, then a `Control`
