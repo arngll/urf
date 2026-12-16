@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: ISC
+
+use protocol::arngll::FrameInfo;
+use protocol::arngll::relay::{Ack, acknowledger, acknowledgment};
+use protocol::arngll::retry::{Expired, Transmit};
+use tokio::sync::oneshot;
+
+use crate::acks::{Awaited, Timer};
+use crate::security::NotSent;
+use crate::{port, switch};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Sent {
+    pub(crate) acknowledged: bool,
+    pub(crate) tries: u32,
+}
+
+struct Awaiting<'a> {
+    acks: &'a Awaited,
+    port: port::Num,
+    ack: Ack,
+    heard: oneshot::Receiver<()>,
+}
+
+impl<'a> Awaiting<'a> {
+    fn new(acks: &'a Awaited, port: port::Num, ack: Ack) -> Self {
+        Self { acks, port, ack, heard: acks.expect(port, ack) }
+    }
+}
+
+impl Drop for Awaiting<'_> {
+    fn drop(&mut self) {
+        self.heard.close();
+        self.acks.forget(self.port, self.ack);
+    }
+}
+
+pub(crate) async fn send(
+    switch: &switch::Handle,
+    timer: &dyn Timer,
+    (port, mac): (port::Num, &port::Mac),
+    info: &FrameInfo,
+    payload: &[u8],
+) -> Result<Sent, NotSent> {
+    let Some(from) = acknowledger(info) else {
+        switch.transmit_on_port(port, mac.arngll_frame(info, payload)?);
+        return Ok(Sent { acknowledged: false, tries: 1 });
+    };
+    let mut transmit = Transmit::first(mac.arngll().retry);
+    loop {
+        let frame = mac.arngll_frame(info, payload)?;
+        let ack = Ack { acs: acknowledgment(&frame), from };
+        let mut awaited = Awaiting::new(switch.acks(), port, ack);
+        switch.transmit_on_port(port, frame);
+        let awaiting = transmit.sent();
+        tokio::select! {
+            biased;
+            Ok(()) = &mut awaited.heard => {
+                let tries = awaiting.acknowledged().get();
+                tracing::info!(port = %port, from = %from.to_callsign(), tries,
+                    "ARNGLL: acknowledged");
+                return Ok(Sent { acknowledged: true, tries });
+            }
+            () = timer.elapse(awaiting.ack_timeout()) => {}
+        }
+        match awaiting.expired() {
+            Expired::Again(again) => transmit = again,
+            Expired::GaveUp { tries } => {
+                return Ok(Sent { acknowledged: false, tries: tries.get() });
+            }
+        }
+    }
+}

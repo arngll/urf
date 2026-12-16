@@ -1043,6 +1043,11 @@ impl Handle {
         heard.iter().for_each(|heard| self.publish_ui(port_id, heard));
         self.heard_repeated(&frame);
         let leaving = self.leaves_by(port_id, &mut frame, heard.as_ref(), now);
+        if let Some(ui) = &heard
+            && frame.path_complete()
+        {
+            self.shared.listeners.deliver(self.received(port_id, &frame, ui), port_id);
+        }
         if let Some(at) = self.user_access(&frame) {
             self.answer_user(port_id, frame, at, heard.is_some());
             return;
@@ -1266,6 +1271,27 @@ impl Handle {
         self.shared.ports.get(&port).map(|mac| mac.answer(answers)).is_some()
     }
 
+    fn received(
+        &self,
+        port: port::Num,
+        frame: &protocol::ax25::Addressed,
+        ui: &protocol::ax25::Ui,
+    ) -> urf::wire::ax25::Received {
+        let hop = |(id, repeated)| urf::packet::Hop { id, repeated };
+        urf::wire::ax25::Received {
+            port: self.shared.ports[&port].name().clone(),
+            at: jiff::Timestamp::now(),
+            source: *frame.src_id(),
+            destination: *frame.dst_id(),
+            via: frame.path().hops().map(hop).collect(),
+            pid: ui.pid().into(),
+            command: matches!(ui.poll_final(), urf_protocol::ax25::PollFinal::Poll(_)),
+            poll: ui.poll_final().is_set(),
+            info: ui.info().clone(),
+            reception: None,
+        }
+    }
+
     /// Hand a UI frame heard on `port_id` to the datagram subscribers.
     fn publish_ui(&self, port_id: port::Num, ui: &protocol::ax25::Ui) {
         let path = ui.path();
@@ -1355,6 +1381,12 @@ impl Handle {
         if info.frame_type() == FrameType::MacCommand && (ours || to_all) {
             Self::answer_mac_command(mac, info, &payload, raw, ours);
             return;
+        }
+        let ours = ours || self.shared.listeners.is_arngll(port_id, info.dst());
+        if info.frame_type() == FrameType::Data
+            && let Some(received) = received_arngll(mac, info, &payload)
+        {
+            self.shared.listeners.deliver_arngll(&received, port_id);
         }
         // A data frame for one of this port's addresses, or for all
         // nodes, is a datagram heard.
@@ -2164,6 +2196,30 @@ impl LinkThreads {
 
 #[cfg(all(test, packetd_loom))]
 mod loom_models;
+
+fn received_arngll(
+    mac: &port::Mac,
+    info: &protocol::arngll::FrameInfo,
+    payload: &[u8],
+) -> Option<urf::wire::arngll::Received> {
+    use urf::types::arngll::Address;
+    let relayed = |(relay, direction)| {
+        let direction = match direction {
+            protocol::arngll::Direction::Inbound => urf::wire::arngll::Direction::TowardRelay,
+            protocol::arngll::Direction::Outbound => urf::wire::arngll::Direction::FromRelay,
+        };
+        Some(urf::wire::arngll::Relayed { relay: Address::of(relay)?, direction: Some(direction) })
+    };
+    Some(urf::wire::arngll::Received {
+        port: mac.name().clone(),
+        at: jiff::Timestamp::now(),
+        source: Address::of(info.src())?,
+        destination: urf::wire::arngll::Destination::of(info.dst())?,
+        relayed: info.relay().and_then(relayed),
+        payload: Bytes::copy_from_slice(payload),
+        reception: None,
+    })
+}
 
 #[cfg(test)]
 mod tests;

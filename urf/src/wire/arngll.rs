@@ -6,7 +6,7 @@ use packet_api::v1;
 use super::calls::Endpoint;
 use super::link::{Mode, Port, Reception};
 use super::{Malformed, moment, optional, port_name, required};
-use crate::types::arngll::Address;
+use crate::types::arngll::{Address, HamAddr};
 use crate::types::{port, time};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -134,11 +134,58 @@ impl From<EndpointStatus> for v1::arngll::EndpointStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination {
+    Station(Address),
+    AllStations,
+}
+
+impl Destination {
+    pub fn of(address: HamAddr) -> Option<Self> {
+        if address == HamAddr::BROADCAST {
+            Some(Self::AllStations)
+        } else {
+            Address::of(address).map(Self::Station)
+        }
+    }
+
+    pub fn ham_addr(self) -> HamAddr {
+        match self {
+            Self::Station(address) => address.ham_addr(),
+            Self::AllStations => HamAddr::BROADCAST,
+        }
+    }
+}
+
+impl TryFrom<v1::arngll::Destination> for Destination {
+    type Error = Malformed;
+
+    fn try_from(destination: v1::arngll::Destination) -> Result<Self, Malformed> {
+        use v1::arngll::destination::To;
+        match destination.to.ok_or_else(|| Malformed::absent("to"))? {
+            To::Station(address) => Ok(Self::Station(required(Some(address), "station")?)),
+            To::AllStations(v1::arngll::AllStations {}) => Ok(Self::AllStations),
+        }
+    }
+}
+
+impl From<Destination> for v1::arngll::Destination {
+    fn from(destination: Destination) -> Self {
+        use v1::arngll::destination::To;
+        Self {
+            to: Some(match destination {
+                Destination::Station(address) => To::Station(address.into()),
+                Destination::AllStations => To::AllStations(v1::arngll::AllStations {}),
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Send {
     pub port: port::Name,
     pub source: Address,
-    pub destination: Address,
+    pub destination: Destination,
     pub relay: Option<Address>,
     pub acknowledge: Option<bool>,
     pub payload: Bytes,
@@ -218,7 +265,7 @@ pub struct Received {
     pub port: port::Name,
     pub at: jiff::Timestamp,
     pub source: Address,
-    pub destination: Address,
+    pub destination: Destination,
     pub relayed: Option<Relayed>,
     pub payload: Bytes,
     pub reception: Option<Reception>,
@@ -289,7 +336,7 @@ impl From<ListenEvent> for v1::arngll::ListenEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     pub source: Address,
-    pub destination: Address,
+    pub destination: Destination,
     pub relayed: Option<Relayed>,
     pub acknowledgment_requested: bool,
     pub payload: Bytes,

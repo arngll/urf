@@ -328,7 +328,8 @@ digipeaters.  A NET/ROM address names both a node and a user, each a
 callsign and SSID, and a node may also be known by an alias.  A ROSE
 address is an X.121 address together with a callsign, and a ROSE call
 may carry a path of up to six digipeaters.  An ARNGLL address is a
-HAM-64 address.
+HAM-64 address, and an ARNGLL frame is addressed either to one station
+or to all stations.
 
 The values themselves are constrained as follows.  A callsign is one
 to six characters drawn from `A` to `Z` and `0` to `9`; clients send
@@ -814,19 +815,25 @@ acknowledgment that never came is reported as such, not as an error.
 
 An unconnected packet is always sent as exactly one frame, never
 fragmented, whatever the provider might do with circuit traffic; a
-packet too large for the port's largest frame is refused.  This
+packet too large for the port's largest frame is refused as malformed.  This
 matters to receivers that read such frames directly: a TNC that
 learns its neighbors from ID frames cannot reassemble one sent in
 pieces.  Unconnected packets are link-local: each goes out the port it
 is sent on, along the path the client gives, and is never routed, and
 none is delivered back to an endpoint at this station.  (BN5)
 
+A packet received is delivered to the one endpoint that names its
+destination most specifically on the port it arrived on, once every
+digipeater in its path has repeated it.  An ARNGLL packet addressed to
+all stations is delivered to every ARNGLL endpoint on its port.
+
 A client may also send a **raw** AX.25 frame from an endpoint: any
 control field, any PID, any digipeater flags.  The endpoint's name
 must be the frame's source, or a digipeater in its path that is
 marked as having repeated it; the latter lets a client act as a
-digipeater itself.  The provider sends a raw frame as given, without
-any link state, so a raw frame can confuse a far end's link; that is
+digipeater itself.  An I or UI frame must give its PID, and no other
+frame has one.  The provider sends a raw frame as given, without any
+link state, so a raw frame can confuse a far end's link; that is
 the client's responsibility, as with a raw socket.  (BN3)
 
 ## Monitoring

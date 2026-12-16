@@ -103,6 +103,10 @@ fn is_command(control: ControlField) -> bool {
     }
 }
 
+fn has_pid(control: ControlField) -> bool {
+    matches!(control, ControlField::I { .. } | ControlField::U { kind: UnnumberedKind::Ui, .. })
+}
+
 fn numbering(control: ControlField) -> Option<Modulus> {
     match control {
         ControlField::I { ns, .. } => Some(ns.modulus()),
@@ -154,6 +158,12 @@ impl TryFrom<v1::ax25::Frame> for Frame {
         let modulus = given_modulus(&raw);
         let command = raw.command;
         let frame = frame(raw, modulus)?;
+        if has_pid(frame.control) && frame.pid.is_none() {
+            return Err(Malformed::absent("pid"));
+        }
+        if !has_pid(frame.control) && frame.pid.is_some() {
+            return Err(Malformed::new("pid", "only an I or UI frame has one"));
+        }
         if command == is_command(frame.control) {
             Ok(frame)
         } else {

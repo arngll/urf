@@ -4540,6 +4540,24 @@ whose endpoint is the most specific for it.  While one client holds
 looked up on the port the call goes out on, and the user of a ROSE call
 at the station's own X.121 address.
 
+**BN3 to BN5.  Unconnected packets.**  A port's largest frame is its N1,
+and bounds the information field of a UI or raw frame and the payload of
+an ARNGLL frame.  The loopback takes no unconnected packets, and naming
+it is `NO_SUCH_PORT`.  Received packets go through the table that rings
+calls, so one rule says which endpoint is the most specific.  A packet
+and a call that arrive at an endpoint are queued together and keep their
+order.
+
+A port acknowledges an ARNGLL frame sent to an address bound on it, as
+it does one sent to its own, whether or not the endpoint has a `Listen`
+open: the acknowledgment says that the station has the frame, and the
+endpoint counts what its client does not take.  A frame sent to a
+multicast group goes to no endpoint, since the interface names none.  A
+client that gives up on a `SendPkt` waiting for an acknowledgment stops
+the resending.  On a secured port, a destination with which no key is
+shared, and a payload that cannot be sealed, are malformed, and a frame
+counter that is used up or cannot be saved is `NO_ROOM`.
+
 **DL1, DL2.  A dialed call's stream.**  `Dial` answers once the call has
 been placed, has failed for a reason of the station's own such as having
 no route, or has been refused as a request.  A refused request makes no

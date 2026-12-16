@@ -41,7 +41,7 @@ fn link_of(switch: &switch::Handle) -> impl Fn(port::Num) -> Link + Send + use<>
 }
 
 impl Service {
-    fn ours(&self, client: Number, name: Name) -> Result<(), Status> {
+    pub(super) fn ours(&self, client: Number, name: Name) -> Result<(), Status> {
         Ok(self.live().names.free_for(client, name)?)
     }
 

@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: ISC
+
+use std::sync::Arc;
+
+use bytes::Bytes;
+use packet_api::v1::{self, ErrorReason};
+use protocol::arngll::{Direction, FrameInfo};
+use tonic::Status;
+use urf::types::station;
+use urf::wire::link::{Medium, Mode};
+use urf::wire::{Malformed, arngll, ax25, status};
+use urf_protocol::ax25::Pid;
+
+use super::Service;
+use crate::api::Number;
+use crate::api::names::Name;
+use crate::port;
+use crate::security::NotSent;
+
+fn no_such_port(field: &str, name: &port::Name) -> Status {
+    let why = format!("there is no port {name}");
+    status::field(ErrorReason::NoSuchPort, Malformed::new(field, why))
+}
+
+fn not_sent(why: &NotSent) -> Status {
+    match why {
+        NotSent::NoKey(_) => Malformed::new("arngll.destination", why).into(),
+        NotSent::Seal(_) => Malformed::new("arngll.payload", why).into(),
+        NotSent::Exhausted | NotSent::Storage(_) => {
+            status::refused(ErrorReason::NoRoom, why.to_string())
+        }
+    }
+}
+
+struct Leaving {
+    port: port::Num,
+    mac: Arc<port::Mac>,
+}
+
+impl Service {
+    fn leaving(
+        &self,
+        (field, port): (&str, &port::Name),
+        mode: Option<Mode>,
+        (carried, length): (&str, usize),
+    ) -> Result<Leaving, Status> {
+        let port_field = format!("{field}.port");
+        let num = self.port_named(port, &port_field)?;
+        let mac = self.0.switch.mac(num).ok_or_else(|| no_such_port(&port_field, port))?;
+        let link = mac.link();
+        if mode.is_some_and(|mode| link.medium != Medium::Radio(Some(mode))) {
+            let malformed = Malformed::new(&format!("{field}.mode"), "the port does not offer it");
+            return Err(status::field(ErrorReason::ModeNotOffered, malformed));
+        }
+        let most = link.largest_frame;
+        if length > most as usize {
+            let why = format!("{length} bytes is more than the {most} of a frame on {port}");
+            return Err(Malformed::new(&format!("{field}.{carried}"), why).into());
+        }
+        Ok(Leaving { port: num, mac: Arc::clone(mac) })
+    }
+
+    pub(super) fn send_ax25(
+        &self,
+        client: Number,
+        send: &ax25::Send,
+    ) -> Result<v1::ax25::Sent, Status> {
+        let on = ("ax25", &send.port);
+        let Leaving { port, .. } = self.leaving(on, send.mode, ("info", send.info.len()))?;
+        self.ours(client, Name::Ax25 { port, station: send.source.into() })?;
+        let (to, from, pid) = (send.destination, send.source, Pid::from(send.pid));
+        let frame = protocol::ax25::Frame::ui(to, from, &send.via, pid, &send.info);
+        self.0.switch.transmit_on_port(port, frame.encode());
+        Ok(v1::ax25::Sent {})
+    }
+
+    pub(super) fn send_raw(
+        &self,
+        client: Number,
+        ax25::SendRaw { port, frame, mode }: ax25::SendRaw,
+    ) -> Result<v1::ax25::Sent, Status> {
+        let length = ("frame.info", frame.info.len());
+        let Leaving { port, .. } = self.leaving(("ax25_raw", &port), mode, length)?;
+        let repeated = frame.via.iter().filter(|hop| hop.repeated).map(|hop| hop.id);
+        let bound = |station: station::Id| Name::Ax25 { port, station: station.into() };
+        let from = std::iter::once(frame.src).chain(repeated).map(bound);
+        if !self.holds_one_of(client, from) {
+            return Err(status::refused(
+                ErrorReason::SourceNotBound,
+                "no endpoint of the client's is the frame's source or has repeated it",
+            ));
+        }
+        self.0.switch.transmit_on_port(port, as_given(frame));
+        Ok(v1::ax25::Sent {})
+    }
+
+    fn holds_one_of(&self, client: Number, mut names: impl Iterator<Item = Name>) -> bool {
+        let live = self.live();
+        names.any(|name| live.names.held_by(client, name))
+    }
+
+    pub(super) async fn send_arngll(
+        &self,
+        client: Number,
+        send: arngll::Send,
+    ) -> Result<v1::arngll::Sent, Status> {
+        let length = ("payload", send.payload.len());
+        let Leaving { port, mac } = self.leaving(("arngll", &send.port), send.mode, length)?;
+        let (source, destination) = (send.source.ham_addr(), send.destination.ham_addr());
+        self.ours(client, Name::Arngll { port, address: source })?;
+        let relay = send.relay.map(|relay| (relay.ham_addr(), Direction::Inbound));
+        let acknowledge = send.acknowledge.unwrap_or(destination.is_unicast());
+        let info = FrameInfo::data(destination, source, relay).with_ack_requested(acknowledge);
+        let (switch, timer) = (&self.0.switch, self.0.ack_timer.as_ref());
+        let sent = crate::arngll::send(switch, timer, (port, &mac), &info, &send.payload).await;
+        let sent = sent.map_err(|why| not_sent(&why))?;
+        Ok(v1::arngll::Sent { acknowledged: sent.acknowledged, tries: sent.tries })
+    }
+}
+
+fn as_given(frame: urf::packet::Frame) -> Bytes {
+    let hops: Vec<_> = frame.via.iter().map(|hop| (hop.id, hop.repeated)).collect();
+    let pid = frame.pid.unwrap_or(Pid::NoLayer3);
+    let mut given =
+        protocol::ax25::Frame::new(frame.dst, frame.src, frame.control, pid, Bytes::new());
+    given.along(&hops);
+    given.with_info(frame.info).encode()
+}

@@ -1041,6 +1041,10 @@ impl Ui {
         &self.path
     }
 
+    pub fn poll_final(&self) -> PollFinal {
+        self.poll_final
+    }
+
     pub fn pid(&self) -> Pid {
         self.pid
     }

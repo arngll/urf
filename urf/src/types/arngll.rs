@@ -51,6 +51,10 @@ impl Address {
         HamAddr::try_from_callsign(&folded).map(Self).map_err(|_| Error::TooLong(folded))
     }
 
+    pub fn of(address: HamAddr) -> Option<Self> {
+        address.is_unicast().then_some(Self(address))
+    }
+
     pub fn ham_addr(self) -> HamAddr {
         self.0
     }

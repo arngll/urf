@@ -57,7 +57,7 @@ type Events<T> = Pin<Box<dyn Stream<Item = Result<T, Status>> + Send>>;
 struct Open<E> {
     endpoint: endpoint::Handle<E>,
     names: Vec<Name>,
-    listener: Option<listener::Id>,
+    listener: listener::Id,
 }
 
 #[derive(Default)]
@@ -118,6 +118,7 @@ pub(crate) struct Timers {
     pub(crate) grace: Arc<dyn Timer>,
     pub(crate) answer: Arc<dyn Timer>,
     pub(crate) retention: Arc<dyn Timer>,
+    pub(crate) ack: Arc<dyn Timer>,
 }
 
 struct Answers {
@@ -132,6 +133,7 @@ struct Inner {
     clients: clients::Handle,
     answer_timer: Arc<dyn Timer>,
     retention_timer: Arc<dyn Timer>,
+    ack_timer: Arc<dyn Timer>,
     live: Mutex<Live>,
     ax25: Arc<Table<Ax25>>,
     netrom: Arc<Table<Netrom>>,
@@ -223,6 +225,7 @@ impl Service {
             switch,
             stack,
             answer_timer: timers.answer,
+            ack_timer: timers.ack,
             retention_timer: Arc::clone(&timers.retention),
             live: Mutex::new(Live::default()),
             ax25: Arc::new(Table::new(clients.clone(), Arc::clone(&timers.retention))),
@@ -273,10 +276,10 @@ impl Service {
             answer_time.unwrap_or(P::ANSWER_TIME).clamp(P::ANSWER_TIME, LONGEST_ANSWER_TIME);
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;
-        let (listener, calls) = self.0.switch.listeners().open(P::KIND, address, ports);
+        let (listener, arrivals) = self.0.switch.listeners().open(P::KIND, address, ports);
         let endpoint = endpoint::answering::<P>(endpoint::Setup {
             owner: issued.owner,
-            calls,
+            arrivals,
             backlog,
             answer_time,
             timer: Arc::clone(&self.0.answer_timer),
@@ -285,7 +288,7 @@ impl Service {
             table: Arc::clone(P::calls(&self.0)),
             switch: self.0.switch.clone(),
         });
-        P::endpoints(live).put(issued, Open { endpoint, names, listener: Some(listener) });
+        P::endpoints(live).put(issued, Open { endpoint, names, listener });
         let bound = Bound {
             endpoint: self.0.clients.name(issued),
             number: issued.number.0,
@@ -365,12 +368,15 @@ impl Service {
 
     fn bind_arngll(&self, contact: &Contact, bind: &arngll::Bind) -> Result<arngll::Bound, Status> {
         let port = self.port_named(&bind.name.port, "arngll.name.port")?;
-        let names = vec![Name::Arngll { port, address: bind.name.address.ham_addr() }];
+        let address = bind.name.address.ham_addr();
+        let names = vec![Name::Arngll { port, address }];
         let mut live = self.live();
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;
-        let endpoint = endpoint::quiet(arngll::ListenEvent::Dropped);
-        live.arngll.put(issued, Open { endpoint, names, listener: None });
+        let (listener, packets) = self.0.switch.listeners().open_arngll(port, address);
+        let (received, dropped) = (arngll::ListenEvent::Received, arngll::ListenEvent::Dropped);
+        let endpoint = endpoint::hearing(packets, received, dropped);
+        live.arngll.put(issued, Open { endpoint, names, listener });
         Ok(arngll::Bound { endpoint: self.0.clients.name(issued), number: issued.number.0 })
     }
 
@@ -393,10 +399,8 @@ impl Service {
     {
         let open = P::endpoints(live).take(number)?;
         live.names.release(&open.names);
-        if let Some(listener) = open.listener {
-            self.0.switch.listeners().remove(listener);
-            self.tell(live.advertised.release(listener));
-        }
+        self.0.switch.listeners().remove(open.listener);
+        self.tell(live.advertised.release(open.listener));
         open.endpoint.close(why);
         Ok(())
     }
@@ -677,9 +681,21 @@ impl Packet for Service {
 
     async fn send_pkt(
         &self,
-        _request: Request<v1::SendPktRequest>,
+        request: Request<v1::SendPktRequest>,
     ) -> Result<Response<v1::SendPktReply>, Status> {
-        Err(later())
+        use v1::send_pkt_reply::Protocol as Sent;
+        use v1::send_pkt_request::Packet as Asked;
+        let contact = self.contact(&request)?;
+        let client = contact.client();
+        let asked = request.into_inner().packet.ok_or_else(|| Malformed::absent("packet"))?;
+        let sent = match asked {
+            Asked::Ax25(send) => Sent::Ax25(self.send_ax25(client, &within(send, "ax25")?)?),
+            Asked::Ax25Raw(send) => Sent::Ax25(self.send_raw(client, within(send, "ax25_raw")?)?),
+            Asked::Arngll(send) => {
+                Sent::Arngll(self.send_arngll(client, within(send, "arngll")?).await?)
+            }
+        };
+        Ok(Response::new(v1::SendPktReply { protocol: Some(sent) }))
     }
 
     async fn circuit_stat(
@@ -853,6 +869,7 @@ impl arngll_server::Arngll for Service {
 }
 
 mod placing;
+mod sending;
 
 #[cfg(test)]
 mod tests;

@@ -45,9 +45,17 @@ impl Names {
         Ok(())
     }
 
-    pub(crate) fn free_for(&self, client: Number, name: Name) -> Result<(), InUse> {
+    fn holder(&self, name: Name) -> Option<Number> {
         let holder = self.0.get(&name).or_else(|| self.0.get(&name.with_any_ssid()?));
-        if holder.is_some_and(|(owner, _)| *owner != client) { Err(InUse) } else { Ok(()) }
+        holder.map(|(owner, _)| *owner)
+    }
+
+    pub(crate) fn free_for(&self, client: Number, name: Name) -> Result<(), InUse> {
+        if self.holder(name).is_some_and(|owner| owner != client) { Err(InUse) } else { Ok(()) }
+    }
+
+    pub(crate) fn held_by(&self, client: Number, name: Name) -> bool {
+        self.holder(name) == Some(client)
     }
 
     pub(crate) fn release(&mut self, names: &[Name]) {

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
-use urf::wire::Local;
 use urf::wire::calls::{ListenEvent, Ring};
+use urf::wire::{Local, ax25};
 
 use super::Number;
 use super::calls::Table;
@@ -16,7 +16,7 @@ use super::outbox::{Opened, Outbox};
 use super::ringing::{self, Call, Ended, Waiting};
 use super::rings::Rings;
 use crate::acks::Timer;
-use crate::listener::{Calls, Incoming};
+use crate::listener::{Arrival, Arrivals, Incoming};
 use crate::switch;
 
 enum Command<E> {
@@ -38,7 +38,7 @@ impl<E> Handle<E> {
 
 pub(crate) struct Setup<P: Rings> {
     pub(crate) owner: Number,
-    pub(crate) calls: Calls,
+    pub(crate) arrivals: Arrivals,
     pub(crate) backlog: NonZeroUsize,
     pub(crate) answer_time: Duration,
     pub(crate) timer: Arc<dyn Timer>,
@@ -86,7 +86,10 @@ impl<P: Rings> Task<P> {
                     None => self.close(Local::Stopping),
                 },
                 Some(Ok((number, ended))) = self.rings.join_next() => self.over(number, ended),
-                Some(call) = self.setup.calls.take(), if open => self.arrived(call),
+                Some(arrival) = self.setup.arrivals.take(), if open => match arrival {
+                    Arrival::Call(call) => self.arrived(call),
+                    Arrival::Packet(packet) => self.heard(packet),
+                },
                 () = self.outbox.send() => {}
             }
         }
@@ -101,9 +104,15 @@ impl<P: Rings> Task<P> {
 
     fn close(&mut self, why: Local) {
         self.closing = Some(why);
-        self.setup.calls.close();
+        self.setup.arrivals.close();
         for end in self.ringing.values_mut().filter_map(|rung| rung.end.take()) {
             let _ = end.send(why);
+        }
+    }
+
+    fn heard(&mut self, packet: ax25::Received) {
+        if let Some(packet) = P::packet(packet) {
+            self.outbox.offer(ListenEvent::Received(packet));
         }
     }
 
@@ -147,17 +156,23 @@ impl<P: Rings> Task<P> {
     }
 }
 
-pub(crate) fn quiet<E: Send + 'static>(dropped: fn(u64) -> E) -> Handle<E> {
+pub(crate) fn hearing<T: Send + 'static, E: Send + 'static>(
+    packets: Arrivals<T>,
+    received: fn(T) -> E,
+    dropped: fn(u64) -> E,
+) -> Handle<E> {
     let (commands, mut mailbox) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let mut outbox = Outbox::new(dropped);
         let mut open = true;
         while open || !outbox.is_done() {
             tokio::select! {
+                biased;
                 command = mailbox.recv(), if open => match command {
                     Some(Command::Listen(opened)) => outbox.open(opened),
                     Some(Command::Close(_)) | None => open = false,
                 },
+                Some(packet) = packets.take(), if open => outbox.offer(received(packet)),
                 () = outbox.send() => {}
             }
         }

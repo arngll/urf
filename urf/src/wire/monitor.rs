@@ -107,7 +107,7 @@ impl From<Ax25Filter> for v1::ax25::FrameFilter {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ArngllFilter {
     pub sources: Vec<arngll::Address>,
-    pub destinations: Vec<arngll::Address>,
+    pub destinations: Vec<relay::Destination>,
 }
 
 impl TryFrom<v1::arngll::FrameFilter> for ArngllFilter {

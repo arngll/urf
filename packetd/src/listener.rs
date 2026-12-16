@@ -24,9 +24,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
+use urf::types::arngll::HamAddr;
 use urf::types::rose;
 use urf::types::station;
-use urf::wire::{ax25, netrom};
+use urf::wire::{arngll, ax25, netrom};
 use urf_protocol::ax25::Modulus;
 
 use crate::port;
@@ -283,6 +284,49 @@ impl Calls {
     }
 }
 
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) enum Arrival {
+    Call(Incoming),
+    Packet(ax25::Received),
+}
+
+pub(crate) struct Arrivals<T = Arrival>(async_channel::Receiver<T>);
+
+#[cfg_attr(not(test), expect(dead_code))]
+impl<T> Arrivals<T> {
+    pub(crate) async fn take(&self) -> Option<T> {
+        self.0.recv().await.ok()
+    }
+
+    pub(crate) fn close(&self) {
+        self.0.close();
+        while self.0.try_recv().is_ok() {}
+    }
+}
+
+enum Waiting {
+    Calls(async_channel::Sender<Incoming>),
+    Arrivals(async_channel::Sender<Arrival>),
+}
+
+impl Waiting {
+    fn is_closed(&self) -> bool {
+        match self {
+            Self::Calls(calls) => calls.is_closed(),
+            Self::Arrivals(arrivals) => arrivals.is_closed(),
+        }
+    }
+
+    fn offer(&self, call: Incoming) -> Result<(), NotTaken> {
+        match self {
+            Self::Calls(calls) => calls.try_send(call).map_err(|_| NotTaken),
+            Self::Arrivals(arrivals) => {
+                arrivals.try_send(Arrival::Call(call)).map_err(|_| NotTaken)
+            }
+        }
+    }
+}
+
 /// An address a listener answers, or a circuit's end.
 #[cfg_attr(not(test), expect(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -356,7 +400,13 @@ struct Registered {
     address: Address,
     ports: Ports,
     /// Calls waiting to be taken.
-    waiting: async_channel::Sender<Incoming>,
+    waiting: Waiting,
+}
+
+struct Addressed {
+    port: port::Num,
+    address: HamAddr,
+    packets: async_channel::Sender<arngll::Received>,
 }
 
 /// Every listener the session daemon has registered.
@@ -367,6 +417,7 @@ struct Registered {
 #[derive(Clone, Default)]
 pub(crate) struct Listeners {
     registered: Arc<RwLock<BTreeMap<Id, Registered>>>,
+    addressed: Arc<RwLock<BTreeMap<Id, Addressed>>>,
     next: Arc<AtomicU64>,
 }
 
@@ -384,32 +435,81 @@ impl Listeners {
         ports: Ports,
         backlog: NonZeroUsize,
     ) -> (Id, Calls) {
-        self.insert(kind, address, ports, async_channel::bounded(backlog.get()))
+        let (waiting, calls) = async_channel::bounded(backlog.get());
+        (self.insert(kind, address, ports, Waiting::Calls(waiting)), Calls(calls))
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
-    pub(crate) fn open(&self, kind: Kind, address: Address, ports: Ports) -> (Id, Calls) {
-        self.insert(kind, address, ports, async_channel::unbounded())
+    pub(crate) fn open(&self, kind: Kind, address: Address, ports: Ports) -> (Id, Arrivals) {
+        let (waiting, arrivals) = async_channel::unbounded();
+        (self.insert(kind, address, ports, Waiting::Arrivals(waiting)), Arrivals(arrivals))
     }
 
-    fn insert(
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn open_arngll(
         &self,
-        kind: Kind,
-        address: Address,
-        ports: Ports,
-        (waiting, calls): (async_channel::Sender<Incoming>, async_channel::Receiver<Incoming>),
-    ) -> (Id, Calls) {
-        let id = Id(self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        port: port::Num,
+        address: HamAddr,
+    ) -> (Id, Arrivals<arngll::Received>) {
+        let (packets, arrivals) = async_channel::unbounded();
+        let id = self.next();
+        let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.insert(id, Addressed { port, address, packets });
+        (id, Arrivals(arrivals))
+    }
+
+    fn next(&self) -> Id {
+        Id(self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+
+    fn insert(&self, kind: Kind, address: Address, ports: Ports, waiting: Waiting) -> Id {
+        let id = self.next();
         let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         table.insert(id, Registered { kind, address, ports, waiting });
-        (id, Calls(calls))
+        id
     }
 
     /// Drop a listener.  Calls already taken are unaffected; calls
     /// still waiting are refused when their queue is dropped.
     pub(crate) fn remove(&self, id: Id) -> bool {
+        let mut addressed =
+            self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut table = self.registered.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.remove(&id).is_some()
+        addressed.remove(&id).is_some() || table.remove(&id).is_some()
+    }
+
+    pub(crate) fn deliver(&self, packet: ax25::Received, port: port::Num) {
+        let table = self.registered.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let called = Called::Station(packet.destination);
+        let open = table.values().filter_map(|listener| match &listener.waiting {
+            Waiting::Arrivals(arrivals) if listener.matches(Kind::Ax25, called, Some(port)) => {
+                Some((listener.specificity(), arrivals))
+            }
+            Waiting::Arrivals(_) | Waiting::Calls(_) => None,
+        });
+        if let Some((_, arrivals)) = open.min_by_key(|(says, _)| std::cmp::Reverse(*says)) {
+            let _ = arrivals.try_send(Arrival::Packet(packet));
+        }
+    }
+
+    pub(crate) fn is_arngll(&self, port: port::Num, address: HamAddr) -> bool {
+        let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        table.values().any(|open| (open.port, open.address) == (port, address))
+    }
+
+    pub(crate) fn deliver_arngll(&self, packet: &arngll::Received, port: port::Num) {
+        let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let destination = packet.destination.ham_addr();
+        let mut on_port = table.values().filter(|open| open.port == port);
+        if destination.is_unicast() {
+            if let Some(open) = on_port.find(|open| open.address == destination) {
+                let _ = open.packets.try_send(packet.clone());
+            }
+            return;
+        }
+        for open in on_port {
+            let _ = open.packets.try_send(packet.clone());
+        }
     }
 
     /// Whether anyone would answer an AX.25 call to `dialled` on
@@ -458,7 +558,7 @@ impl Listeners {
         let Some(listener) = most_specific(first).or_else(|| then.and_then(most_specific)) else {
             return Err(NotTaken);
         };
-        listener.waiting.try_send(call).map_err(|_| NotTaken)
+        listener.waiting.offer(call)
     }
 }
 

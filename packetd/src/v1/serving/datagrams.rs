@@ -240,41 +240,9 @@ impl Service {
         let ack = send.acknowledge.unwrap_or(destination.is_unicast());
         let info =
             protocol::arngll::FrameInfo::data(destination, source, relay).with_ack_requested(ack);
-        let sealed = || {
-            mac.arngll_frame(&info, &send.payload)
-                .map_err(|e| Status::failed_precondition(e.to_string()))
-        };
-        let Some(from) = protocol::arngll::relay::acknowledger(&info) else {
-            self.switch.transmit_on_port(port, sealed()?);
-            return Ok((false, 1));
-        };
-        let mut transmit = protocol::arngll::retry::Transmit::first(mac.arngll().retry);
-        loop {
-            let frame = sealed()?;
-            let ack = protocol::arngll::relay::Ack {
-                acs: protocol::arngll::relay::acknowledgment(&frame),
-                from,
-            };
-            let awaited = self.switch.acks().expect(port, ack);
-            self.switch.transmit_on_port(port, frame);
-            let awaiting = transmit.sent();
-            tokio::select! {
-                biased;
-                Ok(()) = awaited => {
-                    let tries = awaiting.acknowledged();
-                    info!(port = %port, from = %from.to_callsign(), tries = tries.get(),
-                        "ARNGLL: acknowledged");
-                    return Ok((true, tries.get()));
-                }
-                () = self.ack_timer.elapse(awaiting.ack_timeout()) => {}
-            }
-            self.switch.acks().forget(port, ack);
-            match awaiting.expired() {
-                protocol::arngll::retry::Expired::Again(again) => transmit = again,
-                protocol::arngll::retry::Expired::GaveUp { tries } => {
-                    return Ok((false, tries.get()));
-                }
-            }
-        }
+        let timer = self.ack_timer.as_ref();
+        let sent = crate::arngll::send(&self.switch, timer, (port, &mac), &info, &send.payload);
+        let sent = sent.await.map_err(|e| Status::failed_precondition(e.to_string()))?;
+        Ok((sent.acknowledged, sent.tries))
     }
 }

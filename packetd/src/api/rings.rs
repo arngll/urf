@@ -21,6 +21,10 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     const ANSWER_TIME: Duration;
     const LIVE: &[<Self::Setting as Setting>::Name];
 
+    fn packet(_packet: ax25::Received) -> Option<Self::Packet> {
+        None
+    }
+
     fn caller(
         call: Incoming,
         link: impl Fn(port::Num) -> Link,
@@ -145,6 +149,10 @@ impl Rings for Ax25 {
         ax25::OptionName::Idle,
         ax25::OptionName::Pid,
     ];
+
+    fn packet(packet: ax25::Received) -> Option<ax25::Received> {
+        Some(packet)
+    }
 
     fn caller(
         call: Incoming,
