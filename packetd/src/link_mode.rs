@@ -2,6 +2,25 @@
 
 use urf::wire::link::{Framing, Mode, Modulation, Reception};
 
+pub(crate) fn modulation(modulation: Modulation) -> modem_api::Modulation {
+    match modulation {
+        Modulation::Afsk1200 => modem_api::Modulation::Afsk1200,
+        Modulation::G3ruh9600 => modem_api::Modulation::G3ruh9600,
+        Modulation::Qpsk => modem_api::Modulation::Qpsk,
+        Modulation::Oqpsk => modem_api::Modulation::Oqpsk,
+    }
+}
+
+pub(crate) fn framing(framing: Framing) -> modem_api::Framing {
+    match framing {
+        Framing::Hdlc => modem_api::Framing::Hdlc,
+        Framing::Fx25 => modem_api::Framing::Fx25,
+        Framing::Il2p => modem_api::Framing::Il2p,
+        Framing::Il2pc => modem_api::Framing::Il2pc,
+        Framing::Ieee802154 => modem_api::Framing::Ieee802154,
+    }
+}
+
 fn mode(modulation: modem_api::Modulation, framing: modem_api::Framing) -> Option<Mode> {
     let modulation = match modulation {
         modem_api::Modulation::Unknown => return None,

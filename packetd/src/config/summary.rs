@@ -35,7 +35,7 @@ fn listen(address: &urf::listen::Listen) -> String {
 
 fn port(port: &PortConfig) -> String {
     let medium = match &port.medium {
-        Medium::Radio { modulation, framing } => format!("{modulation} {framing}"),
+        Medium::Radio(mode) => mode.to_string(),
         Medium::Wire { rate } => format!("wire at {rate} bit/s"),
     };
     format!(

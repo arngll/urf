@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: ISC
 
+use std::num::NonZeroU32;
+
 use packet_api::v1;
 
 use super::{Malformed, known, port_name, wires};
 use crate::types::port;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, strum::EnumIter)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, strum::EnumIter, strum::EnumString,
+)]
 #[strum(serialize_all = "UPPERCASE")]
 pub enum Modulation {
     Afsk1200,
@@ -14,13 +18,40 @@ pub enum Modulation {
     Oqpsk,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, strum::EnumIter)]
+/// 1200 baud, as a rate rather than a number that might be zero.
+const BAUD_1200: NonZeroU32 = NonZeroU32::new(1200).unwrap();
+
+/// 9600 baud, likewise.
+const BAUD_9600: NonZeroU32 = NonZeroU32::new(9600).unwrap();
+
+impl Modulation {
+    /// Physical baud rate for this modulation type.
+    ///
+    /// Never zero, and the type says so: the adaptive T1 estimator
+    /// divides by this rate to derive the physical floor on a frame's
+    /// transit time, and a rate of zero would be a modulation that
+    /// never sends anything.
+    pub const fn baud_rate(self) -> NonZeroU32 {
+        match self {
+            Self::Afsk1200 => BAUD_1200,
+            Self::G3ruh9600 => BAUD_9600,
+            Self::Qpsk => BAUD_9600,
+            Self::Oqpsk => BAUD_9600,
+        }
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, strum::EnumIter, strum::EnumString,
+)]
 #[strum(serialize_all = "UPPERCASE")]
 pub enum Framing {
     Hdlc,
+    #[strum(to_string = "FX25", serialize = "FX.25")]
     Fx25,
     Il2p,
     Il2pc,
+    #[strum(to_string = "IEEE802154", serialize = "IEEE802.15.4")]
     Ieee802154,
 }
 

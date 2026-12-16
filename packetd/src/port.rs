@@ -329,13 +329,7 @@ impl Mac {
     pub(crate) fn link(&self) -> urf::wire::link::Link {
         use crate::config::Medium;
         let medium = match &self.medium {
-            Medium::Radio { modulation, framing } => {
-                let mode = urf::wire::link::Mode {
-                    modulation: (*modulation).into(),
-                    framing: (*framing).into(),
-                };
-                urf::wire::link::Medium::Radio(Some(mode))
-            }
+            Medium::Radio(mode) => urf::wire::link::Medium::Radio(Some(*mode)),
             Medium::Wire { .. } => urf::wire::link::Medium::Wire,
         };
         urf::wire::link::Link {

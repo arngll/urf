@@ -20,8 +20,9 @@ use lru::LruCache;
 use tracing::{info, warn};
 
 use urf::types::station;
+use urf::wire::link::{Framing, Modulation};
 
-use crate::config::{Framing, Medium, Modulation, PortConfig};
+use crate::config::{Medium, PortConfig};
 use crate::modem_adapter::{PortHandle, TransmitRequest};
 use crate::port::{Mac, Num};
 use crate::switch;
@@ -78,33 +79,11 @@ const HEARD_STATIONS: NonZeroUsize = NonZeroUsize::new(256).unwrap();
 // Construction
 // ---------------------------------------------------------------------------
 
-impl From<Modulation> for modem_api::Modulation {
-    fn from(m: Modulation) -> Self {
-        match m {
-            Modulation::Afsk1200 => Self::Afsk1200,
-            Modulation::G3ruh9600 => Self::G3ruh9600,
-            Modulation::Qpsk => Self::Qpsk,
-            Modulation::Oqpsk => Self::Oqpsk,
-        }
-    }
-}
-
-impl From<Framing> for modem_api::Framing {
-    fn from(f: Framing) -> Self {
-        match f {
-            Framing::Hdlc => Self::Hdlc,
-            Framing::Fx25 => Self::Fx25,
-            Framing::Il2p => Self::Il2p,
-            Framing::Ieee802154 => Self::Ieee802154,
-        }
-    }
-}
-
 /// What a transmission on `medium` asks its modem for: the radio's
 /// modulation and framing, or neither on a wire, which has none.
 fn transmission(medium: &Medium) -> Option<(Modulation, Framing)> {
     match medium {
-        Medium::Radio { modulation, framing } => Some((*modulation, *framing)),
+        Medium::Radio(mode) => Some((mode.modulation, mode.framing)),
         Medium::Wire { .. } => None,
     }
 }
@@ -162,7 +141,7 @@ impl Port {
             .and_then(|addressed| self.heard.peek(addressed.dst_id()));
         let (modulation, framing) =
             self.transmission.map_or((Mod::Unknown, Wire::Unknown), |(modulation, framing)| {
-                (modulation.into(), framing.into())
+                (crate::link_mode::modulation(modulation), crate::link_mode::framing(framing))
             });
         match heard {
             Some(h) => (

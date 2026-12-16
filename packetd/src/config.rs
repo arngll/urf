@@ -21,84 +21,10 @@ use urf::kdl::{
 };
 
 use urf::types::port;
+use urf::wire::link::Mode;
 
 mod schema;
 mod summary;
-
-// ---------------------------------------------------------------------------
-// Modulation
-// ---------------------------------------------------------------------------
-
-/// RF modulation type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::Display)]
-#[strum(serialize_all = "UPPERCASE")]
-pub(crate) enum Modulation {
-    Afsk1200,
-    G3ruh9600,
-    Qpsk,
-    Oqpsk,
-}
-
-impl From<Modulation> for urf::wire::link::Modulation {
-    fn from(modulation: Modulation) -> Self {
-        match modulation {
-            Modulation::Afsk1200 => Self::Afsk1200,
-            Modulation::G3ruh9600 => Self::G3ruh9600,
-            Modulation::Qpsk => Self::Qpsk,
-            Modulation::Oqpsk => Self::Oqpsk,
-        }
-    }
-}
-
-/// 1200 baud, as a rate rather than a number that might be zero.
-const BAUD_1200: NonZeroU32 = NonZeroU32::new(1200).unwrap();
-
-/// 9600 baud, likewise.
-const BAUD_9600: NonZeroU32 = NonZeroU32::new(9600).unwrap();
-
-impl Modulation {
-    /// Physical baud rate for this modulation type.
-    ///
-    /// Never zero, and the type says so: the adaptive T1 estimator
-    /// divides by this rate to derive the physical floor on a frame's
-    /// transit time, and a rate of zero would be a modulation that
-    /// never sends anything.
-    pub(crate) const fn baud_rate(self) -> NonZeroU32 {
-        match self {
-            Self::Afsk1200 => BAUD_1200,
-            Self::G3ruh9600 => BAUD_9600,
-            Self::Qpsk => BAUD_9600,
-            Self::Oqpsk => BAUD_9600,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Framing
-// ---------------------------------------------------------------------------
-
-/// Link-layer framing type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString, strum::Display)]
-#[strum(serialize_all = "UPPERCASE")]
-pub(crate) enum Framing {
-    Hdlc,
-    #[strum(to_string = "FX25", serialize = "FX.25")]
-    Fx25,
-    Il2p,
-    #[strum(to_string = "IEEE802154", serialize = "IEEE802.15.4")]
-    Ieee802154,
-}
-
-impl From<Framing> for urf::wire::link::Framing {
-    fn from(framing: Framing) -> Self {
-        match framing {
-            Framing::Hdlc => Self::Hdlc,
-            Framing::Fx25 => Self::Fx25,
-            Framing::Il2p => Self::Il2p,
-            Framing::Ieee802154 => Self::Ieee802154,
-        }
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Digipeat
@@ -279,7 +205,7 @@ pub(crate) struct ModemConfig {
 pub(crate) enum Medium {
     /// A radio: how the port transmits.  It hears every way its modem
     /// does, and answers a station the way that station was heard.
-    Radio { modulation: Modulation, framing: Framing },
+    Radio(Mode),
     /// A wire, such as an IP path, at a rate in bits per second:
     /// nothing on it is modulated or framed (ukza-mho.4).
     Wire { rate: NonZeroU32 },
@@ -290,7 +216,7 @@ impl Medium {
     /// is what the T1 floor is reckoned from.
     pub(crate) fn rate(&self) -> NonZeroU32 {
         match self {
-            Self::Radio { modulation, .. } => modulation.baud_rate(),
+            Self::Radio(mode) => mode.modulation.baud_rate(),
             Self::Wire { rate } => *rate,
         }
     }
@@ -811,10 +737,10 @@ fn parse_port(node: &kdl::KdlNode, number: port::Num) -> Result<PortConfig, Erro
 
 /// A radio port's modulation and framing.
 fn radio(children: &kdl::KdlDocument) -> Result<Medium, Error> {
-    Ok(Medium::Radio {
+    Ok(Medium::Radio(Mode {
         modulation: one_enum(children, "modulation")?,
         framing: one_enum(children, "framing")?,
-    })
+    }))
 }
 
 fn parse_arngll_security(node: &kdl::KdlNode) -> Result<ArngllSecurity, Error> {
