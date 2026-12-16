@@ -455,21 +455,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stats_and_dump_say_what_the_protocol_engine_is_serving() {
-        use urf::transport::ListenerStatus;
-        use urf::transport::Protocol;
+    async fn stats_and_dump_say_what_packetd_is_serving() {
         use urf::transport::Status;
-        let listening = ListenerStatus {
-            protocol: Protocol::Netrom,
-            address: None,
-            ports: Vec::new(),
-            backlog: 0,
-            pending: 0,
-        };
         let mut handles = handles_with(urf::test_util::test_config());
         handles.packet = std::sync::Arc::new(
             urf::test_util::Double {
-                status: Some(Status { listeners: vec![listening], circuits: Vec::new() }),
+                status: Some(Status { listeners: 1, circuits: Vec::new() }),
                 ..urf::test_util::Double::offering()
             }
             .protocol(),

@@ -57,7 +57,7 @@ fn ubbnode() -> anyhow::Result<PathBuf> {
 fn packetd(
     sc: &urf::config::Config,
     destinations: &urf::session::Destinations<ttylink::Port>,
-    monitor: &tokio::sync::broadcast::Sender<urf::packet::MonitorEvent>,
+    monitor: &tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
 ) -> Option<Arc<urf::packetd::Protocol>> {
     let tnc = sc.tnc.as_ref()?;
     let listeners = urf::packetd::Listeners::new(
@@ -68,7 +68,7 @@ fn packetd(
     let identity = urf::packetd::identity(sc);
     Some(Arc::new(urf::packetd::Protocol::attach(
         &tnc.address,
-        listeners,
+        Some(listeners),
         identity,
         monitor.clone(),
     )))

@@ -332,7 +332,7 @@ pub struct Handles {
     pub packet: Arc<urf::packetd::Protocol>,
     pub sessions: Option<urf::station::sessions::Sessions>,
     /// Monitor frame broadcast.
-    pub monitor_tx: broadcast::Sender<urf::packet::MonitorEvent>,
+    pub monitor_tx: broadcast::Sender<urf::wire::monitor::Event>,
     pub capture: urf::monitor::Capture,
     pub calls: Option<urf::station::call::Calls>,
 }

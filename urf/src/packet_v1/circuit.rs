@@ -81,6 +81,14 @@ impl<P: Calls> Writer<P> {
         self.packet(Packet::Data(data)).await
     }
 
+    pub async fn write(&self, mut data: Bytes, longest: u32) -> Result<(), Unsent> {
+        let longest = usize::try_from(longest.min(self.largest)).unwrap_or(usize::MAX).max(1);
+        while !data.is_empty() {
+            self.send(data.split_to(longest.min(data.len()))).await?;
+        }
+        Ok(())
+    }
+
     pub async fn send_qualified(&self, data: P::Qualified) -> Result<(), Unsent> {
         self.packet(Packet::Qualified(data)).await
     }

@@ -79,7 +79,6 @@ http-body-util = "0.1"
 tokio-tungstenite = "0.29"
 futures-util.workspace = true
 testkit = { workspace = true }
-packet-api = { workspace = true }
 
 
 

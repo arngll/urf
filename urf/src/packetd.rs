@@ -73,7 +73,7 @@ impl Protocol {
 
     pub fn attach(
         address: &crate::dial::Address,
-        listeners: Listeners,
+        listeners: Option<Listeners>,
         identity: Option<Identity>,
         monitor: broadcast::Sender<Event>,
     ) -> Self {
@@ -248,7 +248,7 @@ struct Attached {
 impl Attached {
     fn attach(
         address: &crate::dial::Address,
-        listeners: Listeners,
+        listeners: Option<Listeners>,
         identity: Option<Identity>,
         monitor: broadcast::Sender<Event>,
     ) -> Self {
@@ -341,7 +341,7 @@ impl Ports {
 
 struct Attaching {
     channel: tonic::transport::Channel,
-    listeners: Listeners,
+    listeners: Option<Listeners>,
     identity: Option<Identity>,
     monitor: broadcast::Sender<Event>,
     ports: Arc<Ports>,
@@ -355,8 +355,9 @@ impl Attaching {
         self.offer(&handle).await;
         let _ = self.registered.send(Some(handle.clone()));
         let answering = async {
+            let Some(listeners) = self.listeners.clone() else { return };
             let station = wanted(router).await;
-            let (listeners, offered) = (self.listeners.clone(), self.ports.offered());
+            let offered = self.ports.offered();
             listening::answer(&handle, listeners, self.identity.as_ref(), offered, station).await;
         };
         let mut registrations = handle.registration();

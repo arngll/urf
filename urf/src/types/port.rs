@@ -58,6 +58,10 @@ impl Name {
     pub fn local() -> Self {
         Self(Arc::from(LOCAL_NAME))
     }
+
+    pub fn is_local(&self) -> bool {
+        self == LOCAL_NAME
+    }
 }
 
 impl PartialEq<str> for Name {
@@ -343,6 +347,8 @@ mod tests {
     fn the_loopback_is_the_top_number_and_is_called_local() {
         assert_eq!((LOCAL.get(), HIGHEST), (65535, 65534));
         assert_eq!(Name::local(), LOCAL_NAME);
+        assert!(Name::local().is_local());
+        assert!(!Name::parse("vhf").unwrap().is_local());
         assert_eq!(Name::local().to_string(), "LOCAL");
     }
 

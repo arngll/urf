@@ -2,6 +2,7 @@
 
 use tokio::sync::{mpsc, oneshot};
 use urf::types::aprs::Station;
+use urf::wire::monitor::Observed;
 
 pub(crate) const COMMANDS: usize = 64;
 
@@ -18,7 +19,7 @@ pub(crate) enum Command {
     Weather { report: aprsd::types::WeatherReport, wanted: aprsd::igate::WeatherFor },
     Fix(aprsd::gps::Fix),
     IsLine(String),
-    Heard(urf::packet::Received),
+    Heard(Box<Observed>),
 }
 
 /// The task's handle: what the gRPC service and the IGate ask of it.
@@ -79,8 +80,8 @@ impl Handle {
         self.tx.send(Command::Fix(fix)).await.map_err(|_| Gone)
     }
 
-    pub(crate) async fn heard(&self, message: urf::packet::Received) -> Result<(), Gone> {
-        self.tx.send(Command::Heard(message)).await.map_err(|_| Gone)
+    pub(crate) async fn heard(&self, observed: Box<Observed>) -> Result<(), Gone> {
+        self.tx.send(Command::Heard(observed)).await.map_err(|_| Gone)
     }
 
     /// Lines from APRS-IS go in through the same mailbox.

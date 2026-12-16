@@ -3,10 +3,11 @@
 use std::collections::VecDeque;
 
 use urf::types::station;
+use urf::wire::ax25;
 use urf_protocol::ax25::{ControlField, UnnumberedKind};
 
 use crate::config::Streams;
-use crate::engine;
+use crate::packetd;
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd};
 
@@ -49,7 +50,7 @@ struct Channel {
     link: Link,
     status: VecDeque<String>,
     data: VecDeque<Vec<u8>>,
-    outstanding: engine::Outstanding,
+    outstanding: packetd::Outstanding,
 }
 
 struct Heard {
@@ -85,10 +86,10 @@ impl Session {
                     link: Link::Down,
                     status: VecDeque::new(),
                     data: VecDeque::new(),
-                    outstanding: engine::Outstanding::default(),
+                    outstanding: packetd::Outstanding::default(),
                 })
                 .collect(),
-            unproto: Path { dst: station::Id::try_from("CQ").unwrap(), via: Vec::new() },
+            unproto: Path { dst: station::Id::try_from("CQ").unwrap(), via: ax25::Path::DIRECT },
             filter: None,
             monitor_asked: VecDeque::new(),
             heard: VecDeque::new(),
@@ -278,7 +279,7 @@ impl Session {
             Link::Calling(_) => 1,
             Link::Up(_) => 4,
         };
-        let engine::Outstanding { unsent, unacked, tries } = c.outstanding;
+        let packetd::Outstanding { unsent, unacked, tries } = c.outstanding;
         let text =
             format!("{} {} {unsent} {unacked} {tries} {state}", c.status.len(), c.data.len());
         reply(channel, Code::Message, &text)
@@ -342,7 +343,7 @@ impl Session {
             return reply(channel, Code::Error, "CHANNEL NOT CONNECTED");
         };
         c.link = Link::Down;
-        c.outstanding = engine::Outstanding::default();
+        c.outstanding = packetd::Outstanding::default();
         c.status.push_back(format!("({channel}) DISCONNECTED fm {remote}"));
         let mut actions = reply(channel, Code::Ok, "");
         actions.push(Action::Disconnect { stream: channel - 1 });
@@ -480,14 +481,14 @@ impl FrontEnd for Session {
         }
     }
 
-    fn on_connect_failed(&mut self, stream: u8, failure: &engine::Error) -> Vec<Action> {
+    fn on_connect_failed(&mut self, stream: u8, failure: &packetd::Error) -> Vec<Action> {
         let channel = stream + 1;
         if let Some(c) = self.channel(channel)
             && let Link::Calling(remote) = c.link
         {
             c.link = Link::Down;
             c.status.push_back(match failure {
-                engine::Error::Busy(_) => format!("({channel}) BUSY fm {remote}"),
+                packetd::Error::Busy(_) => format!("({channel}) BUSY fm {remote}"),
                 _ => format!("({channel}) LINK FAILURE with {remote}"),
             });
         }
@@ -515,7 +516,7 @@ impl FrontEnd for Session {
         self.tell(stream, |channel, remote| format!("({channel}) DISCONNECTED fm {remote}"));
         if let Some(c) = self.channel(stream + 1) {
             c.link = Link::Down;
-            c.outstanding = engine::Outstanding::default();
+            c.outstanding = packetd::Outstanding::default();
         }
         Vec::new()
     }
@@ -660,7 +661,10 @@ mod tests {
                 Action::Output(vec![1, 0]),
                 Action::Connect {
                     stream: 0,
-                    path: Path { dst: id("W1AW"), via: vec![id("RELAY")] },
+                    path: Path {
+                        dst: id("W1AW"),
+                        via: ax25::Path::new(vec![id("RELAY")]).unwrap()
+                    },
                     user: id("N7LEM")
                 },
             ]
@@ -682,11 +686,11 @@ mod tests {
         assert_eq!(said(&mut s, 1, "D"), reply(1, 2, "CHANNEL NOT CONNECTED"));
 
         command(&mut s, 2, "C W1AW");
-        let timeout = engine::Error::Failed("FAILURE_REASON_TIMEOUT".into());
+        let timeout = packetd::Error::Failed("FAILURE_REASON_TIMEOUT".into());
         assert_eq!(s.on_connect_failed(1, &timeout), []);
         assert_eq!(said(&mut s, 2, "G"), reply(2, 3, "(2) LINK FAILURE with W1AW"));
         command(&mut s, 2, "C W1AW");
-        let busy = engine::Error::Busy("FAILURE_REASON_REFUSED".into());
+        let busy = packetd::Error::Busy("FAILURE_REASON_REFUSED".into());
         s.on_connect_failed(1, &busy);
         assert_eq!(said(&mut s, 2, "G"), reply(2, 3, "(2) BUSY fm W1AW"));
 
@@ -760,7 +764,7 @@ mod tests {
             data(&mut s, 0, b"hello\r"),
             [Action::Unproto {
                 src: id("N7LEM"),
-                path: Path { dst: id("CQ"), via: vec![id("WIDE1-1")] },
+                path: Path { dst: id("CQ"), via: ax25::Path::new(vec![id("WIDE1-1")]).unwrap() },
                 data: b"hello\r".to_vec()
             }]
         );
@@ -807,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn a_monitor_or_an_unproto_frame_the_engine_refuses_is_an_error_reply() {
+    fn a_monitor_or_an_unproto_frame_packetd_refuses_is_an_error_reply() {
         let mut s = host_session();
         assert_eq!(command(&mut s, 2, "M IU"), [Action::Monitor(true)]);
         assert_eq!(
@@ -828,8 +832,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            sent(&s.on_monitor_failed("the engine refused")),
-            reply(1, 2, "MONITOR FAILED: the engine refused")
+            sent(&s.on_monitor_failed("packetd refused")),
+            reply(1, 2, "MONITOR FAILED: packetd refused")
         );
         assert_eq!(
             sent(&s.on_unproto_failed("there is no port named \"hf\"")),

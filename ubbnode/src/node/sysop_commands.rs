@@ -32,7 +32,7 @@ use crate::definitions::bind::Reads;
 use crate::definitions::bind::Signature;
 use crate::session::State;
 use async_trait::async_trait;
-use urf::packet::MonitorEvent;
+use urf::wire::monitor::Event;
 
 /// The sysop's commands, as definitions.
 pub(crate) const DEFINITIONS: &str = include_str!("definitions/sysop.kdl");
@@ -48,7 +48,7 @@ pub(crate) struct SysopHandles {
     pub config: std::sync::Arc<urf::config::Config>,
     pub sessions: Option<urf::station::sessions::Sessions>,
     pub hadr: urf::store::hadr::Handle,
-    pub monitor_tx: broadcast::Sender<MonitorEvent>,
+    pub monitor_tx: broadcast::Sender<Event>,
     pub forward: Option<urf::mail::forward::Handle>,
     pub capture: urf::monitor::Capture,
     pub aprs: Option<super::service_commands::AprsHandles>,

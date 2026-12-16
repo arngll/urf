@@ -4,8 +4,8 @@
 //! its calls placed through packetd's session interface.
 
 mod config;
-mod engine;
 mod hostmode;
+mod packetd;
 mod path;
 mod pty;
 mod server;

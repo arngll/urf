@@ -3,11 +3,12 @@
 use std::fmt;
 
 use urf::types::station;
+use urf::wire::ax25;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Path {
     pub(crate) dst: station::Id,
-    pub(crate) via: Vec<station::Id>,
+    pub(crate) via: ax25::Path,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -39,9 +40,7 @@ impl TryFrom<&str> for Path {
         };
         let dst = call(dst)?;
         let via = words.map(call).collect::<Result<Vec<_>, _>>()?;
-        if via.len() > MAX_VIA {
-            return Err(Error::TooLong);
-        }
+        let via = ax25::Path::new(via).map_err(|_| Error::TooLong)?;
         Ok(Self { dst, via })
     }
 }
@@ -67,13 +66,16 @@ mod tests {
 
     #[test]
     fn a_path_is_a_callsign_and_up_to_eight_digipeaters() {
-        assert_eq!(Path::try_from("cq"), Ok(Path { dst: id("CQ"), via: vec![] }));
-        let aprs = Path { dst: id("APRS"), via: vec![id("WIDE1-1"), id("WIDE2-1")] };
+        assert_eq!(Path::try_from("cq"), Ok(Path { dst: id("CQ"), via: ax25::Path::DIRECT }));
+        let aprs = Path {
+            dst: id("APRS"),
+            via: ax25::Path::new(vec![id("WIDE1-1"), id("WIDE2-1")]).unwrap(),
+        };
         assert_eq!(Path::try_from("APRS VIA WIDE1-1,WIDE2-1"), Ok(aprs.clone()));
         assert_eq!(Path::try_from("aprs v wide1-1, wide2-1"), Ok(aprs.clone()));
         assert_eq!(Path::try_from("aprs wide1-1 wide2-1"), Ok(aprs.clone()));
         assert_eq!(aprs.to_string(), "APRS VIA WIDE1-1,WIDE2-1");
-        assert_eq!(Path { dst: id("CQ"), via: vec![] }.to_string(), "CQ");
+        assert_eq!(Path { dst: id("CQ"), via: ax25::Path::DIRECT }.to_string(), "CQ");
         assert_eq!(Path::try_from("  "), Err(Error::Empty));
         assert_eq!(Path::try_from("CQ VIA A1,A2,A3,A4,A5,A6,A7,A8,A9"), Err(Error::TooLong));
         let reason = station::Id::try_from("1234567890").unwrap_err().to_string();

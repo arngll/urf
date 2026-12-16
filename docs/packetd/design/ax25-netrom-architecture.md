@@ -4586,7 +4586,7 @@ A destination configured as a neighbor on several ports is called on the
 lowest numbered, by the path configured there.  Digipeaters given
 without a port are looked up by the first of them, and where it is no
 configured neighbor the call goes by the last rule, with the path as
-given.  The port `local` is the loopback, which has no digipeaters.
+given.  The port `LOCAL` is the loopback, which has no digipeaters.
 
 **Configured neighbors.**  `Stack` holds them, with the ROSE routes that
 name them, so that a neighbor and the routes through it change together.
@@ -4688,7 +4688,7 @@ the endpoint removes it.  A call that takes it rings, and is answered,
 rejected or abandoned, as one off the air is, without anything going on
 the air.  The request's own route comes first, so that a call to a local
 name through a digipeater goes out and comes back.  The loopback
-is reported as a wire, the port `local`, with a bit rate of 0, since it
+is reported as a wire, the port `LOCAL`, with a bit rate of 0, since it
 has none, and a largest frame of 65,535 bytes.  No protocol runs on it,
 so an AX.25 circuit over it reports no version or modulus, a window of
 0, and its largest packet, 32,639 bytes, as its N1 and paclen; a ROSE

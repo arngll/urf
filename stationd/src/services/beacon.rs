@@ -89,11 +89,11 @@ mod tests {
             let num = port::Num::new(num).unwrap();
             (num, urf::transport::Port { num, name: urf::types::port::Name::parse(name).unwrap() })
         };
-        BTreeMap::from([port(1, "2m"), port(2, "aprs")])
+        BTreeMap::from([port(1, "2m"), port(2, "aprs"), port(3, "LOCAL")])
     }
 
     #[test]
-    fn a_beacon_goes_out_on_the_ports_it_names_that_the_engine_offers() {
+    fn a_beacon_goes_out_on_the_ports_it_names_that_packetd_offers_or_on_all_but_the_loopback() {
         let names = |wanted: &[&str]| {
             let wanted: Vec<port::Name> =
                 wanted.iter().map(|p| port::Name::parse(p).unwrap()).collect();

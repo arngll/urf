@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 
-//! What a kissemud is told: the engine it speaks to, and the TNCs it
+//! What a kissemud is told: packetd it speaks to, and the TNCs it
 //! presents.
 //!
 //! ```kdl
@@ -27,7 +27,7 @@ mod schema;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Config {
-    /// The engine's session interface, as `engine::dial` takes it:
+    /// packetd's session interface, as `packetd::dial` takes it:
     /// `unix:/path` or `http://host:port`.
     pub(crate) daemon: urf::dial::Address,
     pub(crate) ports: Vec<Port>,
@@ -159,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn a_config_names_the_engine_and_the_tncs_it_presents() {
+    fn a_config_names_packetd_and_the_tncs_it_presents() {
         let config = parse(
             "tnc_emu_port {\n    id \"N7LEM-7\"\n    pty_path \"/dev/tnc0\"\n    port \"vhf\"\n    streams 4\n}\ntnc_emu_port {\n    id \"N7LEM-8\"\n    pty_path \"/dev/tnc1\"\n    port \"hf\"\n    enabled #false\n}\n",
         )
@@ -191,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_is_reached_by_a_socket_or_a_url() {
+    fn packetd_is_reached_by_a_socket_or_a_url() {
         let url =
             Config::parse("daemon {\n    address url \"http://127.0.0.1:60052\"\n}\n").unwrap();
         assert_eq!(url.daemon.to_string(), "http://127.0.0.1:60052");

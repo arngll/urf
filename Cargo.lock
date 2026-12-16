@@ -201,6 +201,7 @@ dependencies = [
  "tonic",
  "tracing",
  "urf",
+ "urf-protocol",
  "weather",
 ]
 
@@ -5819,7 +5820,6 @@ dependencies = [
  "mime_guess",
  "nectar",
  "num_enum",
- "packet",
  "percent-encoding",
  "prometheus-client",
  "proptest",

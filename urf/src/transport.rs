@@ -225,7 +225,8 @@ pub fn sending_ports(
     wanted: &[port::Name],
 ) -> Vec<port::Name> {
     if wanted.is_empty() {
-        return offered.values().map(|port| port.name.clone()).collect();
+        let on_the_air = offered.values().filter(|port| !port.name.is_local());
+        return on_the_air.map(|port| port.name.clone()).collect();
     }
     wanted.iter().filter(|name| numbered(offered, name).is_some()).cloned().collect()
 }

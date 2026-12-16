@@ -24,7 +24,7 @@ use crate::command::line::LineUi;
 pub(crate) use crate::command::line::Response;
 use crate::session::Proven;
 use crate::session::State;
-use urf::packet::MonitorEvent;
+use urf::wire::monitor::Event;
 
 // ── TextUi ───────────────────────────────────────────────────────
 
@@ -91,11 +91,11 @@ pub(crate) struct TextUi {
     own: crate::definitions::Definitions,
     collect: Option<urf::identity::Token>,
     greeting: Option<String>,
-    monitor: broadcast::Sender<MonitorEvent>,
+    monitor: broadcast::Sender<Event>,
     packet: Arc<urf::packetd::Protocol>,
     /// The monitor subscription, held while the session's LISTEN
     /// names any port.
-    heard: Option<broadcast::Receiver<MonitorEvent>>,
+    heard: Option<broadcast::Receiver<Event>>,
 }
 
 impl TextUi {
@@ -105,7 +105,7 @@ impl TextUi {
         sysop: super::sysop_commands::SysopHandles,
         stack: crate::command::stack::CommandStack,
         greeting: Option<String>,
-        monitor: broadcast::Sender<MonitorEvent>,
+        monitor: broadcast::Sender<Event>,
         packet: Arc<urf::packetd::Protocol>,
     ) -> Self {
         Self {
@@ -263,12 +263,8 @@ impl TextUi {
 
     /// A heard frame as LISTEN shows it, when it was heard on a port
     /// the session listens to.
-    fn listened(
-        packet: &urf::packetd::Protocol,
-        event: &MonitorEvent,
-        state: &State,
-    ) -> Option<String> {
-        let MonitorEvent::Observed(seen) = event else {
+    fn listened(packet: &urf::packetd::Protocol, event: &Event, state: &State) -> Option<String> {
+        let Event::Observed(seen) = event else {
             return None;
         };
         let decoded = urf::monitor::DecodedFrame::read(seen)?;

@@ -16,10 +16,10 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::{StreamExt, StreamMap};
 use tracing::{debug, error, info, trace, warn};
+use urf::wire::monitor;
 
 use crate::config::{Mode, Port};
-use crate::engine::Paclen;
-use crate::engine::{self, Circuit, Event, Uplink};
+use crate::packetd::{self, Circuit, Event, Paclen, Uplink};
 use crate::pty::{PtyConfig, open_pty};
 use crate::tnc::{Action, FrontEnd};
 use crate::{hostmode, tnc2};
@@ -68,18 +68,18 @@ pub(crate) fn start_tnc_emulator(
 enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("cannot reach the engine: {0}")]
-    Engine(#[from] engine::Error),
+    #[error("cannot reach packetd: {0}")]
+    Packetd(#[from] packetd::Error),
 }
 
 /// Main async event loop for a TNC emulator instance.
 async fn tnc_emu_loop(
     master: nix::pty::PtyMaster,
     config: Port,
-    packetd: urf::dial::Address,
+    address: urf::dial::Address,
 ) -> Result<(), Error> {
     let pty = AsyncFd::with_interest(master, Interest::READABLE | Interest::WRITABLE)?;
-    let client = engine::dial(&packetd).await;
+    let client = packetd::dial(&address).await;
     let (hearing, mut heard) = mpsc::channel(QUEUE);
     let (placing, mut placed) = mpsc::channel(4);
     let mut emulator = Emulator {
@@ -181,10 +181,10 @@ struct Emulator {
     pty: AsyncFd<nix::pty::PtyMaster>,
     session: Box<dyn FrontEnd>,
     port: String,
-    client: engine::Client,
+    client: packetd::Client,
     paclen: Option<Paclen>,
     hearing: mpsc::Sender<urf::types::ax25::Frame>,
-    placing: mpsc::Sender<(u8, Result<Circuit, engine::Error>)>,
+    placing: mpsc::Sender<(u8, Result<Circuit, packetd::Error>)>,
     monitoring: Option<tokio::task::JoinHandle<()>>,
     uplinks: HashMap<u8, Uplink>,
     events: StreamMap<u8, ReceiverStream<Event>>,
@@ -196,7 +196,7 @@ impl Emulator {
             let actions = self.session.on_monitoring();
             return Box::pin(self.dispatch(actions)).await;
         }
-        let mut frames = match engine::monitor(&self.client, &self.port).await {
+        let mut frames = match packetd::monitor(&self.client, &self.port).await {
             Ok(frames) => frames,
             Err(e) => {
                 warn!("TNC emulator cannot monitor: {e}");
@@ -206,14 +206,11 @@ impl Emulator {
         };
         let hearing = self.hearing.clone();
         self.monitoring = Some(tokio::spawn(async move {
-            loop {
-                let urf::packet::MonitorEvent::Observed(seen) = frames.next().await else {
-                    continue;
-                };
-                let Some(frame) = seen.decoded.map(|decoded| decoded.frame) else {
-                    continue;
-                };
-                if hearing.send(frame).await.is_err() {
+            while let Some(event) = frames.next().await {
+                if let monitor::Event::Observed(observed) = event
+                    && let monitor::Frame::Ax25(seen) = observed.frame
+                    && hearing.send(seen.frame).await.is_err()
+                {
                     break;
                 }
             }
@@ -241,7 +238,7 @@ impl Emulator {
                     let placing = self.placing.clone();
                     let paclen = self.paclen;
                     tokio::spawn(async move {
-                        let call = engine::call(&client, &port, &user, &path, paclen).await;
+                        let call = packetd::call(&client, &port, user, &path, paclen).await;
                         let _ = placing.send((stream, call)).await;
                     });
                 }
@@ -265,7 +262,7 @@ impl Emulator {
                 }
                 Action::Unproto { src, path, data } => {
                     let actions =
-                        match engine::send_ui(&self.client, &self.port, &src, &path, &data).await {
+                        match packetd::send_ui(&self.client, &self.port, src, &path, &data).await {
                             Ok(()) => self.session.on_unproto_sent(),
                             Err(e) => {
                                 warn!("TNC emulator cannot send UNPROTO: {e}");

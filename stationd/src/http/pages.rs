@@ -11,7 +11,6 @@ use maud::{Markup, PreEscaped, html};
 
 use urf::chat::message::Topic;
 use urf::monitor::DecodedFrame;
-use urf::packet::Direction;
 use urf::packetd::ProtocolError;
 use urf::station::conference::{Down, Event};
 use urf::station::sessions::Session;
@@ -22,6 +21,7 @@ use urf::types::mheard;
 use urf::types::station;
 use urf::types::user;
 use urf::types::wp;
+use urf::wire::monitor::Direction;
 
 use super::layout;
 
@@ -272,7 +272,7 @@ pub(crate) fn page_monitor(node_id: &station::Id, entries: &[DecodedFrame]) -> M
                 @for e in entries {
                     tr {
                         td { (e.port) }
-                        td { @match e.direction { Direction::Tx => "TX", Direction::Rx => "RX" } }
+                        td { @match e.direction { Direction::Transmitted => "TX", Direction::Received => "RX" } }
                         td { (e.frame_type) }
                         td { (e.full_text) }
                     }
@@ -680,7 +680,7 @@ mod tests {
             body: String::new(),
             full_text: "W1AW>N7LEM [P/F]".into(),
             port: urf::types::port::Name::parse("vhf0").unwrap(),
-            direction: Direction::Rx,
+            direction: Direction::Received,
         };
         let body = page_monitor(&test_call(), &[frame]).into_string();
         assert!(body.contains("1 frames"), "{body}");

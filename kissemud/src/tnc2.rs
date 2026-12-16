@@ -6,12 +6,12 @@
 //! Pure state machine with no I/O.
 
 use crate::config::Streams;
-use crate::engine;
-use crate::engine::Paclen;
+use crate::packetd::{self, Paclen};
 use crate::path::Path;
 use crate::tnc::{Action, FrontEnd};
 use urf::types::aprs;
 use urf::types::station;
+use urf::wire::ax25;
 
 /// TNC operating mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +71,10 @@ impl Session {
             stream_switch_char: b'|',
             echo: true,
             monitor: false,
-            unproto_dest: Path { dst: station::Id::try_from("CQ").unwrap(), via: Vec::new() },
+            unproto_dest: Path {
+                dst: station::Id::try_from("CQ").unwrap(),
+                via: ax25::Path::DIRECT,
+            },
             stream_calls: vec![None; num],
             links: vec![Link::Down; num],
             line_buf: Vec::new(),
@@ -457,7 +460,7 @@ impl FrontEnd for Session {
         vec![Action::Output(format!("*** MONITOR FAILED: {why}\r\n").into_bytes())]
     }
 
-    fn on_connect_failed(&mut self, stream: u8, failure: &engine::Error) -> Vec<Action> {
+    fn on_connect_failed(&mut self, stream: u8, failure: &packetd::Error) -> Vec<Action> {
         match self.links.get_mut(stream as usize) {
             Some(link) if *link == Link::Calling => *link = Link::Down,
             _ => return Vec::new(),
@@ -549,7 +552,7 @@ mod tests {
                 Action::Output(b"*** CONNECTING to VK2DOT\r\n".to_vec()),
                 Action::Connect {
                     stream: 0,
-                    path: Path { dst: id("VK2DOT"), via: vec![] },
+                    path: Path { dst: id("VK2DOT"), via: ax25::Path::DIRECT },
                     user: id("N7LEM")
                 },
             ]
@@ -580,7 +583,10 @@ mod tests {
                 Action::Output(b"*** CONNECTING to W1AW VIA RELAY,WIDE2-1\r\n".to_vec()),
                 Action::Connect {
                     stream: 0,
-                    path: Path { dst: id("W1AW"), via: vec![id("RELAY"), id("WIDE2-1")] },
+                    path: Path {
+                        dst: id("W1AW"),
+                        via: ax25::Path::new(vec![id("RELAY"), id("WIDE2-1")]).unwrap()
+                    },
                     user: id("N7LEM")
                 },
             ]
@@ -592,7 +598,7 @@ mod tests {
         let mut s = Session::new(id("N7LEM"), Streams::new(2).unwrap());
         s.process_input(b"ECHO OFF\r");
         s.process_input(b"C W1AW\r");
-        let failure = engine::Error::Failed("FAILURE_REASON_TIMEOUT".into());
+        let failure = packetd::Error::Failed("FAILURE_REASON_TIMEOUT".into());
         assert_eq!(
             collect_output(&s.on_connect_failed(0, &failure)),
             b"*** CONNECT FAILED: the call failed: FAILURE_REASON_TIMEOUT\r\ncmd: "
@@ -731,7 +737,7 @@ mod tests {
     }
 
     #[test]
-    fn paclen_is_the_engines_and_the_tnc_sends_a_connected_stream_what_was_typed_whole() {
+    fn paclen_is_packetds_and_the_tnc_sends_a_connected_stream_what_was_typed_whole() {
         let mut s = make_session();
         assert_eq!(
             s.greeting(),
@@ -786,7 +792,10 @@ mod tests {
             collect_output(&s.process_input(b"UNPROTO\r")),
             b"UNPROTO APRS VIA WIDE1-1,WIDE2-1\r\ncmd: "
         );
-        let path = Path { dst: id("APRS"), via: vec![id("WIDE1-1"), id("WIDE2-1")] };
+        let path = Path {
+            dst: id("APRS"),
+            via: ax25::Path::new(vec![id("WIDE1-1"), id("WIDE2-1")]).unwrap(),
+        };
         s.process_input(b"PACLEN 4\r");
         s.process_input(b"CONV\r");
         assert_eq!(
@@ -892,8 +901,8 @@ mod tests {
         );
         assert_eq!(s.on_monitored(&aprs), []);
         assert_eq!(
-            collect_output(&s.on_monitor_failed("the engine refused")),
-            b"*** MONITOR FAILED: the engine refused\r\n"
+            collect_output(&s.on_monitor_failed("packetd refused")),
+            b"*** MONITOR FAILED: packetd refused\r\n"
         );
     }
 
@@ -939,7 +948,7 @@ mod tests {
     }
 
     #[test]
-    fn data_the_engine_lost_is_shown_with_who_sent_it() {
+    fn data_packetd_lost_is_shown_with_who_sent_it() {
         let mut s = make_session();
         s.process_input(b"ECHO OFF\r");
         connect(&mut s, "W1AW");

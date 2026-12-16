@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: ISC
 
-use bytes::Bytes;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -21,13 +20,9 @@ pub(super) fn adapt<P: Carries>(circuit: packet::Circuit<P>) -> Circuit {
     Circuit::new(Sender::new(sent, closed), Box::new(stream))
 }
 
-async fn piece<P: Carries>(writer: &packet::Writer<P>) -> usize {
-    let largest = writer.largest_packet();
-    let paclen = match writer.get(P::PACLEN).await {
-        Ok(Ok(setting)) => P::paclen(&setting).map_or(largest, |paclen| paclen.min(largest)),
-        Ok(Err(_)) | Err(_) => largest,
-    };
-    usize::try_from(paclen).unwrap_or(usize::MAX).max(1)
+async fn paclen<P: Carries>(writer: &packet::Writer<P>) -> u32 {
+    let set = writer.get(P::PACLEN).await.ok().and_then(Result::ok);
+    set.and_then(|setting| P::paclen(&setting)).unwrap_or_else(|| writer.largest_packet())
 }
 
 async fn write<P: Carries>(
@@ -35,28 +30,15 @@ async fn write<P: Carries>(
     mut to_send: mpsc::Receiver<Sent>,
     closed: CancellationToken,
 ) {
-    let piece = piece(&writer).await;
+    let paclen = paclen(&writer).await;
     while let Some(sent) = circuit::next_sent(&mut to_send, &closed).await {
-        if put(&writer, sent, piece).await.is_err() {
+        if let Sent::Data(data) = sent
+            && writer.write(data, paclen).await.is_err()
+        {
             return;
         }
     }
     writer.disconnect(None).await;
-}
-
-async fn put<P: Carries>(
-    writer: &packet::Writer<P>,
-    sent: Sent,
-    piece: usize,
-) -> Result<(), packet::Unsent> {
-    let Sent::Data(mut data) = sent else {
-        return Ok(());
-    };
-    while !data.is_empty() {
-        let packet: Bytes = data.split_to(piece.min(data.len()));
-        writer.send(packet).await?;
-    }
-    Ok(())
 }
 
 async fn read<P: Carries>(

@@ -26,7 +26,7 @@ pub(crate) struct TestStation {
     /// Control-plane seam to the (absent) packetd.
     pub packet: Arc<urf::packetd::Protocol>,
     pub calls: Option<urf::station::call::Calls>,
-    pub monitor_tx: tokio::sync::broadcast::Sender<urf::packet::MonitorEvent>,
+    pub monitor_tx: tokio::sync::broadcast::Sender<urf::wire::monitor::Event>,
 }
 
 impl std::ops::Deref for TestStation {

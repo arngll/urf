@@ -304,7 +304,7 @@ mod tests {
         use urf::transport::Protocol;
         let opened = jiff::Timestamp::from_second(1_800_000_000).unwrap();
         Status {
-            listeners: Vec::new(),
+            listeners: 0,
             circuits: vec![
                 CircuitStatus {
                     circuit: CircuitId(9),

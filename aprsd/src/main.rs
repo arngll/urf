@@ -15,6 +15,9 @@ use aprsd::config::{AprsConfig, AprsWeather, Daemon};
 use aprsd::igate::Igate;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use urf::packet_v1 as packet;
+use urf::types::port;
+use urf::wire::link::Port;
 use weather_api::weather_client::WeatherClient;
 
 #[derive(clap::Parser)]
@@ -50,17 +53,22 @@ fn main() -> anyhow::Result<()> {
 const FIRST_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 const LONGEST_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 
+fn on_the_air(ports: Vec<Port>) -> Vec<port::Name> {
+    ports.into_iter().map(|port| port.name).filter(|name| !name.is_local()).collect()
+}
+
 async fn registered(
     channel: tonic::transport::Channel,
     mut backoff: urf::retry::Backoff,
-) -> (urf::packet::Handle, Vec<urf::types::port::Name>) {
+) -> (packet::Handle, Vec<port::Name>) {
     backoff
         .until_ok("packetd is out of reach", || {
             let channel = channel.clone();
             async move {
-                let packet = urf::packet::Handle::register(channel).await?;
+                let packet = packet::Handle::register(channel).await?;
                 let ports = packet.ports().await?;
-                Ok::<_, urf::packet::Error>((packet, ports))
+                let names = on_the_air(ports);
+                Ok::<_, packet::Error>((packet, names))
             }
         })
         .await
@@ -149,4 +157,17 @@ async fn run(mut config: Daemon) -> anyhow::Result<()> {
     tracing::info!("shutdown signal received");
     cancel.cancel();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use urf::types::port;
+    use urf::wire::link::{Offers, Port};
+
+    #[test]
+    fn the_loopback_is_not_a_port_aprs_is_heard_on() {
+        let vhf = port::Name::parse("vhf").unwrap();
+        let port = |name| Port { name, offers: Offers::Wire, bit_rate: 1200, largest_frame: 330 };
+        assert_eq!(super::on_the_air(vec![port(vhf.clone()), port(port::Name::local())]), [vhf]);
+    }
 }

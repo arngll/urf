@@ -5,7 +5,6 @@
 //! answers, ticks it once a second, and answers the handle's
 //! questions.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -13,8 +12,14 @@ use aprsd::igate::{Action, Igate};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
+use urf::packet_v1 as packet;
 use urf::types::aprs::{Hop, Path};
+use urf::types::ax25::Frame;
+use urf::types::port;
 use urf::types::station::Id;
+use urf::wire::ax25::{self, ClientPid};
+use urf::wire::calls::{Ax25, Bind};
+use urf::wire::monitor::{self, Ax25Filter, Direction, Kind, Observed, Watch, Watched};
 use weather_api::weather_client::WeatherClient;
 
 use crate::handle::{COMMANDS, Command, Handle};
@@ -23,7 +28,7 @@ const WEATHER_WAIT: Duration = Duration::from_secs(10);
 
 pub(crate) async fn spawn(
     igate: Igate,
-    packet: urf::packet::Handle,
+    packet: packet::Handle,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     weather: Option<WeatherClient<Channel>>,
     killed: Option<std::path::PathBuf>,
@@ -33,21 +38,34 @@ pub(crate) async fn spawn(
     let handle = Handle::new(tx.clone(), killed);
     let id = Id::parse(&igate.config().id).context("the APRS callsign")?;
     let dst = destination(&igate)?;
-    let mut senders = BTreeMap::new();
-    for port in &igate.config().ports {
-        let bind = packet
-            .bind(port.clone(), urf::packet::Bound::Ax25 { address: id, pids: vec![PID] })
+    let ports = igate.config().ports.clone();
+    if !ports.is_empty() {
+        let name = ax25::Name { station: id.into(), ports: ports.clone() };
+        let endpoint = packet
+            .bind::<Ax25>(Bind { name, backlog: None, answer_time: None })
             .await
-            .with_context(|| format!("binding {id} on {port}"))?;
-        senders.insert(port.clone(), bind.sender());
-        crate::heard::spawn(bind, handle.clone(), cancel.clone());
+            .with_context(|| format!("binding {id}"))?;
+        let monitor = packet.monitor(watch(ports)).await.context("watching for APRS frames")?;
+        crate::heard::spawn(monitor, endpoint, handle.clone(), cancel.clone());
     }
-    let outlets = Outlets { dst, senders, aprs_is_tx, weather, mailbox: tx };
+    let outlets = Outlets { id, dst, packet, aprs_is_tx, weather, mailbox: tx };
     tokio::spawn(run(igate, outlets, rx, cancel));
     Ok(handle)
 }
 
-const PID: u8 = 0xF0;
+fn watch(ports: Vec<port::Name>) -> Watch {
+    Watch {
+        watched: Watched::Frames,
+        ports,
+        directions: vec![Direction::Received],
+        ax25: Some(Ax25Filter {
+            pids: vec![ClientPid::TEXT.into()],
+            kinds: vec![Kind::Ui],
+            ..Ax25Filter::default()
+        }),
+        arngll: None,
+    }
+}
 
 fn destination(igate: &Igate) -> anyhow::Result<Id> {
     let dst = &igate.config().dest;
@@ -55,8 +73,9 @@ fn destination(igate: &Igate) -> anyhow::Result<Id> {
 }
 
 struct Outlets {
+    id: Id,
     dst: Id,
-    senders: BTreeMap<urf::types::port::Name, urf::packet::Sender>,
+    packet: packet::Handle,
     aprs_is_tx: Option<mpsc::Sender<String>>,
     weather: Option<WeatherClient<Channel>>,
     mailbox: mpsc::Sender<Command>,
@@ -85,29 +104,24 @@ fn seconds(at: jiff::Timestamp) -> u64 {
     u64::try_from(at.as_second()).unwrap_or_default()
 }
 
-fn hear(igate: &mut Igate, received: urf::packet::Received) -> Vec<Action> {
-    let urf::packet::Received::Ui { port, at, ui } = received else {
+fn hear(igate: &mut Igate, observed: &Observed) -> Vec<Action> {
+    let monitor::Frame::Ax25(seen) = &observed.frame else {
         return Vec::new();
     };
-    if ui.pid != PID {
-        return Vec::new();
-    }
-    let path =
-        ui.via.iter().map(|(hop, repeated)| Hop { call: hop.to_string(), repeated: *repeated });
-    let path = Path(path.collect());
-    let when = at.map_or_else(unix_now, seconds);
+    let Frame { src, dst, via, info, .. } = &seen.frame;
+    let path = via.iter().map(|hop| Hop { call: hop.id.to_string(), repeated: hop.repeated });
     igate.process_rf_frame(
-        &ui.source.to_string(),
-        &ui.destination.to_string(),
-        &path,
-        &ui.info,
-        &port,
-        when,
+        &src.to_string(),
+        &dst.to_string(),
+        &Path(path.collect()),
+        info,
+        &observed.port,
+        seconds(observed.at),
     )
 }
 
 async fn dispatch(actions: Vec<Action>, outlets: &mut Outlets) {
-    let Outlets { dst, senders, aprs_is_tx, weather, mailbox } = outlets;
+    let Outlets { id, dst, packet, aprs_is_tx, weather, mailbox } = outlets;
     for action in actions {
         match action {
             Action::SendToIs { line } => {
@@ -118,14 +132,16 @@ async fn dispatch(actions: Vec<Action>, outlets: &mut Outlets) {
                 }
             }
             Action::TransmitRf { port, info } => {
-                let Some(sender) = senders.get(&port) else {
-                    tracing::warn!("APRS RF: no bind on {port}");
-                    continue;
+                let beacon = ax25::Send {
+                    port,
+                    source: *id,
+                    destination: *dst,
+                    via: ax25::Path::DIRECT,
+                    pid: ClientPid::TEXT,
+                    info: info.into(),
+                    mode: None,
                 };
-                let pid = urf::packet::ClientPid::try_from(u32::from(PID));
-                if let Ok(pid) = pid
-                    && let Err(e) = sender.send_ui(*dst, &[], pid, info.into()).await
-                {
+                if let Err(e) = packet.send(beacon).await {
                     tracing::debug!("APRS RF transmit failed: {e}");
                 }
             }
@@ -184,8 +200,8 @@ async fn run(
                     let actions = igate.process_is_packet(&line, unix_now());
                     dispatch(actions, &mut outlets).await;
                 }
-                Command::Heard(message) => {
-                    let actions = hear(&mut igate, message);
+                Command::Heard(observed) => {
+                    let actions = hear(&mut igate, &observed);
                     dispatch(actions, &mut outlets).await;
                 }
             },
@@ -200,6 +216,13 @@ async fn run(
 
 #[cfg(test)]
 mod tests {
+    use urf::types::ax25::{Frame, Hop};
+    use urf::types::port;
+    use urf::wire::monitor::{
+        self, Ax25Filter, Direction, How, Kind, Observed, Seen, Watch, Watched,
+    };
+    use urf_protocol::ax25::{ControlField, Pid, Poll, PollFinal, UnnumberedKind};
+
     use super::WeatherClient;
     use crate::handle::{Command, Handle};
 
@@ -221,6 +244,26 @@ mod tests {
     }
 
     #[test]
+    fn the_task_watches_for_the_ui_frames_of_pid_f0_heard_on_its_ports() {
+        let ports = vec![port::Name::parse("vhf0").unwrap()];
+        assert_eq!(
+            super::watch(ports.clone()),
+            Watch {
+                watched: Watched::Frames,
+                ports,
+                directions: vec![Direction::Received],
+                ax25: Some(Ax25Filter {
+                    sources: vec![],
+                    destinations: vec![],
+                    pids: vec![0xF0],
+                    kinds: vec![Kind::Ui],
+                }),
+                arngll: None,
+            }
+        );
+    }
+
+    #[test]
     fn a_frame_heard_through_a_digipeater_is_gated_with_its_star() {
         let config = aprsd::config::AprsConfig {
             id: "N0CALL-5".to_owned(),
@@ -228,17 +271,26 @@ mod tests {
             ..Default::default()
         };
         let mut igate = aprsd::igate::Igate::new(config);
-        let ui = urf::packet::Ui {
-            source: id("W1AW"),
-            destination: id("APRS"),
-            via: vec![(id("N7LEM-1"), true), (id("WIDE1"), true), (id("WIDE2-1"), false)],
-            pid: super::PID,
+        let hop = |call, repeated| Hop { id: id(call), repeated };
+        let frame = Frame {
+            src: id("W1AW"),
+            dst: id("APRS"),
+            via: vec![hop("N7LEM-1", true), hop("WIDE1", true), hop("WIDE2-1", false)],
+            control: ControlField::U {
+                kind: UnnumberedKind::Ui,
+                poll_final: PollFinal::Poll(Poll::NoPoll),
+            },
+            pid: Some(Pid::NoLayer3),
             info: b">on the air".to_vec().into(),
         };
-        let port = urf::types::port::Name::parse("vhf0").unwrap();
-        let heard = urf::packet::Received::Ui { port, at: None, ui };
+        let heard = Observed {
+            port: port::Name::parse("vhf0").unwrap(),
+            at: jiff::Timestamp::UNIX_EPOCH,
+            how: How::Received(None),
+            frame: monitor::Frame::Ax25(Seen { frame, modulus_known: false }),
+        };
         assert_eq!(
-            format!("{:?}", super::hear(&mut igate, heard)),
+            format!("{:?}", super::hear(&mut igate, &heard)),
             r#"[SendToIs { line: "W1AW>APRS,N7LEM-1,WIDE1*,WIDE2-1,qAR,N0CALL-5:>on the air" }]"#
         );
     }

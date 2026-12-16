@@ -209,7 +209,7 @@ mod tests {
 
     #[tokio::test]
     async fn listen_prints_frames_heard_on_the_listed_ports_between_prompts() {
-        use urf::packet::{Decoded, Direction, MonitorEvent, Observed};
+        use urf::wire::monitor::{Event, Frame, How, Observed, Seen};
 
         let (ts, _cancel) = spawn_station();
         let monitor = ts.handles().monitor_tx.clone();
@@ -221,12 +221,15 @@ mod tests {
         let mut io = MockIo::new();
         let user = io.feed();
         let heard = |port: &str| {
-            MonitorEvent::Observed(Observed {
+            Event::Observed(Box::new(Observed {
                 port: urf::types::port::Name::parse(port).unwrap(),
                 at: jiff::Timestamp::from_second(45296).unwrap(),
-                direction: Direction::Rx,
-                decoded: Some(Decoded { frame: ui_frame("W1AW", "CQ", b"hello"), layer3: None }),
-            })
+                how: How::Received(None),
+                frame: Frame::Ax25(Seen {
+                    frame: ui_frame("W1AW", "CQ", b"hello"),
+                    modulus_known: false,
+                }),
+            }))
         };
         tokio::spawn(async move {
             user.send(bytes::Bytes::from("listen 1\r")).await.unwrap();

@@ -13,7 +13,7 @@ use tonic::{Request, Response, Status, Streaming};
 use super::Caller;
 use stationd::table::Table;
 use urf::circuit;
-use urf::packetd::{Protocol as Packetd, ProtocolError};
+use urf::packetd::{NotConnected, Protocol as Packetd, ProtocolError};
 use urf::session::Established;
 use urf::station::sessions::Placed;
 use urf::transport::Protocol;
@@ -153,19 +153,13 @@ fn reason(close: &Close) -> v1::ended::Reason {
 }
 
 fn unreached(why: &ProtocolError) -> v1::ended::Reason {
-    use urf::packet::{ConnectFailed, Local, failed};
-    let ProtocolError::NotEstablished(urf::packet::NotEstablished::Failed(connect)) = why else {
-        return v1::ended::Reason::Failed;
-    };
-    match connect {
-        ConnectFailed::Ax25(failed::Ax25::Refused)
-        | ConnectFailed::Netrom(failed::Netrom::Refused) => v1::ended::Reason::Busy,
-        ConnectFailed::Ax25(failed::Ax25::TimedOut)
-        | ConnectFailed::Netrom(failed::Netrom::TimedOut) => v1::ended::Reason::NoAnswer,
-        ConnectFailed::Local(Local::NoRoute) => v1::ended::Reason::NoRoute,
-        ConnectFailed::Ax25(failed::Ax25::FrameReject)
-        | ConnectFailed::Local(_)
-        | ConnectFailed::Cleared { .. } => v1::ended::Reason::Failed,
+    match why {
+        ProtocolError::NotConnected(NotConnected::Refused) => v1::ended::Reason::Busy,
+        ProtocolError::NotConnected(NotConnected::TimedOut) => v1::ended::Reason::NoAnswer,
+        ProtocolError::NotConnected(NotConnected::NoRoute) => v1::ended::Reason::NoRoute,
+        ProtocolError::NotConnected(NotConnected::Failed(_))
+        | ProtocolError::NotConfigured
+        | ProtocolError::Failed(_) => v1::ended::Reason::Failed,
     }
 }
 

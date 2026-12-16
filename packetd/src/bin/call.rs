@@ -459,10 +459,8 @@ async fn call<P: Called>(
         P::PROTOCOL
     );
     if let Some(line) = send {
-        let largest = usize::try_from(circuit.writer().largest_packet())?;
-        for packet in format!("{line}\r").as_bytes().chunks(largest) {
-            circuit.send(Bytes::copy_from_slice(packet)).await?;
-        }
+        let writer = circuit.writer();
+        writer.write(format!("{line}\r").into(), writer.largest_packet()).await?;
     }
     deliver(circuit, seconds).await.map(|()| 0)
 }
