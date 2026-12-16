@@ -478,20 +478,16 @@ pub struct Table<P> {
     destinations: BTreeMap<station::Id, Destination<P>>,
     /// Callsigns this node answers to itself, with their aliases and
     /// the quality each is advertised at.
-    applications: BTreeMap<station::Id, (Alias, Quality)>,
+    applications: BTreeMap<(station::Id, Alias), Quality>,
     /// This node's own entry, or an application's, has changed since
     /// the neighbors were last told what is new.
     own_new: bool,
-    /// The alias the node was configured with, which an application
-    /// advertising one replaces and withdrawing it restores.
-    configured: Alias,
 }
 
 impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// An empty table for the node `params` describes.
     pub fn new(params: Params) -> Self {
         Self {
-            configured: params.alias,
             params,
             neighbors: BTreeMap::new(),
             destinations: BTreeMap::new(),
@@ -500,16 +496,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
     }
 
-    /// A callsign this node answers to itself, advertised as reached
-    /// through the node at `quality`.  An alias advertised for the
-    /// node's own callsign is the node's alias.
-    pub fn advertise(&mut self, callsign: station::Id, alias: Alias, quality: Quality) {
-        if callsign == self.params.node {
-            self.params.alias = alias;
-        } else {
-            self.applications.insert(callsign, (alias, quality));
-        }
-        self.own_new = true;
+    pub fn advertise(&mut self, address: station::Id, alias: Alias, quality: Quality) {
+        self.own_new |= self.applications.insert((address, alias), quality) != Some(quality);
     }
 
     /// What was new has been told to every neighbor.
@@ -520,18 +508,32 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         }
     }
 
-    /// No longer answered to.
-    pub fn withdraw(&mut self, callsign: station::Id) {
-        if callsign == self.params.node {
-            self.params.alias = self.configured;
-        } else {
-            self.applications.remove(&callsign);
-        }
+    pub fn withdraw(&mut self, address: station::Id, alias: Alias) {
+        self.applications.remove(&(address, alias));
+    }
+
+    fn aliases_of(&self, address: station::Id) -> impl Iterator<Item = Alias> + '_ {
+        self.applications.keys().filter(move |(of, _)| *of == address).map(|(_, alias)| *alias)
+    }
+
+    pub fn alias(&self) -> Alias {
+        let configured = Some(self.params.alias).filter(|alias| !alias.is_blank());
+        let advertised = || self.aliases_of(self.params.node).next();
+        configured.or_else(advertised).unwrap_or(Alias::BLANK)
+    }
+
+    fn names(&self) -> impl Iterator<Item = (station::Id, Alias, Quality)> + '_ {
+        let (node, heads) = (self.params.node, (self.params.node, self.alias()));
+        self.applications.iter().filter(move |(name, _)| **name != heads).map(
+            move |(&(address, alias), &quality)| {
+                (address, alias, if address == node { Quality::MAX } else { quality })
+            },
+        )
     }
 
     /// Whether a frame for `callsign` is for this node.
     pub fn is_local(&self, callsign: station::Id) -> bool {
-        callsign == self.params.node || self.applications.contains_key(&callsign)
+        callsign == self.params.node || self.aliases_of(callsign).next().is_some()
     }
 
     /// What the node is.
@@ -573,8 +575,8 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     }
 
     pub fn advertised_here(&self, alias: Alias) -> Option<station::Id> {
-        let ours = self.applications.iter().find(|(_, (advertised, _))| *advertised == alias);
-        ours.map(|(&id, _)| id).or_else(|| (self.params.alias == alias).then_some(self.params.node))
+        let ours = self.names().find(|(_, advertised, _)| *advertised == alias);
+        ours.map(|(id, ..)| id).or_else(|| (self.alias() == alias).then_some(self.params.node))
     }
 
     /// The best route to a node.
@@ -662,13 +664,13 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
         self.sender_reachable(from, nodes.alias, neighbor_quality);
 
         for entry in &nodes.entries {
-            if self.applications.contains_key(&entry.destination) {
-                // Ours: what others say of the way to it is not a
-                // route we take.
-                continue;
-            }
             if entry.destination == node {
                 self.heard_of_ourselves(from, entry);
+                continue;
+            }
+            if self.is_local(entry.destination) {
+                // Ours: what others say of the way to it is not a
+                // route we take.
                 continue;
             }
             let quality = self.quality_through(from, port, entry, neighbor_quality);
@@ -786,13 +788,12 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
     /// minimum quality, a route on the same port worth 230/256 of
     /// itself so the far side prefers another way round.
     pub fn nodes_for(&self, port: P, paclen: usize) -> Vec<Vec<u8>> {
-        let applications =
-            self.applications.iter().map(|(&destination, &(alias, quality))| NodesEntry {
-                destination,
-                alias,
-                best_neighbor: self.params.node,
-                quality: Some(quality),
-            });
+        let applications = self.names().map(|(destination, alias, quality)| NodesEntry {
+            destination,
+            alias,
+            best_neighbor: self.params.node,
+            quality: Some(quality),
+        });
         let learned = self.destinations.values().filter(|d| !self.is_local(d.id)).filter_map(|d| {
             // An INP3 route is worth what its time and hops say.
             let (via, quality) = match d.hop()? {
@@ -814,7 +815,7 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
                 quality: Some(quality),
             })
         });
-        Nodes { alias: self.params.alias, entries: applications.chain(learned).collect() }
+        Nodes { alias: self.alias(), entries: applications.chain(learned).collect() }
             .fragments(paclen)
     }
 
@@ -1001,10 +1002,10 @@ impl<P: Copy + Ord + fmt::Debug> Table<P> {
             node: self.params.node,
             hops: 1,
             time: TargetTime::new(1),
-            options: alias_option(self.params.alias),
+            options: alias_option(self.alias()),
         };
         std::iter::once(own)
-            .chain(self.applications.iter().map(|(&node, &(alias, _))| Rip {
+            .chain(self.names().map(|(node, alias, _)| Rip {
                 node,
                 hops: 1,
                 time: TargetTime::new(1),

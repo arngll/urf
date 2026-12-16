@@ -1946,9 +1946,20 @@ on the same port at 230/256 of itself.  `route(frame)` is `Local`,
 frame's origin becomes a destination with no routes so what it says
 later has a home.  `lock(via, quality)` is a configured route:
 neighbor and destination locked, never aged, derated, or replaced.
-`advertise(callsign, alias, quality)` is an application of the node's
+`advertise(address, alias, quality)` is an application of the node's
 own: advertised as reached through the node at that quality, local to
-`route`, and never learned about from NODES; `withdraw` takes it back.
+`route`, and never learned about from NODES.  An address may have any
+number of aliases, and each is an entry of its own in a NODES broadcast
+and a RIP of its own in a RIF, in the order of address and alias.
+`withdraw(address, alias)` takes one back, and an address with none left
+is no longer an application.  `alias()` is the one that heads the
+broadcasts: the alias the node was configured with or, if it has none,
+the first in that order of those advertised for its address.  The node's other aliases are
+entries for its own address at quality 255, so that a neighbor gives the
+node the quality of the link whichever entry it reads.  What a neighbor
+makes of several is its own affair.  LinBPQ (`L3Code.c`) and Linux's
+`nr_add_node` keep one alias for an address and take the newest they hear,
+and JNOS2 (`nr_routeadd`) keeps the first.
 
 INP3 routes (ukza-1a2.2) live beside the NET/ROM ones.  A
 `Destination` keeps up to three `Inp3Route`s by `(time, hops)`; a
@@ -2949,10 +2960,10 @@ a circuit placed by an INP3 route is a NET/ROM circuit at both ends,
 offered to NET/ROM endpoints, and says nothing of how its route was
 learned.
 
-**Config.**  A node has no alias of its own (ukza-g2k): the alias a
-listener advertises for the node's callsign -- the `netrom` block's
-`callsign`, or the node's -- heads its NODES broadcasts and names it
-in its RIFs, and with none advertised they say a blank alias.  KZPAD
+**Config.**  The alias the identity gives the node heads its NODES
+broadcasts and names it in its RIFs.  If it gives none, one that an
+endpoint advertises for the node's address does, and with none advertised
+they say a blank alias.  KZPAD
 is the name of a NET/ROM endpoint the session daemon serves, not a
 setting of packetd (Dan, 2026-09-15).  A node announces itself
 only while something answers at its callsign: what nothing listens
@@ -2997,16 +3008,17 @@ policy.
 
 **The session interface.**  An endpoint is bound to a station, and
 each advertisement it makes is an application of the node under that
-alias at that quality.  Several endpoints may advertise the same
-station.  The station is withdrawn when the last of them closes, or
-goes with its client's registration; while another remains, the router
-is told the advertisement of the latest.  An alias that the identity
-gives the node is told to the router for no endpoint, and an endpoint
-left with none to advertise counts as advertising nothing.  Closing an
-endpoint leaves the circuits it took up.  A circuit is called to a node or to an
-alias, and the two are not confused: a node is called by its callsign
-and reached by the table's route to it, and an alias is looked up and
-the circuit goes to the node that advertises it.  A name somebody types
+alias at that quality.  Several endpoints may advertise the same address,
+under the same alias or different ones, and the router is told every
+alias that any of them names.  An alias is withdrawn when the last
+endpoint that names it closes or goes with its client's registration;
+while another remains, the alias has the quality the latest of them gave
+it.  An alias that the identity gives the node is told to the router for
+no endpoint.  Closing an endpoint leaves the circuits it took up.  A
+circuit is called to a node or to an alias, and the two are not confused:
+a node is called by its address and reached by the table's route to it,
+and an alias is looked up and the circuit goes to the node that
+advertises it.  A name somebody types
 or configures may be either, as both are a few letters and digits, so
 `call --protocol netrom` and the station call the node of that name, and
 then, if there is no route to one and the name has no SSID, the alias.

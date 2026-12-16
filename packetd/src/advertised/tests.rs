@@ -40,7 +40,7 @@ fn told(text: &str, q: u8) -> Change {
 }
 
 #[test]
-fn a_listener_released_withdraws_each_alias_no_other_holds() {
+fn a_listener_released_withdraws_each_alias_that_no_other_holds() {
     let mut advertised = Advertised::default();
     let both = Advertisement {
         station: id("N7LEM-2"),
@@ -49,7 +49,7 @@ fn a_listener_released_withdraws_each_alias_no_other_holds() {
     advertised.hold(listener::Id(1), both);
     advertised.hold(listener::Id(2), chat("CHAT", 200));
     advertised.hold(listener::Id(3), chat("LEMBBS", 200));
-    assert_eq!(advertised.release(listener::Id(1), None), [withdrawn("LEMCHT")]);
+    assert_eq!(advertised.release(listener::Id(1), None), [withdrawn("LEMCHT"), told("CHAT", 200)]);
     assert_eq!(advertised.release(listener::Id(3), None), [withdrawn("LEMBBS")]);
     assert_eq!(advertised.release(listener::Id(2), None), [withdrawn("CHAT")]);
 }

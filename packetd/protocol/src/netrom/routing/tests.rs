@@ -558,7 +558,7 @@ fn another_alias_for_the_nodes_address_is_an_entry_beside_the_one_it_was_configu
         best_neighbor: id("NJ7P"),
         quality: Some(Quality::MAX),
     };
-    let nodes = Nodes { alias: alias("NJ7P"), entries: vec![own("NJCHAT"), own("NJBBS")] };
+    let nodes = Nodes { alias: alias("NJ7P"), entries: vec![own("NJBBS"), own("NJCHAT")] };
     assert_eq!(t.nodes_for(1, 236), vec![nodes.encode()]);
     assert_eq!(t.alias(), alias("NJ7P"));
     assert_eq!(t.advertised_here(alias("NJBBS")), Some(id("NJ7P")));
@@ -570,16 +570,16 @@ fn another_alias_for_the_nodes_address_is_an_entry_beside_the_one_it_was_configu
 }
 
 #[test]
-fn a_node_configured_with_no_alias_goes_by_the_first_advertised_for_its_address() {
+fn a_node_configured_with_no_alias_goes_by_the_first_of_those_advertised_for_its_address() {
     let mut t: Table<u8> = Table::new(Params { alias: Alias::BLANK, ..table().params().clone() });
     t.advertise(id("NJ7P"), alias("NJCHAT"), q(200));
     t.advertise(id("NJ7P"), alias("NJBBS"), q(200));
     let heard = Nodes::parse(&t.nodes_for(1, 236)[0]).unwrap();
-    assert_eq!(heard.alias, alias("NJCHAT"));
-    assert_eq!(heard.entries.iter().map(|e| e.alias).collect::<Vec<_>>(), [alias("NJBBS")]);
-    t.withdraw(id("NJ7P"), alias("NJCHAT"));
-    assert_eq!(t.nodes_for(1, 236), [Nodes { alias: alias("NJBBS"), entries: vec![] }.encode()]);
+    assert_eq!(heard.alias, alias("NJBBS"));
+    assert_eq!(heard.entries.iter().map(|e| e.alias).collect::<Vec<_>>(), [alias("NJCHAT")]);
     t.withdraw(id("NJ7P"), alias("NJBBS"));
+    assert_eq!(t.nodes_for(1, 236), [Nodes { alias: alias("NJCHAT"), entries: vec![] }.encode()]);
+    t.withdraw(id("NJ7P"), alias("NJCHAT"));
     assert_eq!(t.alias(), Alias::BLANK);
 }
 
@@ -594,7 +594,7 @@ fn every_alias_of_an_address_is_advertised_at_its_own_quality_until_it_is_withdr
         entries.map(|e| (e.destination, e.alias, e.quality)).collect()
     };
     let entry = |name, quality| (id("KZ2X-3"), alias(name), Some(q(quality)));
-    assert_eq!(advertised(&t), [entry("KZCHAT", 255), entry("KZBBS", 180), entry("KZNODE", 150)]);
+    assert_eq!(advertised(&t), [entry("KZBBS", 180), entry("KZCHAT", 255), entry("KZNODE", 150)]);
     let here = |t: &Table<u8>, name| t.advertised_here(alias(name));
     assert_eq!(here(&t, "KZBBS"), Some(id("KZ2X-3")));
 
@@ -623,8 +623,8 @@ fn every_alias_of_an_address_is_told_to_the_inp3_neighbors() {
         told,
         [
             named("NJ7P", "NJ7P"),
-            named("KZ2X-3", "KZCHAT"),
             named("KZ2X-3", "KZBBS"),
+            named("KZ2X-3", "KZCHAT"),
             named("NJ7P", "NJCHAT"),
         ]
     );

@@ -160,12 +160,13 @@ pub(crate) enum Command {
         placed: tokio::sync::oneshot::Sender<Result<Reached, NotPlaced>>,
     },
     Advertise {
-        callsign: station::Id,
+        address: station::Id,
         alias: Alias,
         quality: Quality,
     },
     Withdraw {
-        callsign: station::Id,
+        address: station::Id,
+        alias: Alias,
     },
     Routes {
         reply: tokio::sync::oneshot::Sender<Snapshot>,
@@ -230,15 +231,14 @@ impl Handle {
         Ok((session, placed))
     }
 
-    /// Advertise `callsign` as an application of this node, under
+    /// Advertise `address` as an application of this node, under
     /// `alias`, at `quality`.
-    pub(crate) fn advertise(&self, callsign: station::Id, alias: Alias, quality: Quality) {
-        let _ = self.commands.send(Command::Advertise { callsign, alias, quality });
+    pub(crate) fn advertise(&self, address: station::Id, alias: Alias, quality: Quality) {
+        let _ = self.commands.send(Command::Advertise { address, alias, quality });
     }
 
-    /// No longer advertise `callsign`.
-    pub(crate) fn withdraw(&self, callsign: station::Id) {
-        let _ = self.commands.send(Command::Withdraw { callsign });
+    pub(crate) fn withdraw(&self, address: station::Id, alias: Alias) {
+        let _ = self.commands.send(Command::Withdraw { address, alias });
     }
 
     /// The table as it stands.
@@ -724,7 +724,7 @@ impl Router {
             timeout: inp3.rtt_timeout,
             retries: inp3.rtt_retries,
             max_rtt: BELIEVABLE_RTT,
-            alias: self.table.params().alias,
+            alias: self.table.alias(),
             software: SOFTWARE,
             flags: Flags {
                 inp: true,
@@ -1000,11 +1000,11 @@ impl Router {
             Command::Connect { call, session, placed } => {
                 let _ = placed.send(self.connect(&call, session));
             }
-            Command::Advertise { callsign, alias, quality } => {
-                info!(%callsign, %alias, %quality, "advertising");
-                self.table.advertise(callsign, alias, quality);
+            Command::Advertise { address, alias, quality } => {
+                info!(%address, %alias, %quality, "advertising");
+                self.table.advertise(address, alias, quality);
             }
-            Command::Withdraw { callsign } => self.table.withdraw(callsign),
+            Command::Withdraw { address, alias } => self.table.withdraw(address, alias),
             Command::Routes { reply } => {
                 let _ = reply.send(self.snapshot());
             }

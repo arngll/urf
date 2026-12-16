@@ -14,40 +14,33 @@ pub(crate) struct Advertisement {
 }
 
 impl Advertisement {
+    fn names(&self, nodes: Option<Alias>) -> impl Iterator<Item = (Alias, Quality)> + '_ {
+        self.aliases.iter().copied().filter(move |(alias, _)| Some(*alias) != nodes)
+    }
+
     fn changes(&self, nodes: Option<Alias>) -> impl Iterator<Item = Change> + '_ {
-        self.aliases.iter().filter_map(move |&(alias, quality)| {
-            (Some(alias) != nodes).then_some(Change::Advertise(self.station, alias, quality))
-        })
+        self.names(nodes).map(|(alias, quality)| Change::Advertise(self.station, alias, quality))
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Change {
     Advertise(station::Id, Alias, Quality),
-    Withdraw(station::Id),
+    Withdraw(station::Id, Alias),
 }
 
 impl Change {
     pub(crate) fn tell(self, router: &router::Handle) {
         match self {
             Self::Advertise(station, alias, quality) => router.advertise(station, alias, quality),
-            Self::Withdraw(station) => router.withdraw(station),
+            Self::Withdraw(station, alias) => router.withdraw(station, alias),
         }
     }
 }
 
-type Holder = (listener::Id, Advertisement);
-
-fn latest(held: &[Holder], station: station::Id, nodes: Option<Alias>) -> Option<Vec<Change>> {
-    let holding = held.iter().rev().filter(|(_, advertisement)| advertisement.station == station);
-    holding
-        .map(|(_, advertisement)| advertisement.changes(nodes).collect::<Vec<_>>())
-        .find(|changes| !changes.is_empty())
-}
-
 #[derive(Debug, Default)]
 pub(crate) struct Advertised {
-    held: Vec<Holder>,
+    held: Vec<(listener::Id, Advertisement)>,
 }
 
 impl Advertised {
@@ -58,6 +51,12 @@ impl Advertised {
                     advertisement.aliases.iter().any(|(wanted, _)| wanted == alias)
                 })
         })
+    }
+
+    fn quality(&self, station: station::Id, alias: Alias) -> Option<Quality> {
+        let holding = self.held.iter().rev().filter(|(_, held)| held.station == station);
+        let mut names = holding.flat_map(|(_, held)| &held.aliases);
+        names.find(|(name, _)| *name == alias).map(|(_, quality)| *quality)
     }
 
     pub(crate) fn everything(&self, nodes: Option<Alias>) -> Vec<Change> {
@@ -79,12 +78,13 @@ impl Advertised {
             return Vec::new();
         };
         let (_, released) = self.held.remove(at);
-        let (earlier, later) = self.held.split_at(at);
-        if latest(later, released.station, nodes).is_some() {
-            return Vec::new();
-        }
-        latest(earlier, released.station, nodes)
-            .unwrap_or_else(|| vec![Change::Withdraw(released.station)])
+        let change = |(alias, _)| {
+            let still = self.quality(released.station, alias);
+            still.map_or(Change::Withdraw(released.station, alias), |quality| {
+                Change::Advertise(released.station, alias, quality)
+            })
+        };
+        released.names(nodes).map(change).collect()
     }
 }
 

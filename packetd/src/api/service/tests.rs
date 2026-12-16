@@ -1358,15 +1358,15 @@ async fn every_alias_of_an_address_is_broadcast_until_the_last_endpoint_naming_i
     station.bind_netrom(&client, "NJ7P", &[]).await.unwrap();
     station.configure(&client, identity(), None).await.unwrap();
     let two = station.bind_netrom(&client, "KZ2X-3", &["KZCHAT", "KZBBS"]).await.unwrap();
-    station.bind_netrom(&client, "KZ2X-3", &["KZNODE", "CHAT"]).await.unwrap();
+    station.bind_netrom(&client, "KZ2X-3", &["CHAT", "KZNODE"]).await.unwrap();
     let entry = |alias: &str| (id("KZ2X-3"), alias.to_owned());
-    let every = ["KZCHAT", "KZBBS", "KZNODE", "CHAT"].map(entry);
-    assert_eq!(station.broadcast_as("OZARK", "CHAT").await, every);
+    let every = ["CHAT", "KZBBS", "KZCHAT", "KZNODE"].map(entry);
+    assert_eq!(station.broadcast_as("OZARK", "KZNODE").await, every);
 
     let endpoint = v1::close_request::Endpoint::Netrom(two.endpoint.into());
     assert_eq!(station.close(&client, endpoint).await.unwrap(), Found::Live);
-    let left = ["KZNODE", "CHAT"].map(entry);
-    let fewer = async { while station.broadcast_as("OZARK", "CHAT").await != left {} };
+    let left = ["CHAT", "KZNODE"].map(entry);
+    let fewer = async { while station.broadcast_as("OZARK", "KZNODE").await != left {} };
     tokio::time::timeout(SOON, fewer).await.expect("the closed endpoint's are withdrawn");
 }
 
