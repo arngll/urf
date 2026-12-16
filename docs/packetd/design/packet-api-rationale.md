@@ -24,7 +24,7 @@ them:
 | `Address` was a oneof of a bare station, an X.121 string and a TCP socket, with a `Protocol` tag beside it.  Digipeaters had no H bit.  The monitor carried raw bytes and a protocol tag. | Per-protocol packages (TY1); `Digipeater.repeated`; decoded frames ("Monitoring"). |
 | It carried telnet, SSH and SFTP listeners, terminal flags, and the modem and channel behind each port. | Packet radio only. |
 | No bind, abort, per-circuit options or link parameters. | Endpoints, `Abort`, options ("Control"). |
-| A restart of the server was invisible, and clients that lost one stream tore down everything. | Instances and resumption (CL3, IN1 to IN3). |
+| A restart of the server was invisible. | Instances (DS4, IN1). |
 | Monitor and datagram subscribers dropped silently. | `Dropped` (ST8). |
 
 The owner also directed that addresses be protocol-specific, never a
@@ -115,30 +115,37 @@ rejected:
   reimplements HTTP/2's per-stream flow control as in-band credits,
   and blocks unrelated circuits behind one another.
 
-## 4. The grace period
+## 4. Lifetimes
 
-Whether descriptors survive a reconnect is one number, the grace
-period (CL3); the rest of the design is the same either way.
+From 2026-10-13 until 2026-12-16 the design let a client that had lost its
+connection come back within a grace period, 30 s by default, and find its
+endpoints, calls and circuits as it had left them.  The argument was that
+a connection between two live processes might fail briefly, and that
+losing every caller to it was the worse outcome.  It was never an answer
+to a restart of the implementation, after which there is nothing to come
+back to.
 
-- **Grace 0.**  Every object ends with its client's connection.  The
-  far end is never held in RNR by a client that is gone, and there is
-  no question of what was delivered across a gap.  But a brief loss of
-  connection between two live processes (an HTTP/2 GOAWAY, a proxy
-  restart, a missed keepalive) drops every caller.
-- **Grace of seconds to minutes.**  A client that lives through a
-  connection loss resumes and carries on; its callers see at most a
-  pause, held in RNR or choke.  A client that restarts with a
-  persisted descriptor can recover its circuits, for example to tell
-  each caller "the node restarted".  But data received on a lost
-  stream may have been acknowledged to the far end and not read; the
-  implementation cannot replay it without keeping a copy, so it counts
-  bytes instead and reports the shortfall (ST6).  And for up to the
-  grace period, the far end is held busy by a client that may never
-  return.
+The owner ended it (2026-12-16): "Sudden disconnection from a client
+should be gracefully cleaned up; client reconnect is not a supported
+use-case."  The clients are programs of the same station, most often on
+the same host, and no case was known of the failure the grace period was
+for.  Its cost was known.  The implementation had to time each client's
+absence, count the bytes delivered on every circuit, number its events,
+recognize a call asked for twice, and keep the result of every call and
+circuit for five minutes, and the client library had to do its part of
+each.  Meanwhile the far end of a circuit was held busy on behalf of a
+client that might never return.
 
-The owner chose a grace period (2026-10-13), 30 s by default.  The
-common failure is a connection blip between two live processes, and
-losing every caller to it is the worse outcome.
+So every object now lasts as long as the stream it is used through (OS1),
+and a client as long as its `Register` stream (CL3).  This comes near to
+the model the owner had ruled out in section 3, in which a socket is a
+stream, and differs from it in what that ruling asked for: the object is
+still the implementation's, named by a descriptor, and may exist before
+its stream is opened.  The order in which a client takes its steps is the
+owner's as well (2026-12-16): "Bind merely creates an endpoint, thus
+associating some client with an address.  Until the client issues a Listen
+or Connect on it, anything arriving for that endpoint should be dropped."
+`Connect` on an endpoint replaces `Dial`, which named its own source.
 
 ## 5. The 2026-10-19 redesign
 
@@ -158,7 +165,6 @@ The kernel's constraints, and what each cost:
 | Kernel constraint | What it cost | What packet.v1 does instead |
 |---|---|---|
 | Everything is an untyped integer descriptor | A dialing call, a connected one and a listener cannot be told apart | Descriptors typed by state and protocol (DS1) |
-| A descriptor dies with its process | Nothing survives a lost connection | Objects that outlive a connection (CL3) |
 | `read` and `write` move bytes | Socket types exist only to say whether boundaries matter | Packets, with no types (PK1 to PK3) |
 | Errors are `errno` integers; reasons sit out of band | Why a call ended is lost or hard to reach | Typed outcomes in order with the data (ER2) |
 | One process blocks in `accept` or `select` | Polling loops | A stream per object (ST2) |
@@ -193,9 +199,7 @@ packet radio better.  What the survey found, and what was taken:
   `DCN:` or `SRV:` gets a handle, `OPENF` opens it for I/O, and
   `CLOSF` with `CO%NRJ` closes the I/O and keeps the handle.  Taken:
   the separation of an object (`Bind`, a circuit) from the stream
-  opened on it (`Listen`, `Attach`), which the grace period needs.
-  `Dial` combines the two, returning its call's stream, and stays
-  resumable by being idempotent on a request ID (2026-10-23).
+  opened on it (`Listen`, `Connect`, `Attach`).
 - **IBM CPI-C (APPC, LU 6.2).**  Conversations go to named transaction
   programs; a confirm verb gives application-level acknowledgment.
   Not taken: confirmation, since radio acknowledgment is link-level.
@@ -309,9 +313,7 @@ protocol.  Two spikes (2026-10-19) weighed the ways to get it:
   and capabilities, with promise pipelining and stream flow control in
   both directions.  But its type parameters exist only at compile
   time, so a mistyped peer is misread silently; nothing in capnp-rpc
-  is `Send`, which would pin every RPC object to one thread; and it
-  has no persistence across reconnects, so the grace period and resume
-  would be rebuilt by hand on top of capabilities.
+  is `Send`, which would pin every RPC object to one thread.
 - **Generating per-protocol protos** from generic definitions works.
   TypeSpec (`@typespec/compiler` 1.17, `@typespec/protobuf` 0.87)
   emits one `.proto` per protocol from generic templates, which tonic
@@ -332,12 +334,12 @@ By the owner, 2026-10-13 unless dated otherwise.
 
 | Question | Decision |
 |---|---|
-| Socket model | Server-side objects named by opaque descriptors; live until ended or reaped (DS1 to DS5). |
-| Reconnect | Descriptors survive for a grace period, configurable and 30 s by default; loss in the gap is reported exactly, with no replay (CL3, ST6). |
+| Socket model | Server-side objects named by opaque descriptors; each lasts as long as the stream it is used through (DS1 to DS5, OS1; 2026-12-16). |
+| Reconnect | Not supported: a client that goes is cleaned up in order, and a program that returns is a new client (CL3; 2026-12-16, replacing the grace period of 2026-10-13). |
 | Package naming | Per-protocol packages: `packet.v1.ax25.Address` (TY1). |
 | Telnet and SSH | Leave the interface.  From urf-e5u.21 until urf-5l8.4 (both 2026-10-16) they had an interface of their own, `proto/terminal`; since then stationd answers them itself, and `proto/terminal` is deleted. |
 | INP3 | A NET/ROM routing method ("Protocol Notes"). |
-| Retention | A closed circuit's cause is kept 5 min (LC7); so is a dialed call's outcome (DL2; 2026-10-19). |
+| Retention | None.  A circuit that closes before its client has attached keeps what arrived, and its cause, for that one attachment (LC7; 2026-12-16). |
 | Station callsigns | The implementation knows none of its own; each comes from `Bind`, `Configure`, or a neighbor or route (SI1). |
 | Station identity | A declarative, station-owned `Configure`; dispatch DP1 to DP4; PID dispatch and shared links (SI1, DP1 to DP9). |
 | Implementation configuration | Holds no address or route; those come from the station surface (SI1, SI2; 2026-10-16). |
@@ -349,7 +351,7 @@ By the owner, 2026-10-13 unless dated otherwise.
 | urf's client | One concrete `urf::packetd::Protocol`, no trait (2026-10-16). |
 | Migration | A cutover, not a staged plan: "Get rid of the old API now.  Just delete it.  Then fix everything to build and work with the new API" (2026-10-16). |
 | Objects | Full typestate: `Endpoint`, `Dialed`, `Ringing`, `Circuit`, each typed by protocol (DS1; 2026-10-19). |
-| Names | Plan 9's, with `Bind` for announce: `Bind`, `Listen`, `Dial`, `Answer`, `Reject`; `Dialed` and `Ringing`; `Unanswered`; `Connected` and `Failed`; `Attach`, `SendPkt`, `CircuitStat`; `Control` and `ControlResponse`; `Port` (2026-10-19). |
+| Names | Plan 9's, with `Bind` for announce: `Bind`, `Listen`, `Answer`, `Reject`, with `Connect` in place of `Dial` since 2026-12-16; `Dialed` and `Ringing`; `Unanswered`; `Connected` and `Failed`; `Attach`, `SendPkt`, `CircuitStat`; `Control` and `ControlResponse`; `Port` (2026-10-19). |
 | Answering | Every call rings until answered or rejected; answer times AX.25 5 s, NET/ROM 30 s, ROSE 60 s, longer on request up to a configured maximum (AN4; 2026-10-13, renamed 2026-10-19). |
 | Endpoints | One object for a name, for calls and unconnected packets alike; owned by one client; no endpoint for every callsign, but an open SSID allowed, the most specific winning (BN1, AN8; 2026-10-19). |
 | Packets | No circuit types; a write is a packet; continuation marking is the implementation's; each circuit reports its largest packet (PK1 to PK3; 2026-10-19). |
@@ -364,7 +366,7 @@ By the owner, 2026-10-13 unless dated otherwise.
 | Control | In band on a circuit's stream, one `ControlResponse` for each `Control`; options one at a time; circuits only (CO1, CO2; 2026-10-19). |
 | Statistics | Per circuit (`CircuitStat`) and per neighbor (`NeighborStat`), queried; no reception data on circuit packets; `Outstanding` removed ("Information and Statistics", NB3, "Monitoring"; 2026-10-19). |
 | Encoding | Protobuf, with per-protocol types generated from generic definitions (5.7; 2026-10-19). |
-| Dialing | `Dial` returns the call's stream (its descriptor, progress, then `Connected` or `Failed`); it is idempotent on a request ID the client chooses, so a client re-attaches after a reconnect by sending the same `Dial`; `Watch` is removed; ending the stream never abandons the call, `Reject` does (2026-10-23). |
+| Dialing | `Connect` places a call from a bound endpoint, and returns the call's stream: its descriptor, progress, then `Connected` or `Failed`.  Ending the stream abandons the call, as `Reject` does (LC4, LC5; 2026-12-16). |
 | The text | The draft of 2026-10-23, in prose, is the contract, and replaces the 2026-10-19 text; what described one provider's design went to ax25-netrom-architecture.md (2026-12-15). |
 | The review's gaps | All sixteen resolved as proposed, and the smaller points with them (section 7; 2026-12-15). |
 
@@ -375,16 +377,10 @@ contradicted itself, or could not be implemented as written.  The owner
 adopted every resolution proposed (2026-12-15).  What was decided is in
 packet-api.md under the labels given; this is why.
 
-**The client is named in each request (CL2, CL3).**  The design tied a
+**The client is named in each request (CL2).**  The design tied a
 client to a "connection", but gRPC replaces connections without telling
 the program, and a proxy carries many programs on one.  So each request
-carries the client's descriptor in its metadata, and being out of
-contact means having no RPC in progress rather than having lost a
-connection.  Two things follow.  The grace period cannot be zero, as
-section 4 once allowed, since a client with no stream open is out of
-contact between any two requests.  And a resume ends the streams the
-client had open, because a provider may learn that a connection is dead
-long after the program has.
+carries the client's descriptor in its metadata.
 
 **An event is not named after a descriptor.**  `Ringing` was both, so
 the event is `Ring`, and `Bind` replies `Bound`, which has room for the
@@ -401,23 +397,15 @@ told otherwise and JNOS2 has none, so the far end's circuit would have
 stayed up.  It is answered with a DISCONNECT REQUEST, which every
 implementation takes.
 
-**Stale and forgotten descriptors (DS3, DS4, LC6, CL4).**  The instance
+**Stale and ended descriptors (DS3, DS4, LC6).**  The instance
 is checked first because the key that made an earlier instance's
 descriptors is gone, so nothing else about them can be checked.
-`Reject`, `Close` and `Unregister` succeed on them, since a client that
+`Reject` and `Close` succeed on them, since a client that
 is cleaning up has what it wants.
 
-**Replies lost with their connection (DS5).**  `Dial` carries a request
-ID, so it can be sent again.  `Answer` and `Bind` do not, and what they
-made could not be found again, since `Objects` gave numbers only.  It
-now gives a client its own descriptors.
-
-**Events are numbered, data is counted (ST1, ST6, LC7).**  Counting
-bytes says nothing of a `Reset`, `Loss` or `Closed` written to a stream
-that was then lost.  Keeping those few events to send again costs
-little; keeping the data would cost a copy of everything.  The answers
-to `Control` are not kept either: an option can be read again, and a
-disconnect asked for twice is asked for once.
+**Replies never read (DS5).**  What an `Answer` or a `Bind` had made could
+not be found by a client that gave up waiting for the reply, since
+`Objects` gave numbers only.  It now gives a client its own descriptors.
 
 **Dispatch, beyond SABM (AN5, DP1 to DP5).**  The rules covered SABM
 alone.  NET/ROM and ROSE calls, UI frames and frames to repeat now have

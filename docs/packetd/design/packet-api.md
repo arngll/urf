@@ -217,14 +217,14 @@ The following RPCs are defined:
 
 | Service | RPC | Kind | Purpose | Section |
 |---|---|---|---|---|
-| `packet.v1.Packet` | `Register`, `Unregister` | unary | Start, resume or end a client | Clients |
+| `packet.v1.Packet` | `Register` | server stream | Start a client, which lasts as long as the stream | Clients |
 | | `Bind`, `Close` | unary | Create an endpoint and associate it with a protocol-specific address; release it | Endpoints |
 | | `Answer`, `Reject` | unary | Answer a ringing call; reject a ringing call or abandon a dialed one | Answering Calls, Placing Calls |
 | | `SendPkt` | unary | Send one unconnected packet | Unconnected Packets |
 | | `CircuitStat` | unary | A circuit's figures | Information and Statistics |
 | | `Monitor` | server stream | Watch frames and stations heard | Monitoring |
 | `packet.v1.<protocol>.<Protocol>` | `Listen` | server stream | What arrives at an endpoint | Endpoints |
-| | `Dial` | server stream | Place an outgoing call, and follow its progress and outcome | Placing Calls |
+| | `Connect` | server stream | Place a call from an endpoint, and follow its progress and outcome | Placing Calls |
 | | `Attach` | bidirectional stream | A circuit's packets and control | Circuits |
 | `packet.v1.Station` | `Configure`, `Configuration` | unary | Set and read the station identity | Identity |
 | | `NeighborAdd`, `NeighborRemove`, `NeighborStat` | unary | Static neighbors, and the neighbor table | Neighbors |
@@ -252,23 +252,26 @@ A client works with a small number of kinds of object, all of which
 the provider creates and owns on the client's behalf.  The client
 itself is the first: a program becomes a client by registering, and
 everything else it holds belongs to that registration.  An
-**endpoint** is a name the client has claimed, such as a callsign, at
-which incoming calls and unconnected packets arrive.  A call that the
+**endpoint** associates the client with an address, at which it may
+listen for calls and unconnected packets, or from which it may place a
+call.  A call that the
 client has placed but that has not yet connected is a **dialed** call;
 a call that has arrived at one of its endpoints and that it has not
 yet answered is a **ringing** call.  Either kind of call, once
 connected, becomes a **circuit**.
 
-Each of these objects lives until the client ends it, or until the
-provider ends it for one of the reasons given under "Object
-Lifetimes".  In particular, an object does not end when the stream
-the client uses to watch it ends.  Most objects are created and ended
-by unary RPCs, and their events flow on streams opened on them:
-`Listen` on an endpoint, and `Attach` on a circuit.  `Dial` is the
-exception: it places a call and returns the stream of that call's
-progress in one RPC.  Because objects outlive their streams, a client
-that loses its connection to the provider can reconnect and pick up
-where it left off.
+An object lives no longer than the stream the client uses it through.
+A client lasts as long as its `Register` stream, an endpoint as long as
+the `Listen` or `Connect` issued on it, a dialed call as long as the
+`Connect` that placed it, and a circuit as long as its `Attach`.  An
+object whose stream has not yet been opened waits for it, for as long as
+the client is registered.  When a stream ends, whether because the client
+ended it or because the connection beneath it failed, the provider ends
+the object in an orderly way, as described under "Object Lifetimes".  A
+client therefore cannot come back to an object after losing its stream,
+and the provider keeps nothing for it to come back to.  Each object has
+at most one such stream, and a request to open a second is refused with
+`ALREADY_OPEN`.  (OS1)
 
 A call's state determines its kind of object, and each kind accepts
 only the operations its state allows.  A dialed call can be followed
@@ -295,9 +298,9 @@ keyed MAC over the object's number, kind and protocol is one way to
 do this.  (DS2)
 
 The provider never reuses a descriptor while it runs, so it can tell
-an object it has forgotten from one it never issued, and a request on
-a forgotten object is refused with `NOT_FOUND` and the reason
-`FORGOTTEN`.  Each descriptor also names the run of the provider that
+an object that has ended from one it never issued, and a request on an
+object that has ended is refused with `NOT_FOUND` and the reason
+`ENDED`.  Each descriptor also names the run of the provider that
 issued it, its **instance**; a descriptor from an earlier instance is
 refused with `FAILED_PRECONDITION` and the reason `STALE_INSTANCE`.
 The instance is checked before anything else, since a provider has no
@@ -310,9 +313,8 @@ the instance.  Numbers appear in logs and in the station's listing of
 what is open, and anyone may see them; but a number names nothing in
 a request.  Only the object's owner holds its descriptor, and the
 listing gives a client the descriptors of its own objects as well as
-their numbers.  A client that lost its connection before it read the
-reply to a `Bind` or an `Answer` finds there what the request made.
-(DS5)
+their numbers.  A client that gave up waiting for the reply to a `Bind`
+or an `Answer` finds there what the request made.  (DS5)
 
 ## Addresses and Values
 
@@ -374,73 +376,60 @@ types, so that nothing downstream has to check them again.  (TY10)
 
 ## Clients
 
-A program calls `Register` before anything else.  The reply gives it
-its client descriptor, the provider's instance, and two durations
-described below: the grace period and the retention period.  (CL1)
+A program calls `Register` before anything else.  `Register` returns a
+stream, whose one message gives the program its client descriptor and the
+provider's instance.  The program is a client for as long as it holds the
+stream open.  (CL1)
 
 Every other RPC carries the client descriptor in its request metadata,
 under the key `packet-client-bin`, and acts for the client it names.
-An RPC without one is refused with `NOT_REGISTERED`.  The descriptor
+An RPC without one, or naming a client whose stream has ended, is refused
+with `NOT_REGISTERED`.  The descriptor
 travels with each request because a connection does not identify a
-client: a gRPC library replaces a failed connection without telling
-the program, and a proxy may carry the requests of several programs on
-one connection.  It follows that a program may be several independent
+client: a gRPC library may carry one program's requests on several
+connections, and a proxy may carry the requests of several programs on
+one.  It follows that a program may be several independent
 clients on a single connection, by registering more than once.  (CL2)
 
-Connections fail, and a client should not lose its callers because
-one did.  So when a client falls out of contact, meaning that it has
-no RPC or stream in progress, the provider keeps the client and
-everything it holds for a **grace period**.  Any request the client
-makes within that time puts it back in contact, and it finds its
-endpoints, calls and circuits as it left them.  Meanwhile, calls it
-was dialing have gone on, and the far ends of its circuits have been
-held off with the protocol's flow control rather than allowed to send
-into the void.  Whatever was lost in the gap is reported exactly, as
-described under "Data and Flow Control"; no data is replayed.  If the
-grace period ends first, the provider reaps the client and everything
-it held.  A provider sets its own grace period and reports it in
-`Register`'s reply.  It is never zero, since a client with no stream
-open is out of contact between any two of its requests.
-
-A program that has lost its connection calls `Register` again, giving
-its client descriptor, to **resume** the client.  The reply says
-whether the client was resumed, and any stream the client still had
-open ends with `ABORTED` and the reason `REPLACED`, so that a stream
-left behind on a dead connection cannot compete with the one that
-takes its place.  The program then opens its streams again.  If the
-client has been reaped in the meantime, `Register` makes a new one and
-the reply says that nothing was resumed.  (CL3, and see "Object
-Lifetimes")
-
-`Unregister` ends the client at once, as if its grace period had run
-out.  Like the other ways of ending something, it may be repeated:
-unregistering a client that has already been reaped succeeds.  (CL4)
+When the `Register` stream ends, the client ends, and with it everything
+it holds.  Its circuits are disconnected in an orderly way, so that what
+the client wrote is still delivered; its dialed calls are abandoned, its
+ringing calls rejected, and its endpoints closed.  The provider makes no
+distinction between a client that ends the stream because it has finished
+and one that exits, crashes or loses its connection.  There is no way to
+resume a client.  A program that has lost its connection registers again,
+as a new client that holds nothing.  (CL3)
 
 Both ends of a connection send HTTP/2 keepalive pings, at an interval
 the provider publishes in `Info`, and each permits the other's pings
 at that interval.  A connection that misses a ping is lost, and the
-streams on it end.  (ST9)
+streams on it end.  It is in this way that the provider learns of a
+client whose host has failed or become unreachable.  (ST9)
 
 When the provider restarts, every RPC in progress fails with
-`UNAVAILABLE`.  When the program reconnects, its old client descriptor
-belongs to the previous instance, so `Register` refuses to resume it
-with `STALE_INSTANCE`, and the program registers anew.  Everything it
-held is gone.  A program that restarts, on the other hand, leaves its
-old client to be reaped when the grace period ends, unless it saved
-its client descriptor and resumes.  (IN1 to IN3)
+`UNAVAILABLE`, and everything that its clients held is gone.  Each
+program registers again when it can reach the new instance.  (IN1)
 
 ## Endpoints
 
-To receive calls or unconnected packets, a program binds a name with
-`Bind`, which creates an **endpoint**.  The reply, `Bound`, gives the
+`Bind` creates an **endpoint**, and does no more than associate the
+client with an address.  What the endpoint is for is settled by the next
+request made on it: `Listen` receives the calls and unconnected packets
+that arrive there, and `Connect`, described under "Placing Calls", places
+a call from it.  Until one of them is issued, anything that arrives for
+the endpoint is dropped.  The provider sends nothing in reply, so that a
+station calling hears what it would hear if its frame had been lost, and
+may well try again after the client has begun to listen.  An endpoint on
+which neither is ever issued is discarded when its client ends.  The
+reply to `Bind`, `Bound`, gives the
 endpoint's descriptor and the answer time and backlog it was granted,
 both described under "Answering Calls".  What the name consists of
 depends on the protocol.  An AX.25 endpoint names a callsign and an
 SSID, or any SSID of the callsign, and the ports it is bound on, or
 all of them.  A NET/ROM endpoint names a callsign and an SSID, or any
 SSID of the callsign.  One that names its SSID, and so a whole address,
-may also name aliases to advertise in NODES broadcasts, each with its
-quality.  Any number of aliases may stand for one address, as KZCHAT,
+may also name aliases, each with its quality, to advertise in NODES
+broadcasts while the client listens on it.  Any number of aliases may stand for one address, as KZCHAT,
 KZBBS and KZNODE may all stand for KZ2X-3, and every one of them is
 advertised.  An endpoint that leaves the SSID open may name none, since a
 broadcast must say which address an alias stands for.  A ROSE endpoint names an X.121 address and a
@@ -461,7 +450,11 @@ remains bound to its address, and advertises it for the endpoint again
 if a later identity gives it up.  Where endpoints overlap, the more
 specific one wins: an endpoint naming a particular SSID takes
 precedence over one that leaves the SSID open, and one bound on a
-particular port takes precedence over one bound on every port.  So a
+particular port takes precedence over one bound on every port.  A client
+may bind one name more than once, as it does to place calls from an
+address at which it also listens; what arrives for the name then goes to
+the endpoint it is listening on, and to the oldest if there are several.
+So a
 station can bind `KZ2X` with any SSID as a catch-all, and still let
 another client bind `KZ2X-7` for a service of its own.  (AN8)
 
@@ -486,26 +479,25 @@ details of how it was received.  A `PortChanged` event says that a
 port the endpoint is bound on changed a published attribute, such as
 the largest frame it will carry.
 
-A `Listen` stream delivers each ringing call once.  If the client
-opens a new `Listen` on the same endpoint, the new stream replaces
-the old one, and calls that are still ringing are delivered again on
-it.  (AN7)
-
 A client that falls behind may miss some events, but it is always
 told so.  `Listen` may drop `Refused` notices and received packets,
 never a ringing call, and it reports every drop, in order, with a
-`Dropped` event giving the count.  Unconnected packets that arrive
-while no `Listen` is open are counted too, and the next `Listen` begins
-by reporting them.  The monitor behaves the same way when its client
+`Dropped` event giving the count.  What was dropped before `Listen` was
+issued is not counted.  The monitor behaves the same way when its client
 falls behind.  (ST8)
 
-`Close` releases an endpoint.  Calls still ringing on it are rejected,
-the aliases it advertised are withdrawn, and calls to its name stop
-reaching this station's clients.  Circuits that were answered from
-it are not affected: closing an endpoint never drops a connected
-call.  The endpoint's `Listen` stream delivers what is left, including
-an `Abandoned` for each call that was ringing, and ends normally.
-(AN6)
+An endpoint lasts as long as its stream.  When a client ends its
+`Listen`, or loses the connection that carries it, the endpoint is
+released.  Calls still ringing on it are rejected, the aliases it
+advertised are withdrawn, and calls to its name stop reaching the client.
+Circuits that were answered from it are not affected, since each has a
+stream of its own.  (AN6)
+
+`Close` releases an endpoint on request.  It is the way to discard one on
+which neither `Listen` nor `Connect` was issued, and the orderly way to
+stop listening: the `Listen` stream delivers what is left, including an
+`Abandoned` for each call that was ringing, and ends normally.  Closing
+an endpoint from which a call is being placed abandons the call.  (AN7)
 
 ## Answering Calls
 
@@ -527,11 +519,11 @@ diagnostic the client gives, or the provider's own if it gives none.
 Only ROSE can carry a reason to the far end.  (AN3)
 
 Answering can race other events.  If the answer time has already run
-out, or the caller has given up, or the endpoint has been closed,
+out, or the caller has given up, or the endpoint has been closed, the
+ringing call has ended, and `Answer` is refused with `ENDED`; the
+`Listen` stream says why.  If the call ends while it is being answered,
 `Answer` returns `Failed` with the reason.  Either way a call is
-answered or rejected exactly once.  The provider remembers how a call
-ended for the retention period, so that a client that lost the reply to
-an `Answer` can send it again, and is given the same circuit.  (AN3)
+answered or rejected exactly once.  (AN3)
 
 A call that nobody answers must not ring forever.  Each endpoint has
 an **answer time**; when a ringing call outlasts it, the provider
@@ -560,28 +552,26 @@ if it does not ask.  (AN5)
 
 ## Placing Calls
 
-`Dial` places a call, and returns a stream on which the client
-follows it.  What the call names depends on the protocol.  An AX.25
-call names its destination and source, and may give a route, which is
+`Connect` places a call from an endpoint the client has bound, and
+returns a stream on which the client follows it.  The endpoint's address
+is the source of the call: for AX.25 the station calling, and for NET/ROM
+and ROSE the user the call is placed for.  An endpoint that leaves its
+SSID open does not say which SSID the call comes from, and the request
+then must.  What else the request names depends on the protocol.  An AX.25
+call names its destination, and may give a route, which is
 a port and a digipeater path, and a link mode, which is a modulation
 and a framing.  A NET/ROM call names its
-destination, either a node's callsign or an alias, its source user,
-and optionally the neighbor through which to send it.  A ROSE call
+destination, either a node's address or an alias, and optionally the
+neighbor through which to send it.  A ROSE call
 names a destination address, optionally the callsign to call there,
-the source user, and optionally the digipeaters through which the
+and optionally the digipeaters through which the
 switch at that address is to reach the station called.
-Any of them may carry options for the circuit, each at most once.
-Every `Dial` also
-carries a request ID of one to sixty-four bytes that the client
-chooses, unique among its own calls, whose use is described below.
-(LC1)
+Any of them may carry options for the circuit, each at most once.  An
+AX.25 call goes out on a port the endpoint is bound on.  (LC1, BN2)
 
-A call is placed either from an endpoint the client holds, in which
-case the endpoint's name is the source, or from an address that no
-other client holds.  An endpoint that leaves its SSID open must say
-which SSID a call comes from.  Naming as the source an address another
-client holds is refused with `IN_USE`.  The same is true of the user
-a NET/ROM or ROSE call is placed for.  (BN2)
+An endpoint places one call.  A client that wants to place several, or to
+place one from an address at which it is listening, binds the address
+again for each.
 
 The provider routes every call.  If the request gives a route, the
 provider uses it; otherwise it uses what the station has configured
@@ -596,27 +586,16 @@ NET/ROM call to an alias reaches a node advertising that alias, and
 `Connected` says which node.  When there is no route at all, the call
 fails with the reason `NO_ROUTE`.  (RG1 to RG3)
 
-The stream `Dial` returns begins with the dialed call's descriptor.
+The stream `Connect` returns begins with the dialed call's descriptor.
 It then carries the call's progress, whatever the protocol has to
 report: for AX.25, each SABM attempt, the outcome of XID negotiation,
 and a digipeater heard repeating the call; for NET/ROM and ROSE, the
 link to the first neighbor coming up, and NET/ROM's attempts.
 Finally it carries exactly one outcome, `Connected` with the new
 circuit or `Failed` with the reason, and ends.  Because the stream's
-messages are the protocol's own, each protocol's `Dial` belongs to
-that protocol's service.  (DL1)
-
-A connection can be lost while a call is still being placed, and the
-client then needs to find the call again.  The request ID is how it
-does so.  After resuming its registration, the client sends the same
-`Dial` again, with the same ID.  The provider recognizes the ID,
-places no new call, and streams the existing call's current state:
-its descriptor, then its latest progress, or its outcome if it has
-one.  This also covers a client that lost its connection before it
-saw the descriptor at all.  The provider remembers an ID, and the
-call's outcome, for the retention period after the outcome is known.
-Sending an ID again with different parameters is refused with
-`INVALID_ARGUMENT`.  (DL2)
+messages are the protocol's own, each protocol's `Connect` belongs to
+that protocol's service.  When the stream ends, the endpoint is released;
+the circuit holds whatever it needs of the address itself.  (DL1)
 
 `Reject` on a dialed call abandons it.  The client's side ends at once:
 its stream ends with `Failed` and the reason `ABANDONED`, and it will
@@ -631,9 +610,14 @@ disconnected at once.  NET/ROM stops sending CONNECT REQUESTs, and a
 CONNECT ACK that arrives afterwards is answered with a DISCONNECT
 REQUEST for the circuit it made.  ROSE
 sends a CLEAR REQUEST, with the client's cause if it gives one.
-Ending the stream `Dial` returned, by contrast, abandons nothing, so
-that a lost connection never costs a client a call the grace period
-would otherwise have kept.  (LC4)
+(LC4)
+
+Ending the stream, or losing the connection that carries it, abandons the
+call in the same way.  A client that has not yet read the outcome then
+cannot know whether the call had connected; if it had, and the provider
+could not deliver `Connected`, the provider disconnects the circuit.  A
+client that has given up on a call but not on the provider should
+therefore use `Reject`, and read the stream to its end.  (LC5)
 
 ## Circuits
 
@@ -663,13 +647,10 @@ stream carries AX.25 data and control, and a ROSE circuit's carries
 ROSE data and control, so nothing written on one can belong to
 another protocol.  (CO3)
 
-The first message on the stream names the circuit and tells the
-provider how far the client has read: the number of bytes of data, and
-the last of the circuit's events.  The provider answers with
-`Attached`, which reports how many bytes of the client's data it has
-accepted, and then sends whatever the client has not yet seen.  A
-stream whose first message is anything else is refused with
-`NOT_ATTACHED_FIRST`.  (ST1)
+The first message on the stream names the circuit.  The provider then
+sends whatever has arrived on the circuit since it connected, followed by
+what arrives from then on.  A stream whose first message is anything else
+is refused with `NOT_ATTACHED_FIRST`.  (ST1)
 
 From then on, the client writes data and `Control` messages, and
 reads data, events and `ControlResponse` messages.  The data kinds
@@ -677,22 +658,20 @@ are the protocol's own: a `Data` message for AX.25 and NET/ROM, and
 for ROSE either `Data` or `Qualified`, the latter being data sent with
 the X.25 Q bit set.  The events are `Reset`, when the link or call has
 been reset and carries on; `Loss`, when data has been lost; and
-`Closed`, which is always the last thing the stream carries.  Each
-event carries a sequence number, counted from one over the life of the
-circuit rather than of the stream, and it is by that number that a
-client attaching again names the last event it read.  The events after
-it are sent again.  Data is not: the provider keeps no copy of what it
-has delivered, and reports what went astray as described under "Data
-and Flow Control".  Nor are the answers to `Control` messages; a client
-that lost one reads the option again, or asks again to disconnect.
+`Closed`, which is always the last thing the stream carries.
 
-A circuit has at most one `Attach` stream at a time.  A new one from
-the same client replaces the old, which ends with `REPLACED`; any
-writes on the old stream that the provider had not yet accepted are
-discarded, and `Attached` tells the client how much was accepted.  The
-same is true of an endpoint's `Listen`, and of a `Dial` sent again
-for a call that already has a stream.
-(ST2)
+A circuit is attached once, and lasts as long as the stream.  When the
+client ends the stream before the circuit has closed, or loses the
+connection that carries it, the provider disconnects the circuit as if
+the client had asked for an orderly disconnect: every packet it had
+accepted is sent and acknowledged first.  What the far end sends in the
+meantime is discarded, since there is nobody to read it.  (ST2)
+
+A circuit that has connected but has not been attached waits for its
+client, and the far end is held off by flow control once the protocol's
+window is full.  If it closes in the meantime, the provider keeps what
+arrived, and the cause, until the client attaches and reads them.
+(LC7)
 
 ### Packets
 
@@ -721,26 +700,16 @@ them from the packets itself.  (PK3)
 ### Data and Flow Control
 
 Flow control on a circuit belongs to the reader, in both directions.
-When a client stops reading, or its `Attach` stream ends for any
-reason, the circuit carries on: the provider keeps receiving into the
-protocol's window, and then holds the far end off, with AX.25 RNR,
-the NET/ROM choke flag or X.25 RNR, until the client reads again.  It
+When a client stops reading, the circuit carries on: the provider keeps
+receiving into the protocol's window, and then holds the far end off,
+with AX.25 RNR, the NET/ROM choke flag or X.25 RNR, until the client reads
+again.  It
 never drops data to make room.  (ST3, ST4)
 
 When the client writes, a packet counts as accepted when the provider
 reads it from the stream.  Once the protocol's send window and the
 provider's own queue are full, the provider stops reading, and the
 client's writes wait on HTTP/2's flow control.  (ST5)
-
-Because a stream can be lost with data in flight, both directions are
-counted.  The provider counts the bytes it has delivered on each
-circuit's streams; when a client attaches again and says it has read
-fewer, the provider reports the difference as a `Loss` with the
-reason `DETACHED` before sending anything new.  The count a client
-gives is of bytes it has actually read, and the provider allows for
-those an earlier `Loss` has already told it of.  In the other
-direction, `Attached` says how much the provider accepted, so a
-client that kept a copy can resend the rest.  (ST6)
 
 Each end of the stream sets the HTTP/2 window it receives into, and
 neither queues data beyond that window on the other's behalf, except
@@ -771,7 +740,7 @@ burst and the new one for the rest.
 
 Options are each protocol's link parameters: window, timers, retries,
 paclen, an idle timeout, and so on.  Each protocol's `Option` message
-has one typed arm per option.  `Dial` and `Answer` take a list of
+has one typed arm per option.  `Connect` and `Answer` take a list of
 options to apply as the circuit is set up, and `Control` changes one
 at a time once it is running.  `Info` says which options can change on
 a live circuit.
@@ -794,19 +763,18 @@ a disconnect.  Data, or a request to set or read an option, written after
 one ends the stream with `INVALID_ARGUMENT`, while the disconnect or
 abort carries on.  The provider takes a client's writes in order, so an
 abort behind packets it has no room to accept waits with them.  A client
-that cannot wait attaches again, which discards those packets, and
-writes the abort first.  (LC2, LC3, LC5)
+that finishes its side of the stream without asking for either has asked
+for an orderly disconnect, and may go on reading until `Closed`.  (LC2,
+LC3)
 
-A circuit that has closed keeps its cause until the client attaches
-again and names the `Closed` event as read, or, failing that, for the
-retention period.  `Closed` is always the last event on the stream:
+`Closed` is always the last event on the stream:
 data the far end sent before disconnecting, and that the provider
 acknowledged, comes first.  Likewise, every reset and every loss is
-reported before the `Closed` that follows it.  (LC7 to LC9)
+reported before the `Closed` that follows it.  (LC8, LC9)
 
 `Reject` and `Close` succeed on any descriptor the client was given,
 whatever has become of the object, and report what the provider found.
-That includes an object the provider has forgotten, and one that
+That includes an object that has ended, and one that
 belonged to an earlier instance, of which nothing is left to end.
 Ending something twice is not an error.  (LC6)
 
@@ -919,8 +887,9 @@ clears, retries run out, or the link fails in a way it cannot recover
 from.  The provider ends a circuit itself when the port beneath it
 fails, which is necessarily abrupt; when the circuit has been idle
 for longer than its idle option allows, which is an orderly
-disconnect; when its client has been reaped, which is also an orderly
-disconnect, so that what the client wrote is still delivered; and
+disconnect; when its `Attach` stream or its client has ended, which is
+also an orderly disconnect, so that what the client wrote is still
+delivered; and
 when the provider is stopping, or stops that protocol because the
 station's identity has changed.
 
@@ -932,14 +901,12 @@ is one.  A circuit that has no other route ends with the reason
 `PORT_DOWN`.
 
 A dialed call fails when the protocol gives up, and is abandoned when
-its client is reaped.  A ringing call is rejected when its answer
-time runs out, when its endpoint is closed, or when its client is
-reaped, and it ends when the caller gives up.  A circuit that has
-closed, or a call whose outcome is known, is forgotten after the
-retention period.  An endpoint is closed when its client is reaped or
-the provider stops.  A client is reaped when it unregisters, or when
-it has been out of contact for longer than the grace period, and
-reaping a client ends everything it holds.
+its `Connect` stream ends, its endpoint is closed or its client ends.  A
+ringing call is rejected when its answer time runs out or its endpoint is
+released, and it ends when the caller gives up.  An endpoint is released
+when its `Listen` or `Connect` stream ends, when it is closed, or when its
+client ends.  A client ends when its `Register` stream does, or when the
+provider stops.  None of these waits for a time to pass.
 
 Nothing is ever simply left behind.  Every link and every call belongs,
 at any moment, either to a client's object or to the provider while it
@@ -1081,20 +1048,20 @@ is `packet.v1`, are these:
 | | `MODE_NOT_OFFERED` | Names a link mode its port does not offer |
 | | `NOT_LIVE` | Answers a call on a link already up with an option that only the link's setup can settle |
 | | `NOT_ATTACHED_FIRST` | Opens `Attach` with some other message |
-| `FAILED_PRECONDITION` | `NOT_REGISTERED` | Names no client |
+| `FAILED_PRECONDITION` | `NOT_REGISTERED` | Names no client, or one that has ended |
+| | `ALREADY_OPEN` | Opens a stream on an object that has had one |
 | | `STALE_INSTANCE` | Gives a descriptor from an earlier instance |
 | | `NOT_CONFIGURED` | Needs a protocol that the station's identity does not yet run |
 | | `NEIGHBOR_IN_USE` | Removes a neighbor that a route names |
 | `NOT_FOUND` | `UNKNOWN_DESCRIPTOR` | Gives a descriptor the provider did not issue to this client as this kind |
-| | `FORGOTTEN` | Gives the descriptor of an object no longer remembered |
+| | `ENDED` | Gives the descriptor of an object that has ended |
 | | `NEIGHBOR_NOT_FOUND`, `ROUTE_NOT_FOUND` | Names a neighbor or route that is not there |
 | `ALREADY_EXISTS` | `IN_USE` | Takes or uses an address that another client holds |
 | | `ALIAS_IN_USE` | Advertises an alias already advertised |
 | `UNIMPLEMENTED` | `PROTOCOL_NOT_OFFERED` | Needs a protocol the provider does not have |
 | `RESOURCE_EXHAUSTED` | `NO_ROOM` | Asks for an object the provider has no room for |
 | `UNAVAILABLE` | `STOPPING` | Arrives while the provider is stopping |
-| `ABORTED` | `REPLACED` | Is a stream whose place a newer one has taken |
-| | `CONFIGURATION_CHANGED` | Expected to replace another generation of the identity |
+| `ABORTED` | `CONFIGURATION_CHANGED` | Expected to replace another generation of the identity |
 
 Some outcomes are the provider's rather than any station's, and these
 are reported under a separate `Local` reason, so that they are never
@@ -1113,10 +1080,9 @@ circuit that exists, and then ends, ends with a reason:
 | `ENDPOINT_CLOSED` | Was ringing when its endpoint closed |
 | `ABORTED` | Was aborted by its client |
 | `IDLE` | Carried nothing for as long as its idle option allows |
-| `OWNER_GONE` | Belonged to a client that was reaped |
+| `OWNER_GONE` | Belonged to a client that has ended |
 | `PORT_DOWN` | Lost the port or the link beneath it |
 | `STOPPING` | Ended because the provider, or its protocol, was stopping |
-| `DETACHED` | Lost data between streams; in a `Loss` only |
 
 Events carry no free text that a client must interpret.  Text belongs
 in gRPC status messages and in logs.  (ER3)
@@ -1126,7 +1092,7 @@ in gRPC status messages and in logs.  (ER3)
 The proto files' comments give each field's meaning and range.  A few
 rules they cannot express are noted here.
 
-**AX.25.**  A path given in `Dial` is the caller's choice of
+**AX.25.**  A path given in `Connect` is the caller's choice of
 digipeaters, and the provider follows it as given; the path on a
 `Ring` is the reply path, already reversed.  What a link settles on
 may differ from what was asked, since XID negotiation can lower values
@@ -1171,16 +1137,15 @@ the port are told with `PortChanged`.
 ### Calling a Station Through a Digipeater
 
 A client wants to call W1AW from N0CALL, through the digipeater K1ABC.
-After registering, it calls `Dial` with an AX.25 request naming W1AW
-as the destination, N0CALL as the source, and a route of port `vhf`
-through K1ABC, with a request ID of its choosing.  The stream that
+After registering, it binds an AX.25 endpoint for N0CALL, and calls
+`Connect` on it, naming W1AW as the destination and a route of port `vhf`
+through K1ABC.  The stream that
 comes back begins with the dialed call's descriptor, then shows its
 progress: the first SABM attempt, then a report that K1ABC was heard
 repeating it.  When W1AW answers, `Connected` arrives with the new
 circuit's descriptor and what was established, such as a largest
 packet of 256 bytes on an AFSK1200, HDLC link, and the stream ends.
-The client then opens `Attach` on the circuit, saying it has read
-nothing yet, and exchanges data.  When W1AW
+The client then opens `Attach` on the circuit, and exchanges data.  When W1AW
 disconnects, the client reads whatever the provider had acknowledged,
 then `Closed` with the reason `DISCONNECTED`.
 
@@ -1192,9 +1157,10 @@ provider would disconnect the link at once.
 ### Answering NET/ROM Calls
 
 A node is to answer NET/ROM calls to GB7XYZ, alias XYZBBS.  The
-station's identity names the NET/ROM node, so the provider is already
-broadcasting NODES.  The node program binds a NET/ROM endpoint for
-GB7XYZ, advertising XYZBBS, and opens `Listen` on it.  When GB7ABC
+station's identity names GB7XYZ as the NET/ROM node.  The node program
+binds a NET/ROM endpoint for GB7XYZ, advertising XYZBBS, and opens
+`Listen` on it, and from then on the provider broadcasts NODES; it
+announces the node only while a client listens at the node's address.  When GB7ABC
 sends a CONNECT REQUEST on behalf of its user G4ABC, a `Ring` arrives
 naming them.  The node answers, and gets a circuit; or rejects, and
 GB7ABC receives a CONNECT ACK with the choke flag; or does neither,
@@ -1203,16 +1169,14 @@ and `Unanswered` arrives.
 
 ### Losing the Connection
 
-A client with a connected circuit loses its connection to the provider
-for five seconds.  The circuit stays up, and the provider holds the far
-end off once its window fills.  The client reconnects, resumes its
-client, and attaches to the circuit again, saying it had read 4096
-bytes.  The provider had delivered 4396 on the lost stream, and had
-accepted 812 bytes of the client's data, so it answers with `Attached`
-reporting 812, then a `Loss` of 300 bytes.  The client resends what it
-had written after its first 812 bytes, and carries on.  A call it had
-been dialing in the meantime has gone on, and sending the same `Dial`
-again, with the same request ID, shows where it stands.
+A client is listening at N0CALL-1, has a connected circuit, and is
+placing another call when its connection to the provider fails.  All of
+its streams end, and so does everything it held.  The provider stops
+answering for N0CALL-1 and abandons the call being placed.  It sends what
+it had already accepted for the circuit, waits for the far end to
+acknowledge it, and disconnects.  The far end sees an ordinary
+disconnection.  When the program reaches the provider again it registers
+as a new client, binds N0CALL-1, and listens.
 
 ### APRS
 
@@ -1238,8 +1202,8 @@ client answers it, and each is answered or rejected exactly once.  A
 circuit closed in an orderly way, by the client or by the provider on
 the client's behalf, has had everything the client wrote acknowledged
 by the far end.  A client that reads `Closed` has read everything the
-far end sent, or has been told exactly how much it missed.  Nothing
+far end sent, or has been told of any loss.  Nothing
 follows `Closed` on a stream, and a circuit's cause does not change
 once it has closed.  A client that abandons a call never sees it
-connect.  And no link is ever left without an owner: once a client is
-reaped, everything it held is ended and its links come down.
+connect.  And no link is ever left without an owner: once a client has
+ended, everything it held is ended and its links come down.
