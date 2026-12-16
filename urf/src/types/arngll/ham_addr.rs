@@ -229,6 +229,38 @@ impl fmt::Debug for HamAddr {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Group {
+    Ipv4([u8; 3]),
+    Ipv6([u8; 7]),
+}
+
+impl Group {
+    pub fn of(address: HamAddr) -> Option<Self> {
+        let [_, a, b, c, d, e, f, g] = address.0;
+        match address.kind() {
+            Kind::Ipv4Multicast => Some(Self::Ipv4([c, b, a])),
+            Kind::Ipv6Multicast => Some(Self::Ipv6([g, f, e, d, c, b, a])),
+            Kind::Empty | Kind::Station | Kind::Short(_) | Kind::Broadcast | Kind::Reserved => None,
+        }
+    }
+}
+
+impl From<Group> for HamAddr {
+    fn from(group: Group) -> Self {
+        Self(match group {
+            Group::Ipv4([c, b, a]) => [0xFB, a, b, c, 0, 0, 0, 0],
+            Group::Ipv6([g, f, e, d, c, b, a]) => [0xFA, a, b, c, d, e, f, g],
+        })
+    }
+}
+
+impl fmt::Display for Group {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        HamAddr::from(*self).fmt(f)
+    }
+}
+
 fn zero_tail_kind(first: u16) -> Kind {
     match first {
         0 => Kind::Empty,

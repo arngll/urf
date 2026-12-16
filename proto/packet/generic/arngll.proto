@@ -11,16 +11,25 @@ message Address {
 
 message AllStations {}
 
+message Group {
+  oneof family {
+    bytes ipv4 = 1;
+    bytes ipv6 = 2;
+  }
+}
+
 message Destination {
   oneof to {
     Address station = 1;
     AllStations all_stations = 2;
+    Group group = 3;
   }
 }
 
 message Name {
   Address address = 1;
   string port = 2;      // TY8
+  repeated Group groups = 3;
 }
 
 message Send {

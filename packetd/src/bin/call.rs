@@ -192,7 +192,9 @@ impl Args {
             };
             let port = port::Name::parse(port)?;
             let bound = match self.protocol {
-                Protocol::Arngll => Bound::Arngll(arngll::Name { address: ham(from)?, port }),
+                Protocol::Arngll => {
+                    Bound::Arngll(arngll::Name { address: ham(from)?, port, groups: Vec::new() })
+                }
                 Protocol::Ax25 => {
                     Bound::Ax25(ax25::Name { station: id(from)?.into(), ports: vec![port] })
                 }
@@ -273,6 +275,7 @@ fn arngll_shown(packet: &arngll::Received) -> String {
     let destination = match &packet.destination {
         arngll::Destination::Station(station) => station.to_string(),
         arngll::Destination::AllStations => "all stations".into(),
+        arngll::Destination::Group(group) => format!("group {group}"),
     };
     let relayed = packet.relayed.as_ref().map(|relayed| {
         let way = relayed.direction.map(|way| format!(", {way}")).unwrap_or_default();

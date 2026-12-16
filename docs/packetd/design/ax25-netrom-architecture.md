@@ -4409,9 +4409,9 @@ monitor reads a numbered frame by that modulus.  A frame that no link
 of ours sends or receives is read modulo 8 and says that its modulus
 is not known.  What cannot be decoded is given as its bytes, and so is
 an ARNGLL frame the interface has no message for: a beacon, a MAC
-command, an acknowledgment, or a data frame to a multicast group.  The
-stations heard are a received frame's source, each AX.25 digipeater
-marked as having repeated it, and an ARNGLL relay that has sent it on.
+command, or an acknowledgment.  The stations heard are a received
+frame's source, each AX.25 digipeater marked as having repeated it, and
+an ARNGLL relay that has sent it on.
 
 The filter is applied before anything is queued, so a watcher falls
 behind only on what it asked for.  Its subscribers are
@@ -4599,11 +4599,12 @@ A port acknowledges an ARNGLL frame sent to an address bound on it, as
 it does one sent to its own, whether or not the endpoint has a `Listen`
 open: the acknowledgment says that the station has the frame, and the
 endpoint counts what its client does not take.  A frame sent to a
-multicast group goes to no endpoint, since the interface names none.  A
-client that gives up on a `SendPkt` waiting for an acknowledgment stops
-the resending.  On a secured port, a destination with which no key is
-shared, and a payload that cannot be sealed, are malformed, and a frame
-counter that is used up or cannot be saved is `NO_ROOM`.
+multicast group is not acknowledged, and one that no endpoint on its
+port has named goes to none.  A client that gives up on a `SendPkt`
+waiting for an acknowledgment stops the resending.  On a secured port, a
+destination with which no key is shared, and a payload that cannot be
+sealed, are malformed, and a frame counter that is used up or cannot be
+saved is `NO_ROOM`.
 
 **A smaller MTU announced.**  A beacon's PHY-MTU bounds a whole ARNGLL
 frame, so what a port publishes as its largest frame is that MTU less

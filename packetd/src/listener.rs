@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use urf::types::arngll::HamAddr;
+use urf::types::arngll::{Group, HamAddr};
 use urf::types::rose;
 use urf::types::station;
 use urf::wire::link::{Mode, Port};
@@ -243,7 +243,18 @@ struct Registered {
 struct Addressed {
     port: port::Num,
     address: HamAddr,
+    groups: Vec<Group>,
     packets: async_channel::Sender<Told<arngll::Received>>,
+}
+
+impl Addressed {
+    fn hears(&self, destination: arngll::Destination) -> bool {
+        match destination {
+            arngll::Destination::Station(address) => self.address == address.ham_addr(),
+            arngll::Destination::AllStations => true,
+            arngll::Destination::Group(group) => self.groups.contains(&group),
+        }
+    }
 }
 
 /// Every listener the session daemon has registered.
@@ -277,11 +288,12 @@ impl Listeners {
         &self,
         port: port::Num,
         address: HamAddr,
+        groups: Vec<Group>,
     ) -> (Id, Arrivals<arngll::Received>) {
         let (packets, arrivals) = async_channel::unbounded();
         let id = self.next();
         let mut table = self.addressed.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        table.insert(id, Addressed { port, address, packets });
+        table.insert(id, Addressed { port, address, groups, packets });
         (id, Arrivals(arrivals))
     }
 
@@ -329,15 +341,12 @@ impl Listeners {
 
     pub(crate) fn deliver_arngll(&self, packet: &arngll::Received, port: port::Num) {
         let table = self.addressed.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let destination = packet.destination.ham_addr();
-        let mut on_port = table.values().filter(|open| open.port == port);
-        if destination.is_unicast() {
-            if let Some(open) = on_port.find(|open| open.address == destination) {
-                let _ = open.packets.try_send(Told::Arrived(packet.clone()));
-            }
-            return;
-        }
-        for open in on_port {
+        let hearing = table.values().filter(|o| o.port == port && o.hears(packet.destination));
+        let most = match packet.destination {
+            arngll::Destination::Station(_) => 1,
+            arngll::Destination::AllStations | arngll::Destination::Group(_) => usize::MAX,
+        };
+        for open in hearing.take(most) {
             let _ = open.packets.try_send(Told::Arrived(packet.clone()));
         }
     }

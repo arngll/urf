@@ -61,6 +61,7 @@ fn arngll_path(frame: &arngll::Frame) -> String {
     let to = match frame.destination {
         arngll::Destination::Station(address) => address.to_string(),
         arngll::Destination::AllStations => "all".to_owned(),
+        arngll::Destination::Group(group) => format!("group {group}"),
     };
     let via = frame.relayed.map(|relayed| match relayed.direction {
         Some(direction) => format!(" via {} ({direction})", relayed.relay),

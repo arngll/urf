@@ -31,7 +31,7 @@ mod ham_char;
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;
 
-pub use ham_addr::{Error as HamAddrError, HamAddr, Kind};
+pub use ham_addr::{Error as HamAddrError, Group, HamAddr, Kind};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Address(HamAddr);

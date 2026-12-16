@@ -5,8 +5,8 @@ use packet_api::v1;
 
 use super::calls::Endpoint;
 use super::link::{Mode, Port, Reception};
-use super::{Malformed, moment, optional, port_name, required};
-use crate::types::arngll::{Address, HamAddr};
+use super::{Malformed, each, moment, optional, port_name, required, wires};
+use crate::types::arngll::{Address, Group, HamAddr};
 use crate::types::{port, time};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,6 +23,35 @@ impl TryFrom<v1::arngll::Address> for Address {
 impl From<Address> for v1::arngll::Address {
     fn from(address: Address) -> Self {
         Self { address: address.to_string() }
+    }
+}
+
+fn octets<const N: usize>(field: &str, octets: &Bytes) -> Result<[u8; N], Malformed> {
+    let refused = || Malformed::new(field, format!("{} octets and not {N}", octets.len()));
+    octets.as_ref().try_into().map_err(|_| refused())
+}
+
+impl TryFrom<v1::arngll::Group> for Group {
+    type Error = Malformed;
+
+    fn try_from(group: v1::arngll::Group) -> Result<Self, Malformed> {
+        use v1::arngll::group::Family;
+        match group.family.ok_or_else(|| Malformed::absent("family"))? {
+            Family::Ipv4(end) => octets("ipv4", &end).map(Self::Ipv4),
+            Family::Ipv6(end) => octets("ipv6", &end).map(Self::Ipv6),
+        }
+    }
+}
+
+impl From<Group> for v1::arngll::Group {
+    fn from(group: Group) -> Self {
+        use v1::arngll::group::Family;
+        Self {
+            family: Some(match group {
+                Group::Ipv4(end) => Family::Ipv4(Bytes::copy_from_slice(&end)),
+                Group::Ipv6(end) => Family::Ipv6(Bytes::copy_from_slice(&end)),
+            }),
+        }
     }
 }
 
@@ -47,6 +76,7 @@ impl From<Endpoint<Arngll>> for v1::arngll::Endpoint {
 pub struct Name {
     pub address: Address,
     pub port: port::Name,
+    pub groups: Vec<Group>,
 }
 
 impl TryFrom<v1::arngll::Name> for Name {
@@ -56,13 +86,18 @@ impl TryFrom<v1::arngll::Name> for Name {
         Ok(Self {
             address: required(name.address, "address")?,
             port: port_name("port", &name.port)?,
+            groups: each(name.groups, "groups")?,
         })
     }
 }
 
 impl From<Name> for v1::arngll::Name {
     fn from(name: Name) -> Self {
-        Self { address: Some(name.address.into()), port: name.port.into() }
+        Self {
+            address: Some(name.address.into()),
+            port: name.port.into(),
+            groups: wires(name.groups),
+        }
     }
 }
 
@@ -138,6 +173,7 @@ impl From<EndpointStatus> for v1::arngll::EndpointStatus {
 pub enum Destination {
     Station(Address),
     AllStations,
+    Group(Group),
 }
 
 impl Destination {
@@ -145,7 +181,8 @@ impl Destination {
         if address == HamAddr::BROADCAST {
             Some(Self::AllStations)
         } else {
-            Address::of(address).map(Self::Station)
+            let group = || Group::of(address).map(Self::Group);
+            Address::of(address).map(Self::Station).or_else(group)
         }
     }
 
@@ -153,6 +190,7 @@ impl Destination {
         match self {
             Self::Station(address) => address.ham_addr(),
             Self::AllStations => HamAddr::BROADCAST,
+            Self::Group(group) => group.into(),
         }
     }
 }
@@ -165,6 +203,7 @@ impl TryFrom<v1::arngll::Destination> for Destination {
         match destination.to.ok_or_else(|| Malformed::absent("to"))? {
             To::Station(address) => Ok(Self::Station(required(Some(address), "station")?)),
             To::AllStations(v1::arngll::AllStations {}) => Ok(Self::AllStations),
+            To::Group(group) => Ok(Self::Group(required(Some(group), "group")?)),
         }
     }
 }
@@ -176,6 +215,7 @@ impl From<Destination> for v1::arngll::Destination {
             to: Some(match destination {
                 Destination::Station(address) => To::Station(address.into()),
                 Destination::AllStations => To::AllStations(v1::arngll::AllStations {}),
+                Destination::Group(group) => To::Group(group.into()),
             }),
         }
     }

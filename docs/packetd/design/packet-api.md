@@ -328,8 +328,11 @@ digipeaters.  A NET/ROM address names both a node and a user, each a
 callsign and SSID, and a node may also be known by an alias.  A ROSE
 address is an X.121 address together with a callsign, and a ROSE call
 may carry a path of up to six digipeaters.  An ARNGLL address is a
-HAM-64 address, and an ARNGLL frame is addressed either to one station
-or to all stations.
+HAM-64 address, and an ARNGLL frame is addressed to one station, to all
+stations, or to a multicast group.  A group belongs to IPv4 or to IPv6,
+and is named by the last three octets of the IPv4 multicast address or
+the last seven of the IPv6 one, in the order the address is written,
+since that is all of the address that a HAM-64 address can hold.
 
 The values themselves are constrained as follows.  A callsign is one
 to six characters drawn from `A` to `Z` and `0` to `9`; clients send
@@ -439,7 +442,8 @@ SSID of the callsign; one that names its SSID may also name aliases to
 advertise in NODES broadcasts, each with its quality, while one that
 leaves it open may not, since a broadcast must say which station an
 alias stands for.  A ROSE endpoint names an X.121 address and a
-callsign.  An ARNGLL endpoint names an address on a port.  An endpoint
+callsign.  An ARNGLL endpoint names an address on a port, and any
+multicast groups whose packets it wants.  An endpoint
 always names a callsign; there is no endpoint for every callsign at
 once, since on a shared channel that would mean answering other
 stations' calls.  (BN1)
@@ -825,7 +829,10 @@ none is delivered back to an endpoint at this station.  (BN5)
 A packet received is delivered to the one endpoint that names its
 destination most specifically on the port it arrived on, once every
 digipeater in its path has repeated it.  An ARNGLL packet addressed to
-all stations is delivered to every ARNGLL endpoint on its port.
+all stations is delivered to every ARNGLL endpoint on its port, and one
+addressed to a group to every endpoint on its port that named the group
+when it was bound.  No acknowledgment is asked of all stations, or of a
+group, unless the client says so.
 
 A client may also send a **raw** AX.25 frame from an endpoint: any
 control field, any PID, any digipeater flags.  The endpoint's name
@@ -885,7 +892,8 @@ port it is bound on, or, when its SSID is open, every SSID of the
 callsign that no other endpoint names.  A NET/ROM endpoint holds its
 callsign and its aliases across all ports; a ROSE endpoint holds its
 X.121 address and callsign; an ARNGLL endpoint holds its address on
-its port.  Each protocol's names are its own, so a NET/ROM endpoint
+its port, but not the groups it names, which any number of endpoints
+may share.  Each protocol's names are its own, so a NET/ROM endpoint
 and an AX.25 endpoint of the same callsign may belong to different
 clients.  An AX.25 circuit holds its link, meaning its port and the
 addresses at each end, and so does an AX.25 call that is still being
@@ -1146,9 +1154,9 @@ T1, T2 and T3 are from one second to one hour, and the idle timeout at
 most a day.
 
 **ARNGLL.**  ARNGLL has endpoints, unconnected packets and the
-monitor, and no calls.  The monitor decodes data frames sent to a
-station or to all stations, and gives every other ARNGLL frame as its
-bytes.  A port's largest frame can change while it
+monitor, and no calls.  The monitor decodes data frames, whether sent
+to a station, to all stations or to a group, and gives every other
+ARNGLL frame as its bytes.  A port's largest frame can change while it
 runs, when a network beacon announces a smaller MTU, and endpoints on
 the port are told with `PortChanged`.
 

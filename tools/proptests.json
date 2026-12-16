@@ -636,6 +636,10 @@
     "round_trip": "urf wire::tests::properties::monitor_event::comes_back",
     "never_panics": "urf wire::tests::properties::monitor_event::altered_parses_or_is_refused"
   },
+  "urf/src/wire/arngll.rs::Group": {
+    "round_trip": "urf wire::tests::properties::arngll_bind::comes_back",
+    "never_panics": "urf wire::tests::properties::arngll_bind::altered_parses_or_is_refused"
+  },
   "urf/src/wire/arngll.rs::ListenEvent": {
     "round_trip": "urf wire::tests::properties::arngll_listen_event::comes_back",
     "never_panics": "urf wire::tests::properties::arngll_listen_event::altered_parses_or_is_refused"

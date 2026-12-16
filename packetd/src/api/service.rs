@@ -403,7 +403,8 @@ impl Service {
         let mut live = self.live();
         let issued = self.0.clients.issue(contact.client())?;
         live.names.hold(issued.owner, &names)?;
-        let (listener, packets) = self.0.switch.listeners().open_arngll(port, address);
+        let (listener, packets) =
+            self.0.switch.listeners().open_arngll(port, address, bind.name.groups.clone());
         let endpoint = endpoint::hearing(
             packets,
             arngll::ListenEvent::Received,
