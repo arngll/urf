@@ -18,7 +18,8 @@
 use bytes::Bytes;
 use urf_protocol::ax25::Pid;
 
-use super::CallKey;
+use super::{CallKey, Setting};
+use crate::served::Held;
 use crate::session::{self, NotTaken, Received};
 
 /// One side of a splice: its session, what it said that the other side
@@ -44,7 +45,12 @@ pub(super) struct Splice {
     call: End,
     user: End,
     /// The call held unanswered until the user's link is up.
-    holding: Option<CallKey>,
+    holding: Option<Unanswered>,
+}
+
+pub(super) enum Unanswered {
+    Call(CallKey),
+    Here(Held<Setting>),
 }
 
 /// What became of a call held for a user's link.
@@ -64,10 +70,14 @@ impl Splice {
         Self { call: End::new(call), user: End::new(user), holding: None }
     }
 
-    /// Splice them, the call on `key` held unanswered until the user's
-    /// link is up.
-    pub(super) fn holding(call: session::Session, user: session::Session, key: CallKey) -> Self {
-        Self { holding: Some(key), ..Self::new(call, user) }
+    /// Splice them, the call held unanswered until the user's link is
+    /// up.
+    pub(super) fn holding(
+        call: session::Session,
+        user: session::Session,
+        unanswered: Unanswered,
+    ) -> Self {
+        Self { holding: Some(unanswered), ..Self::new(call, user) }
     }
 
     /// Pass what each side has said to the other, as far as it takes
@@ -80,7 +90,7 @@ impl Splice {
 
     /// The held call and what became of it, once the user's link is up
     /// or has ended, whether or not it came up first.
-    pub(super) fn answered(&mut self) -> Option<(CallKey, Answer)> {
+    pub(super) fn answered(&mut self) -> Option<(Unanswered, Answer)> {
         // A link that came up and ended before this look has ended:
         // accepting the call then would leave it with no link to splice
         // it to.
@@ -90,7 +100,7 @@ impl Splice {
             None if self.user.up => Answer::Answered,
             None => return None,
         };
-        self.holding.take().map(|key| (key, answer))
+        self.holding.take().map(|unanswered| (unanswered, answer))
     }
 }
 

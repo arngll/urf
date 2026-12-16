@@ -60,7 +60,7 @@ use crate::switch::{self, Owner, Tapped};
 use crate::timers::Timers;
 
 mod splice;
-use splice::{Answer, Splice};
+use splice::{Answer, Splice, Unanswered};
 
 /// A link with this much waiting for it is pressed: the sessions of
 /// the calls on it are not read until it drains.  What waits is never
@@ -1013,27 +1013,34 @@ impl Rose {
     /// is not this switch's (W2VY, Addressing), so the user can call
     /// back the way the call came; the two are spliced.
     fn put_through_to_user(&mut self, key: CallKey, port: port::Num, facilities: Facilities) {
-        let (user, caller) = (facilities.called.call, facilities.calling.call);
-        let Some(me) = self.switch.identity_on(port) else {
-            self.refuse(key, Cause::NotObtainable);
-            return;
-        };
-        let mut repeated = access::fields(facilities.calling.address, self.address);
-        repeated.reverse();
-        repeated.push(me.id());
-        let route = switch::Route::along(repeated, facilities.called.digis.clone());
-        match self.switch.place_for_user(port, user, caller, route) {
+        match self.link_to_user(port, &facilities.called, &facilities.calling) {
             Ok(link) => {
-                info!(lci = %key.1, %user, %caller, "ROSE: a call put through to a user");
                 let (attachment, call) = session::attach();
-                self.splices.push(Splice::holding(call, link, key));
+                self.splices.push(Splice::holding(call, link, Unanswered::Call(key)));
                 self.take_call(key, facilities, attachment, true);
             }
-            Err(e) => {
-                warn!(lci = %key.1, %user, error = ?e, "ROSE: no link to be had to a user");
-                self.refuse(key, Cause::NetworkCongestion);
-            }
+            Err(cause) => self.refuse(key, cause),
         }
+    }
+
+    fn link_to_user(
+        &self,
+        port: port::Num,
+        called: &Party,
+        calling: &Party,
+    ) -> Result<session::Session, Cause> {
+        let (user, caller) = (called.call, calling.call);
+        let me = self.switch.identity_on(port).ok_or(Cause::NotObtainable)?;
+        let mut repeated = access::fields(calling.address, self.address);
+        repeated.reverse();
+        repeated.push(me.id());
+        let route = switch::Route::along(repeated, called.digis.clone());
+        let link = self.switch.place_for_user(port, user, caller, route).map_err(|e| {
+            warn!(%port, %user, error = ?e, "ROSE: no link to be had to a user");
+            Cause::NetworkCongestion
+        })?;
+        info!(%port, %user, %caller, "ROSE: a call put through to a user");
+        Ok(link)
     }
 
     /// A CALL REQUEST for another node, switched to the first neighbor
@@ -1246,14 +1253,22 @@ impl Rose {
             answered.extend(splice.answered());
             !over
         });
-        for (key, answer) in answered {
-            match answer {
-                Answer::Answered => {
+        for (unanswered, answer) in answered {
+            let refused = match answer {
+                Answer::Answered => None,
+                Answer::Refused => Some(Cause::NumberBusy),
+                Answer::Absent => Some(Cause::ShipAbsent),
+            };
+            match (unanswered, refused) {
+                (Unanswered::Call(key), None) => {
                     self.drive(key, Call::accept);
                     self.deliver(key, up(key));
                 }
-                Answer::Refused => self.drive(key, |c| c.clear(Cause::NumberBusy, 0)),
-                Answer::Absent => self.drive(key, |c| c.clear(Cause::ShipAbsent, 0)),
+                (Unanswered::Call(key), Some(cause)) => self.drive(key, |c| c.clear(cause, 0)),
+                (Unanswered::Here(held), None) => drop(held.answer()),
+                (Unanswered::Here(held), Some(cause)) => {
+                    held.refuse(Some(Clear { cause: cause.into(), diagnostic: 0 }));
+                }
             }
         }
     }
@@ -1287,8 +1302,12 @@ impl Rose {
     fn place(&mut self, placing: Placing, attachment: Attachment) {
         let dst = placing.called.address;
         let user = placing.calling;
-        if dst == self.address || self.serves(dst, placing.called.call) {
-            self.over_the_loopback(dst, placing.called.call, user, attachment, placing.options);
+        let bound = self.serves(dst, placing.called.call);
+        if bound || self.takes_calls_for(dst) {
+            match self.user_port.filter(|_| !bound) {
+                Some(port) => self.call_user_here(port, placing, attachment),
+                None => self.over_the_loopback(placing, attachment),
+            }
             return;
         }
         let mut alternatives = self.alternatives(&dst, None);
@@ -1296,11 +1315,7 @@ impl Rose {
             Ok(next) => next,
             Err(cause) => {
                 warn!(%dst, ?cause, "ROSE: no neighbor can take the call");
-                let told = placing.user_called.map(|called| Received::Data {
-                    pid: Pid::NoLayer3,
-                    data: failure(called, cause),
-                });
-                attachment.finish(Vec::from_iter(told), closed_for(cause));
+                not_placed(attachment, placing.user_called, cause);
                 return;
             }
         };
@@ -1336,16 +1351,30 @@ impl Rose {
         self.switch.listeners().answers_at(crate::listener::Kind::Rose, called)
     }
 
-    /// Hand a call from `user` to `dst`, an address served here, to the
-    /// listeners over the loopback.
-    fn over_the_loopback(
-        &self,
-        dst: Address,
-        callsign: station::Id,
-        user: station::Id,
-        attachment: Attachment,
-        asked: Settings<Setting>,
-    ) {
+    fn call_user_here(&mut self, port: port::Num, placing: Placing, attachment: Attachment) {
+        let Placing { called, calling, calling_digis, user_called, options } = placing;
+        let calling = Party { address: self.address, call: calling, digis: calling_digis };
+        match self.link_to_user(port, &called, &calling) {
+            Ok(link) => {
+                let (theirs, call) = session::attach();
+                let held = crate::loopback::hold_for(
+                    attachment,
+                    theirs,
+                    called.address,
+                    UNWANTED.into(),
+                    options,
+                );
+                self.splices.push(Splice::holding(call, link, Unanswered::Here(held)));
+            }
+            Err(cause) => not_placed(attachment, user_called, cause),
+        }
+    }
+
+    /// Hand a call to an address served here to the listeners over the
+    /// loopback.
+    fn over_the_loopback(&self, placing: Placing, attachment: Attachment) {
+        let (dst, callsign) = (placing.called.address, placing.called.call);
+        let user = placing.calling;
         info!(%dst, %user, "ROSE: a call to this node, over the loopback");
         let (here, node) = (self.address, self.node);
         crate::loopback::hand_over(
@@ -1353,7 +1382,7 @@ impl Rose {
             attachment,
             dst,
             UNWANTED.into(),
-            asked,
+            placing.options,
             |held| crate::listener::Incoming::Rose {
                 port: crate::port::LOCAL,
                 called: dst,
@@ -1634,6 +1663,12 @@ fn log_where_it_failed(key: CallKey, facilities: &[u8]) {
                 "ROSE: a clear with facilities that do not parse")
         }
     }
+}
+
+fn not_placed(attachment: Attachment, user_called: Option<station::Id>, cause: Cause) {
+    let told = user_called
+        .map(|called| Received::Data { pid: Pid::NoLayer3, data: failure(called, cause) });
+    attachment.finish(Vec::from_iter(told), closed_for(cause));
 }
 
 /// What a far end's clear means to the session: a link out of order

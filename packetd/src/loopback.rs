@@ -32,7 +32,7 @@ use urf::wire::{Bounded, Setting, Settings, ax25, netrom, rose};
 
 use crate::listener::{Incoming, Listeners};
 use crate::port;
-use crate::served::{Decision, Held, LARGEST_PACKET, Reply};
+use crate::served::{Abandoning, Decision, Held, LARGEST_PACKET, Reply};
 use crate::session::{
     self, Ask, Asked, Attachment, Clear, Closed, Established, Figures, Received, Request, Tuning,
 };
@@ -118,31 +118,76 @@ pub(crate) fn hand_over<S: Loops + Send + 'static>(
     asked: Settings<S>,
     call: impl FnOnce(Held<S>) -> Incoming,
 ) {
-    let named = dialled.to_string();
-    let (decide, decided) = crossbeam_channel::bounded(1);
-    let (held, abandoning) = Held::new(move |decision| {
-        let _ = decide.send(decision);
-    });
+    let (held, ringing) = Ringing::new(ours, dialled, refused, asked);
     if listeners.offer(call(held)).is_err() {
-        info!(dialled = %named, "nobody answers there");
-        ours.send_closed(Closed::NoRoute);
+        info!(dialled = %ringing.dialled, "nobody answers there");
+        ringing.caller.send_closed(Closed::NoRoute);
         return;
     }
-    std::thread::Builder::new()
-        .name(format!("loopback {named}"))
-        .spawn(move || match ring(&ours, &decided) {
+    ringing.start(None);
+}
+
+pub(crate) fn hold_for<S: Loops + Send + 'static>(
+    ours: Attachment,
+    theirs: Attachment,
+    dialled: impl std::fmt::Display,
+    refused: Closed,
+    asked: Settings<S>,
+) -> Held<S> {
+    let (held, ringing) = Ringing::new(ours, dialled, refused, asked);
+    ringing.start(Some(theirs));
+    held
+}
+
+struct Ringing<S> {
+    caller: Attachment,
+    dialled: String,
+    refused: Closed,
+    asked: Settings<S>,
+    decided: crossbeam_channel::Receiver<Decision<S>>,
+    abandoning: Abandoning,
+}
+
+impl<S: Loops + Send + 'static> Ringing<S> {
+    fn new(
+        caller: Attachment,
+        dialled: impl std::fmt::Display,
+        refused: Closed,
+        asked: Settings<S>,
+    ) -> (Held<S>, Self) {
+        let (decide, decided) = crossbeam_channel::bounded(1);
+        let (held, abandoning) = Held::new(move |decision| {
+            let _ = decide.send(decision);
+        });
+        let dialled = dialled.to_string();
+        (held, Self { caller, dialled, refused, asked, decided, abandoning })
+    }
+
+    fn start(self, called: Option<Attachment>) {
+        std::thread::Builder::new()
+            .name(format!("loopback {}", self.dialled))
+            .spawn(move || self.run(called))
+            .expect("a thread for the loopback");
+    }
+
+    fn run(self, called: Option<Attachment>) {
+        let Self { caller, dialled, refused, asked, decided, abandoning } = self;
+        match ring(&caller, &decided) {
             Rung::Accepted(reply, answered, written) => {
-                let (theirs, callee) = session::attach();
-                reply.send(Some(callee));
-                join(End::new(ours, &asked), End::new(theirs, &answered), written, &named);
+                let called = called.unwrap_or_else(|| {
+                    let (attachment, callee) = session::attach();
+                    reply.send(Some(callee));
+                    attachment
+                });
+                join(End::new(caller, &asked), End::new(called, &answered), written, &dialled);
             }
-            Rung::Refused(clear) => ours.send_closed(clear.map_or(refused, Closed::from)),
+            Rung::Refused(clear) => caller.send_closed(clear.map_or(refused, Closed::from)),
             Rung::GivenUp(clear) => {
                 abandoning.abandon(clear.map_or(Closed::Normal, Closed::from));
-                ours.send_closed(Closed::Normal);
+                caller.send_closed(Closed::Normal);
             }
-        })
-        .expect("a thread for the loopback");
+        }
+    }
 }
 
 enum Rung<S> {

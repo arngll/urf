@@ -388,7 +388,6 @@ impl<S: Send + 'static> Held<S> {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn answer(mut self) -> tokio::sync::oneshot::Receiver<Option<Session>> {
         self.accepted(Settings::default())
     }

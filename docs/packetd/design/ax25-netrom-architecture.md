@@ -3202,6 +3202,15 @@ for one that never answered or a link that failed.  Neither is a
 network-level cause, so no switch before this one tries another route
 for it.
 
+A call placed at this node, by a client or by a user through the switch,
+is treated as one off the air is when the address is this node's own or
+one it covers: the listeners have it first, and then the user on the
+user port, the calling address being this node's.  It is never sent to a
+neighbor.  The caller is told it is connected when the link to the user
+is up, and is cleared number busy or ship absent as a far end would be
+(`loopback::hold_for`).  With no listener and no user port there is no
+route.
+
 ```kdl
 rose {
     max-calls 50            // calls per neighbor, 1 to 4095; Linux held 50
