@@ -3872,6 +3872,27 @@ fn an_n1_asked_for_with_an_answer_bounds_what_is_sent_and_not_what_is_received()
 }
 
 #[test]
+fn a_station_told_no_limit_may_send_256_octets_to_a_link_whose_own_n1_is_less() {
+    let short = NegotiatedParams::v2_0_defaults().with_max_info_len(NonZeroU16::new(128).unwrap());
+    let mut ctx = ctx_with(short);
+    let silent = no_negotiation(&mut ctx);
+    assert!(matches!(silent, ConnectRequestResult::Sabm(..)));
+    assert_eq!(ctx.max_info_len(), 128, "a peer that does not negotiate raises nothing");
+
+    let mut ctx = ctx_with(short);
+    let sabm = remote_to_local::u_command(Unnumbered::Sabm, Poll::Poll);
+    let (mut conn, _) = Disconnected.on_sabm(&mut ctx, &sabm);
+    let heard = |octets: usize, ns| {
+        let pid = urf_protocol::ax25::Pid::NoLayer3;
+        IFrame::of(&inbound_i_frame_with_pid(ns, 0, pid, &vec![0xAA; octets]))
+    };
+    assert_eq!(conn.on_i_frame(&ctx, heard(256, 0)).indications, vec![]);
+    let effects = conn.on_i_frame(&ctx, heard(257, 1));
+    assert_eq!(effects.indications, vec![Indication::Error { code: ErrorCode::O }]);
+    assert_eq!(ctx.max_info_len(), 128);
+}
+
+#[test]
 fn a_window_narrowed_on_a_link_stays_so_when_the_peers_xid_starts_the_windows_over() {
     let of = |k| WindowSize::new(k, Modulus::Mod8).unwrap();
     let reset_to_four = |narrowed: Option<u8>| {
