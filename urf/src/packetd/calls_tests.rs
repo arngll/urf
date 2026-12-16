@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: ISC
+
+use super::*;
+use crate::packet_v1::Gone;
+
+fn clear(cause: u8, diagnostic: u8, local: bool) -> rose::Cleared {
+    rose::Cleared { cause: rose::Cause { cause, diagnostic }, local, failed_at: None }
+}
+
+#[test]
+fn how_a_circuit_ended_is_told_by_who_ended_it() {
+    let said = |cause: Cause<ax25::Ended>| closed::<Ax25>(Closed::Ended(cause)).to_string();
+    let by_protocol = [
+        (ax25::Ended::Disconnected, "by remote"),
+        (ax25::Ended::Shutdown, "by remote"),
+        (ax25::Ended::ShutdownUnacknowledged, "by remote"),
+        (ax25::Ended::TimedOut, "timeout"),
+        (ax25::Ended::Reset, "link failure: reset"),
+        (ax25::Ended::FrameReject, "link failure: frame reject"),
+    ];
+    for (why, told) in by_protocol {
+        assert_eq!(said(Cause::Protocol(why)), told, "{why:?}");
+    }
+    let by_packetd = [
+        (Local::Aborted, Reason::Normal),
+        (Local::Idle, Reason::Normal),
+        (Local::PortDown, Reason::LinkFailure),
+        (Local::Stopping, Reason::DaemonShutdown),
+        (Local::OwnerGone, Reason::DaemonFailure),
+    ];
+    for (why, reason) in by_packetd {
+        let close = closed::<Ax25>(Closed::Ended(Cause::Local(why)));
+        assert_eq!(close.reason, reason, "{why:?}");
+        assert_eq!(close.detail.is_empty(), reason == Reason::Normal, "{why:?}");
+    }
+    assert_eq!(
+        closed::<Netrom>(Closed::Ended(Cause::Protocol(netrom::Ended::TimedOut))).reason,
+        Reason::Timeout
+    );
+    assert_eq!(
+        closed::<Rose>(Closed::Ended(Cause::Protocol(clear(13, 5, false)))).to_string(),
+        "cleared, cause 13 diagnostic 5"
+    );
+    assert_eq!(
+        closed::<Ax25>(Closed::Gone(Gone::Forgotten)).to_string(),
+        "daemon failure: packetd no longer knows it"
+    );
+}
+
+#[test]
+fn a_loss_gives_its_bytes_when_they_are_known() {
+    assert_eq!(
+        lost::<Ax25>(Cause::Local(Local::Detached), Some(3)).to_string(),
+        "lost while detached: 3 bytes"
+    );
+    assert_eq!(
+        lost::<Ax25>(Cause::Protocol(ax25::Lost::Reassembly), None).to_string(),
+        "reassembly failed"
+    );
+}
+
+#[test]
+fn a_rose_reset_says_why_and_qualified_data_is_not_the_streams() {
+    let reset = packet::Received::<Rose>::Reset(rose::Cause { cause: 9, diagnostic: 1 });
+    let told = Reset { reason: ResetReason::Remote, detail: "cause 9 diagnostic 1".to_owned() };
+    assert_eq!(received(reset), Some(Received::Reset(told)));
+    let qualified = packet::Received::<Rose>::Qualified(bytes::Bytes::from_static(b"x"));
+    assert_eq!(received(qualified), None);
+}
+
+#[test]
+fn a_call_that_did_not_connect_says_why() {
+    let timed_out = packet::NotConnected::Failed(Cause::Protocol(netrom::NotConnected::TimedOut));
+    assert_eq!(not_connected::<Netrom>(timed_out), NotConnected::TimedOut);
+    let cleared = packet::NotConnected::Failed(Cause::Protocol(clear(13, 0, false)));
+    assert_eq!(not_connected::<Rose>(cleared).to_string(), "cleared, cause 13 diagnostic 0");
+}

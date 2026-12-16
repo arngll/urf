@@ -12,13 +12,13 @@ use urf::wire::OptionRefused;
 
 use super::*;
 
-struct Cable {
+pub(super) struct Cable {
     at: SocketAddr,
     to: watch::Sender<Option<SocketAddr>>,
 }
 
 impl Cable {
-    async fn to(station: &Station) -> Self {
+    pub(super) async fn to(station: &Station) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();
         let to = watch::Sender::new(Some(station.serve().await));
@@ -32,11 +32,15 @@ impl Cable {
         Self { at, to }
     }
 
-    fn cut(&self) {
+    pub(super) fn at(&self) -> SocketAddr {
+        self.at
+    }
+
+    pub(super) fn cut(&self) {
         self.to.send_replace(None);
     }
 
-    fn mend(&self, to: SocketAddr) {
+    pub(super) fn mend(&self, to: SocketAddr) {
         self.to.send_replace(Some(to));
     }
 
@@ -45,7 +49,7 @@ impl Cable {
     }
 }
 
-async fn registered(at: SocketAddr) -> Handle {
+pub(super) async fn registered(at: SocketAddr) -> Handle {
     Handle::register(urf::dial::dial_lazy(&at.into())).await.unwrap()
 }
 
@@ -59,7 +63,7 @@ async fn join(mut near: TcpStream, mut plugged: watch::Receiver<Option<SocketAdd
 }
 
 impl Station {
-    async fn serve(&self) -> SocketAddr {
+    pub(super) async fn serve(&self) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();
         let served = tonic::transport::Server::builder()
@@ -87,12 +91,12 @@ impl Station {
         }
     }
 
-    async fn client(&self) -> Handle {
+    pub(super) async fn client(&self) -> Handle {
         registered(self.serve().await).await
     }
 }
 
-async fn soon<T>(what: impl Future<Output = T>) -> T {
+pub(super) async fn soon<T>(what: impl Future<Output = T>) -> T {
     tokio::time::timeout(SOON, what).await.expect("it happens soon")
 }
 
@@ -100,7 +104,7 @@ fn here() -> ax25::Dial {
     ax25::Dial { destination: id("KZ2X-7"), port: None, ..to_w1aw("N7LEM") }
 }
 
-async fn ring(endpoint: &mut urf::packet_v1::Endpoint<Ax25>) -> Rung<Ax25> {
+pub(super) async fn ring(endpoint: &mut urf::packet_v1::Endpoint<Ax25>) -> Rung<Ax25> {
     match soon(endpoint.next()).await {
         Some(Arrival::Ring(rung)) => rung,
         other => panic!("{other:?} is not a ring"),
@@ -119,7 +123,7 @@ fn shutdown() -> Closed<Ax25> {
     Closed::Ended(Cause::Protocol(ax25::Ended::Shutdown))
 }
 
-fn disconnected() -> Closed<Ax25> {
+pub(super) fn disconnected() -> Closed<Ax25> {
     Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected))
 }
 

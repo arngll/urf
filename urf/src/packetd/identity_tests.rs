@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: ISC
 
-use packet_api::v0 as v1;
-use v1::route_add_request::Protocol as Add;
-
 use crate::config::Config;
+use crate::packet::identity::Identity;
+use crate::types::netrom::Alias;
+use crate::types::netrom::routing::Quality;
+use crate::types::station::testing::id;
+use crate::types::{arngll, port, rose::Address};
+use crate::wire::ax25::Path;
+use crate::wire::netrom::{self, NeighborSettings};
+use crate::wire::station::{self, Neighbor, PortIdentity};
+use crate::wire::{Bounded, rose};
 
 fn config(kdl: &str) -> Config {
     crate::config::parse_kdl_station_config(&format!("station {{ id \"N7LEM\" }}\n{kdl}"))
@@ -11,8 +17,22 @@ fn config(kdl: &str) -> Config {
         .into_config()
 }
 
-fn ax25(callsign: &str, ssid: u32) -> Option<v1::ax25::Address> {
-    Some(v1::ax25::Address { callsign: callsign.into(), ssid })
+fn vhf() -> port::Name {
+    port::Name::parse("vhf").unwrap()
+}
+
+fn vk2dot(inp3: bool) -> Neighbor {
+    Neighbor {
+        port: vhf(),
+        callsign: id("VK2DOT"),
+        via: Path::DIRECT,
+        mode: None,
+        netrom: Some(NeighborSettings { quality: Quality::new(200), inp3 }),
+    }
+}
+
+fn lemnod() -> netrom::Node {
+    netrom::Node { callsign: id("N7LEM-3"), alias: Some(Alias::parse("LEMNOD").unwrap()) }
 }
 
 #[test]
@@ -40,45 +60,31 @@ port "vhf" {
     digipeat "RELAY"
 }
 "#,
-    ))
-    .unwrap();
-    assert_eq!(
-        identity.configure(),
-        &v1::ConfigureRequest {
-            expected_generation: None,
-            netrom: Some(v1::netrom::Node {
-                callsign: ax25("N7LEM", 3),
-                alias: Some(v1::netrom::Alias { alias: "LEMNOD".into() }),
+    ));
+    let expected = Identity {
+        station: station::Identity {
+            netrom: Some(lemnod()),
+            rose: Some(rose::Node {
+                callsign: id("N7LEM"),
+                address: Address::parse("3100555123").unwrap(),
+                coverage: Vec::new(),
             }),
-            rose: Some(v1::rose::Node {
-                callsign: ax25("N7LEM", 0),
-                addresses: vec![v1::rose::Address { dnic: "3100".into(), number: "555123".into() }],
-            }),
-            arngll: Some(v1::arngll::Address { address: "N7LEM".into() }),
-            ports: vec![v1::PortIdentity {
-                port: "vhf".into(),
-                digipeat: vec![v1::ax25::Address { callsign: "RELAY".into(), ssid: 0 }],
-                callsign: ax25("N7LEM", 1),
+            arngll: Some(arngll::Address::parse("N7LEM").unwrap()),
+            ports: vec![PortIdentity {
+                port: vhf(),
+                digipeat: vec![id("RELAY")],
+                callsign: Some(id("N7LEM-1")),
             }],
-        }
-    );
-    assert_eq!(
-        identity.routes(),
-        [
-            Add::Netrom(v1::netrom::Route {
-                neighbour: ax25("VK2DOT", 0),
-                port: "vhf".into(),
-                quality: 200,
-                inp3: true,
-            }),
-            Add::Rose(v1::rose::Route {
-                prefix: Some(v1::rose::Address { dnic: "3100".into(), number: "000000".into() }),
-                digits: 4,
-                neighbour: ax25("VK2DOT", 0),
-                port: "vhf".into(),
-            }),
-        ]
-    );
+        },
+        neighbors: vec![vk2dot(true)],
+        routes: vec![rose::Route {
+            prefix: Address::parse("3100000000").unwrap(),
+            digits: Bounded::new(4).unwrap(),
+            neighbor: id("VK2DOT"),
+            port: vhf(),
+        }],
+    };
+    assert_eq!(identity, Some(expected));
 }
 
 const NETROM: &str = r#"
@@ -91,30 +97,21 @@ netrom {
 
 #[test]
 fn station_kdl_and_packetctl_kdl_read_one_netrom_block_alike() {
-    let station = super::identity(&config(NETROM)).unwrap();
-    let packetctl = crate::packet::identity::File::parse(NETROM).unwrap().identity;
-    let configure = v1::ConfigureRequest {
-        netrom: Some(v1::netrom::Node {
-            callsign: ax25("N7LEM", 3),
-            alias: Some(v1::netrom::Alias { alias: "LEMNOD".into() }),
-        }),
-        ..v1::ConfigureRequest::default()
+    let expected = Identity {
+        station: station::Identity { netrom: Some(lemnod()), ..Default::default() },
+        neighbors: vec![vk2dot(false)],
+        routes: Vec::new(),
     };
-    let routes = [Add::Netrom(v1::netrom::Route {
-        neighbour: ax25("VK2DOT", 0),
-        port: "vhf".into(),
-        quality: 200,
-        inp3: false,
-    })];
-    assert_eq!((station.configure(), station.routes()), (&configure, &routes[..]),);
-    assert_eq!((packetctl.configure(), packetctl.routes()), (&configure, &routes[..]));
+    assert_eq!(super::identity(&config(NETROM)).unwrap(), expected);
+    let packetctl = crate::packet::identity::File::parse(NETROM).unwrap().identity;
+    assert_eq!(packetctl, expected);
 }
 
 #[test]
 fn a_netrom_block_without_an_alias_gives_the_node_none() {
     let identity = super::identity(&config("netrom {\n    id \"N7LEM-3\"\n}\n")).unwrap();
     assert_eq!(
-        identity.configure().netrom,
-        Some(v1::netrom::Node { callsign: ax25("N7LEM", 3), alias: None })
+        identity.station.netrom,
+        Some(netrom::Node { callsign: id("N7LEM-3"), alias: None })
     );
 }

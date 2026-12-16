@@ -944,6 +944,8 @@ services {
 // audit sits on.
 
 use crate::config::parse_kdl_station_config;
+use crate::wire::station::PortIdentity;
+use crate::wire::{Bounded, rose};
 
 /// Parse through the auditing entry point.
 fn parse(kdl: &str) -> Result<crate::config::Config, crate::config::ConfigError> {
@@ -1783,7 +1785,7 @@ netrom {
     id "N7LEM-3"
     alias "LEMNOD"
     route "VK2DOT" port="vhf" quality=200 inp3=#true
-    route "G8BPQ-2" port="hf" quality=0
+    route "G8BPQ-2" port="hf" quality=1
 }
 rose {
     callsign "N7LEM"
@@ -1804,6 +1806,7 @@ port "hf" {}
     let id = |text: &str| station::Id::parse(text).unwrap();
     let port = |text: &str| crate::types::port::Name::parse(text).unwrap();
     let x121 = |text: &str| crate::types::rose::Address::parse(text).unwrap();
+    let quality = |worth| crate::types::netrom::routing::Quality::new(worth).unwrap();
     assert_eq!(
         config.netrom,
         Some(identity::Netrom {
@@ -1811,15 +1814,15 @@ port "hf" {}
             alias: Some(crate::types::netrom::Alias::parse("LEMNOD").unwrap()),
             routes: vec![
                 identity::NetromRoute {
-                    neighbour: id("VK2DOT"),
+                    neighbor: id("VK2DOT"),
                     port: port("vhf"),
-                    quality: 200,
+                    quality: quality(200),
                     inp3: true
                 },
                 identity::NetromRoute {
-                    neighbour: id("G8BPQ-2"),
+                    neighbor: id("G8BPQ-2"),
                     port: port("hf"),
-                    quality: 0,
+                    quality: quality(1),
                     inp3: false
                 },
             ],
@@ -1828,19 +1831,22 @@ port "hf" {}
     assert_eq!(
         config.rose,
         Some(identity::Rose {
-            callsign: id("N7LEM"),
-            addresses: vec![x121("3100555123")],
+            node: rose::Node {
+                callsign: id("N7LEM"),
+                address: x121("3100555123"),
+                coverage: Vec::new(),
+            },
             routes: vec![
-                identity::RoseRoute {
+                rose::Route {
                     prefix: x121("3100000000"),
-                    digits: identity::RoseDigits::new(4).unwrap(),
-                    neighbour: id("VK2DOT"),
+                    digits: Bounded::new(4).unwrap(),
+                    neighbor: id("VK2DOT"),
                     port: port("vhf"),
                 },
-                identity::RoseRoute {
+                rose::Route {
                     prefix: x121("2080000000"),
-                    digits: identity::RoseDigits::new(2).unwrap(),
-                    neighbour: id("G8BPQ"),
+                    digits: Bounded::new(2).unwrap(),
+                    neighbor: id("G8BPQ"),
                     port: port("hf"),
                 },
             ],
@@ -1850,12 +1856,12 @@ port "hf" {}
     assert_eq!(
         config.ports,
         vec![
-            identity::Port {
-                name: port("vhf"),
+            PortIdentity {
+                port: port("vhf"),
                 callsign: Some(id("N7LEM-1")),
                 digipeat: vec![id("N7LEM-7"), id("RELAY")],
             },
-            identity::Port { name: port("hf"), callsign: None, digipeat: Vec::new() },
+            PortIdentity { port: port("hf"), callsign: None, digipeat: Vec::new() },
         ]
     );
 }
@@ -1865,18 +1871,27 @@ fn a_route_says_what_is_wrong_with_it() {
     let refused = |kdl: &str| parse(kdl).unwrap_err().to_string();
     assert_eq!(
         refused(r#"netrom { id "N7LEM-3"; route "VK2DOT" port="vhf" quality=256 }"#),
-        "invalid value for netrom route: '256' (a quality is 0 to 255)"
+        "invalid value for netrom route: '256' (a quality is 1 to 255)"
+    );
+    assert_eq!(
+        refused(r#"netrom { id "N7LEM-3"; route "VK2DOT" port="vhf" quality=0 }"#),
+        "invalid value for netrom route: '0' (a quality is 1 to 255)"
     );
     assert_eq!(
         refused(r#"netrom { id "N7LEM-3"; route "VK2DOT" quality=200 }"#),
         "missing required parameter: netrom route port"
     );
+    assert_eq!(refused(r#"rose { callsign "N7LEM" }"#), "missing required parameter: rose address");
     assert_eq!(
-        refused(r#"rose { callsign "N7LEM"; route "31x0" via="VK2DOT" port="vhf" }"#),
+        refused(
+            r#"rose { callsign "N7LEM"; address "3100555123"; route "31x0" via="VK2DOT" port="vhf" }"#
+        ),
         "invalid value for rose route: '31x0' (a prefix is 1 to 10 digits)"
     );
     assert_eq!(
-        refused(r#"rose { callsign "N7LEM"; route "3100" via="VK2DOT" port="vhf" mask=11 }"#),
+        refused(
+            r#"rose { callsign "N7LEM"; address "3100555123"; route "3100" via="VK2DOT" port="vhf" mask=11 }"#
+        ),
         "invalid value for rose route: '11' (a mask is 0 to 10 digits)"
     );
 }

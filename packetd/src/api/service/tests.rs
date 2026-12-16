@@ -26,6 +26,7 @@ use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
 use crate::session;
 
+mod attached;
 mod client;
 mod info;
 mod modes;

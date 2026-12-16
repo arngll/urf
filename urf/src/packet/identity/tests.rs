@@ -1,43 +1,67 @@
 // SPDX-License-Identifier: ISC
 
 use super::*;
+use crate::types::rose::Address;
+use crate::types::station::testing::id;
+use crate::wire::Bounded;
 
-fn ax25(callsign: &str, ssid: u32) -> Option<v1::ax25::Address> {
-    Some(v1::ax25::Address { callsign: callsign.into(), ssid })
+fn port(name: &str) -> port::Name {
+    port::Name::parse(name).unwrap()
+}
+
+fn x121(digits: &str) -> Address {
+    Address::parse(digits).unwrap()
+}
+
+fn neighbor(callsign: &str, netrom: Option<NeighborSettings>) -> Neighbor {
+    Neighbor { port: port("vhf"), callsign: id(callsign), via: Path::DIRECT, mode: None, netrom }
+}
+
+fn status(neighbor: Neighbor, configured: bool) -> NeighborStatus {
+    NeighborStatus {
+        neighbor,
+        configured,
+        heard_in: None,
+        last_heard: None,
+        frames_sent: 0,
+        frames_received: 0,
+        bytes_sent: 0,
+        bytes_received: 0,
+        conditions: None,
+        quality: None,
+    }
+}
+
+fn quality(quality: u8) -> Option<NeighborSettings> {
+    Some(NeighborSettings { quality: Quality::new(quality), inp3: false })
+}
+
+fn route(prefix: &str, neighbor: &str) -> rose::Route {
+    rose::Route {
+        prefix: x121(prefix),
+        digits: Bounded::new(4).unwrap(),
+        neighbor: id(neighbor),
+        port: port("vhf"),
+    }
 }
 
 #[test]
-fn a_locked_route_the_configuration_does_not_name_is_stale() {
-    let kept = v1::netrom::Route {
-        neighbour: ax25("VK2DOT", 0),
-        port: "vhf".into(),
-        quality: 200,
-        inp3: false,
-    };
-    let neighbour = |callsign: &str, locked: bool| v1::netrom::Neighbour {
-        node: ax25(callsign, 0),
-        port: "vhf".into(),
-        quality: 100,
-        locked,
-        ..Default::default()
-    };
-    let tables = v1::RouteStatReply {
-        neighbours: vec![
-            neighbour("VK2DOT", true),
-            neighbour("G8BPQ", true),
-            neighbour("W1AW", false),
-        ],
-        ..Default::default()
-    };
+fn a_configured_neighbor_the_file_does_not_name_is_stale_and_a_learned_one_is_not() {
+    let table = [
+        status(neighbor("VK2DOT", quality(100)), true),
+        status(neighbor("G8BPQ", quality(100)), true),
+        status(neighbor("W1AW", None), false),
+    ];
     assert_eq!(
-        stale(&tables, &[Add::Netrom(kept)]),
-        [Remove::Netrom(v1::netrom::Route {
-            neighbour: ax25("G8BPQ", 0),
-            port: "vhf".into(),
-            quality: 100,
-            inp3: false,
-        })]
+        stale_neighbors(&table, &[neighbor("VK2DOT", quality(200))]),
+        [NeighborRemove { port: port("vhf"), callsign: id("G8BPQ") }]
     );
+}
+
+#[test]
+fn a_rose_route_the_file_does_not_name_is_stale() {
+    let (kept, gone) = (route("3100000000", "K2ABC-7"), route("3200000000", "K2ABC-7"));
+    assert_eq!(stale_routes(&[kept.clone(), gone.clone()], &[kept]), [RouteRemove::Rose(gone)]);
 }
 
 const KZ2X: &str = r#"
@@ -62,54 +86,60 @@ port "vhf" {
 }
 "#;
 
-fn x121(dnic: &str, number: &str) -> v1::rose::Address {
-    v1::rose::Address { dnic: dnic.into(), number: number.into() }
-}
-
 #[test]
-fn a_packetctl_file_is_where_packetd_is_and_the_identity_and_routes_it_names() {
+fn a_packetctl_file_is_where_packetd_is_and_the_identity_neighbors_and_routes_it_names() {
     let file = File::parse(KZ2X).unwrap();
     assert_eq!(file.packetd, Some(crate::dial::Address::Unix("/run/packetd.sock".into())));
     assert_eq!(
-        file.identity.configure(),
-        &v1::ConfigureRequest {
-            expected_generation: None,
-            netrom: Some(v1::netrom::Node {
-                callsign: ax25("KZ2X", 1),
-                alias: Some(v1::netrom::Alias { alias: "KZ2X".into() }),
-            }),
-            rose: Some(v1::rose::Node {
-                callsign: ax25("KZ2X", 7),
-                addresses: vec![x121("3100", "123456"), x121("3100", "123457")],
-            }),
-            arngll: Some(v1::arngll::Address { address: "KZ2X".into() }),
-            ports: vec![v1::PortIdentity {
-                port: "vhf".into(),
-                digipeat: vec![
-                    v1::ax25::Address { callsign: "WIDE1".into(), ssid: 1 },
-                    v1::ax25::Address { callsign: "RELAY".into(), ssid: 0 },
-                ],
-                callsign: ax25("KZ2X", 0),
-            }],
+        file.identity,
+        Identity {
+            station: station::Identity {
+                netrom: Some(netrom::Node {
+                    callsign: id("KZ2X-1"),
+                    alias: Some(Alias::new("KZ2X").unwrap()),
+                }),
+                rose: Some(rose::Node {
+                    callsign: id("KZ2X-7"),
+                    address: x121("3100123456"),
+                    coverage: vec![x121("3100123457")],
+                }),
+                arngll: Some(arngll::Address::parse("KZ2X").unwrap()),
+                ports: vec![PortIdentity {
+                    port: port("vhf"),
+                    digipeat: vec![id("WIDE1-1"), id("RELAY")],
+                    callsign: Some(id("KZ2X")),
+                }],
+            },
+            neighbors: vec![
+                neighbor(
+                    "W2XYZ",
+                    Some(NeighborSettings { quality: Quality::new(192), inp3: true })
+                ),
+                neighbor("K2ABC-7", None),
+            ],
+            routes: vec![route("3100000000", "K2ABC-7")],
         }
     );
-    assert_eq!(
-        file.identity.routes(),
-        [
-            Add::Netrom(v1::netrom::Route {
-                neighbour: ax25("W2XYZ", 0),
-                port: "vhf".into(),
-                quality: 192,
-                inp3: true,
-            }),
-            Add::Rose(v1::rose::Route {
-                prefix: Some(x121("3100", "000000")),
-                digits: 4,
-                neighbour: ax25("K2ABC", 7),
-                port: "vhf".into(),
-            }),
-        ]
-    );
+}
+
+#[test]
+fn a_neighbor_that_both_net_rom_and_a_rose_route_name_is_configured_once() {
+    let file = File::parse(
+        r#"
+netrom {
+    id "KZ2X-1"
+    route "K2ABC-7" port="vhf" quality=192
+}
+rose {
+    callsign "KZ2X-7"
+    address "3100123456"
+    route "3100" via="K2ABC-7" port="vhf"
+    route "3200" via="K2ABC-7" port="vhf"
+}
+"#,
+    )
+    .unwrap();
+    assert_eq!(file.identity.neighbors, [neighbor("K2ABC-7", quality(192))]);
 }
 
 #[test]
@@ -119,17 +149,20 @@ fn a_digipeaters_packetctl_file_names_only_its_port() {
             .unwrap();
     assert_eq!(file.packetd, None);
     assert_eq!(
-        file.identity.configure(),
-        &v1::ConfigureRequest {
-            ports: vec![v1::PortIdentity {
-                port: "2m".into(),
-                digipeat: vec![v1::ax25::Address { callsign: "WIDE1".into(), ssid: 1 }],
-                callsign: ax25("N7LEM", 1),
-            }],
-            ..v1::ConfigureRequest::default()
+        file.identity,
+        Identity {
+            station: station::Identity {
+                ports: vec![PortIdentity {
+                    port: port("2m"),
+                    digipeat: vec![id("WIDE1-1")],
+                    callsign: Some(id("N7LEM-1")),
+                }],
+                ..station::Identity::default()
+            },
+            neighbors: Vec::new(),
+            routes: Vec::new(),
         }
     );
-    assert_eq!(file.identity.routes(), []);
 }
 
 #[test]
@@ -150,7 +183,11 @@ fn what_is_not_an_identity_is_refused_naming_it() {
     );
     assert_eq!(
         refused("netrom {\n    id \"KZ2X\"\n    route \"W2XYZ\" port=\"vhf\" quality=300\n}\n"),
-        "invalid value for netrom route: '300' (a quality is 0 to 255)"
+        "invalid value for netrom route: '300' (a quality is 1 to 255)"
+    );
+    assert_eq!(
+        refused("rose {\n    callsign \"KZ2X-7\"\n}\n"),
+        "missing required parameter: rose address"
     );
     assert_eq!(refused("netrom {"), "not KDL: Failed to parse KDL document");
     assert_eq!(refused("arngll {\n}\n"), "missing required parameter: arngll address");

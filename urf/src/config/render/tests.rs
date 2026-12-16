@@ -19,7 +19,10 @@ use crate::config::{
     Security, TimeBand, Transmit, ttylink,
 };
 use crate::packet::identity;
+use crate::types::netrom::routing::Quality;
 use crate::types::{abtp, ha, message, netrom, port, station};
+use crate::wire::station::PortIdentity;
+use crate::wire::{Bounded, rose};
 
 const SPAN_SECONDS: u64 = 631_107_417_600;
 
@@ -746,7 +749,7 @@ type Identity = (
     Option<identity::Netrom>,
     Option<identity::Rose>,
     Option<crate::types::arngll::Address>,
-    Vec<identity::Port>,
+    Vec<PortIdentity>,
 );
 
 fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
@@ -754,25 +757,28 @@ fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
 }
 
 fn identity() -> BoxedStrategy<Identity> {
-    let netrom_route = (station::testing::any_id(), port_name(), any::<u8>(), any::<bool>())
-        .prop_map(|(neighbour, port, quality, inp3)| identity::NetromRoute {
-            neighbour,
+    let netrom_route = (station::testing::any_id(), port_name(), 1u8..=255, any::<bool>())
+        .prop_map(|(neighbor, port, quality, inp3)| identity::NetromRoute {
+            neighbor,
             port,
-            quality,
+            quality: Quality::new(quality).unwrap(),
             inp3,
         });
     let netrom = (station::testing::any_id(), option::of(alias()), vec(netrom_route, 0..3))
         .prop_map(|(id, alias, routes)| identity::Netrom { id, alias, routes });
-    let rose_route = ("[0-9]{1,10}", 0u8..=10, station::testing::any_id(), port_name()).prop_map(
-        |(prefix, digits, neighbour, port)| identity::RoseRoute {
+    let rose_route = ("[0-9]{1,10}", 0u32..=10, station::testing::any_id(), port_name()).prop_map(
+        |(prefix, digits, neighbor, port)| rose::Route {
             prefix: crate::types::rose::Address::parse(&format!("{prefix:0<10}")).unwrap(),
-            digits: identity::RoseDigits::new(digits).unwrap(),
-            neighbour,
+            digits: Bounded::new(digits).unwrap(),
+            neighbor,
             port,
         },
     );
-    let rose = (station::testing::any_id(), vec(x121(), 0..3), vec(rose_route, 0..3))
-        .prop_map(|(callsign, addresses, routes)| identity::Rose { callsign, addresses, routes });
+    let rose = (station::testing::any_id(), x121(), vec(x121(), 0..3), vec(rose_route, 0..3))
+        .prop_map(|(callsign, address, coverage, routes)| identity::Rose {
+            node: rose::Node { callsign, address, coverage },
+            routes,
+        });
     let arngll =
         "[A-Z][A-Z0-9]{0,5}".prop_map(|text| crate::types::arngll::Address::parse(&text).unwrap());
     let port = (
@@ -780,7 +786,7 @@ fn identity() -> BoxedStrategy<Identity> {
         option::of(station::testing::any_id()),
         vec(station::testing::any_id(), 0..3),
     )
-        .prop_map(|(name, callsign, digipeat)| identity::Port { name, callsign, digipeat });
+        .prop_map(|(port, callsign, digipeat)| PortIdentity { port, callsign, digipeat });
     (option::of(netrom), option::of(rose), option::of(arngll), vec(port, 0..3)).boxed()
 }
 

@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: ISC
+
+use std::net::SocketAddr;
+
+use tokio::sync::broadcast;
+use urf::circuit::Circuit;
+use urf::packet_v1::{Dialing, Handle, Received};
+use urf::packetd::{Listeners, NotConnected, Protocol as Attached, ProtocolError};
+use urf::session::{Answered, Destinations, Established, Info, Router};
+use urf::transport::{Address, Endpoint, Protocol as Over};
+use urf::types::circuit::{Close, Received as Got};
+use urf::wire::monitor::{self, Event, Seen};
+
+use super::client::{Cable, soon};
+use super::*;
+
+const IDENTITY: &str = r#"
+netrom {
+    id "KZ2X-3"
+    alias "OZARK"
+    route "N7LEM" port="vhf" quality=200
+}
+rose {
+    callsign "KZ2X-1"
+    address "2043651001"
+    address "2043651002"
+    route "2043" via="N7LEM" port="vhf"
+}
+"#;
+
+const SERVICES: &str = r#"
+services {
+    chat {
+        address ax25 "KZ2X-2"
+        address netrom "KZCHAT" quality=200
+    }
+}
+"#;
+
+struct Recorder(mpsc::UnboundedSender<(Info, Circuit)>);
+
+#[async_trait::async_trait]
+impl Router for Recorder {
+    async fn route(&self, info: Info, circuit: Circuit) -> Answered {
+        let _ = self.0.send((info, circuit));
+        Answered::Transfer
+    }
+}
+
+struct Attachment {
+    protocol: Attached,
+    calls: mpsc::UnboundedReceiver<(Info, Circuit)>,
+    monitor: broadcast::Receiver<Event>,
+}
+
+impl Attachment {
+    async fn to(at: SocketAddr, configuration: &str) -> Self {
+        let text = format!("station {{ id \"KZ2X\" }}\n{configuration}");
+        let config = urf::config::parse_kdl_station_config(&text).unwrap().into_config();
+        let destinations = Destinations::from_config(&config).unwrap();
+        let netrom = config.netrom.as_ref().map(|netrom| &netrom.id);
+        let listeners = Listeners::new(&config.station.id, netrom, &destinations);
+        let (events, monitor) = broadcast::channel(64);
+        let identity = urf::packetd::identity(&config);
+        let protocol = Attached::attach(&at.into(), listeners, identity, events);
+        let (arrived, calls) = mpsc::unbounded_channel();
+        protocol.listen(Arc::new(Recorder(arrived)));
+        until(async || protocol.status().await.is_ok()).await;
+        Self { protocol, calls, monitor }
+    }
+
+    async fn called(&mut self) -> (Info, Circuit) {
+        soon(self.calls.recv()).await.unwrap()
+    }
+}
+
+async fn until(mut holds: impl AsyncFnMut() -> bool) {
+    soon(async {
+        while !holds().await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+}
+
+async fn bound(client: &Handle, endpoints: usize) {
+    until(async || {
+        let held = client.objects().await.unwrap();
+        held.ax25.endpoints.len() + held.netrom.endpoints.len() + held.rose.endpoints.len()
+            == endpoints
+    })
+    .await;
+}
+
+fn x121(digits: &str) -> X121 {
+    X121::parse_str(digits).unwrap()
+}
+
+fn kz2x_7() -> Endpoint {
+    Endpoint::Ax25 { port: None, dst: id("KZ2X-7"), via: vec![], src: id("N7LEM") }
+}
+
+async fn failed(call: impl Future<Output = Result<Established, ProtocolError>>) -> String {
+    soon(call).await.err().expect("the call fails").to_string()
+}
+
+#[tokio::test]
+async fn a_call_placed_is_named_by_its_ends_and_is_cut_into_packets_of_the_circuits_paclen() {
+    let station = station();
+    let at = station.serve().await;
+    let client = client::registered(at).await;
+    let attached = Attachment::to(at, "").await;
+    let mut endpoint = client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
+    let answering = async {
+        let mut rung = client::ring(&mut endpoint).await;
+        rung.answer(Settings::default()).await.unwrap()
+    };
+    let (placed, mut far) = tokio::join!(soon(attached.protocol.connect(kz2x_7())), answering);
+    let mut placed = placed.unwrap();
+    assert_eq!((placed.protocol, placed.port), (Over::Ax25, Some(port::Name::local())));
+
+    let paclen = far.established().effective.paclen as usize;
+    let written = Bytes::from(vec![b'x'; paclen * 2 + 1]);
+    placed.circuit.sender().send(written).await.unwrap();
+    for length in [paclen, paclen, 1] {
+        let packet = Received::Packet(Bytes::from(vec![b'x'; length]));
+        assert_eq!(soon(far.recv()).await, packet);
+    }
+    far.send(Bytes::from_static(b"hello")).await.unwrap();
+    assert_eq!(soon(placed.circuit.recv()).await, Ok(Got::Data(Bytes::from_static(b"hello"))));
+    drop(far);
+    assert_eq!(soon(placed.circuit.recv()).await, Ok(Got::Closed(Close::normal())));
+}
+
+#[tokio::test]
+async fn text_for_a_link_that_segments_still_goes_out_in_packets_of_the_links_paclen() {
+    let station = station();
+    let attached = Attachment::to(station.serve().await, "").await;
+    let vhf = port::Name::parse("vhf").unwrap();
+    let endpoint =
+        Endpoint::Ax25 { port: Some(vhf), dst: id("W1AW"), via: vec![], src: id("N7LEM") };
+    let answering = async {
+        let asked = Frame::parse(&station.on_the_air().await).unwrap();
+        let agreed = response(Unnumbered::Xid, "N7LEM").with_info(asked.info().clone());
+        station.hears(&agreed);
+        assert_eq!(station.sends().await, (id("W1AW"), UnnumberedKind::Sabme));
+        station.hears(&response(Unnumbered::Ua, "N7LEM"));
+    };
+    let (placed, ()) = tokio::join!(soon(attached.protocol.connect(endpoint)), answering);
+    let placed = placed.unwrap();
+    placed.circuit.sender().send(Bytes::from(vec![b'x'; 513])).await.unwrap();
+    let mut lengths = Vec::new();
+    until(async || {
+        for bytes in station.vhf.try_iter() {
+            let frame = Frame::parse_with_modulus(&bytes, Modulus::Mod128).unwrap();
+            if let ControlField::I { .. } = frame.control() {
+                assert_eq!(frame.pid(), Some(Pid::NoLayer3));
+                lengths.push(frame.info().len());
+            }
+        }
+        lengths.iter().sum::<usize>() >= 513
+    })
+    .await;
+    assert_eq!(lengths, [256, 256, 1]);
+}
+
+#[tokio::test]
+async fn what_was_written_before_a_circuit_is_let_go_of_still_arrives() {
+    let station = station();
+    let at = station.serve().await;
+    let client = client::registered(at).await;
+    let attached = Attachment::to(at, "").await;
+    let mut endpoint = client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
+    let answering = async {
+        let mut rung = client::ring(&mut endpoint).await;
+        rung.answer(Settings::default()).await.unwrap()
+    };
+    let (placed, mut far) = tokio::join!(soon(attached.protocol.connect(kz2x_7())), answering);
+    let placed = placed.unwrap();
+    for text in [&b"one"[..], b"two"] {
+        placed.circuit.sender().send(Bytes::from_static(text)).await.unwrap();
+    }
+    drop(placed);
+    assert_eq!(soon(far.recv()).await, Received::Packet(Bytes::from_static(b"one")));
+    assert_eq!(soon(far.recv()).await, Received::Packet(Bytes::from_static(b"two")));
+    assert_eq!(soon(far.recv()).await, Received::Closed(client::disconnected()));
+}
+
+#[tokio::test]
+async fn a_call_that_fails_says_busy_or_that_there_is_no_route() {
+    let station = station_with(true, true);
+    let at = station.serve().await;
+    let client = client::registered(at).await;
+    let attached = Attachment::to(at, IDENTITY).await;
+    let mut endpoint = client.bind::<Ax25>(ax25("KZ2X-7")).await.unwrap();
+    let refusing = async {
+        client::ring(&mut endpoint).await.reject(None).await;
+    };
+    let (refused, ()) = tokio::join!(soon(attached.protocol.connect(kz2x_7())), refusing);
+    assert_eq!(refused.err(), Some(ProtocolError::NotConnected(NotConnected::Refused)));
+    let nowhere = Endpoint::Netrom { dst: id("W1AW"), user: id("N7LEM") };
+    assert_eq!(failed(attached.protocol.connect(nowhere)).await, "no route");
+    let too_far = Endpoint::Ax25 {
+        port: Some(port::Name::parse("vhf").unwrap()),
+        dst: id("W1AW"),
+        via: vec![id("RELAY"); 9],
+        src: id("N7LEM"),
+    };
+    let said = failed(attached.protocol.connect(too_far)).await;
+    assert_eq!(said, "via: 9 digipeaters are too many");
+}
+
+#[tokio::test]
+async fn a_call_over_each_protocol_reaches_the_station_with_who_called_whom() {
+    let station = station_with(true, true);
+    let at = station.serve().await;
+    let client = client::registered(at).await;
+    let mut attached = Attachment::to(at, &format!("{IDENTITY}{SERVICES}")).await;
+    bound(&client, 8).await;
+
+    let dial = ax25::Dial { destination: id("KZ2X-2"), port: None, ..to_w1aw("N7LEM") };
+    let dialing: Dialing<Ax25> = client.dial(dial).await.unwrap();
+    let (info, mut circuit) = attached.called().await;
+    assert_eq!((info.protocol, info.port), (Over::Ax25, Some(port::Name::local())));
+    assert_eq!(info.remote, Address::Station(id("N7LEM")));
+    assert_eq!((info.local, info.user), (Address::Station(id("KZ2X-2")), None));
+    let far = soon(dialing.connected()).await.unwrap();
+    far.send(Bytes::from_static(b"hello")).await.unwrap();
+    assert_eq!(soon(circuit.recv()).await, Ok(Got::Data(Bytes::from_static(b"hello"))));
+
+    let dial = netrom::Dial {
+        destination: netrom::Called::Node(id("KZ2X-2")),
+        user: id("N7LEM"),
+        through: None,
+        options: Settings::default(),
+    };
+    let _dialing: Dialing<Netrom> = client.dial(dial).await.unwrap();
+    let (info, _circuit) = attached.called().await;
+    assert_eq!((info.protocol, info.port), (Over::Netrom, None));
+    assert_eq!(info.remote, Address::Station(id("KZ2X-3")));
+    assert_eq!((info.local, info.user), (Address::Station(id("KZ2X-2")), Some(id("N7LEM"))));
+
+    let dial = rose::Dial {
+        destination: x121("2043651002"),
+        called: Some(id("KZ2X")),
+        user: id("N7LEM"),
+        via: rose::Path::DIRECT,
+        options: Settings::default(),
+    };
+    let _dialing: Dialing<Rose> = client.dial(dial).await.unwrap();
+    let (info, _circuit) = attached.called().await;
+    assert_eq!((info.protocol, info.port), (Over::Rose, None));
+    assert_eq!(info.remote, Address::X121(x121("2043651001")));
+    assert_eq!((info.local, info.user), (Address::X121(x121("2043651002")), Some(id("N7LEM"))));
+}
+
+#[tokio::test]
+async fn the_station_answers_at_its_services_its_node_and_each_rose_address() {
+    let station = station_with(true, true);
+    let at = station.serve().await;
+    let client = client::registered(at).await;
+    let _attached = Attachment::to(at, &format!("{IDENTITY}{SERVICES}")).await;
+    bound(&client, 8).await;
+    let held = client.objects().await.unwrap();
+    let mut ax25: Vec<_> = held.ax25.endpoints.into_iter().map(|of| of.name).collect();
+    ax25.sort_by_key(|name| format!("{name:?}"));
+    let on_every_port = |call| ax25::Name { station: id(call).into(), ports: vec![] };
+    let mut expected = vec![on_every_port("KZ2X"), on_every_port("KZ2X-2")];
+    expected.sort_by_key(|name| format!("{name:?}"));
+    assert_eq!(ax25, expected);
+
+    let chat = netrom::Advertisement {
+        alias: Alias::new("KZCHAT").unwrap(),
+        quality: Quality::new(200).unwrap(),
+    };
+    let mut netrom: Vec<_> = held.netrom.endpoints.into_iter().map(|of| of.name).collect();
+    netrom.sort_by_key(|name| format!("{name:?}"));
+    let mut expected = vec![
+        netrom::Name::Station { id: id("KZ2X-2"), advertise: vec![chat] },
+        netrom::Name::Station { id: id("KZ2X-3"), advertise: vec![] },
+    ];
+    expected.sort_by_key(|name| format!("{name:?}"));
+    assert_eq!(netrom, expected);
+
+    let mut rose: Vec<_> = held
+        .rose
+        .endpoints
+        .into_iter()
+        .map(|of| (of.name.address.to_string(), of.name.callsign.to_string()))
+        .collect();
+    rose.sort();
+    let at = |address: &str, call: &str| (address.to_owned(), call.to_owned());
+    assert_eq!(
+        rose,
+        [
+            at("2043651001", "KZ2X"),
+            at("2043651001", "KZ2X-1"),
+            at("2043651002", "KZ2X"),
+            at("2043651002", "KZ2X-1"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_station_that_states_no_identity_answers_at_the_rose_address_packetd_already_has() {
+    let station = station_with(true, true);
+    let at = station.serve().await;
+    let client = client::registered(at).await;
+    let configure = Configure { identity: identity(), expected_generation: None };
+    client.configure(configure).await.unwrap();
+    let _attached = Attachment::to(at, "").await;
+    until(async || client.objects().await.unwrap().rose.endpoints.len() == 4).await;
+}
+
+#[tokio::test]
+async fn the_identity_replaces_the_neighbors_and_routes_that_were_there() {
+    let station = station_with(true, true);
+    let at = station.serve().await;
+    let client = client::registered(at).await;
+    client.configure(Configure { identity: identity(), expected_generation: None }).await.unwrap();
+    let vhf = port::Name::parse("vhf").unwrap();
+    for call in ["W1AW", "N7LEM"] {
+        let neighbor = station_wire::Neighbor {
+            port: vhf.clone(),
+            callsign: id(call),
+            via: Via::DIRECT,
+            mode: None,
+            netrom: None,
+        };
+        client.neighbor_add(neighbor).await.unwrap();
+    }
+    let route = |digits: u32, neighbor: &str| rose::Route {
+        prefix: x121("2043000000"),
+        digits: Bounded::new(digits).unwrap(),
+        neighbor: id(neighbor),
+        port: vhf.clone(),
+    };
+    client.route_add(route(3, "W1AW")).await.unwrap();
+
+    let attached = Attachment::to(at, IDENTITY).await;
+    let there = client.neighbors().await.unwrap();
+    let there: Vec<_> = there.into_iter().filter(|of| of.configured).collect();
+    assert_eq!(there.iter().map(|of| of.neighbor.callsign).collect::<Vec<_>>(), [id("N7LEM")]);
+    assert_eq!(client.routes().await.unwrap().rose, [route(4, "N7LEM")]);
+    let node = client.configuration().await.unwrap().identity.netrom;
+    assert_eq!(node, Some(netrom::Node { callsign: id("KZ2X-3"), alias: Alias::new("OZARK") }));
+
+    let tables = attached.protocol.routes().await.unwrap();
+    let neighbor = urf::types::netrom::routing::Neighbor {
+        station: id("N7LEM"),
+        port: vhf,
+        quality: Quality::new(200).unwrap(),
+        locked: true,
+    };
+    assert_eq!(tables.neighbors, [neighbor]);
+}
+
+#[tokio::test]
+async fn a_restarted_packetd_is_given_the_identity_again_and_answered_at_again() {
+    let (before, after) = (station_with(true, true), station_with(true, true));
+    let cable = Cable::to(&before).await;
+    let mut attached = Attachment::to(cable.at(), IDENTITY).await;
+    bound(&before.client().await, 6).await;
+    cable.cut();
+    cable.mend(after.serve().await);
+    let client = after.client().await;
+    soon(async {
+        while client.configuration().await.unwrap().identity.netrom.is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    bound(&client, 6).await;
+    let dial = ax25::Dial { destination: id("KZ2X"), port: None, ..to_w1aw("N7LEM") };
+    let _dialing: Dialing<Ax25> = client.dial(dial).await.unwrap();
+    let (info, _circuit) = attached.called().await;
+    assert_eq!(info.remote, Address::Station(id("N7LEM")));
+}
+
+#[tokio::test]
+async fn the_stations_status_counts_its_endpoints_and_lists_its_circuits() {
+    let station = station();
+    let at = station.serve().await;
+    let client = client::registered(at).await;
+    let mut attached = Attachment::to(at, "").await;
+    until(async || !client.objects().await.unwrap().ax25.endpoints.is_empty()).await;
+    let dial = ax25::Dial { destination: id("KZ2X"), port: None, ..to_w1aw("N7LEM") };
+    let dialing: Dialing<Ax25> = client.dial(dial).await.unwrap();
+    let (info, _circuit) = attached.called().await;
+    let _far = soon(dialing.connected()).await.unwrap();
+    let status = attached.protocol.status().await.unwrap();
+    assert_eq!((status.listeners, status.circuits.len()), (1, 2));
+    let ours = status.circuits.iter().find(|of| of.circuit == info.circuit).unwrap();
+    assert!(ours.inbound);
+    assert_eq!((&ours.remote, &ours.local), (&info.remote, &info.local));
+    assert_eq!((ours.protocol, &ours.port), (Over::Ax25, &Some(port::Name::local())));
+}
+
+#[tokio::test]
+async fn a_ui_frame_is_sent_from_a_callsign_nobody_has_bound_and_is_seen_by_the_monitor() {
+    let station = station();
+    let mut attached = Attachment::to(station.serve().await, "").await;
+    let vhf = port::Name::parse("vhf").unwrap();
+    let text = Bytes::from_static(b"N7LEM beacon");
+    let seen = soon(async {
+        loop {
+            let via = [id("RELAY")];
+            attached
+                .protocol
+                .send_ui(&vhf, id("N7LEM"), id("ID"), &via, text.clone())
+                .await
+                .unwrap();
+            let waited = Duration::from_millis(50);
+            if let Ok(event) = tokio::time::timeout(waited, attached.monitor.recv()).await {
+                break event.unwrap();
+            }
+        }
+    });
+    let Event::Observed(observed) = seen.await else { panic!("a frame is seen") };
+    let monitor::Frame::Ax25(Seen { frame, .. }) = observed.frame else { panic!("an AX.25 frame") };
+    assert_eq!((frame.src, frame.dst), (id("N7LEM"), id("ID")));
+    assert_eq!(frame.via.iter().map(|hop| hop.id).collect::<Vec<_>>(), [id("RELAY")]);
+    assert_eq!((frame.pid, frame.info), (Some(Pid::NoLayer3), text));
+    let on_the_air = station.vhf.try_recv().unwrap();
+    assert_eq!(Frame::parse(&on_the_air).unwrap().info(), &b"N7LEM beacon"[..]);
+}
+
+#[tokio::test]
+async fn a_service_answers_only_on_the_ports_it_names_and_not_on_one_there_is_not() {
+    let station = station();
+    let at = station.serve().await;
+    let client = client::registered(at).await;
+    let services = r#"
+services {
+    chat { address ax25 "KZ2X-2" ports="uhf" }
+    convers { address ax25 "KZ2X-4" ports="hf" }
+}
+"#;
+    let _attached = Attachment::to(at, services).await;
+    until(async || client.objects().await.unwrap().ax25.endpoints.len() == 2).await;
+    let held = client.objects().await.unwrap().ax25.endpoints;
+    let mut ports: Vec<_> = held.into_iter().map(|of| of.name.ports).collect();
+    ports.sort_by_key(Vec::len);
+    assert_eq!(ports, [vec![], vec![port::Name::parse("uhf").unwrap()]]);
+}
