@@ -4,6 +4,7 @@ use super::*;
 use crate::types::rose::Address;
 use crate::types::station::testing::id;
 use crate::wire::Bounded;
+use crate::wire::link::{Framing, Modulation};
 
 fn port(name: &str) -> port::Name {
     port::Name::parse(name).unwrap()
@@ -140,6 +141,65 @@ rose {
     )
     .unwrap();
     assert_eq!(file.identity.neighbors, [neighbor("K2ABC-7", quality(192))]);
+}
+
+#[test]
+fn a_ports_neighbor_gives_the_path_and_mode_of_the_neighbor_a_route_names() {
+    let file = File::parse(
+        r#"
+netrom {
+    id "KZ2X-1"
+    route "K2ABC-7" port="vhf" quality=192
+    route "K2ABC-7" port="hf" quality=100
+}
+rose {
+    callsign "KZ2X-7"
+    address "3100123456"
+    route "3100" via="W2XYZ" port="vhf"
+}
+port "vhf" {
+    neighbor "K2ABC-7" via="RELAY, WIDE1-1" mode="G3RUH9600 IL2PC"
+    neighbor "W2XYZ" via="RELAY"
+    neighbor "N7LEM" mode="AFSK1200 IL2P"
+}
+"#,
+    )
+    .unwrap();
+    let path = |hops: &[&str]| Path::new(hops.iter().map(|hop| id(hop)).collect()).unwrap();
+    let mode = |modulation, framing| Some(Mode { modulation, framing });
+    assert_eq!(
+        file.identity.neighbors,
+        [
+            Neighbor {
+                via: path(&["RELAY", "WIDE1-1"]),
+                mode: mode(Modulation::G3ruh9600, Framing::Il2pc),
+                ..neighbor("K2ABC-7", quality(192))
+            },
+            Neighbor { port: port("hf"), ..neighbor("K2ABC-7", quality(100)) },
+            Neighbor { via: path(&["RELAY"]), ..neighbor("W2XYZ", None) },
+            Neighbor { mode: mode(Modulation::Afsk1200, Framing::Il2p), ..neighbor("N7LEM", None) },
+        ]
+    );
+}
+
+#[test]
+fn a_ports_neighbor_that_cannot_be_one_is_refused_naming_it() {
+    let refused = |line: &str| {
+        File::parse(&format!("port \"vhf\" {{\n    {line}\n}}\n")).unwrap_err().to_string()
+    };
+    assert_eq!(
+        refused(r#"neighbor "K2ABC" mode="il2p""#),
+        "invalid value for port vhf neighbor: 'il2p' (a mode is a modulation and a framing)"
+    );
+    assert_eq!(
+        refused(r#"neighbor "K2ABC" mode="WARBLE IL2P""#),
+        "invalid value for port vhf neighbor: 'WARBLE IL2P' (a mode is a modulation and a framing)"
+    );
+    assert_eq!(
+        refused(r#"neighbor "K2ABC" via="A1A,A2A,A3A,A4A,A5A,A6A,A7A,A8A,A9A""#),
+        "invalid value for port vhf neighbor: 'A1A,A2A,A3A,A4A,A5A,A6A,A7A,A8A,A9A' \
+         (a path is at most 8 digipeaters)"
+    );
 }
 
 #[test]

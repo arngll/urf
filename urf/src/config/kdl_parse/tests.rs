@@ -1856,12 +1856,18 @@ port "hf" {}
     assert_eq!(
         config.ports,
         vec![
-            PortIdentity {
-                port: port("vhf"),
-                callsign: Some(id("N7LEM-1")),
-                digipeat: vec![id("N7LEM-7"), id("RELAY")],
+            identity::Port {
+                identity: PortIdentity {
+                    port: port("vhf"),
+                    callsign: Some(id("N7LEM-1")),
+                    digipeat: vec![id("N7LEM-7"), id("RELAY")],
+                },
+                neighbors: Vec::new(),
             },
-            PortIdentity { port: port("hf"), callsign: None, digipeat: Vec::new() },
+            identity::Port {
+                identity: PortIdentity { port: port("hf"), callsign: None, digipeat: Vec::new() },
+                neighbors: Vec::new(),
+            },
         ]
     );
 }

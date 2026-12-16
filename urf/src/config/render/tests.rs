@@ -21,6 +21,8 @@ use crate::config::{
 use crate::packet::identity;
 use crate::types::netrom::routing::Quality;
 use crate::types::{abtp, ha, message, netrom, port, station};
+use crate::wire::ax25::Path;
+use crate::wire::link::{Framing, Mode, Modulation};
 use crate::wire::station::PortIdentity;
 use crate::wire::{Bounded, rose};
 
@@ -749,7 +751,7 @@ type Identity = (
     Option<identity::Netrom>,
     Option<identity::Rose>,
     Option<crate::types::arngll::Address>,
-    Vec<PortIdentity>,
+    Vec<identity::Port>,
 );
 
 fn x121() -> impl Strategy<Value = crate::types::rose::Address> {
@@ -781,12 +783,28 @@ fn identity() -> BoxedStrategy<Identity> {
         });
     let arngll =
         "[A-Z][A-Z0-9]{0,5}".prop_map(|text| crate::types::arngll::Address::parse(&text).unwrap());
+    let mode = (
+        prop_oneof![Just(Modulation::Afsk1200), Just(Modulation::G3ruh9600)],
+        prop_oneof![Just(Framing::Hdlc), Just(Framing::Il2p), Just(Framing::Il2pc)],
+    )
+        .prop_map(|(modulation, framing)| Mode { modulation, framing });
+    let neighbor =
+        (station::testing::any_id(), vec(station::testing::any_id(), 0..=8), option::of(mode))
+            .prop_map(|(callsign, via, mode)| identity::PortNeighbor {
+                callsign,
+                via: Path::new(via).unwrap(),
+                mode,
+            });
     let port = (
         port_name(),
         option::of(station::testing::any_id()),
         vec(station::testing::any_id(), 0..3),
+        vec(neighbor, 0..3),
     )
-        .prop_map(|(port, callsign, digipeat)| PortIdentity { port, callsign, digipeat });
+        .prop_map(|(port, callsign, digipeat, neighbors)| identity::Port {
+            identity: PortIdentity { port, callsign, digipeat },
+            neighbors,
+        });
     (option::of(netrom), option::of(rose), option::of(arngll), vec(port, 0..3)).boxed()
 }
 
