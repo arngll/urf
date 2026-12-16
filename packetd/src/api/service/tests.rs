@@ -1235,6 +1235,30 @@ impl Station {
         let reply = self.service.configure(from(client, asked.into())).await?;
         Ok(reply.into_inner().generation)
     }
+
+    fn nodes_heard(&self) -> Vec<Nodes> {
+        let frames = self.vhf.try_iter().map(|bytes| Frame::parse(&bytes).unwrap());
+        let nodes = frames.filter(|frame| *frame.dst_id() == id("NODES"));
+        nodes.map(|frame| Nodes::parse(frame.info()).unwrap()).collect()
+    }
+
+    async fn broadcast_as(&self, node: &str, until: &str) -> Vec<(station::Id, String)> {
+        let named = |nodes: Nodes| -> Option<Vec<_>> {
+            let entries = nodes.entries.iter().map(|e| (e.destination, e.alias.to_string()));
+            let entries: Vec<_> = entries.collect();
+            let whole = nodes.alias.to_string() == node && entries.iter().any(|(_, a)| a == until);
+            whole.then_some(entries)
+        };
+        let heard = async {
+            loop {
+                if let Some(entries) = self.nodes_heard().into_iter().find_map(named) {
+                    return entries;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::time::timeout(SOON, heard).await.expect("a NODES broadcast")
+    }
 }
 
 #[tokio::test]
@@ -1312,39 +1336,19 @@ async fn an_alias_bound_before_the_node_is_named_is_advertised_once_it_runs() {
 async fn the_alias_the_identity_gives_the_node_is_advertised_for_no_endpoint() {
     let station = station_broadcasting(Some(Duration::from_millis(20)), true);
     let client = station.registered().await;
+    station.bind_netrom(&client, "NJ7P", &[]).await.unwrap();
     station.bind_netrom(&client, "KZ2X-7", &["OZARK"]).await.unwrap();
     station.bind_netrom(&client, "KZ2X-8", &["CHAT"]).await.unwrap();
-    let broadcast_as = async |node: &str| {
-        let broadcast = async {
-            loop {
-                let nodes = station
-                    .vhf
-                    .try_iter()
-                    .map(|bytes| Frame::parse(&bytes).unwrap())
-                    .filter(|frame| *frame.dst_id() == id("NODES"))
-                    .map(|frame| Nodes::parse(frame.info()).unwrap())
-                    .filter(|nodes| nodes.alias.to_string() == node)
-                    .find(|nodes| nodes.entries.iter().any(|e| e.alias.to_string() == "CHAT"));
-                if let Some(nodes) = nodes {
-                    let entries = nodes.entries.iter();
-                    let named = entries.map(|e| (e.destination, e.alias.to_string()));
-                    return named.collect::<Vec<_>>();
-                }
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
-        };
-        tokio::time::timeout(SOON, broadcast).await.expect("a NODES broadcast")
-    };
-
     station.configure(&client, identity(), None).await.unwrap();
-    let chat = (id("KZ2X-8"), "CHAT".to_owned());
-    assert_eq!(broadcast_as("OZARK").await, [chat.clone()]);
+    let entry = |call, alias: &str| (id(call), alias.to_owned());
+    let chat = [entry("KZ2X-8", "CHAT")];
+    assert_eq!(station.broadcast_as("OZARK", "CHAT").await, chat);
 
     let node = netrom::Node { callsign: id("NJ7P"), alias: Alias::new("PINES") };
     let renamed = station_wire::Identity { netrom: Some(node), ..identity() };
     station.configure(&client, renamed, None).await.unwrap();
-    let ozark = (id("KZ2X-7"), "OZARK".to_owned());
-    assert_eq!(broadcast_as("PINES").await, [ozark, chat]);
+    let both = [entry("KZ2X-7", "OZARK"), entry("KZ2X-8", "CHAT")];
+    assert_eq!(station.broadcast_as("PINES", "CHAT").await, both);
 }
 
 #[tokio::test]

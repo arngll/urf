@@ -18,6 +18,7 @@ use tokio_stream::Stream;
 use tokio_stream::wrappers::{ReceiverStream, UnboundedReceiverStream};
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
+use urf::types::netrom::Alias;
 use urf::types::station::Pattern;
 use urf::wire::arngll::{self, Arngll};
 use urf::wire::calls::{
@@ -377,8 +378,12 @@ impl Service {
     }
 
     fn is_the_nodes(&self, wanted: &Advertisement) -> bool {
+        self.nodes_alias().is_some_and(|nodes| wanted.aliases.iter().any(|(a, _)| *a == nodes))
+    }
+
+    fn nodes_alias(&self) -> Option<Alias> {
         let (_, identity) = self.0.stack.configuration();
-        identity.netrom.is_some_and(|node| wanted.aliases.iter().any(|(a, _)| *a == node.alias))
+        identity.netrom.map(|node| node.alias)
     }
 
     fn bind_rose(&self, contact: &Contact, bind: &Bind<Rose>) -> Result<Bound<Rose>, Status> {
@@ -438,7 +443,7 @@ impl Service {
         let open = P::endpoints(live).take(number)?;
         live.names.release(&open.names);
         self.0.switch.listeners().remove(open.listener);
-        self.tell(live.advertised.release(open.listener));
+        self.tell(live.advertised.release(open.listener, self.nodes_alias()));
         open.endpoint.close(why);
         Ok(())
     }
@@ -782,7 +787,7 @@ impl Station for Service {
                 .map_err(|_| stopping())??;
         if outcome.netrom_restarted {
             let live = self.live();
-            self.tell(live.advertised.everything());
+            self.tell(live.advertised.everything(self.nodes_alias()));
         }
         let (Applied::Changed(generation) | Applied::Unchanged(generation)) = outcome.applied;
         Ok(Response::new(v1::ConfigureReply { generation }))

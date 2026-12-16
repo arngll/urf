@@ -452,8 +452,12 @@ A name belongs to one client at a time.  A second client's attempt to
 bind a name that is already held is refused with `IN_USE`, and an
 alias can be advertised for only one callsign at a time
 (`ALIAS_IN_USE`), so a client cannot advertise the alias that the
-station's identity gives its NET/ROM node.  Where endpoints overlap,
-the more specific one wins: an endpoint naming a particular SSID takes
+station's identity gives its NET/ROM node.  If `Configure` gives the
+node an alias that an endpoint already advertises, the alias is the
+node's: the provider stops advertising it for the endpoint, which
+remains bound to its callsign, and advertises it for the endpoint again
+if a later identity gives it up.  Where endpoints overlap, the more
+specific one wins: an endpoint naming a particular SSID takes
 precedence over one that leaves the SSID open, and one bound on a
 particular port takes precedence over one bound on every port.  So a
 station can bind `KZ2X` with any SSID as a catch-all, and still let

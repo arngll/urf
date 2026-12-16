@@ -3000,8 +3000,10 @@ each advertisement it makes is an application of the node under that
 alias at that quality.  Several endpoints may advertise the same
 station.  The station is withdrawn when the last of them closes, or
 goes with its client's registration; while another remains, the router
-is told the advertisement of the latest.  Closing an endpoint leaves
-the circuits it took up.  A circuit is called to a node or to an
+is told the advertisement of the latest.  An alias that the identity
+gives the node is told to the router for no endpoint, and an endpoint
+left with none to advertise counts as advertising nothing.  Closing an
+endpoint leaves the circuits it took up.  A circuit is called to a node or to an
 alias, and the two are not confused: a node is called by its callsign
 and reached by the table's route to it, and an alias is looked up and
 the circuit goes to the node that advertises it.  A name somebody types
