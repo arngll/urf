@@ -16,17 +16,17 @@ use urf::types::station::testing::id;
 use urf::wire::calls::{self, Call, Cause, Connected, Outcome, Protocol, Reject, Ring, Ringing};
 use urf::wire::link::{Framing, Link, Medium, Mode, Modulation};
 use urf::wire::station as station_wire;
-use urf::wire::station::Client;
+use urf::wire::station::{CLIENT_KEY, Client};
 use urf::wire::{Bounded, Settings, Via, ax25};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, UnnumberedKind};
 
-use super::super::clients::CLIENT_KEY;
 use super::super::route;
 use super::*;
 use crate::listener::{Incoming, Kind};
 use crate::served::{Abandoning, Decision, Held};
 use crate::session;
 
+mod client;
 mod info;
 mod modes;
 mod monitor;
@@ -235,6 +235,20 @@ impl Station {
         self.hears(&sabm("N7LEM", "KZ2X-7"));
         let ring: Ring<Ax25> = rung(&mut events).await;
         (bound.endpoint, events, ring.ringing)
+    }
+
+    fn text_on_a_layer_3_link(&self) -> session::Attachment {
+        let (attachment, session) = session::attach();
+        let up = session::Established::Ax25(session::Effective {
+            modulus: Modulus::Mod8,
+            window: 4,
+            n1: 256,
+            compression: false,
+            largest_packet: 256,
+        });
+        attachment.room().unwrap().expect("room").send(session::Received::Connected(up));
+        assert!(self.switch.listeners().offer(riding(session)).is_ok());
+        attachment
     }
 
     fn hears(&self, frame: &Frame) {
@@ -853,16 +867,7 @@ async fn an_option_only_setup_can_settle_is_refused_on_a_layer_3_link_and_the_ca
     let client = station.registered().await;
     let bound = station.bind_ax25(&client, ax25("KZ2X-7")).await.unwrap();
     let mut events = station.listen(&client, &bound.endpoint).await.unwrap();
-    let (attachment, session) = session::attach();
-    let up = session::Established::Ax25(session::Effective {
-        modulus: Modulus::Mod8,
-        window: 4,
-        n1: 256,
-        compression: false,
-        largest_packet: 256,
-    });
-    attachment.room().unwrap().expect("room").send(session::Received::Connected(up));
-    assert!(station.switch.listeners().offer(riding(session)).is_ok());
+    let attachment = station.text_on_a_layer_3_link();
     let ring: Ring<Ax25> = rung(&mut events).await;
     let n1 = ax25::Setting::N1(Bounded::new(128).unwrap());
     let version = ax25::Setting::Version(ax25::Version::V2_0);
