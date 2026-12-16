@@ -376,7 +376,7 @@ pub struct FrameInfo {
 
 impl FrameInfo {
     pub const fn longest_header(mic: Option<MicLen>) -> usize {
-        let addressed = 2 + 2 + 8 + 8 + 8;
+        let addressed = 2 + 8 + 8 + 8 + 2;
         match mic {
             Some(mic) => addressed + 1 + 4 + 1 + mic.octets(),
             None => addressed,
