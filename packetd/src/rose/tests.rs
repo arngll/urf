@@ -1965,3 +1965,47 @@ fn a_session_is_given_the_figures_of_its_call() {
     let frames = Frames { sent: 7, again: 3, received: 2, rejects: 0, heard: Some(rose.now) };
     assert_eq!(reader.figures(), Figures { frames, ..all_out });
 }
+
+#[test]
+fn a_neighbors_link_is_let_go_once_quiet_unless_a_call_is_on_it() {
+    let (mut rose, l, r) = switching();
+    let _call = place_call(&mut rose);
+    let start = rose.now;
+    let quiet = start + Duration::from_secs(300);
+    let lets_go = |link: &Neighbor| {
+        link.link.all_asked().contains(&crate::session::Request::Disconnect(None))
+    };
+    assert!(rose.step(Picked::Nothing, start));
+    let _ = r.heard();
+    assert!(rose.step(Picked::Nothing, quiet));
+    assert!(lets_go(&l));
+    assert!(!lets_go(&r));
+
+    l.link.send_closed(crate::session::Closed::Normal);
+    assert!(rose.step(Picked::Nothing, quiet));
+    assert!(!rose.links.is_up(l.via));
+    assert!(!rose.out_of_order.contains_key(&l.via));
+}
+
+#[test]
+fn the_end_of_a_link_let_go_frees_the_channels_whose_clears_were_never_confirmed() {
+    let (mut rose, l, _r) = switching();
+    let start = rose.now;
+    l.sends(
+        &mut rose,
+        &on(
+            lci(4),
+            PacketBody::CallRequest {
+                dest: address(ELSEWHERE),
+                src: address(HERE),
+                facilities: bytes::Bytes::new(),
+            },
+        ),
+    );
+    assert_eq!(rose.held.len(), 1, "the refusal's clear is out");
+    assert!(rose.step(Picked::Nothing, start));
+    assert!(rose.step(Picked::Nothing, start + Duration::from_secs(300)));
+    l.link.send_closed(crate::session::Closed::Normal);
+    assert!(rose.step(Picked::Nothing, start + Duration::from_secs(300)));
+    assert!(rose.held.is_empty());
+}

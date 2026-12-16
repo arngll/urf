@@ -1470,3 +1470,87 @@ fn the_figures_a_session_ends_with_count_the_frames_that_ended_its_circuit() {
     let session::Frames { sent, received, .. } = caller.figures().frames;
     assert_eq!((sent, received), (2, 2));
 }
+
+fn left_quiet(router: &mut Router) {
+    let start = router.now;
+    assert!(router.step(Picked::Nothing, start));
+    assert!(router.step(Picked::Nothing, start + Duration::from_secs(300)));
+}
+
+fn let_go(link: &session::Attachment) -> bool {
+    link.all_asked().contains(&Request::Disconnect(None))
+}
+
+#[test]
+fn a_link_no_circuit_rides_is_let_go_once_quiet_and_its_neighbor_is_not_derated() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2EEE"), port: small };
+    let policy = router.policy(small).expect("NET/ROM on the port");
+    router.table.learn(id("VK2FFF"), via, policy);
+    let before = qualities(&router, via, "VK2FFF");
+    let (attachment, session) = session::attach();
+    router.links.adopt(via, session, || None);
+
+    left_quiet(&mut router);
+    assert!(let_go(&attachment));
+    attachment.send_closed(session::Closed::Normal);
+    let now = router.now;
+    assert!(router.step(Picked::Nothing, now));
+    assert!(!router.links.is_up(via));
+    assert_eq!(qualities(&router, via, "VK2FFF"), before);
+}
+
+#[test]
+fn a_frame_passed_on_for_another_node_keeps_its_link_for_five_minutes_more() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (attachment, session) = session::attach();
+    router.links.adopt(via, session, || None);
+    let start = router.now;
+    let at = |seconds| start + Duration::from_secs(seconds);
+    assert!(router.step(Picked::Nothing, start));
+    let network = NetworkHeader::new(via.id.into(), id("W1AW").into(), 7);
+    let header = TransportHeader::new(5, 9, 0, 0, Opcode::InformationAck);
+    let tapped = Tapped {
+        key: (via.id, id("NJ7P-1")),
+        port: small,
+        data: Bytes::from(Frame::new(network, &header, b"").encode()),
+        session: None,
+    };
+    assert!(router.step(Picked::Tap(tapped), at(299)));
+    assert!(router.step(Picked::Nothing, at(598)));
+    assert!(!let_go(&attachment));
+    assert!(router.step(Picked::Nothing, at(599)));
+    assert!(let_go(&attachment));
+}
+
+#[test]
+fn a_link_a_circuit_rides_is_kept_however_quiet_it_is() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    let (attachment, session) = session::attach();
+    router.links.adopt(via, session, || None);
+    let circuit = router
+        .circuits
+        .connect(via.id, id("N7LEM"), router.node, router.params.clone())
+        .expect("a free name")
+        .0;
+    left_quiet(&mut router);
+    assert!(!let_go(&attachment));
+
+    let _ = router.circuits.drive(circuit, Circuit::abort).expect("the circuit");
+    let now = router.now;
+    assert!(router.step(Picked::Nothing, now));
+    assert!(let_go(&attachment));
+}
+
+#[test]
+fn a_link_inp3_measures_is_kept_however_quiet_it_is() {
+    let (mut router, small, _large, _frames) = test_router();
+    let via = Via { id: id("VK2AAA"), port: small };
+    router.inp3_neighbors.insert(via);
+    let (attachment, session) = session::attach();
+    router.links.adopt(via, session, || None);
+    left_quiet(&mut router);
+    assert!(!let_go(&attachment));
+}

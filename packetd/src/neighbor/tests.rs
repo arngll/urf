@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::session::{Loss, Request, Reset};
@@ -96,17 +97,16 @@ async fn polling_hears_a_link_come_up_and_go() {
         .expect("the link is there")
         .expect("room")
         .send(Received::Connected(session::Established::Loopback));
-    assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![] });
+    assert_eq!(links.poll(), Polled { up: vec![via()], lost: vec![], ended: vec![] });
     drop(attachment);
-    assert_eq!(links.poll(), Polled { up: vec![], lost: vec![via()] });
+    assert_eq!(links.poll(), Polled { up: vec![], lost: vec![via()], ended: vec![] });
 }
 
 #[test]
 fn a_link_is_up_once_it_says_so_and_until_it_is_forgotten() {
     let mut links: Links<u8> = Links::new(Owner::Rose);
     let (attachment, session) = session::attach();
-    let (reader, writer) = session.split();
-    links.links.insert(via(), Link { reader, writer, up: false, queued: VecDeque::new(), own: 0 });
+    links.links.insert(via(), Link::new(session, false, 0));
     assert!(!links.is_up(via()), "placed, and not yet up");
     attachment
         .room()
@@ -269,4 +269,67 @@ fn what_the_protocol_keeps_of_each_link_is_its_own_to_read_and_change() {
     links.clear();
     assert_eq!(links.owns().count(), 0);
     assert_eq!(links.own_mut(via()), None);
+}
+
+fn carrying(own: u8) -> (Links<u8>, session::Attachment) {
+    let mut links: Links<u8> = Links::new(Owner::Netrom);
+    let (attachment, session) = session::attach();
+    adopt(&mut links, via(), session, own);
+    (links, attachment)
+}
+
+#[test]
+fn a_link_is_quiet_five_minutes_after_the_last_frame_either_way() {
+    let (mut links, attachment) = carrying(0);
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    assert_eq!(links.quiet(at(0)), vec![]);
+    assert_eq!(links.quiet(at(299)), vec![]);
+    links.heard(via());
+    assert_eq!(links.quiet(at(300)), vec![]);
+    assert_eq!(links.quiet(at(599)), vec![]);
+    assert!(links.queue(via(), Bytes::from_static(b"one")));
+    assert_eq!(links.quiet(at(600)), vec![], "it has a frame to send");
+    assert!(!links.flush(via()));
+    assert_eq!(links.quiet(at(601)), vec![]);
+    assert_eq!(links.quiet(at(900)), vec![]);
+    assert_eq!(links.quiet(at(901)), vec![via()]);
+    assert_eq!(attachment.all_asked().len(), 1);
+}
+
+#[test]
+fn a_link_still_coming_up_is_not_quiet() {
+    let mut links: Links<u8> = Links::new(Owner::Rose);
+    let (switch, _commands) = switch_with_room_for(1);
+    assert!(open(&mut links, via(), &switch, 0));
+    let start = Instant::now();
+    assert_eq!(links.quiet(start), vec![]);
+    assert_eq!(links.quiet(start + Duration::from_secs(3600)), vec![]);
+}
+
+#[test]
+fn a_link_let_go_is_asked_once_to_end_and_its_end_is_no_loss() {
+    let (mut links, attachment) = carrying(7);
+    let start = Instant::now();
+    assert_eq!(links.quiet(start), vec![]);
+    links.let_go(via());
+    assert_eq!(attachment.all_asked(), vec![Request::Disconnect(None)]);
+    assert_eq!(links.quiet(start + Duration::from_secs(3600)), vec![], "let go already");
+    assert_eq!(links.own(via()), Some(&7), "kept while the link is up");
+
+    attachment.send_closed(session::Closed::Normal);
+    assert_eq!(links.poll(), Polled { up: vec![], lost: vec![], ended: vec![via()] });
+}
+
+#[test]
+fn a_link_let_go_and_used_again_is_lost_when_it_goes() {
+    let heard = |links: &mut Links<u8>| links.heard(via());
+    let sent = |links: &mut Links<u8>| assert!(links.queue(via(), Bytes::from_static(b"one")));
+    for again in [&heard as &dyn Fn(&mut Links<u8>), &sent] {
+        let (mut links, attachment) = carrying(0);
+        links.let_go(via());
+        again(&mut links);
+        drop(attachment);
+        assert_eq!(links.poll(), Polled { up: vec![], lost: vec![via()], ended: vec![] });
+    }
 }

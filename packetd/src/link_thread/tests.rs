@@ -908,7 +908,7 @@ fn a_link_that_ends_leaves_the_link_table_before_anyone_is_told() {
     let (attachment, mut session) = session::attach();
     lt.attach(attachment);
     let (router, mut routing) = session::attach();
-    lt.owners[0] = Some(router);
+    lt.owners[0] = Some(Owned::new(router));
     for frame in [sabm_frame(), disc_frame()] {
         assert!(lt.switch.lookup_link(&key).is_some());
         frame_tx.send(&frame).unwrap();
@@ -2806,6 +2806,83 @@ fn a_text_circuit_that_goes_from_a_link_layer3_uses_leaves_it_up() {
     assert_eq!(controls(&port_rx), vec![]);
     assert_eq!(router.try_recv(), None);
     assert!(matches!(lt.link, Link::Connected(_)));
+}
+
+#[test]
+fn a_link_layer3_has_finished_with_stays_up_for_its_text_circuit_and_ends_with_it() {
+    let (mut lt, _frame_tx, port_rx, mut session, mut router) = shared_link();
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![]);
+    assert_eq!(session.try_recv(), None, "the text circuit is untouched");
+    assert_eq!(router.try_recv(), None);
+
+    session.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn a_link_only_layer3_used_ends_once_it_has_finished_and_what_it_sent_is_acknowledged() {
+    let (mut lt, frame_tx, port_rx, session, router) = shared_link();
+    drop(session);
+    stepped(&mut lt, Instant::now());
+    router.send(Pid::NetRom, Bytes::from_static(b"last")).unwrap();
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(i_frame_info(&port_rx), b"last");
+    assert_eq!(controls(&port_rx), vec![], "the DISC waits for the acknowledgment");
+
+    frame_tx.send(&peer_says(SupervisoryKind::Rr, 1)).unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn a_layer3_frame_either_way_puts_a_link_layer3_had_finished_with_in_use_again() {
+    let heard = |lt: &mut LinkThread, frames: &FrameTx, _: &session::Session| {
+        deliver(lt, frames, &i_frame_with(1, Pid::NetRom, b"more"));
+    };
+    let sent = |_: &mut LinkThread, _: &FrameTx, router: &session::Session| {
+        router.send(Pid::NetRom, Bytes::from_static(b"more")).unwrap();
+    };
+    for again in [&heard as &dyn Fn(&mut LinkThread, &FrameTx, &session::Session), &sent] {
+        let (mut lt, frame_tx, port_rx, session, router) = shared_link();
+        router.disconnect().unwrap();
+        stepped(&mut lt, Instant::now());
+        again(&mut lt, &frame_tx, &router);
+        stepped(&mut lt, Instant::now());
+        drop(session);
+        stepped(&mut lt, Instant::now());
+        assert!(!controls(&port_rx).contains(&disc()));
+        assert!(lt.is_up());
+    }
+}
+
+#[test]
+fn a_link_one_network_layer_has_finished_with_stays_up_for_the_other() {
+    let (mut lt, _frame_tx, port_rx, session, router) = shared_link();
+    let (attachment, rose) = session::attach();
+    lt.attach_owner(Owner::Rose, attachment);
+    drop(session);
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![]);
+
+    rose.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![disc()]);
+}
+
+#[test]
+fn a_link_accepted_for_layer3_stays_up_when_layer3_has_finished_with_it() {
+    let (mut lt, frame_tx, port_rx, netrom_rx) = layer3_link();
+    deliver(&mut lt, &frame_tx, &i_frame_with(0, Pid::NetRom, b"nodes"));
+    let router = netrom_rx.try_recv().expect("tapped").session.expect("the router's end");
+    router.disconnect().unwrap();
+    stepped(&mut lt, Instant::now());
+    assert_eq!(controls(&port_rx), vec![]);
+    assert!(lt.is_up());
 }
 
 #[test]
