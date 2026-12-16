@@ -517,3 +517,10 @@ fn a_reason_of_another_domain_is_not_read_as_ours() {
     let status = Status::with_error_details(Code::AlreadyExists, "", details);
     assert_eq!(status::reason(&status), None);
 }
+
+#[test]
+fn a_rose_clear_is_written_with_its_cause_and_diagnostic() {
+    let cause = rose::Cause { cause: 9, diagnostic: 0 };
+    let cleared = rose::Cleared { cause, local: true, failed_at: None };
+    assert_eq!(cleared.to_string(), "cleared, cause 9 diagnostic 0");
+}

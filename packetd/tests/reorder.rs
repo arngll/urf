@@ -144,24 +144,18 @@ fn ax25_at_mod_128_with_srej_hears_its_data_once_and_in_order_over_a_jittery_dup
 }
 
 async fn learned(sessions: &str, call: &str, alias: Option<&str>, within: Duration, what: &str) {
-    let mut client = client_at(sessions).await;
+    let client = client_at(sessions).await;
     until_async(
         within,
         |routes| format!("{what}: {routes:?}"),
         async || {
-            let routes = client
-                .station
-                .route_stat(packet_api::v0::RouteStatRequest {})
-                .await
-                .unwrap()
-                .into_inner();
+            let routes = client.routes().await.unwrap();
             routes
                 .destinations
                 .iter()
                 .any(|d| {
-                    d.node == Some(station(call))
-                        && alias
-                            .is_none_or(|a| d.alias.as_ref().map(|x| x.alias.as_str()) == Some(a))
+                    d.station == station(call)
+                        && alias.is_none_or(|a| d.alias.is_some_and(|alias| alias.to_string() == a))
                 })
                 .then_some(())
                 .ok_or(routes)
@@ -334,7 +328,7 @@ fn a_rose_call_hears_its_data_once_and_in_order_over_a_jittery_duplicating_chann
     let b_sessions = b.sessions.url();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&a_sessions, rose_listen()));
+    let listener = runtime.block_on(listening(&a_sessions, rose_listen("N7LEM-9", "2080000001")));
     let server = runtime.spawn(say_lines_and_hang_up(listener, lines()));
     let (_, stdout, stderr) = bins.place_call(&[
         "2080000001",

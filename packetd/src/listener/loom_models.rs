@@ -2,18 +2,15 @@
 
 //! Every interleaving of two services registering at once.
 
-use std::num::NonZeroUsize;
-
 use urf::types::station;
 
 use super::{Address, Kind, Listeners, Ports};
 
 fn register(listeners: &Listeners, call: &str) -> super::Id {
-    let (id, _calls) = listeners.register(
+    let (id, _calls) = listeners.open(
         Kind::Netrom,
         Address::Station(station::Id::try_from(call).expect("a station")),
         Ports::Every,
-        NonZeroUsize::new(4).expect("room for four"),
     );
     id
 }

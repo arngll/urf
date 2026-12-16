@@ -5,6 +5,7 @@ use urf::types::station::testing::id;
 use urf::wire::Settings;
 
 use super::*;
+use crate::port;
 use crate::session::{Closed, Progress};
 
 const VHF: port::Num = port::num(1);

@@ -6,7 +6,7 @@ use bytes::Bytes;
 use urf_protocol::ax25::Pid;
 
 use super::*;
-use crate::listener::{Address, Calls, Kind, Ports};
+use crate::listener::{Address, Arrivals, Kind, Ports};
 use crate::session::Clear;
 use urf::types::station::testing::id;
 
@@ -22,18 +22,14 @@ fn told(reader: &mut session::Reader) -> Option<Received> {
 }
 
 /// Listeners that answer at NJ7P-1, and the calls offered there.
-fn answering_at_nj7p_1() -> (Listeners, Calls) {
+fn answering_at_nj7p_1() -> (Listeners, Arrivals) {
     let listeners = Listeners::new();
-    let (_listener, calls) = listeners.register(
-        Kind::Ax25,
-        Address::Station(id("NJ7P-1")),
-        Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
-    );
+    let (_listener, calls) =
+        listeners.open(Kind::Ax25, Address::Station(id("NJ7P-1")), Ports::Every);
     (listeners, calls)
 }
 
-fn ringing(calls: &Calls) -> Held<urf::wire::ax25::Setting> {
+fn ringing(calls: &Arrivals) -> Held<urf::wire::ax25::Setting> {
     let Incoming::Held { held, .. } = calls.try_take().expect("the call is offered") else {
         panic!("a loopback call is held");
     };

@@ -3,6 +3,7 @@
 use super::*;
 use crate::identity::StaticRoute;
 use crate::served::Thread as _;
+use protocol::netrom::routing::Hop;
 use urf::types::station::testing::id;
 
 fn test_mac(
@@ -280,11 +281,10 @@ fn a_circuit_to_a_callsign_we_answer_at_is_served_over_the_loopback() {
         Alias::new("CHAT").expect("an alias"),
         Quality::new(200).expect("a quality"),
     );
-    let (_listener, calls) = router.switch.listeners().register(
+    let (_listener, calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-2")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     let (session, mut caller) = session::attach();
@@ -329,11 +329,10 @@ fn a_circuit_to_a_service_we_answer_for_but_do_not_advertise_is_served_here() {
     let call = |s: &str| station::Id::try_from(s).expect("a station");
     let (mut router, _small, _large, _frames) = test_router();
     assert!(!router.table.is_local(call("NJ7P-4")), "nothing advertises it, which is the point");
-    let (_listener, calls) = router.switch.listeners().register(
+    let (_listener, calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-4")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     let (session, _caller) = session::attach();
@@ -376,11 +375,10 @@ fn a_node_nothing_answers_at_sends_no_nodes() {
     router.broadcast();
     assert_eq!(frames.try_iter().count(), 0, "nothing listens at NJ7P-1");
 
-    let (_listener, _calls) = router.switch.listeners().register(
+    let (_listener, _calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-1")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     router.broadcast();
     assert!(frames.try_iter().count() > 0, "the node answers now, so it says so");
@@ -392,11 +390,10 @@ fn a_nodes_broadcast_is_split_to_fit_the_port_it_goes_out_on() {
     // frames on the air that must fit, not only the number the
     // splitter was handed.
     let (mut router, small, _large, frames) = test_router();
-    let _ = router.switch.listeners().register(
+    let _ = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(id("NJ7P-1")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     router.broadcast();
     let sent: std::vec::Vec<protocol::ax25::Frame> = frames
@@ -729,11 +726,10 @@ fn a_neighbor_measured_before_the_node_answers_is_told_the_node_once_it_does() {
         "nothing answers at NJ7P-1, so nothing is told"
     );
 
-    let (_listener, _calls) = router.switch.listeners().register(
+    let (_listener, _calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-1")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     router.now += Inp3Config::default().negative_delay;
     router.fire_timers();
@@ -754,7 +750,7 @@ struct Inp3Node {
     router: Router,
     mgmt: crossbeam_channel::Receiver<switch::Command>,
     end: Option<session::Attachment>,
-    _listening: (crate::listener::Id, crate::listener::Calls),
+    _listening: (crate::listener::Id, crate::listener::Arrivals),
 }
 
 fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
@@ -794,11 +790,10 @@ fn inp3_node(node: &str, neighbor: &str) -> Inp3Node {
         tap: crossbeam_channel::never(),
     };
     let router = Router::new(setup, commands_rx, nodes_rx, Instant::now());
-    let listening = router.switch.listeners().register(
+    let listening = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call(node)),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     Inp3Node { router, mgmt: mgmt_rx, end: None, _listening: listening }
 }
@@ -964,11 +959,10 @@ fn a_configured_inp3_neighbor_is_called_with_two_tries_at_start_and_30_s_after_i
 async fn a_node_that_disconnects_a_circuit_held_abandons_it() {
     let (mut router, small, _large, _frames) = test_router();
     let call = |s: &str| station::Id::try_from(s).expect("a station");
-    let (_listener, calls) = router.switch.listeners().register(
+    let (_listener, calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-2")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     let (_attachment, session) = session::attach();
     let neighbor = Via { id: call("VK2BBB"), port: small };
@@ -1003,11 +997,10 @@ async fn a_node_that_disconnects_a_circuit_held_abandons_it() {
 fn a_circuit_asked_of_us_at_an_application_callsign_is_answered_from_it() {
     let (mut router, small, _large, _frames) = test_router();
     let call = |s: &str| station::Id::try_from(s).expect("a station");
-    let (_listener, calls) = router.switch.listeners().register(
+    let (_listener, calls) = router.switch.listeners().open(
         crate::listener::Kind::Netrom,
         crate::listener::Address::Station(call("NJ7P-2")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     let (attachment, session) = session::attach();
     router.links.adopt(Via { id: call("VK2AAA"), port: small }, session, || None);
@@ -1321,11 +1314,10 @@ fn a_call_given_up_is_disconnected_if_it_is_answered_after_all() {
 fn a_circuit_is_answered_as_its_answer_asks() {
     use futures_util::FutureExt;
     let (mut router, small, _large, _frames) = test_router();
-    let (_listener, calls) = router.switch.listeners().register(
+    let (_listener, calls) = router.switch.listeners().open(
         Kind::Netrom,
         crate::listener::Address::Station(id("NJ7P-2")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     let via = Via { id: id("VK2AAA"), port: small };
     let (to_a, link) = session::attach();

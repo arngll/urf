@@ -360,11 +360,10 @@ fn run_loop_processes_frame_from_channel() {
 
     let (mut port, switch) = port_on_switch(&config, port_handle(in_rx, out_tx), mgmt_tx);
     // The node answers only calls a listener registered for.
-    let (_listener, calls) = switch.listeners().register(
+    let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("VK3XX-1")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // Send a SABM frame via the inbound channel, then drop to trigger shutdown.

@@ -21,11 +21,16 @@
 
 use std::time::Duration;
 
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::Word;
+use urf::wire::calls;
+
 mod support;
 use support::ax25_listen;
 use support::{
     Address, Ether, LogDir, Netrom, Packetd, Station, bins, client_at, listening, log_dir,
-    netrom_listen, node_answering, say_and_hang_up, serve_netrom, station, tail, until_async,
+    netrom_listen, node_answering, port_named, say_and_hang_up, serve_netrom, station, tail,
+    until_async,
 };
 
 /// A packetd station that does NET/ROM on the given ports, with NODES
@@ -56,8 +61,8 @@ struct Nodes {
     a_sessions: String,
     b_sessions: String,
     /// A's node, serving N7LEM as NODEA, for a test to take.
-    a_node: Option<support::Listening>,
-    _b_node: support::Listening,
+    a_node: Option<support::Listening<calls::Netrom>>,
+    _b_node: support::Listening<calls::Netrom>,
 }
 
 fn nodes() -> Nodes {
@@ -78,21 +83,16 @@ fn nodes() -> Nodes {
 
     // B learns N7LEM from A's NODES within a few intervals.
     runtime.block_on(async {
-        let mut on_b = client_at(&b_sessions).await;
+        let on_b = client_at(&b_sessions).await;
         until_async(
             Duration::from_secs(20),
             |routes| format!("B never learned N7LEM: {routes:?}"),
             async || {
-                let routes = on_b
-                    .station
-                    .route_stat(packet_api::v0::RouteStatRequest {})
-                    .await
-                    .unwrap()
-                    .into_inner();
+                let routes = on_b.routes().await.unwrap();
                 routes
                     .destinations
                     .iter()
-                    .any(|d| d.node == Some(station("N7LEM")))
+                    .any(|d| d.station == station("N7LEM"))
                     .then_some(())
                     .ok_or(routes)
             },
@@ -265,30 +265,25 @@ fn a_node_two_hops_away_is_learned_from_nodes_and_a_circuit_reaches_it() {
 
     // C learns N7LEM, with its alias, through VK2DOT on C's only port.
     runtime.block_on(async {
-        let mut on_c = client_at(&c_sessions).await;
+        let on_c = client_at(&c_sessions).await;
         let to_a = until_async(
             Duration::from_secs(30),
             |routes| format!("C never learned N7LEM two hops away: {routes:?}\n{}", logs()),
             async || {
-                let routes = on_c
-                    .station
-                    .route_stat(packet_api::v0::RouteStatRequest {})
-                    .await
-                    .unwrap()
-                    .into_inner();
+                let routes = on_c.routes().await.unwrap();
                 let found =
-                    routes.destinations.iter().find(|d| d.node == Some(station("N7LEM"))).cloned();
+                    routes.destinations.iter().find(|d| d.station == station("N7LEM")).cloned();
                 found.ok_or(routes)
             },
         )
         .await;
-        assert_eq!(to_a.neighbour, Some(station("VK2DOT")));
-        assert_eq!(to_a.port, "uhf", "C reaches its neighbor on its own port");
+        assert_eq!(to_a.neighbor, station("VK2DOT"));
+        assert_eq!(to_a.port, port_named("uhf"), "C reaches its neighbor on its own port");
         assert!(
-            matches!(to_a.learned, Some(packet_api::v0::netrom::destination::Learned::Nodes(_))),
+            matches!(to_a.word, Word::Netrom { .. }),
             "NODES says how good a route is, not how long it is"
         );
-        assert_eq!(to_a.alias.map(|a| a.alias), Some("NODEA".into()));
+        assert_eq!(to_a.alias, Some(Alias::new("NODEA").unwrap()));
     });
 
     // The call from C, which only VK2DOT can forward.

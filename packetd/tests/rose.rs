@@ -10,55 +10,36 @@
 use std::process::Command;
 use std::time::Duration;
 
+use urf::packet_v1::Closed;
+use urf::wire::ax25;
+use urf::wire::calls::{Bind, Cause, Rose};
+use urf::wire::rose::{Dial, Path};
+use urf::wire::{Bounded, Settings};
+
 mod support;
 use support::ax25_listen;
 use support::rose_listen;
 use support::{
-    Address, Ether, Packetd, Station, bins, greet_and_wait, listening, listening_backlog, log_dir,
-    log_says, plain, serve_circuit, station, tail, until,
+    Address, Ether, Packetd, Station, Taken, bins, greet_and_wait, listening, log_dir, log_says,
+    plain, serve_circuit, station, tail, until, x121,
 };
 
-struct HeldCall {
-    events: tonic::Streaming<packet_api::v0::CircuitEvent>,
-    to_engine: tokio::sync::mpsc::Sender<packet_api::v0::AttachUp>,
-    _client: support::Client,
-}
-
-impl HeldCall {
-    async fn let_go(mut self) {
-        let _ = self
-            .to_engine
-            .send(packet_api::v0::AttachUp {
-                message: Some(packet_api::v0::attach_up::Message::Disconnect(
-                    packet_api::v0::Disconnect {},
-                )),
-            })
-            .await;
-        while let Ok(Some(event)) = self.events.message().await {
-            if support::is_closed(&event) {
-                break;
-            }
-        }
-    }
-}
-
 /// A ROSE call placed at `sessions` to `dst` for `user`, calling
-/// `called`: the circuit once the engine has it up, and the way to
-/// send on it, which keeps the call up while it is held.
-async fn place_rose_call(sessions: &str, dst: &str, user: &str, called: &str) -> HeldCall {
-    let address = urf::types::rose::Address::parse_str(dst).unwrap();
-    let (events, to_engine, client) = support::connected(
-        sessions,
-        packet_api::v0::connect_request::Protocol::Rose(packet_api::v0::rose::Connect {
-            destination: Some(packet_api::v0::rose::Address::from(address)),
-            called: Some(station(called)),
-            user: Some(station(user)),
-            via: vec![],
-            options: None,
-        }),
-    )
-    .await;
-    HeldCall { events, to_engine, _client: client }
+/// `called`: the circuit once packetd has it up, which keeps the call
+/// up while it is held.
+async fn place_rose_call(sessions: &str, dst: &str, user: &str, called: &str) -> Taken<Rose> {
+    let dial = Dial {
+        destination: x121(dst),
+        called: Some(station(called)),
+        user: station(user),
+        via: Path::DIRECT,
+        options: Settings::default(),
+    };
+    support::connected(sessions, dial).await
+}
+
+fn every_call() -> Bind<Rose> {
+    Bind { backlog: Bounded::new(64), ..rose_listen("VK3XX-9", "2080000003") }
 }
 
 /// One ether and three packetd on it, A, B and C, each with these route
@@ -197,12 +178,11 @@ fn a_rose_call_between_two_packetd_reaches_the_listener_and_answers() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // A serves whatever is dialled over ROSE, before B calls.
-    let listener = runtime.block_on(listening(&a_sessions, rose_listen()));
+    let listener = runtime.block_on(listening(&a_sessions, rose_listen("N7LEM-9", "2080000001")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEA",
         "hello from the caller",
-        support::Protocol::Rose,
         Some("vhf"),
         Some(station("VK2DOT-5")),
     ));
@@ -304,12 +284,11 @@ fn a_rose_call_through_a_transit_node_reaches_the_far_end() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // C serves whatever is dialled over ROSE, before A calls.
-    let listener = runtime.block_on(listening(&c_sessions, rose_listen()));
+    let listener = runtime.block_on(listening(&c_sessions, rose_listen("VK3XX-9", "2080000003")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEC",
         "hello from the caller",
-        support::Protocol::Rose,
         Some("vhf"),
         Some(station("N7LEM-5")),
     ));
@@ -426,7 +405,7 @@ fn a_switched_call_is_cleared_when_the_far_link_is_lost() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // C greets and stays; it will not live to see the end.
-    let listener = runtime.block_on(listening(&c_sessions, rose_listen()));
+    let listener = runtime.block_on(listening(&c_sessions, rose_listen("VK3XX-9", "2080000003")));
     let _server = runtime.spawn(greet_and_wait(listener, "hello from NODEC"));
 
     // The call from A, through B, kept up for as long as it lasts.
@@ -538,7 +517,7 @@ fn a_transit_node_with_no_free_channel_refuses_the_call_as_busy() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
 
     // C takes every call, and holds them.
-    let listener = runtime.block_on(listening_backlog(&three.c_sessions, rose_listen(), Some(64)));
+    let listener = runtime.block_on(listening(&three.c_sessions, every_call()));
     let _answering = runtime.spawn(listener.answer_all());
 
     // B fills its channels to C: the test's nodes hold 50 calls per
@@ -593,7 +572,7 @@ fn every_clear_reaches_the_neighbor_when_many_calls_let_go_at_once() {
         "    route \"2080000001\" via=\"VK2DOT\" port=\"vhf\"",
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening_backlog(&three.c_sessions, rose_listen(), Some(64)));
+    let listener = runtime.block_on(listening(&three.c_sessions, every_call()));
     let _answering = runtime.spawn(listener.answer_all());
     let held: Vec<_> = runtime.block_on(async {
         let mut held = Vec::new();
@@ -610,7 +589,7 @@ fn every_clear_reaches_the_neighbor_when_many_calls_let_go_at_once() {
         }
         held
     });
-    let letting_go: Vec<_> = held.into_iter().map(|call| runtime.spawn(call.let_go())).collect();
+    let letting_go: Vec<_> = held.into_iter().map(|call| runtime.spawn(call.hang_up())).collect();
     runtime.block_on(async {
         for call in letting_go {
             call.await.unwrap();
@@ -665,12 +644,12 @@ fn a_user_calls_through_a_switch(fields: &[&str]) {
         ),
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let listener = runtime.block_on(listening(&a.sessions.url(), rose_listen()));
+    let listener =
+        runtime.block_on(listening(&a.sessions.url(), rose_listen("N7LEM-9", "2080000001")));
     let server = runtime.spawn(serve_circuit(
         listener,
         "hello from NODEA",
         "hello from the user",
-        support::Protocol::Rose,
         Some("vhf"),
         Some(station("W1AW")),
     ));
@@ -795,5 +774,9 @@ fn a_call_for_a_user_at_a_switch_is_put_through_on_its_user_port() {
             .expect("the user's listener should finish")
             .unwrap()
     });
-    assert!(hung_up, "the caller's hang-up reached the user:\n{}", logs());
+    assert!(
+        matches!(hung_up, Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected))),
+        "the caller's hang-up reached the user, not {hung_up}:\n{}",
+        logs()
+    );
 }

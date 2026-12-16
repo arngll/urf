@@ -58,7 +58,6 @@ fn an_ax25_call_between_two_packetd_reaches_the_listener_and_answers() {
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        support::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -116,7 +115,6 @@ fn an_ax25_call_to_a_service_callsign_reaches_its_listener() {
         listener,
         "hello from the BBS",
         "hello from the caller",
-        support::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -203,6 +201,6 @@ fn an_ax25_call_from_an_operators_callsign_is_heard_as_the_operator_and_answered
             .expect("the listener should finish")
             .unwrap()
     });
-    assert_eq!(heard, Some(station("KZ2X")));
+    assert_eq!(heard, station("KZ2X"));
     assert_eq!(said, "hello from the caller\r");
 }

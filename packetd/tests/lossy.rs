@@ -48,7 +48,6 @@ fn an_ax25_call_completes_over_a_lossy_delayed_channel() {
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        support::Protocol::Ax25,
         Some("vhf"),
         None,
     ));

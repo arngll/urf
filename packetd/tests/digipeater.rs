@@ -4,14 +4,15 @@ use std::time::Duration;
 
 mod support;
 use support::{Ether, Packetd, Station, bins, log_dir, station, tail, watch};
+use urf::wire::monitor::{Frame, Observed};
 
-fn repeated_by_the_digipeater(seen: &packet_api::v0::Observed) -> bool {
-    let Some(packet_api::v0::observed::Frame::Ax25(frame)) = &seen.frame else {
+fn repeated_by_the_digipeater(seen: &Observed) -> bool {
+    let Frame::Ax25(seen) = &seen.frame else {
         return false;
     };
-    frame.source == Some(station("VK2DOT"))
-        && frame.destination == Some(station("CQ"))
-        && frame.info == b"hello all"
+    let frame = &seen.frame;
+    (frame.src, frame.dst) == (station("VK2DOT"), station("CQ"))
+        && frame.info.as_ref() == b"hello all"
         && frame.via.iter().any(|hop| hop.repeated)
 }
 

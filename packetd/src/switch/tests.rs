@@ -440,11 +440,10 @@ fn dispatch_rejects_at_max_links() {
     let mut ports = BTreeMap::new();
     ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
     let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
-    let (_listener, calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // First SABM: should create a link.
@@ -693,11 +692,10 @@ fn test_handle_speaking_v20_to(
 #[test]
 fn route_frame_ax25_for_us_creates_link() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let (_listener, calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // SABM from N7LEM to NJ7P — should create a link.
@@ -933,11 +931,10 @@ fn a_call_to_a_callsign_nobody_serves_is_refused() {
 #[test]
 fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_offered_it() {
     let (handle, mgmt_rx, port_rx) = test_handle_speaking_v20_to("NJ7P", "N7LEM");
-    let (_listener, calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // The operator has said to speak v2.0 only to N7LEM.
@@ -970,11 +967,10 @@ fn a_caller_asking_for_v22_of_a_v20_only_station_is_refused_before_anyone_is_off
 #[test]
 fn a_disc_for_a_link_that_does_not_exist_gets_dm_and_builds_nothing() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let (_listener, _calls) = handle.listeners().register(
+    let (_listener, _calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // A DISC for a link that has already gone.  The disconnected
@@ -1042,11 +1038,10 @@ fn a_call_nobody_serves_is_refused_with_f_copied_from_p() {
 #[test]
 fn a_ui_frame_belongs_to_no_link() {
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let (_listener, calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // N7LEM has a link with us.
@@ -1094,45 +1089,13 @@ fn a_ui_frame_belongs_to_no_link() {
     );
 }
 
-/// A call to an address this station answers at is served here.
-///
-/// It used to go on the air: the connect path tested only the
-/// source, so the station keyed the transmitter and sent SABM to
-/// itself until T1 gave up.
-#[test]
-fn a_call_to_an_address_we_answer_at_is_served_here_and_never_transmitted() {
-    let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    // A service on an SSID of ours: no port is named for it, and
-    // the station answers there because a listener is registered.
-    let (_listener, calls) = handle.listeners().register(
-        crate::listener::Kind::Ax25,
-        crate::listener::Address::Station(id("NJ7P-1")),
-        crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
-    );
-    let local = handle.identity(id("NJ7P"), Some(VHF)).expect("NJ7P is the port's own address");
-
-    let _session = handle.call(id("NJ7P-1"), local, vec![]).expect("a session for the call");
-
-    assert!(mgmt_rx.try_recv().is_err(), "no link is built for it, so no SABM is ever sent");
-    assert!(port_rx.try_recv().is_err(), "and nothing goes on the air");
-
-    let crate::listener::Incoming::Held { key, port, .. } =
-        calls.try_take().expect("offered to the listener that answers there")
-    else {
-        panic!("a call served over the loopback is held");
-    };
-    assert_eq!(key, (id("NJ7P"), id("NJ7P-1")));
-    assert_eq!(port, port::LOCAL, "it arrived on the loopback");
-}
-
 fn listening(
     handle: &Handle,
     kind: crate::listener::Kind,
     ports: crate::listener::Ports,
-) -> crate::listener::Calls {
+) -> crate::listener::Arrivals {
     let name = crate::listener::Address::Station(id("NJ7P-7"));
-    handle.listeners().register(kind, name, ports, std::num::NonZeroUsize::new(4).unwrap()).1
+    handle.listeners().open(kind, name, ports).1
 }
 
 fn from_n7lem(kind: Unnumbered) -> Bytes {
@@ -1212,9 +1175,9 @@ async fn a_caller_that_disconnects_while_held_abandons_the_call_and_may_call_aga
 #[test]
 fn calling_out_builds_a_link_that_places_the_call() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
-    let local = handle.identity(id("NJ7P"), Some(VHF)).expect("NJ7P is the port's own address");
+    let key = (id("W1AW"), id("NJ7P"));
 
-    let session = handle.call(id("W1AW"), local, vec![]).expect("a session for the call");
+    let session = handle.dial(VHF, key, vec![], None, &[]).expect("a session for the call");
     assert_eq!(handle.link_count(), 1);
 
     match mgmt_rx.try_recv().expect("a NewLink for the outbound call") {
@@ -1234,11 +1197,10 @@ fn calling_out_builds_a_link_that_places_the_call() {
 #[test]
 fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
-    let (_listener, calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("RELAY")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // N7LEM calls RELAY, an alias of the port whose callsign is NJ7P.
@@ -1268,22 +1230,19 @@ fn a_call_to_an_alias_is_keyed_and_offered_as_the_alias() {
 }
 
 #[test]
-fn calling_a_station_we_are_already_linked_to_rides_the_link_there_is() {
+fn the_router_rides_the_link_there_is_to_a_station() {
     let (handle, mgmt_rx, _port_rx) = test_handle_with_digipeat("NJ7P", &[]);
     let local = handle.identity(id("NJ7P"), None).unwrap();
 
-    let first = handle.call(id("W1AW"), local, vec![]).expect("the first call");
+    let key = (id("W1AW"), id("NJ7P"));
+    let first = handle.dial(VHF, key, vec![], None, &[]).expect("the first call");
     let Command::NewLink(Born { inbox, .. }) = mgmt_rx.try_recv().expect("one link thread") else {
         panic!("a NewLink");
     };
     let attach_rx = inbox.attach;
-    // The second call builds no link: its session is handed to the
-    // link there is, and so is the router's end.
-    let _second = handle.call(id("W1AW"), local, vec![]).expect("attached");
-    let _router = handle.place(id("W1AW"), local, vec![], Served::Router).expect("attached");
+    let _router = handle.place_trying(id("W1AW"), local, None, Served::Router).expect("attached");
     assert!(mgmt_rx.try_recv().is_err(), "one link per pair of stations");
     assert_eq!(handle.link_count(), 1);
-    assert!(matches!(attach_rx.try_recv(), Ok(Served::Session(_))));
     assert!(matches!(attach_rx.try_recv(), Ok(Served::Router(_))));
     drop(first);
 }
@@ -1301,11 +1260,10 @@ fn two_ports_sharing_a_callsign_each_answer_to_it_and_a_call_arrives_on_the_port
     assert!(handle.identity(id("W1AW"), Some(one)).is_none());
 
     // A SABM heard on port two builds the link on port two.
-    let (_listener, calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     let sabm = Frame::command_u(
         id("NJ7P"),
@@ -1330,11 +1288,10 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
     let (handle, mgmt_rx, _port_rxs) = test_handle(&["NJ7P"]);
     let (netrom_tx, _netrom_rx) = crossbeam_channel::unbounded();
     let handle = handle.with_taps(Taps { netrom: Some(netrom_tx), rose: None });
-    let (_listener, calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     handle.netrom_neighbors_are(BTreeSet::from([Via { id: id("N7LEM"), port: VHF }]));
     let admitted = |caller: &str| {
@@ -1372,9 +1329,6 @@ fn a_link_to_the_node_is_the_network_layers_from_a_neighbor_and_greeted_from_any
 #[test]
 fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     let (handle, mgmt_rx, port_rxs) = test_handle(&["NJ7P"]);
-    assert_eq!(handle.operator(id("KZ2X"), port::num(2)), None);
-    let from = handle.operator(id("KZ2X"), VHF).expect("an operator on a port there is");
-
     // An SABM to the operator before any call is nobody's here.
     let sabm = Frame::command_u(
         id("KZ2X"),
@@ -1386,7 +1340,8 @@ fn the_answers_to_a_call_placed_for_an_operator_reach_its_link() {
     assert!(mgmt_rx.try_recv().is_err(), "no link is built for it");
     assert!(port_rxs[&VHF].try_recv().is_err(), "and it is not answered");
 
-    let _session = handle.call(id("W1AW"), from, vec![]).expect("room for the link");
+    let key = (id("W1AW"), id("KZ2X"));
+    let _session = handle.dial(VHF, key, vec![], None, &[]).expect("room for the link");
     let frames = match mgmt_rx.try_recv().expect("a NewLink for the call") {
         Command::NewLink(Born { key, port, inbox, .. }) => {
             assert_eq!((key, port), ((id("W1AW"), id("KZ2X")), VHF));
@@ -1436,11 +1391,10 @@ fn a_callsign_a_session_listens_on_is_an_address_of_the_port_it_listens_on() {
         "a service SSID nobody has registered"
     );
 
-    let (_listener, _calls) = handle.listeners().register(
+    let (_listener, _calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P-4")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     let bbs = handle
@@ -1457,10 +1411,10 @@ fn a_call_with_no_room_for_a_link_is_refused_as_such() {
     let mut ports = BTreeMap::new();
     ports.insert(VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", port_tx)));
     let handle = Handle::with_max_links(Arc::new(ports), mgmt_tx, 1);
-    let local = handle.identity(id("NJ7P"), None).unwrap();
+    let to = |call| handle.dial(VHF, (id(call), id("NJ7P")), vec![], None, &[]);
 
-    let _first = handle.call(id("W1AW"), local, vec![]).expect("the one link there is room for");
-    assert!(matches!(handle.call(id("K7ABC"), local, vec![]), Err(CallRefused::AtCapacity)));
+    let _first = to("W1AW").expect("the one link there is room for");
+    assert!(matches!(to("K7ABC"), Err(CallRefused::AtCapacity)));
 }
 
 #[test]
@@ -1469,11 +1423,10 @@ fn route_frame_ax25_digipeat_self_test_no_retransmit() {
     // alias RELAY. After marking H, path is complete and dst is us
     // — deliver without retransmitting.
     let (handle, mgmt_rx, port_rx) = test_handle_with_digipeat("NJ7P", &["RELAY"]);
-    let (_listener, calls) = handle.listeners().register(
+    let (_listener, calls) = handle.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     let frame = Frame::command_u(

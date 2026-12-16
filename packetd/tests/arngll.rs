@@ -132,7 +132,7 @@ fn an_arngll_message_from_one_packetd_reaches_the_other_directly_and_through_a_r
     assert!(
         log_says(
             &recv_log,
-            "ARNGLL VK2DOT > N7LEM via VK3XX outbound on port vhf: hello via C",
+            "ARNGLL VK2DOT > N7LEM via VK3XX, toward relay on port vhf: hello via C",
             Duration::from_secs(5)
         ),
         "the message did not reach A's receiver through C: {}\nA:\n{}\nC:\n{}",

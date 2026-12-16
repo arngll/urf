@@ -33,7 +33,7 @@ use urf_protocol::ax25::{Modulus, Pid};
 use crate::config::{NetromConfig, PortNetrom};
 use crate::identity::StaticRoute;
 use crate::link_thread::{LinkThread, Woke};
-use crate::listener::{Address, Calls, Incoming, Kind, Ports};
+use crate::listener::{Address, Arrivals, Incoming, Kind, Ports};
 use crate::rose::{self, Rose};
 use crate::router::{self, Router};
 use crate::served::{Picked, Thread};
@@ -141,7 +141,7 @@ struct Station {
     commands: crossbeam_channel::Receiver<Command>,
     wire: crossbeam_channel::Receiver<crate::port::Leaving>,
     links: Stepped,
-    calls: Calls,
+    calls: Arrivals,
 }
 
 impl Station {
@@ -167,12 +167,7 @@ impl Station {
         switch.rose_neighbors_are(rose_neighbors(plan.protocol, call).into_iter().collect());
         let layer = Layer::new(plan.protocol, &switch, call, tap, now);
         let (kind, at) = plan.protocol.listener(call);
-        let (_listener, calls) = switch.listeners().register(
-            kind,
-            at,
-            Ports::Every,
-            std::num::NonZeroUsize::new(4).expect("four"),
-        );
+        let (_listener, calls) = switch.listeners().open(kind, at, Ports::Every);
         Self {
             management: Management::new(switch.clone()),
             switch,
@@ -311,7 +306,9 @@ impl Protocol {
         match self {
             Self::Ax25 => (Kind::Ax25, Address::Station(id)),
             Self::Netrom => (Kind::Netrom, Address::Station(id)),
-            Self::Rose | Self::RoseTransit => (Kind::Rose, Address::X121(x121(call))),
+            Self::Rose | Self::RoseTransit => {
+                (Kind::Rose, Address::Rose { address: x121(call), callsign: id })
+            }
         }
     }
 
@@ -736,8 +733,7 @@ impl Run {
             }
             Layer::Links => {
                 let caller = &self.stations[0].switch;
-                let me = caller.identity(n7lem, Some(PORT)).expect("N7LEM is on its port");
-                caller.call(nj7p, me, vec![]).expect("a call is placed")
+                caller.dial(PORT, (nj7p, n7lem), vec![], None, &[]).expect("a call is placed")
             }
         };
         let (reader, writer) = session.split();

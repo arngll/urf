@@ -13,10 +13,12 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use urf::types::netrom::routing::{Destination, Word};
+
 mod support;
 use support::{
     Address, Ether, Inp3, Netrom, Packetd, Station, bins, client_at, listening, log_dir,
-    netrom_listen, node_answering, plain, station, tail, until_async,
+    netrom_listen, node_answering, plain, port_named, station, tail, until_async,
 };
 
 /// A station on the ether that does INP3, with timers a test can wait
@@ -42,20 +44,10 @@ fn forget_deadline() -> Duration {
 
 /// A node with these `routes`, running INP3 at the test's pace; its
 /// ports are the caller's to add.
-fn hops(d: &packet_api::v0::netrom::Destination) -> Option<u32> {
-    match d.learned {
-        Some(packet_api::v0::netrom::destination::Learned::Inp3(ref inp3)) => Some(inp3.hops),
-        _ => None,
-    }
-}
-
-fn trip(d: &packet_api::v0::netrom::Destination) -> Option<std::time::Duration> {
-    match d.learned {
-        Some(packet_api::v0::netrom::destination::Learned::Inp3(ref inp3)) => inp3.trip.map(|t| {
-            std::time::Duration::from_secs(t.seconds as u64)
-                + std::time::Duration::from_nanos(t.nanos as u64)
-        }),
-        _ => None,
+fn inp3(d: &Destination) -> Option<(u8, Duration)> {
+    match d.word {
+        Word::Inp3 { hops, rtt } => Some((hops, rtt)),
+        Word::Netrom { .. } => None,
     }
 }
 
@@ -142,7 +134,7 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     // C learns N7LEM from B's RIFs: through VK2DOT, and worth what two
     // hops and the summed time say, which is less than a one-hop route.
     runtime.block_on(async {
-        let mut on_c = client_at(&c_sessions).await;
+        let on_c = client_at(&c_sessions).await;
         // A NET/ROM NODES broadcast teaches these routes too, and
         // names their aliases as INP3 does, so the wait is for the
         // routes INP3 taught: only those say how many hops away the
@@ -151,19 +143,14 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             learn_deadline(),
             |routes| format!("C never learned N7LEM over INP3: {routes:?}\n{}", logs()),
             async || {
-                let routes = on_c
-                    .station
-                    .route_stat(packet_api::v0::RouteStatRequest {})
-                    .await
-                    .unwrap()
-                    .into_inner();
+                let routes = on_c.routes().await.unwrap();
                 let to_a = routes.destinations.iter().find(|d| {
-                    d.node == Some(station("N7LEM"))
-                        && d.alias.as_ref().map(|x| x.alias.as_str()) == Some("NODEA")
+                    d.station == station("N7LEM")
+                        && d.alias.is_some_and(|alias| alias.to_string() == "NODEA")
                 });
-                let to_b = routes.destinations.iter().find(|d| d.node == Some(station("VK2DOT")));
+                let to_b = routes.destinations.iter().find(|d| d.station == station("VK2DOT"));
                 match (to_a, to_b) {
-                    (Some(a), Some(b)) if hops(a).is_some() && hops(b).is_some() => {
+                    (Some(a), Some(b)) if inp3(a).is_some() && inp3(b).is_some() => {
                         Ok((a.clone(), b.clone()))
                     }
                     _ => Err(routes),
@@ -171,12 +158,13 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
             },
         )
         .await;
-        assert_eq!(a.neighbour, Some(station("VK2DOT")));
-        assert_eq!(a.port, "uhf", "C reaches its neighbor on its own port");
+        assert_eq!(a.neighbor, station("VK2DOT"));
+        assert_eq!(a.port, port_named("uhf"), "C reaches its neighbor on its own port");
         assert!(a.quality < b.quality, "two hops are worth less than one: {a:?} vs {b:?}");
-        assert_eq!((hops(&a), hops(&b)), (Some(2), Some(1)));
+        let ((a_hops, a_trip), (b_hops, b_trip)) = (inp3(&a).unwrap(), inp3(&b).unwrap());
+        assert_eq!((a_hops, b_hops), (2, 1));
         assert!(
-            trip(&a) > trip(&b) && trip(&b) > Some(std::time::Duration::ZERO),
+            a_trip > b_trip && b_trip > Duration::ZERO,
             "two hops take longer than one: {a:?} vs {b:?}"
         );
     });
@@ -184,23 +172,18 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     // A has learned C the same way before C calls, so that both ends
     // report the circuit as INP3's: each reports its own route's word.
     runtime.block_on(async {
-        let mut on_a = client_at(&a_sessions).await;
+        let on_a = client_at(&a_sessions).await;
         until_async(
             learn_deadline(),
             |routes| format!("A never learned VK3XX: {routes:?}\n{}", logs()),
             async || {
-                let routes = on_a
-                    .station
-                    .route_stat(packet_api::v0::RouteStatRequest {})
-                    .await
-                    .unwrap()
-                    .into_inner();
+                let routes = on_a.routes().await.unwrap();
                 routes
                     .destinations
                     .iter()
                     .any(|d| {
-                        d.node == Some(station("VK3XX"))
-                            && d.alias.as_ref().map(|x| x.alias.as_str()) == Some("NODEC")
+                        d.station == station("VK3XX")
+                            && d.alias.is_some_and(|alias| alias.to_string() == "NODEC")
                     })
                     .then_some(())
                     .ok_or(routes)
@@ -212,11 +195,10 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
     // A serves N7LEM; C calls it, and the circuit is INP3's.
     let server = runtime.spawn(async move {
         let mut taken = listener.accept().await;
-        assert_eq!(taken.remote(), Some(station("VK3XX")));
+        assert_eq!(taken.remote(), station("VK3XX"));
         assert_eq!(taken.user(), Some(station("VK3XX-5")), "the operator behind the circuit");
         taken.say("hello from NODEA").await;
         taken.read_to_end().await;
-        matches!(taken.established.protocol, Some(packet_api::v0::established::Protocol::Netrom(_)))
     });
     let (_, stdout, stderr) = bins.place_call(&[
         "N7LEM",
@@ -241,27 +223,21 @@ fn inp3_reaches_two_hops_and_forgets_a_node_that_dies() {
         "the greeting did not reach C:\nstdout: {stdout}\nstderr: {stderr}\n{}",
         logs()
     );
-    let accepted_as = runtime.block_on(async {
+    runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(15), server)
             .await
             .expect("the listener should finish")
-            .unwrap()
+            .unwrap();
     });
-    assert!(accepted_as, "a NET/ROM circuit, routed by INP3");
 
     // A dies.  B's probe finds it gone and tells C, which forgets it.
     drop(a);
     let gone_at = Instant::now();
     runtime.block_on(async {
-        let mut on_c = client_at(&c_sessions).await;
+        let on_c = client_at(&c_sessions).await;
         loop {
-            let routes = on_c
-                .station
-                .route_stat(packet_api::v0::RouteStatRequest {})
-                .await
-                .unwrap()
-                .into_inner();
-            if !routes.destinations.iter().any(|d| d.node == Some(station("N7LEM"))) {
+            let routes = on_c.routes().await.unwrap();
+            if !routes.destinations.iter().any(|d| d.station == station("N7LEM")) {
                 break;
             }
             assert!(

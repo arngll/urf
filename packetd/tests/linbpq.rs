@@ -20,6 +20,10 @@
 use std::path::Path;
 use std::time::Duration;
 
+use urf::packet_v1::Closed;
+use urf::wire::ax25;
+use urf::wire::calls::{Ax25, Cause};
+
 mod support;
 use support::ax25_listen;
 use support::{
@@ -445,14 +449,14 @@ fn bulk_to_linbpq_fills_the_window_over_and_over() {
             air.push(frame);
         }
     });
-    let read = support::parsed(&air, urf_protocol::ax25::Modulus::Mod8);
+    let read = support::ax25_frames(&air);
     let i_frames = read
         .iter()
-        .filter(|f| matches!(f.control(), urf_protocol::ax25::ControlField::I { .. }))
+        .filter(|f| matches!(f.control, urf_protocol::ax25::ControlField::I { .. }))
         .count();
     let acks = read
         .iter()
-        .filter(|f| matches!(f.control(), urf_protocol::ax25::ControlField::S { .. }))
+        .filter(|f| matches!(f.control, urf_protocol::ax25::ControlField::S { .. }))
         .count();
     const WINDOW: usize = 7;
     assert!(i_frames >= 35, "{LINES} lines cannot cross in {i_frames} I-frames");
@@ -484,7 +488,7 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let listener = runtime.block_on(listening(&pair.sessions, ax25_listen("N7LEM")));
     let inbound = runtime.spawn(async {
-        let mut taken = listener.accept().await;
+        let taken = listener.accept().await;
         taken.say("packetd answering LinBPQ").await;
         taken
     });
@@ -502,58 +506,21 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
 
     // With that one up, packetd calls out on the same port.
     let mut taken = runtime.block_on(inbound).unwrap();
-    let (established, answer) = runtime.block_on(async {
-        let (to_bpq, mut from_bpq) = taken
-            .connect(packet_api::v0::connect_request::Protocol::Ax25(
-                packet_api::v0::ax25::Connect {
-                    destination: Some(station("G8BPQ-1")),
-                    source: Some(station("N7LEM")),
-                    via: vec![],
-                    port: Some("udp".into()),
-                    options: None,
-                },
-            ))
-            .await;
-        let established = from_bpq.message().await.unwrap().and_then(|first| first.event);
-        to_bpq
-            .send(packet_api::v0::AttachUp {
-                message: Some(packet_api::v0::attach_up::Message::Data(b"PORTS\r".to_vec())),
-            })
-            .await
-            .unwrap();
+    let answer = runtime.block_on(async {
+        let dial = support::ax25_dial("G8BPQ-1", "N7LEM", "udp");
+        let mut outbound = support::placed::<Ax25>(taken.client.clone(), dial).await;
+        outbound.say("PORTS").await;
         let mut answer = String::new();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         while !answer.contains("AXIP") {
-            match tokio::time::timeout_at(deadline, from_bpq.message()).await {
-                Ok(Ok(Some(event))) => {
-                    if let Some(data) = support::data_of(&event) {
-                        answer.push_str(&String::from_utf8_lossy(data));
-                    }
-                }
+            match tokio::time::timeout_at(deadline, outbound.hear()).await {
+                Ok(Some(data)) => answer.push_str(&String::from_utf8_lossy(&data)),
                 _ => break,
             }
         }
-        to_bpq
-            .send(packet_api::v0::AttachUp {
-                message: Some(packet_api::v0::attach_up::Message::Disconnect(
-                    packet_api::v0::Disconnect {},
-                )),
-            })
-            .await
-            .unwrap();
-        while let Ok(Some(event)) = from_bpq.message().await {
-            if support::is_closed(&event) {
-                break;
-            }
-        }
-        (established, answer)
+        outbound.hang_up().await;
+        answer
     });
-    assert!(
-        matches!(established, Some(packet_api::v0::circuit_event::Event::Established(_))),
-        "the outbound link did not come up beside the inbound one: {established:?}\nlinbpq:\n{}\npacketd:\n{}",
-        tail(&pair.dir.join("linbpq.log")),
-        tail(&pair.dir.join("packetd.log"))
-    );
     assert!(
         answer.contains("AXIP"),
         "the outbound link's answer did not come back:\nheard: {answer}\nlinbpq:\n{}\npacketd:\n{}",
@@ -566,20 +533,13 @@ fn two_links_to_linbpq_at_once_do_not_disturb_each_other() {
     // operator goes.
     drop(node);
     let closed = runtime.block_on(async {
-        tokio::time::timeout(Duration::from_secs(30), async {
-            while let Some(Ok(event)) = tokio_stream::StreamExt::next(&mut taken.circuit).await {
-                if support::is_closed(&event) {
-                    return true;
-                }
-            }
-            false
-        })
-        .await
-        .expect("the inbound session should end with the operator")
+        tokio::time::timeout(Duration::from_secs(30), support::closed(&mut taken))
+            .await
+            .expect("the inbound session should end with the operator")
     });
     assert!(
-        closed,
-        "the inbound session outlived the outbound call and then closed:\nlinbpq:\n{}\npacketd:\n{}",
+        matches!(closed, Closed::Ended(_)),
+        "the inbound session outlived the outbound call and then closed: {closed}\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))
     );
@@ -625,8 +585,8 @@ fn linbpq_hangs_up_first_and_the_session_ends() {
             .unwrap()
     });
     assert!(
-        ended,
-        "the session should have ended by the peer's disconnect, not by a timeout:\nlinbpq:\n{}\npacketd:\n{}",
+        matches!(ended, Closed::Ended(Cause::Protocol(ax25::Ended::Disconnected))),
+        "the session should have ended by the peer's disconnect, not by {ended}:\nlinbpq:\n{}\npacketd:\n{}",
         tail(&pair.dir.join("linbpq.log")),
         tail(&pair.dir.join("packetd.log"))
     );
@@ -698,7 +658,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     // allows; that it reads them is worth its own test.  What matters
     // here is that a circuit crosses.
     runtime.block_on(async {
-        let mut client = support::client_at(&pair.sessions).await;
+        let client = support::client_at(&pair.sessions).await;
         until_async(
             Duration::from_secs(180),
             |routes| {
@@ -709,18 +669,9 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
                 )
             },
             async || {
-                let routes = client
-                    .station
-                    .route_stat(packet_api::v0::RouteStatRequest {})
-                    .await
-                    .unwrap()
-                    .into_inner();
-                routes
-                    .destinations
-                    .iter()
-                    .any(|d| d.node == Some(station("G8BPQ-3")))
-                    .then_some(())
-                    .ok_or(routes)
+                let routes = client.routes().await.unwrap();
+                let there = routes.destinations.iter().any(|d| d.station == station("G8BPQ-3"));
+                there.then_some(()).ok_or(routes)
             },
         )
         .await;
@@ -731,7 +682,7 @@ fn the_two_learn_each_other_as_nodes_and_a_netrom_circuit_crosses() {
     let (_, stdout, stderr) = bins().place_call(&[
         "G8BPQ-3",
         "--from",
-        "N7LEM",
+        "N7LEM-5",
         "--protocol",
         "netrom",
         "--sessions",

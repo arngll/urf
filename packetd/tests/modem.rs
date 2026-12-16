@@ -18,10 +18,11 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use tokio_stream::StreamExt as _;
 use tonic_health::pb::HealthCheckRequest;
 use tonic_health::pb::health_check_response::ServingStatus;
 use tonic_health::pb::health_client::HealthClient;
+
+use urf::packet_v1::Closed;
 
 mod support;
 use support::ax25_listen;
@@ -154,24 +155,13 @@ fn a_link_comes_down_when_its_modem_comes_back() {
 
     let closed_by = runtime.block_on(async {
         let mut taken = listener.accept().await;
-        while let Some(Ok(event)) = taken.circuit.next().await {
-            if support::data_of(&event).is_some() {
-                break;
-            }
-        }
+        taken.hear().await;
         drop(first);
         tokio::time::sleep(Duration::from_secs(1)).await;
         let _second = ether_again(&bins, &dir, &modem);
         let restarted = Instant::now();
-        let closed = tokio::time::timeout(Duration::from_secs(60), async {
-            while let Some(Ok(event)) = taken.circuit.next().await {
-                if let Some(packet_api::v0::circuit_event::Event::Closed(closed)) = event.event {
-                    return Some(closed);
-                }
-            }
-            None
-        })
-        .await;
+        let closed =
+            tokio::time::timeout(Duration::from_secs(60), support::closed(&mut taken)).await;
         (closed, restarted.elapsed())
     });
     let (closed, after) = closed_by;
@@ -183,8 +173,8 @@ fn a_link_comes_down_when_its_modem_comes_back() {
         )
     });
     assert!(
-        closed.is_some(),
-        "the circuit ended without a Close:\nA:\n{}",
+        matches!(closed, Closed::Ended(_)),
+        "the circuit ended without a Close: {closed}\nA:\n{}",
         tail(&dir.join("a.log"))
     );
     assert!(after < Duration::from_secs(45), "the link came down only after {after:?}");

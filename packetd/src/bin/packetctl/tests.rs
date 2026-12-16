@@ -2,11 +2,60 @@
 
 use urf::packet::identity::File;
 
-use super::plan;
+use clap::Parser;
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::{Destination, Quality, Word};
+use urf::types::port;
+use urf::types::station::testing::id;
+use urf::wire::Bounded;
+use urf::wire::ax25::Path;
+use urf::wire::link::{Framing, Mode, Modulation};
+use urf::wire::netrom::NeighborSettings;
+use urf::wire::station::{Configuration, Identity, Neighbor, NeighborRemove, NeighborStatus};
+use urf::wire::station::{Loopback, PortIdentity, RouteRemove, Routes};
+use urf::wire::{ax25, netrom, rose};
+
+use super::{Args, Asked, Change, plan};
 
 fn check(text: &str) -> String {
-    let file = File::parse(text).unwrap();
-    plan::describe(file.identity.configure(), file.identity.routes())
+    plan::describe(&File::parse(text).unwrap().identity)
+}
+
+fn vhf() -> port::Name {
+    port::Name::parse("vhf").unwrap()
+}
+
+fn quality(n: u8) -> Quality {
+    Quality::new(n).unwrap()
+}
+
+fn w2xyz() -> Neighbor {
+    Neighbor {
+        port: vhf(),
+        callsign: id("W2XYZ"),
+        via: Path::new(vec![id("RELAY"), id("WIDE1-1")]).unwrap(),
+        mode: Some(Mode { modulation: Modulation::G3ruh9600, framing: Framing::Il2p }),
+        netrom: Some(NeighborSettings { quality: Some(quality(192)), inp3: true }),
+    }
+}
+
+fn to_31() -> rose::Route {
+    rose::Route {
+        prefix: urf::types::rose::Address::parse("3100000000").unwrap(),
+        digits: Bounded::new(4).unwrap(),
+        neighbor: id("K2ABC-7"),
+        port: vhf(),
+    }
+}
+
+fn changed(words: &str) -> Result<Change, String> {
+    let words = ["packetctl"].into_iter().chain(words.split(' '));
+    let args = Args::try_parse_from(words).map_err(|refused| refused.kind().to_string())?;
+    match args.command.unwrap().asked(std::path::Path::new("none")) {
+        Ok(Asked::Change(change)) => Ok(change),
+        Ok(asked) => panic!("a change, not {asked:?}"),
+        Err(refused) => Err(refused.to_string()),
+    }
 }
 
 #[test]
@@ -39,7 +88,8 @@ port "vhf" {
          rose node KZ2X-7 at 3100-123456 3100-123457\n\
          arngll KZ2X\n\
          port vhf callsign KZ2X digipeat WIDE1-1 RELAY\n\
-         netrom route W2XYZ port vhf quality 192 inp3\n\
+         neighbor W2XYZ port vhf netrom quality 192 inp3\n\
+         neighbor K2ABC-7 port vhf\n\
          rose route 3100 mask 4 via K2ABC-7 port vhf\n"
     );
 }
@@ -59,11 +109,126 @@ fn the_kz2x_example_is_its_node_and_routes() {
         "netrom node KZ2X alias KZNODE\n\
          rose node KZ2X at 2403-110100\n\
          arngll KZ2X\n\
-         netrom route KA5D-7 port udp0 quality 200 inp3\n\
-         netrom route HB1BBS port udp0 quality 200\n\
-         netrom route KY2D port udp0 quality 200\n\
-         netrom route N3HYM port udp0 quality 200\n\
-         netrom route KW1U port kw1u quality 200 inp3\n\
+         neighbor KA5D-7 port udp0 netrom quality 200 inp3\n\
+         neighbor HB1BBS port udp0 netrom quality 200\n\
+         neighbor KY2D port udp0 netrom quality 200\n\
+         neighbor N3HYM port udp0 netrom quality 200\n\
+         neighbor KW1U port kw1u netrom quality 200 inp3\n\
          rose route 2403110 mask 7 via KA5D-7 port udp0\n"
+    );
+}
+
+#[test]
+fn the_identity_in_force_is_shown_with_its_generation() {
+    let port = PortIdentity { port: vhf(), digipeat: vec![], callsign: Some(id("KZ2X")) };
+    let identity = Identity { netrom: None, rose: None, arngll: None, ports: vec![port] };
+    assert_eq!(
+        plan::configured(&Configuration { generation: 3, identity }),
+        "generation 3\nport vhf callsign KZ2X\n"
+    );
+}
+
+#[test]
+fn a_neighbor_is_shown_with_its_settings_and_what_was_observed_of_it() {
+    let learned =
+        Neighbor { via: Path::DIRECT, mode: None, netrom: None, callsign: id("N7LEM"), ..w2xyz() };
+    let status = |neighbor, configured| NeighborStatus {
+        neighbor,
+        configured,
+        heard_in: None,
+        last_heard: None,
+        frames_sent: 4,
+        frames_received: 5,
+        bytes_sent: 600,
+        bytes_received: 700,
+        conditions: None,
+        quality: None,
+    };
+    let heard = NeighborStatus {
+        heard_in: Some(Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc }),
+        last_heard: Some("2026-12-16T12:00:00Z".parse().unwrap()),
+        quality: Some(191),
+        ..status(learned, false)
+    };
+    assert_eq!(
+        plan::neighbors(&[status(w2xyz(), true), heard]),
+        "neighbor W2XYZ port vhf via RELAY WIDE1-1 mode G3RUH9600 IL2P netrom quality 192 inp3 \
+         configured sent 4 received 5\n\
+         neighbor N7LEM port vhf learned route quality 191 sent 4 received 5 \
+         heard 2026-12-16T12:00:00Z in AFSK1200 HDLC\n"
+    );
+}
+
+#[test]
+fn the_routes_are_the_nodes_the_rose_routes_and_the_names_bound_here() {
+    let node = Destination {
+        station: id("KZ2X"),
+        alias: Some(Alias::new("KZNODE").unwrap()),
+        neighbor: id("W2XYZ"),
+        quality: quality(150),
+        word: Word::Netrom { obsolescence: 6 },
+        port: vhf(),
+    };
+    let nameless = Destination { alias: None, ..node.clone() };
+    let bound = vec![
+        Loopback::Ax25(ax25::Name { station: id("KZ2X-7").into(), ports: vec![vhf()] }),
+        Loopback::Netrom(netrom::Name::Station { id: id("KZ2X"), advertise: vec![] }),
+        Loopback::Rose(rose::Station { address: to_31().prefix, callsign: id("KZ2X") }),
+    ];
+    let routes =
+        Routes { destinations: vec![node, nameless], rose: vec![to_31()], loopback: bound };
+    assert_eq!(
+        plan::routes(&routes),
+        "netrom destination KZ2X KZNODE via W2XYZ port vhf quality 150\n\
+         netrom destination KZ2X via W2XYZ port vhf quality 150\n\
+         rose route 3100 mask 4 via K2ABC-7 port vhf\n\
+         loopback ax25 KZ2X-7 port vhf\n\
+         loopback netrom KZ2X\n\
+         loopback rose KZ2X at 3100-000000\n"
+    );
+}
+
+#[test]
+fn a_neighbor_is_added_with_the_settings_given_and_removed_by_name() {
+    assert_eq!(
+        changed(
+            "neighbor add W2XYZ vhf --via RELAY --via WIDE1-1 --mode G3RUH9600 IL2P \
+             --netrom --quality 192 --inp3"
+        ),
+        Ok(Change::NeighborAdd(w2xyz()))
+    );
+    let plain = Neighbor { via: Path::DIRECT, mode: None, netrom: None, ..w2xyz() };
+    assert_eq!(changed("neighbor add w2xyz vhf"), Ok(Change::NeighborAdd(plain)));
+    assert_eq!(
+        changed("neighbor remove W2XYZ vhf"),
+        Ok(Change::NeighborRemove(NeighborRemove { port: vhf(), callsign: id("W2XYZ") }))
+    );
+}
+
+#[test]
+fn netrom_settings_need_netrom() {
+    let missing = "one or more required arguments were not provided";
+    assert_eq!(changed("neighbor add W2XYZ vhf --quality 192"), Err(missing.into()));
+    assert_eq!(changed("neighbor add W2XYZ vhf --inp3"), Err(missing.into()));
+}
+
+#[test]
+fn a_rose_route_is_added_and_removed_and_a_node_forgotten() {
+    assert_eq!(changed("route add 3100 4 K2ABC-7 vhf"), Ok(Change::RouteAdd(to_31())));
+    assert_eq!(
+        changed("route remove 3100 4 K2ABC-7 vhf"),
+        Ok(Change::RouteRemove(RouteRemove::Rose(to_31())))
+    );
+    assert_eq!(
+        changed("route forget KZ2X"),
+        Ok(Change::RouteRemove(RouteRemove::Forget(id("KZ2X"))))
+    );
+    assert_eq!(
+        changed("route add 31000000000 4 K2ABC-7 vhf"),
+        Err("31000000000: a prefix is 1 to 10 digits".into())
+    );
+    assert_eq!(
+        changed("route add 3100 11 K2ABC-7 vhf"),
+        Err("11: a mask is 0 to 10 digits".into())
     );
 }

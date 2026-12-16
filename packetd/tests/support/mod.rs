@@ -8,12 +8,15 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use packet_api::v0 as v1;
-use packet_api::v0::packet_client::PacketClient;
-use packet_api::v0::station_client::StationClient;
-use protocol::ax25::{CommandResponse, Frame};
-use tokio_stream::StreamExt;
-use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
+use urf::packet_v1::{Arrival, Calls, Circuit, Closed, Endpoint, Handle, Received};
+use urf::types::ax25::Frame;
+use urf::types::netrom::Alias;
+use urf::types::netrom::routing::Quality;
+use urf::types::{port, rose, station as stations};
+use urf::wire::calls::{self, Ax25, Bind, Rose};
+use urf::wire::monitor::{self, Event, Observed, Watch, Watched};
+use urf::wire::{Bounded, Settings, ax25, netrom, rose as x25};
+use urf_protocol::ax25::{ControlField, PollFinal, UnnumberedKind};
 
 pub use urf::dial;
 
@@ -25,55 +28,56 @@ pub use testkit::{
     tail, tried, tried_async, until, until_async, wait_for_port, wait_for_socket, write_file,
 };
 
-pub struct Client {
-    pub packet: PacketClient<tonic::transport::Channel>,
-    pub station: StationClient<tonic::transport::Channel>,
-}
-
 /// A client of the session interface at `sessions`.
-pub async fn client_at(sessions: &str) -> Client {
+pub async fn client_at(sessions: &str) -> Handle {
     let channel = dial::dial(&sessions.parse().unwrap()).await.unwrap();
-    let mut packet = PacketClient::new(channel.clone());
-    packet.register(v1::RegisterRequest { resume: None }).await.expect("registered");
-    Client { packet, station: StationClient::new(channel) }
+    Handle::register(channel).await.expect("registered")
 }
 
 /// The frames one station saw, in the order they went by.
-pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<v1::Observed> {
-    let mut client = client_at(sessions).await;
-    let mut events = client
-        .packet
-        .monitor(v1::MonitorRequest { heard: false, frames: true, ports: vec![], filter: None })
-        .await
-        .expect("the monitor should take a subscription")
-        .into_inner();
+pub async fn watch(sessions: &str) -> tokio::sync::mpsc::Receiver<Observed> {
+    let client = client_at(sessions).await;
+    let every_frame = Watch {
+        watched: Watched::Frames,
+        ports: vec![],
+        directions: vec![],
+        ax25: None,
+        arngll: None,
+    };
+    let mut events =
+        client.monitor(every_frame).await.expect("the monitor should take a subscription");
     let (tx, rx) = tokio::sync::mpsc::channel(256);
     tokio::spawn(async move {
         let _client = client;
-        while let Ok(Some(event)) = events.message().await {
-            if let Some(v1::monitor_event::Event::Observed(observed)) = event.event
-                && tx.send(*observed).await.is_err()
+        while let Some(event) = events.next().await {
+            if let Event::Observed(seen) = event
+                && tx.send(*seen).await.is_err()
             {
-                return;
+                break;
             }
         }
     });
     rx
 }
 
-/// Every frame the monitor reported, parsed at `modulus`.
-pub fn parsed(seen: &[v1::Observed], modulus: Modulus) -> std::vec::Vec<Frame> {
-    seen.iter().filter_map(|f| Frame::parse_with_modulus(&f.raw, modulus).ok()).collect()
+/// Every AX.25 frame the monitor reported.
+pub fn ax25_frames(seen: &[Observed]) -> std::vec::Vec<Frame> {
+    seen.iter()
+        .filter_map(|seen| match &seen.frame {
+            monitor::Frame::Ax25(seen) => Some(seen.frame.clone()),
+            monitor::Frame::Arngll(_) | monitor::Frame::Undecodable(_) => None,
+        })
+        .collect()
 }
 
 /// The unnumbered frames in order, as the monitor saw them, each with
 /// whether it was a command.
-pub fn unnumbered(seen: &[v1::Observed]) -> std::vec::Vec<(UnnumberedKind, bool)> {
-    parsed(seen, Modulus::Mod8)
+pub fn unnumbered(seen: &[Observed]) -> std::vec::Vec<(UnnumberedKind, bool)> {
+    ax25_frames(seen)
         .iter()
-        .filter_map(|f| match f.control() {
-            ControlField::U { kind, .. } => {
-                Some((kind, f.command_response() == CommandResponse::Command))
+        .filter_map(|f| match f.control {
+            ControlField::U { kind, poll_final } => {
+                Some((kind, matches!(poll_final, PollFinal::Poll(_))))
             }
             _ => None,
         })
@@ -87,379 +91,283 @@ pub fn bins() -> testkit::packetd::Bins {
     testkit::packetd::Bins::at(packetd.parent().expect("a directory").to_path_buf())
 }
 
-/// The station `call` names, as the session interface carries it.
-pub fn station(call: &str) -> v1::ax25::Address {
-    v1::ax25::Address::from(urf::types::station::Id::try_from(call).unwrap())
+/// The station `call` names.
+pub fn station(call: &str) -> stations::Id {
+    stations::Id::try_from(call).unwrap()
 }
 
-pub fn ax25_listen(call: &str) -> v1::listen_request::Protocol {
-    v1::listen_request::Protocol::Ax25(v1::ax25::Listen {
-        address: Some(station(call)),
-        ports: vec![],
-        options: None,
-    })
+pub fn port_named(name: &str) -> port::Name {
+    port::Name::parse(name).unwrap()
 }
 
-pub fn rose_listen() -> v1::listen_request::Protocol {
-    v1::listen_request::Protocol::Rose(v1::rose::Listen {
-        address: None,
-        callsign: None,
-        options: None,
-    })
+pub fn x121(address: &str) -> rose::Address {
+    rose::Address::parse_str(address).unwrap()
+}
+
+fn bind<P: Calls>(name: P::Name) -> Bind<P> {
+    Bind { name, backlog: None, answer_time: Some(Duration::from_secs(300)) }
+}
+
+pub fn ax25_listen(call: &str) -> Bind<Ax25> {
+    bind(ax25::Name { station: station(call).into(), ports: vec![] })
+}
+
+pub fn rose_listen(call: &str, address: &str) -> Bind<Rose> {
+    bind(x25::Station { address: x121(address), callsign: station(call) })
+}
+
+/// A NET/ROM listener for `call`, advertised as `alias`.
+pub fn netrom_listen(call: &str, alias: &str) -> Bind<calls::Netrom> {
+    let alias = Alias::new(alias).unwrap();
+    let advertise = vec![netrom::Advertisement { alias, quality: Quality::new(255).unwrap() }];
+    bind(netrom::Name::Station { id: station(call), advertise })
+}
+
+pub fn ax25_dial(dst: &str, src: &str, port: &str) -> ax25::Dial {
+    ax25::Dial {
+        destination: station(dst),
+        source: station(src),
+        via: ax25::Path::DIRECT,
+        port: Some(port_named(port)),
+        mode: None,
+        options: Settings::default(),
+    }
+}
+
+/// What a circuit of each protocol says of who is at its far end.
+pub trait Spoken: Calls {
+    fn remote(established: &Self::Established) -> stations::Id;
+    fn user(established: &Self::Established) -> Option<stations::Id>;
+    fn port(established: &Self::Established) -> &port::Name;
+}
+
+impl Spoken for Ax25 {
+    fn remote(established: &ax25::Established) -> stations::Id {
+        established.remote
+    }
+    fn user(_: &ax25::Established) -> Option<stations::Id> {
+        None
+    }
+    fn port(established: &ax25::Established) -> &port::Name {
+        &established.link.port
+    }
+}
+
+impl Spoken for calls::Netrom {
+    fn remote(established: &netrom::Established) -> stations::Id {
+        established.remote.node
+    }
+    fn user(established: &netrom::Established) -> Option<stations::Id> {
+        Some(established.remote.user)
+    }
+    fn port(established: &netrom::Established) -> &port::Name {
+        &established.through.link.port
+    }
+}
+
+impl Spoken for Rose {
+    fn remote(established: &x25::Established) -> stations::Id {
+        established.remote.callsign
+    }
+    fn user(established: &x25::Established) -> Option<stations::Id> {
+        Some(established.remote.callsign)
+    }
+    fn port(established: &x25::Established) -> &port::Name {
+        &established.through.link.port
+    }
 }
 
 /// A listener the node at `sessions` has taken, its first circuit
 /// not yet accepted.  It is registered before the caller starts, so
 /// the call cannot beat it and be refused.
-pub struct Listening {
-    client: Client,
-    calls: tonic::Streaming<v1::CallsEvent>,
+pub struct Listening<P: Spoken> {
+    client: Handle,
+    endpoint: Endpoint<P>,
 }
 
-/// The circuit a listener took: what the engine said establishing
-/// it, its messages, and the way to send on it.
-pub struct Taken {
-    pub established: v1::Established,
-    pub circuit: tonic::Streaming<v1::CircuitEvent>,
-    pub to_engine: tokio::sync::mpsc::Sender<v1::AttachUp>,
-    client: Client,
+/// A circuit, the client it is for, and the listener that took it, if
+/// one did.
+pub struct Taken<P: Spoken> {
+    pub circuit: Circuit<P>,
+    pub client: Handle,
+    endpoint: Option<Endpoint<P>>,
 }
 
-pub fn data_of(event: &v1::CircuitEvent) -> Option<&[u8]> {
-    match &event.event {
-        Some(v1::circuit_event::Event::Data(data)) => Some(data),
-        _ => None,
-    }
+/// Listen as `bind` says on the node at `sessions`.
+pub async fn listening<P: Spoken>(sessions: &str, bind: Bind<P>) -> Listening<P> {
+    let client = client_at(sessions).await;
+    let endpoint = client.bind::<P>(bind).await.unwrap();
+    Listening { client, endpoint }
 }
 
-pub fn is_closed(event: &v1::CircuitEvent) -> bool {
-    matches!(event.event, Some(v1::circuit_event::Event::Closed(_)))
-}
-
-/// Listen as `protocol` says on the node at `sessions`, with the
-/// engine's default backlog.
-pub async fn listening(sessions: &str, protocol: v1::listen_request::Protocol) -> Listening {
-    listening_backlog(sessions, protocol, None).await
-}
-
-/// Listen as `protocol` says on the node at `sessions`.
-pub async fn listening_backlog(
-    sessions: &str,
-    protocol: v1::listen_request::Protocol,
-    backlog: Option<u32>,
-) -> Listening {
-    let mut client = client_at(sessions).await;
-    let listener = client
-        .packet
-        .listen(v1::ListenRequest {
-            r#type: v1::SocketType::Stream.into(),
-            protocol: Some(protocol),
-            backlog,
-            hold: Some(prost_types::Duration { seconds: 300, nanos: 0 }),
-        })
-        .await
-        .unwrap()
-        .into_inner()
-        .listener;
-    let calls = client.packet.calls(v1::CallsRequest { listener }).await.unwrap().into_inner();
-    Listening { client, calls }
-}
-
-/// The session daemon's node as the engine sees it: a NET/ROM listener
+/// The session daemon's node as packetd sees it: a NET/ROM listener
 /// at the node's own callsign, advertising no alias.  A node nothing
 /// answers at announces nothing (ukza-4y8), so a station that is to be
 /// heard in NODES holds one of these for as long as it is.
-pub async fn node_answering(sessions: &str, call: &str) -> Listening {
-    listening(
-        sessions,
-        v1::listen_request::Protocol::Netrom(v1::netrom::Listen {
-            address: Some(station(call)),
-            advertise: vec![],
-            options: None,
-        }),
-    )
-    .await
+pub async fn node_answering(sessions: &str, call: &str) -> Listening<calls::Netrom> {
+    let name = netrom::Name::Station { id: station(call), advertise: vec![] };
+    listening(sessions, bind(name)).await
 }
 
-/// A NET/ROM listener for `call`, advertised as `alias`.
-pub fn netrom_listen(call: &str, alias: &str) -> v1::listen_request::Protocol {
-    v1::listen_request::Protocol::Netrom(v1::netrom::Listen {
-        address: Some(station(call)),
-        advertise: vec![v1::netrom::Advertisement {
-            alias: Some(v1::netrom::Alias { alias: alias.into() }),
-            quality: 255,
-        }],
-        options: None,
-    })
+/// A circuit placed at `sessions` as `dial` says, once it is up.
+pub async fn connected<P: Spoken>(sessions: &str, dial: P::Dial) -> Taken<P> {
+    placed(client_at(sessions).await, dial).await
 }
 
-pub async fn attached(
-    client: &mut Client,
-    circuit: v1::Circuit,
-) -> (tokio::sync::mpsc::Sender<v1::AttachUp>, tonic::Streaming<v1::CircuitEvent>) {
-    let (to_engine, from_us) = tokio::sync::mpsc::channel(4);
-    to_engine
-        .send(v1::AttachUp {
-            message: Some(v1::attach_up::Message::Attach(v1::Attach {
-                circuit: Some(circuit),
-                read: 0,
-            })),
-        })
-        .await
-        .unwrap();
-    let mut events = client
-        .packet
-        .attach(tokio_stream::wrappers::ReceiverStream::new(from_us))
-        .await
-        .unwrap()
-        .into_inner();
-    let first = events.message().await.unwrap().expect("Attached");
-    assert!(
-        matches!(first.event, Some(v1::circuit_event::Event::Attached(_))),
-        "expected Attached, got {:?}",
-        first.event
-    );
-    (to_engine, events)
+/// A circuit `client` places as `dial` says, once it is up.
+pub async fn placed<P: Spoken>(client: Handle, dial: P::Dial) -> Taken<P> {
+    let circuit = client.dial::<P>(dial).await.unwrap().connected().await;
+    Taken { circuit: circuit.expect("the call connects"), client, endpoint: None }
 }
 
-pub async fn connected(
-    sessions: &str,
-    protocol: v1::connect_request::Protocol,
-) -> (tonic::Streaming<v1::CircuitEvent>, tokio::sync::mpsc::Sender<v1::AttachUp>, Client) {
-    let mut client = client_at(sessions).await;
-    let circuit = client
-        .packet
-        .connect(v1::ConnectRequest {
-            r#type: v1::SocketType::Stream.into(),
-            protocol: Some(protocol),
-        })
-        .await
-        .unwrap()
-        .into_inner()
-        .circuit
-        .unwrap();
-    let (to_engine, mut events) = attached(&mut client, circuit).await;
-    let first = events.message().await.unwrap().expect("Established or ConnectFailed");
-    assert!(
-        matches!(first.event, Some(v1::circuit_event::Event::Established(_))),
-        "expected Established, got {:?}",
-        first.event
-    );
-    (events, to_engine, client)
-}
-
-impl Listening {
-    /// Take the first circuit, once the engine establishes it.
-    pub async fn accept(mut self) -> Taken {
-        let held = loop {
-            let event = self.calls.message().await.unwrap().expect("a call held");
-            if let Some(v1::calls_event::Event::Held(held)) = event.event {
-                break held;
+impl<P: Spoken> Listening<P> {
+    async fn rung(&mut self) -> Option<Circuit<P>> {
+        loop {
+            if let Arrival::Ring(mut rung) = self.endpoint.next().await? {
+                return Some(rung.answer(Settings::default()).await.expect("the call is answered"));
             }
-        };
-        let circuit = held.circuit.expect("a circuit");
-        let established = self
-            .client
-            .packet
-            .accept(v1::AcceptRequest { circuit: Some(circuit.clone()), options: None })
-            .await
-            .unwrap()
-            .into_inner()
-            .established
-            .expect("Established");
-        let (to_engine, circuit) = attached(&mut self.client, circuit).await;
-        Taken { established, circuit, to_engine, client: self.client }
+        }
+    }
+
+    /// Take the first circuit, once packetd establishes it.
+    pub async fn accept(mut self) -> Taken<P> {
+        let circuit = self.rung().await.expect("a call");
+        Taken { circuit, client: self.client, endpoint: Some(self.endpoint) }
     }
 
     pub async fn answer_all(mut self) {
         let mut answered = Vec::new();
-        while let Ok(Some(event)) = self.calls.message().await {
-            let Some(v1::calls_event::Event::Held(held)) = event.event else { continue };
-            let circuit = held.circuit.expect("a circuit");
-            self.client
-                .packet
-                .accept(v1::AcceptRequest { circuit: Some(circuit.clone()), options: None })
-                .await
-                .unwrap();
-            answered.push(attached(&mut self.client, circuit).await);
+        while let Some(circuit) = self.rung().await {
+            answered.push(circuit);
         }
     }
 }
 
-impl Taken {
-    pub async fn connect(
-        &mut self,
-        protocol: v1::connect_request::Protocol,
-    ) -> (tokio::sync::mpsc::Sender<v1::AttachUp>, tonic::Streaming<v1::CircuitEvent>) {
-        let circuit = self
-            .client
-            .packet
-            .connect(v1::ConnectRequest {
-                r#type: v1::SocketType::Stream.into(),
-                protocol: Some(protocol),
-            })
-            .await
-            .unwrap()
-            .into_inner()
-            .circuit
-            .unwrap();
-        attached(&mut self.client, circuit).await
-    }
-
+impl<P: Spoken> Taken<P> {
     /// A line of text down the circuit.
-    pub async fn say(&mut self, text: &str) {
-        self.to_engine
-            .send(v1::AttachUp {
-                message: Some(v1::attach_up::Message::Data(format!("{text}\r").into_bytes())),
-            })
-            .await
-            .unwrap();
+    pub async fn say(&self, text: &str) {
+        self.write(&format!("{text}\r")).await;
     }
 
-    pub async fn hang_up(&mut self) {
-        self.to_engine
-            .send(v1::AttachUp {
-                message: Some(v1::attach_up::Message::Disconnect(v1::Disconnect {})),
-            })
-            .await
-            .unwrap();
+    /// This text, cut to what one packet of the circuit holds.
+    pub async fn write(&self, text: &str) {
+        let largest = self.circuit.writer().largest_packet() as usize;
+        for packet in text.as_bytes().chunks(largest) {
+            self.circuit.send(packet.to_vec().into()).await.unwrap();
+        }
+    }
+
+    /// The next packet, or none once the circuit has closed.
+    pub async fn hear(&mut self) -> Option<bytes::Bytes> {
+        loop {
+            match self.circuit.recv().await {
+                Received::Packet(data) => return Some(data),
+                Received::Closed(_) => return None,
+                Received::Qualified(_) | Received::Reset(_) | Received::Lost { .. } => {}
+            }
+        }
+    }
+
+    /// Hang up, and wait for the circuit to close.
+    pub async fn hang_up(self) {
+        let Self { circuit, client: _client, endpoint: _endpoint } = self;
+        circuit.disconnect(None).await;
     }
 
     pub async fn read_to_end(&mut self) -> Vec<u8> {
         let mut heard = Vec::new();
-        while let Some(Ok(event)) = self.circuit.next().await {
-            if let Some(data) = data_of(&event) {
-                heard.extend(data);
-            }
-            if is_closed(&event) {
-                break;
-            }
+        while let Some(data) = self.hear().await {
+            heard.extend(data);
         }
         heard
     }
 
-    pub fn remote(&self) -> Option<v1::ax25::Address> {
-        match &self.established.protocol {
-            Some(v1::established::Protocol::Ax25(ax25)) => ax25.remote.clone(),
-            Some(v1::established::Protocol::Netrom(netrom)) => {
-                netrom.remote.as_ref().and_then(|r| r.node.clone())
-            }
-            Some(v1::established::Protocol::Rose(rose)) => {
-                rose.remote.as_ref().and_then(|r| r.callsign.clone())
-            }
-            None => None,
-        }
+    pub fn remote(&self) -> stations::Id {
+        P::remote(self.circuit.established())
     }
 
-    pub fn user(&self) -> Option<v1::ax25::Address> {
-        match &self.established.protocol {
-            Some(v1::established::Protocol::Netrom(netrom)) => {
-                netrom.remote.as_ref().and_then(|r| r.user.clone())
-            }
-            Some(v1::established::Protocol::Rose(rose)) => {
-                rose.remote.as_ref().and_then(|r| r.callsign.clone())
-            }
-            _ => None,
-        }
+    pub fn user(&self) -> Option<stations::Id> {
+        P::user(self.circuit.established())
     }
 }
 
-/// Answer the first circuit `listening` takes with `greeting` and end
-/// the request stream at once, as a service that says its piece and
-/// hangs up.  The engine owes the greeting to the far end before it
-/// takes the link down (ukza-7fy.10, ukza-7fy.11).
-pub async fn say_and_hang_up(listening: Listening, greeting: &str) {
-    let mut taken = listening.accept().await;
+/// Answer the first circuit `listening` takes with `greeting` and hang
+/// up at once, as a service that says its piece does.  packetd owes the
+/// greeting to the far end before it takes the link down (ukza-7fy.10,
+/// ukza-7fy.11).
+pub async fn say_and_hang_up<P: Spoken>(listening: Listening<P>, greeting: &str) {
+    let taken = listening.accept().await;
     taken.say(greeting).await;
     taken.hang_up().await;
-    // Read until the engine closes the circuit, so the RPC is not
-    // reset before it can.
-    taken.read_to_end().await;
 }
 
 /// Answer the first circuit `listening` takes with `greeting` and then
-/// hold it open until the far end hangs up, saying whether it did.
+/// hold it open until the far end hangs up.
 ///
 /// The other way round from [`say_and_hang_up`]: this is the listener a
 /// test wants when the question is what the peer's disconnect does.
-/// True if the circuit ended because the peer closed it, false if the
-/// stream ran out any other way.
-pub async fn greet_and_wait(listening: Listening, greeting: &str) -> bool {
+pub async fn greet_and_wait<P: Spoken>(listening: Listening<P>, greeting: &str) -> Closed<P> {
     let mut taken = listening.accept().await;
     taken.say(greeting).await;
-    while let Some(Ok(event)) = taken.circuit.next().await {
-        if is_closed(&event) {
-            return true;
+    closed(&mut taken).await
+}
+
+/// How the circuit closed, once it has.
+pub async fn closed<P: Spoken>(taken: &mut Taken<P>) -> Closed<P> {
+    loop {
+        if let Received::Closed(closed) = taken.circuit.recv().await {
+            return closed;
         }
     }
-    false
 }
 
 /// Wait for the caller to say something, answer with `greeting`, and
-/// end the request stream at once.
+/// hang up at once.
 ///
 /// A listener may greet a caller the moment the connection arrives
 /// (ukza-7fy.14), but a test about what happens to the greeting wants
 /// the caller established first, or a lossy channel will still be
 /// retrying its SABM when the link comes down.
-pub async fn hear_then_say_and_hang_up(listening: Listening, greeting: &str) {
+pub async fn hear_then_say_and_hang_up<P: Spoken>(listening: Listening<P>, greeting: &str) {
     let mut taken = listening.accept().await;
-    while let Some(Ok(event)) = taken.circuit.next().await {
-        if data_of(&event).is_some() {
-            break;
-        }
-    }
+    taken.hear().await;
     taken.say(greeting).await;
     taken.hang_up().await;
-    taken.read_to_end().await;
 }
 
 pub fn ended_normally(output: &str) -> bool {
-    output.contains("the call ended: Disconnected") || output.contains("the call ended: Shutdown")
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Protocol {
-    Ax25,
-    Netrom,
-    Rose,
-}
-
-fn protocol_of(established: &v1::Established) -> Option<Protocol> {
-    match established.protocol {
-        Some(v1::established::Protocol::Ax25(_)) => Some(Protocol::Ax25),
-        Some(v1::established::Protocol::Netrom(_)) => Some(Protocol::Netrom),
-        Some(v1::established::Protocol::Rose(_)) => Some(Protocol::Rose),
-        None => None,
-    }
+    output.contains("the call ended: disconnected") || output.contains("the call ended: shut down")
 }
 
 /// Answer the first NET/ROM circuit `listening` takes with `greeting`,
 /// hear `hears` from the caller, and stay until it hangs up.
-pub async fn serve_netrom(listening: Listening, greeting: &str, hears: &str, user: &str) {
-    serve_circuit(listening, greeting, hears, Protocol::Netrom, None, Some(station(user))).await;
+pub async fn serve_netrom(
+    listening: Listening<calls::Netrom>,
+    greeting: &str,
+    hears: &str,
+    user: &str,
+) {
+    serve_circuit(listening, greeting, hears, None, Some(station(user))).await;
 }
 
-/// Answer the first circuit `listening` takes, which must be over
-/// `protocol` on `port` (none for a circuit this node placed), with
-/// `greeting`, and stay until the caller hangs up.
+/// Answer the first circuit `listening` takes, which must be on `port`
+/// when one is named, with `greeting`, and stay until the caller hangs
+/// up.
 ///
 /// `hears` is what the caller sends, which is the other half of the
 /// exchange and the caller's own `--send`: a listener told only what
 /// to say would fail on a caller that says something else without
 /// naming the text as the reason (ukza-cv4).
-pub async fn serve_circuit(
-    listening: Listening,
+pub async fn serve_circuit<P: Spoken>(
+    listening: Listening<P>,
     greeting: &str,
     hears: &str,
-    protocol: Protocol,
     port: Option<&str>,
-    user: Option<v1::ax25::Address>,
+    user: Option<stations::Id>,
 ) {
     let mut taken = listening.accept().await;
-    assert_eq!(protocol_of(&taken.established), Some(protocol));
-    if let Some(v1::established::Protocol::Ax25(ax25)) = &taken.established.protocol {
-        assert_eq!(Some(ax25.port.as_str()), port);
+    if let Some(port) = port {
+        assert_eq!(P::port(taken.circuit.established()), &port_named(port));
     }
     assert_eq!(taken.user(), user, "the operator behind the circuit");
     taken.say(greeting).await;
@@ -477,16 +385,11 @@ pub async fn serve_circuit(
 /// then say every line back to back and hang up.  What the caller
 /// hears must be these lines, once each and in this order, whatever
 /// the channel did to the frames.
-pub async fn say_lines_and_hang_up(listening: Listening, lines: Vec<String>) {
+pub async fn say_lines_and_hang_up<P: Spoken>(listening: Listening<P>, lines: Vec<String>) {
     let mut taken = listening.accept().await;
-    while let Some(Ok(event)) = taken.circuit.next().await {
-        if data_of(&event).is_some() {
-            break;
-        }
-    }
+    taken.hear().await;
     for line in &lines {
         taken.say(line).await;
     }
     taken.hang_up().await;
-    taken.read_to_end().await;
 }

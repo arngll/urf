@@ -3,6 +3,12 @@
 use super::*;
 use urf::types::station::testing::id;
 
+impl Neighbor {
+    pub(crate) fn direct(at: Via<port::Num>) -> Self {
+        Self { at, via: Path::DIRECT, mode: None, netrom: None }
+    }
+}
+
 fn node(call: &str) -> Identity {
     Identity {
         netrom: Some(NetromNode { callsign: id(call), alias: Alias::BLANK }),

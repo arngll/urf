@@ -20,6 +20,7 @@ use urf::wire::station::{CLIENT_KEY, Client};
 use urf::wire::{Bounded, Settings, Via, ax25};
 use urf_protocol::ax25::{ControlField, Final, Modulus, Pid, Poll, UnnumberedKind};
 
+use super::super::rings::Rings;
 use super::super::route;
 use super::*;
 use crate::listener::{Incoming, Kind};
@@ -28,6 +29,7 @@ use crate::session;
 
 mod attached;
 mod client;
+mod dama;
 mod info;
 mod modes;
 mod monitor;
@@ -72,11 +74,19 @@ fn station_with(netrom: bool, rose: bool) -> Station {
 }
 
 fn station_broadcasting(netrom: Option<Duration>, rose: bool) -> Station {
+    station_over(netrom, rose, |vhf| vhf)
+}
+
+fn station_over(
+    netrom: Option<Duration>,
+    rose: bool,
+    as_configured: impl FnOnce(port::Mac) -> port::Mac,
+) -> Station {
     let (management_tx, management) = crossbeam_channel::unbounded();
     let (vhf_tx, vhf) = crossbeam_channel::unbounded();
     let (uhf_tx, _uhf) = crossbeam_channel::unbounded();
     let ports = BTreeMap::from([
-        (VHF, Arc::new(port::Mac::station_for_tests("vhf", "NJ7P", vhf_tx))),
+        (VHF, Arc::new(as_configured(port::Mac::station_for_tests("vhf", "NJ7P", vhf_tx)))),
         (UHF, Arc::new(port::Mac::station_for_tests("uhf", "NJ7P", uhf_tx))),
     ]);
     let (netrom_tx, netrom_tap) = crossbeam_channel::bounded(1024);
@@ -948,7 +958,6 @@ async fn a_netrom_call_says_who_calls_and_through_whom() {
         dialled: id("KZ2X-7"),
         window: 4,
         neighbor: id("W7AAA"),
-        by_inp3: false,
         held,
     };
     assert!(station.switch.listeners().offer(call).is_ok());
@@ -1053,7 +1062,6 @@ async fn a_netrom_call_is_answered_with_the_options_its_answer_gives() {
         dialled: id("KZ2X-7"),
         window: 4,
         neighbor: id("W7AAA"),
-        by_inp3: false,
         held,
     };
     assert!(station.switch.listeners().offer(call).is_ok());
@@ -1091,7 +1099,6 @@ async fn a_netrom_call_answered_says_the_window_accepted_and_its_neighbor_now() 
         dialled: id("KZ2X-7"),
         window: 4,
         neighbor: id("W7AAA"),
-        by_inp3: false,
         held,
     };
     assert!(station.switch.listeners().offer(call).is_ok());

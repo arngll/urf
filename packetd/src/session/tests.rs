@@ -16,11 +16,19 @@ impl Attachment {
     }
 }
 
-impl Session {
-    pub(crate) fn outstanding(&self) -> tokio::sync::watch::Receiver<Outstanding> {
-        self.reader.outstanding()
+impl Writer {
+    /// Ask the link to put `data` on the wire.
+    ///
+    /// Blocks while the link is not ready for it -- that wait is the
+    /// backpressure a writer should feel, and swallowing it would mean
+    /// accepting data the radio cannot send.  Call it off the async
+    /// runtime.
+    pub(crate) fn send(&self, pid: Pid, data: Bytes) -> Result<(), Gone> {
+        self.down.send(Request::Data { pid, data }.into()).map_err(|_| Gone)
     }
+}
 
+impl Session {
     pub(crate) fn figures(&self) -> Figures {
         self.reader.figures()
     }

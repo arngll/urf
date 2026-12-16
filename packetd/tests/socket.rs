@@ -31,7 +31,6 @@ fn a_call_goes_between_two_packetd_on_a_modem_at_a_socket_path() {
         listener,
         "hello over the socket",
         "hello from the caller",
-        support::Protocol::Ax25,
         Some("vhf"),
         None,
     ));
@@ -84,16 +83,11 @@ fn the_session_interface_is_served_on_a_socket_path() {
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let ports = runtime.block_on(async {
-        let mut client = client_at(&a.sessions.url()).await;
-        client.station.ports(packet_api::v0::PortsRequest {}).await.unwrap().into_inner().ports
+        let client = client_at(&a.sessions.url()).await;
+        client.ports().await.unwrap()
     });
-    assert_eq!(
-        ports,
-        [
-            packet_api::v0::Port { name: "vhf".into() },
-            // The loopback, where a call to an address this station
-            // answers at is served.
-            packet_api::v0::Port { name: "LOCAL".into() },
-        ]
-    );
+    // The loopback is where a call to an address this station
+    // answers at is served.
+    let names: Vec<String> = ports.iter().map(|port| port.name.to_string()).collect();
+    assert_eq!(names, ["vhf", "LOCAL"]);
 }

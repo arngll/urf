@@ -1859,11 +1859,10 @@ fn text_on_a_link_the_router_placed_reaches_no_listener_and_the_link_stays() {
     );
     let (netrom_tx, netrom_rx) = crossbeam_channel::unbounded();
     lt.taps.netrom = Some(netrom_tx);
-    let (_listener, calls) = lt.switch.listeners().register(
+    let (_listener, calls) = lt.switch.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     sent(&port_rx, "the SABM");
     deliver(
@@ -1905,11 +1904,10 @@ fn a_link_placed_for_netrom_tells_the_router_it_is_up_and_that_it_is_gone() {
 #[test]
 fn a_link_a_peer_opened_offers_the_connection_when_it_comes_up() {
     let (mut lt, frame_tx, port_rx, _mgmt_rx) = test_link_thread();
-    let (_listener, calls) = lt.switch.listeners().register(
+    let (_listener, calls) = lt.switch.listeners().open(
         crate::listener::Kind::Ax25,
         crate::listener::Address::Station(id("NJ7P")),
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     // The peer's SABM is answered, and the connection is offered
@@ -2647,42 +2645,6 @@ fn stepped(lt: &mut LinkThread, now: Instant) {
     }
 }
 
-#[test]
-fn a_session_is_told_what_it_wrote_that_is_unsent_and_unacknowledged_and_the_tries() {
-    let (mut lt, frame_tx, port_rx, mut session) = connected_with_session();
-    assert_eq!(session.try_recv(), Some(up()));
-    let outstanding = session.outstanding();
-    let counted = |unsent, unacked, tries| session::Outstanding { unsent, unacked, tries };
-    let now = Instant::now();
-
-    frame_tx.send(&peer_says(SupervisoryKind::Rnr, 0)).unwrap();
-    stepped(&mut lt, now);
-    session.send(Pid::NoLayer3, Bytes::from_static(b"x")).unwrap();
-    stepped(&mut lt, now);
-    assert_eq!(*outstanding.borrow(), counted(1, 0, 0));
-
-    frame_tx.send(&peer_says(SupervisoryKind::Rr, 0)).unwrap();
-    stepped(&mut lt, now);
-    assert_eq!(i_frame_info(&port_rx), b"x");
-    assert_eq!(*outstanding.borrow(), counted(0, 1, 0));
-
-    let late = now + lt.ctx.t1() + Duration::from_millis(1);
-    assert!(lt.step(Woke::Timeout, late));
-    assert_eq!(*outstanding.borrow(), counted(0, 1, 1));
-
-    frame_tx
-        .send(&Frame::response_s(
-            id("NJ7P"),
-            id("N7LEM"),
-            SupervisoryKind::Rr,
-            Seq::new(1, Modulus::Mod8).unwrap(),
-            Final::Final,
-        ))
-        .unwrap();
-    stepped(&mut lt, late);
-    assert_eq!(*outstanding.borrow(), counted(0, 0, 0));
-}
-
 fn layer3_link() -> (
     LinkThread,
     FrameTx,
@@ -2705,19 +2667,18 @@ fn layer3_link() -> (
     (lt, frame_tx, port_rx, netrom_rx)
 }
 
-fn listening_at_nj7p(lt: &LinkThread) -> crate::listener::Calls {
+fn listening_at_nj7p(lt: &LinkThread) -> crate::listener::Arrivals {
     lt.switch
         .listeners()
-        .register(
+        .open(
             crate::listener::Kind::Ax25,
             crate::listener::Address::Station(id("NJ7P")),
             crate::listener::Ports::Every,
-            std::num::NonZeroUsize::new(4).unwrap(),
         )
         .1
 }
 
-fn riding(calls: &crate::listener::Calls) -> session::Session {
+fn riding(calls: &crate::listener::Arrivals) -> session::Session {
     match calls.try_take().expect("the text is offered") {
         crate::listener::Incoming::Link { key, session, on_layer3_link: true, .. } => {
             assert_eq!(key, (id("N7LEM"), id("NJ7P")));

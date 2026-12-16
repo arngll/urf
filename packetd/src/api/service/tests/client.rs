@@ -66,14 +66,8 @@ impl Station {
     pub(super) async fn serve(&self) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();
-        let served = tonic::transport::Server::builder()
-            .add_service(v1::packet_server::PacketServer::new(self.service.clone()))
-            .add_service(v1::station_server::StationServer::new(self.service.clone()))
-            .add_service(ax25_server::Ax25Server::new(self.service.clone()))
-            .add_service(v1::netrom::netrom_server::NetromServer::new(self.service.clone()))
-            .add_service(v1::rose::rose_server::RoseServer::new(self.service.clone()))
-            .add_service(v1::arngll::arngll_server::ArngllServer::new(self.service.clone()))
-            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener));
+        let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
+        let served = crate::api::serving::server(&self.service).serve_with_incoming(incoming);
         tokio::spawn(served);
         at
     }

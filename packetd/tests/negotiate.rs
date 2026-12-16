@@ -13,10 +13,12 @@ use std::time::Duration;
 
 use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
 
+use urf::wire::monitor::Observed;
+
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Ether, Packetd, Station, bins, listening, log_dir, parsed, serve_circuit, tail,
+    Address, Ether, Packetd, Station, ax25_frames, bins, listening, log_dir, serve_circuit, tail,
     unnumbered, watch,
 };
 
@@ -29,29 +31,26 @@ fn station_with(callsign: &str, modem: &Address, extra: &str) -> Station {
 /// Whether the caller's line is on the wire as an I-frame read at
 /// `modulus`.  `call` ends what it sends with a carriage return, as a
 /// station types it.
-fn text_at(seen: &[packet_api::v0::Observed], modulus: Modulus) -> bool {
-    parsed(seen, modulus).iter().any(|f| {
-        matches!(f.control(), ControlField::I { .. })
-            && f.pid() == Some(urf_protocol::ax25::Pid::NoLayer3)
-            && f.info().as_ref() == b"hello from the caller\r"
+fn text_at(seen: &[Observed], modulus: Modulus) -> bool {
+    ax25_frames(seen).iter().any(|f| {
+        matches!(f.control, ControlField::I { ns, .. } if ns.modulus() == modulus)
+            && f.pid == Some(urf_protocol::ax25::Pid::NoLayer3)
+            && f.info.as_ref() == b"hello from the caller\r"
     })
 }
 
 /// The information of every XID frame the monitor saw.
-fn xids(seen: &[packet_api::v0::Observed]) -> std::vec::Vec<bytes::Bytes> {
-    parsed(seen, Modulus::Mod8)
-        .iter()
-        .filter(|f| matches!(f.control(), ControlField::U { kind: UnnumberedKind::Xid, .. }))
-        .map(|f| f.info().clone())
+fn xids(seen: &[Observed]) -> std::vec::Vec<bytes::Bytes> {
+    ax25_frames(seen)
+        .into_iter()
+        .filter(|f| matches!(f.control, ControlField::U { kind: UnnumberedKind::Xid, .. }))
+        .map(|f| f.info)
         .collect()
 }
 
 /// A packetd each end of the ether, A listening and B calling, with the
 /// frames B saw and what the call printed.
-fn call_between(
-    a_extra: &str,
-    b_extra: &str,
-) -> (std::vec::Vec<packet_api::v0::Observed>, String, String) {
+fn call_between(a_extra: &str, b_extra: &str) -> (std::vec::Vec<Observed>, String, String) {
     let dir = log_dir();
     let bins = bins();
     let ether = Ether::start(&bins, &dir, &["2m"]);
@@ -66,7 +65,6 @@ fn call_between(
         listener,
         "hello from N7LEM",
         "hello from the caller",
-        support::Protocol::Ax25,
         Some("vhf"),
         None,
     ));

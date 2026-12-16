@@ -58,11 +58,13 @@ fn rose_at(address: &str) -> (super::Rose, crate::switch::Handle) {
 fn a_call_to_our_own_address_is_served_over_the_loopback() {
     let here = "2043651001";
     let (mut rose, switch) = rose_at(here);
-    let (_listener, calls) = switch.listeners().register(
+    let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Rose,
-        crate::listener::Address::X121(Address::parse_str(here).expect("an address")),
+        crate::listener::Address::Rose {
+            address: Address::parse_str(here).expect("an address"),
+            callsign: id("NJ7P-3"),
+        },
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
 
     let (attachment, mut caller) = crate::session::attach();
@@ -269,11 +271,10 @@ impl Neighbored {
     /// offered held, unanswered.
     fn call_held() -> (Self, crate::served::Held<urf::wire::rose::Setting>) {
         let (setup, switch, tap) = setup_at(HERE);
-        let (_listener, calls) = switch.listeners().register(
+        let (_listener, calls) = switch.listeners().open(
             crate::listener::Kind::Rose,
-            crate::listener::Address::X121(address(HERE)),
+            crate::listener::Address::Rose { address: address(HERE), callsign: id("NJ7P-3") },
             crate::listener::Ports::Every,
-            std::num::NonZeroUsize::new(4).unwrap(),
         );
         let (rose, thread) = super::start(setup).expect("the ROSE thread");
         let (vk2dot, link_session) = Neighbor::new("VK2DOT");
@@ -1578,11 +1579,10 @@ fn a_held_call_refused_with_a_cause_is_cleared_with_it() {
 #[test]
 fn a_call_over_the_loopback_refused_is_cleared_as_one_off_the_air_is() {
     let (mut rose, switch) = rose_at(HERE);
-    let (_listener, calls) = switch.listeners().register(
+    let (_listener, calls) = switch.listeners().open(
         crate::listener::Kind::Rose,
-        crate::listener::Address::X121(address(HERE)),
+        crate::listener::Address::Rose { address: address(HERE), callsign: id("NJ7P-3") },
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     let (attachment, mut caller) = crate::session::attach();
     rose.connect(dial(HERE, id("N7LEM"), id("NJ7P-3")), attachment);
@@ -1624,11 +1624,10 @@ fn a_name_bound_at_another_address_is_called_there() {
     let (mut rose, r, _mgmt_rx) = user_port_switch();
     let bound =
         crate::listener::Address::Rose { address: address(ELSEWHERE), callsign: id("NJ7P-5") };
-    let (_listener, calls) = rose.switch.listeners().register(
+    let (_listener, calls) = rose.switch.listeners().open(
         crate::listener::Kind::Rose,
         bound,
         crate::listener::Ports::Every,
-        std::num::NonZeroUsize::new(4).unwrap(),
     );
     r.sends(&mut rose, &call_through(THERE, ELSEWHERE, "NJ7P-5", &["W7AAA", "W7BBB"]));
     let Some(crate::listener::Incoming::Rose { called, callsign, via, neighbor, .. }) =

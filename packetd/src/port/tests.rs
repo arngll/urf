@@ -140,11 +140,6 @@ impl Mac {
     }
 
     /// The same Mac, doing ARNGLL as `arngll` says (for tests).
-    pub(crate) fn with_arngll(self, arngll: PortArngll) -> Self {
-        Self { beacons: crate::beacon::Beacons::new(&arngll, Instant::now()), arngll, ..self }
-    }
-
-    /// The same Mac, on a port that is a DAMA slave (for tests).
     pub(crate) fn with_dama_slave(mut self) -> Self {
         self.dama_slave = true;
         self

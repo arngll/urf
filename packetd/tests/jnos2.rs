@@ -19,14 +19,16 @@
 
 use std::time::Duration;
 
-use protocol::ax25::{CommandResponse, Frame};
-use urf_protocol::ax25::{ControlField, Modulus, UnnumberedKind};
+use urf::types::ax25::Frame;
+use urf_protocol::ax25::{ControlField, PollFinal, UnnumberedKind};
+
+use urf::wire::calls::Ax25;
 
 mod support;
 use support::ax25_listen;
 use support::{
-    Address, Axinetd, Netrom, Packetd, SerialLine, Station, bins, free_ports, listening, log_dir,
-    netrom_listen, parsed, spawn, station, tail, until, until_async, watch, write_file,
+    Address, Axinetd, Netrom, Packetd, SerialLine, Station, ax25_frames, bins, free_ports,
+    listening, log_dir, netrom_listen, spawn, station, tail, until, until_async, watch, write_file,
 };
 use testkit::jnos2::{FTPUSERS, JNOS2, autoexec, jnos2_bin, mailbox_banner, mailbox_prompt};
 
@@ -124,71 +126,36 @@ fn net(callsigns: &[&str], netrom: bool) -> Net {
 /// An AX.25 call placed through the session interface and held, for a
 /// conversation of more than one line.
 struct Dialed {
-    circuit: tonic::Streaming<packet_api::v0::CircuitEvent>,
-    to_engine: tokio::sync::mpsc::Sender<packet_api::v0::AttachUp>,
+    taken: support::Taken<Ax25>,
     heard: String,
-    _client: support::Client,
 }
 
 impl Dialed {
     /// Call `dst` from `src` on the port, and wait for the link.
     async fn to(sessions: &str, dst: &str, src: &str) -> Self {
-        let (circuit, to_engine, client) = support::connected(
-            sessions,
-            packet_api::v0::connect_request::Protocol::Ax25(packet_api::v0::ax25::Connect {
-                destination: Some(station(dst)),
-                source: Some(station(src)),
-                via: vec![],
-                port: Some("kiss".into()),
-                options: None,
-            }),
-        )
-        .await;
-        Self { circuit, to_engine, heard: String::new(), _client: client }
+        let taken = support::connected(sessions, support::ax25_dial(dst, src, "kiss")).await;
+        Self { taken, heard: String::new() }
     }
 
     /// A line, as an operator types it.
     async fn say(&self, line: &str) {
-        self.to_engine
-            .send(packet_api::v0::AttachUp {
-                message: Some(packet_api::v0::attach_up::Message::Data(
-                    format!("{line}\r").into_bytes(),
-                )),
-            })
-            .await
-            .unwrap();
+        self.taken.say(line).await;
     }
 
     /// What arrives until `needle` does, or why it did not.
     async fn hear(&mut self, needle: &str, within: Duration) -> Result<String, String> {
         let deadline = tokio::time::Instant::now() + within;
         while !self.heard.contains(needle) {
-            match tokio::time::timeout_at(deadline, self.circuit.message()).await {
-                Ok(Ok(Some(event))) => {
-                    if let Some(data) = support::data_of(&event) {
-                        self.heard.push_str(&String::from_utf8_lossy(data));
-                    }
-                }
+            match tokio::time::timeout_at(deadline, self.taken.hear()).await {
+                Ok(Some(data)) => self.heard.push_str(&String::from_utf8_lossy(&data)),
                 other => return Err(format!("{other:?} before {needle:?}: {}", self.heard)),
             }
         }
         Ok(std::mem::take(&mut self.heard))
     }
 
-    async fn hang_up(mut self) {
-        self.to_engine
-            .send(packet_api::v0::AttachUp {
-                message: Some(packet_api::v0::attach_up::Message::Disconnect(
-                    packet_api::v0::Disconnect {},
-                )),
-            })
-            .await
-            .unwrap();
-        while let Ok(Some(event)) = self.circuit.message().await {
-            if support::is_closed(&event) {
-                break;
-            }
-        }
+    async fn hang_up(self) {
+        self.taken.hang_up().await;
     }
 }
 
@@ -196,36 +163,30 @@ impl Dialed {
 /// `hears` and a return have come, then hang up and wait for the link
 /// to go, and say what came.  Hanging up first, before the far end
 /// does, keeps the two ends' DISCs from crossing.
-async fn say_then_hear(listening: support::Listening, greeting: String, hears: String) -> String {
+async fn say_then_hear(
+    listening: support::Listening<Ax25>,
+    greeting: String,
+    hears: String,
+) -> String {
     let mut taken = listening.accept().await;
-    taken
-        .to_engine
-        .send(packet_api::v0::AttachUp {
-            message: Some(packet_api::v0::attach_up::Message::Data(greeting.into_bytes())),
-        })
-        .await
-        .unwrap();
+    taken.write(&greeting).await;
     let wanted = format!("{hears}\r");
     let mut heard = Vec::new();
-    while let Some(Ok(event)) = tokio_stream::StreamExt::next(&mut taken.circuit).await {
-        if let Some(data) = support::data_of(&event) {
-            heard.extend(data);
-            if heard.ends_with(wanted.as_bytes()) {
-                break;
-            }
+    while let Some(data) = taken.hear().await {
+        heard.extend(data);
+        if heard.ends_with(wanted.as_bytes()) {
+            break;
         }
     }
     taken.hang_up().await;
-    taken.read_to_end().await;
     String::from_utf8_lossy(&heard).into_owned()
 }
 
 /// Every frame the monitor reports until it has been quiet for two
-/// seconds, parsed at `modulus`, the link's.
+/// seconds.
 fn drain(
     runtime: &tokio::runtime::Runtime,
-    frames: &mut tokio::sync::mpsc::Receiver<packet_api::v0::Observed>,
-    modulus: Modulus,
+    frames: &mut tokio::sync::mpsc::Receiver<urf::wire::monitor::Observed>,
 ) -> Vec<Frame> {
     let mut seen = Vec::new();
     runtime.block_on(async {
@@ -235,12 +196,12 @@ fn drain(
             seen.push(frame);
         }
     });
-    parsed(&seen, modulus)
+    ax25_frames(&seen)
 }
 
 /// Whether `frame` went from `src` to `dst`.
 fn from_to(frame: &Frame, src: &str, dst: &str) -> bool {
-    frame.src_id().to_string() == src && frame.dst_id().to_string() == dst
+    (frame.src, frame.dst) == (station(src), station(dst))
 }
 
 /// The unnumbered frames of the link between `a` and `b`, both ways,
@@ -249,9 +210,9 @@ fn link_unnumbered(frames: &[Frame], a: &str, b: &str) -> Vec<(UnnumberedKind, b
     frames
         .iter()
         .filter(|f| from_to(f, a, b) || from_to(f, b, a))
-        .filter_map(|f| match f.control() {
-            ControlField::U { kind, .. } => {
-                Some((kind, f.command_response() == CommandResponse::Command))
+        .filter_map(|f| match f.control {
+            ControlField::U { kind, poll_final } => {
+                Some((kind, matches!(poll_final, PollFinal::Poll(_))))
             }
             _ => None,
         })
@@ -262,8 +223,8 @@ fn link_unnumbered(frames: &[Frame], a: &str, b: &str) -> Vec<(UnnumberedKind, b
 fn i_fields(frames: &[Frame], src: &str, dst: &str) -> Vec<usize> {
     frames
         .iter()
-        .filter(|f| from_to(f, src, dst) && matches!(f.control(), ControlField::I { .. }))
-        .map(|f| f.info().len())
+        .filter(|f| from_to(f, src, dst) && matches!(f.control, ControlField::I { .. }))
+        .map(|f| f.info.len())
         .collect()
 }
 
@@ -304,7 +265,7 @@ fn a_call_from_packetd_has_its_xid_refused_with_dm_and_comes_up_at_v2_2_with_sab
     });
     assert_eq!(heard.as_deref(), Ok(mailbox_banner("n7lem").as_str()), "{}", pair.logs());
 
-    let seen = drain(&runtime, &mut frames, Modulus::Mod128);
+    let seen = drain(&runtime, &mut frames);
     assert_eq!(
         link_unnumbered(&seen, "N7LEM", JNOS2),
         vec![
@@ -372,7 +333,7 @@ fn a_call_from_jnos2_comes_up_at_v2_0_and_data_crosses_both_ways() {
     );
     assert_eq!(at_listener, format!("{}\r", long_line()), "{}", pair.logs());
 
-    let seen = drain(&runtime, &mut frames, Modulus::Mod8);
+    let seen = drain(&runtime, &mut frames);
     assert_eq!(
         link_unnumbered(&seen, "N7LEM-13", "N7LEM"),
         [
@@ -427,7 +388,7 @@ fn jnos2s_receive_buffer_does_not_raise_our_n1() {
         })
         .unwrap_or_else(|why| panic!("{why}\n{}", pair.logs()));
 
-    let seen = drain(&runtime, &mut frames, Modulus::Mod128);
+    let seen = drain(&runtime, &mut frames);
     assert_eq!(
         i_fields(&seen, "N7LEM-2", JNOS2),
         vec![1, 14, 256, 256, 93],
@@ -461,7 +422,7 @@ fn a_netrom_circuit_to_jnos2s_node_reaches_its_mailbox() {
             let (_, stdout, stderr) = bins().place_call(&[
                 JNOS2,
                 "--from",
-                "N7LEM",
+                "N7LEM-5",
                 "--protocol",
                 "netrom",
                 "--sessions",
@@ -481,23 +442,14 @@ fn a_netrom_circuit_to_jnos2s_node_reaches_its_mailbox() {
 
 /// Wait until the station at `sessions` has a route to `node`.
 async fn routed(sessions: &str, node: &str) {
-    let mut client = support::client_at(sessions).await;
+    let client = support::client_at(sessions).await;
     until_async(
         Duration::from_secs(120),
         |routes| format!("no route to {node}: {routes:?}"),
         async || {
-            let routes = client
-                .station
-                .route_stat(packet_api::v0::RouteStatRequest {})
-                .await
-                .unwrap()
-                .into_inner();
-            routes
-                .destinations
-                .iter()
-                .any(|d| d.node == Some(station(node)))
-                .then_some(())
-                .ok_or(routes)
+            let routes = client.routes().await.unwrap();
+            let there = routes.destinations.iter().any(|d| d.station == station(node));
+            there.then_some(()).ok_or(routes)
         },
     )
     .await;
@@ -523,14 +475,14 @@ fn a_netrom_circuit_crosses_jnos2s_node_between_two_packetd() {
         listener,
         "VK2DOT behind JNOS2",
         "hello through JNOS2",
-        "N7LEM",
+        "N7LEM-5",
     ));
     runtime.block_on(routed(&net.sessions[0], "VK2DOT"));
 
     let (_, stdout, stderr) = bins().place_call(&[
         "VK2DOT",
         "--from",
-        "N7LEM",
+        "N7LEM-5",
         "--protocol",
         "netrom",
         "--sessions",
