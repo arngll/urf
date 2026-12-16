@@ -8,6 +8,7 @@ mod layer3;
 use crate::codec::layer3::Layer3;
 use crate::types::ax25::Frame;
 use crate::types::port;
+use crate::wire::arngll;
 use crate::wire::monitor::{self, Direction, Event, Observed};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,19 +26,22 @@ const PID_TEXT: u8 = 0xF0;
 
 impl DecodedFrame {
     pub fn read(seen: &Observed) -> Option<Self> {
-        let monitor::Frame::Ax25(heard) = &seen.frame else {
-            return None;
+        let (path, frame_type, lines) = match &seen.frame {
+            monitor::Frame::Ax25(heard) => {
+                (path(&heard.frame), heard.frame.frame_type(), said_lines(&heard.frame))
+            }
+            monitor::Frame::Arngll(frame) => {
+                (arngll_path(frame), arngll_type(frame), text_lines(&frame.payload))
+            }
+            monitor::Frame::Undecodable(_) => return None,
         };
-        let frame = &heard.frame;
         let clock = crate::types::time::utc(seen.at, "%H:%M:%S");
         let direction = seen.how.direction();
         let way = match direction {
             Direction::Transmitted => "tx",
             Direction::Received => "rx",
         };
-        let frame_type = frame.frame_type();
-        let lines = said_lines(frame);
-        let mut full_text = format!("{clock} {way} {}  {}  {frame_type}", seen.port, path(frame));
+        let mut full_text = format!("{clock} {way} {}  {path}  {frame_type}", seen.port);
         for line in &lines {
             full_text.push('\n');
             full_text.push_str("    ");
@@ -51,6 +55,23 @@ impl DecodedFrame {
             direction,
         })
     }
+}
+
+fn arngll_path(frame: &arngll::Frame) -> String {
+    let to = match frame.destination {
+        arngll::Destination::Station(address) => address.to_string(),
+        arngll::Destination::AllStations => "all".to_owned(),
+    };
+    let via = frame.relayed.map(|relayed| match relayed.direction {
+        Some(direction) => format!(" via {} ({direction})", relayed.relay),
+        None => format!(" via {}", relayed.relay),
+    });
+    format!("{}>{to}{}", frame.source, via.unwrap_or_default())
+}
+
+fn arngll_type(frame: &arngll::Frame) -> String {
+    let acknowledge = if frame.acknowledgment_requested { " ack requested" } else { "" };
+    format!("ARNGLL len={}{acknowledge}", frame.payload.len())
 }
 
 fn path(frame: &Frame) -> String {
@@ -327,7 +348,6 @@ mod tests {
     use crate::types::netrom::Alias;
     use crate::types::netrom::routing::Quality;
     use crate::types::{rose, station};
-    use crate::wire::arngll;
     use crate::wire::monitor::{How, Seen};
 
     #[tokio::test]
@@ -625,7 +645,7 @@ mod tests {
 
     #[test]
     fn an_arngll_frame_says_its_path_whether_it_asks_for_an_acknowledgment_and_its_text() {
-        let address = |call: &str| arngll::Address::parse(call).unwrap();
+        let address = |call: &str| crate::types::arngll::Address::parse(call).unwrap();
         let shown = |frame: arngll::Frame| {
             let frame = monitor::Frame::Arngll(frame);
             let seen = Observed { frame, ..on("vhf0", ui("N7LEM", "W1AW", &[], 0xF0, b"")) };
