@@ -195,7 +195,7 @@ impl Service {
                 let frame =
                     protocol::ax25::Frame::ui(destination, source, &via, Pid::from(pid), &ui.info)
                         .encode();
-                self.switch.transmit_on_port(port, frame);
+                self.switch.transmit_on_port(port, frame, None);
                 v1::sent::Protocol::Ax25(v1::ax25::Sent {})
             }
             (Some(v1::datagram_send::Message::Arngll(arngll)), BoundAddress::Arngll(source)) => {
@@ -203,7 +203,7 @@ impl Service {
                 v1::sent::Protocol::Arngll(v1::arngll::Sent { acknowledged, tries })
             }
             (Some(v1::datagram_send::Message::Raw(frame)), BoundAddress::Ax25(bound)) => {
-                self.switch.transmit_on_port(port, raw_frame(&frame, bound)?);
+                self.switch.transmit_on_port(port, raw_frame(&frame, bound)?, None);
                 v1::sent::Protocol::Ax25(v1::ax25::Sent {})
             }
             _ => return Err(wire::malformed("send", "not of the bound address's protocol")),
@@ -241,7 +241,8 @@ impl Service {
         let info =
             protocol::arngll::FrameInfo::data(destination, source, relay).with_ack_requested(ack);
         let timer = self.ack_timer.as_ref();
-        let sent = crate::arngll::send(&self.switch, timer, (port, &mac), &info, &send.payload);
+        let sent =
+            crate::arngll::send(&self.switch, timer, (port, &mac), &info, &send.payload, None);
         let sent = sent.await.map_err(|e| Status::failed_precondition(e.to_string()))?;
         Ok((sent.acknowledged, sent.tries))
     }

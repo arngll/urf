@@ -9,6 +9,7 @@ use bytes::Bytes;
 use protocol::ax25::state::NegotiatedParams;
 use urf::types::arngll::HamAddr;
 use urf::types::station;
+use urf::wire::link::Mode;
 
 use crate::config::{Digipeat, PortArngll, PortConfig};
 
@@ -59,6 +60,12 @@ pub(crate) fn loopback_link() -> urf::wire::link::Link {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Leaving {
+    pub(crate) frame: Bytes,
+    pub(crate) mode: Option<Mode>,
+}
+
 /// The port's typed face to upper layers.
 ///
 /// Holds immutable port identity, configuration, and a hidden transmit
@@ -83,6 +90,7 @@ pub(crate) struct Mac {
     default_params: NegotiatedParams,
     /// Physical link medium.
     medium: crate::config::Medium,
+    neighbor_modes: crate::sync::RwLock<BTreeMap<station::Id, Mode>>,
     /// How long the medium may hold a copy of a frame, when it may.
     frame_lifetime: Option<Duration>,
     /// Kill timer duration for new links.
@@ -90,7 +98,7 @@ pub(crate) struct Mac {
     /// Per-peer version overrides.
     peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
     /// Transmit channel (hidden — use [`Mac::transmit`]).
-    tx: crossbeam_channel::Sender<Bytes>,
+    tx: crossbeam_channel::Sender<Leaving>,
     /// Current DCD state for this port.  Updated by the modem adapter's
     /// DCD watch loop.  Read by link threads to pause T1.
     dcd: std::sync::atomic::AtomicBool,
@@ -113,7 +121,7 @@ impl Mac {
     pub(crate) fn from_config(
         config: &PortConfig,
         peer_versions: BTreeMap<station::Id, protocol::ax25::Version>,
-        tx: crossbeam_channel::Sender<Bytes>,
+        tx: crossbeam_channel::Sender<Leaving>,
     ) -> std::io::Result<Self> {
         Ok(Self {
             name: config.name.clone(),
@@ -127,6 +135,7 @@ impl Mac {
             repeated: crate::dupe::Repeated::new(),
             default_params: NegotiatedParams::from(config.ax25.link),
             medium: config.medium.clone(),
+            neighbor_modes: crate::sync::RwLock::new(BTreeMap::new()),
             kill_timeout: config.ax25.kill_timeout,
             frame_lifetime: config.ax25.frame_lifetime,
             peer_versions,
@@ -213,8 +222,8 @@ impl Mac {
     }
 
     /// Transmit raw bytes on this port.
-    pub(crate) fn transmit(&self, bytes: Bytes) {
-        if let Err(e) = self.tx.try_send(bytes) {
+    pub(crate) fn transmit(&self, leaving: Leaving) {
+        if let Err(e) = self.tx.try_send(leaving) {
             tracing::warn!(port = %self.name, "port transmit channel full: {e}");
         }
     }
@@ -321,21 +330,39 @@ impl Mac {
         &self.default_params
     }
 
-    /// Physical link baud rate.
-    pub(crate) fn baud_rate(&self) -> NonZeroU32 {
-        self.medium.rate()
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn send_to_neighbors_in(&self, modes: BTreeMap<station::Id, Mode>) {
+        *self.neighbor_modes.write().unwrap_or_else(std::sync::PoisonError::into_inner) = modes;
     }
 
-    pub(crate) fn link(&self) -> urf::wire::link::Link {
+    pub(crate) fn mode_to(&self, next: Option<station::Id>, given: Option<Mode>) -> Option<Mode> {
+        let default = match self.medium {
+            crate::config::Medium::Radio(mode) => mode,
+            crate::config::Medium::Wire { .. } => return None,
+        };
+        let neighbors =
+            self.neighbor_modes.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let configured = next.and_then(|next| neighbors.get(&next).copied());
+        Some(given.or(configured).unwrap_or(default))
+    }
+
+    /// Physical link baud rate.
+    pub(crate) fn baud_rate(&self, mode: Option<Mode>) -> NonZeroU32 {
+        mode.map_or(self.medium.rate(), |mode| mode.modulation.baud_rate())
+    }
+
+    pub(crate) fn link(&self, mode: Option<Mode>) -> urf::wire::link::Link {
         use crate::config::Medium;
         let medium = match &self.medium {
-            Medium::Radio(mode) => urf::wire::link::Medium::Radio(Some(*mode)),
+            Medium::Radio(default) => {
+                urf::wire::link::Medium::Radio(Some(mode.unwrap_or(*default)))
+            }
             Medium::Wire { .. } => urf::wire::link::Medium::Wire,
         };
         urf::wire::link::Link {
             port: self.name.clone(),
             medium,
-            bit_rate: self.baud_rate().get(),
+            bit_rate: self.baud_rate(mode).get(),
             largest_frame: u32::from(self.default_params.max_info_len()),
         }
     }

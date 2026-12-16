@@ -18,14 +18,14 @@ use super::rings::{self, Rings};
 use super::{Number, Refused};
 use crate::port;
 use crate::session::{self, Clear, Received, Session};
-use crate::switch;
+use crate::switch::{self, Beneath};
 use crate::sync::{Mutex, MutexGuard};
 
 pub(crate) trait Dials: Rings {
     fn progress(
         said: session::Progress,
         dial: &Self::Dial,
-        link: impl Fn(port::Num) -> Link,
+        link: impl Fn(Beneath) -> Link,
     ) -> Option<Self::Progress>;
 
     fn failed(why: session::Closed) -> Cause<Self::NotConnected>;
@@ -39,7 +39,7 @@ impl Dials for Ax25 {
     fn progress(
         said: session::Progress,
         dial: &ax25::Dial,
-        _link: impl Fn(port::Num) -> Link,
+        _link: impl Fn(Beneath) -> Link,
     ) -> Option<ax25::Progress> {
         match said {
             session::Progress::Attempt { number, of } => {
@@ -67,14 +67,14 @@ impl Dials for Netrom {
     fn progress(
         said: session::Progress,
         _dial: &netrom::Dial,
-        link: impl Fn(port::Num) -> Link,
+        link: impl Fn(Beneath) -> Link,
     ) -> Option<netrom::Progress> {
         match said {
             session::Progress::Attempt { number, of } => {
                 Some(netrom::Progress::Attempt(attempt(number, of)))
             }
             session::Progress::Linked(via) => {
-                let link = link(via.port);
+                let link = link(Beneath::Neighbor(via));
                 Some(netrom::Progress::Linked(NeighborLinked { neighbor: via.id, link }))
             }
             session::Progress::Negotiated(_) | session::Progress::RepeatedBy(_) => None,
@@ -94,11 +94,11 @@ impl Dials for Rose {
     fn progress(
         said: session::Progress,
         _dial: &rose::Dial,
-        link: impl Fn(port::Num) -> Link,
+        link: impl Fn(Beneath) -> Link,
     ) -> Option<rose::Progress> {
         match said {
             session::Progress::Linked(via) => {
-                let link = link(via.port);
+                let link = link(Beneath::Neighbor(via));
                 Some(rose::Progress::Linked(NeighborLinked { neighbor: via.id, link }))
             }
             session::Progress::Attempt { .. }
@@ -314,7 +314,7 @@ impl<P: Dials> Call<P> {
                 biased;
                 said = session.recv() => match said {
                     Some(Received::Progress(said)) => {
-                        let link = |port| self.switch.link_on(port);
+                        let link = |beneath| self.switch.link_on(beneath);
                         if let Some(progress) = P::progress(said, &self.dial, link) {
                             report.progress(progress);
                         }

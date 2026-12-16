@@ -47,7 +47,7 @@ impl Service {
         let port_field = format!("{field}.port");
         let num = self.port_named(port, &port_field)?;
         let mac = self.0.switch.mac(num).ok_or_else(|| no_such_port(&port_field, port))?;
-        let link = mac.link();
+        let link = mac.link(None);
         if mode.is_some_and(|mode| link.medium != Medium::Radio(Some(mode))) {
             let malformed = Malformed::new(&format!("{field}.mode"), "the port does not offer it");
             return Err(status::field(ErrorReason::ModeNotOffered, malformed));
@@ -70,7 +70,7 @@ impl Service {
         self.ours(client, Name::Ax25 { port, station: send.source.into() })?;
         let (to, from, pid) = (send.destination, send.source, Pid::from(send.pid));
         let frame = protocol::ax25::Frame::ui(to, from, &send.via, pid, &send.info);
-        self.0.switch.transmit_on_port(port, frame.encode());
+        self.0.switch.transmit_on_port(port, frame.encode(), send.mode);
         Ok(v1::ax25::Sent {})
     }
 
@@ -90,7 +90,7 @@ impl Service {
                 "no endpoint of the client's is the frame's source or has repeated it",
             ));
         }
-        self.0.switch.transmit_on_port(port, as_given(frame));
+        self.0.switch.transmit_on_port(port, as_given(frame), mode);
         Ok(v1::ax25::Sent {})
     }
 
@@ -112,7 +112,8 @@ impl Service {
         let acknowledge = send.acknowledge.unwrap_or(destination.is_unicast());
         let info = FrameInfo::data(destination, source, relay).with_ack_requested(acknowledge);
         let (switch, timer) = (&self.0.switch, self.0.ack_timer.as_ref());
-        let sent = crate::arngll::send(switch, timer, (port, &mac), &info, &send.payload).await;
+        let sent =
+            crate::arngll::send(switch, timer, (port, &mac), &info, &send.payload, send.mode).await;
         let sent = sent.map_err(|why| not_sent(&why))?;
         Ok(v1::arngll::Sent { acknowledged: sent.acknowledged, tries: sent.tries })
     }

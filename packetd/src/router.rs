@@ -1457,7 +1457,7 @@ impl Router {
             for body in self.table.nodes_for(port, self.broadcast_paclen(port)) {
                 let frame =
                     protocol::ax25::Frame::ui(self.nodes_call, src, &[], Pid::NetRom, &body);
-                self.switch.transmit_on_port(port, frame.encode());
+                self.switch.transmit_on_port(port, frame.encode(), None);
             }
             debug!(%port, "NODES sent");
         }

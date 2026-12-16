@@ -139,7 +139,7 @@ struct Station {
     layer: Layer,
     management: Management,
     commands: crossbeam_channel::Receiver<Command>,
-    wire: crossbeam_channel::Receiver<Bytes>,
+    wire: crossbeam_channel::Receiver<crate::port::Leaving>,
     links: Stepped,
     calls: Calls,
 }
@@ -847,7 +847,8 @@ impl Run {
     fn transmit(&mut self) -> bool {
         let mut sent = false;
         for from in 0..self.stations.len() {
-            let frames: Vec<Bytes> = self.stations[from].wire.try_iter().collect();
+            let frames: Vec<Bytes> =
+                self.stations[from].wire.try_iter().map(|leaving| leaving.frame).collect();
             for frame in frames {
                 self.note(Passage::Sent, from, &frame);
                 self.air.send(from, &frame, self.now);

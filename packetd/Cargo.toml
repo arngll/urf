@@ -25,7 +25,6 @@ sha2-11.workspace = true
 tokio = { workspace = true, features = ["full"] }
 crossbeam-channel = "0.5"
 kdl.workspace = true
-lru.workspace = true
 tracing.workspace = true
 urf = { path = "../urf", default-features = false, features = ["telemetry", "dial", "listen", "packet-api", "retry", "kdl", "circuit"] }
 anyhow.workspace = true

@@ -94,6 +94,7 @@ pub(crate) fn serve(
     hand_over(listeners, ours, key.1, Closed::Normal, asked, |held| Incoming::Held {
         key,
         port: port::LOCAL,
+        mode: None,
         via: vec![],
         modulus: urf_protocol::ax25::Modulus::Mod128,
         held,

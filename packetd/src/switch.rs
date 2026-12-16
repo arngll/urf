@@ -24,7 +24,7 @@ use protocol::seq::Window;
 use urf::types::station;
 use urf::wire::Settings;
 use urf::wire::ax25::{self, Setting};
-use urf::wire::link::Reception;
+use urf::wire::link::{Mode, Reception};
 use urf_protocol::ax25::Modulus;
 use urf_protocol::ax25::UnnumberedKind;
 
@@ -232,6 +232,7 @@ pub(crate) struct LinkEntry {
     /// The port the link is on: the switch tells a port's other links
     /// when a DAMA master polls one of them (ukza-aqi.23).
     port: port::Num,
+    mode: Option<Mode>,
     pub(crate) tx: Sender<protocol::ax25::Addressed>,
     attach: Sender<Served>,
     control: Sender<Control>,
@@ -287,7 +288,15 @@ impl LinkEntry {
     ) -> (Self, crossbeam_channel::Receiver<Served>, crossbeam_channel::Receiver<Control>) {
         let (attach, attach_rx) = crossbeam_channel::bounded(4);
         let (control, control_rx) = crossbeam_channel::bounded(1);
-        let entry = Self { port, tx, attach, control, modulus: Modulus::Mod8, awaits_call: false };
+        let entry = Self {
+            port,
+            mode: None,
+            tx,
+            attach,
+            control,
+            modulus: Modulus::Mod8,
+            awaits_call: false,
+        };
         (entry, attach_rx, control_rx)
     }
 }
@@ -333,6 +342,10 @@ impl Route {
         let repeated = repeated.into_iter().map(|id| (id, true));
         let ahead = ahead.into_iter().map(|id| (id, false));
         Self { hops: repeated.chain(ahead).collect() }
+    }
+
+    fn next(&self) -> Option<station::Id> {
+        self.ahead().first().copied()
     }
 
     pub(crate) fn ahead(&self) -> Vec<station::Id> {
@@ -382,35 +395,41 @@ struct Neighbors {
     netrom: BTreeSet<Via<port::Num>>,
 }
 
-struct Held {
-    switch: Handle,
+struct Heard {
     port: port::Num,
     key: LinkKey,
+    mode: Option<Mode>,
+    frame: protocol::ax25::Addressed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) enum Beneath {
+    Port(port::Num, Option<Mode>),
+    Neighbor(Via<port::Num>),
+}
+
+struct Held {
+    switch: Handle,
+    key: LinkKey,
     serial: u64,
-    call: Option<(protocol::ax25::Addressed, Origin)>,
+    call: Option<(Heard, Origin)>,
 }
 
 impl Held {
     fn accept(mut self, settings: Settings<Setting>) -> Option<crate::session::Session> {
-        let (frame, origin) = self.call.take()?;
+        let (heard, origin) = self.call.take()?;
         self.switch.unhold(&self.key, self.serial)?;
-        let mac = Arc::clone(self.switch.mac(self.port)?);
         let (attachment, session) = crate::session::attach();
         if let Some(negotiated) = self.switch.called(&self.key) {
-            negotiated.attach(Served::Called(attachment, Box::new(frame), settings));
+            negotiated.attach(Served::Called(attachment, Box::new(heard.frame), settings));
             return Some(session);
         }
-        match self.switch.open_inbound(
-            self.port,
-            self.key,
-            frame,
-            origin,
-            Served::Session(attachment),
-            &settings,
-        ) {
+        let served = Served::Session(attachment);
+        match self.switch.open_inbound(heard, origin, served, &settings) {
             None => Some(session),
-            Some(frame) => {
-                self.switch.answer_disconnected(self.port, &mac, self.key, frame);
+            Some(heard) => {
+                self.switch.answer_disconnected(heard);
                 None
             }
         }
@@ -419,15 +438,13 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        let Some((frame, _)) = self.call.take() else {
+        let Some((heard, _)) = self.call.take() else {
             return;
         };
         if self.switch.unhold(&self.key, self.serial).is_none() {
             return;
         }
-        if let Some(mac) = self.switch.mac(self.port).cloned() {
-            self.switch.answer_disconnected(self.port, &mac, self.key, frame);
-        }
+        self.switch.answer_disconnected(heard);
         if let Some(negotiated) = self.switch.called(&self.key) {
             negotiated.uncalled();
         }
@@ -523,6 +540,7 @@ pub(crate) enum Served {
 
 /// Parameters in [`Command::NewLink`] for link thread construction.
 pub(crate) struct LinkParams {
+    pub(crate) mode: Option<Mode>,
     pub(crate) params: protocol::ax25::state::NegotiatedParams,
     pub(crate) baud_rate: NonZeroU32,
     pub(crate) kill_timeout: Option<std::time::Duration>,
@@ -843,11 +861,14 @@ impl Handle {
     ///
     /// Looks up the port's [`Mac`](port::Mac) and calls
     /// [`Mac::transmit`](port::Mac::transmit).
-    pub(crate) fn transmit_on_port(&self, id: port::Num, bytes: Bytes) {
+    pub(crate) fn transmit_on_port(&self, id: port::Num, bytes: Bytes, given: Option<Mode>) {
         match self.shared.ports.get(&id) {
             Some(mac) => {
+                let addressed = protocol::ax25::Addressed::parse(&bytes);
+                let next = addressed.as_ref().ok().map(|frame| frame.path().next_hop());
+                let mode = mac.mode_to(next, given);
                 if self.shared.monitor.any() {
-                    let event = match protocol::ax25::Addressed::parse(&bytes) {
+                    let event = match addressed {
                         Ok(frame) => {
                             let modulus = self.modulus_of(&(*frame.dst_id(), *frame.src_id()));
                             crate::monitor::Frame::ax25(id, &frame, bytes.clone(), true, modulus)
@@ -858,7 +879,7 @@ impl Handle {
                         .monitor
                         .publish(&crate::monitor::Event::Frame(event), "monitor_behind");
                 }
-                mac.transmit(bytes);
+                mac.transmit(port::Leaving { frame: bytes, mode });
             }
             None => {
                 warn!(port = %id, "transmit on unknown port");
@@ -910,8 +931,27 @@ impl Handle {
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
-    pub(crate) fn link_on(&self, id: port::Num) -> urf::wire::link::Link {
-        self.mac(id).map_or_else(port::loopback_link, |mac| mac.link())
+    pub(crate) fn link_on(&self, beneath: Beneath) -> urf::wire::link::Link {
+        let (port, mode) = match beneath {
+            Beneath::Port(port, mode) => (port, mode),
+            Beneath::Neighbor(via) => (via.port, self.mode_with(via)),
+        };
+        self.mac(port).map_or_else(port::loopback_link, |mac| mac.link(mode))
+    }
+
+    fn mode_with(&self, via: Via<port::Num>) -> Option<Mode> {
+        let table = self.shared.links.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let linked = table.iter().find(|(key, entry)| key.0 == via.id && entry.port == via.port);
+        linked.map_or_else(|| self.mode_to(via.port, via.id, None), |(_, entry)| entry.mode)
+    }
+
+    pub(crate) fn mode_to(
+        &self,
+        port: port::Num,
+        next: station::Id,
+        given: Option<Mode>,
+    ) -> Option<Mode> {
+        self.mac(port)?.mode_to(Some(next), given)
     }
 
     /// Whether the port answers to `id`: its own callsign, one it
@@ -1062,7 +1102,11 @@ impl Handle {
             self.shared.listeners.deliver(self.received(port_id, &frame, ui, reception), port_id);
         }
         if let Some(at) = self.user_access(&frame) {
-            self.answer_user(port_id, frame, at, heard.is_some());
+            if heard.is_none() {
+                let key = (*frame.src_id(), *frame.dst_id());
+                let mode = reception.and_then(|reception| reception.mode);
+                self.answer_user(Heard { port: port_id, key, mode, frame }, at);
+            }
             return;
         }
 
@@ -1090,16 +1134,16 @@ impl Handle {
         if let Some(leaving) = leaving
             && !for_us
         {
-            self.transmit_on_port(leaving, frame.encode());
+            self.transmit_on_port(leaving, frame.encode(), None);
         }
 
         // Deliver if addressed to us and the path is fully traversed.
         if let Some(dp) = dst_port
             && path_done
         {
-            let mac = &self.shared.ports[&dp];
             let link = link.or_else(|| self.lookup_link(&key));
-            self.dispatch_to_link(dp, mac, key, link, frame);
+            let mode = reception.filter(|_| dp == port_id).and_then(|reception| reception.mode);
+            self.dispatch_to_link(Heard { port: dp, key, mode, frame }, link);
         }
     }
 
@@ -1179,23 +1223,12 @@ impl Handle {
     /// digipeaters: a request to open one builds it for the ROSE
     /// thread with the call it asks for, and what no link takes is
     /// answered DM that way.
-    fn answer_user(
-        &self,
-        port_id: port::Num,
-        frame: protocol::ax25::Addressed,
-        at: usize,
-        ui: bool,
-    ) {
-        if ui {
+    fn answer_user(&self, heard: Heard, at: usize) {
+        if let Some(link) = self.lookup_link(&heard.key) {
+            self.dispatch_to_link(heard, Some(link));
             return;
         }
-        let key = (*frame.src_id(), *frame.dst_id());
-        let mac = &self.shared.ports[&port_id];
-        if let Some(link) = self.lookup_link(&key) {
-            self.dispatch_to_link(port_id, mac, key, Some(link), frame);
-            return;
-        }
-        let hops = frame.digipeaters();
+        let hops = heard.frame.digipeaters();
         let ours_from = hops[..at]
             .iter()
             .rposition(|hop| self.port_answering(*hop).is_none())
@@ -1205,13 +1238,13 @@ impl Handle {
             ours_on.iter().rev().copied().collect(),
             users_side.iter().rev().copied().collect(),
         );
-        let opens = is_connection_request(&frame) && !Self::refuses_v22(mac, &key, &frame);
+        let opens = is_connection_request(&heard.frame) && !self.refuses_v22(&heard);
         match protocol::rose::access::Access::parse(&hops[at + 1..]) {
             Ok(access) if opens => {
                 let digis = users_side.to_vec();
-                self.open_user_link(port_id, mac, frame, &route, access, digis);
+                self.open_user_link(heard, &route, access, digis);
             }
-            _ => self.refuse_along(port_id, mac, key, frame, &route),
+            _ => self.refuse_along(heard, &route),
         }
     }
 
@@ -1221,34 +1254,26 @@ impl Handle {
     /// there is no room for another link.
     fn open_user_link(
         &self,
-        port_id: port::Num,
-        mac: &port::Mac,
-        frame: protocol::ax25::Addressed,
+        heard: Heard,
         route: &Route,
         access: protocol::rose::access::Access,
         digis: Vec<station::Id>,
     ) {
         let (attachment, session) = session::attach();
-        let key = (*frame.src_id(), *frame.dst_id());
-        let user = UserLink { port: port_id, key, access, digis, session };
+        let key = heard.key;
+        let user = UserLink { port: heard.port, key, access, digis, session };
         let taken =
             self.shared.rose_users.as_ref().is_some_and(|users| users.try_send(user).is_ok());
         if !taken {
-            warn!(port = %mac.name(), remote = %key.0, local = %key.1,
+            warn!(port = %heard.port, remote = %key.0, local = %key.1,
                 "ROSE is not taking users' links; refusing");
-            self.refuse_along(port_id, mac, key, frame, route);
+            self.refuse_along(heard, route);
             return;
         }
-        let refused = self.open_inbound(
-            port_id,
-            key,
-            frame,
-            Origin::Access { route: route.clone() },
-            Served::Session(attachment),
-            &Settings::default(),
-        );
-        if let Some(frame) = refused {
-            self.refuse_along(port_id, mac, key, frame, route);
+        let origin = Origin::Access { route: route.clone() };
+        let served = Served::Session(attachment);
+        if let Some(heard) = self.open_inbound(heard, origin, served, &Settings::default()) {
+            self.refuse_along(heard, route);
         }
     }
 
@@ -1352,7 +1377,7 @@ impl Handle {
             Ok(frame) => {
                 tracing::debug!(port = %mac.name(), of = %peer.to_callsign(),
                     "ARNGLL: asking where a peer's counter is");
-                self.transmit_on_port(port_id, frame);
+                self.transmit_on_port(port_id, frame, None);
             }
             Err(refused) => {
                 tracing::warn!(port = %mac.name(), %refused, "ARNGLL: beacon request not sent");
@@ -1419,7 +1444,8 @@ impl Handle {
                 "subscriber_behind",
             );
         }
-        self.relay_and_acknowledge(port_id, mac, info, &payload, raw, ours);
+        let mode = reception.and_then(|reception| reception.mode);
+        self.relay_and_acknowledge((port_id, mac), info, &payload, raw, ours, mode);
     }
 
     /// An Ack heard on `port_id` goes to whoever awaits it there.
@@ -1468,12 +1494,12 @@ impl Handle {
     /// station, nor our own echo.
     fn relay_and_acknowledge(
         &self,
-        port_id: port::Num,
-        mac: &port::Mac,
+        (port_id, mac): (port::Num, &port::Mac),
         info: &protocol::arngll::FrameInfo,
         payload: &[u8],
         raw: &[u8],
         ours: bool,
+        mode: Option<Mode>,
     ) {
         let relayed = protocol::arngll::relay::relay(info, &mac.hamaddrs()).and_then(|relayed| {
             mac.arngll_frame(&relayed, payload)
@@ -1486,76 +1512,67 @@ impl Handle {
             && let Some(ack) = protocol::arngll::relay::generate_ack(info, raw)
         {
             match mac.arngll_frame(&ack, &[]) {
-                Ok(frame) => self.transmit_on_port(port_id, frame),
+                Ok(frame) => self.transmit_on_port(port_id, frame, mode),
                 Err(refused) => {
                     tracing::debug!(port = %mac.name(), %refused, "ARNGLL: not acknowledged");
                 }
             }
         }
         if let Some(frame) = relayed {
-            self.transmit_on_port(port_id, frame);
+            self.transmit_on_port(port_id, frame, None);
         }
     }
 
     /// Route a frame to the link thread for the given key, creating
     /// one if none exists.
-    fn dispatch_to_link(
-        &self,
-        port_id: port::Num,
-        mac: &port::Mac,
-        key: LinkKey,
-        link: Option<Sender<protocol::ax25::Addressed>>,
-        frame: protocol::ax25::Addressed,
-    ) {
+    fn dispatch_to_link(&self, heard: Heard, link: Option<Sender<protocol::ax25::Addressed>>) {
         // A UI frame belongs to no link.
-        if matches!(frame.unnumbered(), Some(UnnumberedKind::Ui)) {
-            self.answer_disconnected(port_id, mac, key, frame);
+        if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Ui)) {
+            self.answer_disconnected(heard);
             return;
         }
 
         // Fast path: existing link, looked up once by the router.
         if let Some(tx) = link {
-            if matches!(frame.unnumbered(), Some(UnnumberedKind::Disc)) {
-                self.abandoned(&key);
+            if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Disc)) {
+                self.abandoned(&heard.key);
             }
-            if let Some(modulus) = calls_at(&frame)
-                && self.awaits_call(&key)
-                && !Self::refuses_v22(mac, &key, &frame)
+            if let Some(modulus) = calls_at(&heard.frame)
+                && self.awaits_call(&heard.key)
+                && !self.refuses_v22(&heard)
             {
-                if !self.is_held(&key) {
-                    self.hold(port_id, mac, key, frame, modulus);
+                if !self.is_held(&heard.key) {
+                    self.hold(heard, modulus);
                 }
                 return;
             }
-            if let Err(e) = tx.try_send(frame) {
-                warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
+            if let Err(e) = tx.try_send(heard.frame) {
+                warn!(port = %heard.port, error = %e, "link channel full or disconnected");
             }
             return;
         }
 
         // No link.  Only a request to open one may build one: any
         // other frame here is for a link that has already gone.
-        if !is_connection_request(&frame) {
+        if !is_connection_request(&heard.frame) {
             tracing::debug!(
-                port = %mac.name(), remote = %key.0, local = %key.1,
+                port = %heard.port, remote = %heard.key.0, local = %heard.key.1,
                 "frame for a link that does not exist"
             );
-            if matches!(frame.unnumbered(), Some(UnnumberedKind::Disc)) {
-                self.abandoned(&key);
+            if matches!(heard.frame.unnumbered(), Some(UnnumberedKind::Disc)) {
+                self.abandoned(&heard.key);
             }
-            self.answer_disconnected(port_id, mac, key, frame);
+            self.answer_disconnected(heard);
             return;
         }
 
-        if self.is_held(&key) {
+        if self.is_held(&heard.key) {
             return;
         }
-        match (self.admits(port_id, mac, &key, &frame), calls_at(&frame)) {
-            (Some(Admitted::TextService), Some(modulus)) => {
-                self.hold(port_id, mac, key, frame, modulus);
-            }
-            (Some(admitted), _) => self.open_link(port_id, mac, key, frame, admitted),
-            (None, _) => self.answer_disconnected(port_id, mac, key, frame),
+        match (self.admits(&heard), calls_at(&heard.frame)) {
+            (Some(Admitted::TextService), Some(modulus)) => self.hold(heard, modulus),
+            (Some(admitted), _) => self.open_link(heard, admitted),
+            (None, _) => self.answer_disconnected(heard),
         }
     }
 
@@ -1563,20 +1580,15 @@ impl Handle {
         self.shared.held.read().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(key)
     }
 
-    fn hold(
-        &self,
-        port_id: port::Num,
-        mac: &port::Mac,
-        key: LinkKey,
-        frame: protocol::ax25::Addressed,
-        modulus: Modulus,
-    ) {
-        let via = frame.digipeaters();
-        let back = via.iter().rev().copied().collect();
+    fn hold(&self, heard: Heard, modulus: Modulus) {
+        let (port, key) = (heard.port, heard.key);
+        let via = heard.frame.digipeaters();
+        let back: Vec<_> = via.iter().rev().copied().collect();
+        let mode = self.mode_to(port, back.first().copied().unwrap_or(key.0), heard.mode);
         let origin = Origin::Inbound { via, admitted: Admitted::TextService };
         let serial = self.shared.holds.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let call = Some((frame, origin));
-        let call = Held { switch: self.clone(), port: port_id, key, serial, call };
+        let call = Some((Heard { mode, ..heard }, origin));
+        let call = Held { switch: self.clone(), key, serial, call };
         let (held, abandoning) = crate::served::Held::new(move |decision| {
             if let crate::served::Decision::Accept(reply, settings) = decision {
                 reply.send(call.accept(settings));
@@ -1589,34 +1601,30 @@ impl Handle {
             .insert(key, (serial, abandoning));
         let offered = self.shared.listeners.offer(crate::listener::Incoming::Held {
             key,
-            port: port_id,
+            port,
+            mode,
             via: back,
             modulus,
             held,
         });
         if offered.is_err() {
-            tracing::debug!(port = %mac.name(), remote = %key.0, local = %key.1, "no listener took the call");
+            tracing::debug!(%port, remote = %key.0, local = %key.1, "no listener took the call");
         }
     }
 
     /// Whether a request to open a link is one this station answers,
     /// and on what terms: none when the link would refuse the call or
     /// nothing above is in service for the station ID dialled.
-    fn admits(
-        &self,
-        port_id: port::Num,
-        mac: &port::Mac,
-        key: &LinkKey,
-        frame: &protocol::ax25::Addressed,
-    ) -> Option<Admitted> {
+    fn admits(&self, heard: &Heard) -> Option<Admitted> {
+        let (port, key) = (heard.port, heard.key);
         // A call may not be offered that the link would refuse.  A
         // SABME from a peer this station speaks v2.0 to gets its DM
         // here, before any listener is told of a call and before a
         // thread is built to refuse it.  The rule is the link's; the
         // switch only asks it early.
-        if Self::refuses_v22(mac, key, frame) {
+        if self.refuses_v22(heard) {
             tracing::debug!(
-                port = %mac.name(), remote = %key.0, local = %key.1,
+                %port, remote = %key.0, local = %key.1,
                 "SABME from a peer we speak v2.0 to — refusing"
             );
             return None;
@@ -1631,13 +1639,14 @@ impl Handle {
         // to it.  A caller nothing serves is better refused now than
         // connected to a node with nothing to offer.
         let dialled = key.1;
-        let network = self.shared.taps.any() && Some(dialled) == mac.local_id();
-        let text = self.shared.listeners.answers(dialled, port_id);
-        let neighbor = self.is_neighbor(&Via { id: key.0, port: port_id });
+        let network = self.shared.taps.any()
+            && self.mac(port).and_then(|mac| mac.local_id()) == Some(dialled);
+        let text = self.shared.listeners.answers(dialled, port);
+        let neighbor = self.is_neighbor(&Via { id: key.0, port });
         let admitted = admission(network, text, neighbor);
         if admitted.is_none() {
             tracing::debug!(
-                port = %mac.name(), remote = %key.0, local = %dialled,
+                %port, remote = %key.0, local = %dialled,
                 "no listener — refusing"
             );
         }
@@ -1649,22 +1658,12 @@ impl Handle {
     /// session yet: the link offers one to the listener when its first
     /// text frame arrives, and a link that only moves NET/ROM needs
     /// none.
-    fn open_link(
-        &self,
-        port_id: port::Num,
-        mac: &port::Mac,
-        key: LinkKey,
-        frame: protocol::ax25::Addressed,
-        admitted: Admitted,
-    ) {
+    fn open_link(&self, heard: Heard, admitted: Admitted) {
         // The way the request came is the way our frames go back.
-        let via = frame.digipeaters();
-        let origin = Origin::Inbound { via, admitted };
+        let origin = Origin::Inbound { via: heard.frame.digipeaters(), admitted };
         let as_configured = Settings::default();
-        if let Some(frame) =
-            self.open_inbound(port_id, key, frame, origin, Served::Nobody, &as_configured)
-        {
-            self.answer_disconnected(port_id, mac, key, frame);
+        if let Some(heard) = self.open_inbound(heard, origin, Served::Nobody, &as_configured) {
+            self.answer_disconnected(heard);
         }
     }
 
@@ -1674,23 +1673,23 @@ impl Handle {
     /// another link, for the caller to refuse.
     fn open_inbound(
         &self,
-        port_id: port::Num,
-        key: LinkKey,
-        frame: protocol::ax25::Addressed,
+        heard: Heard,
         origin: Origin,
         served: Served,
         settings: &[Setting],
-    ) -> Option<protocol::ax25::Addressed> {
+    ) -> Option<Heard> {
+        let (port_id, key) = (heard.port, heard.key);
         let mac = &self.shared.ports[&port_id];
+        let mode = mac.mode_to(Some(origin.route().next().unwrap_or(key.0)), heard.mode);
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
         let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx.clone());
-        let awaits_call = origin.admitted_by_a_text_service() && calls_at(&frame).is_none();
-        let entry = LinkEntry { awaits_call, ..entry };
+        let awaits_call = origin.admitted_by_a_text_service() && calls_at(&heard.frame).is_none();
+        let entry = LinkEntry { mode, awaits_call, ..entry };
 
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Existing(existing) => {
                 // Lost the insert race — another port created it first.
-                if let Err(e) = existing.tx.try_send(frame) {
+                if let Err(e) = existing.tx.try_send(heard.frame) {
                     warn!(port = %mac.name(), error = %e, "link channel full or disconnected");
                 }
                 return None;
@@ -1701,17 +1700,17 @@ impl Handle {
                     max = self.shared.max_links,
                     "link count at limit — rejecting new connection"
                 );
-                return Some(frame);
+                return Some(heard);
             }
             InsertOutcome::Inserted => {}
         }
 
-        let _ = link_tx.try_send(frame);
+        let _ = link_tx.try_send(heard.frame);
         self.request_new_link(Born {
             key,
             port: port_id,
             inbox: Inbox { frames: link_rx, attach: attach_rx, control: control_rx },
-            link_params: Box::new(Self::link_params_for(mac, &key).answering(settings)),
+            link_params: Box::new(Self::link_params_for(mac, &key, mode).answering(settings)),
             origin,
             served,
         });
@@ -1719,10 +1718,11 @@ impl Handle {
     }
 
     /// The negotiated parameters a link with `key` starts from.
-    fn link_params_for(mac: &port::Mac, key: &LinkKey) -> LinkParams {
+    fn link_params_for(mac: &port::Mac, key: &LinkKey, mode: Option<Mode>) -> LinkParams {
         LinkParams {
+            mode,
             params: *mac.default_params(),
-            baud_rate: mac.baud_rate(),
+            baud_rate: mac.baud_rate(mode),
             kill_timeout: mac.kill_timeout(),
             frame_lifetime: mac.frame_lifetime(),
             dama_slave: mac.dama_slave(),
@@ -1742,27 +1742,18 @@ impl Handle {
     /// would sit in Disconnected until the kill timer noticed.  DM is
     /// what AX.25 says for "not here", and the peer stops retrying at
     /// once instead of resending SABM until its own N2 runs out.
-    fn answer_disconnected(
-        &self,
-        port_id: port::Num,
-        mac: &port::Mac,
-        key: LinkKey,
-        frame: protocol::ax25::Addressed,
-    ) {
-        self.refuse_along(port_id, mac, key, frame, &Route::default());
+    fn answer_disconnected(&self, heard: Heard) {
+        self.refuse_along(heard, &Route::default());
     }
 
     /// Answer a frame no link will take as [`Handle::answer_disconnected`]
     /// does, the answer going by `route`.
-    fn refuse_along(
-        &self,
-        port_id: port::Num,
-        mac: &port::Mac,
-        key: LinkKey,
-        frame: protocol::ax25::Addressed,
-        route: &Route,
-    ) {
-        let params = Self::link_params_for(mac, &key);
+    fn refuse_along(&self, heard: Heard, route: &Route) {
+        let Heard { port, key, mode, frame } = heard;
+        let Some(mac) = self.mac(port) else {
+            return;
+        };
+        let params = Self::link_params_for(mac, &key, mode);
         let mut ctx = params.context(&key);
         let frame = match frame.into_frame(ctx.modulus()) {
             Ok(frame) => frame,
@@ -1777,7 +1768,7 @@ impl Handle {
         let effects = Link::answer_disconnected(&mut ctx, frame);
         for mut reply in effects.transmit {
             route.address(&mut reply);
-            self.transmit_on_port(port_id, reply.encode());
+            self.transmit_on_port(port, reply.encode(), mode);
         }
         // A UI frame's data was published as a datagram when it was
         // heard; only the answer to its poll is the link's business.
@@ -1785,8 +1776,11 @@ impl Handle {
 
     /// Whether a link with `key` would refuse `frame`: a SABME from a
     /// peer this station speaks v2.0 to.
-    fn refuses_v22(mac: &port::Mac, key: &LinkKey, frame: &protocol::ax25::Addressed) -> bool {
-        asks_for_v22(frame) && !Self::link_params_for(mac, key).version.speaks_v22()
+    fn refuses_v22(&self, heard: &Heard) -> bool {
+        let speaks = |mac: &Arc<port::Mac>| {
+            mac.peer_versions().get(&heard.key.0).copied().unwrap_or_default().speaks_v22()
+        };
+        asks_for_v22(&heard.frame) && !self.mac(heard.port).is_some_and(speaks)
     }
 
     /// Call `remote` as `local`, building the link for it.
@@ -1829,7 +1823,7 @@ impl Handle {
         serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let key = (remote, local.id());
-        self.place_on(local.port(), key, Route::through(via), |params| params, serve)
+        self.place_on(local.port(), key, Route::through(via), None, |params| params, serve)
     }
 
     pub(crate) fn place_trying(
@@ -1841,7 +1835,7 @@ impl Handle {
     ) -> Result<session::Session, CallRefused> {
         let key = (remote, local.id());
         let tried = |params| LinkParams { call_tries: tries, ..params };
-        self.place_on(local.port(), key, Route::through(Vec::new()), tried, serve)
+        self.place_on(local.port(), key, Route::through(Vec::new()), None, tried, serve)
     }
 
     /// Place a link on `port` to a user as `local`, a station that is
@@ -1855,7 +1849,7 @@ impl Handle {
         local: station::Id,
         route: Route,
     ) -> Result<session::Session, CallRefused> {
-        self.place_on(port, (remote, local), route, |params| params, Served::Session)
+        self.place_on(port, (remote, local), route, None, |params| params, Served::Session)
     }
 
     #[cfg_attr(not(test), expect(dead_code))]
@@ -1864,13 +1858,14 @@ impl Handle {
         port: port::Num,
         key: LinkKey,
         via: Vec<station::Id>,
+        given: Option<Mode>,
         settings: &[Setting],
     ) -> Result<session::Session, CallRefused> {
         if self.is_held(&key) || self.lookup_link(&key).is_some() {
             return Err(CallRefused::AlreadyLinked);
         }
         let asked = |params: LinkParams| params.dialing(settings);
-        self.place_on(port, key, Route::through(via), asked, Served::Session)
+        self.place_on(port, key, Route::through(via), given, asked, Served::Session)
     }
 
     /// Place the link `key` on `port_id` by `route`, as
@@ -1880,12 +1875,15 @@ impl Handle {
         port_id: port::Num,
         key: LinkKey,
         route: Route,
+        given: Option<Mode>,
         tune: impl FnOnce(LinkParams) -> LinkParams,
         serve: fn(session::Attachment) -> Served,
     ) -> Result<session::Session, CallRefused> {
         let mac = &self.shared.ports[&port_id];
         let (link_tx, link_rx) = crossbeam_channel::bounded(64);
+        let mode = mac.mode_to(Some(route.next().unwrap_or(key.0)), given);
         let (entry, attach_rx, control_rx) = LinkEntry::new(port_id, link_tx);
+        let entry = LinkEntry { mode, ..entry };
         let (attachment, session) = session::attach();
         match self.get_or_insert_link(key, entry) {
             InsertOutcome::Inserted => {}
@@ -1899,7 +1897,7 @@ impl Handle {
             key,
             port: port_id,
             inbox: Inbox { frames: link_rx, attach: attach_rx, control: control_rx },
-            link_params: Box::new(tune(Self::link_params_for(mac, &key))),
+            link_params: Box::new(tune(Self::link_params_for(mac, &key, mode))),
             origin: Origin::Outbound { route },
             served: serve(attachment),
         });

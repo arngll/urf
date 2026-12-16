@@ -4030,7 +4030,6 @@ dependencies = [
  "jiff",
  "kdl",
  "loom",
- "lru",
  "modem",
  "opentelemetry",
  "opentelemetry_sdk",

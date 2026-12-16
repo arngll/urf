@@ -2,7 +2,7 @@
 
 use urf::wire::link::{Framing, Mode, Modulation, Reception};
 
-pub(crate) fn modulation(modulation: Modulation) -> modem_api::Modulation {
+fn modulation(modulation: Modulation) -> modem_api::Modulation {
     match modulation {
         Modulation::Afsk1200 => modem_api::Modulation::Afsk1200,
         Modulation::G3ruh9600 => modem_api::Modulation::G3ruh9600,
@@ -11,7 +11,7 @@ pub(crate) fn modulation(modulation: Modulation) -> modem_api::Modulation {
     }
 }
 
-pub(crate) fn framing(framing: Framing) -> modem_api::Framing {
+fn framing(framing: Framing) -> modem_api::Framing {
     match framing {
         Framing::Hdlc => modem_api::Framing::Hdlc,
         Framing::Fx25 => modem_api::Framing::Fx25,
@@ -38,6 +38,12 @@ fn mode(modulation: modem_api::Modulation, framing: modem_api::Framing) -> Optio
         modem_api::Framing::Ieee802154 => Framing::Ieee802154,
     };
     Some(Mode { modulation, framing })
+}
+
+pub(crate) fn asked(mode: Option<Mode>) -> (modem_api::Modulation, modem_api::Framing) {
+    mode.map_or((modem_api::Modulation::Unknown, modem_api::Framing::Unknown), |mode| {
+        (modulation(mode.modulation), framing(mode.framing))
+    })
 }
 
 fn corrects(framing: modem_api::Framing) -> bool {

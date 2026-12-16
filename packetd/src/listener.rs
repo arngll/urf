@@ -27,6 +27,7 @@ use std::sync::Arc;
 use urf::types::arngll::HamAddr;
 use urf::types::rose;
 use urf::types::station;
+use urf::wire::link::Mode;
 use urf::wire::{arngll, ax25, netrom};
 use urf_protocol::ax25::Modulus;
 
@@ -77,6 +78,7 @@ pub(crate) enum Incoming {
     Held {
         key: (station::Id, station::Id),
         port: port::Num,
+        mode: Option<Mode>,
         via: Vec<station::Id>,
         modulus: Modulus,
         held: Held<ax25::Setting>,
@@ -92,6 +94,7 @@ pub(crate) enum Incoming {
         key: (station::Id, station::Id),
         /// The port it arrived on.
         port: port::Num,
+        mode: Option<Mode>,
         via: Vec<station::Id>,
         modulus: Modulus,
         /// The session's end of the link, already connected.

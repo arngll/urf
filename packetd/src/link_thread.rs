@@ -51,6 +51,7 @@ pub(crate) struct LinkThread {
     port_id: crate::port::Num,
     /// Port name cached at construction to avoid Arc lookup on every log.
     port_name: crate::port::Name,
+    mode: Option<urf::wire::link::Mode>,
     /// AX.25 link state machine.
     link: Link,
     /// Link context (params, RTT estimator, version override).
@@ -220,6 +221,7 @@ impl LinkThread {
             port_name: switch
                 .port_name(born.port)
                 .unwrap_or(crate::port::Name::numbered(born.port)),
+            mode: born.link_params.mode,
             link: Link::Disconnected(Disconnected),
             ctx: born.link_params.context(&born.key),
             inbox: born.inbox,
@@ -1210,6 +1212,7 @@ impl LinkThread {
         let call = crate::listener::Incoming::Link {
             key: self.key,
             port: self.port_id,
+            mode: self.mode,
             via: self.origin.route().ahead(),
             modulus: self.ctx.modulus(),
             session,
@@ -1578,7 +1581,7 @@ impl LinkThread {
             );
             self.route.address(&mut frame);
             crate::metrics::record_frame_transmitted(&self.port_name);
-            self.switch.transmit_on_port(self.port_id, frame.encode());
+            self.switch.transmit_on_port(self.port_id, frame.encode(), self.mode);
         }
         // Nothing to transmit is not nothing to send: a link under a
         // DAMA master keeps what it would send until it is polled.

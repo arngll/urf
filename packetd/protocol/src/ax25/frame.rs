@@ -375,6 +375,10 @@ impl Path {
         self.digipeaters.iter().map(|d| (d.id, d.c_or_h))
     }
 
+    pub fn next_hop(&self) -> station::Id {
+        self.hops().find(|(_, repeated)| !repeated).map_or(self.dst.id, |(hop, _)| hop)
+    }
+
     /// Go by way of `via`, in the order given.
     ///
     /// Every hop is unrepeated: the H bit belongs to whoever repeats

@@ -12,9 +12,9 @@ use urf_protocol::ax25::{Modulus, Pid};
 use super::Refused;
 use super::descriptor::Spoken;
 use crate::listener::{Answer, Incoming, Kind};
-use crate::port;
 use crate::served::LARGEST_PACKET;
 use crate::session;
+use crate::switch::Beneath;
 
 pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
     const KIND: Kind;
@@ -27,7 +27,7 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
 
     fn caller(
         call: Incoming,
-        link: impl Fn(port::Num) -> Link,
+        link: impl Fn(Beneath) -> Link,
     ) -> Option<(Self::Caller, Answer<Self::Setting>)>;
 
     fn rides_layer3(_caller: &Self::Caller) -> bool {
@@ -46,7 +46,7 @@ pub(crate) trait Rings: Protocol<Setting: session::Tunes> + Spoken {
         caller: &Self::Caller,
         up: &session::Established,
         settings: &[Self::Setting],
-        link: impl Fn(port::Num) -> Link,
+        link: impl Fn(Beneath) -> Link,
     ) -> Self::Established;
 
     fn ended(why: session::Closed) -> Cause<Self::Ended>;
@@ -156,14 +156,14 @@ impl Rings for Ax25 {
 
     fn caller(
         call: Incoming,
-        link: impl Fn(port::Num) -> Link,
+        link: impl Fn(Beneath) -> Link,
     ) -> Option<(ax25::Caller, Answer<ax25::Setting>)> {
-        let (key, port, via, modulus, on_layer3_link, session) = match call {
-            Incoming::Held { key, port, via, modulus, held } => {
-                (key, port, via, modulus, false, Answer::Held(held))
+        let (key, beneath, via, modulus, on_layer3_link, session) = match call {
+            Incoming::Held { key, port, mode, via, modulus, held } => {
+                (key, Beneath::Port(port, mode), via, modulus, false, Answer::Held(held))
             }
-            Incoming::Link { key, port, via, modulus, session, on_layer3_link } => {
-                (key, port, via, modulus, on_layer3_link, Answer::Up(session))
+            Incoming::Link { key, port, mode, via, modulus, session, on_layer3_link } => {
+                (key, Beneath::Port(port, mode), via, modulus, on_layer3_link, Answer::Up(session))
             }
             Incoming::Circuit { .. } | Incoming::Rose { .. } => return None,
         };
@@ -171,7 +171,7 @@ impl Rings for Ax25 {
             remote: key.0,
             local: key.1,
             via: path(via),
-            link: link(port),
+            link: link(beneath),
             version: Some(version(modulus)),
             on_layer3_link,
         };
@@ -186,7 +186,7 @@ impl Rings for Ax25 {
         caller: &ax25::Caller,
         up: &session::Established,
         settings: &[ax25::Setting],
-        _link: impl Fn(port::Num) -> Link,
+        _link: impl Fn(Beneath) -> Link,
     ) -> ax25::Established {
         let (effective, largest_packet) = match up {
             session::Established::Ax25(up) => {
@@ -307,7 +307,7 @@ impl Rings for Netrom {
 
     fn caller(
         call: Incoming,
-        link: impl Fn(port::Num) -> Link,
+        link: impl Fn(Beneath) -> Link,
     ) -> Option<(netrom::Caller, Answer<netrom::Setting>)> {
         let Incoming::Circuit { port, node, user, dialled, window, neighbor, held, .. } = call
         else {
@@ -317,7 +317,13 @@ impl Rings for Netrom {
             remote: netrom::Address { node, user },
             local: dialled,
             window: u32::from(window),
-            through: ax25::NeighborLinked { neighbor, link: link(port) },
+            through: ax25::NeighborLinked {
+                neighbor,
+                link: link(Beneath::Neighbor(protocol::netrom::routing::Via {
+                    id: neighbor,
+                    port,
+                })),
+            },
         };
         Some((caller, Answer::Held(held)))
     }
@@ -326,7 +332,7 @@ impl Rings for Netrom {
         caller: &netrom::Caller,
         up: &session::Established,
         _settings: &[netrom::Setting],
-        link: impl Fn(port::Num) -> Link,
+        link: impl Fn(Beneath) -> Link,
     ) -> netrom::Established {
         let (window, through) = match up {
             session::Established::Netrom { window, through } => {
@@ -343,7 +349,10 @@ impl Rings for Netrom {
             largest_packet: LARGEST_PACKET,
             through: through.map_or_else(
                 || caller.through.clone(),
-                |via| ax25::NeighborLinked { neighbor: via.id, link: link(via.port) },
+                |via| ax25::NeighborLinked {
+                    neighbor: via.id,
+                    link: link(Beneath::Neighbor(*via)),
+                },
             ),
         }
     }
@@ -413,7 +422,7 @@ impl Rings for Rose {
 
     fn caller(
         call: Incoming,
-        link: impl Fn(port::Num) -> Link,
+        link: impl Fn(Beneath) -> Link,
     ) -> Option<(rose::Caller, Answer<rose::Setting>)> {
         let Incoming::Rose { port, called, callsign, calling, user, via, neighbor, held } = call
         else {
@@ -423,7 +432,13 @@ impl Rings for Rose {
             remote: rose::Station { address: calling, callsign: user },
             local: rose::Station { address: called, callsign },
             via: path(via),
-            through: ax25::NeighborLinked { neighbor, link: link(port) },
+            through: ax25::NeighborLinked {
+                neighbor,
+                link: link(Beneath::Neighbor(protocol::netrom::routing::Via {
+                    id: neighbor,
+                    port,
+                })),
+            },
         };
         Some((caller, Answer::Held(held)))
     }
@@ -432,11 +447,11 @@ impl Rings for Rose {
         caller: &rose::Caller,
         up: &session::Established,
         _settings: &[rose::Setting],
-        link: impl Fn(port::Num) -> Link,
+        link: impl Fn(Beneath) -> Link,
     ) -> rose::Established {
         let (lci, through) = match up {
             session::Established::Rose { lci, through } => {
-                let link = link(through.port);
+                let link = link(Beneath::Neighbor(*through));
                 let through = ax25::NeighborLinked { neighbor: through.id, link };
                 (u32::from(lci.value()), through)
             }

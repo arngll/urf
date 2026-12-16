@@ -2651,9 +2651,9 @@ Port numbers and modulation/framing are validated as the config is
 parsed.
 
 A port's frames go over a medium (`config::Medium`): a radio, which
-names the modulation and framing it transmits with (it hears every
-way its modem does, and answers a station the way that station was
-heard), or a wire such as an AXIP path,
+names the modulation and framing it transmits with unless a frame has
+a mode of its own ("Packet API Policy", LM1; it hears every way its
+modem does), or a wire such as an AXIP path,
 which gives `rate` in bits per second instead.  T1's floor is reckoned
 from the radio's modulation or the wire's rate, and a wire asks its
 modem for no modulation or framing, since it has neither.  A port that
@@ -4696,6 +4696,18 @@ neighbor it goes to next, meaning its first unrepeated digipeater, or
 else its destination; and the port's default.  A frame being repeated
 was given none: the mode it arrived in does not count, so it may go on in
 a different mode.
+
+An AX.25 circuit's mode is settled when the circuit is set up, and its
+bit rate with it, from which T1 is reckoned; what is configured for the
+neighbor afterwards changes neither.  A frame sent in direct answer to
+another, such as the DM that refuses a call or an ARNGLL
+acknowledgment, belongs to the exchange the other station began, and is
+given the mode that station used.  Where a frame is heard on one port
+and answered on another, the mode it was heard in says nothing of the
+second port and is not used.  The neighbors are AX.25 stations, so an
+ARNGLL frame given no mode goes in the port's default.  The link that a
+NET/ROM or ROSE circuit runs over is reported in the mode that link is
+in.
 
 **LM2.  What is learned chooses no mode.**  The mode a station was heard
 in informs routing and shaping, and `NeighborStat` shows it.  Choosing

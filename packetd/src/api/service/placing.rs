@@ -15,7 +15,7 @@ use crate::api::rings::Rings;
 use crate::api::route::{NotRouted, Port, Route};
 use crate::listener::{Called, Kind};
 use crate::router::{self, FirstHop};
-use crate::switch::CallRefused;
+use crate::switch::{Beneath, CallRefused};
 use crate::{port, switch};
 
 fn ready<P: Rings>(placed: Result<Placed<P>, NotPlaced>) -> Placing<P> {
@@ -35,9 +35,9 @@ fn through_loopback(node: station::Id) -> ax25::NeighborLinked {
     ax25::NeighborLinked { neighbor: node, link: port::loopback_link() }
 }
 
-fn link_of(switch: &switch::Handle) -> impl Fn(port::Num) -> Link + Send + use<> {
+fn link_of(switch: &switch::Handle) -> impl Fn(Beneath) -> Link + Send + use<> {
     let switch = switch.clone();
-    move |port| switch.link_on(port)
+    move |beneath| switch.link_on(beneath)
 }
 
 impl Service {
@@ -53,7 +53,7 @@ impl Service {
             .map(|port| Port {
                 num: port.id,
                 callsign: switch.identity_on(port.id).map(|ours| ours.id()),
-                link: switch.link_on(port.id),
+                link: switch.link_on(Beneath::Port(port.id, None)),
             })
             .collect();
         let called = Called::Station(dial.destination);
@@ -87,18 +87,20 @@ impl Service {
             Route::Loopback => (port::LOCAL, Via::DIRECT),
             Route::Port { port, via } => (*port, via.clone()),
         };
+        let next = via.first().copied().unwrap_or(dial.destination);
+        let mode = self.0.switch.mode_to(port, next, dial.mode);
         self.ours(client, Name::Ax25 { port, station: dial.source.into() })?;
         let link = link_of(&self.0.switch);
         let caller = ax25::Caller {
             remote: dial.destination,
             local: dial.source,
             via,
-            link: link(port),
+            link: link(Beneath::Port(port, mode)),
             version: None,
             on_layer3_link: false,
         };
         let options = dial.options.clone();
-        let placed = match route.place(&self.0.switch, dial) {
+        let placed = match route.place(&self.0.switch, dial, mode) {
             Ok(session) => Ok(Placed {
                 session,
                 established: Box::new(move |up| Ax25::established(&caller, up, &options, link)),

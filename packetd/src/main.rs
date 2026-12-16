@@ -218,22 +218,21 @@ fn main() -> anyhow::Result<()> {
 
 /// One port as configured, as the modem serves it, and as the switch
 /// sees it: built once, so nothing is looked up by name again.
-struct PortSetup<'a> {
+struct PortSetup {
     name: port::Name,
-    config: &'a config::PortConfig,
     id: port::Num,
     mac: Arc<port::Mac>,
-    rx: crossbeam_channel::Receiver<bytes::Bytes>,
+    rx: crossbeam_channel::Receiver<port::Leaving>,
     handle: modem_adapter::PortHandle,
 }
 
 /// Build the Mac per port the modem serves.  The port owns the Mac
 /// (MAC sublayer between PHY and upper layers); the switch holds a
 /// shared reference.
-fn ports_of<'a>(
-    config: &'a config::Config,
+fn ports_of(
+    config: &config::Config,
     modem: &mut modem_adapter::ModemHandle,
-) -> anyhow::Result<Vec<PortSetup<'a>>> {
+) -> anyhow::Result<Vec<PortSetup>> {
     let mut ports = Vec::new();
     for (name, handle) in modem.ports.drain() {
         let port_config = config
@@ -243,14 +242,7 @@ fn ports_of<'a>(
         let (tx, rx) = crossbeam_channel::bounded(128);
         let mac = port::Mac::from_config(port_config, config.peers.clone(), tx)
             .map_err(|e| anyhow::anyhow!("port {name}: {e}"))?;
-        ports.push(PortSetup {
-            name,
-            config: port_config,
-            id: port_config.number,
-            mac: Arc::new(mac),
-            rx,
-            handle,
-        });
+        ports.push(PortSetup { name, id: port_config.number, mac: Arc::new(mac), rx, handle });
     }
     ports.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(ports)
@@ -260,7 +252,7 @@ fn ports_of<'a>(
 /// take and the ROSE neighbors it must know.
 fn switch_over(
     config: &config::Config,
-    ports: &[PortSetup<'_>],
+    ports: &[PortSetup],
     mgmt_tx: crossbeam_channel::Sender<switch::Command>,
     netrom_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
     rose_tap_tx: crossbeam_channel::Sender<switch::Tapped>,
@@ -300,15 +292,15 @@ fn stack_of(
 /// A thread per port.  Each thread takes ownership of its PortHandle
 /// (the crossbeam Receiver is not Clone).
 fn spawn_ports(
-    ports: Vec<PortSetup<'_>>,
+    ports: Vec<PortSetup>,
     switch: &switch::Handle,
     shutdown: &Arc<AtomicBool>,
 ) -> anyhow::Result<Vec<std::thread::JoinHandle<()>>> {
     let mut threads = Vec::new();
-    for PortSetup { name, config, id, mac, rx, handle } in ports {
+    for PortSetup { name, id, mac, rx, handle } in ports {
         let switch_port = port_thread::SwitchPort { switch: switch.clone(), port_rx: rx };
         let mut port_thread =
-            port_thread::Port::new(id, mac, config, handle, Arc::clone(shutdown), switch_port);
+            port_thread::Port::new(id, mac, handle, Arc::clone(shutdown), switch_port);
         let thread = std::thread::Builder::new()
             .name(format!("port-{name}"))
             .spawn(move || port_thread.run())?;

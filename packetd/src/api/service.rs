@@ -44,6 +44,7 @@ use crate::advertised::{Advertised, Advertisement, Change};
 use crate::identity::Applied;
 use crate::listener::{self, Address, Ports};
 use crate::stack::{self, Stack};
+use crate::switch::Beneath;
 use crate::sync::{Mutex, MutexGuard};
 use crate::{port, switch};
 
@@ -743,7 +744,9 @@ impl Station for Service {
     ) -> Result<Response<v1::ConfigurationReply>, Status> {
         let _contact = self.contact(&request)?;
         let (generation, identity) = self.0.stack.configuration();
-        let identity = identity::in_force(identity, |port| self.0.switch.link_on(port).port);
+        let identity = identity::in_force(identity, |port| {
+            self.0.switch.link_on(Beneath::Port(port, None)).port
+        });
         Ok(Response::new(Configuration { generation, identity }.into()))
     }
 

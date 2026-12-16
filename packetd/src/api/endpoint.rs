@@ -118,7 +118,7 @@ impl<P: Rings> Task<P> {
 
     fn arrived(&mut self, call: Incoming) {
         let switch = &self.setup.switch;
-        let Some((caller, answer)) = P::caller(call, |port| switch.link_on(port)) else {
+        let Some((caller, answer)) = P::caller(call, |beneath| switch.link_on(beneath)) else {
             return;
         };
         let discarded = P::rides_layer3(&caller).then(|| Arc::clone(switch.discarded()));

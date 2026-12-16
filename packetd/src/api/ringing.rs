@@ -218,8 +218,9 @@ impl<P: Rings> Call<P> {
             Ok(Command::Answer(settings, reply)) => {
                 let over = match waiting.accept(settings.clone()).await {
                     Ok((up, held)) => {
-                        let established =
-                            P::established(&caller, &up, &settings, |port| switch.link_on(port));
+                        let established = P::established(&caller, &up, &settings, |beneath| {
+                            switch.link_on(beneath)
+                        });
                         table
                             .connect(owner, established, held)
                             .map_or(Over::Abandoned(Cause::Local(Local::OwnerGone)), Over::Answered)

@@ -204,7 +204,7 @@ pub(crate) struct ModemConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Medium {
     /// A radio: how the port transmits.  It hears every way its modem
-    /// does, and answers a station the way that station was heard.
+    /// does.
     Radio(Mode),
     /// A wire, such as an IP path, at a rate in bits per second:
     /// nothing on it is modulated or framed (ukza-mho.4).

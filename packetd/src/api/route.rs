@@ -2,7 +2,7 @@
 
 use urf::types::station;
 use urf::wire::ax25::{Dial, Path};
-use urf::wire::link::{Link, Medium};
+use urf::wire::link::{Link, Medium, Mode};
 
 use crate::port;
 use crate::session::Session;
@@ -101,6 +101,7 @@ impl Route {
         self,
         switch: &switch::Handle,
         dial: &Dial,
+        mode: Option<Mode>,
     ) -> Result<Session, CallRefused> {
         match self {
             Self::Loopback => {
@@ -109,7 +110,7 @@ impl Route {
             }
             Self::Port { port, via } => {
                 let key = (dial.destination, dial.source);
-                switch.dial(port, key, via.to_vec(), &dial.options)
+                switch.dial(port, key, via.to_vec(), mode, &dial.options)
             }
         }
     }
