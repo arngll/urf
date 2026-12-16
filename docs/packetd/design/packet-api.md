@@ -332,13 +332,13 @@ callsign and an SSID, and a frame may carry a path of up to eight
 digipeaters.  A NET/ROM address names both a node and a user, each a
 callsign and SSID, and either may also be known by aliases, any number
 of which may stand for one address.  A ROSE address is an X.121 address
-together with a callsign, and a ROSE call may carry a path of up to six
-digipeaters.  An ARNGLL address is a HAM-64 address, and an ARNGLL frame
-is addressed to one station, to all stations, or to a multicast group.  A
-group belongs to IPv4 or to IPv6, and is named by the last three octets
-of the IPv4 multicast address or the last seven of the IPv6 one, in the
-order the address is written, since that is all of the address that a
-HAM-64 address can hold.
+together with an AX.25 address, and a ROSE call may carry a path of up
+to six digipeaters.  An ARNGLL address is a HAM-64 address, and an ARNGLL
+frame is addressed to one station, to all stations, or to a multicast
+group.  A group belongs to IPv4 or to IPv6, and is named by the last
+three octets of the IPv4 multicast address or the last seven of the IPv6
+one, in the order the address is written, since that is all of the
+address that a HAM-64 address can hold.
 
 The values themselves are constrained as follows.  A callsign is one
 to six characters drawn from `A` to `Z` and `0` to `9`; clients send
@@ -418,30 +418,30 @@ program registers again when it can reach the new instance.  (IN1)
 
 `Bind` creates an **endpoint**, and does no more than associate the
 client with an address.  What the client does with the endpoint it asks
-for next: `Listen` receives the calls and unconnected packets that arrive
-there, and `Connect`, described under "Placing Calls", places a call from
-it.  Until the client listens, any call or unconnected packet that arrives
-for the endpoint is dropped.  The provider sends nothing in reply, so that a
-station calling hears what it would hear if its frame had been lost, and
-may well try again after the client has begun to listen.  An endpoint on
-which the client never listens is discarded when the client ends.  The
-reply to `Bind`, `Bound`, gives the
-endpoint's descriptor and the answer time and backlog it was granted,
-both described under "Answering Calls".  What the name consists of
-depends on the protocol.  An AX.25 endpoint names a callsign and an
-SSID, or any SSID of the callsign, and the ports it is bound on, or
-all of them.  A NET/ROM endpoint names a callsign and an SSID, or any
-SSID of the callsign.  One that names its SSID, and so a whole address,
-may also name aliases, each with its quality, to advertise in NODES
-broadcasts while the client listens on it.  Any number of aliases may
-stand for one address, as KZCHAT, KZBBS and KZNODE may all stand for
-KZ2X-3, and every one of them is advertised.  An endpoint that leaves the
-SSID open may name none, since a broadcast must say which address an
-alias stands for.  A ROSE endpoint names an X.121 address and a callsign.
-An ARNGLL endpoint names an address on a port, and any multicast groups
-whose packets it wants.  An endpoint always names a callsign; there is no
-endpoint for every callsign at once, since on a shared channel that would
-mean answering other stations' calls.  (BN1)
+for next: `Listen` receives the calls and unconnected packets that
+arrive there, and `Connect`, described under "Placing Calls", places a
+call from it.  Until the client listens, any call or unconnected packet
+that arrives for the endpoint is dropped.  The provider sends nothing in
+reply, so that a station calling hears what it would hear if its frame
+had been lost, and may well try again after the client has begun to
+listen.  An endpoint on which the client never listens is discarded when
+the client ends.  The reply to `Bind`, `Bound`, gives the endpoint's
+descriptor and the answer time and backlog it was granted, both
+described under "Answering Calls".  What the name consists of depends on
+the protocol.  An AX.25 endpoint names a callsign and an SSID, or any
+SSID of the callsign, and the ports it is bound on, or all of them.  A
+NET/ROM endpoint names a callsign and an SSID, or any SSID of the
+callsign.  One that names its SSID, and so a whole address, may also name
+aliases, each with its quality, to advertise in NODES broadcasts while
+the client listens on it.  Any number of aliases may stand for one
+address, as KZCHAT, KZBBS and KZNODE may all stand for KZ2X-3, and every
+one of them is advertised.  An endpoint that leaves the SSID open may
+name none, since a broadcast must say which address an alias stands for.
+A ROSE endpoint names an X.121 address and an AX.25 address.  An ARNGLL
+endpoint names an address on a port, and any multicast groups whose
+packets it wants.  An endpoint always names a callsign; there is no
+endpoint for every callsign at once, since on a shared channel that
+would mean answering other stations' calls.  (BN1)
 
 A name belongs to one client at a time.  A second client's attempt to
 bind a name that is already held is refused with `IN_USE`, and an
@@ -558,22 +558,21 @@ if it does not ask.  (AN5)
 
 `Connect` places a call from an endpoint the client has bound, and
 returns a stream on which the client follows it.  The endpoint's address
-is the source of the call: for AX.25 the station calling, and for NET/ROM
-and ROSE the user the call is placed for.  An endpoint that leaves its
-SSID open does not say which SSID the call comes from, and the request
-then must; for an endpoint that names its SSID, the request must not.  A
-ROSE call comes only from an X.121 address that the station's identity
-gives it.  What else the request names depends on the protocol.  An AX.25
-call names its destination, and may give a route, which is
-a port and a digipeater path, and a link mode, which is a modulation
-and a framing.  A NET/ROM call names its
-destination, either a node's address or an alias, and optionally the
-neighbor through which to send it.  A ROSE call
-names a destination address, optionally the callsign to call there,
-and optionally the digipeaters through which the
-switch at that address is to reach the station called.
-Any of them may carry options for the circuit, each at most once.  An
-AX.25 call goes out on a port the endpoint is bound on.  (LC1, BN2)
+is the source of the call: for AX.25 the station calling, and for
+NET/ROM and ROSE the user the call is placed for.  An endpoint that
+leaves its SSID open does not say which SSID the call comes from, and
+the request then must; for an endpoint that names its SSID, the request
+must not.  A ROSE call comes only from an X.121 address that the
+station's identity gives it.  What else the request names depends on the
+protocol.  An AX.25 call names its destination, and may give a route,
+which is a port and a digipeater path, and a link mode, which is a
+modulation and a framing.  A NET/ROM call names its destination, either a
+node's address or an alias, and optionally the neighbor through which to
+send it.  A ROSE call names a destination address, optionally the AX.25
+address to call there, and optionally the digipeaters through which the
+switch at that address is to reach the station called.  Any of them may
+carry options for the circuit, each at most once.  An AX.25 call goes out
+on a port the endpoint is bound on.  (LC1, BN2)
 
 A client may place any number of calls from an endpoint, one after another
 or at once, and may listen on the same endpoint meanwhile.
@@ -872,21 +871,21 @@ available from `NeighborStat` instead.
 ## Addresses in Use
 
 Names are held by the objects that use them, and released when those
-objects end.  An AX.25 endpoint holds its callsign and SSID on each
-port it is bound on, or, when its SSID is open, every SSID of the
-callsign that no other endpoint names.  A NET/ROM endpoint holds its
-callsign and its aliases across all ports; a ROSE endpoint holds its
-X.121 address and callsign; an ARNGLL endpoint holds its address on
-its port, but not the groups it names, which any number of endpoints
-may share.  Each protocol's names are its own, so a NET/ROM endpoint
-and an AX.25 endpoint of the same callsign may belong to different
-clients.  An AX.25 circuit holds its link, meaning its port and the
-addresses at each end, and so does an AX.25 call that is still being
+objects end.  An AX.25 endpoint holds its address on each port it is
+bound on, or, when its SSID is open, every SSID of the callsign that no
+other endpoint names.  A NET/ROM endpoint holds its address, or likewise
+every such SSID, and its aliases across all ports; a ROSE endpoint holds
+its X.121 address and AX.25 address; an ARNGLL endpoint holds its
+address on its port, but not the groups it names, which any number of
+endpoints may share.  Each protocol's names are its own, so a NET/ROM
+endpoint and an AX.25 endpoint of the same address may belong to
+different clients.  An AX.25 circuit holds its link, meaning its port and
+the addresses at each end, and so does an AX.25 call that is still being
 dialed or still ringing, since AX.25 allows only one link between two
-addresses on a port; a second attempt to set up the same link fails
-with the reason `ALREADY_LINKED`.  NET/ROM and ROSE circuits hold
-nothing.  The station's own identity, described below, belongs to no
-client and conflicts with nothing.  (HO1 to HO3)
+addresses on a port; a second attempt to set up the same link fails with
+the reason `ALREADY_LINKED`.  NET/ROM and ROSE circuits hold nothing.  The
+station's own identity, described below, belongs to no client and
+conflicts with nothing.  (HO1 to HO3)
 
 ## Object Lifetimes
 
@@ -929,21 +928,21 @@ abandoned, the provider disconnects it at once.  (OW1)
 
 ### Identity
 
-The provider has no callsign of its own.  Every name it answers to,
-sends from or relays for comes from somewhere: from a client's `Bind`,
-from the station's identity, or from the neighbors and routes the
-station configures.  The station's identity, set with `Configure`,
-names the NET/ROM node, by callsign and alias; the ROSE node, by its
-link-layer callsign and the X.121 addresses it answers for; the
-station's ARNGLL address; and, for each port, its callsign and the
-addresses it repeats frames for as a digipeater.  Each part is
-optional, and a protocol whose part is missing does not run: until
-the identity names a NET/ROM node, for example, the provider sends no
-NODES broadcasts and refuses NET/ROM calls with `NOT_CONFIGURED`.
-An identity is malformed if it gives a port twice, if its ROSE node has
-no X.121 address, or if it names a NET/ROM node whose callsign none of
-the station's ports has, whether as the port's own callsign or as one it
-repeats frames for, since no neighbor could then reach the node.
+The provider has no address of its own.  Every name it answers to, sends
+from or relays for comes from somewhere: from a client's `Bind`, from
+the station's identity, or from the neighbors and routes the station
+configures.  The station's identity, set with `Configure`, names the
+NET/ROM node, by address and alias; the ROSE node, by its link-layer
+address and the X.121 addresses it answers for; the station's ARNGLL
+address; and, for each port, its address and the addresses it repeats
+frames for as a digipeater.  Each part is optional, and a protocol whose
+part is missing does not run: until the identity names a NET/ROM node,
+for example, the provider sends no NODES broadcasts and refuses NET/ROM
+calls with `NOT_CONFIGURED`.  An identity is malformed if it gives a port
+twice, if its ROSE node has no X.121 address, or if it names a NET/ROM
+node whose address none of the station's ports has, whether as the
+port's own address or as one it repeats frames for, since no neighbor
+could then reach the node.
 
 `Configure` replaces the whole identity at once, and sending the same
 identity twice changes nothing.  Its reply carries a generation
@@ -967,32 +966,31 @@ device drivers from elsewhere.
 
 Some traffic is the provider's own business rather than any client's.
 When a neighboring node sets up an AX.25 link to the station's NET/ROM
-or ROSE node callsign to carry layer 3 traffic, the provider accepts
-it itself; no client is asked.  If plain text later arrives on such a
-link, it rings the AX.25 endpoint for that callsign like any other
-call, with a flag saying that it rides a layer 3 link; answering it
-sends nothing on the air, since the link is already up.  For the same
-reason, an option that only a link's setup can settle cannot be given
-with that `Answer`: it is refused with `INVALID_ARGUMENT` and the
-reason `NOT_LIVE`, and the call goes on ringing.  A provider
-also repeats, as a digipeater, frames whose next hop is one of the
-station's digipeat addresses.
+or ROSE node address to carry layer 3 traffic, the provider accepts it
+itself; no client is asked.  If plain text later arrives on such a link,
+it rings the AX.25 endpoint for that address like any other call, with a
+flag saying that it rides a layer 3 link; answering it sends nothing on
+the air, since the link is already up.  For the same reason, an option
+that only a link's setup can settle cannot be given with that `Answer`:
+it is refused with `INVALID_ARGUMENT` and the reason `NOT_LIVE`, and the
+call goes on ringing.  A provider also repeats, as a digipeater, frames
+whose next hop is one of the station's digipeat addresses.
 
 ### Neighbors
 
 A **neighbor** is a station reached on a particular port, directly or
-through digipeaters.  The station configures the neighbors it knows
-with `NeighborAdd`, giving the port and callsign, the digipeater path
-if any, the modulation and framing to use with it, and, if NET/ROM
-runs to it, a fixed route quality and whether to measure the route
-with INP3.  The same station can be a neighbor on two ports with
-different settings on each.  Adding a neighbor that is already
-configured replaces its settings.  `NeighborRemove` removes one, unless
-a ROSE route still names it, which is refused with `NEIGHBOR_IN_USE`.
-`NeighborStat` reads the neighbor table, which includes both the
-configured neighbors and those the provider has learned of, with what
-it has observed of each: the mode it was heard in, the traffic it has
-carried, and recent link conditions.  (NB1 to NB3)
+through digipeaters.  The station configures the neighbors it knows with
+`NeighborAdd`, giving the port and address, the digipeater path if any,
+the modulation and framing to use with it, and, if NET/ROM runs to it, a
+fixed route quality and whether to measure the route with INP3.  The same
+station can be a neighbor on two ports with different settings on each.
+Adding a neighbor that is already configured replaces its settings.
+`NeighborRemove` removes one, unless a ROSE route still names it, which
+is refused with `NEIGHBOR_IN_USE`.  `NeighborStat` reads the neighbor
+table, which includes both the configured neighbors and those the
+provider has learned of, with what it has observed of each: the mode it
+was heard in, the traffic it has carried, and recent link conditions.
+(NB1 to NB3)
 
 When a call or an unconnected packet names no link mode, a configured
 neighbor's mode is used for frames whose next hop is that neighbor;
@@ -1127,15 +1125,14 @@ with the choke flag.  NET/ROM has no reset of its own; a reset ends
 the circuit.  The transport timeout and the wait after a choke are
 from one second to one hour, and the idle timeout at most a day.
 
-**ROSE.**  A ROSE station is an X.121 address together with a
-callsign, as a CALL REQUEST's facilities carry them.  A clear reports
-its cause and diagnostic, whether the provider cleared the call
-itself, and, when the clear names them, the callsign and address of
-the node where the call failed.  Causes and diagnostics are numbers
-from ISO 8208, not enums, and a client shows or acts on them as that
-standard defines them.  A reset reports its cause and diagnostic too.
-T1, T2 and T3 are from one second to one hour, and the idle timeout at
-most a day.
+**ROSE.**  A ROSE station is an X.121 address together with an AX.25
+address, as a CALL REQUEST's facilities carry them.  A clear reports its
+cause and diagnostic, whether the provider cleared the call itself, and,
+when the clear names them, the AX.25 and X.121 addresses of the node
+where the call failed.  Causes and diagnostics are numbers from ISO 8208,
+not enums, and a client shows or acts on them as that standard defines
+them.  A reset reports its cause and diagnostic too.  T1, T2 and T3 are
+from one second to one hour, and the idle timeout at most a day.
 
 **ARNGLL.**  ARNGLL has endpoints, unconnected packets and the
 monitor, and no calls.  The monitor decodes data frames, whether sent
