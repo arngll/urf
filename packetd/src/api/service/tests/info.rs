@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: ISC
+
+use urf::wire::calls::Offered;
+use urf::wire::link::{Offers, Port};
+use urf::wire::station::{Info, ports};
+
+use super::super::info::largest_ax25;
+use super::*;
+
+impl Station {
+    async fn info(&self, client: &Client) -> Info {
+        let reply = self.service.info(from(client, v1::InfoRequest {})).await;
+        reply.unwrap().into_inner().try_into().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn info_gives_what_each_protocol_offers_and_the_figures_of_a_stream() {
+    use ax25::OptionName as A;
+    use netrom::OptionName as N;
+    use rose::OptionName as R;
+    let station = station_with(true, true);
+    let reply = station.service.register(Request::new(v1::RegisterRequest { resume: None }));
+    let registered = Registered::try_from(reply.await.unwrap().into_inner()).unwrap();
+    let expected = Info {
+        instance: registered.instance,
+        software: format!("packetd {}", env!("CARGO_PKG_VERSION")),
+        ax25: Some(Offered {
+            largest_packet: 32_639,
+            live_options: vec![A::Paclen, A::Window, A::N2, A::T1, A::T2, A::T3, A::Idle, A::Pid],
+        }),
+        netrom: Some(Offered {
+            largest_packet: 32_639,
+            live_options: vec![N::Window, N::T1, N::N2, N::Busy, N::Idle, N::Paclen],
+        }),
+        rose: Some(Offered {
+            largest_packet: 32_639,
+            live_options: vec![R::T2, R::T3, R::Idle, R::Paclen],
+        }),
+        arngll: true,
+        max_queued: 8,
+        stream_window: 16_384,
+        keepalive: Duration::from_secs(20),
+    };
+    assert_eq!(station.info(&registered.client).await, expected);
+
+    let plain = super::station();
+    let client = plain.registered().await;
+    let info = plain.info(&client).await;
+    assert_eq!((info.netrom, info.rose), (None, None));
+
+    let unknown = station.service.info(Request::new(v1::InfoRequest {})).await;
+    assert_eq!(reason(&unknown.unwrap_err()), ErrorReason::NotRegistered);
+}
+
+#[tokio::test]
+async fn ports_describes_each_port_and_the_loopback() {
+    let station = station();
+    let client = station.registered().await;
+    let il2p = Mode { modulation: Modulation::Afsk1200, framing: Framing::Il2p };
+    let hdlc = Mode { modulation: Modulation::Afsk1200, framing: Framing::Hdlc };
+    station.switch.modem_lists(VHF, vec![il2p]);
+    let reply = station.service.ports(from(&client, v1::PortsRequest {})).await;
+    let radio = |name: &str, modes: Vec<Mode>| Port {
+        name: port::Name::parse(name).unwrap(),
+        offers: Offers::Radio { default: Some(hdlc), modes },
+        bit_rate: 1200,
+        largest_frame: 256,
+    };
+    let loopback = Port {
+        name: port::Name::local(),
+        offers: Offers::Wire,
+        bit_rate: 0,
+        largest_frame: 65_535,
+    };
+    let expected = [radio("vhf", vec![hdlc, il2p]), radio("uhf", vec![hdlc]), loopback];
+    assert_eq!(ports(reply.unwrap().into_inner()).unwrap(), expected);
+
+    let unknown = station.service.ports(Request::new(v1::PortsRequest {})).await;
+    assert_eq!(reason(&unknown.unwrap_err()), ErrorReason::NotRegistered);
+}
+
+#[test]
+fn the_largest_ax25_packet_is_what_the_widest_port_carries_in_128_segments() {
+    let largest = |carried: &[u16]| largest_ax25(carried.iter().copied());
+    assert_eq!(largest(&[]), 32_639, "the loopback's");
+    assert_eq!(largest(&[128]), 32_639, "the loopback's");
+    assert_eq!(largest(&[256, 1024]), 130_943);
+}
