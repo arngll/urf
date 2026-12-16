@@ -4641,7 +4641,10 @@ negotiated from there.  N1 is never more than the port's own, which is
 the longest I field the port carries, and T2 is never longer than T1.
 A window is cut to what the link's modulus can count.  The options of an
 `Answer` come after any XID the caller sent first, so they can lower
-what it settled and not raise it.
+what it settled and not raise it.  An N1 given with an `Answer` bounds
+the I fields the link sends.  The caller was told its own limit before
+the answer came, so what it sends is still held to that one
+(`LinkContext::ask`).
 
 On a NET/ROM circuit, the window is the one proposed, or with an `Answer`
 the most accepted.  T1 is the least the transport timeout is, whatever
@@ -4662,11 +4665,12 @@ whatever they are.
 AX.25, paclen, the window, N2, T1, T2, T3, the idle timeout and the PID;
 on NET/ROM, every option; on ROSE, T2, T3, the idle timeout and paclen.
 The rest are settled as the circuit is set up.  AX.25's version,
-compression and N1 are what SABME and XID agreed: N1 is the longest
-I field the peer was told it may send, and the largest packet the circuit
-reported follows from it, so a client that wants shorter frames lowers
-paclen.  ROSE's T1 times only a CALL REQUEST.  Where a call rides a link
-already up, an `Answer` may give what can change and nothing else.
+compression and N1 are what SABME and XID agreed: N1 is the longest I
+field the peer said it takes, or less where the client asked for less,
+and the largest packet the circuit reported follows from it, so a client
+that wants shorter frames lowers paclen.  ROSE's T1 times only a CALL
+REQUEST.  Where a call rides a link already up, an `Answer` may give
+what can change and nothing else.
 
 A request to change an option is taken from the client's writes in its
 turn, by the thread that runs the circuit, and so follows the data

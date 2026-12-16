@@ -2286,6 +2286,7 @@ pub struct LinkContext {
     pub(crate) params: NegotiatedParams,
     /// What the port gave the link: what it starts over from.
     pub(crate) configured: NegotiatedParams,
+    pub(crate) sends_at_most: Option<u16>,
     /// How long the link waits: T1, floored by the channel, and a
     /// question's own time.
     pub(crate) timing: super::timer::Timing,
@@ -2331,6 +2332,7 @@ impl LinkContext {
             remote_id,
             params,
             configured: params,
+            sends_at_most: None,
             timing,
             frame_lifetime: None,
             dama: Dama::None,
@@ -2381,7 +2383,12 @@ impl LinkContext {
 
     pub fn ask(&mut self, asked: impl Fn(NegotiatedParams) -> NegotiatedParams) {
         let agreed = self.params;
-        self.configured = asked(self.configured);
+        let max_info_len = self.configured.max_info_len;
+        let configured = asked(self.configured);
+        if configured.max_info_len < max_info_len {
+            self.sends_at_most = Some(configured.max_info_len);
+        }
+        self.configured = NegotiatedParams { max_info_len, ..configured };
         let asked = asked(agreed);
         let window_size = if asked.window_size.get() < agreed.window_size.get() {
             asked.window_size.at(agreed.modulus())
@@ -2390,7 +2397,7 @@ impl LinkContext {
         };
         self.params = NegotiatedParams {
             window_size,
-            max_info_len: asked.max_info_len.min(agreed.max_info_len),
+            max_info_len: agreed.max_info_len,
             compression: agreed.compression,
             ..asked
         };
@@ -2441,7 +2448,8 @@ impl LinkContext {
 
     /// The largest I-field the link may send.
     pub fn max_info_len(&self) -> u16 {
-        self.params.max_info_len
+        let agreed = self.params.max_info_len;
+        self.sends_at_most.map_or(agreed, |asked| asked.min(agreed))
     }
 
     pub fn window(&self) -> u8 {
